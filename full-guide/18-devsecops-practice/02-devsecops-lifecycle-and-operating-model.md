@@ -6,7 +6,8 @@
 > a block, and sets down who may override it and who approves an exception.
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the lab is scripted)
-**Prerequisites:** [Part 05 ch.09](../05-security/09-running-security-on-a-platform-team.md):
+**Prerequisites:**
+[Part 05 ch.09](../05-security/09-running-security-on-a-platform-team.md):
 the registry and the review checklist ·
 [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md):
 audit before enforce ·
@@ -271,23 +272,25 @@ uses. The publication is on the [NIST CSRC site][nist].
 
 Section 2.1 of the publication lists seven tenets. The table gives each one,
 abridged, with the guide control that answers it. The publication states the
-tenets on pages 6 and 7 of its PDF. The mapping in the right-hand column is
+tenets on printed pages 6 and 7. The mapping in the right-hand column is
 this guide's own reading. The publication does not name Kubernetes objects, and
 another author could map the same control to a different tenet.
 
 | Tenet (section 2.1) | Guide control |
 |---|---|
 | 1. All data sources and computing services are resources. | Each namespace, workload and ServiceAccount is a named object that a policy can select and RBAC can grant. The [baseline](../01-core-workloads/01-pods.md#baseline) gives a workload that calls the API its own ServiceAccount, and [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) sets its RBAC. |
-| 2. All communication is secured regardless of network location. | Default-deny ingress NetworkPolicy, [Part 02 ch.06](../02-networking/06-network-policies.md), drops traffic that no allow names (run, step 26). mTLS, [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md), gives each connection a workload identity (cited, not run). |
-| 3. Access to each resource is granted per session. | Short-lived credentials. Cosign keyless trades a short-lived OIDC token for a certificate that lives minutes, so the pipeline holds no long-lived signing key ([Part 07 ch.03](../07-delivery/03-cicd-pipeline.md)). |
+| 2. All communication is secured regardless of network location. | mTLS, [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md), gives each connection a workload identity and protects it in transit (cited, not run). A NetworkPolicy does not answer this tenet. It restricts who may connect and does not protect or authenticate the traffic. |
+| 3. Access to each resource is granted per session. | Short-lived credentials. Cosign keyless trades a short-lived OIDC token for a certificate that lives minutes, so the pipeline holds no long-lived signing key ([Part 07 ch.03](../07-delivery/03-cicd-pipeline.md)). The least-privilege sentence of the tenet is where default-deny ingress NetworkPolicy, [Part 02 ch.06](../02-networking/06-network-policies.md), fits: a pod gets only the connections an allow names (run, step 26). |
 | 4. Access is determined by dynamic policy. | The admission gate in [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md) decides each create request against the policy as it stands. The lab runs one policy first as a warning (step 9) and then as a Deny (step 13). |
 | 5. The enterprise monitors the posture of all assets. | Policy reports record what the gate found, on new workloads and on ones already running (step 11). Runtime detection, [Part 05 ch.08](../05-security/08-audit-detection-and-incident-response.md), watches the processes on the node (cited, not run). |
 | 6. Authentication and authorization are dynamic and strictly enforced before access. | RBAC, [Part 05 ch.01](../05-security/01-authn-authz-rbac.md), decides what each identity may do (step 16). In the mesh, an AuthorizationPolicy allows or denies a caller by identity, [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md) (cited, not run). |
 | 7. The enterprise collects state to improve its posture. | Audit records, policy reports and the shift-right loop earlier in this chapter. A runtime finding goes back to the pipeline. |
 
 The intruder shows which tenet was uncovered. The admission gate answers
-tenet 4, and part of tenet 5. Until step 25, nothing in the lab answered
-tenet 2 for the intruder's connection.
+tenet 4, and part of tenet 5. Until step 25, the lab had no
+micro-segmentation (section 3.1.2 of the publication): nothing limited which
+pods could reach the ledger. Tenet 2 stays cited, not run, because it needs
+mTLS and the lab runs no mesh.
 
 ### Where the policy decision and enforcement points are
 
@@ -297,7 +300,7 @@ decision out by setting up or shutting down the connection. The policy
 enforcement point (PEP) is where the access actually happens. The PE and the
 PA together form the policy decision point (PDP). NIST also splits the system
 in two: the control plane carries decisions, and the data plane carries
-application traffic. Pages 9 and 10 of the PDF give the detail.
+application traffic. Printed pages 9 and 10 give the detail.
 
 The mapping below is the guide's reading of those components. The publication
 does not state it.
@@ -325,8 +328,8 @@ the network enforcement point had no policy to enforce.
 Zero trust is not a finished state that a cluster reaches once. NIST says it
 is "not a single architecture but a set of guiding principles". An enterprise
 moves to it step by step, and most enterprise infrastructures run in a hybrid
-mode that combines zero trust with a perimeter-based design (page 1 of the
-PDF). The guide's default-deny NetworkPolicy and its mesh mTLS are steps on
+mode that combines zero trust with a perimeter-based design (printed page
+1). The guide's default-deny NetworkPolicy and its mesh mTLS are steps on
 that path, not the end of it. The lab's default-deny covers one namespace.
 The identity the guide uses for people and workloads is built later, in
 [Part 13 ch.04][13-04], which replaces a toy JWT with Keycloak: humans use
@@ -616,15 +619,18 @@ spec:
       expression: "object.metadata.namespace == 'p18-02-team-b' && object.metadata.name.matches('^batch-import(-[a-z0-9]+)*$')"
 ```
 
-The CEL condition names the namespace and the workload. It does not match a
-label, and the difference is the point of the design. A label is set by
-whoever writes the workload's manifest, which is the team that asked for the
-exemption. A label match would let a team exempt itself: it adds the label to
-its own Deployment, and the exception matches. Naming the namespace and the
-workload ties the skip to the object the approver read. The pattern has a
-limit. It matches `batch-import` and the Pod names generated under it, and it
-would also match another workload that the team named `batch-import-other`.
-The approver reads the pattern, not only the workload's name today.
+The CEL condition names the namespace and a workload name pattern. It does not
+match a label. A name is no safer than a label as such: the team writes the
+Deployment manifest, so it chooses the name as well as any label. What limits
+the exemption is the fixed namespace, the approver who reads the pattern before
+approving it, and the expiry check. The pattern also has a limit. The suffix
+group matches `batch-import` and the Pod names generated under it, and it
+matches any other `batch-import-<anything>` as well. The team can therefore
+create `batch-import-other` with a tag image and be exempt: under that prefix
+the team can exempt itself. The approver reads the pattern, not only the
+workload's name today, and a narrower pattern that matches only the generated
+suffix shapes would shrink the gap. The lab shows that `report-export` is
+refused, not that a differently named workload is.
 
 Steps 17 to 23 of the hands-on run the whole path with two identities, a team
 deployer and a platform approver:
@@ -845,14 +851,17 @@ admission layers passed, and the NetworkPolicy that stops it.
   `full-guide/examples/security-lab/labs/18-02.sh`. The transcript it
   produced is `full-guide/examples/security-lab/evidence/18-02.txt`. Every
   output block below is copied from that transcript, and each command is one
-  the transcript's `$` lines show. The setup the script runs without echoing it
+  the transcript's `$` lines show, except step 4, which the script runs
+  without echoing it. The setup the script runs without echoing it
   (variables, helper functions, the files it writes) is shown where it is
   first needed.
 - **Run only against clusters you own.** Part 1 touches no cluster. Parts 2 to
   4 create namespaces, a Helm release and cluster-scoped objects, so point
   `kubectl` and `helm` only at a kind cluster you created for this. The script
   refuses a `kubectl` context that does not start with `kind-`, and it refuses
-  to start if Kyverno is already on the cluster.
+  to start if Kyverno, or any CRD from the `wgpolicyk8s.io` or `openreports`
+  policy-report groups, is already on the cluster. The cleanup deletes those
+  CRDs, so the script only removes what it installed.
 - **Cleanup.** On exit the script deletes the four `p18-02-*` namespaces, the
   Kyverno Helm release, its webhook configurations, its CRDs and its cluster
   roles. Step 28 of the transcript counts what is left: `namespaces: 0`,
@@ -939,7 +948,10 @@ does, the first time it appears.
   admitted. `object.spec.containers` is the list of containers. `all(c, ...)`
   is true only when every container passes. `matches('@sha256:[a-f0-9]{64}$')`
   requires the image to end in a SHA-256 digest. An image written as
-  `busybox:1.36` fails it, and the `message` is what the client sees.
+  `busybox:1.36` fails it, and the `message` is what the client sees. The
+  expression covers `spec.containers` only. An image in `initContainers` or
+  `ephemeralContainers` is not judged, so a production policy must cover those
+  lists too.
 - **Autogen.** The rule above names Pods, but Kyverno also generates the
   pod-controller rules by default (`autogen.podControllers.enabled` defaults to
   true, for all supported controllers), so the same expression judges
@@ -1100,7 +1112,7 @@ esac
 verify() {
   local got
   got=$( (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1)
-  if [ "$got" = "$2" ]; then echo "$1: OK"; else echo "$1: SHA-256 MISMATCH, expected $2 got $got" >&2; exit 2; fi
+  if [ "$got" = "$2" ]; then echo "$1: OK"; else echo "$1: SHA-256 MISMATCH, expected $2 got $got" >&2; return 2; fi
 }
 ```
 
@@ -1112,7 +1124,7 @@ x86-64 tarball, so yours names the build for your machine.
 ```bash
 base=https://github.com/kyverno/kyverno/releases/download/$KYVERNO
 curl -fsSL -o checksums.txt "$base/checksums.txt" && curl -fsSL -o "$ASSET" "$base/$ASSET"
-verify checksums.txt "$CHECKSUMS_SHA256"
+verify checksums.txt "$CHECKSUMS_SHA256" &&
 verify "$ASSET" "$(awk -v a="$ASSET" '$2 == a {print $1}' checksums.txt)"
 ```
 
@@ -1238,10 +1250,16 @@ published digest, with every image pinned by digest.
 
 Step 4 checks that no `p18-02-*` namespace is left from an earlier run. The
 script deletes any that are, waits for them to go, and prints `none left`. The
-check that Kyverno is not already installed runs before it.
+check that Kyverno is not already installed runs before it. The script runs
+this step without echoing it, so the transcript has no `$` line for it and the
+output below comes from the script's own `echo`, not from `kubectl`. The delete
+prints nothing. Pasted on its own, the first command shows no output; the
+loop and the `echo` are what print `none left`.
 
 ```bash
 kubectl delete ns p18-02-kyverno p18-02-exceptions p18-02-team-a p18-02-team-b --ignore-not-found --wait=false
+until [ "$(kubectl get ns p18-02-kyverno p18-02-exceptions p18-02-team-a p18-02-team-b --ignore-not-found --no-headers | wc -l)" -eq 0 ]; do sleep 5; done
+echo 'none left'
 ```
 
 <!-- gate: output -->
@@ -1417,9 +1435,9 @@ rolebinding.rbac.authorization.k8s.io/approve-exceptions created
 
 Step 7 applies the workloads before any policy exists. Save the intruder as
 `team-b.yaml`. It is a Deployment whose Pod only sleeps, with a digest-pinned
-image, and it plays the compromised workload in Part 4. `legacy-batch.yaml` is the file from Part 1,
-and it is applied as the team deployer, so the deployer's role is what lets it
-in.
+image, and it plays the compromised workload in Part 4. `legacy-batch.yaml` is
+the file from Part 1, and it is applied as the team deployer, so the deployer's
+role is what lets it in.
 
 ```yaml
 apiVersion: v1
@@ -1630,8 +1648,13 @@ Step 10 applies a new Deployment with a tag. The script builds
 `Warn` action sends the `Warning:` line back to the client, and the Deployment
 is still created.
 
+A new policy takes a few seconds to reach the webhook. The script polls
+between the two commands below without echoing the loop, and if you run them by
+hand you should wait too. Otherwise the apply may print no `Warning:` line.
+
 ```bash
 sed 's/legacy-batch/report-export/g' legacy-batch.yaml > report-export.yaml
+until kubectl --as="$DEPLOYER" apply --dry-run=server -f report-export.yaml 2>&1 | grep -qi warning; do sleep 2; done
 kubectl --as="$DEPLOYER" apply -f report-export.yaml
 ```
 
@@ -1721,7 +1744,9 @@ p18-02-team-b/legacy-batch pass
 ```
 
 Step 13 is the gate. The patch changes the policy from `[Warn, Audit]` to
-`[Deny, Audit]`. `Audit` stays, so the reports keep recording results.
+`[Deny, Audit]`. `Audit` stays, so the reports keep recording results. The
+patch also takes a few seconds to reach the webhook, so step 14 starts with a
+wait.
 
 ```bash
 kubectl patch "$VPOL" "$POLICY" --type merge -p '{"spec":{"validationActions":["Deny","Audit"]}}'
@@ -1732,7 +1757,13 @@ kubectl patch "$VPOL" "$POLICY" --type merge -p '{"spec":{"validationActions":["
 validatingpolicy.policies.kyverno.io/require-image-digest patched
 ```
 
-Step 14 is a deliberate refusal. The same tag-pinned Deployment is now denied
+Step 14 is a deliberate refusal. Wait until the webhook denies the request:
+
+```bash
+until kubectl --as="$DEPLOYER" apply --dry-run=server -f report-export.yaml 2>&1 | grep -q denied; do sleep 2; done
+```
+
+The same tag-pinned Deployment is now denied
 at admission, and the error names the webhook and the policy. The second command
 shows that the refused Deployment was never created.
 
@@ -1973,7 +2004,13 @@ deployment.apps/batch-import configured
 Step 22 is the revoke. The approver deletes the exception, and the deployer's
 next write is judged against the policy again. The write is a patch of one
 field, `replicas`, and it is refused with the image rule's message. The gate
-judges the whole object on every write.
+judges the whole object on every write. The revoke also takes a few seconds to
+reach the webhook, and the script waits for it. By hand, run the loop below
+after the delete and before the patch, or the patch may go through:
+
+```bash
+until kubectl --as="$DEPLOYER" -n p18-02-team-b patch deploy batch-import --dry-run=server --type merge -p '{"spec":{"replicas":2}}' 2>&1 | grep -q denied; do sleep 2; done
+```
 
 ```bash
 kubectl --as="$APPROVER" -n p18-02-exceptions delete "$POLEX" batch-import
@@ -2197,7 +2234,8 @@ the source.
   [11.04](../11-advanced-production-patterns/04-service-mesh.md) runs strict
   mTLS and a default-deny AuthorizationPolicy on kind. Upstream:
   [Istio AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/).
-- **The runtime layer.** The lab installs no Falco.
+- **The runtime layer and the audit-log arm of the loop.** The lab installs no
+  Falco and reads no audit log.
   [05.08](../05-security/08-audit-detection-and-incident-response.md) runs Falco
   with Falcosidekick. Upstream:
   [Falco container setup](https://falco.org/docs/setup/container/).
@@ -2220,7 +2258,8 @@ the source.
 - **Pod Security `warn` and `audit`, a Trivy ignore entry that expires, and a
   CNI that does not enforce NetworkPolicy.** The rows of the guardrail table
   that the lab does not exercise. Sources:
-  [Pod Security Admission][psa], [05.09](../05-security/09-running-security-on-a-platform-team.md#an-entry-and-how-trivy-reads-its-date)
+  [Pod Security Admission][psa],
+  [05.09](../05-security/09-running-security-on-a-platform-team.md#an-entry-and-how-trivy-reads-its-date)
   and the [NetworkPolicy docs][netpol].
 
 ## How it works under the hood
@@ -2235,8 +2274,9 @@ A ValidatingPolicy is written against the Pod. Kyverno generates the same rule
 for the pod controllers that create Pods, so one policy covers a Deployment as
 well as its Pods. Autogen is on by default for all supported controllers
 (`autogen.podControllers.enabled` defaults to true, and the controllers list
-defaults to every supported one: DaemonSet, Deployment, Job, StatefulSet,
-ReplicaSet, ReplicationController and CronJob). The lab does not switch it on.
+defaults to all supported pod controllers; the CRD's examples are DaemonSet,
+Deployment, Job, StatefulSet, ReplicaSet, ReplicationController and CronJob).
+The lab does not switch it on.
 Autogen is why `kyverno apply` can judge a Deployment manifest on disk, as
 step 3 does, before anything reaches the cluster.
 
@@ -2314,10 +2354,13 @@ client's traffic is not.
 
 This is the layer that was missing in step 24. Pod Security and the Kyverno
 gate both checked the intruder's spec, and both passed it. Neither one controls
-which pods can open a connection to the ledger. The zero-trust tenet that
-covers this, from [NIST SP 800-207][nist], is that all communication is
-secured regardless of network location. The NetworkPolicy is how the lab meets
-that tenet inside the cluster, and the guide's own reading of the tenet.
+which pods can open a connection to the ledger. The zero-trust idea that
+covers this, from [NIST SP 800-207][nist], is micro-segmentation (section
+3.1.2): resources are split into small zones, and each zone is reached only
+through a gate. The NetworkPolicy is how the lab does that inside the cluster.
+It is the guide's own reading. It does not meet tenet 2, which asks for
+confidentiality, integrity and source authentication. A NetworkPolicy gives
+none of the three, and mTLS, cited and not run here, is the control for them.
 
 ## Production notes
 
@@ -2497,9 +2540,13 @@ guide's own criteria.
    <details><summary>Show answer</summary>
 
    One mapping: the default-deny NetworkPolicy with one allow (step 25) maps to
-   tenet 2, all communication is secured regardless of network location.
-   Another is the per-identity checks in step 16, which map to tenet 6,
-   authentication and authorization are strictly enforced before access.
+   micro-segmentation (section 3.1.2 of the publication) and to the
+   least-privilege sentence of tenet 3. It does not map to tenet 2, which asks
+   that communication protect confidentiality and integrity and provide source
+   authentication. A NetworkPolicy does none of those, and mTLS is the control
+   for them. Another is the per-identity checks in step 16, which map to
+   tenet 6, authentication and authorization are strictly enforced before
+   access.
    NIST SP 800-207 states the tenets as general principles. It does not name
    Kubernetes objects, the lab's policies, or steps. The link from a tenet to a
    specific NetworkPolicy is the guide's reading of the document, and another
