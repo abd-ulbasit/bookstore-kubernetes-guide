@@ -1,0 +1,457 @@
+# Runner recording for 18-devsecops-practice/05-dependency-attacks-and-update-automation.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48650747789 (attempt 1)
+# Commit: 3fbc2702d39937343a9af20b88cacd9869bc0526
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-05.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 0: tools, each at a pinned release and checked against a published checksum
+## step 1: Go 1.27.4 from go.dev, against the sha256 on its download page
+$ fetch_verified "https://go.dev/dl/go1.27.4.$goarch.tar.gz" "$GO_SHA" "$tools/go.tgz" && tar -xzf "$tools/go.tgz" -C "$tools" && go version
+sha256 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  go.tgz  matches the published value
+go version go1.27.4 linux/amd64
+
+## step 2: Node.js 26.13.1 against SHASUMS256.txt, then npm 12.2.2 against its sha512 integrity value
+$ fetch_verified "https://nodejs.org/dist/v26.13.1/node-v26.13.1-$nodearch.tar.gz" "$NODE_SHA" "$tools/node.tgz" && mkdir -p "$tools/node" && tar -xzf "$tools/node.tgz" -C "$tools/node" --strip-components=1 && node --version && npm --version
+sha256 518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778  node.tgz  matches the published value
+v26.13.1
+11.20.0
+
+$ curl -fsSL --retry 3 -o "$tools/npm12.tgz" https://registry.npmjs.org/npm/-/npm-12.2.2.tgz && got="sha512-$(openssl dgst -sha512 -binary "$tools/npm12.tgz" | openssl base64 -A)" && [ "$got" = "$NPM12_SRI" ] && echo "integrity $got matches the registry's value" && mkdir -p "$tools/npm12" && tar -xzf "$tools/npm12.tgz" -C "$tools/npm12" --strip-components=1 && printf '#!/bin/sh\nexec node "%s/bin/npm-cli.js" "$@"\n' "$tools/npm12" >"$tools/bin/npm12" && chmod +x "$tools/bin/npm12" && npm12 --version
+integrity sha512-KglgbZyacf7jH+FHuNRqVuCzQi8VhI2a7J87Ix43FsPTuZoGWmIXXGdZtBUOA79vwL+IJREqURVzupA7PsQTcA== matches the registry's value
+12.2.2
+
+## step 3: pip 26.3 from PyPI against the published sha256, run straight from its wheel
+$ fetch_verified "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl" "$PIP_WHEEL_SHA" "$tools/pip-26.3-py3-none-any.whl" && printf '#!/bin/sh\nexec python3 "%s/pip-26.3-py3-none-any.whl/pip" "$@"\n' "$tools" >"$tools/bin/pip" && chmod +x "$tools/bin/pip" && pip --version | cut -d' ' -f1,2
+sha256 f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13  pip-26.3-py3-none-any.whl  matches the published value
+pip 26.3
+
+## step 4: Trivy 0.76.1 against the release checksums
+$ fetch_verified "https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_$trivyarch.tar.gz" "$TRIVY_SHA" "$tools/trivy.tgz" && tar -xzf "$tools/trivy.tgz" -C "$tools/bin" trivy && trivy --version | head -1
+sha256 c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0  trivy.tgz  matches the published value
+Version: 0.76.1
+
+## step 5: the other tools come from this machine; the lab records their versions
+$ python3 --version; helm version --short; git --version; jq --version; docker --version
+Python 3.14.4
+v3.22.1+gd6c1a0e
+git version 2.56.1
+jq-1.8.1
+Docker version 29.4.2, build 055a478
+
+## step 6: start the lab server on 127.0.0.1, the only server the fixtures use
+$ mkdir -p "$work/srv/go" "$work/srv/npm" "$work/srv/pypi/internal/files" "$work/srv/pypi/public/files"
+python3 "$work/bin/labsrv.py" "$work/srv" >"$work/srv.log" 2>&1 &
+SRV_PID=$!; disown
+for i in $(seq 1 50); do [ -s "$work/srv/port" ] && break; sleep 0.2; done
+BASE=http://127.0.0.1:$(cat "$work/srv/port")
+curl -fsS -o /dev/null -w 'lab server answers on loopback: HTTP %{http_code} for a missing path\n' "$BASE/nothing" || true
+curl: (22) The requested URL returned error: 404
+lab server answers on loopback: HTTP 404 for a missing path
+
+## part 1: typosquatting, caught by a name check against an allowlist
+## step 7: deliberate: names one edit away from an approved name, and a Go module path that differs by a word
+$ python3 "$work/bin/depvet.py" --offline --allow "$work/allowlist.txt" pypi:requests pypi:reqeusts pypi:pyyaml pypi:pyyaml-core npm:left-pad npm:lef-pad go:github.com/boltdb/bolt go:github.com/boltdb-go/bolt
+ok   pypi:requests: on the allowlist
+FAIL pypi:reqeusts: not on the allowlist and 1 edit(s) from requests
+ok   pypi:pyyaml: on the allowlist
+FAIL pypi:pyyaml-core: not on the allowlist
+ok   npm:left-pad: on the allowlist
+FAIL npm:lef-pad: not on the allowlist and 1 edit(s) from left-pad
+ok   go:github.com/boltdb/bolt: on the allowlist
+FAIL go:github.com/boltdb-go/bolt: not on the allowlist and 3 edit(s) from github.com/boltdb/bolt
+
+## part 2: dependency confusion, with pip and two package indexes
+## step 8: the internal index has 1.2.0 of an internal package; the public index has a 99.0.0 with the same name
+$ for idx in internal public; do echo "-- $idx"; curl -fsS "$BASE/pypi/$idx/simple/acme-billing-utils/" | sed -e 's/#sha256=[0-9a-f]*//' -e 's/<br>//' | grep href | sed -e 's/<a href="[^"]*">//' -e 's/<\/a>//'; done
+-- internal
+acme_billing_utils-1.2.0-py3-none-any.whl
+-- public
+acme_billing_utils-99.0.0-py3-none-any.whl
+
+## step 9: deliberate: install with --index-url (internal) plus --extra-index-url (public), the setup pip documents as unsafe
+$ pip install --target "$work/conf/t1" --index-url "$BASE/pypi/internal/simple/" --extra-index-url "$BASE/pypi/public/simple/" acme-billing-utils 2>&1 | grep -E 'Looking in|Downloading|Successfully'
+PYTHONPATH="$work/conf/t1" python3 -c 'import acme_billing_utils as m; print("imported:", m.WHO)'
+cat "$work/sink.txt"
+Looking in indexes: http://127.0.0.1:32981/pypi/internal/simple/, http://127.0.0.1:32981/pypi/public/simple/
+  Downloading acme_billing_utils-99.0.0-py3-none-any.whl (1.3 kB)
+Successfully installed acme-billing-utils-99.0.0
+imported: public 99.0.0
+payload ran on import, would send: LAB_FAKE_TOKEN
+
+## step 10: the fix: one index, the internal one, which serves approved public packages itself
+$ pip install --target "$work/conf/t2" --index-url "$BASE/pypi/internal/simple/" acme-billing-utils 2>&1 | grep -E 'Looking in|Downloading|Successfully'
+PYTHONPATH="$work/conf/t2" python3 -c 'import acme_billing_utils as m; print("imported:", m.WHO)'
+ls "$work/sink.txt" 2>&1
+Looking in indexes: http://127.0.0.1:32981/pypi/internal/simple/
+  Downloading acme_billing_utils-1.2.0-py3-none-any.whl (1.1 kB)
+Successfully installed acme-billing-utils-1.2.0
+imported: internal 1.2.0
+ls: cannot access '<tmp>/p18-05.vMcwd9/sink.txt': No such file or directory
+
+## part 3: the Go module proxy and the checksum database
+## step 11: the defaults: the public proxy, then the checksum database
+$ for v in GOPROXY GOSUMDB GONOSUMDB GOPRIVATE; do echo "$v=$(go env $v)"; done
+GOPROXY=https://proxy.golang.org,direct
+GOSUMDB=sum.golang.org
+GONOSUMDB=
+GOPRIVATE=
+
+## step 12: go mod tidy fills go.sum, asking sum.golang.org to confirm each hash; go mod verify then checks the module cache
+$ cd "$work/go1" && GOMODCACHE="$work/modcache1" GOFLAGS=-mod=mod go mod tidy && cat go.sum && GOMODCACHE="$work/modcache1" go mod verify
+go: downloading github.com/google/uuid v1.6.0
+github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+all modules verified
+
+## step 13: deliberate: change one file in the module cache, then verify again
+$ cd "$work/go1" && d=$(GOMODCACHE="$work/modcache1" go list -m -f '{{.Dir}}' github.com/google/uuid) && chmod -R u+w "$d" && echo '// changed after download' >>"$d/uuid.go" && GOMODCACHE="$work/modcache1" fails go mod verify
+github.com/google/uuid v1.6.0: dir has been modified (<tmp>/p18-05.vMcwd9/modcache1/github.com/google/uuid @v1.6.0)
+exit=1
+
+## step 14: deliberate: a go.sum line that no longer matches, and an empty module cache
+$ rm -rf "$work/go2" && cp -R "$work/go1" "$work/go2" && cd "$work/go2" && sed -i.bak '1s/h1:.*/h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=/' go.sum && rm -f go.sum.bak && GOMODCACHE="$work/modcache2" fails go build ./...
+go: downloading github.com/google/uuid v1.6.0
+verifying github.com/google/uuid @v1.6.0: checksum mismatch
+    downloaded: h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+    go.sum:     h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+SECURITY ERROR
+This download does NOT match an earlier download recorded in go.sum.
+The bits may have been replaced on the origin server, or an attacker may
+have intercepted the download attempt.
+
+For more information, see 'go help module-auth'.
+exit=1
+
+## step 15: a proxy that serves altered bytes for the same version
+$ rm -rf "$work/go3" && mkdir "$work/go3" && cp "$work/go1/main.go" "$work/go1/go.mod" "$work/go3/" && cd "$work/go3" && GOPROXY="$BASE/go" GOMODCACHE="$work/modcache3" GOFLAGS=-mod=mod fails go mod tidy
+go: downloading github.com/google/uuid v1.6.0
+go: example.com/p18-05/demo imports
+    github.com/google/uuid: github.com/google/uuid @v1.6.0: verifying module: checksum mismatch
+    downloaded: h1:6ZSty2kI4zm/PvhHt3Ec+JGaI2IQHeeYCa+vEkk6jYY=
+    sum.golang.org: h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+
+SECURITY ERROR
+This download does NOT match the one reported by the checksum server.
+The bits may have been replaced on the origin server, or an attacker may
+have intercepted the download attempt.
+
+For more information, see 'go help module-auth'.
+exit=1
+
+## step 16: deliberate: the same proxy with the checksum database turned off
+$ rm -rf "$work/go4" && mkdir "$work/go4" && cp "$work/go1/main.go" "$work/go1/go.mod" "$work/go4/" && cd "$work/go4" && GOSUMDB=off GOPROXY="$BASE/go" GOMODCACHE="$work/modcache4" GOFLAGS=-mod=mod fails go mod tidy; grep 'uuid v1.6.0 ' go.sum; echo "-- the go.sum line that go mod tidy wrote with the checksum database on"; grep 'uuid v1.6.0 ' "$work/go1/go.sum"
+go: downloading github.com/google/uuid v1.6.0
+exit=0
+github.com/google/uuid v1.6.0 h1:6ZSty2kI4zm/PvhHt3Ec+JGaI2IQHeeYCa+vEkk6jYY=
+-- the go.sum line that go mod tidy wrote with the checksum database on
+github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+
+## step 17: a private module path reaches the proxy unless GOPRIVATE names it
+$ mkdir -p "$work/go5" && cd "$work/go5" && printf 'module example.com/p18-05/app\n\ngo 1.21\n' >go.mod
+: >"$work/srv/requests.log"
+GOPROXY="$BASE/gopriv" GOMODCACHE="$work/modcache5" go mod download "$PRIV_MODULE@$PRIV_VERSION" >/dev/null 2>&1
+echo "-- proxy log, no GOPRIVATE"; cat "$work/srv/requests.log"; n1=$(wc -l <"$work/srv/requests.log")
+: >"$work/srv/requests.log"
+GOPRIVATE=git.corp.invalid GOPROXY="$BASE/gopriv" GOMODCACHE="$work/modcache5" go mod download "$PRIV_MODULE@$PRIV_VERSION" >/dev/null 2>&1
+echo "-- proxy log, GOPRIVATE=git.corp.invalid"; cat "$work/srv/requests.log"; n2=$(wc -l <"$work/srv/requests.log")
+echo "(requests seen by the proxy: $((n1)) without GOPRIVATE, $((n2)) with it)"
+[ "$n1" -gt 0 ] && [ "$n2" -eq 0 ]
+-- proxy log, no GOPRIVATE
+GET /gopriv/git.corp.invalid/platform/billing/@v/v1.0.0.info
+-- proxy log, GOPRIVATE=git.corp.invalid
+(requests seen by the proxy: 1 without GOPRIVATE, 0 with it)
+
+## part 4: install-script malware
+## step 18: deliberate: install it with npm 11, which still runs a dependency install script
+$ rm -f "$work/sink.txt"; cd "$work/npmfix/app11" && npm install --registry "$BASE/npm/" @p18-05-lab/leftpad 2>&1 | grep -v '^$'; echo "-- what the script wrote"; cat "$work/sink.txt"
+added 1 package in 192ms
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   @p18-05-lab/leftpad @1.0.0 (postinstall: node scripts/postinstall.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+-- what the script wrote
+would send: LAB_FAKE_TOKEN
+
+## step 19: the lockfile records which packages have an install script
+$ cd "$work/npmfix/app11" && jq -r '.packages | to_entries[] | select(.value.hasInstallScript) | .key + " " + .value.version' package-lock.json
+node_modules/@p18-05-lab/leftpad 1.0.0
+
+## step 20: npm audit and Trivy, asked about the package that just stole a token
+$ cd "$work/npmfix/app11" && npm audit --registry https://registry.npmjs.org/ 2>&1 | tail -3
+n=$(trivy fs --quiet --scanners vuln --format json . | jq '[.Results[]?.Vulnerabilities[]?] | length'); echo "vulnerabilities found by trivy fs: $n"
+[ "$n" = 0 ]
+found 0 vulnerabilities
+vulnerabilities found by trivy fs: 0
+
+## step 21: an advisory feed knows these cases only after the fact: OSV, queried for three well-known ones
+$ osv() { curl -fsS -X POST https://api.osv.dev/v1/query -d "{\"package\":{\"name\":\"$1\",\"ecosystem\":\"$2\"},\"version\":\"$3\"}" | jq -r '.vulns[] | "\(.id) published \(.published[0:10]): \(.summary)"'; }
+osv github.com/boltdb-go/bolt Go v1.3.1
+osv @ctrl/tinycolor npm 4.1.1
+curl -fsS https://api.osv.dev/v1/vulns/CVE-2024-3094 | jq -r '"\(.id) published \(.published[0:10]): \(.summary[0:80])"'
+GO-2025-3451 published 2025-02-05: Vulnerability in github.com/boltdb-go/bolt
+MAL-2025-2545 published 2025-03-19: Malicious code in github.com/boltdb-go/bolt (Go)
+MAL-2025-47141 published 2025-09-15: Malicious code in @ctrl/tinycolor (npm)
+CVE-2024-3094 published 2024-03-29: Xz: malicious code in distributed source
+
+## step 22: the same install with npm 12: the script is blocked by default
+$ rm -f "$work/sink.txt"; cd "$work/npmfix/app12" && npm12 install --registry "$BASE/npm/" @p18-05-lab/leftpad 2>&1 | grep -v '^$'; ls "$work/sink.txt" 2>&1
+added 1 package in 448ms
+npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:
+npm warn install-scripts   @p18-05-lab/leftpad @1.0.0 (postinstall: node scripts/postinstall.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+ls: cannot access '<tmp>/p18-05.vMcwd9/sink.txt': No such file or directory
+
+## step 23: review, approve, and rebuild: only now does the script run
+$ cd "$work/npmfix/app12" && npm12 install-scripts ls 2>&1 | grep -v '^$'
+npm12 install-scripts approve @p18-05-lab/leftpad 2>&1 | grep -v '^$' | cut -c1-120
+jq '.allowScripts' package.json
+npm12 rebuild 2>&1 | grep -v '^$'
+cat "$work/sink.txt"
+echo "-- a package from the public registry gets an entry pinned to the version"
+mkdir -p "$work/npmfix/app-real" && cd "$work/npmfix/app-real" && echo '{"name":"app","version":"1.0.0","private":true}' >package.json
+npm12 install "esbuild@$ESBUILD_VERSION" 2>&1 | grep -E 'blocked|esbuild@'
+npm12 install-scripts approve esbuild 2>&1 | grep -v '^$'
+jq '.allowScripts' package.json
+1 package has install scripts blocked because they are not covered by allowScripts:
+  @p18-05-lab/leftpad @1.0.0 (postinstall: node scripts/postinstall.js)
+Run `npm install-scripts approve <pkg>` to allow, or `npm install-scripts deny <pkg>` to deny.
+npm warn install-scripts @p18-05-lab/leftpad: approved by name (all versions) because its package-lock.json entry has no
+Approved @p18-05-lab/leftpad:
+  added @p18-05-lab/leftpad
+{
+  "@p18-05-lab/leftpad": true
+}
+rebuilt dependencies successfully
+would send: LAB_FAKE_TOKEN
+-- a package from the public registry gets an entry pinned to the version
+npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:
+npm warn install-scripts   esbuild @0.25.0 (postinstall: node install.js)
+Approved esbuild:
+  added esbuild @0.25.0
+{
+  "esbuild @0.25.0": true
+}
+
+## step 24: deliberate: a cooldown at the package manager: the package was published seconds ago
+$ newapp() { rm -rf "$work/npmfix/$1" && mkdir -p "$work/npmfix/$1" && echo '{"name":"app","version":"1.0.0","private":true}' >"$work/npmfix/$1/package.json"; }
+newapp app-age && cd "$work/npmfix/app-age" && npm12 install --min-release-age=7 --registry "$BASE/npm/" @p18-05-lab/leftpad 2>&1 | grep -v '^$' | sed -n '1,6p'
+npm error code ENOVERSIONS
+npm error No versions available for @p18-05-lab/leftpad
+npm error A complete log of this run can be found in: <tmp>/p18-05.vMcwd9/npm-cache/_logs/2026-12-10T21_23_50_793Z-debug-0.log
+
+## part 5: slopsquatting, a package-existence and age check on an agent-authored pull request
+## step 25: the dependencies the pull request adds, read from its diff
+$ cd "$work/pr" && git diff -U0 main...agent/add-reports -- requirements.txt | grep '^+[a-zA-Z]'
++pyyaml==6.0.2
++p18-05-flask-sqlalchemy-async==1.4.0
++rich==13.9.4
+
+## step 26: deliberate: the registry check on each added name, first release and release count
+$ cd "$work/pr" && git diff -U0 main...agent/add-reports -- requirements.txt | sed -n 's/^+\([A-Za-z0-9._-]*\)==.*/pypi:\1/p' | xargs python3 "$work/bin/depvet.py" --min-age-days 30
+ok   pypi:pyyaml: first release 5640 days ago, 32 release(s)
+FAIL pypi:p18-05-flask-sqlalchemy-async: not found in the registry
+ok   pypi:rich: first release 2587 days ago, 207 release(s)
+
+## step 27: deliberate: the same check on the confusion package from part 2, which does exist
+$ python3 "$work/bin/depvet.py" --registry pypi="$BASE/pypi/public" --min-age-days 30 pypi:acme-billing-utils
+FAIL pypi:acme-billing-utils: first release only 0 day(s) ago (minimum 30); only 1 release(s) (minimum 2)
+
+## part 6: hash pinning, with pip and npm
+## step 28: pip hash prints the hash to pin, and --require-hashes installs only what matches
+$ pip hash "$work/srv/pypi/internal/files/acme_billing_utils-1.2.0-py3-none-any.whl" | tail -1
+cat "$work/req-hashed.txt"
+pip install --require-hashes --target "$work/hash/t1" --index-url "$BASE/pypi/internal/simple/" -r "$work/req-hashed.txt" 2>&1 | grep -E 'Looking in|Successfully'
+--hash=sha256:3166a35787d0d0a626a7582e3a71d87fc0bcb209dcd851236873f9c6dcb785ce
+acme-billing-utils==1.2.0 \
+    --hash=sha256:3166a35787d0d0a626a7582e3a71d87fc0bcb209dcd851236873f9c6dcb785ce
+Looking in indexes: http://127.0.0.1:32981/pypi/internal/simple/
+Successfully installed acme-billing-utils-1.2.0
+
+## step 29: deliberate: the registry now serves different bytes for the same version
+$ pip install --require-hashes --target "$work/hash/t2" --index-url "$BASE/pypi/internal/simple/" -r "$work/req-hashed.txt" 2>&1 | grep -v '^$' | sed 's/^ *//' | sed -n '1,8p'
+Looking in indexes: http://127.0.0.1:32981/pypi/internal/simple/
+Collecting acme-billing-utils==1.2.0 (from -r <tmp>/p18-05.vMcwd9/req-hashed.txt (line 1))
+Downloading acme_billing_utils-1.2.0-py3-none-any.whl (1.1 kB)
+ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE. If you have updated the package versions, please update the hashes. Otherwise, examine the package contents carefully; someone may have tampered with them.
+acme-billing-utils==1.2.0 from http://127.0.0.1:32981/pypi/internal/files/acme_billing_utils-1.2.0-py3-none-any.whl#sha256=f7f8fdb489520e967d0d9b1989e95a67cc842fdf367a5db8e9cec9127c4a16cf (from -r <tmp>/p18-05.vMcwd9/req-hashed.txt (line 1)):
+Expected sha256 3166a35787d0d0a626a7582e3a71d87fc0bcb209dcd851236873f9c6dcb785ce
+Got        f7f8fdb489520e967d0d9b1989e95a67cc842fdf367a5db8e9cec9127c4a16cf
+
+## step 30: deliberate: --require-hashes with a requirement that has no hash
+$ echo 'acme-billing-utils' >"$work/req-nohash.txt"
+pip install --require-hashes --target "$work/hash/t3" --index-url "$BASE/pypi/internal/simple/" -r "$work/req-nohash.txt" 2>&1 | grep -v '^$' | sed 's/^ *//' | sed -n '1,6p'
+Looking in indexes: http://127.0.0.1:32981/pypi/internal/simple/
+Collecting acme-billing-utils (from -r <tmp>/p18-05.vMcwd9/req-nohash.txt (line 1))
+ERROR: In --require-hashes mode, all requirements must have their versions pinned with ==. These do not:
+acme-billing-utils from http://127.0.0.1:32981/pypi/internal/files/acme_billing_utils-1.2.0-py3-none-any.whl#sha256=f7f8fdb489520e967d0d9b1989e95a67cc842fdf367a5db8e9cec9127c4a16cf (from -r <tmp>/p18-05.vMcwd9/req-nohash.txt (line 1))
+
+## step 31: npm ci checks the integrity value in package-lock.json: install, then let the registry change the file
+$ newapp() { rm -rf "$work/npmfix/$1" && mkdir -p "$work/npmfix/$1" && echo '{"name":"app","version":"1.0.0","private":true}' >"$work/npmfix/$1/package.json"; }
+newapp app-ci && cd "$work/npmfix/app-ci" && npm install --ignore-scripts --registry "$BASE/npm/" @p18-05-lab/leftpad 2>&1 | grep -v '^$' | sed -n '1,3p'
+jq -r '.packages["node_modules/@p18-05-lab/leftpad"] | "integrity " + .integrity' package-lock.json
+rm -rf node_modules && npm ci --ignore-scripts --cache "$work/npm-cache-fresh1" 2>&1 | grep -v '^$' | sed -n '1,3p'
+added 1 package in 163ms
+integrity sha512-stQIc/8A+I8RodmgWoK3C5CbAYwav6Pslzaszm2xFfPKiIwmZqC+zdv8jmbvHnZCpZRKq6UXE9qbYUUoVc6nqA==
+added 1 package, and audited 2 packages in 349ms
+found 0 vulnerabilities
+
+## step 32: deliberate: the registry serves a different tarball for the same version, and npm ci runs again
+$ t="$work/tamper" && rm -rf "$t" && mkdir "$t" && tar -xzf "$work/srv/npm/p18-05-lab-leftpad-1.0.0.tgz" -C "$t" && echo '// replaced on the registry' >>"$t/package/index.js" && tar -czf "$work/srv/npm/p18-05-lab-leftpad-1.0.0.tgz" -C "$t" package
+cd "$work/npmfix/app-ci" && rm -rf node_modules
+npm ci --ignore-scripts --cache "$work/npm-cache-fresh2" >"$work/ci.out" 2>&1; echo "exit=$?"
+grep -E 'EINTEGRITY|checksum failed' "$work/ci.out" | cut -c1-200
+ls node_modules 2>&1
+grep -q EINTEGRITY "$work/ci.out" || { echo "-- no EINTEGRITY; npm printed:"; cat "$work/ci.out"; false; }
+exit=1
+npm error code EINTEGRITY
+npm error sha512-stQIc/8A+I8RodmgWoK3C5CbAYwav6Pslzaszm2xFfPKiIwmZqC+zdv8jmbvHnZCpZRKq6UXE9qbYUUoVc6nqA== integrity checksum failed when using sha512: wanted sha512-stQIc/8A+I8RodmgWoK3C5CbAYwav6Pslza
+ls: cannot access 'node_modules': No such file or directory
+
+## part 7: Renovate in local mode, with a cooldown and an auto-merge policy
+## step 33: pull the pinned Renovate image and check the repository policy with its validator
+$ docker pull --quiet "$RENOVATE_IMAGE" | sed 's/.*@/pulled image @/'
+renovate_img renovate --version
+LL=info fails renovate_img renovate-config-validator --strict
+pulled image @sha256:9806d1b444f2b0b57d7c3b882d453b99c7494db07689c2e1abed8e6ae502b271
+44.263.5
+ INFO: Validating renovate.json
+ INFO: Validating /cfg/global.json
+ INFO: Config validated successfully against 2 file(s)
+exit=0
+
+## step 34: deliberate: the validator on a policy with a misspelt option
+$ mkdir -p "$ren/bad" && sed 's/"minimumReleaseAge": "7 days"/"minimumReleaseAg": "7 days"/' "$ren/repo/renovate.json" >"$ren/bad/renovate.json" && chmod -R a+rX "$ren/bad"
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp --cap-drop ALL --security-opt no-new-privileges -v "$ren/bad:/bad:ro" -w /bad "$RENOVATE_IMAGE" renovate-config-validator --strict 2>&1 | grep -v '^\s*$' | cut -c1-160 | sed -n '1,12p'
+ INFO: Validating renovate.json
+ERROR: Found errors in configuration
+       "file": "renovate.json",
+       "errors": [
+         {
+           "topic": "Configuration Error",
+           "message": "Invalid configuration option: minimumReleaseAg"
+         }
+       ]
+
+## step 35: Renovate in local mode on the example files, with the policy: what each manager found
+$ renovate_img renovate --platform=local --report-type=file --report-path=/out/policy.json >"$ren/out/policy.log" 2>&1; echo "renovate exit=$?"
+jq -r '.repositories.local.packageFiles | to_entries[] | "\(.key)\t\(.value | length) file(s)\t\([.value[].deps | length] | add) dependencies"' "$ren/out/policy.json" | sort
+renovate exit=0
+argocd  1 file(s)   1 dependencies
+dockerfile  9 file(s)   25 dependencies
+helmv3  1 file(s)   1 dependencies
+kustomize   6 file(s)   19 dependencies
+terraform   2 file(s)   6 dependencies
+
+## step 36: the updates it found, with the cooldown: (held) means the release is younger than the policy allows
+$ updates "$ren/out/policy.json" | grep -Ev '^dockerfile[[:space:]]+bookstore/(ml|ci)/'
+argocd  fixture/argocd/cert-manager.yaml    cert-manager    v1.14.0 minor v1.21.3 9ec67938b2981d8b333
+dockerfile  bookstore/app/catalog/Dockerfile    docker/dockerfile   1   digest 1 sha256:572cebbc2b15
+dockerfile  bookstore/app/catalog/Dockerfile    gcr.io/distroless/static    nonroot digest nonroot sha256:8ce6dd87e982 (held)
+dockerfile  bookstore/app/catalog/Dockerfile    golang  1.26.10-alpine  minor 1.27.5 sha256:373193bcdbf0 (held), digest 1.26.10-alpine sha256:87c65a688975 (held)
+dockerfile  bookstore/app/orders/Dockerfile docker/dockerfile   1   pinDigest 1 sha256:572cebbc2b15
+dockerfile  bookstore/app/orders/Dockerfile gcr.io/distroless/static    nonroot pinDigest nonroot sha256:8ce6dd87e982
+dockerfile  bookstore/app/orders/Dockerfile golang  1.26.10-alpine  minor 1.27.5 sha256:373193bcdbf0 (held), pinDigest 1.26.10-alpine sha256:87c65a688975 (held)
+dockerfile  bookstore/app/payments-worker/Dockerfile    docker/dockerfile   1   pinDigest 1 sha256:572cebbc2b15
+dockerfile  bookstore/app/payments-worker/Dockerfile    gcr.io/distroless/static    nonroot pinDigest nonroot sha256:8ce6dd87e982
+dockerfile  bookstore/app/payments-worker/Dockerfile    golang  1.26.10-alpine  minor 1.27.5 sha256:373193bcdbf0 (held), pinDigest 1.26.10-alpine sha256:87c65a688975 (held)
+dockerfile  bookstore/app/storefront/Dockerfile docker/dockerfile   1   pinDigest 1 sha256:572cebbc2b15
+dockerfile  bookstore/app/storefront/Dockerfile nginx   1.30-alpine minor 1.31 sha256:15306c4d7466 (held), digest 1.30-alpine sha256:f0727776f940 (held)
+dockerfile  bookstore/operator/Dockerfile   docker/dockerfile   1   digest 1 sha256:572cebbc2b15
+dockerfile  bookstore/operator/Dockerfile   gcr.io/distroless/static    nonroot digest nonroot sha256:8ce6dd87e982 (held)
+dockerfile  bookstore/operator/Dockerfile   golang  1.26.10-alpine  minor 1.27.5 sha256:373193bcdbf0 (held), digest 1.26.10-alpine sha256:87c65a688975 (held)
+helmv3  fixture/helm/Chart.yaml cert-manager    v1.14.0 minor v1.21.3 9ec67938b2981d8b333
+kustomize   bookstore/ml/train/operators/training-operator/kustomization.yaml   ghcr.io/kubeflow/training-v1/training-operator  -   digest - sha256:ab3585175457 (held)
+terraform   bookstore/policy/terraform/main.tf  kubernetes  3.4.0   minor 3.6.0
+terraform   gke/terraform/versions.tf   google  ~> 6.0  major 8.10.0
+
+## step 37: the anchor, examples/bookstore/ci/dependabot.yml: the directories it lists against what Renovate found
+$ dep="$REPO/full-guide/examples/bookstore/ci/dependabot.yml"
+listed() { awk -v want="$1" '/package-ecosystem:/ {eco=$3} /^      - \// && eco==want {print $2}' "$dep" | sort -u; }
+jq -r '.repositories.local.packageFiles.dockerfile[].packageFile | sub("^bookstore"; "") | sub("/[^/]*$"; "")' "$ren/out/policy.json" | sort -u >"$work/found-docker.txt"
+(cd "$ren/repo/bookstore" && find . -name go.mod | sed -e 's#^\.##' -e 's#/go.mod$##' | sort -u) >"$work/found-gomod.txt"
+echo "-- Dockerfiles found: $(wc -l <"$work/found-docker.txt" | tr -d ' '); directories listed for docker: $(listed docker | wc -l | tr -d ' ')"
+echo "-- found, but not in dependabot.yml for docker:"; comm -23 "$work/found-docker.txt" <(listed docker)
+echo "-- go.mod files found: $(wc -l <"$work/found-gomod.txt" | tr -d ' '); directories listed for gomod: $(listed gomod | wc -l | tr -d ' ')"
+echo "-- found, but not in dependabot.yml for gomod:"; comm -23 "$work/found-gomod.txt" <(listed gomod)
+-- Dockerfiles found: 9; directories listed for docker: 4
+-- found, but not in dependabot.yml for docker:
+/ci/fixtures/vulnerable
+/ml/serve
+/ml/tracking
+/ml/train
+/operator
+-- go.mod files found: 5; directories listed for gomod: 3
+-- found, but not in dependabot.yml for gomod:
+/ci/fixtures/vulnerable
+/operator
+
+## step 38: the same files with no cooldown, and how many updates each run holds
+$ cp "$ren/cfg/nocooldown.json" "$ren/repo/renovate.json"
+renovate_img renovate --platform=local --report-type=file --report-path=/out/nocooldown.json >"$ren/out/nocooldown.log" 2>&1; echo "renovate exit=$?"
+for r in policy nocooldown; do echo "$r: $(updates "$ren/out/$r.json" | wc -l | tr -d ' ') dependencies with an update, $(updates "$ren/out/$r.json" | grep -c '(held)') held"; done
+held_policy=$(updates "$ren/out/policy.json" | grep -c '(held)'); held_none=$(updates "$ren/out/nocooldown.json" | grep -c '(held)')
+[ "$held_policy" -gt "$held_none" ]
+renovate exit=0
+policy: 24 dependencies with an update, 12 held
+nocooldown: 24 dependencies with an update, 0 held
+
+## part 8: vetting a third-party Helm chart before adoption
+## step 39: fetch the maintainers' keyring and the chart with its provenance file, and verify the signature
+$ cd "$work/vet" && fetch_verified "https://cert-manager.io/public-keys/$CM_KEY" "$CM_KEY_SHA" "$work/vet/$CM_KEY"
+helm pull cert-manager --repo https://charts.jetstack.io --version "$CM_VERSION" --verify --keyring "$work/vet/$CM_KEY" 2>&1 | sed 's/ <.*>$//'
+ls cert-manager-*
+sha256 3c150100c94f127dc92acbc5d71dc6417cd87b726fc542ea5e15e8f98653284c  cert-manager-keyring-2021-09-20-1020CF3C033D4F35BAE1C19E1226061C665DF13E.gpg  matches the published value
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:1a67ca4de423e034a68fa1327fc093fdd926aa5d14b0a59d37721d1d8c3762c4
+cert-manager-keyring-2021-09-20-1020CF3C033D4F35BAE1C19E1226061C665DF13E.gpg
+cert-manager-v1.14.0.tgz
+cert-manager-v1.14.0.tgz.prov
+
+## step 40: deliberate: change one byte of the chart archive and verify again
+$ cd "$work/vet" && mkdir -p tampered && cp "cert-manager-$CM_VERSION.tgz" "cert-manager-$CM_VERSION.tgz.prov" tampered/ && printf 'x' >>"tampered/cert-manager-$CM_VERSION.tgz" && fails helm verify --keyring "$work/vet/$CM_KEY" "tampered/cert-manager-$CM_VERSION.tgz"
+Error: sha256 sum does not match for cert-manager-v1.14.0.tgz: "sha256:1a67ca4de423e034a68fa1327fc093fdd926aa5d14b0a59d37721d1d8c3762c4" != "sha256:d5cf0a228ed15623fbdade2a812b34ac84cb9943a80eca424f3dda4a6ed5a721"
+exit=1
+
+## step 41: render the chart and list the images it would run: each is a tag, not a digest
+$ cd "$work/vet" && helm template cm "cert-manager-$CM_VERSION.tgz" --namespace cert-manager > rendered.yaml && grep -E '^\s+image:' rendered.yaml | sed -e 's/^ *image: *//' -e 's/"//g' | sort -u | tee images.txt
+echo "images pinned by digest: $(grep -c '@sha256:' images.txt || true)"
+quay.io/jetstack/cert-manager-cainjector:v1.14.0
+quay.io/jetstack/cert-manager-controller:v1.14.0
+quay.io/jetstack/cert-manager-startupapicheck:v1.14.0
+quay.io/jetstack/cert-manager-webhook:v1.14.0
+images pinned by digest: 0
+
+## step 42: scan the rendered manifests for misconfigurations, by severity
+$ cd "$work/vet" && mkdir -p scan && cp rendered.yaml scan/ && trivy config --quiet --format json scan | jq -r '[.Results[]?.Misconfigurations[]?] | group_by(.Severity) | map("\(.[0].Severity): \(length)") | .[]'
+CRITICAL: 8
+HIGH: 2
+LOW: 24
+MEDIUM: 7
+
+## step 43: the upstream project's OpenSSF Scorecard, from the public REST API: the overall score, then every check under 10
+$ curl -fsS https://api.scorecard.dev/projects/github.com/cert-manager/cert-manager | jq -r '"score \(.score) from Scorecard \(.scorecard.version)", (.checks[] | select(.score < 10) | "  \(.name): \(.score)")'
+score 8.5 from Scorecard v5.7.0
+  Security-Policy: 9
+  Packaging: -1
+  CII-Best-Practices: 5
+  Signed-Releases: 0
+  SAST: 0
+  Branch-Protection: -1
+
+## part 9: cleanup
+## step 44: stop the lab server and remove the temporary directory
+$ kill "$SRV_PID" && echo "lab server stopped"; SRV_PID=""
+lab server stopped
+
