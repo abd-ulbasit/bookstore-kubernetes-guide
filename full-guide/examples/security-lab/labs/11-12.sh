@@ -1148,7 +1148,7 @@ pcr_sign_pending() {
       cat "$name.crt" int-workload.crt > "$name.chain"
       nb=$(iso_of "$(openssl x509 -in "$name.crt" -noout -startdate | cut -d= -f2)")
       na=$(iso_of "$(openssl x509 -in "$name.crt" -noout -enddate | cut -d= -f2)")
-      br=$(ts_after "${PCR_REFRESH_IN:-90}" +%Y-%m-%dT%H:%M:%SZ)
+      br=$(ts_after "${PCR_REFRESH_IN:-660}" +%Y-%m-%dT%H:%M:%SZ)
       chain_json=$(jq -nc --rawfile chain "$name.chain" --arg nb "$nb" --arg na "$na" --arg br "$br" --arg t "$now_s" '{certificateChain:$chain,notBefore:$nb,notAfter:$na,beginRefreshAt:$br,conditions:[{type:"Issued",status:"True",reason:"Issued",message:"issued by the p11-12 signer",lastTransitionTime:$t}]}')
       pcr_status "$json" "$chain_json"
     fi
@@ -1188,7 +1188,10 @@ CMD
 S1=$(openssl x509 -in payments-chain.pem -noout -serial 2>/dev/null)
 echo '## step 4: the kubelet files a second request when beginRefreshAt passes, and the file in the Pod changes'
 S2=
-for i in $(seq 1 24); do
+# The kube-apiserver rejects a beginRefreshAt that is less than 10 minutes
+# after notBefore, so the signer asks for a refresh after 11 minutes and this
+# step waits for it (up to about 17 minutes).
+for i in $(seq 1 100); do
   kubectl exec payments -n "$NS_PKI" -c app -- cat /var/run/identity/credentialbundle.pem 2>/dev/null | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' > payments-chain2.pem
   S2=$(openssl x509 -in payments-chain2.pem -noout -serial 2>/dev/null)
   [ -n "$S2" ] && [ "$S2" != "$S1" ] && break
