@@ -1,11 +1,11 @@
 # Runner recording for 18-devsecops-practice/01-threat-modelling-as-a-method.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48635785718 (attempt 1)
-# Commit: 6d2af3559a5bf60ae89ff3996cab216082482074
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48636508822 (attempt 1)
+# Commit: cec400cee6400821bf31c48cdfb3818ca72dc273
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/18-01.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -50,14 +50,18 @@ data flow        5  Post or read a review; Route /api/reviews; Insert and select
 trust boundary   3  Internet; Namespace bookstore; Namespace reviews-data
 data classified: 2
 
-## step 5: the same model emits the diagram as Graphviz source, ready for dot
+## step 5: check what the JSON dump holds before building a diff on it: the model sets HTTPS and port 443 on the first flow
+$ python -c "import json; f = json.load(open('reviews.json'))['flows'][0]; print({k: f[k] for k in ('name', 'protocol', 'dstPort')})"
+{'name': 'Post or read a review', 'protocol': '', 'dstPort': -1}
+
+## step 6: the same model emits the diagram as Graphviz source, ready for dot
 $ python reviews.py --dfd | grep -c 'subgraph cluster_boundary'
 3
 
 $ python reviews.py --dfd | grep -c -e '->'
 5
 
-## step 6: STRIDE per element and per interaction, counted on this diagram
+## step 7: STRIDE per element and per interaction, counted on this diagram
 $ python stride_report.py reviews.json
 element type     count  letters      questions
 external entity      2  S R                  4
@@ -72,7 +76,7 @@ STRIDE per interaction visits 5 (origin, destination, flow) interactions:
   reviews-api -> orders: Did this reader buy the book?
   Moderator -> Gateway: Hide or restore a review
 
-## step 7: rank the findings by likelihood x severity; unrated ones are listed, not guessed
+## step 8: rank the findings by likelihood x severity; unrated ones are listed, not guessed
 $ python rank_findings.py reviews.json
 findings: 171, rated: 147, unrated: 24
 rated findings by score (likelihood 1..3 x severity 1..5): 15: 17, 12: 37, 9: 9, 8: 17, 6: 46, 5: 3, 4: 5, 3: 9, 2: 4
@@ -96,7 +100,7 @@ findings scoring 12 or more, by element:
    1  Route /api/reviews
    1  reviews-db
 
-## step 8: assert seven controls on reviews-api and run the model again
+## step 9: assert seven controls on reviews-api and run the model again
 $ cat reviews_controls.py
 api.controls.validatesInput = True
 api.controls.sanitizesInput = True
@@ -113,7 +117,7 @@ reviews.json               findings: 171, on reviews-api:  44
 reviews_controlled.json    findings: 146, on reviews-api:  19
 
 ## part 2: an attack tree for "read the payment credentials"
-## step 9: the tree, the paths it holds, and the order in which controls close them
+## step 10: the tree, the paths it holds, and the order in which controls close them
 $ python attack_tree.py
 OR  read the payment provider credentials (A3)
   AND through the API server
@@ -159,7 +163,7 @@ what is left once every control above is in place:
   L4 AND L6
 
 ## part 3: CVSS v4.0, base versus environmental
-## step 10: cross-check the library against FIRST, then score one flaw for two environments
+## step 11: cross-check the library against FIRST, then score one flaw for two environments
 $ python score_cvss.py
 cross-check against FIRST's published examples:
   CVE-2023-3089 base                 library 8.3  FIRST 8.3  match
@@ -172,7 +176,7 @@ one flaw, three scores:
    7.3 High     CVSS-BE a lab database: no data, no one waits on it
 
 ## part 4: the Bookstore model as code, diffed against THREAT-MODEL.md
-## step 11: the model and THREAT-MODEL.md agree on the assets, the CIA tags and the trust boundaries
+## step 12: the model and THREAT-MODEL.md agree on the assets, the CIA tags and the trust boundaries
 $ python threat-model/bookstore.py --json ../bookstore.json
 
 $ python threat-model/check_model.py THREAT-MODEL.md ../bookstore.json; echo "exit=$?"
@@ -181,7 +185,7 @@ trust boundaries: 10 in THREAT-MODEL.md, 10 in the model
 model and document agree
 exit=0
 
-## step 12: deliberate: add asset A9 and boundary TB11 to the document only, as a pull request that forgot the model would
+## step 13: deliberate: add asset A9 and boundary TB11 to the document only, as a pull request that forgot the model would
 $ awk '{print} /^\| A8 \|/ {print "| A9 | Review text and reviewer identity | Postgres in reviews-data |"} /^\| TB10 \|/ {print "| TB11 | Gateway to the reviews-api Pod | R1 |"}' THREAT-MODEL.md > ../THREAT-MODEL.drifted.md
 
 $ python threat-model/check_model.py ../THREAT-MODEL.drifted.md ../bookstore.json; echo "exit=$?"
@@ -193,12 +197,12 @@ DRIFT: TB11 is only in THREAT-MODEL.md
 exit=1
 
 ## part 4b: the stale-model check, fired by a git diff
-## step 13: a change that touches no trigger file passes
+## step 14: a change that touches no trigger file passes
 $ bash threat-model/stale_check.sh base docs; echo "exit=$?"
 no trigger fired
 exit=0
 
-## step 14: deliberate: the identity and Service change, with the model left alone
+## step 15: deliberate: the identity and Service change, with the model left alone
 $ bash threat-model/stale_check.sh base pr-no-model; echo "exit=$?"
 trigger fired: an entry point
   raw-manifests/40-services.yaml
@@ -207,7 +211,7 @@ trigger fired: an identity
 STALE: a trigger fired and the model did not change
 exit=1
 
-## step 15: the same change with the model reread and the review date moved
+## step 16: the same change with the model reread and the review date moved
 $ bash threat-model/stale_check.sh base with-model; echo "exit=$?"
 trigger fired: an entry point
   raw-manifests/40-services.yaml
@@ -216,7 +220,7 @@ trigger fired: an identity
 the model changed in the same diff
 exit=0
 
-## step 16: pytm --stale_days on a fresh clone of the repository that holds the changed file
+## step 17: pytm --stale_days on a fresh clone of the repository that holds the changed file
 $ python stale_demo.py --stale_days 1; echo "exit=$?"
 Checking for code 1 days older than this model.
 Model script stale_demo.py is only 1 days newer than source code file raw-manifests/05-serviceaccounts-rbac.yaml
