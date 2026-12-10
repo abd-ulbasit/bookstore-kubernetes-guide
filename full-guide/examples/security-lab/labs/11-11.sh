@@ -46,7 +46,7 @@ have_cluster=0
 cleanup() {
   if [ "$have_cluster" = 1 ]; then
     echo '## cleanup: remove what this run created'
-    kubectl -n p11-11-eso-app delete pushsecret,externalsecret,secretstore --all --wait=true --timeout=60s >/dev/null 2>&1
+    for k in pushsecret externalsecret secretstore; do kubectl -n p11-11-eso-app delete $k --all --wait=true --timeout=60s >/dev/null 2>&1; done
     kubectl -n p11-11-eso-app delete passwords.generators.external-secrets.io --all --timeout=30s >/dev/null 2>&1
     for r in "sealed-secrets-controller p11-11-sealed-ctl" "external-secrets p11-11-eso" "vault-csi p11-11-csi" "csi-driver p11-11-csi" "vault p11-11-vault"; do
       set -- $r
@@ -55,6 +55,7 @@ cleanup() {
     kubectl delete ns $ALL_NS --ignore-not-found --wait=false >/dev/null 2>&1
     kubectl delete crd sealedsecrets.bitnami.com secretproviderclasses.secrets-store.csi.x-k8s.io secretproviderclasspodstatuses.secrets-store.csi.x-k8s.io --ignore-not-found >/dev/null 2>&1
     kubectl delete csidriver secrets-store.csi.k8s.io --ignore-not-found >/dev/null 2>&1
+    until_ok 90 "! kubectl get crd -o name | grep -qE 'external-secrets.io|bitnami.com|secrets-store.csi'"
     echo "cluster-scoped objects of the four charts left behind:"
     kubectl get crd,clusterrole,clusterrolebinding,csidriver -o name 2>/dev/null | grep -E 'sealedsecret|sealed-secrets|secretprovider|secrets-store|vault-csi|external-secrets|externalsecret|pushsecret|generators.external'; echo "(end of list)"
   fi
@@ -675,6 +676,13 @@ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv get -field
 kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv metadata get secret/bookstore/pushed | grep -E '^current_version'
 CMD
 
+echo '## step 25b: deleting the PushSecret with deletionPolicy Delete removes what it wrote'
+run <<'CMD'
+kubectl -n p11-11-eso-app delete pushsecret bookstore-session --wait=true --timeout=60s
+sleep 3
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv get secret/bookstore/pushed 2>&1 | grep -E 'No value|deletion_time|version' | head -3
+CMD
+
 # ---------------------------------------------------------------------------
 echo '## part 5: the Secrets Store CSI driver with the Vault provider'
 cat >csi-ns.yaml <<'YAML'
@@ -831,11 +839,22 @@ kubectl -n p11-11-csi-sync wait --for=condition=Ready pod/catalog --timeout=180s
 
 echo '## step 32: rotate the value in Vault; the mount and the synced Secret follow, the environment variable does not'
 run <<'CMD'
+t0=$SECONDS
 kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv put secret/bookstore/db POSTGRES_USER=bookstore POSTGRES_PASSWORD="$NEWPW" POSTGRES_DB=bookstore | grep -E '^version'
 until_ok 240 "kubectl -n p11-11-csi-sync exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD | grep -q $NEWPW"
+echo "CSI: the mounted file changed after $((SECONDS - t0)) seconds or fewer (poll interval 15s)"
 echo "file now:   $(kubectl -n p11-11-csi-sync exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD)"
 echo "Secret now: $(kubectl -n p11-11-csi-sync get secret bookstore-db -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)"
 echo "env at start: $(kubectl -n p11-11-csi-sync exec catalog -- sh -c 'echo $POSTGRES_PASSWORD_AT_START')"
+CMD
+
+echo '## step 32b: the ESO path, same rotation: the Secret follows at its refresh interval, the mounted file a little later'
+run <<'CMD'
+until_ok 120 "kubectl -n p11-11-eso-app get secret bookstore-db -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d | grep -q $NEWPW"
+echo "ESO: the Secret changed after $((SECONDS - t0)) seconds or fewer (refreshInterval 15s)"
+until_ok 240 "kubectl -n p11-11-eso-app exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD | grep -q $NEWPW"
+echo "ESO: the file in the Pod that mounts the Secret changed after $((SECONDS - t0)) seconds or fewer"
+kubectl -n p11-11-eso-app exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD; echo
 CMD
 
 # ---------------------------------------------------------------------------
