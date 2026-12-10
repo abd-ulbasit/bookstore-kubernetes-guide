@@ -182,12 +182,13 @@ function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let n = 0;
+    let over = false;
     req.on('data', (c) => {
       n += c.length;
-      if (limit && n > limit) { reject(Object.assign(new Error('too large'), { code: 413 })); req.destroy(); return; }
+      if (limit && n > limit) { over = true; return; } // keep nothing past the cap
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString()));
+    req.on('end', () => (over ? reject(Object.assign(new Error('too large'), { code: 413 })) : resolve(Buffer.concat(chunks).toString())));
     req.on('error', reject);
   });
 }
@@ -289,6 +290,8 @@ http.createServer((req, res) => {
     if (!res.headersSent) send(res, 500, { error: 'internal error' }); else res.end();
   });
 }).listen(Number(process.env.PORT) || 8080, '0.0.0.0', () => console.log(JSON.stringify({ started: MODE, auth: AUTH })));
+
+process.on('uncaughtException', (e) => console.log(JSON.stringify({ uncaught: String(e.message) })));
 SERVERJS
 
 cat >app/openapi.json <<'OPENAPIJSON'
@@ -845,7 +848,7 @@ sed -n '/^Failures:/,/^Seed:/p' st-weak.txt
 CMD
 echo '## step 30: the object-level failure, as Schemathesis reports it'
 run <<'CMD'
-grep -A6 'ST402 Object-level' st-weak.txt | head -12
+grep -m1 -A5 '^- ST402' st-weak.txt
 CMD
 echo '## step 31: the same run against the fixed build'
 run <<'CMD'
@@ -911,37 +914,54 @@ YAML
 mkdir -p zap-out
 zap_plan unauthenticated ""
 zap_plan authenticated "$ALICE"
+# ZAP attacks what it is pointed at, so it is pointed only at a local port-forward.
+zap_guard() {
+  case "$1" in
+    http://127.0.0.1:*) echo "ok: $1 is a local port-forward to the lab" ;;
+    *) echo "refused: $1 is not a local port-forward to the lab"; return 1 ;;
+  esac
+}
+zap_alerts() { # NAME
+  jq -r '.site[]?.alerts[]? | "\(.riskdesc) | \(.name) | \(.count)"' "zap-out/$1.json" | sort
+  echo "alerts: $(jq '[.site[]?.alerts[]?] | length' "zap-out/$1.json")"
+}
 zap_run() { # NAME
+  zap_guard "$WEAK" >/dev/null || return 1
   kubectl -n "$NS" logs deploy/api-weak >before.log 2>/dev/null
   timeout 900 "./ZAP_${ZAP_VERSION}/zap.sh" -cmd -silent -dir "$work/zap-home-$1" -autorun "$work/plan-$1.yaml" >"zap-$1.log" 2>&1
   echo "zap exit=$?"
   kubectl -n "$NS" logs deploy/api-weak >after.log 2>/dev/null
   tail -n +$(( $(wc -l <before.log) + 1 )) after.log | grep '"s":' | jq -r '.s' | sort | uniq -c | awk '{printf "%s x %s\n", $1, $2}'
 }
-echo '## step 32: the plan for the unauthenticated scan'
+echo '## step 32: the guard in front of every scan, and a target it refuses (deliberate)'
+run <<'CMD'
+zap_guard $WEAK
+zap_guard http://app.example.com
+CMD
+echo '## step 33: the plan for the unauthenticated scan'
 run <<'CMD'
 sed "s#$work#<work>#" plan-unauthenticated.yaml
 CMD
-echo '## step 33: the authenticated plan differs by one job, a replacer that adds the Authorization header'
+echo '## step 34: the authenticated plan differs by one job, a replacer that adds the Authorization header'
 run <<'CMD'
 diff plan-unauthenticated.yaml plan-authenticated.yaml | sed "s/Bearer [A-Za-z0-9._-]*/Bearer <alice's token>/"
 CMD
-echo '## step 34: deliberate: an active scan of the weak build with no credentials. Status codes the service answered:'
+echo '## step 35: deliberate: an active scan of the weak build with no credentials. Status codes the service answered:'
 run <<'CMD'
 zap_run unauthenticated
-jq -r '.site[]?.alerts[]? | "\(.riskdesc) | \(.name) | \(.count)"' zap-out/unauthenticated.json | sort
+zap_alerts unauthenticated
 CMD
-echo '## step 35: deliberate: the same scan with alice'"'"'s token. Status codes the service answered:'
+echo '## step 36: deliberate: the same scan with alice'"'"'s token. Status codes the service answered:'
 run <<'CMD'
 zap_run authenticated
-jq -r '.site[]?.alerts[]? | "\(.riskdesc) | \(.name) | \(.count)"' zap-out/authenticated.json | sort
+zap_alerts authenticated
 CMD
-echo '## step 36: does either report name an authorization flaw? (BOLA, BFLA and mass assignment were all live)'
+echo '## step 37: does either report name an authorization flaw? (BOLA, BFLA and mass assignment were all live)'
 run <<'CMD'
 jq -r '.site[]?.alerts[]? | .name' zap-out/authenticated.json | grep -i -c -E 'authoriz|access control|IDOR|privilege|mass assign'
 CMD
 
-echo '## step 37: clean up'
+echo '## step 38: clean up'
 run <<'CMD'
 kubectl delete ns p18-07-api --ignore-not-found --wait=false
 CMD
