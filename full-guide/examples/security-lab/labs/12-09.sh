@@ -70,7 +70,7 @@ REPO=HuggingFaceTB/SmolLM2-135M-Instruct
 REV=12fd25f77366fa6b3b4b768ec3050bf629380bac
 PYBASE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 VLLM=vllm/vllm-openai-cpu@sha256:5af55dea0e78377c16e1c54d328e6a39134d62ea6c88374fd6bebe2918977a35
-NGINX=nginxinc/nginx-unprivileged@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+NGINX=nginx/nginx-unprivileged@sha256:0f745d7ec5cb09d75655840bbb697623f07feff3a35c5d9125c2275639c5bf55
 TOOLS=p12-09-tools:lab
 LLM=p12-09-llm
 CLI=p12-09-client
@@ -248,7 +248,7 @@ bom = {
                                            "modelArchitecture": cfg["architectures"][0]}}},
         {"type": "container", "bom-ref": "runtime", "name": "vllm/vllm-openai-cpu", "version": "v0.35.0-x86_64",
          "hashes": [{"alg": "SHA-256", "content": vllm_digest}]},
-        {"type": "container", "bom-ref": "gateway", "name": "nginxinc/nginx-unprivileged", "version": "1.31.7-alpine",
+        {"type": "container", "bom-ref": "gateway", "name": "nginx/nginx-unprivileged", "version": "1.31.11-alpine",
          "hashes": [{"alg": "SHA-256", "content": nginx_digest}]},
     ],
     "dependencies": [{"ref": "llm-serving", "dependsOn": ["model", "runtime", "gateway"]}],
@@ -852,7 +852,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nginx
-          image: $NGINX # 1.31.7-alpine
+          image: $NGINX # 1.31.11-alpine
           command: ["nginx", "-c", "/etc/nginx/nginx.conf", "-g", "daemon off;"]
           ports:
             - {containerPort: 8080}
