@@ -146,3 +146,23 @@ condition = "AND"
 paths = ['''^full-guide/examples/security-lab/evidence/05-07\.txt$''']
 regexTarget = "line"
 regexes = ['''(?m)^\$ kubectl api-resources --api-group=wgpolicyk8s\.io$''']
+
+[[allowlists]]
+description = """18.05 vets cert-manager's Helm chart. The lab pins the SHA-256 of \
+cert-manager's published public keyring (CM_KEY_SHA) and prints the fingerprint \
+of that public key from `helm verify` (`Using Key With Fingerprint:`), in the \
+lab script, its transcript and the chapter. Both are public identifiers of a \
+public key; neither authenticates anything. Pinned to the rule, the three \
+files and the two exact line shapes."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/examples/security-lab/labs/18-05\.sh$''',
+  '''^full-guide/examples/security-lab/evidence/18-05\.txt$''',
+  '''^full-guide/18-devsecops-practice/05-dependency-attacks-and-update-automation\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^CM_KEY_SHA=3c150100c94f127dc92acbc5d71dc6417cd87b726fc542ea5e15e8f98653284c$''',
+  '''(?m)^Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E$''',
+]
