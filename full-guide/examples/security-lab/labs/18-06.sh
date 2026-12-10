@@ -66,6 +66,8 @@ CLUSTER=${ctx#kind-}
 NS=p18-06-lab
 
 work=$(mktemp -d) && cd "$work" || exit 1
+# Docker would create a missing bind-mount source as root, so make it first.
+mkdir -p app
 LASTF="$work/last.out"
 PIDS=""
 cleanup() {
@@ -365,7 +367,7 @@ func main() {
 		io.Copy(w, resp.Body)
 	})
 
-	// No timeouts (CWE-400).
+	// No timeouts (gosec G114).
 	http.ListenAndServe(*addr, nil)
 }
 GOSRC
@@ -624,7 +626,7 @@ CMD
 expect 'the entity is not expanded' 'invalid character entity &x;'
 
 echo '## step 8: the rules and tests, written before the scan'
-cat >app/appsec.yaml <<'RULES'
+cat >appsec.yaml <<'RULES'
 rules:
   - id: appsec-sql-injection
     languages: [go]
@@ -740,7 +742,7 @@ rules:
       owasp: "A08:2025 Software or Data Integrity Failures"
     pattern: joblib.load(...)
 RULES
-cat >app/tests/appsec.go <<'GOSRC'
+cat >tests/appsec.go <<'GOSRC'
 package tests
 
 import (
@@ -810,7 +812,7 @@ func tlsCases() {
 	_ = &tls.Config{MinVersion: tls.VersionTLS12}
 }
 GOSRC
-cat >app/tests/appsec.py <<'PYSRC'
+cat >tests/appsec.py <<'PYSRC'
 import joblib
 
 
