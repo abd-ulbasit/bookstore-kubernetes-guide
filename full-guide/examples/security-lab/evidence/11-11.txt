@@ -1,0 +1,669 @@
+# Runner recording for 11-advanced-production-patterns/11-secret-delivery-patterns.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48671970963 (attempt 1)
+# Commit: 4c26dd7485b2adeb70e5ce53db642493e02ada2e
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-11.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 0: tools and charts, each checked against its published SHA-256
+## step 1: download the tools at pinned releases
+sha256 ok  e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b  sops
+sha256 ok  63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tgz
+sha256 ok  666b5db6788ad1dedb56e2d97064e1cc3779aa77bbd6f4b56b62beeb1941ed79  kubeseal.tgz
+sha256 ok  9641e03a301bf2fc4b98d0e837a0351e1ca443ecd7a68b25e6af2149fbb2ef30  ksops.tgz
+sha256 ok  cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61  kustomize.tgz
+
+$ sops --version 2>&1 | head -1; age --version; kubeseal --version; kustomize version; helm version --short
+sops 3.13.3 (latest)
+v1.4.0
+kubeseal version: 0.41.2
+v5.8.3
+v3.22.1+gd6c1a0e
+
+## step 2: pull the four charts at pinned versions
+sha256 ok  1ed23bb224652aa6c8477979d4bddccd207205b27b12b120f62f360890c80606  sealed-secrets-2.22.0.tgz
+sha256 ok  df4c37fac32496892ff1e1d6fd7954d3a402cc7b1b2b4c2226af11b8a57564c4  vault-0.34.1.tgz
+sha256 ok  edd883f72bc915ca37c0cf0ca303de47ec15a13b281dd80282a2be271d322738  secrets-store-csi-driver-1.6.2.tgz
+sha256 ok  4b584136b7311c0af8c8719d377cc5b1a7ef12c2de18f1fdb30614eab75bdeb3  external-secrets-2.12.0.tgz
+
+## part 0b: the cluster
+## step 3: no p11-11 namespace from an earlier run is left
+none left
+
+## part 1: SOPS with an age key, delivered by KSOPS
+## step 4: an age key pair. The private key stays in this directory and is never printed
+$ age-keygen -o age.key 2>&1 | cut -c1-24
+printf 'recipient prefix: %s, length %s\n' "$(age-keygen -y age.key | cut -c1-8)" "$(age-keygen -y age.key | wc -c | tr -d ' ')"
+grep -c '^AGE-SECRET-KEY' age.key
+Public key: age1pq1wuvpl
+recipient prefix: age1pq1w, length 1960
+1
+
+## step 5: encrypt the values, leave the keys and metadata readable
+$ cut -c1-60 .sops.yaml | sed 's/age1pq1[a-z0-9]*/age1pq1.../'
+sops encrypt secret.yaml > secret.enc.yaml
+grep -c "$SENT" secret.enc.yaml
+grep -E '^(apiVersion|kind|type|stringData|    name|    namespace|    POSTGRES_[A-Z]+):|^sops:|^    (encrypted_regex|mac|version):' secret.enc.yaml | cut -c1-72
+creation_rules:
+  - path_regex: secret.*\.yaml$
+    encrypted_regex: '^(data|stringData)$'
+    age: age1pq1...
+0
+apiVersion: v1
+kind: Secret
+    name: bookstore-db
+    namespace: p11-11-sops
+type: Opaque
+stringData:
+    POSTGRES_USER: ENC[AES256_GCM,data:JyO87ZcyzCJk,iv:RmxoYSAyKnof6ixN5
+    POSTGRES_PASSWORD: ENC[AES256_GCM,data:bKfQltfsdhCBZSBlWSI9C4GhTQ==,
+    POSTGRES_DB: ENC[AES256_GCM,data:m4RaKA6GV6Ta,iv:/AEiZz2cbJWK3b34p6j
+sops:
+    encrypted_regex: ^(data|stringData)$
+    mac: ENC[AES256_GCM,data:sQshrS7n+4KW87rI82hYozbPYbyPAGtyKg/5IQd3EDe
+    version: 3.13.3
+
+## step 6: KSOPS decrypts inside kustomize build, in CI memory; the cluster gets a plain Secret
+$ kustomize build --enable-alpha-plugins --enable-exec . | grep -E '^(kind|  name|  namespace)|POSTGRES_PASSWORD'
+kind: Secret
+  name: bookstore-db
+  namespace: p11-11-sops
+  POSTGRES_PASSWORD: lab-sentinel-7f3a91
+
+## step 7 (deliberate failure): a job without the private key cannot build the manifests
+$ SOPS_AGE_KEY_FILE=/dev/null kustomize build --enable-alpha-plugins --enable-exec . 2>&1 | head -3 | cut -c1-200
+failed to evaluate function: error decrypting file "./secret.enc.yaml" from manifest.Files: trouble decrypting file: Error getting data key: 0 successful groups required, got 0unable to generate manif
+Error: couldn't execute function: exit status 1
+
+## step 8: apply the built Secret and read it from a Pod
+$ kustomize build --enable-alpha-plugins --enable-exec . | kubectl apply -f -
+secret/bookstore-db created
+
+$ kubectl apply -f catalog.yaml && kubectl -n p11-11-sops wait --for=condition=Ready pod/catalog --timeout=120s
+serviceaccount/catalog created
+pod/catalog created
+pod/catalog condition met
+
+$ kubectl -n p11-11-sops exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD
+lab-sentinel-7f3a91
+## step 9: add a second recipient, then remove it: what removal does and does not do
+$ sops updatekeys -y secret.enc.yaml >/dev/null 2>&1; echo "updatekeys exit=$?"
+grep -c 'recipient:' secret.enc.yaml
+cp secret.enc.yaml secret.with-two.enc.yaml
+SOPS_AGE_KEY_FILE="$work/age2.key" sops decrypt --extract '["stringData"]["POSTGRES_PASSWORD"]' secret.enc.yaml
+updatekeys exit=0
+2
+lab-sentinel-7f3a91
+$ sops updatekeys -y secret.enc.yaml >/dev/null 2>&1; echo "updatekeys exit=$?"
+grep -c 'recipient:' secret.enc.yaml
+updatekeys exit=0
+1
+
+## step 10 (deliberate failure): the removed recipient against the new file
+$ SOPS_AGE_KEY_FILE="$work/age2.key" sops decrypt --extract '["stringData"]["POSTGRES_PASSWORD"]' secret.enc.yaml 2>&1 | head -2 | cut -c1-160
+Failed to get the data key required to decrypt the SOPS file.
+
+
+## step 11: the removed recipient against the copy that was already committed
+$ SOPS_AGE_KEY_FILE="$work/age2.key" sops decrypt --extract '["stringData"]["POSTGRES_PASSWORD"]' secret.with-two.enc.yaml
+lab-sentinel-7f3a91
+## step 11b: removing a recipient keeps the data key; rotating the data key changes every encrypted value
+$ diff <(grep POSTGRES_PASSWORD secret.with-two.enc.yaml) <(grep POSTGRES_PASSWORD secret.enc.yaml) >/dev/null && echo 'password line after removal: identical to the committed copy'
+sops rotate -i secret.enc.yaml; echo "rotate exit=$?"
+diff <(grep POSTGRES_PASSWORD secret.with-two.enc.yaml) <(grep POSTGRES_PASSWORD secret.enc.yaml) >/dev/null || echo 'password line after rotate: differs from the committed copy'
+password line after removal: identical to the committed copy
+rotate exit=0
+password line after rotate: differs from the committed copy
+
+## part 2: Sealed Secrets, and the loss of the controller key
+## step 12: install the controller from the verified chart, image pinned by digest
+$ helm install sealed-secrets-controller charts/sealed-secrets-2.22.0.tgz -n p11-11-sealed-ctl \
+  --set-string fullnameOverride=sealed-secrets-controller \
+  --set image.tag='0.41.2@sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b' --wait --timeout 240s | head -6
+NAME: sealed-secrets-controller
+LAST DEPLOYED: Thu Dec 10 23:25:27 2026
+NAMESPACE: p11-11-sealed-ctl
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+
+$ kubectl -n p11-11-sealed-ctl get pods
+kubectl -n p11-11-sealed-ctl get secret -l sealedsecrets.bitnami.com/sealed-secrets-key --no-headers | wc -l | tr -d ' '
+NAME                                        READY   STATUS    RESTARTS   AGE
+sealed-secrets-controller-c7dd95fc4-7pgx9   1/1     Running   0          4s
+1
+
+## step 13: seal the Secret offline with the controller public certificate
+$ kubeseal --controller-name sealed-secrets-controller --controller-namespace p11-11-sealed-ctl --fetch-cert > pub.pem; echo "cert exit=$?"
+head -1 pub.pem
+kubectl create secret generic bookstore-db -n p11-11-sealed --dry-run=client -o yaml \
+  --from-literal=POSTGRES_USER=bookstore --from-literal=POSTGRES_PASSWORD="$SENT" --from-literal=POSTGRES_DB=bookstore \
+  | kubeseal --cert pub.pem --format yaml > sealed.yaml
+grep -c "$SENT" sealed.yaml
+grep -E '^(apiVersion|kind):|^  name:|^  namespace:|^    (POSTGRES_[A-Z]+):' sealed.yaml | cut -c1-72
+cert exit=0
+-----BEGIN CERTIFICATE-----
+0
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+  name: bookstore-db
+  namespace: p11-11-sealed
+    POSTGRES_DB: AgCHBptvh3Ue1Ns8gTbbYEvdPbrUwmWeGsZ5CP5zfpiwYM5HIsDXJt2
+    POSTGRES_PASSWORD: AgC4I2Lv3yG/uJ1zbfCnpu0fX/vtTEWR7zUe1yn43Ds0P8Lin
+    POSTGRES_USER: AgA2Arp005Hy9lcL1CLmqpCxn9Q4wi/RUP6RQUfVeXsfljRPjAmJt
+
+## step 14: apply the SealedSecret; the controller makes the Secret
+$ kubectl apply -f sealed.yaml
+until_ok 60 "kubectl -n p11-11-sealed get secret bookstore-db"
+kubectl -n p11-11-sealed get sealedsecret,secret
+sealedsecret.bitnami.com/bookstore-db created
+NAME                                    STATUS   SYNCED   AGE
+sealedsecret.bitnami.com/bookstore-db            True     1s
+
+NAME                  TYPE     DATA   AGE
+secret/bookstore-db   Opaque   3      1s
+
+$ kubectl apply -f catalog-sealed.yaml && kubectl -n p11-11-sealed wait --for=condition=Ready pod/catalog --timeout=120s
+kubectl -n p11-11-sealed exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD
+serviceaccount/catalog created
+pod/catalog created
+pod/catalog condition met
+lab-sentinel-7f3a91
+## step 15 (deliberate failure): the strict scope binds name and namespace, so a renamed copy does not unseal
+$ kubectl apply -f sealed-renamed.yaml
+sleep 8
+kubectl -n p11-11-sealed get secret renamed-db 2>&1 | head -2
+kubectl -n p11-11-sealed get sealedsecret renamed-db -o jsonpath='{.status.conditions[*].type}{" "}{.status.conditions[*].status}{"\n"}{.status.conditions[*].message}{"\n"}' | cut -c1-200
+sealedsecret.bitnami.com/renamed-db created
+Error from server (NotFound): secrets "renamed-db" not found
+Synced False
+no key could decrypt secret (POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER)
+
+## step 16: back up the controller key, then lose the cluster state
+$ kubectl -n p11-11-sealed-ctl get secret -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml | sed '/^ *\(uid\|resourceVersion\|creationTimestamp\): /d' > sealed-key-backup.yaml
+grep -c '^  kind: Secret' sealed-key-backup.yaml
+helm uninstall sealed-secrets-controller -n p11-11-sealed-ctl --wait | head -2
+kubectl -n p11-11-sealed-ctl delete secret -l sealedsecrets.bitnami.com/sealed-secrets-key
+kubectl -n p11-11-sealed delete sealedsecret bookstore-db
+kubectl -n p11-11-sealed delete pod catalog --wait=false
+until_ok 60 "! kubectl -n p11-11-sealed get secret bookstore-db"
+kubectl -n p11-11-sealed get sealedsecret,secret 2>&1 | head -3
+1
+release "sealed-secrets-controller" uninstalled
+secret "sealed-secrets-keyxv227" deleted from p11-11-sealed-ctl namespace
+sealedsecret.bitnami.com "bookstore-db" deleted from p11-11-sealed namespace
+pod "catalog" deleted from p11-11-sealed namespace
+No resources found in p11-11-sealed namespace.
+
+## step 17: a fresh controller makes a new key
+$ helm install sealed-secrets-controller charts/sealed-secrets-2.22.0.tgz -n p11-11-sealed-ctl \
+  --set-string fullnameOverride=sealed-secrets-controller \
+  --set image.tag='0.41.2@sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b' --wait --timeout 240s | head -2
+NAME: sealed-secrets-controller
+LAST DEPLOYED: Thu Dec 10 23:25:44 2026
+
+## step 18 (deliberate failure): the old SealedSecret does not unseal under the new key
+$ kubectl apply -f sealed.yaml
+sleep 10
+kubectl -n p11-11-sealed get secret bookstore-db 2>&1 | head -2
+kubectl -n p11-11-sealed get sealedsecret bookstore-db -o jsonpath='{.status.conditions[*].message}{"\n"}' | cut -c1-200
+sealedsecret.bitnami.com/bookstore-db created
+Error from server (NotFound): secrets "bookstore-db" not found
+no key could decrypt secret (POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER)
+
+## step 19: restore the backed-up key, restart the controller; the same SealedSecret now unseals
+$ kubectl -n p11-11-sealed-ctl delete secret -l sealedsecrets.bitnami.com/sealed-secrets-key
+kubectl apply -f sealed-key-backup.yaml
+kubectl -n p11-11-sealed-ctl rollout restart deployment/sealed-secrets-controller
+kubectl -n p11-11-sealed-ctl rollout status deployment/sealed-secrets-controller --timeout=120s
+until_ok 90 "kubectl -n p11-11-sealed get secret bookstore-db"
+kubectl -n p11-11-sealed get secret bookstore-db
+secret "sealed-secrets-keynp5ns" deleted from p11-11-sealed-ctl namespace
+secret/sealed-secrets-keyxv227 created
+deployment.apps/sealed-secrets-controller restarted
+Waiting for deployment "sealed-secrets-controller" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "sealed-secrets-controller" rollout to finish: 1 old replicas are pending termination...
+deployment "sealed-secrets-controller" successfully rolled out
+NAME           TYPE     DATA   AGE
+bookstore-db   Opaque   3      10s
+
+## part 3: Vault (dev mode), the store the next three patterns read
+## step 20: install Vault 2.0.4 from the pinned chart; dev mode is the lab-only exception 11.05 explains
+$ helm install vault charts/vault-0.34.1.tgz -n p11-11-vault --wait --timeout 300s \
+  --set server.dev.enabled=true --set server.dev.devRootToken=root --set injector.enabled=false \
+  --set server.image.tag='2.0.4@sha256:5be49781ecf78bfe775c5309c6a4d9f4e9e040b6c885c99eb2b12fb69855e1a2' \
+  --set-json 'server.statefulSet.securityContext.pod={"runAsNonRoot":true,"runAsUser":100,"runAsGroup":1000,"fsGroup":1000,"seccompProfile":{"type":"RuntimeDefault"}}' \
+  --set-json 'server.statefulSet.securityContext.container={"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}' | head -2
+kubectl -n p11-11-vault wait --for=condition=Ready pod/vault-0 --timeout=240s
+NAME: vault
+LAST DEPLOYED: Thu Dec 10 23:26:07 2026
+pod/vault-0 condition met
+
+## step 21: Kubernetes auth, two policies and the Bookstore secret
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault auth enable kubernetes
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root sh -c 'vault write auth/kubernetes/config kubernetes_host="https://$KUBERNETES_PORT_443_TCP_ADDR:443"' | head -1
+kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault policy write bookstore-eso - <<'EOF'
+path "secret/data/bookstore/db" { capabilities = ["read"] }
+path "secret/data/bookstore/pushed" { capabilities = ["create", "read", "update"] }
+path "secret/metadata/bookstore/pushed" { capabilities = ["create", "read", "update"] }
+EOF
+kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault policy write bookstore-csi - <<'EOF'
+path "secret/data/bookstore/db" { capabilities = ["read"] }
+EOF
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write auth/kubernetes/role/eso \
+  bound_service_account_names=eso-vault bound_service_account_namespaces=p11-11-eso-app policies=bookstore-eso audience=vault ttl=15m | head -1
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write auth/kubernetes/role/csi \
+  bound_service_account_names=catalog bound_service_account_namespaces=p11-11-csi-file,p11-11-csi-sync policies=bookstore-csi ttl=15m | head -1
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv put secret/bookstore/db POSTGRES_USER=bookstore POSTGRES_PASSWORD="$SENT" POSTGRES_DB=bookstore | grep -E '^(path|version)'
+Success! Enabled kubernetes auth method at: kubernetes/
+Success! Data written to: auth/kubernetes/config
+Success! Uploaded policy: bookstore-eso
+Success! Uploaded policy: bookstore-csi
+Success! Data written to: auth/kubernetes/role/eso
+WARNING! The following warnings were returned from Vault:
+
+  * Role csi does not have an audience configured. While audiences are not
+  required, consider specifying one if your use case would benefit from
+  additional JWT claim verification.
+
+version            1
+
+## step 22: a default-deny ingress policy on Vault, then one allow for the two namespaces that read from it
+$ kubectl apply -f vault-netpol.yaml
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-readers-to-vault created
+
+## part 4: External Secrets Operator, with a Password generator and a PushSecret
+## step 23: install ESO 2.12.0 from the verified chart, scoped to the one app namespace
+$ helm install external-secrets charts/external-secrets-2.12.0.tgz -n p11-11-eso --set installCRDs=true \
+  --set scopedRBAC=true --set scopedNamespace=p11-11-eso-app \
+  --set image.tag='v2.12.0@sha256:7a3c4f7e038fa0f86a3172da19b9388f3f4d846e87e9994ee3474c5b72a9330d' --set webhook.image.tag='v2.12.0@sha256:7a3c4f7e038fa0f86a3172da19b9388f3f4d846e87e9994ee3474c5b72a9330d' --set certController.image.tag='v2.12.0@sha256:7a3c4f7e038fa0f86a3172da19b9388f3f4d846e87e9994ee3474c5b72a9330d' \
+  --wait --timeout 300s | head -2
+podlist p11-11-eso
+NAME: external-secrets
+LAST DEPLOYED: Thu Dec 10 23:26:17 2026
+external-secrets-cert-controller 1/1 Running
+external-secrets 1/1 Running
+external-secrets-webhook 1/1 Running
+
+## step 24: a SecretStore, and an ExternalSecret that syncs the Bookstore secret
+$ for i in 1 2 3 4 5 6; do kubectl apply -f eso.yaml && break; sleep 10; done
+kubectl -n p11-11-eso-app wait --for=condition=Ready secretstore/vault externalsecret/bookstore-db --timeout=120s
+kubectl -n p11-11-eso-app get secretstore,externalsecret
+serviceaccount/eso-vault created
+secretstore.external-secrets.io/vault created
+externalsecret.external-secrets.io/bookstore-db created
+secretstore.external-secrets.io/vault condition met
+externalsecret.external-secrets.io/bookstore-db condition met
+NAME                                    AGE   STATUS   CAPABILITIES   READY
+secretstore.external-secrets.io/vault   2s    Valid    ReadWrite      True
+
+NAME                                              STORETYPE     STORE   REFRESH INTERVAL   STATUS         READY   LAST SYNC
+externalsecret.external-secrets.io/bookstore-db   SecretStore   vault   15s                SecretSynced   True    0s
+
+$ kubectl apply -f catalog-eso.yaml && kubectl -n p11-11-eso-app wait --for=condition=Ready pod/catalog --timeout=120s
+kubectl -n p11-11-eso-app exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD
+serviceaccount/catalog created
+pod/catalog created
+pod/catalog condition met
+lab-sentinel-7f3a91
+## step 25: a generator makes a value in the cluster, and a PushSecret writes it into Vault
+$ kubectl apply -f eso-push.yaml
+kubectl -n p11-11-eso-app wait --for=condition=Ready externalsecret/bookstore-session pushsecret/bookstore-session --timeout=120s
+kubectl -n p11-11-eso-app get secret bookstore-session -o jsonpath='{.data.password}' | base64 -d | wc -c | tr -d ' '
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv get -field=session-key secret/bookstore/pushed | wc -c | tr -d ' '
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv metadata get secret/bookstore/pushed | grep -E '^current_version'
+password.generators.external-secrets.io/bookstore-session created
+externalsecret.external-secrets.io/bookstore-session created
+pushsecret.external-secrets.io/bookstore-session created
+externalsecret.external-secrets.io/bookstore-session condition met
+pushsecret.external-secrets.io/bookstore-session condition met
+32
+32
+current_version         1
+
+## step 25b (deliberate failure): delete the PushSecret; with deletionPolicy Delete it cannot finish, because the Vault policy does not allow delete
+$ kubectl -n p11-11-eso-app delete pushsecret bookstore-session --wait=false
+sleep 20
+kubectl -n p11-11-eso-app get pushsecret bookstore-session --no-headers | awk '{print $1, $NF}'
+[ -n "$(kubectl -n p11-11-eso-app get pushsecret bookstore-session -o jsonpath='{.metadata.deletionTimestamp}')" ] && echo 'deletionTimestamp is set, the object is still there'
+kubectl -n p11-11-eso-app get pushsecret bookstore-session -o jsonpath='{.status.conditions[*].reason}{"\n"}{.status.conditions[*].message}{"\n"}' 2>&1 | cut -c1-240
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv get -field=session-key secret/bookstore/pushed | wc -c | tr -d ' '
+pushsecret.external-secrets.io "bookstore-session" deleted from p11-11-eso-app namespace
+bookstore-session 21s
+deletionTimestamp is set, the object is still there
+Errored
+Failed to Delete Secrets from Provider: could not delete secret bookstore/pushed: Error making API request.
+
+URL: DELETE http://vault.p11-11-vault.svc:8200/v1/secret/data/bookstore/pushed
+Code: 403. Errors:
+
+* 1 error occurred:
+    * permission denied
+
+
+32
+
+## step 25c: add delete to the policy; the PushSecret finishes and the value leaves Vault
+$ kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault policy write bookstore-eso - <<'EOF'
+path "secret/data/bookstore/db" { capabilities = ["read"] }
+path "secret/data/bookstore/pushed" { capabilities = ["create", "read", "update", "delete"] }
+path "secret/metadata/bookstore/pushed" { capabilities = ["create", "read", "update", "delete"] }
+EOF
+kubectl -n p11-11-eso-app wait --for=delete pushsecret/bookstore-session --timeout=150s
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv get secret/bookstore/pushed 2>&1 | grep -E 'No value|deletion_time|version|Code' | head -3
+Success! Uploaded policy: bookstore-eso
+pushsecret.external-secrets.io/bookstore-session condition met
+No value found at secret/data/bookstore/pushed
+
+## part 5: the Secrets Store CSI driver with the Vault provider
+## step 26: the driver namespace is the one exception: privileged, because the node plugin mounts host paths
+$ kubectl apply -f csi-ns.yaml
+kubectl get ns p11-11-csi -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/warn
+namespace/p11-11-csi created
+NAME         STATUS   AGE   ENFORCE      WARN
+p11-11-csi   Active   0s    privileged   restricted
+
+## step 27: install the driver with sync and rotation on, then the Vault provider
+$ helm install csi-driver charts/secrets-store-csi-driver-1.6.2.tgz -n p11-11-csi \
+  --set linux.image.tag='v1.6.2@sha256:939ef17f3840e0902fe5d6d16574bdc2e70636994ca0107f52bb3b9bc67df081' --set linux.crds.image.tag='v1.6.2@sha256:e3fc331a603b4e14a6acc8e897c78b6170c4ca40e1759f58fc122e5df71c89e5' \
+  --set linux.registrarImage.tag='v2.16.0@sha256:ab482308a4921e28a6df09a16ab99a457e9af9641ff44fb1be1a690d07ce8b70' --set linux.livenessProbeImage.tag='v2.18.0@sha256:c4cc074199c045dd73ab85f28897e2a32f4d6f38ffdba4f3b13b8007ccbd3570' \
+  --set syncSecret.enabled=true --set enableSecretRotation=true --set rotationPollInterval=15s \
+  --wait --timeout 300s | head -2
+I1210 23:27:23.924041   18822 warnings.go:107] "Warning: would violate PodSecurity \"restricted:v1.37\": allowPrivilegeEscalation != false (container \"crds-upgrade\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"crds-upgrade\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"crds-upgrade\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"crds-upgrade\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+I1210 23:27:28.648780   18822 warnings.go:107] "Warning: would violate PodSecurity \"restricted:v1.37\": privileged (container \"secrets-store\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers \"node-driver-registrar\", \"secrets-store\", \"liveness-probe\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers \"node-driver-registrar\", \"secrets-store\", \"liveness-probe\" must set securityContext.capabilities.drop=[\"ALL\"]), restricted volume types (volumes \"mountpoint-dir\", \"registration-dir\", \"plugin-dir\", \"providers-dir\", \"providers-dir-0\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or containers \"node-driver-registrar\", \"secrets-store\", \"liveness-probe\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers \"node-driver-registrar\", \"secrets-store\", \"liveness-probe\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+NAME: csi-driver
+LAST DEPLOYED: Thu Dec 10 23:27:23 2026
+
+$ helm install vault-csi charts/vault-0.34.1.tgz -n p11-11-csi \
+  --set server.enabled=false --set server.authDelegator.enabled=false --set injector.enabled=false \
+  --set csi.enabled=true --set global.externalVaultAddr=http://vault.p11-11-vault.svc:8200 \
+  --set csi.image.tag='1.7.4@sha256:6510bbc21b3e39e3f201b726b60bd25ed06fddfb7c6bc044ffff17c5e9958d3c' --set csi.agent.image.tag='2.0.4@sha256:5be49781ecf78bfe775c5309c6a4d9f4e9e040b6c885c99eb2b12fb69855e1a2' \
+  --set-json 'csi.daemonSet.securityContext.pod={"seccompProfile":{"type":"RuntimeDefault"}}' \
+  --set-json 'csi.daemonSet.securityContext.container={"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}' \
+  --wait --timeout 300s | head -2
+kubectl -n p11-11-csi rollout status daemonset/csi-driver-secrets-store-csi-driver --timeout=180s
+kubectl -n p11-11-csi rollout status daemonset/vault-csi-csi-provider --timeout=180s
+podlist p11-11-csi
+I1210 23:27:28.840581   19111 warnings.go:107] "Warning: would violate PodSecurity \"restricted:v1.37\": restricted volume types (volume \"providervol\" uses restricted volume type \"hostPath\"), runAsNonRoot != true (pod or container \"vault-csi-provider\" must set securityContext.runAsNonRoot=true)"
+NAME: vault-csi
+LAST DEPLOYED: Thu Dec 10 23:27:28 2026
+Waiting for daemon set "csi-driver-secrets-store-csi-driver" rollout to finish: 0 of 1 updated pods are available...
+daemon set "csi-driver-secrets-store-csi-driver" successfully rolled out
+Waiting for daemon set "vault-csi-csi-provider" rollout to finish: 0 of 1 updated pods are available...
+daemon set "vault-csi-csi-provider" successfully rolled out
+csi-driver-secrets-store-csi 3/3 Running
+vault-csi-csi 2/2 Running
+
+## step 28: mount the secret as a file; no Secret object is created
+$ kubectl apply -f csi-file.yaml -f catalog-csi-file.yaml
+kubectl -n p11-11-csi-file wait --for=condition=Ready pod/catalog --timeout=180s
+kubectl -n p11-11-csi-file exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD; echo
+kubectl -n p11-11-csi-file get secret -o name 2>/dev/null | wc -l | tr -d ' '
+secretproviderclass.secrets-store.csi.x-k8s.io/vault-bookstore-db created
+serviceaccount/catalog created
+pod/catalog created
+pod/catalog condition met
+lab-sentinel-7f3a91
+0
+
+## step 29: with secretObjects, the Kubernetes Secret exists only once a Pod mounts the volume
+$ kubectl apply -f csi-sync.yaml
+kubectl -n p11-11-csi-sync get secret bookstore-db 2>&1 | head -2
+kubectl apply -f catalog-csi-sync.yaml
+kubectl -n p11-11-csi-sync wait --for=condition=Ready pod/catalog --timeout=180s
+kubectl -n p11-11-csi-sync get secret bookstore-db
+kubectl -n p11-11-csi-sync exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD; echo
+secretproviderclass.secrets-store.csi.x-k8s.io/vault-bookstore-db created
+Error from server (NotFound): secrets "bookstore-db" not found
+serviceaccount/catalog created
+pod/catalog created
+pod/catalog condition met
+NAME           TYPE     DATA   AGE
+bookstore-db   Opaque   1      0s
+lab-sentinel-7f3a91
+
+## part 6: which pattern leaves material in etcd
+## step 30: read etcd directly, one prefix per pattern
+$ etcd_row 'SOPS: Secret' /registry/secrets/p11-11-sops/
+etcd_row 'Sealed: SealedSecret' /registry/bitnami.com/sealedsecrets/p11-11-sealed/
+etcd_row 'Sealed: Secret' /registry/secrets/p11-11-sealed/
+etcd_row 'ESO: Secret' /registry/secrets/p11-11-eso-app/
+etcd_row 'CSI, file only: Secret' /registry/secrets/p11-11-csi-file/
+etcd_row 'CSI, synced: Secret' /registry/secrets/p11-11-csi-sync/
+SOPS: Secret                 keys=1  lines-holding-the-password=2
+Sealed: SealedSecret         keys=1  lines-holding-the-password=0
+Sealed: Secret               keys=1  lines-holding-the-password=1
+ESO: Secret                  keys=2  lines-holding-the-password=1
+CSI, file only: Secret       keys=0  lines-holding-the-password=0
+CSI, synced: Secret          keys=1  lines-holding-the-password=1
+
+## step 30b: client-side apply also wrote the value into the last-applied annotation; server-side apply does not
+$ kubectl -n p11-11-sops delete secret bookstore-db
+(cd sops && kustomize build --enable-alpha-plugins --enable-exec . | kubectl apply --server-side -f -)
+etcd_row 'SOPS, server-side apply' /registry/secrets/p11-11-sops/
+secret "bookstore-db" deleted from p11-11-sops namespace
+secret/bookstore-db serverside-applied
+SOPS, server-side apply      keys=1  lines-holding-the-password=1
+
+## step 31: the synced Secret goes when the last Pod that mounts it goes
+$ kubectl -n p11-11-csi-sync delete pod catalog --wait=true --timeout=90s
+until_ok 60 "! kubectl -n p11-11-csi-sync get secret bookstore-db"
+kubectl -n p11-11-csi-sync get secret bookstore-db 2>&1 | head -2
+etcd_row 'CSI, synced: Secret' /registry/secrets/p11-11-csi-sync/
+pod "catalog" deleted from p11-11-csi-sync namespace
+Error from server (NotFound): secrets "bookstore-db" not found
+CSI, synced: Secret          keys=0  lines-holding-the-password=0
+
+## step 32: rotate the value in Vault; three consumers follow, timed from the change
+$ t0=$(date +%s)
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv put secret/bookstore/db POSTGRES_USER=bookstore POSTGRES_PASSWORD="$NEWPW" POSTGRES_DB=bookstore | grep -E '^version'
+(until_ok 300 "kubectl -n p11-11-eso-app get secret bookstore-db -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d | grep -q $NEWPW" && echo "ESO: the synced Secret changed within $(( $(date +%s) - t0 )) seconds (refreshInterval 15s)") &
+(until_ok 300 "kubectl -n p11-11-eso-app exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD | grep -q $NEWPW" && echo "ESO: the file in the Pod that mounts that Secret changed within $(( $(date +%s) - t0 )) seconds") &
+(until_ok 300 "kubectl -n p11-11-csi-sync exec catalog -- cat /run/secrets/db/POSTGRES_PASSWORD | grep -q $NEWPW" && echo "CSI: the mounted file changed within $(( $(date +%s) - t0 )) seconds (rotationPollInterval 15s)") &
+wait
+echo "CSI Secret now: $(kubectl -n p11-11-csi-sync get secret bookstore-db -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)"
+echo "CSI Pod env, read at its start: $(kubectl -n p11-11-csi-sync exec catalog -- sh -c 'echo $POSTGRES_PASSWORD_AT_START')"
+version            2
+ESO: the synced Secret changed within 8 seconds (refreshInterval 15s)
+ESO: the file in the Pod that mounts that Secret changed within 45 seconds
+CSI: the mounted file changed within 86 seconds (rotationPollInterval 15s)
+CSI Secret now: lab-sentinel-rotated-2c4d
+CSI Pod env, read at its start: lab-sentinel-7f3a91
+
+## part 7: Vault Transit, a key that never leaves Vault
+## step 33: enable Transit, create a key, encrypt
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault secrets enable transit
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -f transit/keys/bookstore-db >/dev/null
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault read transit/keys/bookstore-db | grep -E '^(name|type|latest_version|min_decryption_version) '
+ct1=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=ciphertext transit/encrypt/bookstore-db plaintext="$PT")
+echo "ciphertext prefix: ${ct1%%:*}:$(echo "$ct1" | cut -d: -f2): length ${#ct1}"
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=plaintext transit/decrypt/bookstore-db ciphertext="$ct1" | base64 -d; echo
+Success! Enabled the transit secrets engine at: transit/
+latest_version            1
+min_decryption_version    1
+name                      bookstore-db
+type                      aes256-gcm96
+ciphertext prefix: vault:v1: length 73
+lab-sentinel-7f3a91
+
+## step 34: rotate the key; new ciphertext uses version 2, old ciphertext still decrypts
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -f transit/keys/bookstore-db/rotate >/dev/null
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault read transit/keys/bookstore-db | grep -E '^(latest_version|min_decryption_version) '
+ct2=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=ciphertext transit/encrypt/bookstore-db plaintext="$PT")
+echo "new ciphertext prefix: $(echo "$ct2" | cut -d: -f1-2)"
+echo "old ciphertext prefix: $(echo "$ct1" | cut -d: -f1-2)"
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=plaintext transit/decrypt/bookstore-db ciphertext="$ct1" | base64 -d; echo
+latest_version            2
+min_decryption_version    1
+new ciphertext prefix: vault:v2
+old ciphertext prefix: vault:v1
+lab-sentinel-7f3a91
+
+## step 35: rewrap with a token that may rewrap but not decrypt
+$ kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault policy write transit-rewrap-only - <<'EOF'
+path "transit/rewrap/bookstore-db" { capabilities = ["update"] }
+EOF
+rw=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault token create -policy=transit-rewrap-only -ttl=10m -field=token)
+ct1b=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=$rw vault write -field=ciphertext transit/rewrap/bookstore-db ciphertext="$ct1")
+echo "rewrapped prefix: $(echo "$ct1b" | cut -d: -f1-2)"
+Success! Uploaded policy: transit-rewrap-only
+rewrapped prefix: vault:v2
+
+## step 36 (deliberate failure): the same token tries to decrypt
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=$rw vault write -field=plaintext transit/decrypt/bookstore-db ciphertext="$ct1b" 2>&1 | grep -E 'Code|permission denied' | head -2
+Code: 403. Errors:
+    * permission denied
+
+## step 37: retire version 1; the old ciphertext is refused, the rewrapped one is not
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write transit/keys/bookstore-db/config min_decryption_version=2 >/dev/null
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault read transit/keys/bookstore-db | grep -E '^(latest_version|min_decryption_version) '
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=plaintext transit/decrypt/bookstore-db ciphertext="$ct1b" | base64 -d; echo
+latest_version            2
+min_decryption_version    2
+lab-sentinel-7f3a91
+
+## step 38 (deliberate failure): decrypt the ciphertext that was never rewrapped
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=plaintext transit/decrypt/bookstore-db ciphertext="$ct1" 2>&1 | grep -E 'Code|ciphertext' | head -2 | cut -c1-200
+Code: 400. Errors:
+* ciphertext or signature version is disallowed by policy (too old)
+
+## step 39: envelope encryption. Transit hands out a data key (DEK) and the same key wrapped by the Transit key (KEK)
+$ out=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -format=json -f transit/datakey/plaintext/bookstore-db)
+export DEK=$(echo "$out" | sed -n 's/.*"plaintext": "\([^"]*\)".*/\1/p')
+wrapped=$(echo "$out" | sed -n 's/.*"ciphertext": "\([^"]*\)".*/\1/p')
+echo "wrapped DEK prefix: $(echo "$wrapped" | cut -d: -f1-2); DEK is $(echo "$DEK" | base64 -d | wc -c | tr -d ' ') bytes"
+openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:DEK -in export.txt -out export.enc
+unset DEK out
+echo "data file: $(wc -c < export.enc | tr -d ' ') bytes; the DEK is gone from this shell, only the wrapped DEK is kept"
+export DEK=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=plaintext transit/decrypt/bookstore-db ciphertext="$wrapped")
+openssl enc -d -aes-256-cbc -pbkdf2 -pass env:DEK -in export.enc
+unset DEK
+wrapped DEK prefix: vault:v2; DEK is 32 bytes
+data file: 48 bytes; the DEK is gone from this shell, only the wrapped DEK is kept
+orders export: three rows
+
+## part 8: Vault JWT auth with the claims a GitHub Actions job presents
+## step 40: a jwt auth mount that trusts one issuer key, and a role bound to one repository, one branch and one workflow
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault auth enable -path=jwt-lab jwt
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write auth/jwt-lab/config jwt_validation_pubkeys="$(cat jwt.pub)" bound_issuer=https://token.actions.githubusercontent.com | head -1
+kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault policy write ci-read - <<'EOF'
+path "secret/data/bookstore/ci" { capabilities = ["read"] }
+EOF
+kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault write auth/jwt-lab/role/ci-deploy - <<'JSON'
+{
+  "role_type": "jwt",
+  "user_claim": "repository",
+  "bound_audiences": ["vault-lab"],
+  "bound_claims": {
+    "repository": "example-org/bookstore",
+    "ref": "refs/heads/main",
+    "job_workflow_ref": "example-org/bookstore/.github/workflows/deploy.yml@refs/heads/main"
+  },
+  "token_policies": ["ci-read"],
+  "token_ttl": "5m",
+  "token_max_ttl": "10m"
+}
+JSON
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv put secret/bookstore/ci registry_token=lab-ci-value | grep '^version'
+Success! Enabled jwt auth method at: jwt-lab/
+Success! Data written to: auth/jwt-lab/config
+Success! Uploaded policy: ci-read
+Success! Data written to: auth/jwt-lab/role/ci-deploy
+version            1
+
+## step 41: a job on main in the right repository logs in and reads one secret
+$ echo "$(claims_for example-org/bookstore refs/heads/main vault-lab)"
+jwt=$(mkjwt "$(claims_for example-org/bookstore refs/heads/main vault-lab)")
+tok=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=token auth/jwt-lab/login role=ci-deploy jwt="$jwt")
+echo "token issued: ${tok%%.*}.<redacted>"
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=$tok vault kv get -field=registry_token secret/bookstore/ci; echo
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=$tok vault kv get secret/bookstore/db 2>&1 | grep -E 'Code|permission denied' | head -2
+{"iss":"https://token.actions.githubusercontent.com","aud":"vault-lab","sub":"repo:example-org/bookstore:ref:refs/heads/main","repository":"example-org/bookstore","repository_owner":"example-org","ref":"refs/heads/main","job_workflow_ref":"example-org/bookstore/.github/workflows/deploy.yml@refs/heads/main","iat":1796945380,"nbf":1796945380,"exp":1796945680}
+token issued: hvs.<redacted>
+lab-ci-value
+Code: 403. Errors:
+    * permission denied
+
+## step 42 (deliberate failure): a job from another repository, then a job on a feature branch
+$ jwt=$(mkjwt "$(claims_for example-org/other refs/heads/main vault-lab)")
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=token auth/jwt-lab/login role=ci-deploy jwt="$jwt" 2>&1 | grep -E 'Code|claim' | head -2 | cut -c1-200
+jwt=$(mkjwt "$(claims_for example-org/bookstore refs/heads/feature vault-lab)")
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=token auth/jwt-lab/login role=ci-deploy jwt="$jwt" 2>&1 | grep -E 'Code|claim' | head -2 | cut -c1-200
+Code: 400. Errors:
+* error validating claims: claim "repository" does not match any associated bound claim values
+Code: 400. Errors:
+* error validating claims: claim "ref" does not match any associated bound claim values
+
+## step 43 (deliberate failure): the right claims in a token for the wrong audience
+$ jwt=$(mkjwt "$(claims_for example-org/bookstore refs/heads/main someone-else)")
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=token auth/jwt-lab/login role=ci-deploy jwt="$jwt" 2>&1 | grep -E 'Code|audience' | head -2 | cut -c1-200
+Code: 400. Errors:
+* error validating token: invalid audience (aud) claim: audience claim does not match any expected audience
+
+## step 44: a second mount that discovers GitHub's real signing keys; the lab's token is not signed by them
+$ kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault auth enable -path=jwt-github jwt
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write auth/jwt-github/config oidc_discovery_url=https://token.actions.githubusercontent.com bound_issuer=https://token.actions.githubusercontent.com 2>&1 | head -2 | cut -c1-200
+kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault write auth/jwt-github/role/ci-deploy - <<'JSON' | head -1
+{ "role_type": "jwt", "user_claim": "repository", "bound_audiences": ["vault-lab"], "bound_claims": { "repository": "example-org/bookstore" }, "token_policies": ["ci-read"], "token_ttl": "5m" }
+JSON
+Success! Enabled jwt auth method at: jwt-github/
+Success! Data written to: auth/jwt-github/config
+Success! Data written to: auth/jwt-github/role/ci-deploy
+
+## step 45 (deliberate failure): a token the lab signed, offered to the mount that trusts GitHub
+$ jwt=$(mkjwt "$(claims_for example-org/bookstore refs/heads/main vault-lab)")
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write -field=token auth/jwt-github/login role=ci-deploy jwt="$jwt" 2>&1 | grep -E 'Code|signature|verif|key' | head -2 | cut -c1-200
+Code: 400. Errors:
+* error validating token: error verifying token signature: failed to verify id token signature
+
+## part 9: OpenBao, the same Transit calls against the MPL-2.0 fork
+## step 46: run OpenBao 2.7.3 in dev mode and ask both servers for their version
+$ kubectl apply -f bao.yaml
+kubectl -n p11-11-bao wait --for=condition=Ready pod/openbao --timeout=180s
+kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault version
+kubectl -n p11-11-bao exec openbao -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=root bao version
+serviceaccount/openbao created
+pod/openbao created
+pod/openbao condition met
+Vault v2.0.4 (c9e9d1d4ddd4b55aae79a8949adffa9e96338720), built 2026-08-03T16:14:36Z
+OpenBao v2.7.3 (0439ef5812538733afb277b4445a54706edc1db7), committed 2026-11-19T20:06:41Z
+
+## step 47: the Transit steps, unchanged, against OpenBao
+$ B="kubectl -n p11-11-bao exec openbao -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=root bao"
+$B secrets enable transit
+$B write -f transit/keys/bookstore-db >/dev/null
+$B read transit/keys/bookstore-db | grep -E '^(name|type|latest_version) '
+bct=$($B write -field=ciphertext transit/encrypt/bookstore-db plaintext="$PT")
+echo "OpenBao ciphertext prefix: $(echo "$bct" | cut -d: -f1-2)"
+$B write -f transit/keys/bookstore-db/rotate >/dev/null
+$B read transit/keys/bookstore-db | grep -E '^latest_version '
+$B write -field=ciphertext transit/rewrap/bookstore-db ciphertext="$bct" | cut -d: -f1-2
+$B write -field=plaintext transit/decrypt/bookstore-db ciphertext="$bct" | base64 -d; echo
+Success! Enabled the transit secrets engine at: transit/
+latest_version            1
+name                      bookstore-db
+type                      aes256-gcm96
+OpenBao ciphertext prefix: vault:v1
+latest_version            2
+vault:v2
+lab-sentinel-7f3a91
+
+## step 48: the token formats differ (Vault hvs., OpenBao s.), which breaks a client that parses them
+$ vt=$(kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault token create -policy=default -ttl=5m -field=token)
+bt=$(kubectl -n p11-11-bao exec openbao -- env BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=root bao token create -policy=default -ttl=5m -field=token)
+echo "Vault token starts with ${vt%%.*}., OpenBao token starts with ${bt%%.*}."
+Vault token starts with hvs., OpenBao token starts with s.
+
+## cleanup follows when the script exits
+## cleanup: remove what this run created
+cluster-scoped objects of the four charts left behind:
+(end of list)
