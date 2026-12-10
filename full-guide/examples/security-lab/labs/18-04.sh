@@ -1098,6 +1098,10 @@ dd_env='          envFrom:
               value: redis://valkey:6379/1
             - name: DD_DATABASE_READINESS_TIMEOUT
               value: "120"
+            - name: DD_UWSGI_NUM_OF_PROCESSES
+              value: "2"
+            - name: DD_UWSGI_NUM_OF_THREADS
+              value: "2"
             - name: DD_HASHCODE_FIELDS_PER_SCANNER
               value: '"'"'{"Anchore Grype": ["vulnerability_ids", "component_name", "component_version"], "Trivy Scan": ["vulnerability_ids", "component_name", "component_version"]}'"'"''
 cat >dd-app.yaml <<YAML
@@ -1223,9 +1227,9 @@ $dd_env
           resources:
             requests:
               cpu: 250m
-              memory: 768Mi
+              memory: 1Gi
             limits:
-              memory: 1536Mi
+              memory: 3Gi
           volumeMounts:
             - name: tmp
               mountPath: /tmp
