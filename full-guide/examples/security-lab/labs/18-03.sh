@@ -1020,7 +1020,7 @@ rule_states() {
 push() { curl -sS -o /dev/null -w '%{http_code}\n' -X PUT --data-binary @"$1" "$PGW/metrics/job/$2"; }
 
 echo '## step 5i: Prometheus has loaded the rules and scrapes the Pushgateway and kube-state-metrics'
-rules_loaded() { curl -fsS "$PROM/api/v1/rules" | jq -e '[.data.groups[] | select(.name | startswith("p18-03"))] | length == 4'; }
+rules_loaded() { curl -fsS "$PROM/api/v1/rules" | jq -e '[.data.groups[] | select(.name | startswith("p18-03"))] | length == 5'; }
 targets_up() { curl -fsS "$PROM/api/v1/targets" | jq -e '[.data.activeTargets[] | select(.health=="up") | .labels.job] | (index("pushgateway") != null) and (index("kube-state-metrics") != null)'; }
 wait_until 60 5 rules_loaded
 wait_until 60 5 targets_up
@@ -1028,7 +1028,7 @@ run <<'CMD'
 curl -fsS "$PROM/api/v1/rules" | jq -r '.data.groups[] | select(.name | startswith("p18-03")) | "\(.name) \(.rules | length) rules"' | sort
 curl -fsS "$PROM/api/v1/targets" | jq -r '.data.activeTargets[] | select(.labels.job=="pushgateway" or .labels.job=="kube-state-metrics") | "\(.labels.job) \(.health)"' | sort
 CMD
-check "Prometheus loaded the four rule groups" rules_loaded
+check "Prometheus loaded the five rule groups" rules_loaded
 check "Prometheus scrapes the Pushgateway and kube-state-metrics" targets_up
 
 # ----------------------------------------------------------------------------
