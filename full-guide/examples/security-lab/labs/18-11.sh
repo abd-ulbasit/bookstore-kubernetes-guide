@@ -162,9 +162,9 @@ wait_reports() {
 # The same CIS sections, as kube-bench and kubescape report them.
 cis_table() {
   local cis ksid title
-  printf '%-8s %-11s %-11s %s\n' CIS kube-bench kubescape control
+  printf '%-8s %-11s %-11s %-9s %s\n' CIS kube-bench kubescape prowler control
   while read -r cis ksid title; do
-    printf '%-8s %-11s %-11s %s\n' "$cis" "$(kb_status "$cis")" "$(ks_status "$ksid")" "$title"
+    printf '%-8s %-11s %-11s %-9s %s\n' "$cis" "$(kb_status "$cis")" "$(ks_status "$ksid")" "$(pw_status "$cis")" "$title"
   done <<'TSV'
 1.1.1 C-0092 API server pod specification file permissions
 1.1.12 C-0103 etcd data directory ownership
@@ -286,6 +286,7 @@ echo '## step 4: section 5 holds every policy check, and none of them is automat
 run <<'CMD'
 jq -r '.Controls[]|select(.id=="5")|.tests[].results[]|.status' kb-results.json | sort | uniq -c
 jq -r '.Controls[]|select(.id=="5")|.tests[].results[]|select(.test_number=="5.2.2")|"\(.test_number) \(.status) \(.test_desc)"' kb-results.json
+jq -r '.Controls[]|select(.id=="5")|.tests[].results[]|select(.status=="PASS")|"\(.test_number) \(.status) \(.test_desc)"' kb-results.json
 CMD
 
 future=$(date -u -d '+180 days' +%F 2>/dev/null || date -u -v+180d +%F)
@@ -355,8 +356,7 @@ CMD
 
 echo '## step 11: kubescape scans the cluster against the NSA and CIS 1.12 frameworks; the threshold is deliberately set high'
 run <<'CMD'
-kubescape scan framework nsa,cis-v1.12.0 --use-artifacts-from art --keep-local --kube-context "$ctx" --format json --format-version v2 --output ks-cis.json --compliance-threshold 95 >ks.out 2>ks.err
-echo "kubescape exit=$?"
+kubescape scan framework nsa,cis-v1.12.0 --use-artifacts-from art --keep-local --kube-context "$ctx" --format json --format-version v2 --output ks-cis.json --compliance-threshold 95 >ks.out 2>ks.err; echo "kubescape exit=$?"
 grep -E 'compliance-score|below permitted' ks.out ks.err | head -3
 jq -r '.summaryDetails.frameworks[]|"\(.name): compliance score \(.complianceScore), controls \(.controls|length)"' ks-cis.json
 jq -r '[.summaryDetails.controls[].status]|group_by(.)|map("\(.[0])=\(length)")|join(" ")' ks-cis.json
@@ -376,8 +376,7 @@ CMD
 
 echo '## step 14: trivy k8s reads the same objects against the Pod Security restricted profile, with the node collector off'
 run <<'CMD'
-trivy k8s "$ctx" --disable-node-collector --skip-images --scanners misconfig --compliance k8s-pss-restricted-0.1 --report summary --format table --exit-code 1 --quiet >trivy-pss.txt 2>trivy-k8s.err
-echo "trivy exit=$?"
+trivy k8s "$ctx" --disable-node-collector --skip-images --scanners misconfig --compliance k8s-pss-restricted-0.1 --report summary --format table --exit-code 1 --quiet >trivy-pss.txt 2>trivy-k8s.err; echo "trivy exit=$?"
 head -24 trivy-pss.txt
 CMD
 echo '## step 15: the same scan as JSON, and the controls that fail, read by a script, since the exit code above did not'
@@ -477,9 +476,112 @@ run <<'CMD'
 kubectl get clustercompliancereport k8s-nsa-1.0 -o json | jq -r '.status.summaryReport.controlCheck[]|"\(.id) \(.name) severity=\(.severity) totalFail=\(.totalFail)"' | head -30
 CMD
 
-echo '## step 21: the same fact, privileged containers, in each tool, for kube-system'
+echo '## step 21: a read-only ServiceAccount for Prowler, in a restricted namespace'
+cat > prowler.yaml <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p18-11-prowler
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prowler
+  namespace: p18-11-prowler
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: p18-11-prowler-read
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "configmaps", "nodes", "namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterrolebindings", "rolebindings", "clusterroles", "roles"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: p18-11-prowler-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: p18-11-prowler-read
+subjects:
+  - kind: ServiceAccount
+    name: prowler
+    namespace: p18-11-prowler
+YAML
 run <<'CMD'
-echo "kube-bench 5.2.2: $(kb_status 5.2.2)"
+kubectl apply -f prowler.yaml
+for v in get; do echo "$v secrets as prowler: $(kubectl auth can-i $v secrets --all-namespaces --as=system:serviceaccount:p18-11-prowler:prowler)"; done
+echo "list pods as prowler: $(kubectl auth can-i list pods --all-namespaces --as=system:serviceaccount:p18-11-prowler:prowler)"
+CMD
+
+echo '## step 22: Prowler runs against the CIS 1.12 framework, with a token that lasts 20 minutes'
+wait $PULL_PID
+mkdir -p pw pw-out && chmod 777 pw-out
+TOKEN=$(kubectl -n p18-11-prowler create token prowler --duration=20m)
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > pw/ca.crt
+SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+PW_KUBECONFIG="$work/pw/kubeconfig"
+KUBECONFIG="$PW_KUBECONFIG" kubectl config set-cluster kind --server="$SERVER" --certificate-authority=pw/ca.crt --embed-certs=true >/dev/null
+KUBECONFIG="$PW_KUBECONFIG" kubectl config set-credentials prowler --token="$TOKEN" >/dev/null
+KUBECONFIG="$PW_KUBECONFIG" kubectl config set-context kind --cluster=kind --user=prowler >/dev/null
+KUBECONFIG="$PW_KUBECONFIG" kubectl config use-context kind >/dev/null
+chmod 644 pw/kubeconfig
+unset TOKEN
+run <<'CMD'
+timeout 900 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+  -v "$work/pw:/pw:ro" -v "$work/pw-out:/out" "$PROWLER_IMAGE" \
+  kubernetes --kubeconfig-file /pw/kubeconfig --compliance cis_1.12_kubernetes -M csv json-ocsf -o /out -b > prowler.out 2> prowler.err; echo "prowler exit=$?"
+head -n 6 prowler.err | cut -c1-200
+tail -n 30 prowler.out
+CMD
+if ! ls pw-out/compliance/*.csv >/dev/null 2>&1; then
+  echo '## step 23: the first attempt wrote no results, so again with a writable root filesystem'
+  run <<'CMD'
+timeout 900 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges \
+  -v "$work/pw:/pw:ro" -v "$work/pw-out:/out" "$PROWLER_IMAGE" \
+  kubernetes --kubeconfig-file /pw/kubeconfig --compliance cis_1.12_kubernetes -M csv json-ocsf -o /out -b > prowler.out 2> prowler.err; echo "prowler exit=$?"
+head -n 6 prowler.err | cut -c1-200
+tail -n 30 prowler.out
+CMD
+fi
+
+echo '## step 24: Prowler results, by CIS requirement'
+cat > pw-status.py <<'PY'
+import csv, sys, collections
+seen = collections.defaultdict(set)
+for row in csv.DictReader(open(sys.argv[1]), delimiter=';'):
+    seen[row['REQUIREMENTS_ID']].add(row['STATUS'])
+for key in sorted(seen):
+    print(key, 'FAIL' if 'FAIL' in seen[key] else 'PASS' if 'PASS' in seen[key] else sorted(seen[key])[0])
+PY
+PW_CSV=$(ls pw-out/compliance/*cis_1.12_kubernetes*.csv 2>/dev/null | head -1)
+python3 -I pw-status.py "$PW_CSV" > pw-status.txt 2>pw-status.err
+pw_status() { awk -v id="$1" '$1 == id {print $2; f = 1} END {if (!f) print "absent"}' pw-status.txt; }
+run <<'CMD'
+find pw-out -type f | sed "s#^pw-out/##" | sed 's/[0-9]\{14\}/<time>/' | sort
+wc -l < pw-status.txt | xargs echo "CIS requirements Prowler reports on:"
+awk '{print $2}' pw-status.txt | sort | uniq -c
+grep -h -o 'prescriptive guidance for establishing a secure configuration posture for Kubernetes v[0-9. -]*' "$PW_CSV" | sort -u
+CMD
+tick
+
+echo '## step 25: the same fact, privileged containers, in each tool, for kube-system'
+run <<'CMD'
+echo "kube-bench 5.2.2: $(kb_status 5.2.2), prowler 5.2.2: $(pw_status 5.2.2)"
 echo "kubescape C-0057 failed resources in kube-system:"
 jq -r '.results[]|select(.controls[]?|select(.controlID=="C-0057" and .status.status=="failed"))|.resourceID' ks-cis.json | awk -F/ '{print $(NF-2) "/" $(NF-1) "/" $NF}' | grep '^kube-system/' | sort
 echo "trivy k8s, Privileged Containers, in the NSA spec:"
@@ -488,22 +590,23 @@ echo "trivy operator config audit, KSV017 failing, in kube-system:"
 kubectl get configauditreports -n kube-system -o json | jq -r '.items[]|select(.report.checks[]?|select((.checkID|test("KSV-?0*17$")) and .success==false))|"\(.metadata.labels["trivy-operator.resource.kind"])/\(.metadata.labels["trivy-operator.resource.name"])"' | sort -u
 CMD
 
-echo '## step 22: the same CIS sections in kube-bench and kubescape, by section and by control'
+echo '## step 26: the same CIS sections in kube-bench, kubescape and Prowler, by section and by control'
 run <<'CMD'
 cis_sections
 cis_table
 CMD
 
-echo '## step 23: the operator CIS spec is version 1.23, and its node checks need the node collector, which is off here'
+echo '## step 27: the operator CIS spec is version 1.23, and its node checks need the node collector, which is off here'
 run <<'CMD'
 kubectl get clustercompliancereport k8s-cis-1.23 -o json | jq -r '.status.summaryReport.controlCheck as $c|"controls: \($c|length), with a failure count: \([$c[]|select(.totalFail!=null)]|length), without: \([$c[]|select(.totalFail==null)]|length)"'
 kubectl get clustercompliancereport k8s-cis-1.23 -o json | jq -r '.status.summaryReport.controlCheck[]|select(.id|test("^(1.1.1|1.2.16|4.1.1|5.2.2|5.2.6)$"))|"\(.id) \(.name) totalFail=\(.totalFail)"'
+echo "kube-bench 4.1.1: $(kb_status 4.1.1), prowler 4.1.1: $(pw_status 4.1.1)"
 CMD
 tick
 
 echo '## part 3: policy reports as retained evidence'
 
-echo '## step 24: Kyverno, chart checked against its published digest, images pinned by digest'
+echo '## step 28: Kyverno, chart checked against its published digest, images pinned by digest'
 cat > kyverno-ns.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -554,7 +657,7 @@ helm upgrade --install kyverno ./kyverno-$KYVERNO_CHART.tgz --namespace p18-11-k
 kubectl -n p18-11-kyverno get deploy
 CMD
 
-echo '## step 25: the lab namespace, restricted, with default-deny'
+echo '## step 29: the lab namespace, restricted, with default-deny'
 cat > app-ns.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -590,7 +693,7 @@ for i in $(seq 1 60); do kubectl -n p18-11-app get serviceaccount default -o nam
 kubectl get ns p18-11-app -L pod-security.kubernetes.io/enforce
 CMD
 
-echo '## step 26: four policies in Audit, each tagged with the control IDs it evidences'
+echo '## step 30: four policies in Audit, each tagged with the control IDs it evidences'
 cat > policies.yaml <<'YAML'
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
@@ -710,7 +813,7 @@ kubectl apply -f policies.yaml
 kubectl get clusterpolicy -o custom-columns='NAME:.metadata.name,CONTROLS:.metadata.annotations.security\.example/controls'
 CMD
 
-echo '## step 27: two Pods that carry the baseline; the second is deliberate, an image from outside the approved registry'
+echo '## step 31: two Pods that carry the baseline; the second is deliberate, an image from outside the approved registry'
 cat > pods.yaml <<YAML
 apiVersion: v1
 kind: Pod
@@ -786,18 +889,18 @@ kubectl apply -f pods.yaml
 kubectl -n p18-11-app wait --for=condition=Ready pod/ok pod/offlist --timeout=180s
 CMD
 
-echo '## step 28: the PolicyReports, once Kyverno has written them'
+echo '## step 32: the PolicyReports, once Kyverno has written them'
 run <<'CMD'
 wait_reports
 kubectl get policyreport -n p18-11-app -o custom-columns='SCOPE:.scope.name,PASS:.summary.pass,FAIL:.summary.fail,WARN:.summary.warn,ERROR:.summary.error'
 CMD
 
-echo '## step 29: the failing result, as the report states it'
+echo '## step 33: the failing result, as the report states it'
 run <<'CMD'
 kubectl get policyreport -n p18-11-app -o json | jq -r '.items[] as $r|$r.results[]?|select(.result=="fail")|"\($r.scope.kind)/\($r.scope.name) policy=\(.policy) rule=\(.rule) result=\(.result) severity=\(.severity // "-")"'
 CMD
 
-echo '## step 30: the reports joined to the control IDs on each policy'
+echo '## step 34: the reports joined to the control IDs on each policy'
 kubectl get policyreport -n p18-11-app -o json > policyreports.json
 kubectl get clusterpolicy -o json | jq '[.items[]|select(.metadata.name|startswith("p18-11-"))|{policy:.metadata.name,controls:(.metadata.annotations["security.example/controls"]|split(" "))}]' > policy-controls.json
 jq -n --slurpfile pol policy-controls.json --slurpfile rep policyreports.json '
@@ -809,103 +912,7 @@ jq -r '.[]|"\(.policy)  pass=\(.pass) fail=\(.fail)  controls: \(.controls|join(
 CMD
 tick
 
-echo '## part 4: Prowler, the Kubernetes provider, from a container'
-
-echo '## step 31: a read-only ServiceAccount for Prowler, in a restricted namespace'
-cat > prowler.yaml <<'YAML'
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: p18-11-prowler
-  labels:
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/enforce-version: v1.37
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/audit-version: v1.37
-    pod-security.kubernetes.io/warn: restricted
-    pod-security.kubernetes.io/warn-version: v1.37
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: prowler
-  namespace: p18-11-prowler
-automountServiceAccountToken: false
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: p18-11-prowler-read
-rules:
-  - apiGroups: [""]
-    resources: ["pods", "configmaps", "nodes", "namespaces"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["clusterrolebindings", "rolebindings", "clusterroles", "roles"]
-    verbs: ["get", "list", "watch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: p18-11-prowler-read
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: p18-11-prowler-read
-subjects:
-  - kind: ServiceAccount
-    name: prowler
-    namespace: p18-11-prowler
-YAML
-run <<'CMD'
-kubectl apply -f prowler.yaml
-for v in get; do echo "$v secrets as prowler: $(kubectl auth can-i $v secrets --all-namespaces --as=system:serviceaccount:p18-11-prowler:prowler)"; done
-echo "list pods as prowler: $(kubectl auth can-i list pods --all-namespaces --as=system:serviceaccount:p18-11-prowler:prowler)"
-CMD
-
-echo '## step 32: Prowler runs against the CIS 1.12 framework, with a token that lasts 20 minutes'
-wait $PULL_PID
-mkdir -p pw pw-out && chmod 777 pw-out
-TOKEN=$(kubectl -n p18-11-prowler create token prowler --duration=20m)
-kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > pw/ca.crt
-SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-PW_KUBECONFIG="$work/pw/kubeconfig"
-KUBECONFIG="$PW_KUBECONFIG" kubectl config set-cluster kind --server="$SERVER" --certificate-authority=pw/ca.crt --embed-certs=true >/dev/null
-KUBECONFIG="$PW_KUBECONFIG" kubectl config set-credentials prowler --token="$TOKEN" >/dev/null
-KUBECONFIG="$PW_KUBECONFIG" kubectl config set-context kind --cluster=kind --user=prowler >/dev/null
-KUBECONFIG="$PW_KUBECONFIG" kubectl config use-context kind >/dev/null
-chmod 644 pw/kubeconfig
-unset TOKEN
-run <<'CMD'
-timeout 900 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
-  -v "$work/pw:/pw:ro" -v "$work/pw-out:/out" "$PROWLER_IMAGE" \
-  kubernetes --kubeconfig-file /pw/kubeconfig --compliance cis_1.12_kubernetes -M csv json-ocsf -o /out -b > prowler.out 2> prowler.err
-echo "prowler exit=$?"
-head -n 6 prowler.err | cut -c1-200
-tail -n 30 prowler.out | cut -c1-150
-CMD
-if ! ls pw-out/compliance/*.csv >/dev/null 2>&1; then
-  echo '## step 33: the first attempt wrote no results, so again with a writable root filesystem'
-  run <<'CMD'
-timeout 900 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges \
-  -v "$work/pw:/pw:ro" -v "$work/pw-out:/out" "$PROWLER_IMAGE" \
-  kubernetes --kubeconfig-file /pw/kubeconfig --compliance cis_1.12_kubernetes -M csv json-ocsf -o /out -b > prowler.out 2> prowler.err
-echo "prowler exit=$?"
-head -n 6 prowler.err | cut -c1-200
-tail -n 30 prowler.out | cut -c1-150
-CMD
-fi
-
-echo '## step 34: Prowler results, counted'
-run <<'CMD'
-find pw-out -type f | sed "s#^pw-out/##" | sed 's/[0-9]\{14\}/<time>/' | sort
-f=$(ls pw-out/compliance/*cis_1.12_kubernetes*.csv 2>/dev/null | head -1)
-head -1 "$f" | tr ';' '\n' | head -30 | tr '\n' ' '; echo
-tail -n +2 "$f" | head -3 | cut -c1-200
-CMD
-tick
-
-echo '## part 5: the evidence bundle'
+echo '## part 4: the evidence bundle'
 
 echo '## step 35: scan state by image digest, for what runs in the lab namespace'
 run <<'CMD'
@@ -926,6 +933,7 @@ cat >> control-map.tsv <<'TSV'
 4.1.1	kubelet service file permissions	CC6.1	-	kube-bench	4.1.1
 5.1.6	service account tokens mounted only where needed	CC6.1	PW.9	kubescape	C-0190
 5.2.2	privileged containers	CC6.1	PW.9	kyverno	p18-11-no-privileged
+5.2.2	privileged containers, second tool	CC6.1	PW.9	prowler	5.2.2
 5.2.7	root containers	CC6.1	PW.9	kyverno	p18-11-run-as-non-root
 5.3.2	every namespace has a NetworkPolicy	CC6.6	PW.9	kubescape	C-0206
 -	third-party images from an approved registry	CC6.8	PW.4	kyverno	p18-11-approved-registry
@@ -940,6 +948,7 @@ while IFS=$'\t' read -r cis topic soc2 ssdf source key; do
     kube-bench)  st=$(kb_status "$key"); file=kube-bench-cis-1.12.json ;;
     kubescape)   st=$(ks_status "$key"); file=kubescape-cis-1.12-nsa.json ;;
     kyverno)     st=$(jq -r --arg p "$key" '.[]|select(.policy==$p)|if .fail>0 then "fail" elif .pass>0 then "pass" else "no result" end' policy-evidence.json); file=policy-evidence.json ;;
+    prowler)     st=$(pw_status "$key"); file=prowler-cis-1.12.csv ;;
     trivy-image) st=$(jq -r '[.Results[]?.Vulnerabilities[]?]|length|"\(.) findings"' trivy-image.json); file=trivy-image.json ;;
     *)           st="no evidence collected"; file="-" ;;
   esac
@@ -1008,7 +1017,29 @@ COSIGN_PASSWORD= cosign sign --yes --key cosign.key --signing-config=signing-con
 COSIGN_PASSWORD= cosign attest --yes --key cosign.key --signing-config=signing-config.json --type https://security.example/evidence-index/v1 --predicate bundle/index.json "$REG/evidence/bookstore@$D" 2>&1 | tail -2
 CMD
 
-echo '## step 40: later, an auditor asks for the bundle by digest, verifies it, and reads it'
+echo '## step 40: what hangs off the digest: the signature and the attestation'
+run <<'CMD'
+oras discover --plain-http "$REG/evidence/bookstore@$D" | sed 's/sha256:\([0-9a-f]\{12\}\)[0-9a-f]*/sha256:\1.../g'
+CMD
+
+echo '## step 41: a bundle from an earlier period, a fixture dated in the past, and the retention sweep'
+sweep() {
+  local tag desc d ru st
+  printf '%-12s %-20s %-12s %s\n' tag digest retain-until state
+  for tag in $(oras repo tags --plain-http "$REG/evidence/bookstore" | grep -v '^sha256-' | sort); do
+    desc=$(oras manifest fetch --plain-http --descriptor "$REG/evidence/bookstore:$tag")
+    d=$(echo "$desc" | jq -r .digest)
+    ru=$(oras manifest fetch --plain-http "$REG/evidence/bookstore@$d" | jq -r '.annotations["security.example/retain-until"]')
+    st=hold; [[ "$ru" < "$(date -u +%F)" ]] && st="past retention, candidate for removal"
+    printf '%-12s %-20s %-12s %s\n' "$tag" "${d:0:19}..." "$ru" "$st"
+  done
+}
+run <<CMD
+oras push --plain-http $REG/evidence/bookstore:2019-01-01 --artifact-type application/vnd.example.evidence.bundle.v1+json --annotation "security.example/retain-until=2019-02-01" evidence.tar.gz:application/gzip 2>&1 | grep Pushed
+sweep
+CMD
+
+echo '## step 42: later, an auditor asks for the bundle by digest, verifies it, and reads it'
 mkdir -p audit
 run <<'CMD'
 oras pull --plain-http -o audit "$REG/evidence/bookstore@$D" | tail -1
@@ -1019,15 +1050,16 @@ mkdir -p audit/unpacked && tar -xzf audit/evidence.tar.gz -C audit/unpacked
 (cd audit/unpacked && sha256sum -c SHA256SUMS | grep -c ': OK$' | xargs echo "files whose checksum matches:")
 CMD
 
-echo '## step 41: the auditor asks which image ran, and what its scan state was'
+echo '## step 43: the auditor asks which image ran, and what its scan state was'
 run <<'CMD'
 jq -r '.[]|select(.namespace=="p18-11-app")|"\(.namespace) \(.image|split("@")[0]) \(.imageID|split("@")[1]|.[0:19])..."' audit/unpacked/images-running.json | sort -u
 jq -r '[.Results[]?.Vulnerabilities[]?.Severity]|group_by(.)|map("\(.[0])=\(length)")|join(" ")|if .=="" then "no findings" else . end' audit/unpacked/trivy-image.json
 jq -r '"bundle generated \(.generated), vulnerability database updated \(.trivyDbUpdated)"' audit/unpacked/index.json
 jq -r '.controls[]|select(.status=="no evidence collected")|"gap: \(.topic) (SOC 2 \(.soc2), SSDF \(.ssdf))"' audit/unpacked/index.json
+jq -r '[.controls[]|select(.status|test("fail";"i"))]|group_by(.soc2)|.[]|"SOC 2 \(.[0].soc2): \(length) rows failing, \([.[].cis]|join(" "))"' audit/unpacked/index.json
 CMD
 
-echo '## step 42: deliberate, one byte changed in a file of the pulled bundle, and the checksums say so'
+echo '## step 44: deliberate, one byte changed in a file of the pulled bundle, and the checksums say so'
 run <<'CMD'
 printf ' ' >> audit/unpacked/kube-bench-cis-1.12.json
 (cd audit/unpacked && sha256sum -c SHA256SUMS 2>&1 | grep -v ': OK$')
