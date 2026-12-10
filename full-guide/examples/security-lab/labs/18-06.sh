@@ -953,7 +953,7 @@ expect 'an unchanged tree passes' 'exit=0'
 
 echo '## step 20: SARIF, written and read back'
 run <<'CMD'
-semgrep scan --quiet --config appsec.yaml --sarif-output=semgrep.sarif vuln
+semgrep scan --quiet --config appsec.yaml --sarif-output=semgrep.sarif vuln >/dev/null
 jq '{version, tool: .runs[0].tool.driver.name, rules: (.runs[0].tool.driver.rules | length), results: (.runs[0].results | length)}' semgrep.sarif
 jq -r '.runs[0].results[] | "\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"' semgrep.sarif
 jq -c '.runs[0].tool.driver.rules[] | select(.id == "appsec-sql-injection") | .properties.tags' semgrep.sarif
