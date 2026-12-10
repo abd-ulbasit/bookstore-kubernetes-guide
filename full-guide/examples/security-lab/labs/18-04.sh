@@ -1098,6 +1098,8 @@ dd_env='          envFrom:
               value: redis://valkey:6379/1
             - name: DD_DATABASE_READINESS_TIMEOUT
               value: "120"
+            - name: DD_UWSGI_MAX_FD
+              value: "4096"
             - name: DD_UWSGI_NUM_OF_PROCESSES
               value: "2"
             - name: DD_UWSGI_NUM_OF_THREADS
@@ -1316,7 +1318,9 @@ if [ "${ddavail:-0}" != 1 ]; then
   echo '--- diagnostics: DefectDojo did not come up'
   kubectl -n p18-04-dd get pods 2>&1 | tail -8
   kubectl -n p18-04-dd logs job/defectdojo-init --tail=10 2>&1 | cut -c1-200
+  kubectl -n p18-04-dd get pod -l app.kubernetes.io/name=defectdojo -o jsonpath='{range .items[0].status.containerStatuses[*]}{.name} restarts={.restartCount} last={.lastState.terminated.reason} exit={.lastState.terminated.exitCode}{"\n"}{end}' 2>&1
   for c in nginx-etc uwsgi nginx; do echo "--- $c"; kubectl -n p18-04-dd logs deploy/defectdojo -c $c --tail=25 2>&1 | cut -c1-200; done
+  echo "--- uwsgi, previous"; kubectl -n p18-04-dd logs deploy/defectdojo -c uwsgi --previous --tail=25 2>&1 | cut -c1-200
   kubectl -n p18-04-dd get events --sort-by=.lastTimestamp 2>&1 | tail -12 | cut -c1-220
 fi
 
@@ -1329,9 +1333,9 @@ step 'log in through the API, turn deduplication on, and set the SLA windows to 
 run <<'CMD'
 echo "token of ${#DD_TOKEN} characters"
 dojo GET /api/v2/system_settings/ | jq -c '.results[0] | {enable_deduplication, delete_duplicates, max_dupes}'
-dojo PATCH /api/v2/system_settings/1/ -H 'Content-Type: application/json' -d '{"enable_deduplication": true}' | jq -c '{enable_deduplication}'
+dojo PATCH "/api/v2/system_settings/$(dojo GET /api/v2/system_settings/ | jq -r '.results[0].id')/" -H 'Content-Type: application/json' -d '{"enable_deduplication": true}' | jq -c '{enable_deduplication}'
 dojo GET /api/v2/sla_configurations/ | jq -c '.results[] | {id, name, critical, high, medium, low}'
-dojo PATCH /api/v2/sla_configurations/1/ -H 'Content-Type: application/json' -d '{"critical": 7, "high": 14, "medium": 30, "low": 90}' | jq -c '{name, critical, high, medium, low}'
+dojo PATCH "/api/v2/sla_configurations/$(dojo GET /api/v2/sla_configurations/ | jq -r '.results[0].id')/" -H 'Content-Type: application/json' -d '{"critical": 7, "high": 14, "medium": 30, "low": 90}' | jq -c '{name, critical, high, medium, low}'
 CMD
 
 step 'an organization, an asset (a "product" in the API), and an owner for it'
@@ -1363,10 +1367,19 @@ run <<'CMD'
 dojo GET '/api/v2/findings/?limit=50' | jq -r '.results[] | [.title, .severity, .active, .duplicate, (.epss_score // "n/a"), (.known_exploited // "n/a"), (.sla_days_remaining // "n/a")] | @tsv' | column -t -s "$(printf '\t')"
 CMD
 
-step 'import the Trivy report into the same asset: the same CVEs are now reported by a second tool'
+step 'import the Trivy report into the same asset: does a second tool deduplicate against the first?'
 run <<'CMD'
 import "Trivy Scan" out/trivy-node.json trivy | jq -c '{test}'
-echo "active originals: $(dojo GET '/api/v2/findings/?duplicate=false&limit=100' | jq '.count'), duplicates: $(dojo GET '/api/v2/findings/?duplicate=true&limit=100' | jq '.count')"
+echo "originals: $(dojo GET '/api/v2/findings/?duplicate=false&limit=100' | jq '.count'), duplicates: $(dojo GET '/api/v2/findings/?duplicate=true&limit=100' | jq '.count')"
+echo "vulnerability ids Grype reports for each match:"; jq -r '.matches[] | [.vulnerability.id, ([.relatedVulnerabilities[]?.id] | join(","))] | @tsv' out/grype-node.json | column -t -s "$(printf '\t')"
+echo "vulnerability ids Trivy reports:"; jq -r '.Results[]?.Vulnerabilities[]? | .VulnerabilityID' out/trivy-node.json
+CMD
+
+step 'the hash covers every id a tool reports, so make the ids match: Grype again, with its related ids removed'
+run <<'CMD'
+jq 'del(.matches[].relatedVulnerabilities)' out/grype-node.json > out/grype-node-ids.json
+import "Anchore Grype" out/grype-node-ids.json grype-ids | jq -c '{test}'
+echo "originals: $(dojo GET '/api/v2/findings/?duplicate=false&limit=100' | jq '.count'), duplicates: $(dojo GET '/api/v2/findings/?duplicate=true&limit=100' | jq '.count')"
 dojo GET '/api/v2/findings/?duplicate=true&limit=50' | jq -r '.results[] | [.title, .severity, .active, .duplicate] | @tsv' | column -t -s "$(printf '\t')"
 CMD
 
