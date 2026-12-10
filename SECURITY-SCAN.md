@@ -191,7 +191,9 @@ not to latest:
 | GO-2026-6372, -6491, -6492, -6494, -6496, -6498, -6500, -6502, -6503, -6700 | `github.com/rabbitmq/amqp091-go` | `examples/bookstore/app/orders`, `examples/bookstore/app/payments-worker` | **Fixed**, `v1.10.0` to `v1.14.0`. GO-2026-6700 appeared while the pass was in progress, which is why the target is v1.14.0 and not v1.13.0. |
 | GO-2026-6603, -6610, -6611, -6612, -6617 | `golang.org/x/net` | `examples/bookstore/operator` | **Fixed**, `v0.56.0` to `v0.60.0`. The operator's `go` directive rose `1.25.0` to `1.26.0`, required by that `x/net`. |
 | GO-2026-6629 | `golang.org/x/text` | `examples/bookstore/app/catalog`, `examples/bookstore/app/orders`, `examples/bookstore-platform/app/events` | **Fixed**, `v0.39.0` to `v0.41.0` (the operator gets `v0.42.0` through `x/net`). |
-| Standard library (net/http, crypto/tls, encoding/asn1, net/url, ...) | Go toolchain | every module | **Fixed**, CI and every Dockerfile builder `1.26.5` to `1.26.10`. |
+| GO-2026-6865 | `github.com/klauspost/compress` | `examples/bookstore-platform/app/catalog`, `events`, `payments-gateway`, `recommendations` | **Fixed**, `v1.15.9` (`v1.18.5` in catalog) to `v1.20.2`. |
+| GO-2026-7051, -7052 | `golang.org/x/net` | `examples/bookstore/operator` | **Fixed**, `v0.60.0` to `v0.64.0`. |
+| Standard library (net/http, crypto/tls, encoding/asn1, net/url, ...) | Go toolchain | every module | **Fixed**, CI and every Dockerfile builder `1.26.5` to `1.26.10`, then to `1.26.12` on 2026-12-11 (GO-2026-6859 fixed in 1.26.11, then GO-2026-7049, -7051, -7052 and -7039, fixed in 1.26.12). |
 
 `govulncheck ./...` (v1.9.0, Go 1.26.10) reported no reachable
 vulnerabilities in any of the 11 Go modules on 2026-10-24. Any remaining
@@ -208,7 +210,7 @@ and `payments-worker` images built on `golang:1.22-alpine` (end of life) and
 which is at or above every current stdlib fix version") was wrong on both
 counts: 1.26.5 was already behind the fixes in 1.26.6 to 1.26.9, and it was
 not the toolchain that built the shipped binaries. Now CI (`GO_VERSION` in
-`security-scan.yml`) and every Dockerfile builder are `1.26.10`, and the
+`security-scan.yml`) and every Dockerfile builder are `1.26.12`, and the
 `go-toolchain-matches-scan` job fails if they drift apart. Trivy's `fs` scan
 cannot catch this class: it reads `go.mod`, not the toolchain inside a builder
 image. Only a `trivy image` scan of the built image, which reads the Go

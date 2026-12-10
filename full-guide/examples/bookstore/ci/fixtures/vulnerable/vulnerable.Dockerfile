@@ -1,7 +1,7 @@
 # INSECURE ON PURPOSE: a scanner fixture, never a template. Every line that
 # looks careless here is planted so hadolint, Dockle, Trivy, Syft and Grype
 # have something to report. Build it only inside the pipeline's own tests.
-FROM golang:1.26.10-alpine AS build
+FROM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum main.go ./
 RUN CGO_ENABLED=0 go build -o /out/vulnerable .

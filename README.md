@@ -64,7 +64,7 @@ cluster. Their pages say what has been run so far.
 
 Clicking the badge spins up a browser-based dev environment with everything
 the guide uses pinned to the versions the chapters cite — `kubectl 1.37.2`,
-`helm 3.22.1`, `terraform 1.14.8`, `kind 0.33.0`, `k3d 5.9.0`, `go 1.26.10`,
+`helm 3.22.1`, `terraform 1.14.8`, `kind 0.33.0`, `k3d 5.9.0`, `go 1.26.12`,
 `python 3.12`, `aws-cli`, plus the MkDocs Material toolchain. About 90 seconds
 from click to a shell where `kind create cluster` and `helm install bookstore`
 both just work. Config: [`.devcontainer/`](.devcontainer/).

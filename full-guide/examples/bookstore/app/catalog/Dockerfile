@@ -2,7 +2,7 @@
 # Multi-stage build -> single static binary on distroless (nonroot).
 # Built and referenced by chapters as: bookstore/catalog:dev
 
-FROM golang:1.26.10-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS build
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
 WORKDIR /src
 
 # Cache module downloads separately from source for faster rebuilds.

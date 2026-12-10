@@ -3,8 +3,8 @@
 # Built and referenced as: bookstore-platform/search:dev
 
 # Base images pinned by digest; tags in the comments.
-# golang:1.26.10-alpine
-FROM golang:1.26.10-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS build
+# golang:1.26.12-alpine
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
 WORKDIR /src
 
 COPY go.mod go.sum* ./
