@@ -40,10 +40,10 @@
 # (2026-11-10), Node.js 26.13.1 (2026-11-10), npm 12.2.2 (2026-11-04, a sha512
 # integrity value, because the registry publishes no sha256), pip 26.3
 # (2026-11-02), Renovate 44.263.5 (2026-11-25, a container image pinned by
-# digest). Helm, jq, git, curl, openssl, gpg and Docker come from the machine
+# digest). Helm, jq, git, curl, openssl and Docker come from the machine
 # that runs the lab, and so does Python, which must be 3.10 or newer.
 #
-# Runs on Linux and macOS, amd64 and arm64. On a runner it takes about 3
+# Runs on Linux and macOS, amd64 and arm64. On a runner it takes under 2
 # minutes; the Renovate image is the largest download. Part 7 needs a container
 # engine and the lab fails without one.
 #
