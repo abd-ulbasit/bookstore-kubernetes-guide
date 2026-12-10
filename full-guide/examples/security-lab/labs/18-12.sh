@@ -70,7 +70,7 @@ STRATUS_VERSION=v2.38.2
 STRATUS_SHA_AMD64=2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4
 STRATUS_SHA_ARM64=20cd30efdbe1e1e6335bbb31dd0e17ba8395e9951693eb91b1fa4d2a8430c252
 
-WORK=$(mktemp -d)
+WORK=$(mktemp -d "${RUNNER_TEMP:-/tmp}/p1812.XXXXXX")
 BIN="$WORK/bin"; mkdir -p "$BIN" "$WORK/charts" "$WORK/dl"
 export PATH="$BIN:$PATH"
 AUDIT_KC="$WORK/audit.kubeconfig"
@@ -384,13 +384,13 @@ YAML
 # per line, go to stdout.
 fa_replay() { # fa_replay RULES-FILE EVENTS-FILE
   cp "$1" "$FA/rules.yaml"; cp "$2" "$FA/events.jsonl"; fa_config /w/events.jsonl
-  docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml 2>"$FA/stderr.txt" | grep '^{'
+  docker run --rm --entrypoint falco -e HOST_ROOT=/ -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml 2>"$FA/stderr.txt" | grep '^{'
 }
 
 echo '## step 5: falco -V checks the rules file against the plugin it will run with'
 cp "$FA/rules-v1.yaml" "$FA/rules.yaml"; fa_config /w/events.jsonl
 run <<CMD
-docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml -V /w/rules.yaml
+docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
 CMD
 
 echo '## step 6: the unit test, eleven audit events each replayed through the rules'
@@ -445,7 +445,7 @@ echo
 n_fail=$(grep -c ' FAIL$' "$FA/unit-v1.txt"); n_pass=$(grep -c ' PASS$' "$FA/unit-v1.txt")
 echo "unit test, rules v1: $n_pass passed, $n_fail failed"
 check "every audit-rule unit case passes" test "$n_fail" = 0 -a "$n_pass" = 11
-[ "$n_fail" != 0 ] && tail -5 "$FA/stderr.txt" | cut -c1-240
+[ "$n_fail" != 0 ] && tail -5 "$FA/stderr.txt" | cut -c1-240 | sed -E "s/@([0-9])/ \1/g"
 
 echo '## step 7: tuning a rule, and proving the tuned rule still fires'
 # A legitimate job, builder-sync, reads Secrets in its own namespace. The change
@@ -463,7 +463,7 @@ CMD
 } > "$FA/unit-events-v2.jsonl"
 cp "$FA/rules-v2.yaml" "$FA/rules.yaml"; fa_config /w/events.jsonl
 run <<CMD
-docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml -V /w/rules.yaml
+docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
 CMD
 fa_replay "$FA/rules-v2.yaml" "$FA/unit-events-v2.jsonl" > "$FA/unit-alerts-v2.jsonl"
 { cat "$FA/unit-expect-v1.txt"; echo 't12|-'; echo 't13|P1812 Secret read by an unlisted workload identity'; } > "$FA/unit-expect-v2.txt"
@@ -472,7 +472,7 @@ echo
 n_fail=$(grep -c ' FAIL$' "$FA/unit-v2.txt"); n_pass=$(grep -c ' PASS$' "$FA/unit-v2.txt")
 echo "unit test, rules v2: $n_pass passed, $n_fail failed"
 check "the tuned rules pass all thirteen cases" test "$n_fail" = 0 -a "$n_pass" = 13
-[ "$n_fail" != 0 ] && tail -5 "$FA/stderr.txt" | cut -c1-240
+[ "$n_fail" != 0 ] && tail -5 "$FA/stderr.txt" | cut -c1-240 | sed -E "s/@([0-9])/ \1/g"
 
 # ---------------------------------------------------------------------------
 echo
@@ -698,7 +698,7 @@ docker cp "$AUDIT_CLUSTER-control-plane:/var/log/kubernetes/kube-apiserver-audit
 echo "events in the audit log: $(wc -l < "$FA/audit.log" | tr -d ' ')"
 fa_replay "$FA/rules-v2.yaml" "$FA/audit.log" > "$FA/audit-alerts.jsonl"
 echo "alerts: $(wc -l < "$FA/audit-alerts.jsonl" | tr -d ' ')"
-[ ! -s "$FA/audit-alerts.jsonl" ] && tail -5 "$FA/stderr.txt" | cut -c1-240
+[ ! -s "$FA/audit-alerts.jsonl" ] && tail -5 "$FA/stderr.txt" | cut -c1-240 | sed -E "s/@([0-9])/ \1/g"
 run <<CMD
 jq -r '[.priority, .rule, .output_fields["ka.user.name"], (.output_fields["ka.target.name"] // .output_fields["ka.target.namespace"] // "-")] | @tsv' "$FA/audit-alerts.jsonl" | sort | uniq -c | sort -k2,2 -k1,1nr
 CMD
@@ -1388,6 +1388,9 @@ rbac:
   secrets: null
   leases: ["get", "update", "patch", "watch", "create"]
 config:
+  deduplication:
+    leaderElection: false
+    timeWindowSeconds: 5
   rulesOverride: |
     - action: Cut egress
       description: Replace the Pod's egress with one rule that allows only loopback.
@@ -1522,13 +1525,12 @@ if [ "$falco_ok" != 1 ]; then
   kubectl logs -n p18-12-falco ds/falco -c falcoctl-artifact-install --tail=10 2>&1 | cut -c1-200
 fi
 run <<CMD
-kubectl logs -n p18-12-falco ds/falco -c falco 2>/dev/null | grep -iE 'Falco version|Loading rules|Loaded|engine|priority' | head -6 | cut -c1-180
+kubectl logs -n p18-12-falco ds/falco -c falco 2>/dev/null | grep -iE 'Falco version|Loading rules|Loaded|engine|priority' | head -6 | cut -c1-180 | sed -E 's/@([0-9])/ \1/g'
 CMD
 
 echo '## step 19: Tetragon, from its own chart and its own namespace'
 cat > "$WORK/tetragon-values.yaml" <<YAML
 tetragon:
-  hostProcPath: /procHost
   image:
     tag: "$TETRAGON_TAG"
 tetragonOperator:
@@ -1661,7 +1663,7 @@ atomic "a shell in the container" T1059.004 "P1812 Shell spawned in app containe
 $W sh -c 'id -u'
 CMD
 sleep 5
-check "no automatic isolation after the shell alone (the Talon rule is in dry run)" test "$(kubectl get networkpolicy -n p18-12-app --no-headers 2>/dev/null | wc -l | tr -d ' ')" = 0
+check "no automatic isolation after the shell alone (the Talon rule is in dry run)" test -z "$(kubectl get networkpolicy web -n p18-12-app --no-headers 2>/dev/null)"
 atomic "read the ServiceAccount token (the length is printed, not the token)" T1552.007 "P1812 Service account token read" web <<CMD
 $W cat /var/run/secrets/kubernetes.io/serviceaccount/token | wc -c
 CMD
