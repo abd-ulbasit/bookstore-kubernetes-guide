@@ -771,16 +771,17 @@ second:
           - focus-metavariable: $U
 ```
 
-Two problems came up while the lab's rules were written:
+Two design reasons shaped the lab's rules. The lab did not record either one
+as a run, so test your own sinks:
 
-- An untyped call pattern matches too much. `$C.Get($U)` matched
-  `r.URL.Query().Get(...)`, which is a query-string read, not an outbound
-  HTTP call. It stopped matching only after the receiver was typed as
-  `($C : *http.Client).Get($U)`. The pattern is quoted because it contains a
-  colon followed by a space, which YAML would read as a mapping.
-- A sink can match safe calls. The XSS sink matched `Fprintf` calls that
-  print upstream data. A `metavariable-regex` that required the format string
-  to start with `"<` removed the false matches.
+- An untyped call pattern can match too much. `$C.Get($U)` also matches the
+  query-string read `r.URL.Query().Get(...)`, which is not an outbound HTTP
+  call. The lab types the receiver as `($C : *http.Client).Get($U)`. The
+  pattern is quoted because it contains a colon followed by a space, which
+  YAML would read as a mapping.
+- A sink can match safe calls. An XSS sink on `Fprintf` also matches calls that
+  print upstream data. The lab's `metavariable-regex` requires the format
+  string to start with `"<`, to keep those out.
 
 The lab runs its tests as `semgrep --test --config . tests`, with the rules in
 the current directory and the test targets in their own directory. The testing
@@ -841,9 +842,12 @@ chapter's policy, not a Semgrep rule:
    finding is fixed, tuned away or suppressed under the policy below.
 
 The lab's command is the simpler form of this policy. It fails on any new
-finding, whatever its severity. To block on `ERROR` only, filter with the
-`--severity` option, which the CLI reference lists. The lab did not run that
-form, and it did not run a separate warn-only scan.
+finding, whatever its severity. The `--severity` option, which the CLI
+reference lists, only approximates the policy. It filters by a rule's severity
+and cannot say that a rule has a passing test. A test-aware gate needs a list of
+the rule ids that passed their tests, for example an `--include-rule` list
+generated from the test run. The lab ran neither form, and it did not run a
+separate warn-only scan.
 
 The record keeps three things apart. A new finding is a change to the code and
 it blocks. A rule without a test is a change to the rules and it warns. Legacy
@@ -861,8 +865,20 @@ rule reported it, and whether a suppression covers it.
 Semgrep honours an inline suppression. A comment that contains `nosemgrep` on
 the line of a match, or on the line above it, hides that finding. A
 `nosemgrep: RULE_ID` comment names the rule, and a comma-separated list names
-several. A suppressed finding is still recorded, with its triage state set to
-Ignored. See the [ignoring files and code docs][sg-ignore].
+several. The docs say to reference a rule id with its namespace, for example
+`configs.rule-id-3`. The lab's id is the bare `appsec-tls-verification-off`
+only because its config file sits in the current directory. When the rules live
+elsewhere, such as `ci/semgrep/appsec.yaml`, the `check_id` in the JSON output
+carries a path prefix. Copy the id from that `check_id` field, and the comment
+will match. See the [ignoring files and code docs][sg-ignore].
+
+A suppressed finding is recorded only in Semgrep AppSec Platform, where you sign
+in and enable the setting "Allow inline comments to disable Semgrep". There it
+appears with its triage state set to Ignored. The lab ran the OSS CLI with no
+login, and the CLI prints nothing for a suppressed finding unless you pass
+`--disable-nosem`. The gate built here therefore keeps no record of a
+suppressed finding. The comment in the code is the only trace, and the
+suppression check reads it.
 
 Semgrep honours any such comment, whatever the comment says. That is the gap
 this policy closes. Each suppression must name its rule, carry a reason, and
@@ -999,9 +1015,13 @@ Steps are numbered as the script numbers them.
   the response body, and the output prints it on the next line. Runs 3 and 4
   passed, and run 4 is the transcript this chapter uses.
 
-The commands below use three helpers that the script defines. `semgrep` runs
-the pinned image against the files in the work tree, and `findings` prints one
-`file:line rule` line for each result:
+The commands below are extracts from a bash script, `18-06.sh`, and are meant to
+run through it. They use `${PIPESTATUS[0]}` and `[[ ]]`, which are bash-only,
+and variables the script sets, such as `$work`, `$SEMGREP_IMAGE` and
+`$SQLITE_VERSION`. Pasted into zsh, the `exit=` lines print empty. They use
+four helpers that the script defines. `sha256_of` prints a file's SHA-256 and
+appears in step 1. `semgrep` runs the pinned image against the files in the
+work tree, and `findings` prints one `file:line rule` line for each result:
 
 ```sh
 semgrep() {
@@ -1013,7 +1033,7 @@ semgrep() {
 findings() { jq -r '.results[] | "\(.path):\(.start.line) \(.check_id)"'; }
 ```
 
-The third, `suppression_check`, appears in step 22, under
+The fourth, `suppression_check`, appears in step 22, under
 [a suppression that has to explain itself][sec-suppress].
 
 ### Part 1: the tools and the vulnerable service
@@ -1108,7 +1128,7 @@ and the script labels it as one. The code behind each route is in the
 a SQL query. The first request is the ordinary one. In the second, the payload
 closes the string and adds a `UNION SELECT` that reads `name` and `token` from
 the `users` table. The token it returns is labelled fake. OWASP puts CWE-89
-under A05 Injection ([CWE-89][cwe89]).
+under [A05 Injection][a05]. See [CWE-89][cwe89].
 
 ```sh
 curl -s 'http://127.0.0.1:18081/books?lang=en'
@@ -1123,8 +1143,8 @@ admin:FAKE-TOKEN-NOT-A-REAL-SECRET
 
 **Step 4, deliberate: reflected cross-site scripting (CWE-79).** The `name`
 value comes back in the page without escaping, so the script tag is returned as
-HTML. A browser that loads the page would run it. OWASP lists this under A05
-Injection ([CWE-79][cwe79]).
+HTML. A browser that loads the page would run it. OWASP lists this under [A05
+Injection][a05]. See [CWE-79][cwe79].
 
 ```sh
 curl -s -G http://127.0.0.1:18081/hello --data-urlencode 'name=<script>alert(1)</script>'
@@ -1137,8 +1157,8 @@ curl -s -G http://127.0.0.1:18081/hello --data-urlencode 'name=<script>alert(1)<
 
 **Step 5, deliberate: path traversal (CWE-22).** The first request reads the
 file the service means to serve. The second uses `../` to climb out of `docs/`
-and read a file next to it. OWASP puts CWE-22 under A01 Broken Access Control
-([CWE-22][cwe22]).
+and read a file next to it. OWASP puts CWE-22 under [A01 Broken Access
+Control][a01]. See [CWE-22][cwe22].
 
 ```sh
 curl -s 'http://127.0.0.1:18081/file?name=ch1.txt'
@@ -1153,7 +1173,7 @@ FAKE-SECRET-NOT-REAL: this file is outside docs/
 
 **Step 6, deliberate: command injection (CWE-78).** The `host` value reaches a
 shell. The semicolon ends the first command, and the second one, `echo
-INJECTED`, runs. OWASP lists CWE-78 under A05 Injection ([CWE-78][cwe78]).
+INJECTED`, runs. OWASP lists CWE-78 under [A05 Injection][a05]. See [CWE-78][cwe78].
 
 ```sh
 curl -s -G http://127.0.0.1:18081/lookup --data-urlencode 'host=example.org; echo INJECTED'
@@ -1639,9 +1659,11 @@ severity ([SARIF support][gh-sarif]). The upload itself is not run here.
 
 A suppression is a comment in the code, and it hides a finding from the gate.
 Semgrep's `nosemgrep` comment names the rule and sits on the matching line or
-the line before it. A suppressed finding is still recorded, with triage state
-Ignored ([ignoring files and code][sg-ignore]). The lab's policy is stricter. A
-suppression needs a reason and a date that has not passed.
+the line before it. In Semgrep AppSec Platform, with a login and the inline
+comment setting enabled, a suppressed finding is recorded with triage state
+Ignored ([ignoring files and code][sg-ignore]). The OSS CLI the lab used prints
+nothing for it unless `--disable-nosem` is passed. The lab's policy is stricter
+than Semgrep's. A suppression needs a reason and a date that has not passed.
 
 **Step 21** builds `suppress/main.go`, four functions that each return the
 same insecure TLS config, each under a different comment. The script writes the
@@ -2311,6 +2333,14 @@ chapter relies on instead.
 - **XXE against a parser that resolves entities.** The lab shows only that
   Go's `encoding/xml` refuses the entity. Libxml2 and Java parsers are the
   cases to test. See the [XXE Prevention Cheat Sheet][xxe-cs].
+- **The Ignored triage state in Semgrep AppSec Platform.** The lab used the
+  OSS CLI with no login, so no suppressed finding was recorded anywhere. See
+  the [ignoring files and code docs][sg-ignore].
+- **`--severity` as a gate filter, and `.semgrepignore` or `paths`.** The lab
+  ran neither. See the [CLI reference][sg-cli] and the ignore docs.
+- **The 07.03 fixture scanned with `appsec.yaml`.** It was not scanned. This
+  chapter's own service replaces it, because the fixture has no XSS, path,
+  SSRF or TLS routes. See the [fixture][fixture].
 - **Semgrep Pro cross-function and cross-file taint** (`interfile: true`). The
   lab used Semgrep OSS. See the [Pro engine introduction][semgrep-pro].
 - **The real cloud metadata endpoint, IMDSv1 and IMDSv2.** kind has none, so
@@ -2543,10 +2573,11 @@ does not stop DNS rebinding, and that the resolved address has to be checked.
 > reports.
 
 > **In production:** Treat every suppression as a review item. A `nosemgrep`
-> comment hides a finding from the scan, but Semgrep still records it, with
-> triage state Ignored. A reviewer checks the reason, the date and whether the
-> rule was the right one to silence. The suppression check in the pipeline
-> checks the first two.
+> comment hides a finding from the scan. Only Semgrep AppSec Platform, with a
+> login, records it with triage state Ignored. The OSS CLI keeps no record, so
+> the comment itself is the record. A reviewer checks the reason, the date and
+> whether the rule was the right one to silence. The suppression check in the
+> pipeline checks the first two.
 
 > **In production:** `/version` answers anonymous callers. The
 > `system:public-info-viewer` ClusterRole grants read access to `/version` and
@@ -2671,17 +2702,24 @@ suppression.
 // nosemgrep: <rule-id> -- until=YYYY-MM-DD reason=<why this is safe>
 ```
 
+Copy `<rule-id>` from the `check_id` field in the JSON output. It carries a path
+prefix when the rule file is not in the working directory, and a bare id then
+does not suppress.
+
 ### A default-deny NetworkPolicy with DNS
 
-Apply this first, then add explicit allows. The lab's set of policies included
-an `allow-dns` policy next to `default-deny`, so that names still resolve.
+Apply this in a new namespace, before the workloads, then add the explicit
+allows from [02.06][netpol]. Applied to a namespace that already serves
+traffic, a default-deny with only a DNS allow cuts that traffic. The lab's set
+of policies included an `allow-dns` policy next to `default-deny`, so that names
+still resolve. `my-app` is a placeholder namespace.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny
-  namespace: bookstore
+  namespace: my-app
 spec:
   podSelector: {}
   policyTypes: ["Ingress", "Egress"]
@@ -2690,7 +2728,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-dns
-  namespace: bookstore
+  namespace: my-app
 spec:
   podSelector: {}
   policyTypes: ["Egress"]
@@ -2758,9 +2796,10 @@ spec:
    The suppression check stops the merge. On the lab's file it printed
    `no reason=` for the line and exited 1. Semgrep does not check the reason.
    It honours the comment and hides the finding; with `--disable-nosem` the
-   same file gave 4 findings where the default run gave 1. The suppressed
-   finding is still recorded, with triage state Ignored, so the record exists
-   even though the scan is quiet.
+   same file gave 4 findings where the default run gave 1. The OSS CLI prints
+   nothing for the suppressed finding. The record exists only if you keep the
+   suppression comments, which the check reads, or use Semgrep AppSec Platform,
+   which marks the finding Ignored.
 
    </details>
 
