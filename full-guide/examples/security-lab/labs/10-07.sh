@@ -751,7 +751,14 @@ CMD
 
 echo '## part 5, step 5: what the state records about each secret'
 run <<'CMD'
-jq -r '.resources[] | select(.type == "kubernetes_secret_v1") | .instances[0].attributes | "\(.metadata[0].name) data_keys=\(.data | keys | length) data_wo=\(.data_wo // "null" | tostring) revision=\(.data_wo_revision)"' state.json | sort
+jq -r '.resources[] | select(.type == "kubernetes_secret_v1") | .instances[0].attributes | "\(.metadata[0].name) data_keys=\((.data // {}) | keys | length) data_wo_in_state=\(.data_wo | tostring) revision=\(.data_wo_revision)"' state.json | sort
+terraform show -no-color | grep -E '^ +(data|data_wo) +='
+CMD
+
+echo '## part 5, step 5b: the namespace'"'"'s Pod Security labels, in the cluster and in the state'
+run <<'CMD'
+kubectl get ns p10-07-app -o jsonpath='{.metadata.labels}'; echo
+jq -c '.resources[] | select(.type == "kubernetes_namespace_v1") | .instances[0].attributes.metadata[0].labels' state.json
 CMD
 
 check "the ordinary secret is in the plan file" test "$(grep -c -F "$pw_a" plan.json)" -gt 0
@@ -796,6 +803,7 @@ uid_click=$(kubectl get ns p10-07-clickops -o jsonpath='{.metadata.uid}')
 run <<'CMD'
 terraform plan -no-color -generate-config-out=generated.tf 2>&1 | grep -E '^Plan:|Error|Warning'
 cat generated.tf
+kubectl get ns p10-07-clickops --show-labels
 CMD
 
 echo '## part 5, step 9: plan the import, apply it, and plan again'
@@ -806,6 +814,25 @@ terraform plan -no-color -detailed-exitcode 2>&1 | grep -E 'No changes|^Plan:'; 
 CMD
 uid_click_after=$(kubectl get ns p10-07-clickops -o jsonpath='{.metadata.uid}')
 check "the imported namespace kept its UID" test -n "$uid_click" -a "$uid_click" = "$uid_click_after"
+
+echo '## part 5, step 9b: put the Pod Security labels into the imported resource by hand, then plan'
+cat >generated.tf <<'HCL'
+resource "kubernetes_namespace_v1" "clickops" {
+  wait_for_default_service_account = false
+  metadata {
+    name = "p10-07-clickops"
+    labels = {
+      "pod-security.kubernetes.io/enforce" = "restricted"
+      "pod-security.kubernetes.io/audit"   = "restricted"
+      "pod-security.kubernetes.io/warn"    = "restricted"
+    }
+  }
+}
+HCL
+run <<'CMD'
+terraform plan -no-color -detailed-exitcode 2>&1 | grep -E 'No changes|^Plan:|labels'; echo "plan exit=${PIPESTATUS[0]}"
+kubectl get ns p10-07-clickops --show-labels
+CMD
 
 echo '## part 5, step 10: destroy what Terraform manages, and confirm nothing is left'
 run <<'CMD'
