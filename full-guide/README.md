@@ -458,6 +458,20 @@ is written before its lab has run against a real cluster.
 - [Part 16: GKE in production, A to Z](16-gke-in-production-a-to-z/README.md)
 - [Part 17: Running the ML platform on GKE](17-ml-platform-on-gke/README.md)
 
+### Part 18: DevSecOps in practice
+
+> *The practice and programme layer around the controls Part 05 teaches.*
+> Threat modelling as a method, the lifecycle and operating model, maturity
+> and metrics, vulnerability management, dependency and pipeline attacks,
+> application and API security, runners and repository governance, secrets
+> practice, posture as code, and detection engineering. Labs run on kind and
+> on GitHub Actions runners, with nothing on a cloud account. Chapters arrive
+> batch by batch, and each lab runs before its chapter is written.
+
+- [Part 18: DevSecOps in practice](18-devsecops-practice/README.md): the
+  plan for twelve chapters, how the Part relates to Part 05 and 07.03, and
+  the rule that insecure-on-purpose labs run only in a lab-owned namespace.
+
 ### Example app & manifests
 - [`examples/bookstore/app/`](examples/bookstore/app/README.md) — service source + Dockerfiles
 - `examples/bookstore/raw-manifests/` — plain YAML, layered by the early/mid chapters

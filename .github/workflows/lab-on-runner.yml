@@ -1,8 +1,10 @@
 name: lab-on-runner
 
-# Three labs that did not fit the small lab host, run where there is room: an
+# Labs that did not fit the small lab host, run where there is room: an
 # ubuntu-latest runner has 4 vCPU and 16 GiB of memory. Nothing runs on a
-# cloud account and no secret is read. A lab builds the Bookstore images from
+# cloud account and no secret is read. Three labs have a job of their own,
+# and one generic job (lab-generic) runs any other lab script by name. A
+# named lab builds the Bookstore images from
 # this repository, loads them into a kind cluster, runs its script from
 # full-guide/examples/security-lab/labs, and uploads the transcript as an
 # artifact, in the format of the files under security-lab/evidence.
@@ -21,6 +23,19 @@ name: lab-on-runner
 # kind v0.33.0 with the node image that cluster-three-node.yaml pins by digest.
 # Tools are the versions the guide's other workflows pin.
 #
+# The generic job runs when the "script" input is set, and then the three
+# named jobs do not run. It takes a lab script name under
+# full-guide/examples/security-lab/labs (without .sh), the chapter path for the
+# transcript header, and a cluster choice: kind builds the cluster from
+# cluster-restricted-default.yaml, none starts no cluster. For example:
+#
+#   gh workflow run lab-on-runner.yml -f script=05-03-vex \
+#     -f chapter=05-security/03-supply-chain.md -f cluster=kind
+#
+# The transcript is the artifact lab-<script>. Both inputs are checked against
+# strict patterns before use, and every input reaches a step through env:,
+# never through an expression inside run:.
+#
 # Every action is pinned to a commit SHA; the trailing comment names the
 # release. Permissions start empty and each job asks for what it needs.
 
@@ -32,6 +47,19 @@ on:
         type: choice
         options: ['all', '06-01', '06-04', '09-01']
         default: 'all'
+      script:
+        description: 'Generic job: a lab script name under full-guide/examples/security-lab/labs, without .sh (leave empty to run the lab above)'
+        type: string
+        default: ''
+      chapter:
+        description: 'Generic job: the chapter path under full-guide/ for the transcript header'
+        type: string
+        default: ''
+      cluster:
+        description: 'Generic job: kind for a cluster, none for no cluster'
+        type: choice
+        options: ['kind', 'none']
+        default: 'kind'
 
 permissions: {}
 
@@ -47,7 +75,7 @@ env:
 jobs:
   lab-06-01:
     name: 06.01 kube-prometheus-stack
-    if: ${{ inputs.lab == 'all' || inputs.lab == '06-01' }}
+    if: ${{ inputs.script == '' && (inputs.lab == 'all' || inputs.lab == '06-01') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -142,7 +170,7 @@ jobs:
 
   lab-06-04:
     name: 06.04 HPA under load
-    if: ${{ inputs.lab == 'all' || inputs.lab == '06-04' }}
+    if: ${{ inputs.script == '' && (inputs.lab == 'all' || inputs.lab == '06-04') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -252,7 +280,7 @@ jobs:
 
   lab-09-01:
     name: 09.01 the composed stack
-    if: ${{ inputs.lab == 'all' || inputs.lab == '09-01' }}
+    if: ${{ inputs.script == '' && (inputs.lab == 'all' || inputs.lab == '09-01') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -346,6 +374,143 @@ jobs:
           name: evidence-09-01
           path: |
             out/09-01.txt
+            out/diagnostics.txt
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Fail the job if a check failed
+        if: always()
+        env:
+          LAB_EXIT: ${{ steps.lab.outputs.exit }}
+        run: '[ "${LAB_EXIT:-1}" = 0 ]'
+
+  lab-generic:
+    name: generic lab on a runner
+    if: ${{ inputs.script != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - name: Check the inputs against strict patterns
+        id: check
+        env:
+          IN_SCRIPT: ${{ inputs.script }}
+          IN_CHAPTER: ${{ inputs.chapter }}
+          IN_CLUSTER: ${{ inputs.cluster }}
+        run: |
+          set -euo pipefail
+          script_re='^[a-z0-9][a-z0-9-]{0,62}$'
+          chapter_re='^[0-9]{2}-[a-z0-9-]+/[0-9]{2}-[a-z0-9-]+\.md$'
+          if ! [[ "$IN_SCRIPT" =~ $script_re ]]; then
+            echo "::error::script must match ${script_re}"
+            exit 1
+          fi
+          if ! [[ "$IN_CHAPTER" =~ $chapter_re ]]; then
+            echo "::error::chapter must match ${chapter_re}"
+            exit 1
+          fi
+          case "$IN_CLUSTER" in
+            kind|none) ;;
+            *) echo "::error::cluster must be kind or none"; exit 1 ;;
+          esac
+          {
+            echo "script=${IN_SCRIPT}"
+            echo "chapter=${IN_CHAPTER}"
+            echo "cluster=${IN_CLUSTER}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: 'v3.22.1'
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
+        with:
+          version: 'v1.37.2'
+      - name: Check that the lab script exists
+        env:
+          IN_SCRIPT: ${{ steps.check.outputs.script }}
+        run: |
+          set -euo pipefail
+          test -f "${LABS}/${IN_SCRIPT}.sh" || { echo "::error::no lab script ${IN_SCRIPT}.sh under ${LABS}"; exit 1; }
+      # kind-action only installs kind here. The config's mount path is
+      # relative to full-guide/, so the cluster is created from there, as the
+      # runtime job of security-gates.yml does.
+      - uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
+        if: ${{ steps.check.outputs.cluster == 'kind' }}
+        with:
+          version: v0.33.0
+          cluster_name: bookstore
+          kubectl_version: v1.37.2
+          install_only: true
+      - name: Create the kind cluster from the restricted-default config
+        if: ${{ steps.check.outputs.cluster == 'kind' }}
+        working-directory: full-guide
+        run: |
+          set -euo pipefail
+          kind create cluster --name bookstore --wait 120s \
+            --config examples/security-lab/kind/cluster-restricted-default.yaml
+      - name: Wait until every node is Ready
+        if: ${{ steps.check.outputs.cluster == 'kind' }}
+        run: kubectl wait --for=condition=Ready nodes --all --timeout=300s
+      - name: Make cluster names resolvable from musl images
+        if: ${{ steps.check.outputs.cluster == 'kind' }}
+        run: bash .github/scripts/lab-runner/dns-check.sh
+      - name: Run the lab
+        id: lab
+        env:
+          IN_SCRIPT: ${{ steps.check.outputs.script }}
+          LAB_SUMMARY: ${{ runner.temp }}/summary.md
+          LAB_WORK: ${{ runner.temp }}/lab-work
+        run: |
+          mkdir -p out
+          set +e
+          bash "${LABS}/${IN_SCRIPT}.sh" 2> >(tee out/stderr.txt >&2) | tee out/raw.txt
+          rc="${PIPESTATUS[0]}"
+          echo "exit=${rc}" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Write the transcript
+        if: always()
+        env:
+          IN_SCRIPT: ${{ steps.check.outputs.script }}
+          IN_CHAPTER: ${{ steps.check.outputs.chapter }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          mkdir -p out
+          touch out/raw.txt
+          bash .github/scripts/lab-runner/transcript.sh "$IN_SCRIPT" \
+            "$IN_CHAPTER" "${IN_SCRIPT}.sh" \
+            out/raw.txt "out/${IN_SCRIPT}.txt"
+      - name: Collect diagnostics
+        if: ${{ always() && steps.check.outputs.cluster == 'kind' }}
+        run: bash .github/scripts/lab-runner/diagnostics.sh out/diagnostics.txt
+      - name: Job summary
+        if: always()
+        env:
+          IN_SCRIPT: ${{ steps.check.outputs.script }}
+          IN_CLUSTER: ${{ steps.check.outputs.cluster }}
+          LAB_EXIT: ${{ steps.lab.outputs.exit }}
+          LAB_SUMMARY: ${{ runner.temp }}/summary.md
+        run: |
+          {
+            echo "## Lab ${IN_SCRIPT} on a runner (cluster: ${IN_CLUSTER})"
+            echo
+            echo "Lab script exit code: \`${LAB_EXIT:-not run}\` (0 means every check passed)."
+            echo
+            if [ -s "$LAB_SUMMARY" ]; then sed 's/^/- /' "$LAB_SUMMARY"; else echo "- the script wrote no summary lines"; fi
+            echo
+            echo "The transcript is the artifact \`lab-${IN_SCRIPT}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lab-${{ steps.check.outputs.script }}
+          path: |
+            out/${{ steps.check.outputs.script }}.txt
             out/diagnostics.txt
           retention-days: 14
           if-no-files-found: warn

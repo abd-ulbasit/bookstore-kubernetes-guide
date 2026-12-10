@@ -46,11 +46,8 @@ status_of() { printf '%s\n' "$1" | grep -E '^[0-9]{3}$' | head -1; }
 # The Pod's own resolver file and what busybox's resolver makes of a few names.
 look() {
   kubectl delete pod dnslook --ignore-not-found --now >/dev/null 2>&1
-  kubectl run dnslook --restart=Never --image="$CURL" --command -- sh -c '
-    echo "--- the Pod resolver file"; cat /etc/resolv.conf
-    for n in kubernetes.default.svc.cluster.local kubernetes.default.svc.cluster.local. github.com; do
-      echo "--- nslookup $n"; nslookup "$n" 2>&1 | tail -3
-    done' >/dev/null 2>&1
+  kubectl run dnslook --restart=Never --image="$CURL" \
+    --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":100,"runAsGroup":101,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"dnslook","image":"'"$CURL"'","command":["sh","-c","echo \"--- the Pod resolver file\"; cat /etc/resolv.conf; for n in kubernetes.default.svc.cluster.local kubernetes.default.svc.cluster.local. github.com; do echo \"--- nslookup $n\"; nslookup \"$n\" 2>&1 | tail -3; done"],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null 2>&1
   for _ in $(seq 1 45); do
     case "$(kubectl get pod dnslook -o jsonpath='{.status.phase}' 2>/dev/null)" in Succeeded|Failed) break ;; esac
     sleep 2
@@ -60,7 +57,7 @@ look() {
 }
 
 url=https://kubernetes.default.svc.cluster.local/healthz
-node=$(docker ps --format '{{.Names}}' | grep -m1 -- '-worker$')
+node=$(docker ps --format '{{.Names}}' | grep -m1 -E -- '-(worker|control-plane)$')
 echo "--- a kind node's resolver file"
 docker exec "$node" cat /etc/resolv.conf
 echo "--- before: HTTP status for $url from a hardened curl Pod"

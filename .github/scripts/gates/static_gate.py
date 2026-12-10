@@ -30,8 +30,9 @@ null or non-mapping `securityContext`, a container that overrides
 `runAsNonRoot` to false and `runAsUser: 0` all fail. Three more control
 fixtures prove that cross-check still sees each of them.
 
-An insecure-on-purpose marker is allowed only in the Part 05 chapters, and
-never on a workload in namespace `bookstore`, `default` or none.
+An insecure-on-purpose marker is allowed only in the Part 05 and Part 18
+chapters, and never on a workload in namespace `bookstore`, `default` or
+none.
 
 Example trees (--also) are judged as the manifests a reader would apply. A
 file is unparseable only if YAML itself cannot read it, so `{{ }}` inside a
@@ -138,9 +139,10 @@ KNOWN_KINDS = frozenset(WORKLOAD_KINDS) | CHECKED_KINDS | INERT_KINDS
 
 POD_KEYS = ("containers", "initContainers", "ephemeralContainers")
 
-# Only Part 05 teaches attacks, so only its chapters may carry the marker. The
-# capstone overlay is an examples tree that --also scans, never a chapter block.
-MARKER_CHAPTERS = ("05-security/",)
+# Only Part 05 and Part 18 teach attacks, so only their chapters may carry the
+# marker (ADR 0010). The capstone overlay is an examples tree that --also
+# scans, never a chapter block. The problem ID stays marker-outside-part-05.
+MARKER_CHAPTERS = ("05-security/", "18-devsecops-practice/")
 GUIDE_ROOT = "full-guide"
 SHARED_NAMESPACES = frozenset({"bookstore", "default"})
 
@@ -412,8 +414,8 @@ def final_scan(
 def marker_problems(block: eb.Block, body: str) -> list[str]:
     """List the ways an insecure-on-purpose block breaks the marker policy.
 
-    The marker is allowed only in the Part 05 chapters, and never on a
-    workload in namespace `bookstore`, `default` or none.
+    The marker is allowed only in the Part 05 and Part 18 chapters, and never
+    on a workload in namespace `bookstore`, `default` or none.
     """
     problems = []
     if not block.chapter.startswith(MARKER_CHAPTERS):

@@ -682,6 +682,13 @@ class MarkerPolicyTests(unittest.TestCase):
         self.assertEqual(self.problems(self.pod("default")), ["marker-namespace-default"])
         self.assertEqual(self.problems(self.pod(None)), ["marker-namespace-none"])
 
+    def test_part_18_chapters_follow_the_part_05_rules(self):
+        part18 = "18-devsecops-practice/06-application-security.md"
+        self.assertEqual(self.problems(self.pod("lab"), chapter=part18), [])
+        self.assertEqual(self.problems(self.pod("bookstore"), chapter=part18), ["marker-namespace-bookstore"])
+        self.assertEqual(self.problems(self.pod("default"), chapter=part18), ["marker-namespace-default"])
+        self.assertEqual(self.problems(self.pod(None), chapter=part18), ["marker-namespace-none"])
+
     def test_a_chapter_outside_part_05_is_refused(self):
         self.assertEqual(
             self.problems(self.pod("lab"), chapter="01-core-workloads/01-pods.md"),
@@ -927,6 +934,8 @@ class StaticGateExitTests(StaticRunner, unittest.TestCase):
         cases = {
             "lab in part 05": (("05-security/01-x.md", lab, True), 0),
             "bookstore in part 05": (("05-security/01-x.md", shared, True), 1),
+            "lab in part 18": (("18-devsecops-practice/01-x.md", lab, True), 0),
+            "bookstore in part 18": (("18-devsecops-practice/01-x.md", shared, True), 1),
             "lab in part 01": (("01-core-workloads/01-x.md", lab, True), 1),
         }
         for name, (entry, expected) in cases.items():
@@ -1300,6 +1309,8 @@ class AdmissionCliTests(unittest.TestCase):
         for name, entry, status, rc in (
             ("lab in part 05", ("05-security/01-x.md", "insecure", ["ConfigMap"], lab), "skipped-insecure", 0),
             ("default in part 05", ("05-security/01-x.md", "insecure", ["ConfigMap"], shared), "error", 1),
+            ("lab in part 18", ("18-devsecops-practice/01-x.md", "insecure", ["ConfigMap"], lab), "skipped-insecure", 0),
+            ("default in part 18", ("18-devsecops-practice/01-x.md", "insecure", ["ConfigMap"], shared), "error", 1),
             ("lab outside part 05", ("01-a/01-x.md", "insecure", ["ConfigMap"], lab), "error", 1),
         ):
             with self.subTest(name):

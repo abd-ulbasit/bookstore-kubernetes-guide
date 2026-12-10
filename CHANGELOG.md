@@ -48,6 +48,25 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Real working `app/catalog/` Go service (Postgres-backed, instrumented,
   tested, benchmarked) — promotion from the Phase 16 stub.
 - `BENCHMARKS.md` with k6 latency results against `catalog/`.
+- Part 18, DevSecOps in practice: the skeleton in
+  `full-guide/18-devsecops-practice/` (an index page that plans twelve
+  chapters, none written yet) and its entry in the guide's table of
+  contents. Each chapter arrives after its lab has run. The design is
+  `docs/design/2026-12-11-devsecops-practice.md`.
+- ADR 0010: Part 18 owns the practice and programme layer around the controls
+  Part 05 teaches, no existing chapter is renumbered, and labs run on GitHub
+  Actions runners with nothing on a cloud account.
+- The Part 18 marker rule: `static_gate.py` allows the insecure-on-purpose
+  marker in `18-devsecops-practice/` chapters under exactly the Part 05 rules
+  (a lab-owned namespace, never `bookstore`, `default` or none), the
+  admission gate inherits it, `test_gates.py` mirrors the Part 05 cases, and
+  `docs/security-first-authoring.md` sections 3 to 5 say so.
+- `lab-on-runner.yml`: a generic job, `lab-generic`, that runs any script under
+  `examples/security-lab/labs` on a runner when the `script` input is set,
+  with `chapter` for the transcript header and `cluster` (`kind` or `none`).
+  It validates both text inputs against strict patterns, passes every input
+  through `env:`, and uploads the transcript as the artifact `lab-<script>`.
+  The three named lab jobs behave as before when `script` is empty.
 
 ### Changed
 - Part 10's GKE steps ran on a live GKE 1.37.1-gke.1552000 cluster on
