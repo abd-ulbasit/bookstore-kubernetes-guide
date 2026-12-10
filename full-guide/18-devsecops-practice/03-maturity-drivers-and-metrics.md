@@ -36,16 +36,19 @@ points at
 ## Why this exists
 
 Part 05 builds the controls, and [07.03](../07-delivery/03-cicd-pipeline.md)
-runs them in a pipeline. Chapters 18.01 <!-- link-later: 18.01 --> and 18.02
-<!-- link-later: 18.02 --> give the method for modelling threats and the
-operating model around the controls. None of that tells a programme where it stands, why it has to move, or
-whether it is moving. This section answers those three questions with records
-a reviewer can read and checks a machine can run.
+runs them in a pipeline. Chapters 18.01 <!-- link-later: 18.01 --> and
+18.02 <!-- link-later: 18.02 --> give the method for modelling threats and
+the operating model around the controls. None of that tells a programme
+where it stands, why it has to move, or whether it is moving. This section
+answers those three questions with records a reviewer can read and checks a
+machine can run.
 
 A score without evidence is an opinion, and a registry entry without a clock
 is a promise. The guide's own registry holds 51 entries: 31 namespace
 exceptions and 20 scanner ignores. The soonest expiry is 2027-04-30, and the
-lab read it as 140 days away on its run date, 2026-12-10. Each of those
+lab read it as 140 days away on its run date, 2026-12-10. The run was at
+20:45 UTC, so the soonest expiry was 140.1 days away, and 140 is that figure
+rounded down. Each of those
 entries stops counting on its date, and the lab shows what that looks like in
 Prometheus.
 
@@ -559,7 +562,7 @@ planned and not yet written.
 | PW.9 | Configure Software to Have Secure Settings by Default | The `restricted` Pod Security label on each namespace, and the baseline's secure defaults | [01.01](../01-core-workloads/01-pods.md#baseline-namespace), [05.02](../05-security/02-pod-security.md) |
 | RV.1 | Identify and Confirm Vulnerabilities on an Ongoing Basis | Trivy and Grype scan the image and its SBOM in the pipeline | [05.03](../05-security/03-supply-chain.md), [07.03](../07-delivery/03-cicd-pipeline.md) |
 | RV.2 | Assess, Prioritize, and Remediate Vulnerabilities | A triage decision per finding, windows per class of service, and VEX where it applies. Pipeline-enforced windows are planned in 18.04 | [05.09](../05-security/09-running-security-on-a-platform-team.md), 18.04 <!-- link-later: 18.04 --> |
-| RV.3 | Analyze Vulnerabilities to Identify Their Root Causes | Gap. The guide has no root-cause step. The 18.02 plan does not name one yet | None |
+| RV.3 | Analyze Vulnerabilities to Identify Their Root Causes | Gap. The guide has no root-cause step. The 18.02 <!-- link-later: 18.02 --> plan does not name one yet | None |
 
 Four rows are partial or gaps: PO.2, PW.2, PW.6 and RV.3. The others have a
 control that a reader can run. The open rows are listed here so that nobody
@@ -582,8 +585,8 @@ tool it touches.
 - **PW.6, build configuration.** Gap. No compiler or build setting is covered
   in Part 05 or 07.03, and no chapter in the Part 18 plan names one.
 - **RV.3, root causes.** Gap. The guide has no root-cause step after a
-  finding is fixed. The Part 18 plan for 18.02 covers the operating model and
-  does not name one.
+  finding is fixed. The Part 18 plan for 18.02 <!-- link-later: 18.02 --> covers
+  the operating model and does not name one.
 
 #### How to check a row
 
@@ -631,9 +634,10 @@ row says so.
 | [EU Cyber Resilience Act][cra-reporting], Regulation (EU) 2024/2847 | In force 2024-12-10. Reporting from 2026-09-11. Main obligations from 2027-12-11 | Manufacturers report actively exploited vulnerabilities from 2026-09-11. The main obligations apply from 2027-12-11. See the [Commission news item][cra-commission] and the [Irish NCSC page][cra-ncsc] |
 | [NIS2 Directive][nis2], (EU) 2022/2555 | In force January 2023. Transposition by 2024-10-17 | Medium and large entities in covered sectors take risk-management measures and notify significant incidents. Top management is accountable. The notification time limits are not stated here, so check the directive text |
 
-Two of these dates are already behind us on 2026-12-11: the NIS2
-transposition deadline was 2024-10-17, and CRA reporting began on
-2026-09-11. The CRA main obligations start on 2027-12-11. The EUR-Lex text
+Only the CRA main obligations, from 2027-12-11, are still ahead on
+2026-12-11. The executive orders, the OMB memo, the CRA's entry into force,
+the NIS2 transposition deadline of 2024-10-17 and CRA reporting from
+2026-09-11 are all past. The EUR-Lex text
 of the Regulation could not be fetched for this chapter, so the CRA dates come
 from the Commission and Irish NCSC pages. Plan against the dates in the
 sources, not against a summary of them.
@@ -874,7 +878,11 @@ block below is copied from, is `examples/security-lab/evidence/18-03.txt`.
 Part 1 needs no cluster. It downloads three pinned tools, reads the
 exceptions registry as data, and checks the rules with promtool. Part 2
 needs a kind cluster you own. The script refuses to run Part 2 unless the
-current kubectl context starts with `kind-`. Nothing in the lab reaches a
+current kubectl context starts with `kind-`. It also refuses if the cluster
+already has Kyverno or Prometheus Operator CRDs, webhook configurations or
+ClusterRoles, because the lab deletes both charts' CRDs when it ends. Use a
+fresh kind cluster. This refusal was added after the recorded run and has not
+been run on a runner. Nothing in the lab reaches a
 cloud account. The script pins Linux amd64 and macOS arm64 builds of the
 three tools and stops on any other platform.
 
@@ -1180,7 +1188,10 @@ The unit tests come next. A test file gives promtool input series, the
 values those series take over time, and the alerts or query results it
 expects at given times. The file starts like this. It has six tests in all,
 and the full file is in the script's `rules-test.yaml` heredoc. The rest of
-the tests cover the other rule groups in the same way.
+the tests cover the other rule groups in the same way. The fragment carries
+an `exp_annotations` entry, which only the lab's `rules-cr.yaml` satisfies,
+because the rules block above leaves the annotations out. Delete that entry
+if you assemble the test from the blocks in this chapter.
 
 ```yaml
 rule_files:
@@ -1359,6 +1370,19 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ```
+
+The baseline asks for a default-deny NetworkPolicy and explicit allows in
+every namespace. This lab does not meet that in the two namespaces that run
+third-party charts. `p18-03-kyverno` and `p18-03-monitoring` carry the Pod
+Security labels but no default-deny. The only NetworkPolicy in
+`p18-03-monitoring` is the one on the Pushgateway Pod, so Grafana,
+Prometheus, the operator and kube-state-metrics accept traffic from any Pod.
+The reason is scope. Each chart needs its own set of allows for the API
+server, the webhooks and the scrape paths, and the lab never tested those
+allows, so writing them would have been a guess. The two workload namespaces,
+`p18-03-catalog` and `p18-03-orders`, do get a default-deny, in Part 3. Treat
+the lab's chart namespaces as an exception to the baseline, on a throwaway
+cluster only. The gap is listed under "Cited, not run".
 
 ```bash
 kubectl apply -f namespaces.yaml
@@ -2114,7 +2138,8 @@ The exceptions registry is data, not a document. Two files hold it:
 `.trivyignore.yaml`, with 20 scanner entries. Together they make 51 entries.
 The soonest expiry is 2027-04-30. The run was on 2026-12-10, a date read from
 the epoch times in the transcript's range query, and it measured 140 days to
-the soonest expiry, rounded down.
+the soonest expiry, rounded down. The run was at 20:45 UTC on 2026-12-10, so
+the soonest expiry was 140.1 days away.
 
 The lab pushes the registry to a Pushgateway, and Prometheus reads it from
 there. A Pushgateway never forgets a series pushed to it. The [Prometheus
@@ -2158,8 +2183,8 @@ SecurityExceptionExpired inactive
 SecurityExceptionExpiresSoon inactive
 ```
 
-Nothing has expired, and the soonest expiry is 140 days away. Both alerts
-are inactive.
+Nothing has expired, and the soonest expiry is 140 days away (140.1, rounded
+down). Both alerts are inactive.
 
 **Step 7b: a lapsed entry (deliberate).** This step breaks the registry on
 purpose so you can see the alert fire. It copies the namespace registry,
@@ -2302,14 +2327,19 @@ p18-03-orders pass=1 fail=0
 ```
 
 Both namespaces now pass, and the instant query reads 0. The last command is
-a range query over the 30 minutes up to a moment taken just after that
-instant read, with one sample every 15 seconds. It collapses runs of equal
-values. The result, `0 then 1`, shows the count rising from 0 to 1 when the
-`orders` Pod was reported. It does not end in a second 0. The range's last
-step can fall up to 15 seconds before its end time, so the first 0 after the
-fix can be missed. That is an explanation from reading the script, not
-something the transcript shows. The instant query is the proof that the count
-is back to 0.
+a range query over the 30 minutes up to the moment `now`, with one sample
+every 15 seconds. It collapses runs of equal values. The script took `now`
+after it had polled the instant query down to 0, and before the instant read
+shown above. The two timestamps in the command differ by exactly 1800
+seconds, which is 120 steps of 15 seconds.
+
+The result is `0 then 1`. It shows the count rising from 0 to 1 when the
+`orders` Pod was reported, and it does not end in a second 0. The cause was
+not established. The transcript does not show whether the range query's last
+sample predates the fix, or why it differs from the instant read. The
+instant `- 0` is the only evidence in the transcript that the count returned
+to 0. The transcript does not show a full 0, 1, 0 trend, so this chapter does
+not claim one.
 
 ### Part 6: time to fix, MTTD, MTTR and false blocks (steps 9 and 9b)
 
@@ -2532,6 +2562,20 @@ named here so you know where the evidence stops.
   It does not send a request from a source the policy should refuse, so it
   does not show a refusal. See the Kubernetes [network policies
   page][netpol], which was named for this chapter and not read.
+- **Network policy in the chart namespaces.** `p18-03-kyverno` and
+  `p18-03-monitoring` carry the Pod Security labels but no default-deny
+  NetworkPolicy, except the Pod-scoped policy on the Pushgateway. The lab never
+  tested the allows each chart would need, so none were written. See step 5b.
+- **The macOS arm64 path.** The script pins darwin-arm64 builds and uses BSD
+  `date`, `shasum` and `base64` as a fallback. The run was on Linux amd64
+  only, so none of that was executed.
+- **Three of the four alerts firing.** Only `SecurityExceptionExpired` was seen
+  firing on the cluster. `SecurityExceptionExpiresSoon` and
+  `WorkloadsBelowRestricted` were shown inactive, and `PolicyViolationsRising`
+  was not shown. The promtool tests are the only evidence for those three.
+- **The existing-cluster refusal.** The check that stops the lab on a cluster
+  that already has Kyverno or Prometheus Operator objects was added after the
+  recorded run. It has had a syntax check only.
 - **FAIR quantification.** The run puts no money or loss magnitude against any
   risk, and the half page above builds no calculation. See the [Open Group
   blog][open-fair].
