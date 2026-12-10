@@ -607,6 +607,11 @@ spec:
       matchLabels:
         p11-12-trust: enabled
 YAML
+# The webhook answers a few seconds after the Deployment is Available.
+for i in $(seq 1 30); do
+  kubectl apply --dry-run=server -f bundle.yaml >/dev/null 2>&1 && break
+  sleep 2
+done
 run <<'CMD'
 kubectl apply -f bundle.yaml
 CMD
@@ -929,7 +934,7 @@ t5=$SECONDS
 echo '## part 5: a signer for PodCertificateRequest with a policy and its own RBAC'
 SIGNER_AS="system:serviceaccount:$NS_PKI:pcr-signer"
 sk() { kubectl --as="$SIGNER_AS" "$@"; }
-ts_after() { date -u -d "@$(( $(date +%s) + $1 ))" +"$2" 2>/dev/null || date -u -r "$(( $(date +%s) + $1 ))" +"$2"; }
+ts_after() { local f="${2#+}"; date -u -d "@$(( $(date +%s) + $1 ))" +"$f" 2>/dev/null || date -u -r "$(( $(date +%s) + $1 ))" +"$f"; }
 
 echo '## step 1: the signer is a ServiceAccount that may sign for one signer name and nothing else'
 cat > signer-rbac.yaml <<'YAML'
@@ -1392,6 +1397,12 @@ run <<'CMD'
 kubectl exec -n "$NS_SPS" spire-server-0 -c spire-server -- /opt/spire/bin/spire-server entry show -socketPath /tmp/spire-server/private/api.sock -spiffeID "spiffe://$TD/ns/$NS_PKI/sa/spire-payments" | sed -E 's/^(Entry ID +:).*/\1 <id>/; s#(k8s_psat/lab/)[0-9a-f-]+#\1<node-uid>#; s/(k8s:pod-uid:).*/\1<uid>/; s/(k8s:pod-name:).*/\1<pod>/; s/(k8s:node-name:).*/\1<node>/; /^Revision|^Hint|^Admin|^Downstream|^Expiration/d'
 CMD
 
+# The agent learns about a new entry at its next sync, a few seconds after the
+# controller manager wrote it, so ask until the Workload API answers.
+for i in $(seq 1 45); do
+  kubectl exec -n "$NS_PKI" spire-payments -c cli -- /opt/spire/bin/spire-agent api fetch x509 -silent -socketPath /spiffe-workload-api/spire-agent.sock >/dev/null 2>&1 && break
+  sleep 2
+done
 echo '## step 5: the workload fetches its X509-SVID from the Workload API and the lab reads it'
 run <<'CMD'
 kubectl exec -n "$NS_PKI" spire-payments -c cli -- /opt/spire/bin/spire-agent api fetch x509 -socketPath /spiffe-workload-api/spire-agent.sock -write /svid | sed -E 's/^(Received) [0-9]+ .*/\1 <n> svid after <t>/'
@@ -1700,7 +1711,7 @@ run <<'CMD'
 kubectl get pods -A -o json | jq -r '.items[] | select(.metadata.namespace | test("^p11-12-|^istio-system$")) | "\(.metadata.namespace)/\(.spec.serviceAccountName)"' | sort -u > used-sa.txt; kubectl get serviceaccounts -A -o json | jq -r '.items[] | select(.metadata.namespace | test("^p11-12-|^istio-system$")) | select(.metadata.name != "default") | "\(.metadata.namespace)/\(.metadata.name)"' | sort -u > all-sa.txt; comm -13 used-sa.txt all-sa.txt
 CMD
 run <<'CMD'
-kubectl get clusterspiffeid,podcertificaterequests -A --no-headers 2>/dev/null | awk '{print $1}' | sed -E 's#(.*)/.*#\1#' | sort | uniq -c | head -5
+for k in clusterspiffeid podcertificaterequests; do echo "$k $(kubectl get $k -A --no-headers 2>/dev/null | wc -l | tr -d ' ')"; done
 CMD
 sum "part 8: non-human identity inventory ($((SECONDS - t8)) s)"
 fi
