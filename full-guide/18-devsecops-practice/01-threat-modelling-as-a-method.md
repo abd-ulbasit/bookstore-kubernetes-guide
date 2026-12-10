@@ -6,8 +6,8 @@
 > in code that a diff check holds to its document. The lab builds one for a
 > new reviews service and checks the Bookstore's against its document.
 
-**Estimated time:** ~35 min read · ~25 min hands-on (the script runs for about
-a minute; the recorded job took 24 s)
+**Estimated time:** ~35 min read · ~25 min hands-on (the script takes under a
+minute; the cited run's job took 25 s)
 **Tier:** A, run on a GitHub Actions runner with no cluster. Run the lab only
 on machines and repositories you own.
 **Prerequisites:** [Part 00 ch.08][ch0008] (the Bookstore model and its four
@@ -42,8 +42,8 @@ the model still matches the system after the next change.
 A reader who must model a new service therefore has the Bookstore's finished
 model and no method: no vocabulary for the diagram, no way to order the
 findings, and no test that the model is still true. This chapter fills those
-gaps. Part 18 owns the practice, and Part 05 owns the mechanism (the
-authoring spec draws the line). The reread triggers are listed in
+gaps. Part 18 owns the practice, and Part 05 owns the mechanism and the attack on
+the cluster. The reread triggers are listed in
 [Part 05 ch.09][ch0509-habit], so this chapter uses them and does not repeat
 them.
 
@@ -89,11 +89,11 @@ quietly stops being useful.
 
 | Threat | Control taught here | Deeper |
 |---|---|---|
-| The model goes stale | Diff fires a reread trigger | Part 6, 05.09 |
-| Model and document drift | ID diff in CI | Part 5 |
-| A control is asserted, unchecked | Gates and review check it | Part 2 |
-| A rating nobody can redo | Likelihood x impact, CVSS | Part 4 |
-| One asset, many controls | Attack tree gives an order | Part 3 |
+| The model goes stale | Diff fires a reread trigger | [05.09][ch0509-habit], lab part 6 |
+| Model and document drift | ID diff in CI | Lab part 5 |
+| A control is asserted, unchecked | Gates and review check it | [05.07][ch0507], [05.09][ch0509] |
+| A rating nobody can redo | Likelihood x impact, CVSS | Lab part 4 |
+| One asset, many controls | Attack tree gives an order | Lab part 3 |
 | The pipeline is not modelled | Model it | 18.08 <!-- link-later: 18.08 --> |
 
 The third row needs care. In the lab, seven control flags took the findings
@@ -188,8 +188,8 @@ Larry Osterman's post in the Microsoft series gives the chart
 Elevation of privilege never applies to a data store, because a store holds
 data and runs at no privilege level. Counted on the reviews diagram, the chart
 gives 4 questions for the two external entities, 18 for the three processes, 3
-for the data store and 15 for the five flows: 40 in all. Part 2 prints the
-count. The same author warns that a component with a relatively tiny diagram
+for the data store and 15 for the five flows: 40 in all. Lab part 2 prints
+the count. The same author warns that a component with a relatively tiny diagram
 has at least 18 different threats under the method, and that many or most of
 them are not meaningful ([STRIDE per element][ms-per-element]). The 40 is the
 size of the first pass, not a measure of risk. Each question still needs an
@@ -200,7 +200,7 @@ flow between them, such as a customer sending credentials to a cloud system.
 The method visits each interaction in the DFD once and applies a mapping table
 that says which letters fit it. The documentation describes that table as too
 complex to use without a reference chart ([Mbaka and Tuma][arxiv]). The
-reviews diagram has five interactions, and Part 2 lists them. The lab computes
+reviews diagram has five interactions, and lab part 2 lists them. The lab computes
 no per-interaction question count, so this chapter gives none.
 
 **Which to use.** Use per element for a first pass by someone new: the chart is
@@ -230,7 +230,7 @@ no asset.
 | A8 Audit records | M | H | M |
 
 [THREAT-MODEL.md][tm-md] carries no tags. They live in the lab's model, and
-Part 5 shows the check that every asset there has one.
+Lab part 5 shows the check that every asset there has one.
 
 The tag picks which letters to spend time on. A5 and A6 are C:L and I:H, so the
 time goes to tampering and not to disclosure. A7 is C:L and I:L with A:H, so it
@@ -282,13 +282,21 @@ the control it relies on, so the tree does not restate them.
 
 A path is a set of leaves that, all true, reach the goal. With no control the
 tree holds eight paths. The lab orders the controls greedily: at each step it
-picks the one that closes the most paths still open. Part 3 prints the order.
+picks the one that closes the most paths still open. Lab part 3 prints the order.
 A narrow Role per workload closes two paths (L1 AND L3, L2 AND L3).
 Encryption at rest closes two (L7 AND L9, L8 AND L9). No `pods/exec` in any
 Role closes L5 AND L6, restricted Pod Security with a patched runtime closes
 L10 AND L11, and no Secret values in Git closes L12. Five controls leave one
 path open. The order is a teaching order, not a ranking of which control
 matters most.
+
+One caveat on the second control. L7 AND L9 closes only when the key is held
+outside the node (KMS v2, [05.04][ch0504]). With the lab's secretbox key on the
+node, root on the control plane reads the key as well as the data, so
+encryption at rest closes L8 AND L9 (an unauthenticated etcd client) and the
+L7 AND L9 path stays open. The tree labels the control as the lab ran it, so
+for the configuration the guide teaches the "closes 2, 4 left" step is one
+path too generous, and a second path is open at the end, not one.
 
 Three controls close nothing more once those five are in: short-lived
 credentials, `automountServiceAccountToken: false` and client certificates
@@ -298,7 +306,7 @@ later change widens that Role the path opens again, and the token field is
 what still stops L2. The baseline in [01.01][baseline] sets that field on every
 workload for the same reason.
 
-The path left is L4 AND L6. A compromised dependency runs in the
+The path the tree reports as left is L4 AND L6. A compromised dependency runs in the
 payments-worker Pod, and the Pod has the Secret mounted because the payments
 code needs it. Every cluster control in the tree is in place, and the attacker
 is the legitimate consumer, compromised. Another cluster control will not
@@ -357,7 +365,7 @@ reproduced all three. It then scored one made-up flaw, which has no CVE and
 no published score. Its base score is 9.3 (Critical). In the lab's first
 environment, reachable only by reviews-api, personal data, reviews not a
 critical function, it scores 8.6 (High). In a lab database that holds no data
-and that no one waits on, it scores 7.3 (High). Part 4 shows the output.
+and that no one waits on, it scores 7.3 (High). Lab part 4 shows the output.
 
 Two lessons follow. The base score never changes with the environment, and the
 environmental score does. Neither is a risk, because likelihood and the asset
@@ -541,7 +549,8 @@ Two other tools are worth knowing, each for one case.
 
 - [Threagile][threagile] reads a model written in YAML and checks risk rules
   against it. Pick it when you want the model in a data format with rules run
-  over it. Its last release is v0.9.1 of 2024-07-30, and its releases carry no
+  over it. Its last versioned release is v0.9.1 of 2024-07-30 (a rolling "stable"
+  release of 2024-11-20 also carries no assets), and its releases carry no
   binary assets. Cited, not run.
 - [OWASP Threat Dragon][threat-dragon] is a drawing application. Pick it when
   the diagram is what the team works on and the threats sit beside the shapes
@@ -560,7 +569,7 @@ their crossings.
 This lab keeps a threat model in a Python file, so the model can be run,
 counted and diffed. It also shows the limit: a model holds only what its author
 wrote into it. The step numbers below are the transcript's, and the chapter
-groups them into six Parts.
+groups them into six lab parts.
 
 ### Lab header
 
@@ -571,9 +580,11 @@ groups them into six Parts.
   of memory, as the transcript header records.
 - **Versions:** Python 3.14.4, pytm 1.4.1, cvss 3.6, pydantic 2.14.4 and
   pydantic-core 2.50.5.
-- **Run:** [run 48636508822][run] (attempt 1), job time 24 s. Run 1 passed
+- **Run:** [run 48636508822][run] (attempt 1), job time 25 s. Run 1 (job time 24 s) passed
   too and differs only by the step 5 check, added afterwards.
 - **Script:** `full-guide/examples/security-lab/labs/18-01.sh`.
+- **Pip hashes:** the pinned pydantic-core hashes cover Linux x86-64 and macOS
+  arm64 only.
 - **Transcript:** `full-guide/examples/security-lab/evidence/18-01.txt`. Every
   output block below is copied from it.
 - **Downloads:** the pytm wheel, checked against the SHA-256 its release lists,
@@ -584,6 +595,29 @@ groups them into six Parts.
 - **Where the models live:** only inside the lab script. The pytm models and
   the check scripts are not committed under `examples/bookstore` or added to
   the guide's CI.
+
+**Run it.** Steps 3 onward below are the script's output, not commands to type
+in an empty directory. The script writes `requirements.txt`, the report
+scripts, `reviews.py`, `threat-model/` and `stale_demo.py` itself, and it
+makes and activates its own virtual environment, so it does not touch the
+system Python (a bare `pip install` into a distribution-managed Python fails
+under PEP 668). It needs Python 3.11 to 3.14 and network access. Locally:
+
+```bash
+bash full-guide/examples/security-lab/labs/18-01.sh
+```
+
+On a GitHub Actions runner, which is how the cited run was made:
+
+```bash
+gh workflow run lab-on-runner.yml -f script=18-01 \
+  -f chapter=18-devsecops-practice/01-threat-modelling-as-a-method.md \
+  -f cluster=none
+gh run download RUN_ID --name lab-18-01
+```
+
+This block is from the lab's workflow inputs and was not run as part of
+writing this chapter.
 
 **What did not work the first time.**
 
@@ -597,7 +631,7 @@ groups them into six Parts.
 - The GitHub docs page fetched the same day said `ubuntu-latest` maps to 24.04.
   The runner was 26.04.1, so the versions come from the transcript header.
 
-### Part 1: install the tools at pinned versions
+### Lab part 1: install the tools at pinned versions
 
 Step 1 checks the Python version, downloads the pytm wheel and compares its
 digest with the one the release lists.
@@ -677,7 +711,7 @@ requirement must be pinned to a version, a path or a URL
 source distributions, which would run build scripts on your machine. A mismatch
 stops the install with an error.
 
-### Part 2: the reviews model from a blank page
+### Lab part 2: the reviews model from a blank page
 
 The model below is the lab's `reviews_base.py`. It declares the boundaries, the
 five element types, the data and the flows. The lab appends `tm.process()` to
@@ -902,7 +936,7 @@ cluster can show, which is not what a handler does. The review checklist in
 [05.09][ch0509] asks a reviewer to confirm each claim. Treat every `= True` in
 a model as a line to review and not as a result.
 
-### Part 3: an attack tree for the payment credentials
+### Lab part 3: an attack tree for the payment credentials
 
 Step 10 builds the tree from the section above, lists the paths that reach the
 goal, and orders the controls that close them. No workload is applied in this
@@ -965,7 +999,7 @@ L6`, and neither leaf has a control in the tree. So this part ends with a
 residual path to watch, and not a tree with every branch closed. The tree
 shows only the paths someone thought of, and its leaf labels are judgements.
 
-### Part 4: CVSS v4.0, base and environmental
+### Lab part 4: CVSS v4.0, base and environmental
 
 Step 11 cross-checks the library against FIRST's examples, then scores the
 made-up flaw. The flaw's base vector is
@@ -996,7 +1030,7 @@ environmental metrics, so the made-up flaw's output is worth reading. The 8.6
 and 7.3 are the library's output for an invented flaw and not published
 scores. The base rating is Critical, and both environments rate it High.
 
-### Part 5: the Bookstore model, diffed against THREAT-MODEL.md
+### Lab part 5: the Bookstore model, diffed against THREAT-MODEL.md
 
 [THREAT-MODEL.md][tm-md] lists assets A1 to A8, actors R1 to R6, trust
 boundaries TB1 to TB10 and entry points EP1 to EP9. A reviewer reads it. A
@@ -1064,7 +1098,7 @@ a trust boundary will fail step 12 unless the same pull request updates the
 lab's Bookstore model. That is the intent, and it is also why this lab can fail
 later.
 
-### Part 6: the stale-model check
+### Lab part 6: the stale-model check
 
 [Chapter 05.09][ch0509-habit] lists six things that make a threat model out of
 date. Four of them show up as file paths in a diff, so the check reads the
@@ -1078,6 +1112,11 @@ in the diff.
 - A secret or a data store: `12-redis`, `13-rabbitmq`, `16-db-credentials`,
   `20-postgres`.
 - A base image or a dependency: `app/*/Dockerfile`, `go.mod`.
+
+These patterns watch the raw manifests and the app directories only. Extend
+the regexes for the Helm chart, any Kustomize overlay, `operators/` and any
+other path that declares the same Service, ServiceAccount or Secret, and for
+a storefront package change, which none of them matches.
 
 The rule: a fired trigger with no change to `THREAT-MODEL.md` or to
 `threat-model/` in the same diff fails. A diff that fires no trigger passes.
@@ -1217,19 +1256,30 @@ python -c "import os; d = abs(os.stat('stale_demo.py').st_mtime - os.stat('raw-m
 the two files were written within 5 seconds of each other
 ```
 
-The warning printed for two files written within five seconds of each other,
-and the exit code was 0. The option compares modification times, and a
-checkout resets them, so on a clone it measures the order files were written.
-Use a diff and not a clock, as steps 14 to 16 do.
+The printed line is not a stale alert. It is pytm's "model is newer" message,
+and the lab produced it by accident. The lab copied `stale_demo.py` into the
+clone after the checkout, so the model was a few seconds newer than the
+source. The "1 days" is the floor of a negative sub-day difference: the code
+computes `(src_mtime - tm_mtime).days`, and a timedelta of minus three seconds
+has `.days == -1`. The exit code was 0. The real alert reads "This model is N
+days older than" a source file, and it needs the model to be older than the
+source by the limit. On a bare clone every file gets the same modification
+time, so that alert never fires and a model that is genuinely stale passes
+unseen. The option measures clocks, and a checkout resets them. Use a diff and
+not a clock, as steps 14 to 16 do.
 
-**CI shape.** A pull request job runs the diff, then the trigger check, then
-the model check. This is a fragment, not run here, and this chapter does not
+**CI shape.** The script runs `git diff --name-only "$1" "$2"`, two dots,
+which compares the two refs directly. On a pull request whose base branch has
+moved, that lists the base's newer commits as changes, so the job passes the
+merge base as the first ref and not the branch tip. The lab history is linear,
+so its transcript cannot show the difference. A pull request job runs the
+diff, then the trigger check, then the model check. This is a fragment, not run here, and this chapter does not
 add it to the guide's CI.
 
 ```bash
 # shape only: not run by this chapter
 git diff --name-only base...head
-bash threat-model/stale_check.sh base head
+bash threat-model/stale_check.sh "$(git merge-base origin/main HEAD)" HEAD
 python threat-model/bookstore.py --json bookstore.json
 python threat-model/check_model.py THREAT-MODEL.md bookstore.json
 ```
@@ -1260,8 +1310,8 @@ used no cluster, so there is nothing to delete.
 - **Two of the six 05.09 triggers.** A registry entry that names the service,
   and an incident or an unnamed finding, leave no file for the check to match,
   so a person raises them. pytm's own mtime-based `--stale_days` is the only
-  built-in alternative, and step 17 showed it unreliable on a fresh clone
-  ([pytm README][pytm-readme]).
+  built-in alternative, and step 17 showed that it measures clocks, which a
+  fresh clone resets ([pytm README][pytm-readme]).
 
 ## How it works under the hood
 
@@ -1304,10 +1354,14 @@ that changed between two refs, matches one regex per trigger, and then looks
 for THREAT-MODEL.md or `threat-model/` in the same list.
 
 **pytm's `--stale_days`.** For each path in `sourceFiles` and for the model
-script, pytm takes the modification time and prints a message when the
-difference in whole days reaches the limit. The arithmetic is `(src_mtime -
-tm_mtime).days` ([pytm `_stale`][pytm-tm]). Because it reads clocks and not
-content, it measures checkout order and calls it age on a fresh clone.
+script, pytm takes the modification time and compares the two. The arithmetic
+is `(src_mtime - tm_mtime).days` ([pytm `_stale`][pytm-tm]). When the model is
+older than the source by the limit, it prints "This model is N days older
+than" the file, which is the real alert. When the model is newer, it prints
+the informational "only N days newer" line, and a negative difference of
+under a day floors to -1, so a model a few seconds newer prints "only 1 days
+newer". Because it reads clocks and not content, a fresh clone, where every
+file has the same modification time, never fires the alert.
 
 **The scores.** The `cvss` library's `CVSS4(vector).base_score` scores the
 whole vector, so CVSS-B and CVSS-BE come from two vectors. Step 11 checks the
@@ -1347,7 +1401,8 @@ library against FIRST's examples first, then scores the flaw.
 
 ## Quick Reference
 
-Secure forms only. Each command is from the lab run.
+Secure forms only. Each command is from the lab run, except the `dot` line,
+which is from the pytm README and was not run here.
 
 - Install with hash-checking: `pip install --require-hashes --only-binary=:all:
   -r requirements.txt`, with the pytm wheel's SHA-256 checked first. pytm 1.4.1
@@ -1396,9 +1451,10 @@ Secure forms only. Each command is from the lab run.
 
    reviews-db is a data store. It holds data and runs at no privilege level,
    so elevation of privilege does not apply. Per interaction changes the
-   unit: the question goes to each origin, destination and flow tuple, so the
-   store is asked about each flow into it. It needs a mapping table, which the
-   documentation calls too complex to use without a reference chart.
+   unit to the (origin, destination, flow) tuple, and a mapping table picks the
+   letters. The documentation calls that table too complex to use without a
+   reference chart. The lab counts the five tuples and does not compute the
+   questions.
 
    </details>
 
@@ -1449,14 +1505,17 @@ Secure forms only. Each command is from the lab run.
 
    </details>
 
-7. **On a fresh clone `--stale_days 1` printed "is only 1 days newer". Why?**
+7. **In step 17, `--stale_days 1` printed "is only 1 days newer". Is that a
+   stale alert, and what does a clone do to the real one?**
    <details><summary>Show answer</summary>
 
-   It compares modification times, and a clone writes every file in one burst.
-   The two files in step 17 were written within five seconds of each other,
-   and the whole-day arithmetic still produced a one-day figure. It reports
-   checkout order as if it were age. The diff check reads what changed, and is
-   the one to trust.
+   It is not an alert. It is pytm's message for a model newer than its source.
+   The lab copied the model into the clone after checkout, so it was a few
+   seconds newer, and the floor of a negative sub-day difference gave "1
+   days". The real alert is "This model is N days older than" a file. A clone
+   stamps every file with one time, so that alert never fires and a stale model
+   passes unseen. The diff check reads what changed, and is the one to
+   trust.
 
    </details>
 
