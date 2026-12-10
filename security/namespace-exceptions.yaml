@@ -436,3 +436,29 @@ exceptions:
     upstream: https://metallb.universe.tf/installation/
     chapter: 10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
     expires: 2027-10-31
+
+  - namespace: p18-12-falco
+    level: privileged
+    reason: >-
+      The 18.12 lab script is the `falco` namespace of the Part 05 detection
+      lab under the lab's prefix. The Falco DaemonSet mounts host paths, which
+      restricted and baseline both forbid, so only privileged admits it. The
+      chart runs the modern eBPF probe with the least-privileged setting.
+      Audit and warn stay at restricted. The script deletes the namespace at
+      the end.
+    upstream: https://falco.org/docs/concepts/event-sources/kernel/
+    chapter: 18-devsecops-practice/12-detection-engineering-and-response-drills.md
+    expires: 2027-06-30
+
+  - namespace: p18-12-tetragon
+    level: privileged
+    reason: >-
+      The Tetragon agent runs on the host network and mounts host paths so
+      that it can see every process on the node, and baseline forbids both.
+      The chart drops privileged and adds the capabilities the agent needs,
+      but the host network and the host mounts still need the privileged
+      level. The operator shares the namespace. Audit and warn stay at
+      restricted. The 18.12 lab script deletes the namespace at the end.
+    upstream: https://tetragon.io/docs/getting-started/install-k8s/
+    chapter: 18-devsecops-practice/12-detection-engineering-and-response-drills.md
+    expires: 2027-06-30
