@@ -179,7 +179,12 @@ run <<'CMD'
 python dfd_report.py reviews.json
 CMD
 
-echo '## step 5: the same model emits the diagram as Graphviz source, ready for dot'
+echo '## step 5: check what the JSON dump holds before building a diff on it: the model sets HTTPS and port 443 on the first flow'
+run <<'CMD'
+python -c "import json; f = json.load(open('reviews.json'))['flows'][0]; print({k: f[k] for k in ('name', 'protocol', 'dstPort')})"
+CMD
+
+echo '## step 6: the same model emits the diagram as Graphviz source, ready for dot'
 run <<'CMD'
 python reviews.py --dfd | grep -c 'subgraph cluster_boundary'
 CMD
@@ -213,7 +218,7 @@ for f in m["flows"]:
     print(f"  {f['source']} -> {f['sink']}: {f['name']}")
 PY
 
-echo '## step 6: STRIDE per element and per interaction, counted on this diagram'
+echo '## step 7: STRIDE per element and per interaction, counted on this diagram'
 run <<'CMD'
 python stride_report.py reviews.json
 CMD
@@ -252,12 +257,12 @@ for t in sorted(high, key=lambda k: (-high[k], k)):
     print(f"  {high[t]:>2}  {t}")
 PY
 
-echo "## step 7: rank the findings by likelihood x severity; unrated ones are listed, not guessed"
+echo "## step 8: rank the findings by likelihood x severity; unrated ones are listed, not guessed"
 run <<'CMD'
 python rank_findings.py reviews.json
 CMD
 
-echo '## step 8: assert seven controls on reviews-api and run the model again'
+echo '## step 9: assert seven controls on reviews-api and run the model again'
 cat >count_findings.py <<'PY'
 import json, sys
 for name in sys.argv[1:]:
@@ -369,7 +374,7 @@ for p in paths(TREE, closed):
     print("  " + " AND ".join(sorted(p, key=lambda x: int(x[1:]))))
 PY
 
-echo '## step 9: the tree, the paths it holds, and the order in which controls close them'
+echo '## step 10: the tree, the paths it holds, and the order in which controls close them'
 run <<'CMD'
 python attack_tree.py
 CMD
@@ -411,7 +416,7 @@ for name, extra in envs:
     print(f"  {got:>4} {sev:8} {name}")
 PY
 
-echo '## step 10: cross-check the library against FIRST, then score one flaw for two environments'
+echo '## step 11: cross-check the library against FIRST, then score one flaw for two environments'
 run <<'CMD'
 python score_cvss.py
 CMD
@@ -548,7 +553,7 @@ sys.exit(1 if problems else 0)
 PY
 
 cd repo
-echo '## step 11: the model and THREAT-MODEL.md agree on the assets, the CIA tags and the trust boundaries'
+echo '## step 12: the model and THREAT-MODEL.md agree on the assets, the CIA tags and the trust boundaries'
 run <<'CMD'
 python threat-model/bookstore.py --json ../bookstore.json
 CMD
@@ -556,7 +561,7 @@ run <<'CMD'
 python threat-model/check_model.py THREAT-MODEL.md ../bookstore.json; echo "exit=$?"
 CMD
 
-echo '## step 12: deliberate: add asset A9 and boundary TB11 to the document only, as a pull request that forgot the model would'
+echo '## step 13: deliberate: add asset A9 and boundary TB11 to the document only, as a pull request that forgot the model would'
 run <<'CMD'
 awk '{print} /^\| A8 \|/ {print "| A9 | Review text and reviewer identity | Postgres in reviews-data |"} /^\| TB10 \|/ {print "| TB11 | Gateway to the reviews-api Pod | R1 |"}' THREAT-MODEL.md > ../THREAT-MODEL.drifted.md
 CMD
@@ -621,7 +626,7 @@ spec:
 YAML
 git add -A && git -c user.name=lab -c user.email=lab@example.invalid commit -q -m "add the reviews-api identity and Service" && git tag pr-no-model
 
-echo '## step 13: a change that touches no trigger file passes'
+echo '## step 14: a change that touches no trigger file passes'
 git checkout -q -b docs base
 echo "A note on the example." >> app/README.md
 git add -A && git -c user.name=lab -c user.email=lab@example.invalid commit -q -m "docs only"
@@ -630,12 +635,12 @@ bash threat-model/stale_check.sh base docs; echo "exit=$?"
 CMD
 git checkout -q main
 
-echo '## step 14: deliberate: the identity and Service change, with the model left alone'
+echo '## step 15: deliberate: the identity and Service change, with the model left alone'
 run <<'CMD'
 bash threat-model/stale_check.sh base pr-no-model; echo "exit=$?"
 CMD
 
-echo '## step 15: the same change with the model reread and the review date moved'
+echo '## step 16: the same change with the model reread and the review date moved'
 git checkout -q -b with-model pr-no-model
 sed -i.bak 's/^- \*\*Last reviewed:\*\* .*$/- **Last reviewed:** after the reviews-api identity was added./' THREAT-MODEL.md && rm -f THREAT-MODEL.md.bak
 git add -A && git -c user.name=lab -c user.email=lab@example.invalid commit -q -m "reread the model"
@@ -653,7 +658,7 @@ s = Server("identity")
 s.sourceFiles = ["raw-manifests/05-serviceaccounts-rbac.yaml"]
 tm.process()
 PY
-echo '## step 16: pytm --stale_days on a fresh clone of the repository that holds the changed file'
+echo '## step 17: pytm --stale_days on a fresh clone of the repository that holds the changed file'
 git clone -q --branch main "file://$PWD" ../fresh && cp stale_demo.py ../fresh/
 cd ../fresh
 run <<'CMD'
