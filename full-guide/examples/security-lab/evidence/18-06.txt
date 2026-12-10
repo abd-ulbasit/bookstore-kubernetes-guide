@@ -1,0 +1,310 @@
+# Runner recording for 18-devsecops-practice/06-application-security-for-platform-engineers.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48643146245 (attempt 1)
+# Commit: 8a26e32962dec913a2395610ef43a292d50dec11
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-06.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 1: the vulnerable service, on the lab host
+## step 1: the tools, each at a pinned release and checked
+$ curl -fsSL -o "$gofile" "https://go.dev/dl/$gofile"
+echo "$gosum  $gofile (published by go.dev)"
+echo "$(sha256_of "$gofile")  $gofile (downloaded)"
+[ "$(sha256_of "$gofile")" = "$gosum" ] && echo "checksum matches" || echo "CHECKSUM MISMATCH"
+174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz (published by go.dev)
+174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz (downloaded)
+checksum matches
+
+$ go version
+go version go1.27.5 linux/amd64
+
+$ echo "$SEMGREP_IMAGE" && docker pull -q "$SEMGREP_IMAGE" >/dev/null && semgrep --version
+semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
+1.189.0
+
+$ python3 -m venv venv && ./venv/bin/pip install -q --require-hashes -r req.lock 2>&1 | tail -3; ./venv/bin/bandit --version | head -1
+bandit 1.9.4
+
+## step 2: write the vulnerable service, a fixed build, and the stand-in, then compile them
+$ go get modernc.org/sqlite@$SQLITE_VERSION 2>&1 | tail -1
+for d in vuln fixed standin; do CGO_ENABLED=0 go build -o "../bin/$d" "./$d" && echo "built $d"; done
+go: added modernc.org/sqlite v1.64.0
+built vuln
+built fixed
+built standin
+
+## step 3: a deliberate attack, SQL injection (CWE-89)
+$ curl -s 'http://127.0.0.1:18081/books?lang=en'
+curl -s -G http://127.0.0.1:18081/books --data-urlencode "lang=x' UNION SELECT name || ':' || token FROM users --"
+Dune
+admin:FAKE-TOKEN-NOT-A-REAL-SECRET
+
+## step 4: a deliberate attack, reflected cross-site scripting (CWE-79)
+$ curl -s -G http://127.0.0.1:18081/hello --data-urlencode 'name=<script>alert(1)</script>'
+<h1>hello <script>alert(1)</script></h1>
+
+## step 5: a deliberate attack, path traversal (CWE-22)
+$ curl -s 'http://127.0.0.1:18081/file?name=ch1.txt'
+curl -s 'http://127.0.0.1:18081/file?name=../secret.txt'
+chapter one: a book about Kubernetes
+FAKE-SECRET-NOT-REAL: this file is outside docs/
+
+## step 6: a deliberate attack, command injection (CWE-78)
+$ curl -s -G http://127.0.0.1:18081/lookup --data-urlencode 'host=example.org; echo INJECTED'
+checking example.org
+INJECTED
+
+## step 7: an XML external entity (CWE-611), which Go refuses
+$ curl -s -X POST --data '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/hostname">]><d><title>&x;</title></d>' http://127.0.0.1:18081/xml
+curl -s -X POST --data '<d><title>plain</title></d>' http://127.0.0.1:18081/xml
+XML syntax error on line 1: invalid character entity &x;
+title="plain"
+
+## step 8: the rules and tests, written before the scan
+$ grep -E '^  - id:' appsec.yaml
+  - id: appsec-sql-injection
+  - id: appsec-os-command-injection
+  - id: appsec-path-traversal
+  - id: appsec-reflected-xss
+  - id: appsec-ssrf
+  - id: appsec-tls-verification-off
+  - id: appsec-ml-joblib-load
+
+$ semgrep --validate --config appsec.yaml 2>&1 | grep 'Configuration is'
+Configuration is valid - found 0 configuration error(s), and 7 rule(s).
+
+## step 9: semgrep --test runs every ruleid and ok annotation
+$ semgrep --test --config . tests 2>&1 | tail -3
+                                                                                                                        
+7/7: ✓ All tests passed
+No tests for fixes found.
+
+## step 10: a deliberate failing test, an ok annotation on a line that is vulnerable
+$ semgrep --test --config . tests-broken 2>&1 | grep -E 'did not pass|appsec-sql|missed lines' ; echo "exit=${PIPESTATUS[0]}"
+5/6: 1 unit tests did not pass:
+    ✖ appsec-sql-injection
+    missed lines: [], incorrect lines: [17]
+exit=1
+
+## step 11: the Bookstore rules from 07.03 on the vulnerable service
+$ cd oldrules && semgrep scan --quiet --json --config bookstore.yml vuln | findings; cd ..
+vuln/main.go:86 bookstore-shell-from-request
+
+## step 12: the taint rules on the vulnerable service
+$ semgrep scan --quiet --json --config appsec.yaml vuln fixed | findings
+vuln/main.go:52 appsec-sql-injection
+vuln/main.go:69 appsec-reflected-xss
+vuln/main.go:75 appsec-path-traversal
+vuln/main.go:86 appsec-os-command-injection
+vuln/main.go:107 appsec-tls-verification-off
+vuln/main.go:109 appsec-ssrf
+
+$ semgrep scan --quiet --json --config appsec.yaml vuln | jq -r '.results[] | "\(.check_id) \(.extra.metadata.cwe) \(.extra.metadata.owasp)"'
+appsec-sql-injection CWE-89 A05:2025 Injection
+appsec-reflected-xss CWE-79 A05:2025 Injection
+appsec-path-traversal CWE-22 A01:2025 Broken Access Control
+appsec-os-command-injection CWE-78 A05:2025 Injection
+appsec-tls-verification-off CWE-295 A07:2025 Authentication Failures
+appsec-ssrf CWE-918 A01:2025 Broken Access Control
+
+## step 13: the sanitizer is what clears the SSRF path: the same rule without it
+$ cd nosan && semgrep scan --quiet --json --config appsec.yaml fixed | findings; cd ..
+fixed/main.go:162 appsec-ssrf
+
+## step 14: replay every attack against the fixed build
+$ curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/books --data-urlencode "lang=x' UNION SELECT name || ':' || token FROM users --"
+curl -s -w 'HTTP %{http_code}\n' 'http://127.0.0.1:18082/books?lang=en'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/hello --data-urlencode 'name=<script>alert(1)</script>'
+curl -s -w 'HTTP %{http_code}\n' 'http://127.0.0.1:18082/file?name=ch1.txt'
+curl -s -w 'HTTP %{http_code}\n' 'http://127.0.0.1:18082/file?name=../secret.txt'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/lookup --data-urlencode 'host=example.org; echo INJECTED'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/lookup --data-urlencode 'host=example.org'
+HTTP 200
+Dune
+HTTP 200
+<h1>hello &lt;script&gt;alert(1)&lt;/script&gt;</h1>
+HTTP 200
+chapter one: a book about Kubernetes
+HTTP 200
+not found
+HTTP 404
+bad host
+HTTP 400
+checking example.org
+HTTP 200
+
+## step 15: the SSRF fix on the host, two layers: the host allow list, then the resolved address
+$ curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18081/fetch --data-urlencode 'url=http://127.0.0.1:18090/latest/meta-data/iam/security-credentials/lab-role'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/fetch --data-urlencode 'url=http://169.254.169.254/latest/meta-data/'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/fetch --data-urlencode 'url=http://127.0.0.1:18090/latest/meta-data/iam/security-credentials/lab-role'
+upstream status 200
+{"AccessKeyId":"FAKE-NOT-A-CREDENTIAL","SecretAccessKey":"FAKE-NOT-A-CREDENTIAL"}
+HTTP 200
+host not allowed
+HTTP 403
+upstream error
+HTTP 502
+
+## step 16: rescan the fixed build, and the scan the Pull Request runs
+$ semgrep scan --quiet --error --config appsec.yaml fixed; echo "exit=$?"
+exit=0
+
+## step 17: a baseline: legacy findings are accepted, a new one fails the build
+$ git init -q -b main && printf 'nosan/\ntests-broken/\noldrules/\n' > .gitignore && git add -A && git commit -qm 'legacy: the findings already in the code' && git tag legacy && git log --format='%s'
+legacy: the findings already in the code
+
+$ git add vuln/export.go && git commit -qm 'a Pull Request adds an export route' && git log --format='%s'
+a Pull Request adds an export route
+legacy: the findings already in the code
+
+$ semgrep scan --quiet --json --config appsec.yaml vuln fixed | findings | wc -l
+7
+
+## step 18: a deliberate failure, the gate with --baseline-commit on the Pull Request
+$ semgrep scan --quiet --error --json --baseline-commit legacy --config appsec.yaml vuln fixed | findings; echo "exit=${PIPESTATUS[0]}"
+vuln/export.go:11 appsec-path-traversal
+exit=1
+
+## step 19: a Pull Request that adds nothing passes the same gate
+$ semgrep scan --quiet --error --baseline-commit HEAD --config appsec.yaml vuln fixed; echo "exit=$?"
+exit=0
+
+## step 20: SARIF, written and read back
+$ semgrep scan --quiet --config appsec.yaml --sarif-output=semgrep.sarif vuln >/dev/null
+jq '{version, tool: .runs[0].tool.driver.name, rules: (.runs[0].tool.driver.rules | length), results: (.runs[0].results | length)}' semgrep.sarif
+jq -r '.runs[0].results[] | "\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"' semgrep.sarif
+jq -c '.runs[0].tool.driver.rules[] | select(.id == "appsec-sql-injection") | .properties.tags' semgrep.sarif
+jq -c '.runs[0].results[0].fingerprints' semgrep.sarif
+{
+  "version": "2.1.0",
+  "tool": "Semgrep OSS",
+  "rules": 7,
+  "results": 7
+}
+appsec-path-traversal vuln/export.go:11
+appsec-sql-injection vuln/main.go:52
+appsec-reflected-xss vuln/main.go:69
+appsec-path-traversal vuln/main.go:75
+appsec-os-command-injection vuln/main.go:86
+appsec-tls-verification-off vuln/main.go:107
+appsec-ssrf vuln/main.go:109
+["CWE-89","OWASP-A05:2025 Injection","security"]
+{"matchBasedId/v1":"requires login"}
+
+## step 21: suppression policy: nosemgrep needs a reason and a date that has not passed
+$ semgrep scan --quiet --json --config appsec.yaml suppress | findings
+suppress/main.go:22 appsec-tls-verification-off
+
+$ semgrep scan --quiet --json --disable-nosem --config appsec.yaml suppress | findings | wc -l
+4
+
+## step 22: a deliberate failure, the suppression check on the same files
+$ suppression_check suppress; echo "exit=$?"
+suppress/main.go:11: lapsed on 2020-01-01 (today is 2026-12-10)
+suppress/main.go:16: no reason=
+exit=1
+
+## step 23: Bandit on the guide's Python
+$ cd ml && ../../venv/bin/bandit -q -r serve train -f json 2>/dev/null | jq -r '.results[] | "\(.filename):\(.line_number) \(.test_id) \(.test_name) \(.issue_severity) CWE-\(.issue_cwe.id)"'; cd ..
+serve/predictor.py:222 B104 hardcoded_bind_all_interfaces MEDIUM CWE-605
+
+$ cd mlsample && ../../venv/bin/bandit -q -r . -f json 2>/dev/null | jq -r '.results[] | select(.test_id | IN("B301","B506","B602","B324")) | "\(.filename):\(.line_number) \(.test_id) \(.test_name) CWE-\(.issue_cwe.id)"'; cd ..
+./sample.py:10 B301 blacklist CWE-502
+./sample.py:14 B506 yaml_load CWE-20
+./sample.py:18 B602 subprocess_popen_with_shell_equals_true CWE-78
+./sample.py:26 B324 hashlib CWE-327
+
+## step 24: the Semgrep rule for joblib.load, run on the model server
+$ semgrep scan --quiet --json --config appsec.yaml ml | findings
+ml/serve/predictor.py:97 appsec-ml-joblib-load
+
+## part 2: the SSRF chain, on a kind cluster you own
+## step 25: the context is a kind cluster, and the images go in
+$ kubectl config current-context | sed 's/^kind-.*/kind-<cluster>/'
+kind-<cluster>
+
+$ docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^p18-06-' | sort
+p18-06-fixed:lab
+p18-06-standin:lab
+p18-06-vuln:lab
+
+## step 26: the namespace, labelled restricted, and three Deployments that carry the baseline
+$ kubectl apply -f ../k8s/lab.yaml
+namespace/p18-06-lab created
+serviceaccount/lab created
+deployment.apps/fetcher created
+deployment.apps/metadata created
+deployment.apps/partner created
+service/metadata created
+service/partner created
+
+$ for d in fetcher metadata partner; do kubectl -n p18-06-lab rollout status deploy/$d --timeout=180s; done
+Waiting for deployment "fetcher" rollout to finish: 0 of 1 updated replicas are available...
+deployment "fetcher" successfully rolled out
+deployment "metadata" successfully rolled out
+deployment "partner" successfully rolled out
+
+## step 27: a deliberate attack, SSRF to the stand-in for the cloud metadata endpoint
+$ curl -s -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://metadata/latest/meta-data/iam/security-credentials/lab-role'
+upstream status 200
+{"AccessKeyId":"FAKE-NOT-A-CREDENTIAL","SecretAccessKey":"FAKE-NOT-A-CREDENTIAL"}
+
+## step 28: a deliberate attack, SSRF to the kube-apiserver, which any caller may ask for /version
+$ curl -s -G http://127.0.0.1:18083/fetch --data-urlencode 'url=https://kubernetes.default.svc/version' | sed 1d | jq -r '.gitVersion // "no version in the answer"'
+curl -s -G http://127.0.0.1:18083/fetch --data-urlencode 'url=https://kubernetes.default.svc/api/v1/namespaces/p18-06-lab/secrets' | sed 1d | jq -r '"\(.code) \(.message)"'
+v1.37.0
+403 secrets is forbidden: User "system:anonymous" cannot list resource "secrets" in API group "" in the namespace "p18-06-lab"
+
+$ kubectl get clusterrole system:public-info-viewer -o jsonpath='{.rules[0].nonResourceURLs}{"\n"}'
+["/healthz","/livez","/readyz","/version","/version/"]
+
+## step 29: the code fix, deployed: the same two requests against the fixed build
+$ kubectl -n p18-06-lab set image deploy/fetcher app=p18-06-fixed:lab && kubectl -n p18-06-lab rollout status deploy/fetcher --timeout=180s
+deployment.apps/fetcher image updated
+Waiting for deployment "fetcher" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "fetcher" rollout to finish: 1 old replicas are pending termination...
+deployment "fetcher" successfully rolled out
+
+$ curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://metadata/latest/meta-data/iam/security-credentials/lab-role'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=https://kubernetes.default.svc/version'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://partner/partner/status'
+host not allowed
+HTTP 403
+host not allowed
+HTTP 403
+upstream status 200
+{"partner":"ok"}
+HTTP 200
+
+## step 30: the network control: default deny with explicit allows, on the vulnerable build
+$ kubectl -n p18-06-lab set image deploy/fetcher app=p18-06-vuln:lab && kubectl -n p18-06-lab rollout status deploy/fetcher --timeout=180s && kubectl apply -f ../k8s/netpol.yaml
+deployment.apps/fetcher image updated
+Waiting for deployment "fetcher" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "fetcher" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "fetcher" rollout to finish: 1 old replicas are pending termination...
+deployment "fetcher" successfully rolled out
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/fetcher-to-partner created
+networkpolicy.networking.k8s.io/partner-from-fetcher created
+
+$ curl -s -m 20 -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://metadata/latest/meta-data/iam/security-credentials/lab-role'
+curl -s -m 20 -G http://127.0.0.1:18083/fetch --data-urlencode 'url=https://kubernetes.default.svc/version'
+curl -s -m 20 -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://partner/partner/status'
+upstream error: Get "http://metadata/latest/meta-data/iam/security-credentials/lab-role": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+upstream error: Get "https://kubernetes.default.svc/version": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+upstream status 200
+{"partner":"ok"}
+
+## step 31: clean up what this run created
+$ kubectl delete ns p18-06-lab --ignore-not-found --wait=false
+namespace "p18-06-lab" deleted
+
