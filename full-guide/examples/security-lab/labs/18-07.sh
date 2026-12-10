@@ -28,7 +28,7 @@
 # and the script refuses any other target. Nothing reaches a cloud. It expects
 # Linux on amd64 with Docker, Java 17 or later, curl, jq, openssl, python3,
 # unzip and tar. Schemathesis runs with host networking, which Docker Desktop
-# does not give you on macOS. A run takes about 15 minutes.
+# does not give you on macOS. A run takes about 5 minutes on a 4 vCPU runner.
 set +e
 
 # Read a command from stdin, print it exactly as it runs, then run it.
@@ -60,7 +60,7 @@ cleanup() {
   if [ "$have_cluster" = 1 ]; then
     kubectl delete ns "$NS" --ignore-not-found --wait=false >/dev/null 2>&1
   fi
-  rm -rf "$work" 2>/dev/null || sudo rm -rf "$work" 2>/dev/null
+  rm -rf "$work" 2>/dev/null || echo "left $work in place: some files belong to another user, remove it yourself" >&2
 }
 trap cleanup EXIT
 
