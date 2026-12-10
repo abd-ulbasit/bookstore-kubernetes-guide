@@ -55,7 +55,8 @@ cleanup() {
     kubectl delete ns $ALL_NS --ignore-not-found --wait=false >/dev/null 2>&1
     kubectl delete crd sealedsecrets.bitnami.com secretproviderclasses.secrets-store.csi.x-k8s.io secretproviderclasspodstatuses.secrets-store.csi.x-k8s.io --ignore-not-found >/dev/null 2>&1
     kubectl delete csidriver secrets-store.csi.k8s.io --ignore-not-found >/dev/null 2>&1
-    echo "cluster-scoped objects of the four charts left behind: $(kubectl get crd,clusterrole,clusterrolebinding,csidriver -o name 2>/dev/null | grep -cE 'sealedsecret|sealed-secrets|secretprovider|secrets-store|vault-csi|external-secrets|externalsecret|pushsecret')"
+    echo "cluster-scoped objects of the four charts left behind:"
+    kubectl get crd,clusterrole,clusterrolebinding,csidriver -o name 2>/dev/null | grep -E 'sealedsecret|sealed-secrets|secretprovider|secrets-store|vault-csi|external-secrets|externalsecret|pushsecret|generators.external'; echo "(end of list)"
   fi
   rm -rf "$work"
 }
@@ -72,6 +73,9 @@ gone_wait() {
   done
   return 1
 }
+
+# Pod names without their generated suffix, with READY and STATUS.
+podlist() { kubectl -n "$1" get pods --no-headers | awk '{n=$1; sub(/-[a-z0-9]+-[a-z0-9]+$/,"",n); sub(/-[a-z0-9]{5}$/,"",n); print n, $2, $3}'; }
 
 # Wait for a shell test to pass: until SECONDS "test"
 until_ok() { local t=$1 i; shift; for i in $(seq 1 "$t"); do eval "$*" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
@@ -495,7 +499,7 @@ kubectl -n p11-11-vault exec -i vault-0 -- env VAULT_TOKEN=root vault policy wri
 path "secret/data/bookstore/db" { capabilities = ["read"] }
 EOF
 kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write auth/kubernetes/role/eso \
-  bound_service_account_names=eso-vault bound_service_account_namespaces=p11-11-eso-app policies=bookstore-eso ttl=15m | head -1
+  bound_service_account_names=eso-vault bound_service_account_namespaces=p11-11-eso-app policies=bookstore-eso audience=vault ttl=15m | head -1
 kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault write auth/kubernetes/role/csi \
   bound_service_account_names=catalog bound_service_account_namespaces=p11-11-csi-file,p11-11-csi-sync policies=bookstore-csi ttl=15m | head -1
 kubectl -n p11-11-vault exec vault-0 -- env VAULT_TOKEN=root vault kv put secret/bookstore/db POSTGRES_USER=bookstore POSTGRES_PASSWORD="$SENT" POSTGRES_DB=bookstore | grep -E '^(path|version)'
@@ -549,7 +553,7 @@ helm install external-secrets charts/external-secrets-2.12.0.tgz -n p11-11-eso -
   --set scopedRBAC=true --set scopedNamespace=p11-11-eso-app \\
   --set image.tag='$ESO_IMG' --set webhook.image.tag='$ESO_IMG' --set certController.image.tag='$ESO_IMG' \\
   --wait --timeout 300s | head -2
-kubectl -n p11-11-eso get pods --no-headers | awk '{n=$1; sub(/-[a-z0-9]+-[a-z0-9]+$/,"",n); print n, $2, $3}'
+podlist p11-11-eso
 CMD
 
 cat >eso.yaml <<'YAML'
@@ -577,6 +581,8 @@ spec:
           role: eso
           serviceAccountRef:
             name: eso-vault
+            audiences:
+              - vault
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -712,7 +718,7 @@ helm install vault-csi charts/vault-0.34.1.tgz -n p11-11-csi \\
   --wait --timeout 300s | head -2
 kubectl -n p11-11-csi rollout status daemonset/csi-driver-secrets-store-csi-driver --timeout=180s
 kubectl -n p11-11-csi rollout status daemonset/vault-csi-csi-provider --timeout=180s
-kubectl -n p11-11-csi get pods --no-headers | awk '{n=$1; sub(/-[a-z0-9]+$/,"",n); print n, $2, $3}'
+podlist p11-11-csi
 CMD
 
 cat >csi-file.yaml <<'YAML'
@@ -804,6 +810,13 @@ etcd_row 'Sealed: Secret' /registry/secrets/p11-11-sealed/
 etcd_row 'ESO: Secret' /registry/secrets/p11-11-eso-app/
 etcd_row 'CSI, file only: Secret' /registry/secrets/p11-11-csi-file/
 etcd_row 'CSI, synced: Secret' /registry/secrets/p11-11-csi-sync/
+CMD
+
+echo '## step 30b: client-side apply also wrote the value into the last-applied annotation; server-side apply does not'
+run <<'CMD'
+kubectl -n p11-11-sops delete secret bookstore-db
+(cd sops && kustomize build --enable-alpha-plugins --enable-exec . | kubectl apply --server-side -f -)
+etcd_row 'SOPS, server-side apply' /registry/secrets/p11-11-sops/
 CMD
 
 echo '## step 31: the synced Secret goes when the last Pod that mounts it goes'
