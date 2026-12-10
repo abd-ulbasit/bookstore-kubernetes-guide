@@ -750,7 +750,7 @@ req() {
 echo '## step 24: the threat: Pod Security and the Kyverno gate both admitted the intruder, so it reaches the ledger in team-a (deliberate: no NetworkPolicy yet)'
 run <<'CMD'
 kubectl get ns p18-02-team-b -L pod-security.kubernetes.io/enforce
-kubectl -n p18-02-team-b get pods -l app.kubernetes.io/name=intruder -o custom-columns=APP:.metadata.labels.app\.kubernetes\.io/name,PHASE:.status.phase,IMAGE:.spec.containers[0].image
+kubectl -n p18-02-team-b get pods -l app.kubernetes.io/name=intruder -o custom-columns=PHASE:.status.phase,IMAGE:.spec.containers[0].image
 reports | grep intruder
 CMD
 for i in $(seq 1 10); do req p18-02-team-b intruder >/dev/null 2>&1 && break; sleep 3; done
