@@ -1,0 +1,469 @@
+# Runner recording for 18-devsecops-practice/03-maturity-drivers-and-metrics.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48642417199 (attempt 1)
+# Commit: ef261a01288eabd6a69a93f2b00f685083da3cc6
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-03.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 1: no cluster needed
+## step 1: the tools, by pinned release and published SHA-256
+$ curl -fsSL -o helm.tgz https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz
+echo "published: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea"
+echo "pinned:    896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea"
+verify helm.tgz 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+published: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+pinned:    896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+sha256 ok: helm.tgz  896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+
+$ curl -fsSL -o yq https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64
+echo "published: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"
+echo "pinned:    129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"
+verify yq 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+published: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+pinned:    129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+sha256 ok: yq  129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+
+$ curl -fsSL -o prometheus.tgz https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz
+echo "published: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34"
+echo "pinned:    68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34"
+verify prometheus.tgz 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+published: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+pinned:    68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+sha256 ok: prometheus.tgz  68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+
+$ helm version --short
+yq --version
+promtool --version | head -1
+v3.22.1+gd6c1a0e
+yq (https://github.com/mikefarah/yq/) version v4.54.3
+promtool, version 3.16.0 (branch: HEAD, revision: e2e28adeee2c5883d000fc82aca6008cfbf7e96d)
+
+## step 1b: a tampered copy of the helm archive (deliberate): the check must refuse it
+$ cp helm.tgz helm-tampered.tgz && printf 'x' >> helm-tampered.tgz
+verify helm-tampered.tgz 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea; echo "exit=$?"
+sha256 MISMATCH: helm-tampered.tgz  expected 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea  got 4e3f096c0e6f34bc966bc2a106ef3e04d378500526d8faec03c950906d347d89  (refusing to use it)
+exit=1
+
+## step 2: the DSOMM scorecard of the Bookstore platform
+$ curl -fsSL -o dsomm-model.yaml https://raw.githubusercontent.com/devsecopsmaturitymodel/DevSecOps-MaturityModel-data/v5.1.0/generated/model.yaml
+verify dsomm-model.yaml 319f86d788484f03ac70e39ad1dfb31c09b54a90c38c73abeb6dc945beb68e55
+sha256 ok: dsomm-model.yaml  319f86d788484f03ac70e39ad1dfb31c09b54a90c38c73abeb6dc945beb68e55
+
+$ jq -r '"model data \(.version), released \(.released)"' meta.json
+jq -r 'keys | join(", ")' model.json
+wc -l < levels.tsv
+cut -f2 levels.tsv | sort | uniq -c
+model data 5.0.2, released 2026-09-17
+Agentic AI, Build and Deployment, Culture and Organization, Implementation, Information Gathering, Test and Verification
+251
+     29 1
+     75 2
+     80 3
+     43 4
+     24 5
+
+## step 2a: every row looked up in DSOMM and its evidence checked
+$ score scorecard.txt | sort -t'|' -k1,1 -s
+echo "exit=${PIPESTATUS[0]}"
+L1 | Build and Deployment/Build | Defined build process | met -> met | ok
+L1 | Build and Deployment/Deployment | Defined deployment process | met -> met | ok
+L1 | Build and Deployment/Deployment | Automated deployment process | met -> met | ok
+L1 | Build and Deployment/Patch Management | A patch policy is defined | partial -> met | ok
+L1 | Build and Deployment/Patch Management | Automated PRs for patches | partial -> met | ok
+L1 | Culture and Organization/Design | Conduction of simple threat modeling on technical level | met -> met | ok
+L1 | Test and Verification/Static depth for infrastructure | Test for stored secrets in code | met -> met | ok
+L1 | Test and Verification/Consolidation | Simple false positive treatment | met -> met | ok
+L1 | Test and Verification/Consolidation | Treatment of defects with high or critical severity | partial -> met | ok
+L1 | Information Gathering/Logging | Centralized system logging | met -> met | ok
+L1 | Information Gathering/Monitoring | Simple system metrics | met -> met | ok
+L2 | Build and Deployment/Build | Pinning of artifacts | met -> met | ok
+L2 | Build and Deployment/Build | SBOM of components | met -> met | ok
+L2 | Implementation/Application Hardening | Containers are running as non-root | met -> met | ok
+L2 | Test and Verification/Static depth for applications | Software Composition Analysis (server side) | met -> met | ok
+L2 | Information Gathering/Logging | Logging of security events | met -> met | ok
+L2 | Implementation/Infrastructure Hardening | Baseline Hardening of the environment | met -> met | ok
+L2 | Test and Verification/Static depth for infrastructure | Test cluster deployment resources | met -> met | ok
+L2 | Information Gathering/Monitoring | Visualized metrics | met -> met | ok
+L2 | Information Gathering/Monitoring | Alerting | partial -> met | ok
+L2 | Culture and Organization/Education and Guidance | Each team has a security champion | none -> met | ok
+L2 | Information Gathering/Test KPI | Number of vulnerabilities/severity | none -> met | ok
+L2 | Information Gathering/Test KPI | Patching mean time to resolution via PR | none -> met | ok
+L2 | Test and Verification/Static depth for applications | Exploit likelihood estimation | none -> met | ok
+L3 | Build and Deployment/Build | Signing of code | met -> met | ok
+L3 | Build and Deployment/Deployment | Drift detection for deployed configuration | met -> met | ok
+L3 | Implementation/Infrastructure Hardening | Infrastructure as Code | met -> met | ok
+L3 | Implementation/Infrastructure Hardening | Usage of security by default for components | met -> met | ok
+L3 | Test and Verification/Static depth for applications | Static analysis for important server side components | met -> met | ok
+L3 | Implementation/Development and Source Control | Block pushes containing secrets | none -> met | ok
+L3 | Information Gathering/Test KPI | SLA per criticality | none -> met | ok
+L3 | Test and Verification/Consolidation | Usage of a vulnerability management system | partial -> met | ok
+L3 | Culture and Organization/Design | Creation of threat modeling processes and standards | partial -> met | ok
+L3 | Information Gathering/Test KPI | Fix rate per repo/product | none -> - | ok
+L3 | Information Gathering/Test KPI | Generation of response statistics | none -> - | ok
+exit=0
+
+$ score scorecard.txt >/dev/null; tally
+level 1: 11 rows, 8 met now, 11 targeted, 3 gaps to close
+level 2: 13 rows, 8 met now, 13 targeted, 5 gaps to close
+level 3: 11 rows, 5 met now, 9 targeted, 4 gaps to close
+
+## step 2b: two broken rows (deliberate): a misspelt activity and a met row whose evidence string is absent
+$ score scorecard-broken.txt; echo "exit=$?"
+NOT A DSOMM ACTIVITY: Defined build proces
+L3 | Build and Deployment/Build | Signing of code | met -> met | EVIDENCE MISSING: .github/workflows/bookstore-release.yml
+exit=1
+
+## step 3: the exceptions registry as data
+$ cd "$REPO"
+yq '.exceptions | length' security/namespace-exceptions.yaml
+yq '.exceptions[].level' security/namespace-exceptions.yaml | sort | uniq -c
+yq '.misconfigurations | length' .trivyignore.yaml
+yq '[.misconfigurations[].id] | unique | length' .trivyignore.yaml
+cd "$work"
+31
+     12 baseline
+     19 privileged
+20
+13
+
+## step 3b: one sample per entry
+$ grep -c '^registry_exception' registry.prom
+grep '^registry_exception' registry.prom | sed -n '1p;32p'
+echo "soonest expiry in the registry: $(fmt_date "$(awk '/^registry_exception/ {print $NF}' registry.prom | sort -n | head -1)")"
+51
+registry_exception_expires_timestamp_seconds{registry="namespace",id="falco",entry="0",level="privileged"} 1814313600
+registry_exception_expires_timestamp_seconds{registry="scanner",id="KSV-0041",entry="0",level=""} 1814313600
+soonest expiry in the registry: 2027-04-30
+
+## step 4: the rules, checked and unit tested before they run
+$ promtool check rules rules.yaml
+Checking rules.yaml
+  SUCCESS: 15 rules found
+
+
+$ promtool test rules rules-test.yaml
+Processing test file: rules-test.yaml
+  SUCCESS
+
+
+## step 4b: a rule with a broken expression (deliberate): the check must fail
+$ promtool check rules rules-broken.yaml; echo "exit=$?"
+Checking rules-broken.yaml
+  FAILED:
+rules-broken.yaml: 5:15: group "p18-03.exceptions", rule 1, "security:exceptions_open:count": could not parse expression: 1:78: parse error: unclosed left parenthesis
+rules-broken.yaml: 7:15: group "p18-03.exceptions", rule 2, "security:exceptions_expired:count": could not parse expression: 1:79: parse error: unclosed left parenthesis
+exit=1
+
+## step 4c: a test that expects an alert the data does not support (deliberate): the test run must fail
+$ promtool test rules rules-test-wrong.yaml 2>&1 | head -12; echo "exit=${PIPESTATUS[0]}"
+Processing test file: rules-test-wrong.yaml
+  FAILED:
+    alertname: SecurityExceptionExpired, time: 5m, 
+        exp:[
+            0:
+              Labels:{alertname="SecurityExceptionExpired", registry="namespace", severity="warning"}
+              Annotations:{}
+            ], 
+        got:[]
+
+
+exit=1
+
+## part 2: a kind cluster you own
+## step 5: namespaces, Kyverno, kube-prometheus-stack, a Pushgateway, the rules and the dashboard
+## step 5a: no p18-03 namespace from an earlier run is left
+none left
+
+## step 5b: the namespaces, each labelled restricted before anything runs in it
+$ kubectl apply -f namespaces.yaml
+kubectl get ns -l pod-security.kubernetes.io/enforce=restricted -o name | grep p18-03 | sort
+namespace/p18-03-kyverno created
+namespace/p18-03-monitoring created
+namespace/p18-03-catalog created
+namespace/p18-03-orders created
+namespace/p18-03-catalog
+namespace/p18-03-kyverno
+namespace/p18-03-monitoring
+namespace/p18-03-orders
+
+## step 5c: the charts, each downloaded and checked against the digest in its published index
+$ fetch_chart https://kyverno.github.io/kyverno/index.yaml kyverno 3.9.2 kyverno.tgz
+fetch_chart https://prometheus-community.github.io/helm-charts/index.yaml kube-prometheus-stack 92.16.1 kps.tgz
+index digest: f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+sha256 ok: kyverno.tgz  f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+index digest: d2af1fccbd11fedad9e39ac7fd05d9b87613c801eb86cf3dfa33c4097a7fad97
+sha256 ok: kps.tgz  d2af1fccbd11fedad9e39ac7fd05d9b87613c801eb86cf3dfa33c4097a7fad97
+
+$ helm show chart kyverno.tgz | grep -E '^(name|version|appVersion):'
+helm show chart kps.tgz | grep -E '^(name|version|appVersion):'
+appVersion: v1.19.2
+name: kyverno
+version: 3.9.2
+appVersion: v0.94.2
+name: kube-prometheus-stack
+version: 92.16.1
+
+## step 5d: Kyverno, with the two controllers the lab needs
+$ helm install kyverno kyverno.tgz --namespace p18-03-kyverno \
+  --set admissionController.replicas=1 --set reportsController.replicas=1 \
+  --set backgroundController.enabled=false --set cleanupController.enabled=false \
+  --set features.generateValidatingAdmissionPolicy.enabled=false \
+  --set features.validatingAdmissionPolicyReports.enabled=false \
+  --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION|NAMESPACE)'
+kubectl -n p18-03-kyverno get deploy --no-headers | awk '{print $1, $2}'
+NAME: kyverno
+NAMESPACE: p18-03-kyverno
+STATUS: deployed
+REVISION: 1
+kyverno-admission-controller 1/1
+kyverno-reports-controller 1/1
+
+## step 5e: kube-prometheus-stack, with kube-state-metrics reading namespace labels and PolicyReports
+$ helm install kps kps.tgz --namespace p18-03-monitoring --values kps-values.yaml \
+  --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION|NAMESPACE)'
+NAME: kps
+NAMESPACE: p18-03-monitoring
+STATUS: deployed
+REVISION: 1
+
+# install took 40 seconds
+
+$ kubectl -n p18-03-monitoring get pods -o json | jq -r '.items[] | .metadata.ownerReferences[0] as $o | "\(if $o.kind == "ReplicaSet" then ($o.name | sub("-[0-9a-z]{9,10}$"; "")) else $o.name end) \(.status.phase)"' | sort
+kubectl get events -A --field-selector reason=FailedCreate --no-headers | wc -l | tr -d ' '
+kps-grafana Running
+kps-kube-state-metrics Running
+kps-operator Running
+prometheus-kps-prometheus Running
+No resources found
+0
+
+## step 5f: the Pushgateway, with the baseline, its own ServiceAccount and a NetworkPolicy
+$ kubectl apply -f pushgateway.yaml
+kubectl -n p18-03-monitoring rollout status deploy/pushgateway --timeout=180s
+serviceaccount/pushgateway created
+deployment.apps/pushgateway created
+service/pushgateway created
+networkpolicy.networking.k8s.io/pushgateway created
+servicemonitor.monitoring.coreos.com/pushgateway created
+Waiting for deployment "pushgateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "pushgateway" successfully rolled out
+
+## step 5g: the PrometheusRule
+$ kubectl apply -f rules-cr.yaml
+prometheusrule.monitoring.coreos.com/security-metrics created
+
+## step 5h: the dashboard, as a ConfigMap that the Grafana sidecar loads
+$ jq -e '.panels | length' dashboard.json
+kubectl -n p18-03-monitoring create configmap p18-03-security-dashboard --from-file=p18-03-security.json=dashboard.json
+kubectl -n p18-03-monitoring label configmap p18-03-security-dashboard grafana_dashboard=1
+9
+configmap/p18-03-security-dashboard created
+configmap/p18-03-security-dashboard labeled
+
+## step 5i: Prometheus has loaded the rules and scrapes the Pushgateway and kube-state-metrics
+$ curl -fsS "$PROM/api/v1/rules" | jq -r '.data.groups[] | select(.name | startswith("p18-03")) | "\(.name) \(.rules | length) rules"' | sort
+curl -fsS "$PROM/api/v1/targets" | jq -r '.data.activeTargets[] | select(.labels.job=="pushgateway" or .labels.job=="kube-state-metrics") | "\(.labels.job) \(.health)"' | sort
+p18-03.exceptions 5 rules
+p18-03.findings 2 rules
+p18-03.policy 2 rules
+p18-03.response 3 rules
+p18-03.workloads 3 rules
+kube-state-metrics up
+pushgateway up
+
+## step 6: two workloads under an Audit policy, and the PolicyReport
+$ kubectl apply -f policy.yaml
+kubectl wait --for=condition=Ready clusterpolicy/p18-03-require-owner --timeout=120s
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/p18-03-require-owner created
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/p18-03-require-owner condition met
+
+$ kubectl apply -f workloads.yaml
+kubectl -n p18-03-catalog rollout status deploy/catalog --timeout=180s
+kubectl -n p18-03-orders rollout status deploy/orders --timeout=180s
+serviceaccount/catalog created
+networkpolicy.networking.k8s.io/default-deny created
+deployment.apps/catalog created
+serviceaccount/orders created
+networkpolicy.networking.k8s.io/default-deny created
+deployment.apps/orders created
+Waiting for deployment "catalog" rollout to finish: 0 of 1 updated replicas are available...
+deployment "catalog" successfully rolled out
+Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
+deployment "orders" successfully rolled out
+
+## step 6b: the PolicyReports, summed by namespace
+$ kubectl get policyreports -A -o json | jq -r '[.items[] | {ns: .metadata.namespace, kind: .scope.kind, pass: (.summary.pass // 0), fail: (.summary.fail // 0)}] | group_by(.ns)[] | "\(.[0].ns) \(.[0].kind) pass=\(map(.pass) | add) fail=\(map(.fail) | add)"'
+p18-03-catalog Pod pass=1 fail=0
+p18-03-orders Pod pass=0 fail=1
+
+## step 6c: the same results as Prometheus series, through kube-state-metrics
+$ pq 'sum by (namespace, result) (kyverno_policyreport_summary{namespace=~"p18-03-.*", result=~"pass|fail"})'
+namespace=p18-03-catalog,result=fail 0
+namespace=p18-03-catalog,result=pass 1
+namespace=p18-03-orders,result=fail 1
+namespace=p18-03-orders,result=pass 0
+
+## step 7: the registry in Prometheus, then a lapsed entry (deliberate)
+## step 7a: push the real registry
+$ push registry.prom registry_exceptions
+200
+
+$ pq 'security:exceptions_open:count'
+pq 'security:exceptions_expired:count'
+pq 'floor(security:exceptions_days_to_expiry:min)'
+rule_states | grep -E 'SecurityException'
+registry=namespace 31
+registry=scanner 20
+registry=namespace 0
+registry=scanner 0
+registry=namespace 140
+registry=scanner 140
+SecurityExceptionExpired inactive
+SecurityExceptionExpiresSoon inactive
+
+## step 7b: a copy of the namespace registry with one entry past its date (deliberate)
+$ yq '.exceptions[0] | .namespace + " expires " + .expires' ns-lapsed.yaml
+push registry-lapsed.prom registry_exceptions
+falco expires 2026-11-30
+200
+
+$ pq 'security:exceptions_expired:count'
+rule_states | grep -E 'SecurityException'
+registry=namespace 1
+registry=scanner 0
+SecurityExceptionExpired firing
+SecurityExceptionExpiresSoon inactive
+
+## step 7c: the real registry again, and the alert clears
+$ push registry.prom registry_exceptions
+200
+
+$ rule_states | grep -E 'SecurityException'
+SecurityExceptionExpired inactive
+SecurityExceptionExpiresSoon inactive
+
+## step 8: the share of pods in namespaces labelled restricted
+$ pq 'security:workloads_restricted:ratio'
+pq 'security:workloads_restricted_all:ratio'
+pq 'count by (namespace) (kube_pod_info) * on (namespace) group_left (label_pod_security_kubernetes_io_enforce) kube_namespace_labels'
+- 1
+- 0.5
+label_pod_security_kubernetes_io_enforce=restricted,namespace=p18-03-catalog 1
+label_pod_security_kubernetes_io_enforce=restricted,namespace=p18-03-kyverno 2
+label_pod_security_kubernetes_io_enforce=restricted,namespace=p18-03-monitoring 5
+label_pod_security_kubernetes_io_enforce=restricted,namespace=p18-03-orders 1
+namespace=kube-system 8
+namespace=local-path-storage 1
+
+$ rule_states | grep WorkloadsBelowRestricted
+WorkloadsBelowRestricted inactive
+
+## step 8b: fix the owner label and watch the failing count fall
+$ kubectl -n p18-03-orders patch deployment orders --type merge -p '{"spec":{"template":{"metadata":{"labels":{"owner":"team-orders"}}}}}'
+kubectl -n p18-03-orders rollout status deploy/orders --timeout=180s
+deployment.apps/orders patched
+Waiting for deployment "orders" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "orders" rollout to finish: 1 old replicas are pending termination...
+deployment "orders" successfully rolled out
+
+$ kubectl get policyreports -A -o json | jq -r '[.items[] | {ns: .metadata.namespace, pass: (.summary.pass // 0), fail: (.summary.fail // 0)}] | group_by(.ns)[] | "\(.[0].ns) pass=\(map(.pass) | add) fail=\(map(.fail) | add)"'
+pq 'security:policy_violations:count'
+curl -fsS -G "http://127.0.0.1:19090/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=1796933746" --data-urlencode "end=1796935546" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as $v ([]; if length > 0 and .[-1] == $v then . else . + [$v] end) | map(tostring) | join(" then ")'
+p18-03-catalog pass=1 fail=0
+p18-03-orders pass=1 fail=0
+- 0
+0 then 1
+
+## step 9: time to fix, MTTD, MTTR and the false-block rate, from made-up ledgers
+$ head -3 ledger.csv
+wc -l < ledger.csv
+push ledger.prom findings_ledger
+id,severity,opened,fixed
+F-01,critical,2026-08-03,2026-08-04
+F-02,critical,2026-09-14,2026-09-16
+11
+200
+
+$ pq 'security:time_to_fix_days:p50'
+pq 'security:time_to_fix_days:max'
+severity=critical 1.5
+severity=high 7
+severity=low 60
+severity=medium 32
+severity=critical 2
+severity=high 9
+severity=low 60
+severity=medium 35
+
+## step 9b: incidents and admission blocks, from two more made-up ledgers
+$ cat incidents.csv
+push incidents.prom incidents_ledger
+cat blocks.prom
+push blocks.prom blocks_ledger
+id,started,detected,resolved
+I-01,2026-09-02T08:00:00Z,2026-09-02T14:00:00Z,2026-09-03T10:00:00Z
+I-02,2026-10-11T22:00:00Z,2026-10-12T01:00:00Z,2026-10-12T09:00:00Z
+I-03,2026-11-05T09:30:00Z,2026-11-05T09:50:00Z,2026-11-05T12:30:00Z
+200
+# TYPE security_admission_blocks gauge
+security_admission_blocks{outcome="false_positive"} 3
+security_admission_blocks{outcome="true_positive"} 9
+200
+
+$ pq 'security:mttd_hours:avg'
+pq 'security:mttr_hours:avg'
+pq 'security:false_block:ratio'
+- 3.111111111111111
+- 10.222222222222221
+- 0.25
+
+## step 10: the dashboard in Grafana
+$ curl -fsS -u "admin:$GPW" "$GRAF/api/dashboards/uid/p18-03-security" | jq -r '"\(.dashboard.title): \(.dashboard.panels | length) panels"'
+curl -s -o /dev/null -w 'without credentials: HTTP %{http_code}\n' "$GRAF/api/dashboards/uid/p18-03-security"
+Security metrics (18.03): 9 panels
+without credentials: HTTP 401
+
+$ jq -r '.panels[] | [.title, .targets[0].expr] | @tsv' dashboard.json | while IFS=$'\t' read -r title expr; do
+  echo "$title"
+  echo "  $(gq "$expr")"
+done
+Open exceptions
+  [[{},51]]
+Expired exceptions
+  [[{},0]]
+Pods in namespaces labelled restricted
+  [[{"__name__":"security:workloads_restricted:ratio"},1]]
+Days to the soonest expiry
+  [[{},140]]
+Failing policy results
+  [[{"__name__":"security:policy_violations:count"},0]]
+Median days to fix, by severity
+  [[{"__name__":"security:time_to_fix_days:p50","severity":"critical"},1.5],[{"__name__":"security:time_to_fix_days:p50","severity":"high"},7],[{"__name__":"security:time_to_fix_days:p50","severity":"medium"},32],[{"__name__":"security:time_to_fix_days:p50","severity":"low"},60]]
+Mean hours to detect
+  [[{"__name__":"security:mttd_hours:avg"},3.111111111111111]]
+Mean hours to resolve, from detection
+  [[{"__name__":"security:mttr_hours:avg"},10.222222222222221]]
+False-block rate
+  [[{"__name__":"security:false_block:ratio"},0.25]]
+
+## step 11: cleanup
+$ teardown
+kubectl get ns --no-headers | awk '{print $1}' | grep -c '^p18-03-'
+kubectl get crd --no-headers | awk '{print $1}' | grep -cE 'kyverno\.io|wgpolicyk8s\.io|monitoring\.coreos\.com'
+kubectl get clusterpolicy 2>&1 | head -2
+0
+No resources found
+0
+error: the server doesn't have a resource type "clusterpolicy"
+
+## lab complete
