@@ -32,7 +32,8 @@
 #        expiry alert fire (deliberate), and the alert clearing.
 #     8. The share of pods in namespaces labelled restricted, and the violation
 #        count falling after a fix.
-#     9. Time to fix by severity, from a made-up ledger.
+#     9. Time to fix by severity, MTTD, MTTR and the false-block rate, each
+#        computed from a made-up ledger.
 #    10. The dashboard, provisioned by Grafana, and each panel's query run
 #        through Grafana.
 #
@@ -45,8 +46,9 @@
 #
 # A kind node is a container on the machine that runs kind. The only Pods are
 # the two charts' own and a busybox sleep in each workload namespace; no payload
-# runs. The findings ledger in step 9 is made up for this lab. It has no CVE
-# identifiers and says nothing about the Bookstore.
+# runs. The three ledgers in step 9 (findings, incidents, admission blocks) are
+# made up for this lab. They have no CVE identifiers and say nothing about the
+# Bookstore.
 #
 # The generated Grafana password is held in a shell variable and used only in
 # curl calls whose status or JSON is printed. It is never printed.
@@ -107,6 +109,8 @@ verify() {
   echo "sha256 MISMATCH: $(basename "$1")  expected $2  got $got  (refusing to use it)"; return 1
 }
 # Dates as Unix time. GNU date first, then BSD date.
+# A UTC timestamp such as 2026-09-02T08:00:00Z as Unix time.
+epoch_ts() { date -u -d "$1" +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$1" +%s; }
 fmt_date() { date -u -d "@$1" +%F 2>/dev/null || date -u -r "$1" +%F; }
 epoch() { date -u -d "$1" +%s 2>/dev/null || date -u -j -f %Y-%m-%d "$1" +%s; }
 # wait_until TRIES DELAY COMMAND...
@@ -421,6 +425,14 @@ spec:
           expr: quantile by (severity) (0.5, finding_time_to_fix_seconds) / 86400
         - record: security:time_to_fix_days:max
           expr: max by (severity) (finding_time_to_fix_seconds) / 86400
+    - name: p18-03.response
+      rules:
+        - record: security:mttd_hours:avg
+          expr: avg(security_incident_time_to_detect_seconds) / 3600
+        - record: security:mttr_hours:avg
+          expr: avg(security_incident_time_to_resolve_seconds) / 3600
+        - record: security:false_block:ratio
+          expr: sum(security_admission_blocks{outcome="false_positive"}) / sum(security_admission_blocks)
 YAML
 yq '.spec' rules-cr.yaml > rules.yaml
 
@@ -549,6 +561,39 @@ tests:
         exp_samples:
           - labels: 'security:time_to_fix_days:p50{severity="high"}'
             value: 2
+  - name: detection and recovery times and the false-block rate
+    interval: 1m
+    input_series:
+      - series: 'security_incident_time_to_detect_seconds{id="a"}'
+        values: '3600+0x5'
+      - series: 'security_incident_time_to_detect_seconds{id="b"}'
+        values: '7200+0x5'
+      - series: 'security_incident_time_to_detect_seconds{id="c"}'
+        values: '10800+0x5'
+      - series: 'security_incident_time_to_resolve_seconds{id="a"}'
+        values: '7200+0x5'
+      - series: 'security_incident_time_to_resolve_seconds{id="b"}'
+        values: '14400+0x5'
+      - series: 'security_admission_blocks{outcome="true_positive"}'
+        values: '3+0x5'
+      - series: 'security_admission_blocks{outcome="false_positive"}'
+        values: '1+0x5'
+    promql_expr_test:
+      - expr: security:mttd_hours:avg
+        eval_time: 3m
+        exp_samples:
+          - labels: 'security:mttd_hours:avg'
+            value: 2
+      - expr: security:mttr_hours:avg
+        eval_time: 3m
+        exp_samples:
+          - labels: 'security:mttr_hours:avg'
+            value: 3
+      - expr: security:false_block:ratio
+        eval_time: 3m
+        exp_samples:
+          - labels: 'security:false_block:ratio'
+            value: 0.25
 YAML
 
 run <<'CMD'
@@ -920,7 +965,7 @@ cat > dashboard.json <<'JSON'
     { "id": 4, "type": "stat", "title": "Days to the soonest expiry",
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [ { "refId": "A", "expr": "min(security:exceptions_days_to_expiry:min)" } ] },
+      "targets": [ { "refId": "A", "expr": "floor(min(security:exceptions_days_to_expiry:min))" } ] },
     { "id": 5, "type": "timeseries", "title": "Failing policy results",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
@@ -928,7 +973,20 @@ cat > dashboard.json <<'JSON'
     { "id": 6, "type": "bargauge", "title": "Median days to fix, by severity",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [ { "refId": "A", "expr": "security:time_to_fix_days:p50", "legendFormat": "{{severity}}" } ] }
+      "targets": [ { "refId": "A", "expr": "security:time_to_fix_days:p50", "legendFormat": "{{severity}}" } ] },
+    { "id": 7, "type": "stat", "title": "Mean hours to detect",
+      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [ { "refId": "A", "expr": "security:mttd_hours:avg" } ] },
+    { "id": 8, "type": "stat", "title": "Mean hours to resolve, from detection",
+      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [ { "refId": "A", "expr": "security:mttr_hours:avg" } ] },
+    { "id": 9, "type": "stat", "title": "False-block rate",
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit" }, "overrides": [] },
+      "targets": [ { "refId": "A", "expr": "security:false_block:ratio" } ] }
   ]
 }
 JSON
@@ -1227,7 +1285,7 @@ CMD
 check "the failing count is back to zero after the fix" violations_zero
 
 # ----------------------------------------------------------------------------
-echo '## step 9: time to fix by severity, from a made-up ledger'
+echo '## step 9: time to fix, MTTD, MTTR and the false-block rate, from made-up ledgers'
 cat > ledger.csv <<'CSV'
 id,severity,opened,fixed
 F-01,critical,2026-08-03,2026-08-04
@@ -1259,6 +1317,57 @@ pq 'security:time_to_fix_days:p50'
 pq 'security:time_to_fix_days:max'
 CMD
 check "median time to fix is computed for four severities" ttf_ready
+
+echo '## step 9b: incidents and admission blocks, from two more made-up ledgers'
+cat > incidents.csv <<'CSV'
+id,started,detected,resolved
+I-01,2026-09-02T08:00:00Z,2026-09-02T14:00:00Z,2026-09-03T10:00:00Z
+I-02,2026-10-11T22:00:00Z,2026-10-12T01:00:00Z,2026-10-12T09:00:00Z
+I-03,2026-11-05T09:30:00Z,2026-11-05T09:50:00Z,2026-11-05T12:30:00Z
+CSV
+cat > blocks.csv <<'CSV'
+id,policy,outcome
+B-01,require-owner,true_positive
+B-02,require-owner,true_positive
+B-03,require-owner,false_positive
+B-04,disallow-latest,true_positive
+B-05,disallow-latest,true_positive
+B-06,disallow-latest,true_positive
+B-07,disallow-latest,false_positive
+B-08,require-limits,true_positive
+B-09,require-limits,true_positive
+B-10,require-limits,true_positive
+B-11,require-limits,true_positive
+B-12,require-limits,false_positive
+CSV
+{
+  echo '# TYPE security_incident_time_to_detect_seconds gauge'
+  echo '# TYPE security_incident_time_to_resolve_seconds gauge'
+  tail -n +2 incidents.csv | while IFS=, read -r id started detected resolved; do
+    printf 'security_incident_time_to_detect_seconds{id="%s"} %s\n' "$id" "$(( $(epoch_ts "$detected") - $(epoch_ts "$started") ))"
+    printf 'security_incident_time_to_resolve_seconds{id="%s"} %s\n' "$id" "$(( $(epoch_ts "$resolved") - $(epoch_ts "$detected") ))"
+  done
+} > incidents.prom
+{
+  echo '# TYPE security_admission_blocks gauge'
+  tail -n +2 blocks.csv | cut -d, -f3 | sort | uniq -c | while read -r n outcome; do
+    printf 'security_admission_blocks{outcome="%s"} %s\n' "$outcome" "$n"
+  done
+} > blocks.prom
+run <<'CMD'
+cat incidents.csv
+push incidents.prom incidents_ledger
+cat blocks.prom
+push blocks.prom blocks_ledger
+CMD
+resp_ready() { [ "$(curl -fsS -G "$PROM/api/v1/query" --data-urlencode 'query=count({__name__=~"security:(mttd_hours:avg|mttr_hours:avg|false_block:ratio)"})' | jq -r '.data.result[0].value[1] // "0"')" = 3 ]; }
+wait_until 40 5 resp_ready
+run <<'CMD'
+pq 'security:mttd_hours:avg'
+pq 'security:mttr_hours:avg'
+pq 'security:false_block:ratio'
+CMD
+check "MTTD, MTTR and the false-block rate are computed" resp_ready
 
 # ----------------------------------------------------------------------------
 echo '## step 10: the dashboard in Grafana'
