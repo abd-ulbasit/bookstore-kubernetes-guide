@@ -392,7 +392,7 @@ run <<'CMD'
 helm install cert-manager "charts/cert-manager-$CM_CHART_VERSION.tgz" -n "$NS_CM" -f cm-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS|NAMESPACE|REVISION):|has been deployed'
 CMD
 run <<'CMD'
-kubectl get pods -n "$NS_CM" --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-[a-z0-9]{8,10}-[a-z0-9]{5}//'
+kubectl get pods -n "$NS_CM" --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-[bcdfghjklmnpqrstvwxz2456789]{8,10}-[bcdfghjklmnpqrstvwxz2456789]{5} / /'
 CMD
 run <<'CMD'
 cmctl check api --wait=2m
@@ -621,9 +621,12 @@ echo '## step 3: the namespace without the label gets nothing'
 run <<'CMD'
 kubectl get configmap p11-12-roots -n "$NS_MESH"
 CMD
-echo '## step 4: a second certificate joins the source, and the target follows'
+echo '## step 4: a second root joins the source, as in a root rotation, and the target follows'
+# Only roots go into a bundle: an intermediate in a trust store becomes a root
+# that is hard to rotate (trust-manager's own advice).
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3650 -subj "/O=p11-12 lab/CN=p11-12 next root" -addext "basicConstraints=critical,CA:true,pathlen:1" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout root2.key -out root2.crt 2>/dev/null
 run <<'CMD'
-kubectl create configmap p11-12-root -n "$NS_CM" --from-file=root.pem=root.crt --from-file=mesh-int.pem=int-mesh.crt --dry-run=client -o yaml | kubectl replace -f -
+kubectl create configmap p11-12-root -n "$NS_CM" --from-file=root.pem=root.crt --from-file=next-root.pem=root2.crt --dry-run=client -o yaml | kubectl replace -f -
 CMD
 cat > bundle2.yaml <<'YAML'
 apiVersion: trust.cert-manager.io/v1alpha1
@@ -1112,30 +1115,47 @@ CMD
 # The signer: for each pending request of its signer name, read the request,
 # check the key type, apply the policy, and issue from the intermediate for at
 # most one hour, or deny with a reason. It runs as the signer's ServiceAccount.
+# The kube-apiserver has already checked the proof of possession in the request.
+iso_of() { # an openssl date such as "Dec 10 23:01:41 2026 GMT" to ISO 8601
+  date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -j -f "%b %e %T %Y %Z" "$1" +%Y-%m-%dT%H:%M:%SZ
+}
+pcr_status() { # request-json status-json: write the status through the status subresource
+  jq --argjson st "$2" '.status = $st' <<<"$1" | sk replace --subresource=status -f -
+}
 pcr_sign_pending() {
-  local names name json sa max life allowed now_s
-  names=$(sk get podcertificaterequests -n "$NS_PKI" -o json 2>/dev/null | jq -r --arg s "$SIGNER" '.items[] | select(.spec.signerName==$s) | select((.status.certificateChain // "")=="") | select(((.status.conditions // []) | length)==0) | .metadata.name')
-  allowed=$(sk get configmap pcr-signer-policy -n "$NS_PKI" -o jsonpath='{.data.allowed}' 2>/dev/null)
+  local names name json sa max life allowed now_s nb na br chain_json
+  names=$(sk get podcertificaterequests -n "$NS_PKI" -o json | jq -r --arg s "$SIGNER" '.items[] | select(.spec.signerName==$s) | select((.status.certificateChain // "")=="") | select(((.status.conditions // []) | length)==0) | .metadata.name')
+  allowed=$(sk get configmap pcr-signer-policy -n "$NS_PKI" -o jsonpath='{.data.allowed}')
   for name in $names; do
     json=$(sk get podcertificaterequest "$name" -n "$NS_PKI" -o json)
     sa=$(jq -r '.spec.serviceAccountName' <<<"$json")
     max=$(jq -r '.spec.maxExpirationSeconds' <<<"$json")
-    jq -r '.spec.stubPKCS10Request' <<<"$json" | base64 -d | openssl req -inform DER -out "$name.csr" 2>/dev/null
+    jq -r '.spec.stubPKCS10Request' <<<"$json" | base64 -d | openssl req -inform DER -out "$name.csr"
     now_s=$(ts_after 0 +%Y-%m-%dT%H:%M:%SZ)
-    if ! openssl req -in "$name.csr" -noout -text 2>/dev/null | grep -q 'prime256v1'; then
-      jq --arg t "$now_s" '.status={conditions:[{type:"Denied",status:"True",reason:"UnsupportedKeyType",message:"this signer issues for ECDSAP256 keys only",lastTransitionTime:$t}]}' <<<"$json" | sk replace --subresource=status -f - >/dev/null
+    if ! openssl req -in "$name.csr" -noout -text | grep -q 'prime256v1'; then
+      pcr_status "$json" "$(jq -nc --arg t "$now_s" '{conditions:[{type:"Denied",status:"True",reason:"UnsupportedKeyType",message:"this signer issues for ECDSAP256 keys only",lastTransitionTime:$t}]}')"
     elif ! grep -qx "$NS_PKI/$sa" <<<"$allowed"; then
-      jq --arg t "$now_s" '.status={conditions:[{type:"Denied",status:"True",reason:"NotInPolicy",message:"the ServiceAccount is not listed in the signer policy",lastTransitionTime:$t}]}' <<<"$json" | sk replace --subresource=status -f - >/dev/null
+      pcr_status "$json" "$(jq -nc --arg t "$now_s" '{conditions:[{type:"Denied",status:"True",reason:"NotInPolicy",message:"the ServiceAccount is not listed in the signer policy",lastTransitionTime:$t}]}')"
     else
       life=$max; [ "$life" -gt 3600 ] && life=3600
       printf 'subjectAltName=URI:spiffe://lab.example.com/ns/%s/sa/%s\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nbasicConstraints=critical,CA:false\n' "$NS_PKI" "$sa" > "$name.ext"
-      openssl ca -batch -config int-ca.cnf -notext -in "$name.csr" -out "$name.crt" -startdate "$(ts_after 0 +%Y%m%d%H%M%SZ)" -enddate "$(ts_after "$life" +%Y%m%d%H%M%SZ)" -extfile "$name.ext" >/dev/null 2>&1
+      openssl ca -batch -config int-ca.cnf -notext -in "$name.csr" -out "$name.crt" -startdate "$(ts_after 0 +%Y%m%d%H%M%SZ)" -enddate "$(ts_after "$life" +%Y%m%d%H%M%SZ)" -extfile "$name.ext" || continue
       cat "$name.crt" int-workload.crt > "$name.chain"
-      jq --rawfile chain "$name.chain" --arg nb "$now_s" --arg na "$(ts_after "$life" +%Y-%m-%dT%H:%M:%SZ)" --arg br "$(ts_after "${PCR_REFRESH_IN:-60}" +%Y-%m-%dT%H:%M:%SZ)" --arg t "$now_s" \
-        '.status={certificateChain:$chain,notBefore:$nb,notAfter:$na,beginRefreshAt:$br,conditions:[{type:"Issued",status:"True",reason:"Issued",message:"issued by the p11-12 signer",lastTransitionTime:$t}]}' <<<"$json" | sk replace --subresource=status -f - >/dev/null
+      nb=$(iso_of "$(openssl x509 -in "$name.crt" -noout -startdate | cut -d= -f2)")
+      na=$(iso_of "$(openssl x509 -in "$name.crt" -noout -enddate | cut -d= -f2)")
+      br=$(ts_after "${PCR_REFRESH_IN:-90}" +%Y-%m-%dT%H:%M:%SZ)
+      chain_json=$(jq -nc --rawfile chain "$name.chain" --arg nb "$nb" --arg na "$na" --arg br "$br" --arg t "$now_s" '{certificateChain:$chain,notBefore:$nb,notAfter:$na,beginRefreshAt:$br,conditions:[{type:"Issued",status:"True",reason:"Issued",message:"issued by the p11-12 signer",lastTransitionTime:$t}]}')
+      pcr_status "$json" "$chain_json"
     fi
   done
 }
+# One pass in the foreground first, with its errors shown in the job log, then a
+# loop in the background for the refresh the kubelet asks for later.
+for i in $(seq 1 60); do
+  [ "$(kubectl get podcertificaterequests -n "$NS_PKI" --no-headers 2>/dev/null | wc -l | tr -d ' ')" -ge 2 ] && break
+  sleep 2
+done
+pcr_sign_pending 2>&1 | sed 's/^/[signer] /' >&2
 touch pcr.run
 ( while [ -f pcr.run ]; do pcr_sign_pending >/dev/null 2>>pcr-signer.err; sleep 3; done ) &
 SIGNER_PID=$!
@@ -1162,14 +1182,16 @@ openssl verify -CAfile payments-ca.pem -untrusted payments-chain.pem payments-ch
 CMD
 S1=$(openssl x509 -in payments-chain.pem -noout -serial 2>/dev/null)
 echo '## step 4: the kubelet files a second request when beginRefreshAt passes, and the file in the Pod changes'
-for i in $(seq 1 40); do
+S2=
+for i in $(seq 1 24); do
   kubectl exec payments -n "$NS_PKI" -c app -- cat /var/run/identity/credentialbundle.pem 2>/dev/null | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' > payments-chain2.pem
   S2=$(openssl x509 -in payments-chain2.pem -noout -serial 2>/dev/null)
   [ -n "$S2" ] && [ "$S2" != "$S1" ] && break
   sleep 10
 done
+head -5 pcr-signer.err >&2 2>/dev/null
 run <<'CMD'
-kubectl get podcertificaterequests -n "$NS_PKI" -o json | jq -r '.items[] | select(.spec.podName=="payments") | (.status.conditions[0].type) + " notAfter set"' | sort | uniq -c
+kubectl get podcertificaterequests -n "$NS_PKI" -o json | jq -r '.items[] | select(.spec.podName=="payments") | [.metadata.name, .status.conditions[0].type, .status.notBefore, .status.beginRefreshAt] | @tsv' | sed -E 's/payments-[a-z0-9]+/payments-<id>/'
 CMD
 if [ -n "$S2" ] && [ "$S2" != "$S1" ]; then echo "serial changed inside the running Pod: yes"; else echo "serial changed inside the running Pod: no"; fi
 echo
@@ -1240,7 +1262,7 @@ run <<'CMD'
 helm install spire-crds "charts/spire-crds-$SPIRE_CRDS_VERSION.tgz" -n "$NS_SPS" 2>&1 | grep -E '^(NAME|STATUS|REVISION):'
 CMD
 run <<'CMD'
-helm install spire "charts/spire-$SPIRE_CHART_VERSION.tgz" -n "$NS_SPS" -f spire-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION):|Warning'
+helm install spire "charts/spire-$SPIRE_CHART_VERSION.tgz" -n "$NS_SPS" -f spire-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION):|would violate' | sed -E 's/^I[0-9]+ [0-9:.]+ +[0-9]+ warnings.go:[0-9]+\] "Warning: /Warning: /; s/\\"/"/g' | cut -c1-230
 CMD
 run <<'CMD'
 kubectl get pods -n "$NS_SPS" --no-headers | awk '{print $1, $2, $3}'
@@ -1265,6 +1287,7 @@ kind: ClusterSPIFFEID
 metadata:
   name: p11-12-payments
 spec:
+  className: p11-12-spire-server-spire
   spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}"
   podSelector:
     matchLabels:
@@ -1360,10 +1383,11 @@ run <<'CMD'
 kubectl apply -f spire-workload.yaml
 CMD
 kubectl wait --for=condition=Ready pod/spire-payments -n "$NS_PKI" --timeout=120s >/dev/null 2>&1
-for i in $(seq 1 30); do
+for i in $(seq 1 45); do
   kubectl exec -n "$NS_SPS" spire-server-0 -c spire-server -- /opt/spire/bin/spire-server entry show -socketPath /tmp/spire-server/private/api.sock -spiffeID "spiffe://$TD/ns/$NS_PKI/sa/spire-payments" 2>/dev/null | grep -q 'Entry ID' && break
   sleep 2
 done
+{ echo "[spire] controller manager log"; kubectl logs -n "$NS_SPS" spire-server-0 -c spire-controller-manager --tail=20; echo "[spire] clusterspiffeid status"; kubectl get clusterspiffeid p11-12-payments -o jsonpath='{.status}'; echo; echo "[spire] agent log"; kubectl logs -n "$NS_SPY" -l app.kubernetes.io/name=agent --tail=15; } >&2 2>/dev/null
 run <<'CMD'
 kubectl exec -n "$NS_SPS" spire-server-0 -c spire-server -- /opt/spire/bin/spire-server entry show -socketPath /tmp/spire-server/private/api.sock -spiffeID "spiffe://$TD/ns/$NS_PKI/sa/spire-payments" | sed -E 's/^(Entry ID +:).*/\1 <id>/; s#(k8s_psat/lab/)[0-9a-f-]+#\1<node-uid>#; s/(k8s:pod-uid:).*/\1<uid>/; s/(k8s:pod-name:).*/\1<pod>/; s/(k8s:node-name:).*/\1<node>/; /^Revision|^Hint|^Admin|^Downstream|^Expiration/d'
 CMD
@@ -1441,6 +1465,7 @@ app:
       - cert-manager-istio-csr.p11-12-cert-manager.svc
   certmanager:
     namespace: istio-system
+    preserveCertificateRequests: true
     issuer:
       name: istio-ca
       kind: Issuer
@@ -1499,20 +1524,20 @@ CMD
 diag "after istio install"
 
 echo '## step 3: two Pods in the enrolled namespace, strict mTLS, and an outsider'
-mesh_pod() { # name serviceaccount extra-command
+mesh_pod() { # name command namespace
   cat <<YAML
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: $1
-  namespace: p11-12-mesh
+  namespace: $3
 automountServiceAccountToken: false
 ---
 apiVersion: v1
 kind: Pod
 metadata:
   name: $1
-  namespace: p11-12-mesh
+  namespace: $3
   labels:
     app.kubernetes.io/name: $1
 spec:
@@ -1548,9 +1573,11 @@ spec:
 YAML
 }
 {
-  mesh_pod echo '["sh", "-c", "mkdir -p /tmp/www && echo ok > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]'
+  mesh_pod echo '["sh", "-c", "mkdir -p /tmp/www && echo ok > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]' p11-12-mesh
   echo '---'
-  mesh_pod client '["sleep", "3600"]'
+  mesh_pod client '["sleep", "3600"]' p11-12-mesh
+  echo '---'
+  mesh_pod outsider '["sleep", "3600"]' p11-12-pki
   echo '---'
   cat <<'YAML'
 apiVersion: v1
@@ -1580,41 +1607,57 @@ run <<'CMD'
 kubectl apply -f mesh-workloads.yaml
 CMD
 kubectl wait --for=condition=Ready pod/echo pod/client -n "$NS_MESH" --timeout=120s >/dev/null 2>&1
+kubectl wait --for=condition=Ready pod/outsider -n "$NS_PKI" --timeout=120s >/dev/null 2>&1
 run <<'CMD'
 kubectl exec -n "$NS_MESH" client -- wget -q -O- -T 10 http://echo.p11-12-mesh.svc:8080/
 CMD
 echo '## step 3b: deliberate: a Pod outside the mesh sends plaintext to the same Service'
 run <<'CMD'
-kubectl exec -n "$NS_PKI" payments -- wget -q -O- -T 8 http://echo.p11-12-mesh.svc:8080/ 2>&1 | head -2; echo "exit=${PIPESTATUS[0]}"
+kubectl exec -n "$NS_PKI" outsider -- wget -q -O- -T 8 http://echo.p11-12-mesh.svc:8080/ 2>&1 | head -2; echo "exit=${PIPESTATUS[0]}"
 CMD
 
 echo '## step 4: the SVIDs the node proxy holds, listed by istioctl and read from its admin endpoint'
 ZT=$(kubectl get pods -n "$NS_ISTIO" -l app=ztunnel -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
 export ZT
 run <<'CMD'
-istioctl ztunnel-config certificates "$ZT.istio-system" 2>&1 | awk '{print $1, $2, $3, $4}' | sed -E 's/^(spiffe:[^ ]*)/\1/' | grep -E 'CERTIFICATE|p11-12-mesh' | head -8
+istioctl ztunnel-config certificates "$ZT.istio-system" 2>&1 | grep -E 'CERTIFICATE|sa/client'
 CMD
 kubectl port-forward -n "$NS_ISTIO" "pod/$ZT" 15000:15000 >/dev/null 2>&1 &
 PF_PID=$!
 sleep 4
 curl -s --max-time 10 localhost:15000/config_dump > ztunnel-dump.json 2>/dev/null
 kill "$PF_PID" 2>/dev/null
-dbg "ztunnel dump size: $(wc -c < ztunnel-dump.json); top keys: $(jq -r 'keys | join(",")' ztunnel-dump.json 2>/dev/null)"
-dbg "certificates sample: $(jq -c '.certificates[0] | del(.certChain[]?.pem, .rootCerts)' ztunnel-dump.json 2>/dev/null | head -c 600)"
-jq -r '.certificates[]? | select(.identity | test("p11-12-mesh/sa/client$")) | .certChain[0].pem' ztunnel-dump.json > mesh-svid.pem 2>/dev/null
-jq -r '.certificates[]? | select(.identity | test("p11-12-mesh/sa/client$")) | .certChain[1:][]?.pem' ztunnel-dump.json > mesh-svid-chain.pem 2>/dev/null
+run <<'CMD'
+jq -c '.certificates[] | select(.identity | test("sa/client$")) | {identity, state, chain_length: (.certChain | length), leaf_valid_seconds: ((.certChain[0].expirationTime | fromdate) - (.certChain[0].validFrom | fromdate))}' ztunnel-dump.json
+CMD
+# ztunnel does not expose the PEM. The leaf it holds was issued by cert-manager,
+# and istio-csr was asked to keep the CertificateRequests, so the lab finds the
+# one whose serial number is the serial that ztunnel reports.
+ZSERIAL_DEC=$(jq -r '.certificates[] | select(.identity | test("sa/client$")) | .certChain[0].serialNumber' ztunnel-dump.json 2>/dev/null | head -1)
+ZSERIAL_HEX=$(/usr/bin/env python3 -c "print('%X' % int('$ZSERIAL_DEC'))" 2>/dev/null)
+export ZSERIAL_HEX
+kubectl get certificaterequest -n "$NS_ISTIO" -o json | jq -r '.items[] | select(.status.certificate != null) | .status.certificate' > crs.b64
+n=0
+while read -r line; do
+  n=$((n + 1)); echo "$line" | base64 -d > "cr-$n.pem" 2>/dev/null
+  if [ "$(openssl x509 -in "cr-$n.pem" -noout -serial 2>/dev/null | cut -d= -f2 | tr 'a-f' 'A-F')" = "$ZSERIAL_HEX" ]; then cp "cr-$n.pem" mesh-svid.pem; fi
+done < crs.b64
+dbg "ztunnel serial $ZSERIAL_HEX; CertificateRequests with a certificate: $n; matched: $(test -s mesh-svid.pem && echo yes || echo no)"
+run <<'CMD'
+echo "ztunnel serial: $ZSERIAL_HEX"; openssl x509 -in mesh-svid.pem -noout -serial | sed 's/^serial=/cert-manager serial: /'
+CMD
 run <<'CMD'
 openssl x509 -in mesh-svid.pem -noout -issuer -dates -ext subjectAltName,extendedKeyUsage
 CMD
 run <<'CMD'
-openssl verify -CAfile root.crt -untrusted mesh-svid-chain.pem mesh-svid.pem
+openssl verify -CAfile root.crt -untrusted mesh-svid.pem mesh-svid.pem
 CMD
 
 echo '## step 5: the identities ztunnel logged for the successful request'
 run <<'CMD'
 kubectl logs -n "$NS_ISTIO" "$ZT" --tail=-1 | grep -E 'src.identity|dst.identity' | grep -oE 'src\.identity="[^"]+"|dst\.identity="[^"]+"' | grep 'p11-12-mesh' | sort -u
 CMD
-expect "part 7: the ztunnel SVID verifies against the root" openssl verify -CAfile root.crt -untrusted mesh-svid-chain.pem mesh-svid.pem
+expect "part 7: the SVID ztunnel holds is a cert-manager certificate that verifies against the root" openssl verify -CAfile root.crt -untrusted mesh-svid.pem mesh-svid.pem
 sum "part 7: istio-csr and the mesh SVID ($((SECONDS - t7)) s)"
 diag "after part 7"
 fi
@@ -1628,7 +1671,7 @@ run <<'CMD'
 kubectl get serviceaccounts -A -o json | jq -r '.items[] | select(.metadata.namespace | test("^p11-12-|^istio-system$")) | .metadata.namespace' | sort | uniq -c
 CMD
 run <<'CMD'
-kubectl get secrets -A --field-selector type=kubernetes.io/service-account-token --no-headers 2>&1 | wc -l
+kubectl get secrets -A -o json | jq '[.items[] | select(.type == "kubernetes.io/service-account-token")] | length'
 CMD
 echo '## step 2: ServiceAccounts bound cluster-wide to a role that reads Secrets or uses a wildcard verb'
 kubectl get clusterrolebindings -o json > crb.json
