@@ -1,6 +1,6 @@
 # DevSecOps in practice: extending the guide, design
 
-* **Status:** Draft, awaiting the owner's approval
+* **Status:** Approved by the owner on 2026-12-11
 * **Date:** 2026-12-11
 * **Decision record:** [ADR 0010](../adr/0010-part-18-devsecops-practice.md)
 * **Builds on:**
