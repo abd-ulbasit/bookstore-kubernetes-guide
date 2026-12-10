@@ -1339,12 +1339,13 @@ dojo PATCH "/api/v2/sla_configurations/$(dojo GET /api/v2/sla_configurations/ | 
 CMD
 
 step 'an organization, an asset (a "product" in the API), and an owner for it'
+# DefectDojo 3.6.0 registers no roles or product_members endpoint in the open-source
+# build (dojo/urls.py moves them to Pro), so the owner is set through the asset's
+# team_manager and technical_contact fields. An earlier run called them and got 404.
 run <<'CMD'
 PT=$(dojo POST /api/v2/product_types/ -H 'Content-Type: application/json' -d '{"name": "Bookstore platform"}' | jq -r '.id')
 OWNER=$(dojo POST /api/v2/users/ -H 'Content-Type: application/json' -d "{\"username\": \"storefront-owner\", \"email\": \"storefront-owner$(printf '\100')example.test\", \"password\": \"$(openssl rand -hex 16)A1!\"}" | jq -rc '.id // .')
 PROD=$(dojo POST /api/v2/products/ -H 'Content-Type: application/json' -d "{\"name\": \"node-fixture\", \"description\": \"stands in for the storefront\", \"prod_type\": $PT, \"team_manager\": $OWNER, \"technical_contact\": $OWNER}" | jq -r '.id')
-ROLE=$(dojo GET /api/v2/roles/ | jq -r '.results[] | select(.name == "Owner") | .id')
-dojo POST /api/v2/product_members/ -H 'Content-Type: application/json' -d "{\"product\": $PROD, \"user\": $OWNER, \"role\": $ROLE}" | jq -c 'if .id then {product, user, role} else . end'
 dojo GET "/api/v2/products/$PROD/" | jq -c '{name, prod_type, team_manager, technical_contact, sla_configuration}'
 echo "$PT $OWNER $PROD" > ids.txt
 CMD
