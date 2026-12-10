@@ -49,8 +49,10 @@ REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 BOOK="$REPO/full-guide/examples/bookstore"
 [ -f "$BOOK/ci/scan.sh" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
 
-# LAB_WORK, when set, is the directory to work in; LAB_KEEP=1 keeps it, so a
-# second run on the same machine reuses the verified downloads.
+# LAB_WORK, when set, is the directory to work in. The script never deletes a
+# directory you supplied; only the mktemp directory it creates is removed, and
+# LAB_KEEP=1 keeps that one too.
+own=0; [ -z "${LAB_WORK:-}" ] && own=1
 work=${LAB_WORK:-$(mktemp -d)}; mkdir -p "$work" && cd "$work" || exit 1
 mkdir -p bin store out
 have_cluster=0
@@ -60,7 +62,7 @@ cleanup() {
   if [ "$have_cluster" = 1 ]; then
     kubectl delete ns p18-04-dt p18-04-dd --ignore-not-found --wait=false >/dev/null 2>&1
   fi
-  if [ "${LAB_KEEP:-0}" != 1 ]; then chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"; fi
+  if [ "$own" = 1 ] && [ "${LAB_KEEP:-0}" != 1 ]; then chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"; fi
 }
 trap cleanup EXIT
 
