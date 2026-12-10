@@ -1,7 +1,7 @@
 # Runner recording for 18-devsecops-practice/10-secrets-practice-and-leak-response.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48668740762 (attempt 1)
-# Commit: 6c6c7f8e19e28b43a78ab4c7dd55e298ee63e541
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48669530226 (attempt 1)
+# Commit: a960bf18dd1e840a0f16c89cd77a79c300e74e8a
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -133,7 +133,7 @@ exit=1
 
 ## step 15: deliberate: git commit --no-verify skips the hook, and the commit lands
 $ (cd layers/app && git commit --no-verify -q -m "add config" && git log --format='%h %s' -1)
-82d1434 add config
+ba12c02 add config
 
 ## step 16: deliberate: the server-side hook refuses the push that the client-side hook let through
 $ (cd layers/app && git push origin main 2>&1 | scrub | sed 's/^remote: //; s/ *$//' | grep -v '^$'; echo "pushed? $(git -C "$work/layers/origin.git" rev-parse --verify -q refs/heads/main >/dev/null && echo yes || echo no)")
@@ -381,7 +381,7 @@ echo "file consumer saw the new value after about $(( ($(date +%s) - t0) / 5 * 5
 dlog p18-10-leak reporter
 dlog p18-10-leak checkout
 secret/payments-api-key configured
-file consumer saw the new value after about 55 seconds
+file consumer saw the new value after about 70 seconds
 reporter fingerprint e2d4306f
 checkout fingerprint dc6050a4
 
@@ -460,7 +460,7 @@ kubectl apply -f reloader-netpol.yaml
 helm install reloader reloader-2.2.21.tgz --namespace p18-10-reloader -f reloader-values.yaml --wait --timeout 180s 2>&1 | grep -E '^(NAME|STATUS)'
 kubectl -n p18-10-reloader get deploy reloader -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 kubectl -n p18-10-app get role reloader-role -o jsonpath='{range .rules[*]}{.resources} {.verbs}{"\n"}{end}'
-echo "ClusterRoles with reloader in the name: 0"
+echo "ClusterRoles with reloader in the name: $(kubectl get clusterrole -o name | grep -c reloader)"
 fullnameOverride: reloader
 image:
   repository: ghcr.io/stakater/reloader
@@ -551,11 +551,11 @@ dlog p18-10-app plain
 echo "ReplicaSets: reloaded $(kubectl -n p18-10-app get rs -l app.kubernetes.io/name=reloaded --no-headers | wc -l | tr -d ' '), plain $(kubectl -n p18-10-app get rs -l app.kubernetes.io/name=plain --no-headers | wc -l | tr -d ' ')"
 kubectl -n p18-10-reloader logs deploy/reloader 2>&1 | grep -i 'rotate-demo' | tail -2 | cut -c1-220
 secret/rotate-demo configured
-annotated Deployment logs the new fingerprint after about 33 seconds
+annotated Deployment logs the new fingerprint after about 3 seconds
 reloaded fingerprint e2d4306f
 plain fingerprint dc6050a4
 ReplicaSets: reloaded 2, plain 1
-time="2026-12-10T23:07:21Z" level=info msg="Changes detected in 'rotate-demo' of type 'SECRET' in namespace 'p18-10-app'; updated 'reloaded' of type 'Deployment' in namespace 'p18-10-app'"
+time="2026-12-10T23:12:25Z" level=info msg="Changes detected in 'rotate-demo' of type 'SECRET' in namespace 'p18-10-app'; updated 'reloaded' of type 'Deployment' in namespace 'p18-10-app'"
 
 check ok: Reloader rolled the annotated Deployment
 check ok: the unannotated Deployment still runs the old value
@@ -565,7 +565,6 @@ kubectl -n p18-10-app rollout status deploy/plain --timeout=180s
 wait_log p18-10-app plain "$NEWFP" 20 3
 dlog p18-10-app plain
 deployment.apps/plain restarted
-Waiting for deployment "plain" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "plain" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "plain" rollout to finish: 1 old replicas are pending termination...
 deployment "plain" successfully rolled out
