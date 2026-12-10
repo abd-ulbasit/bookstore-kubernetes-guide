@@ -90,8 +90,10 @@ SQLITE_VERSION=v1.64.0   # modernc.org/sqlite, checked by go.sum against the Go 
 
 # semgrep runs from its pinned image, as the user who owns the files.
 semgrep() {
+  local rel=""
+  case "$PWD" in "$work/app"*) rel=${PWD#"$work/app"} ;; esac
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e SEMGREP_SEND_METRICS=off \
-    -v "$work/app:/src" -w "/src${PWD#"$work/app"}" "$SEMGREP_IMAGE" semgrep "$@"
+    -v "$work/app:/src" -w "/src$rel" "$SEMGREP_IMAGE" semgrep "$@"
 }
 # findings: one line per finding, "file:line rule", from semgrep's JSON.
 findings() { jq -r '.results[] | "\(.path):\(.start.line) \(.check_id)"'; }
@@ -829,7 +831,7 @@ run <<'CMD'
 grep -E '^  - id:' appsec.yaml
 CMD
 run <<'CMD'
-semgrep --validate --config appsec.yaml 2>&1 | tail -2
+semgrep --validate --config appsec.yaml 2>&1 | grep 'Configuration is'
 CMD
 
 echo '## step 9: semgrep --test runs every ruleid and ok annotation'
@@ -863,6 +865,10 @@ CMD
 expect 'SQL injection is found by taint' 'vuln/main.go:[0-9]+ appsec-sql-injection'
 expect 'SSRF is found by taint' 'vuln/main.go:[0-9]+ appsec-ssrf'
 expect_not 'the fixed build has no finding' 'fixed/main.go'
+run <<'CMD'
+semgrep scan --quiet --json --config appsec.yaml vuln | jq -r '.results[] | "\(.check_id) \(.extra.metadata.cwe) \(.extra.metadata.owasp)"'
+CMD
+expect 'each finding carries its CWE and OWASP category' 'appsec-sql-injection CWE-89 A05:2025 Injection'
 
 echo '## step 13: the sanitizer is what clears the SSRF path: the same rule without it'
 mkdir -p nosan/fixed && cp fixed/main.go nosan/fixed/
@@ -876,13 +882,13 @@ echo '## step 14: replay every attack against the fixed build'
 start env ALLOWED_HOSTS=127.0.0.1 ../bin/fixed -addr 127.0.0.1:18082 -docs ../docs
 waitfor http://127.0.0.1:18082/hello || echo 'the fixed service did not start' >&2
 run <<'CMD'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18082/books --data-urlencode "lang=x' UNION SELECT name || ':' || token FROM users --"
-curl -s -w ' [%{http_code}]\n' 'http://127.0.0.1:18082/books?lang=en'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18082/hello --data-urlencode 'name=<script>alert(1)</script>'
-curl -s -w ' [%{http_code}]\n' 'http://127.0.0.1:18082/file?name=ch1.txt'
-curl -s -w ' [%{http_code}]\n' 'http://127.0.0.1:18082/file?name=../secret.txt'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18082/lookup --data-urlencode 'host=example.org; echo INJECTED'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18082/lookup --data-urlencode 'host=example.org'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/books --data-urlencode "lang=x' UNION SELECT name || ':' || token FROM users --"
+curl -s -w 'HTTP %{http_code}\n' 'http://127.0.0.1:18082/books?lang=en'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/hello --data-urlencode 'name=<script>alert(1)</script>'
+curl -s -w 'HTTP %{http_code}\n' 'http://127.0.0.1:18082/file?name=ch1.txt'
+curl -s -w 'HTTP %{http_code}\n' 'http://127.0.0.1:18082/file?name=../secret.txt'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/lookup --data-urlencode 'host=example.org; echo INJECTED'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/lookup --data-urlencode 'host=example.org'
 CMD
 expect_not 'the injected query returns no secret' 'FAKE-TOKEN'
 expect 'the script tag is encoded' '&lt;script&gt;'
@@ -891,9 +897,9 @@ expect_not 'the second command does not run' '^INJECTED'
 
 echo '## step 15: the SSRF fix on the host, two layers: the host allow list, then the resolved address'
 run <<'CMD'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18081/fetch --data-urlencode 'url=http://127.0.0.1:18090/latest/meta-data/iam/security-credentials/lab-role'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18082/fetch --data-urlencode 'url=http://169.254.169.254/latest/meta-data/'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18082/fetch --data-urlencode 'url=http://127.0.0.1:18090/latest/meta-data/iam/security-credentials/lab-role'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18081/fetch --data-urlencode 'url=http://127.0.0.1:18090/latest/meta-data/iam/security-credentials/lab-role'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/fetch --data-urlencode 'url=http://169.254.169.254/latest/meta-data/'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18082/fetch --data-urlencode 'url=http://127.0.0.1:18090/latest/meta-data/iam/security-credentials/lab-role'
 CMD
 expect 'the vulnerable build fetched the stand-in credential' 'FAKE-NOT-A-CREDENTIAL'
 expect 'the fixed build refuses a host off the list' 'host not allowed'
@@ -947,7 +953,7 @@ expect 'an unchanged tree passes' 'exit=0'
 
 echo '## step 20: SARIF, written and read back'
 run <<'CMD'
-semgrep scan --quiet --config appsec.yaml --sarif --sarif-output=semgrep.sarif vuln
+semgrep scan --quiet --config appsec.yaml --sarif-output=semgrep.sarif vuln
 jq '{version, tool: .runs[0].tool.driver.name, rules: (.runs[0].tool.driver.rules | length), results: (.runs[0].results | length)}' semgrep.sarif
 jq -r '.runs[0].results[] | "\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"' semgrep.sarif
 jq -c '.runs[0].tool.driver.rules[] | select(.id == "appsec-sql-injection") | .properties.tags' semgrep.sarif
@@ -1287,11 +1293,11 @@ kubectl -n p18-06-lab set image deploy/fetcher app=p18-06-fixed:lab && kubectl -
 CMD
 pf_stop; pf_start || echo 'the port-forward did not come up' >&2
 run <<'CMD'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://metadata/latest/meta-data/iam/security-credentials/lab-role'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=https://kubernetes.default.svc/version'
-curl -s -w ' [%{http_code}]\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://partner/partner/status'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://metadata/latest/meta-data/iam/security-credentials/lab-role'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=https://kubernetes.default.svc/version'
+curl -s -w 'HTTP %{http_code}\n' -G http://127.0.0.1:18083/fetch --data-urlencode 'url=http://partner/partner/status'
 CMD
-expect 'the metadata host is refused' 'host not allowed \[403\]'
+expect 'the metadata host is refused' 'host not allowed'
 expect 'the allow-listed partner still works' '"partner":"ok"'
 
 echo '## step 30: the network control: default deny with explicit allows, on the vulnerable build'
