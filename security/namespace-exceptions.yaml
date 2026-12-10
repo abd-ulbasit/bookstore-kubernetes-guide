@@ -406,3 +406,19 @@ exceptions:
     upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/#privileged
     chapter: 05-security/07-admission-control-and-policy-as-code.md
     expires: 2027-10-31
+
+  - namespace: p11-12-spire-system
+    level: privileged
+    reason: >-
+      The 11.12 lab script runs the SPIRE agent and the SPIFFE CSI driver here.
+      The agent DaemonSet runs as root with hostPID and hostNetwork, because the
+      Kubernetes workload attestor maps a process to its Pod through the host's
+      process table, and it keeps the Workload API socket in a hostPath. The CSI
+      driver runs a privileged container with bidirectional mount propagation on
+      the kubelet's Pod directory. Baseline and restricted refuse all of this.
+      The namespace holds those two node agents only; the SPIRE server and the
+      controller manager run in p11-12-spire-server, which stays restricted.
+      Audit and warn stay at restricted. The script deletes both namespaces.
+    upstream: https://github.com/spiffe/helm-charts-hardened/blob/spire-0.31.1/charts/spire-lib/templates/_spire-system-namespace.yaml
+    chapter: 11-advanced-production-patterns/12-pki-and-workload-identity.md
+    expires: 2027-06-30
