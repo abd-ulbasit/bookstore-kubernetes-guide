@@ -36,10 +36,10 @@ a privileged Pod in a namespace registered at `baseline`, is a `violation`.
 Only a clean result becomes `registered`; every other status stays as it was.
 
 Insecure-on-purpose blocks are skipped, after the same marker policy the
-static gate applies: Part 05 chapters only, and never on a workload in
-namespace `bookstore`, `default` or none. A registered namespace does not
-relax it. Unparseable blocks cannot be applied and count as failures when in
-scope.
+static gate applies: Part 05 and Part 18 chapters only, and never on a
+workload in namespace `bookstore`, `default` or none. A registered
+namespace does not relax it. Unparseable blocks cannot be applied and
+count as failures when in scope.
 
 The gate writes to the cluster: it creates the `gate-restricted` namespace,
 and `gate-baseline` or `gate-privileged` when a registered block needs one.

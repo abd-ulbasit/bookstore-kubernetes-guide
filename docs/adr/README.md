@@ -23,6 +23,7 @@ point at.
 | [0007](0007-helm-kustomize-render-counts-as-invariants.md) | Helm 49 / Kustomize 45-49-48 as hard CI invariants | Accepted |
 | [0008](0008-state-per-environment-and-region.md) | One Terraform state per environment and per region | Proposed |
 | [0009](0009-security-first-guide-and-gates.md) | Security-first guide, no unlearning, one exceptions registry, gates in CI | Accepted |
+| [0010](0010-part-18-devsecops-practice.md) | Part 18, DevSecOps in practice, with attack-and-fix labs and runner labs | Accepted |
 
 ## Format
 

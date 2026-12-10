@@ -88,11 +88,13 @@ spec:
 
 Tools read three HTML comments. Spell them exactly.
 
-**Insecure on purpose.** Only in Part 05 labs and the capstone overlay, and
-never in namespace `bookstore` or `default`. The lab creates and labels its
-own namespace for the privilege it needs. The gates enforce the chapter half
-of this: a marked block outside the `05-security/` chapters fails, and so
-does a marked workload in namespace `bookstore`, `default` or none.
+**Insecure on purpose.** Only in Part 05 and Part 18 labs and the capstone
+overlay, and never in namespace `bookstore` or `default`. The lab creates and
+labels its own namespace for the privilege it needs. Part 18 follows exactly
+the Part 05 rules ([ADR 0010](adr/0010-part-18-devsecops-practice.md)). The
+gates enforce the chapter half of this: a marked block outside the
+`05-security/` and `18-devsecops-practice/` chapters fails, and so does a
+marked workload in namespace `bookstore`, `default` or none.
 
 ````markdown
 <!-- gate: insecure-on-purpose -->
@@ -120,12 +122,18 @@ passes, and `.github/scripts/check_link_later.py` (run by `make validate-links`
 and by the docs workflow) fails a marker whose chapter now exists, so the
 reference has to become a link.
 
-## 4. Part 05 and the boundary rule
+## 4. Parts 05 and 18 and the boundary rule
 
 Part 05 teaches the mechanism and proves it on a lab cluster. Parts 10, 11,
 13, 14 and 15 teach running it in production on a cloud. Where both touch a
 topic, Part 05 owns the concept and the attack, the later chapter owns the
 operations, and each links to the other.
+
+Part 18 teaches the practice around the controls: the method, the programme,
+and the attacks on a pipeline or an application. Where Part 18 and Part 05
+touch a topic, Part 05 owns the mechanism and the attack on the cluster, and
+Part 18 owns the practice. A Part 18 chapter links to the Part 05 chapter and
+to 07.03 for the control itself and does not re-teach it.
 
 | Part 05 | Production counterpart |
 |---|---|
@@ -153,6 +161,26 @@ operations, and each links to the other.
   kind cluster, with nothing on a cloud account. The transcript is a workflow
   artifact in the evidence format. Its header gives the run URL, and it is
   committed like any other transcript.
+- **The generic runner job.** Runners are the default for Part 18 labs. The
+  job `lab-generic` in `lab-on-runner.yml` runs any script under
+  `full-guide/examples/security-lab/labs` by name, with no new job per lab. It
+  takes three inputs: `script`, the script name without `.sh`; `chapter`, the
+  chapter path under `full-guide/` for the transcript header; and `cluster`,
+  `kind` (the default, built from `cluster-restricted-default.yaml`) or
+  `none`. Both free-text inputs are checked against strict patterns before
+  use. Run it, then fetch the transcript:
+
+  ```sh
+  gh workflow run lab-on-runner.yml -f script=SCRIPT \
+    -f chapter=18-devsecops-practice/NN-TITLE.md -f cluster=kind
+  gh run list --workflow lab-on-runner.yml --limit 1
+  gh run download RUN_ID --name lab-SCRIPT
+  ```
+
+  The artifact is `lab-<script>`. A run that sets `script` skips the three
+  named lab jobs, and a run that leaves it empty behaves as before. A job
+  stops at 60 minutes. With `cluster=none` the transcript header still reads
+  as a kind recording, so say in the chapter that the lab used no cluster.
 
 ## 6. DevSecOps in the projects
 
