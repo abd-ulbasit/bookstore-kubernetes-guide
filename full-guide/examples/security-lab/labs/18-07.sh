@@ -441,7 +441,7 @@ curl -fsSL https://raw.githubusercontent.com/zaproxy/zap-admin/master/ZapVersion
 echo "pinned:    SHA-256:${ZAP_SHA256}"
 echo "computed:  SHA-256:\$(sha_of zap.tar.gz)"
 [ "\$(sha_of zap.tar.gz)" = "${ZAP_SHA256}" ] && tar -xzf zap.tar.gz && ls -d ZAP_${ZAP_VERSION}
-java -version 2>&1 | head -1
+java -XshowSettings:properties -version 2>&1 | grep 'java.specification.version'
 CMD
 [ -x nuclei ] && [ -d "ZAP_${ZAP_VERSION}" ] || { echo "a download did not match its published SHA-256; stopping" >&2; exit 2; }
 
