@@ -38,9 +38,10 @@ flip to Enforce**.
 
 Supply-chain attacks reach a cluster in several ways. The ones this
 chapter owns, and the control for each, are in
-[Threats and controls](#threats-and-controls) below. Typosquatting,
-compromised CI runners and build-time injection are covered in
-[05.03](../05-security/03-supply-chain.md) and are not repeated here.
+[Threats and controls](#threats-and-controls) below. Typosquatting is covered
+in [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md).
+Compromised CI runners and build-time injection are covered in
+[05.03](../05-security/03-supply-chain.md). None is repeated here.
 
 The **SLSA framework** (Supply-chain Levels for Software Artifacts,
 pronounced "salsa") grades how far a build can be trusted. The Build

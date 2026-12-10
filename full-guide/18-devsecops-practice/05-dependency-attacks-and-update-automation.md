@@ -103,7 +103,7 @@ this chapter checks one of them:
 The controls map onto those parts. An allowlist and an existence check cover
 the name. One index covers the place. A hash or a checksum database covers
 the file. Disabling install scripts covers the code that runs on unpack. The
-fourth control is time. A cooldown holds a new release back for a fixed
+fifth control is time. A cooldown holds a new release back for a fixed
 period, so the ecosystem has time to find and remove a bad version before any
 bot or developer takes it. A cooldown does not replace the other four. It
 gives them time to work.
@@ -315,14 +315,14 @@ developer who accepts the suggestion and runs the install gets the payload.
 How often this happens has been measured. Spracklen et al., in
 ["We Have a Package for You!"][arxiv] (USENIX
 Security 2025), prompted 16 models and collected 576,000 code samples. The
-rate of hallucinated packages was at least 5.2% for commercial models and at
-least 21.7% for open-source models. The study found 205,474 unique hallucinated
+rate of hallucinated packages was at least 5.2% for commercial models and 21.7%
+for open-source models. The study found 205,474 unique hallucinated
 package names.
 
 The danger is that the name is plausible. A model that invents a package
 writes code that looks right, and the name reads like a real library. The
 check most people reach for is spelling. Edit distance does not help here. A
-typosquat sits one edit from a real name, but a made-up name can be a fair
+typosquat is usually close to a real name, but a made-up name can be a fair
 combination of real words with no real neighbour at all. Check existence and
 age instead. Each registry answers both questions:
 
@@ -439,7 +439,7 @@ The CI side of the same risk, including the tj-actions case, is in
 
 ## Hands-on: the attacks, and the control that stops each
 
-The lab has 9 parts and 44 steps. Part 0 pins the tools (steps 1 to 5). Parts 1
+The lab has 10 parts (0 to 9) and 44 steps. Part 0 pins the tools (steps 1 to 5). Parts 1
 to 6 each run an attack against fixtures served from a loopback server, and
 then the control that stops it. Part 7 runs Renovate on the guide's own files,
 Part 8 vets a third-party chart, and Part 9 cleans up.
@@ -477,7 +477,7 @@ ran.
 - **Needs, if you run it yourself:** Linux or macOS, Python 3.10 or newer, and
   a container engine for Part 7, which fails without one. The script runs
   `go`, `npm`, `pip` and `trivy` from releases it downloads, and takes `helm`,
-  `jq`, `git`, `curl`, `openssl`, `gpg` and `docker` from the machine.
+  `jq`, `git`, `curl`, `openssl` and `docker` from the machine.
 - **Touches:** public registries and APIs, read only: they see package names
   and versions. The payload fixtures write one file in the lab's temporary
   directory, open no connection, and cleanup removes the directory. Run this
@@ -783,8 +783,8 @@ and compares the result with the hashes recorded when each module was first
 downloaded. It does not read `go.sum`, as the
 [go mod verify reference][go-verify] says.
 
-The transcript writes the word `fails` before the commands in steps 13 to 16.
-It is not part of any command, so the blocks below leave it out. The `exit=`
+The transcript writes the word `fails` before the commands in steps 13 to 16,
+33 and 40. It is not part of any command, so the blocks leave it out. The `exit=`
 lines show each result.
 
 **Step 13: deliberate: change one file in the module cache, then verify
@@ -880,6 +880,9 @@ database removes the check that would have caught the change, as the
 [authentication reference][go-auth] describes.
 
 **Step 17: a private module path reaches the proxy unless GOPRIVATE names it.**
+
+The first half of this step is deliberate: it leaves `GOPRIVATE` unset so the
+leak shows.
 
 ```bash
 mkdir -p "$work/go5" && cd "$work/go5" && printf 'module example.com/p18-05/app\n\ngo 1.21\n' >go.mod
@@ -1423,10 +1426,15 @@ Read the policy in four parts:
   managers are never auto-merged.
 
 Renovate has no default file pattern for Argo CD, so the policy names the
-fixture files itself. When `automerge` and a cooldown are both set on a rule,
-the configuration options page says that the pull request opens at once and
-merges only after the age has passed, with a `renovate/stability-days` status
-check showing the wait.
+fixture files itself. With `strict` set, a release still inside its window is
+withheld, so there is no branch and no pull request until it has aged. Renovate
+lists it on the dependency dashboard. The other behaviour, where a rule with
+`automerge` and a cooldown opens the pull request at once and merges it only
+after the age has passed, with a `renovate/stability-days` status check, applies
+only when `internalChecksFilter` is `none` or `flexible`
+([configuration options][renovate-config]). This policy does not use it, and
+the lab does not exercise either behaviour, because local mode opens no pull
+requests.
 
 Step 34 is deliberate. It changes one key in a copy of the policy, from
 `minimumReleaseAge` to `minimumReleaseAg`, and runs the validator on the copy:
@@ -1530,7 +1538,10 @@ Three findings come out of this listing:
   hold as a timing signal and not a fault. The `pinDigest` rows for
   `docker/dockerfile` and `distroless/static` carry no `(held)` marker, and the
   `digest` rows for the same images in catalog and operator do. The lab does
-  not establish why the two differ.
+  not establish why the two differ. A likely reason is that Renovate's
+  key-concepts page says most registries do not expose when a digest was
+  published, so it ages a digest update against the release timestamp of the
+  matched version ([minimum release age][renovate-age]).
 - **A major update that waits for a person.** The google provider in
   `gke/terraform/versions.tf` has a major update to 8.10.0. The line has no
   `(held)` marker, so the cooldown is not what stops it. The major rule sets
@@ -1581,7 +1592,8 @@ CD ecosystem, so Dependabot has no ecosystem for those two. It also applies a
 default cooldown of 3 days to version updates, even when none is configured,
 and not to security updates ([Dependabot options reference][dependabot-ref]).
 
-Step 38 runs the same files with no cooldown. The lab makes the copy with a
+Step 38 runs the same files with no cooldown. This run removes the cooldown on
+purpose, for comparison. The lab makes the copy with a
 `jq` filter that removes `minimumReleaseAge` from the top level and from every
 rule. Then it runs Renovate again and counts the held updates:
 
@@ -1690,8 +1702,8 @@ images pinned by digest: 0
 The chart runs four images from `quay.io/jetstack`, and none is pinned by
 digest. The baseline in [01.01][baseline-digest] asks for digests on
 third-party images from their first appearance, so an adopter pins these four
-in its own values, or records an exception with a reason and an expiry in the
-registry from [05.09][ch09].
+in its own values, or records an exception in the chart's adoption record with
+a reason, an owner and an expiry, the habit from [05.09][ch09].
 
 Step 42 scans the rendered manifests with Trivy's configuration scanner
 and counts the findings by severity:
@@ -1806,9 +1818,10 @@ changed the lab.
 5. The first version of the Dependabot comparison (step 37) read the wrong
    field of `dependabot.yml` with `awk`. It was fixed, and step 37 first ran on
    runner run 3 and passed on run 5.
-6. `npm install-scripts approve` on the plain-HTTP lab registry wrote a name
-   entry and warned. With a package from the public registry it wrote a
-   pinned entry (step 23).
+6. `npm install-scripts approve` for the lab package wrote a name-only entry
+   and warned that its lockfile entry lacks something (the lab cuts the
+   message, so the cause is not captured). For `esbuild` from the public
+   registry it wrote a pinned entry (step 23).
 7. The Scorecard CLI needs a token that the generic job does not pass, so the
    lab reads the REST API.
 8. Part 7 was not run on the development machine, because it had no reachable
@@ -1961,10 +1974,13 @@ allows.
 
 A release still inside its `minimumReleaseAge` window gets a pending status
 check until the age passes. The docs recommend `internalChecksFilter` set to
-`strict`. It filters out pending releases, and it skips a pull request unless
-a version that is not pending exists. When `automerge` is also set, Renovate
-opens the pull request at once and merges it only after the age has passed. It
-adds a `renovate/stability-days` status check while it waits.
+`strict`, which is also the default. It filters out pending releases, and it
+skips a pull request unless a version that is not pending exists, so a release
+inside its window gets no branch or pull request until it ages. Only with
+`internalChecksFilter` set to `none` or `flexible` and `automerge` also set does
+Renovate open the pull request at once and merge it after the age has passed,
+with a `renovate/stability-days` status check while it waits. Local mode opens
+no pull requests, so the lab shows neither.
 
 ### Why a cooldown helps, and what it cannot do
 
@@ -2007,7 +2023,9 @@ A cooldown cannot do these things:
 > **In production:** Install with `npm ci --ignore-scripts`. Review each
 > `allowScripts` entry in code review, the same way you review a new
 > dependency. `npm install-scripts ls` lists what the install would run, so
-> attach its output to the review.
+> attach its output to the review. With `--ignore-scripts` nothing runs on
+> install, so an approved script needs an explicit `npm rebuild <package>`
+> step, as in lab step 23.
 
 > **In production:** Run Renovate as the hosted app or as a scheduled job in
 > CI. The local platform is experimental and creates no branches, so use it
@@ -2052,7 +2070,7 @@ go env -w 'GONOSUMDB=example.com/acme/*'
 # Go: verify the module cache against the hashes recorded at download
 go mod verify
 # Python: every requirement pinned by version and hash, from one index
-pip install --require-hashes -r requirements.txt
+pip install --require-hashes --index-url INTERNAL -r requirements.txt
 # npm: install from the lockfile with install scripts off
 npm ci --ignore-scripts
 # npm: review the scripts that packages declare
@@ -2178,19 +2196,18 @@ Checklist before a dependency change merges:
    <details><summary>Show answer</summary>
 
    Held means the release is younger than the minimum release age in the
-   policy. Renovate waits for it and shows a pending status check until the
-   age has passed. The update is not dropped. It becomes eligible when the
-   release is old enough
+   policy. Renovate waits for it. The update is not dropped. It becomes
+   eligible when the release is old enough
    ([minimum release age][renovate-age]).
 
-   Auto-merge adds a step on top of that. When `automerge` and
-   `minimumReleaseAge` are both set, Renovate opens the pull request at once
-   and merges it only after the age has passed, with a
-   `renovate/stability-days` status check
-   ([configuration options][renovate-config]).
-   The age is then the only gate, and it tests time, not content. A chart,
-   provider or Argo CD setting that is malicious and older than the window
-   passes it.
+   The policy sets `internalChecksFilter` to `strict`, so a held release gets
+   no branch and no pull request until it has aged, and Renovate shows it on
+   the dependency dashboard. Only with `none` or `flexible` and `automerge`
+   does Renovate open the pull request at once and merge it after the age has
+   passed, with a `renovate/stability-days` status check
+   ([configuration options][renovate-config]). Under either setting the age
+   is a gate on time, not on content. A chart, provider or Argo CD setting
+   that is malicious and older than the window passes it.
 
    Those three managers change what runs with cluster or cloud rights. Renovate
    reads Helm chart dependencies, has no default file patterns for Argo CD, so
