@@ -43,7 +43,7 @@ PIPAUDIT_V=2.10.1
 # Read a command from stdin, print it exactly as it runs, then run it.
 run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
 STEPNO=0
-step() { STEPNO=$((STEPNO + 1)); echo "## step $STEPNO: $*"; }
+step() { STEPNO=$((STEPNO + 1)); [ "$STEPNO" -ge 25 ] && echo "# elapsed ${SECONDS}s"; echo "## step $STEPNO: $*"; }
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 BOOK="$REPO/full-guide/examples/bookstore"
@@ -887,11 +887,11 @@ echo "new password login: token of ${#DT_TOKEN} characters"
 dt GET /api/v1/version | jq -r '"Dependency-Track \(.version), built \(.timestamp)"'
 CMD
 run <<'CMD'
-TEAM=$(dt GET /api/v1/team | jq -r '.[] | select(.name == "Automation") | .uuid')
-DT_KEY=$(dt PUT "/api/v1/team/$TEAM/key" | jq -r '.key')
-dt PUT "/api/v1/permission/PROJECT_CREATION_UPLOAD/team/$TEAM" | jq -r '"granted to " + .name'
-echo "team Automation: $(dt GET /api/v1/team | jq -r '.[] | select(.name == "Automation") | [.permissions[].name] | join(" ")')"
-echo "API key of ${#DT_KEY} characters"
+dt POST /api/v2/service-accounts -H 'Content-Type: application/json' -d '{"name": "ci-pipeline"}' -o /dev/null -w 'create service account svc:ci-pipeline: HTTP %{http_code}\n'
+for perm in BOM_UPLOAD PROJECT_CREATION_UPLOAD; do dt POST "/api/v1/permission/$perm/user/svc:ci-pipeline" -o /dev/null -w "grant $perm: HTTP %{http_code}\n"; done
+DT_KEY=$(dt POST /api/v2/service-accounts/ci-pipeline/api-keys -H 'Content-Type: application/json' -d '{"comment": "lab", "expires_in_days": 1}' | jq -r '.key')
+echo "API key of ${#DT_KEY} characters, expires in 1 day"
+dt GET /api/v2/service-accounts/ci-pipeline | jq -c '{permissions}'
 CMD
 
 step 'turn on the OSV source for the two ecosystems the SBOMs use, and mirror it'
@@ -904,14 +904,15 @@ curl -sS -m 60 -o /dev/null -w 'update OSV config: HTTP %{http_code}\n' -X PUT -
 curl -sS -m 60 -o /dev/null -w 'mirror now: HTTP %{http_code}\n' -X POST -H "Authorization: Bearer $DT_TOKEN" "http://127.0.0.1:$DT_PORT/api/v2/vuln-data-sources/osv/mirror-runs"
 for i in $(seq 1 60); do s=$(curl -sS -m 30 -H "Authorization: Bearer $DT_TOKEN" "http://127.0.0.1:$DT_PORT/api/v2/vuln-data-sources/osv/mirror-runs/latest" | jq -r '.status'); [ "$s" = COMPLETED ] || [ "$s" = FAILED ] && break; sleep 10; done
 echo "OSV mirror run: $s"
-for src in cisa enisa; do echo "KEV source $src: $(curl -sS -m 30 -H "Authorization: Bearer $DT_TOKEN" "http://127.0.0.1:$DT_PORT/api/v2/kev-data-sources/$src/mirror-runs/latest" | jq -r '.status // .title // "unknown"')"; done
+for src in cisa enisa; do curl -sS -m 30 -o /dev/null -w "mirror KEV $src: HTTP %{http_code}\n" -X POST -H "Authorization: Bearer $DT_TOKEN" "http://127.0.0.1:$DT_PORT/api/v2/kev-data-sources/$src/mirror-runs"; done
+for src in cisa enisa; do for i in $(seq 1 30); do s=$(curl -sS -m 30 -H "Authorization: Bearer $DT_TOKEN" "http://127.0.0.1:$DT_PORT/api/v2/kev-data-sources/$src/mirror-runs/latest" | jq -r '.status'); [ "$s" = COMPLETED ] || [ "$s" = FAILED ] && break; sleep 5; done; echo "KEV source $src: $s"; done
 CMD
 
 step 'upload the two SBOMs with the API key, the way a pipeline would'
 run <<'CMD'
 for p in "catalog store/catalog.cdx.json" "ml-tracking store/ml-tracking.cdx.json"; do set -- $p
   r=$(dtkey POST /api/v1/bom -F "projectName=$1" -F projectVersion=main -F autoCreate=true -F "bom=@$2" -w ' HTTP %{http_code}')
-  echo "upload $1: HTTP ${r##* HTTP }"
+  echo "upload $1: HTTP ${r##* HTTP }"; [ "${r##* HTTP }" = 200 ] || echo "$r" | cut -c1-200
 done
 for i in $(seq 1 60); do c=$(dt GET "/api/v1/project?name=catalog" | jq -r '.[0].uuid // empty'); [ -n "$c" ] && break; sleep 2; done
 dt GET /api/v1/project | jq -r '.[] | "\(.name) \(.version // "-")"'
@@ -921,7 +922,7 @@ step 'the findings, with CVSS, EPSS and KEV as Dependency-Track stores them'
 run <<'CMD'
 for pr in catalog ml-tracking; do
   U=$(dt GET "/api/v1/project/lookup?name=$pr&version=main" | jq -r '.uuid')
-  for i in $(seq 1 60); do cnt=$(dt GET "/api/v1/finding/project/$U" | jq 'length' 2>/dev/null); [ "${cnt:-0}" -gt 0 ] && break; sleep 5; done
+  for i in $(seq 1 40); do cnt=$(dt GET "/api/v1/finding/project/$U" | jq 'length' 2>/dev/null); [ "${cnt:-0}" -gt 0 ] && break; sleep 5; done
   echo "== $pr: ${cnt:-0} findings"
   dt GET "/api/v1/finding/project/$U" | jq -r '.[] | [.component.name, .component.version, .vulnerability.vulnId, .vulnerability.severity, (.vulnerability.cvssV3BaseScore // .vulnerability.cvssV4Score // "n/a"), (.vulnerability.epssScore // "n/a"), (.vulnerability.isKev // "n/a")] | @tsv' | column -t -s "$(printf '\t')"
 done
@@ -938,7 +939,7 @@ echo '## part 9: DefectDojo, on the same kind cluster'
 
 step 'the namespace at restricted, the secrets, a default-deny policy, PostgreSQL and Valkey'
 DD_DJANGO='defectdojo/defectdojo-django:3.6.0@sha256:58dffbbc1bd9985b090a2366dfedd331fddf0128f7730fb4190ceaff2cd3b71d' # 3.6.0
-DD_NGINX='defectdojo/defectdojo-nginx:3.6.0@sha256:26e6f6cdfcaa9602e0045cbb88cd101b8dcc56ce3d6a218910912d9d60527c0' # 3.6.0
+DD_NGINX='defectdojo/defectdojo-nginx:3.6.0@sha256:26e6f63cdfcaa9602e0045cbb88cd101b8dcc56ce3d6a218910912d9d60527c0' # 3.6.0
 VALKEY='valkey/valkey:9.1.2-alpine@sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11' # 9.1.2-alpine
 DD_ADMIN_PW=$(rand 12)
 DD_DB_PW=$(rand 16)
