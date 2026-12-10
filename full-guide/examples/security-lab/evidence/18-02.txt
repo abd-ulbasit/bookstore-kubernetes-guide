@@ -1,0 +1,315 @@
+# Runner recording for 18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48638267592 (attempt 1)
+# Commit: d9f869650b95420630f7fd5ce3874f8275ab0bb7
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-02.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 1: the policy, and the Kyverno CLI downloaded and checked
+## step 1: download the Kyverno CLI and check it against the published SHA-256
+$ base=https://github.com/kyverno/kyverno/releases/download/$KYVERNO
+curl -fsSL -o checksums.txt "$base/checksums.txt" && curl -fsSL -o "$ASSET" "$base/$ASSET"
+verify checksums.txt "$CHECKSUMS_SHA256"
+verify "$ASSET" "$(awk -v a="$ASSET" '$2 == a {print $1}' checksums.txt)"
+checksums.txt: OK
+kyverno-cli_v1.20.0_linux_x86_64.tar.gz: OK
+
+$ kyverno version | head -1
+Version: v1.20.0
+
+## step 2: the same policy on two manifests, the way a pull request runs it
+$ kyverno apply policy-ci.yaml --resource team-a.yaml; echo "exit=$?"
+
+Applying 1 policy rule(s) to 4 resource(s)...
+
+pass: 2, fail: 0, warn: 0, error: 0, skip: 0 
+exit=0
+
+## step 3: a manifest that names its image by tag, deliberately: the CLI exits 1
+$ kyverno apply policy-ci.yaml --resource legacy-batch.yaml; echo "exit=$?"
+
+Applying 1 policy rule(s) to 1 resource(s)...
+policy require-image-digest -> resource p18-02-team-b/Deployment/legacy-batch failed:
+1 - validation every container image must be pinned by digest (name@sha256:...)
+
+pass: 0, fail: 1, warn: 0, error: 0, skip: 0 
+exit=1
+
+## part 2: the guardrail, then the gate, on a kind cluster you own
+## step 4: no p18-02 namespace from an earlier run is left
+none left
+
+## step 5: four namespaces, each at restricted for enforce, audit and warn
+$ kubectl apply -f namespaces.yaml
+namespace/p18-02-kyverno created
+namespace/p18-02-exceptions created
+namespace/p18-02-team-a created
+namespace/p18-02-team-b created
+
+$ kubectl get ns p18-02-kyverno p18-02-exceptions p18-02-team-a p18-02-team-b -L pod-security.kubernetes.io/enforce -L security.example/guardrail
+NAME                STATUS   AGE   ENFORCE      GUARDRAIL
+p18-02-kyverno      Active   0s    restricted   
+p18-02-exceptions   Active   0s    restricted   
+p18-02-team-a       Active   0s    restricted   p18-02
+p18-02-team-b       Active   0s    restricted   p18-02
+
+## step 6: two identities, a team deployer and a platform approver, each in one namespace
+$ kubectl apply -f rbac.yaml
+serviceaccount/team-deployer created
+role.rbac.authorization.k8s.io/deploy created
+rolebinding.rbac.authorization.k8s.io/deploy created
+serviceaccount/approver created
+role.rbac.authorization.k8s.io/approve-exceptions created
+rolebinding.rbac.authorization.k8s.io/approve-exceptions created
+
+## step 7: the workloads that exist before any policy does
+$ kubectl apply -f team-a.yaml
+serviceaccount/workload created
+deployment.apps/ledger created
+service/ledger created
+deployment.apps/ledger-client created
+
+$ kubectl apply -f team-b.yaml
+serviceaccount/workload created
+deployment.apps/intruder created
+
+$ kubectl --as="$DEPLOYER" apply -f legacy-batch.yaml
+deployment.apps/legacy-batch created
+
+$ kubectl get deploy -A -l 'app.kubernetes.io/name in (ledger,ledger-client,intruder,legacy-batch)' -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.readyReplicas,IMAGE:.spec.template.spec.containers[0].image
+NAMESPACE       NAME            READY   IMAGE
+p18-02-team-a   ledger          1       busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+p18-02-team-a   ledger-client   1       busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+p18-02-team-b   intruder        1       busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+p18-02-team-b   legacy-batch    1       busybox:1.36
+
+## step 8: install Kyverno, the chart checked against its published digest and every image pinned
+$ curl -fsSL -o kyverno-$CHART.tgz https://kyverno.github.io/kyverno/kyverno-$CHART.tgz
+echo "the repository index lists this digest: $(curl -fsSL https://kyverno.github.io/kyverno/index.yaml | grep -c "digest: $CHART_SHA256")"
+verify kyverno-$CHART.tgz "$CHART_SHA256"
+the repository index lists this digest: 1
+kyverno-3.10.0.tgz: OK
+
+$ helm upgrade --install kyverno ./kyverno-$CHART.tgz --namespace p18-02-kyverno --wait --timeout 8m \
+  --set admissionController.replicas=1 --set reportsController.replicas=1 \
+  --set backgroundController.enabled=false --set cleanupController.enabled=false \
+  --set features.policyExceptions.enabled=true --set features.policyExceptions.namespace=p18-02-exceptions \
+  --set admissionController.container.image.tag=$KYVERNO@$D_KYVERNO \
+  --set admissionController.initContainer.image.tag=$KYVERNO@$D_KYVERNOPRE \
+  --set reportsController.image.tag=$KYVERNO@$D_REPORTS \
+  --set upgrade.legacyPolicyCheck.image.tag=$KYVERNO@$D_CLI \
+  --set crds.migration.image.tag=$KYVERNO@$D_CLI \
+  --set webhooksCleanup.image.tag=$KYVERNO@$D_READINESS \
+  --set test.image.tag=$KYVERNO@$D_READINESS 2>&1 | grep -E '^(NAME|STATUS|Error)'
+NAME: kyverno
+NAMESPACE: p18-02-kyverno
+STATUS: deployed
+
+$ helm list -n p18-02-kyverno -o json | jq -r '.[] | .name + " " + .chart + " " + .app_version + " " + .status'
+kyverno kyverno-3.10.0 v1.20.0 deployed
+
+$ kubectl -n p18-02-kyverno get deploy
+NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
+kyverno-admission-controller   1/1     1            1           19s
+kyverno-reports-controller     1/1     1            1           19s
+
+$ kubectl -n p18-02-kyverno get pods -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1.../' | sort -u
+reg.kyverno.io/kyverno/kyverno:v1.20.0@sha256:9de49c5416ea...
+reg.kyverno.io/kyverno/reports-controller:v1.20.0@sha256:f54e3cc106fa...
+
+## step 9: the guardrail: the policy warns and records, and refuses nothing
+$ kubectl apply -f policy.yaml
+validatingpolicy.policies.kyverno.io/require-image-digest created
+
+$ kubectl get "$VPOL" "$POLICY" -o jsonpath='{.spec.validationActions}{"\n"}'
+["Warn","Audit"]
+
+## step 10: a new tag-pinned Deployment is admitted, with a warning
+$ kubectl --as="$DEPLOYER" apply -f report-export.yaml
+Warning: Policy require-image-digest failed: every container image must be pinned by digest (name@sha256:...)
+deployment.apps/report-export created
+
+## step 11: what the policy found, including on a workload that was already running
+$ reports
+p18-02-team-a/ledger pass
+p18-02-team-a/ledger-client pass
+p18-02-team-b/intruder pass
+p18-02-team-b/legacy-batch fail
+p18-02-team-b/report-export fail
+
+## step 12: the team fixes legacy-batch, a one-line change from a tag to a digest
+$ diff legacy-batch.yaml legacy-batch-fixed.yaml
+28c28
+<           image: busybox:1.36
+---
+>           image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+$ kubectl --as="$DEPLOYER" apply -f legacy-batch-fixed.yaml
+deployment.apps/legacy-batch configured
+
+$ kubectl --as="$DEPLOYER" delete -f report-export.yaml
+deployment.apps "report-export" deleted from p18-02-team-b namespace
+
+$ reports
+p18-02-team-a/ledger pass
+p18-02-team-a/ledger-client pass
+p18-02-team-b/intruder pass
+p18-02-team-b/legacy-batch pass
+
+## step 13: the gate: the same policy, now with Deny
+$ kubectl patch "$VPOL" "$POLICY" --type merge -p '{"spec":{"validationActions":["Deny","Audit"]}}'
+validatingpolicy.policies.kyverno.io/require-image-digest patched
+
+## step 14: a tag-pinned Deployment, deliberately: refused at admission
+$ kubectl --as="$DEPLOYER" apply -f report-export.yaml
+Error from server: error when creating "report-export.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy require-image-digest failed: every container image must be pinned by digest (name@sha256:...)
+
+$ kubectl -n p18-02-team-b get deploy -o name
+deployment.apps/intruder
+deployment.apps/legacy-batch
+
+## step 15: the fixed Deployment still applies
+$ kubectl --as="$DEPLOYER" apply -f legacy-batch-fixed.yaml
+deployment.apps/legacy-batch unchanged
+
+## part 3: who may override the gate
+## step 16: what each identity may do
+$ can "team deployer: create deployments in team-b" create deployments -n p18-02-team-b --as="$DEPLOYER"
+can "team deployer: patch the policy" patch "$VPOL" --as="$DEPLOYER"
+can "team deployer: relabel its namespace" patch namespace/p18-02-team-b --as="$DEPLOYER"
+can "team deployer: create an exception" create "$POLEX" -n p18-02-exceptions --as="$DEPLOYER"
+can "platform approver: create an exception" create "$POLEX" -n p18-02-exceptions --as="$APPROVER"
+can "platform approver: patch the policy" patch "$VPOL" --as="$APPROVER"
+can "platform approver: create deployments in team-b" create deployments -n p18-02-team-b --as="$APPROVER"
+team deployer: create deployments in team-b        yes
+team deployer: patch the policy                    no
+team deployer: relabel its namespace               no
+team deployer: create an exception                 no
+platform approver: create an exception             yes
+platform approver: patch the policy                no
+platform approver: create deployments in team-b    no
+
+## step 17: a team asks for an exception for batch-import, and its own identity cannot grant one
+$ kubectl --as="$DEPLOYER" apply -f batch-import.yaml
+Error from server: error when creating "batch-import.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy require-image-digest failed: every container image must be pinned by digest (name@sha256:...)
+
+$ kubectl --as="$DEPLOYER" create -f exception.yaml
+Error from server (Forbidden): error when creating "exception.yaml": policyexceptions.policies.kyverno.io is forbidden: User "system:serviceaccount:p18-02-team-b:team-deployer" cannot create resource "policyexceptions" in API group "policies.kyverno.io" in the namespace "p18-02-exceptions"
+
+## step 18: the platform approver grants it, with a reason, an owner, an approver and a date
+$ kubectl --as="$APPROVER" apply -f exception.yaml
+policyexception.policies.kyverno.io/batch-import created
+
+$ kubectl --as="$DEPLOYER" apply -f batch-import.yaml
+deployment.apps/batch-import created
+
+$ kubectl -n p18-02-team-b get deploy batch-import legacy-batch
+NAME           READY   UP-TO-DATE   AVAILABLE   AGE
+batch-import   1/1     1            1           0s
+legacy-batch   1/1     1            1           83s
+
+## step 19: the exception is a skip in the report, and another tag-pinned workload is still refused
+$ reports
+p18-02-team-a/ledger pass
+p18-02-team-a/ledger-client pass
+p18-02-team-b/batch-import skip
+p18-02-team-b/intruder pass
+p18-02-team-b/legacy-batch pass
+
+$ kubectl --as="$DEPLOYER" apply -f report-export.yaml
+Error from server: error when creating "report-export.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy require-image-digest failed: every container image must be pinned by digest (name@sha256:...)
+
+## step 20: a check that reads the dates, run now and then after the date has passed
+$ bash expiry-check.sh; echo "exit=$?"
+exit=0
+
+$ kubectl --as="$APPROVER" -n p18-02-exceptions annotate "$POLEX" batch-import --overwrite security.example/exception-expires="$past"
+bash expiry-check.sh; echo "exit=$?"
+policyexception.policies.kyverno.io/batch-import annotated
+lapsed: batch-import expired 2026-12-09, owner team-b
+exit=1
+
+## step 21: the engine still honours the exception, because it does not read the date
+$ kubectl --as="$DEPLOYER" apply -f batch-import-v2.yaml
+deployment.apps/batch-import configured
+
+## step 22: the revoke: the approver deletes the exception, and even a scale change is refused
+$ kubectl --as="$APPROVER" -n p18-02-exceptions delete "$POLEX" batch-import
+policyexception.policies.kyverno.io "batch-import" deleted from p18-02-exceptions namespace
+
+$ kubectl --as="$DEPLOYER" -n p18-02-team-b patch deploy batch-import --type merge -p '{"spec":{"replicas":2}}'
+Error from server: admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy require-image-digest failed: every container image must be pinned by digest (name@sha256:...)
+
+## step 23: the running workload is untouched by the revoke
+$ kubectl -n p18-02-team-b get deploy batch-import -o custom-columns=NAME:.metadata.name,READY:.status.readyReplicas,COMMAND:.spec.template.spec.containers[0].command
+NAME           READY   COMMAND
+batch-import   1       [sleep 3601]
+
+## part 4: defence in depth on one threat
+## step 24: the threat: Pod Security and the Kyverno gate both admitted the intruder, so it reaches the ledger in team-a (deliberate: no NetworkPolicy yet)
+$ kubectl get ns p18-02-team-b -L pod-security.kubernetes.io/enforce
+kubectl -n p18-02-team-b get pods -l app.kubernetes.io/name=intruder -o custom-columns=PHASE:.status.phase,IMAGE:.spec.containers[0].image
+reports | grep intruder
+NAME            STATUS   AGE    ENFORCE
+p18-02-team-b   Active   2m6s   restricted
+PHASE     IMAGE
+Running   busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+p18-02-team-b/intruder pass
+
+$ req p18-02-team-b intruder
+ledger-ok
+
+## step 25: the layer that was missing: a default-deny ingress policy and one allow
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/ledger-from-its-client created
+
+## step 26: the intruder is refused, the ledger client is not
+$ req p18-02-team-b intruder; echo "exit=$?"
+wget: download timed out
+command terminated with exit code 1
+exit=1
+
+$ req p18-02-team-a ledger-client; echo "exit=$?"
+ledger-ok
+exit=0
+
+## step 27: clean up what this run created
+$ kubectl delete "$VPOL" "$POLICY" --ignore-not-found
+validatingpolicy.policies.kyverno.io "require-image-digest" deleted
+
+$ helm uninstall kyverno --namespace p18-02-kyverno --no-hooks
+These resources were kept due to the resource policy:
+[CustomResourceDefinition] cleanuppolicies.kyverno.io
+[CustomResourceDefinition] clustercleanuppolicies.kyverno.io
+[CustomResourceDefinition] clusterpolicies.kyverno.io
+[CustomResourceDefinition] policies.kyverno.io
+[CustomResourceDefinition] policyexceptions.kyverno.io
+[ConfigMap] kyverno
+
+release "kyverno" uninstalled
+
+$ kubectl delete ns p18-02-kyverno p18-02-exceptions p18-02-team-a p18-02-team-b --wait=false
+namespace "p18-02-kyverno" deleted
+namespace "p18-02-exceptions" deleted
+namespace "p18-02-team-a" deleted
+namespace "p18-02-team-b" deleted
+
+## step 28: nothing of the lab remains
+$ echo "namespaces: $(kubectl get ns --no-headers 2>/dev/null | grep -c p18-02-)"
+echo "kyverno CRDs: $(kubectl get crd -o name 2>/dev/null | grep -cE 'kyverno\.io|wgpolicyk8s\.io')"
+echo "kyverno webhooks: $(kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -ci kyverno)"
+echo "kyverno cluster roles: $(kubectl get clusterrole,clusterrolebinding -o name 2>/dev/null | grep -ci kyverno)"
+namespaces: 0
+kyverno CRDs: 0
+kyverno webhooks: 0
+kyverno cluster roles: 0
+
