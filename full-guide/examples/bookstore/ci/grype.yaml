@@ -1,9 +1,12 @@
-# Grype ignore list for the Bookstore pipeline (Part 07 ch.03). The same finding
-# as trivyignore.yaml, with the same reason. Grype has no expiry date on an
-# ignore rule, so each entry carries a "Revisit by DATE" comment and the
-# pipeline's expiry stage fails on a lapsed one, the way Trivy's expired_at does.
-# The entry is scoped to the one package it is about, so the same CVE in another
-# package, or another CVE, is still reported. Delete both files' entries
-# together.
-ignore:
-  - {vulnerability: CVE-2026-111497, package: {name: brotli-libs}}  # Revisit by 2026-11-30
+# Grype ignore list for the Bookstore pipeline (Part 07 ch.03). Grype has no
+# expiry date on an ignore rule, so each entry must carry a "Revisit by DATE"
+# comment, and the pipeline's expiry stage fails on a lapsed one, the way
+# Trivy's expired_at does. Scope an entry to the one package it is about, so
+# the same CVE in another package, or another CVE, is still reported.
+#
+# Empty on purpose. The one entry here (CVE-2026-111497, brotli-libs) was
+# removed on 2026-12-11 with the storefront base image bump. The expiry stage
+# reads no entries from an empty file and would fail, so this file is not in
+# its list in bookstore-pipeline.yml. Add the file back to that list in the
+# same change as the first new entry.
+ignore: []

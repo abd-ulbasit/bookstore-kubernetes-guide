@@ -119,12 +119,15 @@ case "$TOOL" in
     ;;
   gitleaks-history)
     # The same rules over every commit, so a token that was committed and then
-    # deleted still fails. The tree scan cannot see it. As for the tree scan,
-    # the repo's allowlist applies to real scans only.
+    # deleted still fails. The tree scan cannot see it. It reads
+    # the history of HEAD (--log-opts), not every ref: gitleaks defaults to
+    # `git log --all`, so a false positive on any other open branch would fail
+    # every pull request. As for the tree scan, the repo's allowlist applies to
+    # real scans only.
     cfg=()
     if [ -z "$EXPECT" ] && [ -f "$root/.gitleaks.toml" ]; then cfg=(--config /src/.gitleaks.toml); fi
     REPORT="$out/gitleaks-history.json"
-    run -w /src "${gitenv[@]}" "$GITLEAKS" git --no-banner --redact --exit-code 1 "${cfg[@]}" \
+    run -w /src "${gitenv[@]}" "$GITLEAKS" git --no-banner --redact --exit-code 1 --log-opts HEAD "${cfg[@]}" \
       --report-format json --report-path /out/gitleaks-history.json "$TARGET" || rc=$?
     ;;
   trufflehog-history)
