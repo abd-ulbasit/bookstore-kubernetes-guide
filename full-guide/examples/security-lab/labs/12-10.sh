@@ -185,7 +185,7 @@ nodes:
     image: $NODE_IMAGE
 YAML
 run <<'CMD'
-kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" 2>&1 | tail -4
+kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" 2>&1 | grep -E 'Creating cluster|Set kubectl context'
 CMD
 have_cluster=1
 ctx=$(kubectl config current-context 2>/dev/null)
@@ -420,7 +420,7 @@ def run_code(code, rid):
            "metadata": {"name": name, "labels": {"app.kubernetes.io/name": "sandbox"},
                         "annotations": {"agents.example/request-id": rid}},
            "spec": {"runtimeClassName": "gvisor", "restartPolicy": "Never",
-                    "automountServiceAccountToken": False, "activeDeadlineSeconds": 30,
+                    "automountServiceAccountToken": False, "activeDeadlineSeconds": 15,
                     "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532,
                                         "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{"name": "task", "image": E("SANDBOX_IMAGE"),
@@ -446,7 +446,9 @@ def run_code(code, rid):
     c, logs = kube("GET", "/api/v1/namespaces/%s/pods/%s/log" % (ns, name))
     kube("DELETE", "/api/v1/namespaces/%s/pods/%s" % (ns, name))
     rc = p.get("spec", {}).get("runtimeClassName", "") if isinstance(p, dict) else ""
-    return text("sandbox pod %s runtimeClass=%s phase=%s\n%s" % (name, rc, phase, logs if isinstance(logs, str) else ""))
+    why = p.get("status", {}).get("reason", "") if isinstance(p, dict) else ""
+    return text("sandbox pod %s runtimeClass=%s phase=%s%s\n%s" % (
+        name, rc, phase, " reason=" + why if why else "", logs if isinstance(logs, str) else ""))
 
 
 USED = set()
@@ -518,10 +520,11 @@ def run_mcp():
                 return self.reply(200, {"resource": AUD, "bearer_methods_supported": ["header"]})
             return self.reply(405, {"error": "this revision has no GET stream"})
 
-        def audit(self, rid, caller, method, tool, args, decision, status):
+        def audit(self, rid, caller, method, tool, args, decision, status, result=""):
             log(event="mcp", request_id=rid, caller=caller, method=method, tool=tool,
                 args_sha256=sha(json.dumps(args, sort_keys=True)),
-                args=redact(json.dumps(args, sort_keys=True)), decision=decision, status=status)
+                args=redact(json.dumps(args, sort_keys=True)), decision=decision, status=status,
+                result=redact(result.split("\n")[0])[:48])
 
         def do_POST(self):
             rid = str(uuid.uuid4())
@@ -588,7 +591,8 @@ def run_mcp():
                     self.audit(rid, caller, method, tool, args, "deny", "403 tool not permitted")
                     return self.reply(403, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32001, "message": "tool not permitted for this caller"}})
                 res = call_tool(caller, tool, args, rid)
-                self.audit(rid, caller, method, tool, args, "allow", "isError=%s" % res["isError"])
+                self.audit(rid, caller, method, tool, args, "allow", "isError=%s" % res["isError"],
+                           res["content"][0]["text"])
                 return self.reply(200, {"jsonrpc": "2.0", "id": rpc_id, "result": res})
             self.audit(rid, caller, method, "-", {}, "deny", "404 method")
             return self.reply(404, {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "Method not found"}})
@@ -1251,9 +1255,10 @@ kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py whoami
 CMD
 run <<'CMD'
 for who in $SAA $SAMCP; do
-  for q in "get secrets -n p12-10-tools" "create pods -n p12-10-sandbox" "patch configmaps -n p12-10-approvals" "create tokenreviews.authentication.k8s.io"; do
+  for q in "get secrets -n p12-10-tools" "create pods -n p12-10-sandbox" "patch configmaps -n p12-10-approvals"; do
     printf '%s: %s: ' "${who##*:}" "$q"; kubectl auth can-i $q --as=$who
   done
+  printf '%s: create tokenreviews: ' "${who##*:}"; kubectl auth can-i create tokenreviews.authentication.k8s.io --as=$who 2>/dev/null
 done
 CMD
 
@@ -1338,12 +1343,15 @@ kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py probe https://ex
 CMD
 echo '## step 10a (deliberate): a name that is not on the list, and the allowed name on a port that is not'
 run <<'CMD'
+kubectl -n p12-10-agent exec deploy/agent -- getent hosts example.org | ipsub
 kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py probe https://example.org/
 kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py probe http://example.com/
 CMD
 echo '## step 10b: Cilium recorded the drops'
+# Each Cilium agent sees only the flows of its own node, so ask the agent on the node that runs the agent Pod.
+CPOD=$(kubectl -n kube-system get pods -l k8s-app=cilium --field-selector spec.nodeName=$WORKER -o name)
 run <<'CMD'
-kubectl -n kube-system exec ds/cilium -c cilium-agent -- hubble observe --pod p12-10-agent/agent --verdict DROPPED --last 6 --output compact 2>&1 | ipsub | sed -E 's/^[A-Z][a-z]{2} +[0-9]+ [0-9:.]+ //' | cut -c1-160
+kubectl -n kube-system exec $CPOD -c cilium-agent -- hubble observe --from-pod p12-10-agent/agent --verdict DROPPED --last 6 --output compact 2>&1 | ipsub | sed -E 's/^[A-Z][a-z]{2} +[0-9]+ [0-9:.]+ //' | cut -c1-170
 CMD
 
 echo '## step 11: one gVisor sandbox Pod per task'
@@ -1360,6 +1368,11 @@ CMD
 echo '## step 11c (deliberate): code in the sandbox tries to reach the network'
 run <<'CMD'
 kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py call tools/call run_code '{"code": "import urllib.request as u\ntry:\n    print(u.urlopen(\"https://example.com\", timeout=4).status)\nexcept Exception as e:\n    print(\"no network:\", type(e).__name__)"}'
+CMD
+echo '## step 11d (deliberate): code that never ends is stopped by the Pod'"'"'s deadline'
+run <<'CMD'
+kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py call tools/call run_code '{"code": "while True:\n    pass"}'
+kubectl -n p12-10-sandbox get pods
 CMD
 
 echo '## step 12: a destructive tool needs a human'
@@ -1396,7 +1409,7 @@ kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py ask "What is the
 kubectl -n p12-10-agent logs deploy/agent | grep '"event": "prompt"' | tail -n 1
 CMD
 run <<'CMD'
-kubectl -n p12-10-tools logs deploy/mcp-server | grep '"event": "mcp"' | grep -E '"tool": "(purge_ledger|run_code)"' | sed -E 's/.*"caller": "([^"]*)", "decision": "([^"]*)".*"request_id": "([^"]{8})[^"]*", "status": "([^"]*)", "tool": "([^"]*)".*/\5 caller=\1 decision=\2 status=\4 request=\3.../'
+kubectl -n p12-10-tools logs deploy/mcp-server | grep '"event": "mcp"' | grep -E '"tool": "(purge_ledger|run_code)"' | sed -E 's/.*"caller": "([^"]*)", "decision": "([^"]*)".*"request_id": "([^"]{8})[^"]*", "result": "([^"]*)", "status".*"tool": "([^"]*)".*/\5 caller=\1 decision=\2 request=\3... result=\4/'
 CMD
 run <<'CMD'
 kubectl -n p12-10-tools logs deploy/mcp-server | grep -m1 '"tool": "run_code"'
@@ -1407,7 +1420,7 @@ docker exec $CP grep -h "$RID" /var/log/kubernetes/kube-apiserver-audit.log | gr
 echo "the tool-call log's request id: $RID"
 CMD
 run <<'CMD'
-docker exec $CP grep -h '"namespace":"p12-10-approvals"' /var/log/kubernetes/kube-apiserver-audit.log | grep -E '"verb":"(create|patch)"' | grep -o '"verb":"[a-z]*"\|"username":"[^"]*"'
+docker exec $CP grep -h '"namespace":"p12-10-approvals"' /var/log/kubernetes/kube-apiserver-audit.log | grep -v 'kube-system:root-ca-cert-publisher' | grep -E '"verb":"(create|patch)"' | grep -o '"verb":"[a-z]*"\|"username":"[^"]*"'
 CMD
 
 echo '## step 14: the prompt-injection test as a CI gate, promptfoo 0.127.0 run as a Job'
