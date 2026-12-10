@@ -138,8 +138,10 @@ claims as well.
 
 ### Request path
 
-Every request to the API passes the mesh JWT check first. Only a request
-whose token the mesh accepts reaches the app. The app then runs its own
+Every request to the API passes the mesh JWT check first. A request with a
+token the mesh rejects does not reach the app. A request with no token is not
+a failed check: as in [13.04][ch13-04], it passes through and the mesh
+authorization policy answers 403. The app then runs its own
 checks, in the order below. The app's checks map to entries in the OWASP API
 Security Top 10 (2023). The later steps show which of them each build runs.
 
@@ -258,11 +260,14 @@ none left
 ```
 
 **Step 3: download the scanners and check each one.** Each download is
-checked against a SHA-256 digest, and three values are compared. The
+checked against a SHA-256 digest, and three values appear. The
 published digest comes from the release's own checksum file. The pinned digest
-is the value written into the lab. The computed digest is what the file you
-downloaded actually hashes to. The unzip runs only when the computed digest
-equals the pinned one. The helper `sha_of` is part of the lab script.
+is the value written into the lab, which was set by hand from the published
+one. The computed digest is what the file you downloaded actually hashes to.
+The script enforces pinned against computed: the unzip runs only when the
+computed digest equals the pinned one. The published value is printed for
+Nuclei so that you can see the pin matches it, and the script does not compare
+it in code. The helper `sha_of` is part of the lab script.
 
 For Nuclei, the published digest is in `nuclei_3.11.1_checksums.txt`. Its
 release is at
@@ -475,8 +480,37 @@ spec:
       targetPort: http
 ```
 
-The fixed and legacy builds have their own manifests in the lab directory.
-They are not printed in the captured steps. Apply all three together:
+The three manifests come from one template, the `deploy_yaml` function in
+[the lab script][lab-script], and the lab script writes them to a temporary
+work directory, so there is no lab directory to copy them from. They differ
+only in the name and in the `env` block. The fixed build sets `MODE` to
+`fixed` and leaves `AUTH` at `rs256`:
+
+```yaml
+          env:
+            - name: MODE
+              value: fixed
+            - name: AUTH
+              value: rs256
+```
+
+The legacy build keeps the weak `MODE`, signs with HS256, and reads its shared
+secret from the `legacy-hmac` Secret that step 5 created:
+
+```yaml
+          env:
+            - name: MODE
+              value: weak
+            - name: AUTH
+              value: hs256
+            - name: HS_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: legacy-hmac
+                  key: secret
+```
+
+Apply all three together:
 
 ```bash
 kubectl apply -f api-weak.yaml -f api-fixed.yaml -f api-legacy.yaml
@@ -830,6 +864,7 @@ Source: [OWASP API4:2023, Unrestricted Resource Consumption][owasp-api4]
 
 ### JWT flaws, forged then refused
 
+This section is OWASP API2:2023, Broken Authentication, applied to the token.
 The weak build believes what a token says about itself. Each forgery below is
 built by hand with the lab's helper, so the signature, or its absence, is the
 only thing that changes. Each token is sent to the weak build and to the fixed
@@ -945,12 +980,17 @@ function verifyFixed(token) {
 ```
 
 Each check in the function maps to a row in the table. The section numbers are
-the ones [RFC 8725][rfc-8725] uses.
+the ones [RFC 8725][rfc-8725] uses. The `typ` row is not a match for section
+3.11. That section asks for a distinct, application-specific `typ` value for
+each kind of token, such as `secevent+jwt` or `application/example+jwt`, so
+that one kind of JWT cannot be accepted as another. Requiring the generic
+value `JWT` gives none of that protection, and this lab does not use an
+application-specific type.
 
 | RFC | Check | Where it shows |
 |---|---|---|
 | 8725 3.1, 3.2 | Algorithm pinned | `header.alg` must equal `want` |
-| 8725 3.11 | Explicit type | `header.typ` must be `JWT` |
+| - | `typ` sanity check, weaker than 8725 3.11 | `header.typ` must be `JWT` |
 | - | Key id | In `rs256` mode, must equal `KID` |
 | - | Signature | `timingSafeEqual`, or `crypto.verify` |
 | 8725 3.8 | Issuer | `c.iss` must equal `ISS` |
@@ -1044,6 +1084,11 @@ Waiting for deployment "api-legacy" rollout to finish: 1 old replicas are pendin
 Waiting for deployment "api-legacy" rollout to finish: 1 old replicas are pending termination...
 deployment "api-legacy" successfully rolled out
 ```
+
+The rollout ends the old pod's port-forward. The lab script starts a new one
+for `svc/api-legacy` on port 18083 and waits for `/healthz` before it runs the
+next block, so if you run the printed commands by hand, restart that
+port-forward first or `$LEGACY` will give no answer instead of 401 and 200.
 
 Then the lab tests the old forgery, a fresh token and the wordlist again.
 
@@ -1148,11 +1193,15 @@ nothing, because the fixed build checks the caller's role and caps the page
 size. The definition is still public. The template rates it `info`.
 
 Nuclei is a good fit for known checks, and for checks you write yourself for
-one target. The templates above are small and easy to read. What Nuclei cannot
-do is hold two identities at once. The admin template asks whether alice's
-token reaches an admin path. It cannot ask whether alice's token is refused
-for bob's order, because it never sees bob. Authorization across users needs a
-tool that knows about users, and the next section covers one.
+one target. The templates above are small and easy to read. The lab's
+templates carry one token each. The admin template asks whether alice's token
+reaches an admin path. It does not ask whether alice's token is refused for
+bob's order, because it never sees bob. A Nuclei HTTP template can send
+several requests with different `Authorization` values and compare the
+responses with a `dsl` matcher, as the request condition section of the
+[HTTP template guide][nuclei-http] describes, but you write that logic and the mapping from
+each object to its owner yourself. Schemathesis infers ownership from the
+creates and lists it sees, so the next section covers it.
 
 ### Schemathesis with two users
 
@@ -1161,7 +1210,9 @@ Schemathesis reads the OpenAPI document and generates requests from it. Its
 two identities. It gets them from `schemathesis.toml`, which names a Web
 Fuzzing Commons auth file with one entry per user. The [object-level
 authorization guide][st-object-guide] and the [auth guide][st-auth-guide]
-describe the setup. The lab runs Schemathesis 4.35.3.
+describe the setup. The lab runs Schemathesis 4.35.3. It reads the lab's
+`openapi.json`, which lists only books and orders, so it generates no request
+for `/api/me` or `/api/admin/orders`.
 
 Step 28 shows the two-user configuration.
 
@@ -1290,6 +1341,13 @@ ZAP's Automation Framework runs a plan from a file. A plan lists jobs in
 order. The lab's plan imports the OpenAPI definition, runs a passive scan,
 runs an active scan, and writes a report. The [automation framework
 documentation][zap-af] lists the job types.
+
+Know what the scan can reach before you read its result. The lab's
+`openapi.json` declares three paths: `/api/books`, `/api/orders` and
+`/api/orders/{id}`. It does not declare `/api/me`, where the mass-assignment
+flaw is, or `/api/admin/orders`, where the BFLA flaw is, and the plan has no
+spider job to find them. ZAP attacked only what the definition listed.
+Schemathesis, later in this chapter, was fed the same file.
 
 An active scan sends attack payloads, and ZAP says so. Its [active scan
 page][zap-ascan] reads: "You should NOT use it on web applications that you do
@@ -1460,8 +1518,11 @@ jq -r '.site[]?.alerts[]? | .name' zap-out/authenticated.json | grep -i -c -E 'a
 The count is 0. That is the honest result, and it is not a pass. BOLA, BFLA
 and mass assignment were all live on the weak build, as the earlier steps
 showed. ZAP did not name any of them, and the two alerts it did raise are
-generic. The two-user Schemathesis run reached the object-level flaw, and this
-scan did not.
+generic. For BFLA and mass assignment that is no measure of ZAP, because the
+lab's definition does not list `/api/admin/orders` or `/api/me`, so ZAP never
+sent a request to them. The object-level flaw is the fair comparison: both
+tools had `/api/orders/{id}`, the two-user Schemathesis run reached it, and
+this scan did not.
 
 Compare this with the ZAP baseline in [07.03 step 11][ch07-03-zap], which runs
 the baseline on a throwaway kind cluster. This chapter's scan is active. Run it
@@ -1529,6 +1590,13 @@ its upstream source.
   authhelper add-on.** Only header authentication through a `replacer` job was
   run. Sources: the [Automation Framework][zap-af] documentation and the
   [authhelper header plan][zap-authhelper-plan].
+- **The ZAP full scan script `zap-full-scan.py`.** It ships in the ZAP Docker
+  images and runs a spider, the passive scan and an active scan against a
+  target URL. The lab used Automation Framework plans instead. Source:
+  [ZAP full scan][zap-full-scan].
+- **An `exitStatus` job in the ZAP plan.** The lab's plans have none, so the
+  exit code never reflected alerts. A CI stage that must fail on alerts would
+  add one. Source: the [Automation Framework][zap-af] documentation.
 - **The ZAP API scan script `zap-api-scan.py`.** It ships in the ZAP Docker
   images, imports a definition and runs an active scan tuned for APIs. The lab
   used Automation Framework plans instead. Source: [ZAP API scan][zap-api-scan].
@@ -1600,22 +1668,31 @@ scan has requests to attack. The authenticated plan (step 34) adds a `replacer`
 job first. A replacer rule with `matchType: req_header` sets a header on every
 matching request, so a header replacer stands in for a login: every request
 carries alice's token and the service sees alice. The plan sets `failOnError`
-and `failOnWarning` to false, so the run exited 0 with two alerts. A zero exit
-is not a clean bill of health.
+and `failOnWarning` to false, and those two parameters concern errors and
+warnings in the plan itself, not alerts. The run exited 0 with two alerts
+because the plan has no `exitStatus` job, and that job is what sets the exit
+code from scan results. Without it, alerts never change the exit code. A zero
+exit means the plan ran with no plan errors or warnings, and it is not a clean
+bill of health. A reader who wants a CI stage to fail on alerts adds an
+`exitStatus` job, which the lab did not run.
 
 Keeping the plan in a file means the scan is the same every time, and a
 reviewer can read what it does without running it.
 
-**A scanner sees only the answers it can compare.** The 89 responses with
-status 200 under alice's token are each a candidate for a finding, and ZAP has
-nothing to hold them against: there is no second identity to ask for the same
-record. A 200 for `/api/orders/1002` and a 200 for `/api/orders/1001` look the
+**A scanner sees only the answers it can compare, and only the routes it is
+given.** The 89 responses with status 200 under alice's token are each a
+candidate for a finding, and ZAP has nothing to hold them against: there is no
+second identity to ask for the same record. A 200 for `/api/orders/1002` and a 200 for `/api/orders/1001` look the
 same to a tool that does not know who owns which. Schemathesis has the second
 identity through its peers, and that is why it reported ST402 where ZAP
-reported nothing. Authorization therefore needs a second identity in the test.
-The same logic puts the other two flaws, BFLA and mass assignment, out of
-ZAP's reach in this lab, and Nuclei reached the BFLA only because a template
-named the admin path and the status to expect.
+reported nothing. Object-level authorization therefore needs a second identity in the
+test. That reasoning covers BOLA only. For BFLA and mass assignment the lab's
+definition never listed `/api/admin/orders` or `/api/me`, so neither ZAP nor
+Schemathesis sent a request there, and their silence says nothing about what
+the tools can do. Nuclei reached the BFLA only because a template named the
+admin path and the status to expect. The lab did not add those routes to the
+definition and re-run, so whether a spec-driven scan would have found them is
+unmeasured.
 
 ## Production notes
 
@@ -1707,7 +1784,8 @@ section shows the code and configuration the lab checked.
   1. The token has three dot-separated parts.
   2. The header `alg` equals the algorithm the verifier is configured for,
      not the one the token names.
-  3. The header `typ` is `JWT`.
+  3. The header `typ` is `JWT`. This is a sanity check, weaker than the
+     distinct per-token-type `typ` that RFC 8725 section 3.11 recommends.
   4. In RS256 mode, `kid` is a key id the verifier knows.
   5. The signature checks with that algorithm and key. An HMAC is compared
      in constant time.
@@ -1729,7 +1807,8 @@ peers = ["alice", "bob"]
 
 - **ZAP plan skeleton.** The unauthenticated plan has four jobs: `openapi`,
   `passiveScan-wait`, `activeScan` and `report`. Its context scopes them to
-  the lab port-forward. Its parameters keep the run from failing on alerts:
+  the lab port-forward. Its parameters concern plan errors and warnings, not
+  alerts, and the plan has no `exitStatus` job:
 
 ```yaml
 env:
@@ -1855,11 +1934,16 @@ Step 36 ran with alice's token. The service answered 89 requests with 200,
 219 with 201 and 215 with 500, and ZAP raised two alerts: a User Agent Fuzzer
 note and a low-risk cross-site scripting weakness. Step 37 searched the alert
 names for authorization terms and found 0. BOLA, BFLA and mass assignment were
-all live on the weak build, and the scan named none of them. It checks each
-response on its own and has no second identity to compare against, so it
-cannot see that bob's order came back to alice. The 500s appear in the counts
-and not as an alert, and the plan sets `failOnError` and `failOnWarning` to
-false, so the run exited 0. A zero exit code is not a clean bill of health.
+all live on the weak build, and the scan named none of them. For BOLA, it checks
+each response on its own and has no second identity to compare against, so it
+cannot see that bob's order came back to alice. For BFLA and mass assignment,
+the lab's definition did not list `/api/admin/orders` or `/api/me`, so ZAP
+never requested them and the miss is a coverage limit of the lab, not a
+finding about ZAP. The 500s appear in the counts
+and not as an alert. The run exited 0 because the plan had no plan errors or
+warnings and no `exitStatus` job, not because of `failOnError` and
+`failOnWarning`, which concern the plan and not alerts. A zero exit code is not
+a clean bill of health.
 
 </details>
 
@@ -1909,12 +1993,14 @@ nothing.
 <summary>Which tool would you pick for which job?</summary>
 
 Nuclei fits a known check, or one you write for a single target, such as "does
-a customer token reach this admin path". It holds one identity at a time.
-Schemathesis fits generated requests from the OpenAPI document, and it is the
+a customer token reach this admin path". The lab's templates carry one token each. A template can carry two and
+compare the responses, but you write that logic and the object-to-owner
+mapping yourself. Schemathesis fits generated requests from the OpenAPI document, and it is the
 tool of the three that reached the object-level flaw, because it was given two
 users. ZAP fits a broad active scan of a disposable deploy for the generic
-findings, such as the cross-site scripting weakness in step 36, and it did not
-find any authorization flaw. None of the three replaces the owner check, the
+findings, such as the cross-site scripting weakness in step 36. It named no
+authorization flaw, and for BFLA and mass assignment the lab's definition did
+not list the routes, so that result is not a measure of ZAP. None of the three replaces the owner check, the
 role check and the field allow-list in the handler.
 
 </details>
@@ -1930,10 +2016,11 @@ role check and the field allow-list in the handler.
 - [OWASP API5:2023, Broken Function Level Authorization][owasp-api5]: deny
   by default, and checks on administrative functions.
 - [OWASP API Security Top 10 2023, the full list][owasp-api-top10]: the other
-  six entries this chapter does not cover.
+  five entries this chapter does not cover.
 - [RFC 8725, JSON Web Token Best Current Practices][rfc-8725]: section 3.1 on
-  algorithm lists, 3.5 on passwords as HMAC keys, and 3.8, 3.9 and 3.11 on the
-  claims and type a verifier checks.
+  algorithm lists, 3.5 on passwords as HMAC keys, 3.8 and 3.9 on the claims a
+  verifier checks, and 3.11 on explicit, application-specific typing, which
+  the lab does not apply.
 - [RFC 7518, JSON Web Algorithms][rfc-7518]: section 3.2 on the key size for
   HS256, and section 3.6 on unsecured JWS.
 - [Critical vulnerabilities in JSON Web Token libraries][auth0-2015]: the 2015
@@ -1980,6 +2067,7 @@ role check and the field allow-list in the handler.
 [zap-ascan]: https://www.zaproxy.org/docs/desktop/start/features/ascan/
 [zap-authhelper-plan]: https://github.com/zaproxy/zap-extensions/blob/main/addOns/authhelper/authhelperTest/src/main/zapHomeFiles/integration-tests/authhelper/plans/header-report-pass.yaml
 [zap-api-scan]: https://www.zaproxy.org/docs/docker/api-scan/
+[zap-full-scan]: https://www.zaproxy.org/docs/docker/full-scan/
 [nuclei-running]: https://docs.projectdiscovery.io/opensource/nuclei/running
 [nuclei-http]: https://docs.projectdiscovery.io/templates/protocols/http/basic-http
 [nuclei-templates]: https://github.com/projectdiscovery/nuclei-templates/releases/tag/v10.5.4
