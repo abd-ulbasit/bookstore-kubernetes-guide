@@ -63,7 +63,7 @@ env:
   SERVICE: ${{ inputs.service }}
   # The Go toolchain for the build and CodeQL steps. It must match the builder
   # stage in the Dockerfiles; security-scan.yml enforces that for the guide.
-  GO_VERSION: '1.26.10'
+  GO_VERSION: '1.26.12'
 
 jobs:
   # ---------------------------------------------------------------------------

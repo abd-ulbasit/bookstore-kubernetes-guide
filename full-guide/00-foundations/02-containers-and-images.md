@@ -239,7 +239,7 @@ This is the **actual** file at
 # Multi-stage build -> single static binary on distroless (nonroot).
 # Built and referenced by chapters as: bookstore/catalog:dev
 
-FROM golang:1.26.10-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS build
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
 WORKDIR /src
 
 # Cache module downloads separately from source for faster rebuilds.
@@ -265,7 +265,7 @@ What each line does and *why it is written this way*:
   frontend (stable v1 line), enabling modern build features regardless of the
   local Docker version. The digest pins that frontend image, so the parser that
   reads this file is the same bytes on every build.
-- **`FROM golang:1.26.10-alpine@sha256:… AS build`**: stage 1, named `build`. A
+- **`FROM golang:1.26.12-alpine@sha256:… AS build`**: stage 1, named `build`. A
   full Go toolchain (on small Alpine) used *only to compile*. Nothing in this
   stage ships. The tag names an exact patch release, not `1.26`: the Go standard
   library is compiled *into* the binary, so the toolchain patch decides which

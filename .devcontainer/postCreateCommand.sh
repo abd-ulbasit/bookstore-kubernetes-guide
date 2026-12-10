@@ -92,7 +92,7 @@ Versions installed:
   terraform   1.14.8
   kind        0.33.0
   k3d         5.9.0
-  go          1.26.10
+  go          1.26.12
   python      3.12
   aws-cli     2.38.5
   node        24

@@ -40,7 +40,7 @@ env:
   # SHIPPED images if their builder uses the same patch release; the
   # go-toolchain-matches-scan job below enforces that. Bump this, the
   # Dockerfiles and example-trees-check.yml together.
-  GO_VERSION: '1.26.10'
+  GO_VERSION: '1.26.12'
 
 jobs:
   # ---- Filesystem + Dockerfile + secret scan ----
