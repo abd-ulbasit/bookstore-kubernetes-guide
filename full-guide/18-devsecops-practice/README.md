@@ -45,8 +45,8 @@ run URL. Run labs only against clusters and repositories you own.
 
 ## Chapter plan
 
-None of these files exists yet. Each line gives the number, the title and
-what the chapter is for.
+Each line gives the number, the title and what the chapter is for. A chapter
+is linked once its file exists, and named in plain text until then.
 
 - **18.01 Threat modelling as a method.** Data flow diagrams, STRIDE, attack
   trees and risk scoring, then a model of a new service built from a blank
@@ -75,8 +75,9 @@ what the chapter is for.
 - **18.09 Runners and repository governance on Kubernetes.** Ephemeral
   runners on a cluster, why a Docker socket breaks isolation, and
   organisation and repository policy kept as code.
-- **18.10 Secrets practice: the developer side and leak response.** Push
-  protection and history sweeps, a leak runbook that revokes first, and
+- **[18.10 Secrets practice: the developer side and leak
+  response](10-secrets-practice-and-leak-response.md).** Push protection and
+  history sweeps, a leak runbook that revokes first, and
   build-time secrets that stay out of image layers.
 - **18.11 Posture and compliance as code.** Benchmark scans as a CI gate,
   policy reports kept as evidence, and a recurring evidence bundle mapped to
