@@ -349,7 +349,8 @@ CMD
 echo '## step 9: reach the app from the host through that address'
 run <<'CMD'
 lb=$(kubectl -n p10-08-app get svc web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
-for i in 1 2 3 4 5 6; do curl -s --max-time 5 "http://$lb/hostname"; echo; done | sort | uniq -c
+for i in $(seq 1 30); do curl -sf --max-time 3 "http://$lb/hostname" >/dev/null && break; sleep 2; done
+for i in 1 2 3 4 5 6; do curl -sf --max-time 5 "http://$lb/hostname"; echo; done | sort | uniq -c
 CMD
 
 echo '## step 10: which node announces the address'
@@ -372,6 +373,14 @@ spec:
       port: 80
       targetPort: http
 YAML
+
+echo '## step 10b: the host learned the address as the MAC address of that node'
+run <<'CMD'
+lb=$(kubectl -n p10-08-app get svc web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+echo "host's neighbour entry: $(ip neigh show "$lb" | awk '{print $1, $2, $3, $4, $5}')"
+echo "node container's MAC:   $(docker inspect -f '{{(index .NetworkSettings.Networks "kind").MacAddress}}' "$node")"
+CMD
 
 echo '## step 11: deliberate: a second Service asks for an address, and the pool of one is empty'
 run <<'CMD'
@@ -426,7 +435,7 @@ cluster:
     admissionControl:
       - name: PodSecurity
         configuration:
-          apiVersion: pod-security.admission.config.k8s.io/v1alpha1
+          apiVersion: pod-security.admission.config.k8s.io/v1
           kind: PodSecurityConfiguration
           defaults:
             enforce: restricted
@@ -443,9 +452,25 @@ YAML
 
 echo '## step 14: create the cluster; Pod Security default restricted, set by a config patch'
 talos_made=1
-run <<'CMD'
-KUBECONFIG="$work/talos.kubeconfig" talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss.yaml 2>&1 | tail -n 20
-CMD
+# EXPLORING: three variants, each stopped after 300 seconds, with the node logs on failure.
+talos_try() {
+  local label=$1 image=$2 patch=$3
+  echo "## variant: $label"
+  rm -f "$work/talos.kubeconfig"
+  if [ -n "$patch" ]; then
+    KUBECONFIG="$work/talos.kubeconfig" timeout 300 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$image" --workers 1 --config-patch-controlplanes "@$patch" 2>&1 | tail -n 12
+  else
+    KUBECONFIG="$work/talos.kubeconfig" timeout 300 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$image" --workers 1 2>&1 | tail -n 12
+  fi
+  if [ -f "$work/talos.kubeconfig" ]; then echo "variant ok: $label"; return 0; fi
+  echo "variant failed: $label"
+  docker ps -a --filter name=p10-08-talos --format '{{.Names}} {{.Status}}'
+  docker logs --tail 25 p10-08-talos-controlplane-1 2>&1 | cut -c1-240
+  talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" 2>&1 | tail -n 3
+  return 1
+}
+talos_try 'digest image, patch' "$TALOS_IMAGE" pss.yaml || talos_try 'tag image, patch' ghcr.io/siderolabs/talos:v1.14.8 pss.yaml || talos_try 'tag image, no patch' ghcr.io/siderolabs/talos:v1.14.8 ''
+echo
 
 echo '## step 15: the nodes, as Kubernetes sees them'
 run <<'CMD'
