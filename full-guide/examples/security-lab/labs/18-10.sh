@@ -1012,7 +1012,7 @@ kubectl apply -f reloader-netpol.yaml
 helm install reloader reloader-$CHART_V.tgz --namespace p18-10-reloader -f reloader-values.yaml --wait --timeout 180s 2>&1 | grep -E '^(NAME|STATUS)'
 kubectl -n p18-10-reloader get deploy reloader -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 kubectl -n p18-10-app get role reloader-role -o jsonpath='{range .rules[*]}{.resources} {.verbs}{"\n"}{end}'
-echo "ClusterRoles with reloader in the name: $(kubectl get clusterrole -o name | grep -c reloader)"
+echo "ClusterRoles with reloader in the name: \$(kubectl get clusterrole -o name | grep -c reloader)"
 CMD
 
 for name in plain reloaded; do
