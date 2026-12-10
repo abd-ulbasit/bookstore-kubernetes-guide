@@ -182,11 +182,12 @@ TSV
 # Per CIS section: kube-bench's totals, kubescape's statuses.
 cis_sections() {
   local s
-  printf '%-8s %-28s %s\n' section 'kube-bench pass/fail/warn' 'kubescape passed/failed/skipped'
+  printf '%-8s %-28s %-34s %s\n' section 'kube-bench pass/fail/warn' 'kubescape passed/failed/skipped' 'prowler pass/fail/manual'
   for s in 1 2 3 4 5; do
-    printf '%-8s %-28s %s\n' "$s" \
+    printf '%-8s %-28s %-34s %s\n' "$s" \
       "$(jq -r --arg s "$s" '.Controls[]|select(.id==$s)|"\(.total_pass)/\(.total_fail)/\(.total_warn)"' kb-results.json)" \
-      "$(jq -r --arg s "CIS-$s." '[.summaryDetails.controls[]|select(.name|startswith($s))|.status]|"\(map(select(.=="passed"))|length)/\(map(select(.=="failed"))|length)/\(map(select(.=="skipped"))|length)"' ks-cis.json)"
+      "$(jq -r --arg s "CIS-$s." '[.summaryDetails.controls[]|select(.name|startswith($s))|.status]|"\(map(select(.=="passed"))|length)/\(map(select(.=="failed"))|length)/\(map(select(.=="skipped"))|length)"' ks-cis.json)" \
+      "$(awk -v s="$s" 'split($1, a, ".") && a[1] == s {c[$2]++} END {printf "%d/%d/%d", c["PASS"], c["FAIL"], c["MANUAL"]}' pw-status.txt)"
   done
 }
 
@@ -548,18 +549,7 @@ timeout 900 docker run --rm --network host --cap-drop ALL --security-opt no-new-
 head -n 6 prowler.err | cut -c1-200
 tail -n 30 prowler.out
 CMD
-if ! ls pw-out/compliance/*.csv >/dev/null 2>&1; then
-  echo '## step 23: the first attempt wrote no results, so again with a writable root filesystem'
-  run <<'CMD'
-timeout 900 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges \
-  -v "$work/pw:/pw:ro" -v "$work/pw-out:/out" "$PROWLER_IMAGE" \
-  kubernetes --kubeconfig-file /pw/kubeconfig --compliance cis_1.12_kubernetes -M csv json-ocsf -o /out -b > prowler.out 2> prowler.err; echo "prowler exit=$?"
-head -n 6 prowler.err | cut -c1-200
-tail -n 30 prowler.out
-CMD
-fi
-
-echo '## step 24: Prowler results, by CIS requirement'
+echo '## step 23: Prowler results, by CIS requirement'
 cat > pw-status.py <<'PY'
 import csv, sys, collections
 seen = collections.defaultdict(set)
@@ -575,11 +565,11 @@ run <<'CMD'
 find pw-out -type f | sed "s#^pw-out/##" | sed 's/[0-9]\{14\}/<time>/' | sort
 wc -l < pw-status.txt | xargs echo "CIS requirements Prowler reports on:"
 awk '{print $2}' pw-status.txt | sort | uniq -c
-grep -h -o 'prescriptive guidance for establishing a secure configuration posture for Kubernetes v[0-9. -]*' "$PW_CSV" | sort -u
+grep -h -o 'posture for Kubernetes v[0-9.]* - v[0-9.]*' "$PW_CSV" | sort -u
 CMD
 tick
 
-echo '## step 25: the same fact, privileged containers, in each tool, for kube-system'
+echo '## step 24: the same fact, privileged containers, in each tool, for kube-system'
 run <<'CMD'
 echo "kube-bench 5.2.2: $(kb_status 5.2.2), prowler 5.2.2: $(pw_status 5.2.2)"
 echo "kubescape C-0057 failed resources in kube-system:"
@@ -590,13 +580,13 @@ echo "trivy operator config audit, KSV017 failing, in kube-system:"
 kubectl get configauditreports -n kube-system -o json | jq -r '.items[]|select(.report.checks[]?|select((.checkID|test("KSV-?0*17$")) and .success==false))|"\(.metadata.labels["trivy-operator.resource.kind"])/\(.metadata.labels["trivy-operator.resource.name"])"' | sort -u
 CMD
 
-echo '## step 26: the same CIS sections in kube-bench, kubescape and Prowler, by section and by control'
+echo '## step 25: the same CIS sections in kube-bench, kubescape and Prowler, by section and by control'
 run <<'CMD'
 cis_sections
 cis_table
 CMD
 
-echo '## step 27: the operator CIS spec is version 1.23, and its node checks need the node collector, which is off here'
+echo '## step 26: the operator CIS spec is version 1.23, and its node checks need the node collector, which is off here'
 run <<'CMD'
 kubectl get clustercompliancereport k8s-cis-1.23 -o json | jq -r '.status.summaryReport.controlCheck as $c|"controls: \($c|length), with a failure count: \([$c[]|select(.totalFail!=null)]|length), without: \([$c[]|select(.totalFail==null)]|length)"'
 kubectl get clustercompliancereport k8s-cis-1.23 -o json | jq -r '.status.summaryReport.controlCheck[]|select(.id|test("^(1.1.1|1.2.16|4.1.1|5.2.2|5.2.6)$"))|"\(.id) \(.name) totalFail=\(.totalFail)"'
@@ -606,7 +596,7 @@ tick
 
 echo '## part 3: policy reports as retained evidence'
 
-echo '## step 28: Kyverno, chart checked against its published digest, images pinned by digest'
+echo '## step 27: Kyverno, chart checked against its published digest, images pinned by digest'
 cat > kyverno-ns.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -657,7 +647,7 @@ helm upgrade --install kyverno ./kyverno-$KYVERNO_CHART.tgz --namespace p18-11-k
 kubectl -n p18-11-kyverno get deploy
 CMD
 
-echo '## step 29: the lab namespace, restricted, with default-deny'
+echo '## step 28: the lab namespace, restricted, with default-deny'
 cat > app-ns.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -693,7 +683,7 @@ for i in $(seq 1 60); do kubectl -n p18-11-app get serviceaccount default -o nam
 kubectl get ns p18-11-app -L pod-security.kubernetes.io/enforce
 CMD
 
-echo '## step 30: four policies in Audit, each tagged with the control IDs it evidences'
+echo '## step 29: four policies in Audit, each tagged with the control IDs it evidences'
 cat > policies.yaml <<'YAML'
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
@@ -813,7 +803,7 @@ kubectl apply -f policies.yaml
 kubectl get clusterpolicy -o custom-columns='NAME:.metadata.name,CONTROLS:.metadata.annotations.security\.example/controls'
 CMD
 
-echo '## step 31: two Pods that carry the baseline; the second is deliberate, an image from outside the approved registry'
+echo '## step 30: two Pods that carry the baseline; the second is deliberate, an image from outside the approved registry'
 cat > pods.yaml <<YAML
 apiVersion: v1
 kind: Pod
@@ -889,18 +879,18 @@ kubectl apply -f pods.yaml
 kubectl -n p18-11-app wait --for=condition=Ready pod/ok pod/offlist --timeout=180s
 CMD
 
-echo '## step 32: the PolicyReports, once Kyverno has written them'
+echo '## step 31: the PolicyReports, once Kyverno has written them'
 run <<'CMD'
 wait_reports
 kubectl get policyreport -n p18-11-app -o custom-columns='SCOPE:.scope.name,PASS:.summary.pass,FAIL:.summary.fail,WARN:.summary.warn,ERROR:.summary.error'
 CMD
 
-echo '## step 33: the failing result, as the report states it'
+echo '## step 32: the failing result, as the report states it'
 run <<'CMD'
 kubectl get policyreport -n p18-11-app -o json | jq -r '.items[] as $r|$r.results[]?|select(.result=="fail")|"\($r.scope.kind)/\($r.scope.name) policy=\(.policy) rule=\(.rule) result=\(.result) severity=\(.severity // "-")"'
 CMD
 
-echo '## step 34: the reports joined to the control IDs on each policy'
+echo '## step 33: the reports joined to the control IDs on each policy'
 kubectl get policyreport -n p18-11-app -o json > policyreports.json
 kubectl get clusterpolicy -o json | jq '[.items[]|select(.metadata.name|startswith("p18-11-"))|{policy:.metadata.name,controls:(.metadata.annotations["security.example/controls"]|split(" "))}]' > policy-controls.json
 jq -n --slurpfile pol policy-controls.json --slurpfile rep policyreports.json '
@@ -914,7 +904,7 @@ tick
 
 echo '## part 4: the evidence bundle'
 
-echo '## step 35: scan state by image digest, for what runs in the lab namespace'
+echo '## step 34: scan state by image digest, for what runs in the lab namespace'
 run <<'CMD'
 kubectl -n p18-11-app get pod ok -o jsonpath='{.status.containerStatuses[0].imageID}{"\n"}'
 IMG_ID=$(kubectl -n p18-11-app get pod ok -o jsonpath='{.status.containerStatuses[0].imageID}')
@@ -925,7 +915,7 @@ jq -r '[.Results[]?.Vulnerabilities[]?.Severity]|group_by(.)|map("\(.[0])=\(leng
 trivy version --format json | jq -r '.VulnerabilityDB|"vulnerability database version \(.Version), updated \(.UpdatedAt)"'
 CMD
 
-echo '## step 36: the control map, with the SOC 2 and SSDF columns, and the evidence found for each row'
+echo '## step 35: the control map, with the SOC 2 and SSDF columns, and the evidence found for each row'
 printf 'cis\ttopic\tsoc2\tssdf\tsource\tkey\n' > control-map.tsv
 cat >> control-map.tsv <<'TSV'
 1.1.1	API server manifest permissions	CC6.1	-	kube-bench	1.1.1
@@ -960,7 +950,7 @@ echo
 echo "rows with no evidence: $(awk -F'\t' '$6=="no evidence collected"' control-evidence.tsv | wc -l | tr -d ' ')"
 CMD
 
-echo '## step 37: the bundle, an index by control ID, and a checksum for every file'
+echo '## step 36: the bundle, an index by control ID, and a checksum for every file'
 mkdir -p bundle
 cp kb-results.json bundle/kube-bench-cis-1.12.json
 cp ks-cis.json bundle/kubescape-cis-1.12-nsa.json
@@ -984,7 +974,7 @@ jq -r '.controls[]|select(.soc2=="CC6.1")|"\(.cis) \(.status) \(.source)"' bundl
 (cd bundle && sha256sum -c SHA256SUMS | grep -c ': OK$' | xargs echo "files whose checksum matches:")
 CMD
 
-echo '## step 38: push the bundle by digest to a local registry, with a retention date on it'
+echo '## step 37: push the bundle by digest to a local registry, with a retention date on it'
 tar -czf evidence.tar.gz -C bundle .
 retain=$(date -u -d '+2555 days' +%F 2>/dev/null || date -u -v+2555d +%F)
 docker rm -f p18-11-registry >/dev/null 2>&1
@@ -1001,7 +991,7 @@ echo "bundle digest recorded: ${D:0:19}..."
 oras manifest fetch --plain-http "$REG/evidence/bookstore@$D" | jq -c '{artifactType, annotations, layers:[.layers[]|{mediaType,size}]}'
 CMD
 
-echo '## step 39: sign the digest with a throwaway key, and attest the index'
+echo '## step 38: sign the digest with a throwaway key, and attest the index'
 cat > signing-config.json <<'JSON'
 {
   "mediaType": "application/vnd.dev.sigstore.signingconfig.v0.2+json",
@@ -1017,12 +1007,12 @@ COSIGN_PASSWORD= cosign sign --yes --key cosign.key --signing-config=signing-con
 COSIGN_PASSWORD= cosign attest --yes --key cosign.key --signing-config=signing-config.json --type https://security.example/evidence-index/v1 --predicate bundle/index.json "$REG/evidence/bookstore@$D" 2>&1 | tail -2
 CMD
 
-echo '## step 40: what hangs off the digest: the signature and the attestation'
+echo '## step 39: what hangs off the digest: the signature and the attestation'
 run <<'CMD'
 oras discover --plain-http "$REG/evidence/bookstore@$D" | sed 's/sha256:\([0-9a-f]\{12\}\)[0-9a-f]*/sha256:\1.../g'
 CMD
 
-echo '## step 41: a bundle from an earlier period, a fixture dated in the past, and the retention sweep'
+echo '## step 40: a bundle from an earlier period, a fixture dated in the past, and the retention sweep'
 sweep() {
   local tag desc d ru st
   printf '%-12s %-20s %-12s %s\n' tag digest retain-until state
@@ -1039,7 +1029,7 @@ oras push --plain-http $REG/evidence/bookstore:2019-01-01 --artifact-type applic
 sweep
 CMD
 
-echo '## step 42: later, an auditor asks for the bundle by digest, verifies it, and reads it'
+echo '## step 41: later, an auditor asks for the bundle by digest, verifies it, and reads it'
 mkdir -p audit
 run <<'CMD'
 oras pull --plain-http -o audit "$REG/evidence/bookstore@$D" | tail -1
@@ -1050,16 +1040,16 @@ mkdir -p audit/unpacked && tar -xzf audit/evidence.tar.gz -C audit/unpacked
 (cd audit/unpacked && sha256sum -c SHA256SUMS | grep -c ': OK$' | xargs echo "files whose checksum matches:")
 CMD
 
-echo '## step 43: the auditor asks which image ran, and what its scan state was'
+echo '## step 42: the auditor asks which image ran, and what its scan state was'
 run <<'CMD'
 jq -r '.[]|select(.namespace=="p18-11-app")|"\(.namespace) \(.image|split("@")[0]) \(.imageID|split("@")[1]|.[0:19])..."' audit/unpacked/images-running.json | sort -u
 jq -r '[.Results[]?.Vulnerabilities[]?.Severity]|group_by(.)|map("\(.[0])=\(length)")|join(" ")|if .=="" then "no findings" else . end' audit/unpacked/trivy-image.json
 jq -r '"bundle generated \(.generated), vulnerability database updated \(.trivyDbUpdated)"' audit/unpacked/index.json
 jq -r '.controls[]|select(.status=="no evidence collected")|"gap: \(.topic) (SOC 2 \(.soc2), SSDF \(.ssdf))"' audit/unpacked/index.json
-jq -r '[.controls[]|select(.status|test("fail";"i"))]|group_by(.soc2)|.[]|"SOC 2 \(.[0].soc2): \(length) rows failing, \([.[].cis]|join(" "))"' audit/unpacked/index.json
+jq -r '[.controls[]|select(.status|test("fail";"i"))]|group_by(.soc2)|.[]|"SOC 2 \(.[0].soc2): failing \(length), CIS ids \([.[].cis]|join(" "))"' audit/unpacked/index.json
 CMD
 
-echo '## step 44: deliberate, one byte changed in a file of the pulled bundle, and the checksums say so'
+echo '## step 43: deliberate, one byte changed in a file of the pulled bundle, and the checksums say so'
 run <<'CMD'
 printf ' ' >> audit/unpacked/kube-bench-cis-1.12.json
 (cd audit/unpacked && sha256sum -c SHA256SUMS 2>&1 | grep -v ': OK$')
