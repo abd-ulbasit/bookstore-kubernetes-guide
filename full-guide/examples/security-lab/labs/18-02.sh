@@ -559,11 +559,6 @@ done
 run <<'CMD'
 reports
 CMD
-echo '## debug: the shape of the reports'
-kubectl get policyreports.wgpolicyk8s.io -A 2>&1 | head -20
-kubectl get policyreports.wgpolicyk8s.io -n p18-02-team-b -o json 2>&1 | jq -c '.items[] | {n:.metadata.name, scope, summary, results:[.results[]? | {policy,rule,result,message}]}' 2>&1 | head -12
-echo
-
 echo '## step 12: the team fixes legacy-batch, a one-line change from a tag to a digest'
 sed "s#image: busybox:1.36#image: $BUSYBOX#" legacy-batch.yaml > legacy-batch-fixed.yaml
 run <<'CMD'
@@ -606,14 +601,16 @@ CMD
 
 echo '## part 3: who may override the gate'
 echo '## step 16: what each identity may do'
+# can WHO WHAT...: print the answer of kubectl auth can-i for one identity.
+can() { printf '%-50s %s\n' "$1" "$(kubectl auth can-i "${@:2}" 2>/dev/null)"; }
 run <<'CMD'
-echo "team deployer, create deployments in its namespace: $(kubectl auth can-i create deployments -n p18-02-team-b --as="$DEPLOYER")"
-echo "team deployer, patch the policy:                    $(kubectl auth can-i patch "$VPOL" --as="$DEPLOYER")"
-echo "team deployer, relabel its namespace:               $(kubectl auth can-i patch namespace p18-02-team-b --as="$DEPLOYER")"
-echo "team deployer, create an exception:                 $(kubectl auth can-i create "$POLEX" -n p18-02-exceptions --as="$DEPLOYER")"
-echo "platform approver, create an exception:             $(kubectl auth can-i create "$POLEX" -n p18-02-exceptions --as="$APPROVER")"
-echo "platform approver, patch the policy:                $(kubectl auth can-i patch "$VPOL" --as="$APPROVER")"
-echo "platform approver, create deployments in team-b:    $(kubectl auth can-i create deployments -n p18-02-team-b --as="$APPROVER")"
+can "team deployer: create deployments in team-b" create deployments -n p18-02-team-b --as="$DEPLOYER"
+can "team deployer: patch the policy" patch "$VPOL" --as="$DEPLOYER"
+can "team deployer: relabel its namespace" patch namespace/p18-02-team-b --as="$DEPLOYER"
+can "team deployer: create an exception" create "$POLEX" -n p18-02-exceptions --as="$DEPLOYER"
+can "platform approver: create an exception" create "$POLEX" -n p18-02-exceptions --as="$APPROVER"
+can "platform approver: patch the policy" patch "$VPOL" --as="$APPROVER"
+can "platform approver: create deployments in team-b" create deployments -n p18-02-team-b --as="$APPROVER"
 CMD
 
 echo '## step 17: a team asks for an exception for batch-import, and its own identity cannot grant one'
@@ -642,7 +639,7 @@ spec:
       expression: "object.metadata.namespace == 'p18-02-team-b' && object.metadata.name.matches('^batch-import(-[a-z0-9]+)*$')"
 YAML
 run <<'CMD'
-kubectl --as="$DEPLOYER" apply -f exception.yaml
+kubectl --as="$DEPLOYER" create -f exception.yaml
 CMD
 
 echo '## step 18: the platform approver grants it, with a reason, an owner, an approver and a date'
@@ -700,17 +697,16 @@ run <<'CMD'
 kubectl --as="$DEPLOYER" apply -f batch-import-v2.yaml
 CMD
 
-echo '## step 22: the revoke: the approver deletes the exception, and the next change is refused'
+echo '## step 22: the revoke: the approver deletes the exception, and even a scale change is refused'
 run <<'CMD'
 kubectl --as="$APPROVER" -n p18-02-exceptions delete "$POLEX" batch-import
 CMD
-sed 's/sleep", "3600"/sleep", "3602"/' batch-import.yaml > batch-import-v3.yaml
 for i in $(seq 1 30); do
-  kubectl --as="$DEPLOYER" apply --dry-run=server -f batch-import-v3.yaml 2>&1 | grep -q 'denied' && break
+  kubectl --as="$DEPLOYER" -n p18-02-team-b patch deploy batch-import --dry-run=server --type merge -p '{"spec":{"replicas":2}}' 2>&1 | grep -q 'denied' && break
   sleep 2
 done
 run <<'CMD'
-kubectl --as="$DEPLOYER" apply -f batch-import-v3.yaml
+kubectl --as="$DEPLOYER" -n p18-02-team-b patch deploy batch-import --type merge -p '{"spec":{"replicas":2}}'
 CMD
 echo '## step 23: the running workload is untouched by the revoke'
 run <<'CMD'
@@ -752,6 +748,11 @@ req() {
   kubectl -n "$1" exec "deploy/$2" -- wget -q -T 3 -O- http://ledger.p18-02-team-a.svc.cluster.local:8080/
 }
 echo '## step 24: the threat: Pod Security and the Kyverno gate both admitted the intruder, so it reaches the ledger in team-a (deliberate: no NetworkPolicy yet)'
+run <<'CMD'
+kubectl get ns p18-02-team-b -L pod-security.kubernetes.io/enforce
+kubectl -n p18-02-team-b get pods -l app.kubernetes.io/name=intruder -o custom-columns=APP:.metadata.labels.app\.kubernetes\.io/name,PHASE:.status.phase,IMAGE:.spec.containers[0].image
+reports | grep intruder
+CMD
 for i in $(seq 1 10); do req p18-02-team-b intruder >/dev/null 2>&1 && break; sleep 3; done
 run <<'CMD'
 req p18-02-team-b intruder
