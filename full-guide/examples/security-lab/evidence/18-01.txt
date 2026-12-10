@@ -1,0 +1,230 @@
+# Runner recording for 18-devsecops-practice/01-threat-modelling-as-a-method.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48635785718 (attempt 1)
+# Commit: 6d2af3559a5bf60ae89ff3996cab216082482074
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-01.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: download the pytm release wheel and check it against the SHA-256 the release publishes
+$ python3 --version
+Python 3.14.4
+
+$ curl -sSfL -O https://github.com/OWASP/pytm/releases/download/v1.4.1/pytm-1.4.1-py3-none-any.whl
+
+$ echo "6c9b17faa2959ec96071def048512d4d025bd4a7d1c02971d660b80455fa4708  pytm-1.4.1-py3-none-any.whl" | shasum -a 256 -c
+pytm-1.4.1-py3-none-any.whl: OK
+
+## step 2: deliberate: the same check with a wrong digest, to show it can fail
+$ echo "0000000000000000000000000000000000000000000000000000000000000000  pytm-1.4.1-py3-none-any.whl" | shasum -a 256 -c; echo "exit=$?"
+pytm-1.4.1-py3-none-any.whl: FAILED
+shasum: WARNING: 1 computed checksum did NOT match
+exit=1
+
+## step 3: install from the verified file and from PyPI, in hash-checking mode
+$ python -m pip install --disable-pip-version-check -q --require-hashes --only-binary=:all: -r requirements.txt && echo "installed with --require-hashes"
+installed with --require-hashes
+
+$ python -m pip list --disable-pip-version-check --format=freeze | grep -i -E '^(pytm|cvss|pydantic|pydantic[-_]core)=='
+cvss==3.6
+pydantic==2.14.4
+pydantic_core==2.50.5
+pytm==1.4.1
+
+## part 1: a model of a new service, written from a blank page
+## step 4: run the model: its elements, flows and boundaries are the DFD
+$ python reviews.py --json reviews.json
+
+$ python dfd_report.py reviews.json
+external entity  2  Reader; Moderator
+process          3  Gateway; reviews-api; orders
+data store       1  reviews-db
+data flow        5  Post or read a review; Route /api/reviews; Insert and select reviews; Did this reader buy the book?; Hide or restore a review
+trust boundary   3  Internet; Namespace bookstore; Namespace reviews-data
+data classified: 2
+
+## step 5: the same model emits the diagram as Graphviz source, ready for dot
+$ python reviews.py --dfd | grep -c 'subgraph cluster_boundary'
+3
+
+$ python reviews.py --dfd | grep -c -e '->'
+5
+
+## step 6: STRIDE per element and per interaction, counted on this diagram
+$ python stride_report.py reviews.json
+element type     count  letters      questions
+external entity      2  S R                  4
+process              3  S T R I D E         18
+data store           1  T I D                3
+data flow            5  T I D               15
+STRIDE per element asks 40 questions of this diagram
+STRIDE per interaction visits 5 (origin, destination, flow) interactions:
+  Reader -> Gateway: Post or read a review
+  Gateway -> reviews-api: Route /api/reviews
+  reviews-api -> reviews-db: Insert and select reviews
+  reviews-api -> orders: Did this reader buy the book?
+  Moderator -> Gateway: Hide or restore a review
+
+## step 7: rank the findings by likelihood x severity; unrated ones are listed, not guessed
+$ python rank_findings.py reviews.json
+findings: 171, rated: 147, unrated: 24
+rated findings by score (likelihood 1..3 x severity 1..5): 15: 17, 12: 37, 9: 9, 8: 17, 6: 46, 5: 3, 4: 5, 3: 9, 2: 4
+top 8:
+  15  Did this reader buy the book? DS06   Data Leak
+  15  Gateway                    AC06   Using Malicious Files
+  15  Gateway                    AC17   Session Hijacking - ServerSide
+  15  Gateway                    HA01   Path Traversal
+  15  Gateway                    SC02   XSS Targeting Non-Script Elements
+  15  Hide or restore a review   DS06   Data Leak
+  15  Insert and select reviews  DS06   Data Leak
+  15  Post or read a review      DS06   Data Leak
+findings scoring 12 or more, by element:
+  16  Gateway
+  16  orders
+  16  reviews-api
+   1  Did this reader buy the book?
+   1  Hide or restore a review
+   1  Insert and select reviews
+   1  Post or read a review
+   1  Route /api/reviews
+   1  reviews-db
+
+## step 8: assert seven controls on reviews-api and run the model again
+$ cat reviews_controls.py
+api.controls.validatesInput = True
+api.controls.sanitizesInput = True
+api.controls.encodesOutput = True
+api.controls.authenticatesSource = True
+api.controls.authorizesSource = True
+api.controls.hasAccessControl = True
+api.controls.handlesResourceConsumption = True
+
+$ python reviews_controlled.py --json reviews_controlled.json
+
+$ python count_findings.py reviews.json reviews_controlled.json
+reviews.json               findings: 171, on reviews-api:  44
+reviews_controlled.json    findings: 146, on reviews-api:  19
+
+## part 2: an attack tree for "read the payment credentials"
+## step 9: the tree, the paths it holds, and the order in which controls close them
+$ python attack_tree.py
+OR  read the payment provider credentials (A3)
+  AND through the API server
+    OR  hold a credential that reaches the API
+          L1 steal an operator kubeconfig   [closed by: short-lived credentials]
+          L2 read a mounted ServiceAccount token from a compromised Pod   [closed by: automountServiceAccountToken: false]
+        L3 an RBAC rule lets the holder get that Secret   [closed by: one narrow Role per workload]
+  AND inside the payments-worker Pod
+    OR  run code in the Pod
+          L4 a compromised dependency in the image
+          L5 kubectl exec with a credential that may exec   [closed by: no pods/exec in any Role]
+        L6 the Secret is mounted in the Pod
+  AND from etcd
+    OR  reach etcd
+          L7 root on a control-plane node
+          L8 the etcd client port takes a client with no certificate   [closed by: client certificates required]
+        L9 Secrets are stored unencrypted at rest   [closed by: encryption at rest]
+  AND from the node
+        L10 escape the container to the node   [closed by: restricted Pod Security and a patched runtime]
+        L11 read the Pod's mounted Secret files on the node
+      L12 read the value from a manifest in Git   [closed by: no Secret values in Git]
+
+paths to the root with no control: 8
+  L1 AND L3
+  L10 AND L11
+  L12
+  L2 AND L3
+  L4 AND L6
+  L5 AND L6
+  L7 AND L9
+  L8 AND L9
+
+close the control that removes the most remaining paths, one at a time:
+  1. one narrow Role per workload: closes 2, 6 left
+  2. encryption at rest: closes 2, 4 left
+  3. no pods/exec in any Role: closes 1, 3 left
+  4. restricted Pod Security and a patched runtime: closes 1, 2 left
+  5. no Secret values in Git: closes 1, 1 left
+
+controls that close nothing more once those are in place (kept for depth): short-lived credentials; automountServiceAccountToken: false; client certificates required
+
+what is left once every control above is in place:
+  L4 AND L6
+
+## part 3: CVSS v4.0, base versus environmental
+## step 10: cross-check the library against FIRST, then score one flaw for two environments
+$ python score_cvss.py
+cross-check against FIRST's published examples:
+  CVE-2023-3089 base                 library 8.3  FIRST 8.3  match
+  CVE-2023-3089 base+environmental   library 8.1  FIRST 8.1  match
+  CVE-2022-41741 base                library 7.3  FIRST 7.3  match
+
+one flaw, three scores:
+   9.3 Critical CVSS-B  base only
+   8.6 High     CVSS-BE reviews-db: reachable only by reviews-api, PII, reviews not critical
+   7.3 High     CVSS-BE a lab database: no data, no one waits on it
+
+## part 4: the Bookstore model as code, diffed against THREAT-MODEL.md
+## step 11: the model and THREAT-MODEL.md agree on the assets, the CIA tags and the trust boundaries
+$ python threat-model/bookstore.py --json ../bookstore.json
+
+$ python threat-model/check_model.py THREAT-MODEL.md ../bookstore.json; echo "exit=$?"
+assets: 8 in THREAT-MODEL.md, 8 in the model, 8 with a CIA tag
+trust boundaries: 10 in THREAT-MODEL.md, 10 in the model
+model and document agree
+exit=0
+
+## step 12: deliberate: add asset A9 and boundary TB11 to the document only, as a pull request that forgot the model would
+$ awk '{print} /^\| A8 \|/ {print "| A9 | Review text and reviewer identity | Postgres in reviews-data |"} /^\| TB10 \|/ {print "| TB11 | Gateway to the reviews-api Pod | R1 |"}' THREAT-MODEL.md > ../THREAT-MODEL.drifted.md
+
+$ python threat-model/check_model.py ../THREAT-MODEL.drifted.md ../bookstore.json; echo "exit=$?"
+assets: 9 in THREAT-MODEL.md, 8 in the model, 8 with a CIA tag
+trust boundaries: 11 in THREAT-MODEL.md, 10 in the model
+DRIFT: A9 is in THREAT-MODEL.md and not in the model
+DRIFT: TB11 is only in THREAT-MODEL.md
+2 difference(s)
+exit=1
+
+## part 4b: the stale-model check, fired by a git diff
+## step 13: a change that touches no trigger file passes
+$ bash threat-model/stale_check.sh base docs; echo "exit=$?"
+no trigger fired
+exit=0
+
+## step 14: deliberate: the identity and Service change, with the model left alone
+$ bash threat-model/stale_check.sh base pr-no-model; echo "exit=$?"
+trigger fired: an entry point
+  raw-manifests/40-services.yaml
+trigger fired: an identity
+  raw-manifests/05-serviceaccounts-rbac.yaml
+STALE: a trigger fired and the model did not change
+exit=1
+
+## step 15: the same change with the model reread and the review date moved
+$ bash threat-model/stale_check.sh base with-model; echo "exit=$?"
+trigger fired: an entry point
+  raw-manifests/40-services.yaml
+trigger fired: an identity
+  raw-manifests/05-serviceaccounts-rbac.yaml
+the model changed in the same diff
+exit=0
+
+## step 16: pytm --stale_days on a fresh clone of the repository that holds the changed file
+$ python stale_demo.py --stale_days 1; echo "exit=$?"
+Checking for code 1 days older than this model.
+Model script stale_demo.py is only 1 days newer than source code file raw-manifests/05-serviceaccounts-rbac.yaml
+
+exit=0
+
+$ python -c "import os; d = abs(os.stat('stale_demo.py').st_mtime - os.stat('raw-manifests/05-serviceaccounts-rbac.yaml').st_mtime); print('the two files were written', 'within 5 seconds of each other' if d < 5 else 'more than 5 seconds apart')"
+the two files were written within 5 seconds of each other
+
+## cleanup: the temporary directory is removed on exit
+nothing was written outside it, and no cluster was used
