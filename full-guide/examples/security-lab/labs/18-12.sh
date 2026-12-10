@@ -105,7 +105,7 @@ trap cleanup EXIT
 # Seconds since the epoch with a fraction (GNU date).
 now() { date -u +%s.%N; }
 # The elapsed seconds between two now() values.
-delta() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
+delta() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.2f", b - a }'; }
 
 # The digest a registry holds for ghcr.io/<repo>:<tag>.
 ghcr_digest() {
@@ -215,16 +215,19 @@ for p in "$K8SAUDIT_REF $K8SAUDIT_DIGEST" "$JSON_REF $JSON_DIGEST"; do
   check "$1 is the pinned artifact" test "$got" = "$2"
 done
 run <<CMD
+docker pull -q "$FALCO_IMG" && docker pull -q "$FALCOCTL_IMG"
+CMD
+run <<CMD
 docker run --rm --entrypoint falco "$FALCO_IMG" --version | head -3
 CMD
 run <<CMD
-docker run --rm -v "$FA/plugins:/plugins" "$FALCOCTL_IMG" artifact install "$K8SAUDIT_REF@$K8SAUDIT_DIGEST" "$JSON_REF@$JSON_DIGEST" --plugins-dir /plugins --rulesfiles-dir /plugins/rules 2>&1 | tail -6
+docker run --rm --user 0:0 -v "$FA/plugins:/plugins" "$FALCOCTL_IMG" artifact install "$K8SAUDIT_REF@$K8SAUDIT_DIGEST" "$JSON_REF@$JSON_DIGEST" --plugins-dir /plugins --rulesfiles-dir /plugins/rules 2>&1 | tail -8
 ls "$FA/plugins"
 CMD
 if [ ! -f "$FA/plugins/libk8saudit.so" ]; then
   echo 'the digest form was not accepted; retrying with the tags, which the check above pinned'
   run <<CMD
-docker run --rm -v "$FA/plugins:/plugins" "$FALCOCTL_IMG" artifact install "$K8SAUDIT_REF" "$JSON_REF" --plugins-dir /plugins --rulesfiles-dir /plugins/rules 2>&1 | tail -6
+docker run --rm --user 0:0 -v "$FA/plugins:/plugins" "$FALCOCTL_IMG" artifact install "$K8SAUDIT_REF" "$JSON_REF" --plugins-dir /plugins --rulesfiles-dir /plugins/rules 2>&1 | tail -8
 ls "$FA/plugins"
 CMD
 fi
@@ -442,6 +445,7 @@ echo
 n_fail=$(grep -c ' FAIL$' "$FA/unit-v1.txt"); n_pass=$(grep -c ' PASS$' "$FA/unit-v1.txt")
 echo "unit test, rules v1: $n_pass passed, $n_fail failed"
 check "every audit-rule unit case passes" test "$n_fail" = 0 -a "$n_pass" = 11
+[ "$n_fail" != 0 ] && tail -5 "$FA/stderr.txt" | cut -c1-240
 
 echo '## step 7: tuning a rule, and proving the tuned rule still fires'
 # A legitimate job, builder-sync, reads Secrets in its own namespace. The change
@@ -468,6 +472,7 @@ echo
 n_fail=$(grep -c ' FAIL$' "$FA/unit-v2.txt"); n_pass=$(grep -c ' PASS$' "$FA/unit-v2.txt")
 echo "unit test, rules v2: $n_pass passed, $n_fail failed"
 check "the tuned rules pass all thirteen cases" test "$n_fail" = 0 -a "$n_pass" = 13
+[ "$n_fail" != 0 ] && tail -5 "$FA/stderr.txt" | cut -c1-240
 
 # ---------------------------------------------------------------------------
 echo
@@ -685,7 +690,7 @@ run <<CMD
 KUBECONFIG="$AUDIT_KC" HOME="$WORK/stratus-home" stratus detonate k8s.credential-access.dump-secrets 2>&1 | tail -8
 CMD
 run <<CMD
-KUBECONFIG="$AUDIT_KC" HOME="$WORK/stratus-home" stratus detonate k8s.persistence.create-admin-clusterrole 2>&1 | tail -8
+KUBECONFIG="$AUDIT_KC" HOME="$WORK/stratus-home" timeout 25 stratus detonate k8s.persistence.create-admin-clusterrole 2>&1 | tail -8
 CMD
 
 echo '## step 12: the real audit log, replayed through the rules'
@@ -693,6 +698,7 @@ docker cp "$AUDIT_CLUSTER-control-plane:/var/log/kubernetes/kube-apiserver-audit
 echo "events in the audit log: $(wc -l < "$FA/audit.log" | tr -d ' ')"
 fa_replay "$FA/rules-v2.yaml" "$FA/audit.log" > "$FA/audit-alerts.jsonl"
 echo "alerts: $(wc -l < "$FA/audit-alerts.jsonl" | tr -d ' ')"
+[ ! -s "$FA/audit-alerts.jsonl" ] && tail -5 "$FA/stderr.txt" | cut -c1-240
 run <<CMD
 jq -r '[.priority, .rule, .output_fields["ka.user.name"], (.output_fields["ka.target.name"] // .output_fields["ka.target.namespace"] // "-")] | @tsv' "$FA/audit-alerts.jsonl" | sort | uniq -c | sort -k2,2 -k1,1nr
 CMD
@@ -1230,13 +1236,13 @@ cat > "$WORK/syscall-rules.yaml" <<'YAML'
   items: [app-client]
 
 - macro: p1812_exec
-  condition: (evt.type in (execve, execveat) and evt.dir=<)
+  condition: (evt.type in (execve, execveat))
 
 - macro: p1812_open_read
   condition: (evt.type in (open, openat, openat2) and evt.is_open_read=true and fd.typechar='f' and fd.num>=0)
 
 - macro: p1812_outbound
-  condition: (evt.type=connect and evt.dir=< and (fd.typechar=4 or fd.typechar=6) and evt.rawres>=0)
+  condition: (evt.type=connect and (fd.typechar=4 or fd.typechar=6) and evt.rawres>=0)
 
 - macro: p1812_in_app
   condition: (container.id != host and k8s.ns.name in (p1812_app_namespaces))
@@ -1313,7 +1319,7 @@ json_output: true
 log_stderr: true
 YAML
 run <<CMD
-docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -V /w/rules.yaml 2>&1 | tail -5
+docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -V /w/rules.yaml 2>&1 | head -12
 CMD
 
 echo '## step 16: the charts, checked against the digests their repositories publish'
@@ -1330,7 +1336,6 @@ replicaCount: 1
 image:
   registry: docker.io
   repository: falcosecurity/falco-talon
-  tag: "TALON_TAG"
   pullPolicy: IfNotPresent
 podSecurityContext:
   runAsNonRoot: true
@@ -1423,15 +1428,22 @@ config:
       actions:
         - action: Cut egress
 YAML
-sed -i "s#TALON_TAG#$TALON_TAG#" "$WORK/talon-values.yaml"
+# The chart copies the image tag into a label, and a label cannot hold a digest,
+# so the chart installs the tag and a post-renderer adds the digest to the image.
+cat > "$BIN/talon-pin" <<SH
+#!/bin/sh
+exec sed 's#falcosecurity/falco-talon:0.3.0#falcosecurity/falco-talon:$TALON_TAG#'
+SH
+chmod +x "$BIN/talon-pin"
 run <<CMD
 cat "$WORK/talon-values.yaml"
 CMD
 if [ "$talon_chart_ok" = 1 ]; then
 have_talon=1
 run <<CMD
-helm install falco-talon "$WORK/charts/falco-talon-$TALON_CHART.tgz" --namespace p18-12-response -f "$WORK/talon-values.yaml" 2>&1 | head -12
+helm install falco-talon "$WORK/charts/falco-talon-$TALON_CHART.tgz" --namespace p18-12-response -f "$WORK/talon-values.yaml" --post-renderer "$BIN/talon-pin" 2>&1 | head -12
 kubectl rollout status deployment/falco-talon -n p18-12-response --timeout=240s
+kubectl get deployment falco-talon -n p18-12-response -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
 CMD
 fi
 
@@ -1527,25 +1539,59 @@ export:
     image:
       tag: "$EXPORT_TAG"
 YAML
+tetragon_ds_ready() { # tetragon_ds_ready TRIES: wait for the agent DaemonSet
+  local i want have
+  for i in $(seq 1 "$1"); do
+    want=$(kubectl -n p18-12-tetragon get daemonset tetragon -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null)
+    have=$(kubectl -n p18-12-tetragon get daemonset tetragon -o jsonpath='{.status.numberReady}' 2>/dev/null)
+    if [ -n "$want" ] && [ "$want" = "$have" ] && [ "$want" != 0 ]; then echo "tetragon ready on $have of $want nodes (after $((i * 5)) seconds)"; return 0; fi
+    sleep 5
+  done
+  return 1
+}
+tetragon_diag() {
+  kubectl get pods -n p18-12-tetragon --no-headers | awk '{print $1, $2, $3}'
+  kubectl get events -n p18-12-tetragon --field-selector type=Warning --no-headers 2>&1 | tail -4 | cut -c1-300
+  kubectl logs -n p18-12-tetragon ds/tetragon -c mount-bpf-fs --tail=5 2>&1 | cut -c1-200
+}
+tetragon_ok=0
 if [ "$tetragon_chart_ok" = 1 ]; then
 have_tetragon=1
+echo '# attempt 1: the chart defaults, which keep the agent unprivileged and mount bpffs from an init container'
 run <<CMD
 helm install tetragon "$WORK/charts/tetragon-$TETRAGON_CHART.tgz" --namespace p18-12-tetragon -f "$WORK/tetragon-values.yaml" 2>&1 | head -12
-kubectl rollout status daemonset/tetragon -n p18-12-tetragon --timeout=300s
-kubectl rollout status deployment/tetragon-operator -n p18-12-tetragon --timeout=300s
+CMD
+if tetragon_ds_ready 24; then
+  tetragon_ok=1
+else
+  echo 'the agent DaemonSet is not ready after 120 seconds'
+  run <<'CMD'
+tetragon_diag
+CMD
+  run <<CMD
+docker exec ${ctx#kind-}-control-plane findmnt -o TARGET,PROPAGATION /sys /sys/fs/bpf
+CMD
+  echo '# attempt 2: the agent container privileged, so that it mounts bpffs itself'
+  run <<CMD
+helm upgrade tetragon "$WORK/charts/tetragon-$TETRAGON_CHART.tgz" --namespace p18-12-tetragon -f "$WORK/tetragon-values.yaml" --set tetragon.securityContext.privileged=true 2>&1 | head -6
+CMD
+  if tetragon_ds_ready 36; then tetragon_ok=1; else
+    echo 'the agent DaemonSet is still not ready after 180 seconds'
+    run <<'CMD'
+tetragon_diag
+CMD
+  fi
+fi
+run <<'CMD'
+kubectl rollout status deployment/tetragon-operator -n p18-12-tetragon --timeout=120s
 CMD
 fi
-tetragon_ok=0
-kubectl wait --for=condition=Established crd/tracingpoliciesnamespaced.cilium.io --timeout=120s >/dev/null 2>&1 && tetragon_ok=1
+kubectl wait --for=condition=Established crd/tracingpoliciesnamespaced.cilium.io --timeout=120s >/dev/null 2>&1 || tetragon_ok=0
 check "Tetragon is running and its policy CRDs exist" test "$tetragon_ok" = 1
 run <<CMD
 kubectl get pods -n p18-12-tetragon --no-headers | awk '{print \$1, \$2, \$3}'
 kubectl get crd tracingpolicies.cilium.io tracingpoliciesnamespaced.cilium.io --no-headers | awk '{print \$1}'
 CMD
-if [ "$tetragon_ok" != 1 ]; then
-  kubectl get pods -n p18-12-tetragon 2>&1 | tail -6
-  kubectl logs -n p18-12-tetragon ds/tetragon -c tetragon --tail=15 2>&1 | cut -c1-200
-fi
 run <<CMD
 kubectl get pods -n p18-12-response --no-headers | awk '{print \$1, \$2, \$3}'
 kubectl logs -n p18-12-response deploy/falco-talon --tail=8 2>&1 | cut -c1-200
@@ -1614,6 +1660,8 @@ W="kubectl exec -n p18-12-app web --"
 atomic "a shell in the container" T1059.004 "P1812 Shell spawned in app container" web <<CMD
 $W sh -c 'id -u'
 CMD
+sleep 5
+check "no automatic isolation after the shell alone (the Talon rule is in dry run)" test "$(kubectl get networkpolicy -n p18-12-app --no-headers 2>/dev/null | wc -l | tr -d ' ')" = 0
 atomic "read the ServiceAccount token (the length is printed, not the token)" T1552.007 "P1812 Service account token read" web <<CMD
 $W cat /var/run/secrets/kubernetes.io/serviceaccount/token | wc -c
 CMD
@@ -1656,7 +1704,6 @@ check "Falco Talon cut the Pod's egress again after the miner process" test -n "
 run <<'CMD'
 kubectl delete networkpolicy web -n p18-12-app --ignore-not-found
 CMD
-check "no automatic isolation after the shell alone (the rule is in dry run)" test "$(kubectl get networkpolicy -n p18-12-app --no-headers 2>/dev/null | wc -l | tr -d ' ')" = 0
 
 echo '## step 23: the detection coverage matrix'
 falco_pull
@@ -1841,7 +1888,11 @@ echo '# the attacker has a foothold in web: discovery, the token, then a miner'
 mark attack
 run <<CMD
 $W sh -c 'id -u; ls /opt/canary > /dev/null'
+CMD
+run <<CMD
 $W cat /var/run/secrets/kubernetes.io/serviceaccount/token | wc -c
+CMD
+run <<CMD
 $W sh -c 'cp /bin/busybox /tmp/xmrig && /tmp/xmrig --url stratum+tcp://pool.example.invalid:3333'; echo exit=\$?
 CMD
 t_alert=$(wait_alert "P1812 Cryptominer process started" web "${MARK[attack]}")
@@ -1869,6 +1920,8 @@ spec:
 YAML
 run <<CMD
 kubectl apply -f "$WORK/quarantine.yaml"
+CMD
+run <<CMD
 kubectl label pod web -n p18-12-app quarantine=true
 CMD
 q_exit=0
@@ -1885,8 +1938,12 @@ cat > "$WORK/debug-custom.json" <<'JSON'
 JSON
 run <<CMD
 kubectl get pod web -n p18-12-app -o yaml > "$EV/pod.yaml"; kubectl logs web -n p18-12-app > "$EV/container.log" 2>&1; kubectl get events -n p18-12-app --sort-by=.lastTimestamp > "$EV/events.txt" 2>&1
+CMD
+run <<CMD
 timeout 120 kubectl debug web -n p18-12-app -i -q --image="$BUSYBOX" --target=app --profile=restricted --custom="$WORK/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "$EV/debug.txt" 2>&1
-cat "$EV/debug.txt" | cut -c1-120 | head -24
+CMD
+run <<CMD
+cut -c1-120 "$EV/debug.txt" | head -24
 CMD
 run <<CMD
 kubectl cp -n p18-12-app -c app web:/tmp/xmrig "$EV/xmrig" 2>&1 | tail -2; ls -l "$EV/xmrig" | awk '{print \$5, "bytes"}'
@@ -1906,8 +1963,14 @@ echo '# the cordon step is not run: a node of this cluster is the only node'
 echo '# recover: delete the Pod, remove both policies, start a clean Pod from the same manifest'
 run <<CMD
 kubectl delete pod web -n p18-12-app --wait=true --timeout=90s
+CMD
+run <<CMD
 kubectl delete networkpolicy p18-12-quarantine web -n p18-12-app --ignore-not-found
+CMD
+run <<CMD
 kubectl apply -f "$WORK/lab.yaml" 2>&1 | grep 'pod/web'
+CMD
+run <<CMD
 kubectl wait --for=condition=Ready pod/web -n p18-12-app --timeout=180s
 CMD
 r_exit=1
@@ -1941,9 +2004,17 @@ check "the drill measured a detection time" test -n "${MARK[alert]}"
 echo '## step 31: clean up'
 run <<'CMD'
 helm uninstall falco -n p18-12-falco --wait --timeout 3m
+CMD
+run <<'CMD'
 helm uninstall falco-talon -n p18-12-response --wait --timeout 3m
+CMD
+run <<'CMD'
 helm uninstall tetragon -n p18-12-tetragon --wait --timeout 3m
+CMD
+run <<'CMD'
 kubectl delete crd tracingpolicies.cilium.io tracingpoliciesnamespaced.cilium.io podinfo.cilium.io --ignore-not-found
+CMD
+run <<'CMD'
 kubectl delete namespace p18-12-falco p18-12-tetragon p18-12-response p18-12-app p18-12-guarded p18-12-naive --wait=false
 CMD
 have_falco=0; have_talon=0; have_tetragon=0
