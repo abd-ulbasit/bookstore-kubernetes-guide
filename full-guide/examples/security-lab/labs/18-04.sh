@@ -42,8 +42,8 @@ PIPAUDIT_V=2.10.1
 
 # Read a command from stdin, print it exactly as it runs, then run it.
 run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
-n=0
-step() { n=$((n + 1)); echo "## step $n: $*"; }
+STEPNO=0
+step() { STEPNO=$((STEPNO + 1)); echo "## step $STEPNO: $*"; }
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 BOOK="$REPO/full-guide/examples/bookstore"
@@ -199,6 +199,7 @@ export TRIVY_CACHE_DIR="$work/trivy-cache" TRIVY_DISABLE_TELEMETRY=true
 export npm_config_cache="$work/npm-cache" npm_config_update_notifier=false npm_config_fund=false
 export GOPATH="$work/gopath" GOCACHE="$work/gocache" GOFLAGS=-modcacherw GOTOOLCHAIN=local GOTELEMETRY=off
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 1: tools, pinned and checked'
 
 step 'download each tool at a pinned release and check its SHA-256'
@@ -219,6 +220,7 @@ run <<'CMD'
 grype db update -q; grype db status | grep -E '^(Schema|Built|Status)'
 CMD
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 2: findings to rank'
 
 step 'three SBOMs: the catalog module, the MLflow requirements, and an npm fixture with two known dependencies'
@@ -270,6 +272,7 @@ jq -s 'add' out/catalog.json out/ml-tracking.json out/node-fixture.json > findin
 jq -r '.[] | [.app, .cve, .pkg + " " + .version, .severity, (.cvss // "n/a")] | @tsv' findings.json | column -t -s "$(printf '\t')"
 CMD
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 3: ranking'
 
 step 'fetch EPSS from the FIRST API for these CVEs, and the CISA KEV catalog'
@@ -320,6 +323,7 @@ run <<'CMD'
 grype sbom:store/node-fixture.cdx.json --by-cve --sort-by risk -q
 CMD
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 4: windows'
 
 cat >sla.json <<'JSON'
@@ -387,6 +391,7 @@ jq 'map_values("'"$(daysago 1)"'")' ledger.json > ledger-fresh.json
 ./sla-check.sh ranked.json ledger-fresh.json sla.json apps.json "$today"; echo "exit=$?"
 CMD
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 5: the new-findings-only gate'
 
 cat >gate.sh <<'SH'
@@ -428,6 +433,7 @@ run <<'CMD'
 ./gate.sh new baseline.json baseline.json; echo "exit=$?"
 CMD
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 6: rescan'
 
 step 'the store: each SBOM with the date it was stored, which is when its input last changed in git'
@@ -481,6 +487,7 @@ for ref in $(cat digests.txt); do
 done
 CMD
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 7: Python, Node and Go: what to do when the fix is not a bump'
 
 step 'pip-audit on the three Bookstore ML requirement files'
@@ -500,7 +507,7 @@ run <<'CMD'
 (cd fix && npm audit 2>&1 | sed 's/@/ /g'; echo "exit=${PIPESTATUS[0]}")
 CMD
 run <<'CMD'
-(cd fix && npm explain minimist 2>&1 | sed 's/@/ /g')
+(cd fix && npm ls --package-lock-only --all minimist 2>&1 | sed 's/@/ /g')
 CMD
 
 step 'an override: force the transitive package to a fixed version, and prove it took'
@@ -528,6 +535,7 @@ NEW=v0.44.0
 (cd gocat && go mod edit -replace golang.org/x/sys=golang.org/x/sys@"$NEW" && tail -1 go.mod && go list -m golang.org/x/sys 2>&1 | grep -v downloading)
 CMD
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 8: Dependency-Track, on a kind cluster you own'
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in
@@ -881,6 +889,7 @@ CMD
 run <<'CMD'
 TEAM=$(dt GET /api/v1/team | jq -r '.[] | select(.name == "Automation") | .uuid')
 DT_KEY=$(dt PUT "/api/v1/team/$TEAM/key" | jq -r '.key')
+dt PUT "/api/v1/permission/PROJECT_CREATION_UPLOAD/team/$TEAM" | jq -r '"granted to " + .name'
 echo "team Automation: $(dt GET /api/v1/team | jq -r '.[] | select(.name == "Automation") | [.permissions[].name] | join(" ")')"
 echo "API key of ${#DT_KEY} characters"
 CMD
@@ -901,7 +910,8 @@ CMD
 step 'upload the two SBOMs with the API key, the way a pipeline would'
 run <<'CMD'
 for p in "catalog store/catalog.cdx.json" "ml-tracking store/ml-tracking.cdx.json"; do set -- $p
-  dtkey POST /api/v1/bom -F "projectName=$1" -F projectVersion=main -F autoCreate=true -F "bom=@$2" | jq -c '{token: (.token | length > 0), uploaded: true}'
+  r=$(dtkey POST /api/v1/bom -F "projectName=$1" -F projectVersion=main -F autoCreate=true -F "bom=@$2" -w ' HTTP %{http_code}')
+  echo "upload $1: HTTP ${r##* HTTP }"
 done
 for i in $(seq 1 60); do c=$(dt GET "/api/v1/project?name=catalog" | jq -r '.[0].uuid // empty'); [ -n "$c" ] && break; sleep 2; done
 dt GET /api/v1/project | jq -r '.[] | "\(.name) \(.version // "-")"'
@@ -911,8 +921,8 @@ step 'the findings, with CVSS, EPSS and KEV as Dependency-Track stores them'
 run <<'CMD'
 for pr in catalog ml-tracking; do
   U=$(dt GET "/api/v1/project/lookup?name=$pr&version=main" | jq -r '.uuid')
-  for i in $(seq 1 60); do n=$(dt GET "/api/v1/finding/project/$U" | jq 'length'); [ "$n" -gt 0 ] && break; sleep 5; done
-  echo "== $pr: $n findings"
+  for i in $(seq 1 60); do cnt=$(dt GET "/api/v1/finding/project/$U" | jq 'length' 2>/dev/null); [ "${cnt:-0}" -gt 0 ] && break; sleep 5; done
+  echo "== $pr: ${cnt:-0} findings"
   dt GET "/api/v1/finding/project/$U" | jq -r '.[] | [.component.name, .component.version, .vulnerability.vulnId, .vulnerability.severity, (.vulnerability.cvssV3BaseScore // .vulnerability.cvssV4Score // "n/a"), (.vulnerability.epssScore // "n/a"), (.vulnerability.isKev // "n/a")] | @tsv' | column -t -s "$(printf '\t')"
 done
 CMD
@@ -923,6 +933,7 @@ kubectl delete ns p18-04-dt --wait=true --timeout=180s
 CMD
 for p in $PF_PIDS; do kill "$p" >/dev/null 2>&1; done; PF_PIDS=""
 
+echo "# elapsed ${SECONDS}s"
 echo '## part 9: DefectDojo, on the same kind cluster'
 
 step 'the namespace at restricted, the secrets, a default-deny policy, PostgreSQL and Valkey'
@@ -1156,6 +1167,7 @@ metadata:
     app.kubernetes.io/part-of: defectdojo
 spec:
   replicas: 1
+  progressDeadlineSeconds: 420
   selector:
     matchLabels:
       app.kubernetes.io/name: defectdojo
@@ -1177,7 +1189,7 @@ spec:
       initContainers:
         - name: nginx-etc
           image: $DD_NGINX
-          command: ["sh", "-c", "cp -a /etc/nginx/. /nginx-etc/"]
+          command: ["sh", "-c", "cp -R /etc/nginx/. /nginx-etc/"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -1254,6 +1266,8 @@ $dd_env
               mountPath: /etc/nginx
             - name: nginx-cache
               mountPath: /var/cache/nginx
+            - name: nginx-log
+              mountPath: /var/log/nginx
             - name: media
               mountPath: /usr/share/nginx/html/media
             - name: run
@@ -1268,6 +1282,8 @@ $dd_env
         - name: nginx-etc
           emptyDir: {}
         - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-log
           emptyDir: {}
 ---
 apiVersion: v1
@@ -1288,16 +1304,15 @@ run <<'CMD'
 kubectl apply -f dd-app.yaml
 CMD
 run <<'CMD'
-kubectl -n p18-04-dd wait --for=condition=complete job/defectdojo-init --timeout=900s; waitfor p18-04-dd deploy/defectdojo 600
+kubectl -n p18-04-dd wait --for=condition=complete job/defectdojo-init --timeout=900s; waitfor p18-04-dd deploy/defectdojo 420
 CMD
-ddjob=$(kubectl -n p18-04-dd get job defectdojo-init -o jsonpath='{.status.succeeded}' 2>/dev/null)
-if [ "$ddjob" != 1 ]; then
+ddavail=$(kubectl -n p18-04-dd get deploy defectdojo -o jsonpath='{.status.availableReplicas}' 2>/dev/null)
+if [ "${ddavail:-0}" != 1 ]; then
   echo '--- diagnostics: DefectDojo did not come up'
   kubectl -n p18-04-dd get pods 2>&1 | tail -8
-  kubectl -n p18-04-dd logs job/defectdojo-init --tail=25 2>&1 | cut -c1-200
-  kubectl -n p18-04-dd logs deploy/defectdojo -c uwsgi --tail=15 2>&1 | cut -c1-200
-  kubectl -n p18-04-dd logs deploy/defectdojo -c nginx --tail=10 2>&1 | cut -c1-200
-  kubectl -n p18-04-dd get events --sort-by=.lastTimestamp 2>&1 | tail -8 | cut -c1-200
+  kubectl -n p18-04-dd logs job/defectdojo-init --tail=10 2>&1 | cut -c1-200
+  for c in nginx-etc uwsgi nginx; do echo "--- $c"; kubectl -n p18-04-dd logs deploy/defectdojo -c $c --tail=25 2>&1 | cut -c1-200; done
+  kubectl -n p18-04-dd get events --sort-by=.lastTimestamp 2>&1 | tail -12 | cut -c1-220
 fi
 
 DD_PORT=18081
