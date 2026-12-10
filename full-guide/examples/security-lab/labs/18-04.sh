@@ -1341,10 +1341,10 @@ CMD
 step 'an organization, an asset (a "product" in the API), and an owner for it'
 run <<'CMD'
 PT=$(dojo POST /api/v2/product_types/ -H 'Content-Type: application/json' -d '{"name": "Bookstore platform"}' | jq -r '.id')
-OWNER=$(dojo POST /api/v2/users/ -H 'Content-Type: application/json' -d "{\"username\": \"storefront-owner\", \"password\": \"$(openssl rand -hex 16)A1!\"}" | jq -r '.id')
+OWNER=$(dojo POST /api/v2/users/ -H 'Content-Type: application/json' -d "{\"username\": \"storefront-owner\", \"email\": \"storefront-owner$(printf '\100')example.test\", \"password\": \"$(openssl rand -hex 16)A1!\"}" | jq -rc '.id // .')
 PROD=$(dojo POST /api/v2/products/ -H 'Content-Type: application/json' -d "{\"name\": \"node-fixture\", \"description\": \"stands in for the storefront\", \"prod_type\": $PT, \"team_manager\": $OWNER, \"technical_contact\": $OWNER}" | jq -r '.id')
 ROLE=$(dojo GET /api/v2/roles/ | jq -r '.results[] | select(.name == "Owner") | .id')
-dojo POST /api/v2/product_members/ -H 'Content-Type: application/json' -d "{\"product\": $PROD, \"user\": $OWNER, \"role\": $ROLE}" | jq -c '{product, user, role}'
+dojo POST /api/v2/product_members/ -H 'Content-Type: application/json' -d "{\"product\": $PROD, \"user\": $OWNER, \"role\": $ROLE}" | jq -c 'if .id then {product, user, role} else . end'
 dojo GET "/api/v2/products/$PROD/" | jq -c '{name, prod_type, team_manager, technical_contact, sla_configuration}'
 echo "$PT $OWNER $PROD" > ids.txt
 CMD
@@ -1361,7 +1361,7 @@ import() { # SCAN_TYPE FILE TEST_TITLE [extra curl -F args]
     -F engagement_name=main -F auto_create_context=true -F "test_title=$t" -F deduplication_execution_mode=sync "$@"
 }
 run <<'CMD'
-import "Anchore Grype" out/grype-node.json grype -F "scan_date=$(daysago 40)" | jq -c '{test, statistics: .statistics.after}'
+import "Anchore Grype" out/grype-node.json grype -F "scan_date=$(daysago 40)" | jq -c '{test, imported: .statistics.after.total.total, active: .statistics.after.total.active}'
 CMD
 run <<'CMD'
 dojo GET '/api/v2/findings/?limit=50' | jq -r '.results[] | [.title, .severity, .active, .duplicate, (.epss_score // "n/a"), (.known_exploited // "n/a"), (.sla_days_remaining // "n/a")] | @tsv' | column -t -s "$(printf '\t')"
@@ -1395,7 +1395,7 @@ syft dir:fix-override -q -o cyclonedx-json=out/node-override.cdx.json
 grype sbom:out/node-override.cdx.json --by-cve -q -o json > out/grype-node-fixed.json
 echo "fixed SBOM: $(jq '.matches | length' out/grype-node-fixed.json) findings"
 TEST=$(dojo GET '/api/v2/tests/?title=grype&limit=5' | jq -r '[.results[] | select(.title == "grype")][0].id')
-dojo POST /api/v2/reimport-scan/ -F scan_type="Anchore Grype" -F "file=@out/grype-node-fixed.json" -F "test=$TEST" -F close_old_findings=true -F deduplication_execution_mode=sync | jq -c '{statistics: .statistics}'
+dojo POST /api/v2/reimport-scan/ -F scan_type="Anchore Grype" -F "file=@out/grype-node-fixed.json" -F "test=$TEST" -F close_old_findings=true -F deduplication_execution_mode=sync | jq -c '{active_before: .statistics.before.total.active, closed: .statistics.delta.closed.total.is_mitigated, active_after: .statistics.after.total.active}'
 dojo GET "/api/v2/findings/?test=$TEST&limit=50" | jq -r '.results[] | [.title, .severity, .active, .is_mitigated] | @tsv' | column -t -s "$(printf '\t')"
 CMD
 
