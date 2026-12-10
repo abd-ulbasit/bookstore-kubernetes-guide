@@ -1,0 +1,781 @@
+# Runner recording for 18-devsecops-practice/11-posture-and-compliance-as-code.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48672331897 (attempt 1)
+# Commit: 2e44e2e4ed33c321d14d04d87c80b801bae15db7
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-11.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: the tools, each at a pinned release and checked against its published SHA-256
+$ fetch https://github.com/aquasecurity/kube-bench/releases/download/v0.16.0/kube-bench_0.16.0_linux_amd64.tar.gz https://github.com/aquasecurity/kube-bench/releases/download/v0.16.0/kube-bench_0.16.0_checksums.txt 82dbc7e598740dc9344d41f8ad0b8210d57c4c00bdb2c5f1d8a69a2b98baddcf
+kube-bench_0.16.0_linux_amd64.tar.gz: OK
+kube-bench_0.16.0_linux_amd64.tar.gz: OK
+
+$ fetch https://github.com/kubescape/kubescape/releases/download/v4.0.21/kubescape_4.0.21_linux_amd64 https://github.com/kubescape/kubescape/releases/download/v4.0.21/checksums.sha256 7a997a0d46ea37f83fa33d318e615721f569f3721b36a96f7f2c0254b6570fae
+kubescape_4.0.21_linux_amd64: OK
+kubescape_4.0.21_linux_amd64: OK
+
+$ fetch https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_Linux-64bit.tar.gz https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_checksums.txt c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+trivy_0.76.1_Linux-64bit.tar.gz: OK
+trivy_0.76.1_Linux-64bit.tar.gz: OK
+
+$ fetch https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign-linux-amd64 https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign_checksums.txt 424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+cosign-linux-amd64: OK
+cosign-linux-amd64: OK
+
+$ fetch https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_checksums.txt d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+oras_1.4.0_linux_amd64.tar.gz: OK
+oras_1.4.0_linux_amd64.tar.gz: OK
+
+$ trivy --version | head -1
+Version: 0.76.1
+
+$ kubescape version | head -1
+Your current version is: v4.0.21
+
+$ cosign version | grep GitVersion
+GitVersion:    v3.1.4
+
+$ oras version | head -1
+Version:        1.4.0
+
+$ "$work/kb-node/kube-bench" version
+0.16.0
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+$ kubectl version --client -o json | jq -r '.clientVersion.gitVersion'
+v1.37.2
+
+$ kubectl get node -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}{"\n"}'
+v1.37.0
+
+# elapsed: 7s
+
+## part 1: kube-bench as a CI gate
+## step 1: kube-bench runs on the node itself: copy the binary and its profiles in
+$ docker exec "$NODE" sh -c 'command -v ps && uname -sr'
+/usr/bin/ps
+Linux 7.0.0-1020-azure
+
+$ docker exec "$NODE" rm -rf "$KB_NODE_DIR"
+
+$ docker cp kb-node "$NODE:$KB_NODE_DIR" && echo "copied to $KB_NODE_DIR on the node"
+copied to /opt/kb on the node
+
+$ docker exec "$NODE" "$KB_NODE_DIR/kube-bench" version
+0.16.0
+
+$ ls kb-node/cfg | grep -c . | xargs echo "profile directories shipped in the release:"
+profile directories shipped in the release: 49
+
+$ ls kb-node/cfg | grep 'cis-1.12'
+cis-1.12
+
+## step 2: one run with the benchmark pinned; the exit code is 10 when a check fails, and warnings do not count
+$ kb_run kb-results.json
+kube-bench exit=10
+{"total_pass":68,"total_fail":12,"total_warn":51,"total_info":0}
+
+$ jq -r '.Controls[]|"section \(.id) \(.text): pass \(.total_pass) fail \(.total_fail) warn \(.total_warn)"' kb-results.json
+section 1 Control Plane Security Configuration: pass 39 fail 10 warn 11
+section 2 Etcd Node Configuration: pass 7 fail 0 warn 0
+section 3 Control Plane Configuration: pass 0 fail 0 warn 5
+section 4 Worker Node Security Configuration: pass 17 fail 2 warn 6
+section 5 Kubernetes Policies: pass 5 fail 0 warn 29
+
+## step 3: the failing checks, by ID
+$ jq -r '.Controls[].tests[].results[]|select(.status=="FAIL")|"\(.test_number) \(.test_desc)"' kb-results.json
+1.1.12 Ensure that the etcd data directory ownership is set to etcd:etcd (Automated)
+1.2.5 Ensure that the --kubelet-certificate-authority argument is set as appropriate (Automated)
+1.2.15 Ensure that the --profiling argument is set to false (Automated)
+1.2.16 Ensure that the --audit-log-path argument is set (Automated)
+1.2.17 Ensure that the --audit-log-maxage argument is set to 30 or as appropriate (Automated)
+1.2.18 Ensure that the --audit-log-maxbackup argument is set to 10 or as appropriate (Automated)
+1.2.19 Ensure that the --audit-log-maxsize argument is set to 100 or as appropriate (Automated)
+1.2.30 Ensure that the --service-account-extend-token-expiration parameter is set to false (Automated)
+1.3.2 Ensure that the --profiling argument is set to false (Automated)
+1.4.1 Ensure that the --profiling argument is set to false (Automated)
+4.1.1 Ensure that the kubelet service file permissions are set to 600 or more restrictive (Automated)
+4.1.9 If the kubelet config.yaml configuration file is being used validate permissions set to 600 or more restrictive (Automated)
+
+## step 4: section 5 holds every policy check, and none of them is automated
+$ jq -r '.Controls[]|select(.id=="5")|.tests[].results[]|.status' kb-results.json | sort | uniq -c
+      5 PASS
+     29 WARN
+
+$ jq -r '.Controls[]|select(.id=="5")|.tests[].results[]|select(.test_number=="5.2.2")|"\(.test_number) \(.status) \(.test_desc)"' kb-results.json
+5.2.2 WARN Minimize the admission of privileged containers (Manual)
+
+$ jq -r '.Controls[]|select(.id=="5")|.tests[].results[]|select(.status=="PASS")|"\(.test_number) \(.status) \(.test_desc)"' kb-results.json
+5.1.2 PASS Minimize access to secrets (Manual)
+5.1.4 PASS Minimize access to create pods (Manual)
+5.2.3 PASS Minimize the admission of containers wishing to share the host process ID namespace (Manual)
+5.2.4 PASS Minimize the admission of containers wishing to share the host IPC namespace (Manual)
+5.2.6 PASS Minimize the admission of containers with allowPrivilegeEscalation (Manual)
+
+## step 5: the gate on that run, with the accepted failures and their dates
+$ grep -vc '^#' accepted.txt | xargs echo "accepted entries:"
+accepted entries: 12
+
+$ ./kb-gate.sh kb-results.json accepted.txt; echo "gate exit=$?"
+gate: 12 failing, 12 accepted, exit 0
+gate exit=0
+
+## step 6: store the result, named by date and benchmark, with a checksum
+$ stamp=$(date -u +%Y%m%dT%H%M%SZ)
+
+$ cp kb-results.json "results/$stamp-kube-bench-cis-1.12.json"
+
+$ (cd results && sha256sum ./*.json | tee SHA256SUMS | sed 's/^[0-9a-f]\{64\}/<sha256>/')
+<sha256>  ./20261210T232750Z-kube-bench-cis-1.12.json
+
+$ (cd results && sha256sum -c SHA256SUMS)
+./20261210T232750Z-kube-bench-cis-1.12.json: OK
+
+## step 7: deliberate drift, the API server manifest made world-writable on the node, then the gate
+$ echo "mode before: $ORIG_MODE"
+mode before: 600
+
+$ docker exec "$NODE" chmod 777 "$MANIFEST"
+
+$ kb_run kb-drift.json
+kube-bench exit=10
+{"total_pass":67,"total_fail":13,"total_warn":51,"total_info":0}
+
+$ ./kb-gate.sh kb-drift.json accepted.txt; echo "gate exit=$?"
+NEW:     1.1.1 fails and nobody accepted it
+gate: 13 failing, 12 accepted, exit 1
+gate exit=1
+
+## step 8: restore the mode, run again, and the gate is clean
+$ docker exec "$NODE" chmod "$ORIG_MODE" "$MANIFEST" && echo "mode restored: $(docker exec "$NODE" stat -c %a "$MANIFEST")"
+mode restored: 600
+
+$ ORIG_MODE=''
+
+$ kb_run kb-after.json
+kube-bench exit=10
+{"total_pass":68,"total_fail":12,"total_warn":51,"total_info":0}
+
+$ ./kb-gate.sh kb-after.json accepted.txt; echo "gate exit=$?"
+gate: 12 failing, 12 accepted, exit 0
+gate exit=0
+
+## step 9: deliberate, an accepted failure whose date has passed fails the gate
+$ ./kb-gate.sh kb-results.json accepted-lapsed.txt; echo "gate exit=$?"
+EXPIRED: 1.2.15 was accepted until 2026-11-10
+gate: 12 failing, 12 accepted, exit 1
+gate exit=1
+
+# elapsed: 35s
+
+## part 2: three scanners that read the API, set beside kube-bench
+## step 10: kubescape, rules fetched once into a local directory so the scan reads them from disk
+$ kubescape download artifacts --output art 2>&1 | tail -2
+{"level":"info","ts":"2026-12-10T23:28:11Z","msg":"Downloaded","artifact":"framework","name":"ClusterScan","path":"art/clusterscan.json"}
+{"level":"info","ts":"2026-12-10T23:28:11Z","msg":"Downloaded","attack tracks":"attack-tracks","path":"art/attack-tracks.json"}
+
+$ ls art | wc -l | xargs echo "files in art/:"
+files in art/: 20
+
+$ kubescape list frameworks 2>/dev/null | grep -E 'SOC2|NSA|cis-v1.12.0|MITRE'
+│         MITRE         │
+│          NSA          │
+│          SOC2         │
+│      cis-v1.12.0      │
+
+## step 11: kubescape scans the cluster against the NSA and CIS 1.12 frameworks; the threshold is deliberately set high
+$ kubescape scan framework nsa,cis-v1.12.0 --use-artifacts-from art --keep-local --kube-context "$ctx" --format json --format-version v2 --output ks-cis.json --compliance-threshold 95 >ks.out 2>ks.err; echo "kubescape exit=$?"
+kubescape exit=1
+
+$ grep -E 'compliance-score|below permitted' ks.out ks.err | head -3
+ks.err:Overall compliance-score (100- Excellent, 0- All failed): 37
+ks.err:Error: scan compliance-score is below permitted threshold: 36.61 (compliance-threshold: 95.00)
+
+$ jq -r '.summaryDetails.frameworks[]|"\(.name): compliance score \(.complianceScore), controls \(.controls|length)"' ks-cis.json
+NSA: compliance score 46.685574, controls 26
+cis-v1.12.0: compliance score 34.523235, controls 131
+
+$ jq -r '[.summaryDetails.controls[].status]|group_by(.)|map("\(.[0])=\(length)")|join(" ")' ks-cis.json
+failed=63 passed=38 skipped=55
+
+## step 12: the controls kubescape could not evaluate from the API alone
+$ jq -r '.summaryDetails.controls|to_entries[]|select(.value.status!="passed" and .value.status!="failed")|"\(.value.status)\t\(.key)\t\(.value.name)"' ks-cis.json | sort | head -8
+skipped C-0069  Disable anonymous access to Kubelet service
+skipped C-0070  Enforce Kubelet client TLS authentication
+skipped C-0092  CIS-1.1.1 Ensure that the API server pod specification file permissions are set to 600 or more restrictive
+skipped C-0093  CIS-1.1.2 Ensure that the API server pod specification file ownership is set to root:root
+skipped C-0094  CIS-1.1.3 Ensure that the controller manager pod specification file permissions are set to 600 or more restrictive
+skipped C-0095  CIS-1.1.4 Ensure that the controller manager pod specification file ownership is set to root:root
+skipped C-0096  CIS-1.1.5 Ensure that the scheduler pod specification file permissions are set to 600 or more restrictive
+skipped C-0097  CIS-1.1.6 Ensure that the scheduler pod specification file ownership is set to root:root
+
+$ jq -r '.summaryDetails.controls|to_entries[]|select(.value.status=="skipped")|.key' ks-cis.json | wc -l | xargs echo "skipped controls:"
+skipped controls: 55
+
+## step 13: a control is judged on a kind of object; CIS 5.2.2 reads namespaces, the NSA privileged control reads workloads
+$ jq -r '.results[]|select(.controls[]?|select(.controlID=="C-0193" and .status.status=="failed"))|.resourceID' ks-cis.json | awk -F/ '{print $(NF-1) "/" $NF}' | sort | head -5
+Namespace/default
+Namespace/kube-node-lease
+Namespace/kube-public
+Namespace/kube-system
+Namespace/local-path-storage
+
+$ jq -r '.results[]|select(.controls[]?|select(.controlID=="C-0057" and .status.status=="failed"))|.resourceID' ks-cis.json | awk -F/ '{print $(NF-2) "/" $(NF-1) "/" $NF}' | sort
+kube-system/DaemonSet/kube-proxy
+
+## step 14: trivy k8s reads the same objects against the Pod Security restricted profile, with the node collector off
+$ trivy k8s "$ctx" --disable-node-collector --skip-images --scanners misconfig --compliance k8s-pss-restricted-0.1 --report summary --format table --exit-code 1 --quiet >trivy-pss.txt 2>trivy-k8s.err; echo "trivy exit=$?"
+trivy exit=0
+
+$ head -24 trivy-pss.txt
+
+Summary Report for compliance: Kubernetes Pod Security Standards - Restricted
+┌────┬──────────┬──────────────────────────┬────────┬────────┐
+│ ID │ Severity │       Control Name       │ Status │ Issues │
+├────┼──────────┼──────────────────────────┼────────┼────────┤
+│ 1  │   HIGH   │ HostProcess              │  PASS  │   0    │
+│ 2  │   HIGH   │ Host Namespaces          │  PASS  │   0    │
+│ 3  │   HIGH   │ Privileged Containers    │  FAIL  │   1    │
+│ 4  │  MEDIUM  │ Capabilities             │  FAIL  │   2    │
+│ 5  │  MEDIUM  │ HostPath Volumes         │  FAIL  │   6    │
+│ 6  │   HIGH   │ host ports               │  FAIL  │   4    │
+│ 7  │   HIGH   │ AppArmor                 │  PASS  │   0    │
+│ 8  │  MEDIUM  │ SELinux                  │  PASS  │   0    │
+│ 9  │  MEDIUM  │ /proc Mount Type         │  PASS  │   0    │
+│ 10 │  MEDIUM  │ Seccomp                  │  FAIL  │   4    │
+│ 11 │  MEDIUM  │ Sysctls                  │  PASS  │   0    │
+│ 12 │   LOW    │ Volume Types             │  PASS  │   0    │
+│ 13 │  MEDIUM  │ Privilege Escalation     │  FAIL  │   7    │
+│ 14 │  MEDIUM  │ Running as Non-root      │  FAIL  │   8    │
+│ 15 │   LOW    │ Running as Non-root user │  PASS  │   0    │
+│ 16 │   LOW    │ Seccomp                  │  FAIL  │   4    │
+│ 17 │   LOW    │ Capabilities             │  FAIL  │   7    │
+└────┴──────────┴──────────────────────────┴────────┴────────┘
+
+## step 15: the same scan as JSON, and the controls that fail, read by a script, since the exit code above did not
+$ trivy k8s "$ctx" --disable-node-collector --skip-images --scanners misconfig --compliance k8s-pss-restricted-0.1 --report summary --format json --output trivy-pss.json --quiet 2>>trivy-k8s.err; echo "trivy exit=$?"
+trivy exit=0
+
+$ jq -c 'keys' trivy-pss.json
+["ID","SummaryControls","Title"]
+
+$ jq -r '.SummaryControls[]|select(.TotalFail>0)|"\(.ID) \(.Name) failing=\(.TotalFail)"' trivy-pss.json | head -12
+3 Privileged Containers failing=1
+4 Capabilities failing=2
+5 HostPath Volumes failing=6
+6 host ports failing=4
+10 Seccomp failing=4
+13 Privilege Escalation failing=7
+14 Running as Non-root failing=8
+16 Seccomp failing=4
+17 Capabilities failing=7
+
+## step 16: the NSA spec in detail, one control per line
+$ trivy k8s "$ctx" --disable-node-collector --skip-images --scanners misconfig --compliance k8s-nsa-1.0 --report all --format json --output trivy-nsa.json --quiet 2>>trivy-k8s.err; echo "trivy exit=$?"
+trivy exit=0
+
+$ jq -c '{ID,Title}' trivy-nsa.json
+{"ID":"k8s-nsa-1.0","Title":"National Security Agency - Kubernetes Hardening Guidance v1.0"}
+
+$ jq -r '.Results[]|select(.ID=="1.2")|.Results[]?|"\(.Target) \([.Misconfigurations[]?.ID]|unique|join(","))"' trivy-nsa.json | head -5
+DaemonSet/kube-proxy KSV-0017
+
+$ jq -r '.Results[]|"\(.ID) \(.Name) severity=\(.Severity) results=\((.Results//[])|length)"' trivy-nsa.json | head -8
+1.0 Non-root containers severity=MEDIUM results=8
+1.1 Immutable container file systems severity=LOW results=7
+1.2 Preventing privileged containers severity=HIGH results=1
+1.3 Share containers process namespaces severity=HIGH results=0
+1.4 Share host process namespaces severity=HIGH results=6
+1.5 Use the host network severity=HIGH results=0
+1.6 Run with root privileges or with root group membership severity=LOW results=0
+1.7 Restricts escalation to root privileges severity=MEDIUM results=7
+
+# elapsed: 59s
+
+## step 17: Trivy Operator, installed with the compliance scanner on, in a restricted namespace
+$ kubectl apply -f trivy-ns.yaml
+namespace/p18-11-trivy created
+
+$ chart_fetch aqua https://aquasecurity.github.io/helm-charts/ trivy-operator 0.38.1 9c1de16f159bb9e1fca820b43cd7c5b1475fa869c2ce90541db0e747e8a4c674
+trivy-operator-0.38.1.tgz: OK
+trivy-operator-0.38.1.tgz: OK
+
+$ helm upgrade --install trivy ./trivy-operator-0.38.1.tgz --namespace p18-11-trivy -f trivy-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
+NAME: trivy
+NAMESPACE: p18-11-trivy
+STATUS: deployed
+REVISION: 1
+
+$ kubectl -n p18-11-trivy get deploy
+NAME                   READY   UP-TO-DATE   AVAILABLE   AGE
+trivy-trivy-operator   1/1     1            1           14s
+
+## step 18: what the operator may read, asked of the API server
+$ SA=$(kubectl -n p18-11-trivy get sa -o name | grep operator | head -1 | cut -d/ -f2)
+
+$ for v in get list; do echo "$v secrets in every namespace: $(kubectl auth can-i $v secrets --all-namespaces --as=system:serviceaccount:p18-11-trivy:$SA)"; done
+get secrets in every namespace: yes
+list secrets in every namespace: no
+
+$ echo "create pods in kube-system: $(kubectl auth can-i create pods -n kube-system --as=system:serviceaccount:p18-11-trivy:$SA)"
+create pods in kube-system: no
+
+## step 19: the ClusterComplianceReports, once the operator has scanned the workloads
+$ wait_compliance
+config audit reports: 12, controls in the NSA report: 27
+
+$ kubectl get clustercompliancereport
+NAME                     AGE
+k8s-cis-1.23             27s
+k8s-nsa-1.0              27s
+k8s-pss-baseline-0.1     27s
+k8s-pss-restricted-0.1   27s
+
+$ kubectl get clustercompliancereport -o json | jq -r '.items[]|"\(.metadata.name): controls \((.status.summaryReport.controlCheck//[])|length), failing controls \([(.status.summaryReport.controlCheck//[])[]|select((.totalFail//0)>0)]|length), status keys \(.status|keys|join(","))"'
+k8s-cis-1.23: controls 116, failing controls 13, status keys summary,summaryReport,updateTimestamp
+k8s-nsa-1.0: controls 27, failing controls 8, status keys summary,summaryReport,updateTimestamp
+k8s-pss-baseline-0.1: controls 11, failing controls 3, status keys summary,summaryReport,updateTimestamp
+k8s-pss-restricted-0.1: controls 17, failing controls 3, status keys summary,summaryReport,updateTimestamp
+
+## step 20: one report, control by control
+$ kubectl get clustercompliancereport k8s-nsa-1.0 -o json | jq -r '.status.summaryReport.controlCheck[]|"\(.id) \(.name) severity=\(.severity) totalFail=\(.totalFail)"' | head -30
+1.0 Non-root containers severity=MEDIUM totalFail=8
+1.1 Immutable container file systems severity=LOW totalFail=7
+1.2 Preventing privileged containers severity=HIGH totalFail=1
+1.3 Share containers process namespaces severity=HIGH totalFail=0
+1.4 Share host process namespaces severity=HIGH totalFail=6
+1.5 Use the host network severity=HIGH totalFail=0
+1.6 Run with root privileges or with root group membership severity=LOW totalFail=0
+1.7 Restricts escalation to root privileges severity=MEDIUM totalFail=7
+1.8 Sets the SELinux context of the container severity=MEDIUM totalFail=0
+1.9 Restrict a container's access to resources with AppArmor severity=MEDIUM totalFail=4
+1.10 Sets the seccomp profile used to sandbox containers. severity=LOW totalFail=4
+1.11 Protecting Pod service account tokens severity=MEDIUM totalFail=0
+1.12 Namespace kube-system should not be used by users severity=MEDIUM totalFail=4
+2.0 Pod and/or namespace Selectors usage severity=MEDIUM totalFail=0
+3.0 Use CNI plugin that supports NetworkPolicy API (Manual) severity=CRITICAL totalFail=null
+4.0 Use ResourceQuota policies to limit resources severity=MEDIUM totalFail=0
+4.1 Use LimitRange policies to limit resources severity=MEDIUM totalFail=0
+5.0 Control plan disable insecure port (Manual) severity=CRITICAL totalFail=null
+5.1 Encrypt etcd communication severity=CRITICAL totalFail=0
+6.0 Ensure kube config file permission (Manual) severity=CRITICAL totalFail=null
+6.1 Check that encryption resource has been set severity=CRITICAL totalFail=0
+6.2 Check encryption provider severity=CRITICAL totalFail=0
+7.0 Make sure anonymous-auth is unset severity=CRITICAL totalFail=0
+7.1 Make sure -authorization-mode=RBAC severity=CRITICAL totalFail=0
+8.0 Audit policy is configure (Manual) severity=HIGH totalFail=null
+8.1 Audit log path is configure severity=MEDIUM totalFail=0
+8.2 Audit log aging severity=MEDIUM totalFail=0
+
+## step 21: a read-only ServiceAccount for Prowler, in a restricted namespace
+$ kubectl apply -f prowler.yaml
+namespace/p18-11-prowler created
+serviceaccount/prowler created
+clusterrole.rbac.authorization.k8s.io/p18-11-prowler-read created
+clusterrolebinding.rbac.authorization.k8s.io/p18-11-prowler-read created
+
+$ for v in get; do echo "$v secrets as prowler: $(kubectl auth can-i $v secrets --all-namespaces --as=system:serviceaccount:p18-11-prowler:prowler)"; done
+get secrets as prowler: no
+
+$ echo "list pods as prowler: $(kubectl auth can-i list pods --all-namespaces --as=system:serviceaccount:p18-11-prowler:prowler)"
+list pods as prowler: yes
+
+## step 22: Prowler runs against the CIS 1.12 framework, with a token that lasts 20 minutes
+$ timeout 900 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+  -v "$work/pw:/pw:ro" -v "$work/pw-out:/out" "$PROWLER_IMAGE" \
+  kubernetes --kubeconfig-file /pw/kubeconfig --compliance cis_1.12_kubernetes -M csv json-ocsf -o /out -b > prowler.out 2> prowler.err; echo "prowler exit=$?"
+prowler exit=3
+
+$ head -n 6 prowler.err | cut -c1-200
+
+$ tail -n 30 prowler.out
+│ kubernetes │ scheduler         │ FAIL (1)  │          0 │      0 │        1 │     0 │       0 │
+╰────────────┴───────────────────┴───────────┴────────────┴────────┴──────────┴───────┴─────────╯
+* You only see here those services that contains resources.
+
+Detailed results are in:
+ - JSON-OCSF: /out/prowler-output-kind-20261210232905.ocsf.json
+ - CSV: /out/prowler-output-kind-20261210232905.csv
+
+Compliance Status of CIS_1.12_KUBERNETES Framework:
+╭──────────────────┬───────────────────┬────────────────╮
+│ 16.05% (83) FAIL │ 83.95% (434) PASS │ 0.0% (0) MUTED │
+╰──────────────────┴───────────────────┴────────────────╯
+
+Framework CIS_1.12_KUBERNETES Results:
+╭────────────┬────────────────────────────┬───────────┬───────────┬─────────╮
+│ Provider   │ Section                    │ Level 1   │ Level 2   │   Muted │
+├────────────┼────────────────────────────┼───────────┼───────────┼─────────┤
+│ Kubernetes │ 1 Control Plane Components │ FAIL(14)  │ FAIL(2)   │       0 │
+├────────────┼────────────────────────────┼───────────┼───────────┼─────────┤
+│ Kubernetes │ 2 etcd                     │ PASS(6)   │ PASS(0)   │       0 │
+├────────────┼────────────────────────────┼───────────┼───────────┼─────────┤
+│ Kubernetes │ 4 Worker Nodes             │ FAIL(1)   │ PASS(0)   │       0 │
+├────────────┼────────────────────────────┼───────────┼───────────┼─────────┤
+│ Kubernetes │ 5 Policies                 │ FAIL(61)  │ FAIL(5)   │       0 │
+╰────────────┴────────────────────────────┴───────────┴───────────┴─────────╯
+* Only sections containing results appear.
+
+Detailed results of CIS_1.12_KUBERNETES are in:
+ - CSV: /out/compliance/prowler-output-kind-20261210232905_cis_1.12_kubernetes.csv
+
+
+## step 23: Prowler results, by CIS requirement
+$ find pw-out -type f | sed "s#^pw-out/##" | sed 's/[0-9]\{14\}/<time>/' | sort
+compliance/prowler-output-kind-<time>_cis_1.12_kubernetes.csv
+prowler-output-kind-<time>.csv
+prowler-output-kind-<time>.ocsf.json
+
+$ wc -l < pw-status.txt | xargs echo "CIS requirements Prowler reports on:"
+CIS requirements Prowler reports on: 131
+
+$ awk '{print $2}' pw-status.txt | sort | uniq -c
+     31 FAIL
+     62 MANUAL
+     38 PASS
+
+$ grep -h -o 'posture for Kubernetes v[0-9.]* - v[0-9.]*' "$PW_CSV" | sort -u
+posture for Kubernetes v1.32 - v1.34
+
+# elapsed: 99s
+
+## step 24: the same fact, privileged containers, in each tool, for kube-system
+$ echo "kube-bench 5.2.2: $(kb_status 5.2.2), prowler 5.2.2: $(pw_status 5.2.2)"
+kube-bench 5.2.2: WARN, prowler 5.2.2: FAIL
+
+$ echo "kubescape C-0057 failed resources in kube-system:"
+kubescape C-0057 failed resources in kube-system:
+
+$ jq -r '.results[]|select(.controls[]?|select(.controlID=="C-0057" and .status.status=="failed"))|.resourceID' ks-cis.json | awk -F/ '{print $(NF-2) "/" $(NF-1) "/" $NF}' | grep '^kube-system/' | sort
+kube-system/DaemonSet/kube-proxy
+
+$ echo "trivy k8s, Privileged Containers, in the NSA spec:"
+trivy k8s, Privileged Containers, in the NSA spec:
+
+$ jq -r '.Results[]|select(.ID=="1.2")|.Results[]?|.Target' trivy-nsa.json | sort
+DaemonSet/kube-proxy
+
+$ echo "trivy operator config audit, KSV017 failing, in kube-system:"
+trivy operator config audit, KSV017 failing, in kube-system:
+
+$ kubectl get configauditreports -n kube-system -o json | jq -r '.items[]|select(.report.checks[]?|select((.checkID|test("KSV-?0*17$")) and .success==false))|"\(.metadata.labels["trivy-operator.resource.kind"])/\(.metadata.labels["trivy-operator.resource.name"])"' | sort -u
+DaemonSet/kube-proxy
+
+## step 25: the same CIS sections in kube-bench, kubescape and Prowler, by section and by control
+$ cis_sections
+section  kube-bench pass/fail/warn    kubescape passed/failed/skipped    prowler pass/fail/manual
+1        39/10/11                     22/16/22                           21/16/23
+2        7/0/0                        7/0/0                              6/0/1
+3        0/0/5                        1/1/3                              0/0/5
+4        17/2/6                       0/1/24                             5/1/19
+5        5/0/29                       3/27/4                             6/14/14
+
+$ cis_table
+CIS      kube-bench  kubescape   prowler   control
+1.1.1    PASS        skipped     MANUAL    API server pod specification file permissions
+1.1.12   FAIL        skipped     MANUAL    etcd data directory ownership
+1.2.15   FAIL        failed      FAIL      API server --profiling is false
+1.2.16   FAIL        failed      FAIL      API server --audit-log-path is set
+4.1.1    FAIL        skipped     MANUAL    kubelet service file permissions
+4.1.9    FAIL        skipped     MANUAL    kubelet config file permissions
+5.1.6    WARN        failed      MANUAL    service account tokens mounted only where necessary
+5.2.2    WARN        failed      FAIL      privileged containers
+5.2.7    WARN        failed      PASS      root containers
+5.3.2    WARN        failed      MANUAL    every namespace has a NetworkPolicy
+
+## step 26: the operator CIS spec is version 1.23, and its node checks need the node collector, which is off here
+$ kubectl get clustercompliancereport k8s-cis-1.23 -o json | jq -r '.status.summaryReport.controlCheck as $c|"controls: \($c|length), with a failure count: \([$c[]|select(.totalFail!=null)]|length), without: \([$c[]|select(.totalFail==null)]|length)"'
+controls: 116, with a failure count: 108, without: 8
+
+$ kubectl get clustercompliancereport k8s-cis-1.23 -o json | jq -r '.status.summaryReport.controlCheck[]|select(.id|test("^(1.1.1|1.2.16|4.1.1|5.2.2|5.2.6)$"))|"\(.id) \(.name) totalFail=\(.totalFail)"'
+1.1.1 Ensure that the API server pod specification file permissions are set to 600 or more restrictive totalFail=0
+1.2.16 Ensure that the admission control plugin NodeRestriction is set totalFail=0
+4.1.1 Ensure that the kubelet service file permissions are set to 600 or more restrictive totalFail=0
+5.2.2 Minimize the admission of privileged containers totalFail=1
+5.2.6 Minimize the admission of containers with allowPrivilegeEscalation totalFail=7
+
+$ echo "kube-bench 4.1.1: $(kb_status 4.1.1), prowler 4.1.1: $(pw_status 4.1.1)"
+kube-bench 4.1.1: FAIL, prowler 4.1.1: MANUAL
+
+# elapsed: 100s
+
+## part 3: policy reports as retained evidence
+## step 27: Kyverno, chart checked against its published digest, images pinned by digest
+$ kubectl apply -f kyverno-ns.yaml
+namespace/p18-11-kyverno created
+
+$ chart_fetch kyverno https://kyverno.github.io/kyverno/ kyverno 3.9.2 f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+kyverno-3.9.2.tgz: OK
+kyverno-3.9.2.tgz: OK
+
+$ helm upgrade --install kyverno ./kyverno-3.9.2.tgz --namespace p18-11-kyverno -f kyverno-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
+NAME: kyverno
+NAMESPACE: p18-11-kyverno
+STATUS: deployed
+REVISION: 1
+
+$ kubectl -n p18-11-kyverno get deploy
+NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
+kyverno-admission-controller   1/1     1            1           21s
+kyverno-reports-controller     1/1     1            1           21s
+
+## step 28: the lab namespace, restricted, with default-deny
+$ kubectl apply -f app-ns.yaml
+namespace/p18-11-app created
+networkpolicy.networking.k8s.io/default-deny created
+serviceaccount/app created
+
+$ for i in $(seq 1 60); do kubectl -n p18-11-app get serviceaccount default -o name >/dev/null 2>&1 && break; sleep 1; done
+
+$ kubectl get ns p18-11-app -L pod-security.kubernetes.io/enforce
+NAME         STATUS   AGE   ENFORCE
+p18-11-app   Active   0s    restricted
+
+## step 29: four policies in Audit, each tagged with the control IDs it evidences
+$ kubectl apply -f policies.yaml
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/p18-11-no-privileged created
+clusterpolicy.kyverno.io/p18-11-run-as-non-root created
+clusterpolicy.kyverno.io/p18-11-approved-registry created
+clusterpolicy.kyverno.io/p18-11-digest-pinned created
+
+$ kubectl get clusterpolicy -o custom-columns='NAME:.metadata.name,CONTROLS:.metadata.annotations.security\.example/controls'
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+NAME                       CONTROLS
+p18-11-approved-registry   SOC2:CC6.8 SSDF:PW.4
+p18-11-digest-pinned       SOC2:CC8.1 SSDF:PS.2
+p18-11-no-privileged       CIS-1.12:5.2.2 SOC2:CC6.1 SSDF:PW.9
+p18-11-run-as-non-root     CIS-1.12:5.2.7 SOC2:CC6.1 SSDF:PW.9
+
+## step 30: two Pods that carry the baseline; the second is deliberate, an image from outside the approved registry
+$ kubectl apply -f pods.yaml
+pod/ok created
+pod/offlist created
+
+$ kubectl -n p18-11-app wait --for=condition=Ready pod/ok pod/offlist --timeout=180s
+pod/ok condition met
+pod/offlist condition met
+
+## step 31: the PolicyReports, once Kyverno has written them
+$ wait_reports
+results in the PolicyReports: 8
+
+$ kubectl get policyreport -n p18-11-app -o custom-columns='SCOPE:.scope.name,PASS:.summary.pass,FAIL:.summary.fail,WARN:.summary.warn,ERROR:.summary.error'
+SCOPE     PASS   FAIL   WARN   ERROR
+offlist   3      1      0      0
+ok        4      0      0      0
+
+## step 32: the failing result, as the report states it
+$ kubectl get policyreport -n p18-11-app -o json | jq -r '.items[] as $r|$r.results[]?|select(.result=="fail")|"\($r.scope.kind)/\($r.scope.name) policy=\(.policy) rule=\(.rule) result=\(.result) severity=\(.severity // "-")"'
+Pod/offlist policy=p18-11-approved-registry rule=approved-registry result=fail severity=high
+
+## step 33: the reports joined to the control IDs on each policy
+$ jq -r '.[]|"\(.policy)  pass=\(.pass) fail=\(.fail)  controls: \(.controls|join(" "))"' policy-evidence.json
+p18-11-approved-registry  pass=1 fail=1  controls: SOC2:CC6.8 SSDF:PW.4
+p18-11-digest-pinned  pass=2 fail=0  controls: SOC2:CC8.1 SSDF:PS.2
+p18-11-no-privileged  pass=2 fail=0  controls: CIS-1.12:5.2.2 SOC2:CC6.1 SSDF:PW.9
+p18-11-run-as-non-root  pass=2 fail=0  controls: CIS-1.12:5.2.7 SOC2:CC6.1 SSDF:PW.9
+
+# elapsed: 145s
+
+## part 4: the evidence bundle
+## step 34: scan state by image digest, for what runs in the lab namespace
+$ kubectl -n p18-11-app get pod ok -o jsonpath='{.status.containerStatuses[0].imageID}{"\n"}'
+docker.io/curlimages/curl@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+
+$ IMG_ID=$(kubectl -n p18-11-app get pod ok -o jsonpath='{.status.containerStatuses[0].imageID}')
+
+$ IMG_DIGEST=${IMG_ID#*@}
+
+$ echo "digest: $IMG_DIGEST"
+digest: sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+
+$ trivy image --quiet --scanners vuln --skip-java-db-update --image-src remote --format json --output trivy-image.json "docker.io/curlimages/curl@$IMG_DIGEST"
+
+$ jq -r '[.Results[]?.Vulnerabilities[]?.Severity]|group_by(.)|map("\(.[0])=\(length)")|join(" ")' trivy-image.json
+CRITICAL=1 HIGH=43 LOW=10 MEDIUM=29
+
+$ trivy version --format json | jq -r '.VulnerabilityDB|"vulnerability database version \(.Version), updated \(.UpdatedAt)"'
+vulnerability database version 2, updated 2026-12-10T19:09:16.908625157Z
+
+## step 35: the control map, with the SOC 2 and SSDF columns, and the evidence found for each row
+$ column -t -s "$(printf '\t')" control-evidence.tsv | cut -c1-150
+1.1.1   API server manifest permissions                   CC6.1  -     kube-bench   PASS                   kube-bench-cis-1.12.json
+1.2.16  API server audit log path                         CC7.2  -     kube-bench   FAIL                   kube-bench-cis-1.12.json
+4.1.1   kubelet service file permissions                  CC6.1  -     kube-bench   FAIL                   kube-bench-cis-1.12.json
+5.1.6   service account tokens mounted only where needed  CC6.1  PW.9  kubescape    failed                 kubescape-cis-1.12-nsa.json
+5.2.2   privileged containers                             CC6.1  PW.9  kyverno      pass                   policy-evidence.json
+5.2.2   privileged containers, second tool                CC6.1  PW.9  prowler      FAIL                   prowler-cis-1.12.csv
+5.2.7   root containers                                   CC6.1  PW.9  kyverno      pass                   policy-evidence.json
+5.3.2   every namespace has a NetworkPolicy               CC6.6  PW.9  kubescape    failed                 kubescape-cis-1.12-nsa.json
+-       third-party images from an approved registry      CC6.8  PW.4  kyverno      fail                   policy-evidence.json
+-       images pinned by digest                           CC8.1  PS.2  kyverno      pass                   policy-evidence.json
+-       image vulnerability scan state                    CC7.1  RV.1  trivy-image  83 findings            trivy-image.json
+-       change approved before merge                      CC8.1  PW.7  manual       no evidence collected  -
+
+$ echo
+
+
+$ echo "rows with no evidence: $(awk -F'\t' '$6=="no evidence collected"' control-evidence.tsv | wc -l | tr -d ' ')"
+rows with no evidence: 1
+
+## step 36: the bundle, an index by control ID, and a checksum for every file
+$ ls bundle | wc -l | xargs echo "files in the bundle:"
+files in the bundle: 15
+
+$ jq -r '"index: \(.controls|length) controls, cluster \(.cluster), kubernetes \(.kubernetes)"' bundle/index.json
+index: 12 controls, cluster kind-bookstore, kubernetes v1.37.0
+
+$ jq -r '.controls[]|select(.soc2=="CC6.1")|"\(.cis) \(.status) \(.source)"' bundle/index.json
+1.1.1 PASS kube-bench
+4.1.1 FAIL kube-bench
+5.1.6 failed kubescape
+5.2.2 pass kyverno
+5.2.2 FAIL prowler
+5.2.7 pass kyverno
+
+$ (cd bundle && sha256sum -c SHA256SUMS | grep -c ': OK$' | xargs echo "files whose checksum matches:")
+files whose checksum matches: 14
+
+## step 37: push the bundle by digest to a local registry, with a retention date on it
+$ oras push --plain-http localhost:5000/evidence/bookstore:$(date -u +%Y-%m-%d) --artifact-type application/vnd.example.evidence.bundle.v1+json   --annotation "security.example/retain-until=2033-12-08" --annotation "security.example/cluster=kind-bookstore"   evidence.tar.gz:application/gzip 2>&1 | grep -E 'Pushed|Digest'
+Pushed [registry] localhost:5000/evidence/bookstore:2026-12-10
+Digest: sha256:ece1f2c5354c283f1a3a9ce1a682facc40649486216fc4247e66fb7c1099a18d
+
+$ echo "bundle digest recorded: ${D:0:19}..."
+bundle digest recorded: sha256:ece1f2c5354c...
+
+$ oras manifest fetch --plain-http "$REG/evidence/bookstore@$D" | jq -c '{artifactType, annotations, layers:[.layers[]|{mediaType,size}]}'
+{"artifactType":"application/vnd.example.evidence.bundle.v1+json","annotations":{"org.opencontainers.image.created":"2026-12-10T23:30:14Z","security.example/cluster":"kind-bookstore","security.example/retain-until":"2033-12-08"},"layers":[{"mediaType":"application/gzip","size":217508}]}
+
+## step 38: sign the digest with a throwaway key, and attest the index
+$ COSIGN_PASSWORD= cosign generate-key-pair
+Private key written to cosign.key
+Public key written to cosign.pub
+
+$ COSIGN_PASSWORD= cosign sign --yes --key cosign.key --signing-config=signing-config.json "$REG/evidence/bookstore@$D" 2>&1 | tail -2
+Signing artifact...
+Pushing signature to: localhost:5000/evidence/bookstore
+
+$ COSIGN_PASSWORD= cosign attest --yes --key cosign.key --signing-config=signing-config.json --type https://security.example/evidence-index/v1 --predicate bundle/index.json "$REG/evidence/bookstore@$D" 2>&1 | tail -2
+Using payload from: bundle/index.json
+Signing artifact...
+
+## step 39: what hangs off the digest: the signature and the attestation
+$ oras discover --plain-http "$REG/evidence/bookstore@$D" | sed 's/sha256:\([0-9a-f]\{12\}\)[0-9a-f]*/sha256:\1.../g'
+localhost:5000/evidence/bookstore@sha256:ece1f2c5354c...
+└── application/vnd.dev.sigstore.bundle.v0.3+json
+    ├── sha256:5a34cd08d02d...
+    │   └── [annotations]
+    │       ├── dev.sigstore.bundle.content: dsse-envelope
+    │       ├── dev.sigstore.bundle.predicateType: https://sigstore.dev/cosign/sign/v1
+    │       └── org.opencontainers.image.created: "2026-12-10T23:30:15Z"
+    └── sha256:f528b9a83ec6...
+        └── [annotations]
+            ├── dev.sigstore.bundle.predicateType: https://security.example/evidence-index/v1
+            ├── org.opencontainers.image.created: "2026-12-10T23:30:15Z"
+            └── dev.sigstore.bundle.content: dsse-envelope
+
+## step 40: a bundle from an earlier period, a fixture dated in the past, and the retention sweep
+$ oras push --plain-http localhost:5000/evidence/bookstore:2019-01-01 --artifact-type application/vnd.example.evidence.bundle.v1+json --annotation "security.example/retain-until=2019-02-01" evidence.tar.gz:application/gzip 2>&1 | grep Pushed
+Pushed [registry] localhost:5000/evidence/bookstore:2019-01-01
+
+$ sweep
+tag          digest               retain-until state
+2019-01-01   sha256:6c61667b382e... 2019-02-01   past retention, candidate for removal
+2026-12-10   sha256:ece1f2c5354c... 2033-12-08   hold
+
+## step 41: later, an auditor asks for the bundle by digest, verifies it, and reads it
+$ oras pull --plain-http -o audit "$REG/evidence/bookstore@$D" | tail -1
+Digest: sha256:ece1f2c5354c283f1a3a9ce1a682facc40649486216fc4247e66fb7c1099a18d
+
+$ cosign verify --key cosign.pub --insecure-ignore-tlog "$REG/evidence/bookstore@$D" >verify.json 2>verify.err; echo "cosign verify exit=$?"
+cosign verify exit=0
+
+$ jq -r '.[0].critical.image."docker-manifest-digest"|.[0:19]' verify.json
+sha256:ece1f2c5354c
+
+$ cosign verify-attestation --key cosign.pub --insecure-ignore-tlog --type https://security.example/evidence-index/v1 "$REG/evidence/bookstore@$D" 2>/dev/null | jq -r '.payload' | base64 --decode | jq -r '.predicateType'
+https://security.example/evidence-index/v1
+
+$ mkdir -p audit/unpacked && tar -xzf audit/evidence.tar.gz -C audit/unpacked
+
+$ (cd audit/unpacked && sha256sum -c SHA256SUMS | grep -c ': OK$' | xargs echo "files whose checksum matches:")
+files whose checksum matches: 14
+
+## step 42: the auditor asks which image ran, and what its scan state was
+$ jq -r '.[]|select(.namespace=="p18-11-app")|"\(.namespace) \(.image|split("@")[0]) \(.imageID|split("@")[1]|.[0:19])..."' audit/unpacked/images-running.json | sort -u
+p18-11-app sha256:370bbf807caa020e727500e6b766909ea247ea1b93d2823d0ebb142af498af79 sha256:58adaa4e8dca...
+p18-11-app sha256:cd073f4c5f6a8e9dc6f3125ba00cf60819cae95c1ec84a1f146ee4a9cf9e803f sha256:278fb9dbcca9...
+
+$ jq -r '[.Results[]?.Vulnerabilities[]?.Severity]|group_by(.)|map("\(.[0])=\(length)")|join(" ")|if .=="" then "no findings" else . end' audit/unpacked/trivy-image.json
+CRITICAL=1 HIGH=43 LOW=10 MEDIUM=29
+
+$ jq -r '"bundle generated \(.generated), vulnerability database updated \(.trivyDbUpdated)"' audit/unpacked/index.json
+bundle generated 2026-12-10T23:30:04Z, vulnerability database updated 2026-12-10T19:09:16.908625157Z
+
+$ jq -r '.controls[]|select(.status=="no evidence collected")|"gap: \(.topic) (SOC 2 \(.soc2), SSDF \(.ssdf))"' audit/unpacked/index.json
+gap: change approved before merge (SOC 2 CC8.1, SSDF PW.7)
+
+$ jq -r '[.controls[]|select(.status|test("fail";"i"))]|group_by(.soc2)|.[]|"SOC 2 \(.[0].soc2): failing \(length), CIS ids \([.[].cis]|join(" "))"' audit/unpacked/index.json
+SOC 2 CC6.1: failing 3, CIS ids 4.1.1 5.1.6 5.2.2
+SOC 2 CC6.6: failing 1, CIS ids 5.3.2
+SOC 2 CC6.8: failing 1, CIS ids -
+SOC 2 CC7.2: failing 1, CIS ids 1.2.16
+
+## step 43: deliberate, one byte changed in a file of the pulled bundle, and the checksums say so
+$ printf ' ' >> audit/unpacked/kube-bench-cis-1.12.json
+
+$ (cd audit/unpacked && sha256sum -c SHA256SUMS 2>&1 | grep -v ': OK$')
+./kube-bench-cis-1.12.json: FAILED
+sha256sum: WARNING: 1 computed checksum did NOT match
+
+# elapsed: 162s
+
+## lab complete
+## cleanup: everything this run created
+$ kubectl delete clusterpolicy p18-11-no-privileged p18-11-run-as-non-root p18-11-approved-registry p18-11-digest-pinned --ignore-not-found --wait=false
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io "p18-11-no-privileged" deleted
+clusterpolicy.kyverno.io "p18-11-run-as-non-root" deleted
+clusterpolicy.kyverno.io "p18-11-approved-registry" deleted
+clusterpolicy.kyverno.io "p18-11-digest-pinned" deleted
+
+$ kubectl delete pod ok offlist -n p18-11-app --ignore-not-found --wait=false
+pod "ok" deleted from p18-11-app namespace
+pod "offlist" deleted from p18-11-app namespace
+
+$ kubectl delete clusterrolebinding p18-11-prowler-read --ignore-not-found
+clusterrolebinding.rbac.authorization.k8s.io "p18-11-prowler-read" deleted
+
+$ kubectl delete clusterrole p18-11-prowler-read --ignore-not-found
+clusterrole.rbac.authorization.k8s.io "p18-11-prowler-read" deleted
+
+$ helm uninstall kyverno -n p18-11-kyverno --wait --timeout 3m
+These resources were kept due to the resource policy:
+[ConfigMap] kyverno
+
+release "kyverno" uninstalled
+
+$ helm uninstall trivy -n p18-11-trivy --wait --timeout 3m
+release "trivy" uninstalled
+
+$ docker rm -f p18-11-registry
+p18-11-registry
+
+## cleanup: what is left
+$ wait_gone
+custom resource definitions left: 0
+p18-11 namespaces left: 0
+containers left: 0
+
