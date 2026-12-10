@@ -642,6 +642,19 @@ case "$ctx" in
   kind-*) ;;
   *) echo "part 2 refused: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
 esac
+# Refuse before anything is created. The teardown deletes the CRDs, webhook
+# configurations and ClusterRoles of Kyverno and kube-prometheus-stack by name,
+# so a cluster that already has either installed must not reach it.
+found=$( { kubectl get crd -o name 2>/dev/null | grep -E 'kyverno\.io|wgpolicyk8s\.io|monitoring\.coreos\.com'
+           kubectl get clusterrole,clusterrolebinding -o name 2>/dev/null | grep -E '/(kps-|kyverno)'
+           kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -E 'kyverno|kps-admission'
+         } | head -5 )
+if [ -n "$found" ]; then
+  echo "part 2 refused: this cluster already has Kyverno or Prometheus Operator objects, for example:" >&2
+  echo "$found" >&2
+  echo "the lab deletes the CRDs of both charts when it ends. Use a fresh kind cluster." >&2
+  exit 2
+fi
 have_cluster=1
 echo '## step 5: namespaces, Kyverno, kube-prometheus-stack, a Pushgateway, the rules and the dashboard'
 echo '## step 5a: no p18-03 namespace from an earlier run is left'
