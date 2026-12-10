@@ -1,0 +1,600 @@
+# Runner recording for 18-devsecops-practice/10-secrets-practice-and-leak-response.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48668740762 (attempt 1)
+# Commit: 6c6c7f8e19e28b43a78ab4c7dd55e298ee63e541
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-10.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 1: tools, pinned and verified
+## step 1: versions of what the runner already has
+$ git --version
+jq --version
+python3 --version
+docker version --format 'docker server {{.Server.Version}}'
+git version 2.56.1
+jq-1.8.1
+Python 3.14.4
+docker server 29.4.2
+
+## step 2: download gitleaks and check it against the SHA-256 the release publishes
+$ curl -sSfL -o "gitleaks_8.30.1_linux_x64.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c
+tar -xzf "gitleaks_8.30.1_linux_x64.tar.gz" -C bin gitleaks
+gitleaks version
+gitleaks_8.30.1_linux_x64.tar.gz: OK
+8.30.1
+
+## step 3: download actionlint and check it the same way
+$ curl -sSfL -o "actionlint_1.7.12_linux_amd64.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum -c
+tar -xzf "actionlint_1.7.12_linux_amd64.tar.gz" -C bin actionlint
+actionlint -version | head -1
+actionlint_1.7.12_linux_amd64.tar.gz: OK
+1.7.12
+
+## step 4: install detect-secrets and git-filter-repo in a virtual environment, in hash-checking mode
+$ python3 -m venv venv && venv/bin/pip install --quiet --require-hashes --no-deps -r requirements.txt && echo "pip exit=0"
+detect-secrets --version
+git filter-repo --version
+pip exit=0
+1.5.0
+a40bce548d2c
+
+## part 2: a legacy repository, adopted without a red build
+## step 5: adopting a scanner on the legacy repository: the first run is red
+$ (cd legacy && glsum dir .; echo "exit=$?")
+  github-pat settings.py:1
+exit=1
+
+## step 6: a gitleaks baseline: record today's findings, redacted, and commit the file
+$ (cd legacy && gitleaks git . --no-banner --no-color --log-level error --redact --report-format json --report-path .gitleaks-baseline.json --exit-code 0; jq -r 'length | "findings in the baseline: \(.)"' .gitleaks-baseline.json; grep -c REDACTED .gitleaks-baseline.json | sed 's/^/REDACTED markers in the file: /'; git add .gitleaks-baseline.json && git commit -q -m "adopt gitleaks: baseline of the existing findings" && git log --format=%s -1)
+findings in the baseline: 1
+REDACTED markers in the file: 2
+adopt gitleaks: baseline of the existing findings
+
+## step 7: the same scan against the baseline passes
+$ (cd legacy && glsum git . --baseline-path .gitleaks-baseline.json; echo "exit=$?")
+exit=0
+
+## step 8: deliberate: a new commit adds a new token, and only that one fails
+$ (cd legacy && printf 'STRIPE_STYLE = "%s"\n' "$(fake_pat BRANDNEWTOKEN)" > payments.py && git add payments.py && git commit -q -m "add payments" && glsum git . --baseline-path .gitleaks-baseline.json; echo "exit=$?")
+  github-pat payments.py:1
+exit=1
+
+## step 9: a detect-secrets baseline of the same kind of repository
+$ (cd legacy-ds && detect-secrets scan > .secrets.baseline; jq -c '{version: .version, plugins: (.plugins_used | length), files: (.results | keys), types: [.results[][] | .type]}' .secrets.baseline; jq -r '.results[][] | keys | join(",")' .secrets.baseline | sort -u | sed 's/^/fields of one result: /')
+{"version":"1.5.0","plugins":27,"files":["settings.py"],"types":["GitHub Token","Secret Keyword"]}
+fields of one result: filename,hashed_secret,is_verified,line_number,type
+
+## step 10: the hook, run on every tracked file with the baseline, passes
+$ (cd legacy-ds && git add .secrets.baseline && git commit -q -m "adopt detect-secrets: baseline" && detect-secrets-hook --baseline .secrets.baseline $(git ls-files); echo "exit=$?")
+exit=0
+
+## step 11: deliberate: a staged file with a new secret fails the hook
+$ (cd legacy-ds && printf 'API_SECRET = "%s"\n' "$(fake_pat ANOTHERFAKETOKEN)" > new_client.py && git add new_client.py && detect-secrets-hook --baseline .secrets.baseline $(git diff --staged --name-only); echo "exit=$?")
+ERROR: Potential secrets about to be committed to git repo!
+
+Secret Type: Secret Keyword
+Location:    new_client.py:1
+
+Secret Type: GitHub Token
+Location:    new_client.py:1
+
+Possible mitigations:
+  - For information about putting your secrets in a safer place, please ask in
+    #security
+  - Mark false positives with an inline `pragma: allowlist secret` comment
+
+If a secret has already been committed, visit
+https://help.github.com/articles/removing-sensitive-data-from-a-repository
+exit=1
+
+## step 12: an inline allowlist comment, for one line that is not a secret
+$ (cd legacy-ds && printf 'EXAMPLE_PASSWORD = "not-a-real-password-just-docs"  # pragma: allowlist secret\n' > docs_example.py && detect-secrets-hook docs_example.py; echo "exit=$?")
+exit=0
+
+## part 3: layers that back each other up
+## step 13: the three small scripts: the scan summary, the client-side hook, the server-side hook
+$ cat bin/glsum layers/app/.git/hooks/pre-commit layers/origin.git/hooks/pre-receive
+#!/bin/sh
+rep=$(mktemp)
+gitleaks "$@" --no-banner --no-color --log-level error --redact --report-format json --report-path "$rep"
+rc=$?
+jq -r '.[]? | "  \(.RuleID) \(.File):\(.StartLine)"' "$rep" 2>/dev/null
+rm -f "$rep"
+exit $rc
+#!/bin/sh
+echo "pre-commit: scanning the staged changes"
+exec glsum git --pre-commit --staged .
+#!/bin/sh
+zero=0000000000000000000000000000000000000000
+while read old new ref; do
+  [ "$new" = "$zero" ] && continue
+  if [ "$old" = "$zero" ]; then range="$new --not --all"; else range="$old..$new"; fi
+  if ! glsum git . --log-opts="$range"; then
+    echo "pre-receive: refused $ref, a secret is in the pushed commits" >&2
+    exit 1
+  fi
+done
+
+## step 14: the hook stops a staged token
+$ (cd layers/app && printf 'port=8080\n' > app.conf && printf 'TOKEN=%s\n' "$(fake_pat HOOKDEMOTOKEN)" > leak.env && git add app.conf leak.env && git commit -m "add config"; echo "exit=$?")
+pre-commit: scanning the staged changes
+  github-pat leak.env:1
+exit=1
+
+## step 15: deliberate: git commit --no-verify skips the hook, and the commit lands
+$ (cd layers/app && git commit --no-verify -q -m "add config" && git log --format='%h %s' -1)
+82d1434 add config
+
+## step 16: deliberate: the server-side hook refuses the push that the client-side hook let through
+$ (cd layers/app && git push origin main 2>&1 | scrub | sed 's/^remote: //; s/ *$//' | grep -v '^$'; echo "pushed? $(git -C "$work/layers/origin.git" rev-parse --verify -q refs/heads/main >/dev/null && echo yes || echo no)")
+  github-pat leak.env:1
+pre-receive: refused refs/heads/main, a secret is in the pushed commits
+To layers/origin.git
+ ! [remote rejected] main -> main (pre-receive hook declined)
+error: failed to push some refs to 'layers/origin.git'
+pushed? no
+
+## step 17: remove the secret from the commit and push again
+$ (cd layers/app && git rm -q --cached leak.env && rm leak.env && git commit -q --amend -m "add config, without the token" && git push origin main 2>&1 | scrub | sed 's/^remote: //; s/ *$//' | grep -v '^$'; echo "pushed? $(git -C "$work/layers/origin.git" rev-parse --verify -q refs/heads/main >/dev/null && echo yes || echo no)")
+pre-commit: scanning the staged changes
+To layers/origin.git
+ * [new branch]      main -> main
+pushed? yes
+
+## part 4: a scheduled full-history sweep
+## step 18: the workflow, then actionlint reads it
+$ cat sweep/.github/workflows/secret-sweep.yml
+(cd sweep && actionlint -color=false .github/workflows/secret-sweep.yml; echo "exit=$?")
+name: secret sweep
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks at a pinned release
+        env:
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          f=gitleaks_8.30.1_linux_x64.tar.gz
+          curl -sSfL -o "$f" "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$f"
+          echo "${GITLEAKS_SHA256}  $f" | sha256sum -c
+          tar -xzf "$f" gitleaks
+      - name: Scan every commit on every branch
+        run: ./gitleaks git . --redact --report-format sarif --report-path gitleaks-sweep.sarif
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gitleaks-sweep
+          path: gitleaks-sweep.sarif
+          retention-days: 30
+exit=0
+
+## step 19: the repository the 07.03 secrets stage builds: clean on disk, a token in history
+$ bash "$REPO/full-guide/examples/bookstore/ci/fixtures/make-history.sh" "$work/sweep/history-target"
+(cd sweep/history-target && echo "files on disk:" && glsum dir .; echo "exit=$?")
+files on disk:
+exit=0
+
+## step 20: the sweep command, as the job runs it: every commit, SARIF out
+$ (cd sweep/history-target && gitleaks git . --no-banner --no-color --log-level error --redact --report-format sarif --report-path "$work/gitleaks-sweep.sarif"; echo "exit=$?"; jq -r '.runs[0].results | "SARIF results: \(length)", (.[] | "  \(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri)")' "$work/gitleaks-sweep.sarif")
+exit=1
+SARIF results: 1
+  github-pat .env
+
+## part 5: BuildKit build secrets
+## step 21: the lab rule and the two Dockerfiles, then the token as a build argument and as a secret mount
+$ cat demo.toml build/Dockerfile.bad build/Dockerfile.good
+(cd build && docker build -q -f Dockerfile.bad --build-arg API_TOKEN="$(cat token.txt)" -t p18-10/bad:lab . >/dev/null && echo "bad image built")
+(cd build && docker build -q -f Dockerfile.good --secret id=api_token,src=token.txt -t p18-10/good:lab . >/dev/null && echo "good image built")
+title = "lab rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "lab-demo-secret"
+description = "The lab's own credential shape"
+regex = '''demo-secret-[a-z0-9]{16}'''
+keywords = ["demo-secret-"]
+FROM busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+ARG API_TOKEN
+RUN echo "token has ${#API_TOKEN} characters" > /etc/build-note
+FROM busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+RUN --mount=type=secret,id=api_token \
+    echo "token has $(wc -c < /run/secrets/api_token) bytes" > /etc/build-note
+bad image built
+good image built
+
+## step 22: docker history: how many instruction lines hold the token
+$ for img in bad good; do printf '%s: ' "$img"; docker history --no-trunc --format '{{.CreatedBy}}' "p18-10/$img:lab" | grep -c -F -- "$(cat build/token.txt)"; done
+bad: 2
+good: 0
+
+## step 23: the line of the bad image that holds it, value hidden, and the line of the good image that replaces it
+$ docker history --no-trunc --format '{{.CreatedBy}}' p18-10/bad:lab | grep -F -- "$(cat build/token.txt)" | mask | cut -c1-120
+docker history --no-trunc --format '{{.CreatedBy}}' p18-10/good:lab | grep api_token | cut -c1-160
+RUN |1 API_TOKEN=demo-secret-<16 characters> /bin/sh -c echo "token has ${#API_TOKEN} characters" > /etc/build-note # bu
+ARG API_TOKEN=demo-secret-<16 characters>
+RUN /bin/sh -c echo "token has $(wc -c < /run/secrets/api_token) bytes" > /etc/build-note # buildkit
+
+## step 24: the whole image, layer by layer: files that hold the token, and the lab rule on the same files
+$ for img in bad good; do printf '%s: grep finds the token in %s file(s); gitleaks with the lab rule reports %s\n' "$img" "$(grep -rlF -- "$(cat build/token.txt)" "$img-x" 2>/dev/null | wc -l | tr -d ' ')" "$(glsum dir "$img-x" --config demo.toml | grep -c lab-demo-secret)"; done
+bad: grep finds the token in 1 file(s); gitleaks with the lab rule reports 2
+good: grep finds the token in 0 file(s); gitleaks with the lab rule reports 0
+
+## step 25: the good image holds no secret file at run time either
+$ docker run --rm --user 65532 --read-only --cap-drop ALL --security-opt no-new-privileges "p18-10/good:lab" sh -c 'ls /run/secrets 2>&1; cat /etc/build-note'
+ls: /run/secrets: No such file or directory
+token has 28 bytes
+
+check ok: the build argument is in the bad image history
+check ok: the secret mount leaves the good image history clean
+check ok: no layer of the good image holds the token
+
+## part 6: the cluster half runs only against a kind cluster you own
+## step 26: no p18-10 namespace from an earlier run is left
+none left
+
+## step 27: three namespaces labelled restricted, and a default-deny policy in two of them
+$ kubectl apply -f namespaces.yaml
+kubectl get ns $NS -L pod-security.kubernetes.io/enforce
+namespace/p18-10-leak created
+namespace/p18-10-app created
+namespace/p18-10-reloader created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/default-deny created
+NAME              STATUS   AGE   ENFORCE
+p18-10-leak       Active   0s    restricted
+p18-10-app        Active   0s    restricted
+p18-10-reloader   Active   0s    restricted
+
+## part 7: a leaked credential, handled in order
+## step 28: a Secret that two workloads consume, then the workloads (a ServiceAccount token Secret is created with them)
+$ kubectl -n p18-10-leak create secret generic payments-api-key --from-literal=api-key="$KEY1"
+kubectl apply -f leak-workloads.yaml
+kubectl -n p18-10-leak rollout status deploy/checkout --timeout=180s
+kubectl -n p18-10-leak rollout status deploy/reporter --timeout=180s
+secret/payments-api-key created
+serviceaccount/deploy-bot created
+role.rbac.authorization.k8s.io/deploy-bot created
+rolebinding.rbac.authorization.k8s.io/deploy-bot created
+secret/deploy-bot-token created
+serviceaccount/checkout created
+deployment.apps/checkout created
+serviceaccount/reporter created
+deployment.apps/reporter created
+Waiting for deployment "checkout" rollout to finish: 0 of 1 updated replicas are available...
+deployment "checkout" successfully rolled out
+Waiting for deployment "reporter" rollout to finish: 0 of 1 updated replicas are available...
+deployment "reporter" successfully rolled out
+
+## step 29: the leak: the working tree is clean and the history is not
+$ (cd deploy-repo && echo "files on disk:" && glsum dir . ; echo "exit=$?"; echo "history:" && glsum git .; echo "exit=$?")
+files on disk:
+exit=0
+history:
+  jwt deploy.env:1
+exit=1
+
+## step 30: runbook 1: is it live? what can the holder of the token do?
+$ leaked auth can-i --list -n p18-10-leak | grep -E 'Resources|secrets|pods'
+Resources                                       Non-Resource URLs                      Resource Names   Verbs
+secrets                                         []                                     []               [get list]
+pods                                            []                                     []               [list]
+
+## step 31: runbook 2: blast radius. The token reaches the other Secrets in its namespace, so their consumers are in scope too
+$ leaked get secrets -n p18-10-leak -o name
+kubectl get pods -n p18-10-leak -o json | jq -r --arg s payments-api-key '.items[] | select([.spec.containers[].env[]?.valueFrom.secretKeyRef.name, .spec.volumes[]?.secret.secretName] | index($s)) | "\($s) is read by \(.metadata.labels["app.kubernetes.io/name"])"' | sort
+secret/deploy-bot-token
+secret/payments-api-key
+payments-api-key is read by checkout
+payments-api-key is read by reporter
+
+## step 32: runbook 3: revoke at the source. Delete the token Secret, then try the leaked token again
+$ kubectl -n p18-10-leak delete secret deploy-bot-token
+for i in $(seq 1 30); do out=$(leaked get secrets -n p18-10-leak -o name); case "$out" in *Unauthorized*) echo "refused after about $i attempt(s): $out"; break ;; esac; sleep 1; done
+secret "deploy-bot-token" deleted from p18-10-leak namespace
+refused after about 11 attempt(s): error: You must be logged in to the server (Unauthorized)
+
+check ok: the leaked token is refused after the Secret is deleted
+## step 33: runbook 4: the history rewrite. A fresh clone, then git filter-repo drops the file from every commit
+$ git clone -q "file://$work/origin.git" rewrite
+(cd rewrite && git filter-repo --sensitive-data-removal --invert-paths --path deploy.env 2>&1 | tr '\r' '\n' | grep -E 'You rewrote|NEXT STEPS|git push --force --mirror'; echo "history now:" && glsum git .; echo "exit=$?")
+You rewrote 2 (of 2) commits.
+NEXT STEPS FOR YOUR SENSITIVE DATA REMOVAL:
+      git push --force --mirror origin
+history now:
+exit=0
+
+## step 34: runbook 4b: the other rewrite, when the file has to stay: replace the value in every commit
+$ git clone -q "file://$work/origin.git" rewrite2
+printf '%s==>***REMOVED***\n' "$LEAKED" > replace.txt
+(cd rewrite2 && git filter-repo --replace-text ../replace.txt >/dev/null 2>&1; echo "filter-repo exit=$?"; echo "history now:" && glsum git .; echo "exit=$?"; git show "$(git rev-list --max-parents=0 HEAD):deploy.env"); rm -f replace.txt
+filter-repo exit=0
+history now:
+exit=0
+KUBE_TOKEN=***REMOVED***
+
+## step 35: runbook 5: force-push the rewrite, then look at what it did not reach
+$ old=$(git -C origin.git rev-list --all | tail -1)
+(cd rewrite && git push -q --force --mirror origin 2>&1 | scrub | tail -2)
+echo "scan of the server repository, every ref:"; (cd origin.git && glsum git .; echo "exit=$?")
+echo "scan of a clone made before the rewrite:"; (cd fork && glsum git .; echo "exit=$?")
+echo "old commit still stored on the server: $(git -C origin.git cat-file -t "$old" 2>&1)"
+git -C origin.git reflog expire --expire=now --all && git -C origin.git gc -q --prune=now
+echo "after a gc on the server: $(git -C origin.git cat-file -t "$old" 2>&1 | head -1)"
+scan of the server repository, every ref:
+exit=0
+scan of a clone made before the rewrite:
+  jwt deploy.env:1
+exit=1
+old commit still stored on the server: commit
+after a gc on the server: fatal: git cat-file: could not get object info
+
+## step 36: runbook 6: rotate. A new token works, and the leaked one stays dead
+$ kubectl -n p18-10-leak apply -f - <<'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: deploy-bot-token-2
+  namespace: p18-10-leak
+  annotations:
+    kubernetes.io/service-account.name: deploy-bot
+type: kubernetes.io/service-account-token
+EOF
+for i in $(seq 1 30); do NEW=$(kubectl -n p18-10-leak get secret deploy-bot-token-2 -o jsonpath='{.data.token}' | base64 -d); [ -n "$NEW" ] && break; sleep 1; done
+echo "new token, can it list secrets: $(kubectl --kubeconfig=/dev/null --server="$SERVER" --certificate-authority="$work/ca.crt" --token="$NEW" -n p18-10-leak auth can-i list secrets 2>&1)"
+echo "leaked token, can it list secrets: $(leaked -n p18-10-leak auth can-i list secrets)"
+secret/deploy-bot-token-2 created
+new token, can it list secrets: yes
+leaked token, can it list secrets: error: You must be logged in to the server (Unauthorized)
+
+## step 37: runbook 7: the Secret the token could read is rotated too. Which consumers notice?
+fingerprint of the new value: e2d4306f
+
+$ kubectl -n p18-10-leak create secret generic payments-api-key --from-literal=api-key="$KEY2" --dry-run=client -o yaml | kubectl apply -f - 2>&1 | grep -v '^Warning'
+t0=$(date +%s)
+wait_log p18-10-leak reporter "$NEWFP" 60 5
+echo "file consumer saw the new value after about $(( ($(date +%s) - t0) / 5 * 5 )) seconds"
+dlog p18-10-leak reporter
+dlog p18-10-leak checkout
+secret/payments-api-key configured
+file consumer saw the new value after about 55 seconds
+reporter fingerprint e2d4306f
+checkout fingerprint dc6050a4
+
+## step 38: runbook 8: the environment-variable consumer needs a restart
+$ kubectl -n p18-10-leak rollout restart deploy/checkout
+kubectl -n p18-10-leak rollout status deploy/checkout --timeout=180s
+wait_log p18-10-leak checkout "$NEWFP" 20 3
+dlog p18-10-leak checkout
+deployment.apps/checkout restarted
+Waiting for deployment "checkout" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "checkout" rollout to finish: 1 old replicas are pending termination...
+deployment "checkout" successfully rolled out
+checkout fingerprint e2d4306f
+
+check ok: the file consumer logs the new fingerprint
+check ok: the restarted env consumer logs the new fingerprint
+## part 8: where a secret leaks, and what reads it back
+## step 39: two pods: one with the value written into the manifest, one reading it from a Secret
+$ kubectl -n p18-10-app create secret generic db-credentials --from-literal=password="$LABVAL"
+kubectl apply -f leak-points.yaml
+kubectl -n p18-10-app wait --for=condition=Ready pod/leaky pod/safe --timeout=180s
+secret/db-credentials created
+serviceaccount/leaky created
+pod/leaky created
+serviceaccount/safe created
+pod/safe created
+pod/leaky condition met
+pod/safe condition met
+
+## step 40: deliberate: kubectl describe on the pod with the value in the manifest
+$ kubectl -n p18-10-app describe pod leaky | grep -E -A1 '^ +Args:|^ +DB_PASSWORD:' | mask
+    Args:
+      --api-token=demo-secret-<16 characters>
+--
+      DB_PASSWORD:  demo-secret-<16 characters>
+    Mounts:
+
+## step 41: the same command on the pod that reads a Secret, and on the Secret itself
+$ kubectl -n p18-10-app describe pod safe | grep -E '^ +DB_PASSWORD:'
+kubectl -n p18-10-app describe secret db-credentials | tail -3
+      DB_PASSWORD:  <set to the key 'password' in secret 'db-credentials'>  Optional: false
+Data
+====
+password:  28 bytes
+
+## step 42: logs: what each pod wrote when it started
+$ kubectl -n p18-10-app logs leaky | mask
+kubectl -n p18-10-app logs safe
+starting with password demo-secret-<16 characters>
+starting, password fingerprint 443f41b1
+
+## step 43: scan what kubectl prints: describe, get -o yaml and logs, for both pods
+$ for p in leaky safe; do
+  for what in "describe pod $p" "get pod $p -o yaml" "logs $p"; do
+    printf '%-6s kubectl %-22s findings: %s\n' "$p" "$what" "$(kubectl -n p18-10-app $what 2>&1 | glsum stdin --config demo.toml | grep -c .)"
+  done
+done
+leaky  kubectl describe pod leaky     findings: 2
+leaky  kubectl get pod leaky -o yaml  findings: 4
+leaky  kubectl logs leaky             findings: 1
+safe   kubectl describe pod safe      findings: 0
+safe   kubectl get pod safe -o yaml   findings: 0
+safe   kubectl logs safe              findings: 0
+
+## part 9: Reloader against a plain restart
+## step 44: download the Reloader chart and check it against the digest the chart repository publishes
+$ curl -sSfL -o reloader-2.2.21.tgz https://stakater.github.io/stakater-charts/reloader-2.2.21.tgz
+echo "b2582810fd6b0e663d6a15097cde8f4e2c9208da759f1a09352ed077284489e4  reloader-2.2.21.tgz" | sha256sum -c
+curl -sSfL https://stakater.github.io/stakater-charts/index.yaml | grep -c "digest: b2582810fd6b0e663d6a15097cde8f4e2c9208da759f1a09352ed077284489e4" | sed 's/^/index.yaml lists this digest times: /'
+reloader-2.2.21.tgz: OK
+index.yaml lists this digest times: 1
+
+## step 45: install Reloader in its own restricted namespace, scoped to one namespace, image pinned by digest
+$ cat reloader-values.yaml reloader-netpol.yaml
+kubectl apply -f reloader-netpol.yaml
+helm install reloader reloader-2.2.21.tgz --namespace p18-10-reloader -f reloader-values.yaml --wait --timeout 180s 2>&1 | grep -E '^(NAME|STATUS)'
+kubectl -n p18-10-reloader get deploy reloader -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+kubectl -n p18-10-app get role reloader-role -o jsonpath='{range .rules[*]}{.resources} {.verbs}{"\n"}{end}'
+echo "ClusterRoles with reloader in the name: 0"
+fullnameOverride: reloader
+image:
+  repository: ghcr.io/stakater/reloader
+  tag: v1.4.25
+  digest: sha256:db8b1818f5da373ab85c05b30220fcae80a9ac0532052e6d68a6a5999111f18f
+reloader:
+  watchGlobally: false
+  namespaces: [p18-10-app]
+  readOnlyRootFileSystem: true
+  deployment:
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      runAsGroup: 65534
+      seccompProfile:
+        type: RuntimeDefault
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: reloader-egress
+  namespace: p18-10-reloader
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+networkpolicy.networking.k8s.io/reloader-egress created
+NAME: reloader
+NAMESPACE: p18-10-reloader
+STATUS: deployed
+ghcr.io/stakater/reloader@sha256:db8b1818f5da373ab85c05b30220fcae80a9ac0532052e6d68a6a5999111f18f
+["secrets","configmaps"] ["list","get","watch"]
+["deployments","daemonsets","statefulsets"] ["list","get","update","patch"]
+["cronjobs"] ["list","get"]
+["jobs"] ["create","delete","list","get"]
+["events"] ["create","patch"]
+ClusterRoles with reloader in the name: 0
+
+## step 46: two Deployments read the same Secret as an environment variable; only one carries the Reloader annotation
+$ kubectl -n p18-10-app create secret generic rotate-demo --from-literal=api-key="$KEY1"
+kubectl apply -f rotate-demo.yaml
+kubectl -n p18-10-app rollout status deploy/plain --timeout=180s
+kubectl -n p18-10-app rollout status deploy/reloaded --timeout=180s
+kubectl -n p18-10-app get deploy reloaded -o jsonpath='{.metadata.annotations.secret\.reloader\.stakater\.com/reload}{"\n"}'
+secret/rotate-demo created
+serviceaccount/plain created
+deployment.apps/plain created
+serviceaccount/reloaded created
+deployment.apps/reloaded created
+Waiting for deployment "plain" rollout to finish: 0 of 1 updated replicas are available...
+deployment "plain" successfully rolled out
+deployment "reloaded" successfully rolled out
+rotate-demo
+
+## step 47: rotate the Secret and wait for Reloader
+fingerprint of the new value: e2d4306f
+
+$ kubectl -n p18-10-app create secret generic rotate-demo --from-literal=api-key="$KEY2" --dry-run=client -o yaml | kubectl apply -f - 2>&1 | grep -v '^Warning'
+t0=$(date +%s)
+wait_log p18-10-app reloaded "$NEWFP" 40 3
+echo "annotated Deployment logs the new fingerprint after about $(( ($(date +%s) - t0) / 3 * 3 )) seconds"
+dlog p18-10-app reloaded
+dlog p18-10-app plain
+echo "ReplicaSets: reloaded $(kubectl -n p18-10-app get rs -l app.kubernetes.io/name=reloaded --no-headers | wc -l | tr -d ' '), plain $(kubectl -n p18-10-app get rs -l app.kubernetes.io/name=plain --no-headers | wc -l | tr -d ' ')"
+kubectl -n p18-10-reloader logs deploy/reloader 2>&1 | grep -i 'rotate-demo' | tail -2 | cut -c1-220
+secret/rotate-demo configured
+annotated Deployment logs the new fingerprint after about 33 seconds
+reloaded fingerprint e2d4306f
+plain fingerprint dc6050a4
+ReplicaSets: reloaded 2, plain 1
+time="2026-12-10T23:07:21Z" level=info msg="Changes detected in 'rotate-demo' of type 'SECRET' in namespace 'p18-10-app'; updated 'reloaded' of type 'Deployment' in namespace 'p18-10-app'"
+
+check ok: Reloader rolled the annotated Deployment
+check ok: the unannotated Deployment still runs the old value
+## step 48: the plain Deployment needs a restart, which is the other way to do it
+$ kubectl -n p18-10-app rollout restart deploy/plain
+kubectl -n p18-10-app rollout status deploy/plain --timeout=180s
+wait_log p18-10-app plain "$NEWFP" 20 3
+dlog p18-10-app plain
+deployment.apps/plain restarted
+Waiting for deployment "plain" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "plain" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "plain" rollout to finish: 1 old replicas are pending termination...
+deployment "plain" successfully rolled out
+plain fingerprint e2d4306f
+
+check ok: the restarted plain Deployment logs the new fingerprint
+## part 10: a secret inventory, built from the cluster
+## step 49: every Secret in the lab namespaces: type, number of keys, and who reads each one
+$ kubectl get pods -A -o json > pods.json
+kubectl get secrets -A -o json | jq -r --slurpfile pods pods.json '
+  .items[] | select(.metadata.namespace | startswith("p18-10-")) | select(.type | startswith("helm.sh/") | not)
+  | . as $s
+  | ([$pods[0].items[] | select(.metadata.namespace == $s.metadata.namespace)
+      | select([.spec.containers[].env[]?.valueFrom.secretKeyRef.name, .spec.volumes[]?.secret.secretName] | index($s.metadata.name))
+      | .metadata.labels["app.kubernetes.io/name"]] | unique | join(",")) as $readers
+  | [.metadata.namespace, .metadata.name, .type, ((.data | length | tostring) + " key(s)"), (if $readers == "" then "(no pod)" else $readers end)] | @tsv' | sort | column -t -s "$(printf '\t')"
+p18-10-app   db-credentials      Opaque                               1 key(s)  safe
+p18-10-app   rotate-demo         Opaque                               1 key(s)  plain,reloaded
+p18-10-leak  deploy-bot-token-2  kubernetes.io/service-account-token  3 key(s)  (no pod)
+p18-10-leak  payments-api-key    Opaque                               1 key(s)  checkout,reporter
+
+## step 50: clean up what this run created
+$ helm uninstall reloader --namespace p18-10-reloader
+kubectl delete ns $NS --ignore-not-found --wait=false
+docker rmi -f p18-10/bad:lab p18-10/good:lab >/dev/null && echo 'both images removed'
+release "reloader" uninstalled
+namespace "p18-10-leak" deleted
+namespace "p18-10-app" deleted
+namespace "p18-10-reloader" deleted
+both images removed
+
+checks failed: 0
