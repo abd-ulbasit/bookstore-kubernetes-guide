@@ -381,8 +381,8 @@ case "$ctx" in
   kind-*) ;;
   *) echo "part 2 refused: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
 esac
-if kubectl get crd -o name 2>/dev/null | grep -q 'kyverno\.io'; then
-  echo "part 2 refused: Kyverno is already installed on this cluster" >&2; exit 2
+if kubectl get crd -o name 2>/dev/null | grep -qE 'kyverno\.io|wgpolicyk8s\.io|openreports'; then
+  echo "part 2 refused: Kyverno or a policy-report CRD is already on this cluster" >&2; exit 2
 fi
 have_cluster=1
 
