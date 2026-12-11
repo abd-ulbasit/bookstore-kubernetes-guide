@@ -182,3 +182,43 @@ paths = [
 ]
 regexTarget = "line"
 regexes = ['''POSTGRES_PASSWORD: AgC4I2Lv3yG/uJ1zbfCnpu0fX/vtTEWR7zUe1yn43Ds0P8Lin''']
+
+[[allowlists]]
+description = """07.01 vets third-party charts. Its lab pins the SHA-256 of \
+cert-manager's published cosign public key (CM_COSIGN_KEY_SHA), and the \
+script, transcript and chapter print the fingerprints of two published PGP \
+public keys (Argo Helm's, listed in the argo-helm README, and \
+cert-manager's keyring) and the digest of cert-manager's public \
+startupapicheck image. All are public identifiers; none authenticates \
+anything. Pinned to the rule, the three files and the exact line shapes."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/examples/security-lab/labs/07-01-verify\.sh$''',
+  '''^full-guide/examples/security-lab/evidence/07-01\.txt$''',
+  '''^full-guide/07-delivery/01-packaging-helm\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^CM_COSIGN_KEY_SHA=62151ffda7bb5350367480750ff1cb75d53f0f83baca524044e5274aa83b63a6$''',
+  '''(?m)^key fingerprint: 2B8F22F57260EFA67BE1C5824B11F800CD9D2252$''',
+  '''(?m)^Using Key With Fingerprint: (2B8F22F57260EFA67BE1C5824B11F800CD9D2252|1020CF3C033D4F35BAE1C19E1226061C665DF13E)$''',
+  '''(?m)^cert-manager-startupapicheck sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1$''',
+]
+
+[[allowlists]]
+description = """18.07 waits for its lab Deployments with `kubectl wait \
+--for=condition=Available`, and generic-api-key reads the flag value as a \
+key. It is a kubectl flag in the lab script, its transcript and the chapter. \
+Pinned to the rule, the three files and the one exact line."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/examples/security-lab/labs/18-07\.sh$''',
+  '''^full-guide/examples/security-lab/evidence/18-07\.txt$''',
+  '''^full-guide/18-devsecops-practice/07-api-security-and-dast\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^(\$ )?kubectl -n p18-07-api wait --for=condition=Available deployment --all --timeout=240s$''',
+]
