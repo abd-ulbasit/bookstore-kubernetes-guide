@@ -374,7 +374,7 @@ spec:
 YAML
 run <<'CMD'
 kubectl create namespace p05-02-oldver
-kubectl label namespace p05-02-oldver pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.18 pod-security.kubernetes.io/audit=privileged pod-security.kubernetes.io/warn=privileged
+kubectl label namespace p05-02-oldver pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.18 pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=v1.18 pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=v1.18
 CMD
 run <<'CMD'
 kubectl apply --dry-run=server -n p05-02-oldver -f semi-pod.yaml

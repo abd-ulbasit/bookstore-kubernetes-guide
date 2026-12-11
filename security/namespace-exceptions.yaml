@@ -223,6 +223,18 @@ exceptions:
     chapter: 05-security/02-pod-security.md
     expires: 2027-10-31
 
+  - namespace: p05-02-legacy
+    level: baseline
+    reason: >-
+      The Part 05 Pod Security migration lab starts a namespace at baseline
+      with a Deployment that sets no securityContext, to show a migration to
+      restricted in the order warn and audit, dry run, fix, enforce. Baseline
+      admits those workloads, and restricted does not. The lab raises the
+      namespace to restricted before it deletes it.
+    upstream: https://kubernetes.io/docs/tasks/configure-pod-container/migrate-from-psp/
+    chapter: 05-security/02-pod-security.md
+    expires: 2027-10-31
+
   - namespace: kernel-attack
     level: privileged
     reason: >-
