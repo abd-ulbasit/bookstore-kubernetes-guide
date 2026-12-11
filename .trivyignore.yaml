@@ -179,7 +179,7 @@ misconfigurations:
   - id: KSV-0001
     paths:
       - full-guide/08-day-2-operations/03-troubleshooting-playbook.md
-    statement: "node-problem-detector needs privileged: true to open /dev/kmsg, which the chapter's probe Pods show on the lab's kernel, and the upstream deployment manifest sets it (chapter 08.03, section on node-problem-detector). Accepted for the one DaemonSet in the registered namespace p08-03-npd."
+    statement: "node-problem-detector does not set allowPrivilegeEscalation: false, because a privileged container cannot drop it, and the chapter's probe Pods show on the lab's kernel that it needs privileged: true to open /dev/kmsg. The upstream deployment manifest sets privileged too (chapter 08.03, section on node-problem-detector). Accepted for the one DaemonSet in the registered namespace p08-03-npd."
     expired_at: 2027-06-30
   - id: KSV-0003
     paths:
