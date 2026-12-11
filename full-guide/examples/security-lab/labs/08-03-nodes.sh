@@ -17,7 +17,7 @@
 # that the kubectl context starts with kind-. In that cluster it creates two
 # namespaces: p08-03-nodes, labelled restricted, for the test Deployments, and
 # p08-03-npd, for NPD, which is labelled privileged for enforce and restricted
-# for audit and warn (the reasons are in step 11c). It deletes the cluster at
+# for audit and warn (the reasons are in steps 11e and 11f). It deletes the cluster at
 # the end. A kind node is a container on the machine that runs kind, so
 # stopping a kubelet means `docker exec` into that container. Nothing here
 # reaches a cloud account.
@@ -27,9 +27,13 @@
 # and the same Pod Security default as examples/security-lab/kind/, and the
 # workflow's own cluster stays idle.
 #
-# A kind caveat that the transcript shows. All kind nodes share the kernel of
+# Two kind caveats that the transcript shows. All kind nodes share the kernel of
 # the machine that runs them, so a line written to /dev/kmsg on one node is in
-# the kernel log of every node, and NPD on each of them reports it.
+# the kernel log of every node, and NPD on each of them reports it. And a
+# three-node cluster can exhaust the host's inotify instance limit (a kind
+# known issue), which breaks a kubelet restart. Step 11b raises the limit, for
+# the whole host until it reboots, only when it is below kind's recommended
+# value, through a short privileged busybox container.
 #
 # Tools. kind and kubectl are downloaded here at a pinned release and checked
 # against the SHA-256 published beside it. Third-party images are pinned by
@@ -335,7 +339,7 @@ echo '## step 11f: deliberate: what the node allows a Pod to read of its kernel 
 run <<'CMD'
 W1=$CLUSTER-worker
 echo "dmesg_restrict on the node: $(docker exec "$W1" cat /proc/sys/kernel/dmesg_restrict)"
-docker exec "$W1" ls -l /dev/kmsg | cut -c1-24
+docker exec "$W1" stat -c '%n %A %U:%G' /dev/kmsg
 CMD
 run <<'CMD'
 kubectl apply -f npd-rbac.yaml
@@ -349,8 +353,7 @@ run <<'CMD'
 for p in a b c; do
   echo "probe-$p: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.spec.containers[0].securityContext}')"
   echo "  phase: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.status.phase}')"
-  kubectl logs probe-$p -n "$NPDNS" | grep -m1 'Failed to start problem daemon' | rev | cut -c1-110 | rev | sed 's/^/  /'
-  kubectl logs probe-$p -n "$NPDNS" | tail -n 1 | sed -E 's/^[IEWF][0-9]+ [0-9:.]+ +[0-9]+ /  /' | cut -c1-110
+  echo "  log: $(kubectl logs probe-$p -n "$NPDNS" | grep -m1 -oE 'failed to create kmsg parser: .*|Problem detector started')"
 done
 CMD
 kubectl delete pod probe-a probe-b probe-c -n "$NPDNS" --wait=true >/dev/null 2>&1
