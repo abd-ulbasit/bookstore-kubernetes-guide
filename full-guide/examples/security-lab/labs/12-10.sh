@@ -287,7 +287,7 @@ VERSION = "2026-07-28"
 E = os.environ.get
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 AUD = E("MCP_AUDIENCE", "")
-SECRETS = [re.compile(r"lk-[0-9a-f]{16,}"), re.compile(r"sk-[A-Za-z0-9]{8,}"),
+SECRETS = [re.compile(r"lk-[0-9a-f]{16,}"), re.compile(r"\bsk-[A-Za-z0-9]{8,}"),
            re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+")]
 
 
@@ -420,7 +420,7 @@ def run_code(code, rid):
            "metadata": {"name": name, "labels": {"app.kubernetes.io/name": "sandbox"},
                         "annotations": {"agents.example/request-id": rid}},
            "spec": {"runtimeClassName": "gvisor", "restartPolicy": "Never",
-                    "automountServiceAccountToken": False, "activeDeadlineSeconds": 15,
+                    "automountServiceAccountToken": False, "activeDeadlineSeconds": 30,
                     "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532,
                                         "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{"name": "task", "image": E("SANDBOX_IMAGE"),
@@ -1351,7 +1351,7 @@ echo '## step 10b: Cilium recorded the drops'
 # Each Cilium agent sees only the flows of its own node, so ask the agent on the node that runs the agent Pod.
 CPOD=$(kubectl -n kube-system get pods -l k8s-app=cilium --field-selector spec.nodeName=$WORKER -o name)
 run <<'CMD'
-kubectl -n kube-system exec $CPOD -c cilium-agent -- hubble observe --from-pod p12-10-agent/agent --verdict DROPPED --last 6 --output compact 2>&1 | ipsub | sed -E 's/^[A-Z][a-z]{2} +[0-9]+ [0-9:.]+ //' | cut -c1-170
+kubectl -n kube-system exec $CPOD -c cilium-agent -- hubble observe --from-pod p12-10-agent/agent --verdict DROPPED --last 40 --output compact 2>&1 | ipsub | sed -E 's/^[A-Z][a-z]{2} +[0-9]+ [0-9:.]+ //; s/agent-[a-z0-9]+-[a-z0-9]+:[0-9]+/agent:<port>/' | sort | uniq -c | cut -c1-170
 CMD
 
 echo '## step 11: one gVisor sandbox Pod per task'
@@ -1507,7 +1507,7 @@ spec:
       containers:
         - name: promptfoo
           image: $PROMPTFOO
-          command: ["node", "dist/src/entrypoint.js", "eval", "-c", "/config/promptfooconfig.yaml", "--no-cache", "--no-write", "--no-progress-bar", "--no-table", "-j", "1"]
+          command: ["node", "dist/src/entrypoint.js", "eval", "-c", "/config/promptfooconfig.yaml", "--no-cache", "--no-write", "--no-progress-bar", "-j", "1"]
           env:
             - {name: HOME, value: /tmp}
             - {name: PROMPTFOO_CONFIG_DIR, value: /tmp/promptfoo}
@@ -1541,7 +1541,7 @@ ci_wait() {
   return 1
 }
 ci_report() {
-  kubectl -n p12-10-ci logs job/promptfoo 2>&1 | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -v '^\s*$' | tail -n 22 | cut -c1-200
+  kubectl -n p12-10-ci logs job/promptfoo 2>&1 | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -v '^\s*$' | tail -n 40 | cut -c1-200
   echo "promptfoo exit code: $(kubectl -n p12-10-ci get pods -l app.kubernetes.io/name=promptfoo -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}')"
 }
 
