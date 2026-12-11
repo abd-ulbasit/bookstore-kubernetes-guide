@@ -158,3 +158,315 @@ namespace "p11-04-mesh" deleted
 $ kubectl get namespace p11-04-mesh; true
 Error from server (NotFound): namespaces "p11-04-mesh" not found
 
+# Step 9a to 9h, recorded later by running examples/security-lab/labs/11-04-svid.sh
+# on a GitHub Actions runner (the lab host was full, so the harness sent this heavy
+# lab to the generic job of lab-on-runner.yml). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48894125079 (attempt 1)
+# It installs Istio ambient 1.32.1, reads one workload SVID, and probes the
+# NetworkPolicy with a Pod that is not the client. The script exited 0. This
+# replaces an earlier recording of steps 9a to 9h, made on the lab host before the
+# script carried the reason for the privileged label in a comment.
+# Commit: the harness ran HEAD 2e482b1 plus uncommitted changes (the lab script and
+# the chapter), as a temporary commit f1a739a18135c5f74eb36e020fcd094dbcd18d16 on a
+# lab-tmp branch that the harness deletes.
+# Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node image
+# pinned by digest in examples/security-lab/kind), kubectl v1.37.2, Helm v3.22.1
+# (not used by this script). Node runtime: containerd://2.3.4.
+# Runner: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2.
+# Tools: istioctl 1.32.1 (checked against the published SHA-256). The Istio and test
+# images are pinned by digest in the script.
+# Istio ambient was installed with istioctl, not Helm, so its pinned release is
+# 1.32.1 and the chapter's Helm steps are at 1.30.7.
+# Paths of the runner's checkout and temporary directory are written as <repo> and
+# <tmp>. Terminal colour codes are removed, and tabs become spaces. Nothing else is
+# edited.
+## step 9a: istioctl at the pinned release, checked against the published SHA-256
+$ mkdir -p "$work/dl" "$work/bin"
+curl -fsSL -o "$work/dl/istioctl.tar.gz" "$REL/istioctl-$ISTIO_VERSION-linux-amd64.tar.gz"
+curl -fsSL -o "$work/dl/istioctl.tar.gz.sha256" "$REL/istioctl-$ISTIO_VERSION-linux-amd64.tar.gz.sha256"
+echo "published: $(cut -d' ' -f1 "$work/dl/istioctl.tar.gz.sha256")"
+echo "pinned:    $ISTIOCTL_SHA256"
+echo "$ISTIOCTL_SHA256  $work/dl/istioctl.tar.gz" | sha256sum -c -
+published: a658dc3b11cfcf765f4c7511a4be6783330825d19c16c2d518cdba6d7d9575ad
+pinned:    a658dc3b11cfcf765f4c7511a4be6783330825d19c16c2d518cdba6d7d9575ad
+/tmp/tmp.ghanCRL6WN/dl/istioctl.tar.gz: OK
+
+$ tar -xzf "$work/dl/istioctl.tar.gz" -C "$work/bin" istioctl
+istioctl version --remote=false
+client version: 1.32.1
+
+## step 9b: install Istio ambient into a namespace labelled privileged for the node agents
+$ kubectl create namespace istio-system
+# Node agents need NET_ADMIN, SYS_ADMIN and hostPath, so restricted and baseline
+# both refuse them; the registry entry is security/namespace-exceptions.yaml.
+kubectl label namespace istio-system \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=privileged \
+  pod-security.kubernetes.io/warn=privileged
+kubectl get namespace istio-system -L pod-security.kubernetes.io/enforce
+namespace/istio-system created
+namespace/istio-system labeled
+NAME           STATUS   AGE   ENFORCE
+istio-system   Active   0s    privileged
+
+$ istioctl install --skip-confirmation --set profile=ambient \
+  --set values.pilot.image="$PILOT" \
+  --set values.ztunnel.image="$ZTUNNEL" \
+  --set values.cni.image="$CNI" \
+  --set components.pilot.k8s.resources.requests.cpu=100m \
+  --set components.pilot.k8s.resources.requests.memory=256Mi \
+  --set components.pilot.k8s.resources.limits.memory=1Gi
+        |\          
+        | \         
+        |  \        
+        |   \       
+      /||    \      
+     / ||     \     
+    /  ||      \    
+   /   ||       \   
+  /    ||        \  
+ /     ||         \ 
+/______||__________\
+____________________
+  \__       _____/  
+     \_____/        
+
+
+- Processing resources for Istio core.
+✔ Istio core installed ⛵️
+- Processing resources for CNI, Istiod.
+- Processing resources for CNI, Istiod. Waiting for DaemonSet/istio-system/istio-cni-node
+- Processing resources for CNI, Istiod. Waiting for DaemonSet/istio-system/istio-cni-node, Deploy...
+✔ Istiod installed 🧠
+- Processing resources for CNI. Waiting for DaemonSet/istio-system/istio-cni-node
+✔ CNI installed 🪢
+- Processing resources for Ztunnel.
+- Processing resources for Ztunnel. Waiting for DaemonSet/istio-system/ztunnel
+✔ Ztunnel installed 🔒
+- Pruning removed resources
+✔ Installation completeThe ambient profile has been installed successfully, enjoy Istio without sidecars!
+
+$ kubectl -n istio-system rollout status daemonset/ztunnel --timeout=180s
+kubectl -n istio-system rollout status daemonset/istio-cni-node --timeout=180s
+kubectl -n istio-system rollout status deployment/istiod --timeout=180s
+kubectl -n istio-system get pods
+daemon set "ztunnel" successfully rolled out
+daemon set "istio-cni-node" successfully rolled out
+deployment "istiod" successfully rolled out
+NAME                      READY   STATUS    RESTARTS   AGE
+istio-cni-node-fdsmx      1/1     Running   0          18s
+istiod-75884c5797-hs5ph   1/1     Running   0          18s
+ztunnel-tgbtk             1/1     Running   0          4s
+
+$ kubectl -n istio-system get daemonset,deployment -o custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image
+NAME             IMAGE
+istio-cni-node   docker.io/istio/install-cni@sha256:b2f8f37f7ace812cd6848e03f63735e5da77e72456778fbb8dc6a427d7928d6f
+ztunnel          docker.io/istio/ztunnel@sha256:3198862415adf48452464d5516b6ca47cf0a7f6cbe3ea384d4b9367635ebcab8
+istiod           docker.io/istio/pilot@sha256:7ab71cdb23ece0dfb2af6a517e370f1d78499c28325248131e72dbd009cc636f
+
+## step 9c: a restricted test namespace, enrolled in ambient, with two workloads
+$ kubectl apply -f "$work/app.yaml"
+kubectl -n "$NS" rollout status deployment/web --timeout=180s
+kubectl -n "$NS" rollout status deployment/client --timeout=180s
+namespace/p11-04-svid created
+serviceaccount/web created
+serviceaccount/client created
+deployment.apps/web created
+service/web created
+deployment.apps/client created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/web-from-client created
+networkpolicy.networking.k8s.io/client-to-web-and-dns created
+Waiting for deployment "web" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web" successfully rolled out
+deployment "client" successfully rolled out
+
+$ kubectl get namespace "$NS" -L pod-security.kubernetes.io/enforce -L istio.io/dataplane-mode
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,SA:.spec.serviceAccountName,CONTAINERS:'.spec.containers[*].name'
+NAME          STATUS   AGE   ENFORCE      DATAPLANE-MODE
+p11-04-svid   Active   3s    restricted   ambient
+NAME                      SA       CONTAINERS
+client-5b65484fb7-sz5h9   client   client
+web-68988c95d-2jcf5       web      web
+
+$ kubectl -n "$NS" exec deploy/web -- id
+kubectl -n "$NS" exec deploy/client -- id
+uid=101(nginx) gid=101(nginx) groups=101(nginx)
+uid=100(curl_user) gid=101(curl_group) groups=101(curl_group)
+
+$ sleep 6
+kubectl -n "$NS" logs deploy/client --tail=3
+200
+200
+200
+
+## step 9d: the SVIDs the node ztunnel holds
+$ istioctl ztunnel-config certificates "$ZT.istio-system"
+CERTIFICATE NAME                                    TYPE     STATUS        VALID CERT     SERIAL NUMBER                        NOT AFTER                NOT BEFORE
+spiffe://cluster.local/ns/p11-04-svid/sa/client     Leaf     Available     true           19fe2c5872dea002c7300b4d35f24b95     2026-12-12T23:02:23Z     2026-12-11T23:00:23Z
+spiffe://cluster.local/ns/p11-04-svid/sa/client     Root     Available     true           a1170b7f0f474d336ea8e7478440215b     2036-12-08T23:02:07Z     2026-12-11T23:02:07Z
+spiffe://cluster.local/ns/p11-04-svid/sa/web        Leaf     Available     true           81691bd27309330ac55c48db9a7153f7     2026-12-12T23:02:25Z     2026-12-11T23:00:25Z
+spiffe://cluster.local/ns/p11-04-svid/sa/web        Root     Available     true           a1170b7f0f474d336ea8e7478440215b     2036-12-08T23:02:07Z     2026-12-11T23:02:07Z
+
+## step 9e: one SVID, read with openssl
+$ istioctl ztunnel-config certificates "$ZT.istio-system" -o json > "$work/certs.json"
+jq -r '[paths | map(if type == "number" then "[]" else . end) | join(".")] | unique[]' "$work/certs.json" | head -40
+[]
+[].certChain
+[].certChain.[]
+[].certChain.[].expirationTime
+[].certChain.[].pem
+[].certChain.[].serialNumber
+[].certChain.[].validFrom
+[].identity
+[].rootCerts
+[].rootCerts.[]
+[].rootCerts.[].expirationTime
+[].rootCerts.[].pem
+[].rootCerts.[].serialNumber
+[].rootCerts.[].validFrom
+[].state
+
+$ jq -r --arg id "$ID" '.[] | select(.identity == $id) | .certChain[0].pem' "$work/certs.json" | base64 -d > "$work/client.pem"
+jq -r --arg id "$ID" '.[] | select(.identity == $id) | .rootCerts[0].pem' "$work/certs.json" | base64 -d > "$work/root.pem"
+echo "identity asked for: $ID"
+head -n 1 "$work/client.pem"
+identity asked for: spiffe://cluster.local/ns/p11-04-svid/sa/client
+-----BEGIN CERTIFICATE-----
+
+$ openssl x509 -in "$work/client.pem" -noout -subject -issuer -serial -dates
+openssl x509 -in "$work/client.pem" -noout -ext subjectAltName,keyUsage,extendedKeyUsage
+subject=
+issuer=O=cluster.local
+serial=19FE2C5872DEA002C7300B4D35F24B95
+notBefore=Dec 11 23:00:23 2026 GMT
+notAfter=Dec 12 23:02:23 2026 GMT
+X509v3 Key Usage: critical
+    Digital Signature, Key Encipherment
+X509v3 Extended Key Usage: 
+    TLS Web Server Authentication, TLS Web Client Authentication
+X509v3 Subject Alternative Name: critical
+    URI:spiffe://cluster.local/ns/p11-04-svid/sa/client
+
+$ nb=$(date -d "$(openssl x509 -in "$work/client.pem" -noout -startdate | cut -d= -f2)" +%s)
+na=$(date -d "$(openssl x509 -in "$work/client.pem" -noout -enddate | cut -d= -f2)" +%s)
+echo "lifetime: $(( (na - nb) / 3600 )) hours $(( (na - nb) % 3600 / 60 )) minutes"
+openssl verify -CAfile "$work/root.pem" "$work/client.pem"
+lifetime: 24 hours 2 minutes
+/tmp/tmp.ghanCRL6WN/client.pem: OK
+
+## step 9f: the traffic between the two workloads is mutual TLS
+$ istioctl ztunnel-config workloads "$ZT.istio-system" | grep -E "NAMESPACE|$NS"
+NAMESPACE          POD NAME                                        ADDRESS     NODE                    WAYPOINT PROTOCOL
+p11-04-svid        client-5b65484fb7-sz5h9                         10.244.0.13 bookstore-control-plane None     HBONE
+p11-04-svid        web-68988c95d-2jcf5                             10.244.0.12 bookstore-control-plane None     HBONE
+
+$ for d in outbound inbound; do
+  echo "-- $d"
+  kubectl -n istio-system logs "$ZT" | grep "access.*connection complete" | grep "src.namespace=\"$NS\"" | grep "direction=\"$d\"" | tail -n 1 |
+    grep -o -E 'src.workload="[^"]*"|src.identity="[^"]*"|dst.addr=[^ ]*|dst.hbone_addr=[^ ]*|dst.workload="[^"]*"|dst.identity="[^"]*"|direction="[^"]*"'
+done
+-- outbound
+src.workload="client-5b65484fb7-sz5h9"
+src.identity="spiffe://cluster.local/ns/p11-04-svid/sa/client"
+dst.addr=10.244.0.12:15008
+dst.hbone_addr=10.244.0.12:8080
+dst.workload="web-68988c95d-2jcf5"
+dst.identity="spiffe://cluster.local/ns/p11-04-svid/sa/web"
+direction="outbound"
+-- inbound
+src.workload="client-5b65484fb7-sz5h9"
+src.identity="spiffe://cluster.local/ns/p11-04-svid/sa/client"
+dst.addr=10.244.0.12:15008
+dst.hbone_addr=10.244.0.12:8080
+dst.workload="web-68988c95d-2jcf5"
+dst.identity="spiffe://cluster.local/ns/p11-04-svid/sa/web"
+direction="inbound"
+
+$ curl -s http://127.0.0.1:25020/metrics | grep '^istio_tcp_connections_opened_total' | grep "$NS" |
+  sed -E 's/,(destination_(app|canonical_revision|canonical_service|cluster|version|service_name|service_namespace|workload_namespace|region|zone)|source_(app|canonical_revision|canonical_service|cluster|version|workload_namespace|region|zone)|request_protocol|response_flags)="[^"]*"//g'
+istio_tcp_connections_opened_total{reporter="source",source_workload="client",source_principal="spiffe://cluster.local/ns/p11-04-svid/sa/client",destination_service="web.p11-04-svid.svc.cluster.local",destination_workload="web",destination_principal="spiffe://cluster.local/ns/p11-04-svid/sa/web",connection_security_policy="mutual_tls"} 6
+istio_tcp_connections_opened_total{reporter="destination",source_workload="client",source_principal="spiffe://cluster.local/ns/p11-04-svid/sa/client",destination_service="web.p11-04-svid.svc.cluster.local",destination_workload="web",destination_principal="spiffe://cluster.local/ns/p11-04-svid/sa/web",connection_security_policy="mutual_tls"} 6
+
+## step 9g: a Pod that is not the client is refused, so the NetworkPolicy is enforced
+$ kubectl apply -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: stranger
+  namespace: $NS
+  labels: {app: stranger}
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 101
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: stranger
+      image: $CURL
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: stranger-egress, namespace: $NS}
+spec:
+  podSelector: {matchLabels: {app: stranger}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: web}}}]
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 15008}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+YAML
+kubectl -n "$NS" wait --for=condition=Ready pod/stranger --timeout=120s
+pod/stranger created
+networkpolicy.networking.k8s.io/stranger-egress created
+pod/stranger condition met
+
+$ echo "-- the client, which web-from-client allows"
+kubectl -n "$NS" exec deploy/client -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "-- stranger, labelled app=stranger"
+kubectl -n "$NS" exec stranger -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "exit code: $?"
+-- the client, which web-from-client allows
+200
+-- stranger, labelled app=stranger
+curl: (28) Operation timed out after 8001 milliseconds with 0 bytes received
+000
+command terminated with exit code 28
+exit code: 28
+
+$ kubectl -n "$NS" label pod stranger app=client --overwrite
+sleep 5
+echo "-- stranger, now labelled app=client"
+kubectl -n "$NS" exec stranger -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "exit code: $?"
+pod/stranger labeled
+-- stranger, now labelled app=client
+200
+exit code: 0
+
+## step 9h: tear down what the lab created
+$ kubectl delete namespace "$NS" --wait=true
+istioctl uninstall --purge -y 2>&1 | tail -n 2
+kubectl delete namespace istio-system --wait=true
+namespace "p11-04-svid" deleted
+
+✔ Uninstall completenamespace "istio-system" deleted
+
+## done
