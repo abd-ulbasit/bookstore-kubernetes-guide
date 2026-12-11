@@ -11,8 +11,10 @@
 # --quota-backend-bytes set at cluster creation, history written until the
 # NOSPACE alarm, then compact, defrag and alarm disarm. (4) An expired client
 # certificate: a CSR with expirationSeconds 600, used until it expires, then
-# replaced. Around the faults it reads /livez, /readyz, the leader-election
-# Leases, /statusz, /flagz and the node log query.
+# replaced; the new certificate then meets a Forbidden, to tell 401 from 403.
+# Around the faults it reads /livez, /readyz, the leader-election
+# Leases (twice while the holder runs, and again after its manifest is moved),
+# /statusz, /flagz and the node log query.
 #
 # What it creates. Its own kind cluster, p19-05-drills (one control-plane node
 # and one worker), in its own kubeconfig file, so no cluster of yours is
@@ -45,6 +47,10 @@ run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
 # Read commands from stdin, one per line, and run each as run() does.
 each() { local line; while IFS= read -r line; do [ -n "$line" ] || continue; printf '$ %s\n' "$line"; eval "$line" 2>&1 </dev/null; echo; done; }
 FAILS=0
+# lease_line NAME: the clock, then the last renewal of the Lease NAME.
+lease_line() { date -u +'now:        %FT%TZ'; kubectl -n kube-system get lease "$1" -o jsonpath='renewTime:  {.spec.renewTime}{"\n"}'; }
+# lease_moves NAME: succeed when the Lease NAME was renewed during the last 3 seconds.
+lease_moves() { local a b; a=$(kubectl -n kube-system get lease "$1" -o jsonpath='{.spec.renewTime}'); sleep 3; b=$(kubectl -n kube-system get lease "$1" -o jsonpath='{.spec.renewTime}'); [ -n "$b" ] && [ "$a" != "$b" ]; }
 check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "check: $d: ok"; else echo "check: $d: FAILED"; FAILS=$((FAILS+1)); fi; }
 # wait_until SECONDS CMD...: poll every 2 seconds until CMD succeeds.
 wait_until() { local limit=$1 t0=$SECONDS; shift; until "$@" >/dev/null 2>&1; do [ $((SECONDS-t0)) -ge "$limit" ] && return 1; sleep 2; done; }
@@ -159,10 +165,10 @@ kubeadmConfigPatches:
     enableSystemLogQuery: true
 YAML
 t0=$SECONDS
+have_cluster=1   # set before the create, so an interrupt during it still deletes the cluster
 each <<'CMD'
 kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
 CMD
-have_cluster=1
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in
   kind-*) echo "kubectl context: $ctx"; echo ;;
@@ -424,6 +430,13 @@ CMD
 check 'both nodes are Ready again' wait_until 120 sh -c 'kubectl get nodes --no-headers | grep -c " Ready" | grep -qx 2'
 
 echo '## step 10: fault 2, deliberate: the scheduler manifest moved out of the manifests directory'
+# First wait until the Lease moves again after fault 1, then read it twice, 6 seconds apart.
+each <<'CMD'
+wait_until 120 lease_moves kube-scheduler; echo "the scheduler Lease is being renewed"
+lease_line kube-scheduler
+sleep 6
+lease_line kube-scheduler
+CMD
 each <<'CMD'
 docker exec "$CP" mv /etc/kubernetes/manifests/kube-scheduler.yaml /root/kube-scheduler.yaml
 wait_until 120 sh -c '[ -z "$(docker exec "$CP" crictl ps --name kube-scheduler -q)" ]'; echo "the scheduler container is gone"
@@ -435,7 +448,7 @@ each <<'CMD'
 kubectl -n "$NS" get pod pending-demo -o wide
 kubectl -n "$NS" describe pod pending-demo | sed -n '/^Events:/,$p'
 kubectl -n kube-system get pods -l component=kube-scheduler
-date -u +'now:        %FT%TZ'; kubectl -n kube-system get lease kube-scheduler -o jsonpath='renewTime:  {.spec.renewTime}{"\n"}'
+lease_line kube-scheduler
 CMD
 echo '## step 11: fault 2, the fix: put the manifest back'
 FIX_AT=$SECONDS
@@ -455,6 +468,12 @@ CMD
 
 echo '## step 12: fault 2 again, deliberate: the controller manager manifest moved out'
 each <<'CMD'
+wait_until 120 lease_moves kube-controller-manager; echo "the controller manager Lease is being renewed"
+lease_line kube-controller-manager
+sleep 6
+lease_line kube-controller-manager
+CMD
+each <<'CMD'
 docker exec "$CP" mv /etc/kubernetes/manifests/kube-controller-manager.yaml /root/kube-controller-manager.yaml
 wait_until 120 sh -c '[ -z "$(docker exec "$CP" crictl ps --name kube-controller-manager -q)" ]'; echo "the controller manager container is gone"
 kubectl -n "$NS" delete pod -l app=web --grace-period=1 --wait=false
@@ -465,6 +484,7 @@ sleep 25
 each <<'CMD'
 kubectl -n "$NS" get deployments,replicasets
 kubectl -n "$NS" get pods
+lease_line kube-controller-manager
 CMD
 echo '## step 13: fault 2 again, the fix: put the manifest back'
 FIX_AT=$SECONDS
@@ -500,6 +520,7 @@ echo
 echo '## step 15: fault 3, what NOSPACE looks like'
 each <<'CMD'
 ectl alarm list
+kubectl -n kube-system exec "etcd-$CP" -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key alarm list
 ectl endpoint status -w table
 kubectl -n "$NS" get configmap bloat -o name
 kubectl -n "$NS" create configmap another --from-literal=k=v
@@ -550,6 +571,11 @@ csr_for p19-05-alice-2
 issue p19-05-alice-2
 kubectl get csr
 kubectl --kubeconfig alice.kubeconfig get pods -o name; echo "alice was back $((SECONDS-FIX_AT)) seconds after the request"
+CMD
+# A valid certificate is not permission: alice may read Pods and nothing else.
+each <<'CMD'
+kubectl --kubeconfig alice.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
+kubectl --kubeconfig alice.kubeconfig get secrets
 CMD
 
 echo '## step 19: the footprint, then cleanup'

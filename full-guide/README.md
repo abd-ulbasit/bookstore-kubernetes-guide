@@ -502,7 +502,7 @@ is written before its lab has run against a real cluster.
 - [19.02: cgroups v2, CPU throttling and pressure stall information](19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
 - 19.03: The Pod start path, the container runtime and node debugging <!-- link-later: 19.03 -->
 - 19.04: Node maintenance, failure and replacement <!-- link-later: 19.04 -->
-- 19.05: Control-plane failure drills <!-- link-later: 19.05 -->
+- [19.05: Control-plane failure drills](19-running-kubernetes-yourself/05-control-plane-failure-drills.md)
 - 19.06: etcd and control-plane state: keyspace, backup, restore and rebuild <!-- link-later: 19.06 -->
 - 19.07: Upgrades you run: kubeadm, certificates, skew and removed APIs <!-- link-later: 19.07 -->
 - 19.08: Clusters as objects: Cluster API and ClusterClass <!-- link-later: 19.08 -->
