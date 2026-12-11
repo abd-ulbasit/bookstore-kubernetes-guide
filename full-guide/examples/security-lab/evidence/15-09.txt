@@ -1,0 +1,301 @@
+# Step 8a to 8k, recorded later by running examples/security-lab/labs/15-09-breakglass.sh
+# on a GitHub Actions runner through the workflow lab-on-runner.yml (generic
+# job). Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48711600316
+# (attempt 1), commit 902c0f70b117208e266d9fc2a0f3b2bfafe5d440. This is run 2 of
+# 2; run 1 failed one check, because the token was still accepted shortly
+# after its exp (the API server allows one minute), and the script now
+# probes the token twice (see step 8h).
+# Tier A: the script built its own kind cluster, p15-09-audit, with one node
+# (Kubernetes v1.37.0, node image pinned by digest in the script) whose API
+# server writes an audit log under the policy in
+# examples/security-lab/audit/audit-policy.yaml. kind v0.33.0, kubectl v1.37.2,
+# on Ubuntu 26.04.1 LTS, kernel 7.0.0, 4 vCPU, about 16 GiB, Docker 29.4.2.
+# The cluster the runner builds before the script starts was not used. No tool
+# was downloaded; jq and openssl came with the runner image. The script exited
+# 0 (13 checks passed, 0 failed). The chapter's own steps 0 to 8 are not in
+# this file: they are illustrative. Paths of the runner's checkout and
+# temporary directory would be written as <repo> and <tmp>; none appear here.
+# Two numbers vary between runs: the Pod names (their hash suffixes) and the
+# seconds in the "expired N seconds ago" lines.
+## step 8a: a kind cluster whose API server writes an audit log, and one workload
+$ kubectl config current-context
+kind-p15-09-audit
+
+$ docker exec "$AUDIT_NODE" grep -n 'audit-' /etc/kubernetes/manifests/kube-apiserver.yaml | head -4
+43:    - --audit-policy-file=/etc/kubernetes/policies/audit-policy.yaml
+44:    - --audit-log-path=/var/log/kubernetes/kube-apiserver-audit.log
+86:      name: audit-logs
+88:      name: audit-policies
+
+$ kubectl apply -f "$WORK/app.yaml"
+kubectl -n "$NS" rollout status deploy/search --timeout=180s
+namespace/p15-09-app created
+serviceaccount/search created
+deployment.apps/search created
+Waiting for deployment "search" rollout to finish: 0 of 1 updated replicas are available...
+deployment "search" successfully rolled out
+
+## step 8b: the anti-pattern, a standing cluster-admin binding: find every one
+$ kubectl get clusterrolebindings,rolebindings -A -o json | jq -r "$CA_QUERY"
+ClusterRoleBinding cluster-admin -> Group:system:masters
+ClusterRoleBinding kubeadm:cluster-admins -> Group:kubeadm:cluster-admins
+
+## step 8c: the break-glass identity at rest: a ServiceAccount and a narrow Role, no binding
+$ kubectl apply -f "$WORK/identity.yaml"
+kubectl -n "$NS" get rolebindings,clusterrolebindings -o name | grep -c breakglass
+serviceaccount/breakglass created
+role.rbac.authorization.k8s.io/breakglass-search created
+0
+
+## step 8d: the grant: a RoleBinding with an expiry, a ten-minute token, the fix
+## deliberate action: the API server refuses a token lifetime under ten minutes
+$ kubectl -n "$NS" create token breakglass --duration=1m
+error: failed to create token: TokenRequest.authentication.k8s.io "" is invalid: spec.expirationSeconds: Invalid value: 60: may not specify a duration less than 10 minutes
+
+$ kubectl apply -f "$WORK/binding-sa.yaml"
+TOKEN=$(kubectl -n "$NS" create token breakglass --duration=10m)
+kubectl config set-credentials breakglass --token="$TOKEN" --kubeconfig "$SA_KC" >/dev/null
+kubectl config set-context breakglass --cluster="$CLUSTER" --user=breakglass --namespace="$NS" --kubeconfig "$SA_KC" >/dev/null
+kubectl config use-context breakglass --kubeconfig "$SA_KC"
+rolebinding.rbac.authorization.k8s.io/breakglass-sa created
+Switched to context "breakglass".
+
+$ jwt_claims | jq '{sub, lifetime_seconds: (.exp - .iat)}'
+{
+  "sub": "system:serviceaccount:p15-09-app:breakglass",
+  "lifetime_seconds": 600
+}
+
+$ kubectl --kubeconfig "$SA_KC" auth can-i --list -n "$NS" | grep -v -E 'selfsubject|clustertrustbundles|^Resources|^ *\[' | sed 's/  */ /g'
+pods [] [] [get list watch delete]
+deployments.apps [] [] [get list watch patch]
+deployments.apps/scale [] [] [get update patch]
+pods/log [] [] [get]
+
+$ kubectl --kubeconfig "$SA_KC" get pods
+kubectl --kubeconfig "$SA_KC" scale deploy/search --replicas=2
+kubectl --kubeconfig "$SA_KC" rollout restart deploy/search
+kubectl --kubeconfig "$SA_KC" rollout status deploy/search --timeout=180s
+kubectl --kubeconfig "$SA_KC" logs deploy/search --tail=1
+NAME                      READY   STATUS    RESTARTS   AGE
+search-6c79f47468-xr7rw   1/1     Running   0          2s
+deployment.apps/search scaled
+deployment.apps/search restarted
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
+deployment "search" successfully rolled out
+Found 4 pods, using pod/search-6c79f47468-xr7rw
+search up
+
+## what the Role does not allow (each is a deliberate attempt)
+$ kubectl --kubeconfig "$SA_KC" get secrets
+kubectl --kubeconfig "$SA_KC" exec deploy/search -- id
+kubectl --kubeconfig "$SA_KC" -n kube-system get pods
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
+error: unable to upgrade connection: pods "search-9f47c9d6f-5wn9k" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
+Error from server (Forbidden): pods is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "pods" in API group "" in the namespace "kube-system"
+
+$ kubectl --kubeconfig "$SA_KC" create clusterrolebinding bg-escalate --clusterrole=cluster-admin --serviceaccount="$NS:breakglass"
+error: failed to create clusterrolebinding: clusterrolebindings.rbac.authorization.k8s.io is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "clusterrolebindings" in API group "rbac.authorization.k8s.io" at the cluster scope
+
+check ok: the token can patch deployments in the namespace
+check ok: the token cannot read secrets
+check ok: the token cannot create bindings
+
+## step 8e: the second form: a client certificate from a CertificateSigningRequest, bound through a group
+$ openssl genrsa -out "$WORK/$CERT_USER.key" 3072 2>/dev/null
+openssl req -new -key "$WORK/$CERT_USER.key" -out "$WORK/$CERT_USER.csr" -subj "/CN=$CERT_USER/O=$CERT_GROUP"
+openssl req -in "$WORK/$CERT_USER.csr" -noout -subject
+subject=CN=p15-09-alice, O=p15-09-breakglass
+
+$ kubectl apply -f "$WORK/csr.yaml"
+kubectl get csr "$CERT_USER" -o jsonpath='{.spec.signerName} {.spec.expirationSeconds}{"\n"}'
+kubectl certificate approve "$CERT_USER"
+certificatesigningrequest.certificates.k8s.io/p15-09-alice created
+kubernetes.io/kube-apiserver-client 600
+certificatesigningrequest.certificates.k8s.io/p15-09-alice approved
+
+$ kubectl get csr "$CERT_USER" --no-headers | awk '{print $1, $(NF-1), $NF}'
+openssl x509 -in "$WORK/$CERT_USER.crt" -noout -subject -issuer
+p15-09-alice 10m Approved,Issued
+subject=O=p15-09-breakglass, CN=p15-09-alice
+issuer=CN=kubernetes
+
+$ echo "certificate lifetime: $((CERT_END - CERT_START)) seconds"
+certificate lifetime: 900 seconds
+
+$ kubectl --kubeconfig "$CERT_KC" get pods
+Error from server (Forbidden): pods is forbidden: User "p15-09-alice" cannot list resource "pods" in API group "" in the namespace "p15-09-app"
+
+$ kubectl apply -f "$WORK/binding-group.yaml"
+kubectl --kubeconfig "$CERT_KC" get pods
+kubectl --kubeconfig "$CERT_KC" scale deploy/search --replicas=1
+kubectl --kubeconfig "$CERT_KC" get secrets
+rolebinding.rbac.authorization.k8s.io/breakglass-group created
+NAME                      READY   STATUS        RESTARTS   AGE
+search-6c79f47468-9n7xm   1/1     Terminating   0          3s
+search-6c79f47468-xr7rw   1/1     Terminating   0          5s
+search-9f47c9d6f-5wn9k    1/1     Running       0          3s
+search-9f47c9d6f-vp7qv    1/1     Running       0          2s
+deployment.apps/search scaled
+Error from server (Forbidden): secrets is forbidden: User "p15-09-alice" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
+
+check ok: the certificate holder can patch deployments through the group
+
+## step 8f: where the use shows up: the API server audit log
+$ jq -r 'select(.user.username == "system:serviceaccount:p15-09-app:breakglass" or .user.username == "p15-09-alice") | .user.username + " | " + (.user.groups | join(","))' "$WORK/audit.log" | sort -u
+p15-09-alice | p15-09-breakglass,system:authenticated
+system:serviceaccount:p15-09-app:breakglass | system:serviceaccounts,system:serviceaccounts:p15-09-app,system:authenticated
+
+$ jq -r "select(.user.username == \"$SA_USER\") | $EV" "$WORK/audit.log" | uniq
+create selfsubjectrulesreviews - 201 allow
+list pods - 200 allow
+get deployments search 200 allow
+patch deployments/scale search 200 allow
+get deployments search 200 allow
+patch deployments search 200 allow
+get deployments search 200 allow
+watch deployments search 200 allow
+get deployments search 200 allow
+list pods - 200 allow
+get pods/log search-6c79f47468-xr7rw 200 allow
+list secrets - 403 forbid
+get deployments search 200 allow
+list pods - 200 allow
+get pods/exec search-9f47c9d6f-5wn9k 403 forbid
+create pods/exec search-9f47c9d6f-5wn9k 403 forbid
+list pods - 403 forbid
+create clusterrolebindings - 403 forbid
+create selfsubjectaccessreviews - 201 allow
+
+$ jq -r "select(.user.username == \"$CERT_USER\") | $EV" "$WORK/audit.log" | uniq
+list pods - 403 forbid
+list pods - 200 allow
+get deployments search 200 allow
+patch deployments/scale search 200 allow
+list secrets - 403 forbid
+create selfsubjectaccessreviews - 201 allow
+
+$ jq -r 'select(.user.username == "system:serviceaccount:p15-09-app:breakglass" and .responseStatus.code == 200 and .verb == "patch") | .annotations["authorization.k8s.io/reason"]' "$WORK/audit.log" | sort -u
+RBAC: allowed by RoleBinding "breakglass-sa/p15-09-app" of Role "breakglass-search" to ServiceAccount "breakglass/p15-09-app"
+
+$ jq -r 'select(.objectRef.namespace == "p15-09-app" and .objectRef.resource == "rolebindings" and .verb == "create") | .user.username + " created " + .objectRef.name + ", expires " + .requestObject.metadata.annotations["breakglass.example.invalid/expires"]' "$WORK/audit.log" | sed -E 's/expires [0-9TZ:-]+$/expires <time>/'
+kubernetes-admin created breakglass-sa, expires <time>
+kubernetes-admin created breakglass-group, expires <time>
+
+$ jq -r 'select(.objectRef.resource == "serviceaccounts" and .objectRef.subresource == "token" and .verb == "create" and .objectRef.name == "breakglass") | .user.username + " requested a token for " + .objectRef.name + ", code " + (.responseStatus.code | tostring) + ", has a request body: " + (.requestObject != null | tostring)' "$WORK/audit.log"
+kubernetes-admin requested a token for breakglass, code 422, has a request body: false
+kubernetes-admin requested a token for breakglass, code 201, has a request body: false
+
+$ jq -r 'select(.objectRef.name == "p15-09-alice" and .objectRef.resource == "certificatesigningrequests") | .user.username + " " + .verb + " " + .objectRef.name + (if .objectRef.subresource then "/" + .objectRef.subresource else "" end)' "$WORK/audit.log" | uniq
+kubernetes-admin get p15-09-alice
+kubernetes-admin create p15-09-alice
+kubernetes-admin get p15-09-alice
+kubernetes-admin update p15-09-alice/approval
+system:serviceaccount:kube-system:certificate-controller update p15-09-alice/status
+kubernetes-admin get p15-09-alice
+
+$ echo "the token appears in the audit log $(grep -cF "$TOKEN" "$WORK/audit.log") times"
+the token appears in the audit log 0 times
+
+check ok: the audit log names the break-glass ServiceAccount
+check ok: the audit log names the certificate user
+check ok: the audit log holds no copy of the token
+
+## step 8g: remove one binding while its credential is still alive
+$ kubectl -n "$NS" delete rolebinding breakglass-group
+kubectl --kubeconfig "$CERT_KC" get pods
+kubectl --kubeconfig "$CERT_KC" auth can-i patch deployments
+openssl x509 -in "$WORK/$CERT_USER.crt" -noout -checkend 0
+kubectl --kubeconfig "$SA_KC" get pods
+rolebinding.rbac.authorization.k8s.io "breakglass-group" deleted from p15-09-app namespace
+Error from server (Forbidden): pods is forbidden: User "p15-09-alice" cannot list resource "pods" in API group "" in the namespace "p15-09-app"
+no
+Certificate will not expire
+NAME                      READY   STATUS        RESTARTS   AGE
+search-6c79f47468-9n7xm   1/1     Terminating   0          4s
+search-6c79f47468-xr7rw   1/1     Terminating   0          6s
+search-9f47c9d6f-5wn9k    1/1     Terminating   0          4s
+search-9f47c9d6f-vp7qv    1/1     Running       0          3s
+
+check ok: with its binding gone the live certificate is refused
+check ok: the token, whose binding is intact, still works
+
+## step 8h: the credentials expire with the bindings still in place
+## (the script waits twice: until the certificate has expired, then until the token is a minute past its exp)
+$ kubectl -n "$NS" get rolebindings -l app.kubernetes.io/part-of=breakglass -o name
+rolebinding.rbac.authorization.k8s.io/breakglass-sa
+
+## deliberate action: both credentials, used after their expiry
+$ echo "the certificate expired $(( $(date +%s) - CERT_END )) seconds ago, the token's exp passed $(( $(date +%s) - SA_EXP )) seconds ago"
+kubectl --kubeconfig "$CERT_KC" get pods
+openssl x509 -in "$WORK/$CERT_USER.crt" -noout -checkend 0
+kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
+the certificate expired 3 seconds ago, the token's exp passed 5 seconds ago
+error: You must be logged in to the server (Unauthorized)
+Certificate will expire
+yes
+
+check ok: the expired certificate is refused although its binding existed
+$ echo "the token's exp passed $(( $(date +%s) - SA_EXP )) seconds ago"
+kubectl --kubeconfig "$SA_KC" get pods
+kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
+kubectl -n "$NS" get rolebindings -l app.kubernetes.io/part-of=breakglass -o name
+the token's exp passed 75 seconds ago
+error: You must be logged in to the server (Unauthorized)
+error: You must be logged in to the server (Unauthorized)
+rolebinding.rbac.authorization.k8s.io/breakglass-sa
+
+check ok: the expired token is refused although its binding exists
+
+## step 8i: what the audit log holds for the denied and expired requests
+$ jq -r 'select(.responseStatus.code == 401) | "401 " + .verb + " " + (.requestURI | split("?")[0]) + " user=" + (.user.username // "(none)") + " agent=" + (.userAgent | split(" ")[0])' "$WORK/audit.log" | sort | uniq -c
+      1 401 create /apis/authorization.k8s.io/v1/selfsubjectaccessreviews user=(none) agent=kubectl/v1.37.2
+      1 401 get /apis/apps/v1 user=(none) agent=kubectl/v1.37.2
+      4 401 list /api/v1/namespaces/p15-09-app/pods user=(none) agent=kubectl/v1.37.2
+
+$ jq -r 'select(.responseStatus.code == 403 and (.user.username == "p15-09-alice" or .user.username == "system:serviceaccount:p15-09-app:breakglass")) | .user.username + " " + .verb + " " + (.requestURI | split("?")[0]) + " " + .annotations["authorization.k8s.io/decision"]' "$WORK/audit.log" | sort | uniq -c
+      2 p15-09-alice list /api/v1/namespaces/p15-09-app/pods forbid
+      1 p15-09-alice list /api/v1/namespaces/p15-09-app/secrets forbid
+      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      1 system:serviceaccount:p15-09-app:breakglass create /apis/rbac.authorization.k8s.io/v1/clusterrolebindings forbid
+      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/kube-system/pods forbid
+      1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/p15-09-app/secrets forbid
+
+
+## step 8j: the sweep removes expired bindings; then the cluster-admin query again
+$ for b in $(kubectl get rolebindings -A -l app.kubernetes.io/part-of=breakglass -o json | jq -r "$SWEEP"); do
+  kubectl -n "$NS" delete rolebinding "$b"
+done
+rolebinding.rbac.authorization.k8s.io "breakglass-sa" deleted from p15-09-app namespace
+
+$ kubectl -n "$NS" get rolebindings -o name | wc -l
+0
+
+$ kubectl delete csr "$CERT_USER"
+certificatesigningrequest.certificates.k8s.io "p15-09-alice" deleted
+
+$ kubectl get clusterrolebindings,rolebindings -A -o json | jq -r "$CA_QUERY"
+ClusterRoleBinding cluster-admin -> Group:system:masters
+ClusterRoleBinding kubeadm:cluster-admins -> Group:kubeadm:cluster-admins
+
+check ok: no break-glass binding is left
+check ok: the cluster-admin bindings are the ones the cluster started with
+
+## step 8k: tear down what the lab created
+$ kubectl delete ns "$NS" --wait=true
+namespace "p15-09-app" deleted
+
+$ kubectl get ns --no-headers | grep -c '^p15-09-'
+0
+
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p15-09-audit" ...
+Deleted nodes: ["p15-09-audit-control-plane"]
+
+## done: 13 checks passed, 0 failed
