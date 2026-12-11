@@ -450,7 +450,7 @@ vm() { kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- "http:/
 pq() { kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- "http://localhost:9090$1"; }
 CMD
 # Both replicas need a few scrapes, and a remote write, before the receiver has data.
-sleep 75
+sleep 120
 
 echo '## step 8d: the trap, two replicas with different external labels give two series'
 run <<'CMD'
@@ -510,7 +510,7 @@ CMD
 run <<'CMD'
 kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- --post-data='' 'http://victoriametrics:8428/api/v1/admin/tsdb/delete_series?match[]={replica!=""}'; echo "exit: $?"
 CMD
-sleep 75
+sleep 120
 run <<'CMD'
 vm '/api/v1/series?match[]=up{job="victoriametrics"}' | jq -c '.data[]'
 CMD
