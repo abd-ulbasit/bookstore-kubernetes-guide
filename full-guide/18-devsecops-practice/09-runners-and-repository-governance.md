@@ -196,6 +196,12 @@ ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`
 excluded. Network policy details are in
 [02.06](../02-networking/06-network-policies.md).
 
+The first sentence above is the goal, and the policy only approximates it. A
+NetworkPolicy cannot allow by hostname, so 443 to any public host stays open.
+That is broader than "GitHub and the package sources". Narrowing it to named
+hosts needs something outside the core NetworkPolicy API, such as an egress
+proxy. The lab did not test one.
+
 The lab tests this with a stand-in runner, which is the runner image under the
 baseline with its command replaced. It is not a registered runner, and no job
 ran. Steps 11 to 13 show what it reached before and after the policy.
@@ -243,8 +249,8 @@ code against the provider's schema, before any request. A policy gate then
 reads the plan, so that a valid plan that weakens a setting still fails. Only
 then does an apply run.
 
-Fork pull request approval is the third org setting the brief names. The
-organization REST API has an endpoint for it,
+A fourth setting, fork pull request approval, has a REST endpoint of its own.
+The organization REST API has an endpoint for it,
 `PUT /orgs/{org}/actions/permissions/fork-pr-contributor-approval`, with an
 `approval_policy` of `first_time_contributors_new_to_github`,
 `first_time_contributors` or `all_external_contributors`
@@ -329,8 +335,8 @@ cannot be combined with `signatureKeys`.
 
 The [Cited, not run](#cited-not-run) section lists what the lab did not
 run, each with its source. It covers the real ARC registration, GitHub's
-side of the org policy and the rulesets, gitsign, cloud workload identity and
-other CNIs.
+side of the org policy and the rulesets, gitsign, cloud workload identity,
+a Kubernetes-mode runner under the NetworkPolicy and other CNIs.
 
 ## Diagrams
 
@@ -431,18 +437,49 @@ The recording is the fifth run. The four before it changed the lab:
   `connection refused`, because the Service had no endpoint yet. The lab now
   waits for the endpoint.
 - **Runs 2 and 3.** With `syncPolicy.automated`, a later signed commit did not
-  sync. The Application's operation stayed `Running` on the refused commit,
-  with `Retrying attempt #4` in its message. The lab now starts each sync by
+  sync, in both runs. Run 3 printed the Application's operation, which stayed
+  `Running` on the refused commit with `Retrying attempt #4` in its message.
+  Run 2 showed only that the later commit did not sync. The lab now starts
+  each sync by
   setting the Application `operation`, which is the shape of the manual
   production sync in 07.04. Argo CD's message also carried the committer's email
   address, so the lab's Git email is the non-address `lab`.
-- **Run 4.** It passed, but four waits ran to their 90 s limit, because
+- **Run 4.** It passed, but five waits (steps 26 to 30) ran to their 90 s
+  limit, because
   `status.reconciledAt` did not move on a refresh. The wait now watches
   `status.sync.revision`. Run 4 took 633 s and run 5 took 168 s.
 - **Run 5.** The recording.
 
 The transcript turns `/home/runner` into `<home>`, so the output of `touch`
 in step 10 shows `<home>/probe`.
+
+### Before you start
+
+The commands assume a linux/amd64 host, because step 0 downloads the
+`linux_amd64` Terraform build. Docker must run on the same host as kind, since
+step 22 points the cluster at that host's Docker network. GNU `sed` is needed
+for `sed -i`, which the BSD `sed` on macOS reads differently. Make the working
+directory and put the tools you unpack on `PATH`:
+
+```bash
+mkdir -p bin charts tf
+export PATH="$PWD/bin:$PATH"
+```
+
+`charts/` has to exist before `helm pull -d charts` runs. Part 2 and Part 3
+also use two small Python servers that exist only as heredocs inside the lab
+script. Extract them once from a checkout of this guide, where `LAB` is the
+path of `18-09.sh`, and the commands in the later steps find them in the
+working directory:
+
+```bash
+LAB=/path/to/checkout/full-guide/examples/security-lab/labs/18-09.sh
+sed -n '/^cat > mock_github.py <<.PY.$/,/^PY$/p' "$LAB" | sed '1d;$d' > mock_github.py
+sed -n '/^cat > git_http.py <<.PY.$/,/^PY$/p' "$LAB" | sed '1d;$d' > git_http.py
+wc -l mock_github.py git_http.py
+```
+
+The two files are 72 and 55 lines.
 
 ### Step 0: the tools
 
@@ -531,7 +568,7 @@ NAME                      VERSION
 bookstore-control-plane   v1.37.0
 ```
 
-### Part 1: actions-runner-controller on kind, with no GitHub credential (steps 1 to 9)
+### Part 1: ARC on kind, no GitHub credential (steps 1 to 9)
 
 The commands use shell variables for the pinned versions and digests, each
 taken from the publisher (the facts are in the Lab header). The images are
@@ -575,6 +612,8 @@ metadata:
   name: p18-09-controller
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -582,6 +621,8 @@ metadata:
   name: p18-09-runners-trusted
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -589,6 +630,8 @@ metadata:
   name: p18-09-runners-fork
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -596,6 +639,8 @@ metadata:
   name: p18-09-victim
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -603,6 +648,8 @@ metadata:
   name: p18-09-git
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -610,6 +657,8 @@ metadata:
   name: p18-09-argocd
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Namespace
@@ -617,6 +666,8 @@ metadata:
   name: p18-09-app
   labels:
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ```
 
 ```bash
@@ -1082,7 +1133,8 @@ The refusal names three violations:
 This step is also deliberate. Some runner setups mount the host's Docker
 socket into the job instead of running a daemon in a sidecar. The manifest
 below is the runner image under the full baseline. It differs only in the
-`hostPath` volume. It is never created: the step is a server dry run.
+`hostPath` volume. It is never created: the step is a server dry run. Save it
+as `dockersock.yaml`.
 
 <!-- gate: insecure-on-purpose -->
 ```yaml
@@ -1233,7 +1285,7 @@ for Pods or Secrets. The [deployment
 guide][arc-deploy]
 puts runner Pods in a namespace apart from the controller's for this reason.
 
-### Part 1b: a stand-in runner, a NetworkPolicy and two trust levels (steps 10 to 14)
+### Part 1b: stand-in runner, NetworkPolicy, trust levels (steps 10 to 14)
 
 The earlier steps set up the controller, the runner namespaces and the
 ServiceAccounts. This part asks what a runner can reach once it is running.
@@ -1854,7 +1906,7 @@ The table puts the two sets side by side.
 | ServiceAccount | `trusted-gha-rs-kube-mode` | `untrusted-gha-rs-no-permission` |
 | `automountServiceAccountToken` | not set (`null` above) | `false` |
 | Role | the kube-mode Role: pods, jobs and secrets in its own namespace | none of its own |
-| Reaches the victim, under the policy | no, `curl` exit 28 (step 13) | no, `curl` exit 28 |
+| Stand-in reaches the victim, under the policy | no, `curl` exit 28 (step 13) | no, `curl` exit 28 |
 
 The trusted ServiceAccount has a Role, and its template does not turn the
 token off, because a Kubernetes-mode runner calls the API with it. The
@@ -1862,6 +1914,20 @@ stand-in Pods of steps 10 to 13 are not that template. They run with no token
 in both namespaces, and step 13 measured them. The fork ServiceAccount has no
 Role of its own, and its template sets the token to `false`. So a fork job
 starts with no token and no Role.
+
+**Do not copy `netpol.yaml` into a Kubernetes-mode namespace as it stands.**
+The lab tested it only with the stand-in, which has no token and runs no
+hooks. The table row above says what the stand-in reached, not what a real
+trusted runner could do. A `kubernetes`-mode runner calls the Kubernetes API
+to create its job Pod, and step 13 shows this policy times out the API
+server. So a real trusted runner under this policy would need an explicit
+egress allow to the API server endpoint. Its job Pods are created by the
+runner container hooks, not rendered by the chart, so the lab has no template
+for them. If they do not carry the `actions-ephemeral-runner` label, only
+`default-deny` selects them, and that allows no DNS and no egress. They would
+need DNS and egress rules of their own. The lab did not test any of this, and
+it is listed in [Cited, not run](#cited-not-run). It is also why the trusted
+level needs its own policy and not a copy of the fork one.
 
 The fork runner is also tested directly against the victim, under the same
 policy.
@@ -1915,7 +1981,8 @@ GitHub enforces the rules the way the plan describes. Read the steps below as
 a check of the code, and test the same configuration on a repository you own
 before you rely on it.
 
-The stand-in is `mock_github.py`, 72 lines of Python in the lab script.
+The stand-in is `mock_github.py`, 72 lines of Python that you extracted in
+"Before you start" from the lab script.
 It answers the few calls the provider makes, `GET /orgs/example-org` and
 `GET /repos/example-org/example-repo`, accepts PUT and POST, and appends each
 request it receives, with its body, to `requests.jsonl`. It does not model
@@ -2347,12 +2414,22 @@ The rule types match the names on the [available rules page][avail].
 `non_fast_forward` blocks force pushes, and `required_signatures` requires
 signed commits. The `pull_request` rule applies to a target branch only.
 
+The tag half of `required_signatures` is unverified. The [available rules
+page][avail] describes "Require signed commits" for a branch only, and the
+provider docs for v6.13.0 say that commits pushed to matching branches must
+have verified signatures ([provider ruleset docs][provider-rs]). The REST
+reference says "matching refs" ([REST rulesets][rest-rules]). The lab proves
+that the provider sends the rule on the tag ruleset, and it cannot show that
+GitHub applies it to a tag. Treat the rule on `protect release tags` as
+untested until you try it on a repository you own, and see [Cited, not
+run](#cited-not-run).
+
 > **Warning: a ruleset with `required_signatures` does not accept gitsign
 > commits.** The [gitsign README][gitsign] says "GitHub doesn't recognize
 > Gitsign signatures as verified at the moment". As of 2026-12-11, a commit
 > signed only with gitsign fails `required_signatures`. If your team signs
-> with gitsign, decide how commits to these branches and tags will be signed
-> before you apply the rule. Otherwise the rule blocks them.
+> with gitsign, decide how commits to the branches this rule covers will be
+> signed before you apply it. Otherwise the rule blocks them.
 
 Two dated changes explain the shape of the tag ruleset. GitHub announced the
 SHA-pinning policy and action blocking on 2025-08-15
@@ -2393,6 +2470,14 @@ version.
 The keys in this lab are throwaway. Nothing here is a real signing identity.
 The commands below run from the lab's working directory, the one that holds
 `charts/`, `tf/` and the files written so far.
+
+Point GnuPG at a scratch home first, so that the lab's keys never enter your
+own keyring and `gpg --list-keys` lists only them. The path is under `/tmp`
+because GnuPG puts its sockets in this directory and they need a short path.
+
+```bash
+export GNUPGHOME=$(mktemp -d /tmp/p1809gpg.XXXXXX) && chmod 700 "$GNUPGHOME"
+```
 
 #### Step 20: two keys, one trusted and one not
 
@@ -2517,9 +2602,9 @@ Argo CD's repo server reads Git with go-git. go-git cannot list the refs of a
 repository served as plain files over HTTP, and the fetch fails with
 `unexpected EOF`. So the lab serves the repository with `git http-backend`,
 the smart HTTP backend Git hosting uses, behind a short Python server on the
-machine that runs the lab. The server is `git_http.py` in the lab script,
-55 lines. It hands every request to `git http-backend`, read-only, and
-the lab pushes to the bare repository directly, so the server never receives
+machine that runs the lab. The server is `git_http.py`, the 55 lines you
+extracted in "Before you start". It hands every request to
+`git http-backend`, read-only, and the lab pushes to the bare repository directly, so the server never receives
 a push. The served repository starts at C1 only. The later steps push the
 next commit before each comparison.
 
@@ -2595,7 +2680,7 @@ carries Argo CD v3.5.6. The lab pins the Argo CD image,
 `quay.io/argoproj/argocd:v3.5.6`, by its digest, and pins redis by digest too.
 The chart's default redis is a tag at `ecr-public.aws.com`, and the lab uses
 the Docker Hub image `docker.io/library/redis:8.6.4-alpine` by digest. The
-two variables below hold the pinned tags:
+four variables below hold the pinned versions and digests:
 
 ```bash
 ARGO_CHART=10.11.6
@@ -3047,11 +3132,13 @@ good as the review behind it.
 
 #### Why the lab's Application has no automated sync
 
-Runs 2 and 3 of this lab used `syncPolicy.automated`, and both showed the
-same problem. When the first unsigned commit appeared, the Application's
-operation stayed `Running` on the refused revision with the message
+Runs 2 and 3 of this lab used `syncPolicy.automated`, and in both a later
+signed commit did not sync. Run 3 printed the Application's operation. When
+the first unsigned commit appeared, it stayed `Running` on the refused
+revision with the message
 `ComparisonError: GIT/GPG: Failed verifying revision <the unsigned commit> ...
-Retrying attempt #4`. The automated sync had been started for the refused
+Retrying attempt #4`. Run 2 printed no operation state, so only run 3 shows
+this message. The automated sync had been started for the refused
 revision and kept retrying it, so a later signed commit did not sync. The
 manual syncs above avoid this. A signature policy fits a rollout where a
 refused revision stops and a person decides what happens next. Test automated
@@ -3178,6 +3265,14 @@ echo "ClusterRoles left from the two charts: $(kubectl get clusterrole -o name |
 ClusterRoles left from the two charts: 0
 ```
 
+Last, stop the agent that GnuPG started and remove the scratch keyring from
+step 20, which holds the two throwaway keys:
+
+```bash
+gpgconf --kill gpg-agent
+rm -rf "$GNUPGHOME"
+```
+
 The run ends with the lab's own summary, `## lab complete: every check
 passed`. A zero count only covers the names the lab searched for. Check the
 namespaces you created against your own list before you reuse the cluster.
@@ -3211,13 +3306,16 @@ source instead, and the links are in the list at the end of the chapter.
   Terraform does not set it.
 
 - **gitsign signing and GitHub-side `required_signatures`.** Signing with
-  gitsign was not run, and neither were Fulcio and Rekor. The [gitsign
+  gitsign was not run, and neither were Fulcio and Rekor. Whether GitHub
+  applies `required_signatures` to a tag is also not shown. The [available
+  rules page][avail] and the provider docs describe the rule for a branch
+  only, so the rule on the tag ruleset is unverified. The [gitsign
   README][gitsign] says that GitHub does not recognize gitsign signatures as
   verified at the moment. The ruleset rule says that commits pushed to
-  matching refs must have verified signatures ([REST rulesets][rest-rules]),
-  and the [available rules page][avail] lists which rules apply to branches
-  and to tags. GitHub's [signature verification page][verify-doc] lists the
-  signature formats it verifies. As things stand, a ruleset with
+  matching refs must have verified signatures ([REST rulesets][rest-rules]).
+  The [available rules page][avail] names creation, update, deletion and force
+  pushes for tags, and describes signed commits for a branch only. GitHub's
+  [signature verification page][verify-doc] lists the signature formats it verifies. As things stand, a ruleset with
   `required_signatures` does not accept gitsign commits. The lab signed its
   commits with GnuPG keys for Argo CD instead, in Part 3.
 
@@ -3228,6 +3326,15 @@ source instead, and the links are in the list at the end of the chapter.
   lab did not run this: it needs a cloud cluster, and the lab is tier A, on
   kind. For the OIDC trust shape that a CI job uses to reach a
   cloud role, see [14.07][ch-14-07].
+
+- **A Kubernetes-mode runner under the NetworkPolicy.** The lab ran
+  `netpol.yaml` against the stand-in only, which has no token and no hooks. A
+  `kubernetes`-mode runner has to reach the API server to create its job Pod,
+  and the [ARC deploy docs][arc-deploy] say the runner container hooks call
+  the Kubernetes APIs to do it. Under the lab's policy the API server timed
+  out (step 13), so the trusted namespace needs an explicit egress allow to
+  the API server, and the job Pods need DNS and egress rules of their own. That
+  policy was not written or run.
 
 - **NetworkPolicy behaviour on other CNIs.** The lab cluster has one node and
   one CNI, and that CNI enforced NetworkPolicy. Other CNIs were not tested.
@@ -3531,6 +3638,10 @@ The policy has two objects, `default-deny` and `runner-egress`:
 
 Policies are additive. Read the policy as allows on top of a deny, then test
 the result with a request.
+
+This is the fork level's policy. The lab tested it with a stand-in that has no
+token. A `kubernetes`-mode runner needs an explicit egress allow to the API
+server, so do not copy it to the trusted namespace unchanged.
 
 ### Gate a Terraform plan before apply
 
