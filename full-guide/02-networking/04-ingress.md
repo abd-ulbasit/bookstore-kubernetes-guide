@@ -896,7 +896,7 @@ controller spells them differently, so Ingress configs are **not portable** and
 the annotation surface is unvalidated string soup. The Kubernetes docs say the
 Ingress API is frozen and recommend Gateway API for new work. Ingress is also a
 single role (no infra/app separation) and HTTP-centric. **Gateway API**
-([ch.05](05-gateway-api.md)) is the typed, role-oriented, portable successor:
+([ch.05](05-gateway-api.md)) is the typed, role-oriented, portable successor,
 which is why the Bookstore carries both: `50-ingress-traefik.yaml` (this) and
 the equivalent `51-gateway.yaml`.
 

@@ -43,7 +43,7 @@ disk**". For a StatefulSet named `postgres` with `replicas: 3`:
   reschedule/restart: peers can hardcode it.
 - Each Pod gets its **own PersistentVolumeClaim** from `volumeClaimTemplates`
   (`data-postgres-0`, `data-postgres-1`, …). The claim/volume is **not deleted**
-  when the Pod is deleted and is **re-attached** to the same ordinal, that is
+  when the Pod is deleted and is **re-attached** to the same ordinal; that is
   how data persists across rescheduling.
 - Operations are **ordered** by default (`OrderedReady`): scale-up creates
   `0`,`1`,`2` in sequence (each Ready before the next); scale-down removes them

@@ -2,7 +2,7 @@
 
 > [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) *consumed* an
 > operator (CloudNativePG's `Cluster`); this chapter **builds one** with
-> **Kubebuilder**: a real `BookstoreTenant` CRD
+> **Kubebuilder**, a real `BookstoreTenant` CRD
 > (`bookstore.example.com`, `v1alpha1` spoke + `v1beta1` hub for the conversion
 > story, cluster-scoped) whose controller reconciles a minimal
 > **restricted-PSA** slice (Namespace + Deployment + Service + ConfigMap) into
@@ -12,7 +12,7 @@
 > `CreateOrUpdate`), **finalizers** (clean state GC can't), **status
 > conditions + `.status.observedGeneration` + Events**, the
 > **v1alpha1→v1beta1 conversion webhook** (hub/spoke), **envtest** unit tests,
-> RBAC markers, and packaging (Helm/OLM overview): real controller-runtime Go
+> RBAC markers, and packaging (Helm/OLM overview), real controller-runtime Go
 > in [`examples/bookstore/operator/`](../examples/bookstore/operator/README.md),
 > `go vet`-clean and passing its envtest suite, explicitly **contrasted** with
 > "consuming an operator" so this deepens [Part 08
@@ -110,7 +110,7 @@ watches, caching, work-queues, leader election, and the webhook server.**
   here **`v1beta1`**); every other version is a **spoke** implementing
   `ConvertTo`/`ConvertFrom` *the hub*. The apiserver calls the operator's
   `/convert` endpoint on any read/write of a non-storage version and routes
-  everything *through* the hub; so N versions need **N−1** conversions, not
+  everything *through* the hub, so N versions need **N−1** conversions, not
   N². This mirrors the built-in API lifecycle from [Part 08
   ch.01](../08-day-2-operations/01-cluster-lifecycle.md).
 
@@ -363,7 +363,7 @@ from `+kubebuilder:rbac` markers on the reconciler (only the child kinds + the
 CR/status/finalizers/events: no secrets, no wildcard).
 
 **envtest** runs the controller against a *real* apiserver+etcd (no kubelets,
-so no Pods actually run); far more faithful than a fake client:
+so no Pods actually run), far more faithful than a fake client:
 
 ```sh
 make test     # wraps: setup-envtest (PINNED) downloads apiserver+etcd;
@@ -947,7 +947,7 @@ m
 ```
 
 That round-trip *is* the hub-and-spoke contract: one storage shape, N−1 spoke
-conversions, the apiserver routing everything through the hub: the
+conversions, the apiserver routing everything through the hub, the
 controller-internals analog of the built-in API deprecation path ([Part 08
 ch.01](../08-day-2-operations/01-cluster-lifecycle.md)).
 
@@ -1085,7 +1085,7 @@ kind delete cluster --name bookstore
 > ch.05](../08-day-2-operations/05-operators-and-crds.md)'s build-vs-buy stands:
 > for hard stateful systems, **buy** a mature operator (years of encoded
 > failure handling). Build for *your* org-specific domain (this chapter's
-> tenant primitive); and then apply the same rigor any production service
+> tenant primitive), and then apply the same rigor any production service
 > gets: **leader election** for HA, **bounded reconcile** (small
 > `RequeueAfter`, rate-limited work-queue, never an unbounded hot loop: see
 > [ch.03](03-api-priority-and-fairness.md)), **tested idempotency** (envtest),
@@ -1274,10 +1274,10 @@ Checklist:
 
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Controller* (ch.27) and
   *Operator* (ch.28)**: the reconcile loop (level-triggered, idempotent) and
-  CRD + controller = operational knowledge as software: read from the
+  CRD + controller = operational knowledge as software, read from the
   *producer* side here (Part 08 ch.05 read it from the consumer side).
 - **Rosso et al., _Production Kubernetes_, ch.11, "Building Platform
-  Services"**: operators as the building blocks of an internal platform: the
+  Services"**: operators as the building blocks of an internal platform, the
   build-vs-buy boundary, versioning, and operating an operator you ship.
 - Official: the **Kubebuilder Book**
   <https://book.kubebuilder.io/> (project layout, markers, webhooks, envtest),

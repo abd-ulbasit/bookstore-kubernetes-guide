@@ -54,8 +54,8 @@ Every Monday at 10:00 UTC. Outgoing primary briefs incoming primary on:
   game-days).
 
 Handoff doc template:
-`handoff-template.md`: not shipped here;
-generated each week by the platform team.
+`handoff-template.md` (not shipped here;
+generated each week by the platform team).
 
 ## Off-shift expectations
 

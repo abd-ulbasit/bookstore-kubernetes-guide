@@ -10,7 +10,7 @@
 > Store vs ESO** trade-off, **SOPS/Sealed-Secrets** and when each, and the
 > **cloud-Secrets-Manager bridge** (ESO with AWS/GCP/Azure SM, tying [Part 10
 > ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) workload
-> identity): applied by replacing the demo `16-db-credentials.yaml` with a
+> identity), applied by replacing the demo `16-db-credentials.yaml` with a
 > Vault-backed `ExternalSecret`, ADDITIVELY (canonical untouched; swap +
 > revert shown).
 
@@ -82,7 +82,7 @@ value, its rotation, its audit trail, and (ideally) its short lifetime.**
   Vault provider reads only KV paths. Section 5 of the hands-on shows it.
 - **Three ways to get a manager's secret into a Pod**: ESO (sync to a
   `Secret`, app unchanged), the **Vault Agent Sidecar Injector** (an injected
-  sidecar templates the secret to a file in the Pod, *injects a container*,
+  sidecar templates the secret to a file in the Pod, *injects a container*;
   the [ch.04](04-service-mesh.md)/[ch.01](01-admission-webhooks.md) PSA
   footgun applies), and the **Secrets Store CSI driver** (mount the secret as
   a CSI volume; optionally also sync to a `Secret`). Same goal, different
@@ -918,8 +918,8 @@ kind delete cluster --name bookstore
   Secrets Manager / GCP Secret Manager / Azure Key Vault**. The
   `SecretStore.spec.provider` changes; the `ExternalSecret` shape is
   identical. Crucially the *auth* uses **cloud workload identity**: IRSA /
-  GKE Workload Identity / AKS Workload Identity ([Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)):
-  So, exactly like Vault k8s auth, **no static cloud credential** is stored
+  GKE Workload Identity / AKS Workload Identity ([Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)),
+  so, exactly like Vault k8s auth, **no static cloud credential** is stored
   in the cluster. ESO is the uniform Kubernetes interface over "whatever
   secrets manager you run".
 
@@ -935,11 +935,11 @@ kind delete cluster --name bookstore
 > and least-privilege RBAC on the synced `Secret` ([Part 03 ch.02](../03-config-and-storage/02-secrets.md)):
 > ESO stacks on those, it does not replace them.
 
-> **In production: run Vault properly: this guide's dev-mode is a teaching
+> **In production: run Vault properly; this guide's dev-mode is a teaching
 > substitute only.** Production Vault is **HA** (Raft/Consul, ≥3 nodes),
 > **auto-unsealed** via a cloud KMS/HSM (never manual unseal keys in a
 > runbook), **audit-logged** to a tamper-evident sink, and TLS everywhere. A
-> dev-mode Vault loses every secret on restart and has no audit trail; 
+> dev-mode Vault loses every secret on restart and has no audit trail;
 > acceptable to *learn* the k8s-auth/ESO/dynamic mechanics, unacceptable to
 > *operate*.
 

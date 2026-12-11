@@ -152,8 +152,8 @@ native.
 5. **Anything that depends on Intel ME or specific x86 firmware
    features.** Rare in containers, but exists.
 
-For everything else: the entire bookstore-platform stack, every
-mainstream microservice, every modern Go/Java/Python web service.
+For everything else (the entire bookstore-platform stack, every
+mainstream microservice, every modern Go/Java/Python web service),
 Graviton works.
 
 **Mixed-arch cluster pattern.** The right pattern for a real fleet is

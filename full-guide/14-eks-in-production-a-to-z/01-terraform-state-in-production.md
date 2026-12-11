@@ -78,8 +78,8 @@ as artifacts; this chapter walks through them.
 
 ## Mental model
 
-**A Terraform state backend is the product of four dimensions:
-durability, concurrency, history, access control, and "local"
+**A Terraform state backend is the product of four dimensions
+(durability, concurrency, history, access control), and "local"
 delivers zero of them. The S3 backend with `use_lockfile = true`
 delivers all four with one bucket, no DynamoDB, no companion services.**
 

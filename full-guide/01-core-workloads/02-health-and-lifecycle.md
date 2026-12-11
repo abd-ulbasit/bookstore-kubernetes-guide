@@ -567,7 +567,7 @@ The controls, from the simplest to the strongest:
   waits for connection drain is the precise one.)
 
 > **Why the native `sleep` handler, not `exec`.** A `preStop` can be `exec`,
-> `httpGet`, or **`sleep`**. The obvious "sleep":
+> `httpGet`, or **`sleep`**. The obvious "sleep",
 > `exec: { command: ["/bin/sleep","5"] }`, **does not work on distroless/static images**: the
 > Bookstore Go images are `gcr.io/distroless/static:nonroot`, which contain
 > *only* the app binary: no shell **and no coreutils**, so neither `/bin/sh`

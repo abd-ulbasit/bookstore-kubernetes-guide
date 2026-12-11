@@ -14,7 +14,7 @@
 > pipeline shape** (ingest -> preprocess -> train -> eval -> register ->
 > promote -> monitor) and **artifact + metadata lineage** (which dataset +
 > code SHA + hyperparameters made this model?); **parameter sweeps + HPO**
-> via Argo Workflows `withItems` and **Katib** (the Kubeflow HPO operator: 
+> via Argo Workflows `withItems` and **Katib** (the Kubeflow HPO operator:
 > `Experiment` / `Trial` / `Suggestion`); **scheduled retraining** with
 > `CronWorkflow`; a fair, honest **Argo Workflows vs Kubeflow Pipelines vs
 > Airflow/Prefect/Dagster** comparison; applied by installing Argo
@@ -541,7 +541,7 @@ apply -f` it standalone and see one) is
 
 > **The `register` step is a kind-runnable proxy.** In real life the
 > registration target is **MLflow Model Registry**, **KFP Model
-> Registry**, or an **OCI artifact** in your registry, see
+> Registry**, or an **OCI artifact** in your registry; see
 > [ch.08](08-ml-platform-cost-and-mlops.md) for the stack story. The
 > ConfigMap shape carries the same information (URI + score + timestamp +
 > workflow). Honesty over fidelity: the loop runs end-to-end on kind, and
@@ -881,7 +881,7 @@ tomorrow.
   own ServiceAccount, which lives in `argo-events`. Its Role lives in
   `bookstore-ml` and allows only `create` on Workflows there.
 - **Kubeflow Pipelines underneath.** KFP v1 *compiled* Python pipelines
-  to Argo Workflow YAML and submitted them; so most of what you read
+  to Argo Workflow YAML and submitted them, so most of what you read
   here applies. KFP v2 introduced an IR (a domain-specific format
   describing the pipeline) and re-implemented the Kubernetes-native
   backend; the user-facing semantics (DAG, parameters, artifacts,
@@ -1157,7 +1157,7 @@ Checklist:
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
-1. **Why is Argo Workflows for pipeline *runs* and Argo CD for desired state, what would go wrong if you used Argo CD for the training pipeline?**
+1. **Why is Argo Workflows for pipeline *runs* and Argo CD for desired state: what would go wrong if you used Argo CD for the training pipeline?**
    <details><summary>Show answer</summary>
 
    Argo CD reconciles to a steady desired state: "this set of manifests should exist in the cluster." A training pipeline is a run-to-completion DAG: ingest → preprocess → train → eval → register. There's no "steady state"; each run produces a new model and exits. Forcing Argo CD to manage it would mean either (a) recreating the Workflow object on every commit (Argo CD reapplies, but the previous run's state is unclear) or (b) treating runs as state (incoherent with GitOps). The split is: Workflows define the run, Argo CD defines what Workflows + WorkflowTemplates + permissions exist. Two tools, two concerns.

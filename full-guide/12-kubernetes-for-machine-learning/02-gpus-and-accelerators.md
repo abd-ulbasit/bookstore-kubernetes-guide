@@ -36,7 +36,7 @@ those assumptions.** A physical GPU is not time-sliced by the kernel the way
 CPU is; you cannot give a Pod "0.3 of a GPU" by default; you cannot overcommit
 it; and a node either *has* the NVIDIA driver + runtime wired up or the GPU is
 invisible to Kubernetes entirely. On top of that, GPU nodes are the most
-expensive thing in the cluster and are frequently supply-constrained; so
+expensive thing in the cluster and are frequently supply-constrained, so
 *which* Pods are even allowed onto them, and how busy they are kept, is a
 first-order cost decision, not a tuning detail.
 
@@ -74,7 +74,7 @@ indivisible by default, request==limit, and gated onto a tainted node pool.**
   `requests` and **requires `limits == requests` for extended resources**;
   there is no fractional or burstable GPU at the core API level. A whole device
   is assigned to the container for its lifetime. (Sharing one GPU across Pods
-  is possible but *opt-in* via time-slicing / MPS / MIG (below), never the
+  is possible but *opt-in* via time-slicing / MPS / MIG, below, never the
   default.)
 - **GPU nodes are a fenced, expensive pool.** A GPU node should run *only* GPU
   work, or you waste money parking a stateless web Pod on a $$$ accelerator

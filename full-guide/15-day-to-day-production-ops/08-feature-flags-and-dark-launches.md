@@ -175,7 +175,7 @@ expired flag becomes a tech-debt ticket the platform team chases.
 
 ## Diagrams
 
-### Diagram A: deploy vs release: the four use cases (Mermaid)
+### Diagram A: deploy vs release, the four use cases (Mermaid)
 
 ```mermaid
 flowchart TB

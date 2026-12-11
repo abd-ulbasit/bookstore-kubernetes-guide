@@ -665,7 +665,7 @@ Bookstore path; a vendor image needs its own rule with that vendor's identity.
   ...catalog@sha256:HEX`. The mutation runs before validation; the
   validation then verifies the pinned digest's signature. Pods that
   start are pinned to the verified digest. Without `mutateDigest`,
-  Kyverno rejects tag-references outright, also defensible, but
+  Kyverno rejects tag-references outright (also defensible), but
   surprises developers who run `kubectl run --image=nginx:latest`.
 
 - **`failurePolicy: Fail` vs `Ignore` is a real trade-off.** With `Fail`, if

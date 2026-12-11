@@ -47,8 +47,8 @@ way:
 2. **AWS account-level security baseline.** [Chapter 14.13](./13-runtime-defense-and-container-security.md)
    wired Falco in-cluster. [Chapter 14.12](./12-supply-chain-security.md)
    wired Kyverno admission. **Both are per-cluster.** The account-
-   level controls: GuardDuty, Security Hub, Config, CloudTrail, IAM
-   Access Analyzer: live one layer below; they wrap every cluster
+   level controls (GuardDuty, Security Hub, Config, CloudTrail, IAM
+   Access Analyzer) live one layer below; they wrap every cluster
    in the account. They ship as a separate Terraform tree
    at [`../examples/bookstore-platform/terraform-account-baseline/`](../examples/bookstore-platform/terraform-account-baseline/),
    var-gated; every control defaults to off except the budget alarm.
@@ -910,7 +910,7 @@ footgun was named honestly. Every dollar was tracked.
 
 The full guide arc, named:
 
-- **Parts 00-09** built a **working Kubernetes application**:
+- **Parts 00-09** built a **working Kubernetes application**,
   the original [`examples/bookstore/`](../examples/bookstore/) toy:
   foundations, workloads, networking, config, scheduling, security,
   production-readiness, delivery, day-2, end-to-end.
@@ -952,7 +952,7 @@ Part 14's analog:
 
 **Pointer forward: Part 15.** Part 14 made the platform operable;
 Part 15 (Day-to-Day Production Operations) is the **next-step**:
-the lifecycle of a single change against this platform: pull
+the lifecycle of a single change against this platform, pull
 request → CI/CD → image signing → multi-environment promotion →
 progressive delivery → rollback → feature flags → hotfix → incident
 response → day-to-day ops. Where Part 14 is about **infrastructure

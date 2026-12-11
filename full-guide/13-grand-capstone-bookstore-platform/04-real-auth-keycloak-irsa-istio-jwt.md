@@ -25,7 +25,7 @@ specific ways:
 2. **No identity provider means no human concept.** A real customer signs
    up, logs in, resets a password, has groups assigned to their account.
    None of that lives in a shared HMAC. Production needs an **OpenID
-   Connect** provider: Keycloak, Auth0, Okta, AWS Cognito, etc., that
+   Connect** provider (Keycloak, Auth0, Okta, AWS Cognito, etc.) that
    owns the human-identity surface.
 3. **Workload identity is a different problem entirely.** A `catalog`
    Pod calling AWS S3 must not use a JWT meant for a customer; it must
@@ -131,7 +131,7 @@ This chapter only adds the JWT layer on top of it.
 
 ## Diagrams
 
-### Diagram A: human request: OIDC + JWT verify at the gateway (Mermaid)
+### Diagram A, human request: OIDC + JWT verify at the gateway (Mermaid)
 
 ```mermaid
 sequenceDiagram

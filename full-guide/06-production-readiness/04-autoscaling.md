@@ -1037,7 +1037,7 @@ test, post orders as well as reading the catalog.
 - **Node autoscaling closes the loop.** HPA/KEDA create Pods; if no node has
   room they stay `Pending`. **Cluster Autoscaler** watches for
   unschedulable Pods and grows a node group (and scale down nodes whose Pods
-  can be safely moved, respecting PDBs, [ch.05](05-reliability-and-disruptions.md)).
+  can be safely moved, respecting PDBs: [ch.05](05-reliability-and-disruptions.md)).
   **Karpenter** instead provisions a *right-sized* node per the pending Pods'
   exact requests/constraints from a broad instance-type set (faster, less
   waste, no pre-defined groups). Both react to the **scheduler's** verdict
@@ -1067,7 +1067,7 @@ test, post orders as well as reading the catalog.
 
 > **In production:** pick the node autoscaler for the platform. **EKS**:
 > Cluster Autoscaler on managed node groups, or **Karpenter** (AWS-native,
-> JIT right-sized nodes, spot-friendly, [ch.06](06-capacity-and-cost.md)).
+> JIT right-sized nodes, spot-friendly: [ch.06](06-capacity-and-cost.md)).
 > **GKE**: cluster autoscaler / node auto-provisioning (and the MPA for the
 > HPA+VPA case). **AKS**: cluster autoscaler. Pod autoscaling (HPA/KEDA/VPA)
 > is portable; the **node** layer is provider-specific. Size `maxReplicas`

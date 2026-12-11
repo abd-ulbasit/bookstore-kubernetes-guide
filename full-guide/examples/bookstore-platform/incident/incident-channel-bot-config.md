@@ -1,7 +1,7 @@
 # Incident-channel automation: wiring PagerDuty → Slack → Zoom → Status page
 
 > Every P0/P1 page should produce: a dedicated Slack channel, a Zoom
-> bridge, a status-page entry, and an Incident Commander prompt: all
+> bridge, a status-page entry, and an Incident Commander prompt, all
 > within 90 seconds of the page, with zero on-call typing. This file
 > describes how those pieces wire together using off-the-shelf incident-
 > management platforms (Incident.io, FireHydrant, Rootly), without

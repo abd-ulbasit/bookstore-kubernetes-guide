@@ -207,7 +207,7 @@ legitimately-signed malicious image. Defense in depth requires
 
 ## Diagrams
 
-### Diagram A: CI pipeline: build, scan, SBOM, sign, push, admit (Mermaid)
+### Diagram A: CI pipeline (build, scan, SBOM, sign, push, admit) (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -536,7 +536,7 @@ kubectl get policyreport --all-namespaces \
 
 For every Pod in scope (not in the excluded namespaces: `kube-system`,
 `kube-public`, `kube-node-lease`, `kyverno`, `falco`, `velero`,
-`argocd`, `bookstore-platform-system`: all 8 listed in
+`argocd`, `bookstore-platform-system`; all 8 listed in
 `kyverno-image-signing.tf`, which is the source of truth),
 the policy verifies the image is cosign-signed by the expected
 identity. **Failures** mean unsigned images deployed in your cluster:

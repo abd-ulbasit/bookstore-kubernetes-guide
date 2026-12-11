@@ -564,7 +564,7 @@ ConfigMap, or with a CRD the FinOps team manages.
   dashboards. v2 ships here. Honest measure of progress: tenants can
   see their cost without asking the platform team.
 - **Optimize**: action. Rightsizing recommendations (VPA + OpenCost
-  combined: "this pod requests 2 CPU but uses 200m, request 250m
+  combined: "this pod requests 2 CPU but uses 200m; request 250m
   saves $X/mo"); spot adoption for batch jobs (the v1 Karpenter
   NodePool already separated spot for training); idle resource
   culling (KEDA scale-to-zero for low-traffic services). The

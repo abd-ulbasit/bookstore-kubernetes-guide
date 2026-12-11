@@ -32,8 +32,8 @@ durable failures:
    `use_lockfile = true` (Part 14 ch.01) prevents corruption but
    does not arbitrate intent.
 3. **No review.** A `terraform plan` is the most consequential
-   document a platform engineer produces, the actual list of cloud
-   changes about to occur, and a laptop apply hides it from
+   document a platform engineer produces (the actual list of cloud
+   changes about to occur) and a laptop apply hides it from
    reviewers entirely.
 4. **AWS credentials on the laptop.** Long-lived IAM access keys in
    `~/.aws/credentials` on N engineers' machines is the canonical
@@ -91,7 +91,7 @@ discipline that already governs application code to the Terraform
 tree: plan-on-PR (human review), apply-on-merge (automation), with
 OIDC for credentials (no long-lived secrets) and nightly drift
 detection (closing the console-edit loophole). The five-pattern
-landscape, laptop, Jenkins, GitHub Actions, Atlantis, Spacelift,
+landscape (laptop, Jenkins, GitHub Actions, Atlantis, Spacelift)
 maps to team size + control-plane preference.**
 
 The five-pattern landscape:
@@ -1102,7 +1102,7 @@ CI/CD-readiness checklist (production-shape when all seven are yes):
 4. **Hands-on extension: manually create an S3 bucket in the AWS console outside Terraform, then run `terraform plan -refresh-only -detailed-exitcode` vs `driftctl scan`. Compare what each finds.**
    <details><summary>What you should see</summary>
 
-   `terraform plan -refresh-only -detailed-exitcode` returns 0 (no drift); it only checks resources Terraform *manages*; an unmanaged bucket is invisible. `driftctl scan` returns a list including the unmanaged bucket because it scans the cloud for everything in scope and compares to state. This is why the chapter recommends both: plan catches attribute drift on managed resources, driftctl catches unmanaged-resource drift. Either alone leaves a class of "someone made it in the console" hidden.
+   `terraform plan -refresh-only -detailed-exitcode` returns 0 (no drift): it only checks resources Terraform *manages*; an unmanaged bucket is invisible. `driftctl scan` returns a list including the unmanaged bucket because it scans the cloud for everything in scope and compares to state. This is why the chapter recommends both: plan catches attribute drift on managed resources, driftctl catches unmanaged-resource drift. Either alone leaves a class of "someone made it in the console" hidden.
 
    </details>
 

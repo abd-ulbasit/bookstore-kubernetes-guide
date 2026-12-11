@@ -14,7 +14,7 @@
 
 [Chapter 04](04-control-plane-deep-dive.md) showed the brain *deciding*. But a
 decision ("run this Pod on Node N") is inert until something on Node N *makes
-it real*. That something is the **node components**; and they are where the
+it real*. That something is the **node components**, and they are where the
 beginner-visible failures live: `ContainerCreating` that never finishes,
 `CrashLoopBackOff`, a probe killing a healthy app, "the Pod is Running but I
 can't reach it". Every one of those is a node-component behavior. To debug Pods
@@ -33,7 +33,7 @@ what's actually true. It does not lay bricks itself; it directs:
 
 - the **container runtime** (containerd) to pull images and run containers,
 - the **CNI plugin** to give the Pod a network identity,
-- and reads from the **CSI** plugins for storage:
+- and reads from the **CSI** plugins for storage,
 
 while **kube-proxy** runs alongside as a separate crew that programs the node's
 networking so Service virtual IPs reach the right Pods. The foreman owns the
@@ -149,9 +149,9 @@ The kubelet does **not** know how to talk to containerd (or CRI-O, or any
 specific runtime) natively. It speaks the **CRI (Container Runtime Interface)**,
 a stable gRPC API with two services:
 
-- **RuntimeService**, sandboxes and containers: `RunPodSandbox`,
+- **RuntimeService** (sandboxes and containers): `RunPodSandbox`,
   `CreateContainer`, `StartContainer`, `StopContainer`, `ExecSync`, status…
-- **ImageService**, images: `PullImage`, `ImageStatus`, `RemoveImage`…
+- **ImageService** (images): `PullImage`, `ImageStatus`, `RemoveImage`…
 
 This indirection is why Kubernetes is runtime-agnostic and why the Docker
 shim was removed in v1.24: any runtime implementing CRI works. The common
@@ -609,7 +609,7 @@ Node checklist:
 ## Further reading
 
 - **Lukša, _Kubernetes in Action_ 2e, ch.2 & ch.3**: containers and the node
-  agent: how the kubelet realizes Pods and the runtime/namespace mechanics.
+  agent; how the kubelet realizes Pods and the runtime/namespace mechanics.
 - **Rosso et al., _Production Kubernetes_, ch.3, "Container Runtime"**: CRI,
   containerd, and runtime concerns from an operator's perspective.
 - Official:

@@ -41,7 +41,7 @@ VPC-CNI's strengths are real and worth preserving on most clusters:
 
 - **Pods get real VPC IPs.** Every Pod has an IP from the VPC's CIDR,
   routable from anywhere in the VPC. Services external to the
-  cluster, RDS, ElastiCache, on-prem connections via TGW, can
+  cluster (RDS, ElastiCache, on-prem connections via TGW) can
   reach Pods directly with no NAT in between. Security groups can
   reference Pod IPs.
 - **AWS-native everything.** Security groups for Pods (a feature
@@ -99,7 +99,7 @@ production?
 ## Mental model
 
 **Three operational axes distinguish a Cilium-on-EKS cluster from
-a VPC-CNI cluster: the *datapath* (how packets flow between Pods: 
+a VPC-CNI cluster: the *datapath* (how packets flow between Pods:
 VPC-CNI uses standard Linux routing + ENI hardware; Cilium uses
 eBPF programs attached to the network stack), the *policy
 enforcement layer* (VPC-CNI hands L4 NetworkPolicy to iptables;
@@ -689,7 +689,7 @@ hubble observe --namespace bookstore --protocol http -f
 hubble observe --namespace bookstore --verdict DROPPED -f
 ```
 
-The "denied flows" view is the security-incident-response tool: 
+The "denied flows" view is the security-incident-response tool:
 during an incident, this stream tells you what an attacker tried
 to reach.
 

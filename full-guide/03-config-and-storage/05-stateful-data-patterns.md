@@ -34,8 +34,8 @@ password hashes it checked logins against that day.
 
 This chapter is the honest conclusion of Part 03: persistent storage lets you
 run stateful workloads, and the **right question is whether you should**, and
-if so **how**. The answers are a small decision space: **managed database**,
-**operator**, or **DIY StatefulSet**: plus the **operator pattern** as the
+if so **how**. The answers are a small decision space (**managed database**,
+**operator**, or **DIY StatefulSet**), plus the **operator pattern** as the
 mechanism that encodes database operations as software. This is the
 [Stateful Service](#further-reading) pattern taken to its production
 conclusion; the operator mechanism itself is
@@ -47,7 +47,7 @@ Running stateful data on Kubernetes is **a build-vs-buy decision about
 operational burden**, not a YAML problem:
 
 - **Storage durability ≠ data safety.** A PV/snapshot faithfully preserves
-  whatever you have: *including corruption and a `DROP TABLE`*. **Backups are
+  whatever you have, *including corruption and a `DROP TABLE`*. **Backups are
   a separate, logical concern** (snapshots are crash-consistent point copies;
   `pg_dump`/WAL archiving are logical/PITR) and **untested backups don't
   exist**.
@@ -71,7 +71,7 @@ operational burden**, not a YAML problem:
 
 So: the Bookstore's teaching Postgres StatefulSet is correct *for learning the
 primitives* and explicitly **not** what you'd run in production for real
-customer data: and this chapter says exactly what you would.
+customer data, and this chapter says exactly what you would.
 
 ## Threats and controls
 
@@ -886,7 +886,7 @@ the guide uses.
   `VolumeSnapshot` triggers the CSI driver's `CreateSnapshot`: a block-level
   point-in-time copy of the **PVC as it is at that instant** (like pulling the
   power and copying the disk: the filesystem/DB recovers via its journal/WAL on
-  restore). It faithfully preserves **whatever was there: including a
+  restore). It faithfully preserves **whatever was there, including a
   half-finished bad migration, a `DROP TABLE` that already ran, and the
   credential hashes**. It is **not** a logical export (`pg_dump`) and **not**
   point-in-time recovery. Real DB backup strategy = periodic logical/base
@@ -921,7 +921,7 @@ the guide uses.
   failure domains** (nodes, and **zones** on cloud) and, for consensus systems
   (etcd, ZooKeeper, Patroni-managed Postgres), an **odd-sized quorum** (3/5) so
   a minority partition can't split-brain. Zonal block PVs
-  ([ch.04](04-persistent-storage.md)) pin each replica's data to one AZ: so
+  ([ch.04](04-persistent-storage.md)) pin each replica's data to one AZ, so
   topology spread/anti-affinity
   ([Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md)) is part of
   the data-safety design, not an afterthought. One Pod + one PVC (the teaching
@@ -930,7 +930,7 @@ the guide uses.
   not**. The volume's backend ties you to a cloud/cluster; moving terabytes
   between StorageClasses/regions/providers is a planned migration (snapshot +
   restore, logical dump/load, or replication cutover), not a reschedule. The
-  storage/engine decision has multi-year lock-in: which is the strongest
+  storage/engine decision has multi-year lock-in, which is the strongest
   argument for choosing **managed or operator-managed** deliberately up front
   rather than discovering the burden in an incident.
 
@@ -1045,7 +1045,7 @@ Checklist:
 4. **Explain "data gravity" in one sentence, then describe a concrete decision that becomes effectively irreversible once you accumulate state.**
    <details><summary>Show answer</summary>
 
-   Data gravity = the cost of moving state grows with its size, making "swap providers later" practically a multi-quarter migration project rather than a redeploy. Concrete irreversible decision: the storage backend / cloud you put a multi-TB Postgres on. Migrating across StorageClasses or providers requires snapshot+restore or logical dump/load with planned downtime: not a `kubectl apply`. Choose deliberately up front (see §How it works under the hood, "Data gravity & migration").
+   Data gravity = the cost of moving state grows with its size, making "swap providers later" practically a multi-quarter migration project rather than a redeploy. Concrete irreversible decision: the storage backend / cloud you put a multi-TB Postgres on. Migrating across StorageClasses or providers requires snapshot+restore or logical dump/load with planned downtime, not a `kubectl apply`. Choose deliberately up front (see §How it works under the hood, "Data gravity & migration").
 
    </details>
 

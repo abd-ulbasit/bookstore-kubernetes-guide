@@ -46,9 +46,9 @@ parameterised, versioned bundle; `helm install` renders it with your
 **values** and records the result as a **release** with **revisions** you can
 `helm history`/`helm rollback`; **hooks** give lifecycle ordering; `values.yaml`
 + `values.schema.json` are the documented, validated tuning surface. This
-chapter packages the *exact same Bookstore*: every restricted
+chapter packages the *exact same Bookstore* (every restricted
 `securityContext`, the Part 04 scheduling layer, the byte-identical
-`catalog`/`orders` `DB_DSN`, the PSA-`restricted` namespace, as
+`catalog`/`orders` `DB_DSN`, the PSA-`restricted` namespace) as
 [`examples/bookstore/helm/bookstore/`](../examples/bookstore/helm/bookstore/),
 and proves the rendered output is logically equivalent to the raw manifests.
 [ch.02](02-packaging-kustomize.md) does the same with Kustomize and contrasts
@@ -276,7 +276,7 @@ recommended for chart-repo UIs; irrelevant for a guide chart); INFO is not a
 failure or even a warning.
 
 `helm template` renders the chart locally (no cluster, no release) so you can
-**read exactly what would be applied**: the habit that keeps templating
+**read exactly what would be applied**, the habit that keeps templating
 honest:
 
 ```sh
@@ -1882,7 +1882,7 @@ kubectl get scaledobject,hpa -n bookstore     # KEDA created the managed HPA
 ```
 
 The same pattern holds for `serviceMonitor.enabled`/`prometheusRule.enabled`
-(needs `kube-prometheus-stack`; and the `release` label must match its
+(needs `kube-prometheus-stack`, and the `release` label must match its
 selector, defaulted correctly), `gateway.enabled` (Gateway API CRDs + a
 controller; mutually exclusive with `ingress.enabled`: the chart **fails the
 render** if both are set), `kyverno.enabled` (Kyverno; the policy is
@@ -2220,7 +2220,7 @@ Checklist:
 5. **A reviewer says "this chart should be Kustomize instead: too many `{{ if }}` blocks." When is that the right call, and when isn't it?**
    <details><summary>Show answer</summary>
 
-   When the deltas across environments are small and concrete (a replica count, an image tag, a host name) and the chart's templating is mostly "render the same YAML conditionally"; Kustomize's patch-the-base model is cleaner, more transparent, and GitOps-native. When the chart is **distributed** (consumed by other teams or sold/published), templating with a documented `values.schema.json` is the more discoverable interface. Many real systems use **both**: a Helm chart for the app, Kustomize post-render for the environment patch. See [ch.02](02-packaging-kustomize.md)'s Helm vs Kustomize closer.
+   When the deltas across environments are small and concrete (a replica count, an image tag, a host name) and the chart's templating is mostly "render the same YAML conditionally", Kustomize's patch-the-base model is cleaner, more transparent, and GitOps-native. When the chart is **distributed** (consumed by other teams or sold/published), templating with a documented `values.schema.json` is the more discoverable interface. Many real systems use **both**: a Helm chart for the app, Kustomize post-render for the environment patch. See [ch.02](02-packaging-kustomize.md)'s Helm vs Kustomize closer.
 
    </details>
 

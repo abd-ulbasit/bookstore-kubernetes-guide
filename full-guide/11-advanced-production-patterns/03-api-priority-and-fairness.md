@@ -41,8 +41,8 @@ The failure mode is concrete and common:
 1. **The hot-loop controller.** A reconcile bug (no rate limiter, an error that
    re-enqueues instantly, a watch that re-LISTs every event) makes **one**
    controller issue thousands of `LIST pods` per second. Without APF those
-   requests share the apiserver's inflight budget with *everything else*: 
-   `kubectl`, the scheduler, kubelets renewing leases, and the whole control
+   requests share the apiserver's inflight budget with *everything else*
+   (`kubectl`, the scheduler, kubelets renewing leases), and the whole control
    plane goes sluggish or starts timing out. A bug in *your* operator
    ([ch.02](02-operator-development.md)) becomes a cluster-wide outage.
 2. **The noisy tenant.** A tenant's CI sprays `LIST secrets --all-namespaces`

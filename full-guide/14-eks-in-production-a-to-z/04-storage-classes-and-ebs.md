@@ -153,8 +153,8 @@ restore it. A key costs $1 a month, plus $0.03 per 10,000 requests.
 The limits come from the [EBS volume types page](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html).
 Check it before you size a volume, because AWS changes them.
 
-For the bookstore platform's needs: Postgres data (CNPG), Kafka
-logs (Strimzi), Prometheus TSDB, Loki chunks, Tempo blocks, **gp3
+For the bookstore platform's needs, Postgres data (CNPG), Kafka
+logs (Strimzi), Prometheus TSDB, Loki chunks, Tempo blocks: **gp3
 covers everything**. None of these workloads needs io2's sub-
 millisecond latency at production scale; they all happily run on
 gp3 at 3000 IOPS / 125 MiB/s.

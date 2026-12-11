@@ -71,9 +71,9 @@ the right shape for an emergency lane is one the team chooses NOT
 to use 99% of the time.
 
 > **In production:** Without a documented hotfix workflow, P0
-> incidents either (a) get hotfixed informally: engineers SSH-into
+> incidents either (a) get hotfixed informally (engineers SSH-into
 > CI runners, force-pushes happen, audit trails go dark, secrets
-> rotate out of band, or (b) drag on for hours while the normal
+> rotate out of band), or (b) drag on for hours while the normal
 > pipeline runs. Both outcomes hurt; the right answer is a
 > **disciplined emergency lane** that ships fast AND preserves the
 > audit trail AND is followed by mandatory cleanup.

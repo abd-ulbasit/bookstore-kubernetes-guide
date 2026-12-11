@@ -402,11 +402,11 @@ Markdown source is authoritative.
 ### Part 14: EKS in Production: A-Z
 
 > Operational discipline that turns the cloud-deployed platform into a
-> maintainable production system. The chapters take real EKS-ops concerns,
-> state hygiene, version lifecycle, addon discipline, storage, logging cost,
+> maintainable production system. The chapters take real EKS-ops concerns
+> (state hygiene, version lifecycle, addon discipline, storage, logging cost,
 > cost guardrails, CI/CD, networking economics, ARM/Graviton, GitOps bootstrap,
 > multi-region, supply chain, runtime defense, backup/restore, Cilium/eBPF,
-> developer experience, and turn each into a working chapter + concrete
+> developer experience) and turn each into a working chapter + concrete
 > Terraform artifacts. Closes with the cross-region DR + AWS account baseline
 > + 90-day production-readiness runbook capstone.
 
@@ -422,7 +422,7 @@ Markdown source is authoritative.
 - [10: GitOps bootstrap on a fresh EKS cluster](14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md): Argo CD has a chicken-and-egg problem: it reconciles the cluster from Git, but Argo CD itself must first exist; Terraform installs Argo CD as a one-shot bootstrap, then Argo CD takes over via a single root App-of-Apps Application.
 - [11: Multi-region active-active: cloud reality](14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md): Part 13 ch.03 walked the shape on kind; this chapter is the cloud reality: real Route 53 latency-based routing, real Global Accelerator (when it beats DNS), real CNPG cross-region streaming over Transit Gateway, real failover drills with measurable RTO/RPO, and the cross-region data path.
 - [12: Supply chain security in production](14-eks-in-production-a-to-z/12-supply-chain-security.md): the cloud-deployed path of Part 05 ch.03's four-stage trust chain: AWS ECR enhanced scanning, `syft` for SBOM-as-build-artifact, cosign keyless signing in GitHub Actions (OIDC → Fulcio → Rekor: no long-lived keys), and Kyverno `ClusterPolicy.verifyImages` at admission.
-- [13: Runtime defense & container security](14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md): admission stops bad images, PSA stops bad Pod specs, signing proves provenance. None can see what happens inside a running container; Falco + Tetragon for syscall-level rules, GuardDuty for EKS Protection for AWS-side anomalies, and the alerting glue (SNS → PagerDuty → human).
+- [13: Runtime defense & container security](14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md): admission stops bad images, PSA stops bad Pod specs, signing proves provenance: none can see what happens inside a running container; Falco + Tetragon for syscall-level rules, GuardDuty for EKS Protection for AWS-side anomalies, and the alerting glue (SNS → PagerDuty → human).
 - [14: Backup and restore with Velero](14-eks-in-production-a-to-z/14-backup-and-restore-velero.md): etcd snapshots, EBS snapshots, RDS PITR, S3 versioning: none of them restore a deleted ConfigMap, a mangled Helm release, or a Namespace someone wiped while testing the GitOps reconciler; Velero snapshots API objects + their PVs to S3 on schedule, with selective and cross-cluster restore.
 - [15: Cilium / eBPF on EKS](14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md): VPC-CNI is solid but has a ceiling (L3/L4-only NetworkPolicy, kube-proxy iptables/IPVS scaling, no flow-level Pod-identity observability); Cilium native routing + Hubble flow visibility + L7-aware NetworkPolicy + kube-proxy replacement on EKS, with the migration runbook.
 - [16: Developer experience for Kubernetes teams](14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md): a platform whose inner loop is `git push` → wait 8 minutes → check logs → debug → repeat is a platform with a velocity tax; Telepresence + Mirrord + Skaffold + Tilt + Devcontainers as the EKS-flavoured developer-loop toolkit.

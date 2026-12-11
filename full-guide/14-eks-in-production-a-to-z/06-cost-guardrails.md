@@ -621,7 +621,7 @@ production answer wires OpenCost to AWS's CUR for exact pricing
 (catalogue prices ignore the discounts from Savings Plans and Reserved
 Instances).
 
-**The 80/20 of cost optimization: the levers in order:**
+**The 80/20 of cost optimization, the levers in order:**
 
 1. **Spot for batch.** Karpenter NodePools with
    `spot` instances, which [AWS prices at up to 90% below

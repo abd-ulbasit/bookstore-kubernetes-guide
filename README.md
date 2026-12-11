@@ -170,5 +170,5 @@ Superpowers skill set: multi-agent spec → plan → implement → review cycles
 with continuous quality gates. The methodology is written up in
 [ADR 0002](docs/adr/0002-multi-agent-fix-loop.md). The raw specs and plans
 that drove the pipeline are no longer carried in the tree. They were
-authoring inputs, not reader-facing documentation; but they remain in the
+authoring inputs, not reader-facing documentation, but they remain in the
 git history for anyone who wants to read them.

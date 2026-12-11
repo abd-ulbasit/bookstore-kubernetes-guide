@@ -18,7 +18,7 @@
 > the install + the IRSA scoping + the daily 30-day schedule; this
 > chapter walks the architecture, the schedule discipline, the
 > restore drill, and the **honest list of what Velero can't back up**
-> (cloud-side state, RDS data, S3 buckets, IAM, covered by ch.14.17).
+> (cloud-side state: RDS data, S3 buckets, IAM; covered by ch.14.17).
 
 **Estimated time:** ~30 min read · ~90 min hands-on
 **Prerequisites:** [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup discipline framing · [Part 14 ch.04](./04-storage-classes-and-ebs.md): EBS volumes whose snapshots Velero coordinates · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): bookstore namespaces that need cluster-shaped backup
@@ -521,7 +521,7 @@ Two things to confirm:
 ### 5. Run a restore drill: destroy + restore
 
 The fire drill is **destroy bookstore's payments namespace, then
-restore from the backup**. Pick a namespace that's safely restorable,
+restore from the backup**. Pick a namespace that's safely restorable;
 for the bookstore platform, `bookstore` itself is the right
 target.
 
@@ -531,7 +531,7 @@ kubectl -n bookstore get pods --no-headers | wc -l
 # expected: N pods
 ```
 
-**WARNING, this destroys data**: run only on a test/staging cluster.
+**WARNING: this destroys data**. Run only on a test/staging cluster.
 
 ```bash
 # Delete the namespace. This destroys every workload in it.

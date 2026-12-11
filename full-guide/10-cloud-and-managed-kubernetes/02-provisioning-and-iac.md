@@ -8,7 +8,7 @@
 > a **management** cluster reconciling **workload** clusters via
 > infrastructure providers, `clusterctl`); managed **node groups/pools** and
 > their autoscaling-group wiring, **surge/rolling node upgrades**, reproducible
-> **cluster IaC + GitOps-for-clusters**, and **teardown / cost hygiene**: then
+> **cluster IaC + GitOps-for-clusters**, and **teardown / cost hygiene**; then
 > deploying the unchanged Bookstore onto the cluster you provisioned.
 
 **Estimated time:** ~45 min read · ~120 min hands-on
@@ -93,7 +93,7 @@ it, do not.
 The trap: **a node pool is an autoscaling group of *your* VMs.** "Managed node
 group" still means EC2/Compute/VMSS instances on your bill, in an
 autoscaling group the **cluster autoscaler** ([ch.06](06-node-autoscaling-cost-multicloud.md))
-can grow/shrink, provisioning it correctly (size, AZ spread, surge settings)
+can grow/shrink; provisioning it correctly (size, AZ spread, surge settings)
 is your job, not the provider's.
 
 ## Threats and controls
@@ -730,7 +730,7 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 > separate pools by workload class (stateless/spot vs the data tier); the
 > sizing/spot detail is [ch.06](06-node-autoscaling-cost-multicloud.md).
 
-> **In production: pin every version: tool, provider, module, and Kubernetes.**
+> **In production: pin every version (tool, provider, module, and Kubernetes).**
 > Pin the Terraform/`eksctl`/`clusterctl` binary, the provider/module versions
 > (a floating `terraform-aws-modules/eks` can change cluster shape on the next
 > `apply`), and the cluster's Kubernetes minor within the
@@ -871,7 +871,7 @@ Checklist:
 4. **A managed node group upgrade with `maxUnavailablePercentage: 33` is stuck: a replacement node never goes Ready, and an old node cannot be drained. What three things do you check?**
    <details><summary>Show answer</summary>
 
-   First, the new node's bootstrap logs, `aws ec2 get-console-output` or the equivalent, is the image pulling, is the kubelet starting, is the node joining? Second, a PDB on the old node's Pods that blocks the drain. The Bookstore's catalog PDB sets `minAvailable: 2`, so with only two ready replicas no eviction is allowed. Third, a stuck PreStop or terminationGracePeriodSeconds set too high causing eviction timeouts. The pattern is "new node won't come up" XOR "old node won't go down": instrument both sides.
+   First, the new node's bootstrap logs (`aws ec2 get-console-output` or the equivalent): is the image pulling, is the kubelet starting, is the node joining? Second, a PDB on the old node's Pods that blocks the drain. The Bookstore's catalog PDB sets `minAvailable: 2`, so with only two ready replicas no eviction is allowed. Third, a stuck PreStop or terminationGracePeriodSeconds set too high causing eviction timeouts. The pattern is "new node won't come up" XOR "old node won't go down": instrument both sides.
 
    </details>
 

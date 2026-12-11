@@ -107,8 +107,8 @@ the whole shape via `suspend`.**
   [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)).
   Elastic mode (`torchrun --max-restarts=N` / `PyTorchJob` elasticPolicy)
   lets the workload *shrink and recover* without restarting from scratch.
-- **Kueue still rules admission.** Every workload type: Job, JobSet,
-  PyTorchJob, RayJob: has a `suspend` (or `runPolicy.suspend`) field, and
+- **Kueue still rules admission.** Every workload type (Job, JobSet,
+  PyTorchJob, RayJob) has a `suspend` (or `runPolicy.suspend`) field, and
   Kueue's integrations wrap them all the same way: created suspended ->
   `Workload` fits in `ClusterQueue` quota -> flipped admitted. Distributed
   training is not a *new* admission story; ch.03's gang/quota mechanics
@@ -1130,7 +1130,7 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
 > handling** ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)
 > + [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)).
 > Kueue's preemption + checkpoints means a reclaim is a resume, not a
-> failure: but only if the script supports it. Test reclaim, do not
+> failure, but only if the script supports it. Test reclaim, do not
 > assume.
 
 ## Quick Reference

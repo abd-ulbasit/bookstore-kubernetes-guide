@@ -78,7 +78,7 @@ diff -u /tmp/r13-objs.txt /tmp/r14-objs.txt | head -40
 ```
 
 If the diff shows a chart **version bump only** (the upstream chart
-moved 57.5 → 58.2 and added incompatible defaults). `helm rollback`
+moved 57.5 → 58.2 and added incompatible defaults), `helm rollback`
 is the right tool. If the diff shows a values change you committed:
 revert that change in your values-tracking repo too (Helm rollback is
 not a values-source-of-truth update).

@@ -154,7 +154,7 @@ changes; cross-service invariants (e.g. "request-size limit at the
 edge must be ≥ request-size limit at every downstream service") are
 invisible to the reviewer of a single PR. We have similar invariants
 that ARE enforced, e.g. the OpenAPI spec generation pipeline enforces
-that every API exposed by the gateway is documented; but we have no
+that every API exposed by the gateway is documented, but we have no
 configuration-invariant checker.
 
 **Root cause statement:**
@@ -192,7 +192,7 @@ invariant check was the cause.
 ### Why we did not catch this earlier
 
 - **The alert that should have caught this:** A `BookstorePodOOMKilledRecent`
-  alert would have fired on the FIRST OOMKill at 14:02, a full minute,
+  alert would have fired on the FIRST OOMKill at 14:02, a full minute
   before the customer-visible error rate breached the SLO. We do not
   have this alert. (Action item A2.)
 - **The dashboard panel that would have shown this:** The

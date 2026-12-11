@@ -229,7 +229,7 @@ Data plane (per worker node):
   traffic.
   Deep dive: [ch.05](05-node-components.md);
   [Part 02](../02-networking/02-services.md).
-- **CNI plugin**: (Calico, Cilium, kindnet…) gives each Pod its own routable
+- **CNI plugin** (Calico, Cilium, kindnet…) gives each Pod its own routable
   IP and connects Pod networks across nodes. **Attack surface:** the network
   paths between Pods. A NetworkPolicy limits them only where the CNI enforces
   it, as [ch.07](07-local-cluster-setup.md) shows. The networking model is

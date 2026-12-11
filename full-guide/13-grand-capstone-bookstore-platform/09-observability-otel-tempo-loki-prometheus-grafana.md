@@ -716,7 +716,7 @@ route:
 ```
 
 `continue: true` means after matching `severity=page`, evaluation
-continues to subsequent routes; so a page can also fire a slack
+continues to subsequent routes, so a page can also fire a slack
 notification. Silences via the AM API mute a route for a window.
 
 Cluster-level alerts like `BookstoreCNPGReplicationLag` carry no

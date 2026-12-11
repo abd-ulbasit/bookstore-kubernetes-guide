@@ -732,7 +732,7 @@ applies is not a Deployment that runs.
 > release-critical.
 
 > **In production:** never `kubectl edit`/`scale` a Deployment that GitOps owns:
-> It drifts and gets reverted ([00.06](../00-foundations/06-declarative-api-model.md)).
+> it drifts and gets reverted ([00.06](../00-foundations/06-declarative-api-model.md)).
 > Scaling is legitimately owned by an **HPA**
 > ([06.04](../06-production-readiness/04-autoscaling.md)); when an HPA
 > manages `replicas`, omit `replicas` from the manifest so you don't fight it.

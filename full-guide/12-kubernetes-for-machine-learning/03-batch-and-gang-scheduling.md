@@ -3,7 +3,7 @@
 > Why the default Job scheduler is *wrong* for distributed ML (partial
 > placement deadlocks a multi-worker training job → **gang / all-or-nothing**);
 > **JobSet** (coordinated groups of Jobs: replicated jobs, success policy,
-> startup ordering: the multi-node-training primitive) installed via pinned
+> startup ordering, the multi-node-training primitive) installed via pinned
 > Helm; **Kueue** (Kubernetes-native job queueing: `ResourceFlavor`,
 > `ClusterQueue`, `LocalQueue`, `Workload`, cohorts, quotas, fair-sharing,
 > preemption, and **`suspend`-based admission**: how it wraps Job/JobSet/
@@ -30,8 +30,8 @@
 `Job`: run Pods to completion, retry on failure, clean up. That is *exactly*
 right for the Bookstore's single-shot DB migration. It is **dangerously wrong**
 for distributed ML training, for one structural reason: a multi-worker training
-job is N Pods that must **all run together** (they rendezvous, all-reduce or a
-parameter server, and a job with 4 of 8 workers is not "half trained", it is
+job is N Pods that must **all run together** (they rendezvous: all-reduce or a
+parameter server; and a job with 4 of 8 workers is not "half trained", it is
 **hung**). The default scheduler places Pods *independently and greedily*. Put
 two 8-worker training jobs on a cluster with 8 free GPUs and it will happily
 schedule 4 workers of each; and now **both jobs are stuck forever**, each

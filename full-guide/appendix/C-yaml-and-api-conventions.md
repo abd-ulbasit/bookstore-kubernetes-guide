@@ -43,8 +43,8 @@ every "the file looks right but the object is wrong" bug is one of these.
   `1.1` (trailing zero lost); `1.20` → `1.2`. An image tag `1.0` may become
   `1`. A leading-zero value like `id: 0755` may be read as octal. **Quote
   versions and any number-like string that must stay a string**: `tag: "1.0"`,
-  `version: "1.20"`. Kubernetes `apiVersion`/image tags/annotations are strings:
-  (quote them when ambiguous).
+  `version: "1.20"`. Kubernetes `apiVersion`/image tags/annotations are strings;
+  quote them when ambiguous.
 - **`null` and `~`.** `null`, `~`, and an *empty value* all mean null. `key:`
   with nothing after it is `null`, not `""`, which differs from an empty map
   `{}` or empty string `""`. For "present but empty" use `{}`, `[]`, or `""`

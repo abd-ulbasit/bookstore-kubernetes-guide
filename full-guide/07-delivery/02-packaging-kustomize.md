@@ -24,8 +24,8 @@
 [ch.01](01-packaging-helm.md) opened with four pressures that break a raw
 `kubectl apply -f` directory: many environments, the release-as-a-unit, lifecycle
 ordering, and discoverability. **Helm** answered them with a templating +
-release-management layer. Kustomize answers the *first* one: **same app, a few
-per-environment deltas**, from the opposite direction, and it is worth
+release-management layer. Kustomize answers the *first* one (**same app, a few
+per-environment deltas**) from the opposite direction, and it is worth
 understanding *why a second tool exists* rather than treating it as a Helm
 competitor.
 
@@ -125,7 +125,7 @@ components step reports violations and blocks nothing.
 
 The Bookstore's actual render. The overlay's `resources: [../../base]` pulls
 the base in; generators run first, then the transformer chain in pipeline
-order, then validation: emitting one deterministic multi-doc stream.
+order, then validation, emitting one deterministic multi-doc stream.
 
 ```mermaid
 flowchart TD
@@ -1032,7 +1032,7 @@ app did not.
 > transformers (`images:`, `replicas:`, `namespace:`, `labels:`) over a pile of
 > strategic-merge patches; they are intent-revealing and review cleanly. When
 > an overlay accumulates many large patches, that is the signal the
-> environments have genuinely *diverged* (not "same app, few deltas"), at that
+> environments have genuinely *diverged* (not "same app, few deltas"); at that
 > point reconsider the boundary (a real second app? a Helm chart with a
 > conditional? a component?) rather than letting overlays become an ad-hoc
 > template engine. Components factor a *recurring* optional concern out of
@@ -1293,7 +1293,7 @@ Checklist:
   in an internal developer platform and the operational trade-offs of each).
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Configuration Template*
   (ch.22)** (parameterising the variant while fixing the invariant as a
-  pattern: Kustomize realises it *without* a template engine: the base is the
+  pattern; Kustomize realises it *without* a template engine: the base is the
   invariant app, the overlay is the declarative variant; contrast ch.01, where
   Helm realises the same pattern *with* a template engine).
 - Official: Kustomize docs, <https://kubectl.docs.kubernetes.io/references/kustomize/>

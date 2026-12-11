@@ -820,7 +820,7 @@ with it.
 
 When a region goes down, every service in that region trips its own
 latency / availability alerts. Without inhibit rules, the on-call's
-phone explodes with 50 pages in 30 seconds: none of which add
+phone explodes with 50 pages in 30 seconds, none of which add
 information beyond "the region is down."
 
 The `inhibitRules` block in `pagerduty-integration.yaml` says: if a

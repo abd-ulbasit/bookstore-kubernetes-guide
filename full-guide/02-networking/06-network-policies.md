@@ -45,7 +45,7 @@ NetworkPolicy is **a whitelist that switches on the moment you write one**.
   denies.
 - It is **stateful** (reply traffic for an allowed connection is automatically
   allowed: you don't allow the return path) but **direction-scoped**: allowing
-  A→B *ingress on B* is **not** enough if A also has a **default-deny egress**:
+  A→B *ingress on B* is **not** enough if A also has a **default-deny egress**;
   then A's egress to B must be allowed **too** (both ends).
 
 And the load-bearing caveat: **NetworkPolicy is enforced by the CNI, not by
@@ -690,7 +690,7 @@ Service VIP is unwrapped before the packet reaches it.
 ### Why a default-deny EGRESS breaks DNS (and the fix)
 
 The most common self-inflicted outage: add a default-deny that includes
-**Egress**, and **DNS stops working**: because resolving any Service name is
+**Egress**, and **DNS stops working**, because resolving any Service name is
 an egress packet to **CoreDNS (`kube-dns`) on UDP/TCP 53**, now denied. *Every*
 name lookup in the namespace fails; the app looks totally broken with confusing
 "name resolution" errors. **You must explicitly allow egress to kube-dns**
@@ -814,7 +814,7 @@ Checklist:
 3. **You write `from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]`. A teammate splits these into two list elements. What changes semantically?**
    <details><summary>Show answer</summary>
 
-   Within **one** peer entry, selectors are AND'd (intersection): "kube-dns Pods *in* kube-system". As **two separate list entries** they're OR'd (union): "any Pod in kube-system OR any kube-dns Pod anywhere". The split version is far more permissive: and a classic over-permissive policy bug. The Bookstore deliberately uses the AND form (see §How it works under the hood, "Subtle trap").
+   Within **one** peer entry, selectors are AND'd (intersection): "kube-dns Pods *in* kube-system". As **two separate list entries** they're OR'd (union): "any Pod in kube-system OR any kube-dns Pod anywhere". The split version is far more permissive, and a classic over-permissive policy bug. The Bookstore deliberately uses the AND form (see §How it works under the hood, "Subtle trap").
 
    </details>
 
@@ -828,7 +828,7 @@ Checklist:
 5. **Hands-on extension: after step 3 of the hands-on, with `60-networkpolicy.yaml` applied, run a probe Pod labeled `app=storefront` and curl `catalog`. Now manually delete only `allow-storefront-egress`. What changes, and what does this prove about both-ends rules?**
    <details><summary>What you should see</summary>
 
-   With the egress allow present, the call succeeds; once removed, it times out: even though `allow-storefront-to-apis` (the *ingress* rule on catalog) is still in place. This proves the both-ends rule: under default-deny egress, the *source* needs an explicit egress allow *and* the destination needs an ingress allow. Drop either side and the connection fails (see §How it works under the hood, "Direction-scoped (both-ends)").
+   With the egress allow present, the call succeeds; once removed, it times out, even though `allow-storefront-to-apis` (the *ingress* rule on catalog) is still in place. This proves the both-ends rule: under default-deny egress, the *source* needs an explicit egress allow *and* the destination needs an ingress allow. Drop either side and the connection fails (see §How it works under the hood, "Direction-scoped (both-ends)").
 
    </details>
 

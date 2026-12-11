@@ -23,9 +23,9 @@
 ## Why this exists
 
 [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md) taught the
-entire storage model: PVC↔PV binding, StorageClass dynamic provisioning, CSI
+entire storage model (PVC↔PV binding, StorageClass dynamic provisioning, CSI
 architecture, `WaitForFirstConsumer`, reclaim policy, expansion,
-VolumeSnapshot, but ran it on kind's `rancher.io/local-path`, which it was
+VolumeSnapshot), but ran it on kind's `rancher.io/local-path`, which it was
 careful to flag is a **legacy node-local provisioner, not a CSI driver, not
 HA, never for prod data**. It also warned, in a production note: *"block PVs
 (EBS/PD/Azure Disk) are zonal and ReadWriteOnce; a zonal disk pins its Pod to
@@ -97,7 +97,7 @@ data survives an AZ failure.**
   `allowVolumeExpansion` mean exactly what Part 03 ch.04 taught.
 - **`WaitForFirstConsumer` is mandatory for block, not advice.** Because the
   disk is zonal, the volume **must be created in the zone the Pod scheduled
-  into**: so binding/provisioning must wait until a Pod using the PVC is
+  into**, so binding/provisioning must wait until a Pod using the PVC is
   scheduled. `Immediate` strands the disk in a possibly-wrong zone. Read the
   binding mode of the class your provider installs with
   `kubectl get storageclass` before you rely on it.
@@ -387,7 +387,7 @@ cluster, and the drill cannot show the pin.
 
 The Bookstore's existing `topologySpreadConstraints`/`podAntiAffinity` on the
 *stateless* tiers ([Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md))
-spread them across AZs and they reschedule freely. The **data tier cannot**:
+spread them across AZs and they reschedule freely. The **data tier cannot**,
 which is exactly why [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)
 and [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) push toward an
 **operator (CloudNativePG) or a managed DB** for production data: those
@@ -399,7 +399,7 @@ replicate across AZs so a zone loss is a failover, not a restore.
 already exists ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md))
 with a placeholder `driver:` and the documented CRD-intrinsic note. On a
 cloud cluster you set its `VolumeSnapshotClass` `driver:` to the cloud CSI
-driver and install the snapshot CRDs/controller: **without editing the
+driver and install the snapshot CRDs/controller, **without editing the
 canonical file** (it already documents this exact substitution):
 
 ```sh
@@ -426,13 +426,13 @@ with `kubectl get crd volumesnapshots.snapshot.storage.k8s.io`.
 
 > **Lineage / honest scope.** The Postgres StatefulSet
 > ([`20-postgres-statefulset.yaml`](../examples/bookstore/raw-manifests/20-postgres-statefulset.yaml),
-> [Part 01 ch.05](../01-core-workloads/05-statefulsets.md)) is **unchanged**,
+> [Part 01 ch.05](../01-core-workloads/05-statefulsets.md)) is **unchanged**;
 > only its `storageClassName` (a one-line overlay) differs on cloud. The
 > StorageClass is built-in and dry-runs cleanly anywhere;
 > [`18-postgres-snapshot.yaml`](../examples/bookstore/raw-manifests/18-postgres-snapshot.yaml)
 > is CRD-backed and carries the documented `no matches for kind "VolumeSnapshot"` intrinsic note
 > ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md))
-> until the snapshot CRDs are installed, schema-correct, verified by reading
+> until the snapshot CRDs are installed; schema-correct, verified by reading
 > + the API reference. **Backup orchestration (Velero + the consistency hook)
 > and the full DR runbook are [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)**;
 > the "run a DB on Kubernetes vs managed?" decision is [Part 03
@@ -588,7 +588,7 @@ of the snapshot identity.
 - **Zonal disks and `WaitForFirstConsumer`: the mechanism.** EBS/PD/Azure
   Disk are created **in a single AZ**. With **`Immediate`** binding the PV is
   provisioned the moment the PVC exists, before the scheduler knows which
-  node/zone the Pod will use; so it can land in a zone with no schedulable
+  node/zone the Pod will use, so it can land in a zone with no schedulable
   node (deadlock) or force every future Pod into that zone. **`WaitForFirstConsumer`**
   delays `CreateVolume` until the Pod is **scheduled**, so the CSI driver
   creates the disk **in the Pod's zone**, and the PV gets **`nodeAffinity`
@@ -849,14 +849,14 @@ Checklist:
 1. **Why is `volumeBindingMode: WaitForFirstConsumer` mandatory for zonal disks like EBS gp3?**
    <details><summary>Show answer</summary>
 
-   A zonal disk lives in exactly one AZ. With the default `Immediate` binding, the provisioner creates the disk before the scheduler picks a node, so the disk lands in a random AZ; and if the Pod's scheduling constraints (anti-affinity, taints) force it to a *different* AZ, the Pod is unschedulable forever. `WaitForFirstConsumer` defers provisioning until the scheduler has chosen a node, then provisions the disk in that node's AZ. Same outcome, Pod + disk in the same AZ, but reached deterministically.
+   A zonal disk lives in exactly one AZ. With the default `Immediate` binding, the provisioner creates the disk before the scheduler picks a node, so the disk lands in a random AZ, and if the Pod's scheduling constraints (anti-affinity, taints) force it to a *different* AZ, the Pod is unschedulable forever. `WaitForFirstConsumer` defers provisioning until the scheduler has chosen a node, then provisions the disk in that node's AZ. Same outcome, Pod + disk in the same AZ, but reached deterministically.
 
    </details>
 
 2. **Your Postgres StatefulSet Pod-0 was running on a node in `us-east-1a`. The node died and the Pod is now Pending with a "node affinity / volume affinity" error. What happened and what are your options?**
    <details><summary>Show answer</summary>
 
-   The Pod's PVC is bound to an EBS volume in `us-east-1a`. The Pod can only be scheduled to a node in `us-east-1a`, and right now there is no such node (the autoscaler hasn't replaced it yet, or the AZ has zero healthy nodes). Options: (a) wait: Cluster Autoscaler/Karpenter spins up a new node in `us-east-1a` and the Pod reschedules; (b) if the AZ is actually down, you must restore from a snapshot into a different AZ; the original disk is unreachable; (c) longer-term, use a regional persistent disk on GKE, or run an operator (CloudNativePG) that handles failover by promoting a replica in a healthy AZ.
+   The Pod's PVC is bound to an EBS volume in `us-east-1a`. The Pod can only be scheduled to a node in `us-east-1a`, and right now there is no such node (the autoscaler hasn't replaced it yet, or the AZ has zero healthy nodes). Options: (a) wait: Cluster Autoscaler/Karpenter spins up a new node in `us-east-1a` and the Pod reschedules; (b) if the AZ is actually down, you must restore from a snapshot into a different AZ: the original disk is unreachable; (c) longer-term, use a regional persistent disk on GKE, or run an operator (CloudNativePG) that handles failover by promoting a replica in a healthy AZ.
 
    </details>
 

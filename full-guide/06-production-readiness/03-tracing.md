@@ -74,7 +74,7 @@ third observability pillar; with metrics and logs it completes the
 > today. This chapter is therefore honest about what is *runnable* vs
 > *illustrative*: you will run a real Collector + Tempo and see them healthy,
 > and the **instrumentation approach + collector config + how the trace would
-> look** are shown faithfully and accurately; but a fully populated checkout
+> look** are shown faithfully and accurately, but a fully populated checkout
 > trace requires adding the OTel SDK to the services (sketched in step 3),
 > which is beyond these deliberately minimal teaching binaries. Everything
 > claimed to be runnable is; everything illustrative is labelled as such.
@@ -938,7 +938,7 @@ The payoff of one shared `trace_id`:
 - **IDs and the span model.** A trace gets a 16-byte `trace_id` at the first
   span; every span gets an 8-byte `span_id` and records its parent's. Spans
   are emitted **independently** as each operation ends (not as one document);
-  the backend groups by `trace_id` and rebuilds the tree from parent links;
+  the backend groups by `trace_id` and rebuilds the tree from parent links,
   which is why a dropped span shows as a gap, not a corrupt trace.
 - **Propagation is just header inject/extract.** The SDK's *propagator*
   serialises `{trace_id, span_id, flags}` into `traceparent` (and optional
@@ -1051,7 +1051,7 @@ Checklist:
 1. **Metrics show catalog's p95 latency tripled to 800ms. Logs show the affected requests but no obvious cause. What does a trace tell you that those two cannot?**
    <details><summary>Show answer</summary>
 
-   A trace shows the **single causal call graph for one slow request**, which span took the time: the orders Postgres write, the RabbitMQ publish, the payments-worker, the DNS lookup, the TLS handshake. Metrics are aggregates (every request mixed together), logs are one-event-at-a-time (no causal join across services). Tracing is the only pillar that answers "for *this* slow request, where did the time actually go?" See §Why this exists.
+   A trace shows the **single causal call graph for one slow request** (which span took the time: the orders Postgres write, the RabbitMQ publish, the payments-worker, the DNS lookup, the TLS handshake). Metrics are aggregates (every request mixed together), logs are one-event-at-a-time (no causal join across services). Tracing is the only pillar that answers "for *this* slow request, where did the time actually go?" See §Why this exists.
 
    </details>
 
