@@ -2,7 +2,9 @@
 # Chapter 18.11: posture and compliance as code. Tier A (kind).
 #
 # Run this ONLY against a kind cluster you own: the kubectl context must start
-# with kind-. Nothing here reaches a cloud account. The script downloads its
+# with kind-, and the cluster must not already run Kyverno or the Trivy Operator
+# (the preflight refuses, exit 2). It needs a linux/amd64 host with Docker on the
+# same host as kind: it uses docker exec and docker cp on the node. Nothing here reaches a cloud account. The script downloads its
 # tools from their release pages (GitHub, Helm chart repositories and image
 # registries), each at a pinned release, and checks every download against the
 # SHA-256 the release publishes and against a digest pinned in this file.
@@ -54,6 +56,18 @@ case "$ctx" in
   *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
 esac
 
+# Preflight: the lab installs Kyverno and the Trivy Operator and removes them at
+# the end, CRDs included, so it needs a cluster that has neither. Refuse before
+# anything is created if either is there (for example from 05.07 or 05.08).
+found=$( { kubectl get crd -o name 2>/dev/null | grep -E 'kyverno\.io|wgpolicyk8s\.io|aquasecurity\.github\.io'
+           kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno
+           kubectl get clusterrole,clusterrolebinding -o name 2>/dev/null | grep -iE 'kyverno|trivy-operator'; } | head -5)
+if [ -n "$found" ]; then
+  echo "refusing to run: this cluster already has Kyverno or Trivy Operator objects, and the cleanup would delete them:" >&2
+  echo "$found" >&2
+  exit 2
+fi
+
 # Tools, at pinned releases. Each hash is the one the release publishes.
 KB_VER=0.16.0;     KB_SHA=82dbc7e598740dc9344d41f8ad0b8210d57c4c00bdb2c5f1d8a69a2b98baddcf
 KS_VER=4.0.21;     KS_SHA=7a997a0d46ea37f83fa33d318e615721f569f3721b36a96f7f2c0254b6570fae
@@ -89,16 +103,17 @@ fetch() {
 }
 
 # Pull a chart from its repository and check the packaged chart against the
-# digest the repository index publishes and against the pinned one.
-#   chart_fetch REPO_NAME REPO_URL CHART VERSION PINNED_SHA256
+# digest the repository index publishes and against the pinned one. The
+# repository is named on the command line, so the reader's Helm repository
+# list is not touched.
+#   chart_fetch REPO_URL CHART VERSION PINNED_SHA256
 chart_fetch() {
-  local f="$3-$4.tgz" pub
-  helm repo add "$1" "$2" --force-update >/dev/null || return 1
-  helm pull "$1/$3" --version "$4" || return 1
-  curl -fsSL -o "$3-index.yaml" "${2%/}/index.yaml" || return 1
-  pub=$(awk -v n="$3" -v v="$4" '/^    digest:/{d=$2} /^    name:/{nm=$2} /^    version:/ && $2==v && nm==n {print d}' "$3-index.yaml")
+  local f="$2-$3.tgz" pub
+  helm pull "$2" --repo "$1" --version "$3" || return 1
+  curl -fsSL -o "$2-index.yaml" "${1%/}/index.yaml" || return 1
+  pub=$(awk -v n="$2" -v v="$3" '/^    digest:/{d=$2} /^    name:/{nm=$2} /^    version:/ && $2==v && nm==n {print d}' "$2-index.yaml")
   echo "$pub  $f" | sha256sum -c - || return 1
-  echo "$5  $f" | sha256sum -c - || return 1
+  echo "$4  $f" | sha256sum -c - || return 1
 }
 
 # The gate the CI job runs on kube-bench's JSON. It fails on a failing check
@@ -108,6 +123,9 @@ cat > kb-gate.sh <<'SH'
 # usage: kb-gate.sh RESULTS.json ACCEPTED.txt
 # ACCEPTED.txt holds one line per accepted failure: ID EXPIRES-YYYY-MM-DD REASON
 res=$1 acc=$2 today=$(date -u +%F) rc=0
+# Fail closed: an unreadable or empty result is not a clean one.
+jq -e '[.Controls[].tests[].results[]]|length>0' "$res" >/dev/null 2>&1 || { echo "gate: results unreadable or empty"; exit 2; }
+[ -r "$acc" ] || { echo "gate: accepted list unreadable"; exit 2; }
 jq -r '[.Controls[].tests[].results[]|select(.status=="FAIL")|.test_number]|unique[]' "$res" | sort > gate-failing.txt
 grep -v '^#' "$acc" | awk 'NF {print $1, $2}' | sort > gate-accepted.txt
 while read -r id exp; do
@@ -221,6 +239,7 @@ helm uninstall trivy -n p18-11-trivy --wait --timeout 3m
 docker rm -f p18-11-registry
 CMD
   kubectl delete ns p18-11-app p18-11-kyverno p18-11-trivy p18-11-prowler --ignore-not-found --wait=false >/dev/null 2>&1
+  # The preflight found none of these before the run, so what matches now came from this run's two charts.
   kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno | xargs -r kubectl delete --ignore-not-found >/dev/null 2>&1
   kubectl get crd -o name 2>/dev/null | grep -E 'kyverno\.io|wgpolicyk8s\.io|aquasecurity\.github\.io' | xargs -r kubectl delete --wait=false >/dev/null 2>&1
   kubectl get clusterrole,clusterrolebinding -o name 2>/dev/null | grep -iE 'kyverno|trivy-operator|p18-11' | xargs -r kubectl delete --ignore-not-found >/dev/null 2>&1
@@ -339,10 +358,13 @@ kb_run kb-after.json
 ./kb-gate.sh kb-after.json accepted.txt; echo "gate exit=$?"
 CMD
 
-echo '## step 9: deliberate, an accepted failure whose date has passed fails the gate'
+echo '## step 9: deliberate, a lapsed date fails the gate, and so does a result file that is empty or missing'
 sed "s/^1.2.15 [0-9-]*/1.2.15 $past/" accepted.txt > accepted-lapsed.txt
 run <<'CMD'
 ./kb-gate.sh kb-results.json accepted-lapsed.txt; echo "gate exit=$?"
+printf '' > kb-empty.json
+./kb-gate.sh kb-empty.json accepted.txt; echo "gate exit=$?"
+./kb-gate.sh kb-missing.json accepted.txt; echo "gate exit=$?"
 CMD
 tick
 
@@ -453,7 +475,7 @@ compliance:
 YAML
 run <<CMD
 kubectl apply -f trivy-ns.yaml
-chart_fetch aqua https://aquasecurity.github.io/helm-charts/ trivy-operator $TRIVYOP_CHART $TRIVYOP_SHA
+chart_fetch https://aquasecurity.github.io/helm-charts/ trivy-operator $TRIVYOP_CHART $TRIVYOP_SHA
 helm upgrade --install trivy ./trivy-operator-$TRIVYOP_CHART.tgz --namespace p18-11-trivy -f trivy-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
 kubectl -n p18-11-trivy get deploy
 CMD
@@ -642,7 +664,7 @@ features:
 YAML
 run <<CMD
 kubectl apply -f kyverno-ns.yaml
-chart_fetch kyverno https://kyverno.github.io/kyverno/ kyverno $KYVERNO_CHART $KYVERNO_SHA
+chart_fetch https://kyverno.github.io/kyverno/ kyverno $KYVERNO_CHART $KYVERNO_SHA
 helm upgrade --install kyverno ./kyverno-$KYVERNO_CHART.tgz --namespace p18-11-kyverno -f kyverno-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
 kubectl -n p18-11-kyverno get deploy
 CMD
