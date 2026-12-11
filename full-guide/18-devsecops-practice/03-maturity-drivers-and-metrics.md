@@ -247,7 +247,7 @@ out.
 In this guide's judgement, four ASVS chapters meet the platform directly: V12
 Secure Communication, V13 Configuration, V15 Secure Coding and Architecture,
 and V16 Security Logging and Error Handling. The application side of ASVS is
-covered in 18.06 <!-- link-later: 18.06 -->.
+covered in [18.06](06-application-security-for-platform-engineers.md).
 
 No ASVS verification is run in this chapter. The counts and chapter names come
 from the release's [flat JSON file][asvs-json]. The standard is at
@@ -554,7 +554,7 @@ planned and not yet written.
 | PW.1 | Design Software to Meet Security Requirements and Mitigate Security Risks | A threat model per system, reread when the system changes. The Bookstore example model | [05.09](../05-security/09-running-security-on-a-platform-team.md), [THREAT-MODEL.md](../examples/bookstore/THREAT-MODEL.md), [18.01](01-threat-modelling-as-a-method.md) |
 | PW.2 | Review the Software Design to Verify Compliance with Security Requirements and Risk Information | Partial. A review checklist for new services, with one reference workload that passes it | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
 | PW.4 | Reuse Existing, Well-Secured Software When Feasible Instead of Duplicating Functionality | Images pinned by digest, and a dependency scan in the `sca` stage. Update automation is planned in 18.05 | [01.01](../01-core-workloads/01-pods.md#baseline-image-digest), [07.03](../07-delivery/03-cicd-pipeline.md), 18.05 <!-- link-later: 18.05 --> |
-| PW.5 | Create Source Code by Adhering to Secure Coding Practices | Semgrep and gosec in the `sast` stage. A gate that blocks only new findings is planned in 18.06 | [07.03](../07-delivery/03-cicd-pipeline.md), 18.06 <!-- link-later: 18.06 --> |
+| PW.5 | Create Source Code by Adhering to Secure Coding Practices | Semgrep and gosec in the `sast` stage. A gate that blocks only new findings is planned in 18.06 | [07.03](../07-delivery/03-cicd-pipeline.md), [18.06](06-application-security-for-platform-engineers.md) |
 | PW.6 | Configure the Compilation, Interpreter, and Build Processes to Improve Executable Security | Gap. No compiler or build flag is set in Parts 05 or 07.03 | None |
 | PW.7 | Review and/or Analyze Human-Readable Code to Identify Vulnerabilities and Verify Compliance with Security Requirements | Tool analysis with Semgrep, gosec and CodeQL in the `sast` stage. No stage checks that a person reviewed the code | [07.03](../07-delivery/03-cicd-pipeline.md) |
 | PW.8 | Test Executable Code to Identify Vulnerabilities and Verify Compliance with Security Requirements | ZAP baseline against the running service, on a throwaway cluster, in the `dast` stage | [07.03](../07-delivery/03-cicd-pipeline.md) |

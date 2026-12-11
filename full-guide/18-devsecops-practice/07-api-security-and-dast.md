@@ -56,7 +56,7 @@ nothing is scanned at a shared address. The weak build carries the full pod
 baseline, so the flaw is in the code and not in the pod spec. That is why the
 weak build needs no insecure-on-purpose marker. The code-level flaw classes
 that are not about authorization, such as injection and server-side request
-forgery, belong to 18.06 <!-- link-later: 18.06 -->.
+forgery, belong to [18.06](06-application-security-for-platform-engineers.md).
 
 ## Mental model
 
