@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lab 08.03, node health steps 11a to 11k. Tier A (kind).
+# Lab 08.03, node health steps 11a to 11m. Tier A (kind).
 #
 # What it shows. Two things about a node that the chapter's node-level step
 # does not cover. First, node-problem-detector (NPD) run as a DaemonSet: a
@@ -17,10 +17,10 @@
 # that the kubectl context starts with kind-. In that cluster it creates two
 # namespaces: p08-03-nodes, labelled restricted, for the test Deployments, and
 # p08-03-npd, for NPD, which is labelled privileged for enforce and restricted
-# for audit and warn (the reasons are in steps 11e and 11f). It deletes the cluster at
-# the end. A kind node is a container on the machine that runs kind, so
-# stopping a kubelet means `docker exec` into that container. Nothing here
-# reaches a cloud account.
+# for audit and warn (the reasons are in steps 11e and 11f). It deletes the
+# cluster at the end. A kind node is a container on the machine that runs
+# kind, so stopping a kubelet means `docker exec` into that container. Nothing
+# here reaches a cloud account.
 #
 # The planned cluster input for the runner workflow is kind, which gives one
 # node. This script builds its own three-node cluster from the same node image
