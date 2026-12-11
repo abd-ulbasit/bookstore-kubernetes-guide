@@ -6,10 +6,11 @@
 # report mentions it. A Part that was renamed, or whose manifests stopped being
 # extracted, would otherwise drop out of the gates without a failure anywhere.
 #
-# Every Part from 00 to 15 is listed, with the example trees. The appendix is
-# not, because it holds no manifest and no report would ever mention it. A
-# failure in the appendix still fails the job. Parts 16 and 17 are outlines
-# whose labs wait; .github/security-gates-report-only.txt names them.
+# Every Part from 00 to 15 and Part 18 is listed, with the example trees. The
+# appendix is not, because it holds no manifest and no report would ever
+# mention it. A failure in the appendix still fails the job. Parts 16 and 17
+# are outlines whose labs wait; .github/security-gates-report-only.txt names
+# them.
 #
 # One path per line, relative to full-guide/. A directory covers everything
 # under it, example trees included. Remove a line only if the chapter is
@@ -34,4 +35,5 @@
 13-grand-capstone-bookstore-platform/
 14-eks-in-production-a-to-z/
 15-day-to-day-production-ops/
+18-devsecops-practice/
 examples/

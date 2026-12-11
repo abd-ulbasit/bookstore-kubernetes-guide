@@ -178,12 +178,15 @@ class ExtractTests(unittest.TestCase):
         write(self.root, "01-a/01-x.md", text)
         self.assertEqual(self.run_extract(), [])
 
-    def test_examples_and_part_18_are_excluded(self):
+    def test_examples_are_excluded_and_part_18_is_extracted(self):
         write(self.root, "examples/bookstore/readme.md", fenced(POD))
-        write(self.root, "18-attacking-and-hardening-the-cluster/01-x.md", fenced(POD))
+        write(self.root, "18-devsecops-practice/01-x.md", fenced(POD))
         write(self.root, "01-a/01-x.md", fenced(POD))
         blocks = self.run_extract()
-        self.assertEqual([b.chapter for b in blocks], ["01-a/01-x.md"])
+        self.assertEqual(
+            [b.chapter for b in blocks],
+            ["01-a/01-x.md", "18-devsecops-practice/01-x.md"],
+        )
 
     def test_index_counts_every_yaml_fence_and_line_is_the_opening_fence(self):
         text = "Top.\n\n" + fenced("image: x\n") + "\n" + fenced(POD)
