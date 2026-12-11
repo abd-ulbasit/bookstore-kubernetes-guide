@@ -39,7 +39,7 @@
 - bind a role to an identity provider's group, and show one request allowed
   and one forbidden
 
-<!-- tags: security, control-plane, kubelet, etcd, kube-bench, supply-chain, day-2 -->
+<!-- tags: security, control-plane, kubelet, etcd, kube-bench, supply-chain, oidc, authentication, day-2 -->
 
 ## Why this exists
 
@@ -1274,8 +1274,12 @@ Kubernetes API. `fsGroup` is the image's group, as the baseline asks when a
 volume is mounted, and the transcript does not show whether Dex needs it.
 The `default-deny` policy blocks all ingress and egress in the namespace,
 and `allow-dex-https` opens ingress to port 5556 only, with no source named.
-Dex worked under both policies, so this lab's Dex needed no egress, and the
-API server reached it for the keys (step 6f).
+Dex worked under both policies, and the API server reached it for the keys
+(step 6f). Reasoning, not measured: the transcript does not show that kindnet
+enforced either policy, and the API server runs on the host network and the
+port-forward goes through the kubelet, so neither path would be blocked by
+them. Read this as "the lab did not need egress", not as a test of the
+policies.
 
 The lab creates the namespace, labels it, creates the two Secrets from the
 Dex TLS files and the Dex config, and applies the other five objects. The
