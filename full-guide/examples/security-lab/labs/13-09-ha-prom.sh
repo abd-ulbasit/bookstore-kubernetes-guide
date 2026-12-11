@@ -141,6 +141,17 @@ metadata:
   namespace: p13-09-ha
 automountServiceAccountToken: false
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: victoriametrics-data
+  namespace: p13-09-ha
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -196,7 +207,8 @@ spec:
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: data
-          emptyDir: {sizeLimit: 1Gi}
+          persistentVolumeClaim:
+            claimName: victoriametrics-data
         - name: tmp
           emptyDir: {}
 ---
@@ -213,10 +225,14 @@ spec:
 YAML
 run <<'CMD'
 kubectl apply -f netpol.yaml -f victoriametrics.yaml
+CMD
+run <<'CMD'
 kubectl rollout status deploy/victoriametrics -n p13-09-ha --timeout=180s
 CMD
 run <<'CMD'
 kubectl exec -n p13-09-ha deploy/victoriametrics -- /victoria-metrics-prod -version
+CMD
+run <<'CMD'
 kubectl get deploy victoriametrics -n p13-09-ha -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}'
 CMD
 
@@ -408,16 +424,24 @@ YAML
 run <<'CMD'
 kubectl create configmap prometheus-config -n p13-09-ha --from-file=prometheus.yml
 kubectl create configmap prometheus-rules -n p13-09-ha --from-file=remote-write.yml
+CMD
+run <<'CMD'
 kubectl apply -f prometheus.yaml
+CMD
+run <<'CMD'
 kubectl rollout status statefulset/prometheus -n p13-09-ha --timeout=240s
 CMD
 run <<'CMD'
-kubectl get pods -n p13-09-ha -o wide --no-headers | awk '{print $1, $2, $3}'
+kubectl get pods -n p13-09-ha --no-headers | awk '{print $1, $2, $3}'
+CMD
+run <<'CMD'
 kubectl get statefulset prometheus -n p13-09-ha -o json | jq -c '.spec.template.spec | {automountServiceAccountToken, pod: .securityContext, container: .containers[0].securityContext, resources: .containers[0].resources}'
 CMD
 run <<'CMD'
 kubectl exec -n p13-09-ha prometheus-0 -c prometheus -- /bin/prometheus --version 2>&1 | head -1
 kubectl exec -n p13-09-ha prometheus-0 -c prometheus -- id
+CMD
+run <<'CMD'
 kubectl exec -n p13-09-ha prometheus-0 -c prometheus -- /bin/promtool check config /etc/prometheus/prometheus.yml
 CMD
 # Two shell functions the next steps use, defined through run so they are shown.
@@ -434,6 +458,8 @@ vm '/api/v1/series?match[]=up{job="victoriametrics"}' | jq -c '.data[]'
 CMD
 run <<'CMD'
 vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
+CMD
+run <<'CMD'
 vm '/api/v1/query?query=count_over_time(up{job="victoriametrics"}[1m])' | jq -c '.data.result[] | {replica: .metric.replica, samples_in_1m: .value[1]}'
 CMD
 
@@ -474,8 +500,10 @@ run <<'CMD'
 diff prometheus-a.yml prometheus.yml
 CMD
 run <<'CMD'
-kubectl create configmap prometheus-config -n p13-09-ha --from-file=prometheus.yml --dry-run=client -o yaml | kubectl apply -f -
+kubectl create configmap prometheus-config -n p13-09-ha --from-file=prometheus.yml --dry-run=client -o yaml | kubectl replace -f -
 kubectl rollout restart statefulset/prometheus -n p13-09-ha
+CMD
+run <<'CMD'
 kubectl rollout status statefulset/prometheus -n p13-09-ha --timeout=240s
 CMD
 # Series written with the replica label stay in the receiver until deleted.
@@ -485,6 +513,8 @@ CMD
 sleep 75
 run <<'CMD'
 vm '/api/v1/series?match[]=up{job="victoriametrics"}' | jq -c '.data[]'
+CMD
+run <<'CMD'
 vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
 CMD
 run <<'CMD'
@@ -494,14 +524,24 @@ CMD
 echo '## step 8f: delete one Prometheus Pod, and the receiver keeps answering'
 run <<'CMD'
 kubectl delete pod prometheus-0 -n p13-09-ha --wait=false
+CMD
 sleep 2
+run <<'CMD'
 kubectl get pods -n p13-09-ha -l app.kubernetes.io/name=prometheus --no-headers | awk '{print $1, $2, $3}'
+CMD
+run <<'CMD'
 vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
 CMD
 kubectl wait --for=condition=Ready pod/prometheus-0 -n "$NS" --timeout=180s >/dev/null 2>&1
 sleep 60
 run <<'CMD'
-kubectl get pods -n p13-09-ha -l app.kubernetes.io/name=prometheus --no-headers | awk '{print $1, $2, $3, "restarts=" $4}'
+kubectl get pods -n p13-09-ha -l app.kubernetes.io/name=prometheus --no-headers | awk '{print $1, $2, $3}'
+CMD
+# The restarted Pod keeps its data in an emptyDir, so it holds only the samples since its restart.
+run <<'CMD'
+for p in prometheus-0 prometheus-1; do
+  echo "$p holds $(kubectl exec -n p13-09-ha $p -c prometheus -- wget -qO- 'http://localhost:9090/api/v1/query?query=count_over_time(up{job="victoriametrics"}[2m])' | jq -r '.data.result[0].value[1]') samples of its own in the last 2 minutes"
+done
 CMD
 run <<'CMD'
 vm '/api/v1/query?query=up{job="victoriametrics"}[2m]' | jq -c '.data.result as $r | ($r[0].values | map(.[0] / 15 | floor) | unique) as $b | {series: ($r | length), samples: ($r[0].values | length), missing_15s_intervals: (($b[-1] - $b[0] + 1) - ($b | length))}'
@@ -512,46 +552,55 @@ run <<'CMD'
 pq /api/v1/status/config | jq -r .data.yaml | sed -n '/^remote_write:/,/^  metadata_config:/p'
 CMD
 run <<'CMD'
-pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_retried_total|samples_dropped_total|enqueue_retries_total|shards|shards_min|shards_max|shards_desired)"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1])"' | sort
+pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_retried_total|samples_dropped_total|enqueue_retries_total|shards|shards_min|shards_max|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
 CMD
 run <<'CMD'
-pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
+pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
 CMD
 run <<'CMD'
 kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- /bin/promtool check rules /etc/prometheus-rules/remote-write.yml
+CMD
+run <<'CMD'
 pq /api/v1/rules | jq -r '.data.groups[].rules[] | "\(.name) \(.state) \(.health)"'
 CMD
 
 echo '## step 8h: the receiver goes away for about 90 seconds, and the WAL covers it'
 run <<'CMD'
-kubectl patch service victoriametrics -n p13-09-ha -p '{"spec":{"selector":{"app.kubernetes.io/name":"nothing"}}}'
+kubectl scale deployment/victoriametrics -n p13-09-ha --replicas=0
 CMD
 sleep 90
 run <<'CMD'
-pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|enqueue_retries_total|shards_desired)"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1])"' | sort
-pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
+pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|enqueue_retries_total|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
 CMD
 run <<'CMD'
-kubectl patch service victoriametrics -n p13-09-ha -p '{"spec":{"selector":{"app.kubernetes.io/name":"victoriametrics"}}}'
+pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
 CMD
+run <<'CMD'
+kubectl scale deployment/victoriametrics -n p13-09-ha --replicas=1
+CMD
+kubectl rollout status deploy/victoriametrics -n "$NS" --timeout=180s >/dev/null 2>&1
 sleep 90
 run <<'CMD'
-pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|shards_desired)"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1])"' | sort
-pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
+pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
+CMD
+run <<'CMD'
+pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
 CMD
 run <<'CMD'
 vm '/api/v1/query?query=up{job="prometheus",instance="prometheus-1.prometheus:9090"}[4m]' | jq -c '.data.result as $r | ($r[0].values | map(.[0] / 15 | floor) | unique) as $b | {series: ($r | length), samples: ($r[0].values | length), missing_15s_intervals: (($b[-1] - $b[0] + 1) - ($b | length))}'
 CMD
-
-echo '## diag (remove)'
 run <<'CMD'
-vm /metrics | grep -E '^(vm_rows_inserted_total|vm_deduplicated_samples_total|vm_rows_ignored_total|vm_app_version)' | cut -c1-200
-kubectl logs -n p13-09-ha prometheus-1 -c prometheus --tail=8 | cut -c1-250
-kubectl get events -n p13-09-ha --no-headers | tail -8 | cut -c1-200
+vm '/api/v1/query?query=min_over_time(up{job="victoriametrics"}[4m])' | jq -c '.data.result[] | {lowest_up_in_4m: .value[1]}'
 CMD
+run <<'CMD'
+vm /metrics | grep -E '^(vm_deduplicated_samples_total\{type="merge"\}|vm_rows_inserted_total\{type="promremotewrite"\})'
+CMD
+
 echo '## step 8i: tear down what the lab created'
 run <<'CMD'
 kubectl delete ns p13-09-ha --wait=true
+CMD
+run <<'CMD'
 kubectl get ns p13-09-ha 2>&1 | tail -1
 CMD
 echo '## done'
