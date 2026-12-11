@@ -850,7 +850,9 @@ cluster and expect `dbSizeInUse` to stay the same while `dbSize` falls.
 > see the knob and the (empty) alarm list; deliberately filling etcd to trip it
 > is destructive and is **described, not run**, here: the exact precedent of
 > [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)'s narrated
-> destructive sequences.
+> destructive sequences. A single-member run of this recovery, with the
+> output of each step, is in
+> [19.05](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md).
 
 **Auto-compaction** is the prevention: etcd's `--auto-compaction-mode` is
 `periodic` (e.g. retain `1h` of history) or `revision` (retain the last `N`

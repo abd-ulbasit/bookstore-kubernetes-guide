@@ -28,9 +28,10 @@ stopped, and can I see it from somewhere else". Guessing at that answer costs
 the first hour of an incident.
 
 [08.03][c0803] covers workload and worker faults. Its runbook step 5, "when it
-is not a stopped kubelet", hands over to this chapter. For a node that reports
-NotReady, read [08.03, A NotReady node: the runbook][c0803-notready] first.
-This chapter does not repeat it.
+is not a stopped kubelet", stays on the node. This chapter picks up when the
+suspect is the control plane itself. For a node that reports NotReady, read
+[08.03, A NotReady node: the runbook][c0803-notready] first. This chapter does
+not repeat it.
 
 This chapter runs four faults on a kind cluster:
 
@@ -59,9 +60,11 @@ Four facts carry the rest of the chapter.
   API and write back to it. When one stops, it stops quietly. kubectl output
   does not say it is down. The symptom is work that never happens: a Pod that
   stays Pending, or a ReplicaSet that never appears.
-- **etcd is the state.** Every object the API server returns is read from etcd.
-  When etcd cannot take writes, the API server cannot accept changes, even if
-  it still answers reads.
+- **etcd is the state.** Every object the API server stores lives in etcd. The
+  API server serves many reads from its watch cache, so reads can keep working
+  while writes fail ([11.08][c1108] describes the cache). When etcd cannot
+  take writes, the API server cannot accept changes, even if it still answers
+  reads.
 - **The kubelet runs static Pods without the rest.** It reads manifests from
   its `staticPodPath` and keeps those Pods running. The API server does not
   have to be up for that. The kubelet creates a mirror Pod on the API server
@@ -119,7 +122,8 @@ Read each branch as a question with one answer. A Pending Pod with no events
 points at the scheduler. No ReplicaSet, or a status that never changes, points
 at the controller manager. Writes that fail while reads still work point at an
 etcd alarm. One identity that gets Unauthorized, while others work, points at
-that identity's certificate.
+that identity's certificate. An identity that gets `Forbidden` was
+authenticated, and its Role or RoleBinding is the place to look.
 
 When kubectl gets no answer, the node is the next place to look. `crictl ps -a`
 lists the containers the runtime knows about, including the ones that exited.
@@ -227,8 +231,16 @@ container runtime over its socket, and `journalctl` reads the kubelet's
 journal. Neither needs the API server. The [crictl task][crictl] lists the
 subcommands. The lab runs each one inside the control-plane container with
 `docker exec`, because a kind node is a container. In production you reach the
-node over SSH, or with `kubectl debug node`. Chapter 19.03
-<!-- link-later: 19.03 --> covers that route.
+node over SSH, or through a console or a bastion. `kubectl debug node` is not
+an option for the outage in fault 1, because it creates a Pod through the API
+server, and the API server is what is down. It works only while the API still
+answers, as in faults 2 and 3. Chapter 19.03 <!-- link-later: 19.03 --> covers
+node access.
+
+On a real kubeadm node, run `crictl` as root. It also needs the runtime's
+socket, which you give it with `--runtime-endpoint
+unix:///run/containerd/containerd.sock` or with a line in `/etc/crictl.yaml`.
+The kind node image is already set up, so the lab passes no flag.
 
 On a healthy control-plane node, `crictl ps` lists the four control-plane
 containers, all `Running`. The lab prints this right after the cluster is up.
@@ -240,10 +252,10 @@ docker exec "$CP" crictl ps --name 'kube-apiserver|kube-scheduler|kube-controlle
 <!-- gate: output -->
 ```
 CONTAINER           IMAGE               CREATED             STATE               NAME                      ATTEMPT             POD ID              POD                                                   NAMESPACE
-e8ebbbefdd740       270fbeb697171       28 seconds ago      Running             etcd                      0                   aacc96a517f0c       etcd-p19-05-drills-control-plane                      kube-system
-f023975a5ca6e       bec5f0e1e2eeb       29 seconds ago      Running             kube-apiserver            0                   0caa783fce36f       kube-apiserver-p19-05-drills-control-plane            kube-system
-a0429922041d2       364b3c3d9ec19       29 seconds ago      Running             kube-controller-manager   0                   f324da1f42773       kube-controller-manager-p19-05-drills-control-plane   kube-system
-2bbe86c69876a       1fabf80a1273a       29 seconds ago      Running             kube-scheduler            0                   a89037a34c6fe       kube-scheduler-p19-05-drills-control-plane            kube-system
+1e895b59128fa       270fbeb697171       28 seconds ago      Running             etcd                      0                   8eaa71bb24e53       etcd-p19-05-drills-control-plane                      kube-system
+0b44e754de4dd       bec5f0e1e2eeb       28 seconds ago      Running             kube-apiserver            0                   db9ab11fcf999       kube-apiserver-p19-05-drills-control-plane            kube-system
+06c85db68d804       364b3c3d9ec19       28 seconds ago      Running             kube-controller-manager   0                   9d1fe8f9955e6       kube-controller-manager-p19-05-drills-control-plane   kube-system
+10b76f069d0a1       1fabf80a1273a       28 seconds ago      Running             kube-scheduler            0                   66f748652bdb9       kube-scheduler-p19-05-drills-control-plane            kube-system
 ```
 
 Three more node commands matter when a component has stopped. Fault 1 below
@@ -334,14 +346,16 @@ kubectl -n kube-system get lease kube-scheduler kube-controller-manager
 <!-- gate: output -->
 ```
 NAME                      HOLDER                                                             AGE
-kube-scheduler            p19-05-drills-control-plane_785fd043-5854-4fd3-b005-2590b555b45a   27s
-kube-controller-manager   p19-05-drills-control-plane_04aafa01-6ccc-42c1-89bc-2c0e54f5df95   27s
+kube-scheduler            p19-05-drills-control-plane_e87e308a-28de-4234-b309-087ecabf4486   25s
+kube-controller-manager   p19-05-drills-control-plane_26e07b61-f3cb-4462-80ce-7d2a8552d196   25s
 ```
 
 The `HOLDER` column names the copy that holds the lock. The holder renews the
 Lease on a schedule, and the renewal moves the `renewTime` field forward.
 When a holder stops, `renewTime` stops moving. Once the lease duration has
-passed without a renewal, another copy may take the Lease over.
+passed without a renewal, another copy may take the Lease over. Faults 2a and
+2b read `renewTime` before and after a component stops, so the claim is
+checked there.
 
 The scheduler's defaults are a lease duration of 15 seconds, a renew deadline
 of 10 seconds and a retry period of 2 seconds. The
@@ -371,10 +385,10 @@ documents it. The lab did not run that request, so the output here is only
 the plain text.
 
 The plain text is for people. The z-pages page says it has no formatting
-guarantees, and the lab shows why. In the two outputs below, which come from
-one run, the API server prints `Started:` with two spaces after the colon and
-the scheduler prints it with one. Do not parse them with a script. Read the
-field names and values by eye.
+guarantees, and the lab shows why. The separator between a field name and its
+value changed from run to run on the same component version, and the two
+`/flagz` outputs below show it within one run. Do not parse these pages with a
+script. Read the field names and values by eye.
 
 ```bash
 kubectl get --raw /statusz
@@ -385,8 +399,8 @@ kubectl get --raw /statusz
 apiserver statusz
 Warning: This endpoint is not meant to be machine parseable, has no formatting compatibility guarantees and is for debugging purposes only.
 
-Started:  Fri Dec 11 22:14:02 UTC 2026
-Up:  0 hr 00 min 34 sec
+Started:  Fri Dec 11 23:11:01 UTC 2026
+Up:  0 hr 00 min 32 sec
 Go version:  go1.26.6
 Binary version:  1.37.0
 Emulation version:  1.37
@@ -403,17 +417,18 @@ kubectl get --raw /flagz | grep -i 'etcd-servers\|allow-privileged'
 
 <!-- gate: output -->
 ```
-allow-privileged true
-etcd-servers [https://127.0.0.1:2379]
-etcd-servers-overrides []
+allow-privileged:true
+etcd-servers:[https://127.0.0.1:2379]
+etcd-servers-overrides:[]
 ```
 
 The scheduler serves `/statusz` and `/flagz` on its secure port, 10259, and
-both need an authorized identity. In the lab's first run, the kubelet's client
-certificate got `403 forbidden` for them, so the lab now makes a
-ServiceAccount that may only `get` those two paths. The 403 is not in the
-committed transcript, so the chapter shows no output for it. The grant is
-small, and it carries no access to Pods, Secrets or `nodes/proxy`:
+both need an authorized identity. In the lab's first run, the API server's
+kubelet-client certificate (`kube-apiserver-kubelet-client`) got `403
+forbidden` for them, so the lab now makes a ServiceAccount that may only `get`
+those two paths. The 403 is not in the committed transcript, so the chapter
+shows no output for it. The grant is small, and it carries no access to Pods,
+Secrets or `nodes/proxy`:
 
 ```yaml
 apiVersion: v1
@@ -462,12 +477,12 @@ docker exec "$CP" curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:1
 kube-scheduler statusz
 Warning: This endpoint is not meant to be machine parseable, has no formatting compatibility guarantees and is for debugging purposes only.
 
-Started: Fri Dec 11 22:14:02 UTC 2026
-Up: 0 hr 00 min 34 sec
-Go version: go1.26.6
-Binary version: 1.37.0
-Emulation version: 1.37
-Paths: /configz /flagz /healthz /livez /metrics /readyz
+Started:  Fri Dec 11 23:11:01 UTC 2026
+Up:  0 hr 00 min 33 sec
+Go version:  go1.26.6
+Binary version:  1.37.0
+Emulation version:  1.37
+Paths:  /configz /flagz /healthz /livez /metrics /readyz
 ```
 
 The scheduler's `/flagz` gives the Lease settings you read in the previous
@@ -479,18 +494,19 @@ docker exec "$CP" curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:1
 
 <!-- gate: output -->
 ```
-leader-elect:true
-leader-elect-lease-duration:15s
-leader-elect-renew-deadline:10s
-leader-elect-resource-lock:leases
-leader-elect-resource-name:kube-scheduler
-leader-elect-resource-namespace:kube-system
-leader-elect-retry-period:2s
+leader-elect true
+leader-elect-lease-duration 15s
+leader-elect-renew-deadline 10s
+leader-elect-resource-lock leases
+leader-elect-resource-name kube-scheduler
+leader-elect-resource-namespace kube-system
+leader-elect-retry-period 2s
 ```
 
-These lines are `name:value` with no space. The API server's `/flagz` above
-used a space instead, so the separator is not stable. Read the name and the
-value, and do not split on a fixed character.
+These lines are `name value`, with a space. The API server's `/flagz` above
+used `name:value` in this run. In the previous run it was the other way round,
+so the separator is not stable. Read the name and the value, and do not split
+on a fixed character.
 
 The z-pages do not show the effective config of every component. The
 z-pages page says `/flagz` shows the command line flags and their defaults.
@@ -534,8 +550,8 @@ kubectl get --raw "/api/v1/nodes/$WK/proxy/logs/?query=kubelet&tailLines=2" | cu
 
 <!-- gate: output -->
 ```
-Dec 11 22:14:34.782694 p19-05-drills-worker kubelet[243]: I1211 22:14:34.782659     243 server.go:177] "Pod update broadcasted" podUID="d9ef4f38-f58a-
-Dec 11 22:14:34.788859 p19-05-drills-worker kubelet[243]: I1211 22:14:34.788730     243 pod_startup_latency_tracker.go:144] "Observed pod startup dura
+Dec 11 23:11:32.679954 p19-05-drills-worker kubelet[244]: I1211 23:11:32.679929     244 server.go:177] "Pod update broadcasted" podUID="7ee54553-7f29-
+Dec 11 23:11:32.686146 p19-05-drills-worker kubelet[244]: I1211 23:11:32.685402     244 pod_startup_latency_tracker.go:144] "Observed pod startup dura
 ```
 
 The query runs from the API server to the kubelet, so the API server is the
@@ -561,8 +577,10 @@ copied from that transcript, and a line left out is marked `# ...`. The
 transcript has a heading for each of the lab's 19 steps, and this chapter
 names a step by that number. To run the lab, start at the root of a checkout
 and run `bash full-guide/examples/security-lab/labs/19-05.sh`. It needs
-Docker, openssl and curl. It downloads kind and kubectl into a temporary
-directory, and it deletes its cluster and that directory when it exits.
+openssl, curl and a local Docker engine, not a remote Docker context, because
+its kind config bind-mounts a host path. It downloads kind and kubectl into a
+temporary directory, and it deletes its cluster and that directory when it
+exits.
 
 ### Lab header
 
@@ -574,7 +592,7 @@ directory, and it deletes its cluster and that directory when it exits.
 - **Where it ran.** On a GitHub Actions runner with 4 vCPU and about 16 GiB of
   memory (Ubuntu 26.04.1 LTS, Docker 29.4.2), through the repository's
   `lab-on-runner.yml` workflow. The lab host was full on every run, so the
-  workflow sent each run to a runner. The transcript is run 4 of 4, at
+  workflow sent each run to a runner. The transcript is run 5 of 5, at
   [this workflow run][runner-run].
 - **Result.** The script exited 0 and printed `checks failed: 0`. The leak
   check on the transcript found nothing. The lab ran for 10 minutes, and the
@@ -611,14 +629,15 @@ writes that etcd had acknowledged.
 - Two attempts to create the cluster by hand on the busy lab host, with a
   16 MiB quota, failed in `kubeadm init` with `could not bootstrap the admin
   user ... context deadline exceeded`. The lab did not separate the quota from
-  the load on the host. A 32 MiB quota worked in all four recorded runs.
+  the load on the host. A 32 MiB quota worked in all five recorded runs.
 - In the first scripted run, the scheduler's `/statusz` answered 403 for the
-  kubelet's client certificate. The lab now uses a ServiceAccount that may only
-  `get` `/statusz` and `/flagz`.
-- The docs show `/flagz` as `name=value`. In the transcript the scheduler
-  prints `name:value`, and the API server prints the name and value with a
-  space between them. The separator in `/statusz` also changed from run to
-  run, so this chapter quotes only what the transcript holds.
+  API server's kubelet-client certificate (`kube-apiserver-kubelet-client`).
+  The lab now uses a ServiceAccount that may only `get` `/statusz` and
+  `/flagz`.
+- The docs show `/flagz` as `name=value`. In this transcript the API server
+  prints `name:value` and the scheduler prints a space. In run 4 it was the
+  other way round. The separator in `/statusz` also changed from run to run,
+  so this chapter quotes only what the transcript holds.
 - The first wait for fault 1 returned early, because the old API server
   container takes its grace period to stop. The script now waits for the new
   container to have exited. Commands that ran together in one block printed
@@ -684,7 +703,7 @@ Set kubectl context to "kind-p19-05-drills"
 ```
 
 The script then stops unless the context starts with `kind-`. In this run the
-cluster was ready 52 seconds after `kind create`:
+cluster was ready 48 seconds after `kind create`:
 
 ```bash
 kubectl get nodes
@@ -693,8 +712,8 @@ kubectl get nodes
 <!-- gate: output -->
 ```text
 NAME                          STATUS   ROLES           AGE   VERSION
-p19-05-drills-control-plane   Ready    control-plane   27s   v1.37.0
-p19-05-drills-worker          Ready    <none>          13s   v1.37.0
+p19-05-drills-control-plane   Ready    control-plane   26s   v1.37.0
+p19-05-drills-worker          Ready    <none>          12s   v1.37.0
 ```
 
 Step 2 also prints the manifests directory, the kubelet's `staticPodPath`, the
@@ -864,13 +883,13 @@ certificatesigningrequest.certificates.k8s.io/p19-05-alice created
 certificatesigningrequest.certificates.k8s.io/p19-05-alice approved
 # ...
 NAME           AGE   SIGNERNAME                            REQUESTOR          REQUESTEDDURATION   CONDITION
-p19-05-alice   0s    kubernetes.io/kube-apiserver-client   kubernetes-admin   10m                 Approved,Issued
+p19-05-alice   1s    kubernetes.io/kube-apiserver-client   kubernetes-admin   10m                 Approved,Issued
 ```
 
 `csr_for` and `issue` are helpers in the script. `csr_for` submits the request
 for the key in `alice.key`, and `issue` approves it and writes `alice.crt` and
-a kubeconfig. In this run `notAfter` is 22:24:35 GMT, so the certificate was
-issued at 22:14:35 GMT, and `notBefore` is five minutes before that:
+a kubeconfig. In this run `notAfter` is 23:21:32 GMT, so the certificate was
+issued at 23:11:32 GMT, and `notBefore` is five minutes before that:
 
 ```bash
 openssl x509 -in alice.crt -noout -subject -startdate -enddate
@@ -879,8 +898,8 @@ openssl x509 -in alice.crt -noout -subject -startdate -enddate
 <!-- gate: output -->
 ```text
 subject=CN=p19-05-alice
-notBefore=Dec 11 22:09:35 2026 GMT
-notAfter=Dec 11 22:24:35 2026 GMT
+notBefore=Dec 11 23:06:32 2026 GMT
+notAfter=Dec 11 23:21:32 2026 GMT
 ```
 
 The kubeconfig works, and the API server confirms the identity it sees:
@@ -895,7 +914,7 @@ kubectl --kubeconfig alice.kubeconfig get pods
 p19-05-alice
 # ...
 NAME                  READY   STATUS    RESTARTS   AGE
-web-8d69c594d-c7cnl   1/1     Running   0          3s
+web-8d69c594d-z2h8z   1/1     Running   0          2s
 ```
 
 Kubernetes 1.37 does not support certificate revocation. A certificate that
@@ -932,9 +951,9 @@ docker exec "$CP" grep -n 'allow-priv' /etc/kubernetes/manifests/kube-apiserver.
 The kubelet sees the file change and replaces the container. The old API
 server container takes its termination grace period to stop, so the API keeps
 answering for a while after the edit. The script waits until the API has
-stopped answering and the new container has exited. That took 41 seconds here,
-and 37 and 41 seconds in two earlier runs. The `kubectl` call that follows is
-the first sign of the fault:
+stopped answering and the new container has exited. That took 43 seconds here,
+and 37, 41 and 41 seconds in three earlier runs. The `kubectl` call that
+follows is the first sign of the fault:
 
 ```bash
 wait_until 180 typo_effect; echo "the API was down, and the new container had exited, $((SECONDS-FAULT_AT)) seconds after the edit"
@@ -943,7 +962,7 @@ kubectl get nodes --request-timeout=5s
 
 <!-- gate: output -->
 ```text
-the API was down, and the new container had exited, 41 seconds after the edit
+the API was down, and the new container had exited, 43 seconds after the edit
 # ...
 context deadline exceeded - error from a previous attempt: EOF
 ```
@@ -963,7 +982,7 @@ docker exec "$CP" crictl ps -a --name kube-apiserver
 <!-- gate: output -->
 ```text
 CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                                          NAMESPACE
-2876c959c5cbc       bec5f0e1e2eeb       5 seconds ago       Exited              kube-apiserver      1                   e38455a8931c0       kube-apiserver-p19-05-drills-control-plane   kube-system
+3581aa519618a       bec5f0e1e2eeb       4 seconds ago       Exited              kube-apiserver      1                   c0bff0fb39219       kube-apiserver-p19-05-drills-control-plane   kube-system
 ```
 
 Second, the container's logs name the bad flag. A flag the API server does not
@@ -987,7 +1006,7 @@ docker exec "$CP" journalctl -u kubelet --no-pager --since '-3min' | grep -i 'ku
 
 <!-- gate: output -->
 ```text
-StartContainer" for "kube-apiserver" with CrashLoopBackOff: "back-off 10s restarting failed container=kube-apiserver pod=kube-apiserver-p19-05-drills-control-plane_kube-system(141b5c6f0619dae982bf96ab
+StartContainer" for "kube-apiserver" with CrashLoopBackOff: "back-off 10s restarting failed container=kube-apiserver pod=kube-apiserver-p19-05-drills-control-plane_kube-system(d719fab1ff681c4d19887a12
 ```
 
 Fourth, the API port on the node answers nothing. The status code `000` means
@@ -1011,7 +1030,7 @@ kubectl get --raw "/api/v1/nodes/$WK/proxy/logs/?query=kubelet&tailLines=2" --re
 
 <!-- gate: output -->
 ```text
-Unable to connect to the server: read tcp 127.0.0.1:51212->127.0.0.1:44287: read: connection reset by peer
+Unable to connect to the server: EOF
 ```
 
 The control plane is down, but the workload is not. The worker's kubelet
@@ -1025,7 +1044,7 @@ docker exec "$WK" crictl ps --name app
 <!-- gate: output -->
 ```text
 CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                   NAMESPACE
-48388862380c6       b116e15507444       48 seconds ago      Running             app                 0                   08faacc26237d       web-8d69c594d-c7cnl   p19-05-drills
+36f114aa2a37d       b116e15507444       50 seconds ago      Running             app                 0                   662f6d3f99500       web-8d69c594d-z2h8z   p19-05-drills
 ```
 
 The readings point to one cause, and it is in the manifest. The log names the
@@ -1046,20 +1065,20 @@ kubectl get --raw /readyz
 ```text
 the manifest matches the saved copy
 # ...
-the API answered again 16 seconds after the fix
+the API answered again 17 seconds after the fix
 # ...
 ok
 check: both nodes are Ready again: ok
 ```
 
-The API server came back 16 seconds after the fix. The four runs gave 31, 14,
-18 and 16 seconds, so expect about 15 to 30 seconds. The kubelet picked up the
-corrected file and started a new container, and the script's check confirmed
-that both nodes were `Ready` again. Two points carry over to a real cluster.
-Keep a copy of every control-plane manifest before you edit it, because the
-copy is what proves the fix is the reverse of the typo. And read the
-container's log before the manifest, because the log names the exact flag the
-component rejects.
+The API server came back 17 seconds after the fix. The five runs gave 31, 14,
+18, 16 and 17 seconds, so expect about 15 to 30 seconds. The kubelet picked up
+the corrected file and started a new container, and the script's check
+confirmed that both nodes were `Ready` again. Two points carry over to a real
+cluster. Keep a copy of every control-plane manifest before you edit it,
+because the copy is what proves the fix is the reverse of the typo. And read
+the container's log before the manifest, because the log names the exact flag
+the component rejects.
 
 ### Fault 2a: the scheduler's manifest moved out
 
@@ -1069,6 +1088,42 @@ fault 2b, after it, takes the controller manager. The API server stays up
 through both, so `kubectl` keeps working, and the signs are in what does not
 happen. The kubelet removes a static Pod when its file disappears from the
 directory, as the [static Pod page][static-pod] describes.
+
+Before the fault, read the scheduler's Lease twice, to see what a healthy
+holder looks like. The scheduler's `renewTime` should move. Right after fault
+1 it may not yet, because the scheduler needs a moment to renew once the API
+answers again, so the lab first waits until it does. `lease_line` and
+`lease_moves` are small helpers in the script. `lease_line` prints the clock
+and the Lease's last renewal. `lease_moves` reads `renewTime` twice, 3 seconds
+apart, and succeeds if the two differ.
+
+```bash
+lease_line() { date -u +'now:        %FT%TZ'; kubectl -n kube-system get lease "$1" -o jsonpath='renewTime:  {.spec.renewTime}{"\n"}'; }
+lease_moves() { local a b; a=$(kubectl -n kube-system get lease "$1" -o jsonpath='{.spec.renewTime}'); sleep 3; b=$(kubectl -n kube-system get lease "$1" -o jsonpath='{.spec.renewTime}'); [ -n "$b" ] && [ "$a" != "$b" ]; }
+```
+
+```bash
+wait_until 120 lease_moves kube-scheduler; echo "the scheduler Lease is being renewed"
+lease_line kube-scheduler
+sleep 6
+lease_line kube-scheduler
+```
+
+<!-- gate: output -->
+```
+the scheduler Lease is being renewed
+# ...
+now:        2026-12-11T23:13:38Z
+renewTime:  2026-12-11T23:13:37.948050Z
+# ...
+now:        2026-12-11T23:13:44Z
+renewTime:  2026-12-11T23:13:43.957342Z
+```
+
+The two readings are 6 seconds apart, and `renewTime` moved by 6.01 seconds.
+Each `renewTime` is within a second of the clock beside it. The holder renews
+every 2 seconds, the retry period, so a running scheduler keeps this Lease
+within a few seconds of the clock.
 
 Fault 2a, deliberate: move the scheduler manifest out of the directory, then
 wait until its container is gone.
@@ -1138,7 +1193,7 @@ kubectl -n "$NS" get pod pending-demo -o wide
 <!-- gate: output -->
 ```
 NAME           READY   STATUS    RESTARTS   AGE   IP       NODE     NOMINATED NODE   READINESS GATES
-pending-demo   0/1     Pending   0          20s   <none>   <none>   <none>           <none>
+pending-demo   0/1     Pending   0          21s   <none>   <none>   <none>           <none>
 ```
 
 Next, read its events. With the scheduler away, there are none.
@@ -1169,35 +1224,32 @@ The container is gone and so is the mirror Pod. Last, compare the time now
 with the scheduler's Lease.
 
 ```bash
-date -u +'now:        %FT%TZ'; kubectl -n kube-system get lease kube-scheduler -o jsonpath='renewTime:  {.spec.renewTime}{"\n"}'
+lease_line kube-scheduler
 ```
 
 <!-- gate: output -->
 ```
-now:        2026-12-11T22:16:02Z
-renewTime:  2026-12-11T22:14:36.459212Z
+now:        2026-12-11T23:14:05Z
+renewTime:  2026-12-11T23:13:44.826747Z
 ```
 
-The `renewTime` in this run is 86 seconds behind the clock. The
-kube-scheduler and kube-controller-manager use Leases to elect one active
-instance, as the [Leases page][leases] explains. The
+The last `renewTime`, 23:13:44, came less than a second after the previous
+reading, and it is 21 seconds behind the clock. Its 23:13:44.8 is off the 2
+second rhythm of the two readings before the fault, so it is probably a last
+write as the scheduler stopped. The lab did not read the Lease's holder to
+confirm that. The kube-scheduler and kube-controller-manager use Leases to
+elect one active instance, as the [Leases page][leases] explains, and the
 [kube-scheduler reference][scheduler] gives the default lease duration as 15 s
-(`--leader-elect-lease-duration`). A Lease that has gone unrenewed for much
-longer than that means the active scheduler is not renewing it.
-
-One caution about this reading. The last renewal, 22:14:36, falls at about the
-time of the z-pages readings in step 6, which ran before fault 1. The API was
-down for most of a minute after that, so part of the gap comes from fault 1,
-not only from the moved manifest. In all four runs the last renewal was 26 to
-34 seconds after the API server's start time, which is before fault 1. What
-you can rely on is the comparison. A healthy holder renews well inside the
-lease duration, so a `renewTime` much older than the lease duration means the
-holder is not running or cannot reach the API.
+(`--leader-elect-lease-duration`). A `renewTime` that has not moved for longer
+than that, after it moved every 2 seconds, means the holder stopped renewing.
+Compare it with the clock, as the lab does, and with an earlier reading of the
+same Lease, because a single reading cannot tell a stopped holder from one
+that is slow to renew.
 
 So the scheduler's absence shows in three places. The Pod stays Pending. Its
-events list is empty. The Lease falls behind. The events list is the one to
-watch first, because an empty list means the scheduler has not looked at the
-Pod at all.
+events list is empty, and no `kube-scheduler` Pod is listed in `kube-system`.
+The Lease falls behind. The events list is the one to watch first, because an
+empty list means the scheduler has not looked at the Pod at all.
 
 Fault 2a, the fix: put the manifest back.
 
@@ -1209,7 +1261,7 @@ kubectl -n "$NS" wait --for=condition=Ready pod/pending-demo --timeout=180s; ech
 <!-- gate: output -->
 ```
 pod/pending-demo condition met
-the Pod was Running 20 seconds after the fix
+the Pod was Running 1 seconds after the fix
 ```
 
 The events now show the scheduler at work.
@@ -1226,12 +1278,14 @@ Events:
   Normal  Scheduled  0s    default-scheduler  Successfully assigned p19-05-drills/pending-demo to p19-05-drills-worker
 ```
 
-The Pod was Running 20 seconds after the fix in this run. The four runs gave
-19, 38, 26 and 20 seconds. Two delays can add up. The kubelet has to notice the
-file again, and it rescans every 20 s by default. The new scheduler also has
-to win the Lease, and the lease duration is 15 s by default. The lab did not
-separate the two. Use the Pod's state, not a stopwatch, to decide when the
-component is back.
+The Pod was Running 1 second after the fix in this run. The four earlier runs
+gave 19, 38, 26 and 20 seconds. In those runs the scheduler's Lease had not
+been renewed since before fault 1 when the lab read it, and this run waited
+for the Lease to move first. The lab did not test whether that explains the
+difference. Two delays can add up in a slow case. The kubelet has to notice
+the file again, and it rescans every 20 s by default. The new scheduler also
+has to win the Lease, and the lease duration is 15 s by default. Use the Pod's
+state, not a stopwatch, to decide when the component is back.
 
 The contrast comes next. Once the scheduler is back, a Pod that no node fits
 gets a different signal. `stuck-demo.yaml` is the same Pod as `pending-demo`,
@@ -1284,9 +1338,30 @@ scheduler places new Pods. It does not stop the ones that exist.
 
 ### Fault 2b: the controller manager's manifest moved out
 
-Fault 2b is deliberate too. Move the controller manager's manifest out of the
-directory and wait until its container is gone. Then delete the `web` Pod, and
-create a new Deployment.
+Fault 2b is deliberate too. As in fault 2a, first read the controller
+manager's Lease twice while it runs:
+
+```bash
+wait_until 120 lease_moves kube-controller-manager; echo "the controller manager Lease is being renewed"
+lease_line kube-controller-manager
+sleep 6
+lease_line kube-controller-manager
+```
+
+<!-- gate: output -->
+```
+the controller manager Lease is being renewed
+# ...
+now:        2026-12-11T23:14:09Z
+renewTime:  2026-12-11T23:14:08.038433Z
+# ...
+now:        2026-12-11T23:14:15Z
+renewTime:  2026-12-11T23:14:14.045484Z
+```
+
+Then move the controller manager's manifest out of the directory and wait
+until its container is gone. Delete the `web` Pod, and create a new
+Deployment.
 
 ```bash
 docker exec "$CP" mv /etc/kubernetes/manifests/kube-controller-manager.yaml /root/kube-controller-manager.yaml
@@ -1304,7 +1379,7 @@ kubectl -n "$NS" delete pod -l app=web --grace-period=1 --wait=false
 
 <!-- gate: output -->
 ```
-pod "web-8d69c594d-c7cnl" deleted from p19-05-drills namespace
+pod "web-8d69c594d-z2h8z" deleted from p19-05-drills namespace
 ```
 
 The `mkpod` call below writes the Deployment `cm-demo`. It is the `web`
@@ -1335,10 +1410,10 @@ kubectl -n "$NS" get deployments,replicasets
 ```
 NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/cm-demo   0/1     0            0           25s
-deployment.apps/web       1/1     1            1           2m16s
+deployment.apps/web       1/1     1            1           3m10s
 
 NAME                            DESIRED   CURRENT   READY   AGE
-replicaset.apps/web-8d69c594d   1         1         1       2m16s
+replicaset.apps/web-8d69c594d   1         1         1       3m10s
 ```
 
 The `cm-demo` Deployment shows `0/1` with no ReplicaSet of its own. Only the
@@ -1352,13 +1427,27 @@ kubectl -n "$NS" get pods
 <!-- gate: output -->
 ```
 NAME           READY   STATUS    RESTARTS   AGE
-pending-demo   1/1     Running   0          66s
+pending-demo   1/1     Running   0          57s
 ```
 
 The web Pod is not in the list. The `1/1` on the web Deployment is stale. It
 is the last status the controller wrote, and no controller is updating it now.
-The Pod that was Running a minute ago is the scheduler's test Pod, which
-kept running because the scheduler was back.
+The Lease shows the same thing as in fault 2a:
+
+```bash
+lease_line kube-controller-manager
+```
+
+<!-- gate: output -->
+```
+now:        2026-12-11T23:14:41Z
+renewTime:  2026-12-11T23:14:14.045484Z
+```
+
+The `renewTime` is the one from the second reading before the fault, 27
+seconds behind the clock. Unlike the scheduler's, it did not move once more as
+the component stopped. The only Pod listed is `pending-demo` from fault 2a. It
+was already running, and running Pods do not need the controller manager.
 
 Fault 2b, the fix: put the manifest back, then wait for the Deployment.
 
@@ -1374,7 +1463,7 @@ Waiting for deployment spec update to be observed...
 Waiting for deployment "cm-demo" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "cm-demo" rollout to finish: 0 of 1 updated replicas are available...
 deployment "cm-demo" successfully rolled out
-the Deployment was available 19 seconds after the fix
+the Deployment was available 18 seconds after the fix
 ```
 
 The web Deployment has its own rollout check, which passes too.
@@ -1395,15 +1484,15 @@ kubectl -n "$NS" get deployments,replicasets
 <!-- gate: output -->
 ```
 NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/cm-demo   1/1     1            1           44s
-deployment.apps/web       1/1     1            1           2m35s
+deployment.apps/cm-demo   1/1     1            1           43s
+deployment.apps/web       1/1     1            1           3m28s
 
 NAME                                 DESIRED   CURRENT   READY   AGE
-replicaset.apps/cm-demo-7d64d669db   1         1         1       1s
-replicaset.apps/web-8d69c594d        1         1         1       2m35s
+replicaset.apps/cm-demo-7d64d669db   1         1         1       0s
+replicaset.apps/web-8d69c594d        1         1         1       3m28s
 ```
 
-The Deployment was available 19 seconds after the fix. The new ReplicaSet,
+The Deployment was available 18 seconds after the fix. The new ReplicaSet,
 `cm-demo-7d64d669db`, appeared as soon as the controller manager was back.
 
 ### What each component's absence looks like
@@ -1413,14 +1502,13 @@ the signs below matter more than any error message.
 
 | Component | What stops | What keeps working | First evidence |
 |---|---|---|---|
-| kube-scheduler | Placing new Pods on nodes. A new Pod stays `Pending` with no events. | The API server, `kubectl apply` and `get`, and Pods already running. | A Pending Pod with `Events: <none>`, no `kube-scheduler` Pod in `kube-system`, and a Lease whose `renewTime` has stopped moving (step 10). |
-| kube-controller-manager | Deployment and ReplicaSet reconciliation. A new Deployment gets no ReplicaSet, and a deleted Pod is not replaced. | The API server, the scheduler and Pods already running. | A Deployment at `0/1` with no ReplicaSet of its own, and a `web` Deployment still at `1/1` with no Pod (step 12). |
+| kube-scheduler | Placing new Pods on nodes. A new Pod stays `Pending` with no events. | The API server, `kubectl apply` and `get`, and Pods already running. | A Pending Pod with `Events: <none>` and no `kube-scheduler` Pod in `kube-system` (step 10). Then the Lease: a `renewTime` that moved every 2 seconds and then stopped. |
+| kube-controller-manager | Deployment and ReplicaSet reconciliation. A new Deployment gets no ReplicaSet, and a deleted Pod is not replaced. | The API server, the scheduler and Pods already running. | A Deployment at `0/1` with no ReplicaSet of its own, and a `web` Deployment still at `1/1` with no Pod (step 12). Then the Lease, which stopped moving and was 27 seconds behind the clock. |
 
-The Lease check should work for both components, because both elect their
-leader through a Lease in `kube-system`. The lab read only the scheduler's
-Lease during a fault. It did not read the `kube-controller-manager` Lease
-while fault 2b ran, so that row of the table rests on the Leases page and not
-on a captured output.
+Both components elect their leader through a Lease in `kube-system`, and the
+lab read both Leases while the component ran and after its manifest was moved.
+A Lease is evidence only as a change. One reading cannot show that a holder
+has stopped, so read it twice, a few seconds apart, as the lab does.
 
 The controller manager runs more than the two controllers shown here. Its
 `--controllers` list in the [reference page][kcm] also holds
@@ -1456,9 +1544,21 @@ fault takes seconds. Do not copy that value into a real cluster.
 The lab runs etcdctl through a helper named `ectl`, defined in
 [the lab script][lab-script]. It runs `docker exec` into the kind
 control-plane node container, then `crictl exec` into the etcd container,
-where the image ships `etcdctl`, with the etcd client certificates.
+where the image ships `etcdctl`. The endpoint and the three etcd client
+certificate flags are required, because etcd accepts only clients with a
+certificate. This is the function, with `ETCD` the ID of the etcd container:
 
-The database starts at 1.9 MB against a quota that etcdctl prints as 34 MB.
+```bash
+ETCD=$(docker exec "$CP" crictl ps --name '^etcd$' -q | head -n 1)
+ectl() { docker exec "$CP" crictl exec "$ETCD" etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key --command-timeout=60s "$@"; }
+```
+
+On a kubeadm node, the same command runs on the node with `crictl exec` as
+root. Because the API server still answers during a `NOSPACE` outage, you can
+also run it through `kubectl exec` into the etcd static Pod's mirror Pod.
+The lab does that once, in the next section.
+
+The database starts at 2.1 MB against a quota that etcdctl prints as 34 MB.
 That is the lab's 33554432 bytes (32 MiB) in decimal units. The ConfigMap the
 fault updates is created first:
 
@@ -1469,11 +1569,11 @@ kubectl -n "$NS" create configmap bloat --from-literal=blob=start
 
 <!-- gate: output -->
 ```text
-┌────────────────────────┬─────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬────────┬──────────────────────────┬───────────────────┐
-│        ENDPOINT        │       ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │ ERRORS │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
-├────────────────────────┼─────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼────────┼──────────────────────────┼───────────────────┤
-│ https://127.0.0.1:2379 │ e58c878e0e01014 │   3.7.0 │           3.7.0 │  1.9 MB │ 1.9 MB │                    1% │ 34 MB │      true │      false │         2 │        931 │                931 │        │                          │             false │
-└────────────────────────┴─────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
+┌────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬────────┬──────────────────────────┬───────────────────┐
+│        ENDPOINT        │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │ ERRORS │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼────────┼──────────────────────────┼───────────────────┤
+│ https://127.0.0.1:2379 │ 23da9c3f2594532a │   3.7.0 │           3.7.0 │  2.1 MB │ 2.1 MB │                    0% │ 34 MB │      true │      false │         2 │       1009 │               1009 │        │                          │             false │
+└────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
 ```
 
 <!-- gate: output -->
@@ -1492,12 +1592,12 @@ bloat   # in a loop of up to 120 updates, until the API server returns an error
 
 <!-- gate: output -->
 ```text
-update 35 failed: Error from server: etcdserver: mvcc: database space exceeded
-34 updates succeeded in 8 seconds
+update 33 failed: Error from server: etcdserver: mvcc: database space exceeded
+32 updates succeeded in 5 seconds
 ```
 
 The error text comes from etcd, so it points at etcd and not at the workload.
-The first 34 updates took 8 seconds, and the 35th failed.
+The first 32 updates took 5 seconds, and the 33rd failed.
 
 **What NOSPACE looks like.** The alarm list names the alarm and the member
 that raised it:
@@ -1508,7 +1608,20 @@ ectl alarm list
 
 <!-- gate: output -->
 ```text
-memberID:1033796535975940116 alarm:NOSPACE
+memberID:2583549131277751082 alarm:NOSPACE
+```
+
+The same question through the API server needs no shell on the node, only the
+etcd Pod's mirror Pod. `etcd-$CP` is the mirror Pod's name, and this is the
+full command with the flags etcd needs:
+
+```bash
+kubectl -n kube-system exec "etcd-$CP" -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key alarm list
+```
+
+<!-- gate: output -->
+```text
+memberID:2583549131277751082 alarm:NOSPACE
 ```
 
 The status table now carries the alarm in its ERRORS column. The wide row is
@@ -1520,11 +1633,11 @@ ectl endpoint status -w table
 
 <!-- gate: output -->
 ```text
-┌────────────────────────┬─────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
-│        ENDPOINT        │       ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
-├────────────────────────┼─────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
-│ https://127.0.0.1:2379 │ e58c878e0e01014 │   3.7.0 │           3.7.0 │   35 MB │  32 MB │                   11% │ 34 MB │      true │      false │         2 │        986 │                986 │ memberID:1033796535975940116  alarm:NOSPACE │                          │             false │
-└────────────────────────┴─────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
+┌────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
+│        ENDPOINT        │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
+│ https://127.0.0.1:2379 │ 23da9c3f2594532a │   3.7.0 │           3.7.0 │   34 MB │  30 MB │                   13% │ 34 MB │      true │      false │         2 │       1055 │               1055 │ memberID:2583549131277751082  alarm:NOSPACE │                          │             false │
+└────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
 ```
 
 Reads still work, and a create does not:
@@ -1603,12 +1716,12 @@ ectl compact "$REV"
 
 <!-- gate: output -->
 ```text
-current revision: 913
+current revision: 964
 ```
 
 <!-- gate: output -->
 ```text
-compacted revision 913
+compacted revision 964
 ```
 
 ```bash
@@ -1617,10 +1730,10 @@ ectl defrag
 
 <!-- gate: output -->
 ```text
-Finished defragmenting etcd member[https://127.0.0.1:2379]. took 19.567024ms
+Finished defragmenting etcd member[https://127.0.0.1:2379]. took 12.800486ms
 ```
 
-Defrag took 19.567024 ms. The database is now 660 kB, with 651 kB in use, and
+Defrag took 12.800486 ms. The database is now 660 kB, with 651 kB in use, and
 the alarm is still set:
 
 ```bash
@@ -1631,16 +1744,16 @@ kubectl -n "$NS" create configmap another --from-literal=k=v
 
 <!-- gate: output -->
 ```text
-┌────────────────────────┬─────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
-│        ENDPOINT        │       ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
-├────────────────────────┼─────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
-│ https://127.0.0.1:2379 │ e58c878e0e01014 │   3.7.0 │           3.7.0 │  660 kB │ 651 kB │                    2% │ 34 MB │      true │      false │         2 │        990 │                990 │ memberID:1033796535975940116  alarm:NOSPACE │                          │             false │
-└────────────────────────┴─────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
+┌────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
+│        ENDPOINT        │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
+│ https://127.0.0.1:2379 │ 23da9c3f2594532a │   3.7.0 │           3.7.0 │  660 kB │ 651 kB │                    2% │ 34 MB │      true │      false │         2 │       1061 │               1061 │ memberID:2583549131277751082  alarm:NOSPACE │                          │             false │
+└────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
 ```
 
 <!-- gate: output -->
 ```text
-memberID:1033796535975940116 alarm:NOSPACE
+memberID:2583549131277751082 alarm:NOSPACE
 ```
 
 <!-- gate: output -->
@@ -1659,7 +1772,7 @@ ectl alarm list
 
 <!-- gate: output -->
 ```text
-memberID:1033796535975940116 alarm:NOSPACE
+memberID:2583549131277751082 alarm:NOSPACE
 ```
 
 The write then succeeds, and the lab records the time since the disarm and
@@ -1674,7 +1787,7 @@ echo "API server restarts: $RESTARTS_BEFORE before the fault, $(restarts) after 
 <!-- gate: output -->
 ```text
 configmap/another created
-a write succeeded 0 seconds after the disarm
+a write succeeded 1 seconds after the disarm
 ```
 
 <!-- gate: output -->
@@ -1687,7 +1800,7 @@ configmap "another" deleted from p19-05-drills namespace
 API server restarts: 0 before the fault, 0 after the disarm
 ```
 
-The write succeeded 0 seconds after the disarm, and the restart count did not
+The write succeeded 1 second after the disarm, and the restart count did not
 change. No API server restart was needed. The alarm lived in etcd, and the
 disarm cleared it.
 
@@ -1721,8 +1834,8 @@ docker exec "$CP" kubeadm certs check-expiration 2>&1 | grep -E '^(CERTIFICATE +
 <!-- gate: output -->
 ```text
 CERTIFICATE                EXPIRES                  RESIDUAL TIME   CERT
-admin.conf                 Dec 11, 2027 22:14 UTC   364d            ca  
-apiserver                  Dec 11, 2027 22:14 UTC   364d            ca  
+admin.conf                 Dec 11, 2027 23:11 UTC   364d            ca
+apiserver                  Dec 11, 2027 23:11 UTC   364d            ca
 ```
 
 kubeadm client certificates expire after one year ([kubeadm certificate
@@ -1735,17 +1848,17 @@ openssl x509 -in alice.crt -noout -enddate
 
 <!-- gate: output -->
 ```text
-notAfter=Dec 11 22:24:35 2026 GMT
+notAfter=Dec 11 23:21:32 2026 GMT
 ```
 
 The lab polls `kubectl --kubeconfig alice.kubeconfig get pods` every two
-seconds until it fails. The certificate was 161 seconds old when the wait
-began, so the wait was about 440 seconds. The script prints:
+seconds until it fails. The certificate was 213 seconds old when the wait
+began, so the wait was about 386 seconds. The script prints:
 
 <!-- gate: output -->
 ```text
-waiting for the certificate to expire; it was issued 161 seconds ago
-the first refusal came 600 seconds after the certificate was issued
+waiting for the certificate to expire; it was issued 213 seconds ago
+the first refusal came 599 seconds after the certificate was issued
 ```
 
 Both alice commands now fail. So does the identity check, which asks the server
@@ -1775,7 +1888,7 @@ kubectl -n "$NS" get pods -o name | head -n 1
 
 <!-- gate: output -->
 ```text
-pod/cm-demo-7d64d669db-lftkr
+pod/cm-demo-7d64d669db-b5756
 ```
 
 **The fix: a new CSR for the same key.** The fix does not reuse the old
@@ -1816,7 +1929,7 @@ kubectl get csr
 NAME             AGE   SIGNERNAME                                    REQUESTOR                                 REQUESTEDDURATION   CONDITION
 # ...
 p19-05-alice     10m   kubernetes.io/kube-apiserver-client           kubernetes-admin                          10m                 Approved,Issued
-p19-05-alice-2   0s    kubernetes.io/kube-apiserver-client           kubernetes-admin                          10m                 Approved,Issued
+p19-05-alice-2   1s    kubernetes.io/kube-apiserver-client           kubernetes-admin                          10m                 Approved,Issued
 ```
 
 ```bash
@@ -1825,11 +1938,37 @@ kubectl --kubeconfig alice.kubeconfig get pods -o name; echo "alice was back $((
 
 <!-- gate: output -->
 ```text
-pod/cm-demo-7d64d669db-lftkr
+pod/cm-demo-7d64d669db-b5756
 pod/pending-demo
-pod/web-8d69c594d-zhxpn
-alice was back 0 seconds after the request
+pod/web-8d69c594d-76fbl
+alice was back 1 seconds after the request
 ```
+
+**A valid certificate is not permission.** The new certificate works for the
+Pods alice may read. Ask for something her Role does not grant, and the answer
+is a different error:
+
+```bash
+kubectl --kubeconfig alice.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
+kubectl --kubeconfig alice.kubeconfig get secrets
+```
+
+<!-- gate: output -->
+```text
+p19-05-alice
+# ...
+Error from server (Forbidden): secrets is forbidden: User "p19-05-alice" cannot list resource "secrets" in API group "" in the namespace "p19-05-drills"
+```
+
+Read the two errors together. `Unauthorized` is HTTP 401: the API server could
+not authenticate the request, because the certificate expired, or was signed
+by a CA it does not trust, or is not a certificate at all. `Forbidden` is HTTP
+403: the server knew who alice was, and RBAC did not allow the request. The
+[access control page][controlling-access] states both: a request that cannot
+be authenticated is rejected with 401, and a request that every authorization
+module denies gets 403. The fix differs. For 401, issue a new credential. For
+403, change the Role or RoleBinding, and do not touch the certificate. The lab
+produced the 401 by expiry only. It did not try an unknown CA.
 
 **What the lifetime buys, and what it costs.** A leaked certificate works
 until its end date, and 1.37 has no way to revoke it. The signer enforces the
@@ -1842,17 +1981,17 @@ minimum of 600 seconds, so ten minutes is the shortest certificate a CSR can
 request.
 
 The cost is renewal: a new CSR, an approval and a new kubeconfig. The lab did
-that in under a second. A team with many clients needs an automated path, and
-the approval must remain a decision by a person or a policy. The error gives
-no hint of the cause, so check the certificate's end date with
+that in about a second. A team with many clients needs an automated path, and
+the approval must remain a decision by a person or a policy. The 401
+message gives no hint of the cause, so check the certificate's end date with
 `openssl x509 -noout -enddate` before you check the server.
 
 ### Footprint and cleanup
 
 The drill runs two kind nodes, one control plane and one worker. The lab reads
 their memory with Docker once the faults are over. This run was on a 16 GiB
-runner, and Docker shows the limit as 15.61GiB. The two nodes used 655.2 MiB
-and 143.8 MiB, about 0.8 GiB together. That fits inside the 2 GiB of free
+runner, and Docker shows the limit as 15.61GiB. The two nodes used 643.6 MiB
+and 142.5 MiB, about 0.8 GiB together. That fits inside the 2 GiB of free
 memory the [Part README][part19] names for the smaller labs. The reading is
 one sample taken at the end, not a peak.
 
@@ -1863,14 +2002,12 @@ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}'
 <!-- gate: output -->
 ```
 NAME                          MEM USAGE / LIMIT     CPU %
-p19-05-drills-control-plane   655.2MiB / 15.61GiB   8.82%
-p19-05-drills-worker          143.8MiB / 15.61GiB   2.02%
+p19-05-drills-control-plane   643.6MiB / 15.61GiB   6.55%
+p19-05-drills-worker          142.5MiB / 15.61GiB   1.81%
 ```
 
 Memory pressure read zero when the drill finished. The kernel's pressure file
-shows `avg10=0.00` on both its `some` line and its `full` line. The lab then
-prints its own checks: the API answered, every control-plane manifest was
-back, and no check failed.
+shows `avg10=0.00` on both its `some` line and its `full` line.
 
 ```bash
 cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
@@ -1878,9 +2015,16 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=136
-full avg10=0.00 avg60=0.00 avg300=0.00 total=133
+some avg10=0.00 avg60=0.00 avg300=0.00 total=143
+full avg10=0.00 avg60=0.00 avg300=0.00 total=138
+```
 
+The lab then prints its own summary. These lines come from the script's checks
+and its clock, not from a command above: the API answered, every
+control-plane manifest was back, and no check failed.
+
+<!-- gate: output -->
+```
 check: the API answers: ok
 check: every control-plane manifest is back: ok
 checks failed: 0
@@ -1898,7 +2042,7 @@ kind delete cluster --name "$CLUSTER"
 <!-- gate: output -->
 ```
 Deleting cluster "p19-05-drills" ...
-Deleted nodes: ["p19-05-drills-worker" "p19-05-drills-control-plane"]
+Deleted nodes: ["p19-05-drills-control-plane" "p19-05-drills-worker"]
 ```
 
 ## Runbook: symptom, first command, likely component
@@ -1912,15 +2056,12 @@ lab steps that drilled the row.
 | Symptom | First command | Likely component | Fix | Lab steps |
 |---|---|---|---|---|
 | `kubectl` refuses or times out | On the node: `curl -sk https://127.0.0.1:6443/livez` and `crictl ps -a --name kube-apiserver` | The API server: its static Pod manifest, its flags, its certificates, and etcd behind it | Read `crictl logs` for the exited container, then fix what it names in the manifest. A bad serving certificate or a failed etcd behind the API server was not drilled | 7 to 9 |
-| Pending with no events | `kubectl -n kube-system get lease kube-scheduler`, then compare `renewTime` with the current time | The scheduler | Put the scheduler manifest back in the manifests directory | 10 and 11 |
-| A Deployment with no ReplicaSet, or a frozen status | `kubectl -n kube-system get lease kube-controller-manager`, and on the node `crictl ps` | The controller manager | Put the controller manager manifest back in the manifests directory | 12 and 13 |
-| Writes fail with `mvcc: database space exceeded`, reads work | `etcdctl alarm list` | etcd: the NOSPACE alarm on the space quota | Compact, defrag, then `etcdctl alarm disarm` | 14 to 16 |
-| One identity gets `Unauthorized`, the others work | `openssl x509 -in <client certificate> -noout -enddate` | That identity's client certificate, not the control plane | Send a new CSR for the same key, approve it, and write a new kubeconfig | 17 and 18 |
+| Pending with no events | `kubectl -n kube-system get pods -l component=kube-scheduler`, then the Lease twice, a few seconds apart: `kubectl -n kube-system get lease kube-scheduler -o jsonpath='{.spec.renewTime}'` | The scheduler | Put the scheduler manifest back in the manifests directory | 10 and 11 |
+| A Deployment with no ReplicaSet, or a frozen status | The same two reads for `kube-controller-manager`, and on the node `crictl ps` | The controller manager | Put the controller manager manifest back in the manifests directory | 12 and 13 |
+| Writes fail with `mvcc: database space exceeded`, reads work | `kubectl -n kube-system exec etcd-NODE -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key alarm list`, with NODE the control-plane node's name | etcd: the NOSPACE alarm on the space quota | Compact, defrag, then `alarm disarm`, each with the same etcdctl flags | 14 to 16 |
+| One identity gets `Unauthorized` (401), the others work | `openssl x509 -in <client certificate> -noout -enddate` | That identity's client certificate, not the control plane | Send a new CSR for the same key, approve it, and write a new kubeconfig | 17 and 18 |
+| One identity gets `Forbidden` (403), the others work | `kubectl --kubeconfig <its kubeconfig> auth whoami`, to confirm the identity is accepted | Authorization: the identity's Role or RoleBinding, not the control plane | Change the Role or the RoleBinding. Do not touch the certificate | 18 |
 | A node is `NotReady` | See the linked runbook | The kubelet or the node itself | Follow the [08.03 NotReady runbook][c0803-notready] | Not drilled here |
-
-The controller manager row uses a Lease that the lab did not read during fault
-2b. The first command for that row rests on the Leases page, as the section on
-fault 2b says.
 
 When more than one row fires, recover in this order. It is the order of
 dependence that this chapter's drills follow, and it is not an upstream rule.
@@ -1947,23 +2088,31 @@ the HTTP status code. Add `?verbose` when a person is reading, and
 v1.16, so use `/livez` and `/readyz` ([health checks][health]).
 
 **Reading the scheduler and controller manager rows.** A Lease names its
-holder and records the last renewal. A `renewTime` that keeps moving means the
-holder is alive. One that stopped moving means the holder has stopped
-renewing, and once the lease duration passes with no renewal, another instance
-can take the Lease. Both components default to a 15 s lease duration. The Lease
-is the evidence, and the component's log is the explanation.
+holder and records the last renewal. Read `renewTime` twice, a few seconds
+apart, because one reading cannot show that a holder stopped. A `renewTime`
+that keeps moving means the holder is alive. One that stopped moving means the
+holder has stopped renewing, and once the lease duration passes with no
+renewal, another instance can take the Lease. Both components default to a 15
+s lease duration. The lab read both Leases moving, and then not moving after
+the manifest was moved, in steps 10 and 12. The Lease is the evidence, and the
+component's log is the explanation.
 
-**Reading the etcd row.** `etcdctl alarm list` prints the alarm and the member
-that raised it. The drill sets a 32 MiB quota. The default etcd storage limit
-is 2 GiB, and the default largest request is 1.5 MiB ([etcd
-limits][etcd-limits]).
+**Reading the etcd row.** The `alarm list` command prints the alarm and the
+member that raised it. The API server must answer for the `kubectl exec` form,
+which it does in a NOSPACE outage. If it does not, run the same `etcdctl`
+command from the node with `crictl exec`, as the lab's `ectl` does. The drill
+sets a 32 MiB quota. The default etcd storage limit is 2 GiB, and the default
+largest request is 1.5 MiB ([etcd limits][etcd-limits]).
 
-**Reading the client certificate row.** `openssl x509 -noout -enddate` prints
-the `notAfter` of the certificate, and that date is the answer. To see which
+**Reading the client certificate rows.** `Unauthorized` is HTTP 401: the
+server could not authenticate the request. `Forbidden` is HTTP 403: it
+authenticated the identity and then denied the request, as the [access control
+page][controlling-access] says. `openssl x509 -noout -enddate` prints the
+`notAfter` of the certificate, and that date answers the 401 row. To see which
 identity a request used, run `kubectl auth whoami` with the same kubeconfig,
 as long as the certificate is still valid. kubeadm client certificates last
-one year, and `kubeadm certs check-expiration` lists them
-([kubeadm certificates][kubeadm-certs]). A CSR can ask for a shorter life with
+one year, and `kubeadm certs check-expiration` lists them ([kubeadm
+certificates][kubeadm-certs]). A CSR can ask for a shorter life with
 `spec.expirationSeconds`, and the minimum valid value is 600, which is ten
 minutes ([CSR reference][csr]). Kubernetes 1.37 does not support revocation,
 so the fix is a new certificate ([authentication][authn]).
@@ -2001,7 +2150,7 @@ takes over only after the lease has gone unrenewed for the lease duration. The
 [Leases page][leases] describes both uses of Leases.
 
 **Defrag in this drill.** After compact, defrag and disarm, the first write
-worked with no API server restart, and the defrag itself took 19.567024 ms. That
+worked with no API server restart, and the defrag itself took 12.800486 ms. That
 speed comes from a small database on an idle single-member cluster. It
 says nothing about a live one. The etcd maintenance page warns that
 defragmenting a live member blocks it from reading and writing data while it
@@ -2035,9 +2184,12 @@ for a production control plane are in [11.08][c1108].
 > [11.08][c1108] section 2 names the database size as the number to alert on.
 > The lab read both values by hand and set no alert.
 
-> **In production:** node access in production is SSH through a bastion, or
-> `kubectl debug node`. Chapter 19.03 <!-- link-later: 19.03 --> covers both.
-> The lab used `docker exec` because a kind node is a container.
+> **In production:** when the API server is down, node access is SSH, a
+> console or a bastion, and nothing else, because `kubectl debug node`
+> creates a Pod through the API server. Use it only while the API still
+> answers, as in the scheduler and controller manager faults. Chapter 19.03
+> <!-- link-later: 19.03 --> covers both. The lab used `docker exec` because a
+> kind node is a container.
 
 ## Cited, not run
 
@@ -2070,7 +2222,8 @@ steps ran in the final run.
 - **A full filesystem, as opposed to the etcd quota.** The etcd
   [limits page][etcd-limits] is the source for the default storage limit.
 - **`kubectl debug node` and SSH through a bastion as production node
-  access.** Chapter 19.03 <!-- link-later: 19.03 --> owns them.
+  access.** `kubectl debug node` needs a working API server. Chapter 19.03
+  <!-- link-later: 19.03 --> owns them.
 - **Managed control planes (EKS, GKE, AKS).** Cited only. The lab used no
   cloud.
 - **The kubelet's default for the node log query.** The system logs page and
@@ -2080,11 +2233,16 @@ steps ran in the final run.
 
 ## Quick Reference
 
-Secure forms only. Run the node commands on the node, over SSH or through
-`kubectl debug node`. The lab wraps them in `docker exec "$CP"` because kind
-runs each control-plane node as a container. On a kubeadm node, run the same
-`crictl` and `journalctl` commands in a shell on the node, without the
-`docker exec` wrapper.
+Secure forms only. Run the node commands on the node, over SSH or a console.
+`kubectl debug node` works only while the API server answers, so it is no help
+in fault 1. The lab wraps the commands in `docker exec "$CP"` because kind runs
+each control-plane node as a container. The lab needs a Docker engine on the
+machine you run it from, not a remote Docker context, because its kind config
+bind-mounts a host path. On a kubeadm
+node, run the same commands in a root shell on the node, without the `docker
+exec` wrapper, and give `crictl` its socket with `--runtime-endpoint
+unix:///run/containerd/containerd.sock` unless `/etc/crictl.yaml` sets it. The
+unwrapped log command is the last line below.
 
 ### Node-side commands
 
@@ -2092,17 +2250,21 @@ runs each control-plane node as a container. On a kubeadm node, run the same
 docker exec "$CP" crictl ps -a --name kube-apiserver
 docker exec "$CP" crictl logs "$(docker exec "$CP" crictl ps -a --name kube-apiserver -q | head -1)" 2>&1 | head -n 2
 docker exec "$CP" journalctl -u kubelet --no-pager --since '-3min' | grep -i 'kube-apiserver' | grep -o 'StartContainer.*CrashLoopBackOff: [^,]*' | tail -n 1 | tr -d '\\' | cut -c1-200
+# on a kubeadm node, as root, without the docker exec wrapper:
+crictl logs $(crictl ps -a --name kube-apiserver -q | head -1) 2>&1 | head -n 2
 ```
 
 ### Health and Leases
 
 The API server's readiness, with its checks listed, and the two component
-Leases. A Lease whose `renewTime` falls behind `now` means its holder has
-stopped renewing.
+Leases. Read a Lease twice, a few seconds apart. A Lease whose `renewTime`
+does not move, and falls behind `now`, means its holder has stopped renewing.
 
 ```bash
 kubectl get --raw '/readyz?verbose' | tail -n 4
 kubectl -n kube-system get lease kube-scheduler kube-controller-manager
+date -u +'now:        %FT%TZ'; kubectl -n kube-system get lease kube-scheduler -o jsonpath='renewTime:  {.spec.renewTime}{"\n"}'
+sleep 6
 date -u +'now:        %FT%TZ'; kubectl -n kube-system get lease kube-scheduler -o jsonpath='renewTime:  {.spec.renewTime}{"\n"}'
 ```
 
@@ -2112,12 +2274,15 @@ a 2 s retry period ([kube-scheduler reference][sched-ref]).
 ### etcd recovery order
 
 Check the alarm, reclaim the space, clear the alarm, then check a write. The
-`ectl` in the lab is a shell function that runs `etcdctl` in the etcd
-container with the etcd client certificates. It is defined in
-`labs/19-05.sh`. Outside the lab, run `etcdctl` with the same certificate
-flags.
+`ectl` below runs `etcdctl` in the etcd container through the API server, with
+the endpoint and the three etcd certificate flags that etcd requires. The
+lab ran the `alarm list` form of it, in step 15. The lab's own `ectl` goes
+through `crictl exec` on the node instead, which also works when the API does
+not answer. NODE is the control-plane node's name. For `defrag` on a large
+database, add `--command-timeout=60s`, as the lab does.
 
 ```bash
+ectl() { kubectl -n kube-system exec "etcd-$NODE" -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key "$@"; }
 ectl alarm list
 ectl endpoint status -w table
 REV=$(ectl endpoint status -w json | grep -o '"revision":[0-9]*' | head -n 1 | cut -d: -f2); echo "current revision: $REV"
@@ -2159,9 +2324,12 @@ spec:
 - [ ] Read the first error line in `crictl logs` before you change anything
   else.
 - [ ] `/readyz` passing does not prove writes work. Check `etcdctl alarm list`.
-- [ ] The scheduler and controller manager Leases have a current `renewTime`.
+- [ ] The scheduler and controller manager Leases have a `renewTime` that
+  moves between two readings.
 - [ ] Client certificates are short-lived, and each CSR's subject and usages
   were read before approval.
+- [ ] A 401 means authentication failed, so look at the credential. A 403
+  means RBAC denied an identity that was accepted, so look at its Role.
 - [ ] Every `nodes/proxy` grant has a reason on record. A `get` on it is
   still powerful.
 - [ ] Only root on the control-plane node can write the static Pod directory.
@@ -2191,8 +2359,10 @@ spec:
 
    With `Events: <none>` nothing has tried to place the Pod, so there is no
    event to show. In the lab the scheduler's mirror Pod had gone (`No
-   resources found in kube-system namespace.`), and its Lease `renewTime` was
-   86 seconds old. The control plane is the place to look.
+   resources found in kube-system namespace.`). Its Lease `renewTime` moved
+   with the clock between two readings 6 seconds apart before the fault, and it
+   was 21 seconds behind the clock after it. The control plane is the
+   place to look.
 
    `FailedScheduling` means the scheduler ran and no node fit. The message
    gives the reason. The lab's read: `0/2 nodes are available: 1 node(s)
@@ -2226,7 +2396,7 @@ spec:
 
    The CSR minimum for `expirationSeconds` is 600, so a leaked key and
    certificate work for at most ten minutes after issue. The lab's certificate
-   ran from `notBefore=Dec 11 22:09:35 2026 GMT` to `notAfter=Dec 11 22:24:35
+   ran from `notBefore=Dec 11 23:06:32 2026 GMT` to `notAfter=Dec 11 23:21:32
    2026 GMT`. Lifetime is the cutoff you control.
 
    Kubernetes 1.37 does not support certificate revocation. An issued
@@ -2247,11 +2417,11 @@ spec:
    on the node. Grant it only with a reason on record.
 
    NodeLogQuery is reached through the API server, on the path
-   `/api/v1/nodes/NODE/proxy/logs/`. When the API is down, the request has
-   no route. In the lab it failed with
-   `connection reset by peer`. It also needs `enableSystemLogQuery: true` in
-   the kubelet config, which is `false` by default. The lab's `/configz` showed
-   it `true`.
+   `/api/v1/nodes/NODE/proxy/logs/`. When the API is down, the request has no
+   route. In the lab it failed with `Unable to connect to the server: EOF`. It
+   also needs `enableSystemLogQuery: true` in the kubelet config, which the
+   kubelet configuration reference gives as `false` by default (the lab did
+   not test the default). The lab's `/configz` showed it `true`.
 
    </details>
 
@@ -2272,6 +2442,20 @@ spec:
 
    </details>
 
+7. **Alice's old certificate gets `Unauthorized`. Her new one gets
+   `Forbidden` on Secrets. What does each error tell you?**
+   <details><summary>Show answer</summary>
+
+   `Unauthorized` is HTTP 401: the API server could not authenticate the
+   request. In the lab the cause was the expired certificate, and a new
+   certificate fixed it. `Forbidden` is HTTP 403: the server knew who alice
+   was, as `kubectl auth whoami` printed, and RBAC did not allow `list` on
+   `secrets`. Her Role grants only `get` and `list` on Pods, so the fix for a
+   403 is a Role or RoleBinding, and a new certificate would change nothing.
+   The [access control page][controlling-access] states the two status codes.
+
+   </details>
+
 ## Further reading
 
 - [kubeadm certificates][kubeadm-certs]: expiry, `check-expiration` and
@@ -2280,6 +2464,8 @@ spec:
   minimum.
 - [Authentication][authn]: client certificates, and why 1.37 has no
   revocation.
+- [Controlling access][controlling-access]: which stage returns 401 and which
+  returns 403.
 - [System logs][syslogs]: NodeLogQuery, and the `nodes/proxy` warning.
 - [Static Pods][static]: staticPodPath and mirror Pods.
 - [Health checks][health]: `livez`, `readyz` and the `verbose` flag.
@@ -2309,6 +2495,7 @@ spec:
 [part19]: README.md
 [authn]: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
 [crictl]: https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/
+[controlling-access]: https://kubernetes.io/docs/concepts/security/controlling-access/
 [csr]: https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/
 [etcd-limits]: https://etcd.io/docs/v3.6/dev-guide/limit/
 [etcd-maint]: https://etcd.io/docs/v3.7/op-guide/maintenance/
@@ -2322,12 +2509,12 @@ spec:
 [kubelet-config]: https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/
 [leases]: https://kubernetes.io/docs/concepts/architecture/leases/
 [quotas]: https://kubernetes.io/docs/concepts/policy/resource-quotas/
-[runner-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48886869646
+[runner-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48895433925
 [sched-ref]: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-scheduler/
 [scheduler]: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-scheduler/
 [static]: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
 [static-pod]: https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
-[static-pods]: https://kubernetes.io/docs/concepts/workloads/pods/
+[static-pods]: https://kubernetes.io/docs/concepts/workloads/pods/#static-pods
 [syslogs]: https://kubernetes.io/docs/concepts/cluster-administration/system-logs/
 [system-logs]: https://kubernetes.io/docs/concepts/cluster-administration/system-logs/
 [zpages]: https://kubernetes.io/docs/reference/instrumentation/zpages/

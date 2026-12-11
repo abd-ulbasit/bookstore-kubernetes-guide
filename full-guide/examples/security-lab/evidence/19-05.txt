@@ -1,7 +1,7 @@
 # Runner recording for 19-running-kubernetes-yourself/05-control-plane-failure-drills.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48886869646 (attempt 1)
-# Commit: 16bf0878e5751e5b82b1090f1b05186e331bc8e7
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48895433925 (attempt 1)
+# Commit: db53865b96a8bf3fe19842d2a1e37e58e9b1e701
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -28,12 +28,12 @@ Set kubectl context to "kind-p19-05-drills"
 
 kubectl context: kind-p19-05-drills
 
-the cluster was ready after 52 seconds
+the cluster was ready after 48 seconds
 
 $ kubectl get nodes
 NAME                          STATUS   ROLES           AGE   VERSION
-p19-05-drills-control-plane   Ready    control-plane   27s   v1.37.0
-p19-05-drills-worker          Ready    <none>          13s   v1.37.0
+p19-05-drills-control-plane   Ready    control-plane   26s   v1.37.0
+p19-05-drills-worker          Ready    <none>          12s   v1.37.0
 
 $ docker exec "$CP" cat /etc/kubernetes/manifests/etcd.yaml | grep -n 'quota-backend-bytes\|unsafe-no-fsync'
 34:    - --unsafe-no-fsync=true
@@ -50,10 +50,10 @@ staticPodPath: /etc/kubernetes/manifests
 
 $ docker exec "$CP" crictl ps --name 'kube-apiserver|kube-scheduler|kube-controller-manager|etcd'
 CONTAINER           IMAGE               CREATED             STATE               NAME                      ATTEMPT             POD ID              POD                                                   NAMESPACE
-e8ebbbefdd740       270fbeb697171       28 seconds ago      Running             etcd                      0                   aacc96a517f0c       etcd-p19-05-drills-control-plane                      kube-system
-f023975a5ca6e       bec5f0e1e2eeb       29 seconds ago      Running             kube-apiserver            0                   0caa783fce36f       kube-apiserver-p19-05-drills-control-plane            kube-system
-a0429922041d2       364b3c3d9ec19       29 seconds ago      Running             kube-controller-manager   0                   f324da1f42773       kube-controller-manager-p19-05-drills-control-plane   kube-system
-2bbe86c69876a       1fabf80a1273a       29 seconds ago      Running             kube-scheduler            0                   a89037a34c6fe       kube-scheduler-p19-05-drills-control-plane            kube-system
+1e895b59128fa       270fbeb697171       28 seconds ago      Running             etcd                      0                   8eaa71bb24e53       etcd-p19-05-drills-control-plane                      kube-system
+0b44e754de4dd       bec5f0e1e2eeb       28 seconds ago      Running             kube-apiserver            0                   db9ab11fcf999       kube-apiserver-p19-05-drills-control-plane            kube-system
+06c85db68d804       364b3c3d9ec19       28 seconds ago      Running             kube-controller-manager   0                   9d1fe8f9955e6       kube-controller-manager-p19-05-drills-control-plane   kube-system
+10b76f069d0a1       1fabf80a1273a       28 seconds ago      Running             kube-scheduler            0                   66f748652bdb9       kube-scheduler-p19-05-drills-control-plane            kube-system
 
 ## step 3: the workload: a restricted namespace, a ServiceAccount, a default-deny policy and one Deployment
 $ kubectl apply -f workload.yaml
@@ -79,19 +79,19 @@ certificatesigningrequest.certificates.k8s.io/p19-05-alice approved
 
 $ kubectl get csr p19-05-alice
 NAME           AGE   SIGNERNAME                            REQUESTOR          REQUESTEDDURATION   CONDITION
-p19-05-alice   0s    kubernetes.io/kube-apiserver-client   kubernetes-admin   10m                 Approved,Issued
+p19-05-alice   1s    kubernetes.io/kube-apiserver-client   kubernetes-admin   10m                 Approved,Issued
 
 $ openssl x509 -in alice.crt -noout -subject -startdate -enddate
 subject=CN=p19-05-alice
-notBefore=Dec 11 22:09:35 2026 GMT
-notAfter=Dec 11 22:24:35 2026 GMT
+notBefore=Dec 11 23:06:32 2026 GMT
+notAfter=Dec 11 23:21:32 2026 GMT
 
 $ kubectl --kubeconfig alice.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
 p19-05-alice
 
 $ kubectl --kubeconfig alice.kubeconfig get pods
 NAME                  READY   STATUS    RESTARTS   AGE
-web-8d69c594d-c7cnl   1/1     Running   0          3s
+web-8d69c594d-z2h8z   1/1     Running   0          2s
 
 ## step 5: the health of the control plane without kubectl, from the node, and the Leases with it
 $ for probe in "apiserver https://127.0.0.1:6443/livez" "scheduler https://127.0.0.1:10259/livez" "controller-manager https://127.0.0.1:10257/healthz" "etcd http://127.0.0.1:2381/health" "kubelet http://127.0.0.1:10248/healthz"; do
@@ -111,8 +111,8 @@ readyz check passed
 
 $ kubectl -n kube-system get lease kube-scheduler kube-controller-manager
 NAME                      HOLDER                                                             AGE
-kube-scheduler            p19-05-drills-control-plane_785fd043-5854-4fd3-b005-2590b555b45a   27s
-kube-controller-manager   p19-05-drills-control-plane_04aafa01-6ccc-42c1-89bc-2c0e54f5df95   27s
+kube-scheduler            p19-05-drills-control-plane_e87e308a-28de-4234-b309-087ecabf4486   25s
+kube-controller-manager   p19-05-drills-control-plane_26e07b61-f3cb-4462-80ce-7d2a8552d196   25s
 
 ## step 6: /statusz and /flagz on the API server and the scheduler, and the node log query
 $ kubectl get --raw /statusz
@@ -120,8 +120,8 @@ $ kubectl get --raw /statusz
 apiserver statusz
 Warning: This endpoint is not meant to be machine parseable, has no formatting compatibility guarantees and is for debugging purposes only.
 
-Started:  Fri Dec 11 22:14:02 UTC 2026
-Up:  0 hr 00 min 34 sec
+Started:  Fri Dec 11 23:11:01 UTC 2026
+Up:  0 hr 00 min 32 sec
 Go version:  go1.26.6
 Binary version:  1.37.0
 Emulation version:  1.37
@@ -131,37 +131,37 @@ $ kubectl get --raw /flagz | head -n 4
 
 apiserver flagz
 Warning: This endpoint is not meant to be machine parseable, has no formatting compatibility guarantees and is for debugging purposes only.
-admission-control []
+admission-control:[]
 
 $ kubectl get --raw /flagz | grep -i 'etcd-servers\|allow-privileged'
-allow-privileged true
-etcd-servers [https://127.0.0.1:2379]
-etcd-servers-overrides []
+allow-privileged:true
+etcd-servers:[https://127.0.0.1:2379]
+etcd-servers-overrides:[]
 
 $ docker exec "$CP" curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:10259/statusz
 
 kube-scheduler statusz
 Warning: This endpoint is not meant to be machine parseable, has no formatting compatibility guarantees and is for debugging purposes only.
 
-Started: Fri Dec 11 22:14:02 UTC 2026
-Up: 0 hr 00 min 34 sec
-Go version: go1.26.6
-Binary version: 1.37.0
-Emulation version: 1.37
-Paths: /configz /flagz /healthz /livez /metrics /readyz
+Started:  Fri Dec 11 23:11:01 UTC 2026
+Up:  0 hr 00 min 33 sec
+Go version:  go1.26.6
+Binary version:  1.37.0
+Emulation version:  1.37
+Paths:  /configz /flagz /healthz /livez /metrics /readyz
 
 $ docker exec "$CP" curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:10259/flagz | grep -i 'leader-elect'
-leader-elect:true
-leader-elect-lease-duration:15s
-leader-elect-renew-deadline:10s
-leader-elect-resource-lock:leases
-leader-elect-resource-name:kube-scheduler
-leader-elect-resource-namespace:kube-system
-leader-elect-retry-period:2s
+leader-elect true
+leader-elect-lease-duration 15s
+leader-elect-renew-deadline 10s
+leader-elect-resource-lock leases
+leader-elect-resource-name kube-scheduler
+leader-elect-resource-namespace kube-system
+leader-elect-retry-period 2s
 
 $ kubectl get --raw "/api/v1/nodes/$WK/proxy/logs/?query=kubelet&tailLines=2" | cut -c1-150
-Dec 11 22:14:34.782694 p19-05-drills-worker kubelet[243]: I1211 22:14:34.782659     243 server.go:177] "Pod update broadcasted" podUID="d9ef4f38-f58a-
-Dec 11 22:14:34.788859 p19-05-drills-worker kubelet[243]: I1211 22:14:34.788730     243 pod_startup_latency_tracker.go:144] "Observed pod startup dura
+Dec 11 23:11:32.679954 p19-05-drills-worker kubelet[244]: I1211 23:11:32.679929     244 server.go:177] "Pod update broadcasted" podUID="7ee54553-7f29-
+Dec 11 23:11:32.686146 p19-05-drills-worker kubelet[244]: I1211 23:11:32.685402     244 pod_startup_latency_tracker.go:144] "Observed pod startup dura
 
 $ kubectl get --raw "/api/v1/nodes/$WK/proxy/configz" | grep -o '"enableSystemLog[A-Za-z]*":[a-z]*'
 "enableSystemLogHandler":true
@@ -174,7 +174,7 @@ $ docker exec "$CP" grep -n 'allow-priv' /etc/kubernetes/manifests/kube-apiserve
 16:    - --allow-priviliged=true
 
 $ wait_until 180 typo_effect; echo "the API was down, and the new container had exited, $((SECONDS-FAULT_AT)) seconds after the edit"
-the API was down, and the new container had exited, 41 seconds after the edit
+the API was down, and the new container had exited, 43 seconds after the edit
 
 $ kubectl get nodes --request-timeout=5s
 context deadline exceeded - error from a previous attempt: EOF
@@ -182,23 +182,23 @@ context deadline exceeded - error from a previous attempt: EOF
 ## step 8: with the API down: what the node says
 $ docker exec "$CP" crictl ps -a --name kube-apiserver
 CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                                          NAMESPACE
-2876c959c5cbc       bec5f0e1e2eeb       5 seconds ago       Exited              kube-apiserver      1                   e38455a8931c0       kube-apiserver-p19-05-drills-control-plane   kube-system
+3581aa519618a       bec5f0e1e2eeb       4 seconds ago       Exited              kube-apiserver      1                   c0bff0fb39219       kube-apiserver-p19-05-drills-control-plane   kube-system
 
 $ docker exec "$CP" crictl logs "$(docker exec "$CP" crictl ps -a --name kube-apiserver -q | head -1)" 2>&1 | head -n 2
 Error: unknown flag: --allow-priviliged
 
 $ docker exec "$CP" journalctl -u kubelet --no-pager --since '-3min' | grep -i 'kube-apiserver' | grep -o 'StartContainer.*CrashLoopBackOff: [^,]*' | tail -n 1 | tr -d '\\' | cut -c1-200
-StartContainer" for "kube-apiserver" with CrashLoopBackOff: "back-off 10s restarting failed container=kube-apiserver pod=kube-apiserver-p19-05-drills-control-plane_kube-system(141b5c6f0619dae982bf96ab
+StartContainer" for "kube-apiserver" with CrashLoopBackOff: "back-off 10s restarting failed container=kube-apiserver pod=kube-apiserver-p19-05-drills-control-plane_kube-system(d719fab1ff681c4d19887a12
 
 $ docker exec "$CP" curl -sk -o /dev/null -w 'apiserver port 6443: %{http_code}\n' https://127.0.0.1:6443/livez
 apiserver port 6443: 000
 
 $ kubectl get --raw "/api/v1/nodes/$WK/proxy/logs/?query=kubelet&tailLines=2" --request-timeout=5s
-Unable to connect to the server: read tcp 127.0.0.1:51212->127.0.0.1:44287: read: connection reset by peer
+Unable to connect to the server: EOF
 
 $ docker exec "$WK" crictl ps --name app
 CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                   NAMESPACE
-48388862380c6       b116e15507444       48 seconds ago      Running             app                 0                   08faacc26237d       web-8d69c594d-c7cnl   p19-05-drills
+36f114aa2a37d       b116e15507444       50 seconds ago      Running             app                 0                   662f6d3f99500       web-8d69c594d-z2h8z   p19-05-drills
 
 ## step 9: fault 1, the fix: undo the typo, and time the recovery
 $ docker exec "$CP" sed -i 's/--allow-priviliged=true/--allow-privileged=true/' /etc/kubernetes/manifests/kube-apiserver.yaml
@@ -207,12 +207,25 @@ $ docker exec "$CP" diff /root/kube-apiserver.yaml.orig /etc/kubernetes/manifest
 the manifest matches the saved copy
 
 $ wait_until 240 kubectl get --raw /readyz --request-timeout=3s; echo "the API answered again $((SECONDS-FIX_AT)) seconds after the fix"
-the API answered again 16 seconds after the fix
+the API answered again 17 seconds after the fix
 
 $ kubectl get --raw /readyz
 ok
 check: both nodes are Ready again: ok
 ## step 10: fault 2, deliberate: the scheduler manifest moved out of the manifests directory
+$ wait_until 120 lease_moves kube-scheduler; echo "the scheduler Lease is being renewed"
+the scheduler Lease is being renewed
+
+$ lease_line kube-scheduler
+now:        2026-12-11T23:13:38Z
+renewTime:  2026-12-11T23:13:37.948050Z
+
+$ sleep 6
+
+$ lease_line kube-scheduler
+now:        2026-12-11T23:13:44Z
+renewTime:  2026-12-11T23:13:43.957342Z
+
 $ docker exec "$CP" mv /etc/kubernetes/manifests/kube-scheduler.yaml /root/kube-scheduler.yaml
 
 $ wait_until 120 sh -c '[ -z "$(docker exec "$CP" crictl ps --name kube-scheduler -q)" ]'; echo "the scheduler container is gone"
@@ -225,7 +238,7 @@ pod/pending-demo created
 
 $ kubectl -n "$NS" get pod pending-demo -o wide
 NAME           READY   STATUS    RESTARTS   AGE   IP       NODE     NOMINATED NODE   READINESS GATES
-pending-demo   0/1     Pending   0          20s   <none>   <none>   <none>           <none>
+pending-demo   0/1     Pending   0          21s   <none>   <none>   <none>           <none>
 
 $ kubectl -n "$NS" describe pod pending-demo | sed -n '/^Events:/,$p'
 Events:          <none>
@@ -233,16 +246,16 @@ Events:          <none>
 $ kubectl -n kube-system get pods -l component=kube-scheduler
 No resources found in kube-system namespace.
 
-$ date -u +'now:        %FT%TZ'; kubectl -n kube-system get lease kube-scheduler -o jsonpath='renewTime:  {.spec.renewTime}{"\n"}'
-now:        2026-12-11T22:16:02Z
-renewTime:  2026-12-11T22:14:36.459212Z
+$ lease_line kube-scheduler
+now:        2026-12-11T23:14:05Z
+renewTime:  2026-12-11T23:13:44.826747Z
 
 ## step 11: fault 2, the fix: put the manifest back
 $ docker exec "$CP" mv /root/kube-scheduler.yaml /etc/kubernetes/manifests/kube-scheduler.yaml
 
 $ kubectl -n "$NS" wait --for=condition=Ready pod/pending-demo --timeout=180s; echo "the Pod was Running $((SECONDS-FIX_AT)) seconds after the fix"
 pod/pending-demo condition met
-the Pod was Running 20 seconds after the fix
+the Pod was Running 1 seconds after the fix
 
 $ kubectl -n "$NS" describe pod pending-demo | sed -n '/^Events:/,$p' | head -n 4
 Events:
@@ -265,13 +278,26 @@ $ kubectl -n "$NS" delete pod stuck-demo --grace-period=1
 pod "stuck-demo" deleted from p19-05-drills namespace
 
 ## step 12: fault 2 again, deliberate: the controller manager manifest moved out
+$ wait_until 120 lease_moves kube-controller-manager; echo "the controller manager Lease is being renewed"
+the controller manager Lease is being renewed
+
+$ lease_line kube-controller-manager
+now:        2026-12-11T23:14:09Z
+renewTime:  2026-12-11T23:14:08.038433Z
+
+$ sleep 6
+
+$ lease_line kube-controller-manager
+now:        2026-12-11T23:14:15Z
+renewTime:  2026-12-11T23:14:14.045484Z
+
 $ docker exec "$CP" mv /etc/kubernetes/manifests/kube-controller-manager.yaml /root/kube-controller-manager.yaml
 
 $ wait_until 120 sh -c '[ -z "$(docker exec "$CP" crictl ps --name kube-controller-manager -q)" ]'; echo "the controller manager container is gone"
 the controller manager container is gone
 
 $ kubectl -n "$NS" delete pod -l app=web --grace-period=1 --wait=false
-pod "web-8d69c594d-c7cnl" deleted from p19-05-drills namespace
+pod "web-8d69c594d-z2h8z" deleted from p19-05-drills namespace
 
 $ mkpod Deployment cm-demo > cm-demo.yaml
 
@@ -281,14 +307,18 @@ deployment.apps/cm-demo created
 $ kubectl -n "$NS" get deployments,replicasets
 NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/cm-demo   0/1     0            0           25s
-deployment.apps/web       1/1     1            1           2m16s
+deployment.apps/web       1/1     1            1           3m10s
 
 NAME                            DESIRED   CURRENT   READY   AGE
-replicaset.apps/web-8d69c594d   1         1         1       2m16s
+replicaset.apps/web-8d69c594d   1         1         1       3m10s
 
 $ kubectl -n "$NS" get pods
 NAME           READY   STATUS    RESTARTS   AGE
-pending-demo   1/1     Running   0          66s
+pending-demo   1/1     Running   0          57s
+
+$ lease_line kube-controller-manager
+now:        2026-12-11T23:14:41Z
+renewTime:  2026-12-11T23:14:14.045484Z
 
 ## step 13: fault 2 again, the fix: put the manifest back
 $ docker exec "$CP" mv /root/kube-controller-manager.yaml /etc/kubernetes/manifests/kube-controller-manager.yaml
@@ -299,45 +329,48 @@ Waiting for deployment spec update to be observed...
 Waiting for deployment "cm-demo" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "cm-demo" rollout to finish: 0 of 1 updated replicas are available...
 deployment "cm-demo" successfully rolled out
-the Deployment was available 19 seconds after the fix
+the Deployment was available 18 seconds after the fix
 
 $ kubectl -n "$NS" rollout status deployment/web --timeout=180s
 deployment "web" successfully rolled out
 
 $ kubectl -n "$NS" get deployments,replicasets
 NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/cm-demo   1/1     1            1           44s
-deployment.apps/web       1/1     1            1           2m35s
+deployment.apps/cm-demo   1/1     1            1           43s
+deployment.apps/web       1/1     1            1           3m28s
 
 NAME                                 DESIRED   CURRENT   READY   AGE
-replicaset.apps/cm-demo-7d64d669db   1         1         1       1s
-replicaset.apps/web-8d69c594d        1         1         1       2m35s
+replicaset.apps/cm-demo-7d64d669db   1         1         1       0s
+replicaset.apps/web-8d69c594d        1         1         1       3m28s
 
 ## step 14: fault 3, deliberate: history written until etcd raises the NOSPACE alarm
 $ ectl endpoint status -w table
-┌────────────────────────┬─────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬────────┬──────────────────────────┬───────────────────┐
-│        ENDPOINT        │       ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │ ERRORS │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
-├────────────────────────┼─────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼────────┼──────────────────────────┼───────────────────┤
-│ https://127.0.0.1:2379 │ e58c878e0e01014 │   3.7.0 │           3.7.0 │  1.9 MB │ 1.9 MB │                    1% │ 34 MB │      true │      false │         2 │        931 │                931 │        │                          │             false │
-└────────────────────────┴─────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
+┌────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬────────┬──────────────────────────┬───────────────────┐
+│        ENDPOINT        │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │ ERRORS │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼────────┼──────────────────────────┼───────────────────┤
+│ https://127.0.0.1:2379 │ 23da9c3f2594532a │   3.7.0 │           3.7.0 │  2.1 MB │ 2.1 MB │                    0% │ 34 MB │      true │      false │         2 │       1009 │               1009 │        │                          │             false │
+└────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
 
 $ kubectl -n "$NS" create configmap bloat --from-literal=blob=start
 configmap/bloat created
 
 $ bloat   # in a loop of up to 120 updates, until the API server returns an error
-update 35 failed: Error from server: etcdserver: mvcc: database space exceeded
-34 updates succeeded in 8 seconds
+update 33 failed: Error from server: etcdserver: mvcc: database space exceeded
+32 updates succeeded in 5 seconds
 
 ## step 15: fault 3, what NOSPACE looks like
 $ ectl alarm list
-memberID:1033796535975940116 alarm:NOSPACE
+memberID:2583549131277751082 alarm:NOSPACE
+
+$ kubectl -n kube-system exec "etcd-$CP" -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key alarm list
+memberID:2583549131277751082 alarm:NOSPACE
 
 $ ectl endpoint status -w table
-┌────────────────────────┬─────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
-│        ENDPOINT        │       ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
-├────────────────────────┼─────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
-│ https://127.0.0.1:2379 │ e58c878e0e01014 │   3.7.0 │           3.7.0 │   35 MB │  32 MB │                   11% │ 34 MB │      true │      false │         2 │        986 │                986 │ memberID:1033796535975940116  alarm:NOSPACE │                          │             false │
-└────────────────────────┴─────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
+┌────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
+│        ENDPOINT        │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
+│ https://127.0.0.1:2379 │ 23da9c3f2594532a │   3.7.0 │           3.7.0 │   34 MB │  30 MB │                   13% │ 34 MB │      true │      false │         2 │       1055 │               1055 │ memberID:2583549131277751082  alarm:NOSPACE │                          │             false │
+└────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
 
 $ kubectl -n "$NS" get configmap bloat -o name
 configmap/bloat
@@ -361,35 +394,35 @@ error: failed to create configmap: etcdserver: mvcc: database space exceeded
 
 ## step 16: fault 3, the fix: compact, defrag, then disarm
 $ REV=$(ectl endpoint status -w json | grep -o '"revision":[0-9]*' | head -n 1 | cut -d: -f2); echo "current revision: $REV"
-current revision: 913
+current revision: 964
 
 $ ectl compact "$REV"
-compacted revision 913
+compacted revision 964
 
 $ ectl defrag
-Finished defragmenting etcd member[https://127.0.0.1:2379]. took 19.567024ms
+Finished defragmenting etcd member[https://127.0.0.1:2379]. took 12.800486ms
 
 $ ectl endpoint status -w table
-┌────────────────────────┬─────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
-│        ENDPOINT        │       ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
-├────────────────────────┼─────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
-│ https://127.0.0.1:2379 │ e58c878e0e01014 │   3.7.0 │           3.7.0 │  660 kB │ 651 kB │                    2% │ 34 MB │      true │      false │         2 │        990 │                990 │ memberID:1033796535975940116  alarm:NOSPACE │                          │             false │
-└────────────────────────┴─────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
+┌────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬───────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬─────────────────────────────────────────────┬──────────────────────────┬───────────────────┐
+│        ENDPOINT        │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │                   ERRORS                    │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼───────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼─────────────────────────────────────────────┼──────────────────────────┼───────────────────┤
+│ https://127.0.0.1:2379 │ 23da9c3f2594532a │   3.7.0 │           3.7.0 │  660 kB │ 651 kB │                    2% │ 34 MB │      true │      false │         2 │       1061 │               1061 │ memberID:2583549131277751082  alarm:NOSPACE │                          │             false │
+└────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴───────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴─────────────────────────────────────────────┴──────────────────────────┴───────────────────┘
 
 $ ectl alarm list
-memberID:1033796535975940116 alarm:NOSPACE
+memberID:2583549131277751082 alarm:NOSPACE
 
 $ kubectl -n "$NS" create configmap another --from-literal=k=v
 error: failed to create configmap: etcdserver: mvcc: database space exceeded
 
 $ ectl alarm disarm
-memberID:1033796535975940116 alarm:NOSPACE
+memberID:2583549131277751082 alarm:NOSPACE
 
 $ ectl alarm list
 
 $ kubectl -n "$NS" create configmap another --from-literal=k=v; echo "a write succeeded $((SECONDS-FIX_AT)) seconds after the disarm"
 configmap/another created
-a write succeeded 0 seconds after the disarm
+a write succeeded 1 seconds after the disarm
 
 $ kubectl -n "$NS" delete configmap another
 configmap "another" deleted from p19-05-drills namespace
@@ -400,14 +433,14 @@ API server restarts: 0 before the fault, 0 after the disarm
 ## step 17: fault 4, deliberate: the client certificate expires
 $ docker exec "$CP" kubeadm certs check-expiration 2>&1 | grep -E '^(CERTIFICATE +EXPIRES|admin.conf|apiserver )' | cut -c1-72
 CERTIFICATE                EXPIRES                  RESIDUAL TIME   CERT
-admin.conf                 Dec 11, 2027 22:14 UTC   364d            ca  
-apiserver                  Dec 11, 2027 22:14 UTC   364d            ca  
+admin.conf                 Dec 11, 2027 23:11 UTC   364d            ca  
+apiserver                  Dec 11, 2027 23:11 UTC   364d            ca  
 
 $ openssl x509 -in alice.crt -noout -enddate
-notAfter=Dec 11 22:24:35 2026 GMT
+notAfter=Dec 11 23:21:32 2026 GMT
 
-waiting for the certificate to expire; it was issued 161 seconds ago
-the first refusal came 600 seconds after the certificate was issued
+waiting for the certificate to expire; it was issued 213 seconds ago
+the first refusal came 599 seconds after the certificate was issued
 
 $ kubectl --kubeconfig alice.kubeconfig get pods
 error: You must be logged in to the server (Unauthorized)
@@ -416,7 +449,7 @@ $ kubectl --kubeconfig alice.kubeconfig auth whoami
 error: You must be logged in to the server (Unauthorized)
 
 $ kubectl -n "$NS" get pods -o name | head -n 1
-pod/cm-demo-7d64d669db-lftkr
+pod/cm-demo-7d64d669db-b5756
 
 ## step 18: fault 4, the fix: a new CSR for the same key, approved, and a new kubeconfig
 $ csr_for p19-05-alice-2
@@ -427,26 +460,32 @@ certificatesigningrequest.certificates.k8s.io/p19-05-alice-2 approved
 
 $ kubectl get csr
 NAME             AGE   SIGNERNAME                                    REQUESTOR                                 REQUESTEDDURATION   CONDITION
-csr-lj7tp        10m   kubernetes.io/kube-apiserver-client-kubelet   system:bootstrap:abcdef                   <none>              Approved,Issued
-csr-r68fm        10m   kubernetes.io/kube-apiserver-client-kubelet   system:node:p19-05-drills-control-plane   <none>              Approved,Issued
+csr-2xgjp        10m   kubernetes.io/kube-apiserver-client-kubelet   system:node:p19-05-drills-control-plane   <none>              Approved,Issued
+csr-hwzkf        10m   kubernetes.io/kube-apiserver-client-kubelet   system:bootstrap:abcdef                   <none>              Approved,Issued
 p19-05-alice     10m   kubernetes.io/kube-apiserver-client           kubernetes-admin                          10m                 Approved,Issued
-p19-05-alice-2   0s    kubernetes.io/kube-apiserver-client           kubernetes-admin                          10m                 Approved,Issued
+p19-05-alice-2   1s    kubernetes.io/kube-apiserver-client           kubernetes-admin                          10m                 Approved,Issued
 
 $ kubectl --kubeconfig alice.kubeconfig get pods -o name; echo "alice was back $((SECONDS-FIX_AT)) seconds after the request"
-pod/cm-demo-7d64d669db-lftkr
+pod/cm-demo-7d64d669db-b5756
 pod/pending-demo
-pod/web-8d69c594d-zhxpn
-alice was back 0 seconds after the request
+pod/web-8d69c594d-76fbl
+alice was back 1 seconds after the request
+
+$ kubectl --kubeconfig alice.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
+p19-05-alice
+
+$ kubectl --kubeconfig alice.kubeconfig get secrets
+Error from server (Forbidden): secrets is forbidden: User "p19-05-alice" cannot list resource "secrets" in API group "" in the namespace "p19-05-drills"
 
 ## step 19: the footprint, then cleanup
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$CP" "$WK"
 NAME                          MEM USAGE / LIMIT     CPU %
-p19-05-drills-control-plane   655.2MiB / 15.61GiB   8.82%
-p19-05-drills-worker          143.8MiB / 15.61GiB   2.02%
+p19-05-drills-control-plane   643.6MiB / 15.61GiB   6.55%
+p19-05-drills-worker          142.5MiB / 15.61GiB   1.81%
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=136
-full avg10=0.00 avg60=0.00 avg300=0.00 total=133
+some avg10=0.00 avg60=0.00 avg300=0.00 total=143
+full avg10=0.00 avg60=0.00 avg300=0.00 total=138
 
 check: the API answers: ok
 check: every control-plane manifest is back: ok
@@ -455,5 +494,5 @@ the lab ran for 10 minutes
 
 $ kind delete cluster --name "$CLUSTER"
 Deleting cluster "p19-05-drills" ...
-Deleted nodes: ["p19-05-drills-worker" "p19-05-drills-control-plane"]
+Deleted nodes: ["p19-05-drills-control-plane" "p19-05-drills-worker"]
 
