@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lab 05.07, Kyverno steps 17a to 17f: a registry allow-list, a mutate rule, a
+# Lab 05.07, Kyverno steps 17a to 17g: a registry allow-list, a mutate rule, a
 # generate rule, and the break-glass path for an engine that is down. Tier A
 # (kind).
 #
@@ -9,7 +9,7 @@
 # not kind-*, and refuses a cluster that already has a kyverno namespace, so it
 # never removes an engine it did not install. LAB_CONTEXT, when set, must equal
 # the current context. Its output is appended to the chapter's transcript as
-# steps 17a to 17f.
+# steps 17a to 17g.
 #
 # What it shows, on one Kyverno install (chart 3.9.2, the pin the chapter's
 # own full mode uses, with the background controller switched on because a
@@ -20,17 +20,18 @@
 #   17c  a mutate rule that adds a default label only when it is absent
 #   17d  a generate rule that gives each new namespace a default-deny
 #        NetworkPolicy, kept in sync
-#   17e  the engine down with failurePolicy Fail, then the documented
-#        recovery: delete the two resource webhook configurations, bring the
-#        engine back, and read that Kyverno recreated them
-#   17f  Kyverno removed, with nothing of it left
+#   17e  the engine down while its webhooks stay, with failurePolicy Fail,
+#        then the documented recovery: delete the two resource webhook
+#        configurations, fix the cause, and read that Kyverno recreated them
+#   17f  a scale to zero, which Kyverno answers by removing its own webhooks
+#   17g  Kyverno removed, with nothing of it left
 #
 # It creates the namespaces kyverno, p05-07-policy and p05-07-generated, three
-# ClusterPolicies, one ClusterRole, and Pods that run the pause image. Every
+# ClusterPolicies, and Pods that run the pause image. Every
 # namespace is labelled restricted and every Pod carries the baseline. The
 # refused Pod names a busybox image on docker.io. It is refused before any
-# pull, and the one time the break-glass step lets it in, it is deleted at
-# once. All of it is removed at the end, or by the exit trap. The images come
+# pull, and the two times a step lets it in, it is deleted at once. All of it
+# is removed at the end, or by the exit trap. The images come
 # from registry.k8s.io, docker.io and the Kyverno chart's own registries, and
 # the chart from kyverno.github.io, so the cluster needs internet access.
 # Needs kubectl, helm, jq, curl and sha256sum.
@@ -89,9 +90,9 @@ cleanup() {
       # its webhooks match, including these deletes. Bring it back, and
       # delete the resource webhook configurations, as the break-glass step
       # does, before anything else.
+      kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p '{"spec":{"template":{"spec":{"nodeSelector":null}}}}' >/dev/null 2>&1
       kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=1 >/dev/null 2>&1
-      kubectl delete validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg --ignore-not-found >/dev/null 2>&1
-      kubectl delete mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg --ignore-not-found >/dev/null 2>&1
+      kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno | xargs kubectl delete --ignore-not-found >/dev/null 2>&1
       kubectl delete clusterpolicy --all --ignore-not-found >/dev/null 2>&1
       kubectl -n "$NS" delete pods --all --force --grace-period=0 --ignore-not-found >/dev/null 2>&1
       kubectl delete namespace "$NS" "$GEN" --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
@@ -100,7 +101,6 @@ cleanup() {
       kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno | xargs kubectl delete --ignore-not-found >/dev/null 2>&1
       kubectl get crd -o name 2>/dev/null | grep -E 'kyverno\.io|wgpolicyk8s\.io' | xargs kubectl delete --wait=true --timeout=120s >/dev/null 2>&1
       kubectl get clusterrole,clusterrolebinding -o name 2>/dev/null | grep -i kyverno | xargs kubectl delete --ignore-not-found >/dev/null 2>&1
-      kubectl delete clusterrole p05-07-kyverno-generate-networkpolicies --ignore-not-found >/dev/null 2>&1
       left=$(engine_left)
       [ -z "$left" ] && break
       sleep 10
@@ -241,15 +241,25 @@ spec:
 YAML
 run <<'CMD'
 cat policy-allowed-registries.yaml
+CMD
+run <<'CMD'
 kubectl apply -f policy-allowed-registries.yaml
+CMD
+run <<'CMD'
 kubectl wait --for=condition=Ready clusterpolicy/p05-07-allowed-registries --timeout=120s
 CMD
 # The webhook carries the rule once its configuration is rewritten.
 for i in $(seq 1 30); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'blocked' && break; sleep 2; done
 run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
+CMD
+run <<'CMD'
 kubectl apply -f allowed.yaml
+CMD
+run <<'CMD'
 kubectl -n p05-07-policy wait --for=condition=Ready pod/allowed --timeout=120s
+CMD
+run <<'CMD'
 kubectl -n p05-07-policy get pods -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[0].image}{"\n"}{end}'
 CMD
 
@@ -277,8 +287,16 @@ pod_yaml plain "$NS" "$PAUSE" 65535 > plain.yaml
 pod_yaml explicit "$NS" "$PAUSE" 65535 'data-classification: public' > explicit.yaml
 run <<'CMD'
 cat policy-default-label.yaml
+CMD
+run <<'CMD'
 kubectl apply -f policy-default-label.yaml
+CMD
+run <<'CMD'
 kubectl wait --for=condition=Ready clusterpolicy/p05-07-default-data-class --timeout=120s
+CMD
+echo '# The label is in the manifest of the second Pod and not of the first.'
+echo
+run <<'CMD'
 grep -c data-classification plain.yaml explicit.yaml
 CMD
 for i in $(seq 1 30); do kubectl get mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg -o jsonpath='{.webhooks[*].name}' 2>/dev/null | grep -q mutate && break; sleep 2; done
@@ -286,8 +304,9 @@ sleep 5
 run <<'CMD'
 kubectl apply -f plain.yaml
 kubectl apply -f explicit.yaml
-kubectl -n p05-07-policy get pods -L data-classification
-kubectl -n p05-07-policy get pod plain -o jsonpath='{.metadata.annotations.policies\.kyverno\.io/last-applied-patches}{"\n"}'
+CMD
+run <<'CMD'
+kubectl -n p05-07-policy wait --for=condition=Ready pod/plain pod/explicit --timeout=120s >/dev/null; kubectl -n p05-07-policy get pods -L data-classification
 CMD
 
 echo '## step 17d: a generate rule: a default-deny NetworkPolicy in each new namespace'
@@ -318,18 +337,6 @@ spec:
             podSelector: {}
             policyTypes: ["Ingress", "Egress"]
 YAML
-cat > clusterrole-generate-networkpolicies.yaml <<'YAML'
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: p05-07-kyverno-generate-networkpolicies
-  labels:
-    rbac.kyverno.io/aggregate-to-background-controller: "true"
-rules:
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
-YAML
 cat > generated-ns.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -340,16 +347,18 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 YAML
+# The background controller creates the generated object, so its ServiceAccount
+# needs the right to create it. Read what the chart grants.
 run <<'CMD'
-kubectl auth can-i create networkpolicies --as=system:serviceaccount:kyverno:kyverno-background-controller -n p05-07-generated
-cat clusterrole-generate-networkpolicies.yaml
-kubectl apply -f clusterrole-generate-networkpolicies.yaml
+kubectl auth can-i --list --as=system:serviceaccount:kyverno:kyverno-background-controller | grep -E '^Resources|networkpolicies'
 CMD
-for i in $(seq 1 30); do [ "$(kubectl auth can-i create networkpolicies --as=system:serviceaccount:kyverno:kyverno-background-controller -n p05-07-generated 2>/dev/null)" = yes ] && break; sleep 2; done
 run <<'CMD'
-kubectl auth can-i create networkpolicies --as=system:serviceaccount:kyverno:kyverno-background-controller -n p05-07-generated
 cat policy-default-deny.yaml
+CMD
+run <<'CMD'
 kubectl apply -f policy-default-deny.yaml
+CMD
+run <<'CMD'
 kubectl wait --for=condition=Ready clusterpolicy/p05-07-default-deny --timeout=120s
 CMD
 sleep 5
@@ -359,7 +368,10 @@ CMD
 for i in $(seq 1 30); do kubectl -n "$GEN" get networkpolicy default-deny >/dev/null 2>&1 && break; sleep 2; done
 run <<'CMD'
 kubectl -n p05-07-generated get networkpolicy default-deny -o jsonpath='{.metadata.name} podSelector={.spec.podSelector} policyTypes={.spec.policyTypes} managed-by={.metadata.labels.app\.kubernetes\.io/managed-by}{"\n"}'
-echo "a namespace that existed before the policy:"
+CMD
+echo '# A namespace that existed before the policy was not touched.'
+echo
+run <<'CMD'
 kubectl -n p05-07-policy get networkpolicy
 CMD
 UID1=$(kubectl -n "$GEN" get networkpolicy default-deny -o jsonpath='{.metadata.uid}' 2>/dev/null)
@@ -376,12 +388,10 @@ run <<'CMD'
 kubectl -n p05-07-generated get networkpolicy
 CMD
 
-echo '## step 17e: break-glass: the engine down with failurePolicy Fail, and the documented recovery'
-run <<'CMD'
-kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" failurePolicy="}{.failurePolicy}{" timeoutSeconds="}{.timeoutSeconds}{" excludes="}{.namespaceSelector.matchExpressions[0].values}{"\n"}{end}'
-kubectl get mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" failurePolicy="}{.failurePolicy}{" timeoutSeconds="}{.timeoutSeconds}{" excludes="}{.namespaceSelector.matchExpressions[0].values}{"\n"}{end}'
-CMD
-pod_yaml allowed-down "$NS" "$PAUSE" 65535 > allowed-down.yaml
+# The admission controller's webhook lines, one webhook per line.
+HOOKS_V="kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{\" failurePolicy=\"}{.failurePolicy}{\" timeoutSeconds=\"}{.timeoutSeconds}{\"\\n\"}{end}'"
+HOOKS_M="kubectl get mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{\" failurePolicy=\"}{.failurePolicy}{\" timeoutSeconds=\"}{.timeoutSeconds}{\"\\n\"}{end}'"
+ADM_POD="kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller"
 cat > down-ns.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -390,57 +400,135 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
 YAML
+pod_yaml allowed-down "$NS" "$PAUSE" 65535 > allowed-down.yaml
+
+echo '## step 17e: break-glass: an engine that is down while its webhooks stay, with failurePolicy Fail'
+echo '# The two resource webhook configurations, before anything is wrong.'
+echo
+show() { printf '$ %s\n' "$*" | redact; eval "$*" 2>&1 | redact; echo; }
+show "$HOOKS_V"
+show "$HOOKS_M"
+STRATEGY=$(kubectl -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.strategy}')
+echo '# Take the admission controller down the way an outage does: its one Pod'
+echo '# is gone, the Deployment still asks for one, and nothing can start it.'
+echo '# The Recreate strategy stops the old Pod first, and a node selector that'
+echo '# no node carries leaves the new one Pending.'
+echo
 run <<'CMD'
-kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=0
-kubectl -n kyverno wait --for=delete pod -l app.kubernetes.io/component=admission-controller --timeout=120s
+kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null},"template":{"spec":{"nodeSelector":{"p05-07-wedge":"none"}}}}}'
 CMD
+for i in $(seq 1 60); do
+  [ -z "$(kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller --field-selector=status.phase=Running -o name 2>/dev/null)" ] && \
+  [ -n "$(kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o name 2>/dev/null)" ] && break
+  sleep 3
+done
+show "$ADM_POD"
+echo '# The webhook configurations are still there. Every request they match now fails.'
+echo
+show "$HOOKS_V"
 run <<'CMD'
 kubectl apply -f allowed-down.yaml; echo "apply exit=$?"
-kubectl apply -f refused.yaml; echo "apply exit=$?"
-kubectl apply -f down-ns.yaml; echo "apply exit=$?"
-kubectl get namespace p05-07-down --ignore-not-found -o name
 CMD
-kubectl delete namespace p05-07-down --ignore-not-found --wait=false >/dev/null 2>&1
-echo '# The documented recovery, from the Kyverno troubleshooting guide, "API server is blocked":'
-echo '# delete the two resource webhook configurations. The others are for internal operations.'
+run <<'CMD'
+kubectl apply -f down-ns.yaml; echo "apply exit=$?"
+CMD
+run <<'CMD'
+kubectl -n p05-07-policy delete pod allowed; echo "delete exit=$?"
+CMD
+echo '# The documented recovery, from the Kyverno troubleshooting guide, "API server is'
+echo '# blocked": delete the two resource webhook configurations. The other Kyverno'
+echo '# webhooks are for internal operations.'
 echo
 run <<'CMD'
 kubectl delete validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg
+CMD
+run <<'CMD'
 kubectl delete mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg
 CMD
 run <<'CMD'
 kubectl apply -f allowed-down.yaml; echo "apply exit=$?"
-kubectl apply -f refused.yaml; echo "apply exit=$?"
-kubectl -n p05-07-policy get pods -o name
 CMD
-echo '# With the webhooks gone nothing enforces the allow-list: the refused Pod got in.'
-echo '# Delete it, then bring the engine back.'
+echo '# Nothing enforces the allow-list while the webhooks are gone: the Pod that the'
+echo '# policy refuses in step 17b is admitted now.'
 echo
 run <<'CMD'
-kubectl -n p05-07-policy delete pod refused allowed-down --force --grace-period=0
-kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=1
-kubectl -n kyverno wait --for=condition=Available deploy/kyverno-admission-controller --timeout=180s
+kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
+sleep 10
+echo '# No controller is running, so nothing recreates the configurations yet.'
+echo
+run <<'CMD'
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -c resource
+CMD
+run <<'CMD'
+kubectl -n p05-07-policy delete pod refused allowed-down --force --grace-period=0
+CMD
+echo '# Fix the cause: the node selector, and the strategy the chart had.'
+echo
+kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p "{\"spec\":{\"strategy\":$STRATEGY,\"template\":{\"spec\":{\"nodeSelector\":null}}}}" >/dev/null 2>&1
+echo '$ kubectl -n kyverno patch deploy kyverno-admission-controller: the node selector removed, the chart'"'"'s strategy back'
+kubectl -n kyverno wait --for=condition=Available deploy/kyverno-admission-controller --timeout=180s 2>&1
+echo
 for i in $(seq 1 60); do
   kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg >/dev/null 2>&1 && kubectl get mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg >/dev/null 2>&1 && break
   sleep 3
 done
+echo '# Kyverno recreated both from the policies that are installed.'
+echo
+show "$HOOKS_V"
+show "$HOOKS_M"
 for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'blocked' && break; sleep 3; done
 run <<'CMD'
-kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep resource
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
 
-echo '## step 17f: remove Kyverno, its CRDs, its webhook configurations and the lab objects'
+echo '## step 17f: a scale to zero, which Kyverno answers by removing its own webhooks'
+echo '# Kyverno 1.19.2 deletes the webhook configurations it manages when its'
+echo '# admission controller Deployment is scaled to zero replicas (pkg/webhooks/'
+echo '# server.go, cleanup). That is the difference from step 17e: the engine is'
+echo '# gone on purpose, so admission is open and not refused.'
+echo
+run <<'CMD'
+kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=0
+CMD
+for i in $(seq 1 40); do
+  [ "$(kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -c resource)" = 0 ] && break
+  sleep 3
+done
+run <<'CMD'
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -c resource
+CMD
+run <<'CMD'
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+CMD
+run <<'CMD'
+kubectl -n p05-07-policy delete pod refused --force --grace-period=0
+CMD
+run <<'CMD'
+kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=1
+CMD
+kubectl -n kyverno wait --for=condition=Available deploy/kyverno-admission-controller --timeout=180s >/dev/null 2>&1
+for i in $(seq 1 60); do
+  [ "$(kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -c resource)" = 2 ] && break
+  sleep 3
+done
+run <<'CMD'
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep resource
+CMD
+for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'blocked' && break; sleep 3; done
+run <<'CMD'
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+CMD
+
+echo '## step 17g: remove Kyverno, its CRDs, its webhook configurations and the lab objects'
 run <<'CMD'
 kubectl delete clusterpolicy p05-07-allowed-registries p05-07-default-data-class p05-07-default-deny
 kubectl delete namespace p05-07-policy p05-07-generated --wait=true
-kubectl delete clusterrole p05-07-kyverno-generate-networkpolicies
 helm uninstall kyverno --namespace kyverno --no-hooks --wait --timeout 3m
 kubectl delete namespace kyverno --wait=true
-kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -i kyverno | xargs kubectl delete --ignore-not-found
-kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io' | xargs kubectl delete --wait=true
-kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs kubectl delete --ignore-not-found
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
+kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io' | xargs -r kubectl delete --wait=true
+kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
 CMD
 run <<'CMD'
 kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io'
