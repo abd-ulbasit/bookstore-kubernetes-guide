@@ -1,0 +1,291 @@
+# Runner recording for 06-production-readiness/07-slos-and-error-budgets.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48681318701 (attempt 1)
+# Commit: 7f7080d5d023c241dbdcd888689286d7b2ebfbff
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/06-07.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: download the tools at pinned releases and verify each SHA-256
+prometheus-3.16.0.linux-amd64.tar.gz: sha256 matches the release's published checksum
+sloth-linux-amd64: sha256 matches the release's published checksum
+oslo-0.13.0-linux-amd64: sha256 matches the release's published checksum
+
+## step 2: the tool versions
+$ promtool --version | head -1 | cut -d' ' -f1-3
+promtool, version 3.16.0
+
+$ sloth version; echo
+v0.16.0
+
+$ oslo --version
+oslo version 0.13.0
+
+## part 1: budget arithmetic
+## step 3: what each availability target allows in 30 days
+$ awk 'BEGIN {
+  printf "%-8s %-22s %s\n", "SLO", "bad minutes in 30 days", "failed requests of 51840000"
+  n = split("99 99.5 99.9 99.95 99.99", t, " ")
+  for (i = 1; i <= n; i++) {
+    b = (100 - t[i]) / 100
+    printf "%-8s %-22.2f %.0f\n", t[i] "%", b * 43200, b * 51840000
+  }
+}'
+SLO      bad minutes in 30 days failed requests of 51840000
+99%      432.00                 518400
+99.5%    216.00                 259200
+99.9%    43.20                  51840
+99.95%   21.60                  25920
+99.99%   4.32                   5184
+
+## step 4: burn rate, window and the share of a 30-day budget a window spends
+$ awk 'BEGIN {
+  printf "%-10s %-8s %-18s %s\n", "burn rate", "window", "budget spent", "hours to spend it all"
+  split("14.4 6 3 1", b, " "); split("1 6 24 72", w, " ")
+  for (i = 1; i <= 4; i++)
+    printf "%-10s %-8s %-18s %.0f\n", b[i], w[i] "h", sprintf("%.0f%%", b[i] * w[i] / 720 * 100), 720 / b[i]
+  printf "\npage threshold on the error ratio, 99.9%% SLO: 14.4 x 0.001 = %.4f\n", 14.4 * 0.001
+  printf "page threshold on the error ratio, 6 x 0.001 = %.3f\n", 6 * 0.001
+}'
+burn rate  window   budget spent       hours to spend it all
+14.4       1h       2%                 50
+6          6h       5%                 120
+3          24h      10%                240
+1          72h      10%                720
+
+page threshold on the error ratio, 99.9% SLO: 14.4 x 0.001 = 0.0144
+page threshold on the error ratio, 6 x 0.001 = 0.006
+
+## part 2: the rules written by hand, proved with promtool
+## step 5: promtool checks the rule file
+$ promtool check rules hand.rules.yaml
+Checking hand.rules.yaml
+  SUCCESS: 7 rules found
+
+
+## step 6: promtool unit tests on three scenarios (see the comments in the lab script)
+# fast burn: 5 percent errors for an hour after 3 clean days. The page alert fires at minute 58.
+# 30 minutes after recovery the 1h ratio is still above 14.4 x 0.001, the 5m ratio is not, and the alert is gone.
+# slow burn: 0.2 percent errors for 3 days. No page, one ticket.
+$ promtool test rules hand.test.yaml
+Processing test file: hand.test.yaml
+  SUCCESS
+
+
+## step 7: a deliberate failure, the same test with a wrong expectation (the page alert expected 30 minutes after recovery)
+$ promtool test rules hand-wrong.test.yaml 2>&1 | sed -n '1,3p'; echo "exit=${PIPESTATUS[0]}"
+Processing test file: hand-wrong.test.yaml
+  FAILED:
+    name: fast burn at 5 percent errors, then recovery,
+exit=1
+
+## step 8: a request-based SLI and a window-based SLI on the same day
+$ promtool test rules window.test.yaml
+Processing test file: window.test.yaml
+  SUCCESS
+
+
+## step 9: the error-budget policy trigger, the share of the 30-day budget spent
+$ promtool check rules policy.rules.yaml
+Checking policy.rules.yaml
+  SUCCESS: 3 rules found
+
+
+$ promtool test rules policy.test.yaml
+Processing test file: policy.test.yaml
+  SUCCESS
+
+
+## part 3: the same objectives as code, with Sloth
+## step 10: validate the spec and generate the rules
+$ sloth validate -i slo.yaml --no-log; echo "exit=$?"
+exit=0
+
+$ sloth generate -i slo.yaml -o sloth.rules.yaml --no-log; echo "exit=$?"
+exit=0
+
+$ promtool check rules sloth.rules.yaml
+Checking sloth.rules.yaml
+  SUCCESS: 34 rules found
+
+
+## step 11: the windows and thresholds Sloth generated for the availability SLO
+$ grep -cE '^  - record: ' sloth.rules.yaml
+30
+
+$ grep -cE '^  - alert: ' sloth.rules.yaml
+4
+
+$ awk '/alert: CatalogAvailability/ {a=1} /name: sloth-slo-sli-recordings-bookstore-catalog-latency/ {exit} a && /ratio_rate/ {w=$0; sub(/.*ratio_rate/, "", w); sub(/\{.*/, "", w); t=$0; sub(/.*> \(/, "", t); sub(/ \*.*/, "", t); print "window " w ", burn rate " t}' sloth.rules.yaml
+window 5m, burn rate 14.4
+window 1h, burn rate 14.4
+window 30m, burn rate 6
+window 6h, burn rate 6
+window 2h, burn rate 3
+window 1d, burn rate 3
+window 6h, burn rate 1
+window 3d, burn rate 1
+
+## step 12: the same scenarios against the generated rules
+$ promtool test rules sloth.test.yaml
+Processing test file: sloth.test.yaml
+  SUCCESS
+
+
+## step 13: OpenSLO, the portable spec
+$ oslo validate -f openslo.yaml
+Valid!
+
+$ sloth generate -i openslo.yaml -o openslo.rules.yaml --no-log
+
+$ promtool check rules openslo.rules.yaml
+Checking openslo.rules.yaml
+  SUCCESS: 15 rules found
+
+
+$ grep -cE '^  - record: ' openslo.rules.yaml
+15
+
+$ grep -cE '^  - alert: ' openslo.rules.yaml
+0
+
+## part 4: the burn-rate pipeline on a kind cluster you own
+## step 14: no p06-07 namespace from an earlier run is left
+none left
+
+## step 15: namespaces at restricted, the synthetic catalog, and Prometheus loading the Sloth rules
+$ kubectl get ns p06-07-slo p06-07-argo -L pod-security.kubernetes.io/enforce
+NAME          STATUS   AGE   ENFORCE
+p06-07-slo    Active   0s    restricted
+p06-07-argo   Active   0s    restricted
+
+$ kubectl -n p06-07-slo create configmap exporter-code --from-file=exporter.py
+configmap/exporter-code created
+
+$ kubectl -n p06-07-slo create configmap prometheus-config --from-file=prometheus.yml
+configmap/prometheus-config created
+
+$ kubectl -n p06-07-slo create configmap sloth-rules --from-file=sloth.rules.yaml
+configmap/sloth-rules created
+
+$ kubectl apply -f stack.yaml
+serviceaccount/exporter created
+serviceaccount/prometheus created
+deployment.apps/exporter created
+service/exporter created
+deployment.apps/prometheus created
+service/prometheus created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/exporter-from-prometheus created
+networkpolicy.networking.k8s.io/prometheus-to-exporter-and-dns created
+networkpolicy.networking.k8s.io/prometheus-from-argo created
+
+$ kubectl -n p06-07-slo rollout status deploy/exporter --timeout=240s
+Waiting for deployment "exporter" rollout to finish: 0 of 1 updated replicas are available...
+deployment "exporter" successfully rolled out
+
+$ kubectl -n p06-07-slo rollout status deploy/prometheus --timeout=240s
+Waiting for deployment "prometheus" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prometheus" successfully rolled out
+
+## step 16: install the Argo Rollouts controller from a chart pinned by digest, in its own namespace
+$ helm install p06-07-rollouts oci://ghcr.io/argoproj/argo-helm/argo-rollouts@sha256:09afe23380ec7f804221fb31471e0225cd6328586df2cff4da6093da62aab1ed -n p06-07-argo -f argo-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS):'
+NAME: p06-07-rollouts
+STATUS: deployed
+
+$ kubectl -n p06-07-argo get deploy p06-07-rollouts
+NAME              READY   UP-TO-DATE   AVAILABLE   AGE
+p06-07-rollouts   1/1     1            1           6s
+
+## step 17: wait for the first recorded error ratio and the burn rates, then read both SLOs
+first ratio recorded after about 12 second(s)
+both burn rates recorded after about 20 second(s)
+
+$ curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=slo:current_burn_rate:ratio' | jq -r '.data.result[] | [.metric.sloth_slo, .value[1]] | @tsv' | sort
+availability    0
+latency 0
+
+$ curl -s http://127.0.0.1:19090/api/v1/alerts | jq '.data.alerts | length'
+0
+
+## step 18: default-deny in the controller namespace, then the gate against a healthy service
+$ kubectl apply -f argo-netpol.yaml
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/controller-egress created
+
+$ kubectl apply -f gate.yaml
+analysisrun.argoproj.io/gate-healthy created
+
+$ kubectl -n p06-07-slo wait --for=jsonpath='{.status.phase}'=Successful analysisrun/gate-healthy --timeout=180s
+analysisrun.argoproj.io/gate-healthy condition met
+
+$ kubectl -n p06-07-slo get analysisrun gate-healthy -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.phase}{" "}{.value}{"\n"}{end}'
+Successful
+Successful [0]
+Successful [0]
+Successful [0]
+
+## step 18b: a deliberate failure, the gate on a series that does not exist
+$ kubectl apply -f gate-nodata.yaml
+analysisrun.argoproj.io/gate-nodata created
+
+$ kubectl -n p06-07-slo wait --for=jsonpath='{.status.phase}'=Failed analysisrun/gate-nodata --timeout=180s
+analysisrun.argoproj.io/gate-nodata condition met
+
+$ kubectl -n p06-07-slo get analysisrun gate-nodata -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.phase}{" "}{.value}{"\n"}{end}'
+Failed
+Failed []
+
+## step 19: the exporter starts failing 5 percent of its requests, a burn rate of 50
+$ ctl 'error_ratio=0.05'
+error_ratio=0.05 slow_ratio=0.0
+
+the page alert was firing after about 57 second(s) (57 polls)
+the 5-minute burn rate was above 14.4 after about 38 second(s)
+
+$ curl -s http://127.0.0.1:19090/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.severity, .state] | @tsv'
+CatalogAvailability page    firing
+CatalogAvailability ticket  firing
+
+$ curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=slo:current_burn_rate:ratio{sloth_slo="availability"} > bool 14.4' | jq -r '.data.result[0].value[1]'
+1
+
+## step 20: the same gate while the budget burns
+$ kubectl -n p06-07-slo wait --for=jsonpath='{.status.phase}'=Failed analysisrun/gate-burning --timeout=180s
+analysisrun.argoproj.io/gate-burning condition met
+
+$ kubectl -n p06-07-slo get analysisrun gate-burning -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.phase}{" "}{.value}{"\n"}{end}'
+Failed
+Failed [15.115035167648465]
+
+## step 21: errors stop after five and a half minutes; the 5-minute window clears while the 1-hour window stays above its threshold
+$ ctl 'error_ratio=0'
+error_ratio=0.0 slow_ratio=0.0
+
+the 5-minute error ratio was back under 14.4 x 0.001 after about 228 second(s)
+
+$ curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate5m{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
+0
+
+$ curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate1h{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
+1
+
+$ curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate30m{sloth_slo="availability"} > (6 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
+1
+
+$ curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate6h{sloth_slo="availability"} > (6 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
+1
+
+$ curl -s http://127.0.0.1:19090/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.severity, .state] | @tsv'
+CatalogAvailability page    firing
+CatalogAvailability ticket  firing
+
+## step 22: cleanup
+namespaces and Argo Rollouts objects deleted
