@@ -147,9 +147,9 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   closed past the rollout wait. The manifest now sets a 1Gi limit and a
   startup probe, and the final run reached Ready ([the
   Bookstore](#the-bookstore-under-restricted), below). The user namespace Pod
-  never started ([User namespaces](#user-namespaces), below). The second
-  runner recording of the later steps 12a to 12p took three runs. The first
-  failed its own check. It expected a warning from
+  never started ([User namespaces](#user-namespaces), below). The first
+  recording of the later steps 12a to 12p, on the runner, took three runs.
+  The first run failed its own check. It expected a warning from
   `kubectl apply --dry-run=server` of files that were already applied, and
   `kubectl apply` sends no request for an unchanged object, so admission
   never ran. Step 12d now patches the Pod template and the chapter says what
@@ -157,7 +157,8 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   flagged `p05-02-oldver`, which then carried `privileged` for audit and
   warn. That namespace now carries `restricted` at `v1.18` in all three
   modes, and `p05-02-legacy` has its `baseline` entry in the registry. The
-  third run was recorded, and the local recording below replaced it.
+  third run was recorded, and the local recording in the Second
+  recording item below replaced it.
 - **Audit is labelled, not shown.** `p05-02-restricted` carries an `audit`
   label, but the lab captures no audit output. The API server's command line
   has no audit flag, so no audit policy is set on this cluster, and the
@@ -182,7 +183,7 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   kubectl points at `kind-p05-02-psa`, so no root Pod can land in another
   cluster, and its exit trap deletes all of those names. It deletes everything
   it created. The first local attempt never reached the script: the kind
-  control plane did not come up in time on the shared lab host, and kubeadm
+  control plane did not come up in time on the lab host, and kubeadm
   gave up waiting for it. The second ran clean, with no failed check. This
   recording has not been run on macOS. The first transcript section names its
   steps, and the cleanup is the twelfth, so these steps continue as 12a.
