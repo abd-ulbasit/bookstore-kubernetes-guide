@@ -1,0 +1,614 @@
+# Runner recording for 18-devsecops-practice/09-runners-and-repository-governance.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48697525959 (attempt 1)
+# Commit: 32e8b1ff29734519817c1ac91d30b1e76a42ec2b
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-09.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: the tools, checked before anything runs
+$ curl -fsSLO https://releases.hashicorp.com/terraform/1.14.8/terraform_1.14.8_linux_amd64.zip
+
+$ curl -fsSLO https://releases.hashicorp.com/terraform/1.14.8/terraform_1.14.8_SHA256SUMS
+
+$ grep ' terraform_1.14.8_linux_amd64.zip$' terraform_1.14.8_SHA256SUMS | sha256sum -c -
+terraform_1.14.8_linux_amd64.zip: OK
+
+$ unzip -q -o terraform_1.14.8_linux_amd64.zip -d bin
+
+$ terraform version | head -1
+Terraform v1.14.8
+
+check: PASS terraform matches the checksum pinned in this script
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+$ jq --version
+jq-1.8.1
+
+$ git --version
+git version 2.56.1
+
+$ gpg --version | head -1
+gpg (GnuPG) 2.4.8
+
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion
+NAME                      VERSION
+bookstore-control-plane   v1.37.0
+
+## part 1: actions-runner-controller on kind, with no GitHub credential
+## step 1: seven namespaces, each labelled restricted before anything runs in it
+$ kubectl apply -f namespaces.yaml
+namespace/p18-09-controller created
+namespace/p18-09-runners-trusted created
+namespace/p18-09-runners-fork created
+namespace/p18-09-victim created
+namespace/p18-09-git created
+namespace/p18-09-argocd created
+namespace/p18-09-app created
+
+$ kubectl get ns -l pod-security.kubernetes.io/enforce=restricted -o name | grep p18-09 | sort
+namespace/p18-09-app
+namespace/p18-09-argocd
+namespace/p18-09-controller
+namespace/p18-09-git
+namespace/p18-09-runners-fork
+namespace/p18-09-runners-trusted
+namespace/p18-09-victim
+
+## step 2: the two charts, pulled by version and checked against the pinned digest
+$ chart_pull oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller "$ARC_VER" "$ARC_CTL_CHART_DIGEST"
+Pulled: ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller:0.15.1
+Digest: sha256:c2497a6dedaaa723322abfe9ea2f5a81b9b8fbb90b38e45d7835b6c7629a3aae
+
+$ chart_pull oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set "$ARC_VER" "$ARC_RS_CHART_DIGEST"
+Pulled: ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set:0.15.1
+Digest: sha256:2ae7e43db61047aa3c4182e73c8f58ace35e796fa07d41b64fb3c39e81e1f365
+
+check: PASS both ARC charts match their pinned digests
+
+## step 3: the chart sets no security context of its own, so the values carry the baseline
+$ helm show values charts/gha-runner-scale-set-controller-0.15.1.tgz | grep -E '^(podSecurityContext|securityContext|resources):'
+podSecurityContext: {}
+securityContext: {}
+resources: {}
+
+$ helm install arc charts/gha-runner-scale-set-controller-0.15.1.tgz -n p18-09-controller -f ctl-values.yaml --wait --timeout 5m | head -3
+NAME: arc
+LAST DEPLOYED: Fri Dec 11 02:23:23 2026
+NAMESPACE: p18-09-controller
+
+$ kubectl -n p18-09-controller get pods
+NAME                                     READY   STATUS    RESTARTS   AGE
+arc-gha-rs-controller-74c6b956b9-zrt8c   1/1     Running   0          2s
+
+check: PASS the controller is Running under restricted
+
+## step 4: what the controller runs as, and the scale-set CRDs it brought
+$ kubectl -n p18-09-controller get pod -o jsonpath='{.items[0].spec.containers[0].image}{"\n"}'
+ghcr.io/actions/gha-runner-scale-set-controller:0.15.1@sha256:4b51a20db717b194e2f3fa96cfe2ddcb21602811f79053c75fd1a383517b9f90
+
+$ kubectl -n p18-09-controller get pod -o jsonpath='{.items[0].spec.securityContext}{"\n"}{.items[0].spec.containers[0].securityContext}{"\n"}'
+{"runAsGroup":65532,"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}}
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}
+
+$ kubectl get crd -o name | grep actions.github.com
+customresourcedefinition.apiextensions.k8s.io/autoscalinglisteners.actions.github.com
+customresourcedefinition.apiextensions.k8s.io/autoscalingrunnersets.actions.github.com
+customresourcedefinition.apiextensions.k8s.io/ephemeralrunners.actions.github.com
+customresourcedefinition.apiextensions.k8s.io/ephemeralrunnersets.actions.github.com
+
+$ kubectl get clusterrole arc-gha-rs-controller -o json | jq -r '.rules[] | select(.apiGroups[0] != "actions.github.com") | "\(.apiGroups | join(",") | if . == "" then "core" else . end): \(.resources | join(",")): \(.verbs | join(","))"'
+core: pods: list,watch
+core: serviceaccounts: list,watch
+rbac.authorization.k8s.io: rolebindings: list,watch
+rbac.authorization.k8s.io: roles: list,watch,patch
+
+## step 5: render a scale set three ways, and the Roles the chart creates
+$ apply_roles trusted $T trusted-values.yaml kube_mode_serviceaccount kube_mode_role kube_mode_role_binding
+serviceaccount/trusted-gha-rs-kube-mode created
+role.rbac.authorization.k8s.io/trusted-gha-rs-kube-mode created
+rolebinding.rbac.authorization.k8s.io/trusted-gha-rs-kube-mode created
+
+$ apply_roles untrusted $F fork-values.yaml no_permission_serviceaccount
+serviceaccount/untrusted-gha-rs-no-permission created
+
+$ apply_roles dind $T dind-values.yaml no_permission_serviceaccount
+serviceaccount/dind-gha-rs-no-permission created
+
+$ asrs_pod dind $T dind-values.yaml tmpl-dind > tmpl-dind.json; jq -r '.spec | (.initContainers[] | select(.name=="dind") | "dind sidecar: image \(.image), privileged \(.securityContext.privileged)"), ("runner container: " + .containers[0].name)' tmpl-dind.json
+dind sidecar: image docker:dind, privileged true
+runner container: runner
+
+$ asrs_pod trusted $T trusted-values.yaml tmpl-trusted > tmpl-trusted.json; jq -r '.spec | "kubernetes mode: serviceAccount \(.serviceAccountName), work volume \(.volumes[0] | keys | join(","))"' tmpl-trusted.json
+kubernetes mode: serviceAccount trusted-gha-rs-kube-mode, work volume ephemeral,name
+
+$ asrs_pod untrusted $F fork-values.yaml tmpl-fork > tmpl-fork.json; jq -r '.spec | "fork set: serviceAccount \(.serviceAccountName), automountServiceAccountToken \(.automountServiceAccountToken)"' tmpl-fork.json
+fork set: serviceAccount untrusted-gha-rs-no-permission, automountServiceAccountToken false
+
+## step 6: deliberate, the Docker-in-Docker template server dry-run into a restricted namespace
+$ kubectl apply --dry-run=server -f tmpl-dind.json
+Error from server (Forbidden): error when creating "tmpl-dind.json": pods "tmpl-dind" is forbidden: violates PodSecurity "restricted:latest": privileged (container "dind" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers "init-dind-externals", "dind" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers "init-dind-externals", "dind" must set securityContext.capabilities.drop=["ALL"])
+
+check: PASS restricted refuses the Docker-in-Docker pod template
+
+## step 7: deliberate, the docker.sock pattern, a Pod that mounts the host socket
+$ kubectl apply --dry-run=server -f dockersock.yaml
+Error from server (Forbidden): error when creating "dockersock.yaml": pods "dockersock" is forbidden: violates PodSecurity "restricted:latest": restricted volume types (volume "docker-sock" uses restricted volume type "hostPath")
+
+check: PASS restricted refuses the hostPath docker.sock pod
+
+## step 8: the Kubernetes-mode template and the fork template, server dry-run, are admitted
+$ kubectl apply --dry-run=server -f tmpl-trusted.json
+pod/tmpl-trusted created (server dry run)
+
+$ kubectl apply --dry-run=server -f tmpl-fork.json
+pod/tmpl-fork created (server dry run)
+
+check: PASS restricted admits the hardened Kubernetes-mode and fork templates
+
+## step 9: what each runner ServiceAccount can do, asked of the API server
+$ kubectl -n $T get role trusted-gha-rs-kube-mode -o json | jq -r '.rules[] | "\(.resources | join(",")): \(.verbs | join(","))"'
+pods: get,list,create,delete
+pods/exec: get,create
+pods/log: get,list,watch
+jobs: get,list,create,delete
+secrets: get,list,create,delete
+
+$ kubectl auth can-i create pods -n $T --as=system:serviceaccount:$T:trusted-gha-rs-kube-mode
+yes
+
+$ kubectl auth can-i get secrets -n $T --as=system:serviceaccount:$T:trusted-gha-rs-kube-mode
+yes
+
+$ kubectl auth can-i create pods -n p18-09-victim --as=system:serviceaccount:$T:trusted-gha-rs-kube-mode
+no
+
+$ kubectl auth can-i get secrets -n kube-system --as=system:serviceaccount:$T:trusted-gha-rs-kube-mode
+no
+
+$ kubectl auth can-i create pods -n $F --as=system:serviceaccount:$F:untrusted-gha-rs-no-permission
+no
+
+$ kubectl auth can-i get secrets -n $F --as=system:serviceaccount:$F:untrusted-gha-rs-no-permission
+no
+
+## step 10: a stand-in runner Pod, the runner image under the baseline with its command replaced
+$ kubectl apply -f standin.yaml
+serviceaccount/standin created
+pod/standin created
+serviceaccount/standin created
+pod/standin created
+
+$ kubectl -n $T wait --for=condition=Ready pod/standin --timeout=300s
+pod/standin condition met
+
+$ kubectl -n $F wait --for=condition=Ready pod/standin --timeout=300s
+pod/standin condition met
+
+$ kubectl -n $T exec standin -- id
+uid=1001(runner) gid=1001(runner) groups=1001(runner),27(sudo),100(users),123(docker)
+
+$ kubectl -n $T exec standin -- sh -c 'ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1 | head -1'
+ls: cannot access '/var/run/secrets/kubernetes.io/serviceaccount': No such file or directory
+
+$ kubectl -n $T exec standin -- sh -c 'touch "$HOME/_work/probe" && echo "wrote a file under _work"'
+wrote a file under _work
+
+$ kubectl -n $T exec standin -- sh -c 'touch "$HOME/probe" 2>&1; echo "exit=$?"'
+touch: cannot touch '<home>/probe': Read-only file system
+exit=1
+
+$ kubectl -n $T exec standin -- sh -c '"$HOME/bin/Runner.Listener" --version 2>&1 | grep -E "^[0-9]+[.][0-9]+[.][0-9]+$"'
+2.338.1
+
+check: PASS the stand-in runs under restricted with a read-only root
+
+## step 11: a victim in another namespace, and what the runner can reach before any policy
+$ kubectl apply -f victim.yaml
+serviceaccount/victim created
+pod/victim created
+service/victim created
+
+$ kubectl -n p18-09-victim wait --for=condition=Ready pod/victim --timeout=120s
+pod/victim condition met
+
+$ until_endpoints
+victim Service has an endpoint
+
+$ kubectl -n $T exec standin -- curl -sS -m 5 -o /dev/null -w 'victim http=%{http_code}\n' http://victim.p18-09-victim.svc.cluster.local:8080/
+victim http=200
+
+$ kubectl -n $T exec standin -- curl -sSk -m 5 -o /dev/null -w 'API server http=%{http_code}\n' https://kubernetes.default.svc/version
+API server http=200
+
+$ kubectl -n $T exec standin -- curl -sS -m 10 -o /dev/null -w 'api.github.com http=%{http_code}\n' https://api.github.com/zen
+api.github.com http=200
+
+check: PASS before the policy the stand-in reaches the victim and the API server
+
+## step 12: the NetworkPolicy for runner Pods, default deny and then the allows a runner needs
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/runner-egress created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/runner-egress created
+
+## step 13: the same three requests after the policy, and DNS, which the policy still allows
+$ kubectl -n $T exec standin -- curl -sS -m 5 -o /dev/null -w 'victim http=%{http_code}\n' http://victim.p18-09-victim.svc.cluster.local:8080/; echo "exit=$?"
+curl: (28) Connection timed out after 5002 milliseconds
+victim http=000
+command terminated with exit code 28
+exit=28
+
+$ kubectl -n $T exec standin -- curl -sSk -m 5 -o /dev/null -w 'API server http=%{http_code}\n' https://kubernetes.default.svc/version; echo "exit=$?"
+API server http=000
+curl: (28) Connection timed out after 5002 milliseconds
+command terminated with exit code 28
+exit=28
+
+$ kubectl -n $T exec standin -- curl -sS -m 10 -o /dev/null -w 'api.github.com http=%{http_code}\n' https://api.github.com/zen; echo "exit=$?"
+api.github.com http=200
+exit=0
+
+$ kubectl -n $T exec standin -- getent hosts victim.p18-09-victim.svc.cluster.local | awk '{print "DNS resolves", $2}'
+DNS resolves victim.p18-09-victim.svc.cluster.local
+
+check: PASS after the policy the victim and the API server are unreachable
+
+check: PASS after the policy the runner can still reach api.github.com
+
+## step 14: two trust levels, side by side: the fork set has no cluster role and no token, and the same policy
+$ for f in trusted untrusted; do grep -E '^  (runnerGroup|runnerScaleSetName):' $f-asrs.yaml | tr -s ' \n' ' '; echo; done
+ runnerGroup: trusted runnerScaleSetName: trusted 
+ runnerGroup: untrusted runnerScaleSetName: untrusted 
+
+$ for f in trusted fork; do jq -r '"\(.metadata.namespace): serviceAccount \(.spec.serviceAccountName), automountServiceAccountToken \(.spec.automountServiceAccountToken)"' tmpl-$f.json; done
+p18-09-runners-trusted: serviceAccount trusted-gha-rs-kube-mode, automountServiceAccountToken null
+p18-09-runners-fork: serviceAccount untrusted-gha-rs-no-permission, automountServiceAccountToken false
+
+$ kubectl -n $F exec standin -- curl -sS -m 5 -o /dev/null -w 'fork runner to victim http=%{http_code}\n' http://victim.p18-09-victim.svc.cluster.local:8080/; echo "exit=$?"
+curl: (28) Connection timed out after 5002 milliseconds
+fork runner to victim http=000
+command terminated with exit code 28
+exit=28
+
+$ kubectl -n $F exec standin -- sh -c 'ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1 | head -1'
+ls: cannot access '/var/run/secrets/kubernetes.io/serviceaccount': No such file or directory
+
+# elapsed: 56s
+
+## part 2: an org Actions policy and two rulesets as code, against a local stand-in for the GitHub API
+## step 15: init pins the provider, validate reads its schema
+$ terraform init -no-color 2>&1 | grep -E 'Installing|Installed|successfully'
+- Installing integrations/github v6.13.0...
+- Installed integrations/github v6.13.0 (signed by a HashiCorp partner, key ID 38027F80D7FD5FB2)
+Terraform has been successfully initialized!
+
+$ terraform validate -no-color
+Success! The configuration is valid.
+
+
+check: PASS terraform validate accepts the configuration
+
+## step 16: deliberate, a misspelled argument, caught by validate before any request
+$ (cd bad && terraform init -no-color >/dev/null 2>&1; terraform validate -no-color | head -8)
+
+Error: Unsupported argument
+
+  on main.tf line 68, in resource "github_repository_ruleset" "main":
+  68:     required_signature = true
+
+An argument named "required_signature" is not expected here. Did you mean
+"required_signatures"?
+
+Error: Unsupported argument
+
+  on main.tf line 109, in resource "github_repository_ruleset" "release_tags":
+ 109:     required_signature = true
+
+An argument named "required_signature" is not expected here. Did you mean
+"required_signatures"?
+
+check: PASS validate rejects the misspelled argument
+
+## step 17: plan, then the policy gate reads the plan
+$ terraform plan -no-color -out=tfplan | grep -E '^  # |^Plan:'
+  # github_actions_organization_permissions.policy will be created
+  # github_actions_organization_workflow_permissions.token will be created
+  # github_repository_ruleset.main will be created
+  # github_repository_ruleset.release_tags will be created
+Plan: 4 to add, 0 to change, 0 to destroy.
+
+$ terraform show -json tfplan > plan.json
+
+$ ./policy-gate.sh plan.json; echo "gate exit=$?"
+PASS org requires actions pinned to a full commit SHA
+PASS org default token is read-only and cannot approve PRs
+PASS the branch ruleset is active, signed and reviewed
+PASS the tag ruleset blocks creation, update, deletion and force pushes
+gate exit=0
+
+check: PASS the gate passes the good plan
+
+## step 18: deliberate, a plan that turns SHA pinning off, refused by the gate
+$ terraform plan -no-color -var sha_pinning_required=false -out=tfplan-bad | grep -E '^Plan:'
+Plan: 4 to add, 0 to change, 0 to destroy.
+
+$ terraform show -json tfplan-bad > plan-bad.json
+
+$ ./policy-gate.sh plan-bad.json; echo "gate exit=$?"
+FAIL org requires actions pinned to a full commit SHA
+PASS org default token is read-only and cannot approve PRs
+PASS the branch ruleset is active, signed and reviewed
+PASS the tag ruleset blocks creation, update, deletion and force pushes
+gate exit=1
+
+check: PASS the gate refuses the plan without SHA pinning
+
+## step 19: apply the good plan to the stand-in, then read what the provider sent
+$ terraform apply -no-color tfplan | grep -E 'Creation complete|Apply complete'
+github_actions_organization_workflow_permissions.token: Creation complete after 1s [id=example-org]
+github_repository_ruleset.release_tags: Creation complete after 3s [id=101]
+github_repository_ruleset.main: Creation complete after 4s [id=102]
+github_actions_organization_permissions.policy: Creation complete after 5s [id=example-org]
+Apply complete! Resources: 4 added, 0 changed, 0 destroyed.
+
+$ jq -c 'select(.method != "GET") | {method, path}' ../requests.jsonl
+{"method":"PUT","path":"/orgs/example-org/actions/permissions"}
+{"method":"PUT","path":"/orgs/example-org/actions/permissions/workflow"}
+{"method":"PUT","path":"/orgs/example-org/actions/permissions/selected-actions"}
+{"method":"POST","path":"/repos/example-org/example-repo/rulesets"}
+{"method":"POST","path":"/repos/example-org/example-repo/rulesets"}
+
+$ jq -c 'select(.method == "PUT" and .path == "/orgs/example-org/actions/permissions") | .body' ../requests.jsonl
+{"allowed_actions":"selected","enabled_repositories":"all","sha_pinning_required":true}
+
+$ jq -c 'select(.method == "PUT" and .path == "/orgs/example-org/actions/permissions/workflow") | .body' ../requests.jsonl
+{"can_approve_pull_request_reviews":false,"default_workflow_permissions":"read"}
+
+$ jq -c 'select(.method == "POST" and .body.target == "branch") | {name: .body.name, target: .body.target, enforcement: .body.enforcement, bypass_actors: .body.bypass_actors, include: .body.conditions.ref_name.include, rules: [.body.rules[].type]}' ../requests.jsonl
+{"name":"protect main","target":"branch","enforcement":"active","bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}],"include":["~DEFAULT_BRANCH"],"rules":["deletion","required_signatures","pull_request","required_status_checks","non_fast_forward"]}
+
+$ jq -c 'select(.method == "POST" and .body.target == "tag") | {name: .body.name, target: .body.target, bypass_actors: .body.bypass_actors, include: .body.conditions.ref_name.include, rules: [.body.rules[].type]}' ../requests.jsonl
+{"name":"protect release tags","target":"tag","bypass_actors":[{"actor_id":1,"actor_type":"Integration","bypass_mode":"always"}],"include":["refs/tags/v*"],"rules":["creation","update","deletion","required_signatures","non_fast_forward"]}
+
+check: PASS the provider sent sha_pinning_required true and required_signatures on both rulesets
+
+# elapsed: 64s
+
+## part 3: signed commits, and Argo CD refusing to sync one that is not
+## step 20: two throwaway GnuPG keys, one the project will trust and one it will not
+$ gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'p18-09 lab signer' rsa3072 sign never 2>/dev/null; echo "exit=$?"
+exit=0
+
+$ gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'p18-09 lab other' rsa3072 sign never 2>/dev/null; echo "exit=$?"
+exit=0
+
+$ gpg --list-keys --keyid-format long --with-colons 2>/dev/null | awk -F: '/^pub/ {k=$5} /^uid/ {print k, $10}'
+5BB72F6D290229F8 p18-09 lab signer
+551012A6B3EA1CFA p18-09 lab other
+
+check: PASS both keys exist
+
+## step 21: a repository with a signed commit, an unsigned one and one signed by the other key
+$ git log --format='%h %G? %GK %s'
+e8fd0ff G 551012A6B3EA1CFA release v3
+966225e N  release v2
+0b0be90 G 5BB72F6D290229F8 release v1
+
+$ git verify-commit "$C1" 2>&1 | grep -E 'Good signature|BAD' | sed 's/^gpg: //'
+Good signature from "p18-09 lab signer" [ultimate]
+
+$ git verify-commit "$C2"; echo "exit=$?"
+exit=1
+
+check: PASS the first commit verifies and the second has no signature
+
+## step 22: serve the repository over smart HTTP from this machine, and reach it from the cluster through a Service
+$ git ls-remote http://127.0.0.1:8000/repo.git
+0b0be90c7bd71b6d14fd993bef146d9c8006a359    HEAD
+0b0be90c7bd71b6d14fd993bef146d9c8006a359    refs/heads/main
+
+$ kubectl apply -f git-service.yaml
+service/git created
+endpointslice.discovery.k8s.io/git created
+
+check: PASS the repository is served and the Service exists
+
+## step 23: install Argo CD 3.5.6 with both public keys in its keyring
+$ chart_pull oci://ghcr.io/argoproj/argo-helm/argo-cd "$ARGO_CHART" "$ARGO_CHART_DIGEST"
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+
+$ helm install argocd charts/argo-cd-10.11.6.tgz -n p18-09-argocd -f argo-values.yaml -f keys-values.yaml --wait --timeout 8m | head -3
+NAME: argocd
+LAST DEPLOYED: Fri Dec 11 02:24:26 2026
+NAMESPACE: p18-09-argocd
+
+$ kubectl -n p18-09-argocd get pods
+NAME                                  READY   STATUS      RESTARTS   AGE
+argocd-application-controller-0       1/1     Running     0          14s
+argocd-redis-7c66d5bd5f-l7426         1/1     Running     0          14s
+argocd-redis-secret-init-w7lsb        0/1     Completed   0          23s
+argocd-repo-server-6bcbb58d84-vmqq8   1/1     Running     0          14s
+
+$ kubectl -n p18-09-argocd get cm argocd-gpg-keys-cm -o json | jq -r '.data | keys[]'
+551012A6B3EA1CFA
+5BB72F6D290229F8
+
+check: PASS Argo CD is installed and its keyring lists both keys
+
+## step 24: a project that trusts one key in head mode, and an application on the repository
+$ kubectl apply -f argo-app.yaml
+appproject.argoproj.io/p18-09 created
+application.argoproj.io/p18-09-app created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/same-namespace-only created
+
+## step 25: the first commit is signed by the trusted key, so the sync is allowed
+$ look "$C1"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Missing","revision":"0b0be90","conditions":[]}
+ConfigMap release version: none
+
+$ sync_now
+{"phase":"Succeeded","message":"successfully synced (all tasks run)"}
+
+$ show
+{"sync":"Synced","health":"Healthy","revision":"0b0be90","conditions":[]}
+ConfigMap release version: v1
+
+check: PASS the commit signed by the trusted key synced and the ConfigMap says v1
+
+## step 26: deliberate, the second commit is unsigned. Argo CD refuses to compare it and the sync fails
+$ look "$C2"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"966225e","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v1
+
+$ sync_now
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"966225e","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v1
+
+check: PASS the unsigned commit did not sync and the ConfigMap still says v1
+
+## step 27: deliberate, the third commit is signed by a key that is in the keyring but not in the project policy
+$ look "$C3"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"e8fd0ff","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)"}]}
+ConfigMap release version: v1
+
+$ sync_now
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)"}
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"e8fd0ff","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)"}]}
+ConfigMap release version: v1
+
+check: PASS the commit signed by the other key did not sync
+
+## step 28: a fourth commit, signed by the trusted key, syncs in head mode even on top of the two bad ones
+$ look "$C4"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"8f56ff0","conditions":[]}
+ConfigMap release version: v1
+
+$ sync_now
+{"phase":"Succeeded","message":"successfully synced (all tasks run)"}
+
+$ show
+{"sync":"Synced","health":"Healthy","revision":"8f56ff0","conditions":[]}
+ConfigMap release version: v4
+
+check: PASS the signed head syncs in head mode and the ConfigMap says v4
+
+## step 29: strict mode verifies every ancestor, so the same project now refuses a signed head over an unsigned commit
+$ kubectl -n p18-09-argocd patch appproject p18-09 --type merge -p '{"spec":{"sourceIntegrity":{"git":{"policies":[{"repos":[{"url":"http://git.p18-09-git.svc.cluster.local:8000/*"}],"gpg":{"mode":"strict","keys":["'"$SIGNER"'"]}}]}}}}'
+appproject.argoproj.io/p18-09 patched
+
+$ look "$C5"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"3040994","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)\nGIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v4
+
+$ sync_now
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)\nGIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"3040994","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision e8fd0ff901c17e29813462b1070b7314ce46674f by 'lab <lab>': signed with unallowed key (key_id=551012A6B3EA1CFA)\nGIT/GPG: Failed verifying revision 966225efffffcc6e513864c612ebaec344319040 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v4
+
+check: PASS strict mode refused the signed head, the ConfigMap still says v4
+
+## step 30: a signed seal commit says the earlier history was reviewed, and strict mode stops looking behind it
+bfdd0f5 G seal: history up to v5 reviewed
+3040994 G release v5
+8f56ff0 G release v4
+$ look "$C6"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"bfdd0f5","conditions":[]}
+ConfigMap release version: v4
+
+$ sync_now
+{"phase":"Succeeded","message":"successfully synced (all tasks run)"}
+
+$ show
+{"sync":"Synced","health":"Healthy","revision":"bfdd0f5","conditions":[]}
+ConfigMap release version: v5
+
+check: PASS after the seal commit strict mode syncs and the ConfigMap says v5
+
+# elapsed: 122s
+
+## step 31: cleanup: everything this run created
+$ kubectl -n p18-09-argocd delete application p18-09-app --wait=false
+application.argoproj.io "p18-09-app" deleted from p18-09-argocd namespace
+
+$ helm uninstall argocd -n p18-09-argocd --wait --timeout 3m
+These resources were kept due to the resource policy:
+[CustomResourceDefinition] applications.argoproj.io
+[CustomResourceDefinition] applicationsets.argoproj.io
+[CustomResourceDefinition] appprojects.argoproj.io
+
+release "argocd" uninstalled
+
+$ helm uninstall arc -n p18-09-controller --wait --timeout 3m
+release "arc" uninstalled
+
+$ kubectl delete ns p18-09-controller p18-09-runners-trusted p18-09-runners-fork p18-09-victim p18-09-git p18-09-argocd p18-09-app --wait=false
+namespace "p18-09-controller" deleted
+namespace "p18-09-runners-trusted" deleted
+namespace "p18-09-runners-fork" deleted
+namespace "p18-09-victim" deleted
+namespace "p18-09-git" deleted
+namespace "p18-09-argocd" deleted
+namespace "p18-09-app" deleted
+
+$ kubectl get crd -o name | grep -E 'argoproj\.io|actions\.github\.com' | xargs kubectl delete --wait=false
+customresourcedefinition.apiextensions.k8s.io "applications.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "applicationsets.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "appprojects.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "autoscalinglisteners.actions.github.com" deleted
+customresourcedefinition.apiextensions.k8s.io "autoscalingrunnersets.actions.github.com" deleted
+customresourcedefinition.apiextensions.k8s.io "ephemeralrunners.actions.github.com" deleted
+customresourcedefinition.apiextensions.k8s.io "ephemeralrunnersets.actions.github.com" deleted
+
+$ wait_gone
+p18-09 namespaces left: 0
+
+$ echo "argoproj and actions.github.com CRDs left: $(kubectl get crd -o name | grep -cE 'argoproj\.io|actions\.github\.com')"
+argoproj and actions.github.com CRDs left: 0
+
+$ echo "ClusterRoles left from the two charts: $(kubectl get clusterrole -o name | grep -cE 'argocd|arc-gha')"
+ClusterRoles left from the two charts: 0
+
+# elapsed: 168s
+
+## lab complete: every check passed
