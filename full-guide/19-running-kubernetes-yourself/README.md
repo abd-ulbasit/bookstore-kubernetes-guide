@@ -78,10 +78,10 @@ in the pull request that adds the chapter.
   its drop-in directory, Capacity against Allocatable, eviction signals and
   victim order, and exclusive CPUs for a Guaranteed Pod.
   <!-- link-later: 19.01 -->
-- **19.02 cgroups v2, CPU throttling and pressure stall information**
-  (`02-cgroups-throttling-and-pressure.md`). The cgroup path from a Pod to its
-  files, CFS throttling under a CPU limit with the latency measured, and
-  pressure stall information. <!-- link-later: 19.02 -->
+- **[19.02 cgroups v2, CPU throttling and pressure stall
+  information](02-cgroups-throttling-and-pressure.md).** The cgroup path from
+  a Pod to its files, CFS throttling under a CPU limit with the latency
+  measured, and pressure stall information.
 - **19.03 The Pod start path, the container runtime and node debugging**
   (`03-pod-start-path-and-node-debugging.md`). Every step a Pod takes to
   start, each failure induced and read from the status, the event and
