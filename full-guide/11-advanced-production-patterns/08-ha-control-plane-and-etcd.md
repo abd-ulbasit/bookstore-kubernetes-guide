@@ -860,10 +860,11 @@ without defrag never shrinks the file) and **alert on `dbSize`**.
 
 ### 6. Component leader election: the `Lease`
 
-controller-manager and scheduler run on all 3 control-plane nodes but exactly
-one of each is active, holding a `coordination.k8s.io/Lease` it renews
-(`--leader-elect`, [Part 00
-ch.04](../00-foundations/04-control-plane-deep-dive.md)). Inspect it:
+controller-manager and scheduler run on all 3 control-plane nodes but normally
+one of each is active (the Lease holder), holding a `coordination.k8s.io/Lease`
+it renews (`--leader-elect`, [Part 00
+ch.04](../00-foundations/04-control-plane-deep-dive.md)). See the note below
+the block for why this is "normally". Inspect it:
 
 ```sh
 kubectl -n kube-system get lease kube-scheduler kube-controller-manager
@@ -886,12 +887,15 @@ next tries to renew, and it can act in that gap after another replica took
 over. The client-go `leaderelection` package says so in its package comment:
 "This implementation does not guarantee that only one client is acting as a
 leader (a.k.a. fencing)." What makes redundant controllers safe is the API
-server, not the Lease. An update that carries a stale `resourceVersion` is
-rejected with `409 Conflict` ([API
-concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)), and
-controllers that write level-triggered state converge when two of them act
-briefly. Work outside the API server (cloud calls, an external database) is
-not covered. It needs its own fencing token or a conditional write.
+server, not the Lease. For writes that carry a `resourceVersion` (a PUT, or a
+conditional PATCH), an update with a stale `resourceVersion` is rejected with
+`409 Conflict` ([API
+concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)).
+Unconditional patches and creates carry no such check, so they rely on
+idempotent reconciliation: controllers that write level-triggered state
+converge when two of them act briefly. Work outside the API server (cloud
+calls, an external database) is not covered. It needs its own fencing token
+or a conditional write.
 
 The lab's single control-plane node holds both leases. The output is:
 

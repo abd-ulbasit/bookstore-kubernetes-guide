@@ -263,8 +263,12 @@ Representative loops (each is "observe desired vs. actual → act → repeat"):
 - Plus ServiceAccount/token, PersistentVolume binder, namespace, and others.
 
 Two operational facts: controllers acquire a **leader lease** so that with
-multiple controller-manager replicas, exactly one is active (others stand by);
-this is how the controller layer is HA without doing work twice. And because
+multiple controller-manager replicas, normally one is active (others stand by);
+this is how the controller layer is HA. The Lease does not fence a paused
+holder, so reconciles must be idempotent and writes conditional on
+`resourceVersion` ([Part 11
+ch.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md),
+section 6). And because
 loops are level-triggered with periodic resync, a controller that crashes loses
 nothing: on restart it re-observes current state and resumes converging.
 
