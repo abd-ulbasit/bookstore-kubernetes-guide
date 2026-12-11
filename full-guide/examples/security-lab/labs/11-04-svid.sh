@@ -108,6 +108,8 @@ CMD
 echo '## step 9b: install Istio ambient into a namespace labelled privileged for the node agents'
 run <<'CMD'
 kubectl create namespace istio-system
+# Node agents need NET_ADMIN, SYS_ADMIN and hostPath, so restricted and baseline
+# both refuse them; the registry entry is security/namespace-exceptions.yaml.
 kubectl label namespace istio-system \
   pod-security.kubernetes.io/enforce=privileged \
   pod-security.kubernetes.io/audit=privileged \
