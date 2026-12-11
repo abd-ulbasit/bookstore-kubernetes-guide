@@ -147,8 +147,8 @@ patching and hardening, and this chapter does not teach either as a lab:
 > 6.2](#62-dex-with-two-clients-and-two-users). It creates the namespaces
 > `p05-06-dex` and `p05-06-oidc-demo`, both labelled `restricted`, and it
 > deletes the cluster when it finishes. Section 6 uses those names as they
-> are. The script refuses to start if a kind cluster named `p05-06-oidc`
-> exists. Its kubeconfig is a file of its own in the script's temporary
+> are. The script refuses to start unless `kind version` reports v0.33.0,
+> or if a kind cluster named `p05-06-oidc` exists. Its kubeconfig is a file of its own in the script's temporary
 > directory, so it never touches the current kubectl context.
 
 What did not work the first time, kept in the transcript rather than tidied

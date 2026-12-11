@@ -90,7 +90,7 @@ for t in kind kubectl docker jq openssl curl; do
 done
 # The cluster config uses a kubeadm v1beta4 patch, which an older kind rejects
 # late, after the node image is pulled. Stop first, with a clear message.
-kind version 2>/dev/null | grep -q '^kind v0\.33\.0\b' || {
+kind version 2>/dev/null | grep -Eq '^kind v0\.33\.0( |$)' || {
   echo "needs kind v0.33.0, found: $(kind version 2>&1 | head -1)" >&2; exit 2; }
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   echo "refusing to run: a kind cluster named $CLUSTER exists, and this lab deletes it" >&2; exit 2
