@@ -92,8 +92,9 @@ credential is what stops the copies from working. A scan or a rewrite cleans
 the record, but it does not make this leak safe. GitHub's secret scanning
 guide says the same thing:
 
-> removing the secret from Git history is optional and time-consuming, and
-> often unnecessary once the credential is revoked.
+> While you can also remove secrets from your Git history, this is
+> time-intensive and often unnecessary if you've already revoked the
+> credential.
 
 Source: [About secret scanning][scanning].
 
@@ -127,7 +128,7 @@ sections that follow. The last column says where the topic goes deeper.
 | Rewrite misses forks and clones | Assume old commits survive elsewhere, and rotate anyway | Step 35 | [GitHub removal guide](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) |
 | Build secret in an image layer | `RUN --mount=type=secret`, never a build argument or an `ENV` | Steps 22-25 | [00.02](../00-foundations/02-containers-and-images.md), [Docker build secrets](https://docs.docker.com/build/building/secrets/) |
 | Value in `describe` or logs | Reference Secrets with `secretKeyRef`, and scan kubectl output | Steps 40-43 | [05.04](../05-security/04-secrets-and-cluster-hardening.md) |
-| Rotated Secret not read | Volume updates arrive eventually, env vars need a restart, and Reloader rolls Deployments | Steps 37-38, 47-48 | 11.11 <!-- link-later: 11.11 --> |
+| Rotated Secret not read | Volume updates arrive eventually, env vars need a restart, and Reloader rolls Deployments | Steps 37-38, 47-48 | [15.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md) |
 | CI masking not guaranteed | Treat log redaction as best effort, and keep values out of output at the source | Not shown in the lab | 18.08 <!-- link-later: 18.08 --> |
 
 The rest of the chapter takes these rows in order. Each section shows its
@@ -214,16 +215,17 @@ radius depends on whether the credential still works. The audit log tells you
 whether the leak was an incident or a hygiene fix. A rewrite is worth
 considering only after everything that could use the value has been cut off,
 and it comes last because it changes nothing about the copies that already
-exist. GitHub says as much: removing a secret from history "is optional and
-time-consuming, and often unnecessary once the credential is revoked" (see
+exist. GitHub says as much: removing a secret from history "is time-intensive
+and often unnecessary if you've already revoked the credential" (see
 [About secret scanning][scanning]).
 
 Check, do not assume, at every step. A value that was already revoked needs
 no revocation, but it still needs the rest of the list, because it can have
 been used before it was revoked. Part 7 of the lab walks the list on a real
-ServiceAccount token, with the evidence for each step. Two of its steps are
-cited and not run, because they need a cloud account: the provider audit-log
-lookup and push protection itself.
+ServiceAccount token, with the evidence for each step. The provider
+audit-log lookup is cited and not run, because it needs a cloud account. Push
+protection, covered above, is cited and not run too, because it needs a GitHub
+repository with Secret Protection.
 
 ## Push protection, secret scanning alerts and the bypass flow
 
@@ -252,10 +254,11 @@ record, so it should be the one you watch.
 
 Each bypass raises an alert in the repository's Security tab, adds an
 audit-log event, and emails the owners, security managers and repository
-administrators. Delegated bypass has two parts. Bypass privileges let a user
+administrators who are watching the repository. Delegated bypass has two parts. Bypass privileges let a user
 bypass and approve other contributors' requests. An exemption lets a user push
 without triggering push protection. Give both to as few people as you can, and
-read every bypass email that arrives.
+read every bypass email that arrives. Make sure the owners watch the
+repository, or the email does not reach them.
 
 From the command line, a blocked push prints `remote:` lines. They name the
 secret type, the commit and the path, and they include a URL. To bypass, open
@@ -303,7 +306,7 @@ on new ones.
 ### gitleaks
 
 `--baseline-path` takes any earlier gitleaks report. The gitleaks README says
-that "report output will only contain new issues" ([gitleaks
+that "report output (findings.json) will only contain new issues" ([gitleaks
 README](https://github.com/gitleaks/gitleaks/blob/v8.30.1/README.md)). You
 can therefore build the baseline from a report you already have, and
 `--redact` keeps the secret values out of the file you commit. In the
@@ -1151,6 +1154,7 @@ until another policy allows some. The levels and what `restricted` checks are in
 
 ```bash
 kubectl apply -f namespaces.yaml
+NS="p18-10-leak p18-10-app p18-10-reloader"
 kubectl get ns $NS -L pod-security.kubernetes.io/enforce
 ```
 
@@ -1167,8 +1171,8 @@ p18-10-app        Active   0s    restricted
 p18-10-reloader   Active   0s    restricted
 ```
 
-The `kubectl get` line runs once per namespace, with `$NS` holding the name.
-The table is the result for all three. Because the labels are in place before
+The `kubectl get` command runs once. `$NS` holds the three names, and the table
+has one row for each. Because the labels are in place before
 any workload arrives, a pod that breaks the baseline fails at admission rather
 than running.
 
@@ -1475,11 +1479,11 @@ is no longer urgent.
 
 The token can read Secrets, so the next question is which Secrets, and which
 workloads read them. The reach does not stop at the token's own Secret.
-Kubernetes documents why:
-
-> anyone who is authorized to create a Pod in a namespace can use that access
-> to read any Secret in that namespace; this includes indirect access such as
-> the ability to create a Deployment.
+The reason is the Role from step 28, which grants `get` and `list` on every
+Secret in the namespace. The token cannot create Pods or Deployments, so the
+Pod-create route is not the cause here. A token that could create a Pod or
+Deployment would reach the same Secrets indirectly, and Part 8 quotes the
+Kubernetes documentation on that.
 
 The lab lists the Secrets the token can read, then finds each Pod that reads
 one of them.
@@ -1505,9 +1509,16 @@ to inventory what the credential can read, then what those things can read.
 The RBAC that decides this is in
 [Part 05 ch.01](../05-security/01-authn-authz-rbac.md).
 
-The jq filter is long on purpose. It reads both places a Pod can take a Secret
-from, an environment variable through `secretKeyRef` and a `secret` volume. A
-query that checks only one misses a consumer.
+The jq filter is long on purpose. It reads the two forms this lab uses, an
+environment variable through `secretKeyRef` and a `secret` volume, on the
+containers of running Pods. A query that checks only one misses a consumer.
+It is a floor, not a full list. A Pod can also take a Secret from
+`envFrom[].secretRef`, from a `projected` volume with a secret source, from
+`initContainers` and through `imagePullSecrets`, and a CSI driver can sync a
+Secret too. A controller with no running Pod yet is missed as well. On a real
+cluster, extend the filter to cover those sources before you trust a count of
+readers, because a reader the query misses keeps the old value after a
+rotation.
 
 #### Stage 3: revoke at the source (step 32)
 
@@ -1693,9 +1704,9 @@ history. It says that if the data is a secret, such as a password, token or
 credential, you should first revoke or rotate it. It recommends rewriting
 history only for data that cannot be revoked or rotated. The [guide][removal]
 is the source for the points below. GitHub's secret scanning documentation
-says the same thing from the other side: removing the secret from Git history
-"is optional and time-consuming, and often unnecessary once the credential is
-revoked." See the [secret scanning overview][scanning].
+says the same thing from the other side: "While you can also remove secrets
+from your Git history, this is time-intensive and often unnecessary if you've
+already revoked the credential." See the [secret scanning overview][scanning].
 
 The rewrite is a decision, and it can come out three ways:
 
@@ -2525,7 +2536,8 @@ reading it. It should be deleted if nothing needs it, because a long-lived
 token that nobody reads is still a credential that works. The
 `payments-api-key` Secret has two readers, so a rotation has to reach both.
 
-The query is a snapshot. It does not show who created a Secret, when it last
+The query reads the same two forms as stage 2, so its readers column is also
+a floor. It is a snapshot. It does not show who created a Secret, when it last
 changed or whether an external system still uses it. The table in the next
 section sets out what an inventory should record for each kind of Secret.
 
@@ -2849,12 +2861,17 @@ RUN --mount=type=secret,id=api_token \
 
 Remove a file from every commit, or replace a value in every commit. Run
 these in a fresh clone, read the manual first, and expect every commit ID to
-change:
+change. The two commands are alternatives, so run each in its own fresh clone,
+because filter-repo refuses a second run on a clone that is not fresh:
 
 ```bash
+# Remove a file from every commit
 git filter-repo --sensitive-data-removal --invert-paths --path deploy.env
+
+# Or replace a value in every commit, in a different fresh clone
 printf '%s==>***REMOVED***\n' "$LEAKED" > ../replace.txt
 git filter-repo --replace-text ../replace.txt
+rm -f ../replace.txt
 ```
 
 After the force push, expire the reflog and collect garbage on the server, so
