@@ -48,14 +48,20 @@ FAILS=0
 OUT=
 export IMG
 
-# Read a command from stdin, print it exactly as it runs, then run it. @IMG@ is
-# replaced by the pinned busybox reference. OUT holds the output for expect.
+# Read commands from stdin, one per line. Each is printed exactly as it runs,
+# then run, so the output under it is that command's. @IMG@ is replaced by the
+# pinned busybox reference. OUT holds all the output of the call, for expect.
 run() {
-  local cmd; cmd=$(cat)
+  local cmd line o; cmd=$(cat)
   cmd=${cmd//@IMG@/$IMG}
-  printf '$ %s\n' "$cmd"
-  OUT=$(eval "$cmd" 2>&1)
-  printf '%s\n' "$OUT"
+  OUT=
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    printf '$ %s\n' "$line"
+    o=$(eval "$line" 2>&1 </dev/null)
+    [ -n "$o" ] && printf '%s\n' "$o"
+    OUT+="$o"$'\n'
+  done <<<"$cmd"
 }
 
 # expect DESC REGEX: the last output must match. absent DESC REGEX: it must not.
@@ -301,13 +307,20 @@ kubectl get ns p05-02-legacy --show-labels | tr ',' '\n' | grep -c 'enforce=rest
 CMD
 expect "the dry run changed nothing" '^0$'
 
-echo '## step 12d: warn and audit at restricted: the objects a dry run cannot see'
+echo '## step 12d: warn and audit at restricted: what a dry run cannot see, a change to the object does'
 run <<'CMD'
 kubectl label --overwrite ns p05-02-legacy pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=latest pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=latest
 kubectl apply --dry-run=server -f legacy.yaml
 CMD
-expect "warn names the Deployment's Pod template" 'Warning: would violate PodSecurity "restricted:latest".*container "app" must set'
-expect "warn also covers the CronJob" 'cronjob.batch/legacy-nightly .*server dry run'
+absent "an unchanged object draws no warning" 'Warning'
+run <<'CMD'
+kubectl patch deployment legacy-web -n p05-02-legacy --dry-run=server -p '{"spec":{"template":{"metadata":{"annotations":{"lab/touched":"1"}}}}}'
+CMD
+expect "a change to the Deployment's Pod template draws the restricted warning" 'Warning: would violate PodSecurity "restricted:latest".*runAsNonRoot != true'
+run <<'CMD'
+kubectl patch cronjob legacy-nightly -n p05-02-legacy --dry-run=server -p '{"spec":{"jobTemplate":{"spec":{"template":{"metadata":{"annotations":{"lab/touched":"1"}}}}}}}'
+CMD
+expect "the CronJob template is judged the same way, though no Pod of it exists" 'Warning: would violate PodSecurity "restricted:latest"'
 run <<'CMD'
 kubectl get pods -n p05-02-legacy -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
 CMD
@@ -529,9 +542,16 @@ expect "a Pod that names the exempt runtime class is admitted" 'pod/root-rc crea
 
 echo '## step 12o: the exemption counter on the API server'
 run <<'CMD'
-kubectl get --raw /metrics | grep '^pod_security_exemptions_total'
+kubectl get --raw /metrics | grep -F 'pod_security_exemptions_total{request_operation="create",resource="pod"'
 CMD
-expect "the API server counted exempt requests" 'pod_security_exemptions_total\{.*\} [0-9]+'
+BEFORE=$(printf '%s\n' "$OUT" | awk '/pod_security_exemptions_total/ {print $2; exit}')
+run <<'CMD'
+kubectl run root-metric --image=@IMG@ --restart=Never -n p05-02-exempt -- sleep 3600
+kubectl get --raw /metrics | grep -F 'pod_security_exemptions_total{request_operation="create",resource="pod"'
+CMD
+AFTER=$(printf '%s\n' "$OUT" | awk '/pod_security_exemptions_total/ {print $2; exit}')
+if [ -n "$BEFORE" ] && [ -n "$AFTER" ] && [ "$AFTER" -gt "$BEFORE" ]; then echo "check ok: one more exempt Pod create is counted ($BEFORE to $AFTER)"
+else echo "check FAILED: the exemption counter did not rise ($BEFORE to $AFTER)"; FAILS=$((FAILS + 1)); fi
 
 echo '## step 12p: tear down part two'
 run <<'CMD'
