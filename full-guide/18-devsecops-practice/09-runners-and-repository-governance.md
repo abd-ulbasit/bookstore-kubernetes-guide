@@ -2618,14 +2618,15 @@ The cluster cannot reach that machine's loopback address. The lab creates a
 Service with no selector in the `p18-09-git` namespace, plus an EndpointSlice
 that points at the gateway of the Docker network kind created. That needs
 Docker on the same host as kind. The gateway's IP is not printed in the lab
-output, and this chapter does not print it either. The repository is then
+output, and this chapter does not print it either. The manifest holds a documentation
+address, `192.0.2.1`, and the last command swaps in the gateway. The repository is then
 served at a name inside the cluster, which is the URL the project's policy
 matches later. The Service and EndpointSlice carry no Pod, so they hold no Pod
 fields.
 
 ```bash
 GW=$(docker network inspect kind | jq -r '.[0].IPAM.Config[] | select(.Gateway | test("^[0-9.]+$")) | .Gateway' | head -1)
-cat > git-service.yaml <<YAML
+cat > git-service.yaml <<'YAML'
 apiVersion: v1
 kind: Service
 metadata:
@@ -2648,8 +2649,9 @@ ports:
   - port: 8000
     protocol: TCP
 endpoints:
-  - addresses: ["$GW"]
+  - addresses: ["192.0.2.1"]
 YAML
+sed "s/192\.0\.2\.1/$GW/" git-service.yaml > git-service.out && mv git-service.out git-service.yaml
 ```
 
 ```bash
