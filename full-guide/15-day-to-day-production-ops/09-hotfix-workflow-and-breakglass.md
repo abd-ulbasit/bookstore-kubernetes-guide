@@ -13,10 +13,28 @@
 > "hotfix became normal" anti-pattern and why the team's quarterly
 > review counts hotfix PRs by author.
 
-**Estimated time:** ~30 min read · ~60 min hands-on
-**Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md) — normal-flow CI you'll fast-path around · [Part 15 ch.07](./07-rollback-playbook.md) — rollback is the alternative when hotfix is wrong · [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) — runtime audit trail that backstops breakglass
+**Estimated time:** ~30 min read · ~60 min hands-on for steps 0 to 8, plus
+~15 min for the scripted kind lab in 8a to 8k
+**Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md) — normal-flow CI you'll fast-path around · [Part 15 ch.07](./07-rollback-playbook.md) — rollback is the alternative when hotfix is wrong · [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) — runtime audit trail that backstops breakglass · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the cluster-side grant is made of · [Part 05 ch.08](../05-security/08-audit-detection-and-incident-response.md): the API server audit log · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
+**Lab tier:** steps 0 to 8 describe AWS, GitHub and Vault and are
+illustrative: nothing in them ran. Steps 8a to 8k are tier A, a kind cluster
+that the script builds for itself (one node, Kubernetes v1.37.0), and run
+only against a cluster you own. The script is
+[`labs/15-09-breakglass.sh`](../examples/security-lab/labs/15-09-breakglass.sh)
+and the recording is
+[`evidence/15-09.txt`](../examples/security-lab/evidence/15-09.txt). It ran on
+a GitHub Actions runner (4 vCPU) with kind v0.33.0 and kubectl v1.37.2, in
+about 14 minutes: [run
+48711600316](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48711600316).
+The script refuses to start if the cluster `p15-09-audit` or a `p15-09-*`
+namespace already exists, because its cleanup deletes both. It waits ten
+minutes for the credentials to expire, because ten minutes is the shortest
+lifetime the API allows. Run 1 failed one check: the token was still accepted
+shortly after its `exp`, because the API server allows one minute of leeway.
+The script was changed to probe the token twice, and the recording is run 2,
+with 13 checks passed and 0 failed.
 
-**You'll know after this:** • configure a CI fast-path that keeps `scan` but skips the slow integration suite for P0 mitigation in 5-15 minutes · • design a breakglass IAM role with broad admin, a 1-hour session, and an audit trail it cannot switch off · • execute the post-incident cleanup checklist (rotate credentials, drift-check Terraform, review CloudTrail) within 24 hours · • write the hotfix postmortem within 48 hours and surface the root cause that needed the hotfix · • measure the "hotfix became normal" anti-pattern via quarterly hotfix-PR-by-author review
+**You'll know after this:** • configure a CI fast-path that keeps `scan` but skips the slow integration suite for P0 mitigation in 5-15 minutes · • design a breakglass IAM role with broad admin, a 1-hour session, and an audit trail it cannot switch off · • execute the post-incident cleanup checklist (rotate credentials, drift-check Terraform, review CloudTrail) within 24 hours · • write the hotfix postmortem within 48 hours and surface the root cause that needed the hotfix · • measure the "hotfix became normal" anti-pattern via quarterly hotfix-PR-by-author review · • grant a Kubernetes break-glass identity whose binding and credential both end, and show the use in the audit log
 
 <!-- tags: hotfix, incident-response, security, day-2, ci-cd -->
 
@@ -190,9 +208,9 @@ felt wrong.
 | Threat | Control in this chapter | Deeper |
 |---|---|---|
 | An emergency change skips review and checks, or reaches the cluster outside Git | The fast-path keeps lint, unit tests, the scan, and the build and signing from the merge commit. An admin merge is limited to the bypass list and posts to the audit channel; the named approver is a convention. The cleanup PR restores the dropped gates in Git | [Part 15 ch.01](01-pr-to-production-lifecycle.md) for Git as the only write path; [ch.02](02-application-cicd-pipelines.md) for the pipeline |
-| Standing admin: a role or binding that is always on | AWS: the breakglass role is reached only through a Vault login with MFA, for one hour. Kubernetes: `bookstore-platform-admin` is a standing grant; a time-limited one is not built | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) for RBAC; [Part 13 ch.04](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) for the Keycloak groups |
-| The session tampers with the audit trail, or its use goes unnoticed | An explicit Deny on CloudTrail management, Organizations and the audit and backup stores; IAM and EKS persistence denied; the 24-hour CloudTrail review. Gap: this guide ships no alert on assumption, so use is found by the review, not in real time | [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) for runtime audit |
-| Debt outlives the session: ghost identities, drifted resources, secrets it saw | The 24-hour cleanup: CloudTrail review, rotation, drift check. Session credentials expire by themselves | [Part 15 ch.05](05-production-secrets-vault-eso.md) for rotation; [Part 14 ch.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) for drift |
+| Standing admin: a role or binding that is always on | AWS: the breakglass role is reached only through a Vault login with MFA, for one hour. Kubernetes: `bookstore-platform-admin` is a standing grant, and a standing `cluster-admin` binding is the anti-pattern. A time-limited grant is built in [steps 8a to 8k](#break-glass-inside-the-cluster-a-grant-that-expires-kind): a Role-scoped binding plus a ten-minute token or certificate, removed by a sweep | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) for RBAC; [Part 13 ch.04](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) for the Keycloak groups |
+| The session tampers with the audit trail, or its use goes unnoticed | An explicit Deny on CloudTrail management, Organizations and the audit and backup stores; IAM and EKS persistence denied; the 24-hour CloudTrail review. Gap: this guide ships no alert on assumption, so use is found by the review, not in real time. In the cluster, the use is in the API server audit log (steps 8f and 8i), with the same gap: no alert on first use | [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) for runtime audit; [Part 05 ch.08](../05-security/08-audit-detection-and-incident-response.md) for the audit log |
+| Debt outlives the session: ghost identities, drifted resources, secrets it saw | The 24-hour cleanup: CloudTrail review, rotation, drift check. Session credentials expire by themselves. In the cluster, expiry leaves the RoleBinding behind, so the sweep in step 8j removes it | [Part 15 ch.05](05-production-secrets-vault-eso.md) for rotation; [Part 14 ch.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) for drift |
 
 ## Diagrams
 
@@ -271,12 +289,14 @@ flowchart LR
 We walk through a simulated P0 hotfix end-to-end: declaration, fix,
 fast-path CI, admin merge, Argo CD sync, verification, cleanup,
 postmortem. Then we exercise the breakglass role in a dev account.
-Assuming it in production is for real incidents, not drills.
+Assuming it in production is for real incidents, not drills. Steps 8a to 8k
+then build the counterpart inside Kubernetes, on a kind cluster.
 
-**None of these steps was run for this guide.** They need the
+**Steps 0 to 8 were not run for this guide.** They need the
 platform's GitHub, Argo CD, Vault and AWS accounts, which the guide does
 not provision. Treat the commands as reference and the output as
-illustrative. The upstream references are in Further reading.
+illustrative. Steps 8a to 8k were run, and their output is a recording. The
+upstream references are in Further reading.
 
 ### 0. Prerequisites: fast-path CI workflow, Vault AWS secrets engine, audit channel
 
@@ -548,6 +568,1157 @@ terraform -chdir=<TERRAFORM_DIR> plan -refresh-only \
 # Inspect for any unexpected changes.
 ```
 
+### Break-glass inside the cluster: a grant that expires (kind)
+
+The AWS role above ends by itself after one hour, and it never touches
+Kubernetes. The cluster is a separate system with its own permissions, and it
+has its own anti-pattern: **a standing cluster-admin binding**. That is a
+ClusterRoleBinding of `cluster-admin` to a person, a group or a ServiceAccount
+that stays after the incident. The role gives "super-user access to perform
+any action on any resource". In a ClusterRoleBinding that means full control
+of every namespace. In a RoleBinding it means full control of that one
+namespace, including the namespace itself
+([RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
+Kubernetes says administrators "should not use cluster-admin accounts except
+where specifically needed", that members of `system:masters` bypass RBAC and
+cannot be revoked by removing bindings, and that RBAC should be reviewed
+periodically for redundant entries
+([RBAC good
+practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)).
+This is the "Standing admin" row in
+[Threats and controls](#threats-and-controls).
+
+The steps below build the opposite. The identity holds nothing at rest: a
+ServiceAccount and a Role, with no binding. A grant is two things that both
+end. One is a RoleBinding that someone removes. The other is a credential
+that expires, in one of two forms: a ServiceAccount token from
+`kubectl create token --duration`, or a client certificate from a
+CertificateSigningRequest with `spec.expirationSeconds`. The cluster is a
+kind cluster that the script builds for itself, because the API server needs
+audit flags when it starts and a cluster made earlier cannot be changed to
+write an audit log. Steps 8a to 8k are the recording described in the Lab
+tier line at the top of the chapter.
+
+The lab found five things that the steps show and that a reader should know
+first:
+
+- Both credentials have a ten-minute floor. The API refuses a token for
+  `--duration=1m` (8d), and `expirationSeconds` has a minimum of 600 (8e).
+- A certificate asked for 600 seconds ran for 900, because the signer
+  backdates the start (8e). It stops working the moment its end passes (8h).
+- A token was still accepted 5 seconds after its `exp` and refused at 75
+  seconds. The API server allows a minute of leeway (8h). Expiry is not an
+  instant, so the binding is the control that acts at once (8g).
+- An expired credential leaves no name in the audit log: the entry is a 401
+  with no user, and it cannot say whether a token or a certificate expired
+  (8i).
+- The audit log records who asked for a token, never the token (8f). The
+  Kubernetes docs say that issued tokens are not recorded centrally, so one
+  token cannot be revoked before it expires ([managing service
+  accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)).
+  Removing the binding, or deleting the ServiceAccount, are the levers.
+
+The commands in 8a to 8k use these shell variables, which the script sets.
+`$WORK` is a private temporary directory that holds the manifests, the keys
+and the two kubeconfigs, and `$SA_KC` and `$CERT_KC` are the kubeconfigs the
+responder uses.
+
+```sh
+CLUSTER=p15-09-audit
+NS=p15-09-app
+CERT_USER=p15-09-alice
+CERT_GROUP=p15-09-breakglass
+SA_USER="system:serviceaccount:$NS:breakglass"
+AUDIT_NODE="$CLUSTER-control-plane"
+```
+
+### 8a. The cluster and the target
+
+The script writes a one-node kind cluster, `p15-09-audit`, whose API server
+runs with `--audit-policy-file` and `--audit-log-path`. The kind
+[auditing page](https://kind.sigs.k8s.io/docs/user/auditing/) shows how the
+flags, the mounts and the volumes fit together, and the policy is
+[audit-policy.yaml](../examples/security-lab/audit/audit-policy.yaml). The
+policy records secrets, ConfigMaps and token requests at the Metadata level,
+so no value reaches the log. It records changes to pods and to RBAC objects
+with their request body. Everything else is Metadata. The first two checks
+confirm the context and the audit flags in the API server's manifest.
+
+```sh
+kubectl config current-context
+```
+
+<!-- gate: output -->
+```text
+kind-p15-09-audit
+```
+
+```sh
+docker exec "$AUDIT_NODE" grep -n 'audit-' \
+  /etc/kubernetes/manifests/kube-apiserver.yaml | head -4
+```
+
+<!-- gate: output -->
+```text
+43:    - --audit-policy-file=/etc/kubernetes/policies/audit-policy.yaml
+44:    - --audit-log-path=/var/log/kubernetes/kube-apiserver-audit.log
+86:      name: audit-logs
+88:      name: audit-policies
+```
+
+The target is one Deployment, `search`, in a namespace labelled `restricted`
+for enforce, audit and warn. It carries the full workload baseline that
+[Part 01 ch.01](../01-core-workloads/01-pods.md) explains field by field.
+The image is busybox, pinned by digest, with the tag in a comment. The
+manifest sets UID and GID 65534 by number, so `runAsNonRoot` can be checked.
+Save it as `$WORK/app.yaml`.
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p15-09-app
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: search
+  namespace: p15-09-app
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search
+  namespace: p15-09-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: search
+  template:
+    metadata:
+      labels:
+        app: search
+    spec:
+      serviceAccountName: search
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # busybox:1.36
+          command: ["sh", "-c", "echo search up; sleep 86400"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+```
+
+```sh
+kubectl apply -f "$WORK/app.yaml"
+kubectl -n "$NS" rollout status deploy/search --timeout=180s
+```
+
+<!-- gate: output -->
+```text
+namespace/p15-09-app created
+serviceaccount/search created
+deployment.apps/search created
+Waiting for deployment "search" rollout to finish: 0 of 1 updated replicas are available...
+deployment "search" successfully rolled out
+```
+
+### 8b. Find the anti-pattern
+
+Before any emergency, list every binding to `cluster-admin`. Each line gives
+the binding kind, its name and its subjects. The query matches the role named
+`cluster-admin` only: a copy of its rules under another name has the same
+power and is not found, so read ClusterRoles with `*` rules too.
+
+```sh
+CA_QUERY='.items[] | select(.roleRef.name == "cluster-admin")
+  | .kind + " " + .metadata.name + " -> "
+  + ([.subjects[]? | .kind + ":" + .name] | join(","))'
+kubectl get clusterrolebindings,rolebindings -A -o json | jq -r "$CA_QUERY"
+```
+
+<!-- gate: output -->
+```text
+ClusterRoleBinding cluster-admin -> Group:system:masters
+ClusterRoleBinding kubeadm:cluster-admins -> Group:kubeadm:cluster-admins
+```
+
+A new kind cluster has two. The first is the default binding to
+`system:masters`, which the RBAC page names. The second is to
+`kubeadm:cluster-admins`, which the pages cited here do not name, so this
+recording is the only source for it; check your own cluster. Both are the
+cluster's own and the break-glass grant must leave this list unchanged. Run
+the query before an emergency, after it, and on a schedule. A line that
+appears during an incident and is still there afterwards is the anti-pattern
+growing back. Members of `system:masters` are not removed by deleting a
+binding, so a line for that group is a finding to explain, not to delete.
+
+### 8c. The identity at rest
+
+The break-glass identity is a ServiceAccount and a namespaced Role. The
+ServiceAccount mounts no token, so no pod in the namespace receives it by
+accident. The Role is a Role, not a ClusterRole,
+so a binding to it cannot reach another namespace. It covers what a responder
+needs for this app: restart or scale the Deployment, delete a stuck pod, read
+logs. It has no `secrets`, no `pods/exec`, no `create` on pods and no RBAC
+objects. These objects are not workloads, so the pod baseline does not apply
+to them. Save the file as `$WORK/identity.yaml`.
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: breakglass
+  namespace: p15-09-app
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: breakglass-search
+  namespace: p15-09-app
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+```
+
+```sh
+kubectl apply -f "$WORK/identity.yaml"
+kubectl -n "$NS" get rolebindings,clusterrolebindings -o name \
+  | grep -c breakglass
+```
+
+<!-- gate: output -->
+```text
+serviceaccount/breakglass created
+role.rbac.authorization.k8s.io/breakglass-search created
+0
+```
+
+The last line is the count of bindings that mention the identity: none, so it
+holds no authority yet.
+
+"Narrow enough" has a limit. The Role cannot read Secrets, but `patch` on
+Deployments lets its holder change what the pods run and mount, so the
+namespace's Secrets are within reach by that route. RBAC cannot restrict
+`patch` to some fields. The lab did not try it. Keep the break-glass Role to
+a namespace that holds nothing the responder should not see, and treat the
+use of `patch` as the thing the audit log must show.
+
+### 8d. The grant, with a token
+
+Start with a request that the API server refuses. A token lifetime under ten
+minutes is rejected. The `kubectl create token` reference says only that
+`--duration` is the requested lifetime and that the server may return a
+different one
+([reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/)).
+The floor is in the TokenRequest validation code, `MinTokenAgeSec = 10 * 60`
+([validation.go](https://raw.githubusercontent.com/kubernetes/kubernetes/master/pkg/apis/authentication/validation/validation.go)).
+This is a deliberate action: the request is meant to fail.
+
+```sh
+kubectl -n "$NS" create token breakglass --duration=1m
+```
+
+<!-- gate: output -->
+```text
+error: failed to create token: TokenRequest.authentication.k8s.io "" is invalid: spec.expirationSeconds: Invalid value: 60: may not specify a duration less than 10 minutes
+```
+
+The grant is a RoleBinding and a token. The binding carries three
+annotations: the incident, the approver and the time the grant ends. They are
+a record that shows in the audit log (8f) and that the sweep reads (8j).
+They enforce nothing by themselves. Save the file as
+`$WORK/binding-sa.yaml`, and put a time ten minutes ahead, in RFC 3339 UTC,
+where the placeholder is. The lab computes it with
+`date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%SZ`.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: breakglass-sa
+  namespace: p15-09-app
+  labels:
+    app.kubernetes.io/part-of: breakglass
+  annotations:
+    breakglass.example.invalid/incident: DRILL-001
+    breakglass.example.invalid/approver: alice
+    breakglass.example.invalid/expires: "<RFC 3339 UTC time, 10 minutes ahead>"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: breakglass-search
+subjects:
+  - kind: ServiceAccount
+    name: breakglass
+    namespace: p15-09-app
+```
+
+The commands apply the binding, request the token and put it in a kubeconfig
+that holds only the cluster address, its CA and this credential, never the
+admin certificate. The `--token` argument puts the token in the argument list
+of that one command, where another user of the same host can read it with
+`ps`. The lab runs on a single-user runner. On a shared host use the
+certificate form in 8e, whose arguments are file paths.
+
+```sh
+kubectl apply -f "$WORK/binding-sa.yaml"
+TOKEN=$(kubectl -n "$NS" create token breakglass --duration=10m)
+kubectl config set-credentials breakglass --token="$TOKEN" \
+  --kubeconfig "$SA_KC" >/dev/null
+kubectl config set-context breakglass --cluster="$CLUSTER" \
+  --user=breakglass --namespace="$NS" --kubeconfig "$SA_KC" >/dev/null
+kubectl config use-context breakglass --kubeconfig "$SA_KC"
+```
+
+<!-- gate: output -->
+```text
+rolebinding.rbac.authorization.k8s.io/breakglass-sa created
+Switched to context "breakglass".
+```
+
+The server may issue a different lifetime from the one asked for, so the lab
+reads the claims back. A service account token is a JWT. `jwt_claims` is a
+small shell function that decodes the middle part of `$TOKEN` and prints the
+claims, without printing the token. The script keeps the `exp` claim in
+`SA_EXP` for 8h.
+
+```sh
+jwt_claims() {
+  local p; p=$(printf '%s' "$TOKEN" | cut -d. -f2 | tr '_-' '/+')
+  while [ $(( ${#p} % 4 )) -ne 0 ]; do p="$p="; done
+  printf '%s' "$p" | base64 -d 2>/dev/null
+}
+SA_EXP=$(jwt_claims | jq -r .exp)
+jwt_claims | jq '{sub, lifetime_seconds: (.exp - .iat)}'
+```
+
+<!-- gate: output -->
+```text
+{
+  "sub": "system:serviceaccount:p15-09-app:breakglass",
+  "lifetime_seconds": 600
+}
+```
+
+What the token holds in the namespace is the four lines below. The filter
+drops the discovery rules every authenticated caller has and keeps the
+Role's.
+
+```sh
+kubectl --kubeconfig "$SA_KC" auth can-i --list -n "$NS" \
+  | grep -v -E 'selfsubject|clustertrustbundles|^Resources|^ *\[' \
+  | sed 's/  */ /g'
+```
+
+<!-- gate: output -->
+```text
+pods [] [] [get list watch delete]
+deployments.apps [] [] [get list watch patch]
+deployments.apps/scale [] [] [get update patch]
+pods/log [] [] [get]
+```
+
+The responder's work runs under the token: look at the pods, scale up,
+restart, wait for the rollout, read a log line. The pod names and the `AGE`
+column differ between runs.
+
+```sh
+kubectl --kubeconfig "$SA_KC" get pods
+kubectl --kubeconfig "$SA_KC" scale deploy/search --replicas=2
+kubectl --kubeconfig "$SA_KC" rollout restart deploy/search
+kubectl --kubeconfig "$SA_KC" rollout status deploy/search --timeout=180s
+kubectl --kubeconfig "$SA_KC" logs deploy/search --tail=1
+```
+
+<!-- gate: output -->
+```text
+NAME                      READY   STATUS    RESTARTS   AGE
+search-6c79f47468-xr7rw   1/1     Running   0          2s
+deployment.apps/search scaled
+deployment.apps/search restarted
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
+deployment "search" successfully rolled out
+Found 4 pods, using pod/search-6c79f47468-xr7rw
+search up
+```
+
+Each attempt below is a deliberate action, and each must fail: read Secrets,
+exec into a pod, and list pods in `kube-system`.
+
+```sh
+kubectl --kubeconfig "$SA_KC" get secrets
+kubectl --kubeconfig "$SA_KC" exec deploy/search -- id
+kubectl --kubeconfig "$SA_KC" -n kube-system get pods
+```
+
+<!-- gate: output -->
+```text
+Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
+error: unable to upgrade connection: pods "search-9f47c9d6f-5wn9k" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
+Error from server (Forbidden): pods is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "pods" in API group "" in the namespace "kube-system"
+```
+
+The last deliberate action tries to bind the token's identity to
+`cluster-admin`, which is what an attacker with this token would try next.
+It fails because creating a binding needs every permission in the referenced
+role at that scope, or the `bind` verb on the role, and the Role grants
+neither ([RBAC, privilege escalation
+prevention](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
+
+```sh
+kubectl --kubeconfig "$SA_KC" create clusterrolebinding bg-escalate \
+  --clusterrole=cluster-admin --serviceaccount="$NS:breakglass"
+```
+
+<!-- gate: output -->
+```text
+error: failed to create clusterrolebinding: clusterrolebindings.rbac.authorization.k8s.io is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "clusterrolebindings" in API group "rbac.authorization.k8s.io" at the cluster scope
+```
+
+The script also asserts what it just showed, and prints one line for each
+assertion that holds:
+
+<!-- gate: output -->
+```text
+check ok: the token can patch deployments in the namespace
+check ok: the token cannot read secrets
+check ok: the token cannot create bindings
+```
+
+### 8e. The certificate form
+
+The second form is a client certificate. The holder gets it from a
+CertificateSigningRequest, signed by the cluster's client signer. The
+certificate's subject carries the identity: `CN` is the user name and `O` is
+the group ([issue a certificate for an X.509
+client](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/)).
+No object exists for the user. The binding names the group, so any holder of
+a certificate with that `O` value is covered.
+
+```sh
+openssl genrsa -out "$WORK/$CERT_USER.key" 3072 2>/dev/null
+openssl req -new -key "$WORK/$CERT_USER.key" -out "$WORK/$CERT_USER.csr" \
+  -subj "/CN=$CERT_USER/O=$CERT_GROUP"
+openssl req -in "$WORK/$CERT_USER.csr" -noout -subject
+```
+
+<!-- gate: output -->
+```text
+subject=CN=p15-09-alice, O=p15-09-breakglass
+```
+
+The request names the signer `kubernetes.io/kube-apiserver-client`, which
+signs client certificates the API server honours, asks for
+`expirationSeconds: 600`, and lists the usage `client auth`. The minimum for
+`expirationSeconds` is 600, and the controller manager never approves this
+signer's requests by itself
+([CSR reference](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)).
+The CSR is cluster-scoped, so it sits in a block of its own. In the lab the
+`request` field holds the base64 of `$WORK/p15-09-alice.csr` on one line
+(`base64 < "$WORK/$CERT_USER.csr" | tr -d '\n'`). Save the file as
+`$WORK/csr.yaml`.
+
+```yaml
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata:
+  name: p15-09-alice
+spec:
+  request: "<base64 of the .csr file, on one line>"
+  signerName: kubernetes.io/kube-apiserver-client
+  expirationSeconds: 600
+  usages:
+    - client auth
+```
+
+```sh
+kubectl apply -f "$WORK/csr.yaml"
+kubectl get csr "$CERT_USER" \
+  -o jsonpath='{.spec.signerName} {.spec.expirationSeconds}{"\n"}'
+kubectl certificate approve "$CERT_USER"
+```
+
+<!-- gate: output -->
+```text
+certificatesigningrequest.certificates.k8s.io/p15-09-alice created
+kubernetes.io/kube-apiserver-client 600
+certificatesigningrequest.certificates.k8s.io/p15-09-alice approved
+```
+
+The approval is the human decision. In the lab the same account applies and
+approves the request; in a real drill the approver is a second person, and
+the approval shows in the audit log (8f). After approval the signer fills in
+the certificate, which the script saves to `$WORK/p15-09-alice.crt`.
+
+```sh
+kubectl get csr "$CERT_USER" --no-headers | awk '{print $1, $(NF-1), $NF}'
+openssl x509 -in "$WORK/$CERT_USER.crt" -noout -subject -issuer
+```
+
+<!-- gate: output -->
+```text
+p15-09-alice 10m Approved,Issued
+subject=O=p15-09-breakglass, CN=p15-09-alice
+issuer=CN=kubernetes
+```
+
+The script reads the certificate's `notBefore` and `notAfter` into
+`CERT_START` and `CERT_END`, in seconds (this uses GNU `date`).
+
+```sh
+CERT_START=$(date -d "$(openssl x509 -in "$WORK/$CERT_USER.crt" -noout \
+  -startdate | cut -d= -f2)" +%s)
+CERT_END=$(date -d "$(openssl x509 -in "$WORK/$CERT_USER.crt" -noout \
+  -enddate | cut -d= -f2)" +%s)
+echo "certificate lifetime: $((CERT_END - CERT_START)) seconds"
+```
+
+<!-- gate: output -->
+```text
+certificate lifetime: 900 seconds
+```
+
+The request said 600 and the certificate spans 900. The signer backdates
+`notBefore`, so the span is longer than the request. An earlier run of the
+lab saw the same span, and the certificate ended about ten minutes after it
+was issued. The usable time is the request, not the span. Measure both on
+your own cluster before you plan a drill around them.
+
+Next the kubeconfig. It embeds the certificate and the key, and its command
+line holds only paths. Before any binding exists, the certificate
+authenticates and has no authority, so the answer is a 403 with the user's
+name, not a 401.
+
+```sh
+kubectl config set-credentials "$CERT_USER" \
+  --client-certificate="$WORK/$CERT_USER.crt" \
+  --client-key="$WORK/$CERT_USER.key" --embed-certs=true \
+  --kubeconfig "$CERT_KC" >/dev/null
+kubectl config set-context breakglass --cluster="$CLUSTER" \
+  --user="$CERT_USER" --namespace="$NS" --kubeconfig "$CERT_KC" >/dev/null
+kubectl config use-context breakglass --kubeconfig "$CERT_KC" >/dev/null
+kubectl --kubeconfig "$CERT_KC" get pods
+```
+
+<!-- gate: output -->
+```text
+Error from server (Forbidden): pods is forbidden: User "p15-09-alice" cannot list resource "pods" in API group "" in the namespace "p15-09-app"
+```
+
+The group binding is the grant. It is the same RoleBinding as before with a
+Group subject, so `O` decides who it covers. Save the file as
+`$WORK/binding-group.yaml`, with the same expiry placeholder as in 8d.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: breakglass-group
+  namespace: p15-09-app
+  labels:
+    app.kubernetes.io/part-of: breakglass
+  annotations:
+    breakglass.example.invalid/incident: DRILL-001
+    breakglass.example.invalid/approver: alice
+    breakglass.example.invalid/expires: "<RFC 3339 UTC time, 10 minutes ahead>"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: breakglass-search
+subjects:
+  - kind: Group
+    name: p15-09-breakglass
+    apiGroup: rbac.authorization.k8s.io
+```
+
+With the binding in place the same certificate lists pods and scales the
+Deployment, and the attempt to read Secrets is refused (a deliberate
+action). The pod names and ages differ between runs.
+
+```sh
+kubectl apply -f "$WORK/binding-group.yaml"
+kubectl --kubeconfig "$CERT_KC" get pods
+kubectl --kubeconfig "$CERT_KC" scale deploy/search --replicas=1
+kubectl --kubeconfig "$CERT_KC" get secrets
+```
+
+<!-- gate: output -->
+```text
+rolebinding.rbac.authorization.k8s.io/breakglass-group created
+NAME                      READY   STATUS        RESTARTS   AGE
+search-6c79f47468-9n7xm   1/1     Terminating   0          3s
+search-6c79f47468-xr7rw   1/1     Terminating   0          5s
+search-9f47c9d6f-5wn9k    1/1     Running       0          3s
+search-9f47c9d6f-vp7qv    1/1     Running       0          2s
+deployment.apps/search scaled
+Error from server (Forbidden): secrets is forbidden: User "p15-09-alice" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
+```
+
+<!-- gate: output -->
+```text
+check ok: the certificate holder can patch deployments through the group
+```
+
+Pick the form by who must be named. A token belongs to a ServiceAccount, so
+every responder who uses it appears in the audit log as the same
+`system:serviceaccount:` user (8f). Use it from a script or a bastion that
+should hold one shared identity. A certificate carries a person in `CN`, so
+the log names the person. Use it when the audit trail must say who acted.
+
+### 8f. Where the use shows up
+
+The use shows up in the API server's audit log, which the kind lab reads from
+the node. Each entry has the user and the user's groups, the verb, the
+resource and name, the response code, and annotations that the authorization
+step adds, among them the decision and the reason
+([Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) and
+the [audit event
+fields](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/)).
+The script copies the log out of the node with the command below, and the
+`jq` filters read the copy.
+
+```sh
+docker exec "$AUDIT_NODE" cat /var/log/kubernetes/kube-apiserver-audit.log \
+  > "$WORK/audit.log"
+```
+
+The first query lists the two identities with their groups. The
+ServiceAccount carries its namespace's group. The certificate user carries
+the group from the certificate's `O`.
+
+```sh
+jq -r 'select(.user.username == "system:serviceaccount:p15-09-app:breakglass"
+  or .user.username == "p15-09-alice")
+  | .user.username + " | " + (.user.groups | join(","))' \
+  "$WORK/audit.log" | sort -u
+```
+
+<!-- gate: output -->
+```text
+p15-09-alice | p15-09-breakglass,system:authenticated
+system:serviceaccount:p15-09-app:breakglass | system:serviceaccounts,system:serviceaccounts:p15-09-app,system:authenticated
+```
+
+Next, every event for each identity, in order, as verb, resource, name, code
+and decision. `EV` is the filter that prints that line:
+
+```sh
+EV='select(.objectRef != null) | [.verb,
+  ((.objectRef.resource // "-")
+   + (if .objectRef.subresource then "/" + .objectRef.subresource else "" end)),
+  (.objectRef.name // "-"), (.responseStatus.code | tostring),
+  (.annotations["authorization.k8s.io/decision"] // "-")] | join(" ")'
+jq -r "select(.user.username == \"$SA_USER\") | $EV" "$WORK/audit.log" | uniq
+```
+
+<!-- gate: output -->
+```text
+create selfsubjectrulesreviews - 201 allow
+list pods - 200 allow
+get deployments search 200 allow
+patch deployments/scale search 200 allow
+get deployments search 200 allow
+patch deployments search 200 allow
+get deployments search 200 allow
+watch deployments search 200 allow
+get deployments search 200 allow
+list pods - 200 allow
+get pods/log search-6c79f47468-xr7rw 200 allow
+list secrets - 403 forbid
+get deployments search 200 allow
+list pods - 200 allow
+get pods/exec search-9f47c9d6f-5wn9k 403 forbid
+create pods/exec search-9f47c9d6f-5wn9k 403 forbid
+list pods - 403 forbid
+create clusterrolebindings - 403 forbid
+create selfsubjectaccessreviews - 201 allow
+```
+
+Every step of 8d is there, and so are the refusals: `forbid` for the Secrets
+read, the exec and the binding attempt. The same for the certificate user:
+
+```sh
+jq -r "select(.user.username == \"$CERT_USER\") | $EV" "$WORK/audit.log" | uniq
+```
+
+<!-- gate: output -->
+```text
+list pods - 403 forbid
+list pods - 200 allow
+get deployments search 200 allow
+patch deployments/scale search 200 allow
+list secrets - 403 forbid
+create selfsubjectaccessreviews - 201 allow
+```
+
+The `authorization.k8s.io/reason` annotation names the binding that allowed a
+call, so the log says which grant was used:
+
+```sh
+jq -r 'select(.user.username == "system:serviceaccount:p15-09-app:breakglass"
+  and .responseStatus.code == 200 and .verb == "patch")
+  | .annotations["authorization.k8s.io/reason"]' "$WORK/audit.log" | sort -u
+```
+
+<!-- gate: output -->
+```text
+RBAC: allowed by RoleBinding "breakglass-sa/p15-09-app" of Role "breakglass-search" to ServiceAccount "breakglass/p15-09-app"
+```
+
+The grant itself is in the log. The policy records RBAC changes with their
+request body, so the expiry annotation is in the entry for each binding
+create. The creator is `kubernetes-admin`, the cluster admin account the
+script used. The `sed` replaces the time with a placeholder because it
+varies between runs.
+
+```sh
+jq -r 'select(.objectRef.namespace == "p15-09-app"
+  and .objectRef.resource == "rolebindings" and .verb == "create")
+  | .user.username + " created " + .objectRef.name + ", expires "
+  + .requestObject.metadata.annotations["breakglass.example.invalid/expires"]' \
+  "$WORK/audit.log" | sed -E 's/expires [0-9TZ:-]+$/expires <time>/'
+```
+
+<!-- gate: output -->
+```text
+kubernetes-admin created breakglass-sa, expires <time>
+kubernetes-admin created breakglass-group, expires <time>
+```
+
+The two token requests are in the log too. The one-minute request got 422
+and the ten-minute request got 201. Token requests are recorded at the
+Metadata level, so the entry shows who asked and the result, and has no
+request body.
+
+```sh
+jq -r 'select(.objectRef.resource == "serviceaccounts"
+  and .objectRef.subresource == "token" and .verb == "create"
+  and .objectRef.name == "breakglass")
+  | .user.username + " requested a token for " + .objectRef.name
+  + ", code " + (.responseStatus.code | tostring)
+  + ", has a request body: " + (.requestObject != null | tostring)' \
+  "$WORK/audit.log"
+```
+
+<!-- gate: output -->
+```text
+kubernetes-admin requested a token for breakglass, code 422, has a request body: false
+kubernetes-admin requested a token for breakglass, code 201, has a request body: false
+```
+
+The certificate's path through the cluster is in the CSR events: the create,
+the approval by the approver, and the controller's `update .../status` that
+issues the certificate.
+
+```sh
+jq -r 'select(.objectRef.name == "p15-09-alice"
+  and .objectRef.resource == "certificatesigningrequests")
+  | .user.username + " " + .verb + " " + .objectRef.name
+  + (if .objectRef.subresource then "/" + .objectRef.subresource else "" end)' \
+  "$WORK/audit.log" | uniq
+```
+
+<!-- gate: output -->
+```text
+kubernetes-admin get p15-09-alice
+kubernetes-admin create p15-09-alice
+kubernetes-admin get p15-09-alice
+kubernetes-admin update p15-09-alice/approval
+system:serviceaccount:kube-system:certificate-controller update p15-09-alice/status
+kubernetes-admin get p15-09-alice
+```
+
+Last, the token's value is searched for in the log. It must not be there.
+
+```sh
+echo "the token appears in the audit log $(grep -cF "$TOKEN" "$WORK/audit.log") times"
+```
+
+<!-- gate: output -->
+```text
+the token appears in the audit log 0 times
+```
+
+<!-- gate: output -->
+```text
+check ok: the audit log names the break-glass ServiceAccount
+check ok: the audit log names the certificate user
+check ok: the audit log holds no copy of the token
+```
+
+The gap is the alert. The kind lab reads the log by hand after the fact,
+which is what the AWS side does with CloudTrail in step 8. A real cluster
+should ship the same events to a log system and alert on the first request by
+the break-glass identity. [Part 05
+ch.08](../05-security/08-audit-detection-and-incident-response.md) builds the
+detection side, and [Part 14
+ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md)
+covers runtime defense on EKS. On EKS the audit log does not exist until you
+turn it on: the control plane's `audit` log type is off by default, and it
+goes to CloudWatch Logs once enabled ([EKS control plane
+logs](https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html)).
+This guide ships no alert rule, and the lab does not run on EKS.
+
+### 8g. Remove a binding while the credential lives
+
+Deleting a binding removes what it allows, at once, even when the credential
+is still valid. Here the group binding goes while the certificate has not
+reached its end. `openssl x509 -checkend 0` asks whether the certificate has
+expired now, and the answer is that it will not expire. The API server still
+refuses the certificate, because its group now grants nothing. The token has
+its own binding, which is intact, so it still works.
+
+```sh
+kubectl -n "$NS" delete rolebinding breakglass-group
+kubectl --kubeconfig "$CERT_KC" get pods
+kubectl --kubeconfig "$CERT_KC" auth can-i patch deployments
+openssl x509 -in "$WORK/$CERT_USER.crt" -noout -checkend 0
+kubectl --kubeconfig "$SA_KC" get pods
+```
+
+<!-- gate: output -->
+```text
+rolebinding.rbac.authorization.k8s.io "breakglass-group" deleted from p15-09-app namespace
+Error from server (Forbidden): pods is forbidden: User "p15-09-alice" cannot list resource "pods" in API group "" in the namespace "p15-09-app"
+no
+Certificate will not expire
+NAME                      READY   STATUS        RESTARTS   AGE
+search-6c79f47468-9n7xm   1/1     Terminating   0          4s
+search-6c79f47468-xr7rw   1/1     Terminating   0          6s
+search-9f47c9d6f-5wn9k    1/1     Terminating   0          4s
+search-9f47c9d6f-vp7qv    1/1     Running       0          3s
+```
+
+<!-- gate: output -->
+```text
+check ok: with its binding gone the live certificate is refused
+check ok: the token, whose binding is intact, still works
+```
+
+Authority ends with the binding, on the next request. The credential's
+expiry is the backstop, not the control. For a certificate, removing the
+binding is the only way to stop it before its end. For a token, the docs say
+individual tokens cannot be revoked, and that deleting and re-creating the
+ServiceAccount invalidates every token made for it. The lab did not probe a
+token after its binding was removed, and it did not delete the
+ServiceAccount, so both are cited, not run.
+
+### 8h. Expiry, proved
+
+The script waits for both credentials to pass their end with their bindings
+still in place, then probes each one. The first run of this lab failed here:
+the token was still accepted shortly after its `exp`. The API server
+validates the token's time claims with a library whose default leeway is one
+minute, and it rejects an expiry only when the time minus the leeway is past
+it ([claims.go](https://raw.githubusercontent.com/kubernetes/kubernetes/master/pkg/serviceaccount/claims.go),
+[go-jose](https://raw.githubusercontent.com/go-jose/go-jose/main/jwt/validation.go)).
+So the script now probes twice: just after the end, and when the token is 75
+seconds past its `exp`. The group binding went in 8g, so one binding
+remains:
+
+```sh
+kubectl -n "$NS" get rolebindings \
+  -l app.kubernetes.io/part-of=breakglass -o name
+```
+
+<!-- gate: output -->
+```text
+rolebinding.rbac.authorization.k8s.io/breakglass-sa
+```
+
+First probe, a few seconds after both ends. This is a deliberate action: both
+credentials are used after they expired. The "seconds ago" values vary
+between runs.
+
+```sh
+echo "the certificate expired $(( $(date +%s) - CERT_END )) seconds ago, the token's exp passed $(( $(date +%s) - SA_EXP )) seconds ago"
+kubectl --kubeconfig "$CERT_KC" get pods
+openssl x509 -in "$WORK/$CERT_USER.crt" -noout -checkend 0
+kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
+```
+
+<!-- gate: output -->
+```text
+the certificate expired 3 seconds ago, the token's exp passed 5 seconds ago
+error: You must be logged in to the server (Unauthorized)
+Certificate will expire
+yes
+```
+
+The certificate is refused 3 seconds after its end, though nothing was
+removed. The token, 5 seconds past its `exp`, still answers `yes`.
+
+<!-- gate: output -->
+```text
+check ok: the expired certificate is refused although its binding existed
+```
+
+The second probe waits until the token is 75 seconds past its `exp`:
+
+```sh
+echo "the token's exp passed $(( $(date +%s) - SA_EXP )) seconds ago"
+kubectl --kubeconfig "$SA_KC" get pods
+kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
+kubectl -n "$NS" get rolebindings \
+  -l app.kubernetes.io/part-of=breakglass -o name
+```
+
+<!-- gate: output -->
+```text
+the token's exp passed 75 seconds ago
+error: You must be logged in to the server (Unauthorized)
+error: You must be logged in to the server (Unauthorized)
+rolebinding.rbac.authorization.k8s.io/breakglass-sa
+```
+
+<!-- gate: output -->
+```text
+check ok: the expired token is refused although its binding exists
+```
+
+Both credentials are dead and the binding is still listed. Expiry ends the
+credential and leaves the binding, which attaches to the ServiceAccount's
+name. RBAC matches subjects by kind, name and namespace, so the next token
+minted for that name by anyone who may create tokens is live authority again,
+until the binding is gone. The lab did not mint a second token to show it.
+The sweep in 8j removes the binding.
+
+Two consequences follow. Size the lifetime for the work, ten minutes for a
+quick fix or an hour for a long one, and never "just in case". And do not
+treat `exp` as an instant: a token works for up to a minute past it.
+
+### 8i. What the log holds for failures
+
+A request whose credential fails is rejected before it has a user, so its
+audit entry has no user name. The 401s below show `user=(none)`. A request
+that authenticates and then fails authorization carries the user's name, so
+the 403s say who tried. Every entry here came from `kubectl/v1.37.2`.
+
+```sh
+jq -r 'select(.responseStatus.code == 401)
+  | "401 " + .verb + " " + (.requestURI | split("?")[0])
+  + " user=" + (.user.username // "(none)")
+  + " agent=" + (.userAgent | split(" ")[0])' "$WORK/audit.log" \
+  | sort | uniq -c
+```
+
+<!-- gate: output -->
+```text
+      1 401 create /apis/authorization.k8s.io/v1/selfsubjectaccessreviews user=(none) agent=kubectl/v1.37.2
+      1 401 get /apis/apps/v1 user=(none) agent=kubectl/v1.37.2
+      4 401 list /api/v1/namespaces/p15-09-app/pods user=(none) agent=kubectl/v1.37.2
+```
+
+These six entries are the probes of 8h. Nothing in them says whether a token
+or a certificate had expired, or whose it was. The 403s, in contrast, name
+the user and the verb:
+
+```sh
+jq -r 'select(.responseStatus.code == 403
+  and (.user.username == "p15-09-alice"
+  or .user.username == "system:serviceaccount:p15-09-app:breakglass"))
+  | .user.username + " " + .verb + " " + (.requestURI | split("?")[0])
+  + " " + .annotations["authorization.k8s.io/decision"]' "$WORK/audit.log" \
+  | sort | uniq -c
+```
+
+<!-- gate: output -->
+```text
+      2 p15-09-alice list /api/v1/namespaces/p15-09-app/pods forbid
+      1 p15-09-alice list /api/v1/namespaces/p15-09-app/secrets forbid
+      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      1 system:serviceaccount:p15-09-app:breakglass create /apis/rbac.authorization.k8s.io/v1/clusterrolebindings forbid
+      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/kube-system/pods forbid
+      1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/p15-09-app/secrets forbid
+```
+
+So misuse inside the Role shows by name, and misuse after expiry shows as
+401s from an unnamed client. An alert on the break-glass name never fires for
+the second case. Alert on bursts of 401s instead, keyed on the fields the
+entry does keep, the user agent and the source address. The audit event has
+a `sourceIPs` field, which the lab did not print.
+
+### 8j. The sweep, and the query again
+
+The sweep deletes each break-glass RoleBinding whose expiry annotation has
+passed. It selects only objects with the label
+`app.kubernetes.io/part-of=breakglass`, so it cannot touch anything else.
+Run it by hand in the 24-hour cleanup, or from a scheduled job whose own
+Role may only list and delete RoleBindings; the lab runs it by hand and
+does not build a controller. The loop deletes in `$NS`, which is enough for
+one namespace. For more, print each binding's namespace as well.
+
+```sh
+export EXPIRES_KEY=breakglass.example.invalid/expires
+SWEEP='.items[]
+  | select((.metadata.annotations[env.EXPIRES_KEY] // empty | fromdate) < now)
+  | .metadata.name'
+for b in $(kubectl get rolebindings -A -l app.kubernetes.io/part-of=breakglass \
+    -o json | jq -r "$SWEEP"); do
+  kubectl -n "$NS" delete rolebinding "$b"
+done
+```
+
+<!-- gate: output -->
+```text
+rolebinding.rbac.authorization.k8s.io "breakglass-sa" deleted from p15-09-app namespace
+```
+
+```sh
+kubectl -n "$NS" get rolebindings -o name | wc -l
+```
+
+<!-- gate: output -->
+```text
+0
+```
+
+The CSR is next. The cluster's garbage collector deletes an approved request
+an hour after its last state change, and every request once its certificate
+has expired ([CSR
+reference](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)),
+so removing it earlier is tidiness, not a control.
+
+```sh
+kubectl delete csr "$CERT_USER"
+```
+
+<!-- gate: output -->
+```text
+certificatesigningrequest.certificates.k8s.io "p15-09-alice" deleted
+```
+
+Last, the query from 8b again. The list must equal the one from before the
+emergency.
+
+```sh
+kubectl get clusterrolebindings,rolebindings -A -o json | jq -r "$CA_QUERY"
+```
+
+<!-- gate: output -->
+```text
+ClusterRoleBinding cluster-admin -> Group:system:masters
+ClusterRoleBinding kubeadm:cluster-admins -> Group:kubeadm:cluster-admins
+```
+
+<!-- gate: output -->
+```text
+check ok: no break-glass binding is left
+check ok: the cluster-admin bindings are the ones the cluster started with
+```
+
+The cleanup checklist in the repository,
+`examples/bookstore-platform/hotfix/cleanup-after-breakglass.md`, covers the
+AWS side. This extension does not change it. Adding the sweep and the 8b query
+to it is a follow-up.
+
+### 8k. Teardown
+
+The lab deletes its namespace and then the kind cluster.
+
+```sh
+kubectl delete ns "$NS" --wait=true
+```
+
+<!-- gate: output -->
+```text
+namespace "p15-09-app" deleted
+```
+
+```sh
+kubectl get ns --no-headers | grep -c '^p15-09-'
+```
+
+<!-- gate: output -->
+```text
+0
+```
+
+```sh
+kind delete cluster --name "$CLUSTER"
+```
+
+<!-- gate: output -->
+```text
+Deleting cluster "p15-09-audit" ...
+Deleted nodes: ["p15-09-audit-control-plane"]
+```
+
+The script exited 0 with 13 checks passed and 0 failed.
+
+### Cited, not run (steps 8a to 8k)
+
+The lab did not run the items below. Each names the source the chapter relies
+on.
+
+- **Revoking a token by deleting the ServiceAccount.** The docs say that
+  re-creating the ServiceAccount changes its UID and invalidates its tokens,
+  and that there is no central record of issued tokens. See [managing service
+  accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+- **A token refused after its binding is removed.** 8g shows this for the
+  certificate only. The binding mechanism is the same ([RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
+- **A second token minted for the ServiceAccount after expiry.** It follows
+  from how a binding names its subject, and was not tried.
+- **Reading Secrets by patching a Deployment.** Reasoned from the Role in 8c,
+  not tried.
+- **Members of `system:masters`.** They bypass RBAC and cannot be revoked by
+  removing bindings. See [RBAC good
+  practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+  The lab did not create one.
+- **The audit log on EKS.** The lab ran on kind only. The `audit` log type is
+  off by default and is enabled per cluster. See [EKS control plane
+  logs](https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html).
+- **A scheduled sweep and an alert on first use.** The lab ran the sweep by
+  hand and wrote no alert.
+- **Whether the signer backdates `notBefore` in every Kubernetes version.**
+  The docs do not say. 900 seconds is what the lab measured on v1.37.0,
+  in two runs.
+
 ## How it works under the hood
 
 **The fast-path workflow.** It is a separate file with only the fast
@@ -736,18 +1907,36 @@ the team gets the time + tooling to fix the gap.
 > mentorship is the discipline transfer — "rollback first; hotfix
 > only when rollback won't work".
 
+> **In production:** a standing `cluster-admin` binding is the anti-pattern.
+> It never expires, nobody notices it, and the audit log cannot tell an
+> emergency from routine use, because the same user appears in both. Find
+> them with the query in step 8b on a schedule, and treat each line it prints
+> as a finding until someone names the reason. Members of `system:masters`
+> cannot be revoked by removing bindings, so a review of bindings does not
+> reach them ([RBAC good
+> practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)).
+
+> **In production:** the API server refuses a token or a certificate request
+> for less than ten minutes, so a break-glass credential cannot be cut to one
+> minute at request time. Expiry is also not exact: a token works for up to a
+> minute past its `exp` (step 8h). The realistic window is about eleven
+> minutes for a token and ten for a certificate, so size a drill for that.
+> When access must stop earlier, remove the binding (step 8g).
+
 > **In production we did not build:** a formal change-management
 > board (CAB). GitHub PR review serves as the change-management record;
 > ITIL-style CABs layer on top for HIPAA or PCI-DSS shops. Also not
 > built: auto-revert on hotfix metric regression through an Argo Rollouts
 > AnalysisRun (per-hotfix manual checks are fine at low volume, but
 > high-frequency shops should invest here); sealed audit-log replication
-> to a separate AWS Organizations account; and a time-limited Kubernetes
-> break-glass grant through TokenRequest
-> ([Part 05 ch.01](../05-security/01-authn-authz-rbac.md)). The
+> to a separate AWS Organizations account; a scheduled sweep of expired
+> break-glass bindings; and an alert on the first use of the in-cluster
+> break-glass identity (the lab reads the audit log by hand). The
 > `bookstore-platform-admin` ClusterRole in the platform-base example is
 > a standing grant: whoever is bound to it holds it until the binding is
-> removed. Its gate is membership of the Keycloak group that maps to it
+> removed. The break-glass grant in steps 8a to 8k is the alternative to
+> widening it, so do not bind it to `cluster-admin` for an incident. Its gate
+> is membership of the Keycloak group that maps to it
 > ([Part 13 ch.04](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md)).
 > Full session recording is not built; the Slack thread and CloudTrail
 > stand in for it.
@@ -795,6 +1984,26 @@ vault read aws/sts/breakglass-emergency role_session_name=<HANDLE>  # MFA login 
 # ... do the work; keep a side-channel log in Slack thread
 # After: cleanup-after-breakglass.md (24h);
 #        postmortem includes breakglass sections.
+```
+
+The grant inside the cluster (steps 8a to 8k) has a Role in one namespace, a
+binding with an expiry annotation, and a credential that ends. The
+certificate form is shown because only file paths reach the command line. The
+token form is in step 8d.
+
+```sh
+# BREAKGLASS IN THE CLUSTER (kind or any cluster; Role in one namespace)
+kubectl -n <NS> apply -f breakglass-binding.yaml   # has an expires annotation
+kubectl certificate approve <CSR>                  # expirationSeconds >= 600
+kubectl config set-credentials <USER> --client-certificate=<CRT> \
+  --client-key=<KEY> --embed-certs=true --kubeconfig <KUBECONFIG>
+# A token works for up to a minute past its exp; a certificate stops at its end.
+
+# AFTER: remove the binding, do not wait for expiry
+kubectl -n <NS> delete rolebinding <BINDING>
+
+# SWEEP expired bindings, and CHECK nobody holds a standing cluster-admin
+kubectl get clusterrolebindings,rolebindings -A -o json | jq -r "$CA_QUERY"
 ```
 
 The full procedure lives in `examples/bookstore-platform/hotfix/
@@ -888,6 +2097,38 @@ post-breakglass cleanup checklist is in
 
    </details>
 
+6. **An engineer says the break-glass token expires in ten minutes, so there
+   is no need to remove the RoleBinding afterwards. What is wrong?**
+   <details><summary>Show answer</summary>
+
+   Expiry is a clock, and a clock is the wrong control when access must stop
+   now. Step 8g shows it: the certificate had not reached its end, and it
+   was refused as soon as its group binding was deleted. A token works for
+   up to a minute past its `exp` (step 8h), and the docs say a single token
+   cannot be revoked, so the binding is the lever that acts at once. A
+   binding left behind also stays attached to the ServiceAccount's name, and
+   RBAC matches subjects by name. The next token minted for that name by
+   anyone who can create tokens is live authority again. That is how a
+   break-glass grant turns into a standing one. The lab did not mint the
+   second token; this part follows from the binding's subject.
+
+   </details>
+
+7. **After the window, an old token and an old certificate are both used. What
+   does the audit log show for each?**
+   <details><summary>Show answer</summary>
+
+   The same thing for both: a 401 with `user=(none)` and the client's user
+   agent (step 8i). The API server rejects an expired credential before the
+   request has a user, so the entry names no one and cannot say whether a
+   token or a certificate expired. A 403 does name the user, but an expired
+   credential never reaches authorization. So a reviewer finds the misuse by
+   the pattern of 401s in time, from the user agent and source address, not
+   by the break-glass name. The log also holds no copy of the token: a
+   search for its value found 0 matches.
+
+   </details>
+
 ## Further reading
 
 - **[Google SRE Book ch.8 — "Release Engineering"](https://sre.google/sre-book/release-engineering/)** —
@@ -922,3 +2163,45 @@ post-breakglass cleanup checklist is in
   how a push starts a refresh sooner than the timer.
 - **[Sigstore, transparency log](https://docs.sigstore.dev/logging/overview/)**:
   what Rekor records for a signature.
+- **[Kubernetes: kubectl create
+  token](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/)**:
+  the `--duration` flag, and that the server may return a different lifetime.
+- **[Kubernetes: TokenRequest
+  validation](https://raw.githubusercontent.com/kubernetes/kubernetes/master/pkg/apis/authentication/validation/validation.go)**:
+  the source of the ten-minute minimum, as a code reference.
+- **[Kubernetes: managing service
+  accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)**:
+  short-lived tokens, no central record of them, and revoking by re-creating
+  the ServiceAccount.
+- **[Kubernetes: certificate signing
+  requests](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)**:
+  `expirationSeconds`, its minimum of 600, the client signer, and when
+  requests are garbage-collected.
+- **[Kubernetes: issue a certificate for an X.509
+  client](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/)**:
+  `CN` as the user and `O` as the group.
+- **[Kubernetes: using RBAC
+  authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)**:
+  roles, bindings, the `cluster-admin` role and escalation prevention.
+- **[Kubernetes: RBAC good
+  practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)**:
+  avoiding `cluster-admin`, and `system:masters`.
+- **[Kubernetes: kubectl auth
+  can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)**:
+  `--list`, as step 8d uses it.
+- **[Kubernetes: auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)**:
+  audit levels, stages and the policy file.
+- **[Kubernetes: audit event
+  fields](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/)**:
+  the user, the annotations and the request body in each entry.
+- **[kind: auditing](https://kind.sigs.k8s.io/docs/user/auditing/)**: turning
+  on the API server audit log in a kind cluster.
+- **[Amazon EKS: control plane
+  logs](https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html)**:
+  the `audit` log type is off by default on EKS.
+- **[Kubernetes: service account token
+  claims](https://raw.githubusercontent.com/kubernetes/kubernetes/master/pkg/serviceaccount/claims.go)**
+  and **[go-jose: claim
+  validation](https://raw.githubusercontent.com/go-jose/go-jose/main/jwt/validation.go)**:
+  the code behind the one-minute leeway on a token's `exp`, as code
+  references.
