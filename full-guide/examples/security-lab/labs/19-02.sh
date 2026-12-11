@@ -44,11 +44,12 @@ CG=/sys/fs/cgroup
 work=$(mktemp -d) && cd "$work" || exit 1
 ORIG_CPUS=""
 SAMPLER=""
+CREATED=""
 
 cleanup() {
   [ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null
   [ -n "$ORIG_CPUS" ] && docker update --cpuset-cpus="$ORIG_CPUS" "$NODE" >/dev/null 2>&1
-  kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
+  [ -n "$CREATED" ] && kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
   cd / && rm -rf "$work"
 }
 trap cleanup EXIT
@@ -93,9 +94,10 @@ nodes:
               readOnly: true
               pathType: DirectoryOrCreate
 YAML
+CREATED=1 # from here the cluster is this script's, and cleanup deletes it
 kind create cluster --config kind.yaml --wait 300s >/dev/null 2>kind.err || { cat kind.err; echo "kind did not create $CLUSTER" >&2; exit 1; }
 ctx=$(kubectl config current-context)
-case "$ctx" in kind-*) ;; *) echo "refusing: context $ctx does not start with kind-" >&2; exit 2 ;; esac
+[ "$ctx" = "kind-$CLUSTER" ] || { echo "refusing: context $ctx" >&2; exit 2; }
 echo "context: ${ctx/$CLUSTER/<cluster>}"
 kubectl wait --for=condition=Ready "node/$NODE" --timeout=180s
 echo
@@ -371,7 +373,7 @@ run <<'CMD'
 kubectl apply -f psi-reader.yaml
 CMD
 run <<'CMD'
-for r in nodes/metrics nodes/stats nodes/proxy; do echo "$r: $(kubectl auth can-i get $r --as=system:serviceaccount:$NS:psi-reader)"; done
+for r in metrics stats proxy; do echo "nodes/$r: $(kubectl auth can-i get nodes --subresource=$r --as=system:serviceaccount:$NS:psi-reader)"; done
 CMD
 # The kubelet checks each request itself, so the lab calls its port from inside the node.
 run <<'CMD'
@@ -384,7 +386,7 @@ run <<'CMD'
 kubectl apply -f memfill-default.yaml && kubectl -n $NS wait --for=condition=Ready pod/memfill-default --timeout=120s
 CMD
 run <<'CMD'
-docker exec "$NODE" sh -c "cd $(cgdir memfill-default) && grep -H . memory.high memory.low memory.min memory.max memory.swap.max"; grep -i "^swap" /proc/meminfo
+docker exec "$NODE" sh -c "cd $(cgdir memfill-default) && grep -H . memory.high memory.low memory.min memory.max memory.swap.max"; docker exec "$NODE" grep -i '^swap' /proc/meminfo
 CMD
 # Fill the memory-backed emptyDir to 54 MiB: inside the 64 MiB limit, above 48 MiB.
 fill() { # pod
