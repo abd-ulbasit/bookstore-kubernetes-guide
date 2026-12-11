@@ -27,7 +27,7 @@ carries.
 **You'll know after this:**
 
 - say which OWASP LLM Top 10 items a platform team owns, and which belong to
-  the application and to 12.10 <!-- link-later: 12.10 -->
+  the application and to [12.10](10-securing-agents-and-mcp-servers.md)
 - scan a model file, and say what a scanner that passes a file does not prove
 - convert a pickle checkpoint to safetensors, and say why that removes the code
   path instead of detecting it
@@ -48,7 +48,7 @@ carries.
 recommender. It marked LLM01, LLM05, LLM07 and LLM08 as "Not present". Those
 rows were about the recommender, not about this service. This chapter serves a
 real LLM, so every item in the OWASP list gets a status here: run in the lab,
-cited to a source, or owned by 12.10 <!-- link-later: 12.10 -->.
+cited to a source, or owned by [12.10](10-securing-agents-and-mcp-servers.md).
 
 The earlier chapters left two controls open. The
 [12.06](06-model-serving-and-inference.md) chapter says the load-time digest
@@ -140,20 +140,19 @@ this chapter runs, and the last column says where the topic goes deeper.
 The OWASP Top 10 for LLM Applications 2025 lists ten risks. The table gives
 each one a row. The second column says where this service meets the risk. The
 third says which control covers it and where it runs. The last column is the
-status: run in the lab with its step, cited to a source, or owned by 12.10
-<!-- link-later: 12.10 -->.
+status: run in the lab with its step, cited to a source, or owned by [12.10](10-securing-agents-and-mcp-servers.md).
 A status of "run" means the lab showed the control working. It does not mean
 the risk is gone.
 
 | Item | Where this service meets it | Control and where it runs | Status |
 |---|---|---|---|
-| LLM01 Prompt Injection | Text sent to the model, and text it returns, is untrusted input to anything that reads it | No platform control. The 4k body cap in step 18 bounds cost (LLM10), not injection. The application decides what the text may do. | Owned by 12.10 <!-- link-later: 12.10 --> |
+| LLM01 Prompt Injection | Text sent to the model, and text it returns, is untrusted input to anything that reads it | No platform control. The 4k body cap in step 18 bounds cost (LLM10), not injection. The application decides what the text may do. | Owned by [12.10](10-securing-agents-and-mcp-servers.md) |
 | LLM02 Sensitive Information Disclosure | A prompt that holds secrets or personal data could reach a log | Request logging is off in vLLM, and a canary in the prompt appears in no log line (step 19). The canary shows only that request logging is off. vLLM does not isolate tenants inside one process, which is the cross-tenant case in LLM02 (cited to the [vLLM security guide](https://docs.vllm.ai/en/latest/usage/security/), not run). Redaction before prompts leave the cluster is not run. | Run for logging (step 19); tenant isolation cited |
 | LLM03 Supply Chain | Model files from a public hub, pickle code, and moving commits | Pinned commit and per-file hashes (step 8), scan (steps 4 to 6), safetensors (step 7), ML-BOM (step 9), signature (steps 10, 14, 15), admission (step 12) | Run (steps 3 to 12) |
 | LLM04 Data and Model Poisoning | A signed model could have been poisoned before it was signed | A signature catches a swap after signing (steps 10, 15). It does not catch poison before signing. Training data is outside this chapter. | Run for a swap (steps 10, 15); poison not covered |
-| LLM05 Improper Output Handling | The gateway returns the model's text to the caller | The caller must treat the text as untrusted. Nothing here checks the output. | Owned by 12.10 <!-- link-later: 12.10 --> |
-| LLM06 Excessive Agency | No tools are defined for the model in this service | None here. The application decides what a model may call. | Owned by 12.10 <!-- link-later: 12.10 --> |
-| LLM07 System Prompt Leakage | vLLM holds no system prompt | Any system prompt an application adds should be treated as readable. The application owns it. | Owned by 12.10 <!-- link-later: 12.10 --> |
+| LLM05 Improper Output Handling | The gateway returns the model's text to the caller | The caller must treat the text as untrusted. Nothing here checks the output. | Owned by [12.10](10-securing-agents-and-mcp-servers.md) |
+| LLM06 Excessive Agency | No tools are defined for the model in this service | None here. The application decides what a model may call. | Owned by [12.10](10-securing-agents-and-mcp-servers.md) |
+| LLM07 System Prompt Leakage | vLLM holds no system prompt | Any system prompt an application adds should be treated as readable. The application owns it. | Owned by [12.10](10-securing-agents-and-mcp-servers.md) |
 | LLM08 Vector and Embedding Weaknesses | No vector store in this service | Nothing to run. The OWASP entry is the reference. | Cited ([OWASP LLM Top 10](https://genai.owasp.org/llm-top-10/)) |
 | LLM09 Misinformation | The model can be wrong | The evaluation gate in [12.07](07-ml-pipelines-and-workflows.md). It is a quality check, not a security control. | Cited (12.07) |
 | LLM10 Unbounded Consumption | One tenant's requests, long contexts and outbound calls cost everyone | Body cap and per-tenant rate limit at the gateway, context length in vLLM (step 18). Egress rate limit at the egress gateway (step 21). | Run (steps 18, 21) |
@@ -189,11 +188,10 @@ platform sets on its own side of the wire.
   stays off in the vLLM log and in the gateway log. The platform owns both
   settings.
 
-LLM01, LLM05, LLM06 and LLM07 need the application and 12.10
-<!-- link-later: 12.10 -->. The platform can
+LLM01, LLM05, LLM06 and LLM07 need the application and [12.10](10-securing-agents-and-mcp-servers.md). The platform can
 keep the model server free of tools it does not need and keep the network
 closed to what the application does not name. It cannot make the application's
-text safe, so those rows stay owned by 12.10 <!-- link-later: 12.10 -->.
+text safe, so those rows stay owned by [12.10](10-securing-agents-and-mcp-servers.md).
 
 The next sections build the lab in the order of the chain above. Each control
 is shown working before the chapter moves on, and each deliberate failure is
@@ -3070,7 +3068,7 @@ CONNECT method can carry HTTPS and check the host it is asked to reach.
 Cilium can match DNS names in egress rules, with `toFQDNs` and a DNS proxy
 ([Cilium DNS docs](https://docs.cilium.io/en/stable/security/dns/)). The lab
 cluster uses its default CNI, so that form is not run. FQDN policy is owned by
-chapter 12.10 <!-- link-later: 12.10 -->.
+chapter [12.10](10-securing-agents-and-mcp-servers.md).
 
 #### Tear down
 
@@ -3113,8 +3111,7 @@ page, and no output is shown for it.
   forwards plain HTTP by `Host` to a stub in the cluster, and it has no
   CONNECT. Cilium FQDN policy allows a host name instead of an IP. See the
   [Cilium DNS policy page](https://docs.cilium.io/en/stable/security/dns/).
-  The lab cluster uses its default CNI. The agent chapter, 12.10
-  <!-- link-later: 12.10 -->, owns FQDN policy.
+  The lab cluster uses its default CNI. The agent chapter, [12.10](10-securing-agents-and-mcp-servers.md), owns FQDN policy.
 - ModelScan's TensorFlow and H5 scanners. The lab scanned pickle files only.
   The [ModelScan repository](https://github.com/protectai/modelscan) lists the
   formats it supports.
@@ -3122,10 +3119,9 @@ page, and no output is shown for it.
   `vllm/vllm-openai-cpu`. See [12.02](02-gpus-and-accelerators.md) for the GPU
   path.
 - Prompt redaction, output filtering and tool permissions, for OWASP LLM01,
-  LLM02, LLM05, LLM06 and LLM07. These belong to the application and to 12.10
-  <!-- link-later: 12.10 -->. The platform cannot see inside a prompt.
+  LLM02, LLM05, LLM06 and LLM07. These belong to the application and to [12.10](10-securing-agents-and-mcp-servers.md). The platform cannot see inside a prompt.
 - Agent loop and iteration caps, and per-request output caps. These live in
-  the application and in 12.10 <!-- link-later: 12.10 -->. The lab bounds only
+  the application and in [12.10](10-securing-agents-and-mcp-servers.md). The lab bounds only
   request rate and context length.
 - Per-request output caps and spend budgets in an AI gateway. The lab refused a
   `max_tokens` above `--max-model-len` inside vLLM. It set no gateway cap and
@@ -3524,8 +3520,7 @@ Output-token caps and spend budgets were not run. It owns part of LLM02:
 request logging stays off, and step 19 found the canary in no log line. It
 does not own LLM01 Prompt Injection, LLM05 Improper Output Handling, LLM06
 Excessive Agency or LLM07 System Prompt Leakage. Those belong to the
-application and to 12.10
-<!-- link-later: 12.10 -->.
+application and to [12.10](10-securing-agents-and-mcp-servers.md).
 
 </details>
 
