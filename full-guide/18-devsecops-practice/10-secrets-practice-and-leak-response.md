@@ -124,7 +124,7 @@ sections that follow. The last column says where the topic goes deeper.
 | Secret pushed to the remote | GitHub push protection (cited, not run), and a pre-receive hook as a local stand-in | Step 16 | [Push protection](#push-protection-secret-scanning-alerts-and-the-bypass-flow) |
 | Legacy findings block adoption | Record today's findings in a baseline, commit it, and fail only on new ones | Steps 5-11 | [Baselines](#baselines-for-a-legacy-repository) |
 | History nobody scans | Sweep every commit with `gitleaks git` and write SARIF | Step 20 | [07.03](../07-delivery/03-cicd-pipeline.md) |
-| Live key while rewriting | Check that the key is live, size its reach, revoke it, then decide on a rewrite | Step 32 | Detection and response drills, 18.12 <!-- link-later: 18.12 --> |
+| Live key while rewriting | Check that the key is live, size its reach, revoke it, then decide on a rewrite | Step 32 | Detection and response drills, [18.12](12-detection-engineering-and-response-drills.md) |
 | Rewrite misses forks and clones | Assume old commits survive elsewhere, and rotate anyway | Step 35 | [GitHub removal guide](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) |
 | Build secret in an image layer | `RUN --mount=type=secret`, never a build argument or an `ENV` | Steps 22-25 | [00.02](../00-foundations/02-containers-and-images.md), [Docker build secrets](https://docs.docker.com/build/building/secrets/) |
 | Value in `describe` or logs | Reference Secrets with `secretKeyRef`, and scan kubectl output | Steps 40-43 | [05.04](../05-security/04-secrets-and-cluster-hardening.md) |
@@ -350,7 +350,8 @@ date](../05-security/09-running-security-on-a-platform-team.md) is the habit
 to copy. An entry with no expiry is a permanent exception that nobody
 reviews, and a baseline full of those has become an allowlist. When the date
 passes, the finding goes back into the queue. Who may approve an entry is the
-subject of chapter 18.02 <!-- link-later: 18.02 -->.
+subject of chapter
+[18.02](02-devsecops-lifecycle-and-operating-model.md).
 
 ## The sweep and the history
 
@@ -1580,7 +1581,8 @@ first, then read them.
 
 Chapter [05.08](../05-security/08-audit-detection-and-incident-response.md)
 covers the Kubernetes audit side. The detection and response drills are in
-chapter 18.12 <!-- link-later: 18.12 -->.
+chapter
+[18.12](12-detection-engineering-and-response-drills.md).
 
 #### Stage 5: rotate, and rotate what it could read (steps 36 to 38)
 
