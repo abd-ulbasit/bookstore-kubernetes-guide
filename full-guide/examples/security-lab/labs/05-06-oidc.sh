@@ -161,7 +161,7 @@ YAML
   cat <<YAML
     claimValidationRules:
       - expression: 'claims.exp - claims.iat <= 900'
-        message: an ID token may live 15 minutes at most
+        message: the ID token lives longer than this cluster allows
     claimMappings:
       username:
         claim: preferred_username
