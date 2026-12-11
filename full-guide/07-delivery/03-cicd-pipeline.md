@@ -164,7 +164,7 @@ The dashed boundary is the CI/CD seam: CI ends at a **commit**, and the cluster'
 
 ```mermaid
 flowchart TD
-    push["git push / pull request<br/>(the trigger)"]
+    push["pull request or release dispatch<br/>(the trigger)"]
     bt["build-test<br/>go build, vet, test"]
     secrets["secrets<br/>Gitleaks + TruffleHog verified,<br/>every commit"]
     sast["sast<br/>Semgrep, gosec, CodeQL"]

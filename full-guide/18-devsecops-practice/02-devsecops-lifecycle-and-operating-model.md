@@ -527,7 +527,7 @@ in
 - an entry point: an ingress path, a port, or a new upstream the service calls;
 - an identity: a ServiceAccount, a role binding, or a cloud identity;
 - a secret or a data store the service reads;
-- a base image or a dependency;
+- a base image, a dependency, or a language runtime version;
 - a registry entry that names the service;
 - an incident, or a finding the model did not name.
 
