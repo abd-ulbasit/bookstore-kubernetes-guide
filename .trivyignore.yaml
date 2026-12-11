@@ -168,3 +168,26 @@ misconfigurations:
       - full-guide/examples/bookstore/ml/train/operators/training-operator
     statement: "The upstream Training Operator ClusterRole grants webhook configuration management (chapter 12.04 step 1 covers its RBAC). Accepted by design for the pinned release."
     expired_at: 2027-04-30
+  # The node-problem-detector DaemonSet in chapter 08.03 (section "Problems the
+  # kubelet does not report"). It runs privileged as root so that it can open
+  # /dev/kmsg, in the registered namespace p08-03-npd.
+  - id: KSV-0012
+    paths:
+      - full-guide/08-day-2-operations/03-troubleshooting-playbook.md
+    statement: "The node-problem-detector v1.37.0 image sets no user, so it runs as root, and the chapter's probe Pods show that a non-root privileged container cannot open /dev/kmsg on the lab's kernel (chapter 08.03, section on node-problem-detector). The upstream deployment manifest runs it privileged too. Accepted for the one DaemonSet in the registered namespace p08-03-npd."
+    expired_at: 2027-06-30
+  - id: KSV-0001
+    paths:
+      - full-guide/08-day-2-operations/03-troubleshooting-playbook.md
+    statement: "node-problem-detector needs privileged: true to open /dev/kmsg, which the chapter's probe Pods show on the lab's kernel, and the upstream deployment manifest sets it (chapter 08.03, section on node-problem-detector). Accepted for the one DaemonSet in the registered namespace p08-03-npd."
+    expired_at: 2027-06-30
+  - id: KSV-0003
+    paths:
+      - full-guide/08-day-2-operations/03-troubleshooting-playbook.md
+    statement: "The Pod Security Standards say privileged Pods disable most security mechanisms, so a capabilities.drop list would add a line and no control for node-problem-detector (chapter 08.03, section on node-problem-detector). Accepted for the one DaemonSet in the registered namespace p08-03-npd, with the privileged finding."
+    expired_at: 2027-06-30
+  - id: KSV-0017
+    paths:
+      - full-guide/08-day-2-operations/03-troubleshooting-playbook.md
+    statement: "node-problem-detector runs a privileged container so that it can read the kernel log through /dev/kmsg, and the upstream deployment manifest does the same (chapter 08.03, section on node-problem-detector). Accepted for the one DaemonSet in the registered namespace p08-03-npd, which keeps audit and warn at restricted."
+    expired_at: 2027-06-30
