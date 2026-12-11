@@ -279,6 +279,11 @@ namespace "node-debug" deleted
 # The recorded lines below are the runner's output, untouched. Two things in
 # it are the environment's: the image pull lines in step 11b, and the
 # elapsed-time figures, which vary from run to run.
+# Verification, 2026-12-12: only the header comment of the script changed
+# after this recording. The script was run again on a GitHub Actions runner
+# (run 48877450808, steps 11a to 11m, exit 0) and every check line matches
+# this transcript. The runs differ only in Pod name suffixes, ages, lease and
+# taint times and the elapsed-time figures. The recording above is kept.
 ## step 11a: the tools, each at a pinned release and checked against a published SHA-256
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
 kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file

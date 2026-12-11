@@ -324,6 +324,14 @@ exit=0
 # The runs of this lab have fresh random secrets, and none is a credential.
 # The script exited 0. The step letters follow the chapter's own steps, so
 # step 2a to 2d come after the build, and 3a to 3f after the checks.
+# Verification, 2026-12-12: only the header comment of the script changed
+# after this recording. The script was run again on a GitHub Actions runner
+# (run 48883742510, same steps 1a to 7a, exit 0) and every check line matches
+# this transcript. The runs differ only where a run must differ: random
+# secrets, the served file digests, file times, image IDs, and two things that
+# move upstream: the Trivy vulnerability database (os-pkgs MEDIUM 648 against
+# 650, UNKNOWN 75 against 73) and the golang-alpine tag, which had moved on
+# from the pinned digest by that run. The recording above is kept.
 ## step 1a: Trivy 0.76.1 at its pinned release, against the published checksum
 $ fetch_verified "https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_$trivyarch.tar.gz" "$TRIVY_SHA" "$tools/trivy.tgz" && tar -xzf "$tools/trivy.tgz" -C "$tools/bin" trivy && trivy --version | head -1
 sha256 c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0  trivy.tgz  matches the published value
