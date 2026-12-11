@@ -37,6 +37,14 @@
 # INSECURE ON PURPOSE: part 2 asks the throwaway cluster for a privileged Pod
 # and part 8 runs a process named like a miner. The Pod is refused and the
 # "miner" is a copy of busybox. No payload runs anywhere.
+#
+# Recorded run status (run 6 of 6 on a runner, evidence/18-12.txt): the replay
+# of audit events through the k8saudit rules (steps 6, 7 and 12) did not run.
+# The replay helper put a Falco option before the image name, which Docker
+# rejected ("unknown flag: --disable-source"), so the eight checks that read the
+# replay failed. The helper below passes the options in the right places, but
+# that correction was never run, because the run limit was reached. Everything
+# else in the transcript passed, and the chapter cites only that.
 set +e
 
 # Read a command from stdin, print it exactly as it runs, then run it.
@@ -384,16 +392,19 @@ YAML
 # per line, go to stdout.
 # Falco with the k8saudit plugin still starts its syscall machinery, which reads
 # /host/proc, so the replay mounts the runner's /proc there and turns the syscall
-# source off. The next two variants are fallbacks; the first that starts is kept.
-FA_FLAGS_LIST=("-v /proc:/host/proc:ro --disable-source syscall" "-e HOST_ROOT=/ --disable-source syscall" "-v /proc:/host/proc:ro")
-FA_FLAGS=""
+# source off. Docker options and Falco options are two lists, tried in pairs;
+# the first pair that starts is kept.
+FA_DOCKER_OPTS=("-v /proc:/host/proc:ro" "-e HOST_ROOT=/" "-v /proc:/host/proc:ro")
+FA_FALCO_OPTS=("--disable-source syscall" "--disable-source syscall" "")
+FA_PAIR=""
 fa_replay() { # fa_replay RULES-FILE EVENTS-FILE: alerts as JSON lines on stdout
   cp "$1" "$FA/rules.yaml"; cp "$2" "$FA/events.jsonl"; fa_config /w/events.jsonl
-  local f
-  if [ -n "$FA_FLAGS" ]; then set -- "$FA_FLAGS"; else set -- "${FA_FLAGS_LIST[@]}"; fi
-  for f in "$@"; do
-    timeout 45 docker run --rm --entrypoint falco $f -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml >"$FA/replay-out.txt" 2>"$FA/stderr.txt"
-    if ! grep -qiE 'runtime error|^Error:|error occurred in an event source' "$FA/stderr.txt"; then FA_FLAGS="$f"; break; fi
+  local i first=0 last=$((${#FA_DOCKER_OPTS[@]} - 1))
+  if [ -n "$FA_PAIR" ]; then first=$FA_PAIR; last=$FA_PAIR; fi
+  for i in $(seq "$first" "$last"); do
+    # shellcheck disable=SC2086
+    timeout 45 docker run --rm --entrypoint falco ${FA_DOCKER_OPTS[$i]} -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml ${FA_FALCO_OPTS[$i]} >"$FA/replay-out.txt" 2>"$FA/stderr.txt"
+    if ! grep -qiE 'runtime error|^Error:|error occurred in an event source|unknown flag' "$FA/stderr.txt"; then FA_PAIR=$i; break; fi
   done
   grep '^{' "$FA/replay-out.txt"
 }
@@ -1330,7 +1341,7 @@ json_output: true
 log_stderr: true
 YAML
 run <<CMD
-docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -V /w/rules.yaml 2>&1 | head -12
+docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -V /w/rules.yaml 2>&1 | head -12 | sed -E "s/@([0-9])/ \1/g"
 CMD
 
 echo '## step 16: the charts, checked against the digests their repositories publish'
