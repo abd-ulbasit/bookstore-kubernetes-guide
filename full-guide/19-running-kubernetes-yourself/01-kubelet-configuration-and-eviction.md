@@ -65,8 +65,8 @@ None of them explains the file as a whole. This chapter does.
 The three deaths are diagnosed in [08.03, section 7][c0803-7].
 There each death is diagnosed from a failure that already happened. Here each
 one is induced on purpose. The requests and limits themselves are taught in
-[01.03](../01-core-workloads/03-resources-and-qos.md), and this chapter does not
-repeat its OOM lab.
+[01.03](../01-core-workloads/03-resources-and-qos.md). This chapter repeats its
+OOM lab only as the first column of the side-by-side in step 7.
 
 ## Mental model
 
@@ -124,9 +124,11 @@ it. The scheduler reads Allocatable, and that is the number to check.
 
 Two defaults catch people out. The Linux hard thresholds are
 `memory.available<100Mi`, `nodefs.available<10%`, `imagefs.available<15%`,
-`nodefs.inodesFree<5%` and `imagefs.inodesFree<5%`. Setting any one hard
-threshold zeroes the others, unless `mergeDefaultEvictionSettings` is true. Soft
-thresholds need `evictionSoftGracePeriod`, or the kubelet fails at startup.
+`nodefs.inodesFree<5%` and `imagefs.inodesFree<5%`. In the main config file,
+setting any one hard threshold zeroes the others, unless
+`mergeDefaultEvictionSettings` is true there. A drop-in merges key by key
+instead (see the drop-in section). Soft thresholds need
+`evictionSoftGracePeriod`, or the kubelet fails at startup.
 
 CPU and devices have their own managers, and the kubelet's pod-resources socket
 reports what they gave to each Pod. Both are covered below where they bear on
@@ -146,10 +148,10 @@ Each row is a way a node's resources stop being what the spec says.
 | A Pod with no memory limit starves its neighbours | Request and limit every workload. The no-limit hogs in this lab are deliberate; they show what the kubelet does with an unbounded Pod | [01.03](../01-core-workloads/03-resources-and-qos.md) |
 | Node daemons starve when Pods fill the node | `kubeReserved`, `systemReserved` and `reservedSystemCPUs` keep room for the kubelet, runtime and system daemons | [Reserve compute resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/) |
 | Kubelet polling lets a fast allocator reach the kernel OOM killer | Use `kernelMemcgNotification`, and reserve room with `kubeReserved` and `systemReserved` | [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) |
-| A writable drop-in directory is control of the node | Keep the directory root-writable only. Editor backup and temporary files left there may be processed by the kubelet too | [Drop-in directory GA](https://kubernetes.io/blog/2025/12/22/kubernetes-v1-35-kubelet-config-drop-in-directory-ga/), [05.06](../05-security/06-control-plane-and-node-hardening.md) |
+| A writable drop-in directory is control of the node | Keep the directory root-writable only. Only names ending in `.conf` are merged, so a stale copy that keeps that ending is live | [Drop-in directory GA](https://kubernetes.io/blog/2025/12/22/kubernetes-v1-35-kubelet-config-drop-in-directory-ga/), [05.06](../05-security/06-control-plane-and-node-hardening.md) |
 | A sandboxed runtime uses memory the scheduler never counted | Declare `overhead` on the RuntimeClass. Its admission controller copies it to the Pod, and the scheduler adds it | [05.05](../05-security/05-kernel-isolation.md), [12.10](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md) |
 | An emptyDir, log or writable layer fills the disk | Set `ephemeral-storage` requests and limits, and `sizeLimit` on each emptyDir | [03.03, step 5](../03-config-and-storage/03-volumes.md#5-size-caps-eviction-on-disk-enospc-in-memory) |
-| The pod-resources socket reveals CPU and device ownership | Mount the socket into one component only, and review each mount the way 12.02 does for the DCGM exporter | [12.02](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) |
+| The pod-resources socket reveals CPU and device ownership | Mount the `pod-resources` directory into one component only, and review each mount the way 12.02 does for the DCGM exporter | [12.02](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) |
 | Eviction ignores PDBs and `terminationGracePeriodSeconds` | Set thresholds and reserves so eviction is rare. Hard thresholds use a 0s grace period | [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) |
 
 The socket row needs one more fact. The pod-resources `List` call returns the
@@ -185,17 +187,19 @@ containers use.
   Scope    one container   the whole Pod             any process
   Result   restarted per   not restarted, phase      depends on the victim
            restartPolicy    Failed
-  Evidence container status Pod status reason and    kernel log, node
-           reason OOMKilled node condition           memory.events; the Pod
-                                                     status can read
+  Evidence container status Pod status reason and    kernel log line:
+           reason OOMKilled node condition           oom_memcg or global_oom;
+                                                     the Pod status can read
                                                      OOMKilled too
 ```
 
 Read the rows top to bottom and each death leaves a different trail. The status
 OOMKilled alone does not say which one you have, because a container at its
-limit and a node-level OOM both leave it. Check whether the container had a
-limit, then read `oom_memcg` in the kernel log. If the status says Evicted,
-the kubelet acted, and the node's conditions and events say why.
+limit and a node-level OOM both leave it. Read the kernel's kill line. An
+`oom_memcg` that names a Pod's slice means a container hit its own limit.
+An `oom_memcg` that names an ancestor of the Pod slices, or `global_oom` in
+its place, means the node ran out. If the status says Evicted, the kubelet
+acted, and the node's conditions and events say why.
 
 ## Configuring the kubelet
 
@@ -238,22 +242,28 @@ needs: `apiVersion: kubelet.config.k8s.io/v1beta1` and
 part of a file that the kubelet reads, not a manifest for `kubectl`:
 
 ```yaml
-mergeDefaultEvictionSettings: true
 evictionHard:
   memory.available: "100Mi"
 ```
 
 Saved as `/etc/kubernetes/kubelet.conf.d/20-eviction.conf` on a node that sets
 no eviction values elsewhere, this file changes nothing, because `100Mi` is
-already the default. It shows the shape: an eviction key, and the merge flag
-that keeps the other defaults. Step 4 of the lab shows complete drop-in files,
-header lines included.
+already the default. It shows the shape: one eviction key, merged into the map
+that the main file and its defaults hold. Do not put
+`mergeDefaultEvictionSettings` in a drop-in, for the reason given below. Step 4
+of the lab shows complete drop-in files, header lines included.
 
 The drop-in directory went GA in Kubernetes v1.35. It was alpha in v1.28 and
 beta in v1.30. The [GA blog post][x2] has the release notes, and [KEP-3983][x3]
 has the design. The same post warns that backup or temporary files left in the
-drop-in directory can still be read by the kubelet. Keep editor backups
-elsewhere.
+drop-in directory can still be read by the kubelet. The v1.37.0 source is
+narrower. In `mergeKubeletConfigurations` ([`cmd/kubelet/app/server.go`][srv])
+the kubelet walks the directory and its subdirectories, merges each file whose
+name ends in `.conf`, and skips every other name with a log line at verbosity
+4. An editor backup such as `.bak`, `.swp` or `~` is skipped. A stale copy
+that still ends in `.conf`, such as `10-eviction-old.conf`, is merged, and it
+sorts in among the live files. Keep copies out of the directory. This is a
+reading of the source, and it was not run (see Cited, not run).
 
 The lab cluster runs kind v0.33.0, and kind writes its own kubelet settings for
 each node. The worker's config sets `cgroupRoot` to `/kubelet`, the systemd
@@ -268,10 +278,18 @@ defaults are `memory.available<100Mi`, `nodefs.available<10%`,
 `imagefs.available<15%`, `nodefs.inodesFree<5%` and `imagefs.inodesFree<5%`, as
 listed on the [node pressure page][r1].
 
-Setting any one `evictionHard` key zeroes the thresholds you did not set,
-unless `mergeDefaultEvictionSettings` is `true`. A drop-in that sets a single
-threshold therefore removes the others. Set the merge flag in the same file
-to keep them.
+In the main kubelet config file, setting any one `evictionHard` key zeroes the
+thresholds you did not set, unless `mergeDefaultEvictionSettings` is `true` in
+that file, as the [node pressure page][r1] says. A drop-in works differently.
+In the v1.37.0 source, `loadConfigFile` ([`server.go`][srv]) fills
+`evictionHard` with the defaults, or merges them in when the flag is true, for
+the main file only, and the drop-ins are merged afterwards. A drop-in's
+`evictionHard` therefore merges key by key into whatever the file and its
+defaults hold. On a node whose file sets no `evictionHard`, a drop-in with one
+key keeps the other four defaults, and the merge flag inside a drop-in adds
+nothing. Put the flag in the main file. The lab shows only the case where
+kind's file sets three keys and a drop-in adds a fourth (step 4). The source
+reading was not run (see Cited, not run).
 
 The change in [06.04](../06-production-readiness/04-autoscaling.md) appended one
 line to `config.yaml`. The [kubeadm reconfigure page][x4] says that
@@ -413,10 +431,12 @@ On Linux the hard thresholds default to these values:
 - `nodefs.inodesFree<5%`
 - `imagefs.inodesFree<5%`
 
-Setting any one hard threshold yourself zeroes the others, unless
-`mergeDefaultEvictionSettings` is true. Check this before you set a single
-value and find the rest have gone. The full list is on the
-[node-pressure eviction page][npe].
+In the main config file, setting any one hard threshold yourself zeroes the
+others, unless `mergeDefaultEvictionSettings` is true there. Check this before
+you set a single value and find the rest have gone. A drop-in does not do
+this: it merges key by key into what the file and its defaults hold, as the
+drop-in section above explains. The full list is on the [node-pressure
+eviction page][npe].
 
 The kind worker in the lab does not run on these defaults. kind writes its
 own `evictionHard` values for the worker, from its
@@ -495,7 +515,7 @@ what it leaves behind tell them apart.
 |---|---|---|
 | OOMKilled at a limit | The kernel, at once | Exit 137, reason OOMKilled |
 | Evicted | The kubelet, on its poll | Phase Failed, reason Evicted |
-| Kernel OOM, no limit | The kernel, at once | OOMKilled 137 on the Pod, and `oom_memcg` names the node's cgroup |
+| Kernel OOM, no limit | The kernel, at once | OOMKilled 137 on the Pod, and `oom_memcg` names an ancestor of the Pod slices, or the line says `global_oom` |
 
 **OOMKilled at a limit.** The container passed its own memory limit, and
 the kernel killed it inside its own cgroup. The kubelet does not decide
@@ -507,16 +527,26 @@ container at its own limit and not in a node-wide kill. The baseline is in
 **Evicted.** The kubelet ends the Pod. Its phase becomes `Failed` with reason
 `Evicted`. The status carries a message, and the kubelet records an event. An
 evicted Pod is not restarted. Steps 6 and 8 read the status and the event.
+
 **Kernel OOM outside any container limit.** The node runs out of memory before
-the kubelet reclaims any, and the kernel's OOM killer picks a victim. Nothing in
-the Pod's spec set a limit for that kill. The Pod still shows `OOMKilled` with
-exit code 137. The kubelet raises a `SystemOOM` event only for a victim in the
-root cgroup, the one that holds no container. The source is the [OOM watcher at
-v1.37.0][oomw]. In the lab's run of this case the victim was a BestEffort Pod
-with no limits. The event search for `SystemOOM` returned nothing, which fits
-the source: the victim sat in a Pod cgroup. The evidence was in dmesg, where the
-constraint names the node container's cgroup, and in that cgroup's
-`memory.events`, which counts `oom_kill`.
+the kubelet reclaims any, and the kernel's OOM killer picks a victim. Nothing
+in the Pod's spec set a limit for that kill. The Pod still shows `OOMKilled`
+with exit code 137. The kubelet raises a `SystemOOM` event only for a victim
+in the root cgroup, the one that holds no container. The source is the [OOM
+watcher at v1.37.0][oomw]. In the lab's run of this case the victim was a
+BestEffort Pod with no limits. The event search for `SystemOOM` returned
+nothing, which fits the source: the victim sat in a Pod cgroup. The evidence
+was in dmesg, where `oom_memcg` names the node container's cgroup, an ancestor
+of every Pod slice. The kernel prints `oom_memcg=` only for a cgroup-scoped
+OOM. A true global OOM prints `global_oom` in its place, and `task_memcg=`
+follows either one (`mem_cgroup_print_oom_context` in the [Linux
+source][kmc]). This lab reaches only the ancestor-scope form, because it
+limits the node container to 900 MiB. The node's `memory.events` counted the
+kill but does not tell the cases apart. Its fields are hierarchical, as the
+[cgroup v2 documentation][kcg] says, so a kill at a container's limit raises
+the node's `oom_kill` too. The recording shows it at 2 before `oom-node` ran.
+`memory.events.local` counts only a cgroup's own events, and the lab did not
+read it.
 
 The kernel also weighs each process by `oom_score_adj`. The kubelet sets it
 from the Pod's QoS class. Guaranteed is -997, BestEffort is 1000, and
@@ -644,12 +674,14 @@ fractional Guaranteed containers, keeps running in the shared pool.
 
 The static policy needs a CPU reservation above zero. The reservation can
 come from `reservedSystemCPUs`, `kubeReserved` or `systemReserved`. The
-reservation sets what the node reports as Allocatable, so the reserved CPUs
-are kept back from Pods.
+reservation lowers the node's Allocatable CPU by the number of reserved CPUs.
+Which CPUs stay clear of Pods depends on `strict-cpu-reservation`, described
+below.
 
 The CPU manager is stable. The feature gate `CPUManager` reached GA in
-Kubernetes v1.26. The static policy takes options that refine how CPUs are
-chosen. Each one has its own stage:
+Kubernetes v1.26 and has since been removed, so do not pass
+`--feature-gates=CPUManager=true`. The static policy takes options that refine
+how CPUs are chosen. Each one has its own stage:
 
 - `full-pcpus-only` reached GA in v1.33.
 - `strict-cpu-reservation` reached GA in v1.35.
@@ -657,6 +689,16 @@ chosen. Each one has its own stage:
 
 Other static options are still beta or alpha. They are not covered here, so
 check the upstream page before you rely on one.
+
+`strict-cpu-reservation` decides who may use the reserved CPUs. By default
+only Guaranteed Pods with whole-CPU requests are kept off them, and Burstable
+and BestEffort Pods may run on them. With the option on, no Pod of any QoS
+class runs on the reserved CPUs. The lab turns the option on. That is why CPU
+0 is absent from `defaultCpuSet` and from the Burstable Pod's cpuset in step
+10. Without the option, the shared pool would still include the reserved CPU.
+Copy `reservedSystemCPUs` without the option and you get different placement
+from the one the lab shows. The lab did not run without it (see Cited, not
+run).
 
 Source: the
 [CPU management policies][ref1]
@@ -831,6 +873,34 @@ top: `$W` and `$CP` for the worker and control-plane containers, `$NS` for
 the namespace, `$DROPIN` for the drop-in directory, and the functions `cfg`,
 `res`, `pcat`, `ccat`, `podtable`, `restart_kubelet` and `nodecond`. Read them
 in the [script](../examples/security-lab/labs/19-01.sh).
+
+### Run it yourself
+
+This is a Tier A lab. Run it only on a machine you own. It creates a kind
+cluster, runs Pods that take real memory from that machine, and limits the
+node container's memory once. Do not point it at a host that has other work to
+protect.
+
+You need a Linux host with Docker on the same machine as your shell (the
+recorded run used Ubuntu 26.04), and `jq`. The script downloads kind, kubectl
+and grpcurl at pinned releases and checks each against its published SHA-256.
+Keep about 2 GiB of memory free: the recorded peak of the two node containers
+was 1.4 to 1.7 GiB. From the `full-guide` directory, run:
+
+```sh
+bash examples/security-lab/labs/19-01.sh
+```
+
+The script uses its own kubeconfig file, refuses to run if a cluster named
+`p19-01-kubelet` already exists, and deletes only the cluster it created when
+it exits. To run it on a GitHub-hosted runner instead, use `gh workflow run
+lab-on-runner.yml -f script=19-01 -f cluster=none` and pass the chapter path
+with `-f chapter=`.
+
+The step-by-step blocks below are the commands from the transcript. They use
+`$W`, `$NS`, `cfg` and the other helpers that exist only inside the script, so
+they are not a copy-paste sequence for your shell. Read them beside the
+script, or run the script and compare its transcript with them.
 
 ### Lab header
 
@@ -1080,7 +1150,6 @@ cfg -c '.kubeletconfig | {evictionHard, kubeReserved, systemReserved}'
 <!-- gate: output -->
 ```
 --config-dir=/etc/kubernetes/kubelet.conf.d
-# ...
 {"evictionHard":{"imagefs.available":"0%","memory.available":"100Mi","nodefs.available":"0%","nodefs.inodesFree":"0%"},"kubeReserved":{"cpu":"200m","memory":"256Mi"},"systemReserved":{"memory":"128Mi"}}
 ```
 
@@ -1278,7 +1347,9 @@ The eviction file sets the thresholds. The soft threshold needs a grace period,
 the hard one does not, and `evictionMaxPodGracePeriod` caps the time a Pod gets
 to stop after a soft eviction starts. `evictionMinimumReclaim` makes the kubelet
 free at least 50Mi each time it evicts. The [node pressure eviction page][r1]
-gives the meaning of each field.
+gives the meaning of each field. The recording does not show the effect of
+`evictionMinimumReclaim` or `evictionMaxPodGracePeriod`, so they are rules
+here, not results.
 
 ```bash
 cat 20-eviction.conf; restart_kubelet; res | grep -A4 Allocatable
@@ -1388,6 +1459,11 @@ pod/hog-low condition met
 
 The bystanders are `guaranteed-ok` and `burstable-ok`. They run beside the hogs
 so the output shows which Pods survive the eviction.
+`burstable-ok` requests 128Mi and has no memory limit on purpose: it is a
+Burstable Pod that stays under its request. The other Pods in the lab that
+carry requests and no memory limit are deliberate too. `fits-plain` and
+`fits-no-more` ask for nearly all of the worker's memory, and `disk-hog` fills
+the disk, not memory.
 
 The script's timers each start when a wait begins, so the times below are not
 read from one clock. The hogs sleep 20 s before they allocate. About 26 s into
@@ -1614,7 +1690,7 @@ hit its limit. Here it is the Pod's own cgroup, under `docker-<id>.scope`,
 which is the node container. The victim, in `task_memcg`, is the container's
 cgroup under `cri-containerd-<id>.scope`.
 
-The score of 998 is the `oom_score_adj` the kernel gave this Burstable Pod,
+The score of 998 is the `oom_score_adj` the kubelet gave this Burstable Pod,
 whose memory request is 32Mi. The formula for a Burstable Pod is on
 [the node-pressure eviction page][r1]. It takes the memory request as a share
 of the machine's memory capacity. Step 3 printed the node's memory capacity as
@@ -1711,14 +1787,21 @@ The Pod's QoS class is BestEffort, and it has no limits. The `oom_memcg` in this
 record is the node container, `docker-<id>.scope`, with no Pod cgroup under it.
 The victim's `task_memcg` is still inside that scope, under the BestEffort
 slice. The node's `memory.events` moved from `max 38`, `oom 1` and `oom_kill 2`
-to `max 1772`, `oom 2` and `oom_kill 4`. The last line is the search for a
+to `max 1772`, `oom 2` and `oom_kill 4`. Read those counters with care. They
+are hierarchical, so the `oom 1` and `oom_kill 2` already there came from
+`oom-limit`, which died at its own limit under this node scope. A rising
+`oom_kill` on the node therefore does not tell the two cases apart. The kernel
+line does. The jump in `max`, from 38 to 1772, shows the node scope pressing on
+its 900 MiB limit. The last line is the search for a
 `SystemOOM` event. It finds nothing. By the [OOM watcher source][r2], the
 kubelet records `SystemOOM` only when the victim is outside every container
 cgroup, and this victim sat inside one.
 
 This is a cgroup OOM inside the node container. It is not a host-wide OOM. The
-only limit reached was the node container's own 900 MiB. A host-wide kernel
-OOM and its `SystemOOM` event are not part of this run (see Cited, not run).
+only limit reached was the node container's own 900 MiB, so the kernel line has
+the `oom_memcg=` form. On a host-wide OOM it would read `global_oom` there. A
+host-wide kernel OOM and its `SystemOOM` event are not part of this run (see
+Cited, not run).
 
 ### Step 8: ephemeral storage
 
@@ -1729,7 +1812,9 @@ emptyDir's `sizeLimit`, according to the [ephemeral storage page][r3].
 
 The first Pod has an emptyDir with a 30Mi `sizeLimit`, and it writes 60Mi. The
 second has a container limit of 40Mi, and it writes 80Mi. Both breaches are
-deliberate, and both Pods are applied together:
+deliberate, and both Pods are applied together. The first repeats the
+`sizeLimit` eviction of [03.03, step 5][r4]. The container limit and the
+node-level threshold that follow are new here.
 
 ```bash
 kubectl apply -f scratch-over.yaml -f limit-over.yaml
@@ -1938,10 +2023,11 @@ DiskPressure=False after about 2s
 
 The static CPU policy gives a Guaranteed Pod with whole-CPU requests exclusive
 CPUs. Everything else shares the rest. The policy needs a CPU reservation
-above zero, and this lab uses `reservedSystemCPUs`. The [CPU management
-page][r7] gives the policy rules. The drop-in `30-cpu.conf` sets the policy and
-the reserved CPU. The node's state file still holds the `none` policy from
-before the change.
+above zero, and this lab uses `reservedSystemCPUs`. It also turns on
+`strict-cpu-reservation`, which the static CPU manager section above explains.
+The [CPU management page][r7] gives the policy rules. The drop-in
+`30-cpu.conf` sets the policy and the reserved CPU. The node's state file
+still holds the `none` policy from before the change.
 
 The next restart is deliberate. The lab restarts the kubelet with the new
 policy and the old state file still in place, to show the failure the
@@ -1995,7 +2081,10 @@ Allocatable:
   memory:             16077516Ki
 ```
 
-The default CPU set is now `1-3`, and Allocatable CPU is 3. Step 3 showed
+The default CPU set is now `1-3`, and Allocatable CPU is 3. CPU 0 is out of
+the shared pool because the drop-in sets `strict-cpu-reservation`. Without that
+option, Burstable and BestEffort Pods could still run on CPU 0, though the lab
+did not run it that way. Step 3 showed
 Capacity CPU 4 and `kubeReserved` and `systemReserved` both null. This run
 sets `reservedSystemCPUs` to `"0"`, and the output shows exactly that: one CPU
 out of four is held back. The output does not show a `kubeReserved` value to
@@ -2235,9 +2324,26 @@ is given for each.
 - **The percent-based image GC loop.** Source: [garbage collection page][r5].
   Reason: kind sets `imageGCHighThresholdPercent` to 100, and this lab used
   the `imagefs` threshold instead.
-- **A host-wide kernel OOM and SystemOOM.** Source: [OOM watcher source][r2].
-  Reason: step 7 made a cgroup OOM inside the node container only. No
-  host-wide OOM occurred, and no `SystemOOM` event was recorded.
+- **A host-wide kernel OOM and SystemOOM.** Source: [OOM watcher source][r2]
+  and the [Linux source][kmc]. Reason: step 7 made a cgroup OOM inside the
+  node container only. No host-wide OOM occurred, so the `global_oom` form of
+  the kernel line was not seen, and no `SystemOOM` event was recorded.
+- **`memory.events.local`.** Source: the [cgroup v2 documentation][kcg].
+  Reason: the lab read `memory.events` only, which is hierarchical.
+- **A drop-in with one `evictionHard` key, with and without
+  `mergeDefaultEvictionSettings`.** Source: the v1.37.0 [`server.go`][srv].
+  Reason: the drop-ins in this run merged into kind's three keys only. The
+  claim that a drop-in keeps the defaults of a file that sets no `evictionHard`
+  is read from the source.
+- **Which drop-in file names the kubelet skips.** Source: the v1.37.0
+  [`server.go`][srv]. Reason: no backup-named file and no stale `.conf` copy
+  was placed in the directory.
+- **The static policy without `strict-cpu-reservation`.** Source: [CPU
+  management policies][r7]. Reason: step 10 ran with the option on only.
+- **`evictionMinimumReclaim`, `evictionMaxPodGracePeriod` and the soft grace
+  period's timing.** Source: [node-pressure eviction page][r1]. Reason: step 6
+  sets them, but the recording shows none of their effects and does not time
+  the grace period.
 - **List-valued drop-in merging.** Source: [kubelet config directory
   merging][r17]. Reason: the drop-ins in this run set scalar, struct and map
   fields only. No list field was merged.
@@ -2330,21 +2436,27 @@ container ID shortened by the `sed` in the command:
         /cri-containerd-<id>.scope                one container
 ```
 
-**Why `oom_memcg` tells the two OOMs apart.** The kernel records in
-`oom_memcg` the cgroup whose limit was hit. A container that passes its own
-limit sets it to its Pod's slice, the cgroup that carries `memory.max`. In
-step 7 the Pod without a limit made the kernel set it to the node container's
-own scope, while the victim sat in a Pod's BestEffort slice. The node's
-`memory.events` agrees: `oom_kill` went from 2 to 4 across that run. The
-`SystemOOM` event did not appear, which fits the rule that the kubelet records
-it only for a victim outside every container cgroup. The full tree, with the
-knobs at each level, is in chapter 19.02 <!-- link-later: 19.02 -->.
+**Why the kernel line tells the two OOMs apart.** For a cgroup-scoped OOM the
+kernel records in `oom_memcg` the cgroup whose limit was hit. A container that
+passes its own limit sets it to its Pod's slice, the cgroup that carries
+`memory.max`. In step 7 the Pod without a limit made the kernel set it to the
+node container's own scope, an ancestor of every Pod slice, while the victim
+sat in a Pod's BestEffort slice. That is the only route to a node-level kill
+this lab has, because it limits the node container to 900 MiB. A global OOM on
+a real host prints `global_oom` where `oom_memcg` would be. The node's
+`memory.events` does not decide the case. Its fields are hierarchical, so a
+kill at a container's limit counts at the node too, and `oom_kill` was already
+2 before `oom-node` ran. The `SystemOOM` event did not appear, which fits the
+rule that the kubelet records it only for a victim outside every container
+cgroup. The full tree, with the knobs at each level, is in chapter 19.02
+<!-- link-later: 19.02 -->.
 
 **The CPU manager checkpoint.** The static policy writes its state to
 `/var/lib/kubelet/cpu_manager_state`. The file holds the policy name, the
 shared pool and each container's exclusive CPUs. In step 10 the old file said
 `none`, and the kubelet refused to start with the new policy. After the file was
-deleted, the new one had `defaultCpuSet` `1-3`, with CPU 0 reserved. With two
+deleted, the new one had `defaultCpuSet` `1-3`, with CPU 0 reserved and,
+because of `strict-cpu-reservation`, kept out of the pool. With two
 Pods running, `entries` held the Guaranteed container's `1,3` and
 `defaultCpuSet` fell to `2`.
 
@@ -2361,12 +2473,14 @@ things, and `configz` is the one to check after any change.
 
 > **In production:** reserve by formula, not by guess. The managed clouds
 > publish theirs. GKE sets tiered kube-reserved memory: 255 MiB under 1 GiB,
-> then 25% of the first 4 GiB, 20% of the next 4 GiB, 10% of the next 8 GiB, 6%
-> of the next 112 GiB, and 2% above 128 GiB. Newer versions take the lower of
-> that and 15 MiB times the maximum Pods per node plus a base of 500 MiB on COS
-> or 700 MiB on Ubuntu. GKE adds 100 MiB for the eviction threshold. Its CPU
-> reservation is 6% of the first core, 1% of the next, 0.5% of the next two and
-> 0.25% above four. Source: [GKE node sizing][r18]
+> then 25% of the first 4 GiB, 20% of the next 4 GiB, 10% of the next 8 GiB,
+> 6% of the next 112 GiB, and 2% above 128 GiB. From 1.36.6-gke.1146000 and
+> 1.37.2-gke.1325000, GKE takes the lower of that and 15 MiB times the maximum
+> Pods per node plus a base of 500 MiB on COS or 700 MiB on Ubuntu. GKE adds
+> 100 MiB for the eviction threshold. Its CPU reservation is 6% of the first
+> core, 1% of the next, 0.5% of the next two and 0.25% above four. From those
+> same versions the CPU reservation is capped at 1 vCPU on standard,
+> non-fractional instances. Source: [GKE node sizing][r18]
 
 > **In production:** AKS from version 1.29 sets a hard eviction rule of
 > `memory.available<100Mi`. Before 1.29 it was 750Mi. Its kube-reserved
@@ -2381,7 +2495,7 @@ things, and `configz` is the one to check after any change.
 
 > **In production:** never test an eviction threshold on a production node. The
 > lab's own run shows how fast a threshold bites: `MemoryPressure` was `True`
-> about 26 seconds into the wait after three small hogs were Ready. Change one
+> about 26 seconds into the wait after the two small hogs were Ready. Change one
 > node at a time, restart its kubelet, and compare its `configz` with what you
 > meant to set before you move on to the next node.
 
@@ -2390,12 +2504,15 @@ things, and `configz` is the one to check after any change.
 > restarting. Drain the node, stop the kubelet, delete the state file, start
 > the kubelet, then uncordon the node.
 
-> **In production:** keep the drop-in directory to the `.conf` files you mean to
-> run. The kubelet config page says a drop-in file name must end in `.conf`, but
-> the blog that announced GA warns that backup or temporary files left in the
-> directory may be processed by the kubelet. Do not edit a drop-in in place with
-> an editor that keeps a backup next to it. Write a new file and move it into
-> place. Source: [the drop-in directory GA post][x2]
+> **In production:** keep the drop-in directory to the `.conf` files you mean
+> to run. The kubelet merges every file whose name ends in `.conf`, in the
+> directory and its subdirectories, and skips the other names (v1.37.0
+> [source][srv]). The blog that announced GA warns that backup or temporary
+> files left in the directory may be processed. The risk the source leaves is
+> a stale copy that still ends in `.conf`, such as `10-eviction-old.conf`: it
+> is merged. Do not edit a drop-in in place with an editor that keeps a copy
+> next to it. Write a new file and move it into place. Source: [the drop-in
+> directory GA post][x2]
 
 > **In production:** kubeadm overwrites `/var/lib/kubelet/config.yaml` on
 > upgrade. The cluster-wide settings live in the `kubelet-config` ConfigMap in
@@ -2436,11 +2553,16 @@ Find the last OOM kill that the kernel logged. Run it on the node. On kind
 the node is a container, so reach it with `docker exec`:
 
 ```bash
-docker exec $NODE dmesg | grep 'oom-kill:constraint' | tail -1 | grep -oE 'oom_memcg=[^,]*,task_memcg=[^,]*' | sed -E 's/[0-9a-f]{64}/<id>/g'
+docker exec $NODE dmesg | grep 'oom-kill:constraint' | tail -1 | grep -oE '(oom_memcg=[^,]*|global_oom),task_memcg=[^,]*' | sed -E 's/[0-9a-f]{64}/<id>/g'
 ```
 
-Read the node's memory event counters. A rising `oom_kill` on the node
-container means the kernel killed something at the node level:
+A Pod slice in `oom_memcg` means a container hit its own limit. An ancestor
+scope, or `global_oom`, means node-level. Read the node's memory event
+counters too, but not as a verdict. The counters are hierarchical, so
+`oom_kill` on the node rises for a kill at a container's limit as well. A jump
+in `max` shows the node scope pressing on its limit (38 to 1772 in step 7).
+`memory.events.local` counts only the cgroup's own events, and the lab did not
+read it:
 
 ```bash
 docker exec $NODE cat /sys/fs/cgroup/memory.events
@@ -2493,14 +2615,14 @@ The three deaths, in short form:
 |---|---|---|---|
 | A container passes its own memory limit | The kernel, inside the Pod's cgroup | `OOMKilled`, exit 137 | `oom_memcg` is the Pod's slice |
 | The kubelet evicts the Pod | The kubelet, at a threshold | `Failed`, reason `Evicted` | `EvictionThresholdMet` event and the ranking log |
-| The node container runs out | The kernel, at the node scope | `OOMKilled`, exit 137, no limit needed | `oom_memcg` is the node scope, node `oom_kill` rises |
+| The node container runs out | The kernel, at the node scope | `OOMKilled`, exit 137, no limit needed | `oom_memcg` is an ancestor scope, or the line says `global_oom` |
 
 Checklist before a change reaches a production node:
 
 - [ ] The threshold or reservation was computed from the node's own memory
       and CPU, not copied from a sample.
 - [ ] The change was written as a new `.conf` file in the drop-in directory,
-      with no backup or temporary file beside it.
+      with no stale copy that still ends in `.conf` beside it.
 - [ ] The drop-in directory is writable by root only.
 - [ ] `configz` on the node shows the value you intended.
 - [ ] One node was changed first, and its evictions were watched for a full
@@ -2527,16 +2649,20 @@ line, which is its own field, not against memory.
 </details>
 
 2. A Pod shows `OOMKilled` with exit code 137, and it has no memory limit.
-   Which two pieces of evidence say the node killed it, not the Pod?
+   Which two pieces of evidence say the node killed it, not the Pod? Why is
+   the node's `oom_kill` counter not one of them?
 
 <details><summary>Show answer</summary>
 
-First, `oom_memcg` names the node container's own scope,
-`/system.slice/docker-<id>.scope`, not a Pod slice. Second, the node
-container's `memory.events` shows `oom_kill` rising, and the Pod has no
-`memory.max` of its own to reach. The missing `SystemOOM` event is not
-evidence either way, because it is recorded only for a victim outside every
-container cgroup.
+First, the Pod has no memory limit, so it had no `memory.max` of its own to
+reach. Second, `oom_memcg` in the kernel's kill line names the node
+container's own scope, `/system.slice/docker-<id>.scope`, an ancestor of the
+Pod slices, and not a Pod slice. On a real host's global OOM the line says
+`global_oom` instead. The node's `memory.events` is not evidence, because its
+fields are hierarchical: `oom_kill` also rises for a kill at a container's
+limit, and the recording shows it at 2 before `oom-node` ran. The missing
+`SystemOOM` event is not evidence either way, because it is recorded only for
+a victim outside every container cgroup.
 
 </details>
 
@@ -2565,11 +2691,12 @@ not isolate the cause, so do not state a rule from it.
 Anyone who can write the directory changes the kubelet's configuration at its
 next restart, so it should be writable by root only. A `.conf` file can set
 any KubeletConfiguration field. This chapter's examples are eviction
-thresholds, reservations and the CPU manager policy, and each one changes
-what the node admits or evicts. To notice a change, compare `configz` with
-the configuration you intended, not with the file you believe is there. Look
-for backup or temporary files beside the `.conf` files, since the blog warns
-they can still be read.
+thresholds, reservations and the CPU manager policy, and each one changes what
+the node admits or evicts. To notice a change, compare `configz` with the
+configuration you intended, not with the file you believe is there. Look for
+stale copies that still end in `.conf`, since the kubelet merges them. The
+blog also warns about backup and temporary files, but the v1.37.0 source skips
+names that do not end in `.conf`.
 
 </details>
 
@@ -2634,6 +2761,9 @@ Measure the cost on your own runtime and nodes, and do not copy this number.
 - Official: Pod overhead,
   <https://kubernetes.io/docs/concepts/scheduling-eviction/pod-overhead/>.
 
+[srv]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/cmd/kubelet/app/server.go
+[kmc]: https://github.com/torvalds/linux/blob/master/mm/memcontrol.c
+[kcg]: https://docs.kernel.org/admin-guide/cgroup-v2.html
 [x1]: https://kubernetes.io/docs/tasks/administer-cluster/kubelet-config-file/
 [x2]: https://kubernetes.io/blog/2025/12/22/kubernetes-v1-35-kubelet-config-drop-in-directory-ga/
 [x3]: https://www.kubernetes.dev/resources/keps/3983/

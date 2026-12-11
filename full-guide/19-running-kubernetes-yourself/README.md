@@ -40,7 +40,7 @@ it.** The security rules of the rest of the guide apply unchanged. Four of
 them need a word here, because node work pulls against them.
 
 **Each lab makes its own cluster.** The lab for chapter 19.NN creates a kind
-cluster whose name starts with `p19-NN-` (19.02 uses `p19-02-cgroups`) from a
+cluster whose name starts with `p19-NN-` (19.01 uses `p19-01-kubelet`, 19.02 uses `p19-02-cgroups`) from a
 config that keeps the Pod Security admission config of
 [`cluster-restricted-default.yaml`][kind-config], and deletes it at the end.
 Nothing in this Part touches a cluster you already have. The labs are sized

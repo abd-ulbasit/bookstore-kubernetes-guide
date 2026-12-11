@@ -498,7 +498,7 @@ is written before its lab has run against a real cluster.
 > lab before it is written.
 
 - [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight planned chapters in reading order.
-- 19.01: Kubelet configuration, eviction and node resource managers <!-- link-later: 19.01 -->
+- [19.01: Kubelet configuration, eviction and node resource managers](19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
 - [19.02: cgroups v2, CPU throttling and pressure stall information](19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
 - 19.03: The Pod start path, the container runtime and node debugging <!-- link-later: 19.03 -->
 - 19.04: Node maintenance, failure and replacement <!-- link-later: 19.04 -->
