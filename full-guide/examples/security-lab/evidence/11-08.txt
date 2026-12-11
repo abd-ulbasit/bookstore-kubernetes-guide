@@ -282,3 +282,531 @@ $ kubectl -n kube-system exec etcd-sf-pilot-control-plane -- etcdctl --endpoints
 │ https://172.18.0.2:2379 │ e58c878e0e01014 │   3.7.0 │           3.7.0 │   49 MB │  15 MB │                   70% │ 2.1 GB │      true │      false │         4 │     167150 │             167150 │        │                          │             false │
 └─────────────────────────┴─────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴────────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
 [exit=0]
+
+
+# Steps 7a to 9d, recorded later by running examples/security-lab/labs/11-08-quorum.sh
+# This replaces the narration of chapter sections 7 to 9. It ran on a GitHub
+# Actions runner, not on the lab host: the lab host was full, so the local
+# harness sent the lab to a runner, as the owner allowed. The same lab script is
+# the one a reader runs on a laptop with Docker. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48882401940 (attempt 1)
+# Commit: the harness recorded c1f2ab28c0c1 (a temporary commit of the worktree
+# on top of origin/main dd64d5f; the script was not committed yet).
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. The footprint in step 9c is therefore the runner's, not
+# the lab host's. Exit code 0.
+# Tier A, kind v0.33.0, node image kindest/node:v1.37.0 (Kubernetes v1.37.0),
+# kubectl v1.37.2, etcd 3.7.0 (registry.k8s.io/etcd:3.7.0-0, pinned by digest in
+# the script). No cluster existed before the script ran (cluster=none): the
+# script made the three etcd containers on the Docker network "kind" and one
+# kind cluster, p11-08-ext, whose API server uses them as external etcd.
+# (The harness's own header said "a kind cluster of 0 nodes"; that meant only
+# that the harness created no cluster, and it is not copied here.)
+# etcd fsync: the three containers run with --unsafe-no-fsync (disposable
+# clusters). The harness's etcd.local.extraArgs patch could not apply, because
+# kubeadm rejects etcd.local and etcd.external together and this cluster has
+# no local etcd.
+# Registry caches: the pull-through caches belong to the lab host; a runner
+# pulls the etcd and node images from the registries directly, by digest.
+# Tools: docker, kind, kubectl, jq, openssl and python3 with PyYAML, as on the
+# runner image; nothing was downloaded, and the transcript does not record the
+# versions of jq and openssl.
+# Timestamps and the hashes, IDs and revisions in snapshot lines are from this
+# run only. Paths are written as <repo> and <tmp>, colour codes are removed and
+# tabs become spaces; nothing else is edited.
+# What did not work first: three earlier runs of the script found an unwritable
+# work directory on the runner and etcd's JSON log lines in the output; the
+# script was fixed and this fourth run is the recorded one.
+## step 7a: a CA and one certificate per member
+$ cd "$work/pki"
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ca.key 2>/dev/null
+openssl req -x509 -new -key ca.key -sha256 -days 2 -subj "/CN=p11-08-etcd-ca" -out ca.crt
+for n in p11-08-etcd1 p11-08-etcd2 p11-08-etcd3 p11-08-etcd4; do
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $n.key 2>/dev/null
+  openssl req -new -key $n.key -subj "/CN=$n" -out $n.csr
+  openssl x509 -req -in $n.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -sha256 \
+    -extfile <(printf 'subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\n' $n) -out $n.crt 2>/dev/null
+done
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out client.key 2>/dev/null
+openssl req -new -key client.key -subj "/CN=p11-08-client" -out client.csr
+openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -sha256 \
+  -extfile <(printf 'extendedKeyUsage=clientAuth\n') -out client.crt 2>/dev/null
+ls *.crt
+openssl x509 -in p11-08-etcd1.crt -noout -subject -ext subjectAltName,extendedKeyUsage
+ca.crt
+client.crt
+p11-08-etcd1.crt
+p11-08-etcd2.crt
+p11-08-etcd3.crt
+p11-08-etcd4.crt
+subject=CN=p11-08-etcd1
+X509v3 Subject Alternative Name: 
+    DNS:p11-08-etcd1, DNS:localhost, IP Address:127.0.0.1
+X509v3 Extended Key Usage: 
+    TLS Web Server Authentication, TLS Web Client Authentication
+
+## step 7b: three etcd members on one Docker network
+$ docker pull --quiet "$IMG" | sed -E 's#@sha256:[0-9a-f]{12}[0-9a-f]*#@sha256:...#'
+echo "$HARDEN"
+echo "$IC"
+registry.k8s.io/etcd:3.7.0-0@sha256:...
+--user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --memory 384m --pids-limit 512
+p11-08-etcd1=https://p11-08-etcd1:2380,p11-08-etcd2=https://p11-08-etcd2:2380,p11-08-etcd3=https://p11-08-etcd3:2380
+
+$ for n in 1 2 3; do
+  mkdir -p "$work/data/p11-08-etcd$n"
+  docker run -d --name p11-08-etcd$n --network "$NET" $HARDEN \
+    -v "$work/pki:/pki:ro" -v "$work/data/p11-08-etcd$n:/data" "$IMG" \
+    /usr/local/bin/etcd --name p11-08-etcd$n --data-dir /data/etcd \
+    --listen-client-urls https://0.0.0.0:2379 --advertise-client-urls https://p11-08-etcd$n:2379 \
+    --listen-peer-urls https://0.0.0.0:2380 --initial-advertise-peer-urls https://p11-08-etcd$n:2380 \
+    --initial-cluster "$IC" --initial-cluster-state new --initial-cluster-token "$TOKEN" \
+    --client-cert-auth --trusted-ca-file /pki/ca.crt --cert-file /pki/p11-08-etcd$n.crt --key-file /pki/p11-08-etcd$n.key \
+    --peer-client-cert-auth --peer-trusted-ca-file /pki/ca.crt --peer-cert-file /pki/p11-08-etcd$n.crt --peer-key-file /pki/p11-08-etcd$n.key \
+    --unsafe-no-fsync >/dev/null
+done
+docker ps --filter name=p11-08-etcd --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' | sed -E 's#@sha256:[0-9a-f]{12}[0-9a-f]*#@sha256:...#'
+NAMES          IMAGE                          STATUS
+p11-08-etcd3   registry.k8s.io/etcd:3.7.0-0   Up Less than a second
+p11-08-etcd2   registry.k8s.io/etcd:3.7.0-0   Up Less than a second
+p11-08-etcd1   registry.k8s.io/etcd:3.7.0-0   Up Less than a second
+
+$ etcdctl member list -w table
+etcdctl endpoint status -w table
+etcdctl endpoint health -w table
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│ 9352d74dd5ab583d │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ cfc001ecfd39a8b6 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+│ d00bd95273ae2c96 │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+┌───────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬────────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬────────┬──────────────────────────┬───────────────────┐
+│         ENDPOINT          │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA  │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │ ERRORS │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├───────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼────────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼────────┼──────────────────────────┼───────────────────┤
+│ https://p11-08-etcd1:2379 │ d00bd95273ae2c96 │   3.7.0 │           3.7.0 │   25 kB │  25 kB │                    0% │ 2.1 GB │      true │      false │         2 │          9 │                  9 │        │                          │             false │
+│ https://p11-08-etcd2:2379 │ 9352d74dd5ab583d │   3.7.0 │           3.7.0 │   20 kB │  20 kB │                    0% │ 2.1 GB │     false │      false │         2 │          9 │                  9 │        │                          │             false │
+│ https://p11-08-etcd3:2379 │ cfc001ecfd39a8b6 │   3.7.0 │           3.7.0 │   37 kB │  25 kB │                   34% │ 2.1 GB │     false │      false │         2 │          9 │                  9 │        │                          │             false │
+└───────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴────────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
+┌───────────────────────────┬────────┬─────────────┬───────┐
+│         ENDPOINT          │ HEALTH │    TOOK     │ ERROR │
+├───────────────────────────┼────────┼─────────────┼───────┤
+│ https://p11-08-etcd1:2379 │   true │  8.737499ms │       │
+│ https://p11-08-etcd2:2379 │   true │  8.716252ms │       │
+│ https://p11-08-etcd3:2379 │   true │ 11.018793ms │       │
+└───────────────────────────┴────────┴─────────────┴───────┘
+
+$ etcdctl put /demo/row survives-member-loss
+etcdctl put /demo/before-snapshot yes
+etcdctl get /demo/ --prefix
+OK
+OK
+/demo/before-snapshot
+yes
+/demo/row
+survives-member-loss
+
+## step 7c: a one-node kind cluster that uses the three containers as its etcd
+$ cat "$work/etcd-external-patch.yaml"
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+etcd:
+  external:
+    endpoints:
+      - https://p11-08-etcd1:2379
+      - https://p11-08-etcd2:2379
+      - https://p11-08-etcd3:2379
+    caFile: /etc/kubernetes/etcd-client/ca.crt
+    certFile: /etc/kubernetes/etcd-client/client.crt
+    keyFile: /etc/kubernetes/etcd-client/client.key
+
+$ kind create cluster --name "$CLUSTER" --config "$work/kind.yaml" --kubeconfig "$work/kubeconfig" --wait 180s 2>&1 | grep -E '^ ✓|^Set kubectl' 
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ ✓ Preparing nodes 📦 
+ ✓ Writing configuration 📜
+ ✓ Starting control-plane 🕹️
+ ✓ Installing CNI 🔌
+ ✓ Installing StorageClass 💾
+ ✓ Waiting ≤ 3m0s for control-plane = Ready ⏳
+Set kubectl context to "kind-p11-08-ext"
+
+$ kubectl config current-context
+kubectl get nodes
+kubectl -n kube-system get pods -l component=etcd
+kubectl -n kube-system get pod -l component=kube-apiserver -o yaml | grep -E 'etcd-(servers|cafile|certfile|keyfile)'
+kind-p11-08-ext
+NAME                       STATUS   ROLES           AGE   VERSION
+p11-08-ext-control-plane   Ready    control-plane   22s   v1.37.0
+No resources found in kube-system namespace.
+      - --etcd-cafile=/etc/kubernetes/etcd-client/ca.crt
+      - --etcd-certfile=/etc/kubernetes/etcd-client/client.crt
+      - --etcd-keyfile=/etc/kubernetes/etcd-client/client.key
+      - --etcd-servers=https://p11-08-etcd1:2379,https://p11-08-etcd2:2379,https://p11-08-etcd3:2379
+
+$ kubectl create namespace p11-08-before-snapshot
+kubectl label namespace p11-08-before-snapshot pod-security.kubernetes.io/enforce=restricted
+etcdctl get /registry/namespaces/p11-08-before-snapshot --keys-only
+etcdctl get /registry/ --prefix --keys-only | grep -c .
+namespace/p11-08-before-snapshot created
+namespace/p11-08-before-snapshot labeled
+/registry/namespaces/p11-08-before-snapshot
+
+353
+
+## step 7d: a snapshot, taken from one member
+$ EP=https://p11-08-etcd1:2379 etcdctl snapshot save /data/backup.db
+cp "$work/data/p11-08-etcd1/backup.db" "$work/backup.db"
+MEMBER=p11-08-etcd1 etcdutl snapshot status /backup.db -w table
+Snapshot saved at /data/backup.db
+Server version 3.7.0
+┌──────────┬──────────┬────────────┬────────────┬─────────┐
+│   HASH   │ REVISION │ TOTAL KEYS │ TOTAL SIZE │ VERSION │
+├──────────┼──────────┼────────────┼────────────┼─────────┤
+│ 993dd89c │      467 │        356 │     983 kB │   3.7.0 │
+└──────────┴──────────┴────────────┴────────────┴─────────┘
+
+## step 8a: one follower stopped, quorum kept
+$ echo "leader: $LEADER, stopping the follower $FOLLOWER"
+docker stop $FOLLOWER >/dev/null
+etcdctl endpoint health -w table --command-timeout=3s
+leader: p11-08-etcd1, stopping the follower p11-08-etcd2
+┌───────────────────────────┬────────┬──────────────┬───────────────────────────┐
+│         ENDPOINT          │ HEALTH │     TOOK     │           ERROR           │
+├───────────────────────────┼────────┼──────────────┼───────────────────────────┤
+│ https://p11-08-etcd1:2379 │   true │   8.763997ms │                           │
+│ https://p11-08-etcd3:2379 │   true │  11.125723ms │                           │
+│ https://p11-08-etcd2:2379 │  false │ 3.001265781s │ context deadline exceeded │
+└───────────────────────────┴────────┴──────────────┴───────────────────────────┘
+Error: unhealthy cluster
+
+$ etcdctl put /demo/after-snapshot written-with-two-of-three
+etcdctl get /demo/after-snapshot
+etcdctl member list -w table
+OK
+/demo/after-snapshot
+written-with-two-of-three
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│ 9352d74dd5ab583d │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ cfc001ecfd39a8b6 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+│ d00bd95273ae2c96 │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+
+$ kubectl create namespace p11-08-after-snapshot
+kubectl label namespace p11-08-after-snapshot pod-security.kubernetes.io/enforce=restricted
+kubectl get --raw '/readyz?verbose' | grep -E 'etcd|readyz check'
+namespace/p11-08-after-snapshot created
+namespace/p11-08-after-snapshot labeled
+[+]etcd ok
+[+]etcd-readiness ok
+readyz check passed
+
+$ docker start $FOLLOWER >/dev/null
+sleep 5
+etcdctl endpoint status -w table
+┌───────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬────────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬────────┬──────────────────────────┬───────────────────┐
+│         ENDPOINT          │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA  │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │ ERRORS │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├───────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼────────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼────────┼──────────────────────────┼───────────────────┤
+│ https://p11-08-etcd1:2379 │ d00bd95273ae2c96 │   3.7.0 │           3.7.0 │  1.1 MB │ 1.0 MB │                    3% │ 2.1 GB │      true │      false │         2 │        552 │                552 │        │                          │             false │
+│ https://p11-08-etcd2:2379 │ 9352d74dd5ab583d │   3.7.0 │           3.7.0 │  1.1 MB │ 1.1 MB │                    2% │ 2.1 GB │     false │      false │         2 │        552 │                552 │        │                          │             false │
+│ https://p11-08-etcd3:2379 │ cfc001ecfd39a8b6 │   3.7.0 │           3.7.0 │  1.1 MB │ 1.1 MB │                    2% │ 2.1 GB │     false │      false │         2 │        552 │                552 │        │                          │             false │
+└───────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴────────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
+
+## step 8b: the leader killed, then moved on purpose
+$ etcdctl endpoint status -w json | jq -r '.[] | "\(.Endpoint) leader=\(.Status.leader == .Status.header.member_id) term=\(.Status.raftTerm)"'
+https://p11-08-etcd1:2379 leader=true term=2
+https://p11-08-etcd2:2379 leader=false term=2
+https://p11-08-etcd3:2379 leader=false term=2
+
+$ echo "$(ts) killing the leader $LEADER"
+docker kill "$LEADER" >/dev/null
+t0=$(date +%s%N)
+for i in $(seq 1 60); do
+  if out=$(etcdctl put "probe/$i" "$i" --command-timeout=1s 2>&1); then r=ok; else r="failed: $(echo "$out" | tail -1 | cut -c1-70)"; fi
+  printf '%s +%5dms put probe/%s %s\n' "$(ts)" $(( ($(date +%s%N) - t0) / 1000000 )) "$i" "$r"
+  [ "$r" = ok ] && break
+  sleep 0.2
+done
+21:46:57.416 killing the leader p11-08-etcd1
+21:46:58.698 + 1093ms put probe/1 failed: Error: context deadline exceeded
+21:46:58.993 + 1388ms put probe/2 ok
+
+$ etcdctl endpoint status -w json | jq -r '.[] | "\(.Endpoint) leader=\(.Status.leader == .Status.header.member_id) term=\(.Status.raftTerm)"'
+etcdctl endpoint health -w table --command-timeout=3s
+Failed to get the status of endpoint https://p11-08-etcd1:2379 (context deadline exceeded)
+https://p11-08-etcd2:2379 leader=true term=3
+https://p11-08-etcd3:2379 leader=false term=3
+┌───────────────────────────┬────────┬─────────────┬───────────────────────────┐
+│         ENDPOINT          │ HEALTH │    TOOK     │           ERROR           │
+├───────────────────────────┼────────┼─────────────┼───────────────────────────┤
+│ https://p11-08-etcd3:2379 │   true │  9.748553ms │                           │
+│ https://p11-08-etcd2:2379 │   true │  9.829549ms │                           │
+│ https://p11-08-etcd1:2379 │  false │ 3.00042103s │ context deadline exceeded │
+└───────────────────────────┴────────┴─────────────┴───────────────────────────┘
+Error: unhealthy cluster
+
+$ docker start "$LEADER" >/dev/null
+sleep 6
+etcdctl endpoint status -w json | jq -r '.[] | "\(.Endpoint) leader=\(.Status.leader == .Status.header.member_id) term=\(.Status.raftTerm) index=\(.Status.raftIndex)"'
+https://p11-08-etcd1:2379 leader=false term=3 index=580
+https://p11-08-etcd2:2379 leader=true term=3 index=580
+https://p11-08-etcd3:2379 leader=false term=3 index=580
+
+$ echo "the leader is $NEWLEADER; moving leadership to $TARGET ($TARGET_ID)"
+EP=https://$NEWLEADER:2379 etcdctl move-leader "$TARGET_ID"
+sleep 2
+etcdctl endpoint status -w json | jq -r '.[] | "\(.Endpoint) leader=\(.Status.leader == .Status.header.member_id) term=\(.Status.raftTerm)"'
+the leader is p11-08-etcd2; moving leadership to p11-08-etcd1 (d00bd95273ae2c96)
+Leadership transferred from 9352d74dd5ab583d to d00bd95273ae2c96
+https://p11-08-etcd1:2379 leader=true term=4
+https://p11-08-etcd2:2379 leader=false term=4
+https://p11-08-etcd3:2379 leader=false term=4
+
+## step 8c: a member lost for good, replaced through a learner
+$ echo "losing $LOST ($LOST_ID): container and data directory gone"
+docker rm -f "$LOST" >/dev/null
+rm -rf "$work/data/$LOST"
+etcdctl member list -w table
+etcdctl endpoint health -w table --command-timeout=3s
+losing p11-08-etcd3 (cfc001ecfd39a8b6): container and data directory gone
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│ 9352d74dd5ab583d │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ cfc001ecfd39a8b6 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+│ d00bd95273ae2c96 │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+┌───────────────────────────┬────────┬──────────────┬───────────────────────────┐
+│         ENDPOINT          │ HEALTH │     TOOK     │           ERROR           │
+├───────────────────────────┼────────┼──────────────┼───────────────────────────┤
+│ https://p11-08-etcd2:2379 │   true │  11.370593ms │                           │
+│ https://p11-08-etcd1:2379 │   true │  11.707493ms │                           │
+│ https://p11-08-etcd3:2379 │  false │ 3.000958037s │ context deadline exceeded │
+└───────────────────────────┴────────┴──────────────┴───────────────────────────┘
+Error: unhealthy cluster
+
+$ etcdctl member remove "$LOST_ID"
+etcdctl member list -w table
+Member cfc001ecfd39a8b6 removed from cluster 746b1a19b95344c8
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│ 9352d74dd5ab583d │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ d00bd95273ae2c96 │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+
+$ etcdctl member add "$LOST" --learner --peer-urls="https://$LOST:2380"
+etcdctl member list -w table
+Member ea7b66dd6aa29205 added as learner to cluster 746b1a19b95344c8
+
+ETCD_NAME="p11-08-etcd3"
+ETCD_INITIAL_CLUSTER="p11-08-etcd2=https://p11-08-etcd2:2380,p11-08-etcd1=https://p11-08-etcd1:2380,p11-08-etcd3=https://p11-08-etcd3:2380"
+ETCD_INITIAL_ADVERTISE_PEER_URLS="https://p11-08-etcd3:2380"
+ETCD_INITIAL_CLUSTER_STATE="existing"
+┌──────────────────┬───────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │  STATUS   │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼───────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│ 9352d74dd5ab583d │   started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ d00bd95273ae2c96 │   started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+│ ea7b66dd6aa29205 │ unstarted │              │ https://p11-08-etcd3:2380 │                           │       true │
+└──────────────────┴───────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+
+# deliberate: a second learner is refused, the default limit is one (--max-learners)
+$ etcdctl member add p11-08-spare --learner --peer-urls=https://p11-08-spare:2380
+Error: etcdserver: too many learner members in cluster
+
+# deliberate: a learner that was registered but never started cannot be promoted
+$ etcdctl member promote "$NEW_ID"
+Error: etcdserver: can only promote a learner member which is in sync with leader
+
+$ mkdir -p "$work/data/$LOST"
+docker run -d --name "$LOST" --network "$NET" $HARDEN \
+  -v "$work/pki:/pki:ro" -v "$work/data/$LOST:/data" "$IMG" \
+  /usr/local/bin/etcd --name "$LOST" --data-dir /data/etcd \
+  --listen-client-urls https://0.0.0.0:2379 --advertise-client-urls "https://$LOST:2379" \
+  --listen-peer-urls https://0.0.0.0:2380 --initial-advertise-peer-urls "https://$LOST:2380" \
+  --initial-cluster "$IC" --initial-cluster-state existing --initial-cluster-token "$TOKEN" \
+  --client-cert-auth --trusted-ca-file /pki/ca.crt --cert-file "/pki/$LOST.crt" --key-file "/pki/$LOST.key" \
+  --peer-client-cert-auth --peer-trusted-ca-file /pki/ca.crt --peer-cert-file "/pki/$LOST.crt" --peer-key-file "/pki/$LOST.key" \
+  --unsafe-no-fsync >/dev/null
+
+$ for i in $(seq 1 30); do
+  if out=$(etcdctl member promote "$NEW_ID" 2>&1); then echo "$(ts) try $i: $out"; break; fi
+  echo "$(ts) try $i: $out" | cut -c1-110
+  sleep 1
+done
+etcdctl member list -w table
+21:47:20.543 try 1: Member ea7b66dd6aa29205 promoted in cluster 746b1a19b95344c8
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│ 9352d74dd5ab583d │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ d00bd95273ae2c96 │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+│ ea7b66dd6aa29205 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+
+$ etcdctl endpoint status -w table
+etcdctl get /demo/ --prefix
+┌───────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬────────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬────────┬──────────────────────────┬───────────────────┐
+│         ENDPOINT          │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA  │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │ ERRORS │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├───────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼────────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼────────┼──────────────────────────┼───────────────────┤
+│ https://p11-08-etcd1:2379 │ d00bd95273ae2c96 │   3.7.0 │           3.7.0 │  1.1 MB │ 1.1 MB │                    2% │ 2.1 GB │      true │      false │         4 │        610 │                610 │        │                          │             false │
+│ https://p11-08-etcd2:2379 │ 9352d74dd5ab583d │   3.7.0 │           3.7.0 │  1.1 MB │ 1.0 MB │                    4% │ 2.1 GB │     false │      false │         4 │        610 │                610 │        │                          │             false │
+│ https://p11-08-etcd3:2379 │ ea7b66dd6aa29205 │   3.7.0 │           3.7.0 │  1.1 MB │ 1.1 MB │                    5% │ 2.1 GB │     false │      false │         4 │        610 │                610 │        │                          │             false │
+└───────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴────────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴────────┴──────────────────────────┴───────────────────┘
+/demo/after-snapshot
+written-with-two-of-three
+/demo/before-snapshot
+yes
+/demo/row
+survives-member-loss
+
+## step 9a: two of three members stopped, quorum lost
+$ docker kill $STOPPED >/dev/null
+sleep 3
+etcdctl endpoint status -w table
+etcdctl endpoint health -w table --command-timeout=3s
+┌───────────────────────────┬──────────────────┬─────────┬─────────────────┬─────────┬────────┬───────────────────────┬────────┬───────────┬────────────┬───────────┬────────────┬────────────────────┬───────────────────────┬──────────────────────────┬───────────────────┐
+│         ENDPOINT          │        ID        │ VERSION │ STORAGE VERSION │ DB SIZE │ IN USE │ PERCENTAGE NOT IN USE │ QUOTA  │ IS LEADER │ IS LEARNER │ RAFT TERM │ RAFT INDEX │ RAFT APPLIED INDEX │        ERRORS         │ DOWNGRADE TARGET VERSION │ DOWNGRADE ENABLED │
+├───────────────────────────┼──────────────────┼─────────┼─────────────────┼─────────┼────────┼───────────────────────┼────────┼───────────┼────────────┼───────────┼────────────┼────────────────────┼───────────────────────┼──────────────────────────┼───────────────────┤
+│ https://p11-08-etcd3:2379 │ ea7b66dd6aa29205 │   3.7.0 │           3.7.0 │  1.1 MB │ 1.1 MB │                    5% │ 2.1 GB │     false │      false │         4 │        610 │                610 │ etcdserver: no leader │                          │             false │
+└───────────────────────────┴──────────────────┴─────────┴─────────────────┴─────────┴────────┴───────────────────────┴────────┴───────────┴────────────┴───────────┴────────────┴────────────────────┴───────────────────────┴──────────────────────────┴───────────────────┘
+┌───────────────────────────┬────────┬──────────────┬───────────────────────────┐
+│         ENDPOINT          │ HEALTH │     TOOK     │           ERROR           │
+├───────────────────────────┼────────┼──────────────┼───────────────────────────┤
+│ https://p11-08-etcd3:2379 │  false │ 3.002730288s │ context deadline exceeded │
+└───────────────────────────┴────────┴──────────────┴───────────────────────────┘
+Error: unhealthy cluster
+
+# deliberate: a write needs a quorum
+$ etcdctl put /demo/during-loss never-committed --command-timeout=5s
+Error: context deadline exceeded
+
+# deliberate: a default (linearizable) read needs a quorum too
+$ etcdctl get /demo/row --command-timeout=5s
+Error: context deadline exceeded
+
+$ etcdctl get /demo/ --prefix --consistency=s --command-timeout=5s
+/demo/after-snapshot
+written-with-two-of-three
+/demo/before-snapshot
+yes
+/demo/row
+survives-member-loss
+
+# the API server while the quorum is lost
+$ kubectl --request-timeout=75s create namespace p11-08-during-loss
+kubectl --request-timeout=20s get namespace
+kubectl get --raw '/livez/etcd'
+kubectl get --raw '/readyz?verbose' 2>&1 | grep -o '\[[-+]\]etcd[a-z-]* [a-z ]*'
+kubectl get --raw '/api/v1/namespaces?resourceVersion=0&limit=500' | jq -r '.items[].metadata.name' | grep p11-08
+Error from server (Timeout): Timeout: request did not complete within requested timeout - context deadline exceeded
+Error from server: etcdserver: request timed out
+Error from server (InternalError): an error on the server ("internal server error: error getting data from etcd: context deadline exceeded") has prevented the request from succeeding
+[-]etcd failed
+[-]etcd-readiness failed
+Error from server: etcdserver: request timed out
+
+$ docker start $STOPPED >/dev/null
+sleep 8
+etcdctl endpoint health -w table --command-timeout=3s
+EP= etcdctl put /demo/after-recovery written-after-quorum-returned
+┌───────────────────────────┬────────┬───────────┬───────┐
+│         ENDPOINT          │ HEALTH │   TOOK    │ ERROR │
+├───────────────────────────┼────────┼───────────┼───────┤
+│ https://p11-08-etcd3:2379 │   true │ 7.71588ms │       │
+└───────────────────────────┴────────┴───────────┴───────┘
+OK
+
+## step 9b: every member lost, the same snapshot restored on all three
+$ EP=https://p11-08-etcd1:2379 etcdctl endpoint status -w fields | grep -E 'ClusterID|"Revision"'
+etcdctl get /demo/ --prefix --keys-only
+MEMBER=p11-08-etcd1 etcdutl snapshot status /backup.db -w json | jq -c '{revision, totalKey, hash}'
+"ClusterID" : 8388827428693427400
+"Revision" : 612
+/demo/after-recovery
+
+/demo/after-snapshot
+
+/demo/before-snapshot
+
+/demo/row
+
+{"revision":467,"totalKey":356,"hash":2570967196}
+
+$ docker rm -f p11-08-etcd1 p11-08-etcd2 p11-08-etcd3 >/dev/null
+rm -rf "$work/data"/p11-08-etcd*/etcd
+ls "$work/data"/p11-08-etcd1
+backup.db
+
+$ for n in 1 2 3; do
+  MEMBER=p11-08-etcd$n etcdutl snapshot restore /backup.db --name p11-08-etcd$n \
+    --initial-cluster "$IC" --initial-cluster-token "$TOKEN" \
+    --initial-advertise-peer-urls https://p11-08-etcd$n:2380 \
+    --data-dir /data/etcd --bump-revision 1000000 --mark-compacted 2>&1 | grep -c 'restored snapshot' | sed "s/^/p11-08-etcd$n restored: /"
+done
+p11-08-etcd1 restored: 1
+p11-08-etcd2 restored: 1
+p11-08-etcd3 restored: 1
+
+$ for n in 1 2 3; do start_member p11-08-etcd$n new "$IC" "$TOKEN"; done
+docker ps --filter name=p11-08-etcd --format '{{.Names}} {{.Status}}'
+p11-08-etcd3 Up Less than a second
+p11-08-etcd2 Up Less than a second
+p11-08-etcd1 Up Less than a second
+
+$ etcdctl member list -w table
+etcdctl get /demo/ --prefix
+etcdctl get /demo/after-snapshot
+etcdctl get /demo/after-recovery
+┌──────────────────┬─────────┬──────────────┬───────────────────────────┬───────────────────────────┬────────────┐
+│        ID        │ STATUS  │     NAME     │        PEER ADDRS         │       CLIENT ADDRS        │ IS LEARNER │
+├──────────────────┼─────────┼──────────────┼───────────────────────────┼───────────────────────────┼────────────┤
+│ 3ce90005e4229f82 │ started │ p11-08-etcd3 │ https://p11-08-etcd3:2380 │ https://p11-08-etcd3:2379 │      false │
+│ a9f0a558fd40b7c1 │ started │ p11-08-etcd2 │ https://p11-08-etcd2:2380 │ https://p11-08-etcd2:2379 │      false │
+│ c623a48c66fe62f7 │ started │ p11-08-etcd1 │ https://p11-08-etcd1:2380 │ https://p11-08-etcd1:2379 │      false │
+└──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
+/demo/before-snapshot
+yes
+/demo/row
+survives-member-loss
+
+$ echo "cluster ID before: $OLD_CLUSTER"
+echo "cluster ID after:  $NEW_CLUSTER"
+EP=https://p11-08-etcd1:2379 etcdctl endpoint status -w fields | grep -E '"Revision"|RaftTerm'
+cluster ID before: 8388827428693427400
+cluster ID after:  11131415297724528060
+"Revision" : 1000472
+"RaftTerm" : 2
+"RaftTerm" : 2
+
+# the API server on the restored data
+$ kubectl --request-timeout=20s get namespace | grep p11-08
+kubectl get --raw '/readyz' ; echo
+p11-08-before-snapshot   Active   2m19s
+ok
+
+## step 9c: footprint
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter name=p11-08 -q)
+cat /proc/pressure/memory
+NAME                       MEM USAGE / LIMIT   CPU %
+p11-08-etcd3               22.2MiB / 384MiB    2.56%
+p11-08-etcd2               11.79MiB / 384MiB   1.22%
+p11-08-etcd1               12.46MiB / 384MiB   1.81%
+p11-08-ext-control-plane   472MiB / 15.61GiB   22.35%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=308
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
+
+## step 9d: clean up
+$ kind delete cluster --name "$CLUSTER"
+docker rm -f p11-08-etcd1 p11-08-etcd2 p11-08-etcd3
+docker ps -a --filter name=p11-08 --format '{{.Names}}' | grep -c . || true
+Deleting cluster "p11-08-ext" ...
+Deleted nodes: ["p11-08-ext-control-plane"]
+p11-08-etcd1
+p11-08-etcd2
+p11-08-etcd3
+0
+
+## done
