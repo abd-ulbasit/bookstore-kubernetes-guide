@@ -1,12 +1,12 @@
-# 07 — ML pipelines and workflows
+# 07: ML pipelines and workflows
 
 > The orchestration layer that ties Part 12 together: **Argo Workflows**
 > (`Workflow` / `WorkflowTemplate` / `ClusterWorkflowTemplate` /
 > `CronWorkflow`; DAG vs Steps; parameter + artifact passing; PVC- or
 > object-storage-backed artifacts; `withItems` parameter sweeps) and why it
-> differs from **Argo CD** ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md))
-> — Workflows is the *pipeline run*, CD is the desired state for the pipeline
-> manifests themselves; **Kubeflow Pipelines** (KFP — `Pipeline`/`Run`, the
+> differs from **Argo CD** ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)):
+> Workflows is the *pipeline run*, CD is the desired state for the pipeline
+> manifests themselves; **Kubeflow Pipelines** (KFP: `Pipeline`/`Run`, the
 > Argo-Workflows-backend of v1, KFP v2 + metadata/lineage, the KFP SDK to
 > compile Python -> the IR); **Tekton Pipelines** as the CI-shaped
 > alternative (one paragraph: when which); **event-driven retraining** with
@@ -14,10 +14,10 @@
 > pipeline shape** (ingest -> preprocess -> train -> eval -> register ->
 > promote -> monitor) and **artifact + metadata lineage** (which dataset +
 > code SHA + hyperparameters made this model?); **parameter sweeps + HPO**
-> via Argo Workflows `withItems` and **Katib** (the Kubeflow HPO operator —
+> via Argo Workflows `withItems` and **Katib** (the Kubeflow HPO operator: 
 > `Experiment` / `Trial` / `Suggestion`); **scheduled retraining** with
 > `CronWorkflow`; a fair, honest **Argo Workflows vs Kubeflow Pipelines vs
-> Airflow/Prefect/Dagster** comparison — applied by installing Argo
+> Airflow/Prefect/Dagster** comparison; applied by installing Argo
 > Workflows (and Argo Events) via pinned Helm in their own namespaces, and
 > authoring the recommendations **train -> eval -> register -> promote**
 > pipeline as a real `WorkflowTemplate` + `CronWorkflow` + Argo Events
@@ -28,7 +28,7 @@
 > [ch.06](06-model-serving-and-inference.md) so the loop is end-to-end real.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 12 ch.04](04-distributed-training.md) — training step the pipeline orchestrates · [Part 12 ch.06](06-model-serving-and-inference.md) — serving step the pipeline promotes to · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) — Argo CD contrasted with Argo Workflows
+**Prerequisites:** [Part 12 ch.04](04-distributed-training.md): training step the pipeline orchestrates · [Part 12 ch.06](06-model-serving-and-inference.md): serving step the pipeline promotes to · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): Argo CD contrasted with Argo Workflows
 **You'll know after this:** • author an Argo `WorkflowTemplate` with DAG, parameters, and artifact passing · • compare Argo Workflows / Kubeflow Pipelines / Tekton / Airflow / Prefect for ML · • wire Argo Events `EventSource` -> `Sensor` -> `Workflow` for drift-triggered retraining · • capture artifact + metadata lineage (dataset + code SHA + hyperparameters → model) · • schedule retraining via `CronWorkflow` and parameter sweeps via `withItems` / Katib · • give each pipeline step its own identity, narrowed to the verbs it uses
 
 <!-- tags: ml, batch, argo-workflows, gitops, mlops -->
@@ -42,7 +42,7 @@ So far Part 12 has produced the *pieces*: a GPU/accelerator story
 ([ch.05](05-notebooks-and-interactive.md)), and a serving layer
 ([ch.06](06-model-serving-and-inference.md)). Each produces or consumes the
 **`model.joblib` artifact** at the centre of the recommendations thread.
-What is missing — the **"who triggers what?"** layer — is the **pipeline**:
+What is missing, the **"who triggers what?"** layer, is the **pipeline**:
 the single object that knows training comes before evaluation, evaluation
 before registration, registration before promotion, and that the same
 sequence should run again tomorrow on tomorrow's data without anyone
@@ -56,15 +56,15 @@ chains of Jobs:
    shell commands in a runbook, that ordering rots: a new step is added in
    the middle, a side-effect of the third step is missed, the on-call
    person on a Saturday skips evaluation "just this once". A pipeline runtime
-   makes ordering and conditional execution a **declarative DAG** — `kubectl
+   makes ordering and conditional execution a **declarative DAG**: `kubectl
    apply` a Workflow object, the controller does the rest.
 2. **Re-runs are first-class.** "Train this every night against the new
    day's data" is not a thing `kubectl` does. Kubernetes has `CronJob` for a
-   single Job, but ML retraining is the whole DAG — a `CronWorkflow`
+   single Job, but ML retraining is the whole DAG: a `CronWorkflow`
    schedules the whole pipeline against parameters that change per-run.
 3. **Lineage is the *unit of trust* for a model.** "Which dataset, which
    code SHA, which hyperparameters produced the model currently serving
-   traffic?" — when the answer is "we'd have to grep CI logs", you cannot
+   traffic?" When the answer is "we'd have to grep CI logs", you cannot
    roll back to a known-good model, debug a regression, or pass an audit. A
    pipeline runtime captures the inputs and outputs of every step as
    **metadata** and **artifacts**, so the answer to "where did this model
@@ -74,7 +74,7 @@ This chapter is the **orchestration spine** of Part 12. It picks **Argo
 Workflows** as the Kubernetes-native pipeline runtime (a single CRD, no
 second control plane, identical posture to the rest of the guide), names
 **Kubeflow Pipelines** as the ML-opinionated layer many teams pick on top,
-contrasts **Tekton** (the CI-shaped alternative — Argo Workflows for ML
+contrasts **Tekton** (the CI-shaped alternative: Argo Workflows for ML
 pipelines, Tekton for CI/CD, when which), shows **event-driven retraining**
 with **Argo Events**, and walks **HPO** via Argo `withItems` and **Katib**.
 Then it walks the Bookstore's recommendations pipeline as one real
@@ -90,7 +90,7 @@ controller that reconciles that DAG.**
 
 - **The unit of work is the *step*, the unit of orchestration is the
   *DAG*.** A step is a container that does one thing (train, eval, register,
-  promote) — a Pod, exactly as it would be on its own. A DAG wires steps
+  promote): a Pod, exactly as it would be on its own. A DAG wires steps
   with `depends:` edges and parameter / artifact passing. The pipeline
   *runtime* (Argo Workflows, KFP, Tekton) is the controller that, given the
   CRD, creates Pods for ready steps, waits for them, runs the next batch,
@@ -98,15 +98,15 @@ controller that reconciles that DAG.**
   what is new is the **DAG primitive** and the **parameter/artifact bus**
   between steps.
 - **Parameters are inline values; artifacts are files.** Parameters
-  (strings, numbers) are passed by *reference* — Argo's
+  (strings, numbers) are passed by *reference*: Argo's
   `{{tasks.eval.outputs.parameters.score}}` syntax. Artifacts (a
   `model.joblib`, a `metrics.json`, a `dataset.parquet`) are passed by
-  *file* — written to a shared PVC, an S3 bucket, or Argo's artifact store,
+  *file*: written to a shared PVC, an S3 bucket, or Argo's artifact store,
   and surfaced to the next step at a mount path. Use parameters for
   scalars (a score, a URI, a hyperparameter); artifacts for files (models,
   datasets, plots). The Bookstore pipeline uses **PVC-backed artifacts**
   (the `recommender-model` PVC from
-  [ch.04](04-distributed-training.md)) — the simplest path for kind. In
+  [ch.04](04-distributed-training.md)): the simplest path for kind. In
   prod the artifact store is object storage.
 - **Argo Workflows is the Kubernetes-native default.** A single CRD set
   (`Workflow`, `WorkflowTemplate`, `ClusterWorkflowTemplate`, `CronWorkflow`),
@@ -129,7 +129,7 @@ controller that reconciles that DAG.**
   a Kubernetes-native pipeline runtime, but its model is *CI-flavoured*
   (`Task` / `Pipeline` / `PipelineRun`, with `Workspace`s for build inputs
   and `Result`s for outputs). It is excellent for **CI/CD pipelines** (you
-  see it under Konflux, OpenShift Pipelines), and runnable for ML — but
+  see it under Konflux, OpenShift Pipelines), and runnable for ML, but
   Argo Workflows is the *community-default for ML on Kubernetes* and has
   the artifact + lineage + sweep ergonomics ML needs. Rule of thumb: **Argo
   Workflows for ML pipelines, Tekton for CI/CD**. Both can coexist.
@@ -141,7 +141,7 @@ controller that reconciles that DAG.**
   trigger. The EventSource + Sensor + EventBus install as one Helm chart;
   the pattern is the **Ibryam _Daemon Service_** (a long-running listener)
   driving the **_Periodic Job_** (the pipeline). Scheduled (`CronWorkflow`)
-  and event-driven (Argo Events) coexist — choose by trigger.
+  and event-driven (Argo Events) coexist: choose by trigger.
 - **Lineage = "which dataset + code SHA + hyperparameters made this
   model?".** A pipeline runtime that does **not** record this is a worse
   position than no pipeline at all (you now have automated lineage-
@@ -155,9 +155,9 @@ controller that reconciles that DAG.**
   marked.
 
 This **builds on** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) (Argo
-CD = desired state in Git; we now have a *second* Argo — Workflows — that
+CD = desired state in Git; we now have a *second* Argo, Workflows, that
 runs pipelines), [Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md)
-(Job/CronJob — pipelines are DAGs of those), and [ch.04](04-distributed-training.md)
+(Job/CronJob: pipelines are DAGs of those), and [ch.04](04-distributed-training.md)
 (the train step we orchestrate). It does not re-teach any of them.
 
 ## Threats and controls
@@ -181,7 +181,7 @@ covered in [01.01](../01-core-workloads/01-pods.md#baseline),
 
 ## Diagrams
 
-### The recommendations DAG — train -> eval -> register -> promote, with artifacts + parameters flowing (Mermaid)
+### The recommendations DAG: train -> eval -> register -> promote, with artifacts + parameters flowing (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -428,7 +428,7 @@ is a `WorkflowTemplate` (re-usable; runnable many times via `argo submit
 > kubectl apply --dry-run=client \
 >   -f examples/bookstore/ml/pipeline/recommender-workflow.yaml
 > # error: ... no matches for kind "WorkflowTemplate" in version
-> #   "argoproj.io/v1alpha1"   — expected, schema-correct.
+> #   "argoproj.io/v1alpha1": expected, schema-correct.
 > ```
 > Same precedent as `raw-manifests/51-/70-/83-`, `argocd/`, `operators/`,
 > `chaos/`, `ml/batch/`, `ml/serve/recommender-inferenceservice.yaml`. The
@@ -541,7 +541,7 @@ apply -f` it standalone and see one) is
 
 > **The `register` step is a kind-runnable proxy.** In real life the
 > registration target is **MLflow Model Registry**, **KFP Model
-> Registry**, or an **OCI artifact** in your registry — see
+> Registry**, or an **OCI artifact** in your registry, see
 > [ch.08](08-ml-platform-cost-and-mlops.md) for the stack story. The
 > ConfigMap shape carries the same information (URI + score + timestamp +
 > workflow). Honesty over fidelity: the loop runs end-to-end on kind, and
@@ -765,7 +765,7 @@ argo list -n bookstore-ml
 ```
 
 > In prod the webhook is a `git`/`gitlab`/`github`/`s3`/`pubsub`/`sqs`/
-> `kafka` EventSource — pick by your data publication path. The shape is
+> `kafka` EventSource: pick by your data publication path. The shape is
 > the same: an event in `argo-events`, a Sensor that creates a Workflow in
 > `bookstore-ml`.
 
@@ -773,7 +773,7 @@ argo list -n bookstore-ml
 
 The simplest HPO pattern Argo Workflows supports natively is `withItems`:
 fan out a single step over a list of parameter values. The next file you'd
-add to this tree (kept out so the chapter directory stays small) — sketch:
+add to this tree (kept out so the chapter directory stays small), sketch:
 
 ```yaml
 templates:
@@ -799,7 +799,7 @@ sweep. **Katib** is the Kubeflow HPO operator: the **`Experiment`** CRD
 declares a search space (categorical / integer / double / discrete /
 log-uniform), a **`Suggestion`** (algorithm: random, grid, Bayesian, TPE,
 …), a **`Trial`** template (the training job), and Katib reconciles the
-loop — *create Trials, observe metrics, suggest next set of
+loop: *create Trials, observe metrics, suggest next set of
 hyperparameters*. Pick Katib when the search is *adaptive* (Bayesian /
 TPE) and the cost of a Trial justifies a smart sampler; `withItems` for
 small grids where you just want N parallel runs.
@@ -809,7 +809,7 @@ small grids where you just want N parallel runs.
 > The chapter mentions Katib because it is the *right* answer once HPO
 > matters.
 
-### 6. Argo CD vs Argo Workflows — the two Argos
+### 6. Argo CD vs Argo Workflows: the two Argos
 
 This is the question every team asks once they have both installed.
 [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) named **Argo CD** as
@@ -845,7 +845,7 @@ tomorrow.
   controller records each step's state as a sub-resource of the Workflow
   (`status.nodes[<STEP>].phase`); `argo logs @latest` is reading those.
 - **Parameter + artifact passing.** Parameters are strings inside the
-  Workflow object — Argo substitutes `{{tasks.eval.outputs.parameters.score}}`
+  Workflow object: Argo substitutes `{{tasks.eval.outputs.parameters.score}}`
   at template expansion. Artifacts (files) move via the artifact bus:
   S3/GCS/OSS/Azure/PVC. The Bookstore uses **PVC artifacts** (the
   `recommender-model` PVC mounted into `train` + `eval` + `register`),
@@ -855,9 +855,9 @@ tomorrow.
   pattern; same DAG.
 - **`WorkflowTemplate` + `ClusterWorkflowTemplate` + `workflowTemplateRef`.**
   A `WorkflowTemplate` is a *namespaced library* of templates and a default
-  `entrypoint` — the Bookstore's `recommender-pipeline` is one. A
+  `entrypoint`: the Bookstore's `recommender-pipeline` is one. A
   `ClusterWorkflowTemplate` is the cluster-scoped equivalent (one library
-  shared across teams). A `Workflow` can `workflowTemplateRef` either —
+  shared across teams). A `Workflow` can `workflowTemplateRef` either:
   cheap, parameter-overridable. The Sensor and CronWorkflow in this tree
   both use `workflowTemplateRef`: no duplication, one source of truth for
   the pipeline shape.
@@ -881,7 +881,7 @@ tomorrow.
   own ServiceAccount, which lives in `argo-events`. Its Role lives in
   `bookstore-ml` and allows only `create` on Workflows there.
 - **Kubeflow Pipelines underneath.** KFP v1 *compiled* Python pipelines
-  to Argo Workflow YAML and submitted them — so most of what you read
+  to Argo Workflow YAML and submitted them; so most of what you read
   here applies. KFP v2 introduced an IR (a domain-specific format
   describing the pipeline) and re-implemented the Kubernetes-native
   backend; the user-facing semantics (DAG, parameters, artifacts,
@@ -898,7 +898,7 @@ tomorrow.
 - **Lineage = artifacts + metadata.** "Which dataset + code SHA +
   hyperparameters produced this model?" answers itself when:
   - the **dataset URI** is a Workflow parameter (`{{workflow.parameters.dataset-uri}}`),
-  - the **code SHA** is the image SHA — pin
+  - the **code SHA** is the image SHA: pin
     `bookstore/recommender-train:dev` to `bookstore/recommender-train@sha256:...`
     (Helm / Kustomize image digest pinning from
     [Part 07 ch.02](../07-delivery/02-packaging-kustomize.md)),
@@ -936,14 +936,14 @@ tomorrow.
 > **In production:** install Argo Workflows (and Argo Events, if you need
 > event-driven retraining) via **pinned Helm charts** in their **own
 > namespaces** (`argo`, `argo-events`). Treat upgrades like any control-
-> plane component — read the chart changelog, watch for CRD-version
+> plane component: read the chart changelog, watch for CRD-version
 > bumps, run a soak test. Never install from a `releases/latest` URL.
 
 > **In production:** **artifacts live in object storage**, not on per-
 > cluster PVCs. Configure the `artifactRepository` ConfigMap in the
 > `argo` namespace to point at S3/GCS/Azure (use the Pod's
-> cloud identity — [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)
-> — not static keys in a Secret). The Bookstore's PVC artifact path
+> cloud identity: [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md),
+> not static keys in a Secret). The Bookstore's PVC artifact path
 > is the kind-runnable fallback.
 
 > **In production:** **pipeline manifests live in Git, reconciled by
@@ -975,7 +975,7 @@ tomorrow.
 
 > **In production:** **event-driven retraining is the right shape when
 > data arrival is the trigger**. A `git push` to the dataset repo, an
-> S3 `Object Created` event, a Kafka topic message — all become an Argo
+> S3 `Object Created` event, a Kafka topic message: all become an Argo
 > Events `EventSource`. The Sensor maps them to a Workflow trigger; no
 > external scheduler. The pattern is **_Daemon Service_** + **_Periodic
 > Job_** (Ibryam): one listener, one pipeline. The webhook EventSource in
@@ -1008,10 +1008,10 @@ tomorrow.
 > attempt). The PVC artifact from the failed attempt is whatever bytes
 > the trainer wrote before OOM; the new attempt overwrites them. This is
 > why `train` should checkpoint to a subdirectory and pick up the latest
-> valid checkpoint on start — the chapter on distributed training covers
+> valid checkpoint on start: the chapter on distributed training covers
 > this pattern (see [./04-distributed-training.md](./04-distributed-training.md)).
 
-> **In production:** **observability** — every workflow Pod's logs and
+> **In production:** **observability**: every workflow Pod's logs and
 > events go to the cluster's logging/metrics stack
 > ([Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)).
 > Argo Workflows exposes Prometheus metrics: workflow duration, step
@@ -1030,14 +1030,14 @@ tomorrow.
 > **In production:** **CRD-backed manifests carry the CRD-intrinsic
 > header note.** A reader who client-dry-runs a `WorkflowTemplate` /
 > `CronWorkflow` / `EventSource` / `Sensor` without the operator
-> installed sees `no matches for kind …` — expected, schema-correct.
+> installed sees `no matches for kind …`: expected, schema-correct.
 > Every Argo Workflows / Argo Events file in this tree carries that
 > header note, identical precedent to the guide's other CRD-backed
 > manifests.
 
 > **In production:** **HPO with cost in mind**. Bayesian / TPE samplers
 > in **Katib** find a good hyperparameter set in *fewer trials* than a
-> grid — every trial is a training Pod, and every training Pod is GPU-
+> grid: every trial is a training Pod, and every training Pod is GPU-
 > hours. Cost-aware HPO is the cheapest ML optimisation most teams
 > ignore ([Part 12 ch.08](08-ml-platform-cost-and-mlops.md)).
 
@@ -1157,24 +1157,24 @@ Checklist:
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
-1. **Why is Argo Workflows for pipeline *runs* and Argo CD for desired state — what would go wrong if you used Argo CD for the training pipeline?**
+1. **Why is Argo Workflows for pipeline *runs* and Argo CD for desired state, what would go wrong if you used Argo CD for the training pipeline?**
    <details><summary>Show answer</summary>
 
-   Argo CD reconciles to a steady desired state — "this set of manifests should exist in the cluster." A training pipeline is a run-to-completion DAG: ingest → preprocess → train → eval → register. There's no "steady state" — each run produces a new model and exits. Forcing Argo CD to manage it would mean either (a) recreating the Workflow object on every commit (Argo CD reapplies, but the previous run's state is unclear) or (b) treating runs as state (incoherent with GitOps). The split is: Workflows define the run, Argo CD defines what Workflows + WorkflowTemplates + permissions exist. Two tools, two concerns.
+   Argo CD reconciles to a steady desired state: "this set of manifests should exist in the cluster." A training pipeline is a run-to-completion DAG: ingest → preprocess → train → eval → register. There's no "steady state"; each run produces a new model and exits. Forcing Argo CD to manage it would mean either (a) recreating the Workflow object on every commit (Argo CD reapplies, but the previous run's state is unclear) or (b) treating runs as state (incoherent with GitOps). The split is: Workflows define the run, Argo CD defines what Workflows + WorkflowTemplates + permissions exist. Two tools, two concerns.
 
    </details>
 
 2. **A training run took 4 hours and produced a model that scores 87% on eval. Three months later, you want to know "what dataset + code + hyperparameters made this model?" The Workflow logs are gone (retention). What's the design fix?**
    <details><summary>Show answer</summary>
 
-   Lineage as data, not logs. Every training step must write a structured record (dataset URI + git SHA + container digest + hyperparameters + eval score) to a durable metadata store: MLflow tracking, KFP metadata, or a Postgres-backed registry. The model artifact in the registry references that metadata record by ID. Logs are ephemeral; lineage records are durable. Without this discipline, you have a model and no way to reproduce it — a "model lottery." The chapter's lineage-step pattern is non-negotiable for any model that reaches production.
+   Lineage as data, not logs. Every training step must write a structured record (dataset URI + git SHA + container digest + hyperparameters + eval score) to a durable metadata store: MLflow tracking, KFP metadata, or a Postgres-backed registry. The model artifact in the registry references that metadata record by ID. Logs are ephemeral; lineage records are durable. Without this discipline, you have a model and no way to reproduce it: a "model lottery." The chapter's lineage-step pattern is non-negotiable for any model that reaches production.
 
    </details>
 
 3. **You set up Argo Events with an `EventSource` watching an S3 bucket for new training data, and a `Sensor` that triggers a `Workflow`. New data arrives but no Workflow starts. What do you check?**
    <details><summary>Show answer</summary>
 
-   (1) `kubectl get eventsource -o yaml` — is the EventSource healthy and connected? Check its logs. (2) `kubectl get sensor -o yaml` and look at the sensor's pod logs — is it receiving events but failing to trigger? Common cause: the sensor's trigger template has a parameter referencing a missing event field. (3) Permissions — the sensor's SA needs `create` on `workflows.argoproj.io`. (4) Event filtering — the sensor's `dependencies[].filters` may be rejecting the events (wrong S3 event type, wrong key prefix). (5) Network — if EventSource pulls from S3 via webhook, the public URL must be reachable; if it polls, AWS credentials must work. Walk EventSource → EventBus → Sensor → Workflow as a chain; each link has its own logs.
+   (1) `kubectl get eventsource -o yaml`: is the EventSource healthy and connected? Check its logs. (2) `kubectl get sensor -o yaml` and look at the sensor's pod logs: is it receiving events but failing to trigger? Common cause: the sensor's trigger template has a parameter referencing a missing event field. (3) Permissions: the sensor's SA needs `create` on `workflows.argoproj.io`. (4) Event filtering: the sensor's `dependencies[].filters` may be rejecting the events (wrong S3 event type, wrong key prefix). (5) Network: if EventSource pulls from S3 via webhook, the public URL must be reachable; if it polls, AWS credentials must work. Walk EventSource → EventBus → Sensor → Workflow as a chain; each link has its own logs.
 
    </details>
 
@@ -1208,13 +1208,13 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Periodic Job* (ch.7)** and
-  ***Daemon Service*** — the patterns underneath `CronWorkflow` (periodic
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Periodic Job* (ch.7)** and
+  ***Daemon Service***: the patterns underneath `CronWorkflow` (periodic
   retraining) and Argo Events (a long-running event listener producing
   triggers).
-- **Burns et al., _Kubernetes Up & Running_ — Jobs / CronJobs** chapter
+- **Burns et al., _Kubernetes Up & Running_, Jobs / CronJobs** chapter
   for the lower-layer primitives `Workflow` Pods reduce to.
-- **Rosso et al., _Production Kubernetes_, ch.8 "Workload Management"** —
+- **Rosso et al., _Production Kubernetes_, ch.8 "Workload Management"**:
   the production basis for CRD-driven controllers like Argo Workflows.
 - Official: **Argo Workflows** docs
   <https://argo-workflows.readthedocs.io/> (`Workflow`,

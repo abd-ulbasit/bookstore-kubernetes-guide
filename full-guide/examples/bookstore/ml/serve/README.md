@@ -1,4 +1,4 @@
-# Bookstore ML — serving (Part 12 ch.06)
+# Bookstore ML: serving (Part 12 ch.06)
 
 This directory is the **serving side** of the recommendations thread. It
 loads the `model.joblib` produced by [`../train/`](../train/) (the CPU
@@ -10,30 +10,30 @@ endpoint.
 | File | What it is | Runs on kind? |
 |---|---|---|
 | `predictor.py` | tiny FastAPI app: `/v1/models/recommender:predict` + `/recommend` + health | yes (no cluster) |
-| `requirements.txt` | pinned Python deps (FastAPI/Starlette/uvicorn + joblib + sklearn) | — |
+| `requirements.txt` | pinned Python deps (FastAPI/Starlette/uvicorn + joblib + sklearn) | n/a |
 | `Dockerfile` | multi-stage slim Python image, non-root UID 65532 | yes |
 | `Makefile` | `compile` / `build` / `train-and-run` / `test` targets | yes |
-| `recommender-deployment.yaml` | **built-in** Deployment of the predictor (PSA-restricted) | **yes — kind-runnable** |
+| `recommender-deployment.yaml` | **built-in** Deployment of the predictor (PSA-restricted) | **yes: kind-runnable** |
 | `recommender-service.yaml` | ClusterIP `Service` in front of the Deployment | yes |
 | `recommender-inferenceservice.yaml` | KServe `InferenceService` (CRD-backed; scale-to-zero, canary) | needs KServe + Knative |
 
 > All manifests target the `bookstore-ml` namespace (PSA `enforce: restricted`).
 > `recommender-inferenceservice.yaml` carries the CRD-intrinsic header note:
-> a client dry-run prints `no matches for kind …` until KServe is installed —
+> a client dry-run prints `no matches for kind …` until KServe is installed:
 > schema-correct, not a bug (same precedent as the rest of the guide's CRD-backed manifests).
 
 ## The HTTP surface
 
 | Method | Path | Body / Query | What it returns |
 |---|---|---|---|
-| `GET`  | `/healthz` | — | `{"status":"ok"}` |
-| `GET`  | `/ready`   | — | `{"status":"ready"}` once the model is loaded |
-| `GET`  | `/v1/models/recommender` | — | model metadata (kind/version/n_books/top_k) |
+| `GET`  | `/healthz` | n/a | `{"status":"ok"}` |
+| `GET`  | `/ready`   | n/a | `{"status":"ready"}` once the model is loaded |
+| `GET`  | `/v1/models/recommender` | n/a | model metadata (kind/version/n_books/top_k) |
 | `POST` | `/v1/models/recommender:predict` | `{"instances":[{"book_id":1,"k":3}]}` | top-K recommendations per instance |
-| `GET`  | `/recommend?book_id=1&k=3` | — | friendly equivalent used by `catalog`/`storefront` |
+| `GET`  | `/recommend?book_id=1&k=3` | n/a | friendly equivalent used by `catalog`/`storefront` |
 
 The `:predict` envelope follows the v1 prediction protocol used by KServe's
-built-in runtimes — the same image works behind an `InferenceService` and a
+built-in runtimes: the same image works behind an `InferenceService` and a
 plain Deployment.
 
 Send the `:predict` body with `content-type: application/json`, as every
@@ -78,7 +78,7 @@ curl -s -X POST localhost:8080/v1/models/recommender:predict \
 ## The KServe path (needs the operator)
 
 `recommender-inferenceservice.yaml` is the CRD-backed equivalent. **OPTION A**
-(custom predictor) uses the same image under KServe's serverless wrapper —
+(custom predictor) uses the same image under KServe's serverless wrapper:
 request-driven autoscaling, scale-to-zero, InferenceService-level canary/A-B.
 **OPTION B** (KServe's built-in sklearn ServingRuntime) is a commented stub
 in the same file. Install KServe (+ Knative Serving + cert-manager) per

@@ -1,4 +1,4 @@
-# `argocd/` — Argo CD Applications + ApplicationSet
+# `argocd/`: Argo CD Applications + ApplicationSet
 
 The platform's delivery spine. The management cluster (us-east, by
 convention) runs the single Argo CD instance; it has all three regional

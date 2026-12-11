@@ -1,11 +1,11 @@
-# 13.01 — Bookstore 2.0: from toy to platform
+# 13.01, Bookstore 2.0: from toy to platform
 
 > What makes a production e-commerce platform on Kubernetes different from
 > the v1 we built across Parts 00 - 09, and how the next eleven
 > chapters get us there.
 
 **Estimated time:** ~30 min read · ~20 min hands-on on one kind cluster
-**Prerequisites:** [Part 09 ch.01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) — v1 Bookstore this chapter contrasts v2 with · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md) — platform-engineering frame v2 lives in
+**Prerequisites:** [Part 09 ch.01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md): v1 Bookstore this chapter contrasts v2 with · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): platform-engineering frame v2 lives in
 **You'll know after this:** • name the seven dimensions (tenancy, region, identity, delivery, data, ML, day-2) where v2 leaves v1 · • articulate why v2 is structurally a different artifact, not "v1 with more features" · • map each Part 13 chapter onto a v2 dimension · • describe the bookstore-platform-v2 directory layout · • justify when v1's small-on-purpose shape is the right choice
 
 <!-- tags: bookstore-v2, mental-model, capstone, platform-engineering -->
@@ -43,20 +43,20 @@ seven dimensions:
 5. **Data.** It is not one Postgres `StatefulSet`; it is a CloudNativePG
    cluster with a writer region and two streaming replicas, plus an outbox
    table to make payment events durable.
-6. **ML.** It is not a rule-based recommender; it is a real loop —
+6. **ML.** It is not a rule-based recommender; it is a real loop:
    training Workflow at night, MLflow registry, KServe predictor with
    model canary, drift detector retraining on breach.
 7. **Day-2.** It is not "the chapter ran"; it is a runbook the on-call
    engineer opens at 3am, a monthly chaos game-day, a quarterly DR drill,
    and a postmortem template.
 
-Part 13 — twelve chapters — is the v2 platform that **actually has all
+Part 13, twelve chapters, is the v2 platform that **actually has all
 seven**, built as a sibling reference at
 [`../examples/bookstore-platform/`](../examples/bookstore-platform/) so the
 v1 Bookstore at [`../examples/bookstore/`](../examples/bookstore/) stays
 exactly as Parts 00 - 12 left it (Helm 49, Kustomize 45 / 49 / 48, the
 DB_DSN byte-identical) and the two can be read side by side. This chapter
-opens that build. It is intentionally a brief — the eleven chapters that
+opens that build. It is intentionally a brief: the eleven chapters that
 follow each take ONE slice of the seven dimensions above and go deep; this
 one establishes the contrast and the reading order.
 
@@ -71,52 +71,52 @@ one establishes the contrast and the reading order.
 ## Mental model
 
 A **platform** is the ELEVEN models a v1 application chose not to have.
-The gap between v1 and v2 is not a feature list; it is a discipline list
-— each slice corresponds to a chapter, and the chapter answers one
+The gap between v1 and v2 is not a feature list; it is a discipline list:
+each slice corresponds to a chapter, and the chapter answers one
 question.
 
-- **Tenancy model** ([13.02](02-tenancy-and-crossplane-onboarding.md)) —
+- **Tenancy model** ([13.02](02-tenancy-and-crossplane-onboarding.md)):
   *who can run on the platform, and how do they get on?* v2 picks namespace-
   per-tenant + per-tenant cloud resources, expressed as a `BookstoreTenant`
   Crossplane Composition. Onboarding becomes one `kubectl apply` to a 15-
   line claim.
-- **Regional model** ([13.03](03-multi-region-active-active.md)) — *what
+- **Regional model** ([13.03](03-multi-region-active-active.md)): *what
   does "in production" mean when a region fails?* v2 runs three regions
   active-active; CloudNativePG handles cross-region replication; Argo CD
   ApplicationSet propagates the stack; DNS routes by latency and fails
   over.
-- **Identity model** ([13.04](04-real-auth-keycloak-irsa-istio-jwt.md)) —
+- **Identity model** ([13.04](04-real-auth-keycloak-irsa-istio-jwt.md)):
   *who is calling this API, and how do we trust them?* Two planes:
   Keycloak OIDC for humans, IRSA / Workload Identity for workloads, both
   verified at the Istio gateway.
-- **Search and discovery model** (13.05, Phase 13b) — *how do users find
+- **Search and discovery model** (13.05, Phase 13b): *how do users find
   books across millions of titles?* Meilisearch + Debezium CDC from
   Postgres. Per-tenant index isolation.
-- **Payments and event-sourcing model** (13.06, Phase 13b) — *how do you
+- **Payments and event-sourcing model** (13.06, Phase 13b): *how do you
   take real money and survive partial failure?* Stripe sandbox + the
   outbox pattern + Kafka via Strimzi + idempotent payments-worker + saga
   compensation.
-- **Edge model** (13.07, Phase 13b) — *what stands between the Internet and
+- **Edge model** (13.07, Phase 13b): *what stands between the Internet and
   the platform?* Istio Gateway + Coraza WAF + per-tenant rate limiting.
-- **ML model** (13.08, Phase 13b) — *how do you train, register, serve,
+- **ML model** (13.08, Phase 13b): *how do you train, register, serve,
   detect drift on, and retrain a real model?* The full Argo Workflows ->
   MLflow -> KServe -> Alibi-Detect -> Argo Events loop.
-- **Observability model** (13.09, Phase 13c) — *can you see what is
+- **Observability model** (13.09, Phase 13c): *can you see what is
   happening?* OpenTelemetry traces + Tempo + Loki + Prometheus + Grafana,
   the full request flow tracked end-to-end.
-- **Cost model** (13.10, Phase 13c) — *who is consuming what, and is the
+- **Cost model** (13.10, Phase 13c): *who is consuming what, and is the
   unit economics defensible?* OpenCost, per-tenant / per-region / per-
   workload-class. Budget alerts.
-- **Developer model** (13.11, Phase 13c) — *how does a developer ship a
+- **Developer model** (13.11, Phase 13c): *how does a developer ship a
   new service on the platform without learning Crossplane / Argo CD /
   Istio?* Backstage scaffolder + software catalog + golden path.
-- **Day-2 model** (13.12, Phase 13c) — *what does the on-call do when
+- **Day-2 model** (13.12, Phase 13c): *what does the on-call do when
   something breaks?* The runbook, the chaos game-day, the DR drill, the
   postmortem.
 
 > The trap to keep in view: **v2 is not "v1 plus features"**. The v1
 > Bookstore is already a working e-commerce app; you could add features to
-> it indefinitely. v2 is **a different kind of artifact** — a platform — and
+> it indefinitely. v2 is **a different kind of artifact**, a platform, and
 > the lesson of the chapters that follow is that the cost is in the
 > eleven models above, not in any one of the features they support. The
 > capability you gain from "real OIDC instead of toy JWT" is small; the
@@ -141,7 +141,7 @@ namespaces, the platform roles and the admission level.
 
 ## Diagrams
 
-### Diagram A — v1 vs v2 at the service-architecture level (Mermaid)
+### Diagram A: v1 vs v2 at the service-architecture level (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -206,7 +206,7 @@ flowchart LR
     v1user -. compare .- v2dns
 ```
 
-### Diagram B — v1-vs-v2 capability matrix (ASCII)
+### Diagram B: v1-vs-v2 capability matrix (ASCII)
 
 ```text
 DIMENSION              BOOKSTORE v1                  BOOKSTORE PLATFORM v2
@@ -295,7 +295,7 @@ that may grow much larger without breaking those numbers.
 The platform runs as three regional clusters: `bookstore-platform-us-east`
 (writer), `bookstore-platform-eu-west` (reader), and
 `bookstore-platform-ap-southeast` (reader). The bootstrap script is
-idempotent — re-run after `kind delete` and you get the same three clusters
+idempotent: re-run after `kind delete` and you get the same three clusters
 back.
 
 ```sh
@@ -434,7 +434,7 @@ done
 ```
 
 The 13 is by design: 3 namespaces + 3 ClusterRoles + 7 PriorityClasses. The
-overlays don't change the object set — only labels and annotations. That is
+overlays don't change the object set: only labels and annotations. That is
 the discipline: region overlays should be small.
 
 ### 4. Confirm v1 is still byte-identical (the "we didn't break the v1" check)
@@ -490,7 +490,7 @@ the workloads land in Phase 13b. The next three chapters keep this
 discipline:
 
 - [13.02](02-tenancy-and-crossplane-onboarding.md) adds Crossplane + the
-  `BookstoreTenant` Composition + the first sample tenant — still no app
+  `BookstoreTenant` Composition + the first sample tenant, still no app
   workloads, but the per-tenant namespace + RBAC + Quota + NetworkPolicy +
   Kueue queue exist after one `kubectl apply`.
 - [13.03](03-multi-region-active-active.md) installs Argo CD on the
@@ -505,14 +505,14 @@ discipline:
 
 Phase 13b's first chapter (13.05) is the first place app workloads land.
 
-> **In production:** Kind is the local stand-in for the real platform —
+> **In production:** Kind is the local stand-in for the real platform;
 > the real platform is three managed Kubernetes clusters (EKS / GKE / AKS)
 > in three real regions, each in its own VPC with cloud-managed control
 > plane, real DNS, real cloud LB, and real cross-region streaming
 > replication subject to real network latency. This phase's chapter
 > hands-on sections cover the local path; each `## Production notes`
 > section calls out what changes on the cloud path. There is no
-> kind-vs-cloud feature flag in source — the YAML is the same; the
+> kind-vs-cloud feature flag in source: the YAML is the same; the
 > environment is different.
 
 ## How it works under the hood
@@ -520,7 +520,7 @@ Phase 13b's first chapter (13.05) is the first place app workloads land.
 What "production-shape" actually means here is **discipline that carries
 across every chapter**. Three pieces, each grounded in earlier Parts:
 
-- **PSA `restricted` everywhere.** Every namespace the platform owns —
+- **PSA `restricted` everywhere.** Every namespace the platform owns:
   cluster-wide `bookstore-platform-*` and per-tenant
   `bookstore-platform-<TENANT>`, carries three Pod Security Admission
   labels set to `restricted`: `enforce` refuses a non-compliant Pod, while
@@ -539,7 +539,7 @@ across every chapter**. Three pieces, each grounded in earlier Parts:
   404s when a release ships and silently breaks reproducibility); always
   `helm install … --version "$<TOOL>_CHART_VERSION"`. The
   [`../examples/bookstore-platform/argocd/`](../examples/bookstore-platform/argocd/)
-  Applications encode this — `application-keycloak.yaml` pins
+  Applications encode this: `application-keycloak.yaml` pins
   `25.2.0`, `application-crossplane.yaml` pins `2.4.3`. The same lesson
   Part 07 ch.01 / ch.04 taught for the v1 Bookstore.
 - **Signed images via cosign, supply-chain CI, and per-tenant cost.**
@@ -549,7 +549,7 @@ across every chapter**. Three pieces, each grounded in earlier Parts:
   unsigned images ships as an optional Terraform module, off by default.
   Per-tenant cost is OpenCost (Phase 13c) labelled by the tenant label the
   Crossplane Composition stamps. Real SLOs that page (latency / availability /
-  error-budget burn rate) are Part 06 ch.01 deepened in 13.09 —
+  error-budget burn rate) are Part 06 ch.01 deepened in 13.09:
   Alertmanager routes by tenant + region + severity, not "everyone gets
   the same page".
 
@@ -567,15 +567,15 @@ and it is what the rest of Part 13 demonstrates.
 >
 > | Week | Deliverable | Cutover risk |
 > |------|-------------|--------------|
-> | 1 - 2 | v2 platform stood up in a separate cluster; v1 stays in production untouched. | None — read-only build-out. |
+> | 1 - 2 | v2 platform stood up in a separate cluster; v1 stays in production untouched. | None: read-only build-out. |
 > | 3 - 4 | Tenancy + identity wired (13.02 + 13.04). A test tenant onboarded; no real traffic. | None. |
-> | 5 - 6 | Multi-region (13.03). v2 catalog read-only; serves a slice of read traffic via an explicit feature flag in v1's storefront. | Low — read-only mirror. |
-> | 7 - 8 | Search + payments (13.05 + 13.06). Outbox starts shadowing v1's RabbitMQ; reconcile job verifies no event drops. | Medium — write-path is mirrored, not yet authoritative. |
-> | 9 - 10 | ML loop (13.08). Recommender starts serving in shadow mode. Drift detector + retrain wired. | Low — recommender is non-blocking. |
-> | 11 | Cutover plan: v2 becomes the writer; v1 reads from the shared CNPG. Stripe webhooks point at v2. Observability cross-confirms parity. | High — this is the cutover. |
-> | 12 | Decommission v1. Postmortem. | Low — v2 has been authoritative for a week. |
+> | 5 - 6 | Multi-region (13.03). v2 catalog read-only; serves a slice of read traffic via an explicit feature flag in v1's storefront. | Low: read-only mirror. |
+> | 7 - 8 | Search + payments (13.05 + 13.06). Outbox starts shadowing v1's RabbitMQ; reconcile job verifies no event drops. | Medium: write-path is mirrored, not yet authoritative. |
+> | 9 - 10 | ML loop (13.08). Recommender starts serving in shadow mode. Drift detector + retrain wired. | Low: recommender is non-blocking. |
+> | 11 | Cutover plan: v2 becomes the writer; v1 reads from the shared CNPG. Stripe webhooks point at v2. Observability cross-confirms parity. | High: this is the cutover. |
+> | 12 | Decommission v1. Postmortem. | Low: v2 has been authoritative for a week. |
 >
-> The "Big Bang" alternative — refactor v1 in place to v2 — typically
+> The "Big Bang" alternative, refactor v1 in place to v2, typically
 > stretches 6 - 9 months, ends mid-refactor with a hybrid that ships no
 > features for a quarter, and leaves the team unable to roll back. The
 > parallel-deploy + capability-by-capability migration is slower-feeling
@@ -669,14 +669,14 @@ Readiness checklist (Phase 13a complete when all four are yes):
 1. **Name three things that make Bookstore v2 a "different artifact" rather than "v1 with more features."**
    <details><summary>Show answer</summary>
 
-   (1) **Multi-tenancy** — v1 is single-tenant in one namespace; v2 is N tenants, each with their own data, identity, quotas, and dashboards. Adding a "tenant_id" column to v1's tables wouldn't fix the cross-tenant access, identity, cost-allocation, or blast-radius story. (2) **Multi-region active-active** — v1 runs in one cluster; v2 runs in three regions with cross-region Postgres replication, DNS failover, and an SLO that survives region loss. (3) **Real auth + edge + observability + ML loop + payments-with-saga + cost-visibility** — each of these is a chapter's worth of new infrastructure, not a code change. The total surface is qualitatively bigger and operationally different.
+   (1) **Multi-tenancy**: v1 is single-tenant in one namespace; v2 is N tenants, each with their own data, identity, quotas, and dashboards. Adding a "tenant_id" column to v1's tables wouldn't fix the cross-tenant access, identity, cost-allocation, or blast-radius story. (2) **Multi-region active-active**: v1 runs in one cluster; v2 runs in three regions with cross-region Postgres replication, DNS failover, and an SLO that survives region loss. (3) **Real auth + edge + observability + ML loop + payments-with-saga + cost-visibility**: each of these is a chapter's worth of new infrastructure, not a code change. The total surface is qualitatively bigger and operationally different.
 
    </details>
 
 2. **The chapter argues v1's "small-on-purpose shape" is right for some teams. When is that?**
    <details><summary>Show answer</summary>
 
-   When (a) you have one customer or one team, (b) you don't have regulatory pressure for data residency or audit, (c) the cost of one region's downtime is acceptable, (d) you have a small engineering team that can't sustain the operational burden of v2's infrastructure. v1 is the right *learning* artifact and a legitimate *production* shape for many startups. The mistake is building v2's complexity preemptively — sometimes called "premature platform" — before the org has the scale or pain to justify it. Build v1 first; let real pain pull you toward v2.
+   When (a) you have one customer or one team, (b) you don't have regulatory pressure for data residency or audit, (c) the cost of one region's downtime is acceptable, (d) you have a small engineering team that can't sustain the operational burden of v2's infrastructure. v1 is the right *learning* artifact and a legitimate *production* shape for many startups. The mistake is building v2's complexity preemptively (sometimes called "premature platform") before the org has the scale or pain to justify it. Build v1 first; let real pain pull you toward v2.
 
    </details>
 
@@ -716,14 +716,14 @@ Readiness checklist (Phase 13a complete when all four are yes):
   **RBAC good practices**,
   <https://kubernetes.io/docs/concepts/security/rbac-good-practices/>. The
   controls in this chapter rest on both.
-- **Rosso et al., _Production Kubernetes_, ch.6 — "Application Cluster
-  Topology"** and **ch.16 — "Platform Abstractions"** — the cluster-as-
+- **Rosso et al., _Production Kubernetes_, ch.6: "Application Cluster
+  Topology"** and **ch.16: "Platform Abstractions"**: the cluster-as-
   product pattern this part scales up to multi-tenant SaaS, and the
   guardrail-by-construction discipline 13.02 onward enforces.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Service Discovery* (ch.13)**
-  and **_Sidecar_ (ch.16)** — the pattern vocabulary the multi-service,
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Service Discovery* (ch.13)**
+  and **_Sidecar_ (ch.16)**: the pattern vocabulary the multi-service,
   mesh-enrolled v2 platform speaks in.
-- Official: **Google Cloud Architecture Center — _Multi-region application
+- Official: **Google Cloud Architecture Center, _Multi-region application
   architecture_** <https://cloud.google.com/architecture/multi-region-app-architecture>;
   **Kubernetes Multi-tenancy WG documentation**
   <https://github.com/kubernetes-sigs/multi-tenancy>; the **Team Topologies

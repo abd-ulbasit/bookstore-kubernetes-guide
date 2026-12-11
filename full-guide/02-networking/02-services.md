@@ -1,14 +1,14 @@
-# 02 — Services
+# 02: Services
 
 > A Service is a **stable name + virtual IP** in front of a churning set of Pod
 > IPs. The four types (ClusterIP/NodePort/LoadBalancer/ExternalName),
 > Endpoints vs. EndpointSlices, how kube-proxy turns a ClusterIP into a real
 > DNAT (iptables vs. nftables vs. eBPF), headless Services, session affinity,
-> and `externalTrafficPolicy` — applied by wiring every Bookstore tier with
+> and `externalTrafficPolicy`, applied by wiring every Bookstore tier with
 > ClusterIP Services.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
-**Prerequisites:** [Part 02 ch.01](01-networking-model.md) — the IP-per-Pod fabric · [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md) — the Pods Services front
+**Prerequisites:** [Part 02 ch.01](01-networking-model.md): the IP-per-Pod fabric · [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md): the Pods Services front
 **You'll know after this:** • choose between ClusterIP, NodePort, LoadBalancer, and ExternalName · • read EndpointSlices and explain how kube-proxy programs DNAT (iptables / nftables / eBPF) · • configure a headless Service for direct Pod IPs · • use `sessionAffinity` and `externalTrafficPolicy` correctly · • wire every Bookstore tier behind a stable ClusterIP
 
 <!-- tags: networking, services, clusterip, endpointslices, kube-proxy -->
@@ -21,7 +21,7 @@ network. But Pod IPs are **ephemeral**: a rollout
 replaces every `catalog` Pod with new ones on new IPs; the HPA
 ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md)) adds and removes
 them; a crash reschedules one elsewhere. If `storefront` hardcoded a `catalog`
-Pod IP it would break on the next deploy — and there are *several* catalog
+Pod IP it would break on the next deploy; and there are *several* catalog
 Pods; which one?
 
 A **Service** is the answer to both problems at once: a **stable virtual IP and
@@ -36,7 +36,7 @@ that finally makes the Bookstore a connected system: `storefront → catalog`,
 
 A Service is **a stable front door with an always-current address book**.
 
-- The **front door** is a `ClusterIP` — a virtual IP that never changes for the
+- The **front door** is a `ClusterIP`: a virtual IP that never changes for the
   Service's lifetime, plus a DNS name ([ch.03](03-dns-and-discovery.md)).
   Clients only ever know the door.
 - The **address book** is the set of **endpoints**: the IP:port of every Pod
@@ -46,7 +46,7 @@ A Service is **a stable front door with an always-current address book**.
 - **kube-proxy** ([Part 00 ch.05](../00-foundations/05-node-components.md)) is
   the doorman on every node: it programs the kernel so a packet *to the front
   door* is rewritten (**DNAT**) to *one of the current address-book entries*.
-  It is **not** a proxy process in the data path for ClusterIP — it configures
+  It is **not** a proxy process in the data path for ClusterIP; it configures
   iptables/nftables/eBPF and the kernel does the forwarding.
 
 So: you talk to a name that never moves; Kubernetes keeps the name pointing at
@@ -128,10 +128,10 @@ the `bookstore` namespace and the catalog + storefront Deployments
 chapter also adds the **orders** Deployment and minimal **redis** / **rabbitmq**
 so every addressable tier has a real backend to put a Service in front of.
 
-> **Scaffolding decision — redis & rabbitmq.** They are referenced in the
+> **Scaffolding decision: redis & rabbitmq.** They are referenced in the
 > Bookstore narrative but were not yet manifested. Part 02 needs them as
 > concrete **Service/DNS/policy targets**, so this chapter adds deliberately
-> minimal Deployments — `12-redis.yaml` (official `redis:7`) and
+> minimal Deployments: `12-redis.yaml` (official `redis:7`) and
 > `13-rabbitmq.yaml` (`rabbitmq:3.13-management`), no persistence. Redis has no
 > auth. The broker has no `guest` account: its one login comes from the
 > `db-credentials` Secret ([Part 03 ch.02](../03-config-and-storage/02-secrets.md#the-broker-login)).
@@ -145,7 +145,7 @@ so every addressable tier has a real backend to put a Service in front of.
 
 ### 1. The backends these Services will select
 
-New files (minimal, official images — pulled from the registry, **no
+New files (minimal, official images: pulled from the registry, **no
 `kind load`**):
 [`12-redis.yaml`](../examples/bookstore/raw-manifests/12-redis.yaml),
 [`13-rabbitmq.yaml`](../examples/bookstore/raw-manifests/13-rabbitmq.yaml),
@@ -154,7 +154,7 @@ and the orders API
 (same shape as `10-catalog-deploy.yaml`: probes from
 [ch.02](../01-core-workloads/02-health-and-lifecycle.md), resources from
 [ch.03](../01-core-workloads/03-resources-and-qos.md), native `preStop` sleep
-because the image is distroless — no shell).
+because the image is distroless: no shell).
 
 ```sh
 # from the repo root (full-guide/)
@@ -177,7 +177,7 @@ kubectl get deploy -n bookstore
 ### 2. A ClusterIP Service per tier
 
 New file
-[`40-services.yaml`](../examples/bookstore/raw-manifests/40-services.yaml) —
+[`40-services.yaml`](../examples/bookstore/raw-manifests/40-services.yaml):
 five ClusterIP Services, one per app tier, and a headless Service for
 `payments-worker`. The headless one has no endpoints in this chapter, because
 that Deployment is not applied. Each `selector` is a **subset of the target
@@ -213,7 +213,7 @@ file; `rabbitmq` additionally exposes `15672` for its management UI.)
 > select `app: catalog`**, so they are *compatible* (a whole-directory apply is
 > last-write-wins on an identical object; the selector is the same either way).
 > They pair with **mutually exclusive backends**: run *either* the canonical
-> catalog (`10-` + `40-`) *or* the canary stack (`30-`), never both — exactly
+> catalog (`10-` + `40-`) *or* the canary stack (`30-`), never both: exactly
 > the lineage rule from ch.08. A whole-dir dry-run is valid in both cases.
 
 ```sh
@@ -506,7 +506,7 @@ The lab names differ from the commands above in one place: the namespace was
 `p02-finish-svc`, so the DNS name in the commands read
 `catalog.p02-finish-svc.svc.cluster.local` there.
 
-### 4. Headless is different — recall postgres
+### 4. Headless is different: recall postgres
 
 The postgres StatefulSet's Service
 ([`20-postgres-statefulset.yaml`](../examples/bookstore/raw-manifests/20-postgres-statefulset.yaml))
@@ -587,9 +587,9 @@ DESCRIPTION:
 When you create a Service with a `selector`, the **EndpointSlice controller**
 ([Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md)) watches Pods
 matching it and maintains the backing address list. Historically this was a
-single **Endpoints** object per Service — one object listing *every* endpoint.
+single **Endpoints** object per Service: one object listing *every* endpoint.
 At scale that object is huge and **every Pod change rewrites and re-pushes the
-whole thing to every node's kube-proxy** — an O(N) churn storm.
+whole thing to every node's kube-proxy**: an O(N) churn storm.
 
 **EndpointSlices** are the mechanism every current client should read. The
 v1 `Endpoints` API has been deprecated since v1.33. The EndpointSlice
@@ -604,7 +604,7 @@ per-endpoint conditions `ready`/`serving`/`terminating`) that enables
 
 kube-proxy ([Part 00 ch.05](../00-foundations/05-node-components.md)) watches
 Services + EndpointSlices and programs the node so the ClusterIP works. It is
-**not in the data path** for ClusterIP — it writes kernel rules; the kernel
+**not in the data path** for ClusterIP; it writes kernel rules; the kernel
 forwards:
 
 - **iptables (default).** Per Service, a chain that **DNATs** the ClusterIP:port
@@ -626,7 +626,7 @@ forwards:
   and remove it by v1.43; move IPVS clusters to nftables.
 - **eBPF (CNI replacement).** Cilium (or Calico eBPF) **replaces kube-proxy
   entirely**: an eBPF program does the Service load-balancing/DNAT in the
-  kernel fast path — best performance and integrates with policy/observability.
+  kernel fast path: best performance and integrates with policy/observability.
 
 The data path in all cases: client → dst=ClusterIP:port → kernel matches the
 kube-proxy-programmed rule → **DNAT** to `endpointIP:targetPort` → conntrack
@@ -634,27 +634,27 @@ records the choice → reply is un-DNATed transparently. No extra hop.
 
 ### port vs. targetPort vs. nodePort
 
-- **`port`** — the port the **Service** listens on (what clients use:
+- **`port`**: the port the **Service** listens on (what clients use:
   `catalog.bookstore:80`).
-- **`targetPort`** — the **Pod/container** port traffic is DNAT'd *to*. Best
+- **`targetPort`**: the **Pod/container** port traffic is DNAT'd *to*. Best
   practice (used throughout the Bookstore): a **named** port (`targetPort: http`)
   so the container can change its number without editing the Service.
-- **`nodePort`** — only for `type: NodePort`/`LoadBalancer`: a port in
+- **`nodePort`**: only for `type: NodePort`/`LoadBalancer`: a port in
   `30000–32767` opened on **every node** that forwards into the Service.
 
-### Service types — what each adds
+### Service types: what each adds
 
-- **ClusterIP** (default) — virtual IP reachable **only inside** the cluster.
+- **ClusterIP** (default): virtual IP reachable **only inside** the cluster.
   All five Bookstore app Services. External access is the job of
   [ch.04](04-ingress.md)/[ch.05](05-gateway-api.md), *not* by switching type.
-- **NodePort** — ClusterIP **plus** `<NodeIP>:<nodePort>` on every node.
+- **NodePort**: ClusterIP **plus** `<NodeIP>:<nodePort>` on every node.
   External, but raw (you manage node IPs/ports). The substrate Ingress sits on.
-- **LoadBalancer** — NodePort **plus** the cloud provisions a **real external
+- **LoadBalancer**: NodePort **plus** the cloud provisions a **real external
   LB** (via the cloud-controller-manager,
   [Part 00 ch.03](../00-foundations/03-architecture-overview.md)) targeting the
   NodePort. On bare `kind` there is no cloud LB so it stays `<pending>` (use
-  `port-forward`/NodePort, or MetalLB) — a key local-vs-cloud difference.
-- **ExternalName** — **no selector, no proxy, no VIP**: DNS returns a **CNAME**
+  `port-forward`/NodePort, or MetalLB): a key local-vs-cloud difference.
+- **ExternalName**, **no selector, no proxy, no VIP**: DNS returns a **CNAME**
   to an external host. Used to give an out-of-cluster dependency (e.g. a
   managed RDS) a stable in-cluster name.
 - **`spec.externalIPs`**: not a type. Any type can carry a list of IPs that
@@ -668,19 +668,19 @@ records the choice → reply is un-DNATed transparently. No extra hop.
 
 ### Headless, sessionAffinity, externalTrafficPolicy
 
-- **Headless (`clusterIP: None`)** — no VIP allocated; DNS for the Service
+- **Headless (`clusterIP: None`)**: no VIP allocated; DNS for the Service
   returns the **Pod IPs** directly (and, with a StatefulSet, per-Pod names).
   For client-side LB / discovery / StatefulSets
   ([Part 01 ch.05](../01-core-workloads/05-statefulsets.md)).
-- **`sessionAffinity: ClientIP`** — sticky by source IP (a `timeoutSeconds`
+- **`sessionAffinity: ClientIP`**: sticky by source IP (a `timeoutSeconds`
   bounds it) instead of per-connection spread. Coarse stickiness (clients
   behind one NAT pin together); real session affinity is usually L7
   ([ch.04](04-ingress.md)).
-- **`externalTrafficPolicy`** (NodePort/LoadBalancer) — `Cluster` (default):
+- **`externalTrafficPolicy`** (NodePort/LoadBalancer): `Cluster` (default):
   external traffic may be **SNAT'd and hop** node→node to any endpoint
   (even spread, but **client source IP lost**). `Local`: only deliver to
   endpoints **on the receiving node** (no extra hop, **preserves client IP**,
-  enables real LB health-checking) — but skews load if Pods aren't evenly
+  enables real LB health-checking), but skews load if Pods aren't evenly
   spread. `internalTrafficPolicy` is the in-cluster analogue.
 
 ### What a Service is *not*
@@ -688,14 +688,14 @@ records the choice → reply is un-DNATed transparently. No extra hop.
 A Service is **not a service mesh**: no retries, mTLS, circuit-breaking,
 per-request weighting, or L7 routing. It is L3/L4 stable-VIP load-balancing.
 L7 concerns are Ingress/Gateway ([ch.04](04-ingress.md)/[ch.05](05-gateway-api.md))
-or a mesh (explicitly out of scope for this guide — introduced conceptually
+or a mesh (explicitly out of scope for this guide, introduced conceptually
 only here and in [Part 07 ch.05](../07-delivery/05-progressive-delivery.md)).
 
 ## Production notes
 
 > **In production:** prefer **named `targetPort`s** (the Bookstore convention)
 > so containers can change ports without editing every Service. Keep `port`
-> stable — clients depend on it.
+> stable: clients depend on it.
 
 > **In production:** trustworthy **readiness probes are load-balancing
 > correctness**, not just rollout safety
@@ -707,30 +707,30 @@ only here and in [Part 07 ch.05](../07-delivery/05-progressive-delivery.md)).
 > **In production:** choose the kube-proxy mode for scale, and set it
 > explicitly. **iptables** is fine for most clusters; at **thousands of
 > Services/endpoints** move to **nftables** (kernel 5.13 or later) or an **eBPF**
-> dataplane (Cilium) — iptables rule programming/matching becomes a
+> dataplane (Cilium): iptables rule programming/matching becomes a
 > measurable latency and control-plane cost. Don't choose **IPVS** for a new
 > cluster: it has been deprecated since v1.35
 > ([Part 00 ch.05](../00-foundations/05-node-components.md)).
 
 > **In production:** `externalTrafficPolicy: Local` when you **need the real
 > client IP** (audit, geo, rate-limit, WAF) or want the cloud LB to health-check
-> only nodes with endpoints — but pair it with **even Pod spread**
+> only nodes with endpoints, but pair it with **even Pod spread**
 > ([Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md)) or some
 > nodes get all the traffic. `Cluster` spreads evenly but **SNATs away the
 > client IP**.
 
 > **In production (EKS/GKE/AKS):** `type: LoadBalancer` provisions (and
-> **bills for**) one cloud LB **per Service** — don't expose many that way.
+> **bills for**) one cloud LB **per Service**: don't expose many that way.
 > Put one LB in front of an **Ingress/Gateway** controller and route many
 > Services through it at L7 ([ch.04](04-ingress.md)/[ch.05](05-gateway-api.md)).
-> Annotations select NLB vs ALB / internal vs internet-facing / health checks —
+> Annotations select NLB vs ALB / internal vs internet-facing / health checks:
 > provider-specific. Bare `kind` has **no** cloud LB (stays `<pending>`).
 
 > **In production:** for in-cluster traffic, **topology-aware routing**
 > (EndpointSlice hints: `spec.trafficDistribution: PreferSameZone`, or the
 > older `service.kubernetes.io/topology-mode: Auto` annotation)
 > and `internalTrafficPolicy: Local` keep traffic **in-zone** to cut cross-AZ
-> latency and **cross-AZ data-transfer cost** — but validate it doesn't create
+> latency and **cross-AZ data-transfer cost**, but validate it doesn't create
 > hot spots when a zone is light on replicas.
 
 ## Quick Reference
@@ -789,7 +789,7 @@ Checklist:
 1. **A teammate believes kube-proxy is "the load balancer" in the data path for ClusterIP traffic. Why is this wrong, and what's actually doing the forwarding?**
    <details><summary>Show answer</summary>
 
-   kube-proxy is a *controller* that programs iptables/nftables/eBPF rules on each node based on Services and EndpointSlices; the **kernel** does the per-packet DNAT and forwarding. For a ClusterIP, no userspace proxy sits in the data path — a packet to `ClusterIP:port` hits the kernel rule, gets DNAT'd to a chosen endpoint IP:port, and conntrack pins the flow. This is why ClusterIP has near-zero per-hop overhead (see §Mental model and §kube-proxy modes).
+   kube-proxy is a *controller* that programs iptables/nftables/eBPF rules on each node based on Services and EndpointSlices; the **kernel** does the per-packet DNAT and forwarding. For a ClusterIP, no userspace proxy sits in the data path: a packet to `ClusterIP:port` hits the kernel rule, gets DNAT'd to a chosen endpoint IP:port, and conntrack pins the flow. This is why ClusterIP has near-zero per-hop overhead (see §Mental model and §kube-proxy modes).
 
    </details>
 
@@ -807,7 +807,7 @@ Checklist:
 
    </details>
 
-4. **You set `externalTrafficPolicy: Local` on a NodePort Service to preserve client IPs, but your monitoring shows uneven traffic — some nodes get 5x more requests than others. What's happening and what's the fix?**
+4. **You set `externalTrafficPolicy: Local` on a NodePort Service to preserve client IPs, but your monitoring shows uneven traffic: some nodes get 5x more requests than others. What's happening and what's the fix?**
    <details><summary>Show answer</summary>
 
    `Local` only delivers traffic to endpoints *on the receiving node*, with no SNAT/hop. If Pods are unevenly spread across nodes (e.g., one node has 3 catalog Pods, another has 1), the cloud LB still distributes evenly across nodes, but the node with more Pods absorbs proportionally more traffic. Fix: pair `Local` with `topologySpreadConstraints` to spread Pods evenly across nodes (see §Headless, sessionAffinity, externalTrafficPolicy and §Production notes).
@@ -840,11 +840,11 @@ Checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.11 — "Exposing Pods with Services"**
-  — Service types, endpoints, kube-proxy, headless, sessionAffinity.
-- **Rosso et al., _Production Kubernetes_, ch.6 — "Service Routing"** —
+- **Lukša, _Kubernetes in Action_ 2e, ch.11: "Exposing Pods with Services"**:
+  (Service types, endpoints, kube-proxy, headless, sessionAffinity).
+- **Rosso et al., _Production Kubernetes_, ch.6: "Service Routing"**:
   kube-proxy dataplanes and routing at production scale; **Ibryam & Huß,
-  _Kubernetes Patterns_ 2e, ch.13 — _Service Discovery_** — the pattern.
+  _Kubernetes Patterns_ 2e, ch.13: _Service Discovery_**: the pattern.
 - Official: <https://kubernetes.io/docs/concepts/services-networking/service/>
   ("Service") and
   <https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/>

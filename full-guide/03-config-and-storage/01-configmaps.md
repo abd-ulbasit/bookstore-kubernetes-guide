@@ -1,4 +1,4 @@
-# 01 — ConfigMaps
+# 01: ConfigMaps
 
 > Externalize **non-secret** configuration so the same image runs in dev,
 > staging and prod by changing data, not code. This chapter covers the three
@@ -8,7 +8,7 @@
 > of its Deployment as the worked example.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
-**Prerequisites:** [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md) — the Deployment whose config you're lifting · [01.01](../01-core-workloads/01-pods.md) — env vars, volume mounts, and the [baseline](../01-core-workloads/01-pods.md#baseline) every manifest here carries
+**Prerequisites:** [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md): the Deployment whose config you're lifting · [01.01](../01-core-workloads/01-pods.md): env vars, volume mounts, and the [baseline](../01-core-workloads/01-pods.md#baseline) every manifest here carries
 **You'll know after this:** • keep credentials out of a ConfigMap and check who can read and write one with `kubectl auth can-i` · • choose between `configMapKeyRef`, `envFrom`, and projected volumes · • predict which mount types update live and which do not · • use immutable ConfigMaps for production · • recognize the `subPath` trap
 
 <!-- tags: core-objects, configmaps, configuration, env-vars, projected-volumes, rbac -->

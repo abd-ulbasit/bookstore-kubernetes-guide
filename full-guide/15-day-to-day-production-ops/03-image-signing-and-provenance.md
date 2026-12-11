@@ -1,6 +1,6 @@
-# 15.03 — Image signing and provenance in CI
+# 15.03: Image signing and provenance in CI
 
-> The CI-side of supply-chain trust for the Bookstore Platform — **cosign
+> The CI-side of supply-chain trust for the Bookstore Platform: **cosign
 > keyless** via GitHub Actions OIDC (`cosign sign --yes`); a **CycloneDX
 > SBOM** attested to the image digest (`cosign attest --type cyclonedx`);
 > **SLSA provenance** from `actions/attest-build-provenance`, checked with
@@ -16,7 +16,7 @@
 > [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md).
 
 **Estimated time:** ~30 min read · ~90 min hands-on
-**Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md) — the pipeline you're adding signing into · [Part 05 ch.03](../05-security/03-supply-chain.md) — conceptual supply-chain trust chain · [Part 14 ch.12](../14-eks-in-production-a-to-z/12-supply-chain-security.md) — Kyverno verification on EKS that consumes the signatures
+**Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md): the pipeline you're adding signing into · [Part 05 ch.03](../05-security/03-supply-chain.md): conceptual supply-chain trust chain · [Part 14 ch.12](../14-eks-in-production-a-to-z/12-supply-chain-security.md): Kyverno verification on EKS that consumes the signatures
 
 **You'll know after this:** • sign images keyless via GitHub Actions OIDC with `cosign sign --yes` (no long-lived keys) · • attest a CycloneDX SBOM to a digest with `cosign attest --type cyclonedx` · • record SLSA provenance with `actions/attest-build-provenance` and check it with `gh attestation verify` · • configure a Kyverno `ClusterPolicy.verifyImages` pinned to the signing workflow's identity (issuer + exact subject) · • execute the audit → enforce migration safely (start audit on dev, expand by namespace, flip enforce only when every deployed image is signed)
 
@@ -110,7 +110,7 @@ admission, or trust none.**
   fires when a Pod is created/updated; it fetches the signature, verifies
   it and the identity, and admits or rejects. A pod that
   *was* admitted does **not** re-verify if Sigstore's root rotates or
-  Rekor's log changes — admission is a moment-in-time gate. This
+  Rekor's log changes. Admission is a moment-in-time gate. This
   matters for the audit-to-enforce migration: flipping enforce only
   affects *new* admissions; running pods are untouched.
 
@@ -653,11 +653,11 @@ Bookstore path; a vendor image needs its own rule with that vendor's identity.
   in this guide produces a Rekor entry visible to the whole world. The
   *image bytes* are private (in your private ECR); the *fact that you
   signed an image* and *the identity that signed it* are public. This
-  is a deliberate design choice — transparency logs are how you detect
+  is a deliberate design choice: transparency logs are how you detect
   rogue signatures. If an attacker compromised your CI and signed
   evil bits, the Rekor entry is the audit trail; a Rekor monitor such as [rekor-monitor](https://github.com/sigstore/rekor-monitor) catches it. For
   air-gapped environments, run a *private Sigstore* (private Fulcio +
-  private Rekor) — same cryptography, private logs.
+  private Rekor): same cryptography, private logs.
 
 - **Kyverno's `verifyImages` is a *mutating* admission webhook by
   default.** With `mutateDigest: true`, the rule rewrites a Pod spec
@@ -665,7 +665,7 @@ Bookstore path; a vendor image needs its own rule with that vendor's identity.
   ...catalog@sha256:HEX`. The mutation runs before validation; the
   validation then verifies the pinned digest's signature. Pods that
   start are pinned to the verified digest. Without `mutateDigest`,
-  Kyverno rejects tag-references outright — also defensible, but
+  Kyverno rejects tag-references outright, also defensible, but
   surprises developers who run `kubectl run --image=nginx:latest`.
 
 - **`failurePolicy: Fail` vs `Ignore` is a real trade-off.** With `Fail`, if
@@ -725,7 +725,7 @@ Bookstore path; a vendor image needs its own rule with that vendor's identity.
 
 > **In production: alert on `verifyImages` audit-mode failures *and*
 > enforce-mode rejections.** A surge of audit failures means a service
-> is being deployed with the wrong workflow (or via a non-CI path —
+> is being deployed with the wrong workflow (or via a non-CI path: 
 > Part 15 ch.09's breakglass territory). A surge of enforce
 > rejections means a CD pipeline is broken or a malicious push
 > attempted. Both are operational signals; wire them to the same
@@ -794,7 +794,7 @@ Checklist:
 1. **Verifying an image is a chain of three statements. Name them and explain what breaks if you check only the first two.**
    <details><summary>Show answer</summary>
 
-   (1) bytes hash to the expected digest, (2) a cosign signature exists over that digest, (3) the signature's certificate identity matches the workflow you trust. Verifying only (1) and (2) — but trusting any signing identity — lets *any* GitHub Actions workflow pass. An attacker with a separate org and a public GitHub Actions runner can sign an image with their own OIDC identity, push it to ECR with a name like `bookstore/catalog:dev`, and pass admission because the policy didn't pin the subject to your repo + workflow. The third link is what restricts trust to your own CI; without it, "we use signed images" is theatre.
+   (1) bytes hash to the expected digest, (2) a cosign signature exists over that digest, (3) the signature's certificate identity matches the workflow you trust. Verifying only (1) and (2), but trusting any signing identity, lets *any* GitHub Actions workflow pass. An attacker with a separate org and a public GitHub Actions runner can sign an image with their own OIDC identity, push it to ECR with a name like `bookstore/catalog:dev`, and pass admission because the policy didn't pin the subject to your repo + workflow. The third link is what restricts trust to your own CI; without it, "we use signed images" is theatre.
 
    </details>
 
@@ -815,7 +815,7 @@ Checklist:
 4. **Hands-on extension: in your CI, give an image the pipeline already signed a second tag (the same digest under a new name). Under the stage-1 rule, what happens to a Pod that references the new tag, and why?**
    <details><summary>What you should see</summary>
 
-   Admission succeeds. The signature is bound to the *digest*, not the tag — re-tagging doesn't change the digest, so the existing signature still applies. This is why the chapter argues for **digest pinning** in Deployments rather than tags. A pod that references `bookstore/catalog:v1` resolves to a digest at admission time, then verifyImages checks the signature against that digest; a tag-overwrite attacker could push a different image to `v1`, but the signature for the new bytes wouldn't exist, and verification fails. Tags are unreliable identifiers; digests are the only thing the chain of three statements can verify against.
+   Admission succeeds. The signature is bound to the *digest*, not the tag: re-tagging doesn't change the digest, so the existing signature still applies. This is why the chapter argues for **digest pinning** in Deployments rather than tags. A pod that references `bookstore/catalog:v1` resolves to a digest at admission time, then verifyImages checks the signature against that digest; a tag-overwrite attacker could push a different image to `v1`, but the signature for the new bytes wouldn't exist, and verification fails. Tags are unreliable identifiers; digests are the only thing the chain of three statements can verify against.
 
    </details>
 

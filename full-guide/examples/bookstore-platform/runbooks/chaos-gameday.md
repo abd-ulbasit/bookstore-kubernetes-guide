@@ -1,4 +1,4 @@
-# Chaos Game-Day — Quarterly Playbook
+# Chaos Game-Day: Quarterly Playbook
 
 The quarterly chaos game-day. Hypothesis-driven, blast-radius-bounded,
 postmortem-closed. Runs against the **staging** cluster (never
@@ -24,7 +24,7 @@ windows + postmortems.
   runbook (no out-of-band knowledge); shows what works + what is
   ambiguous.
 - **Recorder.** Captures the timeline; writes the postmortem stub.
-- **Team observers.** Anyone else — silent unless asked.
+- **Team observers.** Anyone else: silent unless asked.
 
 ## Safety boundary
 
@@ -53,7 +53,7 @@ Workflow). Each has:
 4. An **observation window** (10 min after the fault clears).
 5. A **postmortem requirement** (even if the experiment passed).
 
-### Experiment 1 — pod-kill (payments-gateway)
+### Experiment 1: pod-kill (payments-gateway)
 
 - **Hypothesis:** When one `payments-gateway` Pod is killed in
   `bookstore-platform-acme-books`, the storefront's `/healthz` stays
@@ -66,7 +66,7 @@ Workflow). Each has:
 - **Observed:** storefront stays up; the replica count holds.
 - **Why it matters:** rolling restarts + node failures look like this.
 
-### Experiment 2 — network-delay (catalog → orders)
+### Experiment 2: network-delay (catalog → orders)
 
 - **Hypothesis:** When 200ms latency is injected on the
   catalog→orders network path, the catalog's p99 stays under 500 ms
@@ -91,7 +91,7 @@ Workflow). Each has:
 - **Why it matters:** disk saturation in cloud-managed disks is
   common; this is the resilience drill.
 
-### Experiment 4 — region-DNS-loss (simulated cross-region outage)
+### Experiment 4: region-DNS-loss (simulated cross-region outage)
 
 - **Hypothesis:** When cross-region DNS resolution fails (a Chaos
   Mesh `DNSChaos` returns a DNS error for
@@ -103,7 +103,7 @@ Workflow). Each has:
   tenant namespace, on pods labeled `app.kubernetes.io/part-of:
   bookstore-platform`.
 - **Inject (complementary):** the game-day lead also runs
-  `kubectl cordon` on all us-east nodes + drain — disrupting what
+  `kubectl cordon` on all us-east nodes + drain: disrupting what
   the *cluster* sees of its own nodes, while DNSChaos disrupts what
   the *application* sees of remote regions. The two are designed
   to be exercised together.
@@ -113,7 +113,7 @@ Workflow). Each has:
   `dr-drill-script.sh`; RTO is measured; RPO is measured.
 - **Why it matters:** the actual disaster scenario.
 
-### Experiment 5 — payments-gateway-failure (Stripe 500)
+### Experiment 5: payments-gateway-failure (Stripe 500)
 
 - **Hypothesis:** When the webhook receiver answers 500 to every
   callback for three minutes, the saga compensation in payments-worker fires; failed
@@ -159,7 +159,7 @@ the next. The observation window catches:
 For each experiment:
 
 - **Hypothesis met?** Yes / No.
-- **Resilience control held?** Which one — PDB / retry / timeout /
+- **Resilience control held?** Which one: PDB / retry / timeout /
   saga.
 - **Runbook gaps found?** Each gap → action item.
 - **Surprise findings?** Anything unexpected.

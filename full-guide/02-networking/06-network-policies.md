@@ -1,6 +1,6 @@
-# 06 — Network policies
+# 06: Network policies
 
-> The cluster is **default-allow** — any Pod can reach any Pod. NetworkPolicy
+> The cluster is **default-allow**: any Pod can reach any Pod. NetworkPolicy
 > flips that to **default-deny** then **whitelists** only needed flows:
 > ingress/egress, `podSelector`/`namespaceSelector`/`ipBlock`, the
 > additive/whitelist model, the DNS-egress gotcha, and the **CNI-must-enforce**
@@ -8,7 +8,7 @@
 > the Bookstore namespace down to exactly its required edges.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
-**Prerequisites:** [Part 02 ch.01](01-networking-model.md) — the default-allow fabric being locked down · [Part 02 ch.02](02-services.md) — the flows you must whitelist
+**Prerequisites:** [Part 02 ch.01](01-networking-model.md): the default-allow fabric being locked down · [Part 02 ch.02](02-services.md): the flows you must whitelist
 **You'll know after this:** • explain default-allow and how NetworkPolicy flips it to default-deny · • write rules using `podSelector`, `namespaceSelector`, and `ipBlock` · • configure egress rules that include DNS without breaking name resolution · • know that NetworkPolicy is enforced only if the CNI supports it · • lock the Bookstore namespace down to its exact required edges
 
 <!-- tags: networking, security, network-policies, default-deny, egress -->
@@ -21,13 +21,13 @@ from outside ([ch.04](04-ingress.md)/[ch.05](05-gateway-api.md)). But the
 networking model ([ch.01](01-networking-model.md)) is a **flat, open LAN**: by
 default `storefront` can talk straight to `postgres`, a compromised
 `payments-worker` can reach *anything*, and a pod in another namespace can hit
-your database. Nothing in the app *needs* most of these paths — they are pure
+your database. Nothing in the app *needs* most of these paths: they are pure
 **blast radius**.
 
 **NetworkPolicy** is the Kubernetes-native firewall: select Pods by label and
 declare *exactly* who may connect to them (ingress) and where they may connect
 *to* (egress). Applied well it turns the open LAN into **least-privilege
-segmentation** — a containment boundary so one popped Pod can't pivot through
+segmentation**: a containment boundary so one popped Pod can't pivot through
 the cluster. This is the [Network Segmentation](#further-reading) pattern, and
 it is the security capstone of Part 02.
 
@@ -36,16 +36,16 @@ it is the security capstone of Part 02.
 NetworkPolicy is **a whitelist that switches on the moment you write one**.
 
 - With **no** policy selecting a Pod: that Pod is **wide open** (allow-all, both
-  directions) — the Kubernetes default.
+  directions): the Kubernetes default.
 - The instant **any** policy selects a Pod **for a direction** (Ingress or
   Egress), that Pod becomes **default-deny for that direction**, and **only**
   the `from`/`to` rules across **all** policies selecting it are allowed.
-  Policies are **purely additive** — there is no "deny" rule, only the union of
+  Policies are **purely additive**: there is no "deny" rule, only the union of
   allows; you restrict by *adding allows to a deny baseline*, never by writing
   denies.
 - It is **stateful** (reply traffic for an allowed connection is automatically
-  allowed — you don't allow the return path) but **direction-scoped**: allowing
-  A→B *ingress on B* is **not** enough if A also has a **default-deny egress** —
+  allowed: you don't allow the return path) but **direction-scoped**: allowing
+  A→B *ingress on B* is **not** enough if A also has a **default-deny egress**:
   then A's egress to B must be allowed **too** (both ends).
 
 And the load-bearing caveat: **NetworkPolicy is enforced by the CNI, not by
@@ -101,7 +101,7 @@ flowchart TB
     dns -.-> note
 ```
 
-### Policy matrix — who → who (ASCII)
+### Policy matrix: who → who (ASCII)
 
 ```
  SOURCE \ DEST   storefront  catalog  orders  postgres  rabbitmq  redis  kube-dns  ext-LB
@@ -637,24 +637,24 @@ makes it all work:
 
 So **`podSelector: {}` + `policyTypes:[Ingress,Egress]` with no rules** = the
 **default-deny baseline** for the whole namespace. Every other policy then
-*adds* allowed flows on top. There is **no deny rule type** — the model is
+*adds* allowed flows on top. There is **no deny rule type**: the model is
 strictly "deny by selection, allow by addition" (a whitelist).
 
 ### Selectors: pod / namespace / ipBlock
 
 `ingress[].from` and `egress[].to` are lists of **peers**, each one of:
 
-- **`podSelector`** — Pods **in the same namespace** matching labels (e.g.
+- **`podSelector`**: Pods **in the same namespace** matching labels (e.g.
   `app: storefront`). Same-namespace only unless combined with a
   namespaceSelector.
-- **`namespaceSelector`** — all Pods in namespaces matching labels (e.g.
+- **`namespaceSelector`**: all Pods in namespaces matching labels (e.g.
   `kubernetes.io/metadata.name: traefik` , a label auto-set on
   every namespace and immutable, ideal for targeting `kube-system`/
   `traefik`).
-- **`namespaceSelector` + `podSelector` in the *same* peer entry** — the
+- **`namespaceSelector` + `podSelector` in the *same* peer entry**: the
   **intersection**: those Pods *in* those namespaces (how the Bookstore allows
   *the kube-dns Pods in kube-system*, not all of kube-system).
-- **`ipBlock`** — a CIDR (with optional `except`) for off-cluster
+- **`ipBlock`**: a CIDR (with optional `except`) for off-cluster
   endpoints/egress (cloud metadata, an external DB, the internet). The only
   IP-based peer; intra-cluster should be label-based (Pod IPs churn,
   [ch.01](01-networking-model.md)).
@@ -662,7 +662,7 @@ strictly "deny by selection, allow by addition" (a whitelist).
 > **Subtle trap:** within **one** `from`/`to` element, `namespaceSelector` and
 > `podSelector` are **ANDed** (intersection). As **separate list elements**
 > they are **ORed** (union). `from: [{namespaceSelector: X}, {podSelector: Y}]`
-> ≠ `from: [{namespaceSelector: X, podSelector: Y}]` — a very common
+> ≠ `from: [{namespaceSelector: X, podSelector: Y}]`: a very common
 > over-permissive bug.
 
 > **Label discipline is a security control.** A Pod that is missing `app:` or
@@ -682,21 +682,21 @@ strictly "deny by selection, allow by addition" (a whitelist).
 
 Each rule may restrict `ports` (`protocol` + `port`, named or numeric; optional
 `endPort` for ranges). Omitting `ports` allows **all ports** for that peer.
-The Bookstore pins each edge to its real port (`8080`/`5432`/`5672`) — least
+The Bookstore pins each edge to its real port (`8080`/`5432`/`5672`): least
 privilege. Note ports are the **target container port** (e.g. `8080`), not the
-Service `port` ([ch.02](02-services.md)) — policy enforces on the **Pod**, the
+Service `port` ([ch.02](02-services.md)): policy enforces on the **Pod**, the
 Service VIP is unwrapped before the packet reaches it.
 
 ### Why a default-deny EGRESS breaks DNS (and the fix)
 
 The most common self-inflicted outage: add a default-deny that includes
-**Egress**, and **DNS stops working** — because resolving any Service name is
+**Egress**, and **DNS stops working**: because resolving any Service name is
 an egress packet to **CoreDNS (`kube-dns`) on UDP/TCP 53**, now denied. *Every*
 name lookup in the namespace fails; the app looks totally broken with confusing
 "name resolution" errors. **You must explicitly allow egress to kube-dns**
 (the Bookstore's `allow-dns-egress`, applied to `podSelector: {}` so it covers
 *every* Pod). Allow **both UDP and TCP** 53 (large/truncated answers and
-some resolvers use TCP). This is mandatory whenever egress is default-denied —
+some resolvers use TCP). This is mandatory whenever egress is default-denied:
 taught here by deleting and restoring it.
 
 ### Additive, stateful, direction-scoped
@@ -705,11 +705,11 @@ taught here by deleting and restoring it.
   policies selecting it; you cannot subtract. To "remove" access, remove the
   allow.
 - **Stateful:** an allowed connection's **reply traffic is automatically
-  permitted** (conntrack) — you do **not** add a return-path rule.
+  permitted** (conntrack): you do **not** add a return-path rule.
 - **Direction-scoped (both-ends):** A→B needs **ingress allowed on B** *and*,
   if A is under a default-deny egress, **egress allowed on A** (the Bookstore's
   rule 7 supplies the egress side for catalog→postgres and orders→rabbitmq;
-  rule 8 supplies it for storefront→catalog/orders — each paired with its
+  rule 8 supplies it for storefront→catalog/orders: each paired with its
   destination ingress rule 5/6/4). Forgetting the egress side is a top
   "I allowed it but it still fails" bug.
 
@@ -800,11 +800,11 @@ Checklist:
 1. **Why is a `NetworkPolicy` with `podSelector: {}` and `policyTypes: [Ingress, Egress]` (no rules) considered a "default-deny baseline" rather than a no-op?**
    <details><summary>Show answer</summary>
 
-   The selection itself flips the affected Pods from default-allow to default-deny in the listed directions — a Pod is unrestricted in a direction until *some* policy selects it for that direction, then traffic is denied unless a separately added allow rule permits it. Empty rules = no allows = effective deny of everything in that direction. Other policies are then additive whitelist allows on top (see §Mental model and §How it works under the hood).
+   The selection itself flips the affected Pods from default-allow to default-deny in the listed directions: a Pod is unrestricted in a direction until *some* policy selects it for that direction, then traffic is denied unless a separately added allow rule permits it. Empty rules = no allows = effective deny of everything in that direction. Other policies are then additive whitelist allows on top (see §Mental model and §How it works under the hood).
 
    </details>
 
-2. **A teammate adds default-deny egress and the entire app stops working. Nothing is "denied" in logs — calls just hang. What single rule is missing and why is this *the* classic gotcha?**
+2. **A teammate adds default-deny egress and the entire app stops working. Nothing is "denied" in logs: calls just hang. What single rule is missing and why is this *the* classic gotcha?**
    <details><summary>Show answer</summary>
 
    `allow-dns-egress`: every Service-name lookup is an egress packet to CoreDNS (`kube-dns` in `kube-system`) on UDP/TCP 53, now blocked. Without name resolution, no connections even start. The classic gotcha because DNS is invisible to most application code. You see HTTP timeouts, not "DNS denied". Always pair default-deny egress with an explicit allow to kube-dns Pods on UDP+TCP 53 (see step 4 of the hands-on, the DNS gotcha).
@@ -814,7 +814,7 @@ Checklist:
 3. **You write `from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]`. A teammate splits these into two list elements. What changes semantically?**
    <details><summary>Show answer</summary>
 
-   Within **one** peer entry, selectors are AND'd (intersection): "kube-dns Pods *in* kube-system". As **two separate list entries** they're OR'd (union): "any Pod in kube-system OR any kube-dns Pod anywhere". The split version is far more permissive — and a classic over-permissive policy bug. The Bookstore deliberately uses the AND form (see §How it works under the hood, "Subtle trap").
+   Within **one** peer entry, selectors are AND'd (intersection): "kube-dns Pods *in* kube-system". As **two separate list entries** they're OR'd (union): "any Pod in kube-system OR any kube-dns Pod anywhere". The split version is far more permissive: and a classic over-permissive policy bug. The Bookstore deliberately uses the AND form (see §How it works under the hood, "Subtle trap").
 
    </details>
 
@@ -828,15 +828,15 @@ Checklist:
 5. **Hands-on extension: after step 3 of the hands-on, with `60-networkpolicy.yaml` applied, run a probe Pod labeled `app=storefront` and curl `catalog`. Now manually delete only `allow-storefront-egress`. What changes, and what does this prove about both-ends rules?**
    <details><summary>What you should see</summary>
 
-   With the egress allow present, the call succeeds; once removed, it times out — even though `allow-storefront-to-apis` (the *ingress* rule on catalog) is still in place. This proves the both-ends rule: under default-deny egress, the *source* needs an explicit egress allow *and* the destination needs an ingress allow. Drop either side and the connection fails (see §How it works under the hood, "Direction-scoped (both-ends)").
+   With the egress allow present, the call succeeds; once removed, it times out: even though `allow-storefront-to-apis` (the *ingress* rule on catalog) is still in place. This proves the both-ends rule: under default-deny egress, the *source* needs an explicit egress allow *and* the destination needs an ingress allow. Drop either side and the connection fails (see §How it works under the hood, "Direction-scoped (both-ends)").
 
    </details>
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.24 — _Network Segmentation_**
-  — the default-deny/whitelist pattern and why segmentation is a core control.
-- **Rosso et al., _Production Kubernetes_, ch.5 — "Pod Networking"** (policy
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.24: _Network Segmentation_**:
+  the default-deny/whitelist pattern and why segmentation is a core control.
+- **Rosso et al., _Production Kubernetes_, ch.5: "Pod Networking"** (policy
   enforcement by the CNI) and **Lukša, _Kubernetes in Action_ 2e, ch.11**
   (securing the Pod network).
 - Official: <https://kubernetes.io/docs/concepts/services-networking/network-policies/>

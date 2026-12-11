@@ -1,11 +1,11 @@
-# 13.09 — Observability: OpenTelemetry traces + Loki logs + Prometheus metrics + Grafana dashboards
+# 13.09, Observability: OpenTelemetry traces + Loki logs + Prometheus metrics + Grafana dashboards
 
 > End-to-end OTel through the v2 app + per-tenant Grafana dashboards +
 > Alertmanager routed by tenant / region / severity. The full three-pillar
 > story applied to the platform.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md) — Prometheus pillar this chapter extends · [Part 06 ch.02](../06-production-readiness/02-logging.md) + [ch.03](../06-production-readiness/03-tracing.md) — logs/traces baseline · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md) — tenant boundary dashboards/alerts route on
+**Prerequisites:** [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): Prometheus pillar this chapter extends · [Part 06 ch.02](../06-production-readiness/02-logging.md) + [ch.03](../06-production-readiness/03-tracing.md): logs/traces baseline · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant boundary dashboards/alerts route on
 **You'll know after this:** • instrument the v2 services with OpenTelemetry SDKs and export traces · • install Loki + Tempo + Prometheus + Grafana as the three-pillar stack · • build per-tenant Grafana dashboards keyed on tenant labels · • route Alertmanager by tenant / region / severity to the right on-call · • correlate metrics → traces → logs at incident time
 
 <!-- tags: bookstore-v2, observability, opentelemetry, prometheus, slo, multi-tenancy -->
@@ -16,7 +16,7 @@ The v1 Bookstore had **one pillar**: Prometheus metrics
 ([Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)).
 The four Go services exposed `/metrics`; a `ServiceMonitor` told the
 Prometheus Operator to scrape them; a few `PrometheusRule` alerts fired on
-catalog 5xx and on p95 latency. That is the metrics floor — and it is
+catalog 5xx and on p95 latency. That is the metrics floor, and it is
 **not enough** for the platform v2.
 
 Three pillars are not a luxury; each answers a question the other two
@@ -47,13 +47,13 @@ against `catalog`'s existing `/metrics`. v2 keeps that stack (deepened,
 operator-managed via Argo CD) and **adds** the trace + log pillars,
 **all flowing through one Collector**, with the cardinality + retention
 + routing story production needs. The chapter does not re-teach
-Prometheus fundamentals — it deepens them.
+Prometheus fundamentals; it deepens them.
 
 > **In production:** The biggest mistake teams make adopting the three
 > pillars is **deploying three independent stacks** (jaeger + ELK +
 > Prometheus). Each stack has its own collectors, its own
 > authentication, its own retention story. **OpenTelemetry is the
-> convergence point** — one collector, one wire protocol, three
+> convergence point**: one collector, one wire protocol, three
 > backends. The Collector is the lever; the backends are interchangeable.
 
 ## Mental model
@@ -125,7 +125,7 @@ regions); `user_id` is NOT OK in any of the three. Logs may carry
 
 ## Diagrams
 
-### Diagram A — the three-pillar pipeline (Mermaid)
+### Diagram A: the three-pillar pipeline (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -173,7 +173,7 @@ flowchart LR
     am -->|"page/warn/info"| oncall["on-call / Slack / digest"]
 ```
 
-### Diagram B — a single checkout request, end-to-end spans (Mermaid)
+### Diagram B: a single checkout request, end-to-end spans (Mermaid)
 
 ```mermaid
 sequenceDiagram
@@ -204,7 +204,7 @@ sequenceDiagram
     Note over R: 12 spans, one traceId, one click in Grafana.
 ```
 
-### Diagram C — the signal-vs-pillar matrix (ASCII)
+### Diagram C: the signal-vs-pillar matrix (ASCII)
 
 ```text
 QUESTION                        PILLAR        METHOD           EXAMPLE QUERY
@@ -226,7 +226,7 @@ What is THIS tenant costing?    metrics       cardinality      sum by (tenant) (
 - Phase 13a + 13b chapters ran. The v2 platform tree exists at
   `examples/bookstore-platform/`.
 - Argo CD installed (ch.13.03).
-- Three kind clusters (us-east, eu-west, ap-southeast) — the chapter
+- Three kind clusters (us-east, eu-west, ap-southeast): the chapter
   walks one region; the manifests are region-agnostic.
 
 ### 1. Install kube-prometheus-stack (pinned-Helm)
@@ -621,9 +621,9 @@ kubectl -n prometheus-system port-forward svc/kube-prometheus-stack-alertmanager
 
 ## How it works under the hood
 
-**OTLP — the OpenTelemetry wire protocol.** OTLP has gRPC + HTTP
+**OTLP: the OpenTelemetry wire protocol.** OTLP has gRPC + HTTP
 flavours; the SDK exports to either. The Collector receives both. The
-schema is a Protobuf message — one for traces (`ResourceSpans`), one
+schema is a Protobuf message: one for traces (`ResourceSpans`), one
 for metrics (`ResourceMetrics`), one for logs (`ResourceLogs`). Each
 carries a `Resource` (key/value pairs identifying the producer:
 `service.name`, `service.version`, `k8s.namespace.name`,
@@ -631,7 +631,7 @@ carries a `Resource` (key/value pairs identifying the producer:
 `resource` processor injects the Kubernetes-derived attributes; the
 SDK injects the app-level ones.
 
-**The Collector pipeline — receivers → processors → exporters.** Three
+**The Collector pipeline: receivers → processors → exporters.** Three
 concepts:
 
 - **Receivers** accept signals. `otlp` (the standard inbound), `prometheus`
@@ -651,7 +651,7 @@ The Collector pipeline is **wired by name**: a `pipelines:` block lists
 which receivers feed which processors feed which exporters. The CR's
 `config` field is the YAML the Collector reads on startup.
 
-**Tail-based sampling — why and how.** Head-based sampling decides at
+**Tail-based sampling: why and how.** Head-based sampling decides at
 trace creation ("keep 1 % of all traces"). Tail-based sampling decides
 at trace end ("keep 100 % of error traces, 100 % of slow traces, 1 %
 of fast healthy traces"). Tail requires the Collector to buffer the
@@ -691,13 +691,13 @@ Kafka JMX. The app metrics flow via OTLP → Collector → remote_write
 because OTLP carries the resource attributes (tenant, region) for
 free; the Prometheus scrape would have to re-label them in.
 
-**Grafana variables — the per-tenant template.** A dashboard variable
+**Grafana variables: the per-tenant template.** A dashboard variable
 `$tenant` is sourced from a Prometheus query
 `label_values(http_requests_total, tenant)`. Every panel's query
 references `tenant="$tenant"`. The user picks a tenant from a
 dropdown; the dashboard re-queries. Same pattern for `region`.
 
-**Alertmanager — the routing tree.** Inside
+**Alertmanager: the routing tree.** Inside
 `kube-prometheus-stack`'s `AlertmanagerConfig` CRD (or the older
 `alertmanager.yaml` style):
 
@@ -716,7 +716,7 @@ route:
 ```
 
 `continue: true` means after matching `severity=page`, evaluation
-continues to subsequent routes — so a page can also fire a slack
+continues to subsequent routes; so a page can also fire a slack
 notification. Silences via the AM API mute a route for a window.
 
 Cluster-level alerts like `BookstoreCNPGReplicationLag` carry no
@@ -724,7 +724,7 @@ Cluster-level alerts like `BookstoreCNPGReplicationLag` carry no
 not a tenant one); they route to the platform-team default receiver
 and skip the tenant-routed branches above.
 
-**End-to-end trace propagation — the W3C `traceparent` header.** The
+**End-to-end trace propagation: the W3C `traceparent` header.** The
 W3C spec
 ([Trace Context](https://www.w3.org/TR/trace-context/)) defines a
 `traceparent` header carrying the traceId + spanId + flags.
@@ -742,11 +742,11 @@ traceparent if Stripe echoes a correlation id).
 > **In production:** **Cardinality is the silent killer.** The
 > single biggest reason an observability stack falls over is a
 > high-cardinality label snuck onto a metric. `user_id`, `order_id`,
-> `request_id` — each turns a metric into millions of series.
+> `request_id`: each turns a metric into millions of series.
 > Prometheus's `prometheus_tsdb_head_series` will climb; queries
 > slow; the TSDB OOMs. Two mitigations: (1) **bound the label set
-> at the SDK** — the SDK should not emit a metric with `user_id`
-> as a label; (2) **drop labels in the Collector** — a
+> at the SDK**: the SDK should not emit a metric with `user_id`
+> as a label; (2) **drop labels in the Collector**: a
 > `transform` processor strips known high-cardinality attributes
 > before remote_write. Audit `topk(20, count by (__name__)
 > ({__name__=~".+"}))` weekly.
@@ -764,7 +764,7 @@ traceparent if Stripe echoes a correlation id).
 > Head-based 1 % sampling on traces drops 99 % of signal but
 > keeps 100 % cost-per-stored-trace. Tail-based sampling drops
 > the 99 % of *uninteresting* traces and keeps the 1 % of
-> interesting ones — a 100x cardinality reduction with no
+> interesting ones: a 100x cardinality reduction with no
 > debugging loss. Worth the Collector RAM. v2 ships
 > `tail_sampling` with `errors_first` + `latency_first` + a 1 %
 > background sample.
@@ -776,7 +776,7 @@ traceparent if Stripe echoes a correlation id).
 > spans are unparented. Mitigations: (1) **a linter in CI**
 > that asserts every Go service imports `otelhttp.NewTransport`
 > + every gRPC server uses `otelgrpc.UnaryServerInterceptor`;
-> (2) **a Grafana panel for orphan spans** — count spans with
+> (2) **a Grafana panel for orphan spans**: count spans with
 > no parent, alarm on > N per minute.
 
 > **In production:** **Alert on the leading indicator, not the
@@ -844,7 +844,7 @@ Checklist (the observability story closed when all seven are yes):
       every panel.
 - [ ] Burn-rate `PrometheusRule` evaluates non-`null`; a forced 5xx
       burst pages the receiver.
-- [ ] Alertmanager silences are scoped (tenant+region) — not silenced
+- [ ] Alertmanager silences are scoped (tenant+region): not silenced
       everywhere by accident.
 - [ ] Tail sampling keeps 100 % of errors + 100 % of slow; the trace
       volume is bounded.
@@ -856,7 +856,7 @@ Checklist (the observability story closed when all seven are yes):
 1. **Why are traces / logs / metrics "three pillars," and why does correlating them at incident time matter?**
    <details><summary>Show answer</summary>
 
-   Each pillar answers a different question: **metrics** = "is something wrong?" (aggregate trends, SLOs, alerts); **traces** = "where is something wrong?" (per-request path through services, latency breakdown); **logs** = "what exactly went wrong?" (the error message, the stack trace, the variable values). One alone is incomplete. A 5xx spike alert (metric) tells you something broke; the trace shows you it's the catalog→postgres call adding 5s; the logs show `pq: too many connections`. Correlation requires shared identifiers — `trace_id` on every log line, `tenant_id` on every metric series, `request_id` propagated as an HTTP header. Without correlation IDs, you debug by guessing.
+   Each pillar answers a different question: **metrics** = "is something wrong?" (aggregate trends, SLOs, alerts); **traces** = "where is something wrong?" (per-request path through services, latency breakdown); **logs** = "what exactly went wrong?" (the error message, the stack trace, the variable values). One alone is incomplete. A 5xx spike alert (metric) tells you something broke; the trace shows you it's the catalog→postgres call adding 5s; the logs show `pq: too many connections`. Correlation requires shared identifiers: `trace_id` on every log line, `tenant_id` on every metric series, `request_id` propagated as an HTTP header. Without correlation IDs, you debug by guessing.
 
    </details>
 
@@ -867,17 +867,17 @@ Checklist (the observability story closed when all seven are yes):
 
    </details>
 
-3. **You enable tail sampling on the OTel collector at 1% rate. Then a customer reports "checkout was slow at 14:32" — but no trace exists. What went wrong, and what's the right tail-sampling policy?**
+3. **You enable tail sampling on the OTel collector at 1% rate. Then a customer reports "checkout was slow at 14:32", but no trace exists. What went wrong, and what's the right tail-sampling policy?**
    <details><summary>Show answer</summary>
 
-   1% probabilistic sampling means 99% of traces are dropped at the collector — including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want.
+   1% probabilistic sampling means 99% of traces are dropped at the collector, including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want.
 
    </details>
 
-4. **An on-call engineer wants to know "what is tenant acme-books p99 latency right now?" — what panel design and label model gives them that in one click?**
+4. **An on-call engineer wants to know "what is tenant acme-books p99 latency right now?" What panel design and label model gives them that in one click?**
    <details><summary>Show answer</summary>
 
-   Grafana dashboard with a `tenant` variable (dropdown sourced from `label_values(http_requests_total, tenant)`). Every panel's PromQL has `{tenant="$tenant"}` interpolation. Backing metrics must include `tenant` as a label — the OTel collector adds it via attribute → label mapping, sourced from the JWT subject or X-Tenant header. The on-call picks `acme-books`, every panel filters, p99 latency, error rate, RPS all show for that tenant. Without per-tenant labels, you can't answer per-tenant questions — and label-cardinality discipline matters (1000 tenants × 100 metrics × 10 other dimensions = unbounded series; use recording rules + tenant-scoped Prometheus tenants like Mimir for the highest scale).
+   Grafana dashboard with a `tenant` variable (dropdown sourced from `label_values(http_requests_total, tenant)`). Every panel's PromQL has `{tenant="$tenant"}` interpolation. Backing metrics must include `tenant` as a label: the OTel collector adds it via attribute → label mapping, sourced from the JWT subject or X-Tenant header. The on-call picks `acme-books`, every panel filters, p99 latency, error rate, RPS all show for that tenant. Without per-tenant labels, you can't answer per-tenant questions; and label-cardinality discipline matters (1000 tenants × 100 metrics × 10 other dimensions = unbounded series; use recording rules + tenant-scoped Prometheus tenants like Mimir for the highest scale).
 
    </details>
 
@@ -922,11 +922,11 @@ Checklist (the observability story closed when all seven are yes):
 - **Prometheus Operator + AlertmanagerConfig CRD**
   <https://prometheus-operator.dev/docs/user-guides/alerting/>;
   the routing-tree-as-Kubernetes-resource model.
-- **Google SRE Workbook ch.5 — Alerting on SLOs**
+- **Google SRE Workbook ch.5, Alerting on SLOs**
   <https://sre.google/workbook/alerting-on-slos/>; the burn-rate
   alert pattern this chapter implements.
-- **Rosso et al., *Production Kubernetes* ch.13 — Observability**;
+- **Rosso et al., *Production Kubernetes* ch.13, Observability**;
   the three-pillar architecture this chapter builds.
-- **Google SRE Book ch.6 — Monitoring Distributed Systems**
+- **Google SRE Book ch.6, Monitoring Distributed Systems**
   <https://sre.google/sre-book/monitoring-distributed-systems/>;
   the four-golden-signals + RED + USE methods.

@@ -1,20 +1,20 @@
-# Bookstore operator — real Kubebuilder operator + admission webhooks
+# Bookstore operator: real Kubebuilder operator + admission webhooks
 
 The runnable Go for **Part 11**:
 
-- **ch.01 — Admission webhooks**: `internal/webhook/v1/pod_webhook.go` (a
+- **ch.01, Admission webhooks**: `internal/webhook/v1/pod_webhook.go` (a
   mutating + a validating Pod webhook) and `config/webhook/manifests.yaml`
   (`Mutating`/`ValidatingWebhookConfiguration`), `config/certmanager/`.
-- **ch.02 — Operator development**: a Kubebuilder (Go layout v4) project — the
+- **ch.02, Operator development**: a Kubebuilder (Go layout v4) project: the
   cluster-scoped `BookstoreTenant` CRD (`bookstore.example.com`, `v1alpha1`
   spoke + `v1beta1` hub, conversion webhook), the reconcile loop
   (`internal/controller/`), finalizers, status conditions/observedGeneration,
   envtest tests.
-- **ch.03 — API Priority & Fairness**: `config/apf/` — a `FlowSchema` +
+- **ch.03, API Priority & Fairness**: `config/apf/`: a `FlowSchema` +
   `PriorityLevelConfiguration` bounding this operator's apiserver traffic.
 
 It is **real, runnable, teaching code** (not a production controller): the
-reconciled workload is a public `registry.k8s.io/pause:3.9` Deployment — the
+reconciled workload is a public `registry.k8s.io/pause:3.9` Deployment; the
 point is the controller machinery, not the payload. It deliberately
 **contrasts** Part 08 ch.05 ("consuming" CloudNativePG) by *building* an
 operator from scratch.
@@ -89,7 +89,7 @@ make test                          # envtest (downloads apiserver+etcd) + unit
 `config/**` and `zz_generated.deepcopy.go` are the equivalent of that output,
 so `go vet`/`docker build` are green even without those tools installed.
 
-## Dry-run behavior (intrinsic — documented per file)
+## Dry-run behavior (intrinsic: documented per file)
 
 - **Built-in, dry-run CLEAN**: `config/apf/*`
   (`FlowSchema`/`PriorityLevelConfiguration`), the `CustomResourceDefinition`
@@ -105,5 +105,5 @@ so `go vet`/`docker build` are green even without those tools installed.
   cert-manager `Issuer`/`Certificate` print `no matches` until cert-manager
   is installed. Each file's header states this. Schema-correct throughout.
 
-This tree is **purely additive** — it does not touch any other
+This tree is **purely additive**: it does not touch any other
 `examples/bookstore/**` file or any guide chapter.

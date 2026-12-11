@@ -1,4 +1,4 @@
-# 15.12 — Capstone: the first 90 days running production
+# 15.12, Capstone: the first 90 days running production
 
 > **synthesizing chapters 15.01–15.11 into a structured 90-day plan
 > for a team taking over a production Bookstore Platform v2.** Eleven
@@ -9,13 +9,13 @@
 > incident response, and the day-to-day ops cadence. None of them is
 > the **operational story of a team taking over the platform**. This
 > chapter is that story: the bridge from "the system works today" to
-> "WE own the system." Three 30-day phases — Inherit + Stabilize, Own
-> + Improve, Mature + Optimize — each with a concrete checklist keyed
+> "WE own the system." Three 30-day phases: Inherit + Stabilize, Own
+> + Improve, Mature + Optimize, each with a concrete checklist keyed
 > to the Part 14 + Part 15 chapter that teaches it, against the actual
 > Bookstore Platform v2 codebase.
 
 **Estimated time:** ~60 min read · ~half-day hands-on
-**Prerequisites:** [Part 15 ch.01-11](./01-pr-to-production-lifecycle.md) — the eleven disciplines this chapter synthesizes · [Part 14 ch.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md) — Part 14's parallel 90-day runbook for platform ops · [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md) — the platform whose application-change discipline you now own
+**Prerequisites:** [Part 15 ch.01-11](./01-pr-to-production-lifecycle.md): the eleven disciplines this chapter synthesizes · [Part 14 ch.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md): Part 14's parallel 90-day runbook for platform ops · [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md): the platform whose application-change discipline you now own
 
 **You'll know after this:** • synthesize Parts 15.01-15.11 into one structured 90-day plan instead of eleven isolated disciplines · • drive the bridge from "the system works today" to "WE own the system" across three 30-day phases (Inherit + Stabilize → Own + Improve → Mature + Optimize) · • map each phase checklist item to the Part 14 + Part 15 chapter that teaches it, against the actual Bookstore Platform v2 codebase · • measure ownership maturity via concrete artefacts (first solo deploy, first solo postmortem, first solo rollback drill, first cost-review chair) · • design the team's 90-day plan as a clone-able document instead of tribal knowledge
 
@@ -97,7 +97,7 @@ checklist item maps to a specific Part 14 or Part 15 chapter so the
 reader has a single document to study, not a folder to graze. The
 calendar is opinionated; the gates are non-negotiable.**
 
-- **Days 1-30 — Inherit + Stabilize.** Goal: read what already
+- **Days 1-30: Inherit + Stabilize.** Goal: read what already
   exists; shadow the on-call; build the mental map. The team is
   **passive**: they consume the runbooks, observe incidents handled
   by the previous owner, verify what backups exist by reading the
@@ -106,7 +106,7 @@ calendar is opinionated; the gates are non-negotiable.**
   paging someone else?"** YES means proceed to Phase 2; NO means
   another two weeks in Phase 1 before declaring readiness.
 
-- **Days 31-60 — Own + Improve.** Goal: run the procedures the
+- **Days 31-60: Own + Improve.** Goal: run the procedures the
   previous owner used to run. The team **acts**: they ack synthetic
   pages, write their first training postmortem, rotate one secret
   end-to-end, promote one change through dev → staging → prod without
@@ -117,7 +117,7 @@ calendar is opinionated; the gates are non-negotiable.**
   run a production release without supervision?"** YES means proceed;
   NO means another two weeks of supervised releases.
 
-- **Days 61-90 — Mature + Optimize.** Goal: lead, not just execute.
+- **Days 61-90: Mature + Optimize.** Goal: lead, not just execute.
   The team **leads**: they run a chaos game-day on staging (they
   invoke the chaos AND lead the response), they conduct the first
   real cost review with shipped optimization commits, they document
@@ -136,7 +136,7 @@ calendar is opinionated; the gates are non-negotiable.**
   `kubectl` output, the OpenCost dashboard panel, the postmortem
   filename) the team produces. Done means proof, not feeling.
 
-- **The "tribal knowledge tax" — every day costs.** Every day the
+- **The "tribal knowledge tax": every day costs.** Every day the
   previous owner is still available as an escalation, the inheriting
   team accumulates **dependency**: their muscle memory becomes
   "ask the previous owner," not "consult the runbook." The 90-day
@@ -149,7 +149,7 @@ calendar is opinionated; the gates are non-negotiable.**
 - **Why shadowing comes BEFORE acking pages.** A new on-call's
   first instinct, given a page, is "what's broken?". That is the
   wrong question for the first 30 days. The right question is
-  "how do we triage?" — which is **process**, not **diagnosis**.
+  "how do we triage?", which is **process**, not **diagnosis**.
   Shadow weeks teach the process: the IC reads the runbook out
   loud, the new team-member follows along, learning the **shape**
   of triage (open the runbook, run the Check commands, escalate at
@@ -185,7 +185,7 @@ decay**.
 
 ## Diagrams
 
-### Diagram A — the 90-day arc (Mermaid)
+### Diagram A: the 90-day arc (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -233,7 +233,7 @@ flowchart TB
     g3 -->|"no"| m4
 ```
 
-### Diagram B — day-bucket × deliverable × chapter × verification proof (ASCII)
+### Diagram B: day-bucket × deliverable × chapter × verification proof (ASCII)
 
 ```text
 PHASE       DAY      DELIVERABLE                              CHAPTER REF            VERIFICATION PROOF
@@ -278,7 +278,7 @@ only: none ran for this chapter. Narrated times, numbers and output are
 illustrative, and each `Expected` line states what a healthy platform
 should show, not captured output.
 
-### Day 1 — Clone the repo; verify cluster access; meet the previous owner
+### Day 1: Clone the repo; verify cluster access; meet the previous owner
 
 ```bash
 # Day 1, hour 1 — the new owner clones the platform repo
@@ -317,7 +317,7 @@ is the correct Day 1.** Acting on Day 1 is how the new owner ships
 a change without context and discovers an alert routing they didn't
 know existed.
 
-### Day 7 — Trace one production PR end-to-end through the CI/CD pipeline
+### Day 7: Trace one production PR end-to-end through the CI/CD pipeline
 
 ```bash
 # By Day 7 the new owner has read ch.15.01 (the PR-to-production
@@ -378,7 +378,7 @@ different service and repeat.** Tracing two more PRs builds the
 pattern; by Day 14 they can describe the pipeline shape without
 referring to the docs.
 
-### Day 14 — Shadow on-call for one rotation; the IC reads from the runbook YOU follow
+### Day 14: Shadow on-call for one rotation; the IC reads from the runbook YOU follow
 
 ```bash
 # Day 14 is the first day of a shadow week. The new owner is paired
@@ -411,8 +411,8 @@ cat runbook-payments-failure-rate.md
 
 The new owner ends the shadow week with: muscle memory for "open
 the runbook first, type commands second." This is the operational
-shape ch.15.10 names — **not memorising what's broken, but knowing
-the triage process** — installed by repetition.
+shape ch.15.10 names: **not memorising what's broken, but knowing
+the triage process**, installed by repetition.
 
 ### Day 31-35: Ack a synthetic P2 page; resolve it; write the first postmortem
 
@@ -561,7 +561,7 @@ witness who can confirm "yes, they did this end-to-end." The game-day
 is a Phase 3 exit item, not a gate question; the Day-60 gate is the
 production-release question.
 
-### Day 90 — Present the first 90-day review to the platform team
+### Day 90: Present the first 90-day review to the platform team
 
 ```text
 The Day 90 review is a 60-90 minute meeting. The slide deck
@@ -601,7 +601,7 @@ owns the platform.** Day-90 gate answered **yes**.
 
 ## How it works under the hood
 
-**Why 30-day phases — the cognitive load of a new domain.** A brain
+**Why 30-day phases: the cognitive load of a new domain.** A brain
 absorbing a new technical domain hits a saturation wall around the
 30-day mark; beyond that point, additional new material crowds out
 prior material rather than building on it. The fix is **explicit
@@ -624,21 +624,21 @@ it. [Part 14 ch.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-ba
 named this rule for infrastructure handoffs; the application-change
 analog is identical.
 
-**Why shadowing comes BEFORE acking pages — the triage-shape lesson.**
+**Why shadowing comes BEFORE acking pages: the triage-shape lesson.**
 The on-call burden at 3am is **almost never** "what is broken?" (the
 runbook says what is broken; the alert says what is broken; the
 dashboard says what is broken). The burden is **"how do I work the
-triage tree?"** — which check command to run first, when to escalate,
+triage tree?"**, which check command to run first, when to escalate,
 when to declare an incident channel, when to wake the database team.
 That is **procedural**, not **diagnostic**. Shadowing (Day 14-21)
 teaches the procedure; live acks (Day 31+) exercise the procedure
 under load. Doing the live acks first means the new on-call is
-learning the procedure under cognitive overload — they will skip
+learning the procedure under cognitive overload: they will skip
 steps, miss the diagnose-before-mitigate guard, and resolve incidents
 by accident in ways they cannot reproduce. The shadow week is
 **inoculation**.
 
-**Why the postmortem comes BEFORE the chaos game-day — the writeup
+**Why the postmortem comes BEFORE the chaos game-day: the writeup
 discipline.** A chaos game-day produces a failure on purpose; the
 **writeup of that failure** is what creates organisational learning.
 A team that runs a chaos game-day before they know how to write a
@@ -652,7 +652,7 @@ game-day** against the staging environment. The postmortem template
 is muscle memory by then. The chaos game-day's writeup is not a
 struggle.
 
-**The "tribal knowledge tax" — a quantitative model.** Every day the
+**The "tribal knowledge tax": a quantitative model.** Every day the
 previous owner is the escalation path, the inheriting team's calls
 to that escalation cost roughly 15-30 minutes of senior engineer
 time per call. The new team's natural rate of calls in Phase 1
@@ -667,14 +667,14 @@ conversation: on Day 91 the previous owner stops answering pages,
 not because the inheriting team is ready in some absolute sense,
 but because the structure says they are now responsible.
 
-**Why the Day-90 gate is "could I onboard a new team member?" — the
+**Why the Day-90 gate is "could I onboard a new team member?": the
 ownership test.** A team that can answer pages but cannot teach is
 not the **owner**; they are the **operator**. Ownership means the
 team's collective understanding of the system is **transferable**
 without involving the previous owner. The Day-90 gate is the
 falsifiable test: if a new team member joined tomorrow, could this
 team onboard them using the runbooks + 90-day plan + the team's
-collective memory? If yes, the platform is owned. If no — the
+collective memory? If yes, the platform is owned. If no, the
 specific thing the team would need to ask the previous owner about
 is the gap the team should spend the next month filling.
 
@@ -690,7 +690,7 @@ ownership. The structure is a forcing function.
 
 ## Production notes
 
-> **In production:** **"Shadow week became month 3" — the most
+> **In production:** **"Shadow week became month 3": the most
 > common 90-day antipattern.** The new team observes the previous
 > owner handle pages, finds it educational, and the shadow week
 > never ends. By month 3 the previous owner is still primary on
@@ -701,18 +701,18 @@ ownership. The structure is a forcing function.
 > an indefinite training mode. If the team isn't ready on Day 31,
 > extend by 7 days; do not let the extension become permanent.
 
-> **In production:** **"Skipped the boring stuff" — the second-most
+> **In production:** **"Skipped the boring stuff": the second-most
 > common antipattern.** The new team reads ch.15.06 (progressive
-> delivery — fun!), reads ch.15.08 (feature flags — fun!), skips
-> ch.15.04 (multi-environment promotion — boring) and ch.15.07
-> (rollback playbook — boring until 3am when production is on fire).
+> delivery, fun!), reads ch.15.08 (feature flags, fun!), skips
+> ch.15.04 (multi-environment promotion: boring) and ch.15.07
+> (rollback playbook: boring until 3am when production is on fire).
 > The first real P1 is a rollback at 3am and the team flails because
 > they never drilled the procedure. The defense: the Day 1-30
 > checklist front-loads the boring high-leverage items. The runbook
 > reading order is **not** "interesting first"; it is **"most-
 > likely-to-be-needed-at-3am first."**
 
-> **In production:** **"Wrote runbooks but never tested them" —
+> **In production:** **"Wrote runbooks but never tested them":
 > the postmortem-from-a-runbook-that-was-wrong failure.** A team
 > writes runbooks in Phase 3 (Day 65-70 in the plan), feels
 > productive, and the runbooks sit untouched until the first
@@ -727,7 +727,7 @@ ownership. The structure is a forcing function.
 > [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)
 > "runbooks decay" rule applied to handoff.
 
-> **In production:** **"We'll do DR next quarter" — the deferred-DR
+> **In production:** **"We'll do DR next quarter": the deferred-DR
 > antipattern.** DR drill is Day 75-80 in the plan. The temptation
 > is to push it to Q2 because it is hard, the staging environment
 > isn't quite ready, the team is busy with something else. **DR is
@@ -741,24 +741,24 @@ ownership. The structure is a forcing function.
 > needs evidence of DR rehearsal) and the CTO (a public outage
 > with no rehearsed recovery is a board-level conversation).
 
-> **In production:** **"The 90-day plan doesn't fit our team" — the
+> **In production:** **"The 90-day plan doesn't fit our team": the
 > honest caveat.** A team inheriting a fresh greenfield install
 > may genuinely need 120 days (some Phase 1 items require building
-> what isn't there yet — e.g., "verify backups exist" requires
+> what isn't there yet, e.g., "verify backups exist" requires
 > first setting up Velero). A team inheriting a mature 5-year-old
 > platform may compress Phase 1 into a week (most Phase 1 items
 > are already done; the runbooks exist and are well-maintained).
 > The 90 days is the **median**, not the **mandate**. The
 > non-negotiable: **at the end of the plan, the team owns the
-> platform** — the calendar adapts; the ownership outcome does
+> platform**: the calendar adapts; the ownership outcome does
 > not. If at Day 90 the team is not ready, name it honestly and
 > commit to a Day 120 target with a written extension; do not
 > silently let the plan drift into perpetuity.
 
 > **In production:** **"The plan slipped two weeks; we'll catch up
-> later" — the plan-decay antipattern.** A Day 30 item slips to
+> later": the plan-decay antipattern.** A Day 30 item slips to
 > Day 35; nobody updates the calendar; the Day 60 gate arrives
-> "early" because the team is "ahead" (they are not — they have a
+> "early" because the team is "ahead" (they are not; they have a
 > Day 30 item still open). The defense: the **plan is a living
 > document**; the engineer leading the handoff updates the
 > calendar at the weekly check-in. If item X slipped two weeks,
@@ -790,21 +790,21 @@ deliberately deferred:
   Keycloak; the tenant brings their own IdP) is a separate
   engineering project. The chapter points at it; the platform does
   not implement.
-- **Mature data platform engineering** — data mesh, schema
+- **Mature data platform engineering**: data mesh, schema
   contracts (Protobuf or Avro with registry-enforced backward
   compatibility), event-schema evolution governance, lineage
   tracking (OpenLineage / Marquez). [Part 13 ch.06](../13-grand-capstone-bookstore-platform/06-payments-and-event-sourcing.md)
   shipped event-sourcing for payments; treating events as a
   first-class data product across the platform is a data-
   engineering practice this guide names but does not implement.
-- **AI-augmented incident response** — alert classification by an
+- **AI-augmented incident response**: alert classification by an
   LLM, root-cause-analysis assistance against logs + metrics +
   traces, postmortem drafting from an incident transcript. The
   tooling exists (PagerDuty AIOps, several open-source agents);
   the production-shape integration with privacy + accuracy
   guardrails is its own engineering program. The chapter does
   not pretend this is solved.
-- **Behavioral-economics-of-on-call analyses** — which rotation
+- **Behavioral-economics-of-on-call analyses**: which rotation
   patterns prevent burnout, how compensating-time-off policies
   change retention, the impact of follow-the-sun vs primary-
   secondary on senior engineers' tenure. [ch.15.10](./10-incident-response-and-on-call.md)
@@ -839,57 +839,57 @@ for the Bookstore Platform v2. Chapter by chapter, the platform
 shifted from "infrastructure exists" (the Part 14 close) to
 "changes flow through it safely":
 
-- **[ch.15.01](./01-pr-to-production-lifecycle.md)** — the
+- **[ch.15.01](./01-pr-to-production-lifecycle.md)**: the
   mental model of how a change flows from a developer's laptop
   through PR review, CI, signing, multi-env promotion,
   progressive delivery, into production traffic.
-- **[ch.15.02](./02-application-cicd-pipelines.md)** — the
+- **[ch.15.02](./02-application-cicd-pipelines.md)**: the
   GitHub Actions pipeline for the Bookstore Go services: lint →
   test → scan → build → cosign sign → push to ECR; the cache
   discipline; the failure-mode triage tree.
-- **[ch.15.03](./03-image-signing-and-provenance.md)** — cosign
+- **[ch.15.03](./03-image-signing-and-provenance.md)**: cosign
   keyless signing + SBOM with syft + Kyverno `verifyImages` cloud
   version; the supply-chain story for the application image, not
   just the infrastructure.
-- **[ch.15.04](./04-multi-environment-promotion.md)** — dev /
+- **[ch.15.04](./04-multi-environment-promotion.md)**: dev /
   staging / prod with the Argo CD `ApplicationSet` pattern;
   promotion gates; per-env values; the "stairstep" not "leap."
-- **[ch.15.05](./05-production-secrets-vault-eso.md)** —
+- **[ch.15.05](./05-production-secrets-vault-eso.md)**:
   Terraform-managed Vault, ExternalSecret CRDs, automatic
   rotation with the OnSecretChanged hook; the operational
   procedure for `vault token revoke` during a breach.
-- **[ch.15.06](./06-progressive-delivery-in-production.md)** —
+- **[ch.15.06](./06-progressive-delivery-in-production.md)**:
   Argo Rollouts canary + blue-green with metric AnalysisRun
   gates against the SLO Prometheus query; the math of "20%
   traffic is enough to detect a regression."
-- **[ch.15.07](./07-rollback-playbook.md)** — code rollback
+- **[ch.15.07](./07-rollback-playbook.md)**: code rollback
   (Argo CD revert, Helm history, Rollouts undo), data rollback
   (Postgres PITR, S3 versioning, Velero restore), config
   rollback (ConfigMap version pinning); the chart of "which
   rollback flavor for which failure shape."
-- **[ch.15.08](./08-feature-flags-and-dark-launches.md)** —
+- **[ch.15.08](./08-feature-flags-and-dark-launches.md)**:
   LaunchDarkly / Unleash / Flagsmith patterns; decoupling
   deploy from release; the "deploy off, launch on" discipline
   that lets a Friday afternoon merge ship safely Monday morning.
-- **[ch.15.09](./09-hotfix-workflow-and-breakglass.md)** —
+- **[ch.15.09](./09-hotfix-workflow-and-breakglass.md)**:
   emergency-change procedures; breakglass access patterns; when
   to bypass GitOps and exactly how to clean up after.
-- **[ch.15.10](./10-incident-response-and-on-call.md)** —
+- **[ch.15.10](./10-incident-response-and-on-call.md)**:
   detection → triage → resolution → postmortem; PagerDuty
   integration; the severity matrix (P0 / P1 / P2); the
   ack-timer SLAs.
-- **[ch.15.11](./11-day-to-day-production-ops.md)** — cost
+- **[ch.15.11](./11-day-to-day-production-ops.md)**: cost
   reviews; capacity planning; scaling decisions; the weekly /
   monthly ops cadence that compounds into long-term operational
   health.
-- **[ch.15.12](./12-capstone-first-90-days.md)** — this
+- **[ch.15.12](./12-capstone-first-90-days.md)**: this
   chapter; the 90-day plan a team inheriting the platform clones
   into their wiki on Day 1 and executes against the bookstore-
   platform stack.
 
 **The through-line of Part 15:**
 
-> **Production isn't a state — it's a discipline practiced daily.**
+> **Production isn't a state: it's a discipline practiced daily.**
 > Every Part-15 chapter named one daily practice; together they
 > compose the operational rhythm of a team that ships changes
 > safely. The platform "being in production" is not an event the
@@ -916,28 +916,28 @@ the application on top of it.
 **The HUGE through-line: the whole-guide arc.** Sixteen Parts,
 130 chapters, one platform. The arc, named:
 
-- **Parts 00-09** built a **working Kubernetes application** —
+- **Parts 00-09** built a **working Kubernetes application**:
   the original [`examples/bookstore/`](../examples/bookstore/)
   toy: foundations, workloads, networking, config, scheduling,
   security, production-readiness, delivery, day-2, end-to-end.
   The reader who finished Part 09 had **a working app**.
 - **Parts 10-12** made it **cloud-deployable + advanced + ML-
-  capable** — managed K8s (EKS / GKE / AKS), advanced patterns
+  capable**, managed K8s (EKS / GKE / AKS), advanced patterns
   (service mesh, chaos, Backstage, multi-region, secrets at
   scale), ML workloads (GPUs, distributed training, KServe).
   The reader who finished Part 12 had **a cloud-native app
   with ML extensions**.
-- **Part 13** made it **production-shape** — the bookstore-
+- **Part 13** made it **production-shape**: the bookstore-
   platform v2 with multi-tenancy, multi-region, edge, payments
   + event-sourcing, ML, observability, cost-per-tenant,
   developer portal, day-2 runbook + chaos. The reader who
   finished Part 13 had **a SaaS platform**.
-- **Part 14** made it **OPERABLE** — Terraform-first, cost-
+- **Part 14** made it **OPERABLE**: Terraform-first, cost-
   controlled, account-baselined, cross-region-DR-rehearsed,
   with a 90-day plan the inheriting **infrastructure team** can
   clone into their wiki. The reader who finished Part 14 had
   **an EKS production platform a team can run**.
-- **Part 15** made it **OWNED** — application CI/CD, image
+- **Part 15** made it **OWNED**: application CI/CD, image
   signing, multi-env promotion, Vault + ESO secrets,
   progressive delivery with SLO gates, rollback playbook,
   feature flags, hotfix workflow, incident response, day-to-
@@ -979,13 +979,13 @@ Part 15's analog, closing the guide:
 > declaring ownership on Day 90 honestly. The 90-day plan is the
 > structure; the **honesty** is the practice.**
 
-**Pointer forward.** If you have absorbed the full guide — Parts
+**Pointer forward.** If you have absorbed the full guide (Parts
 00 through 15, all 130 chapters, the working app turned cloud-
-native turned production-shape turned operable turned owned —
+native turned production-shape turned operable turned owned),
 you have what Google's SRE Book ch.32 describes as the skill set
 of **a senior site-reliability engineer**: someone who can be
 handed a production Kubernetes platform on Monday morning and,
-in 90 days, run it. **The next 90 days now begin** — yours, on
+in 90 days, run it. **The next 90 days now begin**: yours, on
 whatever platform you inherit next.
 
 For the next step inside Part 15:
@@ -1214,7 +1214,7 @@ Day 120 target.
 1. **The chapter splits 90 days into three 30-day phases (Inherit + Stabilize → Own + Improve → Mature + Optimize) with falsifiable gates at the end of each. Why are the gates non-negotiable?**
    <details><summary>Show answer</summary>
 
-   Without a falsifiable gate, "we know enough" is whatever the team feels — usually optimistic, sometimes the opposite. The gates are concrete competence checks: Day 30 — "Could I ack a P1 page at 3am and start the triage tree without paging someone else?" Day 60 — "Could I run a production release without supervision?" Day 90 — "Could I onboard a new team member without involving the previous owner?" YES advances; NO triggers another two weeks of the prior phase. Without the gate, teams stay perpetually in "Phase 1+" because every new thing is unfamiliar; with the gate, the team is forced to admit gaps and either close them or formally extend. The non-negotiable property is what makes the plan finite.
+   Without a falsifiable gate, "we know enough" is whatever the team feels, usually optimistic, sometimes the opposite. The gates are concrete competence checks: Day 30: "Could I ack a P1 page at 3am and start the triage tree without paging someone else?" Day 60: "Could I run a production release without supervision?" Day 90: "Could I onboard a new team member without involving the previous owner?" YES advances; NO triggers another two weeks of the prior phase. Without the gate, teams stay perpetually in "Phase 1+" because every new thing is unfamiliar; with the gate, the team is forced to admit gaps and either close them or formally extend. The non-negotiable property is what makes the plan finite.
 
    </details>
 
@@ -1228,21 +1228,21 @@ Day 120 target.
 3. **A platform team is at Day 70 and the previous owner is still on the escalation rotation, still answering Slack DMs daily, still attending the Monday cost review. The team's velocity has gone up but they don't yet feel "ready." What does the chapter say about this state?**
    <details><summary>Show answer</summary>
 
-   The team has accumulated "tribal knowledge tax" — muscle memory has become "ask the previous owner" instead of "consult the runbook." Every day the previous owner is available as an escalation, dependency compounds, and the Day 90 gate (could I onboard a new team member without involving the previous owner?) becomes harder to pass. The chapter's discipline: Day 90 is also a knowledge-transfer deadline. If the team cannot handle a P0 alone at Day 90, the handoff is incomplete, and the response is a written Day 120 commitment (extended plan + specific competence gaps to close) — *not* indefinitely extending the previous owner's availability. Extending by default is how handovers stretch to a year and the previous team's seniors can't move to their next project.
+   The team has accumulated "tribal knowledge tax": muscle memory has become "ask the previous owner" instead of "consult the runbook." Every day the previous owner is available as an escalation, dependency compounds, and the Day 90 gate (could I onboard a new team member without involving the previous owner?) becomes harder to pass. The chapter's discipline: Day 90 is also a knowledge-transfer deadline. If the team cannot handle a P0 alone at Day 90, the handoff is incomplete, and the response is a written Day 120 commitment (extended plan + specific competence gaps to close), *not* indefinitely extending the previous owner's availability. Extending by default is how handovers stretch to a year and the previous team's seniors can't move to their next project.
 
    </details>
 
 4. **The chapter says firefighting is one of the two dominant failure modes for inheriting teams. What's the proactive structure the chapter recommends to avoid it?**
    <details><summary>Show answer</summary>
 
-   The Phase 1 discipline of shadowing-before-acking. The natural instinct on day 1 is "fix what's broken," which means triaging whatever pages first — usually whatever the previous owner had been tolerating because they knew how to silence it. That sequence accumulates operational debt rapidly. The proactive structure: in days 1-30, the team is passive — they consume runbooks, observe incidents handled by the previous owner, verify backups exist (don't yet drill), build the mental map. Pages get acked by the previous owner with the inheriting team narrating the runbook out loud. By day 30, the new team knows the *shape* of triage; by day 31 they start handling real pages with that scaffolding in place. Firefighting becomes choice, not default.
+   The Phase 1 discipline of shadowing-before-acking. The natural instinct on day 1 is "fix what's broken," which means triaging whatever pages first: usually whatever the previous owner had been tolerating because they knew how to silence it. That sequence accumulates operational debt rapidly. The proactive structure: in days 1-30, the team is passive: they consume runbooks, observe incidents handled by the previous owner, verify backups exist (don't yet drill), build the mental map. Pages get acked by the previous owner with the inheriting team narrating the runbook out loud. By day 30, the new team knows the *shape* of triage; by day 31 they start handling real pages with that scaffolding in place. Firefighting becomes choice, not default.
 
    </details>
 
 5. **Both Part 14 ch.17 and this chapter ship "first 90 days" runbooks. How do they differ, and what's the consequence of having only one?**
    <details><summary>Show answer</summary>
 
-   Part 14 ch.17 is the **infrastructure-operability** 90-day plan — Terraform state, account baseline, cross-region DR rehearsal, version-bump cadence. It teaches the team to **own the cluster substrate**. Part 15 ch.12 is the **application-change** 90-day plan — CI/CD, image signing, multi-env promotion, rollback, feature flags, hotfix, incident response, ops cadence. It teaches the team to **own the deploy-and-operate loop**. With only Part 14: the team can stand up and patch a cluster but can't ship changes safely. With only Part 15: the team can ship changes against a cluster they don't understand operationally — when the cluster's underlying infra surprises them, they're flailing. Both 90-day plans must succeed; they compose.
+   Part 14 ch.17 is the **infrastructure-operability** 90-day plan: Terraform state, account baseline, cross-region DR rehearsal, version-bump cadence. It teaches the team to **own the cluster substrate**. Part 15 ch.12 is the **application-change** 90-day plan: CI/CD, image signing, multi-env promotion, rollback, feature flags, hotfix, incident response, ops cadence. It teaches the team to **own the deploy-and-operate loop**. With only Part 14: the team can stand up and patch a cluster but can't ship changes safely. With only Part 15: the team can ship changes against a cluster they don't understand operationally. When the cluster's underlying infra surprises them, they're flailing. Both 90-day plans must succeed; they compose.
 
    </details>
 
@@ -1253,22 +1253,22 @@ Day 120 target.
 
    </details>
 
-7. **Hands-on extension — clone the bookstore-platform repository as if you were a new team taking over, follow the Phase 1 (Days 1-30) checklist end-to-end. What do you measure to know Phase 1 succeeded?**
+7. **Hands-on extension: clone the bookstore-platform repository as if you were a new team taking over, follow the Phase 1 (Days 1-30) checklist end-to-end. What do you measure to know Phase 1 succeeded?**
    <details><summary>What you should see</summary>
 
-   The Phase 1 checklist outputs are concrete artifacts, not feelings: (1) the mental-model doc captures the cluster's topology (regions, NodePools, tenancy model) from memory; (2) the runbook index lists every file in `examples/bookstore-platform/runbooks/` with a one-line summary; (3) the on-call shadow log records 5 pages observed with their triage steps; (4) the secret-rotation walkthrough documents Vault auth flow without consulting docs; (5) the verification proof for every backup ("Velero schedule status: Completed, last 7 days, zero Errors"). Phase 1 succeeded if the Day 30 gate review answers "could I ack a P1 page at 3am and start the triage tree without paging someone else?" with a signed YES — the proof being able to walk through the runbook index from memory, not requiring the previous owner. If the gate is signed NO, schedule two more weeks of Phase 1; the calendar adjusts before the plan does.
+   The Phase 1 checklist outputs are concrete artifacts, not feelings: (1) the mental-model doc captures the cluster's topology (regions, NodePools, tenancy model) from memory; (2) the runbook index lists every file in `examples/bookstore-platform/runbooks/` with a one-line summary; (3) the on-call shadow log records 5 pages observed with their triage steps; (4) the secret-rotation walkthrough documents Vault auth flow without consulting docs; (5) the verification proof for every backup ("Velero schedule status: Completed, last 7 days, zero Errors"). Phase 1 succeeded if the Day 30 gate review answers "could I ack a P1 page at 3am and start the triage tree without paging someone else?" with a signed YES: the proof being able to walk through the runbook index from memory, not requiring the previous owner. If the gate is signed NO, schedule two more weeks of Phase 1; the calendar adjusts before the plan does.
 
    </details>
 
 ## Further reading
 
-- **Google SRE Book ch.32 — Evolving SRE Engagement Model**
+- **Google SRE Book ch.32: Evolving SRE Engagement Model**
   <https://sre.google/sre-book/evolving-sre-engagement-model/>;
   the canonical reference for handing a service from one team
   to another and the discipline of declaring "the receiving
   team owns this now." This chapter's 90-day plan is one
   concrete instantiation of the engagement-model ideas.
-- **Google SRE Workbook ch.18 — SRE Engagement**
+- **Google SRE Workbook ch.18: SRE Engagement**
   <https://sre.google/workbook/engagement-model/>; the companion
   to the SRE Book chapter above, with the production-readiness
   review (PRR) artifacts and the engagement-completion
@@ -1288,21 +1288,21 @@ Day 120 target.
 - **David N. Blank-Edelman, ed., *Seeking SRE*** (O'Reilly,
   2018); a practitioner anthology on running production systems
   at scale.
-- **John Allspaw, *Etsy Debriefing Facilitation Guide*** —
+- **John Allspaw, *Etsy Debriefing Facilitation Guide***:
   the canonical reference on running a blameless postmortem;
   the Phase 2 + Phase 3 postmortems in this chapter's plan
   follow the format Allspaw documents.
-- **AWS Well-Architected Framework — Operational Excellence
+- **AWS Well-Architected Framework: Operational Excellence
   pillar** <https://docs.aws.amazon.com/wellarchitected/latest/operational-excellence-pillar/welcome.html>;
   the AWS-specific operational-discipline guide; the 90-day
   plan's "verify backups, audit alerts, drill rollback"
   cadence maps to the OPS01-OPS11 best practices.
-- **Cross-ref: [Part 14 ch.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md)** —
+- **Cross-ref: [Part 14 ch.17](../14-eks-in-production-a-to-z/17-cross-region-dr-account-baseline-90-day-runbook.md)**:
   the infrastructure-operability 90-day plan; this chapter is
   the application-change analog; the two compose into the
   complete handoff structure for a team inheriting an EKS
   production platform.
-- **Cross-ref: [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)** —
+- **Cross-ref: [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)**:
   the runbook + on-call + DR + chaos discipline against the
   kind-simulated bookstore-platform v2; this chapter applies
   that discipline to the team-ownership timeline.

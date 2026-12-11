@@ -1,21 +1,21 @@
-# 06 — Multi-cluster and fleet
+# 06: Multi-cluster and fleet
 
 > When **one big cluster** stops being enough (blast radius, region/latency,
 > hard tenancy, regulatory) and the fleet topologies that answer it
 > (per-env / per-region / per-tenant / hub-spoke); **Argo CD ApplicationSet**
 > (cluster / git / matrix generators) delivering the Bookstore to N clusters
-> from one object — building on [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
+> from one object, building on [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
 > App-of-Apps, not re-teaching it; **Karmada / Cluster API** fleet management
 > as the alternative model; cross-cluster **service discovery & networking**
-> (multi-cluster mesh / Submariner / the MCS API — the [ch.04](04-service-mesh.md)
+> (multi-cluster mesh / Submariner / the MCS API, the [ch.04](04-service-mesh.md)
 > mesh, federated); **failover/DR & data gravity** (Postgres can't trivially
-> span clusters — [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md));
-> fleet observability/policy — applied with **two kind clusters**, Argo CD on
+> span clusters: [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md));
+> fleet observability/policy: applied with **two kind clusters**, Argo CD on
 > a hub, and an `ApplicationSet` that syncs the Bookstore to both with a
 > per-cluster overlay.
 
 **Estimated time:** ~60 min read · ~120 min hands-on
-**Prerequisites:** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) — App-of-Apps this chapter scales to ApplicationSet · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) — single-cluster tenancy this chapter contrasts with · [Part 11 ch.04](04-service-mesh.md) — mesh federated for cross-cluster
+**Prerequisites:** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): App-of-Apps this chapter scales to ApplicationSet · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md): single-cluster tenancy this chapter contrasts with · [Part 11 ch.04](04-service-mesh.md): mesh federated for cross-cluster
 **You'll know after this:** • choose between single-cluster + namespaces and a fleet for a given driver (blast / region / tenancy / regulatory) · • author an Argo CD ApplicationSet with a cluster generator to roll one config across N clusters · • compare Karmada / Cluster API / Argo CD as fleet-management models · • design cross-cluster service discovery via mesh federation or MCS API · • plan a failover where data-gravity (Postgres) gates the fleet topology · • scope the credential a hub holds for each member, and keep the hub from becoming the fleet's weakest point
 **Lab tier:** A (kind). Run it only against clusters you own.
 
@@ -24,7 +24,7 @@
 ## Why this exists
 
 Every prior part ran the Bookstore on **one cluster**. [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
-showed how far one cluster goes with namespaces + RBAC + quotas — and that is
+showed how far one cluster goes with namespaces + RBAC + quotas; and that is
 *correct and simpler* for most teams. But [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
 Production notes ended on a forward reference: *"One Argo CD can manage many
 clusters … an ApplicationSet with a cluster generator rolls a change
@@ -35,22 +35,22 @@ single regulatory boundary, a single control-plane upgrade that can take
 *everything* down at once. This chapter is where one cluster becomes a
 **fleet**.
 
-You go multi-cluster when one of these forcing functions applies — not
+You go multi-cluster when one of these forcing functions applies, not
 before:
 
 1. **Blast radius / availability.** A bad cluster upgrade, a corrupted etcd,
-   an apiserver outage, a runaway controller — on one cluster, that is *total*
+   an apiserver outage, a runaway controller; on one cluster, that is *total*
    outage. Splitting the workload across clusters bounds the damage.
 2. **Region / latency / data residency.** Users (or laws) in multiple regions:
    you want a cluster close to each, and data that stays in-region.
 3. **Hard tenancy / isolation.** Namespaces + RBAC are a *soft* boundary
    ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md));
-   some tenants/compliance regimes require a *hard* one — a separate cluster.
+   some tenants/compliance regimes require a *hard* one: a separate cluster.
 4. **Environment separation.** prod on entirely separate infrastructure from
    dev/staging, so a non-prod mistake cannot touch prod.
 
 The honest counterweight, taught as hard as the motivation: **multi-cluster
-multiplies operational cost** — N control planes to upgrade and observe,
+multiplies operational cost**: N control planes to upgrade and observe,
 cross-cluster service discovery and networking to solve, **data gravity**
 (stateful systems like the Bookstore's Postgres *cannot* trivially span
 clusters), fleet-wide policy/identity, and a delivery system that must reach
@@ -67,14 +67,14 @@ upgrade, delete them) and (2) the *workloads' delivery* across them. Different
 tools own each; don't conflate them.**
 
 - **Lifecycle ≠ delivery.** **Cluster API / clusterctl** (and managed
-  equivalents — EKS/GKE/AKS provisioners, [Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md))
+  equivalents: EKS/GKE/AKS provisioners, [Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md))
   *create and upgrade the clusters themselves*. **Argo CD ApplicationSet** or
   **Karmada** *run workloads on clusters that already exist*. This chapter is
   mostly the second; it names the first.
 - **ApplicationSet = a generator + a template → N Applications.** This is the
   fleet-scale evolution of [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
   App-of-Apps (one root → hand-written Applications). A **generator** is a
-  data source — the **clusters** generator (one params set per registered
+  data source: the **clusters** generator (one params set per registered
   cluster), the **git** generator (one per directory/file in the repo), the
   **list**, and the **matrix** (the product of two generators). One
   `ApplicationSet` + one template = one auto-generated `Application` per
@@ -84,7 +84,7 @@ tools own each; don't conflate them.**
   pulls its own copy; differences via overlays. **Fleet control plane**
   (**Karmada**): you apply a workload + a `PropagationPolicy` to a *fleet
   apiserver* and it *schedules/spreads* the workload across members (replica
-  division, cluster affinity, weighting, failover) — "a scheduler for
+  division, cluster affinity, weighting, failover): "a scheduler for
   clusters". Pick one model per workload, not both.
 - **Topologies.** *Per-environment* (prod cluster ≠ staging cluster),
   *per-region* (latency/residency), *per-tenant* (hard isolation),
@@ -92,9 +92,9 @@ tools own each; don't conflate them.**
   workloads). They compose (per-region × per-env is a matrix).
 - **What is portable, and what is not.** The *declarative manifests* (the
   Bookstore's Kustomize overlays) port to any cluster. **Stateful data does
-  not** — Postgres has *data gravity*; you don't span one Postgres across
+  not**. Postgres has *data gravity*; you don't span one Postgres across
   clusters, you replicate/failover it deliberately ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)).
-  **Cross-cluster service discovery is not free** — a Service in cluster A is
+  **Cross-cluster service discovery is not free**: a Service in cluster A is
   *not* reachable from B without a multi-cluster mesh / Submariner / the MCS
   API.
 - **The hub holds a key to every member.** In a hub-spoke fleet the hub's
@@ -103,7 +103,7 @@ tools own each; don't conflate them.**
   before the hub holds it.
 
 The trap to keep in view: **multi-cluster does not make the stateful problem
-disappear — it sharpens it, and it adds cross-cluster networking and
+disappear; it sharpens it, and it adds cross-cluster networking and
 fleet-wide policy as new problems.** "Just add clusters" trades one blast
 radius for N control planes plus data-gravity and discovery problems you must
 now solve explicitly. Adopt it for a forcing function, with the stateful tier
@@ -126,7 +126,7 @@ member's Deployment cannot ask for host access.
 
 ## Diagrams
 
-### Diagram A — hub Argo CD → ApplicationSet → fleet reconcile (Mermaid)
+### Diagram A: hub Argo CD → ApplicationSet → fleet reconcile (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -162,7 +162,7 @@ flowchart TB
     asc -.-> note
 ```
 
-### Diagram B — topologies + what's portable (ASCII)
+### Diagram B: topologies + what's portable (ASCII)
 
 ```
  MULTI-CLUSTER TOPOLOGIES — pick for the forcing function ───────────────────
@@ -352,9 +352,9 @@ names. The lab's transcript holds the originals.
 
 Installing Argo CD created the `argoproj.io` CRDs **including the
 ApplicationSet controller** (bundled with the `argo-cd` Helm chart). **This is what
-makes the ApplicationSet manifests dry-runnable** — before this, a client
+makes the ApplicationSet manifests dry-runnable**; before this, a client
 dry-run prints `no matches for kind "ApplicationSet"` (the documented
-CRD-intrinsic behaviour; each file header — the exact precedent of
+CRD-intrinsic behaviour; each file header: the exact precedent of
 `examples/bookstore/argocd/*.yaml` and `raw-manifests/70-`/`83-`).
 
 To use the UI, port-forward `argocd-server` and read the first admin password
@@ -779,7 +779,7 @@ overlays target `bookstore` today, and the example does not add that.
 > **The honest local-vs-real-Git note (from Part 07 ch.04, still in force).**
 > `repoURL` is the generic placeholder `https://github.com/your-org/bookstore`.
 > With a real fork the generation + reconcile is fully real; with the
-> placeholder Argo reports the repo unreachable — *expected*, the same GitOps
+> placeholder Argo reports the repo unreachable, *expected*, the same GitOps
 > honesty as [Part 07 ch.04](../07-delivery/04-gitops-argocd.md). The fleet
 > *mechanics* (generator → N Applications → per-cluster overlay) are not
 > faked; only the repo location is substituted.
@@ -787,11 +787,11 @@ overlays target `bookstore` today, and the example does not add that.
 ### 5. Cross-cluster networking & data gravity: the honest reality
 
 The Bookstore now runs on **two clusters**, but each cluster's `catalog`
-**cannot** reach the *other* cluster's `postgres` — Services are
+**cannot** reach the *other* cluster's `postgres`: Services are
 cluster-local; cross-cluster discovery needs a **multi-cluster mesh**
 ([ch.04](04-service-mesh.md), with a shared trust domain) or **Submariner** /
 the **MCS API** (`ServiceExport`/`ServiceImport`), all of which require
-**non-overlapping pod CIDRs + a tunnel** between clusters — *not reproduced on
+**non-overlapping pod CIDRs + a tunnel** between clusters: *not reproduced on
 kind here* (called out, not faked; the `00-` topology file documents why and
 the distinct-CIDR kind config you'd need):
 
@@ -808,7 +808,7 @@ kubectl --context kind-bookstore-east get pods -n bookstore   # east's OWN DB
 The **Karmada alternative** ([`multicluster/30-karmada-propagationpolicy.yaml`](../examples/bookstore/multicluster/30-karmada-propagationpolicy.yaml))
 is shown as the *fleet-control-plane* model (apply a workload + a
 `PropagationPolicy` to a Karmada apiserver; it spreads replicas across
-members) — heavier to install than ApplicationSet (its header documents the
+members); heavier to install than ApplicationSet (its header documents the
 CRD-intrinsic dry-run and that it targets the *Karmada* apiserver, not a
 member cluster). Clean up:
 
@@ -829,12 +829,12 @@ kind delete cluster --name bookstore-east
   `ApplicationSet` objects; for each it runs the **generators** to produce a
   list of parameter sets, renders the **template** once per set, and
   creates/updates the resulting `Application`s (Argo CD then reconciles each
-  exactly as in [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) — nothing
+  exactly as in [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): nothing
   about the per-Application sync changes). It is purely *additive* over Part 07
   ch.04: same `Application`, a fleet `AppProject` guardrail, same Kustomize
   overlays with the cluster-scoped objects dropped; what changes is *machine-generated*
   instead of hand-written, which is the only thing that scales to a fleet.
-- **The generators.** **clusters** — one params set per cluster `Secret`
+- **The generators.** **clusters**: one params set per cluster `Secret`
   Argo CD stores, selectable by the Secret's labels, exposing `{{.name}}`,
   `{{.server}}`, and the Secret's labels (the Bookstore uses an `env` label
   to pick the overlay). **git**: one params set per directory or file matched
@@ -850,16 +850,16 @@ kind delete cluster --name bookstore-east
   controller uses that token to reconcile into the member. The hub runs the
   control plane and the members run workloads only. That concentration of
   credentials is the subject of the next section.
-- **Argo CD ApplicationSet vs Karmada — the real difference.** ApplicationSet
+- **Argo CD ApplicationSet vs Karmada: the real difference.** ApplicationSet
   is **GitOps fan-out**: the same Git, reconciled independently into each
   member; each member has its own copy; per-cluster differences are *overlays*
   or generator params. Karmada is a **fleet scheduler**: you submit a workload
   + `PropagationPolicy`/`OverridePolicy` to the Karmada apiserver and it
   *places and spreads* it (replica division, cluster affinity, weighting,
-  failover) across members — the cluster set is a scheduling domain. Cluster
+  failover) across members: the cluster set is a scheduling domain. Cluster
   API/clusterctl is **orthogonal**: it provisions/upgrades the *clusters
   themselves* (the lifecycle), then ApplicationSet/Karmada run workloads on
-  them. Don't conflate lifecycle, fleet-scheduling, and GitOps-delivery —
+  them. Don't conflate lifecycle, fleet-scheduling, and GitOps-delivery:
   they're three layers.
 - **Cross-cluster service discovery is a separate, non-trivial layer.** A
   Kubernetes `Service` is cluster-scoped; nothing makes `catalog` in cluster A
@@ -869,7 +869,7 @@ kind delete cluster --name bookstore-east
   **Submariner** (an L3 tunnel + Lighthouse DNS across clusters), or the
   **Multi-Cluster Services (MCS) API** (`ServiceExport`/`ServiceImport`,
   `clusterset.local`). All require **non-overlapping pod/Service CIDRs** and a
-  network path between clusters — which is exactly why it is *not* a kind
+  network path between clusters, which is exactly why it is *not* a kind
   one-liner and is called out, not faked, here. The mesh's mTLS identity from
   [ch.04](04-service-mesh.md) is what makes cross-cluster calls *trustable*,
   not just *reachable*. Plan the CIDRs before the second cluster, since
@@ -877,23 +877,23 @@ kind delete cluster --name bookstore-east
   boundary: encrypt it and police it with policy
   ([Part 02 ch.06](../02-networking/06-network-policies.md)).
 - **Data gravity is the hard limit.** Stateless tiers (catalog/orders/
-  storefront) are *portable* — Argo rebuilds them on any cluster from the
+  storefront) are *portable*; Argo rebuilds them on any cluster from the
   same overlay. The Bookstore's **Postgres is not**: you cannot transparently
   span one Postgres StatefulSet across clusters (latency, consensus, the PVC
-  is cluster-local — [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)/[Part
+  is cluster-local: [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)/[Part
   08 ch.02](../08-day-2-operations/02-backup-and-dr.md)). Real multi-cluster
   designs make the data tier an explicit decision: a primary cluster + async
   replicas, a cloud regional/global database, or per-cluster independent data
-  with app-level reconciliation — and a **tested failover/DR runbook** ([Part
+  with app-level reconciliation, and a **tested failover/DR runbook** ([Part
   08 ch.02](../08-day-2-operations/02-backup-and-dr.md)). The control plane
   recovers the *declarative* state; nothing but your replication strategy
   recovers the *data*.
 - **Fleet observability & policy.** N clusters need *aggregated* signals
-  (federated Prometheus / Thanos / a managed metrics backend — [Part 06
+  (federated Prometheus / Thanos / a managed metrics backend: [Part 06
   ch.01](../06-production-readiness/01-observability-metrics.md)) and
   *consistent* policy (the [ch.01](01-admission-webhooks.md) admission/Kyverno
   layer, the [ch.04](04-service-mesh.md) mTLS posture, the [Part 05](../05-security/01-authn-authz-rbac.md)
-  RBAC) applied to *every* member — itself GitOps-delivered by the same
+  RBAC) applied to *every* member; itself GitOps-delivered by the same
   ApplicationSet. A fleet you can't observe or police uniformly is N
   inconsistent clusters, not one fleet.
 
@@ -941,29 +941,29 @@ constantly. Four rules keep one leak from becoming a fleet-wide compromise.
 ## Production notes
 
 > **In production: stay single-cluster until a forcing function demands
-> otherwise — then design the data tier and the network *first*.**
+> otherwise, then design the data tier and the network *first*.**
 > Multi-cluster multiplies operational cost (N control planes, fleet
 > observability, cross-cluster networking, data gravity). One cluster with
 > rigorous multi-tenancy ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md))
 > is the right default. When blast radius / region / hard tenancy / regulatory
 > forces the split, decide the **stateful** strategy (primary+replicas /
-> regional managed DB / per-cluster data + DR runbook — [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md))
+> regional managed DB / per-cluster data + DR runbook: [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md))
 > and the **cross-cluster network** before the first extra cluster.
 
 > **In production: deliver the fleet with one ApplicationSet, gated and
 > progressive.** A cluster generator + the per-cluster overlay (this chapter)
 > means a new cluster is one labelled registration, not N files. Use an
 > ApplicationSet **progressive sync strategy** (canary clusters first, then
-> waves) so a bad change rolls cluster-by-cluster, not fleet-wide at once —
+> waves) so a bad change rolls cluster-by-cluster, not fleet-wide at once:
 > the infrastructure analog of [Part 07 ch.05](../07-delivery/05-progressive-delivery.md)'s
 > per-Pod canary; gate promotion on each cluster's app SLOs ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)).
 > Keep the fleet AppProject tight on every generated Application.
 
 > **In production: pick ONE fleet model per workload, and keep lifecycle
-> separate.** ApplicationSet (GitOps fan-out) *or* Karmada (fleet scheduler) —
+> separate.** ApplicationSet (GitOps fan-out) *or* Karmada (fleet scheduler):
 > running both for the same workloads fights for ownership. Provision/upgrade
-> the clusters with **Cluster API / a managed provisioner** ([Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md))
-> — that lifecycle layer is orthogonal to whichever delivery model you choose
+> the clusters with **Cluster API / a managed provisioner** ([Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md)):
+> that lifecycle layer is orthogonal to whichever delivery model you choose
 > and must not be conflated with it.
 
 > **In production (managed Kubernetes):** each provider has its own fleet
@@ -1003,7 +1003,7 @@ kubectl get applicationset,applications -n argocd
 Checklist:
 
 - [ ] Multi-cluster adopted for a **forcing function** (blast radius / region
-      / hard tenancy / regulatory) — **not** by default ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
+      / hard tenancy / regulatory), **not** by default ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
       first)
 - [ ] **Data tier + cross-cluster network designed before** the second
       cluster (data gravity; [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md))
@@ -1034,7 +1034,7 @@ Checklist:
 1. **Name three failure modes that one-big-cluster cannot avoid no matter how you scale it.**
    <details><summary>Show answer</summary>
 
-   (1) **Blast radius**: a control-plane outage (etcd corruption, bad CRD upgrade, a misconfigured webhook with `Fail`) takes every workload down at once. (2) **Region-pinned latency / regulatory**: serving EU customers from us-east-1 violates GDPR data residency and adds 100ms+ baseline latency — no scaling solves geography. (3) **Hard tenancy**: PSA + namespaces + NetworkPolicy isolate at the *soft* level, but a malicious tenant with a kernel exploit or a noisy neighbor saturating the kubelet can affect siblings; the only hard isolation is a separate cluster (or kernel — see [Part 05](../05-security/01-authn-authz-rbac.md)).
+   (1) **Blast radius**: a control-plane outage (etcd corruption, bad CRD upgrade, a misconfigured webhook with `Fail`) takes every workload down at once. (2) **Region-pinned latency / regulatory**: serving EU customers from us-east-1 violates GDPR data residency and adds 100ms+ baseline latency. No scaling solves geography. (3) **Hard tenancy**: PSA + namespaces + NetworkPolicy isolate at the *soft* level, but a malicious tenant with a kernel exploit or a noisy neighbor saturating the kubelet can affect siblings; the only hard isolation is a separate cluster (or kernel: see [Part 05](../05-security/01-authn-authz-rbac.md)).
 
    </details>
 
@@ -1048,14 +1048,14 @@ Checklist:
 3. **You have two clusters that both run a `catalog` Service in namespace `bookstore`. How do you make `storefront` in cluster A call `catalog` in cluster B?**
    <details><summary>Show answer</summary>
 
-   Three layers: (a) **Reachability** — non-overlapping Pod/Service CIDRs and a cross-cluster L3 path (Submariner with IPsec/VXLAN, cloud-native VPC peering, or a mesh gateway). (b) **Identity** — the two clusters need a shared trust domain so mTLS works; either both mesh into the same Istio multi-cluster mesh (primary-remote or multi-primary), or you stitch via external CA. (c) **Discovery** — the Kubernetes MCS API gives you `ServiceImport`/`ServiceExport`, or the mesh provides remote-Service auto-discovery. Pick a stack: simple is "Istio multi-primary with shared root CA" — Service `catalog.bookstore.svc.cluster.local` resolves transparently across clusters.
+   Three layers: (a) **Reachability**: non-overlapping Pod/Service CIDRs and a cross-cluster L3 path (Submariner with IPsec/VXLAN, cloud-native VPC peering, or a mesh gateway). (b) **Identity**: the two clusters need a shared trust domain so mTLS works; either both mesh into the same Istio multi-cluster mesh (primary-remote or multi-primary), or you stitch via external CA. (c) **Discovery**: the Kubernetes MCS API gives you `ServiceImport`/`ServiceExport`, or the mesh provides remote-Service auto-discovery. Pick a stack: simple is "Istio multi-primary with shared root CA": Service `catalog.bookstore.svc.cluster.local` resolves transparently across clusters.
 
    </details>
 
 4. **You're failing over Postgres from cluster A to cluster B. The CloudNativePG `Cluster` had 3 replicas in cluster A; cluster B was empty. Why is data-gravity the gating constraint?**
    <details><summary>Show answer</summary>
 
-   Postgres replicas don't span clusters trivially because the WAL stream needs a stable network identity and storage in the standby cluster. Options: (a) **WAL archiving to object storage** — A streams WAL to S3, B replicas restore-from-archive — adds RPO seconds to minutes. (b) **Synchronous cross-cluster replication** — high WAN latency hurts every write. (c) **Async streaming replication via a public service** — works but exposes Postgres or needs careful network policy. Active-active multi-master is harder still (conflict resolution). The bookstore answer is usually "active-passive with WAL archiving + a tested failover runbook" — see [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md).
+   Postgres replicas don't span clusters trivially because the WAL stream needs a stable network identity and storage in the standby cluster. Options: (a) **WAL archiving to object storage**: A streams WAL to S3, B replicas restore-from-archive; adds RPO seconds to minutes. (b) **Synchronous cross-cluster replication**: high WAN latency hurts every write. (c) **Async streaming replication via a public service**: works but exposes Postgres or needs careful network policy. Active-active multi-master is harder still (conflict resolution). The bookstore answer is usually "active-passive with WAL archiving + a tested failover runbook". See [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md).
 
    </details>
 
@@ -1075,14 +1075,14 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.2 — "Deployment Models"** (single
-  vs multi-cluster trade-offs, topologies), **ch.11 — "Building Platform
-  Services"** (the fleet as a platform), and **ch.12 — "Multitenancy"** (when
-  a cluster boundary beats a namespace boundary) — the backbone of this
+- **Rosso et al., _Production Kubernetes_, ch.2: "Deployment Models"** (single
+  vs multi-cluster trade-offs, topologies), **ch.11: "Building Platform
+  Services"** (the fleet as a platform), and **ch.12: "Multitenancy"** (when
+  a cluster boundary beats a namespace boundary): the backbone of this
   chapter.
-- **_Argo CD Up & Running_, ch.10 — "Applications at Scale" (App-of-Apps &
-  ApplicationSet)** — the generator model and fleet delivery in depth, and
-  **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.12 — _Stateful Service_** for
+- **_Argo CD Up & Running_, ch.10: "Applications at Scale" (App-of-Apps &
+  ApplicationSet)**: the generator model and fleet delivery in depth, and
+  **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.12: _Stateful Service_** for
   why data does not fan out the way stateless workloads do.
 - Official: Argo CD ApplicationSet
   <https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/>,

@@ -1,4 +1,4 @@
-# 15.10 — Incident response & on-call
+# 15.10: Incident response & on-call
 
 > The full lifecycle: **detect → triage → resolve → learn**. Each phase
 > with the artefact that operationalizes it (Alertmanager → PagerDuty
@@ -12,7 +12,7 @@
 **Estimated time:** ~45 min read · ~90 min hands-on
 **Prerequisites:** [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md): Part 13 runbook/on-call/postmortem foundation · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): SLOs that drive paging thresholds · [Part 15 ch.09](./09-hotfix-workflow-and-breakglass.md): hotfix lane the resolve phase often invokes
 
-**You'll know after this:** • run the full lifecycle — detect → triage → resolve → learn — with the artefact that operationalizes each phase · • wire Alertmanager → PagerDuty for detect, severity matrix for triage, runbook + IC discipline for resolve, blameless postmortem for learn · • walk the `incident/` artefact tree end-to-end against a real Bookstore page · • avoid the three production traps (alerts without runbooks, services without owners, "we'll write the postmortem next week") · • measure incident maturity via on-call review weekly, MTTR per service, postmortem-completion-rate
+**You'll know after this:** • run the full lifecycle (detect → triage → resolve → learn) with the artefact that operationalizes each phase · • wire Alertmanager → PagerDuty for detect, severity matrix for triage, runbook + IC discipline for resolve, blameless postmortem for learn · • walk the `incident/` artefact tree end-to-end against a real Bookstore page · • avoid the three production traps (alerts without runbooks, services without owners, "we'll write the postmortem next week") · • measure incident maturity via on-call review weekly, MTTR per service, postmortem-completion-rate
 
 <!-- tags: incident-response, pagerduty, postmortem, on-call, day-2 -->
 
@@ -30,10 +30,10 @@ lifecycle. We treat each phase as its own discipline with its own
 artefacts, owners, time scale, and failure modes. The lifecycle has
 four phases:
 
-1. **Detect** — Prometheus alert → Alertmanager → PagerDuty page. Seconds.
-2. **Triage** — the on-call's first 5 minutes. Decide severity. Claim IC.
-3. **Resolve** — mitigate (not root-cause-fix). Stop customer-visible impact.
-4. **Learn** — blameless postmortem within 5 business days; action items tracked.
+1. **Detect**: Prometheus alert → Alertmanager → PagerDuty page. Seconds.
+2. **Triage**: the on-call's first 5 minutes. Decide severity. Claim IC.
+3. **Resolve**: mitigate (not root-cause-fix). Stop customer-visible impact.
+4. **Learn**: blameless postmortem within 5 business days; action items tracked.
 
 Each phase has its own failure mode:
 
@@ -69,7 +69,7 @@ The deepening from Part 13 ch.12 is concrete in three ways:
 
 This chapter and [chapter 15.11](./11-day-to-day-production-ops.md)
 close the on-call discipline arc; together they answer the question
-"the page fires — what happens next, and how do we make sure the same
+"the page fires: what happens next, and how do we make sure the same
 page doesn't fire again next month?"
 
 > **In production:** Without this lifecycle, the platform team becomes
@@ -85,18 +85,18 @@ page doesn't fire again next month?"
 artefact, one owner, and one time budget. Detect is automated; triage
 is the on-call; resolve is the team; learn is the organization. Every
 P0/P1 alert produces a postmortem within 5 business days, or the
-process is broken — not optionally, not "when we have time," not
+process is broken: not optionally, not "when we have time," not
 "unless it was a small one." 5 days, every time.**
 
 The four phases visualized:
 
-- **Phase 1 — Detect (seconds; automated).** A Prometheus
+- **Phase 1: Detect (seconds; automated).** A Prometheus
   `PrometheusRule` fires. Alertmanager evaluates the route tree (in
   `pagerduty-integration.yaml`), assigns the receiver by severity
   label, sends the page. PagerDuty's escalation policy takes it from
   there (primary → secondary → platform lead). The on-call's phone
   buzzes; the dashboard URL is in the page body.
-- **Phase 2 — Triage (first 5 minutes; on-call primary).** Ack the
+- **Phase 2: Triage (first 5 minutes; on-call primary).** Ack the
   page. Glance at the dashboard. Decide severity per the matrix.
   Open the runbook (URL is in the page body). Run Step 1 (Check) of
   the runbook. Decide: is this a real incident? If yes, claim or
@@ -105,7 +105,7 @@ The four phases visualized:
   signal (an unexpected shell in a running container, or a credential used
   from an unknown place) takes the compromised-workload steps in hands-on
   section 7 before any clean-up.
-- **Phase 3 — Resolve (minutes to hours; on-call + responders).** Walk
+- **Phase 3: Resolve (minutes to hours; on-call + responders).** Walk
   Steps 2-4 of the runbook (Diagnose → Mitigate). The goal is
   **mitigation**, not root-cause fix. Rollback. Scale. Patch. Every
   mitigation goes through Git, so that Argo CD does not revert it
@@ -130,7 +130,7 @@ The four phases visualized:
     the incident. An unlabelled live edit is an audit finding.
   Customer-visible impact ends; status page updates to "monitoring";
   after a 15-minute clean window, "resolved."
-- **Phase 4 — Learn (5 business days; IC + author + team).** The IC
+- **Phase 4: Learn (5 business days; IC + author + team).** The IC
   starts the postmortem doc DURING the incident (the timeline is
   scribed live; do not try to reconstruct from Slack search after the
   fact). Within 5 business days: summary + customer impact + timeline
@@ -269,7 +269,7 @@ Five types cover most platform cases.
 
 ## Diagrams
 
-### Diagram A — the four phases end-to-end (Mermaid)
+### Diagram A: the four phases end-to-end (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -298,7 +298,7 @@ flowchart TB
     ai -.->|"feeds the next sprint"| pr
 ```
 
-### Diagram B — phase ownership and time budgets (ASCII)
+### Diagram B: phase ownership and time budgets (ASCII)
 
 ```text
 PHASE     OWNER                     TIME BUDGET            ARTEFACT(S)
@@ -322,7 +322,7 @@ SLA TARGETS (the on-call contract):
   P3  Slack only, triage in next sprint planning
 ```
 
-### Diagram C — the routing tree inside Alertmanager (Mermaid)
+### Diagram C: the routing tree inside Alertmanager (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -530,7 +530,7 @@ is wired against your bookstore traffic; in a real cluster the
 PrometheusRule already exists from Part 13 ch.09's observability
 artefacts).
 
-**Phase 2 — Triage.** Ack the page in PagerDuty. Open the incident
+**Phase 2: Triage.** Ack the page in PagerDuty. Open the incident
 channel in Slack (`#inc-YYYY-MM-DD-001`; auto-created by the wire-up
 from `incident-channel-bot-config.md` if you configured it; manually
 created otherwise). Decide severity from the matrix:
@@ -539,9 +539,9 @@ created otherwise). Decide severity from the matrix:
 status-page entry (manually via Statuspage UI, or via slash command
 if Incident.io is wired).
 
-**Phase 3 — Resolve.** Open the runbook URL from the page body. The
+**Phase 3: Resolve.** Open the runbook URL from the page body. The
 runbook (`runbook-payments-failure-rate.md`) Step 1 (Check) is
-`kubectl get pods -l app=payments-gateway` — confirms the pod count
+`kubectl get pods -l app=payments-gateway`: confirms the pod count
 is 0; the alert is real. Step 2 (Diagnose) walks to "deployment
 recently scaled to 0?" Step 3 (Mitigate) is to restore
 `replicas: 3`. Run the mitigation through Git: set `replicas: 3` for
@@ -560,19 +560,19 @@ argocd app wait <APP> --health --sync
 Watch the error rate drop. Update the status page: "Mitigation
 deployed; monitoring." After a 15-minute clean window: "Resolved."
 
-**Phase 4 — Learn.** Open `postmortem-template.md`. Copy to
+**Phase 4: Learn.** Open `postmortem-template.md`. Copy to
 `docs/postmortems/INC-YYYY-MM-DD-001.md`. Fill in metadata,
 summary, customer impact, timeline (transcribe from the incident
 Slack channel; UTC timestamps), root cause (5 Whys: why did the
-deployment scale to 0? "I did it for this walkthrough" — for a
+deployment scale to 0? "I did it for this walkthrough": for a
 real walkthrough you'd push deeper). Action items: e.g. "add a
 guard that prevents `kubectl scale --replicas=0` against
 production deployments without a `--reason` annotation." Publish
 within 5 business days.
 
 For the canonical reference, read
-[`sample-postmortem-2026-04-15.md`](../examples/bookstore-platform/incident/sample-postmortem-2026-04-15.md)
-— the fully worked example of a 39-minute P0 checkout outage. The
+[`sample-postmortem-2026-04-15.md`](../examples/bookstore-platform/incident/sample-postmortem-2026-04-15.md):
+the fully worked example of a 39-minute P0 checkout outage. The
 sample shows what dense-timeline + 5-Whys + complete-action-items
 looks like at production discipline.
 
@@ -777,7 +777,7 @@ A P0 alert from any service routes to the same high-urgency PagerDuty
 service with the same escalation policy; a P3 alert from the same
 service routes to Slack only.
 
-The alternative — service-based routing — works but doesn't scale:
+The alternative (service-based routing) works but doesn't scale:
 every new service needs a new route added; the route tree grows
 linearly with the number of services. The severity-based tree is
 O(1) in service count and O(severities) in routing complexity.
@@ -791,7 +791,7 @@ within PagerDuty, each routing key maps to a service with its own
 escalation policy. Per-team escalation lives in PagerDuty, not in
 Alertmanager.
 
-### The runbook_url annotation — every alert, no exceptions
+### The runbook_url annotation: every alert, no exceptions
 
 The PagerDuty receiver template injects the `runbook_url` annotation
 into the page body. The annotation is on the `PrometheusRule`; the
@@ -816,11 +816,11 @@ GitHub auth is the on-call's existing GitHub identity; the repo sits
 outside your cluster, so a cluster outage does not take the runbook down
 with it.
 
-### The inhibit rules — suppressing the cascade
+### The inhibit rules: suppressing the cascade
 
 When a region goes down, every service in that region trips its own
 latency / availability alerts. Without inhibit rules, the on-call's
-phone explodes with 50 pages in 30 seconds — none of which add
+phone explodes with 50 pages in 30 seconds: none of which add
 information beyond "the region is down."
 
 The `inhibitRules` block in `pagerduty-integration.yaml` says: if a
@@ -916,7 +916,7 @@ invariant that no check covered, is written up in its review section.
 > an oncall field.** The owner is a team; the oncall is the team's
 > PagerDuty schedule. The Alertmanager routing tree extracts the
 > service label from the alert, looks up the team's PD routing key
-> via a sidecar service (or — simpler — encodes the routing in
+> via a sidecar service (or, simpler, encodes the routing in
 > the PrometheusRule's `team` label), and pages the right
 > team directly.
 >
@@ -989,7 +989,7 @@ sizes; when to enable Cluster Autoscaler in addition to Karpenter).
 Together with this chapter, the two close the on-call discipline
 arc.
 
-Chapter 15.12 (capstone — first 90 days) ties everything in Part 15
+Chapter 15.12 (capstone: first 90 days) ties everything in Part 15
 together with the 90-day onboarding discipline for a team taking
 over a production EKS platform.
 
@@ -1070,7 +1070,7 @@ Incident-response checklist (the lifecycle is healthy when all six are yes):
 1. **The chapter says mitigation is not the same as fix. Why does conflating them hurt incident response?**
    <details><summary>Show answer</summary>
 
-   Mitigation stops the bleeding (rollback, scale-up, patch — minutes to seconds). Fix addresses the root cause (write tests, refactor, redesign — hours to days). A team that conflates them either (a) ships rushed root-cause fixes during the incident under time pressure, introducing new bugs and lengthening the incident; or (b) stays in incident-response mode longer than necessary trying to "really fix it" while customers continue to be affected. The discipline: Phase 3 (Resolve) is mitigation only; Phase 4 (Learn) produces action items that schedule the fix at human pace. Mitigation buys time to write a postmortem at human pace.
+   Mitigation stops the bleeding (rollback, scale-up, patch: minutes to seconds). Fix addresses the root cause (write tests, refactor, redesign: hours to days). A team that conflates them either (a) ships rushed root-cause fixes during the incident under time pressure, introducing new bugs and lengthening the incident; or (b) stays in incident-response mode longer than necessary trying to "really fix it" while customers continue to be affected. The discipline: Phase 3 (Resolve) is mitigation only; Phase 4 (Learn) produces action items that schedule the fix at human pace. Mitigation buys time to write a postmortem at human pace.
 
    </details>
 
@@ -1084,11 +1084,11 @@ Incident-response checklist (the lifecycle is healthy when all six are yes):
 3. **A platform engineer just finished a P0 on-call rotation; he was paged 12 times in one week, had two postmortems overdue, and Slack messages him daily on his off-week asking incident questions. What patterns does the chapter say address this and what's the team-level mistake?**
    <details><summary>Show answer</summary>
 
-   The chapter calls this "on-call burnout" — the canonical Day-2-ops failure. Symptoms: page volume per shift, postmortem backlog, off-shift Slack pressure. The patterns: (1) every page must be **actionable** with a `runbook_url` (CI-lint enforced) — un-actionable pages are noise that compounds burnout; (2) reduce page volume by closing action items from prior postmortems (the >80% closure rate target); (3) split rotations: weekly primary + secondary + escalation lead; (4) explicit off-shift discipline: questions about prior incidents go to the channel, not to the off-rotation engineer's DMs. The team-level mistake is treating high-page-volume as the on-call's individual failure ("you should learn the system better") rather than a systemic signal (the alerts are too noisy; the action items aren't being shipped). Fix the system; don't burn the engineer.
+   The chapter calls this "on-call burnout": the canonical Day-2-ops failure. Symptoms: page volume per shift, postmortem backlog, off-shift Slack pressure. The patterns: (1) every page must be **actionable** with a `runbook_url` (CI-lint enforced); un-actionable pages are noise that compounds burnout; (2) reduce page volume by closing action items from prior postmortems (the >80% closure rate target); (3) split rotations: weekly primary + secondary + escalation lead; (4) explicit off-shift discipline: questions about prior incidents go to the channel, not to the off-rotation engineer's DMs. The team-level mistake is treating high-page-volume as the on-call's individual failure ("you should learn the system better") rather than a systemic signal (the alerts are too noisy; the action items aren't being shipped). Fix the system; don't burn the engineer.
 
    </details>
 
-4. **An alert fires at 03:14 with no `runbook_url` annotation. The on-call has 5 minutes to triage. What does the chapter say should happen — both to this incident and to the alert definition?**
+4. **An alert fires at 03:14 with no `runbook_url` annotation. The on-call has 5 minutes to triage. What does the chapter say should happen, both to this incident and to the alert definition?**
    <details><summary>Show answer</summary>
 
    For *this* incident: the on-call has to do the runbook walk from scratch: dashboard URL (also mandatory), then guess based on the alert name. This is the worst-case triage shape; expected time-to-mitigation is longer than with a runbook, and this chapter
@@ -1096,10 +1096,10 @@ does not put a number on the difference. For the *alert definition*: the chapter
 
    </details>
 
-5. **Hands-on extension — write a synthetic P1 incident in a test cluster (a deliberately-broken deploy), trigger the page, walk the four phases, and write the postmortem in the first 24 hours.**
+5. **Hands-on extension: write a synthetic P1 incident in a test cluster (a deliberately-broken deploy), trigger the page, walk the four phases, and write the postmortem in the first 24 hours.**
    <details><summary>What you should see</summary>
 
-   Phase 1 (Detect): the PrometheusRule fires, Alertmanager routes it to the test PagerDuty service, the test phone rings. Phase 2 (Triage): on-call acks, decides P1, types `IC: <name>` in the incident channel, opens the runbook from the page's `runbook_url`. Phase 3 (Resolve): the runbook says "check Argo Rollouts status; abort canary if recent deploy" — execute, customer-visible impact ends. Phase 4 (Learn): IC drafts the postmortem during the incident; within 24h the doc has summary + timeline + 5 Whys + action items + lessons. The drill exposes runbook gaps — every "what does this metric mean?" moment is a runbook revision. The lesson: the lifecycle is mechanical when drilled; it's chaotic when invented mid-incident.
+   Phase 1 (Detect): the PrometheusRule fires, Alertmanager routes it to the test PagerDuty service, the test phone rings. Phase 2 (Triage): on-call acks, decides P1, types `IC: <name>` in the incident channel, opens the runbook from the page's `runbook_url`. Phase 3 (Resolve): the runbook says "check Argo Rollouts status; abort canary if recent deploy": execute, customer-visible impact ends. Phase 4 (Learn): IC drafts the postmortem during the incident; within 24h the doc has summary + timeline + 5 Whys + action items + lessons. The drill exposes runbook gaps: every "what does this metric mean?" moment is a runbook revision. The lesson: the lifecycle is mechanical when drilled; it's chaotic when invented mid-incident.
 
    </details>
 
@@ -1123,10 +1123,10 @@ does not put a number on the difference. For the *alert definition*: the chapter
 
 ## Further reading
 
-- **Google SRE Book ch.14 — Managing Incidents**
+- **Google SRE Book ch.14: Managing Incidents**
   <https://sre.google/sre-book/managing-incidents/>; the canonical
   incident-response framework this chapter operationalizes.
-- **Google SRE Book ch.15 — Postmortem Culture**
+- **Google SRE Book ch.15: Postmortem Culture**
   <https://sre.google/sre-book/postmortem-culture/>; the
   blameless-postmortem discipline + the action-item-driven
   follow-up.
@@ -1139,15 +1139,15 @@ does not put a number on the difference. For the *alert definition*: the chapter
 - **Prometheus Operator AlertmanagerConfig CRD reference**
   <https://prometheus-operator.dev/docs/operator/api/#alertmanagerconfigspec>;
   the schema of the CR we apply in `pagerduty-integration.yaml`.
-- **Atlassian — *Incident Response* documentation**
+- **Atlassian: *Incident Response* documentation**
   <https://www.atlassian.com/incident-management>; the
   alternative-vendor view; useful for teams on Statuspage /
   Opsgenie.
-- **Allspaw — *Blameless PostMortems and a Just Culture***
+- **Allspaw: *Blameless PostMortems and a Just Culture***
   <https://www.etsy.com/codeascraft/blameless-postmortems>; the
   foundational essay on blameless culture; the philosophy behind
   the template in this chapter.
-- **Beyer et al., *Site Reliability Workbook* ch.9 — Incident
+- **Beyer et al., *Site Reliability Workbook* ch.9: Incident
   Response**; the SRE-Workbook update to the SRE-Book chapter,
   with practical implementation notes.
 

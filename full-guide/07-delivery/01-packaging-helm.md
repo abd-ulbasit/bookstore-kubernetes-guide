@@ -1,4 +1,4 @@
-# 01 — Packaging with Helm
+# 01: Packaging with Helm
 
 > Why a raw `kubectl apply -f` directory does not scale to multiple
 > environments and release lifecycles; **Helm 3** architecture (no Tiller; the
@@ -7,12 +7,12 @@
 > `NOTES.txt`, `charts/`, `crds/`); Go templating + Sprig +
 > `include`/`tpl`/`required`/`default`/`toYaml`; values precedence &
 > `values.schema.json`; hooks and the migration-Job-as-hook pattern; library
-> vs application charts and dependency management — applied by packaging the
+> vs application charts and dependency management: applied by packaging the
 > **entire** cumulative Bookstore (Parts 00–06) as one real chart that renders
 > the same app as `raw-manifests/`, restricted-PSA and all.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
-**Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md) — the declarative manifests Helm renders · [Part 03 ch.01](../03-config-and-storage/01-configmaps.md) — values as the input layer over manifests · [Part 05 ch.02](../05-security/02-pod-security.md) — `restricted` PSA invariants Helm must preserve
+**Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the declarative manifests Helm renders · [Part 03 ch.01](../03-config-and-storage/01-configmaps.md): values as the input layer over manifests · [Part 05 ch.02](../05-security/02-pod-security.md): `restricted` PSA invariants Helm must preserve
 **You'll know after this:** • explain Helm 3 (no Tiller; releases stored as in-cluster Secrets) and revision/rollback semantics · • lay out a chart with `Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl` and `NOTES.txt` · • write Go templating with Sprig, `include`, `tpl`, `required`, `default` and `toYaml` · • use Helm hooks for the migration-Job pattern and decide library vs application charts · • render the 49-object Bookstore as a Helm chart, and keep its values from weakening the baseline
 
 <!-- tags: helm, platform-engineering, gitops, ci-cd -->
@@ -29,7 +29,7 @@ we were *teaching* one primitive per chapter. It does not survive contact with
    staging wants prod's shape at half scale; prod wants 4 replicas, real
    registry images, and the demo Secret *gone*. With raw YAML you either keep
    N copies of every file (they drift within a week) or hand-`sed` them (the
-   "templating with `sed`" anti-pattern — quoting bugs, no validation, no
+   "templating with `sed`" anti-pattern: quoting bugs, no validation, no
    record of what you actually applied).
 2. **A release is a unit, not 29 files.** "Roll the whole app back to what we
    ran before the 14:00 deploy" has no answer when the truth is "whatever
@@ -37,7 +37,7 @@ we were *teaching* one primitive per chapter. It does not survive contact with
    *named* release with history.
 3. **Ordering and lifecycle.** The schema migration must run **after** Postgres
    exists, **every** deploy, idempotently. `kubectl apply -f .` has no
-   "do this, wait, then that" — we faked it with manual `kubectl wait`.
+   "do this, wait, then that": we faked it with manual `kubectl wait`.
 4. **Discoverability.** "What can I tune without editing manifests?" has no
    answer in raw YAML. A consumer must read every file.
 
@@ -46,9 +46,9 @@ parameterised, versioned bundle; `helm install` renders it with your
 **values** and records the result as a **release** with **revisions** you can
 `helm history`/`helm rollback`; **hooks** give lifecycle ordering; `values.yaml`
 + `values.schema.json` are the documented, validated tuning surface. This
-chapter packages the *exact same Bookstore* — every restricted
+chapter packages the *exact same Bookstore*: every restricted
 `securityContext`, the Part 04 scheduling layer, the byte-identical
-`catalog`/`orders` `DB_DSN`, the PSA-`restricted` namespace — as
+`catalog`/`orders` `DB_DSN`, the PSA-`restricted` namespace, as
 [`examples/bookstore/helm/bookstore/`](../examples/bookstore/helm/bookstore/),
 and proves the rendered output is logically equivalent to the raw manifests.
 [ch.02](02-packaging-kustomize.md) does the same with Kustomize and contrasts
@@ -70,7 +70,7 @@ guide does not wire that up.
   the values + a revision number as a **release**.*
 - **The release lives in the cluster as a Secret** (type
   `helm.sh/release.v1`, base64+gzip), in the release's namespace. There is
-  **no server-side component** — Helm 3 deleted Tiller (the Helm 2 in-cluster
+  **no server-side component**: Helm 3 deleted Tiller (the Helm 2 in-cluster
   daemon that was a notorious cluster-admin backdoor). `helm` is a *client*;
   the cluster just sees normal `kubectl`-style API calls plus that one
   bookkeeping Secret.
@@ -81,11 +81,11 @@ guide does not wire that up.
   Helm's own helpers (`include`, `required`, `tpl`, `.Files`, `.Release`,
   `.Capabilities`). `_helpers.tpl` holds **named templates** so repeated YAML
   (labels, the restricted `securityContext`, the DSN) is written **once** and
-  cannot drift — that is the single most important idea for keeping this chart
+  cannot drift: that is the single most important idea for keeping this chart
   faithful to `raw-manifests/`.
 
 The trap to keep in view (covered in *When Helm hurts*): templating is just
-string substitution, so a chart *can* become unreadable conditionals — "YAML
+string substitution, so a chart *can* become unreadable conditionals: "YAML
 with extra steps". The discipline is: parameterise what genuinely varies,
 keep the invariant security/scheduling model in helpers, and never let a value
 toggle make the app *insecure by default*.
@@ -107,7 +107,7 @@ This chart's actual lifecycle: it has **no** pre-install hook (only the
 `db-migrate` post-install/post-upgrade hook), so the flow is render → apply
 the normal objects → run post-* hooks → write the release Secret. (If a chart
 *did* declare a pre-install hook, Helm would apply it between render and the
-normal objects, waiting for it first — the dashed node below shows where that
+normal objects, waiting for it first; the dashed node below shows where that
 would slot in for a chart that has one; this chart skips it.)
 
 ```mermaid
@@ -166,7 +166,7 @@ flowchart TD
 
 **Assumed working directory: the guide repo root (`full-guide/`).** All `helm`
 and `kubectl` commands below are run from there; chart paths are relative to
-it. This chapter does **not** modify `raw-manifests/` — it introduces the
+it. This chapter does **not** modify `raw-manifests/`; it introduces the
 parallel [`examples/bookstore/helm/bookstore/`](../examples/bookstore/helm/bookstore/)
 chart and operates it.
 
@@ -208,7 +208,7 @@ Some things did not work at first, and the script now handles them:
 - A first reading of cosign alone made Argo CD look unsigned. The provenance
   route shows it is signed (1b and 1c).
 
-### 0. Prerequisites — Helm, a fresh cluster, the images (self-bootstrapping)
+### 0. Prerequisites: Helm, a fresh cluster, the images (self-bootstrapping)
 
 `helm` is a single static binary; install it once
 ([helm.sh/docs/intro/install](https://helm.sh/docs/intro/install/)):
@@ -233,7 +233,7 @@ helm version
 
 A clean local cluster + the four Bookstore images loaded (the same
 self-bootstrap as every prior chapter; the chart pulls `postgres:16`,
-`redis:7`, `rabbitmq:3.13-management` from the registry — only the four
+`redis:7`, `rabbitmq:3.13-management` from the registry; only the four
 `bookstore/*:dev` images are `kind load`ed):
 
 ```sh
@@ -255,7 +255,7 @@ for s in catalog orders payments-worker storefront; do kind load docker-image bo
 > namespace (PSA-labelled), every object, and runs the migration hook. That
 > consolidation is the point of this chapter.
 
-### 1. Lint and render — read what Helm will apply
+### 1. Lint and render: read what Helm will apply
 
 `helm lint` checks chart structure/templates without a cluster:
 
@@ -272,11 +272,11 @@ helm lint examples/bookstore/helm/bookstore
 ```
 
 `0 chart(s) failed`. The single `[INFO]` is cosmetic (a chart `icon:` URL is
-recommended for chart-repo UIs; irrelevant for a guide chart) — INFO is not a
+recommended for chart-repo UIs; irrelevant for a guide chart); INFO is not a
 failure or even a warning.
 
 `helm template` renders the chart locally (no cluster, no release) so you can
-**read exactly what would be applied** — the habit that keeps templating
+**read exactly what would be applied**: the habit that keeps templating
 honest:
 
 ```sh
@@ -1759,7 +1759,7 @@ Error from server (Forbidden): pods "bad" is forbidden: violates PodSecurity "re
 kubectl delete namespace bs-verify         # leave the cluster as you found it
 ```
 
-### 6. Toggle a CRD-backed extra — and be honest about operators
+### 6. Toggle a CRD-backed extra, and be honest about operators
 
 The observability/scaling extras are CRD-backed, so they default **off**.
 KEDA also needs a credential. The scaler reads the queue length over AMQP, so it
@@ -1882,11 +1882,11 @@ kubectl get scaledobject,hpa -n bookstore     # KEDA created the managed HPA
 ```
 
 The same pattern holds for `serviceMonitor.enabled`/`prometheusRule.enabled`
-(needs `kube-prometheus-stack` — and the `release` label must match its
+(needs `kube-prometheus-stack`; and the `release` label must match its
 selector, defaulted correctly), `gateway.enabled` (Gateway API CRDs + a
-controller; mutually exclusive with `ingress.enabled` — the chart **fails the
+controller; mutually exclusive with `ingress.enabled`: the chart **fails the
 render** if both are set), `kyverno.enabled` (Kyverno; the policy is
-deliberately **Audit**, never Enforce — Enforce would reject the guide's own
+deliberately **Audit**, never Enforce; Enforce would reject the guide's own
 `:dev` images), and `snapshot.enabled` (the external-snapshotter CRDs + a
 snapshot-capable CSI driver). The chart README tabulates every toggle and its
 prerequisite.
@@ -1910,17 +1910,17 @@ kind delete cluster --name bookstore
 
 **The render pipeline.** `helm install/upgrade/template` (1) loads the chart
 and coalesces values (chart `values.yaml` is the base; each `-f` file is
-deep-merged over it left-to-right; each `--set` is applied last — so
+deep-merged over it left-to-right; each `--set` is applied last, so
 **`--set` > `-f` > chart defaults**); (2) validates the merged values against
-`values.schema.json` if present (the install **aborts** on a schema violation
-— a real guardrail, e.g. our schema rejects a bogus `image.pullPolicy`); (3)
+`values.schema.json` if present (the install **aborts** on a schema violation,
+a real guardrail, e.g. our schema rejects a bogus `image.pullPolicy`); (3)
 executes every file in `templates/` as a Go `text/template` with the Sprig
 function library and Helm's built-in objects (`.Values`, `.Release`,
 `.Chart`, `.Capabilities`, `.Files`, `.Template`); (4) strips empties, sorts
 objects into a **known apply order** (namespaces and CRDs first, then RBAC,
-then the rest — so a single stream applies without "namespace not found"
+then the rest, so a single stream applies without "namespace not found"
 races), and (5) for `install`/`upgrade` sends them to the API server, where
-**normal admission still runs** — schema validation, and crucially **Pod
+**normal admission still runs**: schema validation, and crucially **Pod
 Security Admission**, which is why a restricted-noncompliant chart would be
 rejected here exactly as a raw manifest would.
 
@@ -1928,7 +1928,7 @@ rejected here exactly as a raw manifest would.
 string substitution, so structure is enforced by convention:
 
 - **`include` vs `template`.** `template` is a statement (cannot be piped);
-  `include "name" .` is a *function* whose output can be piped — the standard
+  `include "name" .` is a *function* whose output can be piped: the standard
   is `{{ include "bookstore.labels" (dict ...) | nindent 4 }}`. `nindent`
   newline-prefixes then indents, so a helper can emit a block at any depth.
   This chart's `_helpers.tpl` uses `include` everywhere for exactly this.
@@ -1938,7 +1938,7 @@ string substitution, so structure is enforced by convention:
   two (verified: same md5, and equal to the raw-manifests string). Likewise
   `bookstore.podSecurityContext`/`containerSecurityContext` `toYaml` the exact
   per-image restricted block from `values.securityProfiles`, so the chart's
-  restricted posture *cannot* drift from Part 05 ch.02 — change it once,
+  restricted posture *cannot* drift from Part 05 ch.02; change it once,
   every workload changes. This is the mechanism that makes "the chart equals
   the app" true rather than aspirational.
 - **`required` / `default` / `tpl`.** `required "msg" .Values.x` aborts the
@@ -1950,10 +1950,10 @@ string substitution, so structure is enforced by convention:
   `nodeSelector`, etc. so arbitrary overrides pass through).
 - **`fail` for invariants.** `bookstore.validateEdge` calls `fail` if
   `ingress.enabled` **and** `gateway.enabled` are both true (they would bind
-  the same host/paths via two data planes — the raw-manifests 50-/51- XOR), or
+  the same host/paths via two data planes: the raw-manifests 50-/51- XOR), or
   if `catalog`+`canary` are both on (both define `app: catalog` Pods + a
   `catalog` Service). The render stops with a clear message *before* anything
-  is applied — a values mistake becomes a fast, local error.
+  is applied; a values mistake becomes a fast, local error.
 
 **The release object.** A release is a Secret named
 `sh.helm.release.v1.<NAME>.v<REV>`, type `helm.sh/release.v1`, holding a
@@ -1963,7 +1963,7 @@ computes a three-way strategic merge patch (old manifest, new manifest, live
 state) so it only changes what differs and does not stomp controller-written
 fields. `helm rollback N` re-applies revision N's stored manifest and records
 it as a new revision (it never rewinds history). `helm uninstall` deletes the
-release's objects and Secrets — except resources annotated
+release's objects and Secrets, except resources annotated
 `helm.sh/resource-policy: keep` (the PriorityClasses and the opt-in
 StorageClass here, because they are cluster-scoped and may be referenced by
 another release/workload; deleting a referenced PriorityClass/StorageClass
@@ -1987,13 +1987,13 @@ Job is `helm.sh/hook: post-install,post-upgrade` with
 
 - **What sequences the migration is the *event*, not the weight.** Helm
   applies *all* normal release objects (including the postgres StatefulSet),
-  and only then runs `post-install`/`post-upgrade` hooks — that lifecycle
+  and only then runs `post-install`/`post-upgrade` hooks; that lifecycle
   ordering is automatic for any post-\* hook and is the ordering raw
   `kubectl apply -f .` could not express. **`hook-weight` does NOT order a
   hook against normal resources**; non-hook objects do not participate in
   hook-weight at all. `hook-weight` only orders hooks **relative to other
   hooks of the same event** (ascending). With a single post-\* hook here, the
-  value `"5"` is behaviorally irrelevant — it is kept as a sane anchor so
+  value `"5"` is behaviorally irrelevant; it is kept as a sane anchor so
   that, e.g., a future *pre-migration check* hook at weight `"1"` would run
   before this migration at weight `"5"`. (The Job *also* `pg_isready`-waits
   in-container: hooks guarantee hook *ordering*, not target *readiness*, so
@@ -2002,7 +2002,7 @@ Job is `helm.sh/hook: post-install,post-upgrade` with
   recreating it. A Job's pod template is immutable; without this, the second
   `helm upgrade` would try to *patch* an existing `db-migrate` Job and fail.
   `hook-succeeded` then GCs a successful Job (a failed one is kept for
-  debugging — pair with the Job's own `ttlSecondsAfterFinished`).
+  debugging: pair with the Job's own `ttlSecondsAfterFinished`).
 - Other hook events: `pre-install`, `pre-/post-upgrade`, `pre-/post-delete`,
   `post-rollback`, and `test` (run by `helm test`). `pre-install` suits "the
   DB must be migrated *before* the app starts" when the app cannot tolerate an
@@ -2012,7 +2012,7 @@ Job is `helm.sh/hook: post-install,post-upgrade` with
 
 **Application vs library charts; dependencies.** `Chart.yaml`
 `type: application` installs into a cluster; `type: library` ships only
-`_*.tpl` helpers for *other* charts to `include` (no installable objects) —
+`_*.tpl` helpers for *other* charts to `include` (no installable objects):
 the right tool if several first-party charts must share the exact restricted
 `securityContext` helper. Subcharts are declared under `Chart.yaml`
 `dependencies:` (name/version/repository, optional `condition:` to toggle and
@@ -2021,7 +2021,7 @@ parent `values.yaml` keys named after a subchart override its values. A
 "real" chart for stock Postgres/Redis/RabbitMQ would typically pull the
 **Bitnami** subcharts. **This guide deliberately does not.** Bitnami's charts
 are excellent but hide the StatefulSet, the per-image UID/`fsGroup`, and the
-scheduling layer behind *their* values API — which would defeat the entire
+scheduling layer behind *their* values API, which would defeat the entire
 point of Parts 04–05 (you would no longer see *why* postgres runs as UID 999
 with `fsGroup`, a read-only root filesystem and emptyDir mounts for the paths it
 writes). So the chart ships **in-house
@@ -2030,7 +2030,7 @@ conceptually. Helm also has a special **`crds/`** directory (plain YAML,
 installed once before templates, never upgraded/deleted by Helm). This chart
 intentionally uses **value toggles** for CRD-backed *instances* instead,
 because the CRDs belong to external operators (Prometheus Operator, KEDA,
-Gateway API, Kyverno, external-snapshotter) installed via *their* charts — a
+Gateway API, Kyverno, external-snapshotter) installed via *their* charts: a
 chart should not ship someone else's CRDs, and the toggles make a vanilla
 install succeed while keeping each object schema-correct when enabled.
 
@@ -2062,7 +2062,7 @@ and `helm-diff` (preview an upgrade's three-way diff before applying).
 > works; OCI is the modern default.
 
 > **In production: NEVER put real secrets in `values.yaml`.** The
-> `db-credentials` Secret this chart renders is **demo-only** — a Secret is
+> `db-credentials` Secret this chart renders is **demo-only**; a Secret is
 > base64, not encryption (the same warning as Part 03 ch.02 / Part 05 ch.04).
 > Set `dbCredentials.create=false` (as `values-prod.yaml` does), name the KEDA
 > connection Secret in `keda.connectionSecretName`, and have
@@ -2076,10 +2076,10 @@ and `helm-diff` (preview an upgrade's three-way diff before applying).
 
 > **In production: GitOps renders the chart; humans rarely run `helm install`.**
 > Argo CD / Flux watch a Git repo, render this chart with
-> environment value files, and reconcile — so the cluster state always equals
+> environment value files, and reconcile, so the cluster state always equals
 > Git, `helm rollback` becomes a Git revert, and drift is auto-corrected.
 > That is [ch.04](04-gitops-argocd.md); the chart here is built to be rendered
-> by a controller (no `--set` of secrets, deterministic output — verified: two
+> by a controller (no `--set` of secrets, deterministic output; verified: two
 > renders are byte-identical, no `randAlphaNum`/`now` in templates, which is
 > mandatory or every reconcile shows false drift).
 
@@ -2094,7 +2094,7 @@ and `helm-diff` (preview an upgrade's three-way diff before applying).
 > invariants.** A parent ("umbrella") chart with this app + its operators as
 > dependencies can stand up an environment in one release. A `type: library`
 > chart holding the restricted-`securityContext` helper lets multiple
-> first-party charts inherit the *exact* same hardened defaults — the scalable
+> first-party charts inherit the *exact* same hardened defaults; the scalable
 > version of this chart's `_helpers.tpl` discipline.
 
 > **In production: beware "template soup".** Every conditional is debugging
@@ -2102,8 +2102,8 @@ and `helm-diff` (preview an upgrade's three-way diff before applying).
 > security/scheduling invariants in helpers (not per-call `--set`), give every
 > value a safe default, validate with `values.schema.json`, and when a chart
 > becomes mostly conditionals reach for **Kustomize overlays**
-> ([ch.02](02-packaging-kustomize.md)) — patch-the-base, no templating
-> language — which is often the better fit for "same app, few env deltas".
+> ([ch.02](02-packaging-kustomize.md)): patch-the-base, no templating
+> language, which is often the better fit for "same app, few env deltas".
 
 ## Quick Reference
 
@@ -2167,7 +2167,7 @@ Checklist:
       admitted (incl. **PodSecurity**) into a `restricted` namespace
 - [ ] CRD-backed objects behind toggles defaulting **off**; vanilla
       `helm install` has **zero** `no matches for kind`
-- [ ] Render is **deterministic** (no `now`/`randAlphaNum`) — required for GitOps
+- [ ] Render is **deterministic** (no `now`/`randAlphaNum`), required for GitOps
 - [ ] Repeated YAML (labels, restricted SC, the DSN) lives in `_helpers.tpl`,
       not copy-pasted; mutually-exclusive toggles `fail` the render
 - [ ] No secrets in `values.yaml`/release Secret in prod (External Secrets /
@@ -2192,35 +2192,35 @@ Checklist:
 1. **A team migrating from Helm 2 to Helm 3 asks "where does Tiller run in Helm 3?" What's the one-sentence answer, and why was the change so important?**
    <details><summary>Show answer</summary>
 
-   It doesn't — Helm 3 deleted Tiller. The Helm 2 model put a cluster-admin daemon (Tiller) in the cluster so the client could delegate apply rights to it; in Helm 3, `helm` is a *client only*, it talks to the API server with your own credentials, and the release is stored as an in-cluster Secret. This removed a notorious cluster-admin backdoor and made Helm RBAC-correct: you can only `helm install` what your own `kubectl` could.
+   It doesn't. Helm 3 deleted Tiller. The Helm 2 model put a cluster-admin daemon (Tiller) in the cluster so the client could delegate apply rights to it; in Helm 3, `helm` is a *client only*, it talks to the API server with your own credentials, and the release is stored as an in-cluster Secret. This removed a notorious cluster-admin backdoor and made Helm RBAC-correct: you can only `helm install` what your own `kubectl` could.
 
    </details>
 
 2. **You `helm upgrade` and the rollout fails. You run `helm history bookstore` and see revision 4 is `failed`, revision 3 is `deployed`. What does `helm rollback bookstore 3` actually do at the API level?**
    <details><summary>Show answer</summary>
 
-   It reads the manifest stored in the **revision 3 Secret** (`helm.sh/release.v1` in the release's namespace) and re-applies those objects to the API server — same as if you had run `kubectl apply -f <revision-3-rendered>.yaml`. A new revision (5) is created that records the rollback. The cluster state is restored by *replaying* a stored manifest; nothing magical, just a saved YAML and apply.
+   It reads the manifest stored in the **revision 3 Secret** (`helm.sh/release.v1` in the release's namespace) and re-applies those objects to the API server, same as if you had run `kubectl apply -f <revision-3-rendered>.yaml`. A new revision (5) is created that records the rollback. The cluster state is restored by *replaying* a stored manifest; nothing magical, just a saved YAML and apply.
 
    </details>
 
 3. **A chart uses `{{ now }}` in a label. Argo CD reports `OutOfSync` every reconcile. Explain.**
    <details><summary>Show answer</summary>
 
-   `now` is non-deterministic — every `helm template` call produces a different label value, so Argo's "desired vs live" diff always sees a difference and tries to sync. GitOps requires **deterministic rendering**: identical inputs → identical output, every time. Drop `now`, `randAlphaNum`, `uuidv4` from templates; rely on `.Release.Revision` for things you legitimately need to vary across upgrades.
+   `now` is non-deterministic: every `helm template` call produces a different label value, so Argo's "desired vs live" diff always sees a difference and tries to sync. GitOps requires **deterministic rendering**: identical inputs → identical output, every time. Drop `now`, `randAlphaNum`, `uuidv4` from templates; rely on `.Release.Revision` for things you legitimately need to vary across upgrades.
 
    </details>
 
-4. **Hands-on extension — see the release Secret. Install the Bookstore chart, then `kubectl get secret -n bookstore -l owner=helm`. Look at the type and decode one. What's in there?**
+4. **Hands-on extension: see the release Secret. Install the Bookstore chart, then `kubectl get secret -n bookstore -l owner=helm`. Look at the type and decode one. What's in there?**
    <details><summary>What you should see</summary>
 
-   One Secret of type `helm.sh/release.v1` per revision (`sh.helm.release.v1.bookstore.v1`, ...). `kubectl get secret sh.helm.release.v1.bookstore.v1 -o jsonpath='{.data.release}' | base64 -d | base64 -d | gunzip` reveals the full rendered manifest + values + chart files. That single base64+gzip blob is the entirety of Helm's "state" — no Tiller, no server-side controller, just one bookkeeping Secret per revision.
+   One Secret of type `helm.sh/release.v1` per revision (`sh.helm.release.v1.bookstore.v1`, ...). `kubectl get secret sh.helm.release.v1.bookstore.v1 -o jsonpath='{.data.release}' | base64 -d | base64 -d | gunzip` reveals the full rendered manifest + values + chart files. That single base64+gzip blob is the entirety of Helm's "state": no Tiller, no server-side controller, just one bookkeeping Secret per revision.
 
    </details>
 
-5. **A reviewer says "this chart should be Kustomize instead — too many `{{ if }}` blocks." When is that the right call, and when isn't it?**
+5. **A reviewer says "this chart should be Kustomize instead: too many `{{ if }}` blocks." When is that the right call, and when isn't it?**
    <details><summary>Show answer</summary>
 
-   When the deltas across environments are small and concrete (a replica count, an image tag, a host name) and the chart's templating is mostly "render the same YAML conditionally" — Kustomize's patch-the-base model is cleaner, more transparent, and GitOps-native. When the chart is **distributed** (consumed by other teams or sold/published), templating with a documented `values.schema.json` is the more discoverable interface. Many real systems use **both**: a Helm chart for the app, Kustomize post-render for the environment patch. See [ch.02](02-packaging-kustomize.md)'s Helm vs Kustomize closer.
+   When the deltas across environments are small and concrete (a replica count, an image tag, a host name) and the chart's templating is mostly "render the same YAML conditionally"; Kustomize's patch-the-base model is cleaner, more transparent, and GitOps-native. When the chart is **distributed** (consumed by other teams or sold/published), templating with a documented `values.schema.json` is the more discoverable interface. Many real systems use **both**: a Helm chart for the app, Kustomize post-render for the environment patch. See [ch.02](02-packaging-kustomize.md)'s Helm vs Kustomize closer.
 
    </details>
 
@@ -2282,15 +2282,15 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.11 — Building Platform
+- **Rosso et al., _Production Kubernetes_, ch.11: Building Platform
   Services** (packaging and exposing applications as consumable, versioned
   platform services; where Helm fits in an internal developer platform and
   its operational trade-offs).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Configuration Template* (ch.22)**
-  (templating a manifest from parameters as a pattern — the conceptual core of
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Configuration Template* (ch.22)**
+  (templating a manifest from parameters as a pattern, the conceptual core of
   what Helm automates; the rationale for parameterise-the-variant,
   fix-the-invariant).
-- Official: Helm docs — <https://helm.sh/docs/> (charts:
+- Official: Helm docs, <https://helm.sh/docs/> (charts:
   <https://helm.sh/docs/topics/charts/>; hooks:
   <https://helm.sh/docs/topics/charts_hooks/>; values/best practices:
   <https://helm.sh/docs/chart_best_practices/values/>), and the Kubernetes

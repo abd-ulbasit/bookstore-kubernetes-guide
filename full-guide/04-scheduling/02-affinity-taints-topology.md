@@ -1,4 +1,4 @@
-# 02 — Affinity, taints, and topology
+# 02: Affinity, taints, and topology
 
 > Steering placement: node affinity (`requiredDuringSchedulingIgnoredDuringExecution`
 > vs `preferred…`, what *IgnoredDuringExecution* really means,
@@ -7,11 +7,11 @@
 > HA); taints & tolerations (`NoSchedule`/`PreferNoSchedule`/`NoExecute`,
 > `tolerationSeconds`, built-in taints); `topologySpreadConstraints`
 > (`maxSkew`, `whenUnsatisfiable`, `minDomains` GA 1.30,
-> `nodeAffinityPolicy`/`nodeTaintsPolicy`, `matchLabelKeys`) — applied by
+> `nodeAffinityPolicy`/`nodeTaintsPolicy`, `matchLabelKeys`): applied by
 > spreading the Bookstore for HA and pinning Postgres to a dedicated node.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
-**Prerequisites:** [Part 04 ch.01](01-scheduler-and-nodes.md) — the scheduling pipeline you're influencing · [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md) — replicas you're spreading
+**Prerequisites:** [Part 04 ch.01](01-scheduler-and-nodes.md): the scheduling pipeline you're influencing · [Part 01 ch.04](../01-core-workloads/04-replicasets-and-deployments.md): replicas you're spreading
 **You'll know after this:** • configure required vs. preferred node affinity and know what *IgnoredDuringExecution* really means · • use inter-pod (anti-)affinity with `topologyKey` for HA without exploding scheduling cost · • build a dedicated node pool from a taint, a toleration and required node affinity, and say which part of it the scheduler does not enforce · • design `topologySpreadConstraints` with the right `maxSkew` and `whenUnsatisfiable`, and say why spread is availability, not security · • pin Postgres to the dedicated pool and keep the stateless tiers off it
 
 <!-- tags: scheduling, affinity, taints-tolerations, topology-spread, ha -->
@@ -24,7 +24,7 @@ default it picks well, but it cannot read your intent. It does not know that:
 - the three `catalog` replicas must land on **different nodes/zones**, so one
   machine or one zone failing does not take the whole catalog tier down;
 - `postgres` should run on a **dedicated, isolated node** with fast disks and no
-  noisy neighbours — and that *nothing else* should drift onto that node;
+  noisy neighbours: and that *nothing else* should drift onto that node;
 - a node reserved for the data tier must **repel** general workloads unless they
   explicitly opt in.
 
@@ -46,25 +46,25 @@ with the control that answers it.
 
 ## Mental model
 
-Two of these mechanisms **attract**, two **repel** — and they combine:
+Two of these mechanisms **attract**, two **repel**: and they combine:
 
-- **Node affinity / `nodeSelector`** — *Pod → node label* matching. "Schedule
+- **Node affinity / `nodeSelector`**: *Pod → node label* matching. "Schedule
   me only on (or preferably on) nodes carrying these labels." Pure attraction
   toward node properties. `nodeSelector` is the old, simple, AND-only form;
   `nodeAffinity` is its superset (operators, `preferred` with weights, OR-ish
   expressions).
-- **Inter-pod affinity / anti-affinity** — *Pod → other Pods*, evaluated within
+- **Inter-pod affinity / anti-affinity**: *Pod → other Pods*, evaluated within
   a **`topologyKey`** domain (a node label like `kubernetes.io/hostname` or
   `topology.kubernetes.io/zone`). Affinity = "co-locate with Pods like X in the
   same domain"; **anti**-affinity = "keep me out of any domain that already has
-  Pods like X" — the HA spreading primitive.
-- **Taints & tolerations** — the **node's** side. A *taint* on a node repels all
+  Pods like X": the HA spreading primitive.
+- **Taints & tolerations**: the **node's** side. A *taint* on a node repels all
   Pods; only a Pod with a matching *toleration* may (still must be otherwise
   attracted to) land there. Taint = repel-by-default; toleration = "I'm allowed
   past this particular fence". A toleration lifts the taint's refusal
   and never attracts; pair it with affinity to pull the Pod in. It is not an
   authorization: the scheduler does not check who wrote it.
-- **Topology spread constraints** — declare the **maximum imbalance**
+- **Topology spread constraints**: declare the **maximum imbalance**
   (`maxSkew`) of *my* Pods across a set of domains (`topologyKey`), and whether
   violating it is a hard error (`DoNotSchedule`) or just disfavoured
   (`ScheduleAnyway`). It is the precise, modern way to say "spread evenly",
@@ -776,18 +776,18 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
 
 ## How it works under the hood
 
-- **`nodeSelector` vs. `nodeAffinity` — what *IgnoredDuringExecution* means.**
+- **`nodeSelector` vs. `nodeAffinity`: what *IgnoredDuringExecution* means.**
   `nodeSelector` is a flat `map[string]string`: all key=value pairs must match
   (AND), exact equality only. It is **not deprecated** but is the minimal form.
   `nodeAffinity` is the expressive superset:
-  `requiredDuringSchedulingIgnoredDuringExecution` (a hard filter — node *must*
+  `requiredDuringSchedulingIgnoredDuringExecution` (a hard filter: node *must*
   match `matchExpressions` with operators `In`/`NotIn`/`Exists`/`DoesNotExist`/
   `Gt`/`Lt`; multiple `nodeSelectorTerms` are OR'd) and
   `preferredDuringSchedulingIgnoredDuringExecution` (a weighted Score
   contribution, 1–100). The clumsy suffix decodes literally: **`…DuringScheduling`** = applied when the scheduler places the Pod;
   **`IgnoredDuringExecution`** = once running, changing node labels does **not**
   evict or move the Pod. (A hypothetical `RequiredDuringExecution` would evict
-  on label change; it does not exist for affinity — only `NoExecute` taints have
+  on label change; it does not exist for affinity: only `NoExecute` taints have
   that running-Pod power.)
 - **Inter-pod (anti-)affinity and the `topologyKey`.** The term is evaluated as:
   "consider the set of nodes sharing the same value of `topologyKey` as a
@@ -795,7 +795,7 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
   the given `namespaces`/`namespaceSelector`)?"
   `topologyKey: kubernetes.io/hostname` ⇒ per-node; `topology.kubernetes.io/zone` ⇒ per-zone.
   **The scale caveat:** evaluating pod affinity/anti-affinity is roughly
-  *O(Pods × nodes)* per scheduling attempt — the scheduler must, for the
+  *O(Pods × nodes)* per scheduling attempt: the scheduler must, for the
   candidate Pod, check matching Pods across topology domains. **Required**
   (hard) pod *affinity* especially is expensive and is explicitly discouraged on
   large clusters in the docs; hard **anti**-affinity for spreading is the
@@ -805,24 +805,24 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
   node"), spread constraints for "balance across domains".
 - **Taints & tolerations mechanics.** A taint is `key[=value]:effect` on
   `node.spec.taints`. A toleration matches if `key` matches **and** `effect`
-  matches **and** (for `operator: Equal`) `value` matches — with two wildcards:
+  matches **and** (for `operator: Equal`) `value` matches: with two wildcards:
   `operator: Exists` matches **any value** for that key (and an *empty-key*
-  `Exists` toleration tolerates **all** taints — a dangerous catch-all), and an
+  `Exists` toleration tolerates **all** taints: a dangerous catch-all), and an
   **empty `effect`** in the toleration matches **all effects** for that key
-  (`NoSchedule`+`PreferNoSchedule`+`NoExecute` at once) rather than one — also
+  (`NoSchedule`+`PreferNoSchedule`+`NoExecute` at once) rather than one: also
   broader than usually intended. **`NoSchedule`** blocks scheduling of
   non-tolerating Pods (running Pods stay). **`PreferNoSchedule`** is a soft
   Score penalty, not a filter. **`NoExecute`** additionally **evicts**
   already-running non-tolerating Pods: immediately if the toleration is absent,
   or after `tolerationSeconds` if the Pod tolerates it with a finite duration.
-  Kubernetes auto-adds built-in taints — `node.kubernetes.io/not-ready` and
+  Kubernetes auto-adds built-in taints: `node.kubernetes.io/not-ready` and
   `node.kubernetes.io/unreachable` (`NoExecute`, by the node controller when a
   node goes bad), `node.kubernetes.io/unschedulable` (on `cordon`),
   `node.kubernetes.io/memory-pressure`/`disk-pressure`/`pid-pressure` (by the
   kubelet), and `node-role.kubernetes.io/control-plane:NoSchedule` (keeps
   general workloads off control-plane nodes). The default admission also injects
   a 300s `tolerationSeconds` for the not-ready/unreachable taints, which is why
-  a Pod on a node that briefly goes NotReady is **not** evicted instantly — it
+  a Pod on a node that briefly goes NotReady is **not** evicted instantly: it
   has ~5 minutes for the node to recover.
 - **`topologySpreadConstraints` semantics.** For each constraint the scheduler
   groups feasible nodes into **domains** by `topologyKey`, counts matching Pods
@@ -831,7 +831,7 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
   the new Pod. `whenUnsatisfiable: DoNotSchedule` makes the constraint a Filter
   (Pending if no domain keeps skew ≤ maxSkew); `ScheduleAnyway` makes it a Score
   signal only. Refinements: **`minDomains`** (GA in 1.30) forces the scheduler to
-  treat the topology as having *at least* N domains — so 3 replicas don't all
+  treat the topology as having *at least* N domains: so 3 replicas don't all
   pack into the only 1 domain currently present; **`nodeAffinityPolicy`** /
   **`nodeTaintsPolicy`** (`Honor`|`Ignore`; beta since 1.26, GA in 1.33) decide
   whether nodes the Pod cannot use, by its own nodeAffinity or by taints, are
@@ -892,7 +892,7 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
 > `NoSchedule`, add the matching toleration **and** node affinity to only the
 > intended workloads. On EKS/GKE/AKS, node pools/groups can be created
 > pre-tainted/labelled and the **cluster-autoscaler** scales each pool
-> independently — the dedicated DB pool grows without bloating the general pool.
+> independently: the dedicated DB pool grows without bloating the general pool.
 > `NoSchedule` does not stop a Pod that sets `nodeName`. A `NoExecute` taint
 > does, because the kubelet refuses a Pod that lacks the toleration, but it
 > also evicts the running Pods that lack one. Choose it only for a pool you can
@@ -907,7 +907,7 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
 > admission). Tuning that value lower speeds failover but risks evicting Pods
 > during brief blips; the control-plane taint
 > `node-role.kubernetes.io/control-plane:NoSchedule` is why your app Pods never
-> land on control-plane nodes — don't blanket-tolerate it.
+> land on control-plane nodes: don't blanket-tolerate it.
 
 ## Quick Reference
 
@@ -980,7 +980,7 @@ Checklist:
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
-1. **A teammate adds a toleration to a Pod for the `dedicated=database:NoSchedule` taint but the Pod is still scheduled on a random node — not the dedicated one. Why, and what's missing?**
+1. **A teammate adds a toleration to a Pod for the `dedicated=database:NoSchedule` taint but the Pod is still scheduled on a random node: not the dedicated one. Why, and what's missing?**
    <details><summary>Show answer</summary>
 
    Tolerations lift the taint's refusal. They never attract a Pod to a node. Without `nodeAffinity` (or `nodeSelector`) pulling the Pod toward the pool, the scheduler treats the pool node as one of many feasible nodes and may pick any. The dedicated-pool recipe is **taint + toleration + required node affinity**, all three (see §3. Pin postgres to the dedicated pool).
@@ -997,14 +997,14 @@ Checklist:
 3. **You configure `topologySpreadConstraints` with `maxSkew: 1`, `topologyKey: topology.kubernetes.io/zone`, `whenUnsatisfiable: DoNotSchedule` for a 3-replica Deployment. The cluster has only 1 zone. What happens, and what field (GA in 1.30) helps?**
    <details><summary>Show answer</summary>
 
-   All 3 replicas land in the 1 zone with skew=0 (only one domain, no spread possible) — the constraint is satisfied trivially. To force the scheduler to *assume* at least N domains (so spreading kicks in even before all zones have nodes), use `minDomains: 3` (GA in 1.30). With `minDomains` set and only one current zone, replica 2 and 3 stay `Pending` until two more zones exist (see §How it works under the hood, `topologySpreadConstraints` semantics).
+   All 3 replicas land in the 1 zone with skew=0 (only one domain, no spread possible): the constraint is satisfied trivially. To force the scheduler to *assume* at least N domains (so spreading kicks in even before all zones have nodes), use `minDomains: 3` (GA in 1.30). With `minDomains` set and only one current zone, replica 2 and 3 stay `Pending` until two more zones exist (see §How it works under the hood, `topologySpreadConstraints` semantics).
 
    </details>
 
 4. **A node briefly becomes `NotReady` because of a 30-second network blip. Why don't all the Pods on it get evicted immediately, and what controls the timing?**
    <details><summary>Show answer</summary>
 
-   The node controller adds `node.kubernetes.io/not-ready:NoExecute` when status flips, but admission has auto-injected a 300s `tolerationSeconds` for that taint on every Pod by default. So Pods are evicted only after 5 minutes — long enough for a blip to resolve without thrashing workloads. You can tune `tolerationSeconds` lower for faster failover, but at the cost of evicting on brief flaps (see §How it works under the hood, built-in taints).
+   The node controller adds `node.kubernetes.io/not-ready:NoExecute` when status flips, but admission has auto-injected a 300s `tolerationSeconds` for that taint on every Pod by default. So Pods are evicted only after 5 minutes: long enough for a blip to resolve without thrashing workloads. You can tune `tolerationSeconds` lower for faster failover, but at the cost of evicting on brief flaps (see §How it works under the hood, built-in taints).
 
    </details>
 
@@ -1030,10 +1030,10 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Automated Placement* (ch.6)** —
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Automated Placement* (ch.6)**:
   node/pod affinity, taints/tolerations, and topology-aware spreading as the
   declarative placement toolkit, with the trade-offs of hard vs. soft rules.
-- **Lukša, _Kubernetes in Action_ 2e — advanced scheduling material** —
+- **Lukša, _Kubernetes in Action_ 2e: advanced scheduling material**:
   affinity/anti-affinity and taints worked through on examples.
 - Official:
   <https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/>,

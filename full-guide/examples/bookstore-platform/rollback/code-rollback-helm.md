@@ -1,4 +1,4 @@
-# Runbook — code rollback via Helm (CODE layer)
+# Runbook: code rollback via Helm (CODE layer)
 
 > When to reach for this: a workload deployed by a **raw Helm release**
 > (not behind Argo CD; not behind an Argo Rollout) is regressing. This
@@ -39,7 +39,7 @@
   (`helm upgrade kube-prometheus-stack ...`) and seeing metric
   ingestion break.
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 # What's the current state of the release?
@@ -59,7 +59,7 @@ helm history kube-prometheus-stack -n prometheus-system
 # 14         2026-05-20 14:22:13 UTC    deployed        kube-prometheus-stack-58.2.0 0.75.0        Upgrade complete  <- the bad one
 ```
 
-## Step 2 — Diagnose (< 2 min)
+## Step 2: Diagnose (< 2 min)
 
 ```sh
 # What did the upgrade actually change?
@@ -78,12 +78,12 @@ diff -u /tmp/r13-objs.txt /tmp/r14-objs.txt | head -40
 ```
 
 If the diff shows a chart **version bump only** (the upstream chart
-moved 57.5 → 58.2 and added incompatible defaults) — `helm rollback`
-is the right tool. If the diff shows a values change you committed —
+moved 57.5 → 58.2 and added incompatible defaults). `helm rollback`
+is the right tool. If the diff shows a values change you committed:
 revert that change in your values-tracking repo too (Helm rollback is
 not a values-source-of-truth update).
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Roll back
 
@@ -96,13 +96,13 @@ helm rollback kube-prometheus-stack 13 \
 ```
 
 Flags:
-- `--wait` — block until Kubernetes resources are ready (Service IPs
+- `--wait`: block until Kubernetes resources are ready (Service IPs
   assigned, Pods Ready). Default: false; **always set for production
   rollbacks**.
-- `--timeout` — how long to wait. 5m is a sensible default for chart-
+- `--timeout`: how long to wait. 5m is a sensible default for chart-
   level rollbacks; controllers settle in seconds, but the chart's
   `--wait` checks every Pod's ReadinessProbe.
-- `--cleanup-on-fail` — if the rollback itself fails (e.g. one Pod
+- `--cleanup-on-fail`: if the rollback itself fails (e.g. one Pod
   fails its probe), delete the partially-rolled-back resources so a
   retry is clean.
 
@@ -140,13 +140,13 @@ Without this step, the **next** `helm upgrade` (e.g. when someone re-
 applies the platform-base path) will re-bump to 58.2.0 and break
 again.
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 Same as the Argo CD runbook. Platform-base chart regressions are
 typically P1 (one addon broken) or P0 (Prometheus down → blind on-
 call).
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 Mandatory questions for a Helm-rollback postmortem:
 
@@ -165,7 +165,7 @@ Mandatory questions for a Helm-rollback postmortem:
 ## Common false starts
 
 - **`helm rollback` fails with "release: not found".** Wrong
-  namespace — Helm releases are namespaced. Check `helm list -A | grep
+  namespace: Helm releases are namespaced. Check `helm list -A | grep
   <RELEASE>` to find the right namespace.
 - **`helm rollback` succeeded but a CRD is still wrong.** Helm does
   not roll back CRDs by default (see pre-flight). Manually fetch the
@@ -182,9 +182,9 @@ Mandatory questions for a Helm-rollback postmortem:
 
 ## Related runbooks
 
-- [`code-rollback-argocd.md`](code-rollback-argocd.md) — if Argo CD
+- [`code-rollback-argocd.md`](code-rollback-argocd.md): if Argo CD
   manages the release.
-- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md) —
+- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md):
   if the bad change is a Helm values edit in git, not a chart-version
   bump.
 

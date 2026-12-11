@@ -1,4 +1,4 @@
-# `observability/` — Phase 13c
+# `observability/`: Phase 13c
 
 Phase 13a does not ship observability manifests. Phase 13c (ch.13.09) adds:
 

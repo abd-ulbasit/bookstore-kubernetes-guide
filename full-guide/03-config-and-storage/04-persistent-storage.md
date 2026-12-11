@@ -1,4 +1,4 @@
-# 04 — Persistent storage
+# 04: Persistent storage
 
 > Storage whose lifetime is independent of any Pod: the PersistentVolume and
 > PersistentVolumeClaim split, StorageClass and dynamic provisioning,

@@ -1,13 +1,13 @@
-# Bookstore Platform — rollback runbooks
+# Bookstore Platform: rollback runbooks
 
 Sample runbooks for the **three rollback layers** introduced in Part 15
 ch.07. Each file follows the **Alert / Check / Diagnose / Mitigate /
 Postmortem** structure of the Part 13 ch.12 runbooks
 (`../runbooks/runbook-*.md`). Use the **decision tree** below to pick
-the right layer — the wrong layer turns a 5-minute mitigation into a
+the right layer; the wrong layer turns a 5-minute mitigation into a
 4-hour outage.
 
-## The decision tree — which rollback do I need?
+## The decision tree: which rollback do I need?
 
 ```text
 SYMPTOM                                                  LAYER          RUNBOOK
@@ -55,31 +55,31 @@ A code rollback ALONE would leave the DB in an           CODE+DATA      code-rol
 
 ### Code rollback (three flavours; pick by tool you ship with)
 
-- [`code-rollback-argocd.md`](code-rollback-argocd.md) — when the app
+- [`code-rollback-argocd.md`](code-rollback-argocd.md): when the app
   is deployed by **Argo CD** with Helm/Kustomize as a "raw" application
   (no Rollout CR; no Helm release tracked).
-- [`code-rollback-rollouts.md`](code-rollback-rollouts.md) — when the
+- [`code-rollback-rollouts.md`](code-rollback-rollouts.md): when the
   app is deployed via an **Argo Rollouts `Rollout`** with canary +
   AnalysisRun (the Bookstore Platform's default for catalog +
   payments-gateway).
-- [`code-rollback-helm.md`](code-rollback-helm.md) — when the app is a
+- [`code-rollback-helm.md`](code-rollback-helm.md): when the app is a
   **Helm release** managed outside Argo CD (e.g. an addon, or a third-
   party chart on the cluster's platform-base path).
 
 ### Data rollback
 
-- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md) —
+- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md):
   Postgres point-in-time recovery via a **CNPG `Recovery` cluster** to
   a target timestamp (the orders / catalog DBs).
-- [`data-rollback-s3-versioning.md`](data-rollback-s3-versioning.md) —
+- [`data-rollback-s3-versioning.md`](data-rollback-s3-versioning.md):
   restore a deleted / overwritten **S3 object** via versioning (the
   Bookstore's `assets` bucket).
-- [`data-rollback-velero.md`](data-rollback-velero.md) — restore a
+- [`data-rollback-velero.md`](data-rollback-velero.md): restore a
   whole namespace (workloads + PVs) via **Velero**.
 
 ### Config rollback
 
-- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md) —
+- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md):
   `git revert` the bad PR + `argocd app sync` (the GitOps spine of
   every config change).
 
@@ -99,11 +99,11 @@ Before clicking the rollback button, three checks:
 
 ## See also
 
-- [Part 15 ch.07 — Rollback playbook](../../../15-day-to-day-production-ops/07-rollback-playbook.md)
-  — the full chapter that introduces these runbooks.
-- [`../runbooks/`](../runbooks/) — alert runbooks (the trigger that
+- [Part 15 ch.07: Rollback playbook](../../../15-day-to-day-production-ops/07-rollback-playbook.md):
+  the full chapter that introduces these runbooks.
+- [`../runbooks/`](../runbooks/): alert runbooks (the trigger that
   often opens a rollback runbook).
-- [`../runbooks/postmortem-template.md`](../runbooks/postmortem-template.md)
-  — every rollback closes with a postmortem; this is the template.
-- [Part 08 ch.02 — backup and DR](../../../08-day-2-operations/02-backup-and-dr.md)
-  — the backup discipline the data rollbacks depend on.
+- [`../runbooks/postmortem-template.md`](../runbooks/postmortem-template.md):
+  every rollback closes with a postmortem; this is the template.
+- [Part 08 ch.02: backup and DR](../../../08-day-2-operations/02-backup-and-dr.md):
+  the backup discipline the data rollbacks depend on.

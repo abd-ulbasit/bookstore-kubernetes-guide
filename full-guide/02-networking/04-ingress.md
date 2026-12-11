@@ -1,4 +1,4 @@
-# 04 — Ingress
+# 04: Ingress
 
 > One external entrypoint, L7. The **Ingress** resource and **IngressClass**,
 > what an **ingress controller** actually does (turn Ingress objects into
@@ -7,7 +7,7 @@
 > through one TLS endpoint, served by Traefik.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
-**Prerequisites:** [Part 02 ch.02](02-services.md) — the Services Ingress fronts · [Part 02 ch.03](03-dns-and-discovery.md) — name resolution outside the cluster
+**Prerequisites:** [Part 02 ch.02](02-services.md): the Services Ingress fronts · [Part 02 ch.03](03-dns-and-discovery.md): name resolution outside the cluster
 **You'll know after this:** • distinguish the Ingress resource from the Ingress controller · • configure host/path rules and `pathType` (Exact, Prefix, ImplementationSpecific) · • set up TLS termination using a Secret · • understand what `IngressClass` does, and why Traefik is pinned to one class name and the default stays off · • expose Bookstore through Traefik with one TLS endpoint
 
 <!-- tags: networking, ingress, traefik, tls, l7 -->
@@ -15,7 +15,7 @@
 ## Why this exists
 
 The Bookstore now talks to itself ([ch.02](02-services.md)/[ch.03](03-dns-and-discovery.md)),
-but a `ClusterIP` is **in-cluster only** — a browser cannot reach
+but a `ClusterIP` is **in-cluster only**; a browser cannot reach
 `storefront.bookstore.svc.cluster.local`. You could set `type: LoadBalancer` on
 every Service, but that's one cloud LB (and bill) **per Service**, no shared
 TLS, no path routing, no single hostname. What a real app wants is **one
@@ -23,8 +23,8 @@ external address** that does TLS once and **routes by host/path** to many
 in-cluster Services: `/` → UI, `/api/books` → catalog, `/api/orders` → orders.
 
 That is **Ingress**: an L7 (HTTP/HTTPS) router into the cluster. It is the
-fourth networking problem ([ch.01](01-networking-model.md)) — external →
-Service — solved with **HTTP awareness** (hostnames, paths, TLS, redirects)
+fourth networking problem ([ch.01](01-networking-model.md)): external →
+Service, solved with **HTTP awareness** (hostnames, paths, TLS, redirects)
 that an L4 Service cannot express. It is the [Service Routing](#further-reading)
 edge layer for the Bookstore.
 
@@ -32,11 +32,11 @@ edge layer for the Bookstore.
 
 Ingress is **two things that are easy to confuse**:
 
-1. The **Ingress object** — a *declarative routing table*: "host
+1. The **Ingress object**, a *declarative routing table*: "host
    `bookstore.localdev.me`, path `/api/books` → Service `catalog:80`; TLS via
    Secret `bookstore-tls`". It is **pure desired state. It does nothing by
    itself.**
-2. The **ingress controller** — a *Pod actually running a reverse proxy*
+2. The **ingress controller**, a *Pod actually running a reverse proxy*
    (nginx, Envoy, HAProxy…). It **watches Ingress objects** and continuously
    **reprograms its proxy config** to match: vhosts, locations, upstreams
    (the Service endpoints), TLS certs. *This* is what terminates TLS and
@@ -44,7 +44,7 @@ Ingress is **two things that are easy to confuse**:
 
 So Ingress is the **reconciliation loop applied to a reverse proxy**: you
 write the routing intent as an object; a controller makes a real proxy match
-it. An Ingress with **no controller installed is inert** — the single most
+it. An Ingress with **no controller installed is inert**: the single most
 common "my Ingress does nothing" cause. **IngressClass** is the link that says
 *which* controller owns a given Ingress (clusters can run several).
 
@@ -830,13 +830,13 @@ Service, EndpointSlice, and Secret objects and on every change **regenerates
 its reverse-proxy configuration**. Traefik's Kubernetes Ingress provider does
 this with the objects its ClusterRole lists. Its routers, services and
 certificates are rebuilt from them. The data path at request time is
-**browser → controller proxy → Pod** — the proxy *is* in the path
+**browser → controller proxy → Pod**: the proxy *is* in the path
 (unlike a ClusterIP, where kube-proxy only programs the kernel,
 [ch.02](02-services.md)). Traefik proxies to the Pod endpoints behind each
 Service, so it implements its own L7 load-balancing over the EndpointSlice
 set.
 
-### IngressClass — which controller owns it
+### IngressClass: which controller owns it
 
 A cluster can run several controllers. **IngressClass** (a cluster-scoped
 object created by the controller install) names a controller; an Ingress
@@ -859,11 +859,11 @@ supported version (this guide: **v1.37**) use `ingressClassName`.)
 Rules match on **`host`** (virtual host; SNI for TLS) then **`path`**.
 `pathType` is required and defines path-matching semantics:
 
-- **`Prefix`** — match by URL path *segments*: `/api` matches `/api` and
+- **`Prefix`**: match by URL path *segments*: `/api` matches `/api` and
   `/api/x`, **not** `/apifoo`. The portable default for prefix routing
   (the Bookstore uses it for every rule).
-- **`Exact`** — exact string, case-sensitive (e.g. a single `/healthz`).
-- **`ImplementationSpecific`** — semantics belong to the controller.
+- **`Exact`**: exact string, case-sensitive (e.g. a single `/healthz`).
+- **`ImplementationSpecific`**: semantics belong to the controller.
   ingress-nginx read the path as an **nginx regex**. Each controller defines
   its own, so the rules become **controller-specific → not portable**. This chapter uses
   `Prefix` only, so the file survives a change of controller. Precedence among
@@ -884,19 +884,19 @@ working TLS endpoint.
 ### Default backend
 
 Requests matching **no** rule (unknown host/path) go to the **default
-backend** — a controller-level fallback or a per-Ingress
+backend**: a controller-level fallback or a per-Ingress
 `spec.defaultBackend`. Useful for a branded 404 or a catch-all redirect;
 without either, the controller answers with its own not-found response.
 
 ### Why a successor exists (segue to ch.05)
 
 Anything beyond host/path (rewrites, canary weights, timeouts, auth, CORS,
-header manipulation) is done via **controller-specific annotations** — every
+header manipulation) is done via **controller-specific annotations**: every
 controller spells them differently, so Ingress configs are **not portable** and
 the annotation surface is unvalidated string soup. The Kubernetes docs say the
 Ingress API is frozen and recommend Gateway API for new work. Ingress is also a
 single role (no infra/app separation) and HTTP-centric. **Gateway API**
-([ch.05](05-gateway-api.md)) is the typed, role-oriented, portable successor —
+([ch.05](05-gateway-api.md)) is the typed, role-oriented, portable successor:
 which is why the Bookstore carries both: `50-ingress-traefik.yaml` (this) and
 the equivalent `51-gateway.yaml`.
 
@@ -914,11 +914,11 @@ the equivalent `51-gateway.yaml`.
 > Alternatively a cloud-native Ingress (**AWS ALB Ingress / GKE Ingress /
 > AGIC**) programs the cloud's *own* L7 LB directly from Ingress objects
 > (no in-cluster proxy). Each has different annotations, TLS (ACM/Google-managed
-> certs), and health-check semantics. Bare **kind has no cloud LB** — use
+> certs), and health-check semantics. Bare **kind has no cloud LB**: use
 > `extraPortMappings` or `port-forward` (steps 1 and 8).
 
-> **In production:** the ingress controller is a **shared, critical chokepoint**
-> — *all* north-south traffic. Run it **HA** (multiple replicas, anti-affinity
+> **In production:** the ingress controller is a **shared, critical chokepoint**:
+> *all* north-south traffic. Run it **HA** (multiple replicas, anti-affinity
 > across nodes/zones, a PDB,
 > [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
 > size it, and watch its latency/error rate/reload time
@@ -1007,7 +1007,7 @@ Checklist:
 1. **A teammate applies an Ingress object on a freshly created cluster and is surprised that `curl` to the host returns connection refused. What's the missing piece, and what's the conceptual lesson?**
    <details><summary>Show answer</summary>
 
-   The Ingress *object* is just data — a routing table stored in the API server. Nothing forwards traffic until an **ingress controller** (a Deployment of proxy Pods) is installed; the controller watches Ingress objects and reprograms its reverse-proxy config. Lesson: in Kubernetes, declarative objects describe intent; you need both the object *and* the controller that reconciles it. An Ingress without a controller is inert (see §Mental model).
+   The Ingress *object* is just data: a routing table stored in the API server. Nothing forwards traffic until an **ingress controller** (a Deployment of proxy Pods) is installed; the controller watches Ingress objects and reprograms its reverse-proxy config. Lesson: in Kubernetes, declarative objects describe intent; you need both the object *and* the controller that reconciles it. An Ingress without a controller is inert (see §Mental model).
 
    </details>
 
@@ -1035,15 +1035,15 @@ Checklist:
 5. **Hands-on extension: apply `50-ingress-traefik.yaml`, then `kubectl scale deploy/traefik -n traefik --replicas=0`. What happens to in-cluster ClusterIP traffic between `storefront` and `catalog`, and what does this reveal about Ingress's scope?**
    <details><summary>What you should see</summary>
 
-   In-cluster Service-to-Service traffic is unaffected — `storefront` calling `catalog.bookstore.svc...` continues working because that's L4 ClusterIP via kube-proxy, not Ingress. External (browser) requests to `https://bookstore.localdev.me` start failing because the controller proxy is gone. This proves Ingress is specifically the **external→Service** edge (problem #4 from ch.01), not in the cluster data path (see §Mental model and §How it works under the hood).
+   In-cluster Service-to-Service traffic is unaffected: `storefront` calling `catalog.bookstore.svc...` continues working because that's L4 ClusterIP via kube-proxy, not Ingress. External (browser) requests to `https://bookstore.localdev.me` start failing because the controller proxy is gone. This proves Ingress is specifically the **external→Service** edge (problem #4 from ch.01), not in the cluster data path (see §Mental model and §How it works under the hood).
 
    </details>
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.12 — "Exposing Services with
-  Ingress"** — the Ingress resource, controllers, host/path rules, TLS.
-- **Rosso et al., _Production Kubernetes_, ch.6 — "Service Routing"** — ingress
+- **Lukša, _Kubernetes in Action_ 2e, ch.12: "Exposing Services with
+  Ingress"**: the Ingress resource, controllers, host/path rules, TLS.
+- **Rosso et al., _Production Kubernetes_, ch.6: "Service Routing"**: ingress
   controllers and edge routing in production (HA, cloud LB integration).
 - Official: <https://kubernetes.io/docs/concepts/services-networking/ingress/>
   ("Ingress") and

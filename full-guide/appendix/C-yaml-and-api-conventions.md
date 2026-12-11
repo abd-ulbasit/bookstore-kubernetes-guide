@@ -1,4 +1,4 @@
-# Appendix C — YAML and API conventions
+# Appendix C: YAML and API conventions
 
 > A practical reference for the two things every manifest in this guide depends
 > on: **YAML** (and its footguns) and the **Kubernetes API conventions**
@@ -11,17 +11,17 @@
 
 ---
 
-## Part 1 — YAML essentials and footguns
+## Part 1: YAML essentials and footguns
 
 Kubernetes manifests are YAML. YAML is convenient but has sharp edges; almost
 every "the file looks right but the object is wrong" bug is one of these.
 
 ### Indentation and structure
 
-- **Spaces only — never tabs.** A literal tab is a YAML syntax error. Configure
+- **Spaces only: never tabs.** A literal tab is a YAML syntax error. Configure
   your editor to insert spaces; 2 spaces per level is the Kubernetes norm.
 - **Indentation is the structure.** Nesting is by column, not braces. A field
-  indented one space too few/many silently belongs to a different parent — the
+  indented one space too few/many silently belongs to a different parent: the
   document still parses, the object is just wrong.
 - **List vs map.** A `- ` prefix is a *sequence item*; `key: value` is a
   *mapping*. `containers:` is a **list** (`- name: app`); `resources:` is a
@@ -43,10 +43,10 @@ every "the file looks right but the object is wrong" bug is one of these.
   `1.1` (trailing zero lost); `1.20` → `1.2`. An image tag `1.0` may become
   `1`. A leading-zero value like `id: 0755` may be read as octal. **Quote
   versions and any number-like string that must stay a string**: `tag: "1.0"`,
-  `version: "1.20"`. Kubernetes `apiVersion`/image tags/annotations are strings
-  — quote them when ambiguous.
+  `version: "1.20"`. Kubernetes `apiVersion`/image tags/annotations are strings:
+  (quote them when ambiguous).
 - **`null` and `~`.** `null`, `~`, and an *empty value* all mean null. `key:`
-  with nothing after it is `null`, not `""` — which differs from an empty map
+  with nothing after it is `null`, not `""`, which differs from an empty map
   `{}` or empty string `""`. For "present but empty" use `{}`, `[]`, or `""`
   explicitly.
 - **Null and empty hold no control.** `securityContext:` with nothing under it
@@ -116,7 +116,7 @@ metadata:
 Anchors/aliases are valid YAML and reduce repetition in *hand-written* files,
 but:
 
-- **Kustomize does not honor them as a templating mechanism** — its merging is
+- **Kustomize does not honor them as a templating mechanism**: its merging is
   done on parsed objects via transformers/patches, not by YAML aliasing across
   documents. Use `labels:`/patches/`_helpers.tpl`, not anchors, to share config
   across resources ([07-delivery/02](../07-delivery/02-packaging-kustomize.md)).
@@ -130,7 +130,7 @@ but:
 ### Multi-document files
 
 `---` separates independent YAML documents in one file; `...` optionally ends
-one. `kubectl apply -f file.yaml` applies *every* document in order — the
+one. `kubectl apply -f file.yaml` applies *every* document in order: the
 guide's raw manifests rely on this. An empty document (just `---`) or a
 leading/trailing `---` is harmless. Helm renders one multi-doc stream; Kustomize
 emits one ordered multi-doc stream.
@@ -158,11 +158,11 @@ refused ([01.01](../01-core-workloads/01-pods.md#baseline-namespace)).
 
 ---
 
-## Part 2 — Kubernetes API conventions
+## Part 2: Kubernetes API conventions
 
 Every object follows one shape; these conventions are *enforced by the API
 server*, not stylistic. The conceptual home for all of this is
-[00-foundations/06 — The declarative API model](../00-foundations/06-declarative-api-model.md).
+[00-foundations/06: The declarative API model](../00-foundations/06-declarative-api-model.md).
 
 ### `apiVersion`, group/version, GVK and GVR
 
@@ -178,7 +178,7 @@ An `apiVersion` such as `apps/v1` names a group and a version. Paired with a
 - **GVR (Group/Version/Resource)** is the lowercase-plural REST form
   (`apps/v1` → `deployments`) used in API paths (`/apis/apps/v1/namespaces/<NS>/deployments`)
   and in **RBAC rules** (`resources: ["deployments"]`, `apiGroups: ["apps"]`).
-- Discover the correct, version-current values for *your* cluster — never guess:
+- Discover the correct, version-current values for *your* cluster; never guess:
 
 ```sh
 kubectl api-resources                       # KIND, its GROUP, plural NAME, NAMESPACED?
@@ -224,7 +224,7 @@ metadata:
 - **Annotations** are arbitrary non-identifying metadata (build SHA,
   change-cause, controller config, checksums). **You cannot select on
   annotations.**
-- **The recommended common labels** — adopt this set for consistent selection,
+- **The recommended common labels**: adopt this set for consistent selection,
   dashboards, cost allocation, and policy:
   `app.kubernetes.io/name`, `/instance`, `/version`, `/component`,
   `/part-of`, `/managed-by`. The guide standardizes on these
@@ -232,14 +232,14 @@ metadata:
 
 ### `spec` vs `status`
 
-- You (or a controller) write **`spec`** — *desired* state. The owning
-  controller/kubelet writes **`status`** — *observed* state. **You almost never
+- You (or a controller) write **`spec`**: *desired* state. The owning
+  controller/kubelet writes **`status`**: *observed* state. **You almost never
   write `status`.**
 - The divide is real at the API level: many kinds expose a separate `/status`
   **subresource** with its own RBAC, so a controller can update status without
   being able to mutate spec (and vice-versa).
 - This is why `kubectl get <OBJ> -o yaml` shows both, and why pasting back a
-  dumped object's `status:` is meaningless — drop it.
+  dumped object's `status:` is meaningless: drop it.
 
 ### The immutable-`selector` rule (a real outage)
 
@@ -281,7 +281,7 @@ ways the guide teaches you to trip this, and how to avoid it:
 - Every object's `metadata.resourceVersion` reflects etcd's revision at its last
   write. An update must carry the `resourceVersion` it read; the API server
   commits **only if** it is still current (compare-and-swap), else returns
-  **`Conflict (409)`** — "the object has been modified; please apply your
+  **`Conflict (409)`**: "the object has been modified; please apply your
   changes to the latest version".
 - This is **working as intended**, not a bug: the loser re-reads and
   re-reconciles. Never hard-code or hand-edit `resourceVersion`; let the client
@@ -289,13 +289,13 @@ ways the guide teaches you to trip this, and how to avoid it:
 
 ### finalizers and ownerReferences
 
-- **`metadata.finalizers`** — string keys that **block deletion**: the object
+- **`metadata.finalizers`**, string keys that **block deletion**: the object
   enters `Terminating` (a `deletionTimestamp` is set) but is not removed from
   etcd until the responsible controller does cleanup and **removes its
   finalizer**. A stuck `Terminating` object is almost always a finalizer whose
-  controller is gone — investigate (and only force-remove a finalizer as a last
+  controller is gone; investigate (and only force-remove a finalizer as a last
   resort, knowingly) ([08-day-2-operations/05](../08-day-2-operations/05-operators-and-crds.md)).
-- **`metadata.ownerReferences`** — links a child to its parent; deleting the
+- **`metadata.ownerReferences`**: links a child to its parent; deleting the
   parent **garbage-collects** children (ReplicaSet → Pods, Deployment →
   ReplicaSets). `--cascade=foreground|background|orphan` controls ordering.
   Controllers/operators set ownerReferences so cleanup is automatic
@@ -308,7 +308,7 @@ ways the guide teaches you to trip this, and how to avoid it:
   field ownership and reports a **conflict** when two managers set the same
   field with different values.
 - This is what makes "Git owns most of a Deployment, an HPA owns
-  `spec.replicas`" correct — the conflict surfaces instead of one silently
+  `spec.replicas`" correct: the conflict surfaces instead of one silently
   clobbering the other.
 
 ```sh
@@ -319,7 +319,7 @@ kubectl get deploy catalog -o yaml --show-managed-fields     # inspect ownership
 
 - Classic **client-side `apply`** instead does a **3-way merge** of (1) your
   manifest, (2) the live object, and (3) the stored *last-applied*
-  annotation — enough to tell "user removed a field" from "a controller added
+  annotation: enough to tell "user removed a field" from "a controller added
   one". SSA is the modern default for GitOps/CI; resolve conflicts
   intentionally rather than reflexively forcing
   ([00-foundations/06](../00-foundations/06-declarative-api-model.md)).
@@ -334,7 +334,7 @@ kubectl get deploy catalog -o yaml --show-managed-fields     # inspect ownership
   deprecation period**; beta APIs likewise get notice. Removed examples you must
   not copy from old tutorials: `extensions/v1beta1` Deployment/Ingress,
   `networking.k8s.io/v1beta1` Ingress, `policy/v1beta1` PodSecurityPolicy
-  (the whole **PSP API removed in v1.25** — use **PSA**,
+  (the whole **PSP API removed in v1.25**: use **PSA**,
   [05-security/02](../05-security/02-pod-security.md)),
   `autoscaling/v2beta2` HPA (use **`autoscaling/v2`**),
   `batch/v1beta1` CronJob (use **`batch/v1`**),
@@ -366,7 +366,7 @@ kubectl convert -f old.yaml --output-version apps/v1   # `kubectl convert` plugi
 - CRDs can serve **multiple versions** with a **storage version** and an
   optional **conversion webhook** between them; the same alpha/beta/stable +
   deprecation discipline applies to *your* CRDs too.
-- `kubectl explain <YOURCRD>.spec --recursive` works for CRDs because the schema is published to the API server — the same authoritative-reference habit as for built-ins ([08-day-2-operations/05](../08-day-2-operations/05-operators-and-crds.md)).
+- `kubectl explain <YOURCRD>.spec --recursive` works for CRDs because the schema is published to the API server: the same authoritative-reference habit as for built-ins ([08-day-2-operations/05](../08-day-2-operations/05-operators-and-crds.md)).
 
 ---
 
@@ -413,21 +413,21 @@ Bookstore images keep the tag their build produced.
 
 | Topic | Chapter |
 |---|---|
-| `spec`/`status`, GVK, labels/selectors, `apply` 3-way merge, **SSA**, `explain` | [00-foundations/06 — The declarative API model](../00-foundations/06-declarative-api-model.md) |
-| The admission pipeline that validates these objects | [00-foundations/04 — Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) |
-| The recommended `app.kubernetes.io/*` label set in practice | [00-foundations/06 — The declarative API model](../00-foundations/06-declarative-api-model.md) |
-| RBAC rules expressed in GVR (apiGroups/resources) | [05-security/01 — Authn, authz, RBAC](../05-security/01-authn-authz-rbac.md) |
-| Deprecation/removal in practice (PSP→PSA, version pinning) | [05-security/02 — Pod security](../05-security/02-pod-security.md) |
-| YAML + the immutable-selector footgun in Helm | [07-delivery/01 — Packaging with Helm](../07-delivery/01-packaging-helm.md) |
-| YAML + the `commonLabels` immutable-selector footgun in Kustomize | [07-delivery/02 — Packaging with Kustomize](../07-delivery/02-packaging-kustomize.md) |
-| Finding/replacing removed APIs across a cluster upgrade | [08-day-2-operations/01 — Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) |
-| Finalizers, ownerReferences, CRDs, structural schema, conversion | [08-day-2-operations/05 — Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) |
+| `spec`/`status`, GVK, labels/selectors, `apply` 3-way merge, **SSA**, `explain` | [00-foundations/06: The declarative API model](../00-foundations/06-declarative-api-model.md) |
+| The admission pipeline that validates these objects | [00-foundations/04: Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) |
+| The recommended `app.kubernetes.io/*` label set in practice | [00-foundations/06: The declarative API model](../00-foundations/06-declarative-api-model.md) |
+| RBAC rules expressed in GVR (apiGroups/resources) | [05-security/01: Authn, authz, RBAC](../05-security/01-authn-authz-rbac.md) |
+| Deprecation/removal in practice (PSP→PSA, version pinning) | [05-security/02: Pod security](../05-security/02-pod-security.md) |
+| YAML + the immutable-selector footgun in Helm | [07-delivery/01: Packaging with Helm](../07-delivery/01-packaging-helm.md) |
+| YAML + the `commonLabels` immutable-selector footgun in Kustomize | [07-delivery/02: Packaging with Kustomize](../07-delivery/02-packaging-kustomize.md) |
+| Finding/replacing removed APIs across a cluster upgrade | [08-day-2-operations/01: Cluster lifecycle](../08-day-2-operations/01-cluster-lifecycle.md) |
+| Finalizers, ownerReferences, CRDs, structural schema, conversion | [08-day-2-operations/05: Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) |
 | The security baseline written into a workload | [01.01, Pods](../01-core-workloads/01-pods.md#baseline) |
 | Scanning manifests before they are applied | [05.03, Supply chain](../05-security/03-supply-chain.md) |
 | Admission policy as code | [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
 
-See also: **[Appendix A — kubectl cheatsheet](A-kubectl-cheatsheet.md)** (the
-commands), **[Appendix B — Glossary](B-glossary.md)** (every term above
+See also: **[Appendix A: kubectl cheatsheet](A-kubectl-cheatsheet.md)** (the
+commands), **[Appendix B: Glossary](B-glossary.md)** (every term above
 defined), and the official references: API concepts
 <https://kubernetes.io/docs/reference/using-api/api-concepts/>, Server-Side
 Apply <https://kubernetes.io/docs/reference/using-api/server-side-apply/>, the

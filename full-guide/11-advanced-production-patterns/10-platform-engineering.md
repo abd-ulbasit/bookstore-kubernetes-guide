@@ -1,27 +1,27 @@
-# 10 — Platform engineering
+# 10: Platform engineering
 
 > The internal-developer-platform thesis: dev teams want a **paved road**, not
-> raw Kubernetes — platform engineering = productise the cluster (**self-service
+> raw Kubernetes: platform engineering = productise the cluster (**self-service
 > + guardrails**); "platform as a product" / Team Topologies; the **golden
 > path**. **Crossplane** as the control-plane-for-infra (`Provider` /
 > `ProviderConfig` / **CompositeResourceDefinition (XRD)** / **Composition** /
-> **Claim** — and the v2 namespaced-XR model that supersedes the Claim term;
-> reconcile-to-target via the Kubernetes API — ties [Part 10](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md)
+> **Claim**, and the v2 namespaced-XR model that supersedes the Claim term;
+> reconcile-to-target via the Kubernetes API; ties [Part 10](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md)
 > cloud-identity + the operator pattern [ch.02](02-operator-development.md));
 > **Backstage** (software catalog, **scaffolder / software templates**,
 > TechDocs, plugins); **Score** / portable workload spec; the
 > self-service-with-guardrails stack = everything the guide already built made
-> consumable — PSA-restricted (Part 05) + RBAC (Part 05) + ResourceQuota/
+> consumable: PSA-restricted (Part 05) + RBAC (Part 05) + ResourceQuota/
 > LimitRange (Part 01/08) + NetworkPolicy (Part 02) + policy (Part 05 ch.07
 > Kyverno / [ch.01](01-admission-webhooks.md)) + GitOps (Part 07) +
 > ApplicationSet ([ch.06](06-multi-cluster-and-fleet.md)) + the BookstoreTenant
-> operator ([ch.02](02-operator-development.md)) — assembled into a "request a
+> operator ([ch.02](02-operator-development.md)), assembled into a "request a
 > Bookstore environment" golden path; metrics that matter (DORA / adoption /
 > cognitive load); build-vs-buy (Backstage vs commercial IDPs) & "don't build a
-> platform nobody asked for" — applied by installing **Crossplane** (pinned
+> platform nobody asked for"; applied by installing **Crossplane** (pinned
 > Helm, own ns) and shipping a tiny **XRD + Composition + Claim** that
 > provisions a **guarded namespace** (RBAC + Quota + NetworkPolicy + PSA
-> labels) — the paved-road primitive for a Bookstore tenant — plus the
+> labels): the paved-road primitive for a Bookstore tenant, plus the
 > conceptual Backstage software-template flow, in the new
 > [`examples/bookstore/platform/`](../examples/bookstore/platform/) tree.
 
@@ -47,7 +47,7 @@ org-specific tenant primitive (the `BookstoreTenant` operator);
 [ch.06](06-multi-cluster-and-fleet.md) fanned them across a fleet
 (ApplicationSet). [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
 even ended on the thread: *"namespace + quota + RBAC + NetworkPolicy as a
-single declarative thing a tenant can request — that is the platform-
+single declarative thing a tenant can request: that is the platform-
 engineering chapter."* This is that chapter, and it is the **synthesis** of the
 whole guide: not a new capability, but the *productisation* of every capability
 already built.
@@ -57,7 +57,7 @@ failure:
 
 1. **Every team re-solves the same Kubernetes.** Without a paved road, each
    product team independently learns PSA, writes RBAC, sets quotas, authors
-   NetworkPolicies, wires GitOps, and gets some of it subtly wrong — N teams ×
+   NetworkPolicies, wires GitOps, and gets some of it subtly wrong: N teams ×
    the same undifferentiated heavy lifting, N inconsistent (and N
    inconsistently-secure) results. The platform's job is to do it **once,
    correctly, as a self-service product**.
@@ -72,20 +72,20 @@ failure:
    free-for-all where anyone can create anything is a security and cost
    incident. Platform engineering is the synthesis: **self-service** (no ticket)
    **with guardrails** (the request can only produce a hardened, bounded,
-   policy-compliant result — the [Part 05](../05-security/02-pod-security.md)/[Part
+   policy-compliant result, the [Part 05](../05-security/02-pod-security.md)/[Part
    08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) stack,
    enforced *by construction*).
 4. **Platforms built without users.** The opposite failure: a platform team
    builds an elaborate IDP nobody asked for, on assumptions never validated,
-   and adoption is zero. "Platform as a product" means **a product** — with
+   and adoption is zero. "Platform as a product" means **a product**: with
    users, a backlog, adoption metrics, and the discipline to *not* build what
    no team needs.
 
 This chapter is the capstone of Part 11: the **paved road** assembled from
-parts the guide already shipped — Crossplane to expose infra/environments as
+parts the guide already shipped: Crossplane to expose infra/environments as
 a custom Kubernetes API, the guardrail stack as what those APIs *produce*,
 Backstage as the developer-facing catalog/scaffolder, GitOps as the delivery
-spine — with the honest counterweight that *most teams should buy or stay
+spine: with the honest counterweight that *most teams should buy or stay
 simple, and a platform nobody asked for is waste*. The reference is *Production
 Kubernetes* ch.11 (Building Platform Services) & ch.16 (Platform Abstractions),
 *Kubernetes Patterns* ch.27–28 (Controller/Operator), and the Crossplane /
@@ -95,7 +95,7 @@ Backstage docs.
 
 **A platform is a product whose interface is a small set of high-level,
 self-service APIs ("a Bookstore environment", "a database"), each of which
-*expands* — by a controller you configure, not code per request — into the
+*expands* (by a controller you configure, not code per request) into the
 hardened, bounded, isolated, GitOps-delivered stack the guide already built.
 The developer sees the road; the guardrails are the road's construction, not a
 gate they negotiate.**
@@ -111,27 +111,27 @@ gate they negotiate.**
   ch.06](../02-networking/06-network-policies.md)), policy-checked ([Part 05
   ch.03](../05-security/03-supply-chain.md)/[ch.01](01-admission-webhooks.md)),
   and GitOps-reconciled ([Part 07
-  ch.04](../07-delivery/04-gitops-argocd.md)) — because the platform *defines
+  ch.04](../07-delivery/04-gitops-argocd.md)), because the platform *defines
   the expansion*. Guardrails by construction, not by review.
 - **Crossplane = a control plane for infra/environments, expressed as your own
   Kubernetes API.** It is the operator pattern ([ch.02](02-operator-development.md))
   generalised to *anything*: a **`Provider`** + **`ProviderConfig`** teach the
-  cluster to manage external resources (a cloud, or — via
-  *provider-kubernetes* — *in-cluster* objects, tying [Part 10
+  cluster to manage external resources (a cloud, or, via
+  *provider-kubernetes*, *in-cluster* objects, tying [Part 10
   ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)'s cloud
   identity); a **`CompositeResourceDefinition` (XRD)** declares a *new
   high-level API* (e.g. `BookstoreEnvironment`); a **`Composition`** is the
   *recipe* that one XRD instance expands into (the guarded-namespace stack); the
   developer creates an **instance of the XRD** (historically a separate
   **`Claim`**; in **Crossplane v2** the XR is itself namespaced and you create
-  it directly — the Claim term is legacy, [How it works](#how-it-works-under-the-hood)),
+  it directly: the Claim term is legacy, [How it works](#how-it-works-under-the-hood)),
   and Crossplane **continuously reconciles** the real objects to it.
 - **Backstage = the developer's front door (catalog + scaffolder + docs).** The
   **software catalog** is the inventory of everything ("which services exist,
   who owns them"); the **scaffolder / software templates** turn "I want a new
   Bookstore service" into a *parameterised* action that **scaffolds a repo +
   the golden-path manifests (the XRD claim, the Argo `Application`) and opens a
-  PR** — the developer fills a form, the platform's template materialises the
+  PR**: the developer fills a form, the platform's template materialises the
   paved road; **TechDocs** keeps docs next to code; **plugins** surface CI/CD,
   cost, k8s state in one pane.
 - **Score (and the portable-spec idea).** A developer writes a workload **once**
@@ -141,12 +141,12 @@ gate they negotiate.**
   the *workload* rather than the *environment*.
 - **The platform IS the guide's stack, assembled.** Nothing here is a new
   primitive: PSA + RBAC + Quota/LimitRange + NetworkPolicy + Kyverno/webhooks +
-  GitOps + ApplicationSet + the `BookstoreTenant` operator — each built in an
-  earlier Part — composed into one self-service request. Platform engineering
+  GitOps + ApplicationSet + the `BookstoreTenant` operator, each built in an
+  earlier Part, composed into one self-service request. Platform engineering
   is *integration and productisation discipline*, not new Kubernetes.
 - **A platform is a product: measure it, and don't build what nobody asked
   for.** Success is **adoption** (are teams using the road?), **DORA**
-  (deploy frequency, lead time, change-fail rate, MTTR — does the road make
+  (deploy frequency, lead time, change-fail rate, MTTR: does the road make
   delivery better?), and **cognitive load** (Team Topologies: does it *reduce*
   what a product team must know?). The dominant failure is a platform built on
   unvalidated assumptions: build-vs-buy is real (Backstage and commercial IDPs
@@ -154,12 +154,12 @@ gate they negotiate.**
   platform team wants to build.
 
 The trap to keep in view: **a platform that adds a layer without removing
-cognitive load is negative value — it is one more thing to learn on top of
+cognitive load is negative value; it is one more thing to learn on top of
 Kubernetes, not instead of it.** The paved road only pays off if the high-level
 API genuinely hides the guardrail stack (the developer does *not* now also
 debug Crossplane Compositions and Backstage templates). Build the *narrowest*
 golden path real teams asked for, buy/stay-simple where you can, and treat
-adoption as the only proof it worked — exactly the [ch.02](02-operator-development.md)
+adoption as the only proof it worked: exactly the [ch.02](02-operator-development.md)
 "build only your own domain logic, and run it like a product" discipline,
 scaled to the whole developer interface.
 
@@ -210,7 +210,7 @@ and this chapter does not narrow it.
 
 ## Diagrams
 
-### Diagram A — the paved road: developer → Backstage template → Git → GitOps/Crossplane → guarded cluster (Mermaid)
+### Diagram A: the paved road: developer → Backstage template → Git → GitOps/Crossplane → guarded cluster (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -250,7 +250,7 @@ flowchart TB
     xp -.-> note
 ```
 
-### Diagram B — platform capability stack: guardrails ↔ self-service, mapped to the Part that built each (ASCII)
+### Diagram B: platform capability stack: guardrails ↔ self-service, mapped to the Part that built each (ASCII)
 
 ```
  THE PAVED ROAD = the guide's stack, PRODUCTISED (nothing new — assembled) ──
@@ -872,32 +872,32 @@ kind delete cluster --name bookstore        # also removes everything above
 - **Crossplane is the operator pattern ([ch.02](02-operator-development.md))
   generalised into a composition engine.** A **`Provider`** is a packaged
   controller (an OCI package via `pkg.crossplane.io`) that teaches the cluster
-  to manage a class of resources — a cloud's, or *in-cluster* objects
+  to manage a class of resources: a cloud's, or *in-cluster* objects
   (provider-kubernetes); a **`ProviderConfig`** supplies its credentials/
   identity (here `InjectedIdentity` = the provider's own ServiceAccount, the
   in-cluster analog of [Part 10
   ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)'s workload
   identity). A **`CompositeResourceDefinition` (XRD)** *creates a new CRD* (a
-  new high-level API the apiserver then serves like any built-in — that is why
+  new high-level API the apiserver then serves like any built-in: that is why
   the claim dry-runs `no matches` until the XRD is installed). A
   **`Composition`** is the reconcile *recipe*: given one XR, a pipeline of
-  **functions** (the current model — `function-patch-and-transform` etc.)
+  **functions** (the current model: `function-patch-and-transform` etc.)
   renders the set of managed/provider resources and Crossplane's controllers
-  drive the world to match, **continuously** (level-triggered, idempotent — the
+  drive the world to match, **continuously** (level-triggered, idempotent, the
   *identical* loop semantics as [ch.02](02-operator-development.md)/[Part 00
   ch.06](../00-foundations/06-declarative-api-model.md), which is why a deleted
   child is healed back).
-- **XR vs Claim — and why v2 changes the term.** In Crossplane **v1**, an XRD
+- **XR vs Claim: and why v2 changes the term.** In Crossplane **v1**, an XRD
   defaulted to *cluster-scoped* (`scope: LegacyCluster`) and you defined
   **`claimNames`**: a developer created a *namespaced* **Claim** which Crossplane
-  bound to a cluster-scoped **Composite Resource (XR)** — Claim = the
+  bound to a cluster-scoped **Composite Resource (XR)**: Claim = the
   namespaced developer handle, XR = the cluster-scoped real thing. In
   **Crossplane v2** (`apiextensions.crossplane.io/v2`) the XR is itself
-  **`scope: Namespaced`** and you create it **directly** in a namespace — the
+  **`scope: Namespaced`** and you create it **directly** in a namespace: the
   separate Claim is **legacy** (still supported via `scope: LegacyCluster` +
   `claimNames` for back-compat). This guide teaches the **v2 namespaced-XR
   model** (current, better isolation, simpler) and names the legacy Claim so
-  the term — and older clusters/tutorials — make sense. Either way the
+  the term, and older clusters/tutorials, make sense. Either way the
   developer-facing object is a small, namespaced, RBAC-scopable API; the
   guardrail expansion is identical.
 - **Guardrails by construction = the Composition is the only producer.** The
@@ -906,31 +906,31 @@ kind delete cluster --name bookstore        # also removes everything above
   ClusterRole in step 1, scoped to the kinds the recipe emits, plus `bind`
   on `view`, see [Part 05 ch.01](../05-security/01-authn-authz-rbac.md)) can
   create the namespace/RBAC/quota/NetworkPolicy. So a tenant *cannot* produce an
-  un-restricted, unbounded, un-isolated environment — not because a reviewer
+  un-restricted, unbounded, un-isolated environment, not because a reviewer
   caught it, but because the only path from their API to real objects is the
   Composition, which always emits the hardened stack. This is the structural
   difference between "guardrails as policy you might violate" and "guardrails as
   the construction itself"; PSA/Kyverno ([Part 05 ch.02](../05-security/02-pod-security.md)/[Part
   05 ch.03](../05-security/03-supply-chain.md)) then sit *behind* it as the
-  admission backstop — defense in depth.
+  admission backstop: defense in depth.
 - **Backstage is a catalog + a templating/scaffolding engine, not a control
   plane.** The **catalog** ingests `catalog-info.yaml` entities (Component/
-  System/API/Resource/Group) into a graph — the inventory and ownership map. A
+  System/API/Resource/Group) into a graph: the inventory and ownership map. A
   **`Template`** (`scaffolder.backstage.io`) declares input **parameters** (a
   JSON-schema form) and ordered **steps** (`fetch:template` a skeleton →
   `publish:github`/open a PR → `catalog:register`). Crucially Backstage does
-  **not** apply anything to the cluster — its scaffolder **commits to Git**, and
+  **not** apply anything to the cluster; its scaffolder **commits to Git**, and
   **GitOps** ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)) +
   **Crossplane** do the actual provisioning. So Backstage is the *front door
   and inventory*; the *write path is still Git*; the *expansion* is still
-  Crossplane/Argo — clean separation, each layer doing one job.
+  Crossplane/Argo: clean separation, each layer doing one job.
 - **Score / portable spec is intent-translation, same principle one layer
   down.** A developer writes a single `score.yaml` (containers, resources,
-  dependencies — platform-agnostic); a platform implementation (`score-compose`,
+  dependencies, platform-agnostic); a platform implementation (`score-compose`,
   `score-k8s`) *translates* it to the concrete target (a Compose file, or
   Kubernetes manifests fed into *this* golden path). It is the Crossplane idea
   (high-level intent → controller expands it) applied to the **workload**
-  rather than the **environment** — and it composes: Score for the *what*, the
+  rather than the **environment**, and it composes: Score for the *what*, the
   XRD/Composition for the *where it runs*, GitOps for *how it ships*.
 - **"Platform as a product" is an operating model, and it has failure modes.**
   Team Topologies frames the platform team as a **platform team** offering a
@@ -939,22 +939,22 @@ kind delete cluster --name bookstore        # also removes everything above
   golden path nobody walks is dead weight), **DORA** (does the road improve
   deploy frequency / lead time / change-fail rate / MTTR?), and explicitly
   **cognitive load** (did the abstraction *remove* Kubernetes detail, or *add*
-  Crossplane+Backstage detail on top?). The dominant anti-pattern — an elaborate
-  IDP built on unvalidated assumptions — is why build-vs-buy is real (Backstage
+  Crossplane+Backstage detail on top?). The dominant anti-pattern, an elaborate
+  IDP built on unvalidated assumptions, is why build-vs-buy is real (Backstage
   and commercial IDPs are months of work to operate) and why the right answer
   is frequently *less platform*, bought or kept simple, validated against real
-  team demand — the [ch.02](02-operator-development.md) "build only your own
+  team demand: the [ch.02](02-operator-development.md) "build only your own
   domain, run it like a product, don't build what nobody asked for" rule, scaled
   to the entire developer interface.
 
 ## Production notes
 
 > **In production: the golden path must make guardrails the *construction*, not
-> a gate — and keep a policy backstop.** The whole value is that a self-service
+> a gate; and keep a policy backstop.** The whole value is that a self-service
 > request can *only* yield the hardened/bounded/isolated stack ([Part 05](../05-security/02-pod-security.md)/[Part
 > 01 ch.03](../01-core-workloads/03-resources-and-qos.md)/[Part 02
 > ch.06](../02-networking/06-network-policies.md)/[Part 08
-> ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)) — enforced
+> ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)), enforced
 > by the Composition being the *only* producer (least-privilege provider RBAC),
 > with **PSA + Kyverno/VAP** ([Part 05 ch.02](../05-security/02-pod-security.md)/[Part
 > 05 ch.03](../05-security/03-supply-chain.md)/[ch.01](01-admission-webhooks.md))
@@ -965,7 +965,7 @@ kind delete cluster --name bookstore        # also removes everything above
 > not bypass it.** Backstage's scaffolder **commits to Git**; Argo CD/
 > ApplicationSet ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)/[ch.06](06-multi-cluster-and-fleet.md))
 > reconcile; Crossplane provisions from declared state. Nothing in the platform
-> should hold cluster credentials or `kubectl apply` out of band — the platform
+> should hold cluster credentials or `kubectl apply` out of band: the platform
 > *inherits* the [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) trust
 > boundary (Git is the only write path), and Crossplane's providers must use
 > scoped identity ([Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)),
@@ -975,27 +975,27 @@ kind delete cluster --name bookstore        # also removes everything above
 
 > **In production: operate Crossplane Compositions like the production software
 > they are.** An XRD is a **cluster-wide API contract** and a Composition is
-> reconcile logic teams depend on — version XRDs deliberately (additive,
-> defaulted fields; never break a served version — the [ch.02](02-operator-development.md)
+> reconcile logic teams depend on; version XRDs deliberately (additive,
+> defaulted fields; never break a served version: the [ch.02](02-operator-development.md)
 > CRD-versioning discipline applies *identically*), test Compositions
 > (`crossplane composition render`, piped into `crossplane resource validate`,
 > in CI), pin every Provider
 > package, scope provider RBAC to exactly what the recipe emits, and roll
 > Composition changes progressively (a bad Composition is a fleet-wide blast
-> radius — the same care as a bad operator [ch.02](02-operator-development.md)
+> radius: the same care as a bad operator [ch.02](02-operator-development.md)
 > or a bad ApplicationSet [ch.06](06-multi-cluster-and-fleet.md)).
 
-> **In production: it is a product — measure adoption/DORA/cognitive load, and
+> **In production: it is a product; measure adoption/DORA/cognitive load, and
 > don't build what nobody asked for.** Track **adoption** (teams actually on
 > the golden path), **DORA** (deploy frequency, lead time, change-fail rate,
-> MTTR — does the road *improve* delivery?), and **cognitive load** (did the
+> MTTR: does the road *improve* delivery?), and **cognitive load** (did the
 > abstraction remove Kubernetes detail or add platform detail?). Start with the
 > **narrowest** path real teams requested; **buy** (a commercial IDP) or
 > **stay simple** (GitOps + a couple of golden-path templates, *no* full
-> Backstage) when that beats building — a Backstage portal is months to operate.
+> Backstage) when that beats building; a Backstage portal is months to operate.
 > A platform with no users is the most expensive way to add cognitive load.
 
-> **In production (managed — EKS/GKE/AKS):** providers ship platform building
+> **In production (managed, EKS/GKE/AKS):** providers ship platform building
 > blocks: **EKS Blueprints / GKE (Config Controller is hosted
 > Config Connector) / AKS + Azure Service Operator**, plus managed Argo/fleet
 > ([ch.06](06-multi-cluster-and-fleet.md)) and managed databases ([Part 08
@@ -1089,35 +1089,35 @@ Checklist:
 1. **What is the difference between Crossplane and a Terraform module that provisions the same RDS instance?**
    <details><summary>Show answer</summary>
 
-   Terraform is *imperative-from-plan*: you run `terraform apply` and the engine reconciles once. Crossplane is *continuous reconciliation* — the `Provider` controller watches the cloud resource and drifts it back if someone changes it via the console, like a Deployment controller for cloud infra. Crossplane also stores the desired state as Kubernetes objects, so RBAC, GitOps, and the same controller patterns apply uniformly. Terraform wins for bootstrapping the cluster (you need *something* to make the cluster before Crossplane can run). Crossplane wins for day-2 self-service inside the cluster.
+   Terraform is *imperative-from-plan*: you run `terraform apply` and the engine reconciles once. Crossplane is *continuous reconciliation*: the `Provider` controller watches the cloud resource and drifts it back if someone changes it via the console, like a Deployment controller for cloud infra. Crossplane also stores the desired state as Kubernetes objects, so RBAC, GitOps, and the same controller patterns apply uniformly. Terraform wins for bootstrapping the cluster (you need *something* to make the cluster before Crossplane can run). Crossplane wins for day-2 self-service inside the cluster.
 
    </details>
 
-2. **A developer needs an S3 bucket. The platform team built a `BookstoreTenant` XRD that creates a namespace + RBAC + Postgres + quota — but no S3 bucket. How does the developer get a bucket, and what's the trade-off in extending the XRD vs adding a separate `Bucket` claim?**
+2. **A developer needs an S3 bucket. The platform team built a `BookstoreTenant` XRD that creates a namespace + RBAC + Postgres + quota, but no S3 bucket. How does the developer get a bucket, and what's the trade-off in extending the XRD vs adding a separate `Bucket` claim?**
    <details><summary>Show answer</summary>
 
-   Two options: (a) **Extend the XRD** to include an optional `spec.buckets[]` field — Composition adds an S3 `Bucket` Composite Resource per declared bucket. Pros: single declarative tenant manifest. Cons: every change to the XRD requires versioned migration, more coupling. (b) **Add a separate XRD `BookstoreBucket`** — developers create both objects independently. Pros: smaller blast radius per change, easier to evolve. Cons: developers must compose them themselves. The platform-engineering discipline: extend the XRD when the resource is *always* needed; add a separate claim when it's optional. The Backstage scaffolder template can render both shapes from one developer-facing form.
+   Two options: (a) **Extend the XRD** to include an optional `spec.buckets[]` field. Composition adds an S3 `Bucket` Composite Resource per declared bucket. Pros: single declarative tenant manifest. Cons: every change to the XRD requires versioned migration, more coupling. (b) **Add a separate XRD `BookstoreBucket`**: developers create both objects independently. Pros: smaller blast radius per change, easier to evolve. Cons: developers must compose them themselves. The platform-engineering discipline: extend the XRD when the resource is *always* needed; add a separate claim when it's optional. The Backstage scaffolder template can render both shapes from one developer-facing form.
 
    </details>
 
 3. **The "platform as a product" framing means measuring adoption. What three metrics would you track?**
    <details><summary>Show answer</summary>
 
-   (1) **Adoption**: number of teams/services using the golden path vs going around it (e.g. `kubectl apply -f` vs Backstage scaffolder; `BookstoreTenant` count). (2) **DORA**: deployment frequency, lead time, change-failure rate, MTTR — does the platform make these better than self-managed teams? (3) **Cognitive load**: developer survey + support-ticket volume per service-team — is the platform reducing the burden of running Kubernetes, or has it just moved the burden? A platform that nobody adopts is failing regardless of how clever the architecture is.
+   (1) **Adoption**: number of teams/services using the golden path vs going around it (e.g. `kubectl apply -f` vs Backstage scaffolder; `BookstoreTenant` count). (2) **DORA**: deployment frequency, lead time, change-failure rate, MTTR: does the platform make these better than self-managed teams? (3) **Cognitive load**: developer survey + support-ticket volume per service-team: is the platform reducing the burden of running Kubernetes, or has it just moved the burden? A platform that nobody adopts is failing regardless of how clever the architecture is.
 
    </details>
 
 4. **Hands-on: write a Crossplane XRD `BookstoreTenant` with one field `spec.tier: free|premium`. Author a Composition that creates Namespace + ResourceQuota where `premium` gets 4 CPU and `free` gets 1 CPU. Apply two tenants, one of each tier. What does drift detection look like if you `kubectl edit` the ResourceQuota directly?**
    <details><summary>What you should see</summary>
 
-   Crossplane reconciles the ResourceQuota back to what the Composition declared — your `kubectl edit` change is reverted within seconds. The reconciler reads the XR's `spec.tier`, renders the desired ResourceQuota, and patches the live object back. This is "infrastructure has a controller now" — drift is rejected without a CI bot. The only way to change the quota is to change the tier (or the Composition logic), which is what the platform team intended.
+   Crossplane reconciles the ResourceQuota back to what the Composition declared; your `kubectl edit` change is reverted within seconds. The reconciler reads the XR's `spec.tier`, renders the desired ResourceQuota, and patches the live object back. This is "infrastructure has a controller now"; drift is rejected without a CI bot. The only way to change the quota is to change the tier (or the Composition logic), which is what the platform team intended.
 
    </details>
 
 5. **When is platform engineering the wrong choice for an organisation?**
    <details><summary>Show answer</summary>
 
-   When (a) the engineering org is small enough that one cluster + a shared README is cheaper than building and maintaining XRDs + Backstage; (b) the workloads are too heterogeneous for a golden path to be useful (every service is bespoke); (c) the platform team can't sustain investment — a half-built platform is worse than no platform because it adds an abstraction that breaks. The signal that platform engineering is *right*: multiple service teams asking for the same thing repeatedly (Postgres + bucket + namespace + RBAC), with enough scale that one-off provisioning is the constraint. Don't build a platform nobody asked for.
+   When (a) the engineering org is small enough that one cluster + a shared README is cheaper than building and maintaining XRDs + Backstage; (b) the workloads are too heterogeneous for a golden path to be useful (every service is bespoke); (c) the platform team can't sustain investment: a half-built platform is worse than no platform because it adds an abstraction that breaks. The signal that platform engineering is *right*: multiple service teams asking for the same thing repeatedly (Postgres + bucket + namespace + RBAC), with enough scale that one-off provisioning is the constraint. Don't build a platform nobody asked for.
 
    </details>
 
@@ -1137,14 +1137,14 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.11 — "Building Platform Services"
-  & ch.16 — "Platform Abstractions"**: the internal-platform thesis, the
-  build-vs-buy boundary, golden paths, and abstractions over raw Kubernetes —
+- **Rosso et al., _Production Kubernetes_, ch.11, "Building Platform Services"
+  & ch.16, "Platform Abstractions"**: the internal-platform thesis, the
+  build-vs-buy boundary, golden paths, and abstractions over raw Kubernetes:
   the backbone of this chapter (paired with ch.12 "Multitenancy" for the
   guardrail/isolation framing the paved road productises).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Controller* (ch.27) & *Operator*
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Controller* (ch.27) & *Operator*
   (ch.28)**: the reconcile-loop pattern Crossplane generalises into a
-  composition control plane — read here as "operational knowledge as a
+  composition control plane: read here as "operational knowledge as a
   *composable, self-service API*", the producer-side discipline from
   [ch.02](02-operator-development.md) scaled to the platform.
 - Official: Crossplane docs <https://docs.crossplane.io/> (Composite Resource

@@ -1,4 +1,4 @@
-# `kafka/` — Strimzi Kafka cluster + topics
+# `kafka/`: Strimzi Kafka cluster + topics
 
 Ch.13.05 introduces the event bus the rest of Phase 13b rides on. Strimzi
 is the Kubernetes operator for Kafka; KRaft mode (no ZooKeeper) is the
@@ -6,20 +6,20 @@ default on the 3.7.0 broker the cluster pins.
 
 ## Files
 
-- `cluster.yaml` — the `Kafka` CR (KRaft mode, listeners + cluster-level
+- `cluster.yaml`: the `Kafka` CR (KRaft mode, listeners + cluster-level
   config). With `strimzi.io/node-pools: enabled`, broker count + storage
   + resources are owned by the `KafkaNodePool`, not this file.
-- `nodepool.yaml` — the `KafkaNodePool` CR that declares 3 combined
+- `nodepool.yaml`: the `KafkaNodePool` CR that declares 3 combined
   (broker + controller) KRaft nodes with per-broker persistent-claim
   storage and a restricted-PSA-compatible Pod template.
-- `topics.yaml` — six KafkaTopic CRs that the Topic Operator reconciles
+- `topics.yaml`: six KafkaTopic CRs that the Topic Operator reconciles
   into real Kafka topics:
-  - `books.cdc` — Debezium Postgres CDC stream (ch.13.05).
-  - `orders.placed` — outbox-published order events (ch.13.06).
-  - `payments.completed` — Stripe webhook completions (ch.13.06).
-  - `payments.failed` — saga-compensation events (ch.13.06).
-  - `ml.predictions` — recommender prediction stream (ch.13.08).
-  - `ml.drift` — Alibi-Detect drift events (ch.13.08).
+  - `books.cdc`: Debezium Postgres CDC stream (ch.13.05).
+  - `orders.placed`: outbox-published order events (ch.13.06).
+  - `payments.completed`: Stripe webhook completions (ch.13.06).
+  - `payments.failed`: saga-compensation events (ch.13.06).
+  - `ml.predictions`: recommender prediction stream (ch.13.08).
+  - `ml.drift`: Alibi-Detect drift events (ch.13.08).
 
 ## Apply order
 
@@ -49,11 +49,11 @@ kubectl -n kafka-system get kafka,kafkanodepool,kafkatopic
 
 ## Cross-references
 
-- Ch.13.05 — uses `books.cdc` for Debezium Postgres -> Meilisearch.
-- Ch.13.06 — uses `orders.placed` + `payments.completed` for the outbox
+- Ch.13.05: uses `books.cdc` for Debezium Postgres -> Meilisearch.
+- Ch.13.06: uses `orders.placed` + `payments.completed` for the outbox
   + saga compensation.
-- Ch.13.08 — uses `ml.drift` for Alibi-Detect -> Argo Events retrain.
-- Ch.13.09 (Phase 13c) — wires per-topic Kafka metrics into Prometheus.
+- Ch.13.08: uses `ml.drift` for Alibi-Detect -> Argo Events retrain.
+- Ch.13.09 (Phase 13c): wires per-topic Kafka metrics into Prometheus.
 
 ## Why a separate Kafka cluster per region
 

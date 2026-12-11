@@ -1,10 +1,10 @@
-# 13.02 — Tenancy model and onboarding via Crossplane
+# 13.02: Tenancy model and onboarding via Crossplane
 
 > A bookstore owner is a tenant; onboarding a new tenant is a Crossplane
 > Composition apply.
 
 **Estimated time:** ~45 min read · half-day hands-on
-**Prerequisites:** [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md) — Crossplane XRD/Composition/Claim model · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) — namespace-as-tenant pattern this chapter productises · [Part 13 ch.01](01-bookstore-2-from-toy-to-platform.md) — v2 framing this chapter starts from
+**Prerequisites:** [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): Crossplane XRD/Composition/Claim model · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md): namespace-as-tenant pattern this chapter productises · [Part 13 ch.01](01-bookstore-2-from-toy-to-platform.md): v2 framing this chapter starts from
 **You'll know after this:** • compare the four tenancy shapes (namespace / cluster / vCluster / hybrid) on isolation + blast + cost · • author a Crossplane XRD + Composition that onboards a tenant in one apply · • design the per-tenant namespace bundle (RBAC + Quota + NetworkPolicy + PSA labels) · • wire tenant onboarding into a Backstage software template · • plan tenant offboarding without orphaning resources
 
 <!-- tags: bookstore-v2, multi-tenancy, crossplane, platform-engineering -->
@@ -27,10 +27,10 @@ There are four popular shapes for Kubernetes multi-tenancy:
 The Bookstore Platform v2 picks **namespace-per-tenant + per-tenant cloud
 resources**, because every tenant is the same shape (a customer running a
 bookstore on top of our platform) and the cost / blast-radius tradeoff is
-the one a real SaaS makes. The hard part is **not the namespace** — the v1
+the one a real SaaS makes. The hard part is **not the namespace**: the v1
 Bookstore showed in Part 08 ch.04 how to stamp a namespace with PSA + RBAC
 + Quota + NetPol. The hard part is **the cloud resources that have to land
-atomically with the namespace** — a per-tenant logical Postgres database, a
+atomically with the namespace**: a per-tenant logical Postgres database, a
 per-tenant S3 bucket for assets, an IRSA role + trust policy bound to the
 tenant's catalog ServiceAccount, an Argo Workflow scaffold, a Backstage
 catalog entry. They all need to exist; they all need to come up together;
@@ -45,7 +45,7 @@ API; Crossplane reconciles.
 > **In production:** This chapter and Part 11 ch.02 ("Operator
 > development") deliberately share the name `BookstoreTenant`. They are
 > two different artifacts solving the same surface in two different
-> shapes — the trade-off is laid out in *Mental model* below. Both
+> shapes: the trade-off is laid out in *Mental model* below. Both
 > approaches work; the platform v2 picks Composition because the work is
 > mostly "stamp these primitives", not "reconcile a custom state machine".
 
@@ -53,7 +53,7 @@ API; Crossplane reconciles.
 
 **A tenant is not a namespace; it is the *fan-out* of one developer-
 experience surface (one BookstoreTenant claim) into the full per-tenant
-stack — namespace + Kueue + Quota + LimitRange + NetworkPolicy +
+stack: namespace + Kueue + Quota + LimitRange + NetworkPolicy +
 **per-tenant Kyverno policy assignment** + per-tenant Postgres + S3 +
 IRSA + Argo Workflow scaffold + Backstage catalog entry. The Composition
 is the recipe; the claim is the input; Crossplane is the reconciler.**
@@ -61,9 +61,9 @@ is the recipe; the claim is the input; Crossplane is the reconciler.**
 - **Onboarding is one apply.** A new customer becomes a 15-line
   `BookstoreTenant` claim. Apply; a minute later the per-tenant stack
   exists. Delete; a minute later it is gone. No runbook. No ticket. No
-  "you also have to remember to add the NetworkPolicy" — the Composition
+  "you also have to remember to add the NetworkPolicy": the Composition
   is the only producer.
-- **Composition vs operator — the explicit trade.** Part 11 ch.02 shipped a
+- **Composition vs operator: the explicit trade.** Part 11 ch.02 shipped a
   Kubebuilder operator for the same surface. When does each win?
   - **Operator wins** when the reconciliation is **imperative**: when the
     business logic has steps (a saga across systems, a state machine with
@@ -74,15 +74,15 @@ is the recipe; the claim is the input; Crossplane is the reconciler.**
     creation + tenant database migration + Backstage catalog registration
     is a justifiable operator.
   - **Composition wins** when the desired state is a **composition of
-    pre-existing primitives** — the namespace, the Quota, the NetPol, the
+    pre-existing primitives**: the namespace, the Quota, the NetPol, the
     RBAC, the Kueue queue, the cloud DB CR, the cloud bucket CR. No
     state machine; just "these objects exist together, named per the
     tenant". The platform v2 picks Composition for onboarding because
     99 % of "create a tenant" is exactly that. If a future iteration adds
     real saga logic (cross-system rollback on partial failure), that
-    saga becomes an operator that *creates the BookstoreTenant claim* —
+    saga becomes an operator that *creates the BookstoreTenant claim*:
     composing both patterns rather than replacing one with the other.
-- **Cluster-scoped XR vs namespaced XR — the deliberate trade.** Part 11
+- **Cluster-scoped XR vs namespaced XR: the deliberate trade.** Part 11
   ch.10 used a `scope: Namespaced` XR for `BookstoreEnvironment`. The v2
   `BookstoreTenant` uses `scope: Cluster` and we are explicit about why:
   a namespaced XR cannot own a cluster-scoped Namespace via
@@ -112,7 +112,7 @@ is the recipe; the claim is the input; Crossplane is the reconciler.**
   platform team starts it. The Backstage install itself lives in 13.11.
 
 The trap to keep in view: **the BookstoreTenant API is the platform's
-public face**. Every field is a permanent commitment — once `tier:
+public face**. Every field is a permanent commitment: once `tier:
 [trial, standard, premium]` is shipped, you cannot remove `trial` without
 a CRD conversion webhook (Part 11 ch.02). Design it small. The XRD ships
 six spec fields total; add the seventh only when a real tenant asked for
@@ -147,7 +147,7 @@ not something these chapters deliver.
 
 ## Diagrams
 
-### Diagram A — Composition resolution chain (Mermaid)
+### Diagram A: Composition resolution chain (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -196,7 +196,7 @@ flowchart TB
     func -.-> note
 ```
 
-### Diagram B — tenant resource matrix (ASCII)
+### Diagram B: tenant resource matrix (ASCII)
 
 ```text
 RESOURCE                CLUSTER-SCOPED?   PER-TENANT?   RECONCILER             KIND-RUNNABLE?
@@ -248,7 +248,7 @@ The Crossplane install pattern + provider-kubernetes + function-patch-and-
 transform are taught in detail in
 [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md).
 This chapter does not repeat that material; it pins the versions and runs
-the install. Use the management cluster (us-east) — Crossplane runs there
+the install. Use the management cluster (us-east): Crossplane runs there
 and reconciles into all three regions via provider-kubernetes' `kubeconfig`
 ProviderConfigs (a configuration the chapter sketches but defers to 13.03
 for the multi-cluster fan-out).
@@ -669,7 +669,7 @@ The BookstoreTenant "system" is invalid: spec.tenantName: Invalid value: "system
 The captured run tested that rule on a stand-in CRD, because the XRD needs
 Crossplane and the lab does not install it. The XRD carries the same rule.
 
-### 4. Prove self-healing — delete a piece, watch it come back
+### 4. Prove self-healing: delete a piece, watch it come back
 
 The "operator pattern, generalised" lesson: each composed object is owned
 by Crossplane via a provider-kubernetes `Object` CR, and the provider
@@ -683,7 +683,7 @@ kubectl get networkpolicy -n bookstore-platform-acme-books
 # default-deny exists again — Crossplane recreated it.
 ```
 
-Same is true for the Quota, the RoleBinding, the LimitRange — the
+Same is true for the Quota, the RoleBinding, the LimitRange: the
 Composition is the only producer; drift heals automatically.
 
 ### 5. The Backstage scaffolder hook (Workflow Template; install lives in 13.11)
@@ -747,7 +747,7 @@ functions exist (function-kcl, function-go-templating) for cases where
 patch-and-transform's expressiveness is the bottleneck.
 
 **Function-patch-and-transform pipeline.** The input is a `Resources`
-spec — a list of base manifests + per-base `patches`. Each patch has a
+spec: a list of base manifests + per-base `patches`. Each patch has a
 `fromFieldPath` (read from the XR's spec) and a `toFieldPath` (write into
 the base manifest), optionally with a string-format `transforms` chain
 (`fmt: "bookstore-platform-%s"`). The output is the rendered list of
@@ -758,30 +758,30 @@ in-cluster objects, via provider-aws / -cnpg / etc. for cloud objects).
 cluster-scoped. Kubernetes garbage-collects objects via `ownerReferences`:
 delete the owner, GC removes the owned objects. But an `ownerReference`
 **cannot point from a cluster-scoped object to a namespaced parent** (and
-even namespaced -> cluster-scoped does not GC the cluster-scoped resource —
+even namespaced -> cluster-scoped does not GC the cluster-scoped resource:
 the cluster-scoped object survives). A namespaced XR therefore cannot own
 its created Namespace via `ownerReferences`; delete the XR and the
 Namespace persists. The Part 11 ch.10 `BookstoreEnvironment` (namespaced
 XR) hits this; Part 11 ch.02's operator hits the same shape ("the operator's
-finalizer doesn't delete the namespace by design" — documented honestly
+finalizer doesn't delete the namespace by design", documented honestly
 there). The v2 `BookstoreTenant` picks `scope: Cluster` so the XR is a
 cluster-scoped object and can own a Namespace via `ownerReferences`
 cleanly. (Alternative: namespaced XR + explicit finalizer that deletes the
 Namespace when the XR is being deleted. Equally valid; one more moving
 part.)
 
-**Per-tier ResourceQuota mapping — why one Composition vs three.** The
+**Per-tier ResourceQuota mapping: why one Composition vs three.** The
 shipped Composition hardcodes the `trial` quota defaults. Three approaches
 to per-tier quota differ:
 
-1. *One Composition with conditional patches* — function-patch-and-transform
+1. *One Composition with conditional patches*: function-patch-and-transform
    does not (cleanly) do "if spec.tier == standard, set requests.cpu=4".
    Possible with a transform pipeline; awkward.
-2. *Three Compositions, one per tier* — pick the matching Composition via
+2. *Three Compositions, one per tier*: pick the matching Composition via
    the `BookstoreTenant`'s `compositionRef.name` (`bookstore-tenant-trial`,
    `-standard`, `-premium`). Clean; the XRD's `compositionSelector` field
    matches.
-3. *One Composition + a richer function* — write a function-kcl or
+3. *One Composition + a richer function*: write a function-kcl or
    function-go-templating function that switches on tier. Most flexible;
    more moving parts.
 
@@ -804,14 +804,14 @@ is documented in Production notes.
 > data export". The audit log records the deletion sequence. Treat as a
 > compliance requirement, not a nice-to-have.
 
-> **In production:** **Importing an existing manual tenant** — when v2
+> **In production:** **Importing an existing manual tenant**: when v2
 > adopts a v1-shape tenant whose namespace was created by hand, the
 > Crossplane import flow applies. Create the `BookstoreTenant` claim with
 > the matching `tenantName`; before applying, annotate the existing
 > namespace with `crossplane.io/external-name: bookstore-platform-
 > <TENANT>` so Crossplane "adopts" the existing object instead of trying
 > to create a duplicate. The same applies to the Quota / NetPol /
-> RoleBinding — annotate the existing ones with their matching external-
+> RoleBinding: annotate the existing ones with their matching external-
 > names, then apply the XR. After reconciliation, drift is healed; the
 > manual objects are now managed.
 
@@ -880,7 +880,7 @@ kubectl get ns,resourcequota,networkpolicy,localqueue \
   -n bookstore-platform-acme-books
 ```
 
-Minimal skeleton — a BookstoreTenant claim:
+Minimal skeleton, a BookstoreTenant claim:
 
 ```yaml
 apiVersion: platform.bookstore.example.com/v1alpha1
@@ -909,7 +909,7 @@ Checklist (a tenant is correctly onboarded when all five are yes):
 - [ ] Deleting one of the composed objects by hand triggers a
       Crossplane re-create within ~60 s (drift heals).
 - [ ] Deleting the `BookstoreTenant` XR removes the namespace + every
-      composed object (no leak — verifies the `scope: Cluster`
+      composed object (no leak: verifies the `scope: Cluster`
       decision).
 
 ## Test your understanding
@@ -933,14 +933,14 @@ Checklist (a tenant is correctly onboarded when all five are yes):
 3. **A teammate hand-edits `ResourceQuota` for the `acme-books` tenant to bump CPU from 2 to 8. 60 seconds later it's back to 2. Why, and what's the right way to make that change?**
    <details><summary>Show answer</summary>
 
-   The ResourceQuota is *composed* by the `BookstoreTenant` Composition — Crossplane continuously reconciles it back to the declared state. Drift is fought, not allowed. The right path: bump the tenant's `spec.tier` (or `spec.cpu`) on the XR, commit to Git, Argo CD syncs, Crossplane re-renders the Composition, ResourceQuota changes. Drift-back is a *feature*: it prevents one-off cluster-admin edits from creating inconsistent tenant state. The XR is the source of truth; everything else is rendered.
+   The ResourceQuota is *composed* by the `BookstoreTenant` Composition; Crossplane continuously reconciles it back to the declared state. Drift is fought, not allowed. The right path: bump the tenant's `spec.tier` (or `spec.cpu`) on the XR, commit to Git, Argo CD syncs, Crossplane re-renders the Composition, ResourceQuota changes. Drift-back is a *feature*: it prevents one-off cluster-admin edits from creating inconsistent tenant state. The XR is the source of truth; everything else is rendered.
 
    </details>
 
 4. **You're offboarding tenant `acme-books`. What's the safe sequence to avoid orphaning resources or losing data?**
    <details><summary>Show answer</summary>
 
-   (1) **Export tenant data** — Postgres dump, Velero backup of the namespace, mlflow registry export. (2) **Verify retention** — DB snapshot stored off-cluster, data retention period communicated to the customer. (3) **Delete the BookstoreTenant XR** — Crossplane cascades the Composition's deletion in dependency order (apps → PVCs → namespace), with finalizers ensuring external resources (cloud DNS, S3 bucket via a Crossplane managed resource) are deleted first. (4) **Verify** — `kubectl get namespace bookstore-platform-acme-books` returns NotFound, cloud bucket is gone, OpenCost shows 0 spend tomorrow. The risk in offboarding is orphaned cloud resources; the finalizer + Composition delete-order is what makes this safe. See [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md).
+   (1) **Export tenant data**: Postgres dump, Velero backup of the namespace, mlflow registry export. (2) **Verify retention**: DB snapshot stored off-cluster, data retention period communicated to the customer. (3) **Delete the BookstoreTenant XR**: Crossplane cascades the Composition's deletion in dependency order (apps → PVCs → namespace), with finalizers ensuring external resources (cloud DNS, S3 bucket via a Crossplane managed resource) are deleted first. (4) **Verify**: `kubectl get namespace bookstore-platform-acme-books` returns NotFound, cloud bucket is gone, OpenCost shows 0 spend tomorrow. The risk in offboarding is orphaned cloud resources; the finalizer + Composition delete-order is what makes this safe. See [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md).
 
    </details>
 
@@ -973,10 +973,10 @@ Checklist (a tenant is correctly onboarded when all five are yes):
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.4 — "Multi-tenant
-  Clusters"** — the namespace-per-tenant + PSA + RBAC + Quota + NetPol
+- **Rosso et al., _Production Kubernetes_, ch.4: "Multi-tenant
+  Clusters"**: the namespace-per-tenant + PSA + RBAC + Quota + NetPol
   pattern this chapter expresses as a Crossplane Composition.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Operator* (ch.28)** — the
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Operator* (ch.28)**: the
   controller pattern Crossplane generalises; the Composition is the same
   reconciliation loop applied to "compose primitives" rather than "run
   custom code".

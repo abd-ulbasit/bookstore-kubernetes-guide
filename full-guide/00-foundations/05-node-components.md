@@ -1,11 +1,11 @@
-# 05 — Node components
+# 05: Node components
 
 > Inside the hands: how the kubelet turns a PodSpec into running containers via
 > the CRI and containerd, what the pause/sandbox container is for, what
 > kube-proxy does, and the full sequence of a Pod starting on a node.
 
 **Estimated time:** ~15 min read · (no hands-on)
-**Prerequisites:** [Part 00 ch.03](03-architecture-overview.md) — control plane vs. node plane · [Part 00 ch.04](04-control-plane-deep-dive.md) — what the control plane decided
+**Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): control plane vs. node plane · [Part 00 ch.04](04-control-plane-deep-dive.md): what the control plane decided
 **You'll know after this:** • explain what the kubelet does step-by-step when a Pod is bound to a node · • describe the CRI boundary and how containerd executes containers · • understand the role of the pause/sandbox container and shared namespaces · • describe what kube-proxy programs (iptables / nftables / eBPF) · • name the kubelet API and the runtime socket as attack surfaces, and the control for each · • read the full sequence of a Pod starting on a node and locate failures within it
 
 <!-- tags: foundations, node-plane, kubelet, cri, containerd, kube-proxy -->
@@ -14,7 +14,7 @@
 
 [Chapter 04](04-control-plane-deep-dive.md) showed the brain *deciding*. But a
 decision ("run this Pod on Node N") is inert until something on Node N *makes
-it real*. That something is the **node components** — and they are where the
+it real*. That something is the **node components**; and they are where the
 beginner-visible failures live: `ContainerCreating` that never finishes,
 `CrashLoopBackOff`, a probe killing a healthy app, "the Pod is Running but I
 can't reach it". Every one of those is a node-component behavior. To debug Pods
@@ -29,11 +29,11 @@ breadth→depth arc of Part 00 on the *data-plane* side.
 A worker node runs **one foreman and its specialist crews**. The **kubelet** is
 the foreman: it watches the control plane for the work assigned to *this*
 machine, and for each Pod it drives the crews to realize it and reports back
-what's actually true. It does not lay bricks itself — it directs:
+what's actually true. It does not lay bricks itself; it directs:
 
 - the **container runtime** (containerd) to pull images and run containers,
 - the **CNI plugin** to give the Pod a network identity,
-- and reads from the **CSI** plugins for storage —
+- and reads from the **CSI** plugins for storage:
 
 while **kube-proxy** runs alongside as a separate crew that programs the node's
 networking so Service virtual IPs reach the right Pods. The foreman owns the
@@ -77,7 +77,7 @@ teaches, and the body explains it.
         ▲ talks ONLY to the API server (never to etcd, never to the scheduler)
 ```
 
-## kubelet — PodSpec → containers
+## kubelet: PodSpec → containers
 
 The kubelet is the per-node agent and the *only* component that runs your
 containers. Its loop:
@@ -93,11 +93,11 @@ containers. Its loop:
    `CrashLoopBackOff`).
 4. **Mount volumes** (via CSI) before starting containers that need them.
 5. **Run probes** continuously:
-   - **startup** probe — gates the others until the app has booted (protects
+   - **startup** probe: gates the others until the app has booted (protects
      slow starters from being liveness-killed too early);
-   - **readiness** probe — controls whether the Pod receives traffic (its IP is
+   - **readiness** probe: controls whether the Pod receives traffic (its IP is
      in/out of Service EndpointSlices);
-   - **liveness** probe — if it fails, the kubelet **kills and restarts** the
+   - **liveness** probe: if it fails, the kubelet **kills and restarts** the
      container.
    (Probe semantics and tuning: [Part 01
    ch.02](../01-core-workloads/02-health-and-lifecycle.md).)
@@ -110,10 +110,10 @@ Two internals worth naming:
 - **PLEG (Pod Lifecycle Event Generator).** The kubelet doesn't busy-poll every
   container. PLEG periodically relists containers from the runtime, diffs
   against its cache, and emits lifecycle events that drive reconciliation. A
-  slow/overloaded runtime shows up as "**PLEG is not healthy**" in node events —
+  slow/overloaded runtime shows up as "**PLEG is not healthy**" in node events:
   a classic node-pressure symptom.
 - **The kubelet reconciles, like everything else.** It is level-triggered: it
-  drives actual container state toward the PodSpec, re-asserting on every sync —
+  drives actual container state toward the PodSpec, re-asserting on every sync:
   the same loop as the controllers, just realized in Linux instead of in etcd.
 
 ### The kubelet API on port 10250
@@ -146,12 +146,12 @@ Treat `nodes/proxy` as a permission to run commands on the node. RBAC is in
 ## CRI and containerd
 
 The kubelet does **not** know how to talk to containerd (or CRI-O, or any
-specific runtime) natively. It speaks the **CRI (Container Runtime Interface)**
-— a stable gRPC API with two services:
+specific runtime) natively. It speaks the **CRI (Container Runtime Interface)**,
+a stable gRPC API with two services:
 
-- **RuntimeService** — sandboxes and containers: `RunPodSandbox`,
+- **RuntimeService**, sandboxes and containers: `RunPodSandbox`,
   `CreateContainer`, `StartContainer`, `StopContainer`, `ExecSync`, status…
-- **ImageService** — images: `PullImage`, `ImageStatus`, `RemoveImage`…
+- **ImageService**, images: `PullImage`, `ImageStatus`, `RemoveImage`…
 
 This indirection is why Kubernetes is runtime-agnostic and why the Docker
 shim was removed in v1.24: any runtime implementing CRI works. The common
@@ -163,11 +163,11 @@ kubelet ──CRI(gRPC)──► containerd ──► containerd CRI plugin ─�
 ```
 
 containerd manages images (pull, unpack layers via a snapshotter into an
-overlay rootfs — exactly the layer model of
+overlay rootfs, exactly the layer model of
 [ch.02](02-containers-and-images.md)) and lifecycle, then delegates the actual
 OS-level container creation to a low-level runtime, **runc**, which performs the
 `clone()`/namespace/cgroup syscalls. (`gVisor`/`runsc` or Kata can substitute
-for `runc` when stronger isolation is required —
+for `runc` when stronger isolation is required:
 [Pod security](../05-security/02-pod-security.md).)
 
 ### The runtime socket is a root handle
@@ -217,18 +217,18 @@ are in [05.05](../05-security/05-kernel-isolation.md).
 ## The pause (sandbox) container
 
 A Pod is a *group of containers sharing one network and IPC namespace and a
-common lifecycle*. Linux has no native "pod" — Kubernetes builds it with an
+common lifecycle*. Linux has no native "pod"; Kubernetes builds it with an
 extra, invisible container per Pod: the **pause** (a.k.a. **sandbox** or
 "infra") container.
 
 - It is the **first** container created for a Pod. It does essentially nothing:
   it runs a tiny program that just sleeps and reaps zombies.
 - Its purpose is to **own the Pod's shared namespaces** (network, IPC; the Pod
-  gets one IP — the pause container's). App containers are then created to
+  gets one IP, the pause container's). App containers are then created to
   **join** the pause container's namespaces rather than create their own.
 - Because the namespaces belong to the long-lived pause container, an app
   container can **crash and be restarted without the Pod losing its IP or
-  network setup** — the sandbox persists across container restarts. This is
+  network setup**. The sandbox persists across container restarts. This is
   precisely why a `CrashLoopBackOff` Pod keeps the same IP, and why CNI is
   invoked once per Pod (at sandbox creation), not once per container.
 
@@ -238,9 +238,9 @@ container in the Pod shares its network and IPC namespaces, sidecars included.
 means for each baseline field, and this chapter does not repeat it.
 
 You'll see it as a `pause`/`sandbox` entry in `crictl pods` even though it never
-appears in your manifest — it's infrastructure the kubelet manages for you.
+appears in your manifest; it's infrastructure the kubelet manages for you.
 
-## kube-proxy — making Service IPs work
+## kube-proxy: making Service IPs work
 
 Pods are mortal and their IPs change; a **Service** is a stable virtual IP (and
 DNS name) in front of a changing set of Pod IPs ([Part 02
@@ -259,13 +259,13 @@ component that makes that virtual IP actually route:
   replacement).
 
 kube-proxy does **not** sit in the data path as a proxy process for normal
-ClusterIP traffic — it *configures the kernel* to do the forwarding. (DNS-based
+ClusterIP traffic: it *configures the kernel* to do the forwarding. (DNS-based
 discovery itself is **CoreDNS**, a separate add-on Pod; kube-proxy handles the
 virtual-IP plumbing.) Full model in [Part 02](../02-networking/02-services.md).
 
 ## Sequence: a Pod starting on a node
 
-This stitches the node components together — it is what happens *after* the
+This stitches the node components together: it is what happens *after* the
 scheduler binds your Pod (the tail end of the
 [ch.03 lifecycle](03-architecture-overview.md#lifecycle-from-kubectl-apply-to-a-running-pod)),
 and exactly what your `catalog` Pod does in
@@ -301,7 +301,7 @@ sequenceDiagram
 Read it as: **sandbox first (gets the IP), network second (CNI), images,
 then containers join the sandbox, then probes gate readiness, then status is
 reported and routing is wired.** Almost every "stuck Pod" maps to a specific
-arrow here — image pull failing, CNI not assigning an IP, a volume not
+arrow here: image pull failing, CNI not assigning an IP, a volume not
 mounting, readiness never passing.
 
 ## Hands-on with the Bookstore
@@ -477,14 +477,14 @@ the pause container's job, described above, but this output does not show it.
 - **The kubelet is authoritative for the node, not the control plane.** The
   control plane records *intent*; the kubelet decides *how* to realize it on
   this specific kernel and reports back *fact*. The control plane never touches
-  containers — it only ever reads/writes objects.
+  containers; it only ever reads/writes objects.
 - **One sandbox per Pod, joined by all its containers.** This is the literal
   implementation of "containers in a Pod share a network namespace and
-  localhost" — they share the pause container's namespaces. CNI runs **once
+  localhost": they share the pause container's namespaces. CNI runs **once
   per Pod** (at sandbox creation), which is why all containers in a Pod have
   the *same* IP and can reach each other on `localhost`.
 - **CRI/CNI/CSI are deliberate seams.** Runtime (CRI), networking (CNI), and
-  storage (CSI) are pluggable interfaces, not hardcoded — this is why the same
+  storage (CSI) are pluggable interfaces, not hardcoded; this is why the same
   PodSpec runs on kind, on EKS, or on bare metal with totally different
   plugins underneath. Portability is an architectural property of these seams.
 - **kube-proxy programs the kernel; it is not a per-packet proxy** for
@@ -496,7 +496,7 @@ the pause container's job, described above, but this output does not show it.
 
 > **In production:** size and protect the kubelet's node. The kubelet enforces
 > **eviction thresholds** (memory/disk/PID pressure) and will evict Pods to
-> save the node — set sane resource **requests/limits** so the right Pods are
+> save the node: set sane resource **requests/limits** so the right Pods are
 > protected ([resources & QoS](../01-core-workloads/03-resources-and-qos.md)).
 > "Node NotReady" / "PLEG is not healthy" almost always means disk or memory
 > pressure or a sick runtime.
@@ -513,7 +513,7 @@ the pause container's job, described above, but this output does not show it.
 > **In production:** the **pause container image** must be reachable (it has
 > its own registry source, often the cluster's configured sandbox image). In
 > air-gapped/private environments, failing to mirror the pause image breaks
-> *every* Pod with `RunPodSandbox` errors — a classic, baffling-until-you-know
+> *every* Pod with `RunPodSandbox` errors: a classic, baffling-until-you-know
 > outage.
 
 ## Quick Reference
@@ -567,28 +567,28 @@ Node checklist:
 1. **Why does every Pod include a `pause`/`sandbox` container you never declared, and what would break if the kubelet skipped creating it?**
    <details><summary>Show answer</summary>
 
-   The pause container owns the Pod's shared network and IPC namespaces — it gets the Pod IP and holds the namespaces so app containers can crash and restart without losing the IP or re-running CNI. Skipping it means each container would create its own network namespace, and the "Pod = group sharing localhost and one IP" abstraction would not exist (see §The pause container).
+   The pause container owns the Pod's shared network and IPC namespaces; it gets the Pod IP and holds the namespaces so app containers can crash and restart without losing the IP or re-running CNI. Skipping it means each container would create its own network namespace, and the "Pod = group sharing localhost and one IP" abstraction would not exist (see §The pause container).
 
    </details>
 
 2. **A node reports `PLEG is not healthy` and Pod statuses lag by minutes. What's PLEG, what's most likely wrong, and what's the first thing to check?**
    <details><summary>Show answer</summary>
 
-   PLEG (Pod Lifecycle Event Generator) is the kubelet loop that relists containers from the runtime and emits lifecycle events. A slow or overloaded runtime — often caused by disk pressure, memory pressure, or a sick containerd — shows up as "PLEG is not healthy". First check: node disk and memory pressure (`kubectl describe node`), then containerd health (`journalctl -u containerd`, `crictl pods` latency) (see §kubelet — PodSpec → containers, PLEG callout).
+   PLEG (Pod Lifecycle Event Generator) is the kubelet loop that relists containers from the runtime and emits lifecycle events. A slow or overloaded runtime, often caused by disk pressure, memory pressure, or a sick containerd, shows up as "PLEG is not healthy". First check: node disk and memory pressure (`kubectl describe node`), then containerd health (`journalctl -u containerd`, `crictl pods` latency) (see §kubelet: PodSpec → containers, PLEG callout).
 
    </details>
 
 3. **You add a Service that selects `app=catalog` but traffic to its ClusterIP returns connection refused. The Pod itself is `Running 1/1`. Which node component is responsible for making the ClusterIP route, and what does it watch to know about new endpoints?**
    <details><summary>Show answer</summary>
 
-   kube-proxy on each node programs iptables/nftables/eBPF rules from the EndpointSlices that the EndpointSlice controller maintains for each Service. If the Pod isn't yet in an EndpointSlice for the Service, kube-proxy has nothing to route to. Check `kubectl get endpointslices -l kubernetes.io/service-name=<svc>` — if empty, the Service selector likely doesn't match the Pod's labels (see §kube-proxy — making Service IPs work).
+   kube-proxy on each node programs iptables/nftables/eBPF rules from the EndpointSlices that the EndpointSlice controller maintains for each Service. If the Pod isn't yet in an EndpointSlice for the Service, kube-proxy has nothing to route to. Check `kubectl get endpointslices -l kubernetes.io/service-name=<svc>`: if empty, the Service selector likely doesn't match the Pod's labels (see §kube-proxy: making Service IPs work).
 
    </details>
 
 4. **A Pod is stuck `ContainerCreating` for several minutes with no obvious image-pull failure. Using only the node-side sequence diagram in this chapter, list three concrete arrows where it could be stuck and the symptom each produces.**
    <details><summary>Show answer</summary>
 
-   (a) `CSI: attach & mount` — volume not attaching shows `FailedAttachVolume` / `FailedMount` events. (b) `CNI: ADD` — CNI couldn't assign an IP, events mention "failed to set up sandbox container" or "failed to allocate IP". (c) `PullImage` — registry reachability/auth, surfaces as `ErrImagePull` / `ImagePullBackOff`. `kubectl describe pod` events name the failing step (see §Sequence: a Pod starting on a node).
+   (a) `CSI: attach & mount`: volume not attaching shows `FailedAttachVolume` / `FailedMount` events. (b) `CNI: ADD`: CNI couldn't assign an IP, events mention "failed to set up sandbox container" or "failed to allocate IP". (c) `PullImage`: registry reachability/auth, surfaces as `ErrImagePull` / `ImagePullBackOff`. `kubectl describe pod` events name the failing step (see §Sequence: a Pod starting on a node).
 
    </details>
 
@@ -608,9 +608,9 @@ Node checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.2 & ch.3** — containers and the node
+- **Lukša, _Kubernetes in Action_ 2e, ch.2 & ch.3**: containers and the node
   agent: how the kubelet realizes Pods and the runtime/namespace mechanics.
-- **Rosso et al., _Production Kubernetes_, ch.3 — "Container Runtime"** — CRI,
+- **Rosso et al., _Production Kubernetes_, ch.3, "Container Runtime"**: CRI,
   containerd, and runtime concerns from an operator's perspective.
 - Official:
   <https://kubernetes.io/docs/concepts/architecture/#node-components>

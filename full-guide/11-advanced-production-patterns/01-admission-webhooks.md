@@ -1,10 +1,10 @@
-# 01 — Admission webhooks
+# 01: Admission webhooks
 
 > The admission pipeline at the level *below* Kyverno/Gatekeeper: the fixed
 > order (authN → authZ → **mutating webhooks** → object-schema validation →
 > **validating webhooks** → persist) from [Part 00
 > ch.04](../00-foundations/04-control-plane-deep-dive.md), and how to *build*
-> the webhook server those policy engines are themselves built on — a real Go
+> the webhook server those policy engines are themselves built on: a real Go
 > `MutatingWebhookConfiguration` (inject the recommended `app.kubernetes.io/*`
 > label + a default restricted `securityContext`) **and**
 > `ValidatingWebhookConfiguration` (reject non-`restricted` Pods in the
@@ -17,7 +17,7 @@
 > own-namespace **deadlock footgun**); and the in-tree
 > **ValidatingAdmissionPolicy + CEL** (v1.30 GA), with its mutating sibling
 > **MutatingAdmissionPolicy** (stable since v1.36), as the webhook-less modern
-> alternative — applied by shipping a real distroless webhook server in
+> alternative, applied by shipping a real distroless webhook server in
 > [`examples/bookstore/operator/`](../examples/bookstore/operator/README.md).
 
 **Tier A (kind).** The hands-on runs on a kind cluster that you own. Run it
@@ -26,7 +26,7 @@ a lab cluster with a different name; the transcript header records the names
 it used.
 
 **Estimated time:** ~60 min read · ~120 min hands-on
-**Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md) — admission pipeline order this chapter writes into · [Part 05 ch.02](../05-security/02-pod-security.md) — PSA-restricted baseline the webhook reinforces · [Part 05 ch.03](../05-security/03-supply-chain.md) — Kyverno layer this chapter sits below
+**Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): admission pipeline order this chapter writes into · [Part 05 ch.02](../05-security/02-pod-security.md): PSA-restricted baseline the webhook reinforces · [Part 05 ch.03](../05-security/03-supply-chain.md): Kyverno layer this chapter sits below
 **You'll know after this:** • describe the admission pipeline order (mutating → schema → validating → persist) · • author a MutatingWebhookConfiguration that injects PSA-restricted defaults · • configure failurePolicy / sideEffects / matchConditions / namespaceSelector safely · • avoid the own-namespace deadlock footgun in webhook scoping · • choose between webhooks and ValidatingAdmissionPolicy + CEL
 
 <!-- tags: security, platform-engineering, psa-restricted, day-2 -->
@@ -36,11 +36,11 @@ it used.
 [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md)
 teaches **Kyverno** and the Audit-to-Enforce lifecycle; [Part 05
 ch.02](../05-security/02-pod-security.md) leaned on **Pod Security Admission**.
-Both are *admission controllers* — they intercept a request at the API server
+Both are *admission controllers*; they intercept a request at the API server
 *before* it reaches etcd and either mutate it or say no. The guide used them as
 black boxes ("write a policy, it gets enforced"). This chapter opens the box:
-**Kyverno, Gatekeeper, and PSA are all consumers of one extension point — the
-admission webhook — and sometimes you need to build that primitive yourself.**
+**Kyverno, Gatekeeper, and PSA are all consumers of one extension point: the
+admission webhook; and sometimes you need to build that primitive yourself.**
 
 You reach for a hand-written webhook (or its in-tree successors,
 ValidatingAdmissionPolicy and, since v1.36, MutatingAdmissionPolicy) when:
@@ -48,19 +48,19 @@ ValidatingAdmissionPolicy and, since v1.36, MutatingAdmissionPolicy) when:
 1. **The rule is real code, not a policy expression.** "Default a Pod's
    `securityContext` from a per-team profile looked up in a ConfigMap", "inject
    a sidecar only when an annotation and a namespace label both hold", "call an
-   external inventory before admitting an image" — logic a declarative policy
+   external inventory before admitting an image", logic a declarative policy
    language cannot cleanly express. (A service mesh's sidecar injector, the
    Istio/Linkerd one, *is* exactly a mutating webhook.)
 2. **You are already shipping a controller.** [ch.02](02-operator-development.md)
    builds the `BookstoreTenant` operator; its **conversion webhook** is an
    admission-adjacent webhook served by the *same* binary. Once you run a
    controller-runtime manager, adding a defaulting/validating webhook is one
-   more registration — the natural place project-specific invariants live.
+   more registration: the natural place project-specific invariants live.
 3. **You must enforce a project rule the platform's policy engine doesn't.**
    The Bookstore's `bookstore` namespace is PSA-`restricted`
    ([Part 05 ch.02](../05-security/02-pod-security.md)). PSA is the *floor*;
    this chapter adds an *app-layer* validating webhook that re-checks
-   restricted-compliance and rejects with a project-specific message — defense
+   restricted-compliance and rejects with a project-specific message: defense
    in depth, and a concrete vehicle for every webhook footgun.
 
 Crucially this is **lower-level** than [Part 05
@@ -68,7 +68,7 @@ ch.07](../05-security/07-admission-control-and-policy-as-code.md), not a
 contradiction of it: Kyverno
 *registers a `ValidatingWebhookConfiguration` for itself* and runs its policy
 engine behind it. Most teams should use Kyverno/Gatekeeper/VAP and never write
-this code. You learn it so the policy layer is no longer magic — and so you can
+this code. You learn it so the policy layer is no longer magic; and so you can
 build the cases it can't. The reference is *Production Kubernetes* ch.8
 (Admission Control) and *Kubernetes Patterns* (Access Control / Secure
 Configuration).
@@ -91,20 +91,20 @@ may only judge.**
   validation, and a validating webhook always sees the final, mutated,
   schema-checked object.
 - **The contract is `AdmissionReview` in, `AdmissionReview` out.** Allow:
-  `{allowed: true}`. Deny: `{allowed: false, status: {message: "..."}}` — that
+  `{allowed: true}`. Deny: `{allowed: false, status: {message: "..."}}`, that
   message is what the user sees. Mutate: `{allowed: true, patch: <base64
   JSONPatch>, patchType: JSONPatch}`. controller-runtime's generic
   `admission.Defaulter[T]`/`admission.Validator[T]` hide the wire format: you
   mutate a typed Go object or return an `error`.
 - **`failurePolicy` is the single most consequential setting.** It decides what
   happens when the webhook is **unreachable/timeout/erroring**: `Fail` =
-  *fail-closed* (reject the request — safe for security enforcement, but a
-  broken webhook is now an **outage**); `Ignore` = *fail-open* (admit anyway —
+  *fail-closed* (reject the request, safe for security enforcement, but a
+  broken webhook is now an **outage**); `Ignore` = *fail-open* (admit anyway,
   safe for convenience defaulting, but the rule silently stops applying). There
   is no third option; you choose which failure you can tolerate **per webhook**.
 - **`sideEffects` and idempotency are correctness, not nicety.** A webhook
   should be a **pure function of the request** with `sideEffects: None` (so the
-  apiserver may call it during a dry-run safely). It must be **idempotent** —
+  apiserver may call it during a dry-run safely). It must be **idempotent**:
   the apiserver can call a mutating webhook **more than once** (a later
   webhook mutates the object → `reinvocationPolicy: IfNeeded` re-invokes
   yours). "Set the label if absent" is idempotent; "append the label" is a bug
@@ -117,7 +117,7 @@ may only judge.**
   back. **Always exclude `kube-system` and the webhook's own namespace.**
 - **VAP is the webhook-less alternative.** `ValidatingAdmissionPolicy` +
   `ValidatingAdmissionPolicyBinding` (CEL, **in-tree, GA in v1.30**) run
-  validation *inside the apiserver* — no server to run, no TLS, no
+  validation *inside the apiserver*: no server to run, no TLS, no
   `failurePolicy`-as-outage, no network hop. It cannot mutate and CEL is not
   general code, but for "deny if <EXPRESSION>" it is now the **default
   choice**. For CEL-expressible mutation, use its sibling
@@ -127,7 +127,7 @@ may only judge.**
 
 The trap to keep in view: **a webhook is privileged, on the hot path of every
 matching API write, and a new failure domain for the control plane.** "Just add
-a webhook" is rarely just — `failurePolicy: Fail` + a too-broad scope is the
+a webhook" is rarely just: `failurePolicy: Fail` + a too-broad scope is the
 classic way to take down a cluster. Build the narrowest webhook that does the
 job, or use VAP/Kyverno and avoid running the server at all.
 
@@ -148,7 +148,7 @@ it.
 
 ## Diagrams
 
-### Diagram A — the admission pipeline: where mutate, validate, and VAP sit (Mermaid)
+### Diagram A, the admission pipeline: where mutate, validate, and VAP sit (Mermaid)
 
 ```mermaid
 sequenceDiagram
@@ -178,7 +178,7 @@ sequenceDiagram
     end
 ```
 
-### Diagram B — webhook vs ValidatingAdmissionPolicy: which to use (ASCII)
+### Diagram B: webhook vs ValidatingAdmissionPolicy: which to use (ASCII)
 
 ```
  ADMISSION ENFORCEMENT — pick the lowest-power tool that fits ──────────────
@@ -222,11 +222,11 @@ sequenceDiagram
 
 **Assumed working directory: the guide repo root (`full-guide/`).** This
 chapter adds the **new** [`examples/bookstore/operator/`](../examples/bookstore/operator/README.md)
-tree (shared with [ch.02](02-operator-development.md)/[ch.03](03-api-priority-and-fairness.md))
-— the webhook server is `internal/webhook/v1/pod_webhook.go`, its
+tree (shared with [ch.02](02-operator-development.md)/[ch.03](03-api-priority-and-fairness.md));
+the webhook server is `internal/webhook/v1/pod_webhook.go`, its
 configurations `config/webhook/manifests.yaml`, its TLS in `config/certmanager/`.
 It does **not** modify any canonical Bookstore manifest, Helm chart, Kustomize
-overlay, or other `examples/bookstore/**` file — it is purely additive (the
+overlay, or other `examples/bookstore/**` file; it is purely additive (the
 same discipline as the Gateway-vs-Ingress and CloudNativePG precedents).
 
 We will: (0) build and vet the server; (1) read the two webhook configs and
@@ -266,7 +266,7 @@ deprecated aliases for the `runtime.Object` forms of these interfaces.
   per-container `allowPrivilegeEscalation: false`, `drop: ["ALL"]`) with a
   precise message; `ValidateDelete` allows. It never mutates.
 
-### 1. Read the two configurations — and the deadlock-avoidance scoping
+### 1. Read the two configurations, and the deadlock-avoidance scoping
 
 [`config/webhook/manifests.yaml`](../examples/bookstore/operator/config/webhook/manifests.yaml)
 holds the `MutatingWebhookConfiguration` and `ValidatingWebhookConfiguration`.
@@ -281,14 +281,14 @@ kubectl apply --dry-run=client -f examples/bookstore/operator/config/webhook/man
 
 That dry-run is **clean**: `Mutating`/`ValidatingWebhookConfiguration` and
 `Service` are built-in `admissionregistration.k8s.io/v1` / `v1` kinds, valid on
-any v1.30+ cluster. What it does **not** prove is that the webhook *works* —
+any v1.30+ cluster. What it does **not** prove is that the webhook *works*:
 that needs the operator Pod + the Service + a serving cert (step 3). The file
 header documents this **webhook-intrinsic** behaviour explicitly (the same
 class of note as the guide's CRD-backed `raw-manifests/51-`/`70-`,
 `operators/cnpg-`, `cloud/karpenter-` files): the *objects* are schema-correct;
 the *webhook* is "not present" until its backend exists, and with the
 configured `failurePolicy` an unreachable validating webhook (`Fail`) rejects
-matching `bookstore` Pods while the mutating one (`Ignore`) is skipped — taught,
+matching `bookstore` Pods while the mutating one (`Ignore`) is skipped, taught,
 not hidden.
 
 The settings, and **why each is exactly this**:
@@ -300,7 +300,7 @@ The settings, and **why each is exactly this**:
 | `reinvocationPolicy` | `IfNeeded` | n/a | If a *later* mutating webhook changes the Pod, re-run this one so the default still holds. Demands idempotency. |
 | `timeoutSeconds` | `5` | `5` | A webhook on the hot path must be fast; a long timeout turns latency into apiserver latency for *every* matching write. |
 | `namespaceSelector` | **only** `bookstore` | **only** `bookstore` | **The deadlock footgun:** the webhook must not gate Pods in its own namespace or kube-system, or a webhook outage is unrecoverable. Both selectors name only the app namespace, so neither reaches kube-system or the operator's own namespace. |
-| `matchConditions` (CEL) | — | skip Pods labelled `webhook-exempt` | A v1.30-GA cheap, expression-level pre-filter *after* selectors — shrinks blast radius and latency without code. |
+| `matchConditions` (CEL) | n/a | skip Pods labelled `webhook-exempt` | A v1.30-GA cheap, expression-level pre-filter *after* selectors: shrinks blast radius and latency without code. |
 | `admissionReviewVersions` | `["v1"]` | `["v1"]` | Pin the wire version; `v1` is the only non-deprecated one. |
 | `clientConfig.service` + `caBundle` | the in-cluster Service | same | The apiserver reaches the webhook via a Service; cert-manager injects the matching `caBundle` (next step). |
 
@@ -318,7 +318,7 @@ and only to the namespaces it names.
 > **What is and isn't locally reproducible.** The Go server, `go vet`,
 > `docker build`, and every manifest dry-run run **anywhere with no cluster**.
 > Seeing the webhook *fire* needs a kind cluster + cert-manager + the operator
-> deployed (below) — fully reproducible locally, just not zero-setup. Webhook
+> deployed (below); fully reproducible locally, just not zero-setup. Webhook
 > TLS is **mandatory** (the apiserver only calls HTTPS endpoints whose cert
 > chains to the configured `caBundle`); there is no insecure mode. This is the
 > same honesty stance as the guide's other "needs a cluster" hands-on.
@@ -328,7 +328,7 @@ The apiserver must trust the webhook's serving certificate.
 declares a self-signed cert-manager `Issuer` + a `Certificate` whose Secret the
 manager mounts; the `cert-manager.io/inject-ca-from` annotation on the webhook
 configs makes cert-manager stamp the matching `caBundle` in and **auto-rotate**
-it. Install cert-manager via its **pinned Helm chart** — per this guide's rule,
+it. Install cert-manager via its **pinned Helm chart**, per this guide's rule,
 **never** a `releases/latest/download/<PINNED-FILE>.yaml` URL (it 404s when a
 new release ships; same precedent as Kyverno/KEDA/CNPG installs):
 
@@ -372,7 +372,7 @@ kubectl -n cert-manager rollout status deploy/cert-manager-webhook
 > config's `clientConfig.caBundle` (replacing the
 > `cert-manager.io/inject-ca-from` annotation). It works identically but you
 > own **rotation** by hand (an expired `caBundle` makes a `Fail` webhook reject
-> everything — a classic outage). cert-manager exists precisely to remove that
+> everything: a classic outage). cert-manager exists precisely to remove that
 > operational footgun, which is why it is the default path here.
 
 ### 3. Deploy the operator and watch both webhooks act
@@ -388,8 +388,8 @@ with no operator behind it.
 (CRD + RBAC + the restricted-compliant manager Deployment + the webhook configs
 + the Certificate) into the operator's **own** namespace
 `bookstore-operator-system` (the manager Pod is itself fully
-restricted-compliant — `runAsNonRoot`, UID 65532, `drop: ["ALL"]`, seccomp
-`RuntimeDefault`, read-only root FS — the same hardening it imposes on others;
+restricted-compliant: `runAsNonRoot`, UID 65532, `drop: ["ALL"]`, seccomp
+`RuntimeDefault`, read-only root FS; the same hardening it imposes on others;
 [ch.02](02-operator-development.md) covers the operator side in depth):
 
 ```sh
@@ -924,7 +924,7 @@ kind delete cluster --name bookstore
   validation, *then* all validating webhooks **in parallel** (any single deny
   rejects). Mutating webhooks have no guaranteed order *unless* you sequence
   them; `reinvocationPolicy: IfNeeded` re-invokes a mutating webhook if a later
-  one changed the object — which is *why* a mutating webhook **must** be
+  one changed the object, which is *why* a mutating webhook **must** be
   idempotent (`set-if-absent`, never `append`). PSA and
   `ValidatingAdmissionPolicy` run in the validating phase, in process, and
   before any validating webhook is called. In the apiserver's ordered plugin
@@ -935,7 +935,7 @@ kind delete cluster --name bookstore
   webhook over TLS whose server cert verifies against the
   `clientConfig.caBundle` in the configuration. cert-manager issues the serving
   cert *and* (via `inject-ca-from`) writes the CA into the configs and rotates
-  both before expiry. An expired/missing `caBundle` makes every call fail —
+  both before expiry. An expired/missing `caBundle` makes every call fail:
   which, for a `failurePolicy: Fail` webhook, is a cluster-wide write outage
   for the matched resources. This is the operational reason the chapter
   mandates cert-manager (or a *disciplined* manual rotation).
@@ -945,31 +945,31 @@ kind delete cluster --name bookstore
   webhook's own namespace keeps the *recovery path* (rescheduling the webhook
   Pod, core controllers) working even while the webhook is broken. CEL
   `matchConditions` (v1.30 GA) cut scope further *and* cheaply, evaluated in the
-  apiserver after selectors and before the network call — so an exempt Pod
+  apiserver after selectors and before the network call; so an exempt Pod
   never even costs a round-trip. A `Fail` webhook with no exclusions is the
   canonical self-DoS.
 - **VAP is the webhook executed inside the apiserver.** `ValidatingAdmission
   Policy` compiles CEL once and evaluates it in-process during validating
-  admission — no Pod, no TLS, no network, and a `failurePolicy` whose failure
+  admission: no Pod, no TLS, no network, and a `failurePolicy` whose failure
   mode is a compile/type error surfaced at bind time, not a remote outage.
   `validationActions` (`Deny`/`Warn`/`Audit`) give the **Audit→Enforce
   lifecycle** ([Part 05 ch.03](../05-security/03-supply-chain.md)) with zero
   add-ons. It is strictly *less powerful* (no mutation, CEL is sandboxed,
-  expression-only) — which is exactly why, when it suffices, it is also
+  expression-only), which is exactly why, when it suffices, it is also
   strictly *safer* and the right default.
 - **This is what Kyverno/Gatekeeper *are*.** Both install a
   `ValidatingWebhookConfiguration` (Kyverno also a mutating one) pointing at
   their own controller, which evaluates your YAML/Rego per request. They add
   policy-as-data, reporting, and fleet management *on top of* the exact
-  primitive this chapter builds — and increasingly delegate the simple cases to
+  primitive this chapter builds; and increasingly delegate the simple cases to
   VAP. Knowing the primitive is what lets you reason about *their* failure
   modes (their webhook's `failurePolicy`, their selectors, their own
-  namespace's exclusion) — the same footguns, one layer down.
+  namespace's exclusion); the same footguns, one layer down.
 
 ## Production notes
 
 > **In production: prefer ValidatingAdmissionPolicy, then Kyverno/Gatekeeper,
-> then a hand-written webhook — in that order.** Reach for a webhook only when
+> then a hand-written webhook, in that order.** Reach for a webhook only when
 > you must run logic CEL can't; CEL-expressible mutation now belongs in
 > **MutatingAdmissionPolicy** (stable since v1.36), the same way pure deny
 > belongs in VAP. Every webhook you run is a new control-plane failure domain
@@ -977,9 +977,9 @@ kind delete cluster --name bookstore
 > and the `failurePolicy`-as-outage entirely for the common "deny if X" case.
 > Fewer webhooks is more uptime.
 
-> **In production (managed — EKS/GKE/AKS):** the provider runs the apiserver,
+> **In production (managed: EKS/GKE/AKS):** the provider runs the apiserver,
 > so a `Fail` webhook that the provider's *managed add-on* controllers trip
-> over can block cluster operations you don't control — scope webhooks off
+> over can block cluster operations you don't control; scope webhooks off
 > provider/system namespaces and test against managed add-ons. Some platforms
 > ship their own admission policy; layer yours deliberately and prefer VAP,
 > which the managed apiserver runs for you with no add-on to operate.
@@ -1041,12 +1041,12 @@ Checklist:
       express; Kyverno/Gatekeeper for policy-as-data at fleet scale
 - [ ] `sideEffects: None`; mutating webhook **idempotent** (set-if-absent);
       small `timeoutSeconds`; `admissionReviewVersions: ["v1"]`
-- [ ] `failurePolicy`: `Ignore` for defaulting, `Fail` for enforcement —
+- [ ] `failurePolicy`: `Ignore` for defaulting, `Fail` for enforcement:
       **rolled out Ignore → observe → Fail**, never straight to `Fail`
 - [ ] `namespaceSelector` **excludes `kube-system` + the webhook's own
       namespace** (+ an exempt escape label + CEL `matchConditions`)
 - [ ] Serving cert + `caBundle` via **cert-manager** (`inject-ca-from`,
-      auto-rotation) — or a *disciplined* manual rotation
+      auto-rotation), or a *disciplined* manual rotation
 - [ ] Webhook server **HA** (≥2 replicas + PDB), minimal/distroless image,
       restricted-compliant, in its **own** namespace
 - [ ] Mutate-before-validate understood; validating webhook sees the final
@@ -1059,7 +1059,7 @@ Checklist:
 1. **Why does the admission pipeline run mutating webhooks before validating webhooks, and why does that ordering matter?**
    <details><summary>Show answer</summary>
 
-   Mutating webhooks transform the object (inject sidecars, set defaults, add labels) before the schema validator sees it; validating webhooks reject or accept the *final* object. If validation ran first, mutators could "fix" objects that should have been rejected, undermining policy. The ordering also means a validating webhook can assume the object has been through every mutating webhook — useful for "verify that label X was injected" rules. Within each phase, webhooks fire in unspecified order, so they must be commutative or use `reinvocationPolicy: IfNeeded` to converge.
+   Mutating webhooks transform the object (inject sidecars, set defaults, add labels) before the schema validator sees it; validating webhooks reject or accept the *final* object. If validation ran first, mutators could "fix" objects that should have been rejected, undermining policy. The ordering also means a validating webhook can assume the object has been through every mutating webhook: useful for "verify that label X was injected" rules. Within each phase, webhooks fire in unspecified order, so they must be commutative or use `reinvocationPolicy: IfNeeded` to converge.
 
    </details>
 
@@ -1073,7 +1073,7 @@ Checklist:
 3. **A teammate writes a mutating webhook that adds a default `securityContext.runAsNonRoot: true`. Two weeks later, the cluster runs slowly and `apiserver_admission_webhook_admission_duration_seconds` shows the webhook adding 300ms per Pod create. What's the likely cause and the fix?**
    <details><summary>Show answer</summary>
 
-   The webhook is probably (a) making a network call out of process (DNS lookup, external API) per request, (b) running expensive logic in Go (regex compile, full reflection of the Pod), or (c) deployed as a single replica on a far-away node and adding network latency. Fixes: precompile regex in `init()`, cache lookups, scope the webhook with `objectSelector`/`namespaceSelector` so it only fires for the workloads that need it, set `timeoutSeconds: 5` to bound the worst case, and use `matchConditions` CEL to short-circuit. Webhooks are on the apiserver write path — every millisecond counts.
+   The webhook is probably (a) making a network call out of process (DNS lookup, external API) per request, (b) running expensive logic in Go (regex compile, full reflection of the Pod), or (c) deployed as a single replica on a far-away node and adding network latency. Fixes: precompile regex in `init()`, cache lookups, scope the webhook with `objectSelector`/`namespaceSelector` so it only fires for the workloads that need it, set `timeoutSeconds: 5` to bound the worst case, and use `matchConditions` CEL to short-circuit. Webhooks are on the apiserver write path; every millisecond counts.
 
    </details>
 
@@ -1094,11 +1094,11 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.8 — "Admission Control"**: the
-  admission phase as a production control surface — mutating vs validating,
+- **Rosso et al., _Production Kubernetes_, ch.8: "Admission Control"**: the
+  admission phase as a production control surface: mutating vs validating,
   webhook design, `failurePolicy`/scope trade-offs, and the operational risk
   of putting code on the API write path (the backbone of this chapter).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Secure Configuration* (ch.25)
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Secure Configuration* (ch.25)
   and *Access Control* (ch.26)**: enforcing configuration/security invariants
   at admission as a pattern, and where webhook-based enforcement fits relative
   to RBAC and policy engines.

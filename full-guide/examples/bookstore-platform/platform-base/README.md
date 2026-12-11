@@ -1,4 +1,4 @@
-# `platform-base/` — the cluster-wide foundation
+# `platform-base/`: the cluster-wide foundation
 
 Cluster-scoped objects that every region applies before any tenant or
 application workload lands. Argo CD syncs the root ApplicationSet
@@ -12,7 +12,7 @@ application workload lands. Argo CD syncs the root ApplicationSet
 | `02-priorityclasses.yaml` | `PriorityClass` × 7 | Platform priority ladder (data > edge > critical > async > ml-serving > batch > ml-batch). |
 | `03-kueue-clusterqueue.yaml` | `ClusterQueue`, `ResourceFlavor` | Cluster-wide Kueue fairness envelope for ML training (Part 12 ch.03 deepened in 13.08). |
 
-## Per-tenant namespaces — NOT here
+## Per-tenant namespaces: NOT here
 
 `bookstore-platform-<TENANT>` namespaces are created by the Crossplane
 Composition in `../crossplane/composition-bookstoretenant.yaml`, not by this

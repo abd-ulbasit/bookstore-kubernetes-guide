@@ -1,15 +1,15 @@
-# `search/` — Meilisearch + Debezium CDC
+# `search/`: Meilisearch + Debezium CDC
 
 The v2 search story (ch.13.05). Postgres -> Debezium -> Kafka -> Meilisearch.
 Per-tenant index isolation. Regional (one Meilisearch per region; no cross-
-region replication — each region's CDC feeds its local engine).
+region replication: each region's CDC feeds its local engine).
 
 ## Files
 
-- `meilisearch.yaml` — StatefulSet + headless Service + PVC + non-root
+- `meilisearch.yaml`: StatefulSet + headless Service + PVC + non-root
   PodSpec (restricted-PSA-compatible) + a placeholder master-key Secret
   (REPLACE via ESO + Vault).
-- `debezium-connector.yaml` — Strimzi `KafkaConnect` cluster (1 worker;
+- `debezium-connector.yaml`: Strimzi `KafkaConnect` cluster (1 worker;
   Debezium plugin + Camel HTTP sink baked in via Strimzi build) +
   two `KafkaConnector` instances: Postgres -> `books.cdc` source and
   `books.cdc` -> Meilisearch sink.
@@ -48,10 +48,10 @@ Phase 13b ships option (2); the chapter calls out when to switch.
 
 ## Cross-references
 
-- Ch.13.05 — the chapter that introduces this stack.
-- `../kafka/` — the event bus that carries `books.cdc`.
-- `../crossplane/composition-bookstoretenant.yaml` (ch.13.02) — the
+- Ch.13.05: the chapter that introduces this stack.
+- `../kafka/`: the event bus that carries `books.cdc`.
+- `../crossplane/composition-bookstoretenant.yaml` (ch.13.02): the
   Composition stamps a per-tenant logical DB whose `books` table feeds
   this pipeline.
-- Ch.13.06 — uses the SAME Kafka cluster for `orders.placed` +
+- Ch.13.06: uses the SAME Kafka cluster for `orders.placed` +
   `payments.completed`; the chapter explicitly avoids "two Kafkas".

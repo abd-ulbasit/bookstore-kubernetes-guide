@@ -1,4 +1,4 @@
-# `incident/` — Incident response artefacts
+# `incident/`: Incident response artefacts
 
 > The files in this directory operationalize the incident-response
 > lifecycle: **detect → triage → resolve → learn**. Each file maps to
@@ -48,7 +48,7 @@ incident/
 
 The P0/P1/P2/P3 ladder. Defines the response-time SLA, customer-comm
 requirements, and postmortem rules for each severity. The on-call's
-first 5-minute question is "what severity is this?" — this doc has
+first 5-minute question is "what severity is this?" This doc has
 the answer.
 
 ### `pagerduty-integration.yaml` (Detect)
@@ -90,7 +90,7 @@ ticket + due date + priority for every item.
 
 A fully worked sample postmortem: 39-min P0 checkout outage during
 the Spring Sale flash promotion. Shows the discipline the template
-asks for — dense timeline, 5 Whys all the way to a system-level
+asks for: dense timeline, 5 Whys all the way to a system-level
 cause, 8 action items with all 4 fields populated, what-went-right
 as long as what-went-wrong. Teaching material; read it once before
 writing your first real postmortem.
@@ -118,11 +118,11 @@ writing your first real postmortem.
 This directory covers the **incident** side of operations. It does NOT
 cover:
 
-- **Day-to-day operational reviews** — cost, capacity, scaling, on-call
-  metrics — covered in chapter 15.11.
-- **Proactive practices** — chaos game-days, DR drills — covered in
+- **Day-to-day operational reviews**: cost, capacity, scaling, on-call
+  metrics, covered in chapter 15.11.
+- **Proactive practices**: chaos game-days, DR drills, covered in
   [`../runbooks/`](../runbooks/) and chapter 13.12.
-- **Change management** — PR-to-prod lifecycle — covered in chapters
+- **Change management**: PR-to-prod lifecycle, covered in chapters
   15.01-15.09.
 
 The four phases in this directory are the **reactive** side of

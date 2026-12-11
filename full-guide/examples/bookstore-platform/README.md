@@ -1,6 +1,6 @@
-# Bookstore Platform v2 — reference implementation
+# Bookstore Platform v2: reference implementation
 
-The worked reference for **Part 13 — Grand Capstone**. Sibling to (not a
+The worked reference for **Part 13: Grand Capstone**. Sibling to (not a
 fork of) [`../bookstore/`](../bookstore/), which remains the threadable v1
 example for Parts 00 - 12. Both trees co-exist; chapters explicitly contrast
 v1 vs v2 where the lesson asks for it.
@@ -64,7 +64,7 @@ kubectl --context kind-bookstore-platform-us-east \
 After this, 13.02's hands-on installs Crossplane + applies the XRD +
 Composition + sample BookstoreTenant; 13.04's hands-on installs Keycloak +
 applies the Istio policies. CRD-backed manifests dry-run with the documented
-`no matches for kind` until their CRDs install — same precedent as every
+`no matches for kind` until their CRDs install, same precedent as every
 other example tree in the guide.
 
 ## What's intentionally NOT here
@@ -81,9 +81,9 @@ other example tree in the guide.
 
 ## Cross-references
 
-- [`../../README.md`](../../README.md) — the full guide TOC.
-- [`../bookstore/`](../bookstore/) — the v1 Bookstore (every prior Part).
-- [`../../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md`](../../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md) — the Part 13 introduction (v1 vs v2).
-- [`../../11-advanced-production-patterns/02-operator-development.md`](../../11-advanced-production-patterns/02-operator-development.md) — the X2a `BookstoreTenant` operator. Contrast with 13.02 (operator vs Composition).
-- [`../../11-advanced-production-patterns/10-platform-engineering.md`](../../11-advanced-production-patterns/10-platform-engineering.md) — the X2c platform engineering chapter. The Crossplane primitive 13.02 deepens.
-- [`../../10-cloud-and-managed-kubernetes/03-cloud-identity.md`](../../10-cloud-and-managed-kubernetes/03-cloud-identity.md) — IRSA / Workload Identity. The cloud-side wiring 13.04 ties to.
+- [`../../README.md`](../../README.md): the full guide TOC.
+- [`../bookstore/`](../bookstore/): the v1 Bookstore (every prior Part).
+- [`../../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md`](../../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): the Part 13 introduction (v1 vs v2).
+- [`../../11-advanced-production-patterns/02-operator-development.md`](../../11-advanced-production-patterns/02-operator-development.md): the X2a `BookstoreTenant` operator. Contrast with 13.02 (operator vs Composition).
+- [`../../11-advanced-production-patterns/10-platform-engineering.md`](../../11-advanced-production-patterns/10-platform-engineering.md): the X2c platform engineering chapter. The Crossplane primitive 13.02 deepens.
+- [`../../10-cloud-and-managed-kubernetes/03-cloud-identity.md`](../../10-cloud-and-managed-kubernetes/03-cloud-identity.md): IRSA / Workload Identity. The cloud-side wiring 13.04 ties to.

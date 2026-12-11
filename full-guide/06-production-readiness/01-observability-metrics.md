@@ -1,15 +1,15 @@
-# 01 — Observability: metrics
+# 01, Observability: metrics
 
-> The two metrics planes — **metrics-server** (the resource-metrics API behind
-> `kubectl top`/HPA) vs **Prometheus** (the monitoring TSDB) — Prometheus
+> The two metrics planes: **metrics-server** (the resource-metrics API behind
+> `kubectl top`/HPA) vs **Prometheus** (the monitoring TSDB), Prometheus
 > architecture (pull/scrape, service discovery, TSDB, PromQL, Alertmanager),
 > kube-state-metrics vs node-exporter vs app metrics, the **Prometheus
 > Operator** + ServiceMonitor/PrometheusRule, the exposition format and
-> RED/USE/four-golden-signals — applied by scraping the Bookstore's existing
+> RED/USE/four-golden-signals: applied by scraping the Bookstore's existing
 > `/metrics` and alerting on catalog's error rate.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
-**Prerequisites:** [Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md) — workloads are scheduled and running · [Part 05 ch.02](../05-security/02-pod-security.md) — hardened and running, but is it *healthy*? · [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md) — probes vs metrics: liveness ≠ p95 latency
+**Prerequisites:** [Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md): workloads are scheduled and running · [Part 05 ch.02](../05-security/02-pod-security.md): hardened and running, but is it *healthy*? · [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md): probes vs metrics: liveness ≠ p95 latency
 **You'll know after this:** • distinguish metrics-server (resource metrics for HPA) from Prometheus (monitoring TSDB) · • read PromQL for RED, USE and the four golden signals · • deploy the Prometheus Operator and write ServiceMonitor + PrometheusRule resources · • interpret kube-state-metrics, node-exporter and application `/metrics` together · • alert on the Bookstore catalog's error rate via Alertmanager • lock `/metrics` to Prometheus and say what the endpoint reveals
 
 <!-- tags: observability, prometheus, slo, day-2 -->
@@ -37,14 +37,14 @@ together they are how you operate the system instead of guessing. This is the
 There are **two distinct metrics planes**, and conflating them is the most
 common beginner mistake:
 
-- **The resource-metrics plane — `metrics-server`.** A single lightweight
+- **The resource-metrics plane: `metrics-server`.** A single lightweight
   add-on that scrapes the kubelet Summary API on every node and serves
   *only* current CPU/memory per Pod/node through the aggregated
   **`metrics.k8s.io`** API. No history (the last data point only), no
   disk, no query language. It exists for exactly two consumers:
   `kubectl top` and the **HorizontalPodAutoscaler**
   ([ch.04](04-autoscaling.md)). It is *not* a monitoring system.
-- **The monitoring plane — Prometheus.** A time-series database that
+- **The monitoring plane: Prometheus.** A time-series database that
   **pulls** (`scrape`s) HTTP `/metrics` endpoints on an interval, stores the
   samples with their labels in a local TSDB, and lets you ask questions of
   the *history* with **PromQL**. It evaluates alerting rules and hands firing
@@ -57,7 +57,7 @@ alerts live. They scrape different things for different consumers and do not
 replace each other.
 
 Prometheus's data model: every sample is a `metric_name{label=value,...}` →
-`float64` at a timestamp. The Bookstore's Go services already speak it — they
+`float64` at a timestamp. The Bookstore's Go services already speak it; they
 expose `http_requests_total{handler,code}` (a **counter**) and
 `http_request_duration_seconds` (a **histogram**) on `/metrics`
 (`app/catalog/main.go`). You instrument once in the app; Prometheus does the
@@ -152,7 +152,7 @@ Alertmanager + Grafana + node-exporter + kube-state-metrics) into its own
 `/metrics`; (4) lock `/metrics` down to Prometheus; (5) query it with PromQL;
 (6) add a **PrometheusRule**.
 
-### 0. Prerequisites (self-bootstrapping — re-run after any kind recreate)
+### 0. Prerequisites (self-bootstrapping, re-run after any kind recreate)
 
 ```sh
 # A cluster (single-node kind is fine for this chapter).
@@ -269,7 +269,7 @@ serves, `kubectl get apiservice v1beta1.metrics.k8s.io` reports `False
 (MissingEndpoints)`, and the HPA in [ch.04](04-autoscaling.md) has no resource
 metrics on this cluster.
 
-`kubectl top` returns **current** usage only — there is no `--since`, no
+`kubectl top` returns **current** usage only; there is no `--since`, no
 history. That is the entire point of metrics-server: it is the live feed the
 HPA samples ([ch.04](04-autoscaling.md)), not a monitoring store.
 
@@ -646,7 +646,7 @@ unset GPW
 ### 3. Scrape the Bookstore: a ServiceMonitor
 
 Prometheus does not scrape catalog at this point in the chapter. We do **not** edit
-`prometheus.yml` — the Operator turns a `ServiceMonitor` custom resource into
+`prometheus.yml`: the Operator turns a `ServiceMonitor` custom resource into
 scrape config. New file
 [`examples/bookstore/raw-manifests/80-servicemonitor.yaml`](../examples/bookstore/raw-manifests/80-servicemonitor.yaml)
 (catalog shown; the file also includes payments-worker):
@@ -674,14 +674,14 @@ spec:
 > **The `release:` label is load-bearing.** kube-prometheus-stack's Prometheus
 > defaults to `serviceMonitorSelector: matchLabels: {release: kube-prometheus-stack}`.
 > A ServiceMonitor *without* that label is a valid object that is **silently
-> never scraped** — the single most common "my ServiceMonitor does nothing"
+> never scraped**: the single most common "my ServiceMonitor does nothing"
 > cause. The file's header documents this.
 
-> **CRD-backed object — expected dry-run note.** `ServiceMonitor` is a
+> **CRD-backed object: expected dry-run note.** `ServiceMonitor` is a
 > Prometheus Operator CRD, not a built-in kind. On a cluster *without* the
 > Operator, `kubectl apply --dry-run=client -f 80-servicemonitor.yaml` prints
 > `no matches for kind "ServiceMonitor" in version "monitoring.coreos.com/v1"`
-> — **expected and not a defect**, exactly like the Gateway API
+> . **Expected and not a defect**, exactly like the Gateway API
 > ([Part 02 ch.05](../02-networking/05-gateway-api.md)), VolumeSnapshot
 > ([Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)) and
 > Kyverno ([Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md)) objects. After
@@ -732,7 +732,7 @@ catalog bookstore   up
 > `60-networkpolicy.yaml` (`allow-monitoring-scrape`) admits only the Prometheus
 > pods in `monitoring` to catalog, orders and payments-worker on `:8080`.
 > Section 4 applies it.
-> Note this rule is **deliberately one-sided** — unlike the intra-`bookstore`
+> Note this rule is **deliberately one-sided**, unlike the intra-`bookstore`
 > backend edges (Part 02 ch.06), which need *both* a destination Ingress
 > *and* a source Egress rule because *both* endpoints sit in the default-deny
 > `bookstore` namespace. This scrape edge is **cross-namespace**: the source
@@ -957,7 +957,7 @@ dashboard from the three queries above (one panel each).
 
 New file
 [`examples/bookstore/raw-manifests/81-prometheusrule.yaml`](../examples/bookstore/raw-manifests/81-prometheusrule.yaml)
-(one rule shown; the file has three — high error rate, high p95, absent):
+(one rule shown; the file has three: high error rate, high p95, absent):
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
@@ -1005,7 +1005,7 @@ CatalogAbsent   inactive    ok
 ```
 
 `for: 10m` means the condition must hold continuously for 10 minutes before
-firing — this is what stops a momentary blip from paging anyone. The
+firing: this is what stops a momentary blip from paging anyone. The
 thresholds here are illustrative; [ch.05](05-reliability-and-disruptions.md)
 derives them from an actual SLO and error budget.
 
@@ -1028,15 +1028,15 @@ derives them from an actual SLO and error budget.
   apply` of a ServiceMonitor, never editing a config file.
 - **The TSDB.** Samples append to a per-series in-memory head block, flushed
   to immutable on-disk blocks (default 2h) with a WAL for crash recovery;
-  old blocks are compacted and expire at the retention horizon (default 15d
-  — Prometheus is **not** long-term storage; that is Thanos/Cortex/Mimir).
+  old blocks are compacted and expire at the retention horizon (default 15d,
+  Prometheus is **not** long-term storage; that is Thanos/Cortex/Mimir).
   Each unique label-set is its own series.
 - **PromQL evaluates over the series.** `rate()` needs a **counter** (the
   client library guarantees monotonicity; `rate` corrects for counter
   resets/restarts). A **histogram** is exposed as cumulative `_bucket{le=...}`
   series plus `_sum`/`_count`; `histogram_quantile(0.95, sum by (le) (rate(
   ..._bucket[5m])))` interpolates the p95 from the bucket rates. This is why
-  the app exports a histogram, not a single latency gauge — quantiles must be
+  the app exports a histogram, not a single latency gauge; quantiles must be
   computed from the distribution, and cannot be averaged across pods.
 - **Rules and Alertmanager.** Prometheus evaluates each rule group on an
   interval. A *recording rule* precomputes an expensive expression into a new
@@ -1048,7 +1048,7 @@ derives them from an actual SLO and error budget.
   label's distinct values. A label with unbounded values (user ID, full
   URL, request UUID) multiplies series without limit and OOMs Prometheus.
   The Bookstore deliberately labels by **bounded** dimensions (`handler`,
-  `code`) — never the book ID or a raw path. High cardinality is the number
+  `code`): never the book ID or a raw path. High cardinality is the number
   one way people take Prometheus down.
 
 ## Production notes
@@ -1064,7 +1064,7 @@ derives them from an actual SLO and error budget.
 > **USE** for every resource, and alert on **symptoms** (error ratio,
 > latency, SLO burn) not **causes** (CPU high). A CPU alert pages you when
 > nothing is wrong and stays silent when the app is broken but cheap. The
-> Bookstore's `81-prometheusrule.yaml` alerts on error ratio and p95 — the
+> Bookstore's `81-prometheusrule.yaml` alerts on error ratio and p95: the
 > things a user feels.
 
 > **In production:** managed offerings change the *operator/scaler* you run,
@@ -1074,7 +1074,7 @@ derives them from an actual SLO and error budget.
 > PodMonitoring, so ServiceMonitors must be converted unless you
 > self-deploy collection);
 > **AKS**: Azure Monitor managed Prometheus + Managed Grafana. They all
-> ingest the same exposition format — your app instrumentation and PromQL are
+> ingest the same exposition format; your app instrumentation and PromQL are
 > portable; the install and long-term storage differ, and GKE managed
 > collection also needs its scrape config converted.
 
@@ -1087,7 +1087,7 @@ derives them from an actual SLO and error budget.
 > **In production:** scrape kube-state-metrics and node-exporter, not just
 > apps. Most "why did the Pod restart / why was it evicted / is the node
 > saturated" questions are answered by `kube_*` and `node_*` series, not
-> application metrics — they are the USE half of the picture.
+> application metrics; they are the USE half of the picture.
 
 ## Quick Reference
 
@@ -1131,7 +1131,7 @@ spec:
 
 Checklist:
 
-- [ ] metrics-server installed (`kubectl top` works) — HPA prerequisite
+- [ ] metrics-server installed (`kubectl top` works): HPA prerequisite
 - [ ] Prometheus stack in its own `monitoring` namespace, labelled `restricted`
 - [ ] App exposes `/metrics`; labels are **bounded** (no IDs/paths)
 - [ ] ServiceMonitor carries the `release:` label Prometheus selects on
@@ -1149,14 +1149,14 @@ Checklist:
 1. **`kubectl top pods` works and shows live CPU/memory. Does that mean Prometheus is also installed? Explain in one sentence.**
    <details><summary>Show answer</summary>
 
-   No — `kubectl top` is served by **metrics-server** via the `metrics.k8s.io` aggregated API, which is a separate lightweight add-on for *current* CPU/memory only (no history, no alerts, no PromQL). Prometheus is a separate monitoring TSDB; you can have either, both, or — in production — both, because they answer different questions. See the table in §Mental model.
+   No. `kubectl top` is served by **metrics-server** via the `metrics.k8s.io` aggregated API, which is a separate lightweight add-on for *current* CPU/memory only (no history, no alerts, no PromQL). Prometheus is a separate monitoring TSDB; you can have either, both, or (in production) both, because they answer different questions. See the table in §Mental model.
 
    </details>
 
 2. **You write `up{job="catalog"} == 0` as an alerting rule and it never fires, even though you can `kubectl get pods` and see catalog pods crashing. Where would you look first?**
    <details><summary>Show answer</summary>
 
-   `up` is the scrape result — if the *ServiceMonitor* doesn't select the pod's Service (label mismatch on `release:` or `app:`), Prometheus never tries to scrape it, so there's no `up{job="catalog"}` series at all (vs being 0). Check Prometheus UI → Status → Targets: if catalog isn't listed, it's a ServiceMonitor selector or `prometheus.spec.serviceMonitorSelector` mismatch. The trap is "no data" looks identical to "everything's healthy" — alert on **absence** with `absent(up{job="catalog"})`, not just `== 0`.
+   `up` is the scrape result: if the *ServiceMonitor* doesn't select the pod's Service (label mismatch on `release:` or `app:`), Prometheus never tries to scrape it, so there's no `up{job="catalog"}` series at all (vs being 0). Check Prometheus UI → Status → Targets: if catalog isn't listed, it's a ServiceMonitor selector or `prometheus.spec.serviceMonitorSelector` mismatch. The trap is "no data" looks identical to "everything's healthy". Alert on **absence** with `absent(up{job="catalog"})`, not just `== 0`.
 
    </details>
 
@@ -1167,17 +1167,17 @@ Checklist:
 
    </details>
 
-4. **Hands-on extension — break a histogram. Define an HPA that uses `http_request_duration_seconds` (a histogram) as a custom metric without first exposing `_bucket`, `_sum`, `_count`. Apply it. What does `kubectl describe hpa` show?**
+4. **Hands-on extension: break a histogram. Define an HPA that uses `http_request_duration_seconds` (a histogram) as a custom metric without first exposing `_bucket`, `_sum`, `_count`. Apply it. What does `kubectl describe hpa` show?**
    <details><summary>What you should see</summary>
 
-   The HPA stays at `Unknown` for the metric value; `kubectl describe hpa` shows `FailedGetExternalMetric` / `unable to fetch metrics`. Histograms are aggregated via `histogram_quantile(0.95, sum by (le) (rate(..._bucket[5m])))` — you cannot point HPA at a raw histogram. Either expose a derived `_p95` gauge via a recording rule, or use the Prometheus Adapter to register the quantile as an external metric.
+   The HPA stays at `Unknown` for the metric value; `kubectl describe hpa` shows `FailedGetExternalMetric` / `unable to fetch metrics`. Histograms are aggregated via `histogram_quantile(0.95, sum by (le) (rate(..._bucket[5m])))`; you cannot point HPA at a raw histogram. Either expose a derived `_p95` gauge via a recording rule, or use the Prometheus Adapter to register the quantile as an external metric.
 
    </details>
 
 5. **Why does the chapter insist that alerts be symptom-based (errors/latency/SLO) rather than CPU-based?**
    <details><summary>Show answer</summary>
 
-   High CPU is not a symptom of user pain — a pod can run at 90% CPU and serve perfect p95 latency; a pod at 10% CPU can be erroring every request. CPU alerts produce paging noise (false positives) *and* miss real failures (false negatives). Alert on **what users feel** (error rate, latency, throughput drop) — the four golden signals / RED — and use CPU as a *diagnostic* once you're already paged on a symptom.
+   High CPU is not a symptom of user pain: a pod can run at 90% CPU and serve perfect p95 latency; a pod at 10% CPU can be erroring every request. CPU alerts produce paging noise (false positives) *and* miss real failures (false negatives). Alert on **what users feel** (error rate, latency, throughput drop), the four golden signals / RED, and use CPU as a *diagnostic* once you're already paged on a symptom.
 
    </details>
 
@@ -1220,9 +1220,9 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.9 — Observability** (metrics
+- **Rosso et al., _Production Kubernetes_, ch.9, Observability** (metrics
   pipeline, Prometheus, alerting, the RED/USE framing for a platform).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Predictable Demands* (ch.2)**
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Predictable Demands* (ch.2)**
   for why measured resource behaviour (not guesses) underpins scaling and
   capacity ([ch.04](04-autoscaling.md), [ch.06](06-capacity-and-cost.md)).
 - Official: <https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/>

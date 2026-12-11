@@ -1,4 +1,4 @@
-# 14.16 — Developer experience for Kubernetes teams
+# 14.16: Developer experience for Kubernetes teams
 
 > **A platform whose inner loop is `git push` → wait 8 minutes for
 > CI → image lands in ECR → Argo CD syncs → Pod restarts → check
@@ -55,27 +55,27 @@ above are illustrative, not measured.
 **This is the inner-loop tax**, and Kubernetes-at-scale platforms
 that don't address it lose developer hours every day. The bookstore
 v2 platform's outer loop (CI/CD + image signing + GitOps) is
-non-negotiable for production — it's what makes the platform safe.
+non-negotiable for production: it's what makes the platform safe.
 The inner loop (local-dev → see-change-in-cluster) is a separate
 concern: the goal is to **collapse it to seconds without bypassing
 the production safety mechanisms.**
 
 The three pattern families that solve this:
 
-1. **Traffic re-routing to a laptop process** — the developer's
+1. **Traffic re-routing to a laptop process**: the developer's
    Go binary runs *on their laptop*, but appears to the rest of the
    cluster as if it's the catalog Pod. *Mirrord* and *Telepresence*
    are the canonical tools. The fastest possible iteration; no build
    cycle; the laptop process gets real cluster traffic + real
    cluster Service DNS + real cluster ConfigMap and Secret values.
-2. **File-watch-rebuild-deploy** — a watcher on the source tree
+2. **File-watch-rebuild-deploy**: a watcher on the source tree
    detects changes, rebuilds the image locally (using the local
    Docker daemon or a remote builder), redeploys to the cluster.
    *Skaffold* and *Tilt* are the canonical tools. Slower than
    traffic re-routing (image rebuild + Pod restart on every change)
    but works for any language and any runtime; the deployed state
    in cluster is what's tested.
-3. **Devcontainers + remote cluster** — the developer's machine
+3. **Devcontainers + remote cluster**: the developer's machine
    runs nothing cluster-related; the IDE (VS Code, JetBrains) opens
    a *dev container* running on a developer-shared EKS cluster (or
    a per-user Karpenter-scaled instance) with all tools pre-
@@ -87,7 +87,7 @@ The three pattern families that solve this:
 [Part 13 ch.11](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md)
 shipped Backstage as the IDP (Internal Developer Portal); the
 scaffolder template creates a new service end-to-end. **This
-chapter is what happens *after* a developer has a service** —
+chapter is what happens *after* a developer has a service**: 
 how do they iterate on it fast?
 
 > **In production:** Inner-loop tooling is **opt-in per developer,
@@ -111,7 +111,7 @@ pattern depends on what you're debugging.**
 
 The three strategies + trade-offs:
 
-- **Strategy 1 — Traffic re-routing (Telepresence / Mirrord).**
+- **Strategy 1: Traffic re-routing (Telepresence / Mirrord).**
   - **Fidelity:** HIGHEST. The laptop process runs in the cluster's
     network namespace (effectively), sees real Service DNS, gets
     real Pod-to-Pod traffic, can read the target's environment and
@@ -125,7 +125,7 @@ The three strategies + trade-offs:
     `x-dev: alice` go to alice's laptop), which restores isolation
     at the cost of test traffic with that header.
 
-- **Strategy 2 — File-watch-rebuild-deploy (Skaffold / Tilt).**
+- **Strategy 2: File-watch-rebuild-deploy (Skaffold / Tilt).**
   - **Fidelity:** HIGH. The deployed Pod is the actual container
     that runs in production; the local debug experience is the same
     as production runtime behavior.
@@ -138,7 +138,7 @@ The three strategies + trade-offs:
   - **Isolation:** HIGH. Each developer has their own namespace (or
     Skaffold profile) with their own version of the service running.
 
-- **Strategy 3 — Devcontainers + remote cluster.**
+- **Strategy 3: Devcontainers + remote cluster.**
   - **Fidelity:** HIGH. The dev environment runs in a Pod on the
     EKS cluster; the local IDE is just the editor.
   - **Iteration:** MEDIUM-FAST. Same as Skaffold (the dev container
@@ -150,7 +150,7 @@ The three strategies + trade-offs:
 
 | Scenario | Best fit | Why |
 |---|---|---|
-| Debugging a service that talks to many other Services | Telepresence | High fidelity — laptop process sees real cross-service calls |
+| Debugging a service that talks to many other Services | Telepresence | High fidelity: laptop process sees real cross-service calls |
 | Iterating on UI / frontend that needs cluster API responses | Skaffold (sync mode) | Fast inner-loop; UI iterates faster than backend |
 | New hire onboarding on day 1 | Devcontainers | Zero local tool installation; same as the rest of the team in ~5 min |
 | Debugging a webhook (Stripe, GitHub) that fires once per real event | Telepresence (intercept by header) | The real webhook fires; only the labeled request hits the laptop |
@@ -160,11 +160,11 @@ The three strategies + trade-offs:
 **The Telepresence intercept model.** Telepresence works in two
 modes:
 
-1. **`telepresence connect`** — sets up a VPN tunnel from the laptop
+1. **`telepresence connect`**: sets up a VPN tunnel from the laptop
    into the cluster. The laptop can now resolve Service DNS,
    reach ClusterIPs, etc. Useful even without intercepting (just
    for "I want to curl `payments.bookstore` from my laptop").
-2. **`telepresence intercept <SERVICE>`** — installs a traffic agent
+2. **`telepresence intercept <SERVICE>`**: installs a traffic agent
    sidecar (a one-time, per-service install) that re-routes traffic
    destined for the Service to the laptop's process. **Global
    intercept** sends ALL traffic; **personal intercept** sends only
@@ -194,11 +194,11 @@ production traffic.
 
 **The Skaffold workflow.** A `skaffold.yaml` declares:
 
-- **Build artifacts** — which Dockerfiles to build, which tag
+- **Build artifacts**: which Dockerfiles to build, which tag
   scheme to use (default: a content-hash tag for cache invalidation).
-- **Deploy** — Helm chart path or Kustomize overlay, with values
+- **Deploy**: Helm chart path or Kustomize overlay, with values
   parameterised by the dev's namespace.
-- **Sync** — for interpreted languages, file patterns that, when
+- **Sync**: for interpreted languages, file patterns that, when
   changed, are `kubectl cp`'d into the running container without a
   rebuild.
 
@@ -219,10 +219,10 @@ in practice; team preference determines the pick.
 the service's repo declares the dev environment: base image, tools
 to install, ports to forward, VS Code extensions to enable. When
 the developer opens the repo in VS Code, the extension prompts to
-"Reopen in Container" — VS Code spawns a container (locally or
+"Reopen in Container": VS Code spawns a container (locally or
 remotely) and attaches the editor to it. For a Kubernetes platform
 context, the dev container can be deployed *to the EKS cluster
-itself* — a per-user Pod with `kubectl`, `helm`, `skaffold`,
+itself*: a per-user Pod with `kubectl`, `helm`, `skaffold`,
 `telepresence`, the service's source code mounted (via a sidecar
 that watches a Git repo), and VS Code Remote attached. The
 developer's laptop just has VS Code.
@@ -230,7 +230,7 @@ developer's laptop just has VS Code.
 The trap to keep in view: **Telepresence/Mirrord with global
 intercept and prod traffic is a foot-gun.** Connecting global
 intercept against a Service in production sends real user
-traffic to your laptop — the laptop misses requests during a
+traffic to your laptop: the laptop misses requests during a
 shutdown, slows them down, or returns errors if the laptop
 process panics. The default policy: **do not intercept production
 services at all.** A personal intercept still hands the matching
@@ -253,7 +253,7 @@ above is a rule the platform enforces, not a habit the developer keeps.
 
 ## Diagrams
 
-### Diagram A — Telepresence intercept flow (Mermaid)
+### Diagram A: Telepresence intercept flow (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -279,7 +279,7 @@ flowchart TB
     agent -.-> note2
 ```
 
-### Diagram B — Inner-loop strategy trade-off matrix (ASCII)
+### Diagram B: Inner-loop strategy trade-off matrix (ASCII)
 
 ```text
 (Timings are illustrative, not measured. A header selects requests;
@@ -373,7 +373,7 @@ tilt version
 (Linux: equivalent install via the `curl`-installer scripts on each
 tool's docs page.)
 
-### 2. Strategy A — Telepresence (traffic re-routing)
+### 2. Strategy A: Telepresence (traffic re-routing)
 
 #### 2.1 Set up the cluster side, then connect
 
@@ -739,7 +739,7 @@ telepresence quit
 The payments-gateway Pod resumes serving all traffic; alice's laptop is no
 longer in the loop.
 
-### 3. Strategy B — Skaffold (file-watch-rebuild-deploy)
+### 3. Strategy B: Skaffold (file-watch-rebuild-deploy)
 
 #### 3.1 Author a skaffold.yaml
 
@@ -793,7 +793,7 @@ cycle; this chapter does not claim a figure for it.
 `Ctrl-C` on the `skaffold dev` terminal: Skaffold runs `kubectl delete`
 on the objects it applied from `dev/payments-gateway.yaml`.
 
-### 4. Strategy C — Tilt (alternative file-watch-rebuild-deploy)
+### 4. Strategy C: Tilt (alternative file-watch-rebuild-deploy)
 
 Save as `app/payments-gateway/Tiltfile`:
 
@@ -826,7 +826,7 @@ Stop:
 tilt down
 ```
 
-### 5. Strategy D — Devcontainer + remote EKS
+### 5. Strategy D: Devcontainer + remote EKS
 
 #### 5.1 Author the devcontainer.json
 
@@ -1010,7 +1010,7 @@ laptop's mirrord CLI:
    with the `agent.disabled_capabilities` setting, which limits what
    mirrord can do ([mirrord config](https://metalbear.com/mirrord/docs/config#agent.disabled_capabilities)).
 4. The local binary runs with a mirrord library injected via
-   `LD_PRELOAD` (Linux) — every syscall the binary makes (`socket`,
+   `LD_PRELOAD` (Linux): every syscall the binary makes (`socket`,
    `connect`, `accept`, `open`, etc.) is intercepted by the library
    and sent to the mirrord-agent in the cluster. The agent makes
    the syscall **in the cluster** and returns the result.
@@ -1020,11 +1020,11 @@ sees cluster DNS, can read cluster filesystem (the target Pod's
 volume mounts), accepts cluster connections. The local CPU runs the
 business logic; the cluster runs the I/O. Sub-options:
 
-- **Steal mode** — the local binary handles all incoming traffic to
+- **Steal mode**: the local binary handles all incoming traffic to
   the target Pod; the real Pod still runs but doesn't get the
   traffic. **Not prod-safe** without the same caveats as Telepresence
   global intercept.
-- **Mirror mode** — the local binary receives a *copy* of incoming
+- **Mirror mode**: the local binary receives a *copy* of incoming
   traffic; the real Pod still serves users. The local binary can
   observe but can't reply. **Useful for debugging without affecting
   prod**.
@@ -1032,20 +1032,20 @@ business logic; the cluster runs the I/O. Sub-options:
 **The Skaffold pipeline.** `skaffold dev` is a controller-pattern
 process:
 
-1. **Build phase** — for each artifact, run the configured builder
+1. **Build phase**: for each artifact, run the configured builder
    (Docker, Kaniko, Buildpacks, custom shell command). Resulting
    image tagged with a content hash.
-2. **Push phase** — push to the configured registry (or use local
+2. **Push phase**: push to the configured registry (or use local
    daemon for kind / minikube).
-3. **Deploy phase** — run the configured deployer (Helm, Kustomize,
+3. **Deploy phase**: run the configured deployer (Helm, Kustomize,
    raw `kubectl apply`). Substitute the image references in the
    manifests with the just-built tags.
-4. **Tail phase** — stream logs from the deployed Pods using
+4. **Tail phase**: stream logs from the deployed Pods using
    `kubectl logs -f`, with prefixing by Pod name.
-5. **Watch phase** — fsnotify on the source tree. On change, recompute
+5. **Watch phase**: fsnotify on the source tree. On change, recompute
    the dependency graph (which artifacts need rebuild for which
    files); rebuild + redeploy only those.
-6. **Sync mode** — for artifacts with `sync.manual` / `sync.auto` rules,
+6. **Sync mode**: for artifacts with `sync.manual` / `sync.auto` rules,
    skip the rebuild and `kubectl cp` the changed file into the
    running container. Faster for interpreted-language workflows
    (Python, Node.js); requires the language runtime to pick up the
@@ -1060,7 +1060,7 @@ host directories like `~/.aws`), postCreateCommand (one-time setup), and
 editor customizations. VS Code's Dev Containers extension reads it; JetBrains
 has its own Dev Containers integration; the OpenVSCode-Server (a remote-
 hostable VS Code) reads it identically. The dev-container spec is
-**editor-portable** — the same JSON works across editors.
+**editor-portable**: the same JSON works across editors.
 
 **The cluster-hosted dev container pattern.** A dev container can
 run anywhere: laptop, a remote EC2, a Pod in the cluster. The
@@ -1076,7 +1076,7 @@ cluster-hosted pattern uses a StatefulSet per developer with:
 
 The platform-team operates the dev-container StatefulSet template;
 the per-user instance is provisioned by the Backstage scaffolder.
-This is the **5-minute onboarding** pattern in practice — the
+This is the **5-minute onboarding** pattern in practice: the
 Backstage form is the only thing the engineer interacts with.
 
 ## Production notes
@@ -1193,7 +1193,7 @@ Developer-experience checklist (the platform is delivering DX when all six are y
 
    </details>
 
-2. **A developer needs to debug an interaction between the payments service and a real Stripe webhook. Skaffold or Telepresence with intercept — which fits better, and why?**
+2. **A developer needs to debug an interaction between the payments service and a real Stripe webhook. Skaffold or Telepresence with intercept: which fits better, and why?**
    <details><summary>Show answer</summary>
 
    Telepresence, with a personal intercept, for requests you send yourself. A header such as `x-dev: alice` selects them, and other developers' traffic is untouched. A third-party webhook is a poor fit for that: Stripe's delivery carries no custom header, so the intercept cannot select it. For the real delivery, forward Stripe's test events from its CLI to a dev endpoint your laptop serves. Skaffold's rebuild-redeploy is the wrong shape here too, because each iteration would re-fire the event.
@@ -1203,11 +1203,11 @@ Developer-experience checklist (the platform is delivering DX when all six are y
 3. **A team turns on Telepresence on the **production** cluster's Traffic Manager so on-call engineers can "debug live issues." What's the chapter's warning?**
    <details><summary>Show answer</summary>
 
-   Telepresence on production is the canonical "data exfiltration vector" — anyone with cluster access who can install an intercept can re-route real production traffic, including real customer requests and the credentials/PII they carry, to a developer laptop. The chapter restricts Traffic Manager installation to dev cluster(s) only; production debugging is done via observability (traces, logs, metrics) and ephemeral debug Pods, not by re-routing live traffic. If on-call needs to repro a bug, they reproduce it in dev with the user's request shape — not by snooping prod.
+   Telepresence on production is the canonical "data exfiltration vector": anyone with cluster access who can install an intercept can re-route real production traffic, including real customer requests and the credentials/PII they carry, to a developer laptop. The chapter restricts Traffic Manager installation to dev cluster(s) only; production debugging is done via observability (traces, logs, metrics) and ephemeral debug Pods, not by re-routing live traffic. If on-call needs to repro a bug, they reproduce it in dev with the user's request shape, not by snooping prod.
 
    </details>
 
-4. **Hands-on extension — run `skaffold dev` on the catalog service against a dev namespace. Edit `catalog.go`, save, and measure the rebuild-to-redeploy cycle.**
+4. **Hands-on extension: run `skaffold dev` on the catalog service against a dev namespace. Edit `catalog.go`, save, and measure the rebuild-to-redeploy cycle.**
    <details><summary>What you should see</summary>
 
    There is no sync mode for this service. The Go binary is compiled into a distroless, read-only image, so each save runs a full build, push and Pod restart. Measure the cycle on your own machine and registry. The lever is layer caching: the steps that copy unchanged modules should stay cached, so only the compile and the copy repeat. The point matches the chapter's: the inner loop gets shorter without skipping the image production runs.
@@ -1250,6 +1250,6 @@ Developer-experience checklist (the platform is delivering DX when all six are y
   <https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html>;
   the exec-plugin kubeconfig that 5.3 relies on.
 - **Cross-ref: Backstage scaffolder (Part 13 ch.11)**
-  [`../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md`](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md)
-  — the "5-minute onboarding" pattern is built on the scaffolder
+  [`../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md`](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md),
+  the "5-minute onboarding" pattern is built on the scaffolder
   template introduced there.

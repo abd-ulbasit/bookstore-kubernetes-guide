@@ -1,4 +1,4 @@
-# `edge/` — Gateway API + Coraza WAF + per-tenant rate limiting
+# `edge/`: Gateway API + Coraza WAF + per-tenant rate limiting
 
 The v2 edge story (ch.13.07). Three jobs at the edge: terminate TLS +
 route, defend (WAF + rate limit), authenticate (JWT verify, ch.13.04).
@@ -68,8 +68,8 @@ Chapter 13.07 steps 5 and 6 walk the WAF and rate-limit checks.
 
 ## Cross-references
 
-- Ch.13.07 — the chapter that authors this stack.
-- `../auth/` (ch.13.04) — the JWT validation that this edge complements.
+- Ch.13.07: the chapter that authors this stack.
+- `../auth/` (ch.13.04): the JWT validation that this edge complements.
 - `../crossplane/composition-bookstoretenant.yaml` (ch.13.02): the tenant
   identity these buckets key on. The quota it sets is not yet wired here;
   the buckets are the static 100-per-10s starting point.

@@ -1,4 +1,4 @@
-# Runbook — restoring a workload via Velero (DATA layer)
+# Runbook: restoring a workload via Velero (DATA layer)
 
 > When to reach for this: a whole **tenant namespace** (or a set of
 > related namespaces) needs to come back from a Velero backup. Typical
@@ -35,7 +35,7 @@
   exercise full-namespace restore by default; the quarterly chaos
   game-day does).
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 # Confirm the namespace is missing or empty.
@@ -52,7 +52,7 @@ velero backup get | grep bookstore-platform-acme-books
 BACKUP=bookstore-platform-acme-books-daily-2026-05-20-0100
 ```
 
-## Step 2 — Diagnose (< 5 min)
+## Step 2: Diagnose (< 5 min)
 
 ```sh
 # Inspect the backup. What's in it?
@@ -78,7 +78,7 @@ will restore but the PV data is lost. Decide: accept-the-loss restore
 or recover from CNPG/RDS independently (`data-rollback-postgres-
 pitr.md`).
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Initiate the restore
 
@@ -99,12 +99,12 @@ velero restore create "$RESTORE" \
 ```
 
 Flags:
-- `--restore-volumes=true` — restore PV data via CSI snapshots. The
+- `--restore-volumes=true`: restore PV data via CSI snapshots. The
   default if not set; safer to be explicit.
-- `--include-namespaces` — comma-separated list. For a multi-namespace
+- `--include-namespaces`: comma-separated list. For a multi-namespace
   tenant (e.g. tenants on the v2 platform have a primary + a
   `<tenant>-system` namespace), include both.
-- `--existing-resource-policy=update` — for restoring INTO an
+- `--existing-resource-policy=update`: for restoring INTO an
   existing namespace (rare; default is to skip). For a "namespace
   was deleted" event, the namespace does not exist; leave default.
 
@@ -149,7 +149,7 @@ argocd app get bookstore-platform-tenant-acme-books
 ```
 
 If the restored Application is `OutOfSync` (the Helm/Kustomize source
-of truth moved between backup-time and restore-time) — let Argo CD
+of truth moved between backup-time and restore-time): let Argo CD
 sync to HEAD (the source-of-truth wins; not the backup). The
 backup's value is the **PV data**, not the application manifests
 (those live in git anyway).
@@ -158,19 +158,19 @@ backup's value is the **PV data**, not the application manifests
 
 If the tenant has a `BookstoreTenant` Crossplane XR backed by an AWS
 resource (e.g. an RDS, an S3 bucket per-tenant), the XR is restored;
-Crossplane's controller will RECONCILE — meaning it will adopt the
+Crossplane's controller will RECONCILE, meaning it will adopt the
 existing AWS resources (which were NOT deleted; the K8s namespace
 delete didn't cascade across cloud boundaries) and re-attach
 ownership.
 
 If for some reason the AWS resources WERE deleted (`Foreground`
 propagation + a Composition with `deletionPolicy: Delete`), the XR
-will re-CREATE them — but the data is gone. For RDS this is a
+will re-CREATE them. But the data is gone. For RDS this is a
 `data-rollback-postgres-pitr.md` follow-up; for S3 the bucket data
 is the backup's problem (S3 versioning + cross-region replication if
 the team wired it).
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 Velero-restore events are **P0**: an entire tenant was down. Comm:
 
@@ -182,7 +182,7 @@ Velero-restore events are **P0**: an entire tenant was down. Comm:
   loss: writes between yesterday-01:00 and the deletion event are
   gone."
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 Velero-restore postmortems are usually **process** postmortems:
 
@@ -197,7 +197,7 @@ Velero-restore postmortems are usually **process** postmortems:
   tier was <6h.
 - **Action item: monthly DR drill should include a namespace-restore
   exercise.** If it didn't, the team got the runbook right the first
-  time at 3am — a luxury that doesn't last.
+  time at 3am, a luxury that doesn't last.
 
 ## Common false starts
 
@@ -219,16 +219,16 @@ Velero-restore postmortems are usually **process** postmortems:
   Webhook validating-admission rejects an object the restore tries
   to recreate (e.g. ESO refuses to reconcile a `SecretStore` until
   IRSA is ready). Velero retries; the controller eventually settles.
-  If not — restore in `--include-resources` slices: namespace + RBAC
+  If not, restore in `--include-resources` slices: namespace + RBAC
   first, then Deployments, then everything.
 
 ## Related runbooks
 
-- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md) —
+- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md):
   if the data loss is in Postgres data, not at K8s-object level.
-- [`data-rollback-s3-versioning.md`](data-rollback-s3-versioning.md) —
+- [`data-rollback-s3-versioning.md`](data-rollback-s3-versioning.md):
   if the data is in S3.
-- [`code-rollback-argocd.md`](code-rollback-argocd.md) — if the
+- [`code-rollback-argocd.md`](code-rollback-argocd.md): if the
   ArgoCD Application restore is the bigger issue (the workload is
   syncing the wrong revision after restore).
 

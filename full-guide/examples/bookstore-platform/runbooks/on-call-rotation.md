@@ -1,4 +1,4 @@
-# On-Call Rotation — Bookstore Platform v2
+# On-Call Rotation: Bookstore Platform v2
 
 The on-call policy. Rotations + escalation + severity definitions +
 the response-time SLA. This file is the contract between the platform
@@ -8,7 +8,7 @@ platform lead.
 ## Rotation pattern
 
 - **Primary + secondary**, 1-week shifts, Monday 10:00 UTC handoff.
-- **5-engineer rotation** — on-call frequency = once every 5 weeks.
+- **5-engineer rotation**: on-call frequency = once every 5 weeks.
   Below 4 engineers = burnout risk; above 10 engineers = skills decay.
 - **Time-off-during-shift** policy: notify the secondary, push the
   handoff if needed, no Slack expectations off-shift.
@@ -54,7 +54,7 @@ Every Monday at 10:00 UTC. Outgoing primary briefs incoming primary on:
   game-days).
 
 Handoff doc template:
-`handoff-template.md` — not shipped here;
+`handoff-template.md`: not shipped here;
 generated each week by the platform team.
 
 ## Off-shift expectations

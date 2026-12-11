@@ -1,11 +1,11 @@
-# 13.10 — Cost: OpenCost per-tenant, per-cluster, per-region
+# 13.10, Cost: OpenCost per-tenant, per-cluster, per-region
 
 > OpenCost install + per-tenant labels + showback dashboards + budget
-> alerts + the FinOps Foundation framework — the multi-tenant + multi-
+> alerts + the FinOps Foundation framework: the multi-tenant + multi-
 > region cost story the v1 Bookstore did not face and v2 cannot avoid.
 
 **Estimated time:** ~45 min read · ~120 min hands-on
-**Prerequisites:** [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) — capacity/cost framing · [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) — Karpenter + cloud cost shape · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md) — tenant label OpenCost groups by
+**Prerequisites:** [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): capacity/cost framing · [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): Karpenter + cloud cost shape · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant label OpenCost groups by
 **You'll know after this:** • install OpenCost and verify it sees the cloud bill + cluster usage · • configure per-tenant cost allocation via labels seeded by Crossplane onboarding · • build showback dashboards that answer "what did acme-books cost last month" · • author budget alerts that page before the bill, not after · • apply the FinOps Foundation framework to a real platform team
 
 <!-- tags: bookstore-v2, cost, finops, opencost, multi-tenancy, multi-region -->
@@ -41,7 +41,7 @@ labels flow through Crossplane → workloads → OpenCost; aggregations
 roll up by tenant + region + workload-class; Grafana renders
 showback dashboards; Alertmanager fires budget breach alerts. It also
 places the platform on the [FinOps Foundation maturity
-ladder](https://www.finops.org/framework/) — **Inform** today, with a
+ladder](https://www.finops.org/framework/): **Inform** today, with a
 named path to **Optimize** and **Operate**.
 
 > **In production:** The single biggest reason cost programmes stall is
@@ -63,13 +63,13 @@ commercial model is ready. The FinOps Foundation framework names the
 maturity ladder.**
 
 - **The cost formula.** Three terms:
-  - **Compute** — CPU-hours + memory-GB-hours + GPU-hours, each at the
+  - **Compute**: CPU-hours + memory-GB-hours + GPU-hours, each at the
     node's price (cloud catalogue / spot price / per-cluster
     discount).
-  - **Storage** — PV-GB-month + S3-GB-month + DB-storage-GB-month.
-  - **Network** — egress-GB (cross-AZ / cross-region / Internet) +
+  - **Storage**: PV-GB-month + S3-GB-month + DB-storage-GB-month.
+  - **Network**: egress-GB (cross-AZ / cross-region / Internet) +
     managed-network-service fees.
-  Plus the **managed-service** line — RDS, MSK, ElastiCache, etc. —
+  Plus the **managed-service** line (RDS, MSK, ElastiCache, etc.)
   which OpenCost reads from the cloud's billing-source connector
   (CUR for AWS, billing export for GCP, Cost Management for Azure).
 - **Labels are the join key.** The platform invariant:
@@ -86,20 +86,20 @@ maturity ladder.**
   Chargeback when the commercial model + labels + the dispute process
   are all stable.
 - **The FinOps Foundation maturity model.** Three phases (each phase
-  named "crawl / walk / run" inside the FinOps Foundation literature
-  — but the F2 framework now calls them):
-  - **Inform** — visibility. You can answer "what did tenant X cost?"
+  named "crawl / walk / run" inside the FinOps Foundation literature,
+  but the F2 framework now calls them):
+  - **Inform**: visibility. You can answer "what did tenant X cost?"
     in < 5 minutes. v2 ships here.
-  - **Optimize** — action. You have rightsizing recommendations,
+  - **Optimize**: action. You have rightsizing recommendations,
     spot-instance adoption, and idle-resource culling running.
     Foreshadowed in ch.13.10's production notes; not implemented.
-  - **Operate** — discipline. Budgets are forecasted; FinOps reviews
+  - **Operate**: discipline. Budgets are forecasted; FinOps reviews
     are weekly; the commercial model is chargeback. Not implemented;
     not the chapter's promise.
 - **The ML-training cost trap.** ML training is bursty (a single
   Kueue-queued job can consume an entire GPU node for an hour).
   Naive tenant-attribution attributes the GPU spike to the tenant the
-  job's namespace belongs to — but if Kueue ran a *queued* job for a
+  job's namespace belongs to, but if Kueue ran a *queued* job for a
   different tenant, the attribution is wrong. v2's namespace-per-
   tenant + the ML-namespace-per-tenant invariant
   (`bookstore-platform-ml` is platform-shared; per-tenant ML
@@ -110,7 +110,7 @@ The trap to keep in view: **the egress bill is the cost you never
 expect**. Compute is metered per second and visible in `kubectl top`.
 Egress is metered per byte and **invisible** until the cloud bill
 arrives. A misbehaving cross-region replication, a chatty service
-mesh, an MLflow client downloading models across regions — each can
+mesh, an MLflow client downloading models across regions: each can
 add a four-figure surprise. OpenCost's network costs are best-effort
 without the cloud billing connector; production wires the connector.
 
@@ -171,7 +171,7 @@ flowchart LR
     oc -->|"recording rules + alerts"| am
 ```
 
-### Diagram B — cost-allocation matrix (ASCII)
+### Diagram B: cost-allocation matrix (ASCII)
 
 ```text
 DIMENSION          UNIT             SOURCE                       VISIBLE WHERE
@@ -450,7 +450,7 @@ kubectl -n prometheus-system port-forward svc/kube-prometheus-stack-alertmanager
 # At 100% — BookstoreTenantBudgetBreach fires (severity: page).
 ```
 
-### 7. Per-region split — the multi-region reality
+### 7. Per-region split: the multi-region reality
 
 ```sh
 # Switch clusters to inspect the regional split
@@ -470,7 +470,7 @@ filters across them.
 
 ## How it works under the hood
 
-**OpenCost's data model — the Allocation.** An Allocation is a subset
+**OpenCost's data model: the Allocation.** An Allocation is a subset
 of cost over a time window broken down by dimensions. The shape:
 
 ```json
@@ -492,17 +492,17 @@ The `aggregate=` parameter is the GROUP BY: `namespace`, `pod`,
 `controller`, `label:<key>`, `cluster`, `node`. Multiple aggregations
 chain: `aggregate=cluster,label:tenant`.
 
-**The price book — how OpenCost knows $/hr.** Three sources, falling
+**The price book: how OpenCost knows $/hr.** Three sources, falling
 back in order:
 
-1. **Cloud billing source** — OpenCost reads the cloud's billing
+1. **Cloud billing source**: OpenCost reads the cloud's billing
    export (AWS CUR; GCP billing export; Azure Cost Management). The
    billing source carries the exact reservation/spot/savings-plan
    price. **The production answer.**
-2. **Cluster pricing config** — `pricing.csv` in the OpenCost CM
+2. **Cluster pricing config**: `pricing.csv` in the OpenCost CM
    maps node-type → $/hr. Override per cluster (a custom contract
    may give 30 % off the catalogue price). The hybrid answer.
-3. **Catalogue defaults** — OpenCost ships catalogue prices for the
+3. **Catalogue defaults**: OpenCost ships catalogue prices for the
    three big clouds. **The dev-mode default**; production never
    trusts catalogue prices because no enterprise pays catalogue.
 
@@ -517,11 +517,11 @@ cost tools.
 **Spot vs on-demand reality.** A pod runs on a spot node at $0.10/hr
 for 30 minutes; the node is reclaimed; the pod reschedules on an
 on-demand node at $0.30/hr for the next 30 minutes. OpenCost reads
-the node's actual price at the time of the Allocation — so the
+the node's actual price at the time of the Allocation, so the
 pod's Allocation is the time-weighted blend. The right shape: spot
 costs are the spot price at use, not the catalogue.
 
-**Recording rules — pre-aggregating in Prometheus.** OpenCost can be
+**Recording rules: pre-aggregating in Prometheus.** OpenCost can be
 slow on big queries (1 month × 100 tenants × every pod). The
 solution: **Prometheus recording rules** that pre-aggregate per
 tenant + per region every 5 minutes. The Grafana panel queries the
@@ -538,7 +538,7 @@ recording rule, not the raw OpenCost API. v2's
     )
 ```
 
-**Budget alerts — the breach pattern.** Budgets are not native to
+**Budget alerts: the breach pattern.** Budgets are not native to
 OpenCost; we layer them via Prometheus rules:
 
 ```yaml
@@ -557,14 +557,14 @@ In the file, the budget is a static recording rule,
 ConfigMap. Production replaces it with an exporter that reads the
 ConfigMap, or with a CRD the FinOps team manages.
 
-**The FinOps maturity model — the three phases.** From the
+**The FinOps maturity model: the three phases.** From the
 [FinOps Foundation framework](https://www.finops.org/framework/):
 
 - **Inform**: visibility into who consumed what. OpenCost + showback
   dashboards. v2 ships here. Honest measure of progress: tenants can
   see their cost without asking the platform team.
 - **Optimize**: action. Rightsizing recommendations (VPA + OpenCost
-  combined: "this pod requests 2 CPU but uses 200m — request 250m
+  combined: "this pod requests 2 CPU but uses 200m, request 250m
   saves $X/mo"); spot adoption for batch jobs (the v1 Karpenter
   NodePool already separated spot for training); idle resource
   culling (KEDA scale-to-zero for low-traffic services). The
@@ -604,7 +604,7 @@ ConfigMap, or with a CRD the FinOps team manages.
 > connector; alarm on egress > N GB/hour per tenant; investigate
 > the chatty service.
 
-> **In production:** **Rightsizing — VPA + OpenCost together.**
+> **In production:** **Rightsizing: VPA + OpenCost together.**
 > VPA recommends per-pod resource requests; OpenCost translates
 > "requests of 1 CPU when usage is 200m" into dollars. The
 > rightsizing report is a weekly Grafana panel: "these 10 pods
@@ -616,7 +616,7 @@ ConfigMap, or with a CRD the FinOps team manages.
 > footgun.** A Kueue ClusterQueue serves multiple tenants; a job
 > queued by tenant A runs on a node funded by the platform pool.
 > Naive node-cost attribution credits the node to whichever
-> namespace's pod is currently running on it — including the
+> namespace's pod is currently running on it, including the
 > background-cluster-service pods. v2's mitigation: per-tenant ML
 > namespaces (`bookstore-platform-<TENANT>-ml`) + per-tenant
 > Kueue Workloads; OpenCost groups by the pod's namespace label,
@@ -705,35 +705,35 @@ Checklist (the cost story closed when all eight are yes):
 1. **OpenCost reports 8% `__unallocated__` cost in your cluster. What does that mean and how do you reduce it?**
    <details><summary>Show answer</summary>
 
-   `__unallocated__` is resource spend OpenCost can't tie to a Pod/Namespace/Tenant label. Sources: (a) **node idle** — capacity reserved but unscheduled (right-size requests, enable Karpenter consolidation), (b) **system Pods** (kube-proxy, CNI, monitoring) that lack tenant labels — these are platform cost and shared across all tenants, (c) **Pods without tenant labels** — your Crossplane onboarding missed seeding the label, fix the Composition. 8% is acceptable for platform overhead; >20% is a label-discipline problem. The goal is "every node-hour and every Pod-hour can be attributed somewhere," even if "somewhere" is the platform team's overhead bucket.
+   `__unallocated__` is resource spend OpenCost can't tie to a Pod/Namespace/Tenant label. Sources: (a) **node idle**: capacity reserved but unscheduled (right-size requests, enable Karpenter consolidation), (b) **system Pods** (kube-proxy, CNI, monitoring) that lack tenant labels: these are platform cost and shared across all tenants, (c) **Pods without tenant labels**: your Crossplane onboarding missed seeding the label, fix the Composition. 8% is acceptable for platform overhead; >20% is a label-discipline problem. The goal is "every node-hour and every Pod-hour can be attributed somewhere," even if "somewhere" is the platform team's overhead bucket.
 
    </details>
 
-2. **A tenant's bill last month was $4,200 — $3,100 GPU training, $900 serving, $200 notebooks. The customer disputes "you charged us for GPU we didn't use." How do you respond with data?**
+2. **A tenant's bill last month was $4,200: $3,100 GPU training, $900 serving, $200 notebooks. The customer disputes "you charged us for GPU we didn't use." How do you respond with data?**
    <details><summary>Show answer</summary>
 
-   Pull OpenCost: per-Pod allocation for that tenant's namespace, broken down by Pod name and time range. Cross-reference with DCGM `DCGM_FI_DEV_GPU_UTIL` — what was the actual GPU utilization? If utilization was 60%, the customer used 60% of capacity but paid for 100% (GPU is non-overcommittable, you book the whole device). That's correct billing but a UX problem: surface utilization dashboards to the tenant so they see "you reserved $3,100 of GPU, used 60%, here's how to reduce." Move them to MIG or time-slicing if their workloads are GPU-fractional. The conversation moves from "did we bill correctly" to "how do we help you reduce."
+   Pull OpenCost: per-Pod allocation for that tenant's namespace, broken down by Pod name and time range. Cross-reference with DCGM `DCGM_FI_DEV_GPU_UTIL`: what was the actual GPU utilization? If utilization was 60%, the customer used 60% of capacity but paid for 100% (GPU is non-overcommittable, you book the whole device). That's correct billing but a UX problem: surface utilization dashboards to the tenant so they see "you reserved $3,100 of GPU, used 60%, here's how to reduce." Move them to MIG or time-slicing if their workloads are GPU-fractional. The conversation moves from "did we bill correctly" to "how do we help you reduce."
 
    </details>
 
 3. **You set a budget of $5,000/month for the `acme-books` tenant. The alert fires at $4,000 (80%). What's the response playbook?**
    <details><summary>Show answer</summary>
 
-   (1) **Notify the tenant** with usage breakdown — most spend in <category>, projection at end of month. (2) **Check for anomalies** — sudden spike (broken retry loop, runaway HPA) vs gradual growth. (3) **Apply emergency limits** if the spike is a bug (reduce maxReplicas, lower the Kueue ClusterQueue ceiling). (4) **Conversation about tier upgrade** if the growth is legitimate — moving from $5k to $10k tier. (5) **Post-mortem the alert response** — was 80% the right threshold? Was the projection accurate? Budgets only work if they prompt action *before* the bill arrives; if 100% blows through and you didn't act at 80%, the alert was performative.
+   (1) **Notify the tenant** with usage breakdown: most spend in <category>, projection at end of month. (2) **Check for anomalies**: sudden spike (broken retry loop, runaway HPA) vs gradual growth. (3) **Apply emergency limits** if the spike is a bug (reduce maxReplicas, lower the Kueue ClusterQueue ceiling). (4) **Conversation about tier upgrade** if the growth is legitimate: moving from $5k to $10k tier. (5) **Post-mortem the alert response**: was 80% the right threshold? Was the projection accurate? Budgets only work if they prompt action *before* the bill arrives; if 100% blows through and you didn't act at 80%, the alert was performative.
 
    </details>
 
 4. **Hands-on: install OpenCost, attach to your cloud billing export. Query `aggregate=namespace`. What's the difference between the OpenCost number and your raw cloud bill?**
    <details><summary>What you should see</summary>
 
-   OpenCost computes per-namespace cost by multiplying observed resource usage × on-demand rates × time. The cloud bill is the *actual* dollar amount with RIs/SP/Spot discounts and shared services (LB, NAT egress, S3) that may not map cleanly to namespaces. Discrepancies: (a) commitments (RI/SP) — OpenCost's reservation feature ties them in, (b) shared services not attributable to a Pod (egress data transfer for an LB), (c) sub-day rounding. Typical accuracy: 90-95% of bill is allocated per-Pod, the rest is platform overhead. For exact accounting, use the cloud's tag-based billing as ground truth and OpenCost as the K8s-aware projection.
+   OpenCost computes per-namespace cost by multiplying observed resource usage × on-demand rates × time. The cloud bill is the *actual* dollar amount with RIs/SP/Spot discounts and shared services (LB, NAT egress, S3) that may not map cleanly to namespaces. Discrepancies: (a) commitments (RI/SP): OpenCost's reservation feature ties them in, (b) shared services not attributable to a Pod (egress data transfer for an LB), (c) sub-day rounding. Typical accuracy: 90-95% of bill is allocated per-Pod, the rest is platform overhead. For exact accounting, use the cloud's tag-based billing as ground truth and OpenCost as the K8s-aware projection.
 
    </details>
 
 5. **What's the difference between FinOps "Inform" and "Optimize" maturity rungs, and what would you do this quarter to move from Inform to Optimize?**
    <details><summary>Show answer</summary>
 
-   **Inform** = "everyone sees their cost" — OpenCost installed, dashboards exist, monthly reports go out. Team behavior unchanged. **Optimize** = "teams act on cost signals" — engineers see cost in PRs (the FinOps Foundation pattern of cost annotations on commits), Karpenter consolidation enabled, scale-to-zero on dev/staging, right-sizing via VPA recommendations, spot for batch. To move: (1) Pick one heavy-spend workload, right-size it as a forcing function, publish the win. (2) Add cost panels to every team's Grafana, with a $/month KPI on team scorecards. (3) Negotiate RIs/SP on the steady baseline (post right-sizing!). (4) Quarterly "FinOps review" with engineering leads. Optimize is a culture shift, not a tool install.
+   **Inform** = "everyone sees their cost": OpenCost installed, dashboards exist, monthly reports go out. Team behavior unchanged. **Optimize** = "teams act on cost signals": engineers see cost in PRs (the FinOps Foundation pattern of cost annotations on commits), Karpenter consolidation enabled, scale-to-zero on dev/staging, right-sizing via VPA recommendations, spot for batch. To move: (1) Pick one heavy-spend workload, right-size it as a forcing function, publish the win. (2) Add cost panels to every team's Grafana, with a $/month KPI on team scorecards. (3) Negotiate RIs/SP on the steady baseline (post right-sizing!). (4) Quarterly "FinOps review" with engineering leads. Optimize is a culture shift, not a tool install.
 
    </details>
 
@@ -752,12 +752,12 @@ Checklist (the cost story closed when all eight are yes):
 - **FinOps Foundation framework**
   <https://www.finops.org/framework/>; the Inform / Optimize /
   Operate maturity model.
-- **Storment & Fuller, *Cloud FinOps* (2nd ed.) — ch.1-3** —
+- **Storment & Fuller, *Cloud FinOps* (2nd ed.), ch.1-3**:
   the financial-operations discipline this chapter names.
 - **AWS Cost and Usage Reports docs**
   <https://docs.aws.amazon.com/cur/latest/userguide/what-is-cur.html>;
   the canonical billing-source connector.
-- **Rosso et al., *Production Kubernetes* ch.12 — Capacity Planning**;
+- **Rosso et al., *Production Kubernetes* ch.12, Capacity Planning**;
   the per-workload-class rightsizing discipline.
 - **Kubernetes Resource Recommender (VPA)**
   <https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler>;

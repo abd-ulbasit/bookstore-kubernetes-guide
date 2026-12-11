@@ -1,14 +1,14 @@
-# 05 — Gateway API
+# 05: Gateway API
 
 > The role-oriented, typed successor to Ingress:
 > **GatewayClass → Gateway → HTTPRoute** (+ **ReferenceGrant**), why it
 > supersedes Ingress (expressiveness, portability, typed routing,
 > multi-protocol, infra/app separation), status conditions, and the
-> Ingress→Gateway migration — applied by re-expressing the ch.04 Bookstore
+> Ingress→Gateway migration, applied by re-expressing the ch.04 Bookstore
 > routing as a Gateway + HTTPRoute alternative.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
-**Prerequisites:** [Part 02 ch.04](04-ingress.md) — Ingress, the predecessor it replaces · [Part 02 ch.02](02-services.md) — the backend Services HTTPRoutes target
+**Prerequisites:** [Part 02 ch.04](04-ingress.md): Ingress, the predecessor it replaces · [Part 02 ch.02](02-services.md): the backend Services HTTPRoutes target
 **You'll know after this:** • differentiate GatewayClass, Gateway, HTTPRoute, and ReferenceGrant roles · • explain why Gateway API supersedes Ingress (typed, multi-protocol, infra/app split) · • read Gateway and HTTPRoute status conditions to diagnose problems · • use listener `allowedRoutes` to decide which namespaces may attach routes, and `ReferenceGrant` to permit cross-namespace backends and certificates · • migrate an Ingress-based setup to Gateway + HTTPRoute
 
 <!-- tags: networking, gateway-api, httproute, referencegrant, l7 -->
@@ -27,7 +27,7 @@ between the team that owns the cluster's edge/TLS and the team that owns
 expresses routing as first-class spec fields (not annotations), splits the
 **infrastructure** concern from the **application** concern, supports
 HTTP/TLS/TCP/UDP/gRPC, and reports machine-readable **status conditions**. For
-the Bookstore it means the *same* edge routing as `50-ingress.yaml` — but
+the Bookstore it means the *same* edge routing as `50-ingress.yaml`, but
 portable across implementations and split along team lines. This is the
 forward-looking [Service Routing](#further-reading) model; **Gateway API v1
 (GA)** covers `GatewayClass`, `Gateway`, and `HTTPRoute`.
@@ -36,16 +36,16 @@ forward-looking [Service Routing](#further-reading) model; **Gateway API v1
 
 Gateway API is **Ingress, refactored into three objects owned by two roles**.
 
-- **GatewayClass** (cluster-scoped, *infra*) — "this kind of Gateway is
+- **GatewayClass** (cluster-scoped, *infra*): "this kind of Gateway is
   implemented by *that* controller". Analogous to a StorageClass / IngressClass.
-- **Gateway** (*infra/platform team*) — the actual **entrypoint**: listeners
+- **Gateway** (*infra/platform team*), the actual **entrypoint**: listeners
   (port, protocol, hostname), **TLS termination**, and *which routes may
   attach*. This is the cluster's front door; the platform team owns it.
-- **HTTPRoute** (*application team*) — "for host X, path `/api/books` →
+- **HTTPRoute** (*application team*): "for host X, path `/api/books` →
   Service `catalog:80`, rewrite to `/books`". It **attaches** to a Gateway via
   `parentRefs`. The app team owns *their* routes without touching the shared
   entrypoint or TLS.
-- **ReferenceGrant** (*resource owner*) — explicit, auditable permission for a
+- **ReferenceGrant** (*resource owner*): explicit, auditable permission for a
   cross-namespace *reference*: an HTTPRoute in ns A sending traffic to a
   Service in ns B, or a listener in ns A reading a TLS Secret in ns B. The
   owner of the target creates it. Cross-namespace references are
@@ -58,8 +58,8 @@ attach, and the listener's `hostname` names the hosts they may claim.
 So the leap from Ingress is: **one annotated object, one role → typed objects
 split by responsibility**, with the routing options (rewrite, weighting,
 header matching, timeouts) as **validated spec fields** instead of
-stringly-typed annotations. It is CRD-installed — **not built into
-Kubernetes** — so the CRDs + a controller must be present first.
+stringly-typed annotations. It is CRD-installed, **not built into
+Kubernetes**, so the CRDs + a controller must be present first.
 
 ## Threats and controls
 
@@ -654,7 +654,7 @@ that name; a **Gateway** references the GatewayClass and declares **listeners**
 (protocol/port/hostname/TLS). A **route** (HTTPRoute/TLSRoute/TCPRoute/…)
 **attaches** to a Gateway through **`parentRefs`** (optionally a specific
 listener via `sectionName`). The controller watches all of these plus the
-target Services/EndpointSlices and programs its proxy — same reconciliation
+target Services/EndpointSlices and programs its proxy: same reconciliation
 idea as an ingress controller ([ch.04](04-ingress.md)), but the *inputs* are
 typed objects split by role. **Route attachment is bidirectionally gated:** the
 Gateway's `allowedRoutes` says which namespaces (`Same`, `All`, or a label
@@ -665,9 +665,9 @@ the listener's `hostname`. A route must also name the Gateway in its
 ### Why it supersedes Ingress
 
 - **Expressiveness as typed fields:** header/method/query matching, **traffic
-  splitting by weight** (native canary — no annotations,
+  splitting by weight** (native canary: no annotations,
   [Part 07 ch.05](../07-delivery/05-progressive-delivery.md)), request/response
-  header modification, **URL rewrite/redirect**, timeouts, mirroring — all
+  header modification, **URL rewrite/redirect**, timeouts, mirroring: all
   **schema-validated `spec`**, rejected at apply if malformed (vs. Ingress
   annotations failing silently at the controller).
 - **Portability:** the Bookstore's rewrite is the **core `URLRewrite` filter**,
@@ -676,7 +676,7 @@ the listener's `hostname`. A route must also name the Gateway in its
   project, so behavior is consistent.
 - **Role-oriented & RBAC-friendly:** infra owns GatewayClass/Gateway; apps own
   routes. RBAC can grant a team **HTTPRoute** in their namespace **without**
-  giving them control of the shared edge/TLS — impossible with single-object
+  giving them control of the shared edge/TLS: impossible with single-object
   Ingress.
 - **Multi-protocol:** **HTTPRoute** and **GRPCRoute** (both GA), plus
   **TLSRoute**, **TCPRoute** and **UDPRoute**, which the v1.7.0 standard
@@ -685,7 +685,7 @@ the listener's `hostname`. A route must also name the Gateway in its
   still gates TCP and TLS route support behind its `experimentalChannel`
   option. Check each implementation's docs before you rely on a route kind.
 - **Observable status:** `Accepted`, `Programmed`, `ResolvedRefs` **conditions**
-  on Gateway and per-`parentRef` on routes — you can *query* whether routing is
+  on Gateway and per-`parentRef` on routes: you can *query* whether routing is
   healthy instead of reading controller logs.
 
 ### Status conditions
@@ -704,10 +704,10 @@ the route says so itself, which Ingress does not. Step 3 showed a refusal with
 
 ### Ingress → Gateway migration
 
-1. Install Gateway API **CRDs + a controller** (CRDs are *not* built in —
+1. Install Gateway API **CRDs + a controller** (CRDs are *not* built in:
    omitting them is the #1 "kinds not found" error, exactly what a client
    dry-run shows without them).
-2. **Infra**: create `GatewayClass` + `Gateway` (listeners + TLS — reuse the
+2. **Infra**: create `GatewayClass` + `Gateway` (listeners + TLS: reuse the
    existing TLS Secret, as the Bookstore does).
 3. **App**: translate each Ingress rule into **HTTPRoute** rules; replace
    annotation behaviors with **typed filters** (the Bookstore's Traefik
@@ -727,7 +727,7 @@ the route says so itself, which Ingress does not. Step 3 showed a refusal with
 > registered or reconciled cluster-wide. Experimental kinds and fields come
 > only from the experimental install, so a cluster that needs one must say so.
 
-> **In production (EKS/GKE/AKS):** managed Gateway implementations exist —
+> **In production (EKS/GKE/AKS):** managed Gateway implementations exist:
 > **GKE Gateway** (Google Cloud Load Balancing), **AWS Gateway API
 > controller** (VPC Lattice), Istio/Cilium/Envoy Gateway. The Gateway/HTTPRoute
 > **objects are portable**; the **GatewayClass/`controllerName`** and some
@@ -752,11 +752,11 @@ the route says so itself, which Ingress does not. Step 3 showed a refusal with
 
 > **In production:** **gate on status conditions in automation.** CI/CD and
 > GitOps ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)) should block
-> promotion until `Programmed=True` / `ResolvedRefs=True` — a Gateway-API
+> promotion until `Programmed=True` / `ResolvedRefs=True`: a Gateway-API
 > capability Ingress lacks; don't waste it by treating apply as success.
 
 > **In production:** Gateway API is the **native home of weighted traffic
-> splitting** — progressive delivery without controller-specific canary
+> splitting**: progressive delivery without controller-specific canary
 > annotations ([Part 07 ch.05](../07-delivery/05-progressive-delivery.md)). If
 > you do canaries, this is a strong reason to standardize on Gateway API over
 > Ingress.
@@ -861,14 +861,14 @@ Checklist:
 2. **A teammate applies an HTTPRoute and sees `status.parents[].conditions[]: Accepted=True` but `ResolvedRefs=False`. What does this tell them, and what's the typical fix?**
    <details><summary>Show answer</summary>
 
-   The Gateway accepted the route attachment, but at least one `backendRefs` couldn't be resolved — typically a wrong Service name/port, the backend is in a different namespace without a `ReferenceGrant`, or the kind isn't supported. Fix: `kubectl describe httproute` to see the specific message; double-check Service exists in the same namespace (or add ReferenceGrant for cross-ns) and the port number matches the Service's `spec.ports[].port` (see §Status conditions).
+   The Gateway accepted the route attachment, but at least one `backendRefs` couldn't be resolved: typically a wrong Service name/port, the backend is in a different namespace without a `ReferenceGrant`, or the kind isn't supported. Fix: `kubectl describe httproute` to see the specific message; double-check Service exists in the same namespace (or add ReferenceGrant for cross-ns) and the port number matches the Service's `spec.ports[].port` (see §Status conditions).
 
    </details>
 
 3. **Your `nginx.ingress.kubernetes.io/rewrite-target: /$2` annotation works perfectly on ingress-nginx. You're evaluating Cilium's Gateway implementation. Why is the Gateway API form (`URLRewrite` + `ReplacePrefixMatch`) a meaningful improvement here?**
    <details><summary>Show answer</summary>
 
-   The annotation is *string soup* — unvalidated, controller-specific, fails silently if misspelled, and unportable. `URLRewrite` is a schema-validated typed filter in the spec — `kubectl apply --dry-run=server` rejects malformed configs, the semantics are conformance-tested across implementations, and migrating to Cilium/Envoy Gateway/GKE Gateway keeps the same `HTTPRoute` yaml working. The forward-compatibility is real: this is the difference between a portable spec and per-vendor sugar (see §Why it supersedes Ingress).
+   The annotation is *string soup*: unvalidated, controller-specific, fails silently if misspelled, and unportable. `URLRewrite` is a schema-validated typed filter in the spec: `kubectl apply --dry-run=server` rejects malformed configs, the semantics are conformance-tested across implementations, and migrating to Cilium/Envoy Gateway/GKE Gateway keeps the same `HTTPRoute` yaml working. The forward-compatibility is real: this is the difference between a portable spec and per-vendor sugar (see §Why it supersedes Ingress).
 
    </details>
 
@@ -911,7 +911,7 @@ Checklist:
 
 ## Further reading
 
-- Official (primary): <https://gateway-api.sigs.k8s.io/> — the Gateway API
+- Official (primary): <https://gateway-api.sigs.k8s.io/>: the Gateway API
   spec, the resource model, GA/`v1` status, and the conformance/channels model;
   see also <https://kubernetes.io/docs/concepts/services-networking/gateway/>.
 - Security model: <https://gateway-api.sigs.k8s.io/concepts/security-model/>:
@@ -925,7 +925,7 @@ Checklist:
 - Traefik's Gateway API provider, including its listener-port rule and the
   chart values used in step 1:
   <https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/gateway-api/>.
-- **Rosso et al., _Production Kubernetes_, ch.6 — "Service Routing"** — edge
+- **Rosso et al., _Production Kubernetes_, ch.6, "Service Routing"**: edge
   routing concerns (the chapter predates Gateway API GA; pair with the spec for
   the current model).
 - Migration: <https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress/>

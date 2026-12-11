@@ -1,8 +1,8 @@
-# 02 — Operator development
+# 02: Operator development
 
 > [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) *consumed* an
 > operator (CloudNativePG's `Cluster`); this chapter **builds one** with
-> **Kubebuilder** — a real `BookstoreTenant` CRD
+> **Kubebuilder**: a real `BookstoreTenant` CRD
 > (`bookstore.example.com`, `v1alpha1` spoke + `v1beta1` hub for the conversion
 > story, cluster-scoped) whose controller reconciles a minimal
 > **restricted-PSA** slice (Namespace + Deployment + Service + ConfigMap) into
@@ -12,7 +12,7 @@
 > `CreateOrUpdate`), **finalizers** (clean state GC can't), **status
 > conditions + `.status.observedGeneration` + Events**, the
 > **v1alpha1→v1beta1 conversion webhook** (hub/spoke), **envtest** unit tests,
-> RBAC markers, and packaging (Helm/OLM overview) — real controller-runtime Go
+> RBAC markers, and packaging (Helm/OLM overview): real controller-runtime Go
 > in [`examples/bookstore/operator/`](../examples/bookstore/operator/README.md),
 > `go vet`-clean and passing its envtest suite, explicitly **contrasted** with
 > "consuming an operator" so this deepens [Part 08
@@ -21,7 +21,7 @@
 
 **Estimated time:** ~60 min read · half-day hands-on
 **Lab tier:** A (kind). Run the lab only against a cluster you own.
-**Prerequisites:** [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) — consumer-side operator pattern this chapter deepens to producer side · [Part 11 ch.01](01-admission-webhooks.md) — webhook plumbing reused for the conversion webhook
+**Prerequisites:** [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md): consumer-side operator pattern this chapter deepens to producer side · [Part 11 ch.01](01-admission-webhooks.md): webhook plumbing reused for the conversion webhook
 **You'll know after this:** • lay out a Kubebuilder project (PROJECT, api/, internal/controller/, config/) · • write a level-triggered, idempotent reconcile loop with owner references · • use finalizers + status conditions + observedGeneration + Events correctly · • build a v1alpha1→v1beta1 conversion webhook (hub/spoke) · • write envtest unit tests against an embedded apiserver
 
 <!-- tags: platform-engineering, operators, crds, day-2 -->
@@ -39,17 +39,17 @@ ended on a deliberately deferred thread:
 > controller as production software."*
 
 This chapter is that thread, executed. It is the **producer** side of the exact
-same pattern, and the contrast is the point — stated up front so the two
+same pattern, and the contrast is the point; stated up front so the two
 chapters do not blur:
 
-| | [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) — *consume* | **This chapter — *build*** |
+| | [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md): *consume* | **This chapter: *build*** |
 |---|---|---|
 | Artifact | someone else's CRD + controller (CNPG) | **your** CRD + controller (`BookstoreTenant`) |
 | You write | a `Cluster` CR (YAML) | the **Go reconcile loop**, CRD schema, conversion, RBAC |
 | Effort/risk | install + operate a mature operator | author + test + version + operate software you own |
 | The lesson | build-vs-buy → **buy** failover/PITR | build-vs-buy → **build** only your *own* domain logic |
 
-You build an operator when **no mature operator encodes your domain** — here, a
+You build an operator when **no mature operator encodes your domain**: here, a
 soft-multi-tenancy primitive: "give a tenant their own isolated, hardened slice
 of the platform" (the [Part 08
 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
@@ -57,7 +57,7 @@ namespace+quota+RBAC stack, but **as a single declarative `kubectl apply`**
 with a controller that keeps it true and cleans it up). That is org-specific;
 nobody ships it. Build-vs-buy still **strongly favours buy** for the hard
 stateful systems ([Part 08
-ch.05](../08-day-2-operations/05-operators-and-crds.md)) — this chapter is the
+ch.05](../08-day-2-operations/05-operators-and-crds.md)); this chapter is the
 *other* case, done with the same rigor a service gets. The reference is
 *Kubernetes Patterns* ch.27 (Controller) + ch.28 (Operator), and the Kubebuilder
 book.
@@ -68,10 +68,10 @@ book.
 ch.05](../08-day-2-operations/05-operators-and-crds.md) machinery for *your*
 type: a CRD (the new API noun), a controller-runtime *manager* hosting your
 reconcile loop, and the wiring (scheme, RBAC, webhooks, manifests). You fill in
-exactly one function — `Reconcile` — plus the API types; the framework does
+exactly one function, `Reconcile`, plus the API types; the framework does
 watches, caching, work-queues, leader election, and the webhook server.**
 
-- **CRD = your API type; controller = the loop that makes it true** — identical
+- **CRD = your API type; controller = the loop that makes it true**; identical
   to [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md). What is
   *new* here: **you author the OpenAPI schema** (Go structs + `kubebuilder`
   markers → `make manifests`), **you write `Reconcile`**, and **you own the
@@ -110,17 +110,17 @@ watches, caching, work-queues, leader election, and the webhook server.**
   here **`v1beta1`**); every other version is a **spoke** implementing
   `ConvertTo`/`ConvertFrom` *the hub*. The apiserver calls the operator's
   `/convert` endpoint on any read/write of a non-storage version and routes
-  everything *through* the hub — so N versions need **N−1** conversions, not
+  everything *through* the hub; so N versions need **N−1** conversions, not
   N². This mirrors the built-in API lifecycle from [Part 08
   ch.01](../08-day-2-operations/01-cluster-lifecycle.md).
 
 The trap to keep in view (the [Part 08
 ch.05](../08-day-2-operations/05-operators-and-crds.md) warning, from the
-*inside*): **an operator you build is production software you now run** — a
+*inside*): **an operator you build is production software you now run**: a
 Deployment with RBAC, a CRD with a version/conversion story, leader election,
 bounded reconcile, tested idempotency. Kubebuilder removes the boilerplate, not
 the responsibility. This chapter's operator is *deliberately tiny* (the
-reconciled workload is a public `pause` image — the *machinery* is the lesson,
+reconciled workload is a public `pause` image; the *machinery* is the lesson,
 not the payload) precisely so the production-grade scaffolding is visible
 without a distracting domain.
 
@@ -136,7 +136,7 @@ The tenant Pod the operator emits holds the
 
 ## Diagrams
 
-### Diagram A — the reconcile loop: watch → queue → reconcile(diff→act) → status (Mermaid)
+### Diagram A, the reconcile loop: watch → queue → reconcile(diff→act) → status (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -168,7 +168,7 @@ flowchart TB
     end
 ```
 
-### Diagram B — Kubebuilder project tree (ASCII)
+### Diagram B: Kubebuilder project tree (ASCII)
 
 ```
  examples/bookstore/operator/  (Kubebuilder Go layout v4) ──────────────────
@@ -220,7 +220,7 @@ chapter authors the **new**
 (shared with [ch.01](01-admission-webhooks.md)/[ch.03](03-api-priority-and-fairness.md)).
 It does **not** modify any canonical Bookstore manifest, Helm chart, Kustomize
 overlay, the `operators/cnpg-*` files, or any other `examples/bookstore/**`
-file — purely additive, the Gateway-vs-Ingress / CloudNativePG precedent.
+file: purely additive, the Gateway-vs-Ingress / CloudNativePG precedent.
 
 We will: (0) read the Kubebuilder layout and how it was scaffolded; (1) the API
 types and `make manifests generate`; (2) build, **vet** and **envtest** the
@@ -268,10 +268,10 @@ func (*BookstoreTenant) Hub() {}                    // marks v1beta1 the convers
 ```
 
 `spec.tenantName` (`+kubebuilder:validation:Pattern=...`),
-`spec.replicas` (`Minimum=0 Maximum=5 default=1` — bounded so a tenant CR can't
+`spec.replicas` (`Minimum=0 Maximum=5 default=1`: bounded so a tenant CR can't
 request an unbounded workload), `spec.tier` (`Enum=small;medium;large`).
 [`api/v1alpha1`](../examples/bookstore/operator/api/v1alpha1/bookstoretenant_types.go)
-is the **spoke** — same shape but `size: s|m|l` (renamed+remapped vs `tier`) so
+is the **spoke**: same shape but `size: s|m|l` (renamed+remapped vs `tier`) so
 the conversion has real work.
 
 **`scope=Cluster` is deliberate.** The controller creates a cluster-scoped
@@ -354,16 +354,16 @@ func (r *BookstoreTenantReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 The reconciled children are **restricted-PSA-compliant** (the Deployment sets
 `runAsNonRoot`, UID 65535, `allowPrivilegeEscalation: false`, `drop: ["ALL"]`,
 seccomp `RuntimeDefault`, read-only root FS) so they admit into the
-`restricted` tenant namespace the controller itself labels — the [Part 05
+`restricted` tenant namespace the controller itself labels; the [Part 05
 ch.02](../05-security/02-pod-security.md) posture, now *emitted by your
 controller* (exactly what [Part 08
 ch.05](../08-day-2-operations/05-operators-and-crds.md) noted CNPG does for its
-Postgres pods — here you write that code). RBAC is **least-privilege**, derived
+Postgres pods: here you write that code). RBAC is **least-privilege**, derived
 from `+kubebuilder:rbac` markers on the reconciler (only the child kinds + the
-CR/status/finalizers/events — no secrets, no wildcard).
+CR/status/finalizers/events: no secrets, no wildcard).
 
 **envtest** runs the controller against a *real* apiserver+etcd (no kubelets,
-so no Pods actually run) — far more faithful than a fake client:
+so no Pods actually run); far more faithful than a fake client:
 
 ```sh
 make test     # wraps: setup-envtest (PINNED) downloads apiserver+etcd;
@@ -397,7 +397,7 @@ child `generation` unchanged); `.status` carries `observedGeneration` + a
 > **envtest needs its binaries; absent them the suite *skips*, it does not
 > fail.** `make test` provisions them via the pinned `setup-envtest`. On a
 > machine with only the Go toolchain, `go vet ./...` (always run, always green)
-> and `go test ./...` (suite skips with a clear message — see
+> and `go test ./...` (suite skips with a clear message: see
 > [`suite_test.go`](../examples/bookstore/operator/internal/controller/suite_test.go))
 > are the reproducible checks; the chapter is honest that the *behavioural*
 > assertions need the envtest control plane.
@@ -947,7 +947,7 @@ m
 ```
 
 That round-trip *is* the hub-and-spoke contract: one storage shape, N−1 spoke
-conversions, the apiserver routing everything through the hub — the
+conversions, the apiserver routing everything through the hub: the
 controller-internals analog of the built-in API deprecation path ([Part 08
 ch.01](../08-day-2-operations/01-cluster-lifecycle.md)).
 
@@ -969,7 +969,7 @@ resource mapping not found for name: "acme-legacy" namespace: "" from "full-guid
 ensure CRDs are installed first
 ```
 
-That is **expected and correct** — the *exact* precedent of
+That is **expected and correct**; the *exact* precedent of
 [`18-postgres-snapshot.yaml`](../examples/bookstore/raw-manifests/18-postgres-snapshot.yaml),
 `51-gateway.yaml`, `70-kyverno-policy.yaml`, the `argocd/` tree,
 [`operators/cnpg-cluster.yaml`](../examples/bookstore/operators/cnpg-cluster.yaml),
@@ -1016,20 +1016,20 @@ kind delete cluster --name bookstore
   leader-election `Lease`, the webhook server, and the metrics/health servers;
   each controller registers via `SetupWithManager` (`For` its CRD, `Owns` its
   children). This is the *exact* informer→work-queue→`Reconcile` machinery
-  [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) described —
+  [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) described;
   Kubebuilder just generates the wiring so you write only `Reconcile` + types.
 - **`CreateOrUpdate` is how the loop stays idempotent + self-healing.**
   `controllerutil.CreateOrUpdate(ctx, client, obj, mutateFn)` GETs the object,
   runs `mutateFn` to set the desired fields, and CREATEs or PATCHes only if it
   differs. Reconciling an already-correct tenant touches nothing (the test
   asserts the child `generation` is unchanged on a second pass); a drifted or
-  deleted child is repaired on the next pass — "heal" is not a special path,
+  deleted child is repaired on the next pass; "heal" is not a special path,
   it's the same diff-and-converge ([Part 00
   ch.06](../00-foundations/06-declarative-api-model.md)).
-- **Owner references vs finalizers — two different cleanups.**
+- **Owner references vs finalizers: two different cleanups.**
   `SetControllerReference(cr, child, scheme)` writes an `ownerReference`
   (`controller: true`) so the apiserver's **garbage collector** deletes the
-  child when the CR is deleted — automatic, but only for *Kubernetes objects
+  child when the CR is deleted: automatic, but only for *Kubernetes objects
   the CR owns*, and only where **owner scope allows it**: a namespaced CR can
   own objects in its own namespace only (not a cluster-scoped Namespace, not
   another namespace), while a **cluster-scoped** CR can own both. That is why
@@ -1049,7 +1049,7 @@ kind delete cluster --name bookstore
   its own RBAC; `r.Status().Update()` writes only status and does **not** bump
   `.metadata.generation` (only `.spec` changes do). So
   `.status.observedGeneration = .metadata.generation` is a reliable "the
-  controller has reconciled *this* spec" signal — the basis of `kubectl wait
+  controller has reconciled *this* spec" signal: the basis of `kubectl wait
   --for=condition=Ready` and of GitOps health ([Part 07
   ch.04](../07-delivery/04-gitops-argocd.md)) on a custom resource.
   `meta.SetStatusCondition` maintains the standard `[]metav1.Condition`
@@ -1067,27 +1067,27 @@ kind delete cluster --name bookstore
   `cmd/main.go`). Without that call the apiserver's conversion request gets a
   404, and every read or write of `v1alpha1` fails. The **storage version**
   (`+kubebuilder:storageversion`) is what etcd holds and what a `status`
-  controller writes — picking it deliberately (and migrating it carefully) is
+  controller writes: picking it deliberately (and migrating it carefully) is
   the same discipline as a built-in API graduating
   alpha→beta→GA ([Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md)).
 - **Leader election makes the controller HA without doing work twice.** The
   manager acquires a `coordination.k8s.io` `Lease`; with `--leader-elect` and
   ≥2 replicas exactly one is active, the rest stand by and take over on lease
-  loss — the *same* mechanism the built-in controller-manager uses ([Part 00
+  loss: the *same* mechanism the built-in controller-manager uses ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)), now for your
   controller. Reconcile must therefore tolerate being interrupted and resumed
   (level-triggered + idempotent makes that free).
 
 ## Production notes
 
-> **In production: build an operator only when buying genuinely doesn't fit —
+> **In production: build an operator only when buying genuinely doesn't fit,
 > and then run it like a service.** [Part 08
 > ch.05](../08-day-2-operations/05-operators-and-crds.md)'s build-vs-buy stands:
 > for hard stateful systems, **buy** a mature operator (years of encoded
 > failure handling). Build for *your* org-specific domain (this chapter's
-> tenant primitive) — and then apply the same rigor any production service
+> tenant primitive); and then apply the same rigor any production service
 > gets: **leader election** for HA, **bounded reconcile** (small
-> `RequeueAfter`, rate-limited work-queue, never an unbounded hot loop — see
+> `RequeueAfter`, rate-limited work-queue, never an unbounded hot loop: see
 > [ch.03](03-api-priority-and-fairness.md)), **tested idempotency** (envtest),
 > **least-privilege RBAC** (section 3 shows the markers and what a wide one
 > grants), and a versioned API.
@@ -1119,18 +1119,18 @@ kind delete cluster --name bookstore
 
 > **In production: package and distribute it like any platform component.**
 > Ship CRDs separately from the controller (CRDs are cluster-scoped, shared,
-> and upgrade independently — the [Part 07
+> and upgrade independently; the [Part 07
 > ch.01](../07-delivery/01-packaging-helm.md) `crds/` discipline), pin the
 > operator's chart/bundle version, run it in its **own namespace** with
 > monitoring on **the operator itself** (reconcile errors, work-queue depth,
 > reconcile latency), and use **OLM** when you ship to many clusters. Operator
-> upgrade ≠ the managed thing's upgrade — sequence and test both (the [Part 08
+> upgrade ≠ the managed thing's upgrade: sequence and test both (the [Part 08
 > ch.05](../08-day-2-operations/05-operators-and-crds.md) rule, now for *your*
 > operator).
 
-> **In production (managed — EKS/GKE/AKS):** your operator runs on worker nodes
+> **In production (managed: EKS/GKE/AKS):** your operator runs on worker nodes
 > like any workload, but its CRDs are **cluster-scoped global state** on a
-> control plane you don't fully own — coordinate CRD installs/upgrades with the
+> control plane you don't fully own: coordinate CRD installs/upgrades with the
 > platform team, watch apiserver **APF** ([ch.03](03-api-priority-and-fairness.md))
 > so a busy controller doesn't trip the managed apiserver's limits, and prefer
 > the conversion webhook (the managed apiserver calls it) over no-conversion
@@ -1210,7 +1210,7 @@ Checklist:
 - [ ] **Least-privilege RBAC** from `+kubebuilder:rbac` markers (reviewed);
       manager + reconciled workload **restricted-PSA-compliant**; own namespace
 - [ ] **HA** via leader election; bounded reconcile (rate-limited queue, no hot
-      loop — [ch.03](03-api-priority-and-fairness.md)); CRD shipped/versioned
+      loop: [ch.03](03-api-priority-and-fairness.md)); CRD shipped/versioned
       separately ([Part 07 ch.01](../07-delivery/01-packaging-helm.md))
 
 ## Test your understanding
@@ -1220,7 +1220,7 @@ Checklist:
 1. **Why must a reconcile loop be idempotent and level-triggered rather than edge-triggered?**
    <details><summary>Show answer</summary>
 
-   The reconciler may be invoked multiple times for the same object (re-queue on error, periodic resync, restart) and may miss intermediate events (the controller was down, the watch dropped). Level-triggered means each Reconcile call looks at the current observed state and the desired state and converges — it does not depend on knowing *what changed*. Idempotent means re-running Reconcile with the same input produces the same effect (no duplicates, no extra resource creation, no flapping). Edge-triggered + non-idempotent loops produce ghost resources, race conditions, and incidents that vanish on restart.
+   The reconciler may be invoked multiple times for the same object (re-queue on error, periodic resync, restart) and may miss intermediate events (the controller was down, the watch dropped). Level-triggered means each Reconcile call looks at the current observed state and the desired state and converges; it does not depend on knowing *what changed*. Idempotent means re-running Reconcile with the same input produces the same effect (no duplicates, no extra resource creation, no flapping). Edge-triggered + non-idempotent loops produce ghost resources, race conditions, and incidents that vanish on restart.
 
    </details>
 
@@ -1234,14 +1234,14 @@ Checklist:
 3. **You added a new field `spec.replicas` to `v1beta1`. Existing `v1alpha1` objects in etcd don't have it. What conversion behavior do you need to guarantee, and what breaks if you don't?**
    <details><summary>Show answer</summary>
 
-   The conversion webhook (or `apiextensions.x-kubernetes.io/conversion` strategy) must produce a `v1beta1` object with a sensible default (e.g. `replicas: 1`) when reading a `v1alpha1` object. Conversely, when reading a `v1beta1` object back through the `v1alpha1` API, the new field is dropped — and on next write through `v1alpha1`, you must not zero-out the field. The hub/spoke model with one *storage* version + N served versions and bidirectional conversion is the canonical pattern. If you skip this and bump the storage version directly, old controllers that still GET `v1alpha1` will silently corrupt state.
+   The conversion webhook (or `apiextensions.x-kubernetes.io/conversion` strategy) must produce a `v1beta1` object with a sensible default (e.g. `replicas: 1`) when reading a `v1alpha1` object. Conversely, when reading a `v1beta1` object back through the `v1alpha1` API, the new field is dropped; and on next write through `v1alpha1`, you must not zero-out the field. The hub/spoke model with one *storage* version + N served versions and bidirectional conversion is the canonical pattern. If you skip this and bump the storage version directly, old controllers that still GET `v1alpha1` will silently corrupt state.
 
    </details>
 
-4. **Your operator's reconciler hot-loops — `apiserver_request_total{verb="UPDATE",resource="bookstoretenants"}` shows 200/sec. What three things do you check?**
+4. **Your operator's reconciler hot-loops: `apiserver_request_total{verb="UPDATE",resource="bookstoretenants"}` shows 200/sec. What three things do you check?**
    <details><summary>Show answer</summary>
 
-   (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile — you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you calling `Requeue: true` unconditionally? Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF — see [ch.03](03-api-priority-and-fairness.md).
+   (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile; you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you calling `Requeue: true` unconditionally? Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF: see [ch.03](03-api-priority-and-fairness.md).
 
    </details>
 
@@ -1272,12 +1272,12 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Controller* (ch.27) and
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Controller* (ch.27) and
   *Operator* (ch.28)**: the reconcile loop (level-triggered, idempotent) and
-  CRD + controller = operational knowledge as software — read from the
+  CRD + controller = operational knowledge as software: read from the
   *producer* side here (Part 08 ch.05 read it from the consumer side).
-- **Rosso et al., _Production Kubernetes_, ch.11 — "Building Platform
-  Services"**: operators as the building blocks of an internal platform — the
+- **Rosso et al., _Production Kubernetes_, ch.11, "Building Platform
+  Services"**: operators as the building blocks of an internal platform: the
   build-vs-buy boundary, versioning, and operating an operator you ship.
 - Official: the **Kubebuilder Book**
   <https://book.kubebuilder.io/> (project layout, markers, webhooks, envtest),

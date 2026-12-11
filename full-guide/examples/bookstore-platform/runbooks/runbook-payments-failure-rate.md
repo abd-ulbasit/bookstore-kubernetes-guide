@@ -1,4 +1,4 @@
-# Runbook — BookstorePaymentsFailureRate (P1)
+# Runbook: BookstorePaymentsFailureRate (P1)
 
 Payments-gateway 5xx rate exceeded 5 % for 5 minutes. The platform is
 taking real money; this alert affects revenue + tenant trust.
@@ -15,7 +15,7 @@ taking real money; this alert affects revenue + tenant trust.
 - **Dashboard:**
   <https://grafana.bookstore-platform.example.com/d/bookstore-overview?var-service=payments-gateway>
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 # Is the alert real? Re-query.
@@ -35,7 +35,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 - Rate > 5 %, Pods Running → continue to Step 2.
 - Rate > 5 %, Pods CrashLoop → jump to Step 3 (Mitigate).
 
-## Step 2 — Diagnose (ordered)
+## Step 2: Diagnose (ordered)
 
 ### 2a. Is Stripe up?
 
@@ -106,7 +106,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 # Many unpublished -> publisher is stuck.
 ```
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Stripe outage (Stripe-side)
 
@@ -152,16 +152,16 @@ kubectl --context kind-bookstore-platform-${REGION} \
 After each mitigation, re-query the error rate. Falling = working;
 not falling = back to Step 2.
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 - **P1:** customer + tenant comm via Slack within 1 hour. Subject:
-  "Payments failure rate elevated for ${TENANT} in ${REGION} —
+  "Payments failure rate elevated for ${TENANT} in ${REGION},
   investigating." Include the customer-facing impact (e.g. "new
   orders may fail; orders that already paid are not affected").
 - **P0 escalation:** if > 50 % of customers see payment failures
   cluster-wide.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 - Required within 48 hours for any P1.
 - Template: `examples/bookstore-platform/runbooks/postmortem-template.md`.
@@ -180,8 +180,8 @@ not falling = back to Step 2.
 
 ## Related runbooks
 
-- [`runbook-api-latency-p99.md`](runbook-api-latency-p99.md) — when the latency spike comes from payments calls.
-- [`runbook-database-replication-lag.md`](runbook-database-replication-lag.md) — the outbox table lives in CNPG.
+- [`runbook-api-latency-p99.md`](runbook-api-latency-p99.md): when the latency spike comes from payments calls.
+- [`runbook-database-replication-lag.md`](runbook-database-replication-lag.md): the outbox table lives in CNPG.
 
 ## When this runbook last worked
 

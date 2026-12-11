@@ -1,11 +1,11 @@
-# 01 — Why Kubernetes
+# 01: Why Kubernetes
 
 > The problems that pushed the industry from hand-managed servers to a
-> self-healing, declarative cluster — and the problems Kubernetes deliberately
+> self-healing, declarative cluster, and the problems Kubernetes deliberately
 > leaves to you.
 
 **Estimated time:** ~15 min read · (no hands-on)
-**Prerequisites:** (none — foundational)
+**Prerequisites:** (none, foundational)
 **You'll know after this:** • recognize the recurring operational problems Kubernetes solves · • articulate the control-loop "describe once, keep true" mental model · • name what Kubernetes deliberately leaves to you · • read the rest of the guide without "what is this" friction · • justify a Kubernetes adoption decision in plain words
 
 <!-- tags: foundations, core-objects, why-kubernetes, mental-model -->
@@ -29,13 +29,13 @@ the same hard problems:
   what runs where so nothing is starved and nothing is wasted?
 
 Before Kubernetes these were solved with runbooks, cron jobs, bash, a load
-balancer someone edited by hand, and a pager. That works until it doesn't —
+balancer someone edited by hand, and a pager. That works until it doesn't,
 usually at the worst time. **Kubernetes exists to turn those manual,
 error-prone, 03:00 tasks into an automated control system you describe once and
 the cluster keeps true.** It is, at its core, a machine that continuously makes
 reality match a description you give it.
 
-This chapter is the *why*. No `kubectl` yet — that starts in
+This chapter is the *why*. No `kubectl` yet, that starts in
 [chapter 07](07-local-cluster-setup.md). Here we earn the concepts so the rest
 of the guide is "of course" instead of "what is this".
 
@@ -45,7 +45,7 @@ Kubernetes is a **control loop over a pool of machines**. You hand it a
 *desired state* ("I want 3 copies of the catalog API, reachable at a stable
 name, version 1.4"). A set of controllers continuously **observe** what is
 actually running, **compare** it to what you asked for, and **act** to close
-the gap — starting containers, replacing dead ones, wiring up networking,
+the gap: starting containers, replacing dead ones, wiring up networking,
 moving work off failed nodes. You stop *operating servers* and start
 *declaring intent*; the cluster becomes the operator. Everything else in this
 guide is a specific desired-state object and the controller that reconciles it.
@@ -98,11 +98,11 @@ flowchart TD
   operating system (gigabytes, its own boot, its own patching), and *placement*
   of VMs onto hosts was still a human decision.
 - **Containers.** A container is just **host processes that are isolated and
-  resource-limited by the Linux kernel** (namespaces + cgroups — detailed in
+  resource-limited by the Linux kernel** (namespaces + cgroups, detailed in
   [chapter 02](02-containers-and-images.md)). No guest OS: containers share the
   host kernel, start in milliseconds, are megabytes not gigabytes, and ship the
   app *with its dependencies* so "works on my machine" becomes "works
-  everywhere". This made it cheap to split a system into many small services —
+  everywhere". This made it cheap to split a system into many small services,
   which created a new problem: now there are *hundreds* of short-lived things
   to place, connect, watch, restart, and scale, across many machines. Doing
   that by hand does not work.
@@ -110,7 +110,7 @@ flowchart TD
   its internal Borg system; now a CNCF project) is the layer that owns those
   hundreds of containers *for you*: it decides which machine each runs on,
   restarts the ones that die, scales them with load, gives them stable
-  addresses, and rolls out new versions safely — all driven by a description
+  addresses, and rolls out new versions safely, all driven by a description
   you submit, not commands you run.
 
 ## The reconciliation loop (the one idea to keep)
@@ -160,7 +160,7 @@ formalize this in [chapter 06](06-declarative-api-model.md).
 
 ## What Kubernetes does *not* solve
 
-Just as important — these are *yours*, Kubernetes will not do them for you:
+Just as important: these are *yours*, Kubernetes will not do them for you:
 
 - **It does not build or test your code.** No CI. You bring images; a pipeline
   builds them ([CI/CD](../07-delivery/03-cicd-pipeline.md)). Kubernetes runs
@@ -171,7 +171,7 @@ Just as important — these are *yours*, Kubernetes will not do them for you:
 - **It does not make a bad architecture good.** A stateful, chatty monolith
   with no health checks is still that, now harder to debug. Kubernetes rewards
   designs that already follow [twelve-factor](https://12factor.net/)-style
-  principles (stateless processes, config from environment, graceful shutdown —
+  principles (stateless processes, config from environment, graceful shutdown:
   exactly what the Bookstore services do).
 - **It does not run your database for you by default.** It can *host*
   stateful workloads ([StatefulSets](../01-core-workloads/05-statefulsets.md)),
@@ -181,9 +181,9 @@ Just as important — these are *yours*, Kubernetes will not do them for you:
   exposes signals and primitives; you must wire metrics, logs, tracing
   ([Part 06](../06-production-readiness/01-observability-metrics.md)) and
   identity/policy ([Part 05](../05-security/01-authn-authz-rbac.md)).
-- **It does not eliminate operations.** It *changes* the job — from
-  babysitting servers to operating a platform (upgrades, capacity, multi-tenancy
-  — [Part 08](../08-day-2-operations/01-cluster-lifecycle.md)).
+- **It does not eliminate operations.** It *changes* the job, from
+  babysitting servers to operating a platform (upgrades, capacity, multi-tenancy:
+  [Part 08](../08-day-2-operations/01-cluster-lifecycle.md)).
 
 > **In production:** the cluster itself is now a critical system to operate.
 > "We run Kubernetes" replaces a class of toil with a *new* class:
@@ -195,11 +195,11 @@ Just as important — these are *yours*, Kubernetes will not do them for you:
 
 ### Pets vs. cattle
 
-A **pet** server is unique, named, hand-fed, and irreplaceable — if it gets
-sick you nurse it back. **Cattle** are identical, numbered, and disposable — if
+A **pet** server is unique, named, hand-fed, and irreplaceable: if it gets
+sick you nurse it back. **Cattle** are identical, numbered, and disposable: if
 one is unhealthy you replace it without ceremony. Kubernetes is built for
 cattle: workloads are interchangeable replicas the cluster freely kills,
-reschedules, and recreates. This is *why* self-healing and rollouts are safe —
+reschedules, and recreates. This is *why* self-healing and rollouts are safe:
 losing any single instance is a non-event. It also explains a hard rule you'll
 see throughout: **don't store irreplaceable state inside a disposable
 workload**; push it to managed storage so the workload stays cattle. (Even
@@ -215,9 +215,9 @@ workload**; push it to managed storage so the workload stays cattle. (Even
   should be 3 of these, version 1.4, reachable here". You submit it; the
   cluster figures out the steps and *keeps* it true even after failures.
 
-Kubernetes is fundamentally declarative — you will write YAML that *describes*,
+Kubernetes is fundamentally declarative: you will write YAML that *describes*,
 not scripts that *do*. You *can* drive it imperatively (handy for learning and
-debugging — used in [chapter 07](07-local-cluster-setup.md)), but production
+debugging, used in [chapter 07](07-local-cluster-setup.md)), but production
 uses declarative manifests under version control so the desired state is
 reviewable, auditable, and reproducible. This is the heart of
 [chapter 06](06-declarative-api-model.md) and of GitOps in
@@ -250,7 +250,7 @@ deliberately exactly that shape.
 
 ## Hands-on with the Bookstore
 
-No cluster yet — but the example app you'll grow for the rest of the guide is
+No cluster yet, but the example app you'll grow for the rest of the guide is
 worth meeting now, because every later chapter adds a Kubernetes concept *to
 it*. The Bookstore is a small e-commerce system split into independent
 services precisely so each Kubernetes primitive has a real reason to exist.
@@ -321,8 +321,8 @@ Even at this altitude, three structural facts explain everything that follows:
    Each controller watches the part of the desired state it owns and reconciles
    just that (one keeps Pod counts right, one programs Service load balancing,
    one provisions storage…). They don't call each other; they each watch the
-   store and act. This decoupling is why Kubernetes is extensible and resilient
-   — a controller crashing degrades *one* capability, not the cluster, and on
+   store and act. This decoupling is why Kubernetes is extensible and resilient:
+   a controller crashing degrades *one* capability, not the cluster, and on
    restart it simply re-observes and resumes. (Internals:
    [chapter 04](04-control-plane-deep-dive.md).)
 3. **Control plane vs. worker nodes.** A small **control plane** holds the
@@ -336,23 +336,23 @@ Hold those three and the rest of this part is just detail and naming.
 
 ## Production notes
 
-> **In production:** the failure model inverts in a good way — *individual
+> **In production:** the failure model inverts in a good way: *individual
 > instance death is expected and handled*, so you design for "any Pod can
 > vanish at any time" (graceful shutdown, no local irreplaceable state,
 > readiness gating). The Bookstore services already do this (e.g. `catalog`
-> handles `SIGTERM` and drains in-flight requests — see
+> handles `SIGTERM` and drains in-flight requests, see
 > [chapter 02](02-containers-and-images.md)); apps that don't will fight the
 > platform.
 
 > **In production:** Kubernetes is *portable but not uniform*. The objects
 > (Pods, Services…) are identical on EKS, GKE, AKS, on-prem, and your laptop's
-> kind cluster — that's the point and the value. But the *plumbing underneath*
+> kind cluster; that's the point and the value. But the *plumbing underneath*
 > differs: how a `Service` of type `LoadBalancer` gets a real IP, which storage
 > class exists, how nodes are added, how the control plane is upgraded. This
 > guide teaches the portable core locally; every chapter's `In production:`
 > callouts flag where the cloud substrate diverges.
 
-> **In production:** an anti-pattern to retire now — "lift and shift a pet into
+> **In production:** an anti-pattern to retire now: "lift and shift a pet into
 > a Pod". Putting a hand-tuned, stateful, manually-recovered server into a
 > single Pod and stopping there gives you all of Kubernetes' cost and none of
 > its benefit. The win comes from workloads that are *replicas the cluster may
@@ -360,7 +360,7 @@ Hold those three and the rest of this part is just detail and naming.
 
 ## Quick Reference
 
-This chapter is conceptual — no commands yet. The takeaways to carry forward:
+This chapter is conceptual; no commands yet. The takeaways to carry forward:
 
 - **Kubernetes = a reconciliation loop over a machine pool.** You declare
   desired state; controllers continuously make actual state match it.
@@ -387,7 +387,7 @@ Readiness checklist before adopting Kubernetes for real:
 - [ ] Apps handle `SIGTERM` and expose health endpoints
 - [ ] Someone owns the platform: upgrades, capacity, backups, security
 - [ ] A managed PaaS was considered and consciously ruled out
-- [ ] CI exists (or is planned) to build/test images — Kubernetes won't
+- [ ] CI exists (or is planned) to build/test images; Kubernetes won't
 
 ## Test your understanding
 
@@ -396,7 +396,7 @@ Readiness checklist before adopting Kubernetes for real:
 1. **Why is "level-triggered" reconciliation the architectural choice that gives Kubernetes self-healing, and what would break if controllers were "edge-triggered" instead?**
    <details><summary>Show answer</summary>
 
-   Level-triggered means controllers continuously compare current actual state to declared desired state and close the gap, regardless of how the gap appeared. An edge-triggered system reacts only to *events* — if a controller is down or a network blip drops the "Pod died" notification, that event is lost forever and reality stays wrong. With level-triggered, missed events don't matter because the next observation re-derives the truth (see §The reconciliation loop).
+   Level-triggered means controllers continuously compare current actual state to declared desired state and close the gap, regardless of how the gap appeared. An edge-triggered system reacts only to *events*: if a controller is down or a network blip drops the "Pod died" notification, that event is lost forever and reality stays wrong. With level-triggered, missed events don't matter because the next observation re-derives the truth (see §The reconciliation loop).
 
    </details>
 
@@ -410,14 +410,14 @@ Readiness checklist before adopting Kubernetes for real:
 3. **You're explaining to a developer why "lift and shift a pet server into a Pod" is an anti-pattern even though it technically works. What's the core argument?**
    <details><summary>Show answer</summary>
 
-   Kubernetes assumes workloads are cattle — interchangeable replicas the cluster freely kills and reschedules. A pet (stateful, hand-tuned, manually-recovered) running as one Pod gets none of the cluster's heal/scale/rollout benefits and pays all of Kubernetes' operational cost. You bought the platform for behavior the workload can't take advantage of (see §Pets vs. cattle and §Production notes).
+   Kubernetes assumes workloads are cattle: interchangeable replicas the cluster freely kills and reschedules. A pet (stateful, hand-tuned, manually-recovered) running as one Pod gets none of the cluster's heal/scale/rollout benefits and pays all of Kubernetes' operational cost. You bought the platform for behavior the workload can't take advantage of (see §Pets vs. cattle and §Production notes).
 
    </details>
 
 4. **Hands-on extension: write a one-page architecture sketch for the Bookstore's `payments-worker` that explains *why* it earns its place in the curriculum. What does it test about Kubernetes that the HTTP services don't?**
    <details><summary>What you should see</summary>
 
-   You should arrive at: `payments-worker` has no HTTP traffic and no readiness from a probe in the usual sense — it scales on *queue depth*, not on requests. That motivates a different autoscaler (KEDA), a different graceful-shutdown story (drain in-flight messages, not requests), and Jobs-style thinking. If your sketch only says "it's a background process", you've missed the point — Hint: re-read the Bookstore table in §Hands-on with the Bookstore.
+   You should arrive at: `payments-worker` has no HTTP traffic and no readiness from a probe in the usual sense; it scales on *queue depth*, not on requests. That motivates a different autoscaler (KEDA), a different graceful-shutdown story (drain in-flight messages, not requests), and Jobs-style thinking. If your sketch only says "it's a background process", you've missed the point. Hint: re-read the Bookstore table in §Hands-on with the Bookstore.
 
    </details>
 
@@ -439,11 +439,11 @@ Readiness checklist before adopting Kubernetes for real:
 
 ## Further reading
 
-- **Poulton, _The Kubernetes Book_, ch.1** — "Kubernetes primer": the
+- **Poulton, _The Kubernetes Book_, ch.1**, "Kubernetes primer": the
   bare-metal → VM → container → orchestration story and what Kubernetes is for.
-- **Lukša, _Kubernetes in Action_ 2e, ch.1** — "Introducing Kubernetes":
+- **Lukša, _Kubernetes in Action_ 2e, ch.1**, "Introducing Kubernetes":
   motivation, the move to microservices/containers, and the declarative model.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.1** — "Introduction": the
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.1**, "Introduction": the
   cloud-native principles and reconciliation mindset this guide builds on.
-- Official: <https://kubernetes.io/docs/concepts/overview/> — "Overview" and
+- Official: <https://kubernetes.io/docs/concepts/overview/>, "Overview" and
   "What is Kubernetes" (the project's own framing of these problems).

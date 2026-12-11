@@ -1,4 +1,4 @@
-# Bookstore — example application source
+# Bookstore: example application source
 
 Minimal, **real, runnable** source for the Bookstore microservices used
 throughout the guide. The code is deliberately tiny: each service is a vehicle
@@ -24,21 +24,21 @@ Go services emit **structured JSON logs** (Go `log/slog`), expose Prometheus
 ## Endpoints
 
 **catalog**
-- `GET /healthz` — liveness, always `200 {"status":"ok"}`
-- `GET /readyz` — readiness; `503` if a configured DB/cache is unreachable
-- `GET /books` — JSON array of books (Postgres if `DB_DSN` set, else in-memory sample; cached in Redis if `REDIS_ADDR` set; sets `X-Cache: HIT|MISS`)
-- `GET /metrics` — Prometheus (`http_requests_total`, `http_request_duration_seconds`)
+- `GET /healthz`: liveness, always `200 {"status":"ok"}`
+- `GET /readyz`: readiness; `503` if a configured DB/cache is unreachable
+- `GET /books`: JSON array of books (Postgres if `DB_DSN` set, else in-memory sample; cached in Redis if `REDIS_ADDR` set; sets `X-Cache: HIT|MISS`)
+- `GET /metrics`: Prometheus (`http_requests_total`, `http_request_duration_seconds`)
 
 **orders**
-- `POST /orders` — body `{"book_id":<INT>,"qty":<INT>}`; `201` with `{order_id,status}`; `400` on invalid body
+- `POST /orders`: body `{"book_id":<INT>,"qty":<INT>}`; `201` with `{order_id,status}`; `400` on invalid body
 - `GET /healthz`, `GET /readyz`, `GET /metrics` (adds `orders_placed_total`)
 
 **payments-worker**
 - `GET /healthz`, `GET /metrics` (adds `payments_processed_total`)
-- No HTTP business endpoint — it is a queue consumer.
+- No HTTP business endpoint: it is a queue consumer.
 
 **storefront**
-- `GET /` — the UI; `GET /healthz` — `200 {"status":"ok"}`
+- `GET /`: the UI; `GET /healthz`: `200 {"status":"ok"}`
 
 ## Configuration (environment variables)
 
@@ -75,7 +75,7 @@ k3d: `k3d image import bookstore/catalog:dev`.)
 
 ## Run locally with plain Docker (no Kubernetes)
 
-Zero-dependency mode — no Postgres/Redis/RabbitMQ needed:
+Zero-dependency mode, no Postgres/Redis/RabbitMQ needed:
 
 ```sh
 docker run --rm -p 8080:8080 bookstore/catalog:dev

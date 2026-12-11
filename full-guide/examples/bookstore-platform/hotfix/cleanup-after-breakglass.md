@@ -1,4 +1,4 @@
-# Runbook — post-incident cleanup after a breakglass session
+# Runbook: post-incident cleanup after a breakglass session
 
 > When to reach for this: a P0 incident invoked the `breakglass-
 > emergency` IAM role (`breakglass-iam-policy.json`). The role is
@@ -9,7 +9,7 @@
 > is signed off.
 >
 > The "I used breakglass and forgot to clean up" footgun is a real
-> security event — orphaned credentials, undocumented IAM users,
+> security event: orphaned credentials, undocumented IAM users,
 > manually-created resources outside Terraform. This file is the
 > defence.
 
@@ -31,7 +31,7 @@ The cleanup is divided into three windows:
 3. **Hour 4-24**: postmortem written; action items filed; CloudTrail
    review completed.
 
-## Step 1 — Capture the session log (during hour 0-1)
+## Step 1: Capture the session log (during hour 0-1)
 
 While invoking breakglass, the responder runs a side-channel session
 log (a Slack thread or a session-recording tool):
@@ -50,7 +50,7 @@ Slack thread in #bookstore-platform-status:
 This thread is the **definitive record** for the postmortem; it's
 better than CloudTrail because it captures intent.
 
-## Step 2 — Verify session expiry (hour 1-2)
+## Step 2: Verify session expiry (hour 1-2)
 
 ```sh
 # The STS credentials from the Vault AWS secrets engine expire at the TTL.
@@ -71,17 +71,17 @@ If the access key is STILL ACTIVE post-expiry, Vault's auto-rotation
 failed → **escalate** to the platform admin; manually disable the
 access key.
 
-## Step 3 — Inventory what changed (hour 1-3)
+## Step 3: Inventory what changed (hour 1-3)
 
 The breakglass session may have created / mutated / deleted:
 
-1. **AWS resources** — EC2 instances, IAM users/policies, S3
+1. **AWS resources**: EC2 instances, IAM users/policies, S3
    buckets, RDS snapshots, Route 53 records.
-2. **Kubernetes resources** — Deployments, ConfigMaps, Secrets,
+2. **Kubernetes resources**: Deployments, ConfigMaps, Secrets,
    CRDs (Crossplane XRs, Argo CD Applications).
-3. **Secrets** — credentials, API keys created out-of-band.
+3. **Secrets**: credentials, API keys created out-of-band.
 
-### 3a. AWS resources — CloudTrail audit
+### 3a. AWS resources: CloudTrail audit
 
 ```sh
 # Pull every API call made by the breakglass session.
@@ -105,7 +105,7 @@ aws s3 cp /tmp/INC-2026-05-20-001-cloudtrail.json \
   s3://bookstore-platform-audit/incidents/INC-2026-05-20-001/cloudtrail.json
 ```
 
-### 3b. AWS resources — Terraform drift check
+### 3b. AWS resources: Terraform drift check
 
 The breakglass session likely created resources OUTSIDE Terraform.
 Run drift detection (Part 14 ch.07) to find them:
@@ -127,7 +127,7 @@ Every breakglass session leaves at least one orphaned-resource issue;
 the goal is to bring the world back to "Terraform state = AWS reality"
 before declaring cleanup done.
 
-### 3c. Kubernetes resources — Argo CD drift check
+### 3c. Kubernetes resources: Argo CD drift check
 
 ```sh
 argocd app list -o json \
@@ -156,7 +156,7 @@ aws iam delete-access-key --user-name <NAME> --access-key-id AKIA...
 aws iam delete-user --user-name <NAME>
 ```
 
-## Step 4 — Rotate credentials touched by the session (hour 2-3)
+## Step 4: Rotate credentials touched by the session (hour 2-3)
 
 ANY secret the breakglass session could have READ is treated as
 compromised. The mitigation: rotate.
@@ -187,7 +187,7 @@ If the breakglass session accessed S3, rotate any signed-URLs that
 were created (cancel CloudFront key-pairs if used). If accessed
 Route 53, no rotation needed; DNS is public.
 
-## Step 5 — Confirm IAM policy is restored (hour 3-4)
+## Step 5: Confirm IAM policy is restored (hour 3-4)
 
 The breakglass session may have temporarily ATTACHED policies to
 roles to do its work; verify those are detached:
@@ -228,7 +228,7 @@ done
 # else: restore the Terraform version (terraform apply) and escalate.
 ```
 
-## Step 6 — Write the postmortem (hour 4-24)
+## Step 6: Write the postmortem (hour 4-24)
 
 Open `../runbooks/postmortem-template.md`. Mandatory hotfix +
 breakglass sections:
@@ -244,7 +244,7 @@ breakglass sections:
 - **Cleanup-owner sign-off**: the cleanup-owner certifies in the
   postmortem that Steps 2-5 are complete.
 
-## Step 7 — Update the alerting (action item, post-postmortem)
+## Step 7: Update the alerting (action item, post-postmortem)
 
 If the breakglass was needed for a SPECIFIC blocker (e.g. "the
 standard platform-engineer role lacks `iam:UpdateAssumeRolePolicy`
@@ -252,7 +252,7 @@ on the IRSA roles"), open a Terraform PR that adds the permission to
 the standard role. The goal: the **next** time this happens, the
 standard role is enough; breakglass stays unused.
 
-This is the discipline that prevents "breakglass becomes normal" —
+This is the discipline that prevents "breakglass becomes normal":
 every invocation results in a permanent fix that makes the NEXT
 invocation unnecessary. After 6-12 months of disciplined
 breakglass→fix cycles, the rate of breakglass use should approach
@@ -321,11 +321,11 @@ kubectl -n external-secrets rollout restart deployment/external-secrets
 
 ## Related runbooks
 
-- [`HOTFIX-RUNBOOK.md`](HOTFIX-RUNBOOK.md) — the emergency change
+- [`HOTFIX-RUNBOOK.md`](HOTFIX-RUNBOOK.md): the emergency change
   procedure that may have invoked breakglass.
-- [`breakglass-iam-policy.json`](breakglass-iam-policy.json) — the
+- [`breakglass-iam-policy.json`](breakglass-iam-policy.json): the
   IAM permissions of the role.
-- [`../runbooks/postmortem-template.md`](../runbooks/postmortem-template.md) —
+- [`../runbooks/postmortem-template.md`](../runbooks/postmortem-template.md):
   the postmortem template.
 
 ## When this runbook last worked

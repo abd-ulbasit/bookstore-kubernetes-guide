@@ -1,8 +1,8 @@
-# 03 — API Priority and Fairness
+# 03: API Priority and Fairness
 
 > Why one bad client or a hot-looping controller can starve the apiserver for
 > *everyone* (and how the apiserver protects its own availability):
-> **API Priority & Fairness** — **FlowSchema** (match by user/SA/group +
+> **API Priority & Fairness**: **FlowSchema** (match by user/SA/group +
 > verb/resource/namespace, `matchingPrecedence`, `distinguisherMethod`) →
 > **PriorityLevelConfiguration** (`Limited` vs `Exempt`,
 > `nominalConcurrencyShares`, queuing: `queues`/`handSize`/`queueLengthLimit`,
@@ -18,7 +18,7 @@
 > plane.
 
 **Estimated time:** ~45 min read · ~60 min hands-on · **Lab tier: A (kind).** Run it only against a cluster you own.
-**Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md) — apiserver request path APF protects · [Part 11 ch.02](02-operator-development.md) — operator whose traffic this chapter classifies
+**Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): apiserver request path APF protects · [Part 11 ch.02](02-operator-development.md): operator whose traffic this chapter classifies
 **You'll know after this:** • explain how FlowSchema + PriorityLevelConfiguration shape apiserver concurrency · • classify a tenant's noisy LIST/WATCH into a bounded PriorityLevel · • read APF metrics (rejected / inqueue / dispatched) and connect them to client behavior · • tune `--kube-api-qps` / `--kube-api-burst` against APF for a controller · • diagnose a noisy client from its 429s, its response headers and the APF metrics
 
 <!-- tags: platform-engineering, observability, day-2 -->
@@ -26,10 +26,10 @@
 ## Why this exists
 
 [ch.02](02-operator-development.md) shipped a controller. Its production note
-warned: *"bounded reconcile … never an unbounded hot loop — see ch.03"*. This
+warned: *"bounded reconcile … never an unbounded hot loop, see ch.03"*. This
 is that chapter. [Part 00
 ch.04](../00-foundations/04-control-plane-deep-dive.md) established that **the
-API server is the only door** — every `kubectl`, kubelet, and controller goes
+API server is the only door**: every `kubectl`, kubelet, and controller goes
 through it, and it is horizontally scalable but finite. [Part 08
 ch.03](../08-day-2-operations/03-troubleshooting-playbook.md) and the [Part 06
 observability](../06-production-readiness/01-observability-metrics.md) chapters
@@ -41,8 +41,8 @@ The failure mode is concrete and common:
 1. **The hot-loop controller.** A reconcile bug (no rate limiter, an error that
    re-enqueues instantly, a watch that re-LISTs every event) makes **one**
    controller issue thousands of `LIST pods` per second. Without APF those
-   requests share the apiserver's inflight budget with *everything else* —
-   `kubectl`, the scheduler, kubelets renewing leases — and the whole control
+   requests share the apiserver's inflight budget with *everything else*: 
+   `kubectl`, the scheduler, kubelets renewing leases, and the whole control
    plane goes sluggish or starts timing out. A bug in *your* operator
    ([ch.02](02-operator-development.md)) becomes a cluster-wide outage.
 2. **The noisy tenant.** A tenant's CI sprays `LIST secrets --all-namespaces`
@@ -70,7 +70,7 @@ Fairness documentation](https://kubernetes.io/docs/concepts/cluster-administrati
 
 **Every request is sorted (by *who* + *what*) into exactly one queue with a
 bounded concurrency share. A flood only fills *its own* queue and burns *its
-own* share; other queues — and the rest of the apiserver — are unaffected.
+own* share; other queues, and the rest of the apiserver, are unaffected.
 APF is QoS for the API server, the way requests/limits are QoS for nodes.**
 
 - **Two objects, both built-in (no CRD).** A **`FlowSchema`** is the
@@ -93,10 +93,10 @@ APF is QoS for the API server, the way requests/limits are QoS for nodes.**
   guaranteed but idle capacity isn't wasted.
 - **Fair queueing inside a level: shuffle-sharding.** A `Limited` level with
   `limitResponse.type: Queue` has `queues` queues; each request is hashed (by
-  the FlowSchema's **`distinguisherMethod`** — `ByUser` or `ByNamespace`) onto
+  the FlowSchema's **`distinguisherMethod`**: `ByUser` or `ByNamespace`) onto
   `handSize` of them and enqueued on the shortest. This **shuffle-sharding**
   makes it statistically very unlikely that one bad *flow* (one user, one
-  namespace) collides with a good one on *all* its queues — so a noisy tenant
+  namespace) collides with a good one on *all* its queues; so a noisy tenant
   is isolated **within** the level, not just across levels. Past
   `queueLengthLimit`, excess requests get **`429 Too Many Requests`**;
   `limitResponse.type: Reject` skips queueing and 429s immediately.
@@ -112,7 +112,7 @@ APF is QoS for the API server, the way requests/limits are QoS for nodes.**
   controller its *own* bounded level is the protection this chapter builds.
 - **Server-side APF vs client-side rate limiting are complementary.**
   `--kube-api-qps`/`--kube-api-burst` (and a controller's `client-go` rate
-  limiter) throttle a client *before it sends* — politeness, easily
+  limiter) throttle a client *before it sends*: politeness, easily
   misconfigured or bypassed. APF throttles *at the apiserver*, enforcement the
   client cannot evade. You want **both**: a sane client limiter *and* an APF
   level so a client that ignores its limiter (or a buggy one) still can't starve
@@ -151,7 +151,7 @@ which the hands-on demonstrates. Keep those writes with cluster administrators.
 
 ## Diagrams
 
-### Diagram A — request → FlowSchema match → PriorityLevel queue → handler or 429 (Mermaid)
+### Diagram A: request → FlowSchema match → PriorityLevel queue → handler or 429 (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -843,7 +843,7 @@ you deployed it; `--ignore-not-found` makes the line harmless otherwise.
 > prefer `Queue` over `Reject` for controllers, because a client that backs off
 > on `429` recovers and an instant reject sends a naive client into a busy loop.
 
-> **In production: set client-side limits too — APF is the backstop, not the
+> **In production: set client-side limits too; APF is the backstop, not the
 > only control.** Configure controllers' `client-go` QPS and burst, and
 > `--kube-api-qps` for kubelets and components, to sane values so normal load
 > stays smooth and polite. APF contains the misconfigured or buggy client that
@@ -971,7 +971,7 @@ Checklist:
   ch.12 ("Multitenancy")**: protecting control-plane availability and isolating
   tenants and clients at the API server. This is the operational frame for why
   APF exists and how it fits a multi-tenant, controller-heavy platform.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Elastic Scale* (ch.29) &
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Elastic Scale* (ch.29) &
   *Predictable Demands* (ch.2)**: bounding and declaring resource demands as a
   pattern. APF is that discipline applied to the API server's own concurrency,
   the node-QoS analogy of [Part 01

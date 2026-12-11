@@ -1,12 +1,12 @@
-# `ci/` — application CI/CD for the Bookstore Platform
+# `ci/`: application CI/CD for the Bookstore Platform
 
 The GitHub Actions workflows + signing helper that build, test, scan, sign,
 push, and open a GitOps PR for the Bookstore Platform's Go services. This is
-the **application** CI/CD pipeline — the infrastructure CI/CD (Terraform)
+the **application** CI/CD pipeline; the infrastructure CI/CD (Terraform)
 lives one directory up at
 [`../terraform/.github/workflows/terraform.yml`](../terraform/.github/workflows/terraform.yml).
 
-> **Honesty note about service names.** This tree's workflows target `app/catalog/`, `app/orders/`, `app/payments-worker/` — the conceptual Bookstore service names used throughout Parts 00-09. The actual `app/` directory currently ships `auth/`, `events/`, `payments-gateway/`, `recommendations/`, `search/` instead. The workflows are the **contract a future build will satisfy**; to run them today, either (a) adapt the `working-directory:` + path filters to one of the existing services, or (b) add stub `catalog/orders/payments-worker` directories with a single `main.go`. The chapter (ch.15.02) discusses this gap explicitly in its Production notes.
+> **Honesty note about service names.** This tree's workflows target `app/catalog/`, `app/orders/`, `app/payments-worker/`, the conceptual Bookstore service names used throughout Parts 00-09. The actual `app/` directory currently ships `auth/`, `events/`, `payments-gateway/`, `recommendations/`, `search/` instead. The workflows are the **contract a future build will satisfy**; to run them today, either (a) adapt the `working-directory:` + path filters to one of the existing services, or (b) add stub `catalog/orders/payments-worker` directories with a single `main.go`. The chapter (ch.15.02) discusses this gap explicitly in its Production notes.
 
 Part 15 ch.02 walks through these workflows in prose. Part 15 ch.03 covers
 the cosign keyless + Kyverno verification arc that this code is the CI half
@@ -68,7 +68,7 @@ lint-test  →  integration-test  →  scan  →  build-sign-push  →  update-g
       <SERVICE_REPO>/.github/workflows/catalog.yml
    ```
 
-   The `paths:` filters at the top key on `app/<SERVICE>/**` — keep your
+   The `paths:` filters at the top key on `app/<SERVICE>/**`. Keep your
    service code at `app/<SERVICE>/` or edit those filters.
 
 2. **Create the ECR repository** with image-tag-immutability enabled and
@@ -83,9 +83,9 @@ lint-test  →  integration-test  →  scan  →  build-sign-push  →  update-g
 
 5. **Configure branch protection** on `main`:
    - Require status checks: `lint-test`, `integration-test`, `scan`
-   - Require a review (for staging/prod GitOps PRs — see Part 15 ch.04)
+   - Require a review (for staging/prod GitOps PRs: see Part 15 ch.04)
    - Restrict who can push directly (admins only; everyone else opens PRs)
-   Note: `build-sign-push` and `update-gitops-pr` jobs run only on push-to-main and should NOT be required PR checks — requiring them would block every PR. Only the PR-triggered jobs (`lint-test`, `integration-test`, `scan`) belong in the required-checks list.
+   Note: `build-sign-push` and `update-gitops-pr` jobs run only on push-to-main and should NOT be required PR checks: requiring them would block every PR. Only the PR-triggered jobs (`lint-test`, `integration-test`, `scan`) belong in the required-checks list.
 
 ## Required GitHub secrets and variables
 
@@ -107,7 +107,7 @@ CI with no cluster reach.
 
 | Name | Purpose |
 | --- | --- |
-| `AWS_REGION` | e.g. `ap-south-1` — must match the ECR registry's region |
+| `AWS_REGION` | e.g. `ap-south-1`: must match the ECR registry's region |
 | `ECR_REGISTRY` | e.g. `AWS_ACCOUNT_ID.dkr.ecr.AWS_REGION.amazonaws.com` |
 | `GITOPS_REPO` | e.g. `GITHUB_ORG/bookstore-gitops` (separate from the app repo) |
 
@@ -129,30 +129,30 @@ Important honesty point: **a laptop-driven signing uses the operator's
 interactive OIDC identity, not the workflow's**. Kyverno's `verifyImages`
 rule in production gates on the *workflow* identity (the exact ref pattern
 of your `main` branch CI). A local sign is real, but it admits as a
-different subject — your laptop, not the CI. The script comment block
+different subject: your laptop, not the CI. The script comment block
 explains this in detail.
 
 ## Where this fits in the bigger picture
 
 Related chapters:
 
-- **Part 15 ch.04** (multi-env promotion) — how the digest gets promoted
+- **Part 15 ch.04** (multi-env promotion): how the digest gets promoted
   from `dev` → `staging` → `prod` via ApplicationSet + reviewed PRs.
-- **Part 15 ch.05** (Vault + ESO + rotation) — how the runtime secrets that
+- **Part 15 ch.05** (Vault + ESO + rotation): how the runtime secrets that
   the image consumes are sourced from Vault, not baked in.
-- **Part 15 ch.06** (progressive delivery in prod) — what happens after
+- **Part 15 ch.06** (progressive delivery in prod): what happens after
   Argo CD syncs: a metric-gated canary via Argo Rollouts.
-- **Part 15 ch.07** (rollback playbook) — `git revert` the GitOps PR, or
+- **Part 15 ch.07** (rollback playbook): `git revert` the GitOps PR, or
   `argocd app rollback`; when to use which.
 
 Backward references (these chapters exist):
 
-- **Part 07 ch.03** (CI/CD pipeline) — the original Bookstore v1 workflow
+- **Part 07 ch.03** (CI/CD pipeline): the original Bookstore v1 workflow
   this deepens with multi-arch, ECR, integration suites, GitOps PR seam.
-- **Part 07 ch.04** (GitOps with Argo CD) — what the merged PR triggers.
-- **Part 05 ch.03** (supply chain: SBOM + cosign) — the conceptual basis
+- **Part 07 ch.04** (GitOps with Argo CD): what the merged PR triggers.
+- **Part 05 ch.03** (supply chain: SBOM + cosign): the conceptual basis
   for the signing flow here.
 - **Part 14 ch.07** (CI/CD and drift): the *infrastructure* side
   of the same pattern, in Terraform.
-- **Part 14 ch.12** (Kyverno verifyImages in cloud) — the cluster-side
+- **Part 14 ch.12** (Kyverno verifyImages in cloud): the cluster-side
   verification of the keyless signatures produced here.

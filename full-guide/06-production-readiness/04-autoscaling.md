@@ -1,15 +1,15 @@
-# 04 — Autoscaling
+# 04: Autoscaling
 
 > **HPA v2** in depth (metric types Resource/ContainerResource/Pods/Object/
 > External, the `ceil(current·curMetric/targetMetric)` algorithm,
 > stabilization/behavior/tolerance), **VPA** (recommender/updater/admission;
 > modes; the HPA-conflict), **Cluster Autoscaler vs Karpenter** (node scaling),
-> and **KEDA** (event-driven, wraps an HPA, scale-to-zero) — applied by adding
+> and **KEDA** (event-driven, wraps an HPA, scale-to-zero): applied by adding
 > the **payments-worker** Deployment, an HPA on catalog, and a KEDA
 > ScaledObject scaling payments-worker on RabbitMQ queue depth.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
-**Prerequisites:** [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md) — requests/limits feed HPA & VPA · [Part 06 ch.01](01-observability-metrics.md) — metrics-server and custom metrics are the HPA's input · [Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md) — node scaling is *which* nodes the scheduler can use
+**Prerequisites:** [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md): requests/limits feed HPA & VPA · [Part 06 ch.01](01-observability-metrics.md): metrics-server and custom metrics are the HPA's input · [Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md): node scaling is *which* nodes the scheduler can use
 **You'll know after this:** • derive HPA replica counts from `ceil(current·curMetric/targetMetric)` and tune behavior/stabilization · • choose between HPA, VPA, Cluster Autoscaler, Karpenter and KEDA for a workload · • avoid the HPA + VPA conflict and use VPA in recommender mode safely · • write a KEDA ScaledObject for RabbitMQ queue depth with scale-to-zero · • add payments-worker, an HPA on catalog and queue-driven scaling to the Bookstore
 
 <!-- tags: autoscaling, observability, finops, day-2 -->
@@ -18,7 +18,7 @@
 
 The Bookstore has fixed replica counts: catalog 3, orders 2, payments-worker
 soon. A fixed count is wrong **both ways**. Under a traffic spike (a sale),
-3 catalog Pods saturate and latency/errors climb — the
+3 catalog Pods saturate and latency/errors climb: the
 [ch.01](01-observability-metrics.md) RED signals go red. At 3am with no
 traffic, those same Pods sit idle burning cluster capacity you pay for
 ([ch.06](06-capacity-and-cost.md)). And the queue consumer is worse: when no
@@ -42,33 +42,33 @@ case and its control.
 
 Four mechanisms, four jobs:
 
-- **HorizontalPodAutoscaler (HPA)** — *more/fewer replicas* of a workload
+- **HorizontalPodAutoscaler (HPA)**: *more/fewer replicas* of a workload
   based on a metric. A control loop: observe a metric, compute a desired
   replica count, patch `.spec.replicas`. The default for stateless,
   request-serving services (catalog). GA at `autoscaling/v2`.
-- **VerticalPodAutoscaler (VPA)** — *bigger/smaller requests* for a
+- **VerticalPodAutoscaler (VPA)**: *bigger/smaller requests* for a
   workload's containers based on observed usage. Right-sizes one Pod rather
   than adding Pods. An add-on (not built-in). Its **recommendation mode** is
   the sizing tool for [ch.06](06-capacity-and-cost.md).
-- **KEDA** — *event-driven* horizontal scaling, including **to zero**, on
+- **KEDA**: *event-driven* horizontal scaling, including **to zero**, on
   external signals (queue length, stream lag, cron, …). KEDA does **not
-  replace the HPA — it creates and drives one**, adding scale-from/to-zero
+  replace the HPA: it creates and drives one**, adding scale-from/to-zero
   and dozens of scalers. The right tool for the payments-worker (scale on
   RabbitMQ queue depth).
-- **Cluster Autoscaler / Karpenter** — *more/fewer nodes*. When HPA/KEDA
+- **Cluster Autoscaler / Karpenter**: *more/fewer nodes*. When HPA/KEDA
   create Pods that don't fit, the cluster autoscaler adds nodes; when nodes
   are underused it removes them. **Cluster Autoscaler** grows fixed node
   groups; **Karpenter** provisions right-sized nodes just-in-time from
   instance-type flexibility.
 
-The HPA algorithm — memorise it, it explains every behaviour:
+The HPA algorithm (memorise it, it explains every behaviour):
 
 ```
 desiredReplicas = ceil[ currentReplicas × (currentMetricValue / targetMetricValue) ]
 ```
 
 evaluated **per metric**; with multiple metrics the HPA computes a desired
-count for each and uses the **maximum** (never the sum — it scales for the
+count for each and uses the **maximum** (never the sum: it scales for the
 most-stressed dimension). A **tolerance** (default 10%) suppresses scaling
 when the ratio is within ±10% of 1.0 (no thrashing around the target). KEDA's
 managed HPA runs this *same* formula on the queue-length metric.
@@ -389,30 +389,30 @@ uninstalled metrics-server when it finished.
 ### 1. Add the payments-worker Deployment
 
 The worker has had source (`app/payments-worker/main.go`) since Part 00 but no
-manifest — KEDA needs a real Deployment to scale. New files:
+manifest: KEDA needs a real Deployment to scale. New files:
 
 - A dedicated **`payments-worker-sa`** added to
   [`examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml`](../examples/bookstore/raw-manifests/05-serviceaccounts-rbac.yaml)
-  (`automountServiceAccountToken: false`, **no** Role/RoleBinding — the worker
+  (`automountServiceAccountToken: false`, **no** Role/RoleBinding: the worker
   never calls the API; same posture as `orders-sa`).
 - [`examples/bookstore/raw-manifests/19-payments-worker-deploy.yaml`](../examples/bookstore/raw-manifests/19-payments-worker-deploy.yaml)
   Its Deployment is complete: restricted security context like catalog's,
   `AMQP_URL` read from the `db-credentials` Secret, and a scheduling layer that
   matches the other workloads. Its decisions are in its header.
 
-> **Decisions (documented in the manifest header).** *No DB_DSN* — the worker
-> never touches Postgres (contrast catalog/orders). *Only `/healthz`* — a
+> **Decisions (documented in the manifest header).** *No DB_DSN*: the worker
+> never touches Postgres (contrast catalog/orders). *Only `/healthz`*: a
 > queue consumer has no inbound traffic and no `/readyz`
 > (`app/payments-worker/main.go`); both probes hit `/healthz`, which answers
 > iff the process and its consume loop are alive. *`topologySpread`
-> `ScheduleAnyway`* (not `DoNotSchedule` like catalog/storefront) — a
+> `ScheduleAnyway`* (not `DoNotSchedule` like catalog/storefront): a
 > KEDA-scaled replica must never be left `Pending` for spread; draining the
-> queue wins. *`replicas: 1`* is just the resting state — **KEDA owns the
+> queue wins. *`replicas: 1`* is just the resting state; **KEDA owns the
 > count**; do not also hand-write an HPA for it (two controllers fighting
 > `.spec.replicas`). *A headless metrics-only Service* was added to
 > [`40-services.yaml`](../examples/bookstore/raw-manifests/40-services.yaml)
 > (`clusterIP: None`) so the [ch.01](01-observability-metrics.md)
-> ServiceMonitor can scrape `payments_processed_total` — the worker takes no
+> ServiceMonitor can scrape `payments_processed_total`; the worker takes no
 > request traffic, so there is nothing to load-balance.
 
 [`60-networkpolicy.yaml`](../examples/bookstore/raw-manifests/60-networkpolicy.yaml)
@@ -999,32 +999,32 @@ test, post orders as well as reading the catalog.
   `scale.spec.replicas`. The Deployment's ReplicaSet does the rest. It needs
   a metrics API server registered or the metric reads as `<UNKNOWN>`.
 - **Metric types.** `Resource` = utilization vs the container **request** (so
-  request size changes the effective target — interacts with VPA);
+  request size changes the effective target, interacts with VPA);
   `ContainerResource` (GA 1.30) targets a *named container's* resource
   (avoids a sidecar skewing the Pod average); `Pods` = a per-pod average of a
   custom metric; `Object` = a single metric off one object; `External` = a
-  metric with no Kubernetes object (queue length) — the type KEDA feeds.
+  metric with no Kubernetes object (queue length): the type KEDA feeds.
 - **VPA internals.** Three components: the **recommender** consumes history
   (from metrics-server/Prometheus) and computes target/lowerBound/upperBound
   requests; the **updater** evicts Pods whose requests are out of bounds; the
   **admission** webhook rewrites requests on (re)creation. Modes: `Off`
-  (recommend only — *the sizing tool*, [ch.06](06-capacity-and-cost.md)),
-  `Initial` (set on create only), `Auto`/`Recreate` (evict to resize — note:
+  (recommend only: *the sizing tool*, [ch.06](06-capacity-and-cost.md)),
+  `Initial` (set on create only), `Auto`/`Recreate` (evict to resize; note:
   in-place Pod resize is a separate feature, and these classic VPA modes
   still evict and recreate the Pod).
 - **Why HPA + VPA on the same metric conflict.** HPA scales replicas on, say,
   CPU utilization; VPA in `Auto` rewrites the CPU **request**. But
-  utilization *is* usage ÷ request — VPA changing the request moves the very
+  utilization *is* usage ÷ request: VPA changing the request moves the very
   denominator the HPA divides by, so they chase each other (oscillation).
-  Supported combinations: HPA on CPU/mem **with** VPA in `Off` (recommend) —
+  Supported combinations: HPA on CPU/mem **with** VPA in `Off` (recommend);
   or HPA on a *custom/external* metric (e.g. req/s, queue depth) **with** VPA
   on CPU/mem (different signals). The Multidimensional Pod Autoscaler (GKE)
   and in-place resize aim to make this safer; the conflict rule still holds
-  by default — hence the explicit warning in `82-`'s header.
+  by default, hence the explicit warning in `82-`'s header.
 - **KEDA = activation + a managed HPA.** The KEDA operator watches
   `ScaledObject`s. For each it (a) creates an HPA with an **External** metric
   served by KEDA's own metrics adapter (the live trigger value, e.g. queue
-  length) — so 1→N scaling is *ordinary HPA math*; and (b) handles
+  length), so 1→N scaling is *ordinary HPA math*; and (b) handles
   **activation**: while the trigger is inactive (`≤ activationValue` for
   `cooldownPeriod`) KEDA scales the Deployment to `minReplicaCount` (which can
   be **0**) and removes the HPA's lower bound; the first event reactivates it.
@@ -1037,18 +1037,18 @@ test, post orders as well as reading the catalog.
 - **Node autoscaling closes the loop.** HPA/KEDA create Pods; if no node has
   room they stay `Pending`. **Cluster Autoscaler** watches for
   unschedulable Pods and grows a node group (and scale down nodes whose Pods
-  can be safely moved, respecting PDBs — [ch.05](05-reliability-and-disruptions.md)).
+  can be safely moved, respecting PDBs, [ch.05](05-reliability-and-disruptions.md)).
   **Karpenter** instead provisions a *right-sized* node per the pending Pods'
   exact requests/constraints from a broad instance-type set (faster, less
   waste, no pre-defined groups). Both react to the **scheduler's** verdict
-  ([Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md)) — they are the
+  ([Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md)); they are the
   node tier under the Pod tier.
 
 ## Production notes
 
 > **In production:** HPA for stateless request services, **KEDA for
 > event/queue consumers**. Sizing a queue worker by CPU is a lagging,
-> wrong proxy — scale it by the **backlog** (queue length / lag). The
+> wrong proxy: scale it by the **backlog** (queue length / lag). The
 > Bookstore does exactly this: catalog→HPA(CPU), payments-worker→KEDA
 > (RabbitMQ depth) with scale-to-zero so an idle consumer costs nothing
 > ([ch.06](06-capacity-and-cost.md)).
@@ -1056,18 +1056,18 @@ test, post orders as well as reading the catalog.
 > **In production:** **never run HPA and VPA on the same resource metric.**
 > Use VPA in **recommendation** mode to *set* good requests
 > ([ch.06](06-capacity-and-cost.md)) and HPA to *scale out* on
-> CPU/custom/external — different jobs, different signals. Letting both
+> CPU/custom/external: different jobs, different signals. Letting both
 > rewrite/divide CPU produces replica + request oscillation.
 
 > **In production:** tune **`behavior`** deliberately. The most common HPA
 > failure is scaling **in** too aggressively (a brief dip drops replicas,
 > the next spike has none, latency craters). Scale up fast, scale **down
 > slow** (a long `scaleDown.stabilizationWindowSeconds`, as in `82-`).
-> Always set `minReplicas ≥ 2` for anything user-facing — HA, not just load.
+> Always set `minReplicas ≥ 2` for anything user-facing: HA, not just load.
 
 > **In production:** pick the node autoscaler for the platform. **EKS**:
 > Cluster Autoscaler on managed node groups, or **Karpenter** (AWS-native,
-> JIT right-sized nodes, spot-friendly — [ch.06](06-capacity-and-cost.md)).
+> JIT right-sized nodes, spot-friendly, [ch.06](06-capacity-and-cost.md)).
 > **GKE**: cluster autoscaler / node auto-provisioning (and the MPA for the
 > HPA+VPA case). **AKS**: cluster autoscaler. Pod autoscaling (HPA/KEDA/VPA)
 > is portable; the **node** layer is provider-specific. Size `maxReplicas`
@@ -1121,7 +1121,7 @@ Checklist:
 1. **Catalog is running 4 replicas, CPU utilization averages 80% across them. The HPA target is 70%. Without doing any math, will it scale up or down, and to what? Now do the math.**
    <details><summary>Show answer</summary>
 
-   Scale **up**. `desired = ceil(4 × 80/70) = ceil(4.57) = 5`. The 10% tolerance check: is `|80/70 - 1| = 0.143` > 0.10? Yes — scaling proceeds. Memorising `ceil(currentReplicas × currentMetric / targetMetric)` lets you predict every HPA decision; HPA describe events that don't match this formula mean a different metric (multi-metric → max wins) or stabilization is suppressing the change.
+   Scale **up**. `desired = ceil(4 × 80/70) = ceil(4.57) = 5`. The 10% tolerance check: is `|80/70 - 1| = 0.143` > 0.10? Yes; scaling proceeds. Memorising `ceil(currentReplicas × currentMetric / targetMetric)` lets you predict every HPA decision; HPA describe events that don't match this formula mean a different metric (multi-metric → max wins) or stabilization is suppressing the change.
 
    </details>
 
@@ -1139,17 +1139,17 @@ Checklist:
 
    </details>
 
-4. **Hands-on extension — make KEDA scale to zero. Apply a `ScaledObject` with `minReplicaCount: 0` for payments-worker on RabbitMQ. Drain the queue. Watch `kubectl get deploy payments-worker -w`. Now publish one message. Time how long it takes for the first replica to be Ready.**
+4. **Hands-on extension: make KEDA scale to zero. Apply a `ScaledObject` with `minReplicaCount: 0` for payments-worker on RabbitMQ. Drain the queue. Watch `kubectl get deploy payments-worker -w`. Now publish one message. Time how long it takes for the first replica to be Ready.**
    <details><summary>What you should see (expected, not measured in the lab run)</summary>
 
-   After ~30s of idle, replicas drop to 0 — KEDA scales the Deployment to zero via the managed HPA. On the new message, KEDA detects the queue depth, scales to 1, and you watch a Pod transition Pending → ContainerCreating → Running → Ready, typically 10-30s. That delay is the **cold-start cost** of scale-to-zero; size your `pollingInterval` (default 30s) and `cooldownPeriod` against your SLO. For latency-sensitive paths, `minReplicaCount: 1` is the right trade.
+   After ~30s of idle, replicas drop to 0: KEDA scales the Deployment to zero via the managed HPA. On the new message, KEDA detects the queue depth, scales to 1, and you watch a Pod transition Pending → ContainerCreating → Running → Ready, typically 10-30s. That delay is the **cold-start cost** of scale-to-zero; size your `pollingInterval` (default 30s) and `cooldownPeriod` against your SLO. For latency-sensitive paths, `minReplicaCount: 1` is the right trade.
 
    </details>
 
 5. **HPA at maxReplicas=50, but the cluster only has nodes for 30 catalog pods. What happens when traffic spikes, and what other component must be in play?**
    <details><summary>Show answer</summary>
 
-   HPA scales the *replica count* up to 50, but the scheduler can only place 30 — the other 20 stay `Pending` with `FailedScheduling: 0/X nodes available`. That's where the **node autoscaler** (Cluster Autoscaler or Karpenter) comes in: it watches Pending Pods and provisions more nodes. HPA scales Pods; Karpenter/CA scales nodes; you need both. Without a node autoscaler the HPA's `maxReplicas` is whatever the cluster's current capacity allows — and the cluster never grows on its own.
+   HPA scales the *replica count* up to 50, but the scheduler can only place 30; the other 20 stay `Pending` with `FailedScheduling: 0/X nodes available`. That's where the **node autoscaler** (Cluster Autoscaler or Karpenter) comes in: it watches Pending Pods and provisions more nodes. HPA scales Pods; Karpenter/CA scales nodes; you need both. Without a node autoscaler the HPA's `maxReplicas` is whatever the cluster's current capacity allows, and the cluster never grows on its own.
 
    </details>
 
@@ -1188,10 +1188,10 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Elastic Scale* (ch.29)** (HPA/
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Elastic Scale* (ch.29)** (HPA/
   VPA/cluster autoscaling as one elasticity pattern; horizontal vs vertical
   trade-offs).
-- **Rosso et al., _Production Kubernetes_, ch.13 — Autoscaling** (HPA/VPA/
+- **Rosso et al., _Production Kubernetes_, ch.13, Autoscaling** (HPA/VPA/
   cluster autoscaler in a production platform, metrics pipelines, pitfalls).
 - Official:
   <https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/>

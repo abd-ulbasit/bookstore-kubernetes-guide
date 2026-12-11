@@ -1,4 +1,4 @@
-# Runbook — BookstoreCNPGReplicationLag (P1)
+# Runbook: BookstoreCNPGReplicationLag (P1)
 
 CNPG replication lag exceeded 30 seconds for 5 minutes. The standby
 region's view of writes is stale; a regional failover NOW would lose
@@ -16,7 +16,7 @@ data.
 - **Dashboard:**
   <https://grafana.bookstore-platform.example.com/d/cnpg-overview>
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 # Is the alert real?
@@ -43,7 +43,7 @@ kubectl --context kind-bookstore-platform-eu-west \
 - Lag > 30 s, both clusters healthy → continue to Step 2.
 - Lag > 30 s, replica cluster degraded → Step 3 (Mitigate).
 
-## Step 2 — Diagnose (ordered)
+## Step 2: Diagnose (ordered)
 
 ### 2a. Network latency between regions
 
@@ -105,7 +105,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 # needed. CNPG should handle this; if not, kick the replica's pod.
 ```
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Cross-region network issue
 
@@ -162,7 +162,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 # Falling = working; not falling = back to Step 2.
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 - **P1:** announce in `#bookstore-platform-status` within 1 hour.
   Customers are not directly affected (writes still succeed on
@@ -171,7 +171,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 - **P0 escalation:** if the lag prevents a planned failover during a
   separate incident.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 - Required within 48 hours.
 - Template: `examples/bookstore-platform/runbooks/postmortem-template.md`.
@@ -191,9 +191,9 @@ kubectl --context kind-bookstore-platform-${REGION} \
 
 ## Related runbooks
 
-- [`runbook-api-latency-p99.md`](runbook-api-latency-p99.md) — when the lag manifests as slow API queries.
-- [`runbook-payments-failure-rate.md`](runbook-payments-failure-rate.md) — when the outbox publisher stalls due to lag.
-- [`dr-drill-script.sh`](dr-drill-script.sh) — DO NOT run during this alert.
+- [`runbook-api-latency-p99.md`](runbook-api-latency-p99.md): when the lag manifests as slow API queries.
+- [`runbook-payments-failure-rate.md`](runbook-payments-failure-rate.md): when the outbox publisher stalls due to lag.
+- [`dr-drill-script.sh`](dr-drill-script.sh): DO NOT run during this alert.
 
 ## When this runbook last worked
 

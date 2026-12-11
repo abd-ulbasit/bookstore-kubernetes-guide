@@ -1,4 +1,4 @@
-# 14.05 — Logging & metrics cost discipline
+# 14.05: Logging & metrics cost discipline
 
 > CloudWatch Logs charges **$0.50/GB ingested** plus **$0.03/GB-month
 > stored** (US East (N. Virginia) rates), and a single chatty controller
@@ -54,9 +54,9 @@ That one group also holds the audit stream, so the same 30 days applies
 to audit evidence. That is an operational default, not an audit
 decision. See Threats and controls below.
 
-But retention is only the first lever. The other two — **sampling**
+But retention is only the first lever. The other two, **sampling**
 (drop high-volume low-value logs at the source) and **scrubbing**
-(strip PII before it crosses an ingestion boundary) — are what
+(strip PII before it crosses an ingestion boundary), are what
 turn a $1000/month observability bill into a $200/month one. This
 chapter is the lever-by-lever playbook against the bookstore-platform
 tree.
@@ -85,21 +85,21 @@ cardinality.
 (retained volume x storage price) + (metrics cardinality x storage
 price). Three levers reduce each term: sample at the source, scrub
 at the boundary, cap retention at the sink. Choose the right tool
-per workload class — CloudWatch for the control plane, Loki/Mimir
+per workload class: CloudWatch for the control plane, Loki/Mimir
 for the application plane, Prometheus for metrics with disciplined
 cardinality.** Control-plane audit logs are the exception: they are not
 sampled, and their retention is a security decision.
 
 The four dimensions of observability cost on EKS:
 
-- **CloudWatch Logs — the EKS default, the bill default.**
+- **CloudWatch Logs: the EKS default, the bill default.**
   AWS-managed, no operational burden, but priced for managed
   convenience: $0.50/GB ingested + $0.03/GB-month stored. EKS sends
   control-plane logs here once you enable each type (they are off by
   default). On a busy cluster the `audit` stream can be a large share
   of that volume. Use for: control plane, audit evidence, occasional
   debug. Don't use for: every Pod's stdout (too expensive at scale).
-- **Loki — the in-cluster cost-efficient alternative.** Self-hosted,
+- **Loki: the in-cluster cost-efficient alternative.** Self-hosted,
   S3-backed object store, index-on-label (not on log content),
   cheaper at scale (S3 storage is priced per GB-month below
   CloudWatch's storage rate), but operationally heavier (you run the
@@ -112,9 +112,9 @@ The four dimensions of observability cost on EKS:
   cost trap. A metric `http_requests_total` with three labels (5
   methods x 100 paths x 10 status codes) has 5,000 series; adding a
   `user_id` label with 10,000 unique users makes it **50 million
-  series** — a single chart-level metric that fills a Prometheus
+  series**, a single chart-level metric that fills a Prometheus
   instance's TSDB in minutes. The discipline: low-cardinality labels
-  on every metric (request method, response status, route template —
+  on every metric (request method, response status, route template,
   not user IDs, request IDs, full URL paths).
 - **The three cost levers.** In rough order of leverage:
   1. **Sample at the source.** Drop debug logs in production; emit
@@ -202,7 +202,7 @@ with retention set, rather than letting the agent create it.
 
 ## Diagrams
 
-### Diagram A — the cost flow from controller stdout to AWS bill (Mermaid)
+### Diagram A: the cost flow from controller stdout to AWS bill (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -246,7 +246,7 @@ flowchart LR
     cwcp -.-> note1
 ```
 
-### Diagram B — cost-lever leverage table (ASCII)
+### Diagram B: cost-lever leverage table (ASCII)
 
 The ranges are illustrative, from the three-lever model. They are not
 measurements.
@@ -759,7 +759,7 @@ time.
 
 ## How it works under the hood
 
-**CloudWatch Logs pricing — the per-byte math.** AWS charges in two
+**CloudWatch Logs pricing: the per-byte math.** AWS charges in two
 dimensions. The rates are those in the US East (N. Virginia) worked
 examples on the [CloudWatch pricing page](https://aws.amazon.com/cloudwatch/pricing/),
 checked on 2026-10-31. Other regions differ, so check yours.
@@ -801,7 +801,7 @@ common cost trap. The `retentionInDays` API field is the one knob;
 setting it to a number (`1`, `7`, `30`, `90`, `365`, etc.) sets how long
 events are kept.
 
-**Loki's cost shape — S3 economics.** Loki stores log "chunks"
+**Loki's cost shape: S3 economics.** Loki stores log "chunks"
 (compressed batches of N MB of logs from M streams) and an index
 that maps `{labels}` to chunk references. Both go to S3 by default:
 
@@ -811,7 +811,7 @@ that maps `{labels}` to chunk references. Both go to S3 by default:
   ([S3 storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html)).
   Check the [S3 pricing page](https://aws.amazon.com/s3/pricing/) for
   your region's rates.
-- **S3 Intelligent-Tiering** — automatic; recommended for unknown
+- **S3 Intelligent-Tiering**: automatic; recommended for unknown
   access patterns.
 
 The Loki bill has three parts: stored GB times the class rate, requests,
@@ -819,7 +819,7 @@ and the in-cluster compute Loki adds. At 100 GB/month ingested, CloudWatch
 ingestion alone is `100 * 0.50 = $50/month` before storage. Put Loki's S3
 and compute costs next to that number before you choose.
 
-**Prometheus cardinality — why one label can break everything.**
+**Prometheus cardinality: why one label can break everything.**
 Prometheus's TSDB stores one *series* per unique label-combination.
 Each series carries: a 16-byte hash, a label-name+value-pair-set, and
 a chunk-pointer array. Memory and disk grow with the number of
@@ -829,21 +829,21 @@ per-series rule of thumb.
 
 The cardinality killers in order:
 
-1. `user_id`, `customer_id`, `account_id` — unbounded; never on a
+1. `user_id`, `customer_id`, `account_id`: unbounded; never on a
    per-request metric.
-2. `request_id`, `trace_id` — unbounded; never on any metric (these
+2. `request_id`, `trace_id`: unbounded; never on any metric (these
    belong on logs/traces).
-3. Full URL paths — unbounded if the app exports `/users/123` not
+3. Full URL paths: unbounded if the app exports `/users/123` not
    `/users/{id}`.
-4. IP addresses — bounded but huge (billions of v4 addresses).
-5. Free-form `error_message` labels — unbounded.
+4. IP addresses: bounded but huge (billions of v4 addresses).
+5. Free-form `error_message` labels: unbounded.
 
 The discipline lives in the application's metrics exporter, not in
 Prometheus. Use `route` templates not exact paths; use `error_code`
 classifications not message strings; never put user/request IDs on
 metrics.
 
-**Sampling vs scrubbing vs retention — the three levers' mechanics.**
+**Sampling vs scrubbing vs retention: the three levers' mechanics.**
 
 - **Sampling at the source** (the app emits less): the application
   configures its logger to drop DEBUG in production; an OpenTelemetry
@@ -851,7 +851,7 @@ metrics.
   multiplicative on every line that doesn't get emitted.
 - **Sampling at the pipe** (Fluent Bit drops): a `[FILTER]` block
   that does `Regex` match-and-exclude on common-uninteresting log
-  shapes. Less common — usually the source is easier to control.
+  shapes. Less common; usually the source is easier to control.
 - **Scrubbing** (the same volume, but smaller per line): Fluent Bit
   `modify` filter strips PII fields; the line still ships but is
   10-50% smaller. Tiny dollar impact unless lines were enormous;
@@ -887,7 +887,7 @@ metrics.
 > a trace ID, often add `trace_id` as a metric label "for correlation."
 > This is the cardinality bomb. Prometheus's TSDB will not fit a
 > per-request label; the metric goes to several million series within
-> hours and the Pod OOMs. The fix is the code review — `trace_id`
+> hours and the Pod OOMs. The fix is the code review: `trace_id`
 > belongs on logs (Fluent Bit sends it to Loki + CloudWatch) and
 > traces (Tempo), never on metrics.
 
@@ -1030,7 +1030,7 @@ when all seven are yes):
 3. **A developer adds `user_id` as a label on `http_requests_total` so the Grafana dashboard can break down latency by user. Two weeks later, Prometheus is OOMKilling. Why?**
    <details><summary>Show answer</summary>
 
-   Cardinality explosion. Prometheus stores one series per unique label-combination; adding a `user_id` label with 10,000 distinct users multiplies the existing series count by 10,000. A metric that was 5,000 series becomes 50,000,000 series — TSDB head series counts in the millions cause the WAL to grow unbounded and the head-block memory blows the Pod's `requests.memory`. The fix is removing the `user_id` label (use traces / exemplars / logs for per-user investigation), or moving the high-cardinality dimension to a sampled trace path. The chapter's discipline: never put user_id, request_id, trace_id, full URL paths on a Prometheus label.
+   Cardinality explosion. Prometheus stores one series per unique label-combination; adding a `user_id` label with 10,000 distinct users multiplies the existing series count by 10,000. A metric that was 5,000 series becomes 50,000,000 series: TSDB head series counts in the millions cause the WAL to grow unbounded and the head-block memory blows the Pod's `requests.memory`. The fix is removing the `user_id` label (use traces / exemplars / logs for per-user investigation), or moving the high-cardinality dimension to a sampled trace path. The chapter's discipline: never put user_id, request_id, trace_id, full URL paths on a Prometheus label.
 
    </details>
 
@@ -1059,21 +1059,21 @@ when all seven are yes):
   <https://grafana.com/blog/2024/03/12/the-concise-guide-to-loki-the-cost-saving-techniques/>;
   the canonical Grafana blog covering the S3-backed economics this
   chapter quotes.
-- **AWS — CloudWatch Logs retention policy API**
+- **AWS: CloudWatch Logs retention policy API**
   <https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html>;
   the `put-retention-policy` reference, including the "Never expire"
   default this chapter warns about.
-- **Prometheus — high cardinality counters**
+- **Prometheus: high cardinality counters**
   <https://prometheus.io/docs/practices/naming/>; the upstream label-
   cardinality discipline that prevents the TSDB-OOM failure mode.
-- **Beyer et al., *Site Reliability Engineering* ch.6 — Monitoring**;
+- **Beyer et al., *Site Reliability Engineering* ch.6: Monitoring**;
   the four golden signals + the cardinality-budget mental model this
   chapter operationalizes for EKS.
-- **Fluent Bit — modify and grep filters**
+- **Fluent Bit: modify and grep filters**
   <https://docs.fluentbit.io/manual/pipeline/filters>; the scrubbing
   + sampling primitives the Fluent Bit DaemonSet implements at the
   Pod-to-sink boundary.
-- **AWS blog — Optimizing Amazon CloudWatch Logs costs**
+- **AWS blog: Optimizing Amazon CloudWatch Logs costs**
   <https://aws.amazon.com/blogs/mt/optimizing-amazon-cloudwatch-logs-costs/>;
   the AWS-team-authored complement to this chapter's "three levers"
   framing.

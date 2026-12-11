@@ -1,4 +1,4 @@
-# 14.08 — VPC endpoints & egress economics
+# 14.08: VPC endpoints & egress economics
 
 > **NAT gateways cost $0.045/hr plus $0.045/GB processed** (AWS VPC
 > pricing, US East Ohio rates; check your Region). At 1 TB/month through
@@ -29,7 +29,7 @@ roles for service accounts), or downloads an S3 object
 *goes through that NAT gateway*. AWS charges for the privilege on
 two dimensions:
 
-- **Per-hour standing fee** — $0.045/hr per NAT gateway. One NAT
+- **Per-hour standing fee**: $0.045/hr per NAT gateway. One NAT
   per cluster = ~$33/month standing. Three NATs (one per AZ for
   high availability) = ~$99/month standing. The HA configuration is
   the production-shape default; the single-NAT layout the
@@ -52,14 +52,14 @@ Total NAT: $5,715/month
 
 VPC endpoints close most of this:
 
-- **Gateway endpoint for S3** — Free. The `s3.<REGION>` service routes
+- **Gateway endpoint for S3**: Free. The `s3.<REGION>` service routes
   through the endpoint instead of NAT. For a cluster that pulls
   Loki chunks, Velero backups, or ML model artifacts from S3, this
   is the single highest-ROI change in the entire Terraform tree.
 - **Gateway endpoint for DynamoDB**: Free. Same shape. Relevant only
   when a workload calls DynamoDB.
 - **Interface endpoints** for ECR-API, ECR-DKR, STS, EC2, CloudWatch-Logs,
-  KMS, Secrets Manager, etc. — $0.01/hr per AZ per endpoint
+  KMS, Secrets Manager, etc.: $0.01/hr per AZ per endpoint
   ($7.30/month per AZ for the standing fee at 730 hours) + $0.01/GB
   processed. For a 3-AZ cluster with the six interface endpoints the
   bookstore-platform tree provisions, the standing fee is ~$131/month.
@@ -68,7 +68,7 @@ VPC endpoints close most of this:
 
 Phase 14-R ships
 [`vpc-endpoints.tf`](../examples/bookstore-platform/terraform/vpc-endpoints.tf)
-with `var.enable_vpc_endpoints = false` as the default — it costs
+with `var.enable_vpc_endpoints = false` as the default; it costs
 real money. Flip it to `true` only after you have measured the NAT data volume,
 against the break-even in the Mental model.
 
@@ -101,13 +101,13 @@ cover its standing fee.**
 
 The two endpoint types:
 
-- **Gateway endpoints** — Free per-hour, free per-GB. Available
+- **Gateway endpoints**: Free per-hour, free per-GB. Available
   for **S3 and DynamoDB only**. Implemented as VPC-level route-
   table entries: the route `S3-prefix-list -> vpce-<...>` shows up
   in your private + intra route tables, and SDK calls to S3 follow
   it instead of the default-route to NAT. No ENIs, no DNS hijack,
   no private-DNS toggle. Just a route-table prefix.
-- **Interface endpoints** — $0.01/hr per AZ + $0.01/GB processed.
+- **Interface endpoints**: $0.01/hr per AZ + $0.01/GB processed.
   Available for **most AWS services** (ECR, STS, EC2, KMS,
   CloudWatch-Logs, Secrets Manager, SQS, SNS, the list grows
   monthly). Implemented as **ENIs in your private subnets** plus a
@@ -148,19 +148,19 @@ in rough order:
    not cached.
 2. **CloudWatch Logs ingestion**, which grows with log volume. Goes via
    the `logs` interface endpoint.
-3. **S3 traffic** — Loki chunks, Velero backups, ML artifacts. Goes
+3. **S3 traffic**: Loki chunks, Velero backups, ML artifacts. Goes
    via the S3 *gateway* endpoint (free).
-4. **STS IRSA traffic** — Small per-call but every Pod assuming an
+4. **STS IRSA traffic**: Small per-call but every Pod assuming an
    IAM role calls STS. Aggregate volume is modest.
-5. **EC2 API calls** — Karpenter list-watching instance types,
+5. **EC2 API calls**: Karpenter list-watching instance types,
    describing volumes. Modest aggregate volume.
 6. **KMS calls** for envelope encryption of encrypted resources. Many
    calls, each small.
-7. **Cross-AZ data transfer** — *Not* NAT but the same shape: AWS
+7. **Cross-AZ data transfer**, *Not* NAT but the same shape: AWS
    bills $0.01/GB between AZs. A misbehaving service mesh or a
    replicated stateful workload can rack up large lines.
 
-**Endpoint policy — locking down what can leave.** An endpoint can
+**Endpoint policy: locking down what can leave.** An endpoint can
 be opened to your VPC but restricted via an *endpoint policy* (a
 JSON document attached to the endpoint) to specific AWS resources.
 Example: the S3 gateway endpoint can be policy-bound to allow requests
@@ -192,7 +192,7 @@ API server ([Kubernetes docs](https://kubernetes.io/docs/concepts/services-netwo
 
 ## Diagrams
 
-### Diagram A — traffic flows with and without endpoints (Mermaid)
+### Diagram A: traffic flows with and without endpoints (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -236,7 +236,7 @@ flowchart LR
     iface -.-> note2
 ```
 
-### Diagram B — cost-per-GB by traffic path (ASCII)
+### Diagram B: cost-per-GB by traffic path (ASCII)
 
 ```text
 PATH                            PER-HOUR     PER-GB       ACCESS PATTERN
@@ -308,7 +308,7 @@ At 287 GB/month, the data cost is $13/month. Standing cost for 1 NAT
 is ~$32/month. Total NAT line item: ~$45/month. Whether endpoints
 pay off depends on what services consume that 287 GB.
 
-### 2. Identify what's flowing through NAT — VPC Flow Logs
+### 2. Identify what's flowing through NAT: VPC Flow Logs
 
 The crude method: VPC Flow Logs on the NAT-attached ENI, aggregated
 by destination IP and reverse-DNS'd to identify the AWS service.
@@ -355,18 +355,18 @@ sts.<REGION>.amazonaws.com                                        0.05     2%
 
 Reading this:
 
-- **45% S3** — this is ECR's blob backend; would route through the
+- **45% S3**: this is ECR's blob backend; would route through the
   S3 gateway endpoint (free) if enabled.
-- **22% ECR-API + 15% Logs** — these would route through interface
+- **22% ECR-API + 15% Logs**: these would route through interface
   endpoints (saving $0.035/GB).
-- **2% STS** — modest; STS interface endpoint pays off only at
+- **2% STS**: modest; STS interface endpoint pays off only at
   cluster-fleet scale.
 
 In this hypothetical, enabling the **S3 gateway endpoint alone**
 saves `0.45 x 287 GB x $0.045 = $5.81/month` for **zero cost**.
 Enabling the ECR/Logs interface endpoints saves
 `(0.22 + 0.15) x 287 GB x $0.035 = $3.72/month` at a standing cost
-of `2 endpoints x 3 AZs x $7.30 = $43.80/month` — net cost. For
+of `2 endpoints x 3 AZs x $7.30 = $43.80/month`: net cost. For
 this cluster, only the gateway endpoints make sense.
 
 ### 3. Enable the gateway endpoints first (the unambiguous win)
@@ -476,7 +476,7 @@ The full set adds the six interface endpoints. The S3 gateway endpoint
 is already in place, so Terraform leaves it unchanged. The ENIs and
 private DNS take time to become ready.
 
-### 6. Endpoint policy — restrict what can leave
+### 6. Endpoint policy: restrict what can leave
 
 By default, the endpoint lets every IAM principal in the VPC reach any
 S3 bucket. The policy below allows only buckets owned by your account,
@@ -576,7 +576,7 @@ a **route-table entry**, not an ENI. When you create
 `aws_vpc_endpoint.s3 (type=Gateway)`, AWS:
 
 1. Creates a managed prefix list for the S3 service in your region
-   (or reuses the existing one — there's one per region per service).
+   (or reuses the existing one; there's one per region per service).
 2. Adds an entry to each route table you list in `route_table_ids`:
    `<S3-prefix-list> -> <VPCE-ID>`.
 3. The VPCE is a managed entity (no ENI, no IP). Traffic matching
@@ -585,12 +585,12 @@ a **route-table entry**, not an ENI. When you create
 
 Cost: zero. AWS bills nothing for the gateway endpoint itself, the
 prefix list, or the bytes that flow over it. The only catch: S3
-traffic only — not arbitrary HTTPS, just the S3 API endpoints.
+traffic only, not arbitrary HTTPS, just the S3 API endpoints.
 
 **Interface endpoint mechanics.** Interface endpoints are more
 involved:
 
-1. AWS provisions **ENIs in your private subnets** — one per subnet
+1. AWS provisions **ENIs in your private subnets**: one per subnet
    per endpoint. Each ENI gets a private IP from the subnet's
    CIDR.
 2. AWS creates a **private hosted zone in Route 53** that overrides
@@ -604,7 +604,7 @@ involved:
 4. **Private DNS toggle.** When `private_dns_enabled = true` (the
    bookstore platform's example sets it), Route 53 hijacks the service DNS.
    When `false`, the SDK has to be configured explicitly with the
-   endpoint URL — almost never what you want.
+   endpoint URL: almost never what you want.
 
 Cost: $0.01/hr per ENI per AZ + $0.01/GB processed through the ENI.
 The standing fee is on the *endpoint* (which has an ENI per AZ);
@@ -614,10 +614,10 @@ standing.
 
 **The "private DNS hijack" subtlety.** When you call
 `s3.<REGION>.amazonaws.com` from inside the VPC, the gateway endpoint
-catches it via the route table — no DNS hijack needed; the IP
+catches it via the route table: no DNS hijack needed; the IP
 resolves to the public AWS endpoint, but the *packet* gets routed
 internally. When you call `ecr.<REGION>.amazonaws.com` from inside
-the VPC, the interface endpoint hijacks the DNS — the IP resolves
+the VPC, the interface endpoint hijacks the DNS; the IP resolves
 to the ENI's private IP. The SDK sees no difference; the routing
 mechanism is fundamentally different under the hood.
 
@@ -770,7 +770,7 @@ kubectl exec -n <APP_NAMESPACE> <POD> -- nslookup api.ecr.<REGION>.amazonaws.com
 make plan-cost
 ```
 
-Minimal Terraform skeleton — the S3 gateway endpoint (the free
+Minimal Terraform skeleton, the S3 gateway endpoint (the free
 no-brainer):
 
 ```hcl
@@ -854,7 +854,7 @@ are yes):
 2. **Your AWS bill shows a $200/month NAT data-processing line, and the cluster has been "idle." Where's the data going and how do you find out?**
    <details><summary>Show answer</summary>
 
-   "Idle" clusters still ship CloudWatch logs, pull ECR image updates, hit STS for IRSA token refreshes, and watch the EC2 API (Karpenter). Enable VPC Flow Logs for 24 hours, query the top destinations: most likely you'll see ECR endpoints (image pulls), CloudWatch endpoints (log shipping), STS (every Pod's IRSA refresh). The fix is enabling the interface endpoints for those services — that traffic now uses the endpoint instead of NAT, dropping the per-GB processing fee from $0.045 (NAT) to $0.01 (endpoint).
+   "Idle" clusters still ship CloudWatch logs, pull ECR image updates, hit STS for IRSA token refreshes, and watch the EC2 API (Karpenter). Enable VPC Flow Logs for 24 hours, query the top destinations: most likely you'll see ECR endpoints (image pulls), CloudWatch endpoints (log shipping), STS (every Pod's IRSA refresh). The fix is enabling the interface endpoints for those services; that traffic now uses the endpoint instead of NAT, dropping the per-GB processing fee from $0.045 (NAT) to $0.01 (endpoint).
 
    </details>
 
@@ -865,7 +865,7 @@ are yes):
 
    </details>
 
-4. **Hands-on extension — turn on VPC Flow Logs at the subnet level, let the cluster run for 24 hours, then query Athena: which destination prefix consumed the most bytes through NAT?**
+4. **Hands-on extension: turn on VPC Flow Logs at the subnet level, let the cluster run for 24 hours, then query Athena: which destination prefix consumed the most bytes through NAT?**
    <details><summary>What you should see</summary>
 
    Expect the S3 line to lead after a deploy that re-pulls images. ECR stores image layers in S3 and the client downloads them from S3, so most pulled bytes go through the free S3 gateway endpoint ([ECR endpoint docs](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)). CloudWatch Logs (`logs.<region>.amazonaws.com`) comes next, and STS is high count, low byte volume. The ECR-API and ECR-DKR interface endpoints carry only API and manifest calls, so their savings are small. Your own measurement decides which interface endpoints to enable.

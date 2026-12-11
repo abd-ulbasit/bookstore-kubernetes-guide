@@ -1,10 +1,10 @@
-# Runbook — rolling back a config change via Argo CD (CONFIG layer)
+# Runbook: rolling back a config change via Argo CD (CONFIG layer)
 
 > When to reach for this: a **config change** (a Helm values edit, a
 > Kustomize patch, an Argo CD `Application` field, a `NetworkPolicy`,
 > a `ResourceQuota`, a Crossplane `Composition`) shipped through the
 > normal GitOps flow and broke production. The change passed CI, was
-> reviewed, was merged — the bug is in the config itself, not in a
+> reviewed, was merged: the bug is in the config itself, not in a
 > binary. Rollback is **`git revert` + Argo CD sync**. Time to
 > mitigate: **2-10 minutes** (the PR review for the revert is the
 > bottleneck; the sync itself is seconds).
@@ -34,7 +34,7 @@
 - A Crossplane controller error: `XR.acmebooks: composition revision
   N invalid; resource provisioning blocked`.
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 # Find the bad PR.
@@ -54,7 +54,7 @@ git -C ./bookstore-platform-config show a1b2c3d
 # + cpu: "2"        <- the bug: cpu cap too low; catalog scales then evicts
 ```
 
-## Step 2 — Diagnose (< 5 min)
+## Step 2: Diagnose (< 5 min)
 
 Confirm the failure mode matches the bad change:
 
@@ -72,7 +72,7 @@ kubectl -n bookstore-platform-acme-books describe resourcequota
 A clean match between the bad-PR diff and the symptom is the
 strongest evidence the PR is the cause.
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Open a `git revert` PR
 
@@ -124,12 +124,12 @@ kubectl -n bookstore-platform-acme-books get events \
 kubectl -n bookstore-platform-acme-books get pods
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 Same as the code-rollback runbooks. Config rollbacks tend to be P1 +
 shorter (no data loss), but the **comm discipline is identical**.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 Config-rollback postmortems are the most-instructive because the bug
 landed despite CI + review:
@@ -169,12 +169,12 @@ landed despite CI + review:
 
 ## Related runbooks
 
-- [`code-rollback-argocd.md`](code-rollback-argocd.md) — if the bad
+- [`code-rollback-argocd.md`](code-rollback-argocd.md): if the bad
   change was an image-tag bump (a code change, not a config change).
   Same tool, different "what to inspect" question.
-- [`code-rollback-helm.md`](code-rollback-helm.md) — if the
+- [`code-rollback-helm.md`](code-rollback-helm.md): if the
   change was a `helm upgrade` outside Argo CD.
-- [`../hotfix/HOTFIX-RUNBOOK.md`](../hotfix/HOTFIX-RUNBOOK.md) — if
+- [`../hotfix/HOTFIX-RUNBOOK.md`](../hotfix/HOTFIX-RUNBOOK.md): if
   branch protection or CI failures block the revert PR.
 
 ## When this runbook last worked

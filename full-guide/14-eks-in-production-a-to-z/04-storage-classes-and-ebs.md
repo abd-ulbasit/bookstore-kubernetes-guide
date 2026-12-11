@@ -1,4 +1,4 @@
-# 14.04 — Storage classes & EBS in production
+# 14.04: Storage classes & EBS in production
 
 > Every EKS cluster ships with **gp2** as the default StorageClass and
 > every production team should replace it with **gp3** the day the
@@ -20,7 +20,7 @@
 
 The bookstore-platform tree at
 [`../examples/bookstore-platform/terraform/`](../examples/bookstore-platform/terraform/)
-runs CNPG, Strimzi, Loki, Tempo, Prometheus, and Velero — every one
+runs CNPG, Strimzi, Loki, Tempo, Prometheus, and Velero: every one
 of them claims a PersistentVolume. Without a StorageClass tuned for
 production, every PVC binds to a gp2 EBS volume at default settings:
 3 IOPS per GiB baseline, a burst-credit ceiling that runs out under
@@ -57,11 +57,11 @@ us-east-1b. A StatefulSet's CNPG primary, scheduled to us-east-1a
 when its PVC binds, is *pinned* to us-east-1a until the volume is
 either snapshotted-and-restored cross-AZ or the PVC is destroyed. The
 `volumeBindingMode: WaitForFirstConsumer` setting on the StorageClass
-is what keeps Pod and volume in the same AZ — it defers volume
+is what keeps Pod and volume in the same AZ. It defers volume
 creation until the scheduler picks an AZ for the Pod, then creates
 the volume there. Without it (`Immediate` binding), the volume is
 provisioned at PVC-creation time, in an arbitrary AZ, and the Pod is
-then *forced* to that AZ — losing the scheduler's awareness of node
+then *forced* to that AZ, losing the scheduler's awareness of node
 capacity, taints, affinities.
 
 Beyond that, encryption is a key decision (and the compliance team's
@@ -97,16 +97,16 @@ ops-grade follow-up.**
 
 The three layers:
 
-- **Layer 1 — StorageClass.** Kubernetes' interface for "what kind of
+- **Layer 1: StorageClass.** Kubernetes' interface for "what kind of
   storage do I want?" A cluster can have multiple StorageClasses;
   exactly one is the default (marked with the
   `storageclass.kubernetes.io/is-default-class: "true"` annotation).
   PVCs that omit `storageClassName` use the default. The bookstore
   tree's `gp3-encrypted` SC is the new default; the bundled `gp2` is
   demoted.
-- **Layer 2 — EBS volume parameters.** The StorageClass's `parameters`
+- **Layer 2: EBS volume parameters.** The StorageClass's `parameters`
   block passes these to the EBS-CSI driver:
-  - `type`: `gp2`, `gp3`, `io1`, `io2`, `st1`, `sc1` — gp3 is the
+  - `type`: `gp2`, `gp3`, `io1`, `io2`, `st1`, `sc1`: gp3 is the
     default for everything that isn't a database hot-path; io2 is
     for sustained > 16k IOPS sub-millisecond workloads.
   - `encrypted`: `"true"` to force encryption. The driver defaults to
@@ -118,7 +118,7 @@ The three layers:
   - `kmsKeyId`: ARN of a customer-managed KMS key. If omitted, EBS
     uses the AWS-managed `aws/ebs` key. The next section explains why
     this chapter sets it.
-- **Layer 3 — AZ pinning.** Every EBS volume lives in exactly one
+- **Layer 3: AZ pinning.** Every EBS volume lives in exactly one
   AZ. A Pod claiming an EBS-backed PVC is forced to schedule onto a
   node in the same AZ as the volume. `WaitForFirstConsumer` defers
   volume creation until the Pod is scheduled, so the AZ is the
@@ -153,8 +153,8 @@ restore it. A key costs $1 a month, plus $0.03 per 10,000 requests.
 The limits come from the [EBS volume types page](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html).
 Check it before you size a volume, because AWS changes them.
 
-For the bookstore platform's needs — Postgres data (CNPG), Kafka
-logs (Strimzi), Prometheus TSDB, Loki chunks, Tempo blocks — **gp3
+For the bookstore platform's needs: Postgres data (CNPG), Kafka
+logs (Strimzi), Prometheus TSDB, Loki chunks, Tempo blocks, **gp3
 covers everything**. None of these workloads needs io2's sub-
 millisecond latency at production scale; they all happily run on
 gp3 at 3000 IOPS / 125 MiB/s.
@@ -166,7 +166,7 @@ gp3 at 3000 IOPS / 125 MiB/s.
 2. CSI driver provisions a volume in an AZ the controller picks.
 3. PV binds to PVC.
 4. Pod referencing the PVC enters scheduling.
-5. Scheduler is *forced* to pick a node in the volume's AZ —
+5. Scheduler is *forced* to pick a node in the volume's AZ,
    regardless of node capacity, anti-affinity, taints, etc.
 
 With `WaitForFirstConsumer`:
@@ -190,14 +190,14 @@ cross-AZ migration is: snapshot in source AZ → restore to a new
 volume in destination AZ → attach to a Pod in the destination AZ.
 The original volume + the original Pod stay where they were.
 
-**Reclaim policy — Delete vs Retain.** The StorageClass's
+**Reclaim policy: Delete vs Retain.** The StorageClass's
 `reclaimPolicy` decides what happens to the underlying EBS volume
 when the PVC is deleted:
 
-- `Delete` — Kubernetes deletes the volume. Convenient for dev and
+- `Delete`: Kubernetes deletes the volume. Convenient for dev and
   ephemeral CI clusters; dangerous in production (a `kubectl delete
   pvc` is now an unrecoverable data-loss event).
-- `Retain` — Kubernetes releases the PVC binding but keeps the
+- `Retain`: Kubernetes releases the PVC binding but keeps the
   volume. The volume becomes `Released` (orphaned); an operator
   must manually `aws ec2 delete-volume` after confirming the data
   is no longer needed. The production-safe default for any PVC
@@ -227,7 +227,7 @@ replicas. Cost guardrails are in [14.06](./06-cost-guardrails.md).
 
 ## Diagrams
 
-### Diagram A — PVC -> StorageClass -> EBS -> AZ-local Pod (Mermaid)
+### Diagram A: PVC -> StorageClass -> EBS -> AZ-local Pod (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -329,14 +329,14 @@ reclaimPolicy: Retain
 
 Seven things to confirm:
 
-- `provisioner: ebs.csi.aws.com` — the EBS-CSI driver, not the
+- `provisioner: ebs.csi.aws.com`: the EBS-CSI driver, not the
   legacy `kubernetes.io/aws-ebs`.
-- `type: gp3` — not gp2.
-- `encrypted: "true"` — always-on, no per-PVC opt-in.
+- `type: gp3`, not gp2.
+- `encrypted: "true"`: always-on, no per-PVC opt-in.
 - `kmsKeyId`: your customer-managed key, not the `aws/ebs` default.
-- `volumeBindingMode: WaitForFirstConsumer` — Pod-scheduling drives
+- `volumeBindingMode: WaitForFirstConsumer`: Pod-scheduling drives
   volume placement.
-- `allowVolumeExpansion: true` — online resize works.
+- `allowVolumeExpansion: true`: online resize works.
 - `reclaimPolicy: Retain`: a deleted claim keeps its volume.
 
 ### 3. Create a test PVC
@@ -477,7 +477,7 @@ kubectl get pvc pvc-test -n bookstore -w
 # Status moves from FileSystemResizePending -> Bound 10Gi
 ```
 
-The expansion is online — no Pod restart, no downtime. The EBS API
+The expansion is online: no Pod restart, no downtime. The EBS API
 grows the volume; the EBS-CSI node plugin runs `resize2fs` (or `xfs_growfs`
 on XFS) inside the Pod's mount namespace.
 
@@ -545,7 +545,7 @@ blocks that changed.
 
 **The CSI driver protocol.** Provisioning a PVC walks through the
 CSI spec's RPC sequence: `CreateVolume` (provision the EBS volume),
-`ControllerPublishVolume` (the AWS equivalent is `AttachVolume` —
+`ControllerPublishVolume` (the AWS equivalent is `AttachVolume`:
 attach the EBS volume to the EC2 instance), `NodeStageVolume`
 (format + mount on a global path on the node), `NodePublishVolume`
 (bind-mount into the Pod's mount namespace). The EBS-CSI driver has
@@ -598,7 +598,7 @@ the `VolumeSnapshot` reflects the underlying AWS snapshot status
 us-east-1b:
 
 1. Quiesce the workload (Pod down, or filesystem-frozen).
-2. `kubectl apply` a VolumeSnapshot — wait `readyToUse: true`.
+2. `kubectl apply` a VolumeSnapshot; wait `readyToUse: true`.
 3. `kubectl apply` a new PVC with `spec.dataSource:` pointing at the
    VolumeSnapshot, *and* a topology constraint forcing it to
    us-east-1b (via `WaitForFirstConsumer` + a Pod with
@@ -608,7 +608,7 @@ us-east-1b:
    destroyed.
 
 The original Pod was *in* us-east-1a until the snapshot existed; it
-doesn't move with the volume. This is fundamental to EBS — a volume
+doesn't move with the volume. This is fundamental to EBS: a volume
 cannot change AZs.
 
 ## Production notes
@@ -728,7 +728,7 @@ Storage-class checklist (the production setup is right when all six are yes):
 
 ## Further reading
 
-- **AWS EBS — gp2 to gp3 migration blog**
+- **AWS EBS: gp2 to gp3 migration blog**
   <https://aws.amazon.com/blogs/storage/migrate-your-amazon-ebs-volumes-from-gp2-to-gp3-and-save-up-to-20-on-costs/>;
   the canonical AWS-team blog covering the gp3 cost/perf math this
   chapter cites.
@@ -755,6 +755,6 @@ Storage-class checklist (the production setup is right when all six are yes):
   <https://docs.aws.amazon.com/ebs/latest/userguide/snapshot-lifecycle.html>;
   the documentation for the snapshot-retention automation this
   chapter's production notes recommend.
-- **Ibryam & Huß, *Kubernetes Patterns* 2e — *Stateful Service***;
+- **Ibryam & Huß, *Kubernetes Patterns* 2e: *Stateful Service***;
   the broader stateful-workload pattern this chapter's storage
   discipline supports.

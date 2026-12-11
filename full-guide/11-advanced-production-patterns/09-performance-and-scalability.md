@@ -1,10 +1,10 @@
-# 09 — Performance and scalability
+# 09: Performance and scalability
 
 > Where control-plane latency and limits actually come from, and the numbers
 > the project guarantees: the **request path** client→(client qps/burst)→**APF**
-> ([ch.03](03-api-priority-and-fairness.md) — referenced, not re-taught)→
+> ([ch.03](03-api-priority-and-fairness.md): referenced, not re-taught)→
 > apiserver(authn/authz/admission/**watch cache**)→etcd (**disk fsync latency
-> is the floor** — [ch.08](08-ha-control-plane-and-etcd.md)); **apiserver
+> is the floor**: [ch.08](08-ha-control-plane-and-etcd.md)); **apiserver
 > tuning** (`--max-requests-inflight`/`--max-mutating-requests-inflight` vs APF,
 > the watch cache, audit cost, large-LIST /
 > `limit`+`continue` pagination, the "list secrets/configmaps cluster-wide"
@@ -15,16 +15,16 @@
 > thresholds & SLOs** (≤5000 nodes / ≤150k pods; API
 > LIST/WATCH/mutating-latency SLOs) and *why* they exist; **profiling**
 > (`/debug/pprof` on apiserver/controller-manager/scheduler,
-> `kubectl get --raw`, flamegraphs); **load/scale testing** (kube-burner & clusterloader2 —
+> `kubectl get --raw`, flamegraphs); **load/scale testing** (kube-burner & clusterloader2,
 > pinned, a SMALL kind-scale run, steady-state/percentiles-not-averages/
 > control-vs-treatment methodology); the cost of observability / large objects
-> / leader-election churn at scale — applied by scraping the Bookstore
+> / leader-election churn at scale, applied by scraping the Bookstore
 > cluster's apiserver+etcd metrics, a tiny pinned **kube-burner** Bookstore-like
 > object run with percentile readout, and reading **apiserver pprof**, honest
 > that real limits need real scale.
 
 **Estimated time:** ~60 min read · ~120 min hands-on
-**Prerequisites:** [Part 11 ch.03](03-api-priority-and-fairness.md) — APF in the request path · [Part 11 ch.08](08-ha-control-plane-and-etcd.md) — etcd fsync latency as the floor · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md) — metrics scraping for apiserver+etcd
+**Prerequisites:** [Part 11 ch.03](03-api-priority-and-fairness.md): APF in the request path · [Part 11 ch.08](08-ha-control-plane-and-etcd.md): etcd fsync latency as the floor · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): metrics scraping for apiserver+etcd
 **You'll know after this:** • trace a request through client qps/burst → APF →
 apiserver → etcd · • tune apiserver inflight limits, watch-cache, and audit
 cost · • read the official Kubernetes scalability thresholds + SLOs (≤5000
@@ -54,7 +54,7 @@ Scalability fails in production in specific, measurable ways:
 
 1. **A latency cliff nobody could explain.** p99 of `kubectl`/controller
    requests climbs from 50 ms to seconds with no obvious cause. It is almost
-   always one of a *short* list — etcd disk fsync slowed (the floor moved), a
+   always one of a *short* list: etcd disk fsync slowed (the floor moved), a
    client doing huge unpaginated `LIST`s, the watch cache thrashing, or
    admission webhooks on the hot path ([ch.01](01-admission-webhooks.md)). You
    can only debug it if you know the request path's contributors *by name*.
@@ -66,7 +66,7 @@ Scalability fails in production in specific, measurable ways:
    problem, because a cluster-wide `LIST secrets` returns every Secret's
    bytes to whichever identity holds the grant (threat I2, below).
 3. **Hitting an undocumented wall.** A team scales toward 8,000 nodes or
-   200,000 pods and the cluster degrades — because they never read that
+   200,000 pods and the cluster degrades, because they never read that
    Kubernetes **publishes** scalability thresholds (≈5,000 nodes and 150,000
    pods) and **SLOs** (API call latency, pod-startup) that define
    *the envelope it is engineered and tested for*. Past the envelope you are in
@@ -75,13 +75,13 @@ Scalability fails in production in specific, measurable ways:
 4. **"It's fine" measured wrong.** Capacity is judged by an *average* over a
    quiet window, or a single ad-hoc run, so a p99 cliff and a regression
    between releases are both invisible. Performance is **percentiles at steady
-   state, control vs treatment** — or it is anecdote.
+   state, control vs treatment**; or it is anecdote.
 
 This chapter makes control-plane performance *legible*: the request path's
 latency contributors, the apiserver/etcd/kubelet/scheduler knobs that move
 them, the official numbers that bound the whole thing, the profiling that finds
 the hot spot, and the load testing (kube-burner / clusterloader2) that proves
-it — with the Bookstore cluster as the (honestly small) measurement subject and
+it, with the Bookstore cluster as the (honestly small) measurement subject and
 a clear line between what a laptop shows and what needs real scale. The
 reference is *Production Kubernetes* ch.9 (Observability) & ch.13 (Autoscaling)
 and the Kubernetes scalability-SIG thresholds/SLOs.
@@ -92,23 +92,23 @@ and the Kubernetes scalability-SIG thresholds/SLOs.
 known cause. The cluster's size limit is whichever resource that pipeline
 exhausts first (almost always etcd or apiserver memory). You make it fast by
 removing work from the hot path, and you *prove* it with percentiles at steady
-state — never averages, never one run.**
+state: never averages, never one run.**
 
 - **The request path is the latency budget.** A write/read traverses:
-  **client-side rate limit** (`--kube-api-qps`/`-burst`, `client-go` limiter —
+  **client-side rate limit** (`--kube-api-qps`/`-burst`, `client-go` limiter:
   the request may *wait here before it is even sent*) → **APF**
   ([ch.03](03-api-priority-and-fairness.md): classify + fair-queue; queued
   requests wait here) → **apiserver** (authn → authz → **admission**, incl. any
   webhooks on the hot path [ch.01](01-admission-webhooks.md) → **serialization**
   → **watch cache** for reads, or → **etcd** for writes & non-cached reads) →
-  **etcd** (Raft replicate + a **majority fsync** — the irreducible floor,
+  **etcd** (Raft replicate + a **majority fsync**: the irreducible floor,
   [ch.08](08-ha-control-plane-and-etcd.md)). Every latency investigation is
-  "which stage, and why" — and the metrics name the stages exactly
+  "which stage, and why"; and the metrics name the stages exactly
   (`apiserver_request_duration_seconds`, `etcd_disk_wal_fsync_duration_
   seconds`, `apiserver_flowcontrol_request_wait_duration_seconds`).
 - **etcd disk fsync is the floor; the watch cache is the escape from it.**
   Every write blocks on a majority of etcd members fsync'ing to disk
-  ([ch.08](08-ha-control-plane-and-etcd.md)) — no apiserver tuning beats a slow
+  ([ch.08](08-ha-control-plane-and-etcd.md)); no apiserver tuning beats a slow
   etcd disk; that is *the* number to protect (`etcd_disk_wal_fsync_duration_
   seconds` p99, read from etcd's own metrics listener). Reads mostly avoid
   etcd via the apiserver's **watch cache** (it serves list/watch from RAM. On
@@ -122,7 +122,7 @@ state — never averages, never one run.**
   crowds out the rest of its priority level.
 - **The big knobs, by component.** *apiserver*: `--max-requests-inflight` /
   `--max-mutating-requests-inflight` cap **total** concurrency that **APF then
-  subdivides** ([ch.03](03-api-priority-and-fairness.md) — APF is the *unit of
+  subdivides** ([ch.03](03-api-priority-and-fairness.md): APF is the *unit of
   isolation*, these are the global ceiling); the watch cache, which
   `--watch-cache-sizes` can only disable per resource (`0` turns it off, and
   every other value is equivalent, so it is not a size to tune); **audit**
@@ -134,7 +134,7 @@ state — never averages, never one run.**
   *kubelet/node*: `--max-pods`, image GC, **PLEG** (pod lifecycle event
   generator) health, cgroup v2. *scheduler*: `percentageOfNodesToScore`
   (score fewer nodes per pod → higher throughput, slightly worse spread).
-- **The envelope is published — design inside it.** Kubernetes is engineered
+- **The envelope is published: design inside it.** Kubernetes is engineered
   and continuously tested against explicit **scalability thresholds**
   (per-cluster, *roughly*: **≤5,000 nodes**, **≤150,000 pods**, and at most
   min(110, 10 × cores) pods per node) and **SLOs** that hold *within* that
@@ -157,12 +157,12 @@ state — never averages, never one run.**
 - **Performance is percentiles at steady state, control vs treatment.**
   Averages hide the cliff (an average of 50 ms with a p99 of 4 s is a broken
   cluster). Measure **p50/p95/p99** during **steady state** (after warm-up,
-  caches primed, under sustained load — not the transient), and always compare
+  caches primed, under sustained load, not the transient), and always compare
   a **control** vs a **treatment** (one variable changed) over enough samples.
   A single number from one ad-hoc run is an anecdote, not a measurement.
 
 The trap to keep in view: **most "Kubernetes doesn't scale" is a workload doing
-something quadratic to the control plane — not a Kubernetes limit.** The
+something quadratic to the control plane: not a Kubernetes limit.** The
 fix is almost never "tune the apiserver harder"; it is *remove the work*
 (paginate, watch instead of poll-LIST, scope LISTs to a namespace, bound the
 controller [ch.03](03-api-priority-and-fairness.md)) and *protect the floor*
@@ -195,7 +195,7 @@ as code ([05.07](../05-security/07-admission-control-and-policy-as-code.md)).
 
 ## Diagrams
 
-### Diagram A — request latency contributors: client → APF → apiserver → watch-cache/etcd (Mermaid)
+### Diagram A: request latency contributors: client → APF → apiserver → watch-cache/etcd (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -222,7 +222,7 @@ flowchart TB
     ser -.-> note
 ```
 
-### Diagram B — Kubernetes scalability thresholds & SLO cheat-table (ASCII)
+### Diagram B: Kubernetes scalability thresholds & SLO cheat-table (ASCII)
 
 ```
  KUBERNETES SCALABILITY ENVELOPE — designed/tested-for, not hard caps ───────
@@ -268,12 +268,12 @@ flowchart TB
 **Assumed working directory: the guide repo root (`full-guide/`).** This
 chapter adds the **new**
 [`examples/bookstore/platform/kube-burner-bookstore.yaml`](../examples/bookstore/platform/kube-burner-bookstore.yaml)
-(a kube-burner *config*, not a Kubernetes API object — a YAML doc carrier whose
+(a kube-burner *config*, not a Kubernetes API object: a YAML doc carrier whose
 real artefact is the pinned `kube-burner init` command; validated as well-formed
-YAML, never `kubectl apply`-ed — same honesty pattern as the kind config in
+YAML, never `kubectl apply`-ed; same honesty pattern as the kind config in
 [ch.08](08-ha-control-plane-and-etcd.md) and the apiserver-level `cluster/`
 files). It modifies **no** canonical Bookstore manifest, Helm chart, Kustomize
-overlay, the operator, or any other `examples/bookstore/**` file — purely
+overlay, the operator, or any other `examples/bookstore/**` file: purely
 additive.
 
 We will: (0) the honest laptop-vs-real-scale story; (1) scrape the Bookstore
@@ -286,12 +286,12 @@ as the yardstick; (6) the "list everything" anti-pattern shown concretely.
 
 > **The honest scale story (read this first).** A single kind node is **~3-4
 > orders of magnitude** below the scalability envelope (1 node vs 5,000;
-> ~dozens of pods vs 150,000). So **real limits genuinely need real scale** —
+> ~dozens of pods vs 150,000). So **real limits genuinely need real scale**:
 > a 5,000-node test is a cloud + clusterloader2 exercise, not a laptop one,
 > and that is stated, not faked. What **is** real on kind: the apiserver/etcd
 > metrics and their *shape*, `/debug/pprof` flame graphs, and a **small
 > kube-burner run** (create/churn a few hundred objects) that exercises the
-> *exact same* pipeline and percentile methodology — just at small N. The
+> *exact same* pipeline and percentile methodology, just at small N. The
 > numbers won't be production numbers; the **method** is identical and
 > transferable. This is the same established honesty as [ch.08](08-ha-control-plane-and-etcd.md)'s
 > "multi-CP kind is real, real HA HW is narrated".
@@ -306,13 +306,13 @@ as the yardstick; (6) the "list everything" anti-pattern shown concretely.
 > (the ReplicaSet controller was not creating pods). Section 3 and section 4
 > say so where they apply.
 
-### 0. Prerequisites — the Bookstore cluster (a real measurement subject)
+### 0. Prerequisites: the Bookstore cluster (a real measurement subject)
 
 Bring up the cluster + Bookstore exactly as in [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)
 step 0 (kind, the four `bookstore/*:dev` images, the standard raw-manifests
 chain, the migrate Job complete, deployments available). That gives a live
 apiserver/etcd to scrape and a real workload to perturb. (kube-burner /
-clusterloader2 tooling installs into its **own** namespace / runs as a CLI —
+clusterloader2 tooling installs into its **own** namespace / runs as a CLI:
 **never** into the PSA-`restricted` `bookstore` namespace; the run creates its
 objects in `bookstore-perf`, which section 2 labels `restricted`.)
 
@@ -375,7 +375,7 @@ apiserver_storage_list_total{group="",index="",resource="events",storage="etcd"}
 
 The discipline: read these as **percentiles** (compute from buckets / via
 Prometheus `histogram_quantile`), at **steady state**, and **compare** before
-vs after a change — never eyeball a single average.
+vs after a change: never eyeball a single average.
 
 ### 2. Profile the apiserver from the control-plane node
 
@@ -710,7 +710,7 @@ defines the measurement windows.
 ### 6. The "list everything" anti-pattern, concretely
 
 The most common self-inflicted scalability incident, shown on the Bookstore
-(small here — imagine the object count ×10,000):
+(small here, imagine the object count ×10,000):
 
 ```sh
 # ANTI-PATTERN: cluster-wide, UNPAGINATED list (a bad dashboard/controller).
@@ -729,7 +729,7 @@ kubectl get pods -A --chunk-size=100 -o name >/dev/null # kubectl's limit+contin
 ```
 
 The fix is *removing work from the hot path* (paginate, watch, scope), not
-tuning the apiserver — exactly the chapter's core claim. Clean up:
+tuning the apiserver: exactly the chapter's core claim. Clean up:
 
 ```sh
 kubectl delete namespace bookstore-perf --ignore-not-found
@@ -740,19 +740,19 @@ kind delete cluster --name bookstore
 
 - **The apiserver request pipeline is the latency budget, stage by stage.** A
   request is gated by the **client's own rate limiter** first (`client-go`
-  QPS/burst — a request can sit here unsent, invisible server-side), then
+  QPS/burst: a request can sit here unsent, invisible server-side), then
   classified and possibly **queued by APF** ([ch.03](03-api-priority-and-fairness.md):
   `apiserver_flowcontrol_request_wait_duration_seconds` is *that* wait), then
   authn/authz, then **admission** (each webhook on the path is a synchronous
-  network call added to the request — [ch.01](01-admission-webhooks.md)'s
+  network call added to the request, [ch.01](01-admission-webhooks.md)'s
   `timeoutSeconds` is a per-request latency tax), then **serialization** (large
   objects/big LISTs cost CPU + a large allocation here), then either the
   **watch cache** (RAM, fast) or **etcd**. `apiserver_request_duration_
   seconds` is the sum; you decompose it with the per-stage metrics. There is no
-  mystery latency — only a stage you haven't measured yet.
+  mystery latency: only a stage you haven't measured yet.
 - **etcd fsync is the irreducible floor; the watch cache is how reads avoid
   it.** A write returns only after the etcd leader replicated it and a
-  **majority fsync'd to disk** ([ch.08](08-ha-control-plane-and-etcd.md)) —
+  **majority fsync'd to disk** ([ch.08](08-ha-control-plane-and-etcd.md)):
   `etcd_disk_wal_fsync_duration_seconds` is a hard physical lower bound on
   write latency; a slow/jittery etcd disk slows *every* write and no apiserver
   setting compensates. Reads are kept off etcd by the apiserver's **watch
@@ -778,13 +778,13 @@ kind delete cluster --name bookstore
   can only turn it off for one resource (size `0`); every other value is
   equivalent, so there is no size to tune. The cache's memory follows the
   objects it holds. Verbose **audit** policy is
-  per-request synchronous work (every request serialised to the audit sink) —
+  per-request synchronous work (every request serialised to the audit sink):
   a real, often-overlooked latency and I/O cost at scale.
 - **etcd capacity scales with objects, watchers, and keyspace, not just QPS.**
   Total object count and size set the keyspace and the per-write replication
   cost; the number of **watchers** sets fan-out work on every change; keyspace
   growth interacts with compaction/defrag ([ch.08](08-ha-control-plane-and-etcd.md)).
-  `--heartbeat-interval`/`--election-timeout` must match inter-member RTT —
+  `--heartbeat-interval`/`--election-timeout` must match inter-member RTT:
   too tight across AZs causes spurious leader elections (a latency *and*
   availability event); too loose slows failure detection. This is why "how
   many objects" matters more than "how many requests/sec" for sizing.
@@ -801,7 +801,7 @@ kind delete cluster --name bookstore
   the scheduler **filters** then **scores** feasible nodes ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)). Scoring *every*
   node in a 5,000-node cluster is expensive; `percentageOfNodesToScore` makes
-  it score only a sample once enough feasible nodes are found — **higher
+  it score only a sample once enough feasible nodes are found: **higher
   scheduling throughput at slightly worse spread quality**. It is the
   scheduler's primary scale knob and a deliberate latency/quality trade-off,
   the scheduler-side analog of the apiserver's pagination trade-off.
@@ -811,7 +811,7 @@ kind delete cluster --name bookstore
   spot or allocation source (e.g. serialization of a huge LIST, a controller's
   reflector). That tells you **why**. **kube-burner**/**clusterloader2**
   generate reproducible load and emit the **percentile** measurements
-  (API latency, pod-startup, errors) the SLOs are defined in — that tells you
+  (API latency, pod-startup, errors) the SLOs are defined in: that tells you
   **whether you're within SLO at size and whether a change regressed it**.
   Profiling without load testing finds a hot spot you can't size; load testing
   without profiling tells you it's slow but not where. Production performance
@@ -819,10 +819,10 @@ kind delete cluster --name bookstore
 
 ## Production notes
 
-> **In production: protect the etcd disk first — it is the floor.** Before any
+> **In production: protect the etcd disk first; it is the floor.** Before any
 > apiserver tuning, ensure etcd is on **dedicated, fast, low-jitter SSD** and
-> alert on `etcd_disk_wal_fsync_duration_seconds` p99 (and `etcd_disk_backend_commit_duration_seconds`)
-> — a slow etcd disk makes every write slow and **no
+> alert on `etcd_disk_wal_fsync_duration_seconds` p99 (and `etcd_disk_backend_commit_duration_seconds`):
+> a slow etcd disk makes every write slow and **no
 > apiserver knob fixes it** ([ch.08](08-ha-control-plane-and-etcd.md)). This is
 > the single highest-leverage performance action; everything else is margin by
 > comparison.
@@ -842,26 +842,26 @@ kind delete cluster --name bookstore
 > super-size.** Treat ≈**5,000 nodes / 150,000 pods** and
 > the API/pod-startup **SLOs** as the engineered, tested envelope. As you
 > approach it, the supported answer is **more clusters** ([ch.06](06-multi-cluster-and-fleet.md)'s
-> fleet), *not* one bigger cluster — past the envelope you are unsupported and
+> fleet), *not* one bigger cluster: past the envelope you are unsupported and
 > on your own for the failure modes. Track cluster size (nodes/pods/objects)
 > as a first-class capacity signal ([Part 06
 > ch.06](../06-production-readiness/06-capacity-and-cost.md)).
 
 > **In production: measure with percentiles at steady state, control vs
-> treatment — and load-test before you scale, not after.** Alert on apiserver
+> treatment; and load-test before you scale, not after.** Alert on apiserver
 > request p99 (`apiserver_request_duration_seconds`), etcd fsync p99, APF
 > rejects/wait ([ch.03](03-api-priority-and-fairness.md)), and scheduling
-> latency — **never averages** (they hide the cliff). Run **clusterloader2/
+> latency: **never averages** (they hide the cliff). Run **clusterloader2/
 > kube-burner** against the target scale in a staging cluster *before*
 > production grows into it, and as a **regression gate** on control-plane/
 > controller changes (a new webhook, a CRD with many objects, an operator
-> [ch.02](02-operator-development.md) — profile it under load with
+> [ch.02](02-operator-development.md): profile it under load with
 > `/debug/pprof`). "It was fine in the small cluster" is not evidence about
 > the large one.
 
-> **In production (managed — EKS/GKE/AKS):** the provider sizes/tunes the
+> **In production (managed, EKS/GKE/AKS):** the provider sizes/tunes the
 > apiserver and etcd and runs them within (often their own, sometimes lower)
-> scalability limits — you usually **cannot** set `--max-*-inflight`, etcd
+> scalability limits: you usually **cannot** set `--max-*-inflight`, etcd
 > flags, or pull the apiserver's `/debug/pprof`, and the provider may **cap
 > nodes/QPS** below the upstream envelope. What stays yours and matters *more*
 > on managed: **client/controller behaviour** (pagination, watch-not-LIST,
@@ -916,7 +916,7 @@ MEASURE  -> percentiles @ steady state, control vs treatment; pprof localises,
 
 Checklist:
 
-- [ ] **etcd disk is the floor** — dedicated fast SSD, alert
+- [ ] **etcd disk is the floor**: dedicated fast SSD, alert
       `etcd_disk_wal_fsync_duration_seconds` p99 before any apiserver tuning
       ([ch.08](08-ha-control-plane-and-etcd.md))
 - [ ] Workload off the hot path: **paginate** big LISTs, **watch not
@@ -937,7 +937,7 @@ Checklist:
       throughput
 - [ ] Load-test with **kube-burner/clusterloader2** (pinned) at target scale
       **before** production grows, and as a **regression gate**
-- [ ] Measure **percentiles at steady state, control vs treatment** — never
+- [ ] Measure **percentiles at steady state, control vs treatment**: never
       averages, never one ad-hoc run
 
 ## Test your understanding
@@ -1031,13 +1031,13 @@ exercise; the answer is the check.
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.9 — "Observability" & ch.13 —
+- **Rosso et al., _Production Kubernetes_, ch.9, "Observability" & ch.13,
   "Autoscaling"**: instrumenting and reasoning about control-plane/workload
-  performance, the metrics that matter, and scaling behaviour under load — the
+  performance, the metrics that matter, and scaling behaviour under load: the
   operational frame for this chapter's request-path and load-testing model.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Predictable Demands* (ch.2) &
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Predictable Demands* (ch.2) &
   *Elastic Scale* (ch.29)**: declaring and bounding resource demand and scaling
-  as a pattern — the workload-side discipline that keeps a cluster inside its
+  as a pattern: the workload-side discipline that keeps a cluster inside its
   scalability envelope (the through-line from [Part 06
   ch.06](../06-production-readiness/06-capacity-and-cost.md)).
 - Official: the Kubernetes scalability **thresholds**

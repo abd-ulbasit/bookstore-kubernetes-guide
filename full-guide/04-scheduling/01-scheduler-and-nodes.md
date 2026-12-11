@@ -1,11 +1,11 @@
-# 01 — The scheduler and nodes
+# 01: The scheduler and nodes
 
 > The scheduling cycle in depth: the scheduling queue (active/backoff/
 > unschedulable), the scheduling cycle vs. the binding cycle, Filter → Score →
 > Reserve → Permit → Bind, the scheduling framework (plugins & extension
 > points), `nodeName` vs `nodeSelector`, node **capacity vs. allocatable**
 > (system/kube reserved), why a Pod is `Pending` (the Events that tell you), and
-> `schedulingGates` / scheduling readiness — diagnosed on a real Bookstore Pod.
+> `schedulingGates` / scheduling readiness: diagnosed on a real Bookstore Pod.
 
 **Estimated time:** ~30 min read · ~30 min hands-on
 **Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): where the scheduler sits · [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md): requests drive scheduling decisions · [Part 01 ch.01](../01-core-workloads/01-pods.md) (the baseline every manifest here carries)
@@ -20,13 +20,13 @@ scheduler "filters then scores, then writes a Binding". That two-line summary is
 enough to *understand* the architecture; it is not enough to *operate* it. The
 moment you run more than one node, or set resource
 [requests](../01-core-workloads/03-resources-and-qos.md), or use storage with
-`WaitForFirstConsumer`, you start seeing Pods stuck in `Pending` — and the only
+`WaitForFirstConsumer`, you start seeing Pods stuck in `Pending`: and the only
 way to fix that is to know **exactly** what the scheduler does, in what order,
 and where it records *why* it could not place a Pod.
 
-This chapter opens the scheduler. Every later scheduling control —
+This chapter opens the scheduler. Every later scheduling control:
 [affinity, taints, topology spread](02-affinity-taints-topology.md),
-[priority and preemption](03-priority-and-preemption.md) — is a *plugin at a
+[priority and preemption](03-priority-and-preemption.md): is a *plugin at a
 specific extension point* in the pipeline described here, so this is the
 foundation those two chapters build on. It is also the single most useful
 debugging skill in Kubernetes: "why is this Pod Pending?" is answered entirely
@@ -36,7 +36,7 @@ by the mechanics below.
 
 The scheduler is a **loop over one queue that, per Pod, runs an
 assembly line of pass/fail gates then a scoring round, reserves the winner,
-and only then — separately — writes the booking.**
+and only then (separately) writes the booking.**
 
 - **One Pod at a time.** The scheduler pops *one* unscheduled Pod from a
   priority queue and finds it a home before moving on. It is not a global
@@ -51,7 +51,7 @@ and only then — separately — writes the booking.**
   `nodeName`, wait for volumes to attach) is slower and runs **asynchronously**
   so a slow bind doesn't stall scheduling of other Pods.
 - **It only writes one field.** The scheduler's entire output is
-  `pod.spec.nodeName`. It never starts a container — the
+  `pod.spec.nodeName`. It never starts a container: the
   [kubelet](../00-foundations/05-node-components.md) on the chosen node does
   that, watching for Pods bound to it.
 
@@ -79,7 +79,7 @@ pool key therefore carries the prefix, and an administrator sets it.
 
 ## Diagrams
 
-### The scheduling pipeline — queue → cycle → bind (Mermaid)
+### The scheduling pipeline: queue → cycle → bind (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -123,7 +123,7 @@ flowchart TB
 
 > Note the preemption edge: when `PostFilter` decides preemption can help, it
 > sets the Pod's `status.nominatedNodeName`, marks the victims for graceful
-> deletion, and the Pod is **re-queued to `activeQ`** — it does **not** flow
+> deletion, and the Pod is **re-queued to `activeQ`**: it does **not** flow
 > straight into `Score` in the same cycle. It then runs a *fresh* scheduling
 > cycle and, once the victims have terminated, normally wins the nominated node
 > on that next pass (the scheduler re-evaluates; it is not contractually pinned
@@ -376,7 +376,7 @@ This is the key distinction this chapter teaches: **`Insufficient cpu/memory` /
 `didn't match node selector` / `had taint` = a Filter (scheduling-cycle)
 failure**; **`waiting for first consumer` / `unbound PersistentVolumeClaim` /
 `node affinity conflict` = a binding-cycle (volume) failure**. Same `Pending`
-phase, different half of the pipeline — and `describe pod` Events tell you
+phase, different half of the pipeline: and `describe pod` Events tell you
 which every time.
 
 ### 5. `nodeName` skips the scheduler's taint check
@@ -694,14 +694,14 @@ kubectl taint nodes bookstore-worker2 dedicated=database:NoSchedule-
   ordered by Pod priority then arrival) holds Pods ready to try. A Pod whose
   scheduling attempt errors goes to `backoffQ` (exponential backoff so a
   perpetually-failing Pod doesn't hot-loop). A Pod that simply doesn't fit any
-  node goes to `unschedulableQ` and is **not** retried on a timer alone — it is
+  node goes to `unschedulableQ` and is **not** retried on a timer alone: it is
   moved back to `activeQ` by **cluster events** that could plausibly change the
   outcome (a Node added/updated, a Pod deleted, a PVC bound, a scheduler
   plugin's "this changed" hint). This event-driven requeue is why a Pending Pod
   can suddenly schedule the instant you delete another Pod or add a node.
 - **Scheduling cycle vs. binding cycle.** The scheduling cycle (PreFilter →
   Filter → PostFilter → PreScore → Score → Reserve → Permit) is **synchronous
-  and serialized** — one Pod fully decided before the next is popped, so the
+  and serialized**: one Pod fully decided before the next is popped, so the
   resource accounting stays consistent. The binding cycle (PreBind → Bind →
   PostBind) is dispatched to a **goroutine** and runs concurrently: a slow
   PreBind (e.g. a cloud volume attach) for one Pod must not stall placement of
@@ -711,18 +711,18 @@ kubectl taint nodes bookstore-worker2 dedicated=database:NoSchedule-
   `Unreserve` (give the tentative resources back) and a requeue.
 - **The scheduling framework: plugins at extension points.** kube-scheduler is a
   thin engine; the actual logic is **plugins** registered at named extension
-  points — `QueueSort`, `PreFilter`, `Filter`, `PostFilter`, `PreScore`,
+  points: `QueueSort`, `PreFilter`, `Filter`, `PostFilter`, `PreScore`,
   `Score`, `Reserve`, `Permit`, `PreBind`, `Bind`, `PostBind`. Default Filter
   plugins include **NodeResourcesFit** (requests ≤ allocatable),
   **NodeAffinity**, **NodeName**, **NodeUnschedulable**, **TaintToleration**,
   **PodTopologySpread**, **VolumeBinding**, **VolumeZone**,
   **NodeVolumeLimits**, **NodePorts**, **InterPodAffinity**. Default Score
-  plugins include **NodeResourcesFit** — whose **default scoring strategy is
+  plugins include **NodeResourcesFit**: whose **default scoring strategy is
   `LeastAllocated`** (prefer the node with the *most* remaining capacity, which
   **spreads** load across nodes); the alternatives `MostAllocated` (bin-pack
   onto the fullest node, e.g. to scale down / save cost) and
-  `RequestedToCapacityRatio` are opt-in via the plugin's config —
-  **ImageLocality** (prefer nodes that already have the image — fewer pulls),
+  `RequestedToCapacityRatio` are opt-in via the plugin's config:
+  **ImageLocality** (prefer nodes that already have the image: fewer pulls),
   **InterPodAffinity**,
   **TaintToleration**, **PodTopologySpread**, **NodeAffinity**. Score plugins
   return 0..100 per node; the framework multiplies by each plugin's **weight**
@@ -732,18 +732,18 @@ kubectl taint nodes bookstore-worker2 dedicated=database:NoSchedule-
   run several **profiles** (each a named plugin set with its own weights). A Pod
   selects one via `spec.schedulerName` (default profile name: `default-scheduler`).
   You can also run an *entirely separate* scheduler binary and
-  point Pods at it by name — they coexist because each only acts on Pods naming
+  point Pods at it by name: they coexist because each only acts on Pods naming
   it (and unscheduled, `nodeName`-empty). This is how specialized schedulers
   (batch/gang, GPU-aware) live alongside the default.
 - **`schedulingGates` / scheduling readiness.** A Pod may be created with
   `spec.schedulingGates: [{name: ...}]`. While **any** gate is present the
-  scheduler treats the Pod as **not ready to be scheduled** — it never enters
+  scheduler treats the Pod as **not ready to be scheduled**: it never enters
   the active queue. The Pod is still in the **`Pending` phase**, but its
   `PodScheduled` condition has `reason: SchedulingGated` (and `kubectl` shows a
-  `SchedulingGated` status), so there is no `FailedScheduling` event — it is
+  `SchedulingGated` status), so there is no `FailedScheduling` event: it is
   not "tried and failed", it is "not yet eligible to try". A controller removes
   gates (the list is mutable only by *removing* entries) when an external
-  precondition is met — quota approved, data prefetched, a paired resource
+  precondition is met: quota approved, data prefetched, a paired resource
   ready. Only when the gate list is empty does normal scheduling begin. This is
   "don't even try to place me yet", distinct from "tried and couldn't"
   (unschedulableQ). Pod scheduling readiness **graduated to GA in v1.30**
@@ -768,7 +768,7 @@ kubectl taint nodes bookstore-worker2 dedicated=database:NoSchedule-
 
 > **In production:** **`kubectl describe pod` Events are the first and usually
 > only tool** for a Pending Pod. The message is precise:
-> `Insufficient cpu/memory` (NodeResourcesFit — scale down requests or add capacity),
+> `Insufficient cpu/memory` (NodeResourcesFit: scale down requests or add capacity),
 > `didn't match Pod's node affinity/selector` (labels/affinity, ch.02),
 > `had untolerated taint {…}` (taints, ch.02),
 > `unbound immediate PersistentVolumeClaim` / `waiting for first consumer` (storage,
@@ -777,19 +777,19 @@ kubectl taint nodes bookstore-worker2 dedicated=database:NoSchedule-
 > you which knob to turn.
 
 > **In production:** sloppy `requests` are the #1 cause of "won't schedule" and
-> of wasted spend. The scheduler packs by **requests**, never usage — under-set
+> of wasted spend. The scheduler packs by **requests**, never usage: under-set
 > and you overcommit nodes into eviction; over-set and Pods go Pending while
 > nodes sit half-idle, and on EKS/GKE/AKS the **cluster-autoscaler scales by
 > unschedulable Pods' requests**, so over-requesting directly inflates the bill.
 > Right-size from real data ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md),
 > [ch.06](../06-production-readiness/06-capacity-and-cost.md)).
 
-> **In production (managed — EKS/GKE/AKS):** you do not run or tune
-> kube-scheduler — the provider does. What you *do* own is the inputs:
+> **In production (managed: EKS/GKE/AKS):** you do not run or tune
+> kube-scheduler: the provider does. What you *do* own is the inputs:
 > requests/limits, affinity/taints, topology spread, PriorityClasses. Node
 > **capacity vs. allocatable** differs by instance type and by the provider's
 > `kube/system-reserved` defaults (often larger than kind's), so a Pod that
-> fit locally can be Pending in the cloud — always compare against
+> fit locally can be Pending in the cloud: always compare against
 > `status.allocatable`, never the instance's advertised vCPU/RAM.
 
 > **In production:** steer placement with `nodeSelector`, required node
@@ -868,7 +868,7 @@ Checklist:
 1. **Walk through the difference between the scheduling cycle and the binding cycle. Why does Kubernetes deliberately separate them, and what would go wrong if they were merged into one synchronous step?**
    <details><summary>Show answer</summary>
 
-   Scheduling cycle (PreFilter→…→Reserve→Permit) is synchronous, one Pod at a time — so resource accounting is consistent (no two Pods racing onto the same last slot). Binding cycle (PreBind→Bind→PostBind) is async because PreBind can be slow (cloud volume attach, image pre-pull). Merging them would mean a single 30-second volume attach stalls scheduling of every other Pod cluster-wide. `Reserve` exists precisely to hold the seat during the async bind (see §Mental model and §How it works, scheduling vs. binding cycle).
+   Scheduling cycle (PreFilter→…→Reserve→Permit) is synchronous, one Pod at a time: so resource accounting is consistent (no two Pods racing onto the same last slot). Binding cycle (PreBind→Bind→PostBind) is async because PreBind can be slow (cloud volume attach, image pre-pull). Merging them would mean a single 30-second volume attach stalls scheduling of every other Pod cluster-wide. `Reserve` exists precisely to hold the seat during the async bind (see §Mental model and §How it works, scheduling vs. binding cycle).
 
    </details>
 
@@ -893,7 +893,7 @@ tolerate a `NoExecute` taint (step 5d). In a namespace labelled `tier: sensitive
 4. **You want to defer scheduling of a Pod until an external "quota approved" controller signals OK. What field supports this without the kludge of an init container that sleeps?**
    <details><summary>Show answer</summary>
 
-   `spec.schedulingGates` (GA in 1.30). The Pod is created with `schedulingGates: [{name: example.com/quota-approved}]`; it stays in `Pending` with `PodScheduled` condition reason `SchedulingGated` — never enters the active queue. The controller removes the gate when quota is granted; the scheduler then picks it up normally. Cleaner than an init container that holds a slot, doesn't waste compute, and integrates with policy (see §schedulingGates / scheduling readiness).
+   `spec.schedulingGates` (GA in 1.30). The Pod is created with `schedulingGates: [{name: example.com/quota-approved}]`; it stays in `Pending` with `PodScheduled` condition reason `SchedulingGated`: never enters the active queue. The controller removes the gate when quota is granted; the scheduler then picks it up normally. Cleaner than an init container that holds a slot, doesn't waste compute, and integrates with policy (see §schedulingGates / scheduling readiness).
 
    </details>
 
@@ -917,10 +917,10 @@ tolerate a `NoExecute` taint (step 5d). In a namespace labelled `tier: sensitive
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Automated Placement* (ch.6)** —
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Automated Placement* (ch.6)**:
   the placement model: how the scheduler turns declared demands and constraints
   into node assignments, and why requests are the scheduling currency.
-- **Lukša, _Kubernetes in Action_ 2e — advanced scheduling material** — the
+- **Lukša, _Kubernetes in Action_ 2e, advanced scheduling material**: the
   scheduling cycle, predicates/priorities, and reading scheduling failures
   (pair with the official scheduler reference for the framework details).
 - Official:

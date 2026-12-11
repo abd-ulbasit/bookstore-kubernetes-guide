@@ -1,4 +1,4 @@
-# Account Baseline — Terraform
+# Account Baseline: Terraform
 
 Per-AWS-account security + compliance services. **Separate state file** from `../terraform/`. **Per-account, NOT per-cluster.**
 
@@ -79,9 +79,9 @@ aws accessanalyzer list-analyzers --region us-east-1
 
 ## What this DOESN'T cover
 
-- **Per-cluster security.** Pod Security Standards, NetworkPolicies, Kyverno policies, Falco runtime detection — those live in the **cluster** tree (`../terraform/falco.tf`, `../terraform/kyverno-image-signing.tf`), not here.
+- **Per-cluster security.** Pod Security Standards, NetworkPolicies, Kyverno policies, Falco runtime detection: those live in the **cluster** tree (`../terraform/falco.tf`, `../terraform/kyverno-image-signing.tf`), not here.
 - **Per-cluster IAM.** IRSA roles for in-cluster workloads live in `../terraform/iam.tf`. This tree only owns account-level IAM (the Config recorder role).
-- **Identity / SSO.** AWS IAM Identity Center, SAML federations, Okta integration — those are organizational concerns separate from this stack.
+- **Identity / SSO.** AWS IAM Identity Center, SAML federations, Okta integration: those are organizational concerns separate from this stack.
 - **WAF / Shield.** Edge protection lives in front of the ALBs the cluster provisions; configure it as part of your CDN/Edge layer (CloudFront, R53), not here.
 
 ---

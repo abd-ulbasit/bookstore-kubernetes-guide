@@ -1,15 +1,15 @@
-# 05 — Progressive delivery
+# 05: Progressive delivery
 
 > Why a RollingUpdate is **not** a safe release (it shifts 100% of users onto
 > unverified code, just gradually); **blue-green vs canary vs experiment**;
 > **Argo Rollouts** architecture (the `Rollout` CRD replacing a Deployment,
 > ReplicaSet management, traffic routing options, the controller); **analysis**
-> (`AnalysisTemplate`/`AnalysisRun`, metric providers — **Prometheus** using
+> (`AnalysisTemplate`/`AnalysisRun`, metric providers: **Prometheus** using
 > the Part 06 catalog metrics: success-rate = 1−rate(5xx)/rate(total), p95 from
 > the duration histogram), automated promotion and **automated rollback on
 > failed analysis**; **Flagger** as the mesh-operator alternative; the
 > **Argo CD + Rollouts** story (a `Rollout` is a CRD, so Argo CD can sync it once a project allows its kind); manual
-> gates; metric honesty — applied by converting the **catalog** Deployment
+> gates; metric honesty: applied by converting the **catalog** Deployment
 > (reconciled by [ch.04](04-gitops-argocd.md)) into a metric-gated canary `Rollout`
 > with automatic rollback.
 
@@ -21,13 +21,13 @@
 
 ## Why this exists
 
-[ch.04](04-gitops-argocd.md) made the Bookstore deploy itself from Git — Argo
+[ch.04](04-gitops-argocd.md) made the Bookstore deploy itself from Git, Argo
 CD reconciles the Kustomize overlays, CI ([ch.03](03-cicd-pipeline.md)) commits
 signed digests, drift self-heals. But *how* a new catalog image reaches 100% of
 users is still the Part 01 ch.08 **RollingUpdate**: `maxSurge: 1,
 maxUnavailable: 0` replaces old Pods with new ones, a few at a time, until
 **every** request hits the new version. That is a safe *availability*
-mechanism (no downtime) — it is **not** a safe *release* mechanism. If the new
+mechanism (no downtime). It is **not** a safe *release* mechanism. If the new
 catalog image has a latency regression or a 5xx bug, RollingUpdate cheerfully
 moves **all** of production onto it; the only feedback is users complaining and
 a human racing to `kubectl rollout undo`. "Gradual" is not "verified".
@@ -35,12 +35,12 @@ a human racing to `kubectl rollout undo`. "Gradual" is not "verified".
 A real release wants the opposite default: send the new version a **small
 slice** of traffic, **measure it against the old one** with the very signals
 Part 06 ch.01 built (error rate, p95 latency), and **only proceed if the
-metrics say it's healthy** — otherwise **roll back automatically, before most
+metrics say it's healthy**; otherwise **roll back automatically, before most
 users ever saw it**. That is **progressive delivery**: limit the blast radius,
 gate progression on evidence, automate the rollback. Part 01 ch.08 taught the
 *manual* form (`30-catalog-canary.yaml`: two Deployments, traffic ≈ replica
 ratio, ramp/abort by `kubectl scale`). This chapter automates it and adds the
-metric gate — the *Application Considerations* concern; Argo Rollouts is the
+metric gate, the *Application Considerations* concern; Argo Rollouts is the
 tool, with Flagger as the alternative.
 
 ## Mental model
@@ -52,12 +52,12 @@ automatic abort, not a state transition.**
   while replacing Pods*; progress is unconditional. A **canary** /
   **blue-green** rollout's goal is *prove the new version on a slice before
   committing*; progress is **conditional on metrics**.
-- **Three shapes.** **Canary** — run vN+1 alongside vN, send it a growing
+- **Three shapes.** **Canary**: run vN+1 alongside vN, send it a growing
   fraction (10→25→50→100%), measure each step, promote or abort.
-  **Blue-green** — stand up vN+1 fully (green) beside vN (blue), cut 100% over
-  at once after a check, instant rollback by cutting back. **Experiment** —
+  **Blue-green**: stand up vN+1 fully (green) beside vN (blue), cut 100% over
+  at once after a check, instant rollback by cutting back. **Experiment**:
   run vN+1 (and variants) for a fixed window purely to *measure*, not to
-  release (A/B). The Bookstore uses **canary** — the natural successor to Part
+  release (A/B). The Bookstore uses **canary**, the natural successor to Part
   01 ch.08's manual canary.
 - **The `Rollout` replaces the Deployment.** Argo Rollouts is a controller +
   the **`Rollout`** CRD. A `Rollout` *is* a Deployment-shaped object (same
@@ -69,7 +69,7 @@ automatic abort, not a state transition.**
   and a `failureLimit`. A canary `analysis` step spawns an **`AnalysisRun`**;
   while it passes, the rollout proceeds; once its failed measurements exceed
   `failureLimit`, the rollout **aborts and the controller automatically scales the canary to
-  zero and the stable back to 100%** — automated rollback, no human.
+  zero and the stable back to 100%**: automated rollback, no human.
 - **It composes with everything prior.** A `Rollout` is a CRD, so Argo CD
   ([ch.04](04-gitops-argocd.md)) can sync it from Git like any object, once its
   project allows the kind. The lab's `bookstore` project does not, so this
@@ -184,7 +184,7 @@ analysis documentation rather than captured. The lab used the namespace
 chapter writes `argo-rollouts` and `bookstore`, so that name appears in the
 captured output.
 
-### 0. Prerequisites — fresh cluster + the four images (self-bootstrapping)
+### 0. Prerequisites: fresh cluster + the four images (self-bootstrapping)
 
 ```sh
 kind delete cluster --name bookstore 2>/dev/null || true
@@ -1061,7 +1061,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
 
 - **The `Rollout` replaces the Deployment; the controller owns the
   ReplicaSets.** A `Rollout` is reconciled by the argo-rollouts controller
-  exactly as a Deployment is by the Deployment controller — but instead of one
+  exactly as a Deployment is by the Deployment controller, but instead of one
   RollingUpdate it executes `strategy.canary.steps`. It maintains a **stable
   ReplicaSet** and a **canary ReplicaSet** of the new pod-template hash, and
   at each `setWeight: N` scales the canary toward `N%` of `spec.replicas`
@@ -1072,7 +1072,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
   *traffic* split is the *endpoint* split: the shared `catalog` Service (40-)
   selects `app: catalog`, so it load-balances over stable+canary Pods and
   ~`N%` of Pods ⇒ ~`N%` of requests (kube-proxy is per-connection, so it's
-  approximate — exactly Part 01 ch.08's manual-canary math, now automated).
+  approximate: exactly Part 01 ch.08's manual-canary math, now automated).
   With a mesh/Ingress (`trafficRouting:` + a canary/stable Service pair) the
   controller programs **exact** percentage weights independent of replica
   counts. The Bookstore stays mesh-free for a self-contained lab; the
@@ -1087,7 +1087,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
   AnalysisRun is **Failed**.
 - **Automated rollback is the controller's reaction to a Failed run.** When
   the AnalysisRun fails, the Rollout enters **Aborted**: the controller scales
-  the **canary ReplicaSet to 0** and the **stable ReplicaSet back to 100%** —
+  the **canary ReplicaSet to 0** and the **stable ReplicaSet back to 100%**.
   the new version is removed *before* it ever reached full traffic, with **no
   `kubectl rollout undo`** and no human. (`abortScaleDownDelaySeconds` can keep
   the canary briefly for forensics.) This is the property RollingUpdate
@@ -1129,7 +1129,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
   makes neither change, and it does not build the overlay that replaces the
   catalog Deployment with the Rollout, so the Rollout is applied by hand here. A
   production setup needs both before the Git-to-cluster loop covers the canary.
-- **Flagger — the alternative, and the contrast.** **Flagger** is a separate
+- **Flagger: the alternative, and the contrast.** **Flagger** is a separate
   operator that drives a canary by **mutating a standard Deployment + a
   service mesh** (Istio/Linkerd/App Mesh/Gateway API or an Ingress
   controller), and it does **not**
@@ -1141,7 +1141,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
   here) and integrates natively with Argo CD. The Bookstore uses Rollouts
   precisely because it stays mesh-free and can be managed from Git; Flagger is the right
   call when a mesh already exists and you don't want a workload-type change.
-  (Service mesh itself is out of scope per the guide — introduced
+  (Service mesh itself is out of scope per the guide, introduced
   conceptually only, here and in Part 02 ch.02.)
 
 ## Production notes
@@ -1149,7 +1149,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
 > **In production: a RollingUpdate is not a release strategy.** Default
 > user-facing services to a **metric-gated canary** (or blue-green for
 > stateless cutover). RollingUpdate has no notion of "is the new version
-> actually good" — it always finishes. The catalog Rollout's
+> actually good." It always finishes. The catalog Rollout's
 > success-rate + p95 gate with automatic rollback is the minimum bar for a
 > service users depend on.
 
@@ -1173,17 +1173,17 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
 > admission verifies ([Part 05 ch.03](../05-security/03-supply-chain.md)). A
 > canary that skips signature verification is a hole, however well it measures.
 
-> **In production: decide who owns `.spec.replicas` — Rollout, HPA, or KEDA —
+> **In production: decide who owns `.spec.replicas`: Rollout, HPA, or KEDA;
 > never two.** A `Rollout` manages its ReplicaSets' replicas. An HPA/KEDA must
 > therefore target the **Rollout** (`scaleTargetRef`/`workloadRef`
-> `{apiVersion: argoproj.io/v1alpha1, kind: Rollout}`), **not** a Deployment —
+> `{apiVersion: argoproj.io/v1alpha1, kind: Rollout}`), **not** a Deployment;
 > Argo Rollouts is HPA-aware and reconciles the two. Pointing the old
 > `82-` HPA at a `Deployment/catalog` that the Rollout replaced **orphans the
 > autoscaler** (the exact KEDA-owns-replicas / canary-orphans-HPA failure from
 > Part 06 ch.04 & [ch.02](02-packaging-kustomize.md), and the `ignoreDifferences`
 > rule in [ch.04](04-gitops-argocd.md)). This chapter's Rollout **owns
 > replicas** (the HPA is out); to keep autoscaling, retarget the HPA at the
-> Rollout — one owner, always.
+> Rollout: one owner, always.
 
 > **In production: pair progressive delivery with GitOps, and keep rollback
 > declarative.** The `Rollout` lives in Git; Argo CD syncs it once the project allows the kind; promotion is
@@ -1193,7 +1193,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
 > `kubectl argo rollouts` as the source of truth, which re-introduces the
 > un-auditable state ch.04 eliminated.
 
-> **In production (managed — EKS/GKE/AKS):** Argo Rollouts and Flagger run
+> **In production (managed: EKS/GKE/AKS):** Argo Rollouts and Flagger run
 > identically on managed clusters; the only variable is the **traffic
 > provider**: a cloud load balancer / mesh (AWS ALB, Cloud Service Mesh on
 > GKE, AGIC) for exact-weight routing, vs. the replica-based approximation used
@@ -1253,7 +1253,7 @@ Checklist:
 - [ ] Failed analysis ⇒ **automatic rollback** (canary→0, stable→100); no
       `kubectl rollout undo`
 - [ ] `Rollout` Pod template = catalog's **exact restricted** template (SC,
-      scheduling, probes, byte-identical `DB_DSN`) — PSA `restricted` clean
+      scheduling, probes, byte-identical `DB_DSN`); PSA `restricted` clean
 - [ ] **One** owner of `.spec.replicas`: the Rollout (HPA/KEDA, if any,
       target the **Rollout**, never the replaced Deployment)
 - [ ] Real traffic driven during analysis (a silent canary fails the gate);
@@ -1267,10 +1267,10 @@ Checklist:
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
-1. **The chapter argues that a Deployment's RollingUpdate is "not a safe release". Why not — it does avoid downtime, doesn't it?**
+1. **The chapter argues that a Deployment's RollingUpdate is "not a safe release". Why not? It does avoid downtime, doesn't it?**
    <details><summary>Show answer</summary>
 
-   RollingUpdate is a safe **availability** mechanism (no downtime during the swap), but it shifts **100% of traffic** onto the new version, just gradually — there's no test gate, no "10% then check metrics", no automatic rollback. If the new image has a regression, every user hits it eventually, and the only feedback is users complaining + a human running `kubectl rollout undo`. Progressive delivery (canary + analysis) adds the metric gate and the automatic abort RollingUpdate lacks. See §Why this exists.
+   RollingUpdate is a safe **availability** mechanism (no downtime during the swap), but it shifts **100% of traffic** onto the new version, just gradually; there's no test gate, no "10% then check metrics", no automatic rollback. If the new image has a regression, every user hits it eventually, and the only feedback is users complaining + a human running `kubectl rollout undo`. Progressive delivery (canary + analysis) adds the metric gate and the automatic abort RollingUpdate lacks. See §Why this exists.
 
    </details>
 
@@ -1284,7 +1284,7 @@ Checklist:
 3. **The team wants to remove Argo CD and "just use Argo Rollouts to deploy". What's wrong with that mental model?**
    <details><summary>Show answer</summary>
 
-   Argo Rollouts is **not a deploy mechanism** — it's a *strategy CRD that replaces a Deployment*. Something still has to apply the `Rollout` object to the cluster, and that something is Argo CD (or Flux, or `kubectl apply`). The complete picture is: **GitOps** (Argo CD) syncs the `Rollout` from Git; **Argo Rollouts** controller turns the strategy steps into ReplicaSet weights; **Analysis** gates progression on Prometheus. They compose — Argo CD owns "what the cluster runs", Argo Rollouts owns "how a release advances".
+   Argo Rollouts is **not a deploy mechanism**; it's a *strategy CRD that replaces a Deployment*. Something still has to apply the `Rollout` object to the cluster, and that something is Argo CD (or Flux, or `kubectl apply`). The complete picture is: **GitOps** (Argo CD) syncs the `Rollout` from Git; **Argo Rollouts** controller turns the strategy steps into ReplicaSet weights; **Analysis** gates progression on Prometheus. They compose: Argo CD owns "what the cluster runs", Argo Rollouts owns "how a release advances".
 
    </details>
 
@@ -1298,22 +1298,22 @@ Checklist:
 5. **Why does the chapter say HPA/KEDA must target the `Rollout`, not the `Deployment` it replaces?**
    <details><summary>Show answer</summary>
 
-   When you convert a Deployment to a Rollout, the `Rollout` becomes the owner of the ReplicaSets and `.spec.replicas`; if the HPA still targets the old `Deployment` (which may not even exist anymore or is unmanaged), it has no effect on the running canary. The HPA's `scaleTargetRef` must point at `kind: Rollout, name: catalog` so it scales the active version. Same rule for KEDA's `scaleTargetRef`. Argo Rollouts documents this explicitly — one owner of `spec.replicas` per workload.
+   When you convert a Deployment to a Rollout, the `Rollout` becomes the owner of the ReplicaSets and `.spec.replicas`; if the HPA still targets the old `Deployment` (which may not even exist anymore or is unmanaged), it has no effect on the running canary. The HPA's `scaleTargetRef` must point at `kind: Rollout, name: catalog` so it scales the active version. Same rule for KEDA's `scaleTargetRef`. Argo Rollouts documents this explicitly: one owner of `spec.replicas` per workload.
 
    </details>
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.14 — Application Considerations**
+- **Rosso et al., _Production Kubernetes_, ch.14: Application Considerations**
   (rollout strategies, progressive delivery, health-gated promotion and
-  automated rollback as production application concerns — the framing this
+  automated rollback as production application concerns, the framing this
   chapter operationalises).
-- **_Argo CD Up & Running_, ch.5 — Synchronizing Applications** (how Argo CD
+- **_Argo CD Up & Running_, ch.5: Synchronizing Applications** (how Argo CD
   drives and observes syncs, the substrate a `Rollout` plugs into as just
-  another synced CRD — the GitOps + progressive-delivery seam).
-- Official / project docs: Argo Rollouts —
+  another synced CRD: the GitOps + progressive-delivery seam).
+- Official / project docs: Argo Rollouts,
   <https://argoproj.github.io/argo-rollouts/> (canary:
   <https://argoproj.github.io/argo-rollouts/features/canary/>; analysis:
-  <https://argoproj.github.io/argo-rollouts/features/analysis/>), Flagger —
+  <https://argoproj.github.io/argo-rollouts/features/analysis/>), Flagger,
   <https://docs.flagger.app/>, and the Kubernetes Deployment strategy
   reference <https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy>.

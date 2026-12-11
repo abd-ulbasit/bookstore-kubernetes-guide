@@ -1,6 +1,6 @@
-# 14.17 — Cross-region DR + AWS account baseline + 90-day production-readiness runbook
+# 14.17: Cross-region DR + AWS account baseline + 90-day production-readiness runbook
 
-> **the capstone — synthesizing chapters 14.01–14.16 into a structured
+> **the capstone: synthesizing chapters 14.01–14.16 into a structured
 > 90-day onboarding for a team taking over an EKS production
 > platform.** Sixteen prior chapters each shipped one capability:
 > Terraform state, cluster lifecycle, add-on discipline, storage,
@@ -16,9 +16,9 @@
 > wiki on Day 1 and execute against the bookstore-platform stack.
 
 **Estimated time:** ~60 min read · ~half-day hands-on
-**Prerequisites:** [Part 14 ch.01-16](./01-terraform-state-in-production.md) — the sixteen capabilities this chapter synthesizes · [Part 14 ch.11](./11-multi-region-active-active-cloud.md) — multi-region foundation for cross-region DR · [Part 14 ch.14](./14-backup-and-restore-velero.md) — Velero that anchors the restore drill · [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md) — the platform whose operability you now own
+**Prerequisites:** [Part 14 ch.01-16](./01-terraform-state-in-production.md): the sixteen capabilities this chapter synthesizes · [Part 14 ch.11](./11-multi-region-active-active-cloud.md): multi-region foundation for cross-region DR · [Part 14 ch.14](./14-backup-and-restore-velero.md): Velero that anchors the restore drill · [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md): the platform whose operability you now own
 
-**You'll know after this:** • synthesize Parts 14.01-14.16 into one structured 90-day operational story instead of sixteen isolated capabilities · • execute the cross-region DR runbook (Velero + CNPG + S3 CRR + DNS failover) as one rehearsable procedure · • apply the AWS account-level security baseline (`terraform-account-baseline/`) so every cluster you ever run inherits it · • drive a new team through the 90-day production-readiness runbook against the bookstore-platform stack · • measure team operability via RTO/RPO drills, postmortem cadence, on-call quality, and cost-review discipline — not just "code merged"
+**You'll know after this:** • synthesize Parts 14.01-14.16 into one structured 90-day operational story instead of sixteen isolated capabilities · • execute the cross-region DR runbook (Velero + CNPG + S3 CRR + DNS failover) as one rehearsable procedure · • apply the AWS account-level security baseline (`terraform-account-baseline/`) so every cluster you ever run inherits it · • drive a new team through the 90-day production-readiness runbook against the bookstore-platform stack · • measure team operability via RTO/RPO drills, postmortem cadence, on-call quality, and cost-review discipline, not just "code merged"
 
 <!-- tags: dr, multi-region, day-2, platform-engineering, finops -->
 
@@ -47,8 +47,8 @@ way:
 2. **AWS account-level security baseline.** [Chapter 14.13](./13-runtime-defense-and-container-security.md)
    wired Falco in-cluster. [Chapter 14.12](./12-supply-chain-security.md)
    wired Kyverno admission. **Both are per-cluster.** The account-
-   level controls — GuardDuty, Security Hub, Config, CloudTrail, IAM
-   Access Analyzer — live one layer below; they wrap every cluster
+   level controls: GuardDuty, Security Hub, Config, CloudTrail, IAM
+   Access Analyzer: live one layer below; they wrap every cluster
    in the account. They ship as a separate Terraform tree
    at [`../examples/bookstore-platform/terraform-account-baseline/`](../examples/bookstore-platform/terraform-account-baseline/),
    var-gated; every control defaults to off except the budget alarm.
@@ -94,7 +94,7 @@ DR runbook is cross-layer (cluster + database + DNS + IAM); the
 account baseline is per-account, not per-cluster; the 90-day runbook
 is opinionated and adapts to team stage.**
 
-- **DR layers — what each backs up, what each restores.** The
+- **DR layers: what each backs up, what each restores.** The
   cross-region DR story is **five backup tools cooperating**, not
   one. Each catches a different layer; the union is what gets you
   sleeping through the night.
@@ -113,7 +113,7 @@ is opinionated and adapts to team stage.**
   with CRR they restore in a different region; with Terraform they
   rebuild the cluster that hosts them).
 
-- **The "we lost the primary region" runbook — the four phases.**
+- **The "we lost the primary region" runbook: the four phases.**
   - **Phase 1: Confirm the region is actually lost.** AWS's
     [post-event summaries](https://aws.amazon.com/premiumsupport/technology/pes/)
     + Route 53 health checks + your own synthetic monitoring. A 5-
@@ -165,7 +165,7 @@ is opinionated and adapts to team stage.**
     application Pods come back without human intervention; the
     human's job ended at "promote the database."
 
-- **Account-baseline layering — turn on in order, not all at once.**
+- **Account-baseline layering: turn on in order, not all at once.**
   The five controls in [`../examples/bookstore-platform/terraform-account-baseline/`](../examples/bookstore-platform/terraform-account-baseline/)
   are **independent gates**; you can ship them one at a time. The
   recommended order:
@@ -206,7 +206,7 @@ is opinionated and adapts to team stage.**
   The total depends on how many resources each control records, so
   measure one control's bill before you turn on the next.
 
-- **The 90-day runbook — three 30-day phases.** Day 1-30 builds
+- **The 90-day runbook: three 30-day phases.** Day 1-30 builds
   trust ("does what's there actually work?"); Day 31-60 builds
   muscle ("can we operate it under stress?"); Day 61-90 builds
   ownership ("can we improve it without breaking it?"). Each phase
@@ -245,7 +245,7 @@ key.
 
 ## Diagrams
 
-### Diagram A — the cross-region DR layered backup picture (Mermaid)
+### Diagram A: the cross-region DR layered backup picture (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -284,7 +284,7 @@ flowchart TB
     ct --> hub
 ```
 
-### Diagram B — DR runbook timeline (ASCII)
+### Diagram B: DR runbook timeline (ASCII)
 
 Illustrative: the times and LSN values are a sketch of the drill targets,
 not measured results.
@@ -335,7 +335,7 @@ POST     Postmortem within 48h               n/a     n/a          required for a
 This walks a representative DR drill end-to-end against the
 **kind-cluster simulation** of the bookstore-platform (two clusters,
 one acts as primary, one as DR; the procedures are byte-identical to
-the cloud version — the only difference is `kind` vs `eksctl/eks-
+the cloud version: the only difference is `kind` vs `eksctl/eks-
 managed`). The cloud version of the same steps adds the AWS-side
 DNS + CNPG cross-region details from [ch.14.11](./11-multi-region-active-active-cloud.md).
 Output shown in `#` comments is illustrative. It was not captured from a run.
@@ -424,7 +424,7 @@ prowler aws -p <READ-ONLY-PROFILE>
 Triage the failures as you triage GuardDuty findings: fix each one, or
 record why it stays.
 
-### 2. Simulate kind-cluster-A goes down — preserve the Velero backup state
+### 2. Simulate kind-cluster-A goes down: preserve the Velero backup state
 
 The drill: cluster A (`bookstore-primary`) holds the bookstore-
 platform v2 workloads; cluster B (`bookstore-dr`) is the DR target.
@@ -588,7 +588,7 @@ during business hours, with one tool intentionally unavailable).
 
 ## How it works under the hood
 
-**Why Velero's backup metadata lives in S3, not in the cluster — the
+**Why Velero's backup metadata lives in S3, not in the cluster: the
 "survives cluster loss" property.** Velero stores backup descriptors
 (JSON metadata, K8s API object tarballs, the snapshot ID references)
 in an S3 bucket via the `BackupStorageLocation`. The bucket can have
@@ -620,7 +620,7 @@ reconciled.** [Chapter 14.11](./11-multi-region-active-active-cloud.md)
 walks the cross-region CNPG topology in detail; this chapter is the
 runbook that wraps it.
 
-**Why S3 CRR for the Velero bucket — not multi-bucket writes.**
+**Why S3 CRR for the Velero bucket: not multi-bucket writes.**
 Two designs were considered for the Velero state durability:
 
 1. **Velero writes to one bucket; S3 CRR replicates async.** With
@@ -677,7 +677,7 @@ month for the first 500 vCPUs in US East
 with 4 vCPU per node is 40 vCPUs, or $60 a month for that one feature.
 Weigh that against the threats it covers at the scale your team runs.
 
-**Why AWS Config is the expensive one — the recorder model.**
+**Why AWS Config is the expensive one: the recorder model.**
 Config records **every state change of every recorded resource type**
 into S3 + evaluates **conformance pack rules** against each. It bills
 per configuration item recorded and per rule evaluation: $0.003 per
@@ -696,7 +696,7 @@ that applies it narrows the `recording_group` before it sets
 is default-off because turning it on without scoping it is how
 account-baseline costs surprise people.
 
-**Why the 90-day structure — not "90 days of free-form learning".**
+**Why the 90-day structure: not "90 days of free-form learning".**
 Three things go wrong without structure:
 
 1. **Engineers gravitate to the interesting problems.** Without
@@ -720,16 +720,16 @@ Three things go wrong without structure:
 
 > **In production:** **The DR drill cadence is monthly minimum;
 > quarterly is the floor for adversarial drills.** Monthly is the
-> "happy path" — same scenario, slightly faster human action time
+> "happy path": same scenario, slightly faster human action time
 > each round; the goal is to drive that number toward zero (zero =
 > fully automated DR; aspirational end-state). Quarterly is the
-> **adversarial** drill — new failure mode, new constraint (one
+> **adversarial** drill: new failure mode, new constraint (one
 > responder; tool X unavailable; during business hours; concurrent
 > incidents). [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)
 > introduced the adversarial chaos game-day; this chapter adds the
 > cross-region dimension to it.
 
-> **In production:** **"Our DR drill is theatrical" — the most
+> **In production:** **"Our DR drill is theatrical": the most
 > common DR antipattern.** A drill that "passes" every quarter
 > because the team has implicitly relaxed the parameters. Cluster
 > A is "deleted" via `scale --replicas=0` instead of a real cluster
@@ -747,7 +747,7 @@ Three things go wrong without structure:
 > the EBS snapshot IDs might be there; whether the restore
 > actually works on a fresh cluster is unverified. The defense:
 > **the monthly DR drill IS the restore test**; if the drill
-> hasn't run in 30 days the backups carry a "STALE — unverified"
+> hasn't run in 30 days the backups carry a "STALE: unverified"
 > banner in the runbook. This is the production analog of
 > [Part 13 ch.12's](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)
 > "runbooks decay" rule applied to backup procedures.
@@ -807,19 +807,19 @@ EKS-production story; deliberately deferred to follow-up work:
 - **Cell-based architecture for fault isolation at extreme scale.**
   At very large scale (thousands of services, hundreds of
   thousands of users) a single multi-region cluster is itself the
-  blast radius; the answer is **cells** — small, identical,
+  blast radius; the answer is **cells**: small, identical,
   isolated cluster pairs each serving a customer cohort.
   [Werner Vogels](https://www.allthingsdistributed.com/2024/08/cell-based-architecture-the-best-pattern-for-resilience.html)
   is the canonical reference. Bookstore platform is not at that
   scale; we point at the pattern and do not implement.
-- **Sovereign-cloud variants** — AWS GovCloud, AWS China region,
+- **Sovereign-cloud variants**: AWS GovCloud, AWS China region,
   the in-country compliance overlays (BSI for Germany, IRAP for
   Australia). Each requires different account-baseline IAM, often
   different STS endpoints, sometimes air-gapped Terraform state.
   Out of scope.
 - **FinOps phase 3 (Operate).** [Chapter 14.06](./06-cost-guardrails.md)
-  shipped FinOps phase 1 (Inform — visibility, OpenCost,
-  showback) and phase 2 (Optimize — Karpenter, Graviton, VPC
+  shipped FinOps phase 1 (Inform: visibility, OpenCost,
+  showback) and phase 2 (Optimize: Karpenter, Graviton, VPC
   endpoints). **Phase 3 (Operate)** is the continuous-improvement
   practice: cost as a first-class engineering metric in every
   postmortem, per-team cost SLOs, automated rightsizing
@@ -831,7 +831,7 @@ EKS-production story; deliberately deferred to follow-up work:
   and an internal red-team practice are organization-level
   programs; the chapter points at NIST 800-53 and OWASP testing
   guides; we do not implement.
-- **ITIL-grade change management** — formal Change Advisory Board
+- **ITIL-grade change management**: formal Change Advisory Board
   (CAB) process, change-window scheduling, change-impact
   assessment templates. The platform ships **GitOps as the change
   spine** (every change is a PR; the PR review is the change
@@ -856,44 +856,44 @@ production platform. Chapter by chapter, the kind-simulated
 became a cloud-native, costed, secured, observable, recoverable
 production artifact:
 
-- **ch.14.01** — production-grade Terraform state (S3 backend,
+- **ch.14.01**: production-grade Terraform state (S3 backend,
   DynamoDB lock, versioning, encryption); the foundation every
   other chapter rests on.
-- **ch.14.02** — EKS cluster lifecycle (provisioner choice, K8s
+- **ch.14.02**: EKS cluster lifecycle (provisioner choice, K8s
   upgrade discipline, deletion safety).
-- **ch.14.03** — EKS add-on management (the chart-pin discipline
+- **ch.14.03**: EKS add-on management (the chart-pin discipline
   applied to in-cluster control-plane components).
-- **ch.14.04** — storage classes & EBS in production (gp3
+- **ch.14.04**: storage classes & EBS in production (gp3
   defaults, encryption, snapshot policies).
-- **ch.14.05** — logging & metrics cost discipline (CloudWatch
+- **ch.14.05**: logging & metrics cost discipline (CloudWatch
   retention, Prometheus cardinality, the "ship metrics, sample
   logs" rule).
-- **ch.14.06** — cost guardrails (Budgets, OpenCost showback,
-  Karpenter, Graviton — FinOps phases 1 & 2).
-- **ch.14.07** — infrastructure CI/CD + drift detection (the
+- **ch.14.06**: cost guardrails (Budgets, OpenCost showback,
+  Karpenter, Graviton: FinOps phases 1 & 2).
+- **ch.14.07**: infrastructure CI/CD + drift detection (the
   GitHub Actions pipeline that does what `terraform apply` from a
   laptop does, but reviewed + audited).
-- **ch.14.08** — VPC endpoints & egress economics (when each
+- **ch.14.08**: VPC endpoints & egress economics (when each
   endpoint pays back, NAT vs S3 Gateway endpoint math).
 - **ch.14.09**: ARM/Graviton on EKS (the
   multi-arch image build pattern).
-- **ch.14.10** — GitOps bootstrap on a fresh EKS cluster (Argo
+- **ch.14.10**: GitOps bootstrap on a fresh EKS cluster (Argo
   CD via Terraform, App-of-Apps, self-management).
-- **ch.14.11** — multi-region active-active in the cloud (Route
+- **ch.14.11**: multi-region active-active in the cloud (Route
   53 latency routing, CNPG `ReplicaCluster`, the honest RTO/RPO
   math).
-- **ch.14.12** — supply-chain security (ECR scanning, SBOM,
+- **ch.14.12**: supply-chain security (ECR scanning, SBOM,
   Cosign signing, Kyverno `verifyImages` enforcement).
-- **ch.14.13** — runtime defense (Falco, Tetragon, GuardDuty for
-  EKS — the post-admission threat model).
-- **ch.14.14** — backup & restore with Velero (the daily
+- **ch.14.13**: runtime defense (Falco, Tetragon, GuardDuty for
+  EKS: the post-admission threat model).
+- **ch.14.14**: backup & restore with Velero (the daily
   schedule, the restore drill, the honest list of what Velero
   can't back up).
-- **ch.14.15** — Cilium / eBPF on EKS (L7 NetworkPolicy, Hubble
+- **ch.14.15**: Cilium / eBPF on EKS (L7 NetworkPolicy, Hubble
   observability, when sticking with VPC-CNI is the right call).
-- **ch.14.16** — developer experience for K8s teams (Telepresence,
+- **ch.14.16**: developer experience for K8s teams (Telepresence,
   Skaffold, Tilt, devcontainers, the 5-minute onboarding pattern).
-- **ch.14.17** — this chapter; cross-region DR + account-baseline +
+- **ch.14.17**: this chapter; cross-region DR + account-baseline +
   the 90-day onboarding runbook that turns infrastructure into
   operability.
 
@@ -910,23 +910,23 @@ footgun was named honestly. Every dollar was tracked.
 
 The full guide arc, named:
 
-- **Parts 00-09** built a **working Kubernetes application** —
+- **Parts 00-09** built a **working Kubernetes application**:
   the original [`examples/bookstore/`](../examples/bookstore/) toy:
   foundations, workloads, networking, config, scheduling, security,
   production-readiness, delivery, day-2, end-to-end.
-- **Parts 10-12** made it **cloud-deployable + advanced** — managed
+- **Parts 10-12** made it **cloud-deployable + advanced**: managed
   K8s (EKS/GKE/AKS), advanced patterns (service mesh, chaos,
   Backstage, multi-region), ML workloads.
-- **Part 13** made it **production-shape** — the bookstore-platform
+- **Part 13** made it **production-shape**: the bookstore-platform
   v2 with multi-tenancy, multi-region, edge, payments, ML,
   observability, cost, developer portal, and a day-2 runbook.
-- **Part 14** made it **OPERABLE** — Terraform-first, cost-controlled,
+- **Part 14** made it **OPERABLE**: Terraform-first, cost-controlled,
   account-baselined, cross-region-DR-rehearsed, with a 90-day plan
   the inheriting team can clone into their wiki.
 
 The through-line of the whole guide:
 
-> **Kubernetes competence isn't features known — it's failure modes
+> **Kubernetes competence isn't features known; it's failure modes
 > named and runbooks rehearsed.** Every Part added features; every
 > chapter named the failure mode that feature introduces; every
 > "Production notes" section named the antipattern that mode
@@ -950,9 +950,9 @@ Part 14's analog:
 > tree, costing it, observing it, recovering it, handing it off,
 > and rehearsing failure until the rehearsal is dull.**
 
-**Pointer forward — Part 15.** Part 14 made the platform operable;
+**Pointer forward: Part 15.** Part 14 made the platform operable;
 Part 15 (Day-to-Day Production Operations) is the **next-step**:
-the lifecycle of a single change against this platform — pull
+the lifecycle of a single change against this platform: pull
 request → CI/CD → image signing → multi-environment promotion →
 progressive delivery → rollback → feature flags → hotfix → incident
 response → day-to-day ops. Where Part 14 is about **infrastructure
@@ -1214,7 +1214,7 @@ yes):
 1. **The chapter argues operability is the sum of three artifacts (DR runbook + account baseline + 90-day handoff). Pick one of the three and explain why removing it breaks the other two.**
    <details><summary>Show answer</summary>
 
-   Removing the **DR runbook** leaves the platform with backup tools (Velero, CNPG, S3 CRR, Terraform state) that have never been exercised together — at 3am when a region goes dark, the team has to invent the sequence from scratch, RTO blows out, the account baseline's forensic evidence (CloudTrail, GuardDuty findings) goes uncollected because nobody knows the runbook says to do so before promoting Postgres, and the 90-day handoff has no anchor (the new team can't "run a DR drill in Days 30-60" if no runbook exists). Removing the **account baseline** leaves the in-cluster controls (Falco, Kyverno) unwrapped — when a credential is leaked, IAM Access Analyzer would have caught the wide trust policy, CloudTrail would record the abuse, GuardDuty would alarm; without them the in-cluster detection is the only line. Removing the **90-day handoff** leaves the new team learning the artifacts during the first incident — they don't know which knob to turn, the previous owner is gone, the runbook references files they haven't seen. Each artifact references the other two; the missing one isn't quietly inert, it actively unravels the others.
+   Removing the **DR runbook** leaves the platform with backup tools (Velero, CNPG, S3 CRR, Terraform state) that have never been exercised together: at 3am when a region goes dark, the team has to invent the sequence from scratch, RTO blows out, the account baseline's forensic evidence (CloudTrail, GuardDuty findings) goes uncollected because nobody knows the runbook says to do so before promoting Postgres, and the 90-day handoff has no anchor (the new team can't "run a DR drill in Days 30-60" if no runbook exists). Removing the **account baseline** leaves the in-cluster controls (Falco, Kyverno) unwrapped. When a credential is leaked, IAM Access Analyzer would have caught the wide trust policy, CloudTrail would record the abuse, GuardDuty would alarm; without them the in-cluster detection is the only line. Removing the **90-day handoff** leaves the new team learning the artifacts during the first incident. They don't know which knob to turn, the previous owner is gone, the runbook references files they haven't seen. Each artifact references the other two; the missing one isn't quietly inert, it actively unravels the others.
 
    </details>
 
@@ -1249,11 +1249,11 @@ yes):
 6. **The 90-day plan ends at Day 90. What's the "Day 91+" continuous cadence the chapter recommends, and what's the failure mode of skipping it?**
    <details><summary>Show answer</summary>
 
-   **Day 91+ cadence:** monthly DR drill (rotate which region you fail), quarterly chaos game-day, weekly cost review (Monday 30 min), monthly postmortem review of all P0/P1 + drill postmortems, quarterly secret rotation. **Failure mode of skipping:** the runbook ages. Velero version bumps in 6 months, the CNPG operator changes the promote API in a year, the account-baseline IAM policies need ongoing exception triage, the on-call team rotates faster than tribal knowledge. A platform that stops drilling fails its next real incident at "the runbook says X but the current cluster doesn't have X anymore." The chapter calls the 90-day plan the floor, not the ceiling — Day 91 is when the steady-state cadence becomes the discipline that prevents incident archaeology in year 2.
+   **Day 91+ cadence:** monthly DR drill (rotate which region you fail), quarterly chaos game-day, weekly cost review (Monday 30 min), monthly postmortem review of all P0/P1 + drill postmortems, quarterly secret rotation. **Failure mode of skipping:** the runbook ages. Velero version bumps in 6 months, the CNPG operator changes the promote API in a year, the account-baseline IAM policies need ongoing exception triage, the on-call team rotates faster than tribal knowledge. A platform that stops drilling fails its next real incident at "the runbook says X but the current cluster doesn't have X anymore." The chapter calls the 90-day plan the floor, not the ceiling. Day 91 is when the steady-state cadence becomes the discipline that prevents incident archaeology in year 2.
 
    </details>
 
-7. **Hands-on extension — run the "we lost the primary region" drill in a non-production environment. Time each phase. What do you measure to know the drill was valuable?**
+7. **Hands-on extension: run the "we lost the primary region" drill in a non-production environment. Time each phase. What do you measure to know the drill was valuable?**
    <details><summary>What you should see</summary>
 
    Time each of the four phases (confirm-loss / DNS failover / Postgres promote / Argo CD reconcile) to wall-clock, then compare against the runbook's stated RTO numbers. Capture the RPO estimate from the DR side (hands-on step 5) immediately before promote. Note every step where the team paused to figure out what to do next. Those are runbook gaps. After the drill, write a 1-2 page postmortem: what was the actual RTO vs the target, what was the actual RPO, what surprises did the team hit, what's the next runbook revision? The drill is valuable if (1) the team executed without consulting docs mid-flight, (2) the measured RTO is within target, (3) every "surprise" produces a runbook update merged within 5 days. A drill where everyone said "smooth" but nobody timed anything is theatre. Measurement is what makes it real.
@@ -1287,7 +1287,7 @@ yes):
   <https://cloudnative-pg.io/docs/current/replica_cluster/>;
   the cross-region streaming and the standalone promotion
   (`spec.replica.enabled: false`) this chapter's Phase 3 uses.
-- **Google SRE Book ch.32 — Evolving SRE Engagement Model**
+- **Google SRE Book ch.32: Evolving SRE Engagement Model**
   <https://sre.google/sre-book/evolving-sre-engagement-model/>;
   the discipline of handing a service from one team to another
   that this chapter's 90-day plan applies.
@@ -1313,7 +1313,7 @@ yes):
 - **Prowler authentication**
   <https://docs.prowler.com/user-guide/providers/aws/authentication>;
   the three policies Prowler needs for full functionality.
-- **Cross-ref: [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)** —
+- **Cross-ref: [Part 13 ch.12](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)**:
   the structural model this chapter follows (runbook discipline +
   on-call + DR drills + chaos game-days), applied here to the
   cross-region cloud-shaped DR.

@@ -1,12 +1,12 @@
-# 06 — The declarative API model
+# 06: The declarative API model
 
 > The principle the entire system runs on: objects with `spec` (desired) and
 > `status` (observed), reconciled forever; how `apply` merges intent; and
-> labels/selectors as the glue — applied by writing the first Bookstore
+> labels/selectors as the glue: applied by writing the first Bookstore
 > manifest.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
-**Prerequisites:** [Part 00 ch.03](03-architecture-overview.md) — the components that reconcile · [Part 00 ch.04](04-control-plane-deep-dive.md) — how reconciliation actually runs
+**Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): the components that reconcile · [Part 00 ch.04](04-control-plane-deep-dive.md): how reconciliation actually runs
 **You'll know after this:** • distinguish `spec` (desired) from `status` (observed) · • explain what `kubectl apply` does and how server-side apply merges fields · • use labels and selectors as the universal glue between objects · • write a minimal valid Kubernetes manifest by hand · • predict what a controller will do when you change a `spec` · • say why `--dry-run=server` catches what `--dry-run=client` misses
 
 <!-- tags: foundations, declarative, spec-status, apply, labels-selectors -->
@@ -30,14 +30,14 @@ even works.
 You don't *operate* Kubernetes; you **describe what should be true and let it
 keep it true.** Each thing in the cluster is an **object** with two halves:
 
-- **`spec`** — *desired* state, written by you (or a controller). "What I want."
-- **`status`** — *observed* state, written by the controller/kubelet that owns
+- **`spec`**: *desired* state, written by you (or a controller). "What I want."
+- **`status`**: *observed* state, written by the controller/kubelet that owns
   it. "What is actually true."
 
 A controller's entire job is a loop: read `spec`, observe reality, compute the
-difference, act to shrink it, write `status`, repeat — **forever**. You changed
+difference, act to shrink it, write `status`, repeat, **forever**. You changed
 a number in a file; the system continuously bends reality to match. That's it.
-Pods, Deployments, Services, Secrets, your own CRDs — all the same shape.
+Pods, Deployments, Services, Secrets, your own CRDs: all the same shape.
 
 ## Threats and controls
 
@@ -76,11 +76,11 @@ edge-triggered.
   forever.
 - **Level-triggered** = repeatedly look at the *current level* ("I want 3, I
   see 2") and correct the gap, regardless of *how* it arose. Missed events
-  don't matter — the next observation re-derives the truth. Periodic **resyncs**
+  don't matter; the next observation re-derives the truth. Periodic **resyncs**
   re-run the loop even when nothing changed, as a correctness backstop.
 
-This single choice is *why* Kubernetes self-heals: "heal" is not a special path
-— a crashed Pod simply makes `observed < desired`, and the next loop iteration
+This single choice is *why* Kubernetes self-heals: "heal" is not a special path;
+a crashed Pod simply makes `observed < desired`, and the next loop iteration
 closes the gap exactly as it would for any other cause. It's also why declaring
 state is safe: you assert the destination, not the route, so the system
 recovers correctly from *any* deviation, not just the ones someone anticipated.
@@ -122,7 +122,7 @@ Object
   `status`. You will almost never write `status`.
 
 `kubectl explain <KIND>[.spec.<FIELD>]` prints this schema for *any* kind,
-straight from the API server — it is the authoritative, version-correct
+straight from the API server; it is the authoritative, version-correct
 reference and you should reach for it constantly.
 
 ## resourceVersion & optimistic concurrency
@@ -142,20 +142,20 @@ re-observes and re-reconciles (which, being level-triggered, is harmless and
 expected). This is the low-level mechanism that makes many independent
 controllers operating on shared state *correct*. You'll see it surface as the
 occasional "the object has been modified; please apply your changes to the
-latest version" — that's optimistic concurrency working, not a bug.
+latest version"; that's optimistic concurrency working, not a bug.
 
 ## `kubectl apply`: 3-way merge & server-side apply
 
 There are three ways to change objects; the difference matters for production:
 
-- **Imperative command** (`kubectl create`, `kubectl scale`, `kubectl edit`) —
+- **Imperative command** (`kubectl create`, `kubectl scale`, `kubectl edit`):
   a one-off action. Fine for learning/debugging; no record of *intent*, so it
   drifts. Used deliberately in [ch.07](07-local-cluster-setup.md) to *learn*.
-- **`kubectl apply` (declarative)** — you keep the desired state in files and
+- **`kubectl apply` (declarative)**: you keep the desired state in files and
   re-apply them. `apply` doesn't blindly overwrite: it computes a merge so it
   only changes the fields *you* manage, leaving fields owned by controllers
   (e.g. a Deployment's replica count managed by an HPA) untouched.
-- **Server-Side Apply (SSA)** — the modern mechanism: each field has a
+- **Server-Side Apply (SSA)**, the modern mechanism: each field has a
   recorded **manager** (`metadata.managedFields`). The API server merges based
   on field ownership and reports a **conflict** if two managers fight over the
   same field. This is what makes "Git is the source of truth, but a controller
@@ -163,7 +163,7 @@ There are three ways to change objects; the difference matters for production:
 
 Classic client-side `apply` does a **3-way merge** between (1) your new
 manifest, (2) the live object, and (3) the *last-applied configuration* it
-stored as an annotation — so it can tell "the user removed this field" (delete
+stored as an annotation, so it can tell "the user removed this field" (delete
 it) from "a controller added this field" (keep it). Mental picture:
 
 ```
@@ -178,7 +178,7 @@ it) from "a controller added this field" (keep it). Mental picture:
 
 > **In production:** keep all manifests in Git and `apply` them (ideally via a
 > GitOps controller, [Part 07](../07-delivery/04-gitops-argocd.md)). Avoid
-> mixing ad-hoc imperative edits with `apply` on the same objects — that's how
+> mixing ad-hoc imperative edits with `apply` on the same objects: that's how
 > "works on the cluster but not in Git" drift starts. Prefer SSA semantics so
 > field ownership is explicit.
 
@@ -189,7 +189,7 @@ declare and the `status` controllers observe **both live in etcd**, written
 **only** through the API server. "Declaring desired state" concretely means
 *persisting an object in etcd via the API server*; "reconciliation" means
 *controllers watching etcd (through the API server) and acting until status
-matches spec*. The cluster has exactly one authoritative copy of intent — which
+matches spec*. The cluster has exactly one authoritative copy of intent, which
 is why backing up etcd is backing up the cluster, and why a single API server
 pipeline can enforce all policy. The declarative model isn't a convention bolted
 on; it's a direct consequence of "one consistent store + watchers".
@@ -200,22 +200,22 @@ Kubernetes objects are deliberately **loosely coupled**: they refer to each
 other by **label selectors**, not by name or pointer. This is how the system is
 composed.
 
-- **Labels** — identifying key/value pairs in `metadata.labels`
+- **Labels**: identifying key/value pairs in `metadata.labels`
   (`app=catalog`, `tier=backend`, `version=1.4`). Meant for selection and
   grouping.
-- **Selectors** — queries over labels. A Service routes to "Pods where
+- **Selectors**: queries over labels. A Service routes to "Pods where
   `app=catalog`"; a ReplicaSet owns "Pods where `app=catalog`"; an HPA scales
   "the Deployment with these labels". The selected objects don't know they were
-  selected — coupling is by *matching*, late-bound and dynamic. (Add a Pod with
+  selected; coupling is by *matching*, late-bound and dynamic. (Add a Pod with
   `app=catalog` and a matching Service immediately starts sending it traffic.)
-- **Annotations** — also key/value in `metadata.annotations`, but
+- **Annotations**: also key/value in `metadata.annotations`, but
   **non-identifying**: free-form metadata for tools and humans (build SHA,
   change-cause, ingress/controller config, checksums). You **cannot** select on
   annotations. Rule of thumb: *if something selects on it, it's a label;
   otherwise it's an annotation.*
 
 This selector-based wiring is why you can swap, scale, and roll workloads
-without re-pointing references — the references resolve by label match every
+without re-pointing references: the references resolve by label match every
 time. Almost every "why isn't my Service hitting my Pods?" bug is a
 label/selector mismatch.
 
@@ -223,7 +223,7 @@ label/selector mismatch.
 
 Here is the **first Bookstore manifest**: `catalog` as a single bare **Pod**.
 Read it as a declaration. (A bare Pod is not how you'd run it in
-production — it isn't self-healed by a controller; that's the whole point of
+production: it isn't self-healed by a controller; that's the whole point of
 Deployments in [Part 01](../01-core-workloads/04-replicasets-and-deployments.md).
 Here it's the smallest object that shows the declarative model, and something
 to run in [ch.07](07-local-cluster-setup.md).)
@@ -280,41 +280,41 @@ spec:                          # DESIRED state (you write this; status is observ
 
 Every field, and *why it is exactly this*:
 
-- **`apiVersion: v1` / `kind: Pod`** — the GVK. `Pod` is in the core group, so
+- **`apiVersion: v1` / `kind: Pod`**: the GVK. `Pod` is in the core group, so
   `apiVersion` is just `v1` (no group prefix). Together they tell the API
   server which schema to validate against and which controller/kubelet path
   owns it.
-- **`metadata.name: catalog`** — the object's identity within its namespace.
+- **`metadata.name: catalog`**: the object's identity within its namespace.
   Re-`apply`ing this same file updates *this* object (it's matched by
-  name+kind), it does not create a second one — the essence of declarative.
-- **`metadata.labels`** — `app: catalog` is the label the future Service,
+  name+kind), it does not create a second one: the essence of declarative.
+- **`metadata.labels`**: `app: catalog` is the label the future Service,
   ReplicaSet, NetworkPolicy, and HPA will **select** on. Setting it correctly
   now is what lets later chapters wire things to this Pod *without editing
   this Pod*. `component: backend` is an extra grouping dimension.
-- **`spec`** — desired state, authored by you. There is no `status:` block:
-  status is observed and written by the kubelet ([ch.05](05-node-components.md))
-  — Pod phase, container states, the `Ready` condition. Trying to set it
+- **`spec`**: desired state, authored by you. There is no `status:` block:
+  status is observed and written by the kubelet ([ch.05](05-node-components.md)):
+  Pod phase, container states, the `Ready` condition. Trying to set it
   yourself is meaningless.
-- **`spec.containers[0].name: catalog`** — names the container (used in logs,
+- **`spec.containers[0].name: catalog`**: names the container (used in logs,
   `kubectl exec -c`, probes). Unique within the Pod.
-- **`image: bookstore/catalog:dev`** — the exact image built in
+- **`image: bookstore/catalog:dev`**: the exact image built in
   [ch.02](02-containers-and-images.md). (`:dev` is a mutable tag, which is fine
   for an image you build yourself. A third-party image is pinned by digest, as
   [ch.02](02-containers-and-images.md) covers.)
-- **`imagePullPolicy: IfNotPresent`** — *critical for the local workflow*:
+- **`imagePullPolicy: IfNotPresent`**, *critical for the local workflow*:
   pull only if the image isn't already on the node. In
   [ch.07](07-local-cluster-setup.md) you `kind load` the image onto the node,
   so the kubelet must **not** try to fetch `bookstore/catalog:dev` from a
   registry (it doesn't exist in one). With a `:latest` tag the default would be
-  `Always` and the Pod would fail `ImagePullBackOff` — this is the single most
+  `Always` and the Pod would fail `ImagePullBackOff`; this is the single most
   common first-Pod mistake, pre-empted here.
-- **`ports.containerPort: 8080`** — informational: documents that the container
+- **`ports.containerPort: 8080`**, informational: documents that the container
   listens on 8080 (the app's default `PORT`). It does not "open" anything by
   itself, but it's good practice and named (`http`) so a Service/probe can
   reference it by name later.
-- **`env.PORT="8080"`** — the `catalog` source reads `PORT`
+- **`env.PORT="8080"`**: the `catalog` source reads `PORT`
   (defaulting to 8080). Set explicitly so the desired state is unambiguous and
-  self-documenting — exactly the [Predictable
+  self-documenting, exactly the [Predictable
   Demands](../01-core-workloads/03-resources-and-qos.md) idea: declare what the
   workload needs rather than rely on implicit defaults.
 
@@ -462,12 +462,12 @@ kubectl delete namespace model-demo
 - **Watches + level-triggering = robustness.** Controllers watch from a
   `resourceVersion` and reconcile on each change *and* on a periodic resync. A
   controller can crash for an hour; on restart it lists current state and
-  converges — nothing was "lost", because correctness derives from *current
+  converges: nothing was "lost", because correctness derives from *current
   level*, not from a stream of events.
 - **`managedFields` makes co-ownership safe.** Server-Side Apply records which
   manager owns each field. That's how an HPA can own `spec.replicas` while you
   own the rest of the Deployment via Git, with conflicts surfaced instead of
-  silently lost — the technical basis of GitOps coexisting with controllers.
+  silently lost: the technical basis of GitOps coexisting with controllers.
 - **Selectors are evaluated continuously.** "Service → Pods with `app=catalog`"
   isn't resolved once; the EndpointSlice controller
   ([ch.04](04-control-plane-deep-dive.md)) re-evaluates the selector as Pods
@@ -476,7 +476,7 @@ kubectl delete namespace model-demo
 
 ## Production notes
 
-> **In production:** manifests are **code** — in Git, reviewed, CI-validated
+> **In production:** manifests are **code**: in Git, reviewed, CI-validated
 > (`--dry-run=server`, `kubeconform`, policy checks), and applied by a GitOps
 > controller so the cluster *is* the repo, continuously reconciled
 > ([Part 07](../07-delivery/04-gitops-argocd.md)). This is just the
@@ -486,14 +486,14 @@ kubectl delete namespace model-demo
 > **In production:** adopt **consistent labels** (the `app.kubernetes.io/*`
 > recommended set: `name`, `instance`, `version`, `component`, `part-of`,
 > `managed-by`). Selectors, dashboards, cost allocation, NetworkPolicies, and
-> rollouts all hang off labels — inconsistent labels make the cluster
+> rollouts all hang off labels; inconsistent labels make the cluster
 > unobservable and unsegmentable.
 
 > **In production:** never hand-edit live objects that a controller or GitOps
 > owns (`kubectl edit` on a managed Deployment). It creates drift and SSA
 > conflicts and will be reverted; change the *source*, not the *instance*.
 
-> **In production:** a **bare Pod is an anti-pattern** for real workloads — it
+> **In production:** a **bare Pod is an anti-pattern** for real workloads: it
 > is not rescheduled if its node dies and not replaced if it crashes
 > permanently. Always front workloads with a controller (Deployment/StatefulSet/
 > DaemonSet/Job). This chapter's bare Pod exists solely to teach the object
@@ -527,7 +527,7 @@ Declarative-model checklist:
 - [ ] `imagePullPolicy` correct for how the image reaches the node
 - [ ] Manifests in Git, validated in CI, applied declaratively (GitOps in prod)
 - [ ] Dry runs that matter go to the server, in a Pod Security namespace
-- [ ] Real workloads run under a controller — bare Pods only for learning
+- [ ] Real workloads run under a controller: bare Pods only for learning
 
 ## Test your understanding
 
@@ -536,14 +536,14 @@ Declarative-model checklist:
 1. **Explain why writing `status:` in your manifest is meaningless. Where does status come from, and how does the API enforce the split?**
    <details><summary>Show answer</summary>
 
-   `status` is written by the owning controller/kubelet to record observed reality, not declared by you. Most resources expose status as a separate `/status` subresource with distinct RBAC, so a controller may update status without mutating spec and vice-versa — the divide is enforced at the API level, not by convention (see §How it works under the hood, spec/status enforcement).
+   `status` is written by the owning controller/kubelet to record observed reality, not declared by you. Most resources expose status as a separate `/status` subresource with distinct RBAC, so a controller may update status without mutating spec and vice-versa; the divide is enforced at the API level, not by convention (see §How it works under the hood, spec/status enforcement).
 
    </details>
 
 2. **A teammate's Service has `selector: { app: catalog }` but no traffic reaches Pods labeled `app: Catalog` (note capitalization). Why does this silently fail, and what's the general lesson about late-bound coupling?**
    <details><summary>Show answer</summary>
 
-   Labels are case-sensitive strings and selectors match by exact equality — `Catalog` ≠ `catalog`, so the selector finds zero Pods and the EndpointSlice is empty. There's no error because objects are loosely coupled by selector; the Service doesn't know the Pods exist. Almost every "Service hits no Pods" bug is a label/selector mismatch (see §Labels, selectors, and annotations: the glue).
+   Labels are case-sensitive strings and selectors match by exact equality: `Catalog` ≠ `catalog`, so the selector finds zero Pods and the EndpointSlice is empty. There's no error because objects are loosely coupled by selector; the Service doesn't know the Pods exist. Almost every "Service hits no Pods" bug is a label/selector mismatch (see §Labels, selectors, and annotations: the glue).
 
    </details>
 
@@ -557,7 +557,7 @@ Declarative-model checklist:
 4. **You apply a manifest, then someone runs `kubectl edit` and changes a field. You re-apply your unchanged manifest. What happens to their edit, and why?**
    <details><summary>Show answer</summary>
 
-   If their edit changed a field that's in your last-applied (managed by you), `apply`'s 3-way merge will revert it back to your manifest's value — the edit looks like drift from your declared state. If they added a field not in your last-applied (and not removed by you), `apply` leaves it alone. This is why ad-hoc `kubectl edit` on GitOps-managed objects causes drift bugs (see §Production notes, "never hand-edit live objects").
+   If their edit changed a field that's in your last-applied (managed by you), `apply`'s 3-way merge will revert it back to your manifest's value; the edit looks like drift from your declared state. If they added a field not in your last-applied (and not removed by you), `apply` leaves it alone. This is why ad-hoc `kubectl edit` on GitOps-managed objects causes drift bugs (see §Production notes, "never hand-edit live objects").
 
    </details>
 
@@ -570,10 +570,10 @@ Declarative-model checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.4 — "Introducing Kubernetes API
-  objects"** — GVK, metadata/spec/status, the declarative model, labels and
+- **Lukša, _Kubernetes in Action_ 2e, ch.4: "Introducing Kubernetes API
+  objects"**: GVK, metadata/spec/status, the declarative model, labels and
   selectors, and how `apply` works.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e** — *Declarative Deployment*
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e**: *Declarative Deployment*
   (ch.3) and *Predictable Demands* (ch.2): why declaring desired state and
   explicit requirements is the cloud-native way (the principle behind this
   chapter's manifest).

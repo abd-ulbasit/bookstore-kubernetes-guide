@@ -1,4 +1,4 @@
-# 03 — CI/CD pipeline
+# 03: CI/CD pipeline
 
 > The **CI vs CD split** (CI proves an artifact good; CD makes the cluster
 > match Git) and the ten stages that do the proving: secrets, SAST,

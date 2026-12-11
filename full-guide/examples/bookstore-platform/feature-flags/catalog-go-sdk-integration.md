@@ -5,7 +5,7 @@
 > Demonstrates both **Flagsmith** (self-hosted; default) and
 > **LaunchDarkly** (SaaS; alternative). The OpenFeature SDK shape
 > abstracts the provider so the Bookstore can swap without code
-> changes — the explicit goal of OpenFeature.
+> changes: the explicit goal of OpenFeature.
 
 ## Decision: Flagsmith vs LaunchDarkly vs Unleash
 
@@ -35,7 +35,7 @@ directly.
 
 The catalog service uses a **port-and-adapter** layout (the v2 hexagonal
 shape; see [Part 13 ch.01](../../../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md)).
-Feature-flag access is a **driven port** — the catalog code calls an
+Feature-flag access is a **driven port**: the catalog code calls an
 interface; the adapter wires it to OpenFeature + a provider.
 
 ```text
@@ -53,7 +53,7 @@ catalog/
 └── main.go                        <- wires Flagsmith or LD by env var
 ```
 
-## The port — `internal/ports/flags.go`
+## The port: `internal/ports/flags.go`
 
 ```go
 package ports
@@ -86,7 +86,7 @@ type EvalContext struct {
 }
 ```
 
-## The OpenFeature adapter — `internal/adapters/flags/openfeature.go`
+## The OpenFeature adapter: `internal/adapters/flags/openfeature.go`
 
 ```go
 package flags
@@ -159,7 +159,7 @@ func toEvalCtx(eval ports.EvalContext) openfeature.EvaluationContext {
 }
 ```
 
-## Wiring Flagsmith — `internal/adapters/flags/flagsmith.go`
+## Wiring Flagsmith: `internal/adapters/flags/flagsmith.go`
 
 ```go
 package flags
@@ -191,7 +191,7 @@ func RegisterFlagsmith(ctx context.Context, apiURL, envKey string) error {
 }
 ```
 
-## Wiring LaunchDarkly — `internal/adapters/flags/launchdarkly.go`
+## Wiring LaunchDarkly: `internal/adapters/flags/launchdarkly.go`
 
 ```go
 package flags
@@ -249,7 +249,7 @@ func main() {
 }
 ```
 
-## Consuming the flag — `internal/search/service.go`
+## Consuming the flag: `internal/search/service.go`
 
 ```go
 func (s *Service) Search(ctx context.Context, q SearchQuery) (*SearchResult, error) {
@@ -295,14 +295,14 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request) {
 ## Safety: the default-on-failure pattern
 
 Every flag call passes a **default**. The default is the **safe**
-choice — what happens if the flag service is unreachable. For
+choice: what happens if the flag service is unreachable. For
 kill-switches, the default is "feature enabled" (i.e. the kill-switch
 flag is "true" = healthy). The flag flipping to "false" disables; the
 flag service being DOWN means the default ("true") applies and the
 service stays available.
 
 **Anti-pattern**: defaulting kill-switches to "false" (disabled). A
-Flagsmith outage then disables every kill-switched feature — the
+Flagsmith outage then disables every kill-switched feature: the
 flag-service becomes a single point of failure for the whole product.
 
 ## Local development (kind, no Flagsmith)
@@ -323,7 +323,7 @@ FLAGSMITH_ENV_KEY=local
 ```
 
 The static JSON is `sample-flag-config.json` adapted to the local
-default values — checked into `examples/bookstore-platform/feature-
+default values, checked into `examples/bookstore-platform/feature-
 flags/`.
 
 ## Observability
@@ -342,24 +342,24 @@ openfeature.AddHooks(
 
 Two SLO alerts (in `examples/bookstore-platform/observability/`):
 
-- `FlagsmithProviderDown` (`catalog_flag_error_count > 0 for 5m`) —
+- `FlagsmithProviderDown` (`catalog_flag_error_count > 0 for 5m`):
   the SDK can't talk to Flagsmith; flags are running on defaults.
   **P2** by default (the defaults are safe); **P1** if a dark-launch
   is in flight (the rollout pauses).
-- `FlagEvaluationLatency` (`p99 > 10ms for 5m`) — Flagsmith's local-
+- `FlagEvaluationLatency` (`p99 > 10ms for 5m`): Flagsmith's local-
   evaluation mode should be sub-millisecond; > 10ms suggests a
   network issue or a bug.
 
 ## Related docs
 
-- [`README.md`](README.md) — the feature-flags directory index.
-- [`flagsmith-helm-values.yaml`](flagsmith-helm-values.yaml) — the
+- [`README.md`](README.md): the feature-flags directory index.
+- [`flagsmith-helm-values.yaml`](flagsmith-helm-values.yaml): the
   Flagsmith install for the cluster.
-- [`sample-flag-config.json`](sample-flag-config.json) — example
+- [`sample-flag-config.json`](sample-flag-config.json): example
   flag configurations.
-- [Part 15 ch.08 — feature flags & dark launches](../../../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md) —
+- [Part 15 ch.08: feature flags & dark launches](../../../15-day-to-day-production-ops/08-feature-flags-and-dark-launches.md):
   the chapter introducing this integration.
-- [Part 15 ch.05 — production secrets](../../../15-day-to-day-production-ops/05-production-secrets-vault-eso.md) —
+- [Part 15 ch.05: production secrets](../../../15-day-to-day-production-ops/05-production-secrets-vault-eso.md):
   where the Flagsmith env-key is stored.
-- [Part 13 ch.01 — Bookstore v2](../../../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md) —
+- [Part 13 ch.01: Bookstore v2](../../../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md):
   the hexagonal port-and-adapter shape this integration follows.

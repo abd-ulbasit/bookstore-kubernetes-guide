@@ -1,16 +1,16 @@
-# 03 — Priority and preemption
+# 03: Priority and preemption
 
 > Ranking workloads under contention: `PriorityClass` (`value`,
 > `globalDefault`, `preemptionPolicy`, the `system-*-critical` built-ins); the
 > preemption flow (victim selection, graceful deletion, `PodDisruptionBudget`
 > best-effort, the nominated node); preemption vs. node-pressure eviction vs.
 > API-initiated eviction vs. `kubectl drain`; `cordon`/`drain`/`uncordon`
-> mechanics; and the descheduler add-on — applied by giving the Bookstore a
+> mechanics; and the descheduler add-on: applied by giving the Bookstore a
 > priority ladder so the data tier outranks the APIs, which outrank batch, and
 > a quota that stops a tenant from choosing the top classes.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
-**Prerequisites:** [Part 04 ch.01](01-scheduler-and-nodes.md) — the scheduling cycle that runs preemption · [Part 04 ch.02](02-affinity-taints-topology.md) — placement constraints that interact with preemption
+**Prerequisites:** [Part 04 ch.01](01-scheduler-and-nodes.md): the scheduling cycle that runs preemption · [Part 04 ch.02](02-affinity-taints-topology.md): placement constraints that interact with preemption
 **You'll know after this:** • design a PriorityClass ladder and understand `preemptionPolicy` · • trace the preemption flow (victim selection, graceful deletion, nominated node) · • distinguish preemption from node-pressure eviction, API-initiated eviction, and `kubectl drain` · • use `cordon` / `drain` / `uncordon` correctly during node maintenance · • give the Bookstore a priority ladder so the data tier outranks APIs which outrank batch • stop a tenant from taking a high class with a ResourceQuota
 
 <!-- tags: scheduling, priority-classes, preemption, eviction, drain, pdb -->
@@ -21,7 +21,7 @@
 [ch.02](02-affinity-taints-topology.md) decide *where* a Pod goes when there is
 room. This chapter answers the harder question: **what happens when there
 isn't.** A node fills up, the migration `Job` and `postgres` both want to
-schedule, and the cluster must decide who waits and who wins — and, if it
+schedule, and the cluster must decide who waits and who wins: and, if it
 matters enough, who gets *kicked off* to make room.
 
 Without an explicit policy, that decision is essentially arbitrary (FIFO-ish by
@@ -31,9 +31,9 @@ way; if anything is sacrificed under pressure, it must be the deferrable batch
 work, not the user-facing path or the database. `PriorityClass` makes that
 ranking explicit and gives the scheduler permission to **preempt** (evict
 lower-priority Pods to schedule a higher-priority one). This chapter also draws
-the precise line between the four things people conflate —
+the precise line between the four things people conflate:
 **preemption**, **node-pressure eviction**, **API-initiated eviction**, and
-**`kubectl drain`** — because confusing them is a classic production
+**`kubectl drain`**: because confusing them is a classic production
 mis-diagnosis.
 
 The same lever is a threat on a shared cluster. Whoever may set a class on a
@@ -65,11 +65,11 @@ eviction-for-room**:
   **API-initiated eviction** is a client calling the eviction API (respects
   PodDisruptionBudgets *strictly*). **`kubectl drain`** is you, using
   API-initiated eviction to empty a node for maintenance. Different actor,
-  different trigger, different rules — same visible symptom ("my Pod
+  different trigger, different rules: same visible symptom ("my Pod
   disappeared"), so you must know which one happened.
 
 Bookstore ladder: `bookstore-data` (postgres) **>** `bookstore-critical`
-(catalog/orders/storefront) **>** `bookstore-batch` (migration/cleanup) — far
+(catalog/orders/storefront) **>** `bookstore-batch` (migration/cleanup): far
 below the cluster's `system-*-critical`.
 
 ## Threats and controls
@@ -143,7 +143,7 @@ FOUR DIFFERENT THINGS THAT REMOVE A RUNNING/PENDING POD
 
 **Assumed working directory: the guide repo root (`full-guide/`).** This
 chapter adds a **new** manifest of PriorityClasses and wires the Bookstore
-workloads to it. PriorityClass is **cluster-scoped** (no namespace) — apply it
+workloads to it. PriorityClass is **cluster-scoped** (no namespace): apply it
 before, or independently of, the workloads. Sections 1 and 2 run on the
 Bookstore cluster from [ch.02](02-affinity-taints-topology.md). Section 3
 starts a fresh cluster for the contention lab.
@@ -151,10 +151,10 @@ starts a fresh cluster for the contention lab.
 ### 1. Apply the priority ladder
 
 New file
-[`examples/bookstore/raw-manifests/35-priorityclasses.yaml`](../examples/bookstore/raw-manifests/35-priorityclasses.yaml)
-— three `PriorityClass` objects, **none `globalDefault: true`** (justification
+[`examples/bookstore/raw-manifests/35-priorityclasses.yaml`](../examples/bookstore/raw-manifests/35-priorityclasses.yaml):
+three `PriorityClass` objects, **none `globalDefault: true`** (justification
 in the file: a cluster-wide default would silently re-prioritise *every*
-namespace's Pods — not ours to set; Pods without a class keep priority 0, which
+namespace's Pods: not ours to set; Pods without a class keep priority 0, which
 is correctly below every Bookstore tier):
 
 ```yaml
@@ -196,7 +196,7 @@ that, and section 6 closes it for a tenant namespace.
 
 ### 2. Wire the workloads (already layered into the manifests)
 
-Each Bookstore workload now names its tier via `spec.template.spec.priorityClassName` — added as the *Part 04 ch.03 scheduling layer*, with **all
+Each Bookstore workload now names its tier via `spec.template.spec.priorityClassName`: added as the *Part 04 ch.03 scheduling layer*, with **all
 prior fields preserved**:
 
 | Manifest | `priorityClassName` |
@@ -254,7 +254,7 @@ Patch the spread again as in
 [ch.02 section 4](02-affinity-taints-topology.md#4-spread-catalog-storefront-across-nodes-ha),
 or leave the two Pods Pending: section 3 starts a fresh cluster.
 
-> A `PriorityClass` referenced by a Pod **must already exist** — the
+> A `PriorityClass` referenced by a Pod **must already exist**: the
 > `Priority` admission plugin rejects a Pod whose `priorityClassName` is
 > unknown. That is why `35-` is applied first, and why these names must match
 > exactly between `35-` and every workload manifest. (This is also why the
@@ -767,11 +767,11 @@ here, just know which mechanism honors them strictly.
   always outrank application Pods.
 - **`globalDefault` and `preemptionPolicy`.** Exactly one PriorityClass may set
   `globalDefault: true`; it then supplies the priority for **every** Pod
-  cluster-wide that omits `priorityClassName` — a blunt, cluster-scoped lever
+  cluster-wide that omits `priorityClassName`: a blunt, cluster-scoped lever
   (the Bookstore deliberately sets none). `preemptionPolicy` defaults to
   `PreemptLowerPriority` (this Pod *may* preempt). `Never` means the Pod still
   gets its high **queue position** (it is scheduled ahead of lower-priority
-  Pods when capacity exists) but its `PostFilter` will **not** evict anyone — it
+  Pods when capacity exists) but its `PostFilter` will **not** evict anyone: it
   simply waits. `bookstore-batch` uses `Never`: batch should never disrupt
   serving or data to run sooner.
 - **The preemption algorithm.** On `PostFilter` for a Pod `P` that failed
@@ -779,13 +779,13 @@ here, just know which mechanism honors them strictly.
   the node's Pods **with priority strictly lower than `P`** and re-runs the
   Filter. Among nodes where that makes `P` fit, it picks one minimizing
   disruption: it tries to evict **the fewest, lowest-priority** Pods, prefers a
-  victim set that **does not violate PodDisruptionBudgets** (best-effort — if no
+  victim set that **does not violate PodDisruptionBudgets** (best-effort: if no
   PDB-respecting set works, it will still preempt), and prefers victims whose
   removal is "cheapest". Chosen victims get **graceful deletion** (normal
   termination: `terminationGracePeriodSeconds`, `preStop` hook, `SIGTERM` then
-  `SIGKILL`) — preemption is *not* a hard kill. `P` gets
+  `SIGKILL`): preemption is *not* a hard kill. `P` gets
   `status.nominatedNodeName` set so other scheduling sees the slot is spoken
-  for; `P` is then re-queued and **re-evaluated** — it usually lands on the
+  for; `P` is then re-queued and **re-evaluated**: it usually lands on the
   nominated node but is not contractually guaranteed to (the scheduler
   re-checks; conditions may have changed). Once the Pod is bound, the field is
   cleared: section 5 shows `<none>` for the bound vip.
@@ -817,7 +817,7 @@ here, just know which mechanism honors them strictly.
   permits it **only if it would not violate a `PodDisruptionBudget`** (otherwise
   `429 TooManyRequests`). `kubectl drain` = add the unschedulable taint
   (`cordon`) **then** API-evict each Pod, **strictly** honoring PDBs, retrying
-  until the budget allows — which is why a too-strict PDB can make a drain hang
+  until the budget allows: which is why a too-strict PDB can make a drain hang
   (a real day-2 incident). `--ignore-daemonsets` is required because DaemonSet
   Pods are intentionally on every node and would just be recreated;
   `--delete-emptydir-data` acknowledges that `emptyDir` contents on that node
@@ -835,7 +835,7 @@ here, just know which mechanism honors them strictly.
   `LowNodeUtilization`, `RemovePodsViolatingInterPodAntiAffinity`,
   `RemovePodsViolatingTopologySpreadConstraint`, …) and **evicts** them (via the
   eviction API, so PDBs apply) so the scheduler can place them afresh. It does
-  not reschedule — it only evicts; the scheduler does the rest. It respects
+  not reschedule: it only evicts; the scheduler does the rest. It respects
   priority and PDBs and is the standard answer to "scheduling was fine but the
   cluster is now unbalanced".
 
@@ -846,19 +846,19 @@ here, just know which mechanism honors them strictly.
 > Without it, the scheduler's tie-break is effectively arbitrary and a batch Job
 > can delay a customer-facing rollout. Keep all app classes **well below**
 > `system-cluster-critical`/`system-node-critical` so your own classes never
-> starve CoreDNS/CNI/kube-proxy — an inverted ladder there is a cluster-wide
+> starve CoreDNS/CNI/kube-proxy: an inverted ladder there is a cluster-wide
 > outage. Default admission also lets any Pod name a system class, so a tenant
 > namespace needs the quota from section 6 to keep it out.
 
 > **In production:** be deliberate with `globalDefault: true`. It silently
 > applies to **every** Pod cluster-wide that omits a class, across all
-> namespaces — easy to make everything "high" and so nothing high. Prefer no
+> namespaces: easy to make everything "high" and so nothing high. Prefer no
 > global default (Pods default to 0) and explicit `priorityClassName`, or set
 > the global default to a clearly *low/normal* value, never a high one.
 
 > **In production:** give deferrable/batch work `preemptionPolicy: Never`. It
 > still schedules ahead of *even lower* priority when capacity exists, but never
-> evicts serving or data Pods to run sooner — the Bookstore's
+> evicts serving or data Pods to run sooner: the Bookstore's
 > `bookstore-batch` does exactly this. Reserve preemption (the default policy)
 > for things that genuinely must run *now*.
 
@@ -881,7 +881,7 @@ here, just know which mechanism honors them strictly.
 
 > **In production:** consider the **descheduler** once the cluster is large
 > enough to drift (autoscaled node pools, frequent rollouts). It rebalances by
-> evicting (PDB-respecting) Pods so the scheduler re-places them — pair it with
+> evicting (PDB-respecting) Pods so the scheduler re-places them: pair it with
 > sane PriorityClasses/PDBs so it cannot evict something critical at the wrong
 > moment. It is an add-on you opt into, not default behavior.
 
@@ -942,7 +942,7 @@ Checklist:
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
-1. **Explain the difference between scheduler preemption and kubelet node-pressure eviction. Both make a Pod disappear under "out of capacity" — how do you tell which one happened?**
+1. **Explain the difference between scheduler preemption and kubelet node-pressure eviction. Both make a Pod disappear under "out of capacity": how do you tell which one happened?**
    <details><summary>Show answer</summary>
 
    Preemption is the scheduler proactively evicting strictly *lower-priority* Pods to make room for a Pending higher-priority Pod, ordered by `pod.spec.priority`. Node-pressure eviction is the kubelet killing Pods because the node crossed a memory, disk or PID threshold. It ranks Pods by whether their usage exceeds their requests, then by PriorityClass, then by usage relative to requests; QoS class is not the ranking. Tell them apart: `kubectl get events -n <NS> --field-selector reason=Preempted` shows the scheduler's preemptions, and node Events show `Evicted` with `MemoryPressure` for the kubelet (see §Mental model and §How it works, "Preemption vs. node-pressure eviction").
@@ -952,14 +952,14 @@ Checklist:
 2. **A teammate sets `globalDefault: true` on a PriorityClass with value `100000`. What's the cluster-wide effect, and why is this almost always the wrong move?**
    <details><summary>Show answer</summary>
 
-   Every Pod across every namespace that doesn't specify `priorityClassName` now gets priority 100000 — including ad-hoc debug Pods, dev workloads, test runs. The ladder is now "everything is high", so nothing is high relative to anything else, and preemption becomes random among tied priorities. Worse, scaling system add-ons or platform tooling without setting an explicit lower class accidentally promotes them. Prefer no `globalDefault` (Pods default to 0) and explicit class names (see §Production notes).
+   Every Pod across every namespace that doesn't specify `priorityClassName` now gets priority 100000, including ad-hoc debug Pods, dev workloads, test runs. The ladder is now "everything is high", so nothing is high relative to anything else, and preemption becomes random among tied priorities. Worse, scaling system add-ons or platform tooling without setting an explicit lower class accidentally promotes them. Prefer no `globalDefault` (Pods default to 0) and explicit class names (see §Production notes).
 
    </details>
 
 3. **The Bookstore's `db-migrate` Job has `priorityClassName: bookstore-batch` with `preemptionPolicy: Never`. What does this achieve, and how does it differ from a class with the default preemption policy?**
    <details><summary>Show answer</summary>
 
-   With `Never`, the Job still gets its low queue position (scheduled ahead of unclassed Pods when capacity exists), but its `PostFilter` will *not* evict any other Pod to make room for it — batch waits for natural capacity. The default `PreemptLowerPriority` would let batch evict anything below its priority. `Never` is the right choice for deferrable work: schedule when there's room, never disrupt serving or data tiers to run sooner (see §1. Apply the priority ladder and §How it works, preemptionPolicy).
+   With `Never`, the Job still gets its low queue position (scheduled ahead of unclassed Pods when capacity exists), but its `PostFilter` will *not* evict any other Pod to make room for it; batch waits for natural capacity. The default `PreemptLowerPriority` would let batch evict anything below its priority. `Never` is the right choice for deferrable work: schedule when there's room, never disrupt serving or data tiers to run sooner (see §1. Apply the priority ladder and §How it works, preemptionPolicy).
 
    </details>
 
@@ -988,11 +988,11 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Automated Placement* (ch.6)** —
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Automated Placement* (ch.6)**:
   Pod priority and preemption as part of the placement model, and how it
   interacts with resource demands and QoS.
-- **Rosso et al., _Production Kubernetes_, ch.14 — "Application Considerations"**
-  — priority, disruption budgets, and graceful handling of eviction/drain in
+- **Rosso et al., _Production Kubernetes_, ch.14, "Application Considerations"**:
+  priority, disruption budgets, and graceful handling of eviction/drain in
   production application design.
 - Official:
   <https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/>,

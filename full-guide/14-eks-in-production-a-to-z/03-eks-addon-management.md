@@ -1,4 +1,4 @@
-# 14.03 — EKS add-on management discipline
+# 14.03: EKS add-on management discipline
 
 > Every EKS cluster needs **four cluster-critical addons** (vpc-cni,
 > kube-proxy, CoreDNS, EBS-CSI) to boot at all. Getting their lifecycle
@@ -8,7 +8,7 @@
 > purpose, so an upgrade does not overwrite a hand edit by surprise.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
-**Prerequisites:** [Part 14 ch.02](./02-eks-cluster-lifecycle.md) — addon upgrade is the second leg of the upgrade dance · [Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md) — the EKS module that already manages the four addons · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md) — the IRSA + bookstore-platform terraform context
+**Prerequisites:** [Part 14 ch.02](./02-eks-cluster-lifecycle.md): addon upgrade is the second leg of the upgrade dance · [Part 10 ch.02](../10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md): the EKS module that already manages the four addons · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): the IRSA + bookstore-platform terraform context
 
 **You'll know after this:** • identify the four cluster-critical addons (vpc-cni, kube-proxy, CoreDNS, EBS-CSI) and why each must boot before workloads · • configure `before_compute = true` and say what it does and does not order · • choose between EKS-managed vs self-managed addons for each one · • wire IRSA for addons that need cloud credentials (EBS-CSI, vpc-cni) · • set `resolve_conflicts_on_update` correctly so upgrades don't clobber operator-applied patches
 
@@ -22,19 +22,19 @@ installs a Helm chart's worth of controllers on the cluster (Karpenter,
 the AWS Load Balancer Controller, metrics-server, the EBS-CSI driver,
 CoreDNS). Four of those are different from the rest:
 
-1. **vpc-cni (Amazon VPC CNI plugin)** — assigns Pod IPs from VPC
+1. **vpc-cni (Amazon VPC CNI plugin)**: assigns Pod IPs from VPC
    subnets. Without it, a Pod cannot get an IP, cannot be `Ready`,
    and cannot serve traffic.
-2. **kube-proxy** — implements `Service` IP routing on each node
+2. **kube-proxy**: implements `Service` IP routing on each node
    (iptables or nftables rules; the ipvs mode has been deprecated
    since Kubernetes v1.35, per the
    [upstream docs](https://kubernetes.io/docs/reference/networking/virtual-ips/)).
    Without it, ClusterIP Services don't work and the cluster's
    internal east-west networking is broken.
-3. **CoreDNS** — the cluster DNS server. Without it, Pod-to-Pod
+3. **CoreDNS**: the cluster DNS server. Without it, Pod-to-Pod
    service discovery via DNS names fails, breaking everything that
    resolves `my-service.my-namespace.svc.cluster.local`.
-4. **EBS-CSI driver** — provisions and mounts EBS volumes for any
+4. **EBS-CSI driver**: provisions and mounts EBS volumes for any
    PersistentVolumeClaim. Without it, every StatefulSet (CNPG, Strimzi,
    Loki, anything stateful in the bookstore platform) stays in
    `Pending`.
@@ -43,8 +43,8 @@ These four are not "applications you might install on the cluster";
 they are part of what makes the cluster a usable Kubernetes cluster
 at all. Their lifecycle is structurally different from everything
 else in the platform, and AWS exposes that difference via the
-**EKS-managed addon** API. The other dozen controllers in the tree —
-Karpenter, the LB Controller, Velero, Argo CD, Cilium — are not
+**EKS-managed addon** API. The other dozen controllers in the tree,
+Karpenter, the LB Controller, Velero, Argo CD, Cilium, are not
 EKS-managed addons; they're plain Helm releases. The line between the
 two paradigms is what this chapter is about.
 
@@ -76,7 +76,7 @@ production discipline for the four addons every cluster needs.
 
 ## Mental model
 
-**Two paradigms — EKS-managed addons and self-managed releases — split
+**Two paradigms, EKS-managed addons and self-managed releases, split
 the platform stack along the "what AWS builds and certifies" line. For the
 four essentials (vpc-cni, kube-proxy, CoreDNS, EBS-CSI), EKS-managed
 is the default; for everything else, self-managed (Helm/Argo CD)
@@ -115,7 +115,7 @@ When to pick which:
   - The addon isn't in the EKS catalog (most things).
   - You need a custom build, custom values, custom controllers (the
     LB Controller's IAM policy is vendored from the upstream repo at
-    a pinned tag and reviewed as a diff — that's per-team customization
+    a pinned tag and reviewed as a diff: that's per-team customization
     beyond what the EKS catalog supports).
   - You want lockstep with the upstream release calendar (a new
     Karpenter release ships and you want it in production the same
@@ -156,10 +156,10 @@ module's post-compute wait. It does not order vpc-cni before the nodes.
 **IRSA for addons.** Two of the four essentials need to call AWS APIs:
 
 - **EBS-CSI** calls EC2's `CreateVolume`, `AttachVolume`,
-  `DetachVolume`, `DeleteVolume`, `CreateSnapshot` — every PVC bind
+  `DetachVolume`, `DeleteVolume`, `CreateSnapshot`: every PVC bind
   is an EC2 API call.
 - **vpc-cni** calls EC2's `AssignPrivateIpAddresses`,
-  `DescribeInstances` — when a Pod is scheduled, vpc-cni assigns one
+  `DescribeInstances`: when a Pod is scheduled, vpc-cni assigns one
   of the node's secondary ENI IPs to the Pod.
 
 The clean way to give a Pod (or here, an addon's controller) AWS
@@ -173,18 +173,18 @@ EKS module + addons.tf wire them in.
 
 **`resolve_conflicts_on_create` and `resolve_conflicts_on_update`
 policy.** EKS addon installs and upgrades can collide with cluster
-state that already exists — a ConfigMap with the same name, a CRD
+state that already exists: a ConfigMap with the same name, a CRD
 already there, a configuration your team patched by hand. Two
 separate fields govern this, and they fire at different moments:
 
-- **`resolve_conflicts_on_create`** — controls behavior when the addon
+- **`resolve_conflicts_on_create`**: controls behavior when the addon
   resource *pre-exists* in the cluster at install time (e.g., the
   addon was installed manually before Terraform took over, or a prior
   Terraform apply left residue).
-  - `OVERWRITE` — Terraform claims the existing resource; the addon's
+  - `OVERWRITE`: Terraform claims the existing resource; the addon's
     Terraform-managed configuration wins. Use this when taking over a
     previously-manual install.
-  - `NONE` — Terraform errors out if the resource already exists.
+  - `NONE`: Terraform errors out if the resource already exists.
     Safer for green-field installs where a pre-existing resource is
     unexpected.
 - **`resolve_conflicts_on_update`**: applies when EKS updates the add-on.
@@ -244,7 +244,7 @@ frozen one has to move before the control plane can go any further.
 
 ## Diagrams
 
-### Diagram A — addon lifecycle on cluster bootstrap (Mermaid)
+### Diagram A: addon lifecycle on cluster bootstrap (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -261,7 +261,7 @@ flowchart LR
 The arrows are Terraform edges in the module, plus the timer. The vpc-cni
 branch and the node group branch have no edge between them.
 
-### Diagram B — the four essential addons and their IRSA needs (ASCII)
+### Diagram B: the four essential addons and their IRSA needs (ASCII)
 
 ```text
 ADDON                NEEDS AWS API?   IRSA ROLE                    NOTES
@@ -296,13 +296,13 @@ SELF-MANAGED (NOT EKS ADDONS):
 The Terraform that ships these is in three files; read them in this
 order:
 
-- [`../examples/bookstore-platform/terraform/eks.tf`](../examples/bookstore-platform/terraform/eks.tf)
-  — the `cluster_addons.vpc-cni` block with `before_compute = true`.
-- [`../examples/bookstore-platform/terraform/addons.tf`](../examples/bookstore-platform/terraform/addons.tf)
-  — the standalone `aws_eks_addon` resources for kube-proxy, CoreDNS,
+- [`../examples/bookstore-platform/terraform/eks.tf`](../examples/bookstore-platform/terraform/eks.tf):
+  the `cluster_addons.vpc-cni` block with `before_compute = true`.
+- [`../examples/bookstore-platform/terraform/addons.tf`](../examples/bookstore-platform/terraform/addons.tf):
+  the standalone `aws_eks_addon` resources for kube-proxy, CoreDNS,
   EBS-CSI.
-- [`../examples/bookstore-platform/terraform/iam.tf`](../examples/bookstore-platform/terraform/iam.tf)
-  — the IRSA roles for vpc-cni and EBS-CSI.
+- [`../examples/bookstore-platform/terraform/iam.tf`](../examples/bookstore-platform/terraform/iam.tf):
+  the IRSA roles for vpc-cni and EBS-CSI.
 
 ### 1. Inspect the cluster's addons
 
@@ -346,7 +346,7 @@ Illustrative output (not captured):
 }
 ```
 
-The `role` field is the IRSA wiring — the vpc-cni service account
+The `role` field is the IRSA wiring: the vpc-cni service account
 (`kube-system/aws-node`) assumes this IAM role via the cluster's OIDC
 provider.
 
@@ -498,7 +498,7 @@ overwritten at the next add-on update
 
 ### 7. Add a new EKS-managed addon (not one of the four)
 
-EKS's catalog has additional addons beyond the four essentials —
+EKS's catalog has additional addons beyond the four essentials:
 ADOT collector, CloudWatch Container Insights, Pod Identity Agent.
 To add Pod Identity Agent, give it the same default-build lookup as
 the other standalone add-ons (a bare `null` would install today's
@@ -586,7 +586,7 @@ different: a Pod without an IP cannot start its network sandbox and stays
 in `ContainerCreating` until a CNI answers.
 
 **The conformance window's data structure.** Each addon version is
-described by a `compatibilities` list — pairs of `(clusterVersion,
+described by a `compatibilities` list: pairs of `(clusterVersion,
 defaultVersion: bool)`. EKS uses this to answer two questions: "which
 addon versions can I install on this K8s minor?" (filter by minor in
 the list) and "which one is the default?" (find the entry where
@@ -598,7 +598,7 @@ build from then on; the `aws_eks_addon_version` data source asks the
 how the tree's add-ons follow upgrades. The API accepts only a version
 that `DescribeAddonVersions` returns for the cluster's minor.
 
-**Pod Identity Agent vs IRSA — the migration.** IRSA's trust policy
+**Pod Identity Agent vs IRSA: the migration.** IRSA's trust policy
 references the cluster's OIDC issuer URL, a string like
 `oidc.eks.<region>.amazonaws.com/id/<HASH>`. Each cluster has its own
 issuer, so every IRSA role trusts one cluster's issuer, and multi-cluster
@@ -643,7 +643,7 @@ Identity is the simpler default.
 > window for the current K8s minor, because it is EKS's default for
 > that minor. A bare `null` on a standalone `aws_eks_addon` is only
 > guaranteed to be inside it for the minor the cluster ran at create
-> time. The risk is the *next* K8s upgrade — the addon version
+> time. The risk is the *next* K8s upgrade: the addon version
 > compatible with K8s 1.36 may not exist for 1.37. The pre-flight in
 > [ch.02](02-eks-cluster-lifecycle.md) §3 is the discipline that
 > catches this: `aws eks describe-addon-versions --kubernetes-version
@@ -796,7 +796,7 @@ Addon-management checklist (the cluster is healthy when all five are yes):
 
 ## Further reading
 
-- **AWS EKS — Amazon EKS add-ons**
+- **AWS EKS: Amazon EKS add-ons**
   <https://docs.aws.amazon.com/eks/latest/userguide/eks-add-ons.html>;
   the authoritative reference for the addon API, the catalog, and
   what counts as an EKS-managed addon.
@@ -815,7 +815,7 @@ Addon-management checklist (the cluster is healthy when all five are yes):
 - **AWS EKS Pod Identity migration guide**
   <https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html>;
   the canonical reference for migrating from IRSA to Pod Identity.
-- **vpc-cni — Amazon VPC CNI plugin docs**
+- **vpc-cni: Amazon VPC CNI plugin docs**
   <https://github.com/aws/amazon-vpc-cni-k8s>; the upstream repository
   for the CNI plugin, including the IRSA permission set this chapter
   depends on.

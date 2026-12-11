@@ -1,4 +1,4 @@
-# 15.05 — Production secrets: Vault + ESO + rotation
+# 15.05: Production secrets: Vault + ESO + rotation
 
 > The production deepening of [Part 11 ch.05](../11-advanced-production-patterns/05-secrets-at-scale.md):
 > a real HA Vault with **KMS auto-unseal**, the **three-step bootstrap**
@@ -23,7 +23,7 @@
 [Part 11 ch.05](../11-advanced-production-patterns/05-secrets-at-scale.md)
 shipped the dev-mode story: Vault on a single Pod, root token `root`,
 ESO syncing one demo Secret, dynamic Postgres credentials demonstrated
-end-to-end. It was honest about the gap — "production Vault is HA + KMS
+end-to-end. It was honest about the gap: "production Vault is HA + KMS
 auto-unseal + audit + TLS; this is the teaching substitute". This
 chapter is the production half of that pair.
 
@@ -42,7 +42,7 @@ Three things change when Vault moves from dev-mode to production:
    tenant model ([Part 13 ch.02](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md))
    means N tenants, each with their own Vault policy, each with their
    own ExternalSecrets. The dev-mode pattern (one policy, one role) is
-   not safe — a misconfigured policy lets tenant A read tenant B's KV.
+   not safe: a misconfigured policy lets tenant A read tenant B's KV.
    Production discipline is **one policy per tenant, one auth role per
    tenant**, both stamped by the Composition. The Vault HCL files in
    `examples/bookstore-platform/vault/policies/` and the
@@ -89,10 +89,10 @@ token scoped to a tenant-specific policy.**
 - **The three-step bootstrap.** *Step 1*: Vault unseal (auto-unseal;
   check once with `vault status`). *Step 2*: Initialize
   the Kubernetes auth method (one `vault auth enable kubernetes` +
-  config). *Step 3* — Write the admin policy + bind it to the platform
+  config). *Step 3*: Write the admin policy + bind it to the platform
   team's identity (so the Composition can stamp per-tenant policies
   from there onward). After that, **onboarding a tenant is the
-  Composition's job** — no human runs Vault commands.
+  Composition's job**: no human runs Vault commands.
 - **Token leasing is the central abstraction.** A Vault token from the
   Kubernetes auth method has a TTL and can be renewed up to its max TTL.
   Once renewal stops, ESO logs in again with its ServiceAccount token, and
@@ -102,7 +102,7 @@ token scoped to a tenant-specific policy.**
   longer interval leaves the workload holding a credential that Vault has
   already dropped, and it sees auth failures.
 - **Dynamic credentials are the rotation primitive.** A Vault `database/
-  creds/<role>` read does not READ a stored password — it **mints a new
+  creds/<role>` read does not READ a stored password. It **mints a new
   Postgres role**, returns its credentials, attaches a lease. Lease
   expiry runs revocation SQL that DROPs the role. Rotation is not an
   operation; it is the natural lifecycle. A leaked dynamic credential
@@ -132,7 +132,7 @@ each copy ends with its lease.
 
 ## Diagrams
 
-### Diagram A — The three-step bootstrap and the steady-state flow (Mermaid)
+### Diagram A: The three-step bootstrap and the steady-state flow (Mermaid)
 
 ```mermaid
 flowchart TD
@@ -159,7 +159,7 @@ flowchart TD
     bootstrap --> onboard --> steady
 ```
 
-### Diagram B — Token + lease lifecycle, and the rotation primitives (ASCII)
+### Diagram B: Token + lease lifecycle, and the rotation primitives (ASCII)
 
 ```
  VAULT TOKEN (the ESO ↔ Vault session) ─────────────────────────────────────
@@ -425,7 +425,7 @@ method documents this binding ([Vault Kubernetes auth](https://developer.hashico
 The lab did not run a cross-namespace login, so no captured output is shown
 for it.
 
-### 4. Dynamic Postgres credentials — the rotation primitive
+### 4. Dynamic Postgres credentials: the rotation primitive
 
 The static KV case above is the **fallback** pattern (vendor secrets
 Vault cannot mint). The **default** for tenant DB credentials is the
@@ -501,7 +501,7 @@ kubectl get secret catalog-db-credentials -n bookstore-platform-acme-books \
 ## How it works under the hood
 
 **KMS auto-unseal under the covers.** Vault encrypts its data at rest
-with an *encryption key* it never persists — at startup, it needs to
+with an *encryption key* it never persists: at startup, it needs to
 *decrypt* this key to unseal. The naive scheme (Shamir's secret-shared
 unseal keys) requires people to enter unseal keys after every restart, so each restart
 waits on them. KMS auto-unseal stores the
@@ -517,7 +517,7 @@ key, the IRSA role, and the Vault `seal "awskms"` stanza.
 to `/v1/auth/kubernetes/login`, Vault unpacks the JWT, extracts the SA
 name + namespace + audience, and calls the K8s `TokenReview` API to
 validate the JWT is still active. The TokenReview response carries the
-SA's *current* identity — if the SA was deleted and recreated, the UID
+SA's *current* identity: if the SA was deleted and recreated, the UID
 differs, and Vault's audit log records the new UID. Vault then matches
 the SA name + namespace against the role's `bound_service_account_*`
 fields, checks the role's `audience` against the JWT's audience claim,
@@ -545,7 +545,7 @@ Terraform provider renders one policy per tenant, replacing `<TENANT>`
 with the tenant name. The result is N distinct policies whose paths do
 not overlap. A tenant whose policy was misconfigured to read another
 tenant's path would be caught by Vault audit (the read appears in the
-audit log with the wrong identity) — alert on the cross-tenant pattern
+audit log with the wrong identity): alert on the cross-tenant pattern
 in CloudWatch Logs Insights. This is the [Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)
 audit-trail discipline applied at the secrets manager.
 
@@ -559,7 +559,7 @@ lease to the new role; (d) returns the credentials to the caller; (e)
 on lease expiry, executes the role's `revocation_statements` (which
 runs `DROP ROLE`). The Postgres role only exists during the lease; the
 Vault audit log records who minted it and when. A leak's blast radius
-is bounded by the lease TTL — Part 03 ch.02's "rotation note" made
+is bounded by the lease TTL. Part 03 ch.02's "rotation note" made
 real at the strongest possible form.
 
 **The `refreshInterval` vs lease ordering rule.** If `refreshInterval`
@@ -579,14 +579,14 @@ credentials go to file mounts.
 json database/creds/...` and pipes the output through `jq` to extract
 the password. If `set -x` is enabled, bash prints the full command;
 worse, if the CI uploads logs to a third-party service, the password
-travels too. The defenses, in order: (1) **never** read Vault from CI
-— the cluster reads Vault, not the build pipeline; (2) when CI MUST
+travels too. The defenses, in order: (1) **never** read Vault from CI:
+the cluster reads Vault, not the build pipeline; (2) when CI MUST
 read (e.g. for the migrate-job pre-deploy SQL), use `vault read -
 field=password` (which prints only the field, not the JSON); (3) `set
 +x` around any `vault` command; (4) the CI's log retention policy
 treats Vault-touching jobs as sensitive (delete logs after 7 days, no
 upload to third-party). The `rotation/postgres-rotate.sh` script in
-this tree is explicit about all four — `set -euo pipefail` but no
+this tree is explicit about all four: `set -euo pipefail` but no
 `set -x`, password via `PGPASSWORD` env (not on the command line), the
 credentials file (from `mktemp`) that an EXIT trap deletes.
 
@@ -620,7 +620,7 @@ Vault pages someone.
 > presented to Vault (with the right audience), not to any other API.
 
 > **In production:** One Vault policy per tenant, one Vault role per
-> tenant, both stamped by the Composition — never hand-edited. A
+> tenant, both stamped by the Composition: never hand-edited. A
 > hand-edit drifts; the Composition is the only producer. The
 > `<TENANT>` placeholder pattern in `policies/bookstore-platform-
 > app.hcl` is the contract. A hand-applied policy with a wider scope
@@ -630,7 +630,7 @@ Vault pages someone.
 
 > **In production:** Dynamic Postgres credentials are the default for
 > tenant DB access. Static KV (the `secret/data/...` pattern) is the
-> fallback for vendor secrets Vault cannot mint — Stripe webhook
+> fallback for vendor secrets Vault cannot mint: Stripe webhook
 > secrets, OAuth client secrets, third-party API keys. The platform's
 > rule: if Vault CAN mint it (DB, AWS IAM creds, SSH CA cert), Vault
 > MINTS it; if Vault stores it statically, the rotation cadence is
@@ -662,11 +662,11 @@ Vault pages someone.
 
 > **In production:** Audit every Vault read. CloudWatch Logs Insights
 > queries on the Vault audit stream catch cross-tenant reads ("tenant
-> A's role read tenant B's path" — never expected, always alertable),
+> A's role read tenant B's path": never expected, always alertable),
 > after-hours admin-policy use ("a human used the admin policy at
-> 3am" — change-record required), and pattern anomalies (an
+> 3am": change-record required), and pattern anomalies (an
 > ExternalSecret reading at unusual cadence). The audit device is
-> what makes Vault different from "a Kubernetes Secret" — use it.
+> what makes Vault different from "a Kubernetes Secret": use it.
 
 > **In production:** The "secret in CI logs" footgun is the single
 > most common Vault leak. Defenses, in order: never read Vault from
@@ -762,7 +762,7 @@ The production-Vault checklist:
 2. **A platform engineer sets `refreshInterval: 2h` on an ExternalSecret pointing at a Vault dynamic Postgres credential with `lease_ttl: 1h`. The workload sees intermittent auth failures. What's happening?**
    <details><summary>Show answer</summary>
 
-   The Postgres credential's lease expires at 1h; Vault revokes the role, the password no longer authenticates. ESO doesn't sync a new credential for another full hour (2h refreshInterval), so for an hour the workload's Secret has a dead credential. The chapter's rule: `refreshInterval` MUST be shorter than the Vault lease — typically `lease_ttl / 2` so each refresh catches the credential before expiry. Fix: lower refreshInterval to 30 minutes or raise lease_ttl to 4h+; whichever, ensure refresh happens at least twice per lease window.
+   The Postgres credential's lease expires at 1h; Vault revokes the role, the password no longer authenticates. ESO doesn't sync a new credential for another full hour (2h refreshInterval), so for an hour the workload's Secret has a dead credential. The chapter's rule: `refreshInterval` MUST be shorter than the Vault lease; typically `lease_ttl / 2` so each refresh catches the credential before expiry. Fix: lower refreshInterval to 30 minutes or raise lease_ttl to 4h+; whichever, ensure refresh happens at least twice per lease window.
 
    </details>
 
@@ -782,22 +782,22 @@ The production-Vault checklist:
 
 ## Further reading
 
-- **HashiCorp Vault — Production Hardening**
+- **HashiCorp Vault: Production Hardening**
   <https://developer.hashicorp.com/vault/tutorials/operations/production-hardening>;
   the authoritative pre-production checklist (HA, audit, TLS, KMS
   unseal, network isolation).
-- **HashiCorp Vault — Kubernetes auth method**
+- **HashiCorp Vault: Kubernetes auth method**
   <https://developer.hashicorp.com/vault/docs/auth/kubernetes>; the
   exact protocol and config parameters this chapter relies on.
-- **HashiCorp Vault — Database secrets engine**
+- **HashiCorp Vault: Database secrets engine**
   <https://developer.hashicorp.com/vault/docs/secrets/databases>; the
   dynamic credentials primitive, lease semantics, and per-database
   plugin configuration.
-- **External Secrets Operator — Vault provider**
+- **External Secrets Operator: Vault provider**
   <https://external-secrets.io/latest/provider/hashicorp-vault/>; the
   SecretStore and ExternalSecret reference.
-- Part 11 ch.05 — the dev-mode Vault foundations this chapter deepens.
-- Part 13 ch.02 — the Composition that stamps per-tenant Vault
+- Part 11 ch.05: the dev-mode Vault foundations this chapter deepens.
+- Part 13 ch.02: the Composition that stamps per-tenant Vault
   policies + roles in production.
 - [Part 15 ch.07](07-rollback-playbook.md): what to do when a rotated
   secret breaks an in-flight workload.

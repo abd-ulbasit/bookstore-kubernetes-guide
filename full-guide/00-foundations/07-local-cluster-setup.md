@@ -1,11 +1,11 @@
-# 07 — Local cluster setup
+# 07: Local cluster setup
 
 > Install `kubectl`, stand up a real (local) cluster with kind, understand
-> kubeconfig and contexts, learn the everyday `kubectl` verbs — and run the
+> kubeconfig and contexts, learn the everyday `kubectl` verbs, and run the
 > first Bookstore Pod from [ch.06](06-declarative-api-model.md) for real.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
-**Prerequisites:** [Part 00 ch.02](02-containers-and-images.md) — container/image basics · [Part 00 ch.06](06-declarative-api-model.md) — the manifest you'll apply
+**Prerequisites:** [Part 00 ch.02](02-containers-and-images.md): container/image basics · [Part 00 ch.06](06-declarative-api-model.md): the manifest you'll apply
 **You'll know after this:** • install `kubectl` and bring up a local kind cluster whose default Pod Security level is `restricted` · • show that a namespace nobody labelled refuses a privileged Pod · • understand `kubeconfig`, contexts, and namespaces · • use the everyday `kubectl` verbs (get, describe, logs, apply, exec, port-forward) · • apply the Bookstore Pod and watch reconciliation move it · • prove a NetworkPolicy is enforced with a connection that is denied · • troubleshoot a Pod that fails to start on a real cluster
 
 <!-- tags: foundations, kubectl, kind, kubeconfig, local-cluster -->
@@ -17,7 +17,7 @@ stick once you've watched the reconciliation loop move *your* object on a *real*
 cluster. You need a cluster that is **free, local, disposable, and identical in
 API to production** so every later chapter's hands-on works the same on your
 laptop as on EKS. This chapter gives you that environment and the small set of
-`kubectl` verbs you'll use in literally every chapter after this — then closes
+`kubectl` verbs you'll use in literally every chapter after this, then closes
 the Part 00 arc by deploying `bookstore/catalog:dev` and curling its
 `/healthz`, exactly the lifecycle you traced in
 [ch.03](03-architecture-overview.md) and [ch.05](05-node-components.md).
@@ -28,10 +28,10 @@ A local cluster tool **fakes the machines, not the API**. kind ("Kubernetes IN
 Docker") runs each Kubernetes *node as a Docker container* and a real control
 plane inside it. The objects, the API server pipeline
 ([ch.04](04-control-plane-deep-dive.md)), the kubelet/CRI flow
-([ch.05](05-node-components.md)) are the genuine Kubernetes code — only the
+([ch.05](05-node-components.md)) are the genuine Kubernetes code; only the
 "hardware" is containers. So everything you learn transfers; what differs is
 purely the substrate (no cloud load balancers, local image loading, single
-node) — flagged by `> **In production:**` callouts. `kubectl` is just a REST
+node), flagged by `> **In production:**` callouts. `kubectl` is just a REST
 client; **kubeconfig** is the file telling it *which* API server and *as whom*.
 
 ## Threats and controls
@@ -76,7 +76,7 @@ flowchart TB
 ```
 
 A "node" here is a container; a multi-node kind cluster is just multiple
-containers on the same Docker engine. That's the only illusion — the
+containers on the same Docker engine. That's the only illusion: the
 Kubernetes inside is real.
 
 ## Why kind
@@ -227,7 +227,7 @@ chapters ran on stock clusters unless a chapter says otherwise, and every
 namespace in them carries its own labels.
 
 `kind create cluster` also **merges a context into your kubeconfig and switches
-to it** — so `kubectl` immediately points at the new cluster.
+to it**, so `kubectl` immediately points at the new cluster.
 
 > A Docker-compatible engine must be running (Docker Engine, or
 > Rancher Desktop/Podman/etc.). If you see "Cannot connect to the Docker
@@ -483,7 +483,7 @@ kubeconfig (~/.kube/config)
 ```
 
 A **context** binds a cluster + a user + a default namespace. Switching
-clusters/identities is switching context — *no flags on every command*:
+clusters/identities is switching context, *no flags on every command*:
 
 ```sh
 kubectl config get-contexts                       # all contexts; * marks current
@@ -531,7 +531,7 @@ The catalog image has no shell, so `exec -- sh` fails on it. It is built on a
 no shell by default. The probe Pod in step 8 is where you run commands from
 inside the cluster.
 
-`describe` + `logs` + `events` are the troubleshooting trident — internalize
+`describe` + `logs` + `events` are the troubleshooting trident: internalize
 them now ([Part 08 ch.03](../08-day-2-operations/03-troubleshooting-playbook.md)
 goes deep).
 
@@ -828,7 +828,7 @@ kubectl delete pod probe -n bookstore
 
 ### 9. Tear down (and reset any time)
 
-A local cluster is disposable — deleting and recreating is the normal way to
+A local cluster is disposable: deleting and recreating is the normal way to
 get a clean slate:
 
 ```sh
@@ -842,7 +842,7 @@ kind delete cluster --name bookstore
 - **`kind create cluster` = run node container(s) + bootstrap real Kubernetes
   in them.** kind uses a prebuilt node image containing kubelet, containerd,
   and the control-plane components, then runs `kubeadm` *inside* to bring up
-  etcd, the API server, controller-manager, and scheduler — the genuine
+  etcd, the API server, controller-manager, and scheduler: the genuine
   binaries from [ch.03](03-architecture-overview.md)/[ch.04](04-control-plane-deep-dive.md).
 - **`kubectl` is a pure REST client.** It reads kubeconfig to find the API
   server URL and credentials, then makes the same HTTPS calls any controller
@@ -858,7 +858,7 @@ kind delete cluster --name bookstore
 - **`port-forward` is a tunnel through the API server**, not a Service. The API
   server proxies a connection to the kubelet, which forwards to the Pod's
   port. It's a debugging convenience; real exposure uses Services/Ingress
-  ([Part 02](../02-networking/02-services.md)) — which is why this works even
+  ([Part 02](../02-networking/02-services.md)), which is why this works even
   with no cloud load balancer.
 
 ## Production notes
@@ -883,9 +883,9 @@ kind delete cluster --name bookstore
 > [cloud-controller-manager](04-control-plane-deep-dive.md), no cloud CSI). You
 > use `port-forward`/NodePort and local-path storage locally; the cloud
 > provides real LBs and disks. Every chapter's `In production:` callouts flag
-> these substrate gaps — the manifests themselves stay the same.
+> these substrate gaps: the manifests themselves stay the same.
 
-> **In production:** a bare Pod like this one is **not** what you deploy — it
+> **In production:** a bare Pod like this one is **not** what you deploy; it
 > isn't rescheduled on node loss or recreated on permanent crash. It's a Part
 > 00 teaching artifact; [Part
 > 01](../01-core-workloads/04-replicasets-and-deployments.md) replaces it with
@@ -959,14 +959,14 @@ Setup checklist:
 2. **A teammate runs `kubectl apply` and accidentally targets the production cluster instead of dev. What single shell-level habit could have prevented this, and what's the deeper architectural reason a stronger mechanism (GitOps) is preferable?**
    <details><summary>Show answer</summary>
 
-   Always confirm `kubectl config current-context` before any mutating command, or use a shell prompt segment / kubectx to make context visible. The deeper fix is GitOps: changes go through a reviewed pull request, and an Argo CD/Flux controller running *in* the target cluster reconciles from Git — there is no human typing apply at prod (see §kubeconfig & contexts, §Production notes).
+   Always confirm `kubectl config current-context` before any mutating command, or use a shell prompt segment / kubectx to make context visible. The deeper fix is GitOps: changes go through a reviewed pull request, and an Argo CD/Flux controller running *in* the target cluster reconciles from Git; there is no human typing apply at prod (see §kubeconfig & contexts, §Production notes).
 
    </details>
 
 3. **You run `kubectl port-forward pod/catalog 8080:8080` on a brand-new kind cluster with no `Service` and no cloud load balancer. Why does this work, and why is it explicitly not how you'd expose the Pod in production?**
    <details><summary>Show answer</summary>
 
-   `port-forward` is a tunnel through the API server: kubectl opens an HTTPS connection to the API server, which proxies to the kubelet, which forwards to the Pod's container port. It needs no Service or LB. In production you don't want every user holding open an API-server tunnel — you use Services and Ingress so traffic flows through the data plane, not the control plane (see §How it works under the hood, port-forward).
+   `port-forward` is a tunnel through the API server: kubectl opens an HTTPS connection to the API server, which proxies to the kubelet, which forwards to the Pod's container port. It needs no Service or LB. In production you don't want every user holding open an API-server tunnel; you use Services and Ingress so traffic flows through the data plane, not the control plane (see §How it works under the hood, port-forward).
 
    </details>
 
@@ -1014,10 +1014,10 @@ Setup checklist:
 
 ## Further reading
 
-- **Poulton, _The Kubernetes Book_, ch.3 (and its setup appendix)** — getting a
+- **Poulton, _The Kubernetes Book_, ch.3 (and its setup appendix)**: getting a
   local cluster and `kubectl` working, first deployment.
-- **Lukša, _Kubernetes in Action_ 2e, ch.3 — "Deploying your first
-  application"** — kubeconfig/contexts, the core `kubectl` verbs, and watching
+- **Lukša, _Kubernetes in Action_ 2e, ch.3: "Deploying your first
+  application"**: kubeconfig/contexts, the core `kubectl` verbs, and watching
   the first workload come up.
 - Official: kind <https://kind.sigs.k8s.io/docs/user/quick-start/>,
   `kubectl` install <https://kubernetes.io/docs/tasks/tools/>, and the kubectl

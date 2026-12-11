@@ -1,4 +1,4 @@
-# 14.06 — Cost guardrails
+# 14.06: Cost guardrails
 
 > Three tiers of cost visibility every EKS platform needs: **AWS
 > Budgets** for the after-the-fact alarm ("you spent $5,000 this
@@ -28,11 +28,11 @@ group, the EBS volumes, the load balancer, the CloudWatch logs and whatever
 Karpenter provisions on demand add to that, and Karpenter's scaling decides
 how far the total moves before applications add a single dollar of compute.
 
-That's the baseline. The cost-bug shape — the one that surprises
-every team eventually — is the *new* cost line that wasn't there
+That's the baseline. The cost-bug shape, the one that surprises
+every team eventually, is the *new* cost line that wasn't there
 yesterday:
 
-- A PR adds an `aws_nat_gateway` per AZ in three AZs — three NAT
+- A PR adds an `aws_nat_gateway` per AZ in three AZs: three NAT
   gateways at $0.045/hr each, about **$99/month** new line.
 - A misconfigured Karpenter `NodePool` provisions an on-demand
   `m5.24xlarge` because the spot pool ran out of capacity and the user
@@ -46,17 +46,17 @@ The platform team's job is to catch each of these before the bill,
 not after. AWS exposes three primitives for that, each operating at
 a different time horizon and granularity:
 
-1. **AWS Budgets** — the alarm bell. Set a monthly cap; AWS notifies
+1. **AWS Budgets**: the alarm bell. Set a monthly cap; AWS notifies
    you at 80% (forecasted breach) and 100% (actual breach). Catches
    the cumulative drift. Notification-only budgets are free
    ([pricing](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/));
    the bookstore-platform tree's `cost-budgets.tf` (Phase 14-R) sets up
    one of those.
-2. **AWS Cost Explorer** — the forensic tool. Groupable by service,
+2. **AWS Cost Explorer**: the forensic tool. Groupable by service,
    tag, AZ, account; the place where you answer "what spent the
    money?" after the alarm. No code-level setup; enabled per
    account; UI-driven (with an API for export).
-3. **OpenCost** — the in-cluster, per-tenant cost view. Reads
+3. **OpenCost**: the in-cluster, per-tenant cost view. Reads
    Prometheus + the cloud's billing source; aggregates by namespace,
    workload, label. Already shipped in Part 13 ch.10 for multi-tenant
    showback; this chapter wires it into AWS Budgets so a tenant
@@ -74,7 +74,7 @@ introduced OpenCost in the ML-platform context (GPU $/hr economics,
 spot-vs-on-demand). [Part 13 ch.10](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md)
 deepened it for the multi-tenant case with per-tenant showback,
 budget breach alerts, and the FinOps Foundation framework. This
-chapter is the **EKS production guardrails** layer — the AWS Budgets
+chapter is the **EKS production guardrails** layer: the AWS Budgets
 + infracost + Cost Explorer trio that wraps OpenCost and turns
 "visibility" into "alarms that fire before the bill arrives."
 
@@ -103,7 +103,7 @@ the bill-shock incident.**
 
 The four-horizon framework:
 
-- **Horizon 0 — CI-time.** `infracost diff` runs in the
+- **Horizon 0: CI-time.** `infracost diff` runs in the
   PR workflow against the Terraform plan; outputs a per-resource
   $/month delta. A PR that adds a $3,500/month OpenSearch cluster
   shows up as a cost change in the PR description. The
@@ -112,7 +112,7 @@ The four-horizon framework:
   run it; to wire it into CI, add an `infracost diff` step to its
   `plan-pr` job. **Prevents** the "we didn't know it would cost that
   much" incident.
-- **Horizon 1 — Spend-time.** OpenCost (already wired in Part 13
+- **Horizon 1: Spend-time.** OpenCost (already wired in Part 13
   ch.10) shows the per-namespace, per-tenant cost from Prometheus
   metrics, close to real time. Cost Explorer shows the per-AWS-service
   cost, refreshed at least every 24 hours. **Tells you** what's running
@@ -121,10 +121,10 @@ The four-horizon framework:
   [up to three times a day](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)
   and projects the monthly burn against the cap. If the burn
   rate at day 10 of the month projects $4,500 against a $5,000 cap,
-  the forecast alarm fires at the projected 80% threshold — *before*
+  the forecast alarm fires at the projected 80% threshold, *before*
   the breach. **Catches** sustained-over-budget growth before
   month-end.
-- **Horizon 3 — Post-mortem.** AWS Cost and Usage Report (CUR) is
+- **Horizon 3: Post-mortem.** AWS Cost and Usage Report (CUR) is
   the canonical billing record: line-item, per-hour, per-resource,
   per-tag. Exported to S3 daily; readable by Athena. **Answers**
   questions the dashboards can't ("what *exactly* did account X
@@ -144,7 +144,7 @@ The platform owns per-namespace and per-tenant from day one (the
 Part 13 ch.10 wiring); per-workload-class is the next step (a
 small label-policy enforced at admission).
 
-**Showback vs chargeback — the timing decision.** Showback says
+**Showback vs chargeback: the timing decision.** Showback says
 "here's what you used; we're not invoicing." Chargeback says
 "here's the bill; pay it." The decision is not technical (both
 work the same way); it is **trust**. Showback for at least a
@@ -171,7 +171,7 @@ attacker from creating capacity belong to
 
 ## Diagrams
 
-### Diagram A — the four cost-control horizons (Mermaid)
+### Diagram A: the four cost-control horizons (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -210,7 +210,7 @@ flowchart LR
     h2 -.-> note1
 ```
 
-### Diagram B — the cost-stack and where each tool sits (ASCII)
+### Diagram B: the cost-stack and where each tool sits (ASCII)
 
 ```text
 LAYER                        TOOL                       SOURCE                         GRANULARITY
@@ -270,9 +270,9 @@ terraform apply budget-plan.tfplan
 
 The apply creates:
 
-- `aws_budgets_budget.monthly_cost` — the $200/month cap with two
+- `aws_budgets_budget.monthly_cost`: the $200/month cap with two
   notifications (80% forecast, 100% actual).
-- `aws_kms_key.budget_alarms` + `aws_sns_topic.budget_alarms` — the
+- `aws_kms_key.budget_alarms` + `aws_sns_topic.budget_alarms`: the
   notification topic, encrypted with its own customer-managed key whose
   policy lets `budgets.amazonaws.com` and `cloudwatch.amazonaws.com` use
   it. (With the AWS-managed `alias/aws/sns` key, which this tree used
@@ -281,7 +281,7 @@ The apply creates:
   cannot be added, because [you cannot change an AWS managed key's
   policy](https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html),
   so no alarm arrives.)
-- `aws_sns_topic_subscription.budget_alarm_email` — email subscription
+- `aws_sns_topic_subscription.budget_alarm_email`: email subscription
   to the address in `budget_alarm_email`.
 
 **AWS sends a confirmation email** within minutes; click the link to
@@ -429,7 +429,7 @@ Illustrative output (not captured from a run):
 
 This is the canonical "what spent the money?" view. EKS control plane
 ($73), EC2 (the node group + Karpenter nodes), VPC (the NAT gateway
-data charges), KMS, CloudWatch logs, S3 — each line in expected order.
+data charges), KMS, CloudWatch logs, S3: each line in expected order.
 A line out of order (e.g., OpenSearch suddenly appearing at $3,500)
 is the cost-bug.
 
@@ -514,7 +514,7 @@ kubectl top pods --all-namespaces --sort-by=cpu | head -20
 ```
 
 The 60-minute window is the platform-team's commitment to FinOps:
-detect → triage → act → root-cause → write up — all inside the
+detect → triage → act → root-cause → write up: all inside the
 shift. Anything not resolved in 60 minutes goes into a follow-up
 ticket with the cost bleed running.
 
@@ -545,11 +545,11 @@ The CUR is the **authoritative** record. Cost Explorer can lie by
 a few percent (different rounding); the CUR is the truth. Use for
 audit-level questions ("what *exactly* was the cost of cluster X on
 the day the incident hit?") and tenant-dispute resolution ("the
-tenant disputes the September bill — show the exact lines").
+tenant disputes the September bill: show the exact lines").
 
 ## How it works under the hood
 
-**AWS Budgets — the evaluation cycle.** Budgets is *not* real-time.
+**AWS Budgets: the evaluation cycle.** Budgets is *not* real-time.
 [AWS updates budget data up to three times a day](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html),
 8 to 12 hours apart, and the billing data behind it arrives with its own
 delay.
@@ -571,17 +571,17 @@ CloudWatch metric alarm path (e.g., a `BytesOutToDestination` alarm
 on each NAT gateway, or an alarm on EC2 instance count
 crossing a threshold) for the minute-grain signal.
 
-**Cost Explorer — the data model.** Each line is one
+**Cost Explorer: the data model.** Each line is one
 `(account, service, region, AZ, tag-set, usage-type, time-bucket)`
 tuple. The console can group and filter that data, and the API
 (`get-cost-and-usage`) exposes it too, so you can script daily exports.
 Cost Explorer refreshes at least once every 24 hours.
 
-**Cost and Usage Report — the authoritative record.** CUR is the
+**Cost and Usage Report: the authoritative record.** CUR is the
 *raw* billing record, [updated at least once a day](https://docs.aws.amazon.com/cur/latest/userguide/what-is-cur.html)
 in an S3 bucket you own. Each row is one
 `(account, hour, resource-ARN, line-item-type, usage-amount, unblended-cost, ...)`
-tuple — typically several million rows per month for a non-trivial
+tuple: typically several million rows per month for a non-trivial
 account. Athena reads the report directly:
 
 ```sql
@@ -601,11 +601,11 @@ matters for FinOps: a 60/40 split of Usage/SavingsPlanCoveredUsage
 means your Savings Plan is well-utilized; a 95/5 split means you
 have a Savings Plan but aren't running enough on-demand to benefit.
 
-**infracost — how it estimates.** `infracost` parses the `terraform
+**infracost: how it estimates.** `infracost` parses the `terraform
 plan -json` output, looks up the AWS pricing API for each resource
 type, multiplies by usage assumptions (730 hours/month, default
 data-transfer assumptions, etc.), and produces a per-resource
-dollar estimate. It is **not exact** — it assumes 730 hours/month
+dollar estimate. It is **not exact**; it assumes 730 hours/month
 (which is right for `t3.medium` always-on; wrong for Karpenter-
 managed nodes that scale to zero overnight). The discipline:
 treat the infracost number as a **plan-time order-of-magnitude
@@ -621,7 +621,7 @@ production answer wires OpenCost to AWS's CUR for exact pricing
 (catalogue prices ignore the discounts from Savings Plans and Reserved
 Instances).
 
-**The 80/20 of cost optimization — the levers in order:**
+**The 80/20 of cost optimization: the levers in order:**
 
 1. **Spot for batch.** Karpenter NodePools with
    `spot` instances, which [AWS prices at up to 90% below
@@ -743,7 +743,7 @@ aws budgets describe-budget --account-id "$(aws sts get-caller-identity --query 
   --budget-name "<BUDGET_NAME>"
 ```
 
-Minimal Terraform skeleton — the `aws_budgets_budget` resource:
+Minimal Terraform skeleton, the `aws_budgets_budget` resource:
 
 ```hcl
 # excerpt of cost-budgets.tf
@@ -815,7 +815,7 @@ all six are yes):
 
    </details>
 
-4. **Hands-on extension — open a PR against the bookstore-platform tree adding a single `aws_nat_gateway` per AZ in three AZs. Check the `make plan-cost` output.**
+4. **Hands-on extension: open a PR against the bookstore-platform tree adding a single `aws_nat_gateway` per AZ in three AZs. Check the `make plan-cost` output.**
    <details><summary>What you should see</summary>
 
    `infracost diff` outputs a per-resource cost change in the PR description: three new NAT gateways at $0.045/hr (about $33/month each), so the summary shows a monthly change of about +$99. If the workflow is wired correctly, the PR comment also shows the percentage change vs current monthly. That visibility is what the chapter calls "the cost change becomes a code-review concern". The reviewer asks "do we need 3 NAT GWs or will 1 + private routes do?" *before* merge.
@@ -856,13 +856,13 @@ all six are yes):
   <https://www.infracost.io/docs/>; the open-source CI cost-diff
   tool, including the `infracost comment github` integration you would
   add to the bookstore-platform CI.
-- **OpenCost docs — Allocation API**
+- **OpenCost docs: Allocation API**
   <https://www.opencost.io/docs/integrations/api>; the
   `aggregate=label:<KEY>` parameter for per-tenant breakdowns.
 - **FinOps Foundation Framework**
   <https://www.finops.org/framework/>; the Inform / Optimize /
   Operate maturity model this chapter and Part 13 ch.10 reference.
-- **Storment & Fuller, *Cloud FinOps* (2nd ed.) — ch.4-6**;
+- **Storment & Fuller, *Cloud FinOps* (2nd ed.), ch.4-6**;
   the showback-vs-chargeback decision frame this chapter borrows.
 - **AWS blog: Cost optimization for Kubernetes on AWS**
   <https://aws.amazon.com/blogs/containers/cost-optimization-for-kubernetes-on-aws/>;

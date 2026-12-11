@@ -1,11 +1,11 @@
-# 13.08 — Real ML loop: training -> registry -> serving -> drift -> retrain
+# 13.08, Real ML loop: training -> registry -> serving -> drift -> retrain
 
 > MLflow tracking + Model Registry; KServe serving with model canary;
 > Alibi-Detect drift; Argo Events drift-triggered retrain. The full
 > MLOps loop, closed.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 12 ch.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) — KServe serving baseline · [Part 12 ch.07](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md) — Argo Workflows + Events the loop closes · [Part 12 ch.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) — MLOps maturity frame
+**Prerequisites:** [Part 12 ch.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md): KServe serving baseline · [Part 12 ch.07](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md): Argo Workflows + Events the loop closes · [Part 12 ch.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md): MLOps maturity frame
 **You'll know after this:** • wire MLflow tracking + Model Registry as the canonical model store · • serve a KServe InferenceService with model canary against the production version · • configure Alibi-Detect (or similar) for input + prediction drift detection · • author Argo Events Sensor that triggers a retrain Workflow on drift · • close the full MLOps loop train → register → serve → monitor → retrain
 
 <!-- tags: bookstore-v2, ml, mlops, kserve, mlflow, argo-workflows -->
@@ -21,8 +21,8 @@ closed Part 12 with the MLOps shape. Each chapter built one **piece**.
 None of them wired the **full loop** with real components.
 
 The v1 Bookstore's "register" step is the X3c-era ConfigMap stamp
-([`bookstore/ml/pipeline/register-cm-template.yaml`](../examples/bookstore/ml/pipeline/register-cm-template.yaml))
-— a small kubectl command that writes the model URI + score + timestamp
+([`bookstore/ml/pipeline/register-cm-template.yaml`](../examples/bookstore/ml/pipeline/register-cm-template.yaml)):
+a small kubectl command that writes the model URI + score + timestamp
 into a `ConfigMap recommender-model-registry-<WORKFLOW>`. It is the
 right teaching artifact (no extra system to install) and the wrong
 production artifact:
@@ -35,23 +35,23 @@ production artifact:
    trained on last Tuesday. Without drift detection, model staleness
    silently degrades predictions.
 3. **No event-driven retraining.** v1's pipeline runs nightly via
-   `CronWorkflow`. Real loops retrain **on signal** — when drift trips
+   `CronWorkflow`. Real loops retrain **on signal**: when drift trips
    a threshold, when a new training-data batch lands, when a feature
    schema changes.
 
 v2 wires the full loop with the production-shape components:
 
-- **MLflow** — the model registry. Stages (None / Staging / Production
+- **MLflow**: the model registry. Stages (None / Staging / Production
   / Archived), aliases (the v2 way: `models:/recommender@production`),
   full run + metric + artifact tracking, OpenAPI surface.
-- **Argo Workflows** — the training engine (Part 12 ch.07 — re-used,
+- **Argo Workflows**: the training engine (Part 12 ch.07: re-used,
   not re-taught).
-- **KServe** — the predictor with traffic split + canary (Part 12
+- **KServe**: the predictor with traffic split + canary (Part 12
   ch.06, re-used; the chapter adds the promote step that writes the
   production artifact path into `storageUri`, and the canary gate).
-- **Alibi-Detect** — the drift detector. Kolmogorov-Smirnov over a
+- **Alibi-Detect**: the drift detector. Kolmogorov-Smirnov over a
   sliding window of predictions.
-- **Argo Events** — the EventSource + Sensor that watches the drift
+- **Argo Events**: the EventSource + Sensor that watches the drift
   topic and triggers retraining.
 
 > **In production:** The full loop matters even if you do not yet have
@@ -102,7 +102,7 @@ typed artifact is queryable.**
   submits the `recommender-train` Workflow again. The loop closes.
 
 The trap to keep in view: **the drift detector can trip on seasonal
-data** that is not really "drift" in the model-quality sense — the
+data** that is not really "drift" in the model-quality sense: the
 distribution legitimately shifts in December (holiday shoppers buy
 different books). Reference window must be **per-season** or per-
 "context"; a single static reference distribution from "the training
@@ -128,7 +128,7 @@ the bucket, and that only the training identity can.
 
 ## Diagrams
 
-### Diagram A — the 5-station loop (Mermaid)
+### Diagram A: the 5-station loop (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -172,7 +172,7 @@ flowchart LR
     sen -.- note
 ```
 
-### Diagram B — Part 12 vs Part 13 contribution (ASCII)
+### Diagram B: Part 12 vs Part 13 contribution (ASCII)
 
 ```text
 STATION       PART 12 TAUGHT                  PART 13.08 ADDS
@@ -473,12 +473,12 @@ The loop closed: prediction -> drift detection -> retrain Workflow.
 
 **MLflow Model Registry API.** Four key endpoints:
 
-- `POST /api/2.0/mlflow/runs/create` — start a run.
-- `POST /api/2.0/mlflow/runs/log-artifact` — upload `model.joblib` to
+- `POST /api/2.0/mlflow/runs/create`: start a run.
+- `POST /api/2.0/mlflow/runs/log-artifact`: upload `model.joblib` to
   S3, link to run.
-- `POST /api/2.0/mlflow/registered-models/create-version` — register
+- `POST /api/2.0/mlflow/registered-models/create-version`: register
   a run's artifact as a new version under the named model.
-- `POST /api/2.0/mlflow/registered-models/alias` — point an alias
+- `POST /api/2.0/mlflow/registered-models/alias`: point an alias
   (`production`, `staging`) at a specific version.
 
 The pre-2.0 API used **stages** (`None`/`Staging`/`Production`/
@@ -494,7 +494,7 @@ not read MLflow aliases. The promote step does that resolution (Station
 
 **Canary at the InferenceService level.** KServe's
 `canaryTrafficPercent: 10` field is meaningful **only on subsequent
-rolls** — changing the `storageUri` after the first apply. On first
+rolls**: changing the `storageUri` after the first apply. On first
 apply the InferenceService has a single revision and serves 100 % of
 traffic from it; the canary field is read when the next storageUri
 update lands. The flow: after the first deploy, change the
@@ -505,13 +505,13 @@ Revisions (each a Deployment under the hood). A promote operation
 writes the new artifact path into `storageUri`; KServe rolls out a new
 revision for it. Moving the MLflow alias alone changes nothing in serving.
 
-**Alibi-Detect — the KS test.** Kolmogorov-Smirnov is a non-parametric
+**Alibi-Detect: the KS test.** Kolmogorov-Smirnov is a non-parametric
 two-sample test: given two empirical distributions (reference window
 + current window), it computes a statistic `D = sup |F_ref(x) -
 F_cur(x)|` (the maximum distance between the empirical CDFs).
 Under the null hypothesis (same distribution), `D * sqrt(n)` follows
 a known distribution; a p-value < 0.05 rejects the null (drift
-detected). KSDrift is univariate — applied per feature. For
+detected). KSDrift is univariate, applied per feature. For
 multivariate drift, **MMDDrift** (Maximum Mean Discrepancy) is the
 standard alternative; the chapter walks both.
 
@@ -519,12 +519,12 @@ standard alternative; the chapter walks both.
 Pod that subscribes to Kafka (or HTTP webhook, or SQS, or...) and
 republishes events on Argo Events's internal NATS bus. The `Sensor`
 is a Pod that subscribes to that bus, filters events by
-`dependencies[].filters`, and on a match issues a trigger — in our
+`dependencies[].filters`, and on a match issues a trigger: in our
 case, a Kubernetes `Workflow` resource via the `argoWorkflow`
 trigger type. The end-to-end latency is sub-second; the loop closes
 within seconds of drift detection.
 
-**Promotion gates — the GitHub-PR-as-approval pattern.** Production
+**Promotion gates: the GitHub-PR-as-approval pattern.** Production
 promotion is intentionally a human gate. Three patterns:
 
 1. **Manual `kubectl`**: an engineer runs the `mlflow alias` API call
@@ -544,30 +544,30 @@ pattern 2 replaces. Pattern 3 is not wired to model promotion in ch.13.11.
 
 ## Production notes
 
-> **In production:** **Model promotion gates — don't auto-promote.**
+> **In production:** **Model promotion gates: don't auto-promote.**
 > The training Workflow only promotes to **Staging**. Production
 > promotion is the human gate. The cost of auto-promotion is the day
 > the new model is worse than the old one and there is no one to say
 > stop. The cost of a human gate is hours of latency between "the
 > model is ready" and "it is serving"; budget for it.
 
-> **In production:** **Shadow vs canary vs A/B — when which.** KServe
+> **In production:** **Shadow vs canary vs A/B: when which.** KServe
 > supports both shadow (mirror traffic to a candidate without using
 > the response) and canary (split a percentage of traffic to the
-> candidate and use the response). Shadow is non-blocking — perfect
+> candidate and use the response). Shadow is non-blocking: perfect
 > for "is the new model materially different from the old?" Canary
-> is blocking — perfect for "is the new model better?" A/B is
-> canary with random user assignment + a metric over a long window
-> — the right shape for "is the new model worth the risk of a 1 %
+> is blocking: perfect for "is the new model better?" A/B is
+> canary with random user assignment + a metric over a long window:
+> the right shape for "is the new model worth the risk of a 1 %
 > regression?" The chapter sketches all three; production uses
 > shadow for model-quality safety and canary for the real promote.
 
 > **In production:** **The "drift detector triggered retrain but the
 > new data is just seasonal" footgun.** This is the most common
 > retrain-loop runaway. Three mitigations: (1) **seasonal reference
-> windows** — store a reference distribution per month or per
+> windows**: store a reference distribution per month or per
 > business-event-context; the drift test compares against the
-> matching context window. (2) **Rate-limit the retrain** — the
+> matching context window. (2) **Rate-limit the retrain**: the
 > Sensor's trigger allows one Workflow an hour (`rateLimit`). (3)
 > **Two-stage drift**: only retrain when KS drift persists for more
 > than 24 hours, not on a single window. The chapter's Sensor ships
@@ -582,7 +582,7 @@ pattern 2 replaces. Pattern 3 is not wired to model promotion in ch.13.11.
 > separate `previous` alias the promote Workflow maintains). Drill
 > this in staging; the rollback runbook lives in ch.13.12.
 
-> **In production:** **MLflow HA — the artifact store is S3, the
+> **In production:** **MLflow HA: the artifact store is S3, the
 > tracking store is a real DB.** MLflow's default (SQLite in a
 > volume) is a kind-runnable shortcut. Production wires
 > `backendStore` to the CNPG cluster + `artifactRoot` to a per-region
@@ -593,7 +593,7 @@ pattern 2 replaces. Pattern 3 is not wired to model promotion in ch.13.11.
 > follows CNPG replication.
 
 > **In production:** **Reference window staleness.** The reference
-> window is "what the model thinks the world looks like" — usually
+> window is "what the model thinks the world looks like": usually
 > the training data's feature distribution. After 6 months it is
 > stale; the production distribution has legitimately moved and the
 > drift test fires constantly. Solution: re-snapshot the reference
@@ -656,21 +656,21 @@ Checklist (the ML loop closed when all seven are yes):
 1. **What does "drift detection" actually detect, and what does it not?**
    <details><summary>Show answer</summary>
 
-   It detects statistical change in the *input distribution* (data drift) or the *prediction distribution* (concept drift / output drift) compared to a reference window — e.g. KS test on numeric features, chi-squared on categorical, MMD/MMD-bootstrap for high-dimensional. It does **not** detect: degraded prediction *quality* (you need ground truth labels for that, which arrive late), business-metric regression (accept rate drop), or model bugs (NaN outputs). Drift is an *early warning* that the world has changed under the model; you still need labels eventually to confirm quality. The trigger pattern: drift detected → run retrain pipeline → eval against held-out labelled set → promote if better.
+   It detects statistical change in the *input distribution* (data drift) or the *prediction distribution* (concept drift / output drift) compared to a reference window: e.g. KS test on numeric features, chi-squared on categorical, MMD/MMD-bootstrap for high-dimensional. It does **not** detect: degraded prediction *quality* (you need ground truth labels for that, which arrive late), business-metric regression (accept rate drop), or model bugs (NaN outputs). Drift is an *early warning* that the world has changed under the model; you still need labels eventually to confirm quality. The trigger pattern: drift detected → run retrain pipeline → eval against held-out labelled set → promote if better.
 
    </details>
 
 2. **Your recommender's drift detector fires every 4 hours, but the retrain job takes 6 hours. What goes wrong and how do you fix the loop?**
    <details><summary>Show answer</summary>
 
-   You build a queue of un-acted drift events. Worse, retrains kick off while previous ones are running, GPU contention, MLflow writes collide. Fix: (a) **debounce** — Argo Events Sensor with a deduplication window (e.g. ignore drift events while a retrain is in flight). (b) **prioritize** — drift detector emits severity; minor drift waits, major drift fires immediately. (c) **shorten the retrain** — fewer epochs on the drifted slice (online/incremental learning), or fine-tune from the last production checkpoint instead of training from scratch. (d) **uncouple detection from retrain** — drift dashboard for humans to read, automated retrain only if severity > threshold AND no retrain in last 24h. The loop's *period* and *latency* both matter; design them with the same care as a control system.
+   You build a queue of un-acted drift events. Worse, retrains kick off while previous ones are running, GPU contention, MLflow writes collide. Fix: (a) **debounce**: Argo Events Sensor with a deduplication window (e.g. ignore drift events while a retrain is in flight). (b) **prioritize**: drift detector emits severity; minor drift waits, major drift fires immediately. (c) **shorten the retrain**: fewer epochs on the drifted slice (online/incremental learning), or fine-tune from the last production checkpoint instead of training from scratch. (d) **uncouple detection from retrain**: drift dashboard for humans to read, automated retrain only if severity > threshold AND no retrain in last 24h. The loop's *period* and *latency* both matter; design them with the same care as a control system.
 
    </details>
 
 3. **You promote a new recommender model v2 to KServe with `canaryTrafficPercent: 5`. Latency p99 jumps from 80ms to 400ms on v2. What do you check and what do you do?**
    <details><summary>Show answer</summary>
 
-   (1) **Inference latency split** — Prometheus `kserve_request_duration_seconds{model="recommender",revision="v2"}` — is v2's predictor itself slow, or is the transformer/explainer the culprit? (2) **Model size** — v2 may be 3x larger; check `storageUri` and the predictor's memory usage. Cold start with a big model takes longer; first requests are slow. (3) **Hardware mismatch** — v2 needs more memory and is OOM-killed-then-restarted, looking like high latency. (4) **Roll back** — set `canaryTrafficPercent: 0`, traffic returns to v1, file a quality bug. The AnalysisTemplate gate should have caught this; if it didn't, tighten the gate's thresholds. The promotion path is reversible by design.
+   (1) **Inference latency split**: Prometheus `kserve_request_duration_seconds{model="recommender",revision="v2"}`: is v2's predictor itself slow, or is the transformer/explainer the culprit? (2) **Model size**: v2 may be 3x larger; check `storageUri` and the predictor's memory usage. Cold start with a big model takes longer; first requests are slow. (3) **Hardware mismatch**: v2 needs more memory and is OOM-killed-then-restarted, looking like high latency. (4) **Roll back**: set `canaryTrafficPercent: 0`, traffic returns to v1, file a quality bug. The AnalysisTemplate gate should have caught this; if it didn't, tighten the gate's thresholds. The promotion path is reversible by design.
 
    </details>
 
@@ -684,7 +684,7 @@ Checklist (the ML loop closed when all seven are yes):
 5. **Hands-on: simulate drift by injecting biased features into the production traffic for 1 hour. Watch the alibi-detect Pod. What latency does it have, and what does it surface?**
    <details><summary>What you should see</summary>
 
-   alibi-detect computes a drift score per window (sliding window of N requests). After ~the window length, the score crosses threshold and the detector emits an event (Prometheus metric `alibi_drift_score`, a Kubernetes Event, or a webhook). Detection latency depends on (a) window size — too small = noisy false positives, too large = slow detection, (b) detector algorithm — KS is fast, MMD bootstrap is slow, (c) feature dimensionality. Typical: 5-30 min detection latency for moderate drift. The metric appears on the recommender dashboard; the Sensor triggers a retrain Workflow; the loop closes within hours, not days.
+   alibi-detect computes a drift score per window (sliding window of N requests). After ~the window length, the score crosses threshold and the detector emits an event (Prometheus metric `alibi_drift_score`, a Kubernetes Event, or a webhook). Detection latency depends on (a) window size: too small = noisy false positives, too large = slow detection, (b) detector algorithm: KS is fast, MMD bootstrap is slow, (c) feature dimensionality. Typical: 5-30 min detection latency for moderate drift. The metric appears on the recommender dashboard; the Sensor triggers a retrain Workflow; the loop closes within hours, not days.
 
    </details>
 
@@ -718,10 +718,10 @@ Checklist (the ML loop closed when all seven are yes):
 - **Argo Events docs**
   <https://argoproj.github.io/argo-events/>; the EventSource +
   Sensor reference.
-- **Google Cloud — MLOps: continuous delivery and automation
+- **Google Cloud, MLOps: continuous delivery and automation
   pipelines in machine learning**
   <https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning>;
   the canonical "MLOps levels 0/1/2" framing.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Periodic Job*
-  (ch.7)** — the scheduled-trigger -> event-driven-trigger shift
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Periodic Job*
+  (ch.7)**: the scheduled-trigger -> event-driven-trigger shift
   this chapter completes.

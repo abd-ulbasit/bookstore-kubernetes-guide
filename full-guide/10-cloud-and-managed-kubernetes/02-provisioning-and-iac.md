@@ -1,4 +1,4 @@
-# 02 — Provisioning and infrastructure-as-code
+# 02: Provisioning and infrastructure-as-code
 
 > Standing the *same* managed cluster up three ways and choosing between them:
 > the provider CLIs (**`eksctl`** cluster+managed-nodegroup YAML,
@@ -8,11 +8,11 @@
 > a **management** cluster reconciling **workload** clusters via
 > infrastructure providers, `clusterctl`); managed **node groups/pools** and
 > their autoscaling-group wiring, **surge/rolling node upgrades**, reproducible
-> **cluster IaC + GitOps-for-clusters**, and **teardown / cost hygiene** — then
+> **cluster IaC + GitOps-for-clusters**, and **teardown / cost hygiene**: then
 > deploying the unchanged Bookstore onto the cluster you provisioned.
 
 **Estimated time:** ~45 min read · ~120 min hands-on
-**Prerequisites:** [Part 10 ch.01](01-managed-kubernetes-model.md) — managed-cluster model this chapter provisions · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) — GitOps pattern extended here to clusters themselves
+**Prerequisites:** [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster model this chapter provisions · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): GitOps pattern extended here to clusters themselves
 **You'll know after this:** • choose between provider CLIs, Terraform, and Cluster API for a given scenario · • author a Terraform module that creates an EKS/GKE/AKS cluster + node pool with remote state · • configure managed node-group rolling upgrades safely · • model "clusters as Kubernetes objects" via Cluster API + clusterctl · • tear down a cloud cluster cleanly and confirm nothing is left billing
 
 <!-- tags: cloud, terraform, gitops, day-2, eks, aks -->
@@ -22,7 +22,7 @@
 [ch.01](01-managed-kubernetes-model.md) drew the boundary: the provider runs
 the control plane, **you own the cluster's existence and its nodes**. "Owning
 its existence" raises the question every prior chapter dodged by saying *"a
-cluster exists"* — **where did it come from, and can you make an identical one
+cluster exists"*: **where did it come from, and can you make an identical one
 on demand?** On kind that was `kind create cluster`. On a cloud it is an
 infrastructure decision with real failure modes:
 
@@ -31,7 +31,7 @@ infrastructure decision with real failure modes:
    drifted from it within a week; "rebuild it in another region for DR" has no
    answer. A cluster you cannot recreate from source is the same anti-pattern
    as the [Part 07 ch.01](../07-delivery/01-packaging-helm.md) "templating with
-   `sed`" pile — unversioned, undocumented, un-reviewable infrastructure.
+   `sed`" pile: unversioned, undocumented, un-reviewable infrastructure.
 2. **The orphaned bill.** A test cluster, its three node groups, two load
    balancers, and a fistful of EBS volumes outlive the experiment because
    teardown was manual and partial. Cloud Kubernetes makes *creating* spend
@@ -64,23 +64,23 @@ reference is *Production Kubernetes* (Deployment Models).
 node pools", and you choose the renderer on the same axes you chose Helm vs
 Kustomize: speed, reproducibility, multi-cloud, and day-2.**
 
-- **Provider CLI (`eksctl` / `gcloud` / `az`)** — the *imperative-with-a-config-file*
+- **Provider CLI (`eksctl` / `gcloud` / `az`)**: the *imperative-with-a-config-file*
   option. Fastest to a cluster, provider-native, a single tool. `eksctl`
   uniquely takes a **declarative cluster YAML** (`ClusterConfig`) so it is
   semi-IaC; `gcloud`/`az` are flag-driven commands (wrap them in scripts for
   repeatability). Best for: a quick cluster, a single cloud, learning.
-- **Terraform** — the *declarative, multi-cloud, stateful* option. HCL
+- **Terraform**: the *declarative, multi-cloud, stateful* option. HCL
   describes the cluster + node pool(s) + VPC + IAM as resources; `terraform
   plan` diffs desired-vs-real; `apply` converges; **state** (in a remote
-  backend — S3+DynamoDB / GCS / Azure Blob) is the source of truth; `destroy`
+  backend: S3+DynamoDB / GCS / Azure Blob) is the source of truth; `destroy`
   is exact teardown. **Modules** package a cluster definition for reuse across
   envs/regions. Best for: production, fleets, the same workflow across clouds.
-- **Cluster API (CAPI)** — the *Kubernetes-native, reflexive* option. A
+- **Cluster API (CAPI)**: the *Kubernetes-native, reflexive* option. A
   **management cluster** runs controllers that reconcile `Cluster` /
   `MachineDeployment` / `KubeadmControlPlane`-style CRDs into real **workload
   clusters** on an **infrastructure provider** (CAPA for AWS, CAPG for GCP,
   CAPZ for Azure). A cluster becomes *a declarative object you `kubectl
-  apply`* — and an upgrade is a field change (the
+  apply`*, and an upgrade is a field change (the
   [Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md) idea, made
   literal). Best for: many clusters managed *as Kubernetes*, GitOps-for-clusters.
 
@@ -93,7 +93,7 @@ it, do not.
 The trap: **a node pool is an autoscaling group of *your* VMs.** "Managed node
 group" still means EC2/Compute/VMSS instances on your bill, in an
 autoscaling group the **cluster autoscaler** ([ch.06](06-node-autoscaling-cost-multicloud.md))
-can grow/shrink — provisioning it correctly (size, AZ spread, surge settings)
+can grow/shrink, provisioning it correctly (size, AZ spread, surge settings)
 is your job, not the provider's.
 
 ## Threats and controls
@@ -111,7 +111,7 @@ the endpoint private and does not restate that chapter.
 
 ## Diagrams
 
-### Diagram A — IaC source → tool → provider API → cluster + node pools (Mermaid)
+### Diagram A: IaC source → tool → provider API → cluster + node pools (Mermaid)
 
 Three renderers, one outcome. The provider always builds the control plane;
 the node pools are the autoscaling-group VMs you own.
@@ -144,7 +144,7 @@ flowchart TB
     np2 --> app
 ```
 
-### Diagram B — provisioning-tool trade-off (ASCII)
+### Diagram B: provisioning-tool trade-off (ASCII)
 
 ```
  SAME CLUSTER, THREE RENDERERS — pick on speed/repro/multi-cloud/day-2 ──────
@@ -203,7 +203,7 @@ part checked locally.
 
 ### 1. Provision the same cluster via the provider CLI
 
-**AWS — `eksctl` with a declarative `ClusterConfig`** (this is semi-IaC: a
+**AWS: `eksctl` with a declarative `ClusterConfig`** (this is semi-IaC: a
 versionable YAML, not a pile of flags). Save as `cluster-eks.yaml`:
 
 ```yaml
@@ -546,7 +546,7 @@ clusterctl get kubeconfig bookstore > bookstore.kubeconfig
 A `Cluster` + `MachineDeployment` + a control-plane object are now Kubernetes
 resources; **GitOps-for-clusters** is then Argo CD/Flux
 ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)) watching a repo of these
-CRDs — the cluster fleet reconciled exactly as the Bookstore is.
+CRDs: the cluster fleet reconciled exactly as the Bookstore is.
 
 ### 4. Deploy the unchanged Bookstore onto the provisioned cluster
 
@@ -598,7 +598,7 @@ kubectl get pods -n bookstore -w
 > it to a shared lab cluster. Rehearse the apply on a local kind cluster. The
 > manifests are identical on the managed cluster, and that is the deliverable.
 
-### 5. Teardown and cost hygiene (the step people skip — and regret)
+### 5. Teardown and cost hygiene (the step people skip, and regret)
 
 A cloud cluster bills from minute one. Tear it down by the **same code path**
 that created it:
@@ -638,7 +638,7 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
   `withOIDC`). `gcloud`/`az` call the GKE/AKS APIs directly, with ARM
   underneath AKS. The control plane is created in the provider's
   account ([ch.01](01-managed-kubernetes-model.md)); what `eksctl` *manages
-  for you* is the **node-group autoscaling group + IAM + VPC** — i.e. the
+  for you* is the **node-group autoscaling group + IAM + VPC**, i.e. the
   "your side of the boundary" plumbing.
 - **A managed node group *is* an autoscaling group.** Provider-side, a managed
   node group = an ASG/MIG/VMSS with a launch template (AMI/image, instance
@@ -646,7 +646,7 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
   The **cluster autoscaler** ([ch.06](06-node-autoscaling-cost-multicloud.md))
   changes *desired* within min/max when Pods are unschedulable; the provider
   health-replaces failed instances. "Managed" means the provider keeps the
-  kubelet/bootstrap correct and offers a one-click AMI/version bump — **the
+  kubelet/bootstrap correct and offers a one-click AMI/version bump; **the
   VMs and their cost are still yours** ([ch.01](01-managed-kubernetes-model.md)
   boundary).
 - **Surge / rolling node upgrades.** Bumping a node group's version does **not**
@@ -661,7 +661,7 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
   phases](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html),
   checked 2026-10-31). This is the [Part 08
   ch.01](../08-day-2-operations/01-cluster-lifecycle.md) "drain → upgrade
-  kubelet → uncordon" loop, automated by the provider — which is why the
+  kubelet → uncordon" loop, automated by the provider, which is why the
   Bookstore's `84-pdb.yaml` is what keeps it available *through* a cluster
   upgrade on cloud, not just on paper.
 - **Terraform state is the source of truth, and it must be remote + locked.**
@@ -679,18 +679,18 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
   [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) operator
   idea pointed at infrastructure. A **management cluster** runs the **core**
   controllers (`Cluster`, `Machine`, `MachineDeployment`, `MachineSet`), a
-  **bootstrap** provider (Kubeadm — generates node bootstrap data), a
-  **control-plane** provider (`KubeadmControlPlane` — manages the CP machines),
-  and an **infrastructure** provider (CAPA/CAPG/CAPZ — creates the cloud VMs/
+  **bootstrap** provider (Kubeadm: generates node bootstrap data), a
+  **control-plane** provider (`KubeadmControlPlane`: manages the CP machines),
+  and an **infrastructure** provider (CAPA/CAPG/CAPZ: creates the cloud VMs/
   network). You `kubectl apply` a `Cluster` + `MachineDeployment`; the
   controllers reconcile it into a real **workload cluster**. An upgrade is a
   declarative field change (`version:` on the control-plane object, then the
   `MachineDeployment`) and the controllers perform the rolling
-  control-plane-then-nodes replacement — the [Part 08
+  control-plane-then-nodes replacement: the [Part 08
   ch.01](../08-day-2-operations/01-cluster-lifecycle.md) sequence, expressed as
   the [Part 00 ch.06](../00-foundations/06-declarative-api-model.md) declarative
   model. Note: CAPI manages *self-managed-style* clusters (it runs the
-  Kubeadm control plane on your VMs) — distinct from a *provider-managed*
+  Kubeadm control plane on your VMs), distinct from a *provider-managed*
   control plane (EKS/GKE/AKS); some infrastructure providers also offer a
   provider-managed control-plane mode. Check the provider's docs before you
   rely on one.
@@ -698,17 +698,17 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
   `eksctl` config) is *just versioned text*, the [Part 07
   ch.04](../07-delivery/04-gitops-argocd.md) reconcile loop applies one level
   down: Argo CD/Flux (or Terraform Cloud / Atlantis for HCL) watches a repo of
-  cluster definitions and reconciles the **fleet** — clusters created,
+  cluster definitions and reconciles the **fleet**: clusters created,
   upgraded, and torn down by Git history, exactly as the Bookstore is. This is
   the cluster-level form of the guide's recurring control-loop theme.
 
 ## Production notes
 
-> **In production: never click-ops a production cluster — it must be
+> **In production: never click-ops a production cluster; it must be
 > reproducible from versioned source.** Use `eksctl` *config files* (not bare
 > flags), Terraform HCL, or CAPI CRDs, all in Git and code-reviewed like any
 > change. The test is brutal and concrete: *"recreate this exact cluster in
-> another region for DR"* must be a command, not an archaeology project — the
+> another region for DR"* must be a command, not an archaeology project; the
 > same standard [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)
 > sets for the app.
 
@@ -727,17 +727,17 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 > always-available*
 > replacement that respects the Bookstore's `84-pdb.yaml`
 > ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md));
-> separate pools by workload class (stateless/spot vs the data tier) — the
+> separate pools by workload class (stateless/spot vs the data tier); the
 > sizing/spot detail is [ch.06](06-node-autoscaling-cost-multicloud.md).
 
-> **In production: pin every version — tool, provider, module, and Kubernetes.**
+> **In production: pin every version: tool, provider, module, and Kubernetes.**
 > Pin the Terraform/`eksctl`/`clusterctl` binary, the provider/module versions
 > (a floating `terraform-aws-modules/eks` can change cluster shape on the next
 > `apply`), and the cluster's Kubernetes minor within the
 > [ch.01](01-managed-kubernetes-model.md) supported window. Unpinned IaC is the
 > infra-layer version of the `:latest` image anti-pattern (Part 05 ch.03).
 
-> **In production: teardown is part of the lifecycle — automate cost hygiene.**
+> **In production: teardown is part of the lifecycle; automate cost hygiene.**
 > Tear down by the same code path (`terraform destroy` / `eksctl delete` /
 > `kubectl delete cluster`), then **sweep the orphans IaC does not own**:
 > `LoadBalancer` Services leak cloud LBs+IPs if the cluster is deleted before
@@ -745,13 +745,13 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 > `Retain`-policy PVs leave disks ([ch.05](05-cloud-storage-and-data.md)),
 > plus snapshots/NAT/EIPs. Tag everything with an owner/TTL and run a
 > cost-anomaly alert ([ch.06](06-node-autoscaling-cost-multicloud.md) / [Part 06
-> ch.06](../06-production-readiness/06-capacity-and-cost.md)) — an orphaned
+> ch.06](../06-production-readiness/06-capacity-and-cost.md)): an orphaned
 > cluster is a silent recurring bill.
 
 > **In production: GitOps the clusters, not just the apps.** Manage the cluster
 > fleet (CAPI CRDs / Terraform) through the same reconcile loop as the
 > Bookstore ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)) so cluster
-> creation/upgrade/teardown is auditable Git history with review and rollback —
+> creation/upgrade/teardown is auditable Git history with review and rollback:
 > the cluster-level form of the guide's control-loop theme.
 
 ## Quick Reference
@@ -841,7 +841,7 @@ Checklist:
 - [ ] **Teardown by the same code path** + an orphan sweep (LBs/disks/
       snapshots/EIPs); resources tagged owner/TTL; cost-anomaly alert on
 - [ ] The **Bookstore manifests are unchanged** on the provisioned cluster
-      (only GA APIs — [Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md))
+      (only GA APIs: [Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md))
 
 ## Test your understanding
 
@@ -850,14 +850,14 @@ Checklist:
 1. **When would you choose Cluster API over Terraform for cluster provisioning?**
    <details><summary>Show answer</summary>
 
-   When the number of clusters you operate makes a "cluster as a Kubernetes object reconciled by a controller" model cheaper than running `terraform apply` per cluster. CAPI shines for fleet scenarios — a management cluster that reconciles N workload clusters across providers, GitOps-driven cluster lifecycles, ephemeral CI clusters — because creating a new cluster is just creating a `Cluster` resource. Terraform shines for low-cluster-count, day-1 provisioning where you also need to manage the surrounding VPC/IAM/DNS in the same plan. See [Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) for the fleet case.
+   When the number of clusters you operate makes a "cluster as a Kubernetes object reconciled by a controller" model cheaper than running `terraform apply` per cluster. CAPI shines for fleet scenarios: a management cluster that reconciles N workload clusters across providers, GitOps-driven cluster lifecycles, ephemeral CI clusters, because creating a new cluster is just creating a `Cluster` resource. Terraform shines for low-cluster-count, day-1 provisioning where you also need to manage the surrounding VPC/IAM/DNS in the same plan. See [Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) for the fleet case.
 
    </details>
 
 2. **`terraform apply` succeeded, but a teammate created a node group via the console afterwards. Now `terraform plan` shows that node group as "to be deleted." What happened and what do you do?**
    <details><summary>Show answer</summary>
 
-   Drift — the console change is real on the cloud side but absent from Terraform state, so the next plan reconciles toward the desired state declared in HCL by deleting the un-declared node group. Options: (a) `terraform import` the node group into state, then add the matching `resource` block in HCL; (b) delete the console-created node group and recreate it via HCL; (c) treat the console action as the incident — write it up, lock the cloud account to "Terraform only" with an IAM policy, and add a drift-detection job. (a) preserves the workloads, (c) prevents the next incident.
+   Drift: the console change is real on the cloud side but absent from Terraform state, so the next plan reconciles toward the desired state declared in HCL by deleting the un-declared node group. Options: (a) `terraform import` the node group into state, then add the matching `resource` block in HCL; (b) delete the console-created node group and recreate it via HCL; (c) treat the console action as the incident: write it up, lock the cloud account to "Terraform only" with an IAM policy, and add a drift-detection job. (a) preserves the workloads, (c) prevents the next incident.
 
    </details>
 
@@ -871,7 +871,7 @@ Checklist:
 4. **A managed node group upgrade with `maxUnavailablePercentage: 33` is stuck: a replacement node never goes Ready, and an old node cannot be drained. What three things do you check?**
    <details><summary>Show answer</summary>
 
-   First, the new node's bootstrap logs — `aws ec2 get-console-output` or the equivalent — is the image pulling, is the kubelet starting, is the node joining? Second, a PDB on the old node's Pods that blocks the drain. The Bookstore's catalog PDB sets `minAvailable: 2`, so with only two ready replicas no eviction is allowed. Third, a stuck PreStop or terminationGracePeriodSeconds set too high causing eviction timeouts. The pattern is "new node won't come up" XOR "old node won't go down" — instrument both sides.
+   First, the new node's bootstrap logs, `aws ec2 get-console-output` or the equivalent, is the image pulling, is the kubelet starting, is the node joining? Second, a PDB on the old node's Pods that blocks the drain. The Bookstore's catalog PDB sets `minAvailable: 2`, so with only two ready replicas no eviction is allowed. Third, a stuck PreStop or terminationGracePeriodSeconds set too high causing eviction timeouts. The pattern is "new node won't come up" XOR "old node won't go down": instrument both sides.
 
    </details>
 
@@ -903,10 +903,10 @@ Cited upstream, checked 2026-10-31:
 
 Background:
 
-- **Rosso et al., _Production Kubernetes_, ch.2 — Deployment Models**
+- **Rosso et al., _Production Kubernetes_, ch.2: Deployment Models**
   (provisioning a production cluster, the operational trade-offs of CLI vs IaC
   vs Cluster API, and reproducibility as a production requirement).
-- **Lukša, _Kubernetes in Action_ 2e, ch.3** (how a cluster is composed — the
+- **Lukša, _Kubernetes in Action_ 2e, ch.3** (how a cluster is composed: the
   structural basis for what these tools are actually creating).
 - Official: `eksctl` <https://eksctl.io/>, GKE zonal cluster creation (a
   zonal example, unlike the regional steps above; checked 2026-11-04)

@@ -1,4 +1,4 @@
-# On-call handoff — Week of YYYY-MM-DD
+# On-call handoff: Week of YYYY-MM-DD
 
 > The weekly Monday-10:00-UTC handoff document. The outgoing primary
 > hands the page to the incoming primary using this template; the
@@ -27,10 +27,10 @@ with the full operational context, not a blank slate.
 
 | Sev | Count this week | Count last week | Notes                          |
 |-----|----------------|-----------------|--------------------------------|
-| P0  | 0              | 1               | (none this week — celebrate!)   |
+| P0  | 0              | 1               | (none this week, celebrate!)   |
 | P1  | 2              | 3               | both acked within SLA          |
 | P2  | 4              | 5               | one was a known-flapping alert |
-| P3  | 11             | 14              | trending down — alert hygiene working |
+| P3  | 11             | 14              | trending down: alert hygiene working |
 
 Total pages: 17 (last week: 23). The trend is healthy if the count
 is dropping; flag if rising. **Target: < 2 P0+P1 / shift.** If
@@ -109,7 +109,7 @@ confused by them showing in Grafana.
 Alerts that have a habit of flapping this week. The incoming on-call
 should NOT panic if these fire briefly:
 
-- `BookstoreNodeMemoryPressure` on the karpenter-payments-arm pool —
+- `BookstoreNodeMemoryPressure` on the karpenter-payments-arm pool:
   flaps during the marketing-email send (15:00 UTC daily); known
   pattern; action item to tune the threshold (PLAT-1342) is in progress.
 
@@ -140,9 +140,9 @@ Examples:
 
 - "Bob is on PTO Wed-Thu; if you need a payments expert, ping Eve."
 - "The `team-payments` Slack channel has been busy with the Q2 OKR
-  planning — pages will be answered, but ambient activity is high."
+  planning: pages will be answered, but ambient activity is high."
 - "If `BookstoreCheckoutErrorRateHigh` fires this week, suspect the
-  Stripe API key rotation first — it's the highest-risk change."
+  Stripe API key rotation first; it's the highest-risk change."
 
 ## Acknowledgment
 
@@ -162,15 +162,15 @@ above by:
 
 ## The handoff meeting agenda (Monday 10:00 UTC, 30 min)
 
-1. **Open incidents** (5 min) — outgoing walks the incoming through.
-2. **Recent postmortems** (5 min) — outgoing flags the top 1-2.
-3. **Planned changes** (5 min) — outgoing names the high-risk ones.
-4. **Open alerts + flapping alerts** (5 min) — outgoing names known.
-5. **Q&A** (5 min) — incoming asks.
-6. **Test page** (5 min) — incoming acks a test page from PagerDuty;
+1. **Open incidents** (5 min): outgoing walks the incoming through.
+2. **Recent postmortems** (5 min): outgoing flags the top 1-2.
+3. **Planned changes** (5 min): outgoing names the high-risk ones.
+4. **Open alerts + flapping alerts** (5 min): outgoing names known.
+5. **Q&A** (5 min): incoming asks.
+6. **Test page** (5 min): incoming acks a test page from PagerDuty;
    confirms the rotation switch in PagerDuty's UI.
 
-If the meeting runs short, that's a good sign — it means the doc
+If the meeting runs short, that's a good sign: it means the doc
 above is sufficient. If it runs long, ask "what's missing from the
 doc?" and update the template.
 
@@ -188,5 +188,5 @@ The defence is THIS doc + the Monday sync. Without both, the on-call
 rotation has 52 weekly fresh starts instead of one continuous
 operational discipline.
 
-See chapter 15.10 — Incident response & on-call — for the broader
+See chapter 15.10 (Incident response & on-call) for the broader
 operational rhythm this fits into.

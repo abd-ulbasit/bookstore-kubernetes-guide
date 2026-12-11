@@ -1,4 +1,4 @@
-# 02 — Secrets
+# 02: Secrets
 
 > A Secret holds the sensitive part of your configuration, and by default it
 > is encoded, not encrypted. This chapter decodes one on the cluster to show

@@ -1,4 +1,4 @@
-# The Bookstore Guide — Kubernetes from Zero to Production
+# The Bookstore Guide: Kubernetes from Zero to Production
 
 [![docs](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/workflows/docs.yml)
 [![example-trees-check](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/workflows/example-trees-check.yml/badge.svg?branch=main&event=schedule)](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/workflows/example-trees-check.yml)
@@ -13,7 +13,7 @@
 A standalone, hands-on Kubernetes learning guide that takes you from container
 fundamentals to running multi-region production platforms across
 **17 Parts / 142 chapters**, all anchored on one evolving microservices
-application — *Bookstore*. Concepts compound instead of resetting per topic:
+application, *Bookstore*. Concepts compound instead of resetting per topic:
 every chapter's hands-on section advances the *same* app.
 
 This README is for anyone who lands on the repo on GitHub. The reading
@@ -63,7 +63,7 @@ cluster. Their pages say what has been run so far.
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/abd-ulbasit/bookstore-kubernetes-guide?devcontainer_path=.devcontainer%2Fdevcontainer.json)
 
 Clicking the badge spins up a browser-based dev environment with everything
-the guide uses pinned to the versions the chapters cite — `kubectl 1.37.2`,
+the guide uses pinned to the versions the chapters cite: `kubectl 1.37.2`,
 `helm 3.22.1`, `terraform 1.14.8`, `kind 0.33.0`, `k3d 5.9.0`, `go 1.26.12`,
 `python 3.12`, `aws-cli`, plus the MkDocs Material toolchain. About 90 seconds
 from click to a shell where `kind create cluster` and `helm install bookstore`
@@ -78,12 +78,12 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 | `full-guide/appendix/` | A–F: glossary, cheat sheets, reading paths, **concept map + tag index** |
 | `full-guide/16-gke-in-production-a-to-z/`, `full-guide/17-ml-platform-on-gke/` | Outlines for the GKE Parts, with no chapters yet. Their labs wait |
 | `full-guide/examples/security-lab/` | The lab scripts and the captured transcripts (`evidence/`) that the chapters quote and CI checks |
-| `full-guide/examples/bookstore/` | Canonical example tree — runs on **kind** locally, no cloud needed (Parts 02–08) |
-| `full-guide/examples/bookstore-platform/` | Platform v2 — multi-tenant, GitOps, Keycloak + IRSA + Istio (Parts 12–13) |
-| `full-guide/examples/bookstore-platform/terraform/` | EKS infrastructure as Terraform — **live-smoke-tested** on AWS EKS 1.35 in `ap-south-1` on 2026-05-20; now defaults to EKS 1.37 with Karpenter 1.15.1, smoke test not yet re-run (Part 14) |
+| `full-guide/examples/bookstore/` | Canonical example tree: runs on **kind** locally, no cloud needed (Parts 02–08) |
+| `full-guide/examples/bookstore-platform/` | Platform v2: multi-tenant, GitOps, Keycloak + IRSA + Istio (Parts 12–13) |
+| `full-guide/examples/bookstore-platform/terraform/` | EKS infrastructure as Terraform: **live-smoke-tested** on AWS EKS 1.35 in `ap-south-1` on 2026-05-20; now defaults to EKS 1.37 with Karpenter 1.15.1, smoke test not yet re-run (Part 14) |
 | `full-guide/examples/bookstore-platform/terraform-account-baseline/` | AWS-account-wide guardrails (CloudTrail, Security Hub, GuardDuty, IAM Access Analyzer) |
-| [`docs/adr/`](docs/adr/) | Architecture Decision Records — the load-bearing technical decisions, why they were made, and the trade-offs |
-| [`docs/lessons-from-smoke-test.md`](docs/lessons-from-smoke-test.md) | Post-mortem of running this guide's Terraform against real EKS — what broke, why, and the five fixes that became Tier-1 defaults |
+| [`docs/adr/`](docs/adr/) | Architecture Decision Records: the load-bearing technical decisions, why they were made, and the trade-offs |
+| [`docs/lessons-from-smoke-test.md`](docs/lessons-from-smoke-test.md) | Post-mortem of running this guide's Terraform against real EKS: what broke, why, and the five fixes that became Tier-1 defaults |
 | `.github/workflows/` | `docs` (builds + deploys the site, validates every mermaid block) + `example-trees-check` (Helm/Kustomize counts, Terraform fmt+validate, host-path hygiene) + `secret-scan` (gitleaks over the full history, every PR) + `link-check` (external URL rot) + `security-scan` (Trivy incl. every Terraform root, govulncheck over every discovered Go module; triage in [`SECURITY-SCAN.md`](SECURITY-SCAN.md)) + `security-gates` (the baseline, registry, evidence and runtime gates on every chapter and example; a chapter that fails a gate fails the job, except the outlines in `.github/security-gates-report-only.txt`) + `bookstore-pipeline` (the reusable Bookstore delivery pipeline of Part 07 ch.03) + `bookstore-pipeline-check` (runs that pipeline on every service change and plants a flaw for each scanner) + `bookstore-release` (publishes one service by hand) |
 
 ## Reading paths by role
@@ -136,8 +136,8 @@ points:
 
 Every commit to `main` runs:
 
-- `mkdocs build --strict` — no broken internal links, no missing nav refs
-- **`mermaid.parse()` against every diagram** — catches "Syntax error in text"
+- `mkdocs build --strict`: no broken internal links, no missing nav refs
+- **`mermaid.parse()` against every diagram**: catches "Syntax error in text"
   before the site deploys (using the same parser version production renders with)
 - Helm/Kustomize/Terraform shape checks (nightly + on PR)
 - gitleaks secret scan over the full git history (every PR + nightly)
@@ -152,7 +152,7 @@ Every commit to `main` runs:
 See [`CONTRIBUTING.md`](CONTRIBUTING.md). Bug reports and content
 corrections welcome via [issues](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/issues);
 open-ended questions belong in [Discussions](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/discussions).
-For security findings, see [`SECURITY.md`](SECURITY.md) — please don't
+For security findings, see [`SECURITY.md`](SECURITY.md). Please don't
 open a public issue.
 
 ## Changelog
@@ -161,7 +161,7 @@ Versioned per [SemVer](https://semver.org/); see [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE). Both the prose and the example code are MIT.
+MIT: see [`LICENSE`](LICENSE). Both the prose and the example code are MIT.
 
 ## Built with
 
@@ -169,6 +169,6 @@ This guide was built using the [Claude Code](https://claude.com/claude-code)
 Superpowers skill set: multi-agent spec → plan → implement → review cycles
 with continuous quality gates. The methodology is written up in
 [ADR 0002](docs/adr/0002-multi-agent-fix-loop.md). The raw specs and plans
-that drove the pipeline are no longer carried in the tree — they were
-authoring inputs, not reader-facing documentation — but they remain in the
+that drove the pipeline are no longer carried in the tree. They were
+authoring inputs, not reader-facing documentation; but they remain in the
 git history for anyone who wants to read them.

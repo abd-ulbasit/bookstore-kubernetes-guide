@@ -1,4 +1,4 @@
-# catalog — Bookstore Platform v2 catalog service
+# catalog: Bookstore Platform v2 catalog service
 
 The catalog service for the Bookstore Platform v2 reference application:
 a thin Go service that owns the **books** entity, fronts it with a
@@ -6,21 +6,21 @@ JSON+REST API, persists it in Postgres, and exposes Prometheus metrics
 on `/metrics`.
 
 Promoted from the Phase 16 stub to a real, tested, benchmarked service
-in May 2026 — the first of the Platform v2 services to graduate. See
+in May 2026, the first of the Platform v2 services to graduate. See
 [`BENCHMARKS.md`](BENCHMARKS.md) for the empirical numbers.
 
 ## API
 
 | Method | Path | Description | Body | Returns |
 |---|---|---|---|---|
-| GET | `/healthz` | Liveness — process up and serving | — | `200 {"status":"ok"}` |
-| GET | `/readyz` | Readiness — DB round-trip succeeds | — | `200 {"status":"ok"}` / `503` |
-| GET | `/metrics` | Prometheus scrape | — | `200 text/plain` |
+| GET | `/healthz` | Liveness: process up and serving | n/a | `200 {"status":"ok"}` |
+| GET | `/readyz` | Readiness: DB round-trip succeeds | n/a | `200 {"status":"ok"}` / `503` |
+| GET | `/metrics` | Prometheus scrape | n/a | `200 text/plain` |
 | GET | `/books` | List books (paginated) | `?limit=N&offset=M` | `200 {"books":[…],"limit":N,"offset":M}` |
-| GET | `/books/{id}` | Fetch one book | — | `200 Book` / `404` |
+| GET | `/books/{id}` | Fetch one book | n/a | `200 Book` / `404` |
 | POST | `/books` | Create | `Book JSON` | `201 Book` / `400` |
 | PUT | `/books/{id}` | Replace | `Book JSON` (id from path) | `200 Book` / `404` / `400` |
-| DELETE | `/books/{id}` | Delete | — | `204` / `404` |
+| DELETE | `/books/{id}` | Delete | n/a | `204` / `404` |
 
 `Book` shape:
 
@@ -61,7 +61,7 @@ go run .
 ```
 
 The service applies an idempotent `CREATE TABLE IF NOT EXISTS books (…)`
-on boot, so the first run on a fresh DB is enough — no separate migration
+on boot, so the first run on a fresh DB is enough: no separate migration
 step required. In production, the migration would live in a Kubernetes
 Job (see Part 06.04 of the guide for the pattern).
 
@@ -117,16 +117,16 @@ catalog/
 
 ## Observability
 
-* **Logs** — JSON-structured via `log/slog` to stdout. One line per
+* **Logs**: JSON-structured via `log/slog` to stdout. One line per
   request with `method`, `path`, `status`, `duration_ms`.
-* **Metrics** — Prometheus exposition on `/metrics`. Custom series:
-  * `catalog_http_requests_total{method,path,status}` — counter,
+* **Metrics**: Prometheus exposition on `/metrics`. Custom series:
+  * `catalog_http_requests_total{method,path,status}`: counter,
     status normalised to class (`2xx`, `4xx`, `5xx`) to keep label
     cardinality bounded.
-  * `catalog_http_request_duration_seconds{method,path}` — histogram,
+  * `catalog_http_request_duration_seconds{method,path}`: histogram,
     buckets tuned to 1ms–5s.
   * Plus the standard `go_*` and `process_*` collectors.
-* **Traces** — not yet emitted; OpenTelemetry instrumentation is the
+* **Traces**: not yet emitted; OpenTelemetry instrumentation is the
   next planned change (see the project
   [CHANGELOG.md](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/CHANGELOG.md)).
 
@@ -135,7 +135,7 @@ catalog/
 Last full-suite run (`go test -count=1 -cover ./...` with Docker available
 for integration tests): **75.0% statement coverage** across the package,
 all unit + integration tests passing. The remaining 25% is `main.go`'s
-process wiring + the Postgres bootstrap path — both exercised in the
+process wiring + the Postgres bootstrap path, both exercised in the
 manual Kubernetes deploy rather than unit-level.
 
 ## Where this fits in the guide

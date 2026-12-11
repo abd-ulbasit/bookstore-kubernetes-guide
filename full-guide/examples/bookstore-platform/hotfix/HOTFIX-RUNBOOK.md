@@ -1,4 +1,4 @@
-# Runbook — hotfix workflow (emergency change procedure)
+# Runbook: hotfix workflow (emergency change procedure)
 
 > When to reach for this: a **P0 incident** is live; the normal-flow
 > CI/CD pipeline (lint → test → scan → sign → push → Argo CD sync) is
@@ -24,7 +24,7 @@
   [`../rollback/config-rollback-argocd-app.md`](../rollback/config-rollback-argocd-app.md).
 - **The fix is unknown.** Hotfix is for shipping a KNOWN fix fast.
   If you don't know the fix yet, you're still in the
-  "diagnose" phase of the incident — open the relevant alert runbook,
+  "diagnose" phase of the incident: open the relevant alert runbook,
   not this one.
 
 ## When to use this runbook
@@ -40,10 +40,10 @@
 
 Three quick decisions:
 
-1. **Can a feature-flag flip mitigate?** If yes — flip it FIRST
+1. **Can a feature-flag flip mitigate?** If yes: flip it FIRST
    (`../feature-flags/README.md`). 60 seconds to mitigate; no PR
    needed; no postmortem-debt accrued. **Always try this first.**
-2. **Can a rollback mitigate?** If yes — rollback FIRST (see the
+2. **Can a rollback mitigate?** If yes: rollback FIRST (see the
    "When NOT to use" section). 2-5 minutes to mitigate.
 3. **Hotfix is the right tool when (1) and (2) don't apply.** A
    forward-only fix is required (e.g. the bug is in a brand-new
@@ -69,7 +69,7 @@ flowchart LR
     hf   --> done
 ```
 
-## Step 1 — Declare a hotfix (≤ 60 seconds)
+## Step 1: Declare a hotfix (≤ 60 seconds)
 
 ```sh
 # In #bookstore-platform-status:
@@ -85,7 +85,7 @@ buttons in Step 3 / Step 4 should NOT be used. The **cleanup-owner**
 is responsible for the return-to-normal-flow PR within 24 hours and
 the postmortem within 48.
 
-## Step 2 — Write the fix (≤ 5 minutes)
+## Step 2: Write the fix (≤ 5 minutes)
 
 ```sh
 # Branch off main / prod with the conventional hotfix prefix.
@@ -106,9 +106,9 @@ git commit -m "hotfix(catalog): nil-deref on missing tenant header
 ```
 
 The commit message MUST include the incident ID and the approver
-handle — the audit trail starts here.
+handle; the audit trail starts here.
 
-## Step 3 — Branch protection bypass
+## Step 3: Branch protection bypass
 
 Branch protection rules normally require:
 - ≥ 1 reviewer approval
@@ -137,18 +137,18 @@ The fix is single-line; the bug is documented inline.
 "
 ```
 
-**Do not click "Merge" yet** — the CI fast-path runs first (Step 4).
+**Do not click "Merge" yet**: the CI fast-path runs first (Step 4).
 
-## Step 4 — CI fast-path
+## Step 4: CI fast-path
 
 The fast-path workflow (`.github/workflows/hotfix-fastpath.yml`; see
 `examples/bookstore-platform/ci/` for the canonical app pipeline)
 runs ONLY:
 
-1. **Lint** (gofmt, golangci-lint) — < 2 min.
-2. **Unit tests** for the changed package only — < 2 min.
-3. **`scan` (Trivy / Snyk) — KEPT** even in fast-path; never bypassed.
-4. **Build + cosign sign + push** to ECR — < 4 min.
+1. **Lint** (gofmt, golangci-lint): < 2 min.
+2. **Unit tests** for the changed package only: < 2 min.
+3. **`scan` (Trivy / Snyk): KEPT** even in fast-path; never bypassed.
+4. **Build + cosign sign + push** to ECR: < 4 min.
 
 The fast-path SKIPS:
 - Full integration test suite (the slow piece; 15-30 min).
@@ -168,10 +168,10 @@ gh pr checks <PR_NUMBER>
 # Wait for: lint, unit-changed-package, scan, build-sign-push. All green.
 ```
 
-If `scan` fails on a new CVE — **stop**. A hotfix that introduces a
+If `scan` fails on a new CVE: **stop**. A hotfix that introduces a
 CVE is not a hotfix. Flag flip / rollback instead.
 
-## Step 5 — Merge + sync
+## Step 5: Merge + sync
 
 ```sh
 # Admin merge (bypasses required reviewers).
@@ -192,7 +192,7 @@ argocd app wait bookstore-catalog-us-east --health --sync
 #  canary safety net.)
 ```
 
-## Step 6 — Verify
+## Step 6: Verify
 
 Same as any rollback: re-query the metric that triggered the
 incident; confirm recovery.
@@ -209,7 +209,7 @@ If the symptom does NOT recover, the hotfix was wrong. Roll back
 the hotfix (it's just a commit; revert + sync). Do not chain another
 hotfix; treat the situation as a new incident.
 
-## Step 7 — Cleanup (within 24 hours)
+## Step 7: Cleanup (within 24 hours)
 
 The cleanup-owner (named in Step 1) opens a follow-up PR:
 
@@ -236,7 +236,7 @@ Reviewers: standard flow; no bypass.
 This PR runs the FULL pipeline (no fast-path); reviewers approve;
 merge through the normal flow. The cleanup PR is mandatory.
 
-## Step 8 — Postmortem (within 48 hours)
+## Step 8: Postmortem (within 48 hours)
 
 Open `../runbooks/postmortem-template.md`. Mandatory hotfix-specific
 sections:
@@ -252,7 +252,7 @@ sections:
 - **What's the cleanup PR status?** Linked + merged by the
   postmortem deadline (48h).
 
-## Step 9 — Audit log review (within 1 week)
+## Step 9: Audit log review (within 1 week)
 
 The hotfix admin-merge + breakglass actions appear in:
 - GitHub's audit log (`@platform-admins` actions).
@@ -262,10 +262,10 @@ The hotfix admin-merge + breakglass actions appear in:
 
 A platform-team member (NOT the hotfix author) reviews:
 
-1. Every `admin merge` in the hotfix window — was the approver
+1. Every `admin merge` in the hotfix window: was the approver
    correct?
-2. Every breakglass action — was the scope minimal?
-3. Any **unrelated** actions in the breakglass session — investigate.
+2. Every breakglass action: was the scope minimal?
+3. Any **unrelated** actions in the breakglass session: investigate.
 
 Findings go into the postmortem.
 
@@ -287,7 +287,7 @@ process bug, not a tool. Mitigations:
 - A **rate-limit** on hotfixes: > 3 hotfixes in a 7-day window
   triggers a mandatory team review BEFORE the next one.
 - A **CI investment**: most "we hotfixed because CI is too slow"
-  has the same fix — make CI faster (parallelise tests, cache deps,
+  has the same fix: make CI faster (parallelise tests, cache deps,
   remove flaky ones). This is the unsexy long-term fix.
 
 ### "I bypassed scan because it failed"
@@ -317,15 +317,15 @@ the incident.
 
 ## Related runbooks
 
-- [`cleanup-after-breakglass.md`](cleanup-after-breakglass.md) — for
+- [`cleanup-after-breakglass.md`](cleanup-after-breakglass.md): for
   any hotfix that USED the breakglass IAM role.
-- [`breakglass-iam-policy.json`](breakglass-iam-policy.json) — the
+- [`breakglass-iam-policy.json`](breakglass-iam-policy.json): the
   IAM policy for the breakglass role.
-- [`../rollback/code-rollback-argocd.md`](../rollback/code-rollback-argocd.md) —
+- [`../rollback/code-rollback-argocd.md`](../rollback/code-rollback-argocd.md):
   the rollback path (try this first; it's faster than hotfix).
-- [`../feature-flags/README.md`](../feature-flags/README.md) — the
+- [`../feature-flags/README.md`](../feature-flags/README.md): the
   kill-switch path (try this first; it's faster than rollback).
-- [`../runbooks/postmortem-template.md`](../runbooks/postmortem-template.md) —
+- [`../runbooks/postmortem-template.md`](../runbooks/postmortem-template.md):
   the postmortem template for the 48h writeup.
 
 ## When this runbook last worked

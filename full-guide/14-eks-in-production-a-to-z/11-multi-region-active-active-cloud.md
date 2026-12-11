@@ -1,8 +1,8 @@
-# 14.11 — Multi-region active-active: cloud reality
+# 14.11: Multi-region active-active: cloud reality
 
 > [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)
 > walked the multi-region active-active pattern with three **kind**
-> clusters — three Argo CD Applications, a CNPG primary + two
+> clusters: three Argo CD Applications, a CNPG primary + two
 > standbys, a `/etc/hosts` flip for the "DNS" cutover. That chapter
 > taught the **shape**. This chapter is the cloud reality: real Route
 > 53 latency-based routing, real Global Accelerator (when it beats DNS),
@@ -12,7 +12,7 @@
 > (priced per region pair; multiply by replication volume).
 
 **Estimated time:** ~45 min read · ~half-day hands-on
-**Prerequisites:** [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) — multi-region shape on kind you'll now run on EKS · [Part 14 ch.10](./10-gitops-bootstrap-fresh-cluster.md) — each region's cluster bootstrap · [Part 14 ch.08](./08-vpc-endpoints-and-egress.md) — egress economics across regions
+**Prerequisites:** [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md): multi-region shape on kind you'll now run on EKS · [Part 14 ch.10](./10-gitops-bootstrap-fresh-cluster.md): each region's cluster bootstrap · [Part 14 ch.08](./08-vpc-endpoints-and-egress.md): egress economics across regions
 
 **You'll know after this:** • understand the cloud realities of active-active (Route 53 latency routing vs Global Accelerator, Transit Gateway peering, CNPG cross-region streaming) · • compute the cross-region data transfer bill ($0.02/GB inter-region) and decide what to replicate · • execute failover drills that produce measurable RTO/RPO numbers · • configure CNPG cross-region standbys with replication slots tracked over private peering · • choose between active-active and active-passive for your workload's consistency budget
 
@@ -24,19 +24,19 @@ The bookstore-platform tree ships a multi-region scaffold at
 [`../examples/bookstore-platform/terraform/multi-region/`](../examples/bookstore-platform/terraform/multi-region/)
 gated by a region list (`var.regions = ["us-east-1", "eu-west-1",
 "ap-southeast-1"]` by default). The scaffold provisions the **cluster
-substrate** — VPC + EKS + addons + Karpenter + LB controller — in N
+substrate**, VPC + EKS + addons + Karpenter + LB controller, in N
 regions from one `terraform apply`. What it deliberately does NOT
 provision: the global pieces (Route 53 records, Global Accelerator,
 Transit Gateway peering, CNPG cross-region replication). Those are
 **topology-layer concerns** that belong to whoever owns the cross-
-cluster lifecycle — typically a platform team that has already
+cluster lifecycle, typically a platform team that has already
 deployed the substrate and wants to wire the global story themselves.
 The `multi-region/main.tf` has a TODO comment marking the exact
 hookup points.
 
-Why split it that way: the cluster substrate is **infrastructure** —
+Why split it that way: the cluster substrate is **infrastructure**:
 identical across regions, version-pinned, no operational opinions.
-The global topology is **policy** — which region is the primary
+The global topology is **policy**: which region is the primary
 writer, what RTO/RPO targets you commit to, how DNS TTLs trade off
 against propagation. Lumping them together would force a single
 Terraform module to encode opinions it shouldn't.
@@ -55,7 +55,7 @@ The cloud reality differs from kind in five concrete ways:
    **$0.02/GB**; price each pair you use from the AWS pricing pages.
    A CNPG primary streaming WAL ~1 MB/s sustained moves 86 GB/day, about
    $52/month at $0.02/GB *per replica region*. Three regions, two replicas,
-   bidirectional read traffic — easy to hit four figures monthly.
+   bidirectional read traffic, easy to hit four figures monthly.
 3. **CNPG cross-region replication uses real network paths.**
    Either Transit Gateway peering (centralized hub-and-spoke, $0.05 per
    attachment-hour + $0.02/GB processing) or VPC peering (decentralized
@@ -76,7 +76,7 @@ The cloud reality differs from kind in five concrete ways:
    promoted by a spec change + payments-worker re-deploys in the new
    writer region + observability dashboards update". Each step
    has its own latency. Total RTO budget for writers: < 10 min;
-   for readers: < 5 min — when the runbook is sharp.
+   for readers: < 5 min, when the runbook is sharp.
 
 [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)
 deepens this; this chapter is the cloud-specific overlay. [Part 13
@@ -88,7 +88,7 @@ this chapter shows where it integrates with Route 53 latency routing.
 > 3× cluster cost + cross-region transfer + the operational overhead
 > (DR drills, runbook maintenance, cross-region debugging) easily
 > doubles a team's cloud bill. The business case is RTO/RPO targets
-> the single-region setup can't meet — and the discipline is to size
+> the single-region setup can't meet, and the discipline is to size
 > the multi-region footprint to those targets, not over-build. Most
 > mid-stage SaaS doesn't need three regions; one region + cross-region
 > backup is the right answer until the SLA conversation forces the
@@ -107,13 +107,13 @@ three are platform-team-owned wiring.**
 
 The four layers:
 
-- **Layer 1 — Cluster substrate per region.** N EKS clusters, each
+- **Layer 1: Cluster substrate per region.** N EKS clusters, each
   with their own VPC, IAM/IRSA roles, addons, Karpenter, LB
   controller. Bookstore tree's
   [`multi-region/main.tf`](../examples/bookstore-platform/terraform/multi-region/main.tf)
   ships this; one `terraform apply` brings up 3-5 regions in
   parallel.
-- **Layer 2 — Data plane: CNPG + S3.** Postgres is **one primary,
+- **Layer 2, Data plane: CNPG + S3.** Postgres is **one primary,
   N standbys** (physical streaming replication). Writes go to the
   primary region; reads go local. **S3 Cross-Region Replication**
   (CRR) is asynchronous: an object uploaded to the us-east bucket
@@ -121,23 +121,23 @@ The four layers:
   (standard replication has no time SLA; with Replication Time
   Control, 99.9 percent of objects replicate within 15 minutes). Object
   storage for tenant assets, ML model artifacts, the Loki/Tempo
-  chunk store — all cross-region replicated.
-- **Layer 3 — Global routing.** Two competing approaches, both
+  chunk store: all cross-region replicated.
+- **Layer 3: Global routing.** Two competing approaches, both
   AWS-native:
-  - **Route 53 latency-based routing** — DNS resolution returns
+  - **Route 53 latency-based routing**: DNS resolution returns
     the IP of the lowest-latency region for the user's resolver.
     Each region has its own ALB; Route 53 maps the apex DNS name
     to N latency-set records, one per region. Health checks
     (Route 53 HTTP/TCP probes) remove unhealthy regions from the
     rotation. **Cost**: $0.50/hosted zone/month + $0.60/million
     latency-based queries + $0.50 to $0.75 per health check/month. Cheap.
-  - **AWS Global Accelerator** — one anycast IP, AWS's network
+  - **AWS Global Accelerator**: one anycast IP, AWS's network
     edge routes traffic via the AWS backbone to the closest
     healthy region's ALB. Failover in under a minute (the edge sees the
     health failure; no DNS TTL involved). **Cost**: $0.025/hour per accelerator
     (about $18 a month) plus data transfer premium. Not cheap.
   When each wins: see the comparison table in §Diagrams.
-- **Layer 4 — Orchestration.** One Argo CD on a "control region"
+- **Layer 4: Orchestration.** One Argo CD on a "control region"
   (typically the writer region) manages every region via an
   `ApplicationSet` with the **Cluster generator**. The Cluster
   generator enumerates clusters registered with Argo CD (each is
@@ -146,7 +146,7 @@ The four layers:
   region? Add a cluster Secret; the ApplicationSet's next
   reconcile produces a new Application; the workloads deploy.
 
-**Route 53 latency-based routing vs Global Accelerator — the trade.**
+**Route 53 latency-based routing vs Global Accelerator: the trade.**
 
 | Dimension | Route 53 LBR | Global Accelerator |
 |---|---|---|
@@ -161,17 +161,17 @@ The four layers:
 | **Best for** | Standard web traffic; cost-sensitive | Real-time apps (gaming, video); sticky-session-heavy; static-IP-required |
 
 The bookstore platform's web-serving workload is fine on Route 53
-LBR — the < 5-min long-tail of stale routing is acceptable for
+LBR: the < 5-min long-tail of stale routing is acceptable for
 e-commerce. A gaming platform or a video-chat backend should
 seriously consider Global Accelerator for failover faster than DNS allows.
 
 **ALB per region vs Global Accelerator with single IP.**
 
-- **ALB per region** — each region has its own DNS name; Route 53
+- **ALB per region**: each region has its own DNS name; Route 53
   maps the apex (`api.bookstore.example.com`) to N latency-routed
   records pointing at the per-region ALB DNS names. Standard;
   cheap; the DNS layer does the routing decision.
-- **Global Accelerator + ALB per region** — one anycast IP at the
+- **Global Accelerator + ALB per region**: one anycast IP at the
   edge; Global Accelerator's listener forwards to the closest
   healthy region's ALB (registered as an Endpoint Group). Single
   IP for clients; AWS backbone does the routing. More expensive,
@@ -179,26 +179,26 @@ seriously consider Global Accelerator for failover faster than DNS allows.
   routing (some IoT clients, some mobile SDKs that cache DNS
   aggressively).
 
-**CNPG cross-region streaming — the network reality.**
+**CNPG cross-region streaming: the network reality.**
 
 The CNPG operator supports **`spec.replica.source`** on a standby
 Cluster: it bootstraps via `pg_basebackup` from the primary, then
 streams WAL via Postgres's streaming-replication protocol. The
 network path between primary and standby is the bottleneck:
 
-- **Transit Gateway peering** — centralized hub per region; TGWs
+- **Transit Gateway peering**: centralized hub per region; TGWs
   peer across regions; VPCs attach to their regional TGW. $0.05/attachment/hour
   + $0.02/GB processing, plus inter-region transfer. For N regions, N TGWs +
   N(N-1)/2 peering connections. Symmetric, scales linearly with
   regions; needs careful CIDR planning (no overlaps).
-- **VPC peering** — direct peering between two VPCs; free per
+- **VPC peering**: direct peering between two VPCs; free per
   peering connection + $0.02/GB. For N regions, N(N-1)/2 peering
   connections. Cheaper for 2-3 regions; doesn't scale beyond ~5
   regions (mesh complexity).
-- **AWS PrivateLink + Network Load Balancer** — alternative for
+- **AWS PrivateLink + Network Load Balancer**: alternative for
   service-to-service exposure; tunnels through specific endpoints
   rather than full VPC peering. Higher latency, more security.
-- **Site-to-site VPN over public internet** — cheapest, slowest,
+- **Site-to-site VPN over public internet**: cheapest, slowest,
   highest jitter. For dev / disaster-recovery hot-spare scenarios
   where the latency-sensitivity is low.
 
@@ -213,12 +213,12 @@ Multiply by replica count. Bidirectional reads add more (clients in
 eu-west reading from us-east-primary cross-region). The point is **this
 is a real budget line**, often underestimated.
 
-**Cross-region cluster identity — IRSA across regions.**
+**Cross-region cluster identity: IRSA across regions.**
 
 Every EKS cluster gets its own OIDC issuer URL
 (`https://oidc.eks.<REGION>.amazonaws.com/id/<ISSUER-ID>`). An IRSA
 role trusting an SA in cluster-A doesn't trust the same-named SA in
-cluster-B by default — the trust policy's `StringEquals` clause is
+cluster-B by default; the trust policy's `StringEquals` clause is
 on `<CLUSTER-A-OIDC>:sub`, not `<CLUSTER-B-OIDC>:sub`. Patterns:
 
 - **One IRSA role per cluster, same SA name.** Each region's
@@ -244,7 +244,7 @@ implicitly uses pattern 1: each region's substrate creates its own
 IRSA roles independently. If you need cross-region SA identity, the
 trust-policy-extension is a one-time Terraform task per role.
 
-**The "real failover" drill — RTO/RPO numbers.**
+**The "real failover" drill: RTO/RPO numbers.**
 
 | Metric | Definition | Achievable on EKS+CNPG |
 |---|---|---|
@@ -279,7 +279,7 @@ in the kind context; it's still the right framing in the cloud.)
 
 ## Diagrams
 
-### Diagram A — three-region cloud topology with Route 53 LBR + CNPG streaming (Mermaid)
+### Diagram A: three-region cloud topology with Route 53 LBR + CNPG streaming (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -331,7 +331,7 @@ flowchart TB
     r53 -.-> note
 ```
 
-### Diagram B — Route 53 LBR vs Global Accelerator trade-off (ASCII)
+### Diagram B: Route 53 LBR vs Global Accelerator trade-off (ASCII)
 
 ```text
 ROUTE 53 LATENCY-BASED ROUTING (LBR) — DNS-LEVEL ROUTING
@@ -545,7 +545,7 @@ EOF
 > ap-southeast-1, with the per-region VPCs attached and routes
 > propagated. Without this, the standbys cannot reach the primary's
 > CNPG rw NLB. The bookstore-platform's `multi-region/` tree's
-> README explicitly notes this is out-of-tree wiring — the platform
+> README explicitly notes this is out-of-tree wiring: the platform
 > team's responsibility. The NLB also exposes the primary's port 5432.
 > `loadBalancerSourceRanges` limits it to the peered VPC CIDRs: the
 > controller creates a security group that admits only those ranges,
@@ -720,9 +720,9 @@ What this does:
 - An unhealthy region is removed from the rotation; clients re-
   resolve and get a healthy region's IP.
 
-### 6. Run the DR drill — failover the writer region
+### 6. Run the DR drill: failover the writer region
 
-The cloud equivalent of the kind drill — measurable RTO/RPO numbers.
+The cloud equivalent of the kind drill: measurable RTO/RPO numbers.
 
 ```bash
 # Time the drill from t=0.
@@ -803,23 +803,23 @@ aws ce get-cost-and-usage \
 
 You'll see per-region inter-region transfer costs. For a CNPG cluster
 streaming WAL across three regions at ~1 MB/s, expect ~$50/month per
-replica region — the math from the §Why section, now visible in the
+replica region: the math from the §Why section, now visible in the
 bill.
 
 ## How it works under the hood
 
-**Route 53 latency-based routing — the resolver math.** When a
+**Route 53 latency-based routing: the resolver math.** When a
 client's resolver issues `api.bookstore.example.com`, Route 53's
 authoritative nameservers receive the query along with the client's
 **resolver IP** (or the EDNS Client Subnet if the resolver supports
 it). Route 53 maintains a continuously-updated **latency database**
 mapping resolver-IP-prefix to per-AWS-region RTT. The response is the
-region with the lowest RTT — typically the geographically closest,
+region with the lowest RTT, typically the geographically closest,
 but sometimes a more distant region if the backbone path is faster.
 The resolver caches the result for the TTL (default 60 s in the
 bookstore stack).
 
-**Route 53 health checks — three-fail threshold.** A health check
+**Route 53 health checks: three-fail threshold.** A health check
 probes the target endpoint (e.g. each region's ALB) every 10 or 30
 seconds (`request_interval`). The check reports `Healthy` until 3
 consecutive failures, then transitions to `Unhealthy`. Route 53's
@@ -831,7 +831,7 @@ of the status change.
 **The DNS long-tail.** Most resolvers honor the record's TTL exactly.
 But many corporate resolvers, some ISP resolvers, some browser
 caches, and some application-level DNS caches **cap TTLs at higher
-floors** — typically 5-15 minutes. Some pin to 24 hours (rare but
+floors**: typically 5-15 minutes. Some pin to 24 hours (rare but
 real). For a region that just went unhealthy, a fraction of clients
 will continue routing to the dead region until their cache expires.
 There is no DNS-layer fix; the choices are **shorter TTLs upstream**
@@ -839,7 +839,7 @@ There is no DNS-layer fix; the choices are **shorter TTLs upstream**
 anycast** (Global Accelerator) where the routing happens at the
 packet level, not DNS.
 
-**Global Accelerator — anycast routing on AWS backbone.** Global
+**Global Accelerator: anycast routing on AWS backbone.** Global
 Accelerator allocates **two static anycast IPs** advertised by every
 AWS edge location via BGP. A client connecting to `1.2.3.4` (one of
 the anycast IPs) reaches the **closest AWS edge by BGP topology**;
@@ -851,7 +851,7 @@ off is cost ($18/accelerator/month + per-GB transfer) and the
 constraint of L4 pass-through (TLS terminates at the regional ALB,
 not the accelerator).
 
-**CNPG cross-region streaming replication — Postgres physical WAL.**
+**CNPG cross-region streaming replication: Postgres physical WAL.**
 CNPG uses Postgres's built-in physical streaming replication. The
 primary's WAL writer streams WAL records to each standby's WAL
 receiver over the Postgres wire protocol (port 5432, TLS).
@@ -873,19 +873,19 @@ receiver over the Postgres wire protocol (port 5432, TLS).
     primary; any in-flight WAL not yet replicated is lost (the
     RPO).
 
-**S3 Cross-Region Replication — async, eventually consistent.** S3
+**S3 Cross-Region Replication: async, eventually consistent.** S3
 CRR is configured per-bucket via `aws_s3_bucket_replication_configuration`.
 An object PUT to the source bucket is queued for replication;
 replication happens **asynchronously** in the background. Standard
 replication has no time SLA. Replication Time Control targets 99.9
 percent of objects within 15 minutes. The replicas are
-eventually consistent — a client reading from a replica bucket
+eventually consistent: a client reading from a replica bucket
 immediately after the source bucket was PUT may see the old object
 or `404`. CRR is **not** a synchronous solution; for synchronous
 multi-region object storage, S3 Multi-Region Access Points + the
 "Failover" controls give better RPO at higher cost.
 
-**OIDC issuers per cluster — the IRSA trust math.** Every EKS
+**OIDC issuers per cluster: the IRSA trust math.** Every EKS
 cluster has its own OIDC issuer URL of the form
 `https://oidc.eks.<REGION>.amazonaws.com/id/<ID>`. The `<ID>` is
 cluster-unique. An IAM role's trust policy contains a `Condition`
@@ -899,7 +899,7 @@ block like:
 }
 ```
 
-The `<OIDC-ISSUER>` is a specific cluster's issuer URL — so the role
+The `<OIDC-ISSUER>` is a specific cluster's issuer URL, so the role
 trusts SA `<NS>:<SA>` in **that specific cluster only**. For a role
 to trust the same SA across multiple clusters, the trust policy must
 enumerate every cluster's OIDC issuer (or the role per cluster).
@@ -916,17 +916,17 @@ add` command (each writes a `Secret` with `argocd.argoproj.io/secret-
 type: cluster`). The ApplicationSet templates one Application per
 matching cluster (selectable by label). When a new region's cluster
 is registered, the ApplicationSet's next reconcile produces a new
-Application; the workloads deploy. The reconcile is **idempotent** —
+Application; the workloads deploy. The reconcile is **idempotent**:
 re-running creates nothing new if the set hasn't changed.
 
-**Argo CD on the control region — single point of failure.** The
+**Argo CD on the control region: single point of failure.** The
 Argo CD that manages every region runs on **one** cluster. If that
 cluster goes down (us-east-1 lost in the drill above), no new GitOps
 reconciliations happen until Argo CD is re-bootstrapped elsewhere.
 The bookstore tree's pattern: re-run the
 [14.10](./10-gitops-bootstrap-fresh-cluster.md) bootstrap on eu-west-1
-(or any healthy region) — 5 minutes to get a new Argo CD up. The
-production-mature alternative is **passive-active Argo CD** — two
+(or any healthy region): 5 minutes to get a new Argo CD up. The
+production-mature alternative is **passive-active Argo CD**: two
 Argo CDs in two regions, both watching the same Git source, normally
 only one issuing changes. The trade is operational complexity; most
 mid-stage SaaS goes with single Argo CD + a "rebuild in 5 min"
@@ -946,7 +946,7 @@ runbook.
 > mesh VPC peering scales as N². For 2-3 regions, VPC peering is
 > simpler and cheaper. For 4+ regions, Transit Gateway is the
 > production answer. The bookstore tree's `multi-region/` does not
-> create the peering — that's whoever-owns-the-network's job. Wire
+> create the peering. That's whoever-owns-the-network's job. Wire
 > it out-of-tree.
 
 > **In production:** Route 53 health checks for `/healthz` endpoints
@@ -955,7 +955,7 @@ runbook.
 > unhealthy (DB unreachable, dependent service down), not just when
 > a single Pod is unhealthy. A "shallow" `/healthz` that returns
 > 200 if the container is up gives false positives during a region
-> outage — Route 53 keeps routing to a region whose Postgres is
+> outage: Route 53 keeps routing to a region whose Postgres is
 > dead. A "deep" `/healthz` that probes Postgres + cache + the
 > 3 most-critical dependencies is the right pattern.
 
@@ -967,7 +967,7 @@ runbook.
 > uploaded shows 404 in another region for 15 minutes". Fix
 > patterns: **regional buckets per region** (no CRR; CloudFront
 > origin-shielded), or **serve from S3 Multi-Region Access Point**
-> (synchronous routing, async data — clients see latency, not
+> (synchronous routing, async data; clients see latency, not
 > 404s). The capstone (14.17) walks the CRR + bucket-region matrix.
 
 > **In production:** Failover automation is a tradeoff. Fully-
@@ -983,7 +983,7 @@ runbook.
 > **In production:** A real DR drill is **monthly**, run in staging
 > with real traffic, ideally on a Thursday morning when everyone is
 > at their desk and not after-hours. A drill that hasn't been run
-> in 9 months has decayed — runbooks reference deprecated tools,
+> in 9 months has decayed: runbooks reference deprecated tools,
 > the on-call rotation has churned. The capstone (14.17) walks the
 > drill cadence and the "90-day production-readiness runbook" that
 > bakes in the drill.
@@ -992,8 +992,8 @@ runbook.
 > If the control region (us-east-1 in this stack) goes down, no
 > new GitOps changes reconcile until Argo CD is re-bootstrapped
 > elsewhere. The two production patterns: (1) **passive-active
-> Argo CD** in a second region, watching the same Git source —
-> on failover, promote it to active; (2) **rebuild from Git** —
+> Argo CD** in a second region, watching the same Git source:
+> on failover, promote it to active; (2) **rebuild from Git**:
 > stand up a fresh Argo CD in another region in 5 min from the
 > [14.10](./10-gitops-bootstrap-fresh-cluster.md) bootstrap. The
 > bookstore-platform stack ships pattern (2) for simplicity.
@@ -1082,14 +1082,14 @@ Minimal multi-region active-active checklist (healthy when all 8 are yes):
 3. **Your AWS bill shows a $4,200/month line for inter-region data transfer that "wasn't there last month." What probably happened?**
    <details><summary>Show answer</summary>
 
-   A new workload started shipping inter-region traffic. Common offenders: (a) CNPG standby in a new region — WAL streaming at 1 MB/s sustained is ~$52/month per replica region, three regions adds up; (b) S3 Cross-Region Replication newly enabled with high upload volume; (c) a service that started cross-calling regions (a producer in us-east now calling consumer in eu-west) because someone deployed without the `latency: local-region-only` discipline; (d) Karpenter spinning up replicas in a new region for capacity reasons and cross-AZ-going-cross-region in the load balancer. The diagnosis: VPC Flow Logs + Cost Explorer tag-grouping by region pair. The chapter's discipline: forecast inter-region transfer before adding a region; tag-group Cost Explorer to detect surges.
+   A new workload started shipping inter-region traffic. Common offenders: (a) CNPG standby in a new region: WAL streaming at 1 MB/s sustained is ~$52/month per replica region, three regions adds up; (b) S3 Cross-Region Replication newly enabled with high upload volume; (c) a service that started cross-calling regions (a producer in us-east now calling consumer in eu-west) because someone deployed without the `latency: local-region-only` discipline; (d) Karpenter spinning up replicas in a new region for capacity reasons and cross-AZ-going-cross-region in the load balancer. The diagnosis: VPC Flow Logs + Cost Explorer tag-grouping by region pair. The chapter's discipline: forecast inter-region transfer before adding a region; tag-group Cost Explorer to detect surges.
 
    </details>
 
 4. **A team picks "VPC peering between two regions" instead of Transit Gateway for cost reasons. They now want to add a third region. What changes?**
    <details><summary>Show answer</summary>
 
-   VPC peering is point-to-point — region A peers to region B, region B peers to region C, region A peers to region C. Three regions = three peering connections (n choose 2). Five regions = ten connections. Each connection has its own route-table entries in both regions. Transit Gateway is hub-and-spoke — one TGW attachment per region, peering between TGWs is a single connection per region pair. At 2 regions VPC peering wins on cost; at 3+, TGW is operationally simpler (one set of route tables, central place to manage cross-region access). The chapter recommends VPC peering for two-region setups, TGW for symmetric three-plus.
+   VPC peering is point-to-point: region A peers to region B, region B peers to region C, region A peers to region C. Three regions = three peering connections (n choose 2). Five regions = ten connections. Each connection has its own route-table entries in both regions. Transit Gateway is hub-and-spoke: one TGW attachment per region, peering between TGWs is a single connection per region pair. At 2 regions VPC peering wins on cost; at 3+, TGW is operationally simpler (one set of route tables, central place to manage cross-region access). The chapter recommends VPC peering for two-region setups, TGW for symmetric three-plus.
 
    </details>
 
@@ -1131,7 +1131,7 @@ Minimal multi-region active-active checklist (healthy when all 8 are yes):
   <https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html>;
   the upstream reference for CRR semantics + the eventually-
   consistent reality the production-notes flag.
-- **Rosso et al., *Production Kubernetes*, ch.15 — "Multi-cluster
+- **Rosso et al., *Production Kubernetes*, ch.15, "Multi-cluster
   operations"**; the multi-cluster propagation + DR patterns this
   chapter operationalizes for EKS.
 - **Google Cloud Architecture Center, "Multi-region application

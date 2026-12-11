@@ -1,4 +1,4 @@
-# 14.02 — EKS cluster lifecycle
+# 14.02: EKS cluster lifecycle
 
 > The 14-month standard-support window, the 12-month extended-support
 > window with its **$0.50/cluster-hour** (~$365/month surcharge), and the
@@ -20,18 +20,18 @@
 The bookstore-platform tree at
 [`../examples/bookstore-platform/terraform/`](../examples/bookstore-platform/terraform/)
 declares `kubernetes_version = "1.37"` in `variables.tf`. That number
-isn't a fixed label — it's a deadline. AWS marks each Kubernetes minor
+isn't a fixed label; it's a deadline. AWS marks each Kubernetes minor
 version with two date stamps:
 
 1. **End of standard support**: when the version moves into extended
    support and its surcharge starts.
    For 1.37, this is **2027-12-01** (14 months from its EKS release on
    2026-10-01). Up to this date, the EKS control-plane fee is
-   $0.10/cluster-hour (~$73/month) — the same rate as every other
+   $0.10/cluster-hour (~$73/month): the same rate as every other
    supported version.
-2. **End of extended support** — 12 months after standard ends. For
+2. **End of extended support**: 12 months after standard ends. For
    1.37, this is **2028-12-01**. During extended support, AWS charges
-   an **additional $0.50/cluster-hour** on top of the base rate —
+   an **additional $0.50/cluster-hour** on top of the base rate:
    ~$365/month surcharge per cluster (730h × $0.50), on top of the
    normal ~$73. A team running 10 clusters in extended support pays an
    extra ~$3,650/month for the privilege.
@@ -46,15 +46,15 @@ upgrades the control plane for you.
 
 The version bump itself isn't dangerous. The shape of it is:
 
-- **Control plane upgrade** — Terraform changes one variable; AWS does
+- **Control plane upgrade**: Terraform changes one variable; AWS does
   the work; the API endpoint stays available while EKS rolls its API
   server instances.
-- **Addons upgrade** — EKS does not update an addon after a cluster
+- **Addons upgrade**: EKS does not update an addon after a cluster
   upgrade; Terraform does. The tree looks up kube-proxy, CoreDNS and
   EBS-CSI with the `aws_eks_addon_version` data source for the cluster's
   version, and the EKS module does the same for vpc-cni, so the same
   apply moves any addon whose default build for the new minor differs.
-- **Node pool upgrade** — Managed node groups roll new EC2 instances
+- **Node pool upgrade**: Managed node groups roll new EC2 instances
   with the AMI for the new K8s version; Karpenter-provisioned nodes
   auto-rotate via the NodePool's `expireAfter` setting.
 
@@ -74,7 +74,7 @@ production-grade upgrade story those two pointed at.
 > production is the cheapest insurance you can buy. At $73/month for
 > the control plane plus minimal node-hours, a staging cluster running
 > 1.37 while production runs 1.36 catches the deprecated-API breakage,
-> the addon-version surprises, and the upgrade-order mistakes — all
+> the addon-version surprises, and the upgrade-order mistakes: all
 > before the prod deadline forces your hand. A team that skips staging
 > learns the lessons in production.
 
@@ -87,19 +87,19 @@ cluster runs in an unsupported skew configuration.**
 
 The three planes:
 
-- **Plane 1 — the EKS control plane.** kube-apiserver, kube-scheduler,
+- **Plane 1: the EKS control plane.** kube-apiserver, kube-scheduler,
   kube-controller-manager, etcd. Operated by AWS, but the *version*
   is your decision (set via `kubernetes_version` in the EKS module).
   Upgrade first because nodes can run versions older than the control
   plane (per the Kubernetes version-skew policy), but **never newer**.
-- **Plane 2 — EKS-managed addons.** vpc-cni, kube-proxy, CoreDNS,
+- **Plane 2: EKS-managed addons.** vpc-cni, kube-proxy, CoreDNS,
   EBS-CSI. Each addon has its own compatibility window with K8s
   minor versions; an addon version that worked on 1.36 may not exist
   for 1.37. The tree sets each `addon_version` from an
   `aws_eks_addon_version` lookup (the EKS module runs the one for
   vpc-cni), which returns EKS's default build for the current K8s
   minor.
-- **Plane 3 — nodes.** Managed node groups (the small "system" pool
+- **Plane 3: nodes.** Managed node groups (the small "system" pool
   in [`../examples/bookstore-platform/terraform/eks.tf`](../examples/bookstore-platform/terraform/eks.tf)
   with its `t3.medium` instances) plus Karpenter-provisioned nodes
   (from
@@ -143,13 +143,13 @@ kube-apiserver. kube-proxy has its own rule, which is tied to the add-on
 build it runs ([14.03](03-eks-addon-management.md)). Diagram B below
 summarizes this policy for EKS.
 
-**Standard support vs extended support** — the cost math (730 hours/month):
+**Standard support vs extended support**: the cost math (730 hours/month):
 
 | Phase | Duration | Cluster fee | Surcharge | Total |
 |---|---|---|---|---|
 | Standard support | 14 months from EKS release | $0.10/hr × 730h | $0 | ~$73/month |
 | Extended support | 12 months after standard ends | $0.10/hr × 730h | $0.50/hr × 730h | ~$438/month |
-| End of extended | — | AWS auto-upgrades | — | — |
+| End of extended | n/a | AWS auto-upgrades | none | n/a |
 
 For a single dev cluster, an extra ~$365/month surcharge is annoying.
 For 50 clusters in extended support for 6 months, the surcharge is
@@ -159,7 +159,7 @@ want explained.
 **Blue-green clusters for major skips.** EKS updates one minor version
 at a time. If your cluster is on 1.33 (already in extended
 support) and the newest standard-support version is 1.37, you cannot
-upgrade in place — you must walk through 1.33 → 1.34 → 1.35 → 1.36 →
+upgrade in place: you must walk through 1.33 → 1.34 → 1.35 → 1.36 →
 1.37, four separate apply cycles. The alternative: stand up a fresh
 1.37 cluster (blue-green), migrate workloads via Argo CD's
 multi-cluster ApplicationSet
@@ -193,7 +193,7 @@ The extended-support surcharge is spend, not a security threat;
 
 ## Diagrams
 
-### Diagram A — the three-plane upgrade order (Mermaid)
+### Diagram A: the three-plane upgrade order (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -217,7 +217,7 @@ flowchart TB
     kn -.-> note2
 ```
 
-### Diagram B — version-skew tolerance matrix (ASCII)
+### Diagram B: version-skew tolerance matrix (ASCII)
 
 ```text
 COMPONENT           SKEW VS APISERVER         WHO ENFORCES        EXAMPLE (apiserver=1.37)
@@ -243,7 +243,7 @@ EKS practical:
 
 - The bookstore-platform tree applied; cluster reachable via `kubectl`.
 - State backend on S3 (per
-  [ch.01](01-terraform-state-in-production.md)) — the upgrade writes
+  [ch.01](01-terraform-state-in-production.md)): the upgrade writes
   to state, and a single-laptop apply is the wrong place for that.
 - `kubectl` within ±1 minor of the current cluster version.
 - `kubent` installed (`brew install kubent` on
@@ -332,7 +332,7 @@ target version.
 
 If `kubent` finds anything, fix it (replace the manifest, bump the
 Helm chart) **before** Step 4. A cluster upgraded with deprecated APIs
-in flight upgrades fine — but the next `kubectl apply` of any object
+in flight upgrades fine, but the next `kubectl apply` of any object
 on a removed API fails, often in an unrelated CI job hours later.
 
 A clean `kubent` run is necessary, not sufficient. Its newest
@@ -386,7 +386,7 @@ variable "kubernetes_version" {
 ```
 
 Commit the change (one-line diff) and push for review. Treat the
-version bump as the code change it is — a PR, a reviewer, a CI
+version bump as the code change it is: a PR, a reviewer, a CI
 plan check. (If you are rehearsing on a cluster you applied with
 `-var kubernetes_version=1.36`, the default already reads `"1.37"`;
 drop the `-var` in the next step instead.)
@@ -456,7 +456,7 @@ If the plan destroys anything else, **stop and investigate**. Apart
 from that timer, a version bump should show in-place updates only. The
 EKS API supports in-place version upgrades.
 
-### 6. Apply — control plane first
+### 6. Apply: control plane first
 
 ```bash
 terraform apply upgrade-1.37.tfplan
@@ -608,12 +608,12 @@ which Kubernetes version the replacements run, so do not assume it.
 1.37), the runbook is:
 
 1. Stand up a fresh 1.37 cluster (a new Terraform tree, a new state,
-   a new VPC ideally — though peering or shared VPC is OK if your
+   a new VPC ideally, though peering or shared VPC is OK if your
    discipline is high).
 2. Replicate workloads via Argo CD ApplicationSet
-   ([Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md))
-   — same Application, two cluster targets.
-3. Migrate stateful data — CNPG replica clusters, S3 cross-region
+   ([Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)):
+   same Application, two cluster targets.
+3. Migrate stateful data: CNPG replica clusters, S3 cross-region
    replication, etc. ([Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)
    built the cross-region pattern; cross-cluster-same-region is the
    same shape).
@@ -655,7 +655,7 @@ date. The bookstore-platform README's §3 Version policy is the template.
 > deprecated-API removal trap, the addon-version incompatibilities,
 > and the workload-specific surprises (an Operator that depends on
 > a removed API; a Helm chart that hard-codes a `v1beta1` reference).
-> The staging cluster's control plane fee is $73/month — round-off
+> The staging cluster's control plane fee is $73/month, round-off
 > error against the cost of a botched production upgrade.
 
 > **In production:** Turn on the AWS Budgets alarm for the surcharge.
@@ -668,7 +668,7 @@ date. The bookstore-platform README's §3 Version policy is the template.
 > **In production:** Skip-version upgrades don't exist. You walk
 > through every intermediate minor or you go blue-green. The trap is
 > the team that lets a cluster sit on 1.33 for two years, then tries
-> to "just bump to 1.37" — they're committed to four separate apply
+> to "just bump to 1.37"; they're committed to four separate apply
 > cycles, each one a chance for a workload incompatibility. Stay
 > current; the operational cost of frequent small bumps is far less
 > than the cost of one giant catch-up.
@@ -727,7 +727,7 @@ Version-bump 6-step runbook:
 
 Pre-upgrade checklist (the bump is safe when all five are yes):
 
-- [ ] Aware of the extended-support fee math — your AWS budget covers
+- [ ] Aware of the extended-support fee math: your AWS budget covers
       it if you slip.
 - [ ] Staging cluster on N+1 ran for 2+ weeks without incident.
 - [ ] `kubent --target-version <N+1>` returns zero findings against
@@ -780,11 +780,11 @@ Pre-upgrade checklist (the bump is safe when all five are yes):
 4. **What does `kubent --target-version 1.37` actually catch that `terraform plan` won't, and why is it the load-bearing pre-flight step?**
    <details><summary>Show answer</summary>
 
-   `kubent` walks every resource in the cluster + every Helm release's manifests + any local YAML, and flags anything using an API removed in the target version. Terraform plan only sees what Terraform manages — Helm charts deployed by Argo CD, hand-applied CRDs, and Operator-installed resources are invisible to it. A cluster with deprecated APIs upgrades fine but the next `kubectl apply` of any object on a removed API fails — often hours later in an unrelated CI job, which makes the root cause hard to find.
+   `kubent` walks every resource in the cluster + every Helm release's manifests + any local YAML, and flags anything using an API removed in the target version. Terraform plan only sees what Terraform manages: Helm charts deployed by Argo CD, hand-applied CRDs, and Operator-installed resources are invisible to it. A cluster with deprecated APIs upgrades fine but the next `kubectl apply` of any object on a removed API fails, often hours later in an unrelated CI job, which makes the root cause hard to find.
 
    </details>
 
-5. **Hands-on extension — in a staging cluster, set the managed node group's `force_update_version = false` and try a control-plane bump while a Pod with no PDB has `terminationGracePeriodSeconds: 3600`. Observe.**
+5. **Hands-on extension: in a staging cluster, set the managed node group's `force_update_version = false` and try a control-plane bump while a Pod with no PDB has `terminationGracePeriodSeconds: 3600`. Observe.**
    <details><summary>What you should see</summary>
 
    The control-plane bump succeeds. The node-group roll stops at the node that holds the pod. Its drain waits for the pod to leave, and if pods remain after 15 minutes the update fails with `PodEvictionFailure`, because `force_update_version` is false. Setting it to true makes the update delete those pods. The lesson: each node's drain has a 15-minute budget, so set grace periods and PDBs with that budget in mind, and give stateful workloads (CNPG primary, Kafka brokers) PDBs of `minAvailable: <quorum>` set in their Helm charts before any upgrade runbook.
@@ -800,11 +800,11 @@ Pre-upgrade checklist (the bump is safe when all five are yes):
 
 ## Further reading
 
-- **AWS EKS — Kubernetes versions on EKS**
+- **AWS EKS: Kubernetes versions on EKS**
   <https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html>;
   the authoritative source for the standard/extended support calendar,
   versioning policy, and AWS's upgrade-related guarantees.
-- **AWS EKS — Update a cluster**
+- **AWS EKS: Update a cluster**
   <https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html>;
   the official upgrade runbook, including AWS console + CLI walkthroughs.
 - **AWS EKS: Update an Amazon EKS add-on**

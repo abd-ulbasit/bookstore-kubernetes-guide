@@ -1,4 +1,4 @@
-# 01 — Why ML on Kubernetes
+# 01: Why ML on Kubernetes
 
 > The ML workload taxonomy (interactive notebooks, batch **training**,
 > hyperparameter tuning, batch inference, online **serving**,
@@ -10,12 +10,12 @@
 > the stateless web app the guide built so far (GPUs as scarce countable
 > resources, gang/all-or-nothing scheduling, long jobs & checkpointing, data
 > gravity, determinism, the $$$ cost profile); a one-paragraph map of the
-> players (Kubeflow, Ray, KServe, Kueue/Volcano) — applied by introducing the
+> players (Kubeflow, Ray, KServe, Kueue/Volcano), applied by introducing the
 > Bookstore **recommendations** use case and the new
 > [`examples/bookstore/ml/`](../examples/bookstore/ml/README.md) thread.
 
 **Estimated time:** ~30 min read · short hands-on on a kind cluster
-**Prerequisites:** [Part 01 ch.01](../01-core-workloads/01-pods.md) — Pod baseline ML workloads extend · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) — cost framing this part deepens for GPUs
+**Prerequisites:** [Part 01 ch.01](../01-core-workloads/01-pods.md): Pod baseline ML workloads extend · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): cost framing this part deepens for GPUs
 **You'll know after this:** • map each ML workload (notebook / train / tune / serve / pipeline) onto a K8s primitive · • articulate why Kubernetes is the unifying ML substrate (vs bespoke ML infra) · • describe the MLOps loop (data → train → register → serve → monitor → retrain) · • name what is structurally different about ML (GPUs as countable, gang scheduling, data gravity) · • name the ML-specific threats and the Part 12 chapter that owns each · • place Kubeflow / Ray / KServe / Kueue / Volcano on a one-page map
 
 **Tier A (kind).** The hands-on runs on a kind cluster. Run it only against
@@ -28,17 +28,17 @@ a cluster you own.
 The earlier Parts of this guide made the Bookstore a **stateless-ish web
 system**: Deployments that scale on CPU, a StatefulSet for Postgres, Jobs for
 migrations, all hardened to PSA `restricted`, delivered by GitOps. That is the
-overwhelmingly common Kubernetes workload — and it is *not* what a machine
+overwhelmingly common Kubernetes workload; and it is *not* what a machine
 learning system looks like.
 
 An ML system has a different center of gravity. Its expensive, long-running
-work is a **training job** that may run for hours on a **GPU** — a resource the
+work is a **training job** that may run for hours on a **GPU**, a resource the
 scheduler must treat as a *scarce, countable, non-overcommittable* device, not
 the elastic CPU/memory the guide has used everywhere. Its serving path looks
 like a Deployment but with a multi-gigabyte model artifact, a warm-up cost, and
 autoscaling driven by a queue or token rate rather than CPU. Between them sits a
-**pipeline** — data prep → train → evaluate → register → deploy → monitor →
-*retrain* — that is itself a graph of Jobs with data dependencies. And the
+**pipeline**: data prep → train → evaluate → register → deploy → monitor →
+*retrain*, that is itself a graph of Jobs with data dependencies. And the
 people running it want exactly what platform teams always want: to not buy and
 babysit a second, bespoke "ML cluster" when they already operate Kubernetes.
 
@@ -49,7 +49,7 @@ extensions covered in the chapters ahead (GPUs ch.02, gang/queue scheduling
 ch.03, training operators, KServe, pipelines, feature/vector stores, LLM
 serving), and is honest about the handful of things that are genuinely new.
 It also introduces the worked example for the whole part: the Bookstore
-**recommendations** model — deliberately tiny so the entire train→serve path
+**recommendations** model, deliberately tiny so the entire train→serve path
 runs **CPU-only on kind**, with GPUs as the honestly-marked "now scale it up"
 path. This is the [Batch Job](#further-reading) and
 [Elastic Scale](#further-reading) patterns applied to ML.
@@ -61,49 +61,49 @@ The next section names those threats and the chapter that owns each.
 
 ## Mental model
 
-**ML on Kubernetes is not a new platform — it is the same primitives with two
+**ML on Kubernetes is not a new platform; it is the same primitives with two
 new pressures: scarce accelerators and all-or-nothing batch.**
 
 Hold three ideas:
 
 - **Every ML workload is a workload you already know, plus a twist.** A
   notebook is a `Deployment`/`StatefulSet` you exec into. Training is a
-  run-to-completion `Job` ([Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md))
-  — possibly *many coordinated* Pods (ch.03). Serving is a `Deployment` +
+  run-to-completion `Job` ([Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md)):
+  possibly *many coordinated* Pods (ch.03). Serving is a `Deployment` +
   `Service` + `HPA` ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md))
   with a big artifact and a custom scaling signal. A pipeline is a DAG of Jobs
   (a CRD-driven controller, [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md)).
   The Kubernetes object model already expresses all of it.
 - **The genuinely new bits are few and specific.** (1) **GPUs/accelerators**
-  are *extended resources* the kubelet advertises via a **device plugin** —
+  are *extended resources* the kubelet advertises via a **device plugin**:
   countable, request==limit, not overcommittable, and *expensive* (ch.02). (2)
   Distributed training is **gang-scheduled**: N worker Pods must *all* start or
   *none* should, or they deadlock holding partial capacity (ch.03). (3) The
   unit of value is a **model artifact** produced by a job and consumed by
-  serving — so reproducibility, data lineage, and a registry matter more than
+  serving; so reproducibility, data lineage, and a registry matter more than
   for a stateless API. Everything else (scheduling, packaging, scaling,
   multi-tenancy, security, delivery) is the guide you already read.
 - **The MLOps loop is the spine.** data → **train** → evaluate → **register**
   → **serve** → **monitor** → (drift) → **retrain**. Part 12 walks this loop:
   ch.01 frames it, ch.02–03 make the *train* step schedulable on accelerators
   at scale, later chapters do training operators, serving (KServe), pipelines,
-  and feature/vector stores. Keep the loop in view — every chapter is *a step
+  and feature/vector stores. Keep the loop in view; every chapter is *a step
   on it*.
 
 Why Kubernetes at all, rather than a bespoke ML stack (a hand-rolled Slurm
 cluster, a vendor "AI platform", a pile of cloud notebooks)? The same four
 reasons the guide opened with, now applied to ML: **one scheduler/packaging
 model** (a training Job, a serving Deployment, and the web app share a cluster,
-a registry, RBAC, NetworkPolicy, and an autoscaler — no second control plane);
+a registry, RBAC, NetworkPolicy, and an autoscaler: no second control plane);
 **multi-tenancy & cost** (quota and fair-sharing let teams share scarce GPUs
-instead of each buying idle ones — ch.03, [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md));
+instead of each buying idle ones: ch.03, [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md));
 **reproducibility** (a container image + a manifest + a pinned dataset is a
-reproducible experiment — the *Configuration Template* idea from
+reproducible experiment: the *Configuration Template* idea from
 [Part 07 ch.01](../07-delivery/01-packaging-helm.md)); and **portability**
-(the same manifests run on kind locally and EKS/GKE/AKS with GPU node pools —
+(the same manifests run on kind locally and EKS/GKE/AKS with GPU node pools:
 [Part 10](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md)).
 The trap, stated up front: Kubernetes does *not* make GPUs cheap or training
-fast — it makes them *schedulable, shareable, and reproducible*. The hard ML
+fast; it makes them *schedulable, shareable, and reproducible*. The hard ML
 problems (model quality, data) are still yours.
 
 ## Threats and controls
@@ -169,7 +169,7 @@ Each row says where Part 12 meets the risk, or why it does not.
 
 ## Diagrams
 
-### The MLOps loop — the spine of Part 12 (Mermaid)
+### The MLOps loop: the spine of Part 12 (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -242,17 +242,17 @@ reads `bookstore-ml`. Every command below names `bookstore-ml`.
 
 The Part 12 example tree is introduced here:
 
-- [`examples/bookstore/ml/README.md`](../examples/bookstore/ml/README.md) — the
+- [`examples/bookstore/ml/README.md`](../examples/bookstore/ml/README.md): the
   recommendations thread: dataset = the Bookstore's `catalog`+`orders` data,
   model = item-kNN / co-occurrence ("customers who bought X also bought Y"),
   the train→serve plan, **CPU-runnable on kind** with GPU as the scale-up path,
   and the PSA-`restricted` `bookstore-ml` namespace contract.
-- [`examples/bookstore/ml/dataset/README.md`](../examples/bookstore/ml/dataset/README.md)
-  — the **data shape**: it is *synthetic and generated, not shipped*; this stub
+- [`examples/bookstore/ml/dataset/README.md`](../examples/bookstore/ml/dataset/README.md):
+  the **data shape**: it is *synthetic and generated, not shipped*; this stub
   documents exactly which Bookstore tables it derives from and the
   item-co-occurrence matrix the training Job (ch.04) builds.
 
-Read both now — they are the spec the rest of Part 12 implements. Confirm they
+Read both now; they are the spec the rest of Part 12 implements. Confirm they
 exist:
 
 ```sh
@@ -426,13 +426,13 @@ adds its own tree.
 ## How it works under the hood
 
 - **Why a "GPU" is not "more CPU" to the scheduler.** CPU and memory are
-  *compressible/overcommittable* — the kubelet can throttle CPU and the
+  *compressible/overcommittable*: the kubelet can throttle CPU and the
   scheduler bin-packs on *requests* while limits may exceed allocatable. A GPU
   is the opposite: it is an **extended resource** (`nvidia.com/gpu`) advertised
   by a per-node **device plugin** as a fixed integer count; the scheduler
   treats it like any extended resource (must fit `allocatable`), and crucially
   for devices you set **`limits` == `requests`** (you cannot fractionally
-  overcommit a physical GPU by default — sharing needs explicit MIG/time-slicing,
+  overcommit a physical GPU by default: sharing needs explicit MIG/time-slicing,
   ch.02). So the *Predictable Demands* pattern
   ([Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md)) becomes
   load-bearing. By default, a Pod that asks for one GPU owns one whole device,
@@ -442,7 +442,7 @@ adds its own tree.
   The default scheduler places Pods *independently* and *greedily*: with 8 GPUs
   free and two 8-worker jobs queued, it can place 4 workers of each, and now
   **both jobs are stuck** holding half the cluster, waiting for peers that can
-  never schedule — a classic resource deadlock. The fix is **gang (all-or-
+  never schedule: a classic resource deadlock. The fix is **gang (all-or-
   nothing) scheduling**: admit the *whole* group or none. That is exactly what
   JobSet + Kueue/Volcano add (ch.03); it is the single biggest scheduling
   difference between ML batch and the guide's web workloads.
@@ -453,37 +453,37 @@ adds its own tree.
   by Job `…`, from dataset snapshot `…`, with config `…`", you cannot debug a
   regression or satisfy an audit. Kubernetes gives you the mechanisms
   (immutable images, content-addressed artifacts, labels/annotations, a Job's
-  recorded spec); MLOps is the discipline of *using* them — which is why the
+  recorded spec); MLOps is the discipline of *using* them: which is why the
   loop diagram has explicit **register** and **monitor** nodes and why the
   Bookstore thread pins its (generated) dataset.
 - **The cost profile inverts.** A stateless API's cost is roughly proportional
   to traffic and bin-packs well. ML cost is dominated by **accelerator idle
   time**: a GPU node left holding a finished or stalled job burns money doing
-  nothing, and GPUs do not bin-pack like CPU. So the levers Part 06 taught —
+  nothing, and GPUs do not bin-pack like CPU. So the levers Part 06 taught:
   requests/limits accuracy, autoscaling, capacity/cost
   ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md),
-  [ch.06](../06-production-readiness/06-capacity-and-cost.md)) — get a sharper
+  [ch.06](../06-production-readiness/06-capacity-and-cost.md)), get a sharper
   edge here: GPU **utilisation** (DCGM → Prometheus, ch.02), **quota +
   fair-sharing** so idle GPUs are reclaimable (ch.03), **scale-to-zero** serving
   and node autoscaling for spiky inference. "Make the GPU busy or give it back"
   is the through-line.
 - **Where the ecosystem fits (one map; chapters expand it).** **Kubeflow** is
   an umbrella of CRDs/operators for ML on Kubernetes (training operators,
-  pipelines, notebooks, KServe) — you adopt *pieces*, not the monolith.
+  pipelines, notebooks, KServe); you adopt *pieces*, not the monolith.
   **Ray** is a distributed-compute framework with a Kubernetes operator
   (KubeRay) for training/tuning/serving as Ray clusters. **KServe** is the
-  CRD-based model-serving layer (scale-to-zero, canary, multi-framework) — the
+  CRD-based model-serving layer (scale-to-zero, canary, multi-framework): the
   ML-specialised version of the Deployment+HPA serving you already know.
   **Kueue** and **Volcano** are the batch/gang schedulers that make training
   share a cluster fairly (ch.03). None of these *replace* Kubernetes; each is
-  an operator/CRD on top of the primitives in Parts 01–08 — which is the entire
+  an operator/CRD on top of the primitives in Parts 01–08, which is the entire
   thesis of Part 12.
 
 ## Production notes
 
 > **In production:** do **not** stand up a separate "ML cluster" by reflex.
 > The default should be ML workloads as first-class tenants on the *same*
-> Kubernetes you already operate — shared scheduler, registry, RBAC,
+> Kubernetes you already operate: shared scheduler, registry, RBAC,
 > NetworkPolicy, observability, GitOps. A separate cluster is justified by
 > *isolation/compliance or radically different hardware lifecycle*, not by "ML
 > is special". Treat that as a deliberate [Part 10](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md)/[Part
@@ -502,7 +502,7 @@ adds its own tree.
 > accelerators are returned. "We bought GPUs that sit at 15% utilisation" is
 > the single most common ML-infra cost failure.
 
-> **In production:** make experiments **reproducible** — pin the dataset
+> **In production:** make experiments **reproducible**: pin the dataset
 > snapshot, the image digest, and the hyperparameters; record which model
 > version each serving release runs. Without lineage you cannot explain a
 > quality regression or pass an audit. Reproducibility is an architecture
@@ -585,21 +585,21 @@ Checklist (before any ML workload lands):
 1. **Name three things that are genuinely different about ML workloads vs the stateless web app you built in Parts 00-09.**
    <details><summary>Show answer</summary>
 
-   (1) **GPUs are countable, non-overcommittable resources** — you can't oversubscribe a GPU like CPU; one Pod gets the device or it doesn't. (2) **Gang scheduling** — a distributed training job needs all 8 workers running simultaneously or none of them are useful; partial placement = deadlock. (3) **Long jobs + checkpointing** — a 6-hour training run can't be casually preempted; the workload needs to checkpoint to durable storage and resume. Bonus: data gravity (TB-scale datasets where compute moves to data, not data to compute) and cost profile ($$$ per GPU-hour means utilization is the headline metric).
+   (1) **GPUs are countable, non-overcommittable resources**: you can't oversubscribe a GPU like CPU; one Pod gets the device or it doesn't. (2) **Gang scheduling**: a distributed training job needs all 8 workers running simultaneously or none of them are useful; partial placement = deadlock. (3) **Long jobs + checkpointing**: a 6-hour training run can't be casually preempted; the workload needs to checkpoint to durable storage and resume. Bonus: data gravity (TB-scale datasets where compute moves to data, not data to compute) and cost profile ($$$ per GPU-hour means utilization is the headline metric).
 
    </details>
 
-2. **A teammate says "let's run our notebooks and training on EC2 directly, not Kubernetes — it's simpler." What's the counter-argument?**
+2. **A teammate says "let's run our notebooks and training on EC2 directly, not Kubernetes: it's simpler." What's the counter-argument?**
    <details><summary>Show answer</summary>
 
-   You already have Kubernetes for the web tier. Bespoke ML infra adds a separate scheduler, security model, identity, networking, secrets, logging, monitoring, CI/CD, and on-call — all of which exist for the web tier. Kubernetes gives you uniform primitives: GPU as a resource (request it in a Pod spec), Job for training, Deployment for serving, ResourceQuota for tenant fairness, IRSA for S3, Prometheus for metrics. ML on EC2 means rebuilding all of that for one workload type. "Simpler today" almost always means "more painful at year two" when you need multi-tenant fairness, autoscaling, or audit.
+   You already have Kubernetes for the web tier. Bespoke ML infra adds a separate scheduler, security model, identity, networking, secrets, logging, monitoring, CI/CD, and on-call, all of which exist for the web tier. Kubernetes gives you uniform primitives: GPU as a resource (request it in a Pod spec), Job for training, Deployment for serving, ResourceQuota for tenant fairness, IRSA for S3, Prometheus for metrics. ML on EC2 means rebuilding all of that for one workload type. "Simpler today" almost always means "more painful at year two" when you need multi-tenant fairness, autoscaling, or audit.
 
    </details>
 
 3. **Map each ML workload type to its Kubernetes primitive: interactive notebook, single-node training, multi-node training, batch inference, online serving, scheduled retrain.**
    <details><summary>Show answer</summary>
 
-   Interactive notebook → long-lived Pod with PVC (often via JupyterHub StatefulSet); single-node training → Job or Argo Workflow step; multi-node training → JobSet or PyTorchJob (gang-scheduled); batch inference → Job processing from queue/S3; online serving → Deployment + Service + HPA (or KServe `InferenceService`); scheduled retrain → CronJob or CronWorkflow triggering a Workflow. The point of the chapter is that none of these need bespoke control planes — the existing K8s primitives cover them with ML-specific operators on top.
+   Interactive notebook → long-lived Pod with PVC (often via JupyterHub StatefulSet); single-node training → Job or Argo Workflow step; multi-node training → JobSet or PyTorchJob (gang-scheduled); batch inference → Job processing from queue/S3; online serving → Deployment + Service + HPA (or KServe `InferenceService`); scheduled retrain → CronJob or CronWorkflow triggering a Workflow. The point of the chapter is that none of these need bespoke control planes; the existing K8s primitives cover them with ML-specific operators on top.
 
    </details>
 
@@ -619,12 +619,12 @@ Checklist (before any ML workload lands):
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Batch Job* (ch.7)** and
-  ***Elastic Scale* (ch.29)** — run-to-completion work and demand-driven
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Batch Job* (ch.7)** and
+  ***Elastic Scale* (ch.29)**: run-to-completion work and demand-driven
   scaling as patterns; the conceptual basis for treating training as a Job and
   serving as an elastically-scaled service.
-- **Rosso et al., _Production Kubernetes_, ch.13 — "Autoscaling"** and
-  **ch.12 — "Multitenancy"** — scaling and fair multi-tenant resource sharing,
+- **Rosso et al., _Production Kubernetes_, ch.13: "Autoscaling"** and
+  **ch.12: "Multitenancy"**: scaling and fair multi-tenant resource sharing,
   which become acute once scarce GPUs are shared across ML teams.
 - OWASP, _Top 10 for LLM Applications_ (2025 edition)
   <https://genai.owasp.org/llm-top-10/>, the risk map used in the threats

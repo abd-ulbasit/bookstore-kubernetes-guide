@@ -1,4 +1,4 @@
-# 13.06 — Payments and event sourcing
+# 13.06: Payments and event sourcing
 
 > Stripe sandbox + the outbox pattern + Kafka over TLS with one identity per
 > workload + an idempotent payments-worker + signed webhook verification.

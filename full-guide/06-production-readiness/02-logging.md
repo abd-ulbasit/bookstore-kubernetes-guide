@@ -1,4 +1,4 @@
-# 02 — Logging
+# 02: Logging
 
 > The Kubernetes logging architecture (stdout and stderr to CRI files on the
 > node, with **no built-in cluster logging**), the node agent pattern

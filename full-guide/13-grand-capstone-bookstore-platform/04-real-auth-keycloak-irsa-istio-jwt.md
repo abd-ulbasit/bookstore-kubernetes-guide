@@ -1,10 +1,10 @@
-# 13.04 — Real auth: Keycloak OIDC + IRSA + Istio JWT
+# 13.04, Real auth: Keycloak OIDC + IRSA + Istio JWT
 
 > Replace the toy JWT in v1 with Keycloak; humans use OIDC, workloads use
 > IRSA, the mesh validates JWTs.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) — IRSA for workload identity · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md) — Istio mesh that enforces JWT · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md) — tenant boundary that scopes realms
+**Prerequisites:** [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): IRSA for workload identity · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md): Istio mesh that enforces JWT · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant boundary that scopes realms
 **You'll know after this:** • install Keycloak as the OIDC IdP for humans (with realm-per-tenant or shared-realm) · • wire workload-to-cloud identity via IRSA so workloads carry no static keys · • configure Istio `RequestAuthentication` + `AuthorizationPolicy` to validate JWTs at the mesh, with default deny · • replace the v1 shared-HMAC JWT with rotating Keycloak-issued tokens · • diagnose audience / issuer / JWKS-cache mismatch failures
 
 <!-- tags: bookstore-v2, security, oidc, irsa, istio, multi-tenancy -->
@@ -14,8 +14,8 @@
 The v1 Bookstore "auth" was a single shared HMAC secret signing a JWT.
 Every service knew the same secret; the storefront minted a token; the
 catalog and orders services trusted any token signed with the same secret.
-That is **fine for a tutorial** — it teaches the JWT lifecycle without
-dragging in an identity provider — and **wrong for production** in three
+That is **fine for a tutorial**; it teaches the JWT lifecycle without
+dragging in an identity provider, and **wrong for production** in three
 specific ways:
 
 1. **Shared secrets do not rotate.** A leaked HMAC compromises every
@@ -25,7 +25,7 @@ specific ways:
 2. **No identity provider means no human concept.** A real customer signs
    up, logs in, resets a password, has groups assigned to their account.
    None of that lives in a shared HMAC. Production needs an **OpenID
-   Connect** provider — Keycloak, Auth0, Okta, AWS Cognito, etc. — that
+   Connect** provider: Keycloak, Auth0, Okta, AWS Cognito, etc., that
    owns the human-identity surface.
 3. **Workload identity is a different problem entirely.** A `catalog`
    Pod calling AWS S3 must not use a JWT meant for a customer; it must
@@ -38,10 +38,10 @@ production OIDC provider, configures **Istio** at the gateway to verify
 JWTs before downstream services see a request, and lays out the
 **IRSA / Workload Identity** workload-identity pattern that
 [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)
-introduced — applied to a platform-v2 catalog Pod.
+introduced, applied to a platform-v2 catalog Pod.
 
-> **In production:** The split below — "humans use OIDC, workloads use
-> IAM federation, the mesh verifies humans" — is the production shape
+> **In production:** The split below, "humans use OIDC, workloads use
+> IAM federation, the mesh verifies humans", is the production shape
 > across every cloud vendor's reference architecture. Each piece is
 > incrementally adoptable; you do not have to wait until all three are
 > wired to start.
@@ -57,7 +57,7 @@ authenticator chain answer it, and
 [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) teaches them. This
 chapter's planes cover storefront customers and cloud-bound workloads.
 
-- **Human identity — Keycloak OIDC, realm-per-tenant.** A customer (or
+- **Human identity: Keycloak OIDC, realm-per-tenant.** A customer (or
   admin, or developer) signs in via the OIDC authorization-code + PKCE
   flow. Keycloak issues a **JWT** with:
   - `iss` = the realm URL, `https://keycloak.bookstore-platform.example.com/realms/bookstore-platform`
@@ -66,12 +66,12 @@ chapter's planes cover storefront customers and cloud-bound workloads.
   - `tenant` = the user's tenant, read from a user attribute the realm
     sets on the account
   - `groups` = group membership, which the platform roles in 13.01 read
-  - `exp`, `iat`, `nbf` — standard time bounds
+  - `exp`, `iat`, `nbf`: standard time bounds
   Each region runs its own Keycloak instance; the realm is replicated
   via the Keycloak HA pattern (Infinispan distributed cache + a shared
   DB; on CNPG, the realm DB itself is multi-region per
   [13.03](03-multi-region-active-active.md)).
-- **Workload identity — ServiceAccount -> IAM, no static keys in Pods.**
+- **Workload identity: ServiceAccount -> IAM, no static keys in Pods.**
   The catalog Pod runs as a ServiceAccount whose annotation declares the
   IAM role it should assume:
   - **AWS:** `eks.amazonaws.com/role-arn` annotation; the IRSA mutating
@@ -102,7 +102,7 @@ chapter's planes cover storefront customers and cloud-bound workloads.
   what the gateway already verified).
 - **Verification != enforcement.** Two separate Istio CRDs do these two
   things. Collapsing them is the #1 footgun: `RequestAuthentication`
-  alone does NOT reject a request without a JWT — it only validates the
+  alone does NOT reject a request without a JWT; it only validates the
   JWT IF present. Without a paired `AuthorizationPolicy` that says
   "require a JWT for `/api/*`", a missing-token request slides through
   unchallenged. The chapter's `auth/authorization-policy.yaml` ships the
@@ -131,7 +131,7 @@ This chapter only adds the JWT layer on top of it.
 
 ## Diagrams
 
-### Diagram A — human request: OIDC + JWT verify at the gateway (Mermaid)
+### Diagram A: human request: OIDC + JWT verify at the gateway (Mermaid)
 
 ```mermaid
 sequenceDiagram
@@ -162,7 +162,7 @@ sequenceDiagram
     Note over U,G: No token: 403 at the gateway.<br/>Bad token: 401. Catalog is not reached.
 ```
 
-### Diagram B — workload identity: ServiceAccount -> STS -> scoped creds (Mermaid)
+### Diagram B, workload identity: ServiceAccount -> STS -> scoped creds (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -191,7 +191,7 @@ flowchart LR
     sts -.-> note
 ```
 
-### Diagram C — humans vs workloads claim table (ASCII)
+### Diagram C: humans vs workloads claim table (ASCII)
 
 ```text
 DIMENSION                 HUMANS (Keycloak OIDC)         WORKLOADS (IRSA / WI)
@@ -545,7 +545,7 @@ On kind, none of that wiring is real. The annotation is the production-
 shape source-of-truth; the cloud-side wiring ([Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md))
 makes it actually do the federated identity exchange.
 
-### 7. JWKS rotation — what happens, what to do
+### 7. JWKS rotation: what happens, what to do
 
 When you rotate Keycloak's signing key, the new key is published in JWKS
 and signs new tokens. The old key stays published, so tokens it signed still
@@ -564,7 +564,7 @@ the cache still holds it. Quiz 4 at the end of the chapter works through it.
 
 ## How it works under the hood
 
-**OIDC flows — authorization-code + PKCE.** The browser-side flow has
+**OIDC flows: authorization-code + PKCE.** The browser-side flow has
 **five steps**: (1) storefront redirects to Keycloak with a PKCE
 `code_challenge`; (2) user authenticates at Keycloak; (3) Keycloak
 redirects back to storefront with a `code`; (4) storefront POSTs the
@@ -578,11 +578,11 @@ password into the client. This chapter does not use it.
 
 **JWT validation: the checks.** The verifier (Envoy, inside Istio) performs:
 
-1. **Signature check** — verify the JWT against the public key in JWKS
+1. **Signature check**: verify the JWT against the public key in JWKS
    that matches the `kid` header.
 2. **`iss` check**: the issuer matches the configured issuer.
 3. **`aud` check**: the audience is one of the configured audiences.
-4. **`exp`/`nbf` check** — the token is not expired and is past its
+4. **`exp`/`nbf` check**: the token is not expired and is past its
    not-before time. Envoy allows 60 seconds of clock skew on both by
    default, and RequestAuthentication has no field to change that.
 
@@ -610,7 +610,7 @@ registered with AWS when the EKS cluster was created, and the IAM role's
 lifetime; the SDK caches them and refreshes them before they expire. No
 long-lived key.
 
-**Pod Identity — the newer EKS alternative.** AWS added Pod Identity as
+**Pod Identity: the newer EKS alternative.** AWS added Pod Identity as
 a simpler model: an **association** (`aws eks create-pod-identity-
 association`) ties a ServiceAccount to a role; the Pod Identity Agent
 DaemonSet on each node intercepts the standard IMDSv2 path and returns
@@ -629,13 +629,13 @@ key in Pod / source / Secret.
 
 ## Production notes
 
-> **In production:** **Realm-per-tenant vs single-realm-with-groups —
+> **In production:** **Realm-per-tenant vs single-realm-with-groups:
 > pick realm-per-tenant.** Single-realm-with-groups means a misconfigured
 > group could cross tenants; isolation is "discipline + group naming".
 > Realm-per-tenant gives **hard isolation** (each realm has its own
 > users, clients, keys, and admin), at the cost of per-realm management
 > overhead (realm provisioning becomes part of the BookstoreTenant
-> Composition — 13.02 hooks Keycloak Admin API via a Workflow Template).
+> Composition: 13.02 hooks Keycloak Admin API via a Workflow Template).
 > The platform v2 picks realm-per-tenant; the seed realm
 > `bookstore-platform` is the platform-team realm. A real onboarding
 > creates a new realm per tenant. The lab realm has no human users.
@@ -656,7 +656,7 @@ key in Pod / source / Secret.
 > import is skipped. Rotate the client secret in Keycloak, then in the
 > Secret, and keep the two in step.
 
-> **In production:** **JWKS rotation cadence — 90 days, two-key window.**
+> **In production:** **JWKS rotation cadence: 90 days, two-key window.**
 > Rotate Keycloak's signing key on a fixed cadence (90 days is a common
 > choice; put yours in the runbook). Keep the old key published for at
 > least the access-token lifetime plus the 20-minute JWKS refresh, and in
@@ -666,7 +666,7 @@ key in Pod / source / Secret.
 > quarterly.
 
 > **In production:** **Never embed customer JWTs in URL parameters.**
-> URL fragments and query strings are logged everywhere — proxy access
+> URL fragments and query strings are logged everywhere; proxy access
 > logs, browser history, error reporting, analytics, dashboards.
 > Embedding a JWT in a URL leaks it to every one of those. Tokens go in
 > **`Authorization: Bearer <TOKEN>`** headers or **cookies with
@@ -677,8 +677,8 @@ key in Pod / source / Secret.
 > **In production:** **Audit token issuance + token revocation.**
 > Keycloak's event-listener SPI logs every login + token issue + token
 > exchange + admin action; ship that log to Loki / SIEM (13.09) so the
-> "who signed in from where" trail is queryable. **Revocation** — for
-> the case where a token is suspected stolen — is a real production
+> "who signed in from where" trail is queryable. **Revocation**, for
+> the case where a token is suspected stolen, is a real production
 > need; the standard answer is short access-token lifetime (15 min) +
 > refresh-token rotation + Keycloak's `revoke` endpoint that
 > invalidates a session. Long-lived (8-hour, 24-hour) access tokens
@@ -688,12 +688,12 @@ key in Pod / source / Secret.
 > reaches catalog, should catalog forward it when calling orders?
 > Three patterns:
 >
-> 1. *Forward the original JWT* — every downstream re-validates. Simple;
+> 1. *Forward the original JWT*: every downstream re-validates. Simple;
 >    every service knows the user. Expensive (every hop validates).
-> 2. *Replace with a service-to-service token* — catalog exchanges the
+> 2. *Replace with a service-to-service token*: catalog exchanges the
 >    user JWT for a service JWT scoped to the call. More setup; cleaner
 >    audit.
-> 3. *Trust the gateway* — downstream services trust the
+> 3. *Trust the gateway*: downstream services trust the
 >    `x-jwt-payload` header the gateway injected. Fastest; relies on
 >    mesh isolation (Part 11 ch.04 ambient + ztunnel mTLS) so nothing
 >    *outside* the mesh can inject the header.
@@ -849,10 +849,10 @@ Checklist (auth is wired correctly when all six are yes):
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.10 — "Security"** — the
+- **Rosso et al., _Production Kubernetes_, ch.10, "Security"**: the
   identity + JWT + cloud-IAM patterns this chapter expresses across the
   human + workload planes.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Service Mesh* (ch.17)** —
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Service Mesh* (ch.17)**:
   the mesh-as-policy-enforcement-layer pattern Istio's
   RequestAuthentication + AuthorizationPolicy specialise.
 - Official: **Keycloak Server Admin Guide**

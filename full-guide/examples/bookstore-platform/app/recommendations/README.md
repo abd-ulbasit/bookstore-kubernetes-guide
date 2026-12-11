@@ -1,4 +1,4 @@
-# `app/recommendations/` — v2 recommendations API (KServe wrapper)
+# `app/recommendations/`: v2 recommendations API (KServe wrapper)
 
 A small Go service introduced in ch.13.08. POSTs to the KServe predictor
 (which serves the model from MLflow); publishes each prediction to Kafka
@@ -34,10 +34,10 @@ docker build -t bookstore-platform/recommendations:dev .
 
 ## Cross-references
 
-- Ch.13.08 — the chapter that introduces this service.
-- `../../ml/inferenceservice.yaml` — the KServe predictor this service
+- Ch.13.08: the chapter that introduces this service.
+- `../../ml/inferenceservice.yaml`: the KServe predictor this service
   calls.
-- `../../ml/alibi-detect-drift.yaml` — the drift detector that consumes
+- `../../ml/alibi-detect-drift.yaml`: the drift detector that consumes
   `ml.predictions`.
-- `../../kafka/topics.yaml` — `ml.predictions` is implicit (the topic is
+- `../../kafka/topics.yaml`: `ml.predictions` is implicit (the topic is
   created on first write; production should add it to topics.yaml).

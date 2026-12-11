@@ -1,25 +1,25 @@
-# 03 — Batch and gang scheduling
+# 03: Batch and gang scheduling
 
 > Why the default Job scheduler is *wrong* for distributed ML (partial
 > placement deadlocks a multi-worker training job → **gang / all-or-nothing**);
-> **JobSet** (coordinated groups of Jobs — replicated jobs, success policy,
-> startup ordering — the multi-node-training primitive) installed via pinned
+> **JobSet** (coordinated groups of Jobs: replicated jobs, success policy,
+> startup ordering: the multi-node-training primitive) installed via pinned
 > Helm; **Kueue** (Kubernetes-native job queueing: `ResourceFlavor`,
 > `ClusterQueue`, `LocalQueue`, `Workload`, cohorts, quotas, fair-sharing,
-> preemption, and **`suspend`-based admission** — how it wraps Job/JobSet/
+> preemption, and **`suspend`-based admission**: how it wraps Job/JobSet/
 > training-operator jobs) installed via pinned Helm with a queue/flavor for the
 > Bookstore ML namespace; **Volcano** (PodGroup gang scheduling + queues) and a
 > Kueue-vs-Volcano "when which"; multi-tenant **GPU quota** (ResourceQuota on
 > `nvidia.com/gpu` + a Kueue `ClusterQueue`) so ML teams share fairly; ties
 > [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md) priority/
-> preemption (deepened, not re-taught) — applied by installing Kueue + JobSet
+> preemption (deepened, not re-taught); applied by installing Kueue + JobSet
 > (pinned, own namespaces) and running a 2-worker recommendations "training"
 > **CPU-only on kind** through a Kueue queue, in
 > [`examples/bookstore/ml/batch/`](../examples/bookstore/ml/batch/).
 
 **Estimated time:** ~45 min read · ~120 min hands-on
 **Lab tier:** A (kind). The GPU path is cited upstream and not run.
-**Prerequisites:** [Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md) — Job primitive this chapter wraps for gang scheduling · [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md) — priority/preemption Kueue extends · [Part 12 ch.02](02-gpus-and-accelerators.md) — GPU quota Kueue partitions
+**Prerequisites:** [Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md): Job primitive this chapter wraps for gang scheduling · [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md): priority/preemption Kueue extends · [Part 12 ch.02](02-gpus-and-accelerators.md): GPU quota Kueue partitions
 **You'll know after this:** • explain why the default scheduler deadlocks multi-worker training · • install JobSet + Kueue (pinned Helm) into their own namespaces · • author a Kueue ResourceFlavor / ClusterQueue / LocalQueue with GPU quota · • run a 2-worker training Job admitted through Kueue's `suspend`-based gate · • choose between Kueue and Volcano for a given multi-tenant scheduler profile
 
 <!-- tags: ml, batch, scheduling, kueue, jobset, multi-tenancy -->
@@ -30,17 +30,17 @@
 `Job`: run Pods to completion, retry on failure, clean up. That is *exactly*
 right for the Bookstore's single-shot DB migration. It is **dangerously wrong**
 for distributed ML training, for one structural reason: a multi-worker training
-job is N Pods that must **all run together** (they rendezvous — all-reduce or a
-parameter server — and a job with 4 of 8 workers is not "half trained", it is
+job is N Pods that must **all run together** (they rendezvous, all-reduce or a
+parameter server, and a job with 4 of 8 workers is not "half trained", it is
 **hung**). The default scheduler places Pods *independently and greedily*. Put
 two 8-worker training jobs on a cluster with 8 free GPUs and it will happily
-schedule 4 workers of each — and now **both jobs are stuck forever**, each
+schedule 4 workers of each; and now **both jobs are stuck forever**, each
 holding half the cluster's GPUs, each waiting for peers that can never be
 placed. That is a textbook **resource deadlock**, and it is the default
 behaviour, not an edge case.
 
 [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md) gave us
-priority/preemption — *who wins under contention* — but priority does not solve
+priority/preemption, *who wins under contention*, but priority does not solve
 this: a high-priority job can still be partially placed and deadlocked. The
 missing concept is **gang (all-or-nothing) scheduling**: admit the *entire*
 group of Pods or *none* of them. This chapter adds the three pieces that make
@@ -48,7 +48,7 @@ ML batch correct and shareable on Kubernetes: **JobSet** (model a multi-node
 training job as a coordinated group of Jobs), **Kueue** (the modern
 Kubernetes-native *queue/quota/admission* layer that gates whole jobs in via
 **`suspend`**, with cohorts and fair-sharing), and **Volcano** (the
-gang-scheduler alternative) — plus multi-tenant **GPU quota** so ML teams share
+gang-scheduler alternative), plus multi-tenant **GPU quota** so ML teams share
 scarce accelerators fairly. The recommendations model is tiny and CPU-only, so
 the *mechanics* (gang admission, queue, quota) run on kind with no GPU: the
 [Batch Job](#further-reading) pattern at multi-tenant scale.
@@ -65,7 +65,7 @@ the *mechanics* (gang admission, queue, quota) run on kind with no GPU: the
 - **`suspend` is the admission gate.** A `Job` (and `JobSet`) has
   `spec.suspend`. Suspended → the controller creates **no Pods**. A queueing
   manager (Kueue) creates the job *suspended*, decides if the whole thing fits
-  within quota *now*, and only then flips `suspend: false` — so Pods appear
+  within quota *now*, and only then flips `suspend: false`; so Pods appear
   **only** when the gang can run. This is the clean, Kubernetes-native
   mechanism: while a job waits there are no Pods, so none is left half-placed.
   The gate counts quota, not nodes. Once a gang is admitted, the scheduler
@@ -75,18 +75,18 @@ the *mechanics* (gang admission, queue, quota) run on kind with no GPU: the
 - **Kueue's object model (the part to memorise).** A **`ResourceFlavor`**
   describes a *kind* of capacity (e.g. "on-demand CPU nodes", "GPU nodes" via
   node labels). A **`ClusterQueue`** owns **quota** (`nominalQuota` per
-  resource per flavor — including `nvidia.com/gpu`) and admission policy
+  resource per flavor, including `nvidia.com/gpu`) and admission policy
   (borrowing within a **cohort**, fair-sharing, preemption). A **`LocalQueue`**
   is the namespaced handle a team submits to (it points at a ClusterQueue). A
   **`Workload`** is the internal object Kueue creates per job to track
   admission. You label a Job/JobSet with `kueue.x-k8s.io/queue-name: <LOCALQ>`
   and Kueue does the rest (suspend → fit-check against quota/cohort → admit).
-- **JobSet vs Kueue vs Volcano — different jobs.** **JobSet** *models* a
-  multi-node training run (replicated Jobs, startup order, success policy) — it
+- **JobSet vs Kueue vs Volcano: different jobs.** **JobSet** *models* a
+  multi-node training run (replicated Jobs, startup order, success policy); it
   is the *workload shape*. **Kueue** *queues and quota-gates* jobs (incl.
-  JobSets) — it is the *admission/fair-share manager* (the modern
+  JobSets); it is the *admission/fair-share manager* (the modern
   Kubernetes-native default). **Volcano** is a *batch scheduler* providing
-  gang/`PodGroup` scheduling + its own queues — pick it when you need a
+  gang/`PodGroup` scheduling + its own queues: pick it when you need a
   gang-aware *scheduler* (or Spark/MPI ecosystems standardised on it). Kueue +
   the default scheduler covers most ML batch; Volcano when you specifically
   need scheduler-level gang/co-scheduling. They are not mutually exclusive but
@@ -95,7 +95,7 @@ the *mechanics* (gang admission, queue, quota) run on kind with no GPU: the
 
 This **builds on** [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md)
 (priority/preemption) and [Part 01 ch.07](../01-core-workloads/07-jobs-and-cronjobs.md)
-(Job/Indexed Job) — it does not re-teach them; it adds the *group* and *queue*
+(Job/Indexed Job); it does not re-teach them; it adds the *group* and *queue*
 layer ML needs on top.
 
 ## Threats and controls
@@ -185,7 +185,7 @@ files with only the name `bookstore-ml` replaced, so captured lines carry the
 lab's names where yours carry those. The node name differs from yours too. The
 quota probe in step 4 was captured in an earlier run. No GPU was involved.
 
-> **CPU-only, runs on kind — no GPU.** The recommendations "training" here is a
+> **CPU-only, runs on kind: no GPU.** The recommendations "training" here is a
 > deliberately tiny 2-worker JobSet that just sleeps/echoes (it stands in for
 > the real CPU training in [ch.04](04-distributed-training.md)). The point is to
 > show **gang admission, the queue, and quota** on kind. The GPU path is
@@ -195,7 +195,7 @@ quota probe in step 4 was captured in an earlier run. No GPU was involved.
 ### 1. Install JobSet and Kueue (pinned Helm, own namespaces)
 
 Both are SIG-Kubernetes projects with pinned charts. **Never** install from a
-`releases/latest/download/<FILE>.yaml` URL (it 404s when a new release ships —
+`releases/latest/download/<FILE>.yaml` URL (it 404s when a new release ships:
 the same rule as every operator in this guide). Pin to a release you have
 tested and bump deliberately:
 
@@ -358,21 +358,21 @@ Three committed manifests wire a quota'd queue for the ML namespace. Each is
 **CRD-backed**, so each file's header carries the documented **CRD-intrinsic**
 note (precedent: `raw-manifests/51-`/`70-`/`83-`, `argocd/`, `operators/`,
 `chaos/`): before Kueue is installed a client dry-run prints
-`no matches for kind "ResourceFlavor"` etc. — the **schema is correct**, the
+`no matches for kind "ResourceFlavor"` etc.: the **schema is correct**, the
 CRDs just must exist first (step 1).
 
-- [`batch/kueue-resourceflavor.yaml`](../examples/bookstore/ml/batch/kueue-resourceflavor.yaml)
-  — a `ResourceFlavor` (a *kind* of capacity; CPU here, with the optional GPU
+- [`batch/kueue-resourceflavor.yaml`](../examples/bookstore/ml/batch/kueue-resourceflavor.yaml):
+  a `ResourceFlavor` (a *kind* of capacity; CPU here, with the optional GPU
   node-label form documented in the file).
-- [`batch/kueue-clusterqueue.yaml`](../examples/bookstore/ml/batch/kueue-clusterqueue.yaml)
-  — a `ClusterQueue` owning **quota**: `cpu`/`memory` (so the demo runs on
+- [`batch/kueue-clusterqueue.yaml`](../examples/bookstore/ml/batch/kueue-clusterqueue.yaml):
+  a `ClusterQueue` owning **quota**: `cpu`/`memory` (so the demo runs on
   kind) **plus an `nvidia.com/gpu` `nominalQuota`** (the multi-tenant GPU fence;
   it simply queues GPU jobs when the cluster has no GPUs). Its
   `namespaceSelector` matches `kubernetes.io/metadata.name: bookstore-ml`, so a
   `LocalQueue` in another namespace cannot draw on this quota. An empty
   selector would have let every namespace do that.
-- [`batch/kueue-localqueue.yaml`](../examples/bookstore/ml/batch/kueue-localqueue.yaml)
-  — the namespaced `LocalQueue` in `bookstore-ml` teams submit to.
+- [`batch/kueue-localqueue.yaml`](../examples/bookstore/ml/batch/kueue-localqueue.yaml):
+  the namespaced `LocalQueue` in `bookstore-ml` teams submit to.
 
 ```sh
 # from the repo root (full-guide/). After step 1 (CRDs exist) these apply
@@ -411,7 +411,7 @@ p12-finish-ml-cq            0
 ### 3. The gang-scheduled 2-worker "training" JobSet (CPU, on kind)
 
 [`batch/recommender-jobset.yaml`](../examples/bookstore/ml/batch/recommender-jobset.yaml)
-is a **`JobSet`** (CRD — header carries the CRD-intrinsic note) modelling the
+is a **`JobSet`** (CRD: header carries the CRD-intrinsic note) modelling the
 recommendations training as a coordinated group: 2 worker Pods, a shared
 headless Service for discovery, restricted-compliant, labelled
 `kueue.x-k8s.io/queue-name: bookstore-ml-lq` so **Kueue gates the whole gang in
@@ -501,7 +501,7 @@ configuration reference cited above says the same Job would start at once. The
 lab did not run that case.
 
 Watch the queue mechanic directly: lower the ClusterQueue's CPU
-`nominalQuota` below what the gang needs and resubmit — the JobSet stays
+`nominalQuota` below what the gang needs and resubmit; the JobSet stays
 **suspended and queued** (zero Pods), proving admission, *not* partial
 placement:
 
@@ -575,7 +575,7 @@ $ kubectl get clusterrole -o name | grep -c -E 'kueue|jobset'
 
 Two complementary fences keep ML teams sharing scarce GPUs fairly. The Kueue
 `ClusterQueue` already carries an `nvidia.com/gpu` `nominalQuota` (it *queues*
-GPU jobs — fair-share/borrow within a cohort). Add a hard per-namespace ceiling
+GPU jobs: fair-share/borrow within a cohort). Add a hard per-namespace ceiling
 with a plain **`ResourceQuota`** ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)):
 
 ```sh
@@ -618,7 +618,7 @@ gpu-quota   requests.nvidia.com/gpu: 0/4           1s
 
 Together: the **ResourceQuota** is the hard wall (one tenant cannot grab
 everything); the **Kueue ClusterQueue + cohort** is the fair scheduler within
-it (teams queue, borrow idle quota, and are preempted back to their share) —
+it (teams queue, borrow idle quota, and are preempted back to their share):
 the multi-tenant GPU story, built on the [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md)
 priority/preemption model rather than re-implementing it.
 
@@ -632,12 +632,12 @@ priority/preemption model rather than re-implementing it.
   (its own `nominalQuota` ± what it may *borrow* from its **cohort**, subject to
   fair-sharing/preemption) does Kueue patch `suspend: false`. Because Pods
   *never exist* until the whole job is admitted, there is **no partial
-  placement to deadlock and nothing to garbage-collect** if it waits — that is
+  placement to deadlock and nothing to garbage-collect** if it waits: that is
   why the suspend-gate is the clean, Kubernetes-native gang mechanism (vs. a
   scheduler that has to place-then-evict). The parallel to
   [Part 11 ch.03](../11-advanced-production-patterns/03-api-priority-and-fairness.md)
   is exact: APF bounds inflight apiserver requests per PriorityLevel; Kueue
-  bounds admitted Jobs per ClusterQueue — both decouple *what is submitted*
+  bounds admitted Jobs per ClusterQueue; both decouple *what is submitted*
   from *what is allowed to run now*, preventing one client from monopolising
   shared capacity.
 - **Kueue's objects, precisely.** `ResourceFlavor` = a named capacity class
@@ -655,9 +655,9 @@ priority/preemption model rather than re-implementing it.
   `LocalQueue` = a namespaced pointer to a ClusterQueue (the team's submission
   handle, so RBAC and quota are per-namespace). `Workload` = the per-job
   bookkeeping object Kueue reconciles (you watch it to see *why* a job is
-  pending — `QuotaReserved`/`Admitted` conditions). A job opts in purely with
+  pending: `QuotaReserved`/`Admitted` conditions). A job opts in purely with
   the label `kueue.x-k8s.io/queue-name`. Kueue ships integrations for plain
-  `Job`, `JobSet`, and the Kubeflow training operators — it *wraps* them, it
+  `Job`, `JobSet`, and the Kubeflow training operators; it *wraps* them, it
   is not a new workload type.
 - **Quota is not capacity.** Kueue checks a gang against the ClusterQueue's
   quota, which is a logical count. It does not look at free nodes. So a gang
@@ -671,8 +671,8 @@ priority/preemption model rather than re-implementing it.
   configured quotas, and this guard does not change that. Keep the quota no
   larger than the nodes that can run it.
 - **JobSet, precisely.** A `JobSet` is `replicatedJobs` (each a Job template
-  with a replica count), an optional `startupPolicy` (bring groups up in order
-  — e.g. a parameter server before workers), a `successPolicy` (when the whole
+  with a replica count), an optional `startupPolicy` (bring groups up in order:
+  e.g. a parameter server before workers), a `successPolicy` (when the whole
   set counts as succeeded), and a managed **headless Service** so workers get
   stable DNS to rendezvous. It is the modern, general replacement for
   hand-rolled "N Jobs + a Service" and for per-framework operators when you
@@ -702,10 +702,10 @@ priority/preemption model rather than re-implementing it.
   fair share". Gang scheduling is the missing primitive between "a Job"
   (ch.07) and "preemption" (ch.03), specifically for distributed ML.
 - **GPU quota = two fences.** A `ResourceQuota` with
-  `requests.nvidia.com/gpu` is **admission-time and hard** — over-cap Pods are
+  `requests.nvidia.com/gpu` is **admission-time and hard**; over-cap Pods are
   *rejected* ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)).
   A Kueue `ClusterQueue` `nominalQuota` for `nvidia.com/gpu` is **queueing and
-  fair** — over-quota jobs *wait* (and can borrow idle cohort quota, or be
+  fair**; over-quota jobs *wait* (and can borrow idle cohort quota, or be
   preempted back). You want both: the ResourceQuota stops any tenant
   monopolising GPUs even by mistake; Kueue makes the *sharing within* that cap
   fair and high-utilisation (which closes the
@@ -750,7 +750,7 @@ spell Kueue's as `workloads.kueue.x-k8s.io`.
 
 > **In production:** install JobSet/Kueue/Volcano via **pinned charts** in
 > their own namespaces and treat upgrades like any control-plane component
-> (test on a canary cluster; the CRD schemas evolve —
+> (test on a canary cluster; the CRD schemas evolve:
 > `kueue.x-k8s.io/v1beta2` here). The CRD-intrinsic dry-run rule applies: the
 > manifests are schema-correct but need the CRDs installed first (their headers
 > document this, like every CRD object in this guide).
@@ -763,7 +763,7 @@ spell Kueue's as `workloads.kueue.x-k8s.io`.
 > batch system.
 
 > **In production:** keep training **checkpointing** so a preempted/evicted
-> gang resumes instead of restarting from zero — fair-sharing/preemption (and
+> gang resumes instead of restarting from zero; fair-sharing/preemption (and
 > spot GPU nodes) *will* interrupt long jobs, and an un-checkpointed 6-hour
 > training that gets preempted at hour 5 is a pure-loss incident. (Checkpoint
 > storage = a PVC; the training-operator chapter ([ch.04](04-distributed-training.md)) builds this. Note that
@@ -817,7 +817,7 @@ Checklist:
 1. **Why does a bare `Job` with `parallelism: 4` deadlock a distributed training run when the cluster has only 3 GPUs available?**
    <details><summary>Show answer</summary>
 
-   The default scheduler is per-Pod. It schedules workers 1, 2, 3 — three GPUs are now bound. Worker 4 can't schedule because no GPU is free. Workers 1-3 are blocking on rendezvous waiting for worker 4 (PyTorch's `init_process_group` blocks until world-size workers connect). The three GPUs sit idle, the job never makes progress, and the deadlock holds resources from other jobs that could have used them. Gang scheduling (JobSet + Kueue or Volcano) says "admit all 4 or none" — if 4 GPUs aren't free, the workload stays suspended and other jobs proceed.
+   The default scheduler is per-Pod. It schedules workers 1, 2, 3; three GPUs are now bound. Worker 4 can't schedule because no GPU is free. Workers 1-3 are blocking on rendezvous waiting for worker 4 (PyTorch's `init_process_group` blocks until world-size workers connect). The three GPUs sit idle, the job never makes progress, and the deadlock holds resources from other jobs that could have used them. Gang scheduling (JobSet + Kueue or Volcano) says "admit all 4 or none": if 4 GPUs aren't free, the workload stays suspended and other jobs proceed.
 
    </details>
 
@@ -872,11 +872,11 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Batch Job* (ch.7)** — the
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Batch Job* (ch.7)**: the
   run-to-completion model and what reliable batch needs; gang scheduling is the
   multi-Pod extension this chapter adds for distributed training.
-- **Rosso et al., _Production Kubernetes_, ch.12 — "Multitenancy"** and
-  **ch.13 — "Autoscaling"** — fair multi-tenant resource sharing and scaling
+- **Rosso et al., _Production Kubernetes_, ch.12: "Multitenancy"** and
+  **ch.13: "Autoscaling"**: fair multi-tenant resource sharing and scaling
   scarce capacity, the production context for Kueue queues + GPU quota.
 - Official: Kueue docs <https://kueue.sigs.k8s.io/docs/> (concepts:
   ResourceFlavor/ClusterQueue/LocalQueue/Workload; run/jobs &

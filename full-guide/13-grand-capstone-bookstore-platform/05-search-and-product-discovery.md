@@ -1,10 +1,10 @@
-# 13.05 — Search and product discovery
+# 13.05: Search and product discovery
 
 > Meilisearch on Kubernetes, Postgres -> search index via Debezium CDC,
 > per-tenant index isolation.
 
 **Estimated time:** ~45 min read · half-day hands-on
-**Prerequisites:** [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md) — stateful patterns Meilisearch and Kafka rely on · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md) — tenant boundary search must respect · [Part 13 ch.06](06-payments-and-event-sourcing.md) — Kafka/Strimzi infra Debezium publishes to
+**Prerequisites:** [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): stateful patterns Meilisearch and Kafka rely on · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant boundary search must respect · [Part 13 ch.06](06-payments-and-event-sourcing.md): Kafka/Strimzi infra Debezium publishes to
 **You'll know after this:** • install Meilisearch on Kubernetes with PVC + auth + restricted PSA · • stand up Debezium against Postgres for change-data-capture · • design per-tenant index isolation (index-per-tenant vs filter-by-tenant) · • wire CDC events through Kafka into the search index in near-real-time · • plan reindexing + schema-evolution without downtime
 
 <!-- tags: bookstore-v2, stateful, meilisearch, debezium, kafka, multi-tenancy -->
@@ -35,14 +35,14 @@ It fails for the **real** e-commerce shape along five specific axes:
    one bad query and checkout latency triples. Search needs its own
    data plane.
 
-v2 ships a real search engine. The architecture is two pieces — an
+v2 ships a real search engine. The architecture is two pieces: an
 **index** (Meilisearch, OpenSearch, Typesense, or Algolia) and a **way
-to keep it in sync with Postgres** (Debezium CDC -> Kafka -> sink) —
+to keep it in sync with Postgres** (Debezium CDC -> Kafka -> sink):
 each chosen with the operational shape of a Kubernetes e-commerce
 platform in mind.
 
 > **In production:** Teams hesitate to adopt a search engine because
-> "Postgres full-text search is fine for now." It is — until the day it
+> "Postgres full-text search is fine for now." It is, until the day it
 > is not, and then you ship a search engine **under traffic** instead of
 > **before** traffic. v2's discipline is to ship the search engine
 > alongside the catalog before the LIKE query ever became a problem;
@@ -56,43 +56,43 @@ to your workloads; the sync uses change-data-capture; per-tenant
 isolation is a per-tenant index name; cross-region is per-region
 indexes fed by the local CDC pipeline.**
 
-- **The index — Meilisearch.** Four candidates real teams pick from on
+- **The index: Meilisearch.** Four candidates real teams pick from on
   Kubernetes:
-  - **Meilisearch** — single Go binary, single process, low memory,
+  - **Meilisearch**: single Go binary, single process, low memory,
     typo-tolerant + relevant out of the box. The easiest operational
     story; one StatefulSet, one PVC.
-  - **OpenSearch / Elasticsearch** — JVM, sharded, mature, vast
+  - **OpenSearch / Elasticsearch**: JVM, sharded, mature, vast
     ecosystem. The right pick for >100M documents, complex aggregations,
     full Elastic query DSL.
-  - **Typesense** — C++, fast, simple. Smaller community than the
+  - **Typesense**: C++, fast, simple. Smaller community than the
     others; comparable operational profile to Meilisearch.
-  - **Algolia** — SaaS. Zero ops; per-search cost. The right pick if
+  - **Algolia**: SaaS. Zero ops; per-search cost. The right pick if
     your team has no ops capacity and the search cost fits the unit
     economics.
   The platform v2 picks Meilisearch because the e-commerce shape (1M-10M
   books per tenant; typo tolerance + faceting + relevance the customer
   notices; one binary on K8s) is exactly where it shines. The chapter's
   comparison table walks the trade.
-- **The sync — Debezium CDC, not application dual-writes.** Three ways
+- **The sync: Debezium CDC, not application dual-writes.** Three ways
   to keep an index synchronized with a database:
-  - **Application dual-write** — application writes to Postgres AND
-    Meilisearch in one transaction. Simple; broken — there is no
+  - **Application dual-write**: application writes to Postgres AND
+    Meilisearch in one transaction. Simple; broken: there is no
     cross-system transaction, so a half-failed write leaves them out of
     sync. **Reject this pattern.**
-  - **Application-emit-event** — application writes to Postgres + emits
+  - **Application-emit-event**: application writes to Postgres + emits
     a Kafka event; a consumer applies the event to Meilisearch. Works
     but couples the application to the indexing path.
-  - **Change-data-capture (Debezium)** — Postgres's write-ahead log
+  - **Change-data-capture (Debezium)**: Postgres's write-ahead log
     (WAL) is the event stream; Debezium reads it and produces a Kafka
     topic. The application code does not change; the WAL is the source
     of truth. **This is what v2 ships.**
-- **Per-tenant indexing — one index per tenant.** Each tenant gets
+- **Per-tenant indexing: one index per tenant.** Each tenant gets
   `books-<TENANT_ID>` (e.g. `books-acme-books`, `books-contoso-books`).
   The sink connector reads each row's `tenant_id` column and writes to
   the matching index. Cross-tenant search is then **impossible by
-  construction** — querying `books-acme-books` cannot return a
+  construction**: querying `books-acme-books` cannot return a
   contoso-books document because they live in different indexes.
-- **Cross-region — same topology, per region.** Each region runs its
+- **Cross-region: same topology, per region.** Each region runs its
   own Meilisearch + Debezium + Kafka. CNPG's per-region replica is the
   Debezium source in that region (logical replication slot on the
   primary; the replica forwards the WAL stream). Search is **regional**;
@@ -100,7 +100,7 @@ indexes fed by the local CDC pipeline.**
   replication lag. Sell the truth.
 
 The trap to keep in view: **CDC is at-least-once.** Meilisearch writes
-must be **idempotent** — the same Kafka message arriving twice writes
+must be **idempotent**: the same Kafka message arriving twice writes
 the same document version, not a duplicate. The sink uses the document's
 primary key (the `books.id` column); Meilisearch upserts by primary key
 deterministically.
@@ -120,7 +120,7 @@ archive nobody checked, and a password written into a manifest.
 
 ## Diagrams
 
-### Diagram A — CDC pipeline (Mermaid)
+### Diagram A: CDC pipeline (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -145,7 +145,7 @@ flowchart LR
     k -.- note
 ```
 
-### Diagram B — multi-region (Mermaid)
+### Diagram B: multi-region (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -181,7 +181,7 @@ flowchart TB
     us_mei -.- note
 ```
 
-### Diagram C — search-engine-choice matrix (ASCII)
+### Diagram C: search-engine-choice matrix (ASCII)
 
 ```text
 DIMENSION              MEILISEARCH       OPENSEARCH         TYPESENSE         ALGOLIA
@@ -489,7 +489,7 @@ build. Debezium names its topic `bookstore-platform.public.books`. The
 `kafka/topics.yaml` all use.
 
 > **If the KafkaConnector does not reach Ready after 10 minutes:**
-> `kubectl -n kafka-system logs -l app.kubernetes.io/component=cdc` —
+> `kubectl -n kafka-system logs -l app.kubernetes.io/component=cdc`:
 > look for `JDBC driver not found` (wrong plugin) or `FATAL: logical
 > replication is not allowed for user` (missing REPLICATION role on the
 > Postgres user).
@@ -579,7 +579,7 @@ curl -s --cacert "$EDGE_CA" -H "Authorization: Bearer $JWT" \
 #  "query":"kuberentes","processingTimeMs":3, ...}
 ```
 
-Note the typo `kuberentes` matched `Kubernetes` — that's Meilisearch's
+Note the typo `kuberentes` matched `Kubernetes`; that's Meilisearch's
 typo tolerance, the headline feature v1's SQL `LIKE` could not give.
 
 ## How it works under the hood
@@ -589,7 +589,7 @@ Postgres to create a **replication slot** (`debezium_books`) and a
 **publication** (also `debezium_books`). The slot is a server-side
 cursor over the WAL; the publication declares which tables are
 streamed. Debezium pulls the stream over the standard Postgres
-replication protocol — the same protocol CNPG uses for its own
+replication protocol: the same protocol CNPG uses for its own
 streaming standbys. Postgres `wal_level = logical` is required; with
 `wal_level = replica` the WAL only carries page-level changes (enough
 for physical streaming, not enough for row-level CDC).
@@ -597,7 +597,7 @@ for physical streaming, not enough for row-level CDC).
 **CDC is at-least-once.** A network blip between Debezium and Kafka
 might cause Debezium to replay a WAL position it already shipped; the
 same row event arrives twice. The sink connector handles this by
-**idempotent writes** — Meilisearch's document-add API is a deterministic
+**idempotent writes**: Meilisearch's document-add API is a deterministic
 upsert on the primary key. Adding a document with `id=k8s-in-action`
 twice produces the same final state (the second write replaces the
 first; Meilisearch tracks version numbers internally). No deduplication
@@ -607,16 +607,16 @@ work required at the application layer.
 Single Message Transform that rewrites the URL template at runtime:
 `/indexes/books-{{tenant_id}}/documents`. The transform reads the
 `tenant_id` field from each Kafka message and substitutes it. One sink
-connector instance handles N tenants — far simpler than N connector
+connector instance handles N tenants, far simpler than N connector
 instances. The chapter ships this pattern; the alternative ("route to
 N topics, one sink per topic") is sketched in the README.
 
 **Restart and replay semantics.** Debezium has two snapshot modes:
 
-- `initial` — at first connector start, Debezium runs a full snapshot
+- `initial`: at first connector start, Debezium runs a full snapshot
   of the `books` table (all existing rows), then transitions to
   streaming. **This is what the connector ships.**
-- `never` — Debezium starts at the current WAL position only; no
+- `never`: Debezium starts at the current WAL position only; no
   backfill. Useful when the index is rebuilt by other means or
   pre-warmed.
 
@@ -624,17 +624,17 @@ On restart, Debezium reads the last-committed offset (stored in the
 Connect cluster's offset topic) and resumes from that WAL position. If
 the slot has been retained on the Postgres side (default), this works
 transparently. If the slot was dropped (e.g. by a manual `DROP REPLICATION
-SLOT`), Debezium reverts to `initial` mode and re-snapshots — usually
+SLOT`), Debezium reverts to `initial` mode and re-snapshots, usually
 fine, but a multi-minute pause on a large table.
 
-**Reindexing — blue-green vs rolling.** When the schema changes (a
+**Reindexing: blue-green vs rolling.** When the schema changes (a
 new searchable attribute; a new ranking rule), you re-index. Two
 strategies:
 
-- **Rolling** — apply the new settings to the live index; Meilisearch
+- **Rolling**: apply the new settings to the live index; Meilisearch
   re-indexes in the background; queries may temporarily lack the new
   ranking. Simple; brief inconsistency.
-- **Blue-green** — index into `books-acme-books-v2` (new); swap the
+- **Blue-green**: index into `books-acme-books-v2` (new); swap the
   alias `books-acme-books` to point at `-v2` when ready; delete `-v1`.
   Zero inconsistency at query time; harder to operate. Production
   picks blue-green for any change that affects ranking; rolling for
@@ -644,7 +644,7 @@ strategies:
 
 > **In production:** **Reindexing strategies must be drilled.** A
 > teammate adds a new searchable attribute, applies the schema change
-> live, and the rolling reindex saturates the Meilisearch CPU — queries
+> live, and the rolling reindex saturates the Meilisearch CPU; queries
 > time out under load. The blue-green pattern + a `kubectl rollout
 > status statefulset/meilisearch` runbook keeps the live index serving
 > while the new one warms. Drill it in staging; rehearse the alias-swap
@@ -654,13 +654,13 @@ strategies:
 > replicated to N consumers footgun.** Each replication slot is a
 > server-side cursor that retains WAL until the consumer acknowledges
 > it. If Debezium falls behind (or is paused for maintenance), the WAL
-> grows unbounded on the primary — disk fills, the primary crashes.
+> grows unbounded on the primary: disk fills, the primary crashes.
 > Set `max_slot_wal_keep_size` (Postgres 13+) to cap retained WAL
 > per-slot; set Prometheus alerts on `pg_replication_slots.confirmed_
 > flush_lsn` lag. The chapter cross-refs Part 06 ch.01 for the
 > alerting shape.
 
-> **In production:** **Meilisearch is stateful — back it up.** The
+> **In production:** **Meilisearch is stateful: back it up.** The
 > StatefulSet's PVC is the source of truth; lose the PVC, lose the
 > indexes. Meilisearch's snapshot API
 > (`POST /snapshots`) writes a tarball to the data directory; a
@@ -670,12 +670,12 @@ strategies:
 > --import-snapshot snapshot.snapshot`, with the master key in
 > `MEILI_MASTER_KEY` rather than a flag, because `ps` shows flags.
 > Reindexing from Postgres via Debezium also works
-> as a recovery — but at hours-of-downtime cost for >10M docs.
+> as a recovery, but at hours-of-downtime cost for >10M docs.
 
 > **In production:** **Cross-region search is eventually consistent;
 > accept it.** A row inserted in us-east takes ~2-30 seconds to appear
 > in the ap-southeast Meilisearch (CNPG replication lag + Debezium
-> processing + Meilisearch indexing). For e-commerce this is fine —
+> processing + Meilisearch indexing). For e-commerce this is fine:
 > a customer browsing books does not need to see the *latest*
 > millisecond. For inventory ("is this book in stock") run a separate
 > check against the primary on the order path; don't depend on search
@@ -689,7 +689,7 @@ strategies:
 > `snapshot.mode: initial`, wait for the backfill". This is the same
 > shape the chapter taught in [Part 12 ch.07](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md)
 > for ML artifacts ("the model is recomputable from the training
-> data") — applied to search.
+> data"): applied to search.
 
 ## Quick Reference
 
@@ -780,7 +780,7 @@ Checklist (search wired correctly when all six are yes):
 1. **Why CDC via Debezium → Kafka → Meilisearch instead of "update the search index from the app"?**
    <details><summary>Show answer</summary>
 
-   App-driven sync has three failure modes: (1) **Dual-write inconsistency** — app commits to Postgres but crashes before publishing to Meilisearch; search and DB diverge silently. (2) **Coupling** — every service that writes to `books` needs to know about the search index, doubling the surface area. (3) **No replay** — if Meilisearch crashes and you need to reindex, app code has to scan and republish. CDC solves all three: Debezium reads the WAL (which Postgres commits atomically), publishes to Kafka (durable), and the search-index consumer is decoupled and replayable from any offset. The DB is the source of truth; the index is a projection.
+   App-driven sync has three failure modes: (1) **Dual-write inconsistency**: app commits to Postgres but crashes before publishing to Meilisearch; search and DB diverge silently. (2) **Coupling**: every service that writes to `books` needs to know about the search index, doubling the surface area. (3) **No replay**: if Meilisearch crashes and you need to reindex, app code has to scan and republish. CDC solves all three: Debezium reads the WAL (which Postgres commits atomically), publishes to Kafka (durable), and the search-index consumer is decoupled and replayable from any offset. The DB is the source of truth; the index is a projection.
 
    </details>
 
@@ -791,24 +791,24 @@ Checklist (search wired correctly when all six are yes):
 
    </details>
 
-3. **Debezium replication slot on the Postgres primary is at 12 GB and growing — Postgres disk is filling. What's happening and what do you do?**
+3. **Debezium replication slot on the Postgres primary is at 12 GB and growing; Postgres disk is filling. What's happening and what do you do?**
    <details><summary>Show answer</summary>
 
-   Postgres retains WAL segments until every replication slot has consumed them. Debezium is either (a) down/slow and not consuming, (b) the Kafka cluster is down so the connector retries forever holding the slot, (c) the connector was deleted but its slot wasn't dropped. Immediate: `SELECT * FROM pg_replication_slots` — which slot is at the tail? If Debezium is down: bring it back up so it catches up. If the connector is gone: `SELECT pg_drop_replication_slot('slot_name')` *only after* confirming you'll do a full reindex (you've lost the change events past that point). Prevention: alert on slot lag, set `max_slot_wal_keep_size` to bound WAL retention (Postgres 13+) at the cost of breaking lagging slots.
+   Postgres retains WAL segments until every replication slot has consumed them. Debezium is either (a) down/slow and not consuming, (b) the Kafka cluster is down so the connector retries forever holding the slot, (c) the connector was deleted but its slot wasn't dropped. Immediate: `SELECT * FROM pg_replication_slots`, which slot is at the tail? If Debezium is down: bring it back up so it catches up. If the connector is gone: `SELECT pg_drop_replication_slot('slot_name')` *only after* confirming you'll do a full reindex (you've lost the change events past that point). Prevention: alert on slot lag, set `max_slot_wal_keep_size` to bound WAL retention (Postgres 13+) at the cost of breaking lagging slots.
 
    </details>
 
 4. **Hands-on: insert 1000 rows into `books`, watch them flow Postgres → Debezium → Kafka → Meilisearch. Now stop the Meilisearch sink connector for 5 minutes, insert another 100 rows, then resume. What do you see?**
    <details><summary>What you should see</summary>
 
-   While the sink connector is down, Debezium continues writing to Kafka — events accumulate in the topic. Postgres WAL retention holds because the Debezium slot is still consuming. When the sink resumes, Kafka has the consumer offset stored; the sink connector reads from its last committed offset and catches up. The 100 rows flow into Meilisearch as if no outage happened. RTT for the catch-up depends on throughput. This is the durability property of the Kafka log: consumers can be down, the producer keeps producing, the data is safe.
+   While the sink connector is down, Debezium continues writing to Kafka; events accumulate in the topic. Postgres WAL retention holds because the Debezium slot is still consuming. When the sink resumes, Kafka has the consumer offset stored; the sink connector reads from its last committed offset and catches up. The 100 rows flow into Meilisearch as if no outage happened. RTT for the catch-up depends on throughput. This is the durability property of the Kafka log: consumers can be down, the producer keeps producing, the data is safe.
 
    </details>
 
 5. **Schema change: you add a `published_at` column to `books`. What's the safe order of operations across Postgres → Debezium → Meilisearch?**
    <details><summary>Show answer</summary>
 
-   (1) Add the column to Postgres with a default (or `NULL`). (2) Debezium will pick it up automatically on the next change event — Debezium produces full row state, so the new field appears in Kafka with subsequent events. Older rows have no event for the new column (their last update predates the schema change). (3) Backfill the Meilisearch index by either (a) updating every Postgres row (touching `updated_at`) to force a CDC event per row, or (b) running a manual reindex that reads from Postgres directly. (4) Add the new field to the Meilisearch index settings (`searchableAttributes`, `filterableAttributes`). Order matters: never delete a column from Postgres without first removing references in downstream consumers; never add a NOT NULL column without a default. Schema evolution is forward-only at the events layer.
+   (1) Add the column to Postgres with a default (or `NULL`). (2) Debezium will pick it up automatically on the next change event; Debezium produces full row state, so the new field appears in Kafka with subsequent events. Older rows have no event for the new column (their last update predates the schema change). (3) Backfill the Meilisearch index by either (a) updating every Postgres row (touching `updated_at`) to force a CDC event per row, or (b) running a manual reindex that reads from Postgres directly. (4) Add the new field to the Meilisearch index settings (`searchableAttributes`, `filterableAttributes`). Order matters: never delete a column from Postgres without first removing references in downstream consumers; never add a NOT NULL column without a default. Schema evolution is forward-only at the events layer.
 
    </details>
 
@@ -821,11 +821,11 @@ Checklist (search wired correctly when all six are yes):
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Event Sourcing* (ch.7)**
-  — the change-data-capture + log-as-source-of-truth pattern this
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Event Sourcing* (ch.7)**:
+  the change-data-capture + log-as-source-of-truth pattern this
   chapter specialises to Postgres -> Kafka -> Meilisearch.
-- **Rosso et al., _Production Kubernetes_, ch.6 — "Stateful workloads"**
-  — the StatefulSet + PVC shape Meilisearch needs.
+- **Rosso et al., _Production Kubernetes_, ch.6: "Stateful workloads"**:
+  the StatefulSet + PVC shape Meilisearch needs.
 - Official: **Meilisearch docs (Kubernetes deploy, scaling, snapshots)**
   <https://www.meilisearch.com/docs>; **Debezium Postgres connector**
   <https://debezium.io/documentation/reference/stable/connectors/postgresql.html>;

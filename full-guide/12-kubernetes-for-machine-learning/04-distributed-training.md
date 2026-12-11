@@ -1,21 +1,21 @@
-# 04 — Distributed training
+# 04: Distributed training
 
 > Why a single-node `Job` (or even a gang-scheduled `JobSet`) stops being
-> enough as models grow — multi-worker training needs a **coordinated set of
+> enough as models grow; multi-worker training needs a **coordinated set of
 > Pods that all run together** (rendezvous + all-reduce / parameter server);
-> **Kubeflow Training Operator** (`PyTorchJob`/`TFJob`/`MPIJob`/`PaddleJob` —
+> **Kubeflow Training Operator** (`PyTorchJob`/`TFJob`/`MPIJob`/`PaddleJob`:
 > master + workers, `cleanPodPolicy`, elastic, `runPolicy.suspend` for Kueue);
 > **Ray / KubeRay** (`RayCluster` head + workers; `RayJob` for batch submit;
 > autoscaling Ray workers; Ray Train); **torchrun & Horovod** patterns
 > (all-reduce, NCCL on GPU); **checkpointing** (PVC vs cloud object store;
 > resumable training; ties [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md));
 > **elastic & fault-tolerant** training (`torchrun --max-restarts`,
-> `PyTorchJob` elastic; preemption from spot — ties [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) PDBs /
+> `PyTorchJob` elastic; preemption from spot: ties [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) PDBs /
 > [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) spot);
 > **data loading** (RWX PVCs, S3/GCS via cloud identity from
 > [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md));
 > and how Kueue admits a PyTorchJob/RayJob as a `Workload` (deepens
-> [ch.03](03-batch-and-gang-scheduling.md)) — applied by installing the
+> [ch.03](03-batch-and-gang-scheduling.md)); applied by installing the
 > Kubeflow Training Operator and KubeRay (pinned, own namespaces) and
 > running the CPU-only recommendations training as a `batch/v1` Job on kind,
 > in [`examples/bookstore/ml/train/`](../examples/bookstore/ml/train/), then
@@ -25,7 +25,7 @@
 > own ServiceAccount.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 12 ch.03](03-batch-and-gang-scheduling.md) — gang scheduling that admits these workloads · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md) — PVC patterns checkpointing uses · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) — cloud identity for S3/GCS data loading
+**Prerequisites:** [Part 12 ch.03](03-batch-and-gang-scheduling.md): gang scheduling that admits these workloads · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): PVC patterns checkpointing uses · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): cloud identity for S3/GCS data loading
 **You'll know after this:** • author a Kubeflow PyTorchJob with master + workers + `cleanPodPolicy` + Kueue suspend · • compare PyTorchJob vs RayJob vs raw JobSet for distributed training · • design checkpointing against a PVC or object store for resumable runs · • configure elastic + fault-tolerant training under spot preemption · • load training data via RWX PVC or cloud object store + workload identity · • restrict rank-to-rank traffic with a NetworkPolicy and read the operators' RBAC before you install them
 
 <!-- tags: ml, batch, gpu, stateful, kueue -->
@@ -46,10 +46,10 @@ two other things distributed training needs:
    `MASTER_ADDR` to wire, a head-of-line policy ("if the master dies, kill
    the workers"), and an elastic mode ("if a worker dies, resume from the
    last checkpoint with `N-1`"). A bare `JobSet` is a coordinated group of
-   Jobs — true, but you re-invent every one of those concerns. The
+   Jobs: true, but you re-invent every one of those concerns. The
    **Kubeflow Training Operator** (`PyTorchJob`/`TFJob`/`MPIJob`/`PaddleJob`)
    *is* those concerns expressed as CRDs.
-2. **A dataflow shape for Python-native distributed compute** — Ray runs
+2. **A dataflow shape for Python-native distributed compute**: Ray runs
    tasks/actors across a *cluster* you can submit jobs to, with its own
    autoscaler and the `Ray Train` library for training. KubeRay turns that
    into Kubernetes-native `RayCluster` + `RayJob` CRDs. Different from a
@@ -77,7 +77,7 @@ the whole shape via `suspend`.**
 - **Single-node `Job` -> distributed**. A `Job` runs `parallelism: N` Pods
   but they do not know each other exists. The moment training is multi-Pod
   *with rendezvous* you need either (a) a JobSet wiring the headless Service
-  yourself or (b) a workload type that does it. `PyTorchJob` does (b) — it
+  yourself or (b) a workload type that does it. `PyTorchJob` does (b); it
   exposes `MASTER_ADDR`/`MASTER_PORT`/`WORLD_SIZE`/`RANK` on every replica
   and brings the master up before the workers. The operator adds an init
   container to each worker that waits for the master's name to resolve (see
@@ -95,8 +95,8 @@ the whole shape via `suspend`.**
   Ray when training is part of a broader pipeline of Python tasks (hyperparam
   sweeps, RLHF, mixed batch/streaming).
 - **Rendezvous + checkpoints are the durability story.** Distributed
-  training is a *very* long single tool invocation. It will be interrupted
-  — by a preemption ([Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md)),
+  training is a *very* long single tool invocation. It will be interrupted:
+  by a preemption ([Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md)),
   by a spot reclaim ([Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)),
   by a node going Unschedulable. Two things prevent that becoming a
   total-loss incident: **a rendezvous backend** that lets new processes
@@ -107,8 +107,8 @@ the whole shape via `suspend`.**
   [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)).
   Elastic mode (`torchrun --max-restarts=N` / `PyTorchJob` elasticPolicy)
   lets the workload *shrink and recover* without restarting from scratch.
-- **Kueue still rules admission.** Every workload type — Job, JobSet,
-  PyTorchJob, RayJob — has a `suspend` (or `runPolicy.suspend`) field, and
+- **Kueue still rules admission.** Every workload type: Job, JobSet,
+  PyTorchJob, RayJob: has a `suspend` (or `runPolicy.suspend`) field, and
   Kueue's integrations wrap them all the same way: created suspended ->
   `Workload` fits in `ClusterQueue` quota -> flipped admitted. Distributed
   training is not a *new* admission story; ch.03's gang/quota mechanics
@@ -161,7 +161,7 @@ flowchart TB
     train -. preempted / spot reclaim .-> wait
 ```
 
-### PyTorchJob vs RayJob vs plain Job — role matrix (ASCII)
+### PyTorchJob vs RayJob vs plain Job: role matrix (ASCII)
 
 ```
  WHO IS THIS FOR
@@ -222,7 +222,7 @@ the train -> joblib loop end-to-end on kind. The serving side comes in
 > ([`train.py`](../examples/bookstore/ml/train/train.py)) is item-kNN /
 > co-occurrence, in the same training shape ch.03 demonstrated as a stand-in.
 > The `PyTorchJob` and `RayJob` files in this tree run that same `train.py`
-> as a stand-in — they exist to demonstrate the CRD shape and Kueue
+> as a stand-in; they exist to demonstrate the CRD shape and Kueue
 > admission, not to fake an all-reduce. The kind-runnable artifact path is
 > the plain `batch/v1 Job`.
 
@@ -912,7 +912,7 @@ ensure CRDs are installed first
 For the recommender the run is seconds, so checkpointing is overkill. For a
 **real** PyTorchJob you would:
 
-- Mount a checkpoint PVC (RWX-capable, e.g. CSI NFS/EFS/Filestore — see
+- Mount a checkpoint PVC (RWX-capable, e.g. CSI NFS/EFS/Filestore: see
   [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md))
   at e.g. `/workspace/checkpoints` and write every N steps. The PVC outlives
   the Pod, so a re-run resumes from the last checkpoint. Only the writer
@@ -995,7 +995,7 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   `ttlSecondsAfterFinished` round out the lifecycle. **Kueue integration**:
   the operator honours `runPolicy.suspend`, so Kueue's PyTorchJob
   integration creates the job suspended, builds a `Workload`, and flips
-  `suspend: false` once it fits — identical to the ch.03 mechanism, just
+  `suspend: false` once it fits: identical to the ch.03 mechanism, just
   on a different field.
 - **KubeRay's RayJob and RayCluster, precisely.** A **`RayCluster`** is the
   CRD that owns a head Pod (Ray GCS + dashboard + scheduler) and one or
@@ -1009,7 +1009,7 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   worker nodes, with placement groups for gang/affinity at the Ray level.
   Ray Train wraps PyTorch/Lightning/HuggingFace to parallelise training
   across workers from inside Python. **Kueue integration**: Kueue's RayJob
-  integration honours `spec.suspend` — created suspended, `Workload`
+  integration honours `spec.suspend`: created suspended, `Workload`
   reserves quota for the *whole* RayCluster, flips on admission. The
   RayCluster's autoscaler then sizes the worker group within that
   reservation.
@@ -1027,7 +1027,7 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   TCPStore-based) is fine for static membership: the master process is the
   TCPStore, workers connect, world size is known up front. For
   **elastic** training (`torchrun --rdzv-backend etcd-v2`), an external
-  etcd lets the world *change size* — a worker dying removes it from the
+  etcd lets the world *change size*: a worker dying removes it from the
   group, a new one rejoining adds it (under `min`/`max-nodes`). The
   PyTorchJob `elasticPolicy` CRD field exposes this declaratively. The
   Bookstore example does not exercise this (the recommender is one CPU
@@ -1071,8 +1071,8 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   10-hour training job by hand. Elastic PyTorch + checkpointing every N minutes
   means the reclaim costs you N minutes, not 10 hours. Kueue's preemption
   pairs with this: a higher-priority Workload reclaims quota, the
-  preempted training resumes when admitted again from its last checkpoint
-  — the [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md)
+  preempted training resumes when admitted again from its last checkpoint:
+  the [Part 04 ch.03](../04-scheduling/03-priority-and-preemption.md)
   preemption story applied to the *gang*.
 - **Kueue's Workload bookkeeping for distributed.** When Kueue admits a
   PyTorchJob it computes the total resource ask across `Master` + every
@@ -1085,12 +1085,12 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   conditions block: `QuotaReserved`, `Admitted`, `PodsReady`, `Finished`).
 - **Where the Bookstore tree fits.**
   [`recommender-train-job.yaml`](../examples/bookstore/ml/train/recommender-train-job.yaml)
-  is the **artifact-producing path** — built-ins only, dry-runs cleanly,
+  is the **artifact-producing path**: built-ins only, dry-runs cleanly,
   runs on kind, produces `model.joblib` on a PVC the serving side mounts.
   [`recommender-pytorchjob.yaml`](../examples/bookstore/ml/train/recommender-pytorchjob.yaml)
   and
   [`recommender-rayjob.yaml`](../examples/bookstore/ml/train/recommender-rayjob.yaml)
-  are the **distributed-shape paths** — CRD-backed, need their operators,
+  are the **distributed-shape paths**: CRD-backed, need their operators,
   documented in their headers; they run the same `train.py` as a stand-in
   so the file is honest about scope. All three are PSA-`restricted`-compliant
   and labelled onto Kueue's `bookstore-ml-lq`. The network check
@@ -1101,7 +1101,7 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
 
 > **In production:** distributed training is a **PyTorchJob / TFJob /
 > MPIJob / PaddleJob** (the per-framework Training Operator CRD) or a
-> **RayJob** (the Python-runtime path) — never a bare `Job` with hand-rolled
+> **RayJob** (the Python-runtime path): never a bare `Job` with hand-rolled
 > rendezvous. Pick by *what the script needs*: torchrun -> PyTorchJob;
 > Horovod / mpi -> MPIJob; broader Python pipeline / Ray Train / Ray Tune ->
 > RayJob. Document the choice; do not run two ecosystems on day one.
@@ -1130,7 +1130,7 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
 > handling** ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)
 > + [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)).
 > Kueue's preemption + checkpoints means a reclaim is a resume, not a
-> failure — but only if the script supports it. Test reclaim, do not
+> failure: but only if the script supports it. Test reclaim, do not
 > assume.
 
 ## Quick Reference
@@ -1254,14 +1254,14 @@ Checklist:
 2. **Your training job OOM'd at hour 6 of an 8-hour run. What do you check, in what order, and how do you prevent it next time?**
    <details><summary>Show answer</summary>
 
-   (1) `kubectl describe pod` — was it OOMKilled (exit code 137, reason `OOMKilled`)? Container memory limit hit. (2) `kubectl top pod` / Prometheus `container_memory_working_set_bytes` time series — was usage steady or growing? Growing = memory leak (e.g. accumulating tensors in a list, not detaching gradients). Steady = limit was too low. (3) The training data — did batch 6 have larger samples (variable-length sequences)? (4) Were you accumulating gradients across micro-batches without `optimizer.zero_grad()`? Prevention: enable PyTorch's `torch.cuda.empty_cache()` between epochs, use `pin_memory=True` carefully, set memory limit ≥ peak observed + 20% headroom, and **checkpoint every epoch to durable storage** so an OOM costs you 30 min, not 6 hours. The checkpoint is the difference between "incident" and "minor annoyance."
+   (1) `kubectl describe pod`: was it OOMKilled (exit code 137, reason `OOMKilled`)? Container memory limit hit. (2) `kubectl top pod` / Prometheus `container_memory_working_set_bytes` time series: was usage steady or growing? Growing = memory leak (e.g. accumulating tensors in a list, not detaching gradients). Steady = limit was too low. (3) The training data: did batch 6 have larger samples (variable-length sequences)? (4) Were you accumulating gradients across micro-batches without `optimizer.zero_grad()`? Prevention: enable PyTorch's `torch.cuda.empty_cache()` between epochs, use `pin_memory=True` carefully, set memory limit ≥ peak observed + 20% headroom, and **checkpoint every epoch to durable storage** so an OOM costs you 30 min, not 6 hours. The checkpoint is the difference between "incident" and "minor annoyance."
 
    </details>
 
 3. **You're running PyTorch DDP on 4 GPUs with NCCL. Workers 0-2 are at 99% GPU util; worker 3 is at 5%. What is happening?**
    <details><summary>Show answer</summary>
 
-   All-reduce is synchronous — the gradient reduction step waits for the slowest worker. Worker 3 is the bottleneck. Reasons: (a) heterogeneous nodes — worker 3 landed on a slower GPU (V100 vs A100); (b) data loader stall — worker 3's DataLoader is starved (insufficient `num_workers`, slow disk, network filesystem); (c) network jitter — NCCL ring traversal includes worker 3's NIC and it's flaky; (d) worker 3 got an unlucky batch shape that takes longer. Diagnostics: GPU type via node labels, `nvidia-smi dmon`, NCCL `NCCL_DEBUG=INFO`. Fix: node anti-affinity / nodeSelector to ensure homogeneous GPUs, pre-warm shuffled data into local PVC, use NCCL hierarchical reduction. The 99/5 split is the classic data-loader-stall signature.
+   All-reduce is synchronous: the gradient reduction step waits for the slowest worker. Worker 3 is the bottleneck. Reasons: (a) heterogeneous nodes: worker 3 landed on a slower GPU (V100 vs A100); (b) data loader stall: worker 3's DataLoader is starved (insufficient `num_workers`, slow disk, network filesystem); (c) network jitter: NCCL ring traversal includes worker 3's NIC and it's flaky; (d) worker 3 got an unlucky batch shape that takes longer. Diagnostics: GPU type via node labels, `nvidia-smi dmon`, NCCL `NCCL_DEBUG=INFO`. Fix: node anti-affinity / nodeSelector to ensure homogeneous GPUs, pre-warm shuffled data into local PVC, use NCCL hierarchical reduction. The 99/5 split is the classic data-loader-stall signature.
 
    </details>
 
@@ -1295,11 +1295,11 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Batch Job* (ch.7)** — the
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Batch Job* (ch.7)**: the
   run-to-completion model; distributed training is the multi-Pod
   extension this chapter adds with the per-framework operator on top.
-- **Rosso et al., _Production Kubernetes_, ch.12 — "Multitenancy"** and
-  **ch.13 — "Autoscaling"** — the production context for shared GPU
+- **Rosso et al., _Production Kubernetes_, ch.12: "Multitenancy"** and
+  **ch.13: "Autoscaling"**: the production context for shared GPU
   clusters running multi-tenant training under Kueue.
 - Official: **Kubeflow Training Operator** docs
   <https://www.kubeflow.org/docs/components/training/> (PyTorchJob /
