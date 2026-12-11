@@ -13,7 +13,8 @@
 #
 # What it shows, on one Kyverno install (chart 3.9.2, the pin the chapter's
 # own full mode uses, with the background controller switched on because a
-# generate rule needs it):
+# generate rule needs it; the chart's own images are pinned by tag, not by
+# digest, and the lab Pods are pinned by digest):
 #   17a  the chart's published SHA-256 checked, then Kyverno installed
 #   17b  a ClusterPolicy that admits images only from named registries: one
 #        Pod refused, one admitted
@@ -25,7 +26,8 @@
 #        configurations, fix the cause, and read that Kyverno recreated them
 #   17f  a scale to zero, which Kyverno answers by removing its own webhooks
 #   17g  the allow-list again as a ValidatingPolicy, the CEL type that
-#        replaces ClusterPolicy (deprecated in 1.19, removed in 1.20)
+#        replaces ClusterPolicy (deprecated in 1.19; the 1.19 docs planned
+#        removal in 1.20)
 #   17h  Kyverno removed, with nothing of it left
 #
 # It creates the namespaces kyverno, p05-07-policy and p05-07-generated, three
@@ -171,7 +173,7 @@ YAML
 }
 
 # The allow-list refuses refused.yaml: a server dry run is refused the same way as the real request and stores nothing.
-refused_now() { kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -qE "blocked|BK-POL-01[01]"; }
+refused_now() { kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -qE "blocked|BK-LAB-00[12]"; }
 
 echo '## step 17a: Kyverno, installed from a chart whose published digest was checked'
 run <<'CMD'
@@ -232,7 +234,7 @@ spec:
             value: DELETE
       validate:
         failureAction: Enforce
-        message: "BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+        message: "BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
         foreach:
           - list: "request.object.spec.initContainers"
             pattern:
@@ -563,7 +565,7 @@ spec:
       expression: "object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])"
   validations:
     - expression: "variables.containers.all(c, c.image.startsWith('registry.k8s.io/') || c.image.startsWith('ghcr.io/abd-ulbasit/'))"
-      message: "BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+      message: "BK-LAB-002: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
 YAML
 run <<'CMD'
 cat vpol-allowed-registries.yaml
@@ -574,7 +576,7 @@ CMD
 run <<'CMD'
 kubectl apply -f vpol-allowed-registries.yaml
 CMD
-for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'BK-POL-011' && break; sleep 3; done
+for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'BK-LAB-002' && break; sleep 3; done
 refused_now || fail "17g: the ValidatingPolicy did not refuse the Pod"
 run <<'CMD'
 kubectl get validatingpolicies
