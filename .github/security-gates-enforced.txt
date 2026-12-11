@@ -6,19 +6,14 @@
 # report mentions it. A Part that was renamed, or whose manifests stopped being
 # extracted, would otherwise drop out of the gates without a failure anywhere.
 #
-# Every Part from 00 to 15 and Part 18 is listed, with the example trees. The
+# Every Part from 00 to 15, Part 18 and Part 19 is listed, with the example trees. The
 # appendix is not, because it holds no manifest and no report would ever
 # mention it. A failure in the appendix still fails the job. Parts 16 and 17
 # are outlines whose labs wait; .github/security-gates-report-only.txt names
 # them.
 #
-# Part 19 (19-running-kubernetes-yourself/) is not listed yet. Its README is
-# the only file there, a README holds no manifest, and so no gate report would
-# mention the Part and the job would fail it as NOT CHECKED. Both gates already
-# read the directory (extract_blocks.py takes every Markdown file under
-# full-guide/, and registry_gate.py walks the whole tree), so a failure in a
-# Part 19 file fails the job today. Uncomment its line below
-# in the pull request that lands the first Part 19 chapter with a manifest.
+# Part 19 (19-running-kubernetes-yourself/) is listed from the pull request
+# that landed 19.02, the first Part 19 chapter with manifests.
 #
 # One path per line, relative to full-guide/. A directory covers everything
 # under it, example trees included. Remove a line only if the chapter is
@@ -44,5 +39,5 @@
 14-eks-in-production-a-to-z/
 15-day-to-day-production-ops/
 18-devsecops-practice/
-# 19-running-kubernetes-yourself/
+19-running-kubernetes-yourself/
 examples/
