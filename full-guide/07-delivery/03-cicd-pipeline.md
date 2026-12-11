@@ -112,6 +112,44 @@ nothing. So what you can rely on after this chapter is that a signed digest
 came from this workflow with every gate green. It is not a guarantee that an
 unsigned image cannot run.
 
+### Four scan families, and which ones this pipeline runs
+
+Each family reads one layer, so each misses what that layer does not show.
+The table compares the four that test code, a running service or the
+components a service ships. Secrets scanning, the fifth family in the
+pipeline, has its own row in [18.06][ch18-06-static].
+
+| Family | What it tests | When it runs | What it misses | In this pipeline |
+|---|---|---|---|---|
+| SAST | Source code, read without running it [OWASP][owasp-sast] | On pull requests that touch the app or CI, and on each release dispatch, before the image is pushed | Deploy settings, run-time values | Yes, step 3 (`sast`): Semgrep, gosec, CodeQL |
+| DAST | A running service, tested as a black box with no source needed [OWASP][owasp-dast] | Once the image runs on a kind cluster | Paths that no request reaches | Yes, step 11 (`dast`): ZAP baseline, not run for `payments-worker` |
+| IAST | Code while tests or traffic run it, using sensors inside the app [OWASP][owasp-iast] | During interactive tests, in the IDE, CI, QA or production | Code that no test or traffic runs | No. The guide does not run IAST |
+| SCA | Third-party components against known vulnerabilities and licenses [OWASP][owasp-sca] | On each build, from the dependency list | Flaws in code you wrote | Yes, step 4 (`sca`): govulncheck, Trivy |
+
+The OWASP pages say what each family tests and where it runs. They do not
+list limits, so the "misses" column follows the comparison in 18.06, which
+reasons from what each family can see.
+
+The DAST row needs a caveat. The ZAP baseline in step 11 runs its spider
+for one minute by default and then waits for passive checks. As the
+[ZAP baseline docs][zap-baseline] say, it does not attack the target,
+which is why it is safe on every pull request. It also means a green
+`dast` job shows only that the passive checks found nothing on the URLs
+the spider reached.
+
+The pipeline runs no active DAST. [18.07][ch18-07] runs Nuclei,
+Schemathesis and an active ZAP plan against a lab-only service, by hand
+from a script. It says it did not wire them into this pipeline. Its
+authorization bugs need two users, and none of its scanners finds them
+with one user. Read 18.07 before you rely on a scan for access control.
+
+The pipeline has no IAST stage. An IAST sensor is a library that ships
+inside the service, and the guide does not add one. A reader who wants IAST
+has to add the library, then run tests that reach the code it watches.
+
+The SAST gate, its baseline and its SARIF output are covered in
+[18.06][ch18-06-gate].
+
 ## Diagrams
 
 ### The pipeline for one service, then the seam (Mermaid)
@@ -2299,3 +2337,12 @@ Checklist:
   the Kubernetes image reference
   (digests vs tags, pull policy)
   <https://kubernetes.io/docs/concepts/containers/images/>.
+
+[ch18-06-static]: ../18-devsecops-practice/06-application-security-for-platform-engineers.md#sast-dast-iast-sca-and-secret-scanning-what-each-misses
+[ch18-06-gate]: ../18-devsecops-practice/06-application-security-for-platform-engineers.md#a-gate-that-blocks-only-new-findings
+[ch18-07]: ../18-devsecops-practice/07-api-security-and-dast.md
+[owasp-sast]: https://owasp.github.io/www-project-devsecops-guideline/latest/02a-Static-Application-Security-Testing
+[owasp-dast]: https://owasp.github.io/www-project-devsecops-guideline/latest/02b-Dynamic-Application-Security-Testing
+[owasp-iast]: https://owasp.github.io/www-project-devsecops-guideline/latest/02c-Interactive-Application-Security-Testing
+[owasp-sca]: https://owasp.github.io/www-project-devsecops-guideline/latest/02d-Software-Composition-Analysis
+[zap-baseline]: https://www.zaproxy.org/docs/docker/baseline-scan/
