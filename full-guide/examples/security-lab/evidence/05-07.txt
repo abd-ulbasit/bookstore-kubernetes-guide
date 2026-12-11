@@ -1889,15 +1889,15 @@ namespace "kyverno-demo" deleted
 # Step 17a to 17h, recorded later by running
 # examples/security-lab/labs/05-07-kyverno.sh on a GitHub Actions runner, with
 # the workflow lab-on-runner.yml (script=05-07-kyverno, cluster=kind). Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48713524941
-# (attempt 1, commit 8fe1beb878c43d403bf9e8a4dbe574590ed9e579). One kind
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48717761767
+# (attempt 1, commit f1981090715a18921477b6b048e737e1959a06f5). One kind
 # cluster built from examples/security-lab/kind/cluster-restricted-default.yaml:
 # one node, Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2, Helm v3.22.1.
 # Host: Ubuntu 26.04.1 LTS, 4 vCPU, about 16 GiB of memory. Kyverno is chart
 # 3.9.2 (app v1.19.2, the chapter's pin) with the background controller on,
 # which the full mode above turns off, because generate rules need it. The
-# script exited 0. Four earlier runs of the script, made while it was written,
-# are not part of this recording. Paths of the runner are written as <repo> and
+# script exited 0. Earlier runs of the script, made while it was written, are
+# not part of this recording. Paths of the runner are written as <repo> and
 # <tmp>, colour codes are removed, and nothing else is edited.
 ## step 17a: Kyverno, installed from a chart whose published digest was checked
 $ kubectl config current-context
@@ -1920,7 +1920,7 @@ namespace/kyverno labeled
 
 $ helm install kyverno kyverno-3.9.2.tgz --namespace kyverno --set admissionController.replicas=1 --set reportsController.replicas=1 --set cleanupController.enabled=false --set features.generateValidatingAdmissionPolicy.enabled=false --set features.validatingAdmissionPolicyReports.enabled=false --set-string 'admissionController.dnsConfig.options[0].name=ndots' --set-string 'admissionController.dnsConfig.options[0].value=1' | head -n 4
 NAME: kyverno
-LAST DEPLOYED: Fri Dec 11 04:30:01 2026
+LAST DEPLOYED: Fri Dec 11 05:04:29 2026
 NAMESPACE: kyverno
 STATUS: deployed
 
@@ -1928,9 +1928,9 @@ $ kubectl -n kyverno get deploy
 kubectl -n kyverno get deploy kyverno-admission-controller -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep kyverno | sort
 NAME                            READY   UP-TO-DATE   AVAILABLE   AGE
-kyverno-admission-controller    1/1     1            1           19s
-kyverno-background-controller   1/1     1            1           19s
-kyverno-reports-controller      1/1     1            1           19s
+kyverno-admission-controller    1/1     1            1           25s
+kyverno-background-controller   1/1     1            1           25s
+kyverno-reports-controller      1/1     1            1           25s
 reg.kyverno.io/kyverno/kyverno:v1.19.2
 mutatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-policy-mutating-webhook-cfg
 mutatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-resource-mutating-webhook-cfg
@@ -1963,7 +1963,7 @@ spec:
             value: DELETE
       validate:
         failureAction: Enforce
-        message: "BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+        message: "BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
         foreach:
           - list: "request.object.spec.initContainers"
             pattern:
@@ -1989,7 +1989,7 @@ Error from server: error when creating "refused.yaml": admission webhook "valida
 resource Pod/p05-07-policy/refused was blocked due to the following policies 
 
 p05-07-allowed-registries:
-  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+  allowed-registries: 'validation failure: validation error: BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
 apply exit=1
 
 $ kubectl apply -f allowed.yaml
@@ -2049,7 +2049,7 @@ plain      1/1     Running   0          0s    internal
 ## step 17d: a generate rule: a default-deny NetworkPolicy in each new namespace
 $ kubectl auth can-i --list --as=system:serviceaccount:kyverno:kyverno-background-controller | grep -E '^Resources|networkpolicies'
 Resources                                               Non-Resource URLs                      Resource Names   Verbs
-networkpolicies.networking.k8s.io                       []                                     []               [get list watch create update patch delete]
+networkpolicies.networking.k8s.io                       []                                     []               [create update patch delete get list watch]
 networkpolicies.extensions                              []                                     []               [get list watch]
 
 $ cat policy-default-deny.yaml
@@ -2126,7 +2126,7 @@ deployment.apps/kyverno-admission-controller patched
 
 $ kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller
 NAME                                            READY   STATUS    RESTARTS   AGE
-kyverno-admission-controller-7d8cd48fc6-rd9fd   0/1     Pending   0          1s
+kyverno-admission-controller-7d8cd48fc6-ld4w2   0/1     Pending   0          2s
 
 # The webhook configurations are still there. Every request they match now fails.
 
@@ -2135,15 +2135,15 @@ protect-generation-labels.kyverno.svc failurePolicy=Fail timeoutSeconds=10
 validate.kyverno.svc-fail failurePolicy=Fail timeoutSeconds=10
 
 $ kubectl apply -f allowed-down.yaml; echo "apply exit=$?"
-Error from server (InternalError): error when creating "allowed-down.yaml": Internal error occurred: failed calling webhook "mutate.kyverno.svc-fail": failed to call webhook: Post "https://kyverno-svc.kyverno.svc:443/mutate/fail?timeout=10s": dial tcp 10.96.69.41:443: connect: connection refused
+Error from server (InternalError): error when creating "allowed-down.yaml": Internal error occurred: failed calling webhook "mutate.kyverno.svc-fail": failed to call webhook: Post "https://kyverno-svc.kyverno.svc:443/mutate/fail?timeout=10s": dial tcp 10.96.217.169:443: connect: connection refused
 apply exit=1
 
 $ kubectl apply -f down-ns.yaml; echo "apply exit=$?"
-Error from server (InternalError): error when creating "down-ns.yaml": Internal error occurred: failed calling webhook "validate.kyverno.svc-fail": failed to call webhook: Post "https://kyverno-svc.kyverno.svc:443/validate/fail?timeout=10s": dial tcp 10.96.69.41:443: connect: connection refused
+Error from server (InternalError): error when creating "down-ns.yaml": Internal error occurred: failed calling webhook "validate.kyverno.svc-fail": failed to call webhook: Post "https://kyverno-svc.kyverno.svc:443/validate/fail?timeout=10s": dial tcp 10.96.217.169:443: connect: connection refused
 apply exit=1
 
 $ kubectl -n p05-07-policy delete pod allowed; echo "delete exit=$?"
-Error from server (InternalError): Internal error occurred: failed calling webhook "validate.kyverno.svc-fail": failed to call webhook: Post "https://kyverno-svc.kyverno.svc:443/validate/fail?timeout=10s": dial tcp 10.96.69.41:443: connect: connection refused
+Error from server (InternalError): Internal error occurred: failed calling webhook "validate.kyverno.svc-fail": failed to call webhook: Post "https://kyverno-svc.kyverno.svc:443/validate/fail?timeout=10s": dial tcp 10.96.217.169:443: connect: connection refused
 delete exit=1
 
 # The documented recovery, from the Kyverno troubleshooting guide, "API server is
@@ -2201,7 +2201,7 @@ Error from server: error when creating "refused.yaml": admission webhook "valida
 resource Pod/p05-07-policy/refused was blocked due to the following policies 
 
 p05-07-allowed-registries:
-  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+  allowed-registries: 'validation failure: validation error: BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
 apply exit=1
 
 ## step 17f: a scale to zero, which Kyverno answers by removing its own webhooks
@@ -2237,7 +2237,7 @@ Error from server: error when creating "refused.yaml": admission webhook "valida
 resource Pod/p05-07-policy/refused was blocked due to the following policies 
 
 p05-07-allowed-registries:
-  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+  allowed-registries: 'validation failure: validation error: BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
 apply exit=1
 
 ## step 17g: the same allow-list as a ValidatingPolicy, the CEL type that replaces ClusterPolicy
@@ -2262,7 +2262,7 @@ spec:
       expression: "object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])"
   validations:
     - expression: "variables.containers.all(c, c.image.startsWith('registry.k8s.io/') || c.image.startsWith('ghcr.io/abd-ulbasit/'))"
-      message: "BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+      message: "BK-LAB-002: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
 
 $ kubectl delete clusterpolicy p05-07-allowed-registries
 Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
@@ -2273,14 +2273,16 @@ validatingpolicy.policies.kyverno.io/p05-07-allowed-registries-cel created
 
 $ kubectl get validatingpolicies
 NAME                            AGE   READY
-p05-07-allowed-registries-cel   1s    true
+p05-07-allowed-registries-cel   0s    true
 
 $ kubectl apply -f refused.yaml; echo "apply exit=$?"
-Error from server: error when creating "refused.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy p05-07-allowed-registries-cel failed: BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit
+Error from server: error when creating "refused.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy p05-07-allowed-registries-cel failed: BK-LAB-002: images must come from registry.k8s.io or ghcr.io/abd-ulbasit
 apply exit=1
 
 $ kubectl apply -f allowed.yaml
+kubectl apply -f allowed-cel.yaml
 pod/allowed unchanged
+pod/allowed-cel created
 
 $ kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}'
 protect-generation-labels.kyverno.svc
