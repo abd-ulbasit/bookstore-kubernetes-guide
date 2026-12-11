@@ -346,6 +346,7 @@ Markdown source is authoritative.
 - [08 — HA control plane and etcd](11-advanced-production-patterns/08-ha-control-plane-and-etcd.md) — stacked vs external etcd, raft quorum, defrag, backup/restore depth.
 - [09 — Performance and scalability](11-advanced-production-patterns/09-performance-and-scalability.md) — control-plane latency budgets, watch cache, kube-proxy modes, eBPF dataplane (Cilium), Pod-startup latency.
 - [10 — Platform engineering](11-advanced-production-patterns/10-platform-engineering.md) — Internal Developer Platforms, **Crossplane** (XRD/Composition/claim), **Backstage**, golden paths.
+- [12 — PKI and workload identity](11-advanced-production-patterns/12-pki-and-workload-identity.md) — a CA hierarchy, **cert-manager** and trust-manager, ACME against Pebble, a `PodCertificateRequest` signer, **SPIFFE/SPIRE**, an **istio-csr** SVID in Istio ambient, and a non-human identity inventory.
 
 ### Part 12 — Kubernetes for Machine Learning
 
