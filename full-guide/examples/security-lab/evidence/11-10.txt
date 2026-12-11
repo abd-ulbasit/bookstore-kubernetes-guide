@@ -628,3 +628,280 @@ $ kubectl get ns | grep -c p11-10 (after)
 0
 $ kubectl get clusterrole,clusterrolebinding | grep -ci crossplane (after)
 0
+
+
+# Step 7a to 7l, recorded by running
+# examples/security-lab/labs/11-10-dora.sh on the lab host (a laptop with 4
+# cores and about 7 GiB of memory, Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic,
+# Docker 29.8.2), through the local harness that mirrors the generic job of
+# lab-on-runner.yml. The script recorded is examples/security-lab/labs/11-10-dora.sh
+# as merged with this transcript: the run used the file as committed on the
+# branch devsecops/ext-11-10 (0edaefe, before the rebase onto main gave the
+# commits new SHAs), and the file did not change afterwards. The recorded run is
+# the harness run run-11-10-dora-20261212035739. The script ran on a kind cluster of 1 node that
+# the harness built from examples/security-lab/kind (etcd with
+# --unsafe-no-fsync, because the host disk is slow) and deleted afterwards. The
+# script ran from the repository root. It makes its own working directory with
+# mktemp, so the directory it starts in does not matter.
+# Tier A: Kubernetes v1.37.0 (kind v0.33.0, node image pinned by digest in
+# examples/security-lab/kind, containerd 2.3.4), kubectl v1.37.2, Helm v3.22.1.
+# Tools in the cluster: Argo CD v3.5.6 (Helm chart argo-cd 10.11.6, pulled by
+# version and installed only after its digest matched the pin), Redis
+# 8.6.4-alpine, busybox 1.36 and Git 2.53.0 (from the Argo CD image), all
+# pinned by digest in the script. The script exited 0 and every check in it
+# passed.
+# The Git history of step 7a carries fixed dates, so steps 7a and 7b give the
+# same numbers on every run. Steps 7e to 7k read a live cluster, so their
+# commit hashes and times differ on every run; the numbers in step 7i and 7j
+# are this run's.
+## step 7a: a Git history with dated commits and deployment tags, built here
+$ git log --format='%h %cd%d  %s' --date=format:'%m-%d %H:%M' --decorate-refs='refs/tags/*'
+750ef3d 11-15 16:00  catalog: add cover images
+40931e2 11-15 10:00  orders: add gift wrap
+d296c2d 11-12 11:00 (tag: deploy-4)  catalog: fix author sort
+a314f4f 11-10 09:00 (tag: deploy-3)  orders: fix rounding
+390e955 11-09 13:45  catalog: paginate search
+c915588 11-09 10:15  orders: send confirmation
+ebeafe8 11-06 14:00 (tag: deploy-2)  catalog: cache author list
+1302414 11-05 09:30  orders: add order total
+c0c0465 11-03 11:00 (tag: deploy-1)  orders: reject empty carts
+08270d0 11-02 15:30  catalog: validate ISBN length
+ab21e7d 11-02 09:00  catalog: add ISBN lookup
+
+check: the history has 11 commits and 4 deployment tags: ok
+## step 7b: change lead time and deployment frequency from Git alone
+$ cat leadtime.sh
+(cd hist && sh ../leadtime.sh ../leads.txt | tee ../git-metrics.txt)
+prev=""
+git for-each-ref --sort=creatordate --format='%(refname:short) %(creatordate:unix)' 'refs/tags/deploy-*' |
+while read -r tag t; do
+  range=$tag; [ -n "$prev" ] && range="$prev..$tag"
+  git log --format='%h %ct' "$range" | awk -v tag="$tag" -v t="$t" '{ print tag, $1, t - $2 }'
+  prev=$tag
+done > "$1"
+sort -k3 -n "$1" | awk '{ a[NR] = $3; s += $3 }
+  END { m = (NR % 2) ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2
+        printf "commits shipped: %d\nchange lead time, median: %.2f h\nchange lead time, mean:   %.2f h\n", NR, m / 3600, s / NR / 3600 }'
+first=$(git log --reverse --format=%ct | head -1); last=$(git log -1 --format=%ct)
+days=$(( (last - first + 86399) / 86400 ))
+git for-each-ref 'refs/tags/deploy-*' --format='%(refname:short)' | awk -v days="$days" '
+  { n++ } END { printf "deployment frequency: %d deployments in %d days (%.1f a week)\n", n, days, n / days * 7 }'
+commits shipped: 9
+change lead time, median: 25.25 h
+change lead time, mean:   25.50 h
+deployment frequency: 4 deployments in 14 days (2.0 a week)
+
+$ cat leads.txt
+deploy-1 c0c0465 82800
+deploy-1 08270d0 153000
+deploy-1 ab21e7d 176400
+deploy-2 ebeafe8 7200
+deploy-2 1302414 109800
+deploy-3 a314f4f 21600
+deploy-3 390e955 90900
+deploy-3 c915588 103500
+deploy-4 d296c2d 81000
+
+check: lead time and frequency came out of Git alone: ok
+## step 7c: three namespaces at restricted, and a Git server Pod inside the cluster
+$ kubectl apply -f ns.yaml
+kubectl apply -f git.yaml
+kubectl -n p11-10-git wait --for=condition=Ready pod/git --timeout=180s
+kubectl -n p11-10-git exec git -- git --version
+namespace/p11-10-git created
+namespace/p11-10-argocd created
+namespace/p11-10-app created
+serviceaccount/git created
+pod/git created
+service/git created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-repo-server created
+networkpolicy.networking.k8s.io/default-deny created
+pod/git condition met
+git version 2.53.0
+
+check: the Git Pod is Ready: ok
+## step 7d: Argo CD at a pinned version, kept small: controller, repository server and Redis only
+$ helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGO_CHART" -d charts 2>&1 | tee pull.out | tail -2
+grep -q "Digest: $ARGO_CHART_DIGEST" pull.out && echo "chart digest matches the pin" || { echo "chart digest differs from the pin, so nothing is installed"; exit 1; }
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+chart digest matches the pin
+
+$ kubectl apply -f argo-policy.yaml
+helm install argocd "charts/argo-cd-$ARGO_CHART.tgz" -n p11-10-argocd -f argo-values.yaml --wait --timeout 8m | head -3
+kubectl -n p11-10-argocd get pods
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/same-namespace created
+networkpolicy.networking.k8s.io/allow-dns-git-apiserver created
+NAME: argocd
+LAST DEPLOYED: Sat Dec 12 04:00:44 2026
+NAMESPACE: p11-10-argocd
+NAME                                  READY   STATUS      RESTARTS   AGE
+argocd-application-controller-0       1/1     Running     0          23s
+argocd-redis-dc95ddbf8-zph88          1/1     Running     0          24s
+argocd-redis-secret-init-j52t9        0/1     Completed   0          29s
+argocd-repo-server-7b77ccfd55-6bfw5   1/1     Running     0          24s
+
+check: the chart digest matched the pin: ok
+check: Argo CD controller, repo server and Redis are running: ok
+## step 7e: an Application on the in-cluster repository, revision 1, and a health log
+# revision 1
+$ kubectl apply -f argo-app.yaml
+kubectl -n p11-10-argocd get application catalog -o jsonpath='{.spec.source.repoURL}{"\n"}{.spec.syncPolicy}{"\n"}'
+appproject.argoproj.io/p11-10 created
+application.argoproj.io/catalog created
+git://git.p11-10-git.svc.cluster.local/app.git
+{"automated":{"prune":true}}
+
+$ settle "$C1" Healthy
+{"revision":"dc8807e","deployedAt":"2026-12-11T23:01:20Z","sync":"Synced","health":"Healthy","history_entries":1}
+
+$ kubectl -n p11-10-app get deploy,pods
+NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/catalog   1/1     1            1           2s
+
+NAME                           READY   STATUS    RESTARTS   AGE
+pod/catalog-597d6697c7-t5q7p   1/1     Running   0          2s
+
+check: revision 1 is deployed and healthy: ok
+## step 7f: revision 2, a good change
+$ settle "$C2" Healthy
+{"revision":"3766ee7","deployedAt":"2026-12-11T23:01:24Z","sync":"Synced","health":"Healthy","history_entries":2}
+
+check: revision 2 is deployed and healthy: ok
+## step 7g: deliberate, revision 3 never becomes ready, so the Deployment stalls and the health goes Degraded
+$ settle "$C3" Degraded
+{"revision":"b1b29c1","deployedAt":"2026-12-11T23:01:27Z","sync":"Synced","health":"Degraded","history_entries":3}
+
+$ kubectl -n p11-10-app get deploy,pods
+kubectl -n p11-10-app get deploy catalog -o json | jq -c '.status.conditions[] | select(.type == "Progressing") | {type, status, reason}'
+kubectl -n p11-10-argocd get application catalog -o json | jq -c '{sync: .status.sync.status, health: .status.health.status, message: .status.health.message}'
+NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/catalog   1/1     1            1           30s
+
+NAME                           READY   STATUS        RESTARTS   AGE
+pod/catalog-58c585b7cb-7bwcc   1/1     Running       0          26s
+pod/catalog-597d6697c7-t5q7p   1/1     Terminating   0          30s
+pod/catalog-6d6c6f66f5-kzg5k   0/1     Running       0          23s
+{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}
+{"sync":"Synced","health":"Degraded","message":null}
+
+check: revision 3 synced and the health is Degraded: ok
+## step 7h: the rollback, by reverting revision 3 in Git
+$ kubectl -n p11-10-git exec git -- git --git-dir=/srv/git/app.git log --format='%h %s'
+56c4dbb Revert "release v3"
+b1b29c1 release v3
+3766ee7 release v2
+dc8807e release v1
+
+$ settle "$C4" Healthy
+{"revision":"56c4dbb","deployedAt":"2026-12-11T23:01:52Z","sync":"Synced","health":"Healthy","history_entries":4}
+
+check: the rollback is deployed and healthy: ok
+## step 7i: status.history and the health log, and the numbers they give
+$ jq -r '.status.history[] | [.id, .revision[0:7], .deployStartedAt, .deployedAt] | @tsv' app.json
+0   dc8807e 2026-12-11T23:01:20Z    2026-12-11T23:01:20Z
+1   3766ee7 2026-12-11T23:01:23Z    2026-12-11T23:01:24Z
+2   b1b29c1 2026-12-11T23:01:26Z    2026-12-11T23:01:27Z
+3   56c4dbb 2026-12-11T23:01:52Z    2026-12-11T23:01:52Z
+
+$ cat dora.jq
+def hms: if . == null then "n/a" else floor as $s | if $s < 60 then "\($s) s" else "\($s / 60 | floor) min \($s % 60) s" end end;
+def median: sort | if length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
+($health | split("\n") | map(select(length > 0) | split(" ") | {t: (.[0] | tonumber), s: .[1]})) as $samples
+| ($commits | split("\n") | map(select(length > 0) | split(" ") | {(.[0]): (.[1] | tonumber)}) | add) as $ct
+| [.status.history[] | {id, revision, rev: .revision[0:7], deployedAt, at: (.deployedAt | fromdateiso8601)}] as $d
+| [range(1; $samples | length) as $k
+   | select($samples[$k].s == "Degraded" and $samples[$k - 1].s != "Degraded")
+   | $samples[$k].t] as $turned
+| [range(0; $d | length) as $i
+   | $d[$i] as $x
+   | (if $i + 1 < ($d | length) then $d[$i + 1].at else 9999999999 end) as $end
+   | ([$turned[] | select(. >= $x.at and . < $end)][0]) as $dg
+   | $x + {lead: (if $ct[$x.revision] then $x.at - $ct[$x.revision] else null end),
+           degraded: ($dg != null),
+           recovery: (if $dg then (([$samples[] | select(.t > $dg and .s == "Healthy")][0].t) as $r | if $r then $r - $x.at else null end) else null end)}
+   | . + {failed: .degraded}] as $rows
+| ($rows | map(select(.failed))) as $bad
+| {rows: $rows,
+   deployments: ($rows | length),
+   span: ($rows[-1].at - $rows[0].at),
+   failed: ($bad | map(.rev)),
+   change_fail_rate: (($bad | length) * 100 / ($rows | length)),
+   recovery: ($bad | map(.recovery)),
+   lead_median: ($rows | map(.lead | select(. != null)) | median)}
+| . + {summary: [
+    "deployments:                 \(.deployments) in \(.span | hms)",
+    "failed deployments:          \(.failed | length) (\(.failed | join(", ")))",
+    "change fail rate:            \(.failed | length) / \(.deployments) = \(.change_fail_rate)%",
+    "failed deployment recovery:  \(.recovery | map(if . == null then "not recovered" else hms end) | join(", "))",
+    "change lead time, median:    \(.lead_median | hms)"]}
+
+$ jq --rawfile health health.log --rawfile commits commits.txt -f dora.jq app.json > dora.json
+jq -r '.rows[] | [.id, .rev, .deployedAt, (if .degraded then "turned Degraded" else "never Degraded" end), (if .lead == null then "no commit time" else "\(.lead) s" end)] | @tsv' dora.json
+jq -r '.summary[]' dora.json
+0   dc8807e 2026-12-11T23:01:20Z    never Degraded  3 s
+1   3766ee7 2026-12-11T23:01:24Z    never Degraded  1 s
+2   b1b29c1 2026-12-11T23:01:27Z    turned Degraded 1 s
+3   56c4dbb 2026-12-11T23:01:52Z    never Degraded  2 s
+deployments:                 4 in 32 s
+failed deployments:          1 (b1b29c1)
+change fail rate:            1 / 4 = 25%
+failed deployment recovery:  26 s
+change lead time, median:    1 s
+
+check: four deployments, one failed, one recovery time: ok
+## step 7j: the four numbers in one table
+$ the table
+metric                             Git alone (step 7b)                    Argo CD history and health (step 7i)
+deployment frequency               4 deployments in 14 days (2.0 a week)  4 in 32 s
+change lead time (median)          25.25 h                                1 s
+change fail rate                   not in Git                             1 / 4 = 25%
+failed deployment recovery time    not in Git                             26 s
+
+(the lab commits and syncs within seconds, so its lead time on the right is pipeline latency, not review and waiting time)
+(the fifth DORA metric, deployment rework rate, and the security measures of 18.03 are not computed here)
+
+## step 7k: what Argo CD costs in memory
+$ for p in $(kubectl -n p11-10-argocd get pods --field-selector=status.phase=Running -o name); do
+  b=$(kubectl -n p11-10-argocd exec "$p" -- cat /sys/fs/cgroup/memory.current)
+  echo "$p $((b / 1048576)) MiB"
+done
+kubectl -n p11-10-argocd get pods --field-selector=status.phase=Running -o json |
+  jq -r '.items[] | .metadata.name as $n | .spec.containers[] | "\($n) limit \(.resources.limits.memory)"'
+pod/argocd-application-controller-0 202 MiB
+pod/argocd-redis-dc95ddbf8-zph88 6 MiB
+Defaulted container "repo-server" out of: repo-server, copyutil (init)
+pod/argocd-repo-server-7b77ccfd55-6bfw5 42 MiB
+argocd-application-controller-0 limit 384Mi
+argocd-redis-dc95ddbf8-zph88 limit 64Mi
+argocd-repo-server-7b77ccfd55-6bfw5 limit 256Mi
+
+## step 7l: clean up what the lab created
+$ kubectl -n p11-10-argocd delete application catalog --wait=false
+helm uninstall argocd -n p11-10-argocd --wait --timeout 3m
+kubectl delete ns p11-10-git p11-10-argocd p11-10-app --wait=true --timeout=3m
+kubectl get crd -o name | grep 'argoproj\.io' | xargs kubectl delete --wait=true --timeout=2m
+application.argoproj.io "catalog" deleted from p11-10-argocd namespace
+These resources were kept due to the resource policy:
+[CustomResourceDefinition] applications.argoproj.io
+[CustomResourceDefinition] applicationsets.argoproj.io
+[CustomResourceDefinition] appprojects.argoproj.io
+
+release "argocd" uninstalled
+namespace "p11-10-git" deleted
+namespace "p11-10-argocd" deleted
+namespace "p11-10-app" deleted
+customresourcedefinition.apiextensions.k8s.io "applications.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "applicationsets.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "appprojects.argoproj.io" deleted
+
+$ echo "p11-10 namespaces left: $(kubectl get ns -o name | grep -c p11-10)"
+echo "argoproj.io CRDs left: $(kubectl get crd -o name | grep -c 'argoproj\.io')"
+echo "ClusterRoles left from the chart: $(kubectl get clusterrole -o name | grep -c argocd)"
+p11-10 namespaces left: 0
+argoproj.io CRDs left: 0
+ClusterRoles left from the chart: 0
+
+## lab complete: every check passed
