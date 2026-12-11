@@ -26,7 +26,9 @@
 #   8f  where the use shows up: the API server audit log
 #   8g  removing one binding while its credential is still alive
 #   8h  the proof that a credential stops working after expiry, with its
-#       binding still in place
+#       binding still in place. A certificate fails at its NotAfter; a token
+#       is accepted for up to one minute past its exp, so the script probes
+#       the token twice
 #   8i  what the audit log holds for the denied and expired requests
 #   8j  the sweep that removes expired bindings, and the cluster-admin query
 #       again
@@ -44,7 +46,7 @@
 #
 # The two credentials are issued together, with the shortest lifetime the API
 # allows (ten minutes), and the script waits for both to pass their expiry, so
-# the run takes about 17 minutes.
+# the run takes about 15 minutes.
 set +e
 
 # Read a command from stdin, print it exactly as it runs, then run it.
@@ -319,7 +321,7 @@ run <<'CMD'
 jwt_claims | jq '{sub, lifetime_seconds: (.exp - .iat)}'
 CMD
 run <<'CMD'
-kubectl --kubeconfig "$SA_KC" auth can-i --list -n "$NS" | grep -v -E 'selfsubject|^Resources|non-resource|^\*\.\*|^\[/' | sed 's/  */ /g'
+kubectl --kubeconfig "$SA_KC" auth can-i --list -n "$NS" | grep -v -E 'selfsubject|clustertrustbundles|^Resources|^ *\[' | sed 's/  */ /g'
 CMD
 run <<'CMD'
 kubectl --kubeconfig "$SA_KC" get pods
@@ -438,13 +440,13 @@ run <<'CMD'
 jq -r 'select(.user.username == "system:serviceaccount:p15-09-app:breakglass" and .responseStatus.code == 200 and .verb == "patch") | .annotations["authorization.k8s.io/reason"]' "$WORK/audit.log" | sort -u
 CMD
 run <<'CMD'
-jq -r 'select(.objectRef.resource == "rolebindings" and .verb == "create") | .user.username + " created " + .objectRef.name + ", expires " + .requestObject.metadata.annotations["breakglass.example.invalid/expires"]' "$WORK/audit.log" | sed -E 's/expires [0-9TZ:-]+$/expires <time>/'
+jq -r 'select(.objectRef.namespace == "p15-09-app" and .objectRef.resource == "rolebindings" and .verb == "create") | .user.username + " created " + .objectRef.name + ", expires " + .requestObject.metadata.annotations["breakglass.example.invalid/expires"]' "$WORK/audit.log" | sed -E 's/expires [0-9TZ:-]+$/expires <time>/'
 CMD
 run <<'CMD'
 jq -r 'select(.objectRef.resource == "serviceaccounts" and .objectRef.subresource == "token" and .verb == "create" and .objectRef.name == "breakglass") | .user.username + " requested a token for " + .objectRef.name + ", code " + (.responseStatus.code | tostring) + ", has a request body: " + (.requestObject != null | tostring)' "$WORK/audit.log"
 CMD
 run <<'CMD'
-jq -r 'select(.objectRef.resource == "certificatesigningrequests") | .user.username + " " + .verb + " " + .objectRef.name + (if .objectRef.subresource then "/" + .objectRef.subresource else "" end)' "$WORK/audit.log" | uniq
+jq -r 'select(.objectRef.name == "p15-09-alice" and .objectRef.resource == "certificatesigningrequests") | .user.username + " " + .verb + " " + .objectRef.name + (if .objectRef.subresource then "/" + .objectRef.subresource else "" end)' "$WORK/audit.log" | uniq
 CMD
 run <<'CMD'
 echo "the token appears in the audit log $(grep -cF "$TOKEN" "$WORK/audit.log") times"
@@ -469,42 +471,41 @@ echo
 
 # ---- 8h ---------------------------------------------------------------------
 echo '## step 8h: the credentials expire with the bindings still in place'
-echo "## (the script waits here until both credentials are past their expiry)"
+echo "## (the script waits twice: until the certificate has expired, then until the token is a minute past its exp)"
 run <<'CMD'
 kubectl -n "$NS" get rolebindings -l app.kubernetes.io/part-of=breakglass -o name
 CMD
-UNTIL=$(( (SA_EXP > CERT_END ? SA_EXP : CERT_END) + 15 ))
+UNTIL=$(( (SA_EXP > CERT_END ? SA_EXP : CERT_END) + 3 ))
 now=$(date +%s); [ "$UNTIL" -gt "$now" ] && sleep $(( UNTIL - now ))
 echo '## deliberate action: both credentials, used after their expiry'
 run <<'CMD'
-kubectl --kubeconfig "$SA_KC" get pods
-kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
-CMD
-run <<'CMD'
+echo "the certificate expired $(( $(date +%s) - CERT_END )) seconds ago, the token's exp passed $(( $(date +%s) - SA_EXP )) seconds ago"
 kubectl --kubeconfig "$CERT_KC" get pods
 openssl x509 -in "$WORK/$CERT_USER.crt" -noout -checkend 0
+kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
 CMD
+check 'the expired certificate is refused although its binding existed' sh -c 'kubectl --kubeconfig "$CERT_KC" get pods 2>&1 | grep -q Unauthorized'
+UNTIL=$(( SA_EXP + 75 ))
+now=$(date +%s); [ "$UNTIL" -gt "$now" ] && sleep $(( UNTIL - now ))
 run <<'CMD'
+echo "the token's exp passed $(( $(date +%s) - SA_EXP )) seconds ago"
+kubectl --kubeconfig "$SA_KC" get pods
+kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
 kubectl -n "$NS" get rolebindings -l app.kubernetes.io/part-of=breakglass -o name
 CMD
 check 'the expired token is refused although its binding exists' sh -c 'kubectl --kubeconfig "$SA_KC" get pods 2>&1 | grep -q Unauthorized'
-check 'the expired certificate is refused' sh -c 'kubectl --kubeconfig "$CERT_KC" get pods 2>&1 | grep -q Unauthorized'
 echo
 
 # ---- 8i ---------------------------------------------------------------------
 echo '## step 8i: what the audit log holds for the denied and expired requests'
 fetch_audit
 run <<'CMD'
-jq -r 'select(.responseStatus.code == 401) | "401 " + .verb + " " + (.requestURI | split("?")[0]) + " user=" + (.user.username // "(none)")' "$WORK/audit.log" | sort | uniq -c
+jq -r 'select(.responseStatus.code == 401) | "401 " + .verb + " " + (.requestURI | split("?")[0]) + " user=" + (.user.username // "(none)") + " agent=" + (.userAgent | split(" ")[0])' "$WORK/audit.log" | sort | uniq -c
 CMD
 run <<'CMD'
 jq -r 'select(.responseStatus.code == 403 and (.user.username == "p15-09-alice" or .user.username == "system:serviceaccount:p15-09-app:breakglass")) | .user.username + " " + .verb + " " + (.requestURI | split("?")[0]) + " " + .annotations["authorization.k8s.io/decision"]' "$WORK/audit.log" | sort | uniq -c
 CMD
-run <<'CMD'
-jq -c 'select(.responseStatus.code == 401) | .annotations' "$WORK/audit.log" | sort | uniq -c | head -3
-CMD
 echo
-
 # ---- 8j ---------------------------------------------------------------------
 echo '## step 8j: the sweep removes expired bindings; then the cluster-admin query again'
 export SWEEP='.items[] | select((.metadata.annotations[env.EXPIRES_KEY] // empty | fromdate) < now) | .metadata.name'
