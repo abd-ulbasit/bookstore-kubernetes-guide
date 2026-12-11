@@ -196,6 +196,9 @@ echo "hash the signature covers: $verified"
 echo "digest the tag serves now: $tag_digest"
 [ "$tag_digest" = "$CM_DIGEST" ] && echo "the tag still serves the digest this review recorded"
 CMD
+run <<'CMD'
+helm verify --keyring cm.gpg cm/cert-manager-$CM_VERSION.tgz | sed 's/ <[^>]*>//'
+CMD
 echo '# deliberate action: change one value in a copy of the chart, repack it, and check it against the original provenance'
 run <<'CMD'
 mkdir -p tamper/src tamper/out && tar -xzf cm/cert-manager-$CM_VERSION.tgz -C tamper/src
@@ -267,6 +270,7 @@ echo '## step 2k: mirror the chart into a registry the lab runs'
 if [ "${LAB_REGISTRY_RUNNING:-0}" != 1 ]; then
   run <<'CMD'
 docker rm -f p07-01-registry >/dev/null 2>&1
+docker pull -q 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null
 docker run -d --name p07-01-registry --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --tmpfs /var/lib/registry:rw,uid=65532,gid=65532,size=256m -p 127.0.0.1:5001:5000 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null && echo "registry started"
 CMD
 fi
