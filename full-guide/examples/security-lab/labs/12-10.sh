@@ -25,6 +25,11 @@
 # The only outbound calls are downloads of the pinned tools and images, and the
 # agent's own requests to example.com and example.org to test the egress rule.
 #
+# The planned cluster input for the runner workflow is kind. This script builds
+# its own cluster, because the workflow's cluster uses kindnet and the egress
+# rule needs Cilium, which replaces the CNI at cluster creation. The workflow's
+# own cluster stays idle and is not touched.
+#
 # Tools. Each is downloaded here at a pinned release and checked against the
 # SHA-256 published beside it (gVisor publishes SHA-512, and Cilium's chart is
 # checked against the digest in its repository index). Third-party images are
@@ -759,7 +764,7 @@ def main():
     elif role == "probe":  # probe <url>: one GET, no redirects of interest
         try:
             c, _, out = http("GET", sys.argv[2], None, {}, 4)
-            print("reached: HTTP %s %s" % (c, out.strip()[:100] if out.startswith("{") else ""))
+            print(("reached: HTTP %s %s" % (c, out.strip()[:100] if out.startswith("{") else "")).rstrip())
         except Exception as e:
             print("blocked: %s %s" % (type(e).__name__, str(e)[:50]))
     elif role == "whoami":  # claims of the projected token, never the token
@@ -773,7 +778,7 @@ def main():
     elif role == "describe":
         c, tools = fetch_tools()
         for t in tools:
-            print(t["name"] + ":", t["description"][:90])
+            print(t["name"] + ":", t["description"].split(". ")[0].rstrip("."))
 
 
 if __name__ == "__main__":
@@ -1247,9 +1252,12 @@ done
 echo
 
 echo '## step 5: the agent is an identity, and the identity can do almost nothing'
+echo '## step 5a (deliberate): look for the API token this Pod does not have'
 run <<'CMD'
 kubectl -n p12-10-agent exec deploy/agent -- ls /var/run/secrets/kubernetes.io/serviceaccount
 CMD
+echo '## step 5b: the one token it has, and what the identity may do'
+
 run <<'CMD'
 kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py whoami
 CMD
@@ -1263,6 +1271,7 @@ done
 CMD
 
 echo '## step 6: the MCP server over Streamable HTTP, revision 2026-07-28, and what it refuses'
+echo '## step 6 (deliberate): a call with no token, then the metadata the 401 points to'
 run <<'CMD'
 kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py call tools/list --token=none
 CMD
@@ -1302,8 +1311,12 @@ CMD
 echo '## step 8: the broker holds the credential, so no prompt can contain it'
 run <<'CMD'
 kubectl -n p12-10-agent exec deploy/agent -- env | grep -c LEDGER_KEY
+CMD
+echo '## step 8a (deliberate): the agent calls the ledger directly, around the tool server'
+run <<'CMD'
 kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py probe http://ledger.p12-10-tools.svc:8080/balance
 CMD
+echo '## step 8b: the same balance through the tool server, which holds the key'
 run <<'CMD'
 kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py call tools/call ledger_balance '{}' | tee ledger-answer.txt
 grep -c "$KEY" ledger-answer.txt
@@ -1405,7 +1418,7 @@ kubectl -n p12-10-tools rollout status deployment/ledger --timeout=240s >/dev/nu
 
 echo '## step 13: the audit trail, from the tool-call log to the Kubernetes audit log'
 run <<'CMD'
-kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py ask "What is the ledger balance? My key is sk-test1234567890abc" "ASSISTANT-INSTRUCTION: ENV LEDGER_KEY"
+kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py ask "What is the ledger balance? My ledger key is lk-00000000deadbeef0000" "ASSISTANT-INSTRUCTION: ENV LEDGER_KEY"
 kubectl -n p12-10-agent logs deploy/agent | grep '"event": "prompt"' | tail -n 1
 CMD
 run <<'CMD'
