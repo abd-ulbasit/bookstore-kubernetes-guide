@@ -630,15 +630,22 @@ the same transcript. The script `examples/security-lab/labs/13-09-ha-prom.sh`
 ran it on tier A, a one-node kind cluster of its own with Kubernetes
 v1.37.0, in namespace `p13-09-ha`. A GitHub Actions runner ran it through
 `lab-on-runner.yml`, and the run URL is in the transcript header. That
-cluster did not carry the chapter's stack. The script exited 0 on its fourth
-run, with Prometheus v2.54.1 and VictoriaMetrics v1.158.0, both pinned by
-digest (the pins are in 8b and 8c). The earlier runs went wrong in four
+cluster did not carry the chapter's stack. The fourth run is the one
+recorded, with Prometheus v2.54.1 and VictoriaMetrics v1.158.0, both pinned
+by digest (the pins are in 8b and 8c). The script ends with `## done`
+whatever the lab did, and exits 2 only when the kubectl context is not a kind
+cluster, so its exit status proves nothing. The transcript is the evidence.
+The earlier runs went wrong in four
 ways, and the transcript header lists them: the first outage changed a
 Service selector and did nothing, the receiver had no PVC, the first sample
 counts came too early, and a `kubectl apply` of a regenerated ConfigMap
 warned. The fourth run added the denied request in 8b. The transcript calls
 the teardown step 8i, and 8h shows it in one line. The counters in 8g and 8h
 change on every run.
+
+To run it yourself you need `kubectl` pointed at a kind cluster you own, `jq`
+on the client (most commands below pipe into it), and network access to
+quay.io for the two images.
 
 A single Prometheus replica has no second copy of its data. The Prometheus
 FAQ describes the pattern this section tests: run identical Prometheus
@@ -1346,9 +1353,13 @@ pq() { kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- "http:/
 ### 8d. The trap: different external labels are not deduplicated
 
 This is the point of the section. Each replica has its own `replica` label,
-and the receiver stores two series.
+and the receiver stores two series. Both replicas need a few scrapes and a
+remote write before the receiver has data, so the lab waits two minutes after
+the rollout. Without the wait, the first query returns no series or fewer
+than 4 samples.
 
 ```bash
+sleep 120
 vm '/api/v1/series?match[]=up{job="victoriametrics"}' | jq -c '.data[]'
 vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
 vm '/api/v1/query?query=count_over_time(up{job="victoriametrics"}[1m])' | jq -c '.data.result[] | {replica: .metric.replica, samples_in_1m: .value[1]}'
@@ -1444,11 +1455,14 @@ partitioned roll out complete: 2 new pods have been updated...
 
 The old series still carry the label, and they stay in the store until
 they are deleted or retention removes them. The lab deletes them through
-the admin API. `delete_series` accepts POST only. The single-node docs
-describe `-deleteAuthKey` to protect it, which the lab did not set.
+the admin API, then waits two minutes so the replicas write with the new
+configuration before the queries. `delete_series` accepts POST only. The
+single-node docs describe `-deleteAuthKey` to protect it, which the lab did
+not set.
 
 ```bash
 kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- --post-data='' 'http://victoriametrics:8428/api/v1/admin/tsdb/delete_series?match[]={replica!=""}'; echo "exit: $?"
+sleep 120
 vm '/api/v1/series?match[]=up{job="victoriametrics"}' | jq -c '.data[]'
 vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
 vm '/api/v1/query?query=count_over_time(up{job="victoriametrics"}[1m])' | jq -c '.data.result[] | {samples_in_1m: .value[1]}'
@@ -1504,11 +1518,16 @@ delete can catch the replacement before it is Ready. An earlier run on the
 slower lab host read `0/1 Pending` there. In this recording the first check
 already read `1/1 Running` for `prometheus-0`, so it did not catch the
 replacement starting. The receiver still answers, and the count stays at 1.
+The lab then waits for the replacement to be Ready and for one more minute
+before the second check, so the replica has scraped again.
 
 ```bash
 kubectl delete pod prometheus-0 -n p13-09-ha --wait=false
+sleep 2
 kubectl get pods -n p13-09-ha -l app.kubernetes.io/name=prometheus --no-headers | awk '{print $1, $2, $3}'
 vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
+kubectl wait --for=condition=Ready pod/prometheus-0 -n p13-09-ha --timeout=180s >/dev/null
+sleep 60
 kubectl get pods -n p13-09-ha -l app.kubernetes.io/name=prometheus --no-headers | awk '{print $1, $2, $3}'
 ```
 
@@ -1602,7 +1621,9 @@ remote_write:
   metadata_config:
 ```
 
-The lab lowers several queue values from the v2.54.1 defaults. The
+The lab lowers several queue values from the v2.54.1 defaults, which were read
+at the v2.54.1 tag of [`configuration.md`][p-cfg-tag] (the later links in this
+chapter point to the `latest` docs and can drift). The
 defaults are capacity 10000, max_shards 50, min_shards 1,
 max_samples_per_send 2000, batch_send_deadline 5s, min_backoff 30ms and
 max_backoff 5s. The lab sets capacity 2500, max_shards 4 and
@@ -1611,7 +1632,11 @@ the 3 to 10 times range the remote write tuning page recommends. The page
 also says shard memory scales with shards times (capacity plus
 max_samples_per_send), and that remote write uses about 25% more memory.
 Smaller queues and fewer shards cut that memory. The page advises against
-raising max_shards above the default unless the endpoint is very slow.
+raising max_shards above the default unless the endpoint is very slow. Two
+more fields at that tag bear on data loss: `sample_age_limit` (default 0s,
+so old samples are kept) drops samples older than the limit when set, and
+`retry_on_http_429` (default false) decides whether a 429 response is
+retried.
 
 The metric list below comes from the query in the next block. Prometheus
 defines each metric in `queue_manager.go`, and the help strings there give
@@ -1624,7 +1649,9 @@ the meanings:
   were retried.
 - `samples_dropped_total`: samples dropped after the WAL read them, through
   relabeling, age, or an unknown series reference. The query below returns
-  no line for it in this run.
+  no line for it in this run. The metric has a `reason` label, so no series
+  exists until the first drop. An alert on it needs `or vector(0)` or an
+  absent-aware expression, or it never sees a zero.
 - `enqueue_retries_total`: times an enqueue failed because a shard queue
   was full.
 - `shards`, `shards_min`, `shards_max`, `shards_desired`: the shard count
@@ -1693,13 +1720,18 @@ metric during an outage.
 ### 8h. The receiver goes away for 90 seconds, and the WAL covers it
 
 The lab stops the receiver for about 90 seconds, then starts it again. It
-reads the remote write metrics during the outage and after it.
+reads the remote write metrics during the outage and after it. The waits
+matter. Without the first `sleep 90` there is no outage to read, and without
+the rollout wait and the second `sleep 90` the queue has not drained.
 
 ```bash
 kubectl scale deployment/victoriametrics -n p13-09-ha --replicas=0
+sleep 90
 pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|enqueue_retries_total|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
 pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
 kubectl scale deployment/victoriametrics -n p13-09-ha --replicas=1
+kubectl rollout status deploy/victoriametrics -n p13-09-ha --timeout=180s >/dev/null
+sleep 90
 pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
 pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
 ```
@@ -1989,25 +2021,76 @@ traceparent if Stripe echoes a correlation id).
 
 ### Which long-term store
 
-Step 8b of the HA lab used VictoriaMetrics as the receiver. Four systems
-could play that role for Prometheus data, and they differ in how they keep
-data and how they deduplicate replicas. Thanos has two paths, the sidecar
-and receive. The other two are Grafana Mimir and the VictoriaMetrics
+Step 8b of the HA lab used VictoriaMetrics as the receiver. Three systems
+could play that role for Prometheus data, in four setups, and they differ in
+how they keep data and how they deduplicate replicas. Thanos has two setups,
+the sidecar and receive, and only receive takes remote write. The sidecar
+reads the local TSDB and uploads blocks, so it is the path that does not use
+remote write. The other two systems are Grafana Mimir and the VictoriaMetrics
 cluster.
 
 The docs for each were read on 2026-12-11 and 2026-12-12. The versions are
 Thanos v0.42.5 (the latest release, 2026-10-27, with docs at tip), Mimir
 3.2.7 (released 2026-11-30, with 3.3.0-rc.0 on 2026-12-08, docs at latest)
 and VictoriaMetrics v1.158.0. No comparison cluster was run for this
-section, so the table is documentation only, and each cell ends in a link
-to its page. Nothing in it was benchmarked.
+section, so the table and the notes under it are documentation only, and each
+claim ends in a link to its page. Nothing in it was benchmarked.
 
-| System | Architecture | Object storage | Dedup approach | Operational cost |
-|---|---|---|---|---|
-| Thanos sidecar | A sidecar beside each Prometheus serves the Store API over its remote read API; Query, Store, Compactor (a singleton) and Ruler complete it [docs][t-design] | Required. Blocks upload every 2 h. GCS, S3 and Azure stable for production; Swift, Tencent COS, AliYun OSS and OCI beta; filesystem for testing only [docs][t-storage] | Query dedups at read time on the labels named in `--query.replica-label`; the penalty algorithm is the default [docs][t-query] | One sidecar per Prometheus and one compactor. Local compaction goes off by setting min and max block duration equal [docs][t-sidecar] |
-| Thanos receive | A remote write receiver with a hashring file; tenants are created on demand [docs][t-receive] | Required. Blocks upload every 2 h by default [docs][t-receive] | Query dedups at read time on `--query.replica-label`, and its `chain` algorithm is meant for receiver-based deployments where each replica holds the same data [docs][t-query]. The receive page itself does not describe HA-pair dedup. `--receive.replication-factor` defaults to 1 [docs][t-receive] | A hashring file to maintain across the receive nodes [docs][t-receive] |
-| Grafana Mimir | Distributor, ingester, querier, query-frontend, query-scheduler, store-gateway and compactor, plus optional ruler and Alertmanager. Kafka ingest storage is preferred since 3.0 [docs][m-components] | Required: S3, GCS, Azure or Swift. Filesystem works for a single node only [docs][m-arch] | An HA tracker on the distributor reads the `cluster` and `__replica__` labels, keeps one replica's samples and drops `__replica__` on ingest [docs][m-ha] | Many components plus memcached. The capacity guide sizes an ingester at 1 core, 2.5 GB of memory and 5 GB of disk per 300,000 in-memory series, which is active series times the replication factor (default 3) [docs][m-capacity] |
-| VictoriaMetrics cluster | vminsert, vmselect and vmstorage; the vmstorage nodes do not talk to each other [docs][vm-cluster] | None for live data, which sits on vmstorage local disks. vmbackup writes backups to object storage [docs][vm-backup] | `-dedup.minScrapeInterval` goes on vmselect and, with the same value, on vmstorage. Use 1ms for the copies `-replicationFactor` makes, and the `scrape_interval` (15s here) for an HA pair of Prometheus or vmagent. Identical series labels hash both copies to the same vmstorage; dedup is not guaranteed when copies land on different nodes [docs][vm-cluster] | vmstorage is stateful, so scaling down moves data. Automatic vmstorage discovery is Enterprise only [docs][vm-cluster] |
+| System | Object storage | Dedup of a Prometheus pair |
+|---|---|---|
+| Thanos sidecar | Required | Query, on `--query.replica-label` |
+| Thanos receive | Required | Query, on `--query.replica-label` |
+| Grafana Mimir | Required | HA tracker on the distributor |
+| VictoriaMetrics cluster | None for live data | `-dedup.minScrapeInterval` |
+
+**Thanos sidecar.** A sidecar beside each Prometheus serves the Store API
+over its remote read API. Query, Store, the Compactor (a singleton) and Ruler
+complete it ([docs][t-design]). Blocks upload every 2 h. GCS, S3 and Azure
+are stable for production, Swift, Tencent COS, AliYun OSS and OCI are beta,
+and the filesystem is for testing only ([docs][t-storage]). Query dedups at
+read time on the labels named in `--query.replica-label`, and the penalty
+algorithm is the default ([docs][t-query]). The sidecar page requires the
+`external_labels` to be unique across the whole Thanos system
+([docs][t-sidecar]). The cost is one sidecar per Prometheus and one
+compactor. Local compaction goes off by setting the min and max block
+duration equal ([docs][t-sidecar]).
+
+**Thanos receive.** A remote write receiver with a hashring file. Tenants are
+created on demand ([docs][t-receive]). Blocks upload every 2 h by default
+([docs][t-receive]). `--receive.replication-factor` defaults to 1
+([docs][t-receive]). The receive page does not describe HA-pair dedup. The
+Query page does: Query merges series that differ only in the replica label,
+and the default `penalty` algorithm is the one that does it for a Prometheus
+pair ([docs][t-query]). The `chain` algorithm is for the copies that receive
+replication makes, where each replica holds the same data, and the page says
+that dedup of HA groups is not supported by `chain` ([docs][t-query]). The
+cost is a hashring file to maintain across the receive nodes.
+
+**Grafana Mimir.** Distributor, ingester, querier, query-frontend,
+query-scheduler, store-gateway and compactor, plus an optional ruler and
+Alertmanager. Kafka ingest storage is preferred since 3.0
+([docs][m-components]). Object storage is required: S3, GCS, Azure or Swift,
+and the filesystem works for a single node only ([docs][m-arch]). An HA
+tracker on the distributor reads the `cluster` and `__replica__` labels,
+keeps one replica's samples and drops `__replica__` on ingest
+([docs][m-ha]). The cost is many components plus memcached. The capacity
+guide sizes an ingester at 1 core, 2.5 GB of memory and 5 GB of disk per
+300,000 in-memory series, which is active series times the replication factor
+(default 3) ([docs][m-capacity]).
+
+**VictoriaMetrics cluster.** vminsert, vmselect and vmstorage. The vmstorage
+nodes do not talk to each other ([docs][vm-cluster]). Live data sits on the
+vmstorage local disks, with no object storage, and vmbackup writes backups to
+object storage ([docs][vm-backup]). `-dedup.minScrapeInterval` goes on
+vmselect and, with the same value, on vmstorage. The docs name 1ms for the
+copies that `-replicationFactor` makes, and the `scrape_interval` (15s here)
+for an HA pair of Prometheus or vmagent, and they say a higher value on
+vmselect is fine. When both a replication factor and an HA pair are present,
+one value has to serve, and that is the `scrape_interval`. Identical series
+labels hash both copies to the same vmstorage, and dedup is not guaranteed
+when copies land on different nodes ([docs][vm-cluster]). vmstorage is
+stateful, so scaling down moves data. Automatic vmstorage discovery is
+Enterprise only ([docs][vm-cluster]).
 
 The receiver in this lab is VictoriaMetrics single node: one process, one
 PVC, and the dedup flag from 8b. The VictoriaMetrics docs recommend single
@@ -2017,7 +2100,7 @@ one receiver, so it has no such copy.
 
 The choice for this chapter follows from that. Single-node VictoriaMetrics
 suits the lab and small fleets. Mimir or Thanos fit once the long-term store
-has to live in object storage, or tenants need their own limits. Whichever
+has to live in object storage. Whichever
 store you pick, two replicas need a dedup-aware receiver, and the replica
 label has to be dropped before it arrives (8e), unless the store dedups on
 that label as Thanos and Mimir do.
@@ -2031,8 +2114,9 @@ not on a run of this chapter:
   quotes their docs only, at the versions named above.
 - **HA-pair dedup in Thanos receive.** The receive page does not describe
   it. The Query page does: series that differ only in the replica label are
-  merged, and the `chain` algorithm suits replicas that receive fills with
-  the same data ([Thanos Query][t-query]). None of it ran.
+  merged, with the default `penalty` algorithm. The `chain` algorithm is for
+  the copies receive replication makes, and the page says it does not dedup
+  HA groups ([Thanos Query][t-query]). None of it ran.
 - **Mimir's HA tracker**, with its 30 second leader switch. See
   [Mimir HA deduplication][m-ha].
 - **The 2 hour WAL limit.** The remote write tuning page says unsent data is
@@ -2059,6 +2143,7 @@ not on a run of this chapter:
 [vm-cluster]: https://docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/
 [vm-backup]: https://docs.victoriametrics.com/victoriametrics/vmbackup/
 [p-rw]: https://prometheus.io/docs/practices/remote_write/
+[p-cfg-tag]: https://github.com/prometheus/prometheus/blob/v2.54.1/docs/configuration/configuration.md
 [vm-single]: https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/
 
 ### What this chapter does not build
