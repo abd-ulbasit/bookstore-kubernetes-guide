@@ -1,0 +1,532 @@
+# Runner recording for 19-running-kubernetes-yourself/01-kubelet-configuration-eviction-and-node-resource-managers.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48890671287 (attempt 1)
+# Commit: 7d58e26af19e3ab524d4d398d01fba64b47d9246
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/19-01.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+grpcurl v1.9.4: sha256 97e13d58d2733a0e... matches the pin and the published file
+pod-resources api.proto at kubelet v0.37.0: sha256 b261f07b951c6ae8... matches the pin
+
+$ kind version; kubectl version --client | head -1; jq --version
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+jq-1.8.1
+
+## step 2: a kind cluster of its own: one control plane, one worker, Pod Security restricted by default
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" >kind-create.log 2>&1; grep -E 'Creating cluster|Set kubectl context' kind-create.log || tail -25 kind-create.log
+Creating cluster "p19-01-kubelet" ...
+Set kubectl context to "kind-p19-01-kubelet"
+
+kubectl context: kind-p19-01-kubelet
+
+$ kubectl apply -f lab.yaml; kubectl get nodes
+namespace/p19-01-lab created
+serviceaccount/lab created
+priorityclass.scheduling.k8s.io/p19-01-low created
+priorityclass.scheduling.k8s.io/p19-01-high created
+NAME                           STATUS   ROLES           AGE   VERSION
+p19-01-kubelet-control-plane   Ready    control-plane   27s   v1.37.0
+p19-01-kubelet-worker          Ready    <none>          13s   v1.37.0
+
+## step 3: what the worker runs with today
+$ docker exec $W sh -c 'tr "\0" " " < /proc/$(pgrep -x kubelet)/cmdline' | grep -oE -- '--(config|runtime-cgroups)=[^ ]+'
+--config=/var/lib/kubelet/config.yaml
+--runtime-cgroups=/system.slice/containerd.service
+
+$ docker exec $W grep -E '^(cgroupDriver|cgroupRoot|failSwapOn|imageGCHighThresholdPercent|evictionHard):|^  [a-z]+\.[a-zA-Z]+: ' /var/lib/kubelet/config.yaml
+cgroupDriver: systemd
+cgroupRoot: /kubelet
+evictionHard:
+  imagefs.available: 0%
+  nodefs.available: 0%
+  nodefs.inodesFree: 0%
+failSwapOn: false
+imageGCHighThresholdPercent: 100
+
+$ cfg -c '.kubeletconfig | {cpuManagerPolicy, evictionHard, imageGCHighThresholdPercent, kubeReserved, systemReserved, enforceNodeAllocatable, maxPods}'
+{"cpuManagerPolicy":"none","evictionHard":{"imagefs.available":"0%","nodefs.available":"0%","nodefs.inodesFree":"0%"},"imageGCHighThresholdPercent":100,"kubeReserved":null,"systemReserved":null,"enforceNodeAllocatable":["pods"],"maxPods":110}
+
+$ res
+Capacity:
+  cpu:                4
+  hugepages-2Mi:      0
+  memory:             16077516Ki
+Allocatable:
+  cpu:                4
+  hugepages-2Mi:      0
+  memory:             16077516Ki
+
+## step 4: the drop-in directory: reserve resources and set a hard eviction threshold
+$ docker exec $W mkdir -p $DROPIN
+docker exec $W sh -c "printf ' --config-dir=$DROPIN' >> /etc/default/kubelet; cat /etc/default/kubelet"
+KUBELET_EXTRA_ARGS=--runtime-cgroups=/system.slice/containerd.service --config-dir=/etc/kubernetes/kubelet.conf.d
+$ docker exec $W sh -c "tail -n +1 $DROPIN/*.conf"
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+kubeReserved:
+  cpu: 200m
+  memory: 256Mi
+systemReserved:
+  memory: 128Mi
+evictionHard:
+  memory.available: 100Mi
+
+$ restart_kubelet
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+
+$ docker exec $W sh -c 'tr "\0" " " < /proc/$(pgrep -x kubelet)/cmdline' | grep -oE -- '--config-dir=[^ ]+'
+cfg -c '.kubeletconfig | {evictionHard, kubeReserved, systemReserved}'
+--config-dir=/etc/kubernetes/kubelet.conf.d
+{"evictionHard":{"imagefs.available":"0%","memory.available":"100Mi","nodefs.available":"0%","nodefs.inodesFree":"0%"},"kubeReserved":{"cpu":"200m","memory":"256Mi"},"systemReserved":{"memory":"128Mi"}}
+
+$ res
+Capacity:
+  cpu:                4
+  hugepages-2Mi:      0
+  memory:             16077516Ki
+Allocatable:
+  cpu:                3800m
+  hugepages-2Mi:      0
+  memory:             15581900Ki
+
+memory: capacity 15700Mi - hugepages 0Mi - kubeReserved 256Mi - systemReserved 128Mi - evictionHard 100Mi = 15216Mi; Allocatable reports 15216Mi
+
+## step 5: Pod overhead: a RuntimeClass on the runc handler
+$ cat runtimeclass.yaml; kubectl apply -f runtimeclass.yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: p19-01-overhead
+handler: runc
+overhead:
+  podFixed:
+    cpu: 100m
+    memory: 64Mi
+runtimeclass.node.k8s.io/p19-01-overhead created
+
+$ diff without-overhead.yaml with-overhead.yaml
+4c4
+<   name: without-overhead
+---
+>   name: with-overhead
+15a16
+>   runtimeClassName: p19-01-overhead
+
+$ kubectl apply -f with-overhead.yaml -f without-overhead.yaml; kubectl -n $NS wait --for=condition=Ready pod --all --timeout=120s
+pod/with-overhead created
+pod/without-overhead created
+pod/with-overhead condition met
+pod/without-overhead condition met
+
+$ kubectl -n $NS get pod with-overhead -o jsonpath='{.spec.overhead}{"\n"}'; kubectl -n $NS get pod without-overhead -o jsonpath='{.spec.overhead}{"\n"}'
+{"cpu":"100m","memory":"64Mi"}
+
+
+$ kubectl describe node $W | grep -E 'Name +CPU Requests|^  p19-01-lab '
+  Namespace                   Name                CPU Requests  CPU Limits  Memory Requests  Memory Limits  Age
+  p19-01-lab                  with-overhead       200m (5%)     0 (0%)      192Mi (1%)       256Mi (1%)     2s
+  p19-01-lab                  without-overhead    100m (2%)     0 (0%)      128Mi (0%)       192Mi (1%)     2s
+
+$ for p in with-overhead without-overhead; do echo "$p: memory.max $(pcat $p memory.max), cpu.weight $(pcat $p cpu.weight)"; done
+with-overhead: memory.max 268435456, cpu.weight 8
+without-overhead: memory.max 201326592, cpu.weight 4
+
+worker: Allocatable 15216Mi, already requested 50Mi; a Pod asking for 15134Mi fits, and the RuntimeClass adds 64Mi to it
+
+$ kubectl apply -f fits-plain.yaml; kubectl -n $NS wait --for=condition=Ready pod/fits-plain --timeout=90s; kubectl -n $NS delete pod fits-plain --wait=true
+pod/fits-plain created
+pod/fits-plain condition met
+pod "fits-plain" deleted from p19-01-lab namespace
+
+# deliberate: the same request with the RuntimeClass no longer fits
+$ kubectl apply -f fits-no-more.yaml; sleep 8; kubectl -n $NS get events --field-selector reason=FailedScheduling,involvedObject.name=fits-no-more -o jsonpath='{.items[0].message}{"\n"}'; kubectl -n $NS delete pod fits-no-more --wait=true
+pod/fits-no-more created
+0/2 nodes are available: 1 Insufficient memory, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 1 No preemption victims found for incoming pod, 1 Preemption is not helpful for scheduling.
+pod "fits-no-more" deleted from p19-01-lab namespace
+
+## step 6: eviction: a soft and a hard memory threshold, then three hogs
+$ docker exec $W rm $DROPIN/10-reserve.conf
+
+memory.available on the idle worker: 15565Mi
+
+$ cat 20-eviction.conf; restart_kubelet; res | grep -A4 Allocatable
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+evictionSoft:
+  memory.available: "15165Mi"
+evictionSoftGracePeriod:
+  memory.available: 30s
+evictionMaxPodGracePeriod: 10
+evictionHard:
+  memory.available: "14865Mi"
+evictionMinimumReclaim:
+  memory.available: 50Mi
+evictionPressureTransitionPeriod: 30s
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+Allocatable:
+  cpu:                4
+  hugepages-2Mi:      0
+  memory:             855756Ki
+
+# the python image must be on the worker before the hogs start
+python image on the worker after about 5s
+
+$ cat hog-low.yaml; diff hog-low.yaml hog-high.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hog-low
+  namespace: p19-01-lab
+spec:
+  serviceAccountName: lab
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  priorityClassName: p19-01-low
+  containers:
+    - name: app
+      image: python@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0
+      command: ["python", "-c", "import time;time.sleep(20);b=bytes([1])*(250<<20);time.sleep(3600)"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources: {requests: {memory: 16Mi}}
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+4c4
+<   name: hog-low
+---
+>   name: hog-high
+16c16
+<   priorityClassName: p19-01-low
+---
+>   priorityClassName: p19-01-high
+
+# deliberate: each hog has a small request and no memory limit, and grows to about 250 MiB
+$ kubectl apply -f guaranteed-ok.yaml -f burstable-ok.yaml -f hog-low.yaml -f hog-high.yaml; kubectl -n $NS wait --for=condition=Ready pod --all --timeout=120s
+pod/guaranteed-ok created
+pod/burstable-ok created
+pod/hog-low created
+pod/hog-high created
+pod/burstable-ok condition met
+pod/guaranteed-ok condition met
+pod/hog-high condition met
+pod/hog-low condition met
+
+MemoryPressure=True after about 26s
+$ kubectl get node $W -o json | jq -c '[.status.conditions[] | select(.type == "MemoryPressure") | {type, status, reason}], .spec.taints'
+[{"type":"MemoryPressure","status":"True","reason":"KubeletHasInsufficientMemory"}]
+[{"effect":"NoSchedule","key":"node.kubernetes.io/memory-pressure","timeAdded":"2026-12-11T22:41:48Z"}]
+
+hog-low: Failed after about 42s
+
+$ podtable
+POD              PHASE    REASON    CONTAINER
+burstable-ok     Running  -         -
+guaranteed-ok    Running  -         -
+hog-high         Running  -         -
+hog-low          Failed   Evicted   -
+
+$ kubectl -n $NS get pod hog-low -o json | jq '.status | {phase, reason, message}'
+{
+  "phase": "Failed",
+  "reason": "Evicted",
+  "message": "The node was low on resource: memory. Threshold quantity: 15165Mi, available: 15387752Ki. Container app was using 261116Ki, request is 16Mi, has larger consumption of memory. "
+}
+
+$ kubectl get events -A --field-selector reason=EvictionThresholdMet,involvedObject.kind=Node -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message --no-headers
+kubectl -n $NS get events --field-selector reason=Evicted -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message --no-headers
+EvictionThresholdMet   p19-01-kubelet-worker   Attempting to reclaim memory
+Evicted   hog-low   The node was low on resource: memory. Threshold quantity: 15165Mi, available: 15387752Ki. Container app was using 261116Ki, request is 16Mi, has larger consumption of memory. 
+
+$ docker exec $W sh -c 'journalctl -u kubelet --no-pager | grep "pods ranked for eviction" | tail -1' | sed -E 's/^.*(Eviction manager: pods ranked.*)$/\1/'
+Eviction manager: pods ranked for eviction" pods=["p19-01-lab/hog-low","p19-01-lab/hog-high","kube-system/kube-proxy-tszwj","p19-01-lab/guaranteed-ok","p19-01-lab/burstable-ok","kube-system/kindnet-q5sq5"]
+
+MemoryPressure=False after about 24s
+$ kubectl get node $W -o json | jq -c '[.status.conditions[] | select(.type == "MemoryPressure") | {type, status, reason}], .spec.taints'
+[{"type":"MemoryPressure","status":"False","reason":"KubeletHasSufficientMemory"}]
+null
+
+# deliberate: a third hog, 700 MiB, at the default priority; the hard threshold needs no grace period
+$ kubectl apply -f hog-hard.yaml
+pod/hog-hard created
+
+hog-hard: Failed after about 18s
+$ kubectl -n $NS get pod hog-hard -o json | jq '.status | {phase, reason, message}'; podtable
+kubectl -n $NS get events --field-selector reason=Evicted --sort-by=.metadata.creationTimestamp -o custom-columns=OBJECT:.involvedObject.name,MESSAGE:.message --no-headers
+{
+  "phase": "Failed",
+  "reason": "Evicted",
+  "message": "The node was low on resource: memory. Threshold quantity: 14865Mi, available: 15196060Ki. Container app was using 722808Ki, request is 16Mi, has larger consumption of memory. "
+}
+POD              PHASE    REASON    CONTAINER
+burstable-ok     Running  -         -
+guaranteed-ok    Running  -         -
+hog-hard         Failed   Evicted   Error 137
+hog-high         Failed   Evicted   Error 137
+hog-low          Failed   Evicted   ContainerStatusUnknown 137
+hog-low    The node was low on resource: memory. Threshold quantity: 15165Mi, available: 15387752Ki. Container app was using 261116Ki, request is 16Mi, has larger consumption of memory. 
+hog-high   The node was low on resource: memory. Threshold quantity: 14865Mi, available: 15068940Ki. Container app was using 261100Ki, request is 16Mi, has larger consumption of memory. 
+hog-hard   The node was low on resource: memory. Threshold quantity: 14865Mi, available: 15196060Ki. Container app was using 722808Ki, request is 16Mi, has larger consumption of memory. 
+
+$ kubectl -n $NS delete pod --all --wait=true
+pod "burstable-ok" deleted from p19-01-lab namespace
+pod "guaranteed-ok" deleted from p19-01-lab namespace
+pod "hog-hard" deleted from p19-01-lab namespace
+pod "hog-high" deleted from p19-01-lab namespace
+pod "hog-low" deleted from p19-01-lab namespace
+
+## step 7: three ways to die, and the evidence each leaves
+# deliberate: 1. a container that passes its own memory limit (64 MiB limit, 200 MiB write)
+$ kubectl apply -f oom-limit.yaml
+pod/oom-limit created
+
+oom-limit: Failed after about 12s
+$ kubectl -n $NS get pod oom-limit -o json | jq -c '.status.containerStatuses[0].state.terminated | {reason, exitCode}'
+docker exec $W dmesg | grep 'oom-kill:constraint' | tail -1 | grep -oE 'oom_memcg=[^,]*,task_memcg=[^,]*' | sed -E 's/[0-9a-f]{64}/<id>/g'
+docker exec $W dmesg | grep 'Memory cgroup out of memory' | tail -1 | grep -oE 'oom_score_adj:[0-9]+'
+{"reason":"OOMKilled","exitCode":137}
+oom_memcg=/system.slice/docker-<id>.scope/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/kubelet-kubepods-burstable-poddaf9b474_068f_4857_9ec1_d25ad2af20e4.slice,task_memcg=/system.slice/docker-<id>.scope/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/kubelet-kubepods-burstable-poddaf9b474_068f_4857_9ec1_d25ad2af20e4.slice/cri-containerd-<id>.scope
+oom_score_adj:998
+
+# 2. the kubelet evicts a Pod: step 6 left the node conditions, the events and the status above
+# 3. deliberate: no container limit at all, and the node container itself runs out of memory.
+#    The kubelet thresholds go back to kind defaults (no memory eviction), and the node
+#    container is limited to 900 MiB. The kubelet still believes the laptop has its memory.
+$ docker exec $W rm $DROPIN/20-eviction.conf; restart_kubelet
+docker update --memory 900m --memory-swap 900m $W
+docker exec $W cat /sys/fs/cgroup/memory.max
+docker exec $W cat /sys/fs/cgroup/memory.events
+kubelet restarted: configz answers and the node reported Ready again after about 16s
+p19-01-kubelet-worker
+943718400
+low 0
+high 0
+max 38
+oom 1
+oom_kill 2
+oom_group_kill 1
+sock_throttled 0
+
+$ kubectl apply -f oom-node.yaml
+pod/oom-node created
+
+oom-node: Failed after about 12s
+$ podtable
+POD              PHASE    REASON    CONTAINER
+oom-limit        Failed   -         OOMKilled 137
+oom-node         Failed   -         OOMKilled 137
+
+$ kubectl -n $NS get pod oom-node -o json | jq -c '{qos: .status.qosClass, limits: .spec.containers[0].resources.limits}'
+docker exec $W dmesg | grep 'oom-kill:constraint' | tail -1 | grep -oE 'oom_memcg=[^,]*,task_memcg=[^,]*' | sed -E 's/[0-9a-f]{64}/<id>/g'
+docker exec $W cat /sys/fs/cgroup/memory.events
+kubectl get events -A --field-selector reason=SystemOOM
+{"qos":"BestEffort","limits":null}
+oom_memcg=/system.slice/docker-<id>.scope,task_memcg=/system.slice/docker-<id>.scope/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-besteffort.slice/kubelet-kubepods-besteffort-pod75462e71_7f9a_431c_a36c_f727c61cadd3.slice/cri-containerd-<id>.scope
+low 0
+high 0
+max 1772
+oom 2
+oom_kill 4
+oom_group_kill 2
+sock_throttled 0
+No resources found
+
+## step 8: ephemeral storage: two limits, then a full disk
+# deliberate: an emptyDir with a 30 Mi sizeLimit and 60 Mi written; a container limit of 40 Mi and 80 Mi written
+$ kubectl apply -f scratch-over.yaml -f limit-over.yaml
+pod/scratch-over created
+pod/limit-over created
+
+scratch-over: Failed after about 42s
+limit-over: Failed after about 3s
+$ for p in scratch-over limit-over; do kubectl -n $NS get pod $p -o json | jq -c '.status | {phase, reason, message}'; done
+{"phase":"Failed","reason":"Evicted","message":"Usage of EmptyDir volume \"tmp\" exceeds the limit \"30Mi\". "}
+{"phase":"Failed","reason":"Evicted","message":"Pod ephemeral local storage usage exceeds the total limit of containers 40Mi. "}
+
+nodefs.available on the worker: 88555Mi
+
+$ cat 40-disk.conf; restart_kubelet
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+evictionHard:
+  nodefs.available: "88255Mi"
+evictionPressureTransitionPeriod: 30s
+kubelet restarted: configz answers and the node reported Ready again after about 16s
+
+# deliberate: a Pod that writes 500 MiB to its emptyDir, past a threshold 300 MiB below what is free
+$ kubectl apply -f disk-hog.yaml
+pod/disk-hog created
+
+DiskPressure=True after about 8s
+$ kubectl get node $W -o json | jq -c '[.status.conditions[] | select(.type == "DiskPressure") | {type, status, reason}], .spec.taints'
+[{"type":"DiskPressure","status":"True","reason":"KubeletHasDiskPressure"}]
+[{"effect":"NoSchedule","key":"node.kubernetes.io/disk-pressure","timeAdded":"2026-12-11T22:45:11Z"}]
+
+disk-hog: Failed after about 6s
+$ kubectl -n $NS get pod disk-hog -o json | jq '.status | {phase, reason, message}'
+docker exec $W sh -c 'journalctl -u kubelet --no-pager | grep -E "pods ranked for eviction|cannot evict a critical pod" | tail -3' | sed -E 's/^.*(Eviction manager: .*)$/\1/'
+{
+  "phase": "Failed",
+  "reason": "Evicted",
+  "message": "The node was low on resource: ephemeral-storage. Threshold quantity: 88255Mi, available: 90311880Ki. "
+}
+Eviction manager: pods ranked for eviction" pods=["kube-system/kindnet-q5sq5","kube-system/kube-proxy-tszwj","p19-01-lab/disk-hog"]
+Eviction manager: cannot evict a critical pod" pod="kube-system/kindnet-q5sq5"
+Eviction manager: cannot evict a critical pod" pod="kube-system/kube-proxy-tszwj"
+
+$ docker exec $W rm $DROPIN/40-disk.conf; kubectl -n $NS delete pod --all --wait=true; restart_kubelet; nodecond DiskPressure False 120
+pod "disk-hog" deleted from p19-01-lab namespace
+pod "limit-over" deleted from p19-01-lab namespace
+pod "scratch-over" deleted from p19-01-lab namespace
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+DiskPressure=False after about 2s
+
+## step 9: image garbage collection: the kubelet reclaims unused images before it evicts a Pod
+$ docker exec $W crictl pull $BUSYBOX_UNUSED | tail -1
+echo "images on the worker before: $(docker exec $W crictl images -q | wc -l)"
+cat 50-imagegc.conf; restart_kubelet
+Image is up to date for sha256:30ecbe1509090b38ef3260f3609d64d8261230464eaa4d235901db496e9647fb
+images on the worker before: 13
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+imageMinimumGCAge: 10s
+evictionHard:
+  imagefs.available: "89719Mi"
+evictionPressureTransitionPeriod: 30s
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+
+DiskPressure=True after about 2s
+$ kubectl get node $W -o json | jq -c '[.status.conditions[] | select(.type == "DiskPressure") | {type, status, reason}], .spec.taints'
+echo "images on the worker after: $(docker exec $W crictl images -q | wc -l)"
+docker exec $W sh -c 'journalctl -u kubelet --no-pager | grep -E "Attempting to delete unused images|unable to evict any pods|cannot evict a critical pod" | tail -4' | sed -E 's/^.*(image_gc_manager.go|eviction_manager.go)/\1/'
+[{"type":"DiskPressure","status":"True","reason":"KubeletHasDiskPressure"}]
+[{"effect":"NoSchedule","key":"node.kubernetes.io/disk-pressure","timeAdded":"2026-12-11T22:45:32Z"}]
+images on the worker after: 6
+image_gc_manager.go:460] "Attempting to delete unused images"
+eviction_manager.go:638] "Eviction manager: cannot evict a critical pod" pod="kube-system/kindnet-q5sq5"
+eviction_manager.go:638] "Eviction manager: cannot evict a critical pod" pod="kube-system/kube-proxy-tszwj"
+eviction_manager.go:452] "Eviction manager: unable to evict any pods from the node"
+
+$ docker exec $W rm $DROPIN/50-imagegc.conf; restart_kubelet; nodecond DiskPressure False 90
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+DiskPressure=False after about 2s
+
+## step 10: the static CPU manager, with a CPU reserved for the system
+# deliberate: restart with the new policy and the old state file still in place
+$ cat 30-cpu.conf; docker exec $W cat /var/lib/kubelet/cpu_manager_state; echo
+docker exec $W systemctl restart kubelet; sleep 15; docker exec $W systemctl is-active kubelet
+docker exec $W sh -c 'journalctl -u kubelet --no-pager | grep "differs from state checkpoint" | tail -1' | sed -E 's/^.*(could not restore state.*)$/\1/' | cut -c1-260
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cpuManagerPolicy: static
+cpuManagerPolicyOptions:
+  strict-cpu-reservation: "true"
+reservedSystemCPUs: "0"
+{"policyName":"none","defaultCpuSet":"","checksum":1353318690,"data":"{\"policyName\":\"none\",\"defaultCpuSet\":\"\"}","dataChecksum":3028111495}
+activating
+could not restore state from checkpoint: configured policy \"static\" differs from state checkpoint policy \"none\", please drain this node and delete the CPU manager checkpoint file \"/var/lib/kubelet/cpu_manager_state\" before restarting Kubelet"
+
+# the documented procedure: stop the kubelet, delete the state file, start it
+$ docker exec $W sh -c 'systemctl stop kubelet; rm /var/lib/kubelet/cpu_manager_state'
+restart_kubelet
+cfg -c '.kubeletconfig | {cpuManagerPolicy, cpuManagerPolicyOptions, reservedSystemCPUs}'
+docker exec $W cat /var/lib/kubelet/cpu_manager_state; echo
+res | grep -A3 Allocatable
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+{"cpuManagerPolicy":"static","cpuManagerPolicyOptions":{"strict-cpu-reservation":"true"},"reservedSystemCPUs":"0"}
+{"policyName":"static","defaultCpuSet":"1-3","checksum":1277645473,"data":"{\"policyName\":\"static\",\"defaultCpuSet\":\"1-3\"}","dataChecksum":451628864}
+Allocatable:
+  cpu:                3
+  hugepages-2Mi:      0
+  memory:             16077516Ki
+
+$ diff guaranteed-cpu.yaml burstable-cpu.yaml
+kubectl apply -f guaranteed-cpu.yaml -f burstable-cpu.yaml; kubectl -n $NS wait --for=condition=Ready pod --all --timeout=120s
+4c4
+<   name: guaranteed-cpu
+---
+>   name: burstable-cpu
+25c25
+<       resources: {requests: {cpu: "2", memory: 64Mi}, limits: {cpu: "2", memory: 64Mi}}
+---
+>       resources: {requests: {cpu: 100m, memory: 32Mi}, limits: {memory: 64Mi}}
+pod/guaranteed-cpu created
+pod/burstable-cpu created
+pod/burstable-cpu condition met
+pod/guaranteed-cpu condition met
+
+$ for p in guaranteed-cpu burstable-cpu; do echo "$p: $(kubectl -n $NS get pod $p -o jsonpath='{.status.qosClass}') $(kubectl -n $NS exec $p -- grep Cpus_allowed_list /proc/self/status)"; done
+docker exec $W cat /var/lib/kubelet/cpu_manager_state; echo
+guaranteed-cpu: Guaranteed Cpus_allowed_list:   1,3
+burstable-cpu: Burstable Cpus_allowed_list: 2
+{"policyName":"static","defaultCpuSet":"2","entries":{"9a3c4407-a9bb-4a0e-8689-d0b8e5cf62a6":{"app":"1,3"}},"checksum":1431724227,"data":"{\"policyName\":\"static\",\"defaultCpuSet\":\"2\",\"entries\":{\"9a3c4407-a9bb-4a0e-8689-d0b8e5cf62a6\":{\"app\":\"1,3\"}}}","dataChecksum":2604848270}
+
+$ for p in guaranteed-cpu burstable-cpu; do echo "$p: cpuset.cpus.effective $(ccat $p cpuset.cpus.effective)"; done
+guaranteed-cpu: cpuset.cpus.effective 1,3
+burstable-cpu: cpuset.cpus.effective 2
+
+# the pod-resources API, read over the kubelet socket with grpcurl inside the node
+$ docker exec p19-01-kubelet-worker sh -c "grpcurl -plaintext -unix -import-path /usr/local/share -proto api.proto -d {} /var/lib/kubelet/pod-resources/kubelet.sock v1.PodResourcesLister/List" | jq -c '.podResources[] | select(.namespace == "p19-01-lab") | {name, cpuIds: (.containers[0].cpuIds // [] | sort)}'
+docker exec p19-01-kubelet-worker sh -c "grpcurl -plaintext -unix -import-path /usr/local/share -proto api.proto -d {} /var/lib/kubelet/pod-resources/kubelet.sock v1.PodResourcesLister/GetAllocatableResources" | jq -c '{cpuIds: (.cpuIds | sort), memory: (.memory // [] | length)}'
+{"name":"guaranteed-cpu","cpuIds":["1","3"]}
+{"name":"burstable-cpu","cpuIds":[]}
+{"cpuIds":["1","2","3"],"memory":0}
+
+$ kubectl -n $NS delete pod --all --wait=true
+pod "burstable-cpu" deleted from p19-01-lab namespace
+pod "guaranteed-cpu" deleted from p19-01-lab namespace
+
+## step 11: hugepages: a Pod request is a node resource of its own
+the worker reports hugepages-2Mi: 0 (kind nodes share the laptop's kernel; the pages come from the host)
+
+# deliberate: the node has no hugepages, so the request cannot be met
+$ kubectl apply -f hugepages.yaml; sleep 8; kubectl -n $NS get events --field-selector reason=FailedScheduling,involvedObject.name=hugepages -o jsonpath='{.items[0].message}{"\n"}'
+pod/hugepages created
+0/2 nodes are available: 1 Insufficient hugepages-2Mi, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+## step 12: the footprint, and the drop-in directory as the run leaves it
+peak memory of the two node containers, sampled every few seconds: 1412MiB
+
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $CP $W
+NAME                           MEM USAGE / LIMIT     CPU %
+p19-01-kubelet-control-plane   579.8MiB / 15.33GiB   7.14%
+p19-01-kubelet-worker          166MiB / 15.33GiB     0.92%
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=43461
+full avg10=0.00 avg60=0.00 avg300=0.00 total=43294
+
+$ docker exec $W ls $DROPIN
+30-cpu.conf
+
+$ kubectl delete -f lab.yaml -f runtimeclass.yaml --ignore-not-found --wait=false
+namespace "p19-01-lab" deleted
+serviceaccount "lab" deleted from p19-01-lab namespace
+priorityclass.scheduling.k8s.io "p19-01-low" deleted
+priorityclass.scheduling.k8s.io "p19-01-high" deleted
+runtimeclass.node.k8s.io "p19-01-overhead" deleted
+
