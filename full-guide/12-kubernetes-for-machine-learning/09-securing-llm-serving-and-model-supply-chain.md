@@ -1,4 +1,4 @@
-# Securing LLM serving and the model supply chain
+# 09 — Securing LLM serving and the model supply chain
 
 > Serving a language model adds four things the recommender in
 > [ch.06](06-model-serving-and-inference.md) did not have: a model file that
@@ -94,9 +94,10 @@ alone:
    agent go through an egress gateway that allows names and nothing else
    (steps 20 and 21).
 
-The lab does not run every link on the SmolLM2 weights. That model ships as
-safetensors and holds no pickle file, so the scan and the conversion run on
-small sample checkpoints that the lab writes. The real model goes through the
+The lab does not run every link on the SmolLM2 weights. The lab fetches
+SmolLM2 as an allow-list of eight files, and its weights are in
+safetensors, so the scan and the conversion run on small sample checkpoints
+that the lab writes. The real model goes through the
 fetch, record, sign and verify links.
 
 A scan is a filter. It catches what its rules know about, and it can miss the
@@ -146,8 +147,8 @@ the risk is gone.
 
 | Item | Where this service meets it | Control and where it runs | Status |
 |---|---|---|---|
-| LLM01 Prompt Injection | Model text is untrusted input to anything that reads it | The gateway caps the input size (step 18). The application decides what the text may do. | Owned by 12.10 <!-- link-later: 12.10 --> (size cap run, step 18) |
-| LLM02 Sensitive Information Disclosure | A prompt that holds secrets or personal data could reach a log | Request logging is off in vLLM, and a canary in the prompt appears in no log line (step 19). Redaction before prompts leave the cluster is not run. | Run (step 19) |
+| LLM01 Prompt Injection | Text sent to the model, and text it returns, is untrusted input to anything that reads it | No platform control. The 4k body cap in step 18 bounds cost (LLM10), not injection. The application decides what the text may do. | Owned by 12.10 <!-- link-later: 12.10 --> |
+| LLM02 Sensitive Information Disclosure | A prompt that holds secrets or personal data could reach a log | Request logging is off in vLLM, and a canary in the prompt appears in no log line (step 19). The canary shows only that request logging is off. vLLM does not isolate tenants inside one process, which is the cross-tenant case in LLM02 (cited to the [vLLM security guide](https://docs.vllm.ai/en/latest/usage/security/), not run). Redaction before prompts leave the cluster is not run. | Run for logging (step 19); tenant isolation cited |
 | LLM03 Supply Chain | Model files from a public hub, pickle code, and moving commits | Pinned commit and per-file hashes (step 8), scan (steps 4 to 6), safetensors (step 7), ML-BOM (step 9), signature (steps 10, 14, 15), admission (step 12) | Run (steps 3 to 12) |
 | LLM04 Data and Model Poisoning | A signed model could have been poisoned before it was signed | A signature catches a swap after signing (steps 10, 15). It does not catch poison before signing. Training data is outside this chapter. | Run for a swap (steps 10, 15); poison not covered |
 | LLM05 Improper Output Handling | The gateway returns the model's text to the caller | The caller must treat the text as untrusted. Nothing here checks the output. | Owned by 12.10 <!-- link-later: 12.10 --> |
@@ -177,8 +178,9 @@ LLM03, LLM10 and LLM02. They come first, because each one is a control the
 platform sets on its own side of the wire.
 
 - **LLM03.** The admission rule, the scanner, the conversion and the signature
-  refuse a model before it runs. A Pod that names a moving source is refused
-  whether or not the application is well written.
+  refuse a model before it runs. A Pod that declares a moving source in
+  the ways the policy reads is refused, whether or not the application is
+  well written.
 - **LLM10.** The gateway's body cap and per-tenant rate limit, and vLLM's
   context cap, bound one tenant's use. The egress gateway's rate limit bounds
   an agent's outbound calls. None of them depends on the application counting
@@ -231,8 +233,8 @@ flowchart LR
 
 Read the chart from left to right. Each arrow is a place where the file can be
 refused. The lab runs the scan and the conversion on sample pickle files,
-because SmolLM2 itself ships as safetensors; every other box runs on the real
-model. The hash check refuses any file whose SHA-256 differs from the pinned
+because the weights the lab fetches are already safetensors; every other box
+runs on the real model. The hash check refuses any file whose SHA-256 differs from the pinned
 value. The scan runs in a sandbox, so a pickle that runs code on load does not
 run on the host. Conversion removes pickle from the artifact that is served.
 The safetensors README lists pickle among its main oppositions as "Unsafe,
@@ -793,10 +795,17 @@ head commit of the model repository as of 2026-12-11.
 
 The same page says `trust_remote_code` defaults to `False` and should be set
 to `True` only for repositories you trust and whose code you have read. This
-repository gives you no reason to set it. It holds no pickle-format file
-(`.bin`, `.pt`, `.pth`, `.pkl` or `.ckpt`), and its `config.json` has no
-`auto_map` entry, so loading it runs no code from the repository. The weights
-are in `model.safetensors`. The safetensors README calls the format "a new
+repository gives you no reason to set it. Its `config.json` has no `auto_map`
+entry, so loading it runs no code from the repository. The weights are in
+`model.safetensors`. The lab does not take the whole repository. It fetches an
+allow-list of eight files and refuses anything named `.bin`, `.pt`, `.pth`,
+`.pkl` or `.ckpt`. The repository at this commit also holds
+`training_args.bin`, which is a torch pickle, and ONNX files, and the lab
+fetches none of them. The hub's tree API for the commit lists them, and I
+inspected `training_args.bin` with `pickletools` only, without loading it. Its
+opcodes name `alignment.configs DPOConfig`, so it is a real pickle. Fetching by
+an explicit allow-list and refusing pickle extensions is itself a control: a
+file you did not list never reaches the disk. The safetensors README calls the format "a new
 simple format for storing tensors safely (as opposed to pickle)", and its
 list of main oppositions gives pickle as "Unsafe, runs arbitrary code"
 ([huggingface/safetensors](https://github.com/huggingface/safetensors)).
@@ -867,7 +876,9 @@ pickle-format files: 0
 auto_map entries (custom code) in config.json: 0
 ```
 
-Both counts are zero. The pinned hash of `model.safetensors` matches the
+Both counts are zero, and both count the eight fetched files, not the
+repository. The signature and the ML-BOM in the steps below cover the same
+eight files and nothing else in the repository. The pinned hash of `model.safetensors` matches the
 hub's LFS `oid`, and all eight files match the pinned values. The first
 download of each file is only as good as the pins it is checked against.
 
@@ -1006,8 +1017,11 @@ The key is a P-256 key pair made with `openssl ecparam -name prime256v1` in
 the work directory. The private key is never printed. The lab makes both key
 files readable by the sandbox user, because the container runs as uid 65532.
 That is acceptable for a throwaway key in a temporary directory and not for a
-real one. The signing step mounts the key read-only, and the verifying steps
-mount only the public key. The model directory is mounted read-only too, so
+real one. The signing step mounts the key directory read-only. The two
+`docker` verify steps mount the same directory read-only, so `key.priv` is
+visible to them too in this throwaway lab. Real use keeps the private key
+elsewhere and mounts only `pub.pem`, which is all the in-cluster Pods get,
+through a ConfigMap. The model directory is mounted read-only too, so
 the signing step cannot change the bytes it signs.
 
 Step 10 signs the directory, prints the statement that the signature holds,
@@ -1429,6 +1443,17 @@ the annotation. It does not read the model's bytes. A Pod that declares the
 right commit can still mount files that differ from it, and the signature
 check in step 14 is what catches that.
 
+The rule is also a name-keyed guardrail, and it is easy to dodge. Rules 3 and
+4 key on `c.image.startsWith('vllm/')`, so the same pinned image spelled
+`docker.io/vllm/vllm-openai-cpu@sha256:...` skips both the `/models/` path rule
+and the annotation rule. Rule 2 inspects `c.args` for an exact
+`--trust-remote-code`, so a Pod that sets `command: ["vllm", "serve", ...,
+"--trust-remote-code"]` passes it. The lab did not run either bypass. To
+harden the CEL, match the image with `c.image.matches('(^|/)vllm/')`, and scan
+both `c.command` and `c.args` for the flag, guarding the optional `c.command`
+with `has()`. Even then it is a check on what the Pod declares. Pair it with
+the signature check, which does not depend on names.
+
 The rule also covers Pods only. A KServe InferenceService names its model in a
 `storageUri` field, and this policy does not read that field. KServe's
 [Hugging Face storage
@@ -1749,6 +1774,9 @@ capability is held. `NoNewPrivs` is 1, so a setuid binary cannot raise
 privilege. `Seccomp` is 2, the filter mode that `RuntimeDefault` uses.
 
 The script `nonet.py` tries to reach an outside name and prints the error.
+This shows that name resolution is closed from the vLLM Pod. It does not show
+a connection to a literal IP address failing, and the lab did not try one. The
+default-deny NetworkPolicy is what closes the IP path.
 It is a heredoc in the lab script, and it runs with `python -I`:
 
 ```python
@@ -3096,6 +3124,9 @@ page, and no output is shown for it.
 - Prompt redaction, output filtering and tool permissions, for OWASP LLM01,
   LLM02, LLM05, LLM06 and LLM07. These belong to the application and to 12.10
   <!-- link-later: 12.10 -->. The platform cannot see inside a prompt.
+- Agent loop and iteration caps, and per-request output caps. These live in
+  the application and in 12.10 <!-- link-later: 12.10 -->. The lab bounds only
+  request rate and context length.
 - Per-request output caps and spend budgets in an AI gateway. The lab refused a
   `max_tokens` above `--max-model-len` inside vLLM. It set no gateway cap and
   no spend budget.
@@ -3381,7 +3412,8 @@ map $http_authorization $tenant {
 limit_req_zone $tenant zone=tenants:<size> rate=<rate>;
 limit_req_status 429;
 
-location /v1/ {
+location ~ ^/v1/(completions|chat/completions|models)$ {
+  if ($tenant = "") { return 401; }
   limit_req zone=tenants burst=<n> nodelay;
   proxy_pass http://<vllm-service>:<port>;
 }
