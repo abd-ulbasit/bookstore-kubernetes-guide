@@ -23,7 +23,9 @@
 # fixed SBOM. Both namespaces are labelled restricted, hold only the baseline
 # workloads, and are deleted at the end. Nothing here reaches a cloud: the only
 # outbound traffic is to the public vulnerability feeds, the package registries
-# and the image registries named below.
+# and the image registries named below, plus one blobless git clone of this
+# repository on GitHub, made only when the checkout is shallow or has no .git
+# (see the setup section).
 #
 # The fixture's first-seen dates in Part A are written by this script, relative
 # to today, so the window check has something to age. A real ledger is written
@@ -65,6 +67,28 @@ cleanup() {
   if [ "$own" = 1 ] && [ "${LAB_KEEP:-0}" != 1 ]; then chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"; fi
 }
 trap cleanup EXIT
+
+# The stored dates in part 6 are read from git history, so the history must be
+# complete. A shallow checkout (actions/checkout fetches one commit by default)
+# or a copy of the tree without .git gives every file the same date, and
+# nothing would ever count as new. Without full history in REPO, read the
+# history of the public repository instead: a blobless clone, which fetches
+# commits and trees and no file contents. It is done here so that a failure
+# stops the lab before the long parts, and the clone directory is removed
+# first so that a rerun with the same LAB_WORK works. The dates of the two
+# inputs are the same in either history unless a change edits them.
+HIST=$REPO
+if [ "$(git -C "$REPO" rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
+  HIST=$work/history
+  rm -rf "$HIST"
+  git clone -q --filter=blob:none --no-checkout \
+    https://github.com/abd-ulbasit/bookstore-kubernetes-guide.git "$HIST" >/dev/null 2>&1 \
+    || { echo "no full git history here and the clone of the public repository failed" >&2; exit 2; }
+fi
+stored_date() { git -C "$HIST" log -1 --format=%cs -- "$1"; }
+D_CATALOG=$(stored_date full-guide/examples/bookstore/app/catalog/go.mod)
+D_TRACKING=$(stored_date full-guide/examples/bookstore/ml/tracking/requirements.txt)
+[ -n "$D_CATALOG" ] && [ -n "$D_TRACKING" ] || { echo "no git date for the SBOM inputs" >&2; exit 2; }
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) plat=linux_amd64 ;;
@@ -441,8 +465,8 @@ echo '## part 6: rescan'
 step 'the store: each SBOM with the date it was stored, which is when its input last changed in git'
 cat >store/index.json <<JSON
 [
-  {"name": "catalog",     "sbom": "store/catalog.cdx.json",     "stored": "$(git -C "$REPO" log -1 --format=%cs -- full-guide/examples/bookstore/app/catalog/go.mod)"},
-  {"name": "ml-tracking", "sbom": "store/ml-tracking.cdx.json", "stored": "$(git -C "$REPO" log -1 --format=%cs -- full-guide/examples/bookstore/ml/tracking/requirements.txt)"}
+  {"name": "catalog",     "sbom": "store/catalog.cdx.json",     "stored": "$D_CATALOG"},
+  {"name": "ml-tracking", "sbom": "store/ml-tracking.cdx.json", "stored": "$D_TRACKING"}
 ]
 JSON
 run <<'CMD'
