@@ -223,3 +223,266 @@ field resources present in CR: True | in CRD schema: True
 field config present in CR: True | in CRD schema: True
 unknown spec fields: none
 schema errors: 0
+
+
+# Step 8a to 8i, recorded later by running
+# examples/security-lab/labs/13-09-ha-prom.sh on the lab host (a 4-core
+# laptop), not on a GitHub Actions runner, with a local harness that mirrors
+# lab-on-runner.yml. Commit: 7ac8bcfef16f7612b8f91fc0dd9d8f95328f02f6. It is
+# the third run of the script, and it exited 0.
+# Unlike the steps above, this recording ran on a cluster of its own, in the
+# namespace p13-09-ha: a kind cluster of 1 node, Kubernetes v1.37.0 (kind
+# v0.33.0, node image pinned by digest in examples/security-lab/kind, etcd
+# with --unsafe-no-fsync because the host disk is slow), node runtime
+# containerd://2.3.4, kubectl v1.37.2, jq 1.8.1. The cluster did not carry the
+# chapter's stack. The two Prometheus replicas are plain Pods with no
+# operator and no Helm chart, so this recording needs no Helm.
+# Images, both from quay.io and pinned by digest: Prometheus v2.54.1 (the
+# version kube-prometheus-stack 62.7.0 runs) and VictoriaMetrics single-node
+# v1.158.0. No tool was downloaded to the client: promtool and the
+# VictoriaMetrics binary come from those images, and queries run from inside
+# the cluster through the Prometheus image's busybox wget, piped to jq on
+# the client.
+# What did not work the first time: the first receiver outage changed the
+# Service selector, and Prometheus kept sending over its open connection, so
+# the queue never filled. The script now scales the receiver to zero and
+# gives it a PersistentVolumeClaim so its data survives. The first sample
+# counts were taken before both replicas had written for two minutes, and
+# the script now waits for that. A kubectl apply of the regenerated
+# ConfigMap warned about a missing annotation, and it now uses replace.
+# The counters in step 8g and 8h (samples sent, retried, pending, the lag
+# in seconds) and the VictoriaMetrics row counts at the end change on every
+# run.
+## step 8a: a clean start, and a namespace labelled restricted
+$ kubectl get ns p13-09-ha 2>&1 | tail -1
+Error from server (NotFound): namespaces "p13-09-ha" not found
+
+$ kubectl apply -f namespace.yaml
+namespace/p13-09-ha created
+
+## step 8b: default-deny, the explicit allows, and the receiver
+$ kubectl apply -f netpol.yaml -f victoriametrics.yaml
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/prometheus created
+networkpolicy.networking.k8s.io/victoriametrics created
+serviceaccount/victoriametrics created
+persistentvolumeclaim/victoriametrics-data created
+deployment.apps/victoriametrics created
+service/victoriametrics created
+
+$ kubectl rollout status deploy/victoriametrics -n p13-09-ha --timeout=180s
+Waiting for deployment "victoriametrics" rollout to finish: 0 of 1 updated replicas are available...
+deployment "victoriametrics" successfully rolled out
+
+$ kubectl exec -n p13-09-ha deploy/victoriametrics -- /victoria-metrics-prod -version
+victoria-metrics-20261204-140607-tags-v1.158.0-0-g6d5ff24883
+
+$ kubectl get deploy victoriametrics -n p13-09-ha -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}'
+["-storageDataPath=/data","-retentionPeriod=1d","-dedup.minScrapeInterval=15s","-httpListenAddr=:8428"]
+
+## step 8c: two plain Prometheus replicas, no operator
+$ kubectl create configmap prometheus-config -n p13-09-ha --from-file=prometheus.yml
+kubectl create configmap prometheus-rules -n p13-09-ha --from-file=remote-write.yml
+configmap/prometheus-config created
+configmap/prometheus-rules created
+
+$ kubectl apply -f prometheus.yaml
+serviceaccount/prometheus created
+service/prometheus created
+poddisruptionbudget.policy/prometheus created
+statefulset.apps/prometheus created
+
+$ kubectl rollout status statefulset/prometheus -n p13-09-ha --timeout=240s
+Waiting for 2 pods to be ready...
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 2 new pods have been updated...
+
+$ kubectl get pods -n p13-09-ha --no-headers | awk '{print $1, $2, $3}'
+prometheus-0 1/1 Running
+prometheus-1 1/1 Running
+victoriametrics-559bc86c58-c9zhx 1/1 Running
+
+$ kubectl get statefulset prometheus -n p13-09-ha -o json | jq -c '.spec.template.spec | {automountServiceAccountToken, pod: .securityContext, container: .containers[0].securityContext, resources: .containers[0].resources}'
+{"automountServiceAccountToken":false,"pod":{"fsGroup":65534,"runAsGroup":65534,"runAsNonRoot":true,"runAsUser":65534,"seccompProfile":{"type":"RuntimeDefault"}},"container":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true},"resources":{"limits":{"memory":"256Mi"},"requests":{"cpu":"50m","memory":"128Mi"}}}
+
+$ kubectl exec -n p13-09-ha prometheus-0 -c prometheus -- /bin/prometheus --version 2>&1 | head -1
+kubectl exec -n p13-09-ha prometheus-0 -c prometheus -- id
+prometheus, version 2.54.1 (branch: HEAD, revision: e6cfa720fbe6280153fab13090a483dbd40bece3)
+uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)
+
+$ kubectl exec -n p13-09-ha prometheus-0 -c prometheus -- /bin/promtool check config /etc/prometheus/prometheus.yml
+Checking /etc/prometheus/prometheus.yml
+  SUCCESS: 1 rule files found
+ SUCCESS: /etc/prometheus/prometheus.yml is valid prometheus config file syntax
+
+Checking /etc/prometheus-rules/remote-write.yml
+  SUCCESS: 3 rules found
+
+
+$ vm() { kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- "http://victoriametrics:8428$1"; }
+pq() { kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- "http://localhost:9090$1"; }
+
+## step 8d: the trap, two replicas with different external labels give two series
+$ vm '/api/v1/series?match[]=up{job="victoriametrics"}' | jq -c '.data[]'
+{"__name__":"up","cluster":"bookstore-lab","job":"victoriametrics","instance":"victoriametrics:8428","replica":"0"}
+{"__name__":"up","cluster":"bookstore-lab","job":"victoriametrics","instance":"victoriametrics:8428","replica":"1"}
+
+$ vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
+"2"
+
+$ vm '/api/v1/query?query=count_over_time(up{job="victoriametrics"}[1m])' | jq -c '.data.result[] | {replica: .metric.replica, samples_in_1m: .value[1]}'
+{"replica":"0","samples_in_1m":"4"}
+{"replica":"1","samples_in_1m":"4"}
+
+## step 8e: drop the replica label on remote write, and the pair counts once
+$ diff prometheus-a.yml prometheus.yml
+18a19,21
+>     write_relabel_configs:
+>       - action: labeldrop
+>         regex: replica
+
+$ kubectl create configmap prometheus-config -n p13-09-ha --from-file=prometheus.yml --dry-run=client -o yaml | kubectl replace -f -
+kubectl rollout restart statefulset/prometheus -n p13-09-ha
+configmap/prometheus-config replaced
+statefulset.apps/prometheus restarted
+
+$ kubectl rollout status statefulset/prometheus -n p13-09-ha --timeout=240s
+Waiting for partitioned roll out to finish: 0 out of 2 new pods have been updated...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+Waiting for partitioned roll out to finish: 1 out of 2 new pods have been updated...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 2 new pods have been updated...
+
+$ kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- wget -qO- --post-data='' 'http://victoriametrics:8428/api/v1/admin/tsdb/delete_series?match[]={replica!=""}'; echo "exit: $?"
+exit: 0
+
+$ vm '/api/v1/series?match[]=up{job="victoriametrics"}' | jq -c '.data[]'
+{"__name__":"up","cluster":"bookstore-lab","job":"victoriametrics","instance":"victoriametrics:8428"}
+
+$ vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
+"1"
+
+$ vm '/api/v1/query?query=count_over_time(up{job="victoriametrics"}[1m])' | jq -c '.data.result[] | {samples_in_1m: .value[1]}'
+{"samples_in_1m":"4"}
+
+## step 8f: delete one Prometheus Pod, and the receiver keeps answering
+$ kubectl delete pod prometheus-0 -n p13-09-ha --wait=false
+pod "prometheus-0" deleted from p13-09-ha namespace
+
+$ kubectl get pods -n p13-09-ha -l app.kubernetes.io/name=prometheus --no-headers | awk '{print $1, $2, $3}'
+prometheus-0 0/1 Pending
+prometheus-1 1/1 Running
+
+$ vm '/api/v1/query?query=count(up{job="victoriametrics"})' | jq -c '.data.result[0].value[1]'
+"1"
+
+$ kubectl get pods -n p13-09-ha -l app.kubernetes.io/name=prometheus --no-headers | awk '{print $1, $2, $3}'
+prometheus-0 1/1 Running
+prometheus-1 1/1 Running
+
+$ for p in prometheus-0 prometheus-1; do
+  echo "$p holds $(kubectl exec -n p13-09-ha $p -c prometheus -- wget -qO- 'http://localhost:9090/api/v1/query?query=count_over_time(up{job="victoriametrics"}[2m])' | jq -r '.data.result[0].value[1]') samples of its own in the last 2 minutes"
+done
+prometheus-0 holds 3 samples of its own in the last 2 minutes
+prometheus-1 holds 8 samples of its own in the last 2 minutes
+
+$ vm '/api/v1/query?query=up{job="victoriametrics"}[2m]' | jq -c '.data.result as $r | ($r[0].values | map(.[0] / 15 | floor) | unique) as $b | {series: ($r | length), samples: ($r[0].values | length), missing_15s_intervals: (($b[-1] - $b[0] + 1) - ($b | length))}'
+{"series":1,"samples":8,"missing_15s_intervals":0}
+
+## step 8g: the queue settings in force, the metrics to alert on, the rules
+$ pq /api/v1/status/config | jq -r .data.yaml | sed -n '/^remote_write:/,/^  metadata_config:/p'
+remote_write:
+- url: http://victoriametrics:8428/api/v1/write
+  remote_timeout: 30s
+  write_relabel_configs:
+  - separator: ;
+    regex: replica
+    replacement: $1
+    action: labeldrop
+  name: victoriametrics
+  protobuf_message: prometheus.WriteRequest
+  follow_redirects: true
+  enable_http2: true
+  queue_config:
+    capacity: 2500
+    max_shards: 4
+    min_shards: 1
+    max_samples_per_send: 500
+    batch_send_deadline: 5s
+    min_backoff: 30ms
+    max_backoff: 5s
+  metadata_config:
+
+$ pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_retried_total|samples_dropped_total|enqueue_retries_total|shards|shards_min|shards_max|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
+prometheus_remote_storage_enqueue_retries_total 0
+prometheus_remote_storage_samples_failed_total 0
+prometheus_remote_storage_samples_pending 0
+prometheus_remote_storage_samples_retried_total 0
+prometheus_remote_storage_samples_total 29443
+prometheus_remote_storage_shards 1
+prometheus_remote_storage_shards_desired 0.001
+prometheus_remote_storage_shards_max 4
+prometheus_remote_storage_shards_min 1
+
+$ pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
+{"behind_seconds":0}
+
+$ kubectl exec -n p13-09-ha prometheus-1 -c prometheus -- /bin/promtool check rules /etc/prometheus-rules/remote-write.yml
+Checking /etc/prometheus-rules/remote-write.yml
+  SUCCESS: 3 rules found
+
+
+$ pq /api/v1/rules | jq -r '.data.groups[].rules[] | "\(.name) \(.state) \(.health)"'
+PrometheusRemoteStorageFailures inactive ok
+PrometheusRemoteWriteBehind inactive ok
+PrometheusRemoteWriteDesiredShards inactive ok
+
+## step 8h: the receiver goes away for about 90 seconds, and the WAL covers it
+$ kubectl scale deployment/victoriametrics -n p13-09-ha --replicas=0
+deployment.apps/victoriametrics scaled
+
+$ pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|enqueue_retries_total|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
+prometheus_remote_storage_enqueue_retries_total 21
+prometheus_remote_storage_samples_failed_total 0
+prometheus_remote_storage_samples_pending 3499
+prometheus_remote_storage_samples_retried_total 3500
+prometheus_remote_storage_shards_desired 0.003
+
+$ pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
+{"behind_seconds":80}
+
+$ kubectl scale deployment/victoriametrics -n p13-09-ha --replicas=1
+deployment.apps/victoriametrics scaled
+
+$ pq '/api/v1/query?query={__name__=~"prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|shards_desired)",instance="prometheus-1.prometheus:9090"}' | jq -r '.data.result[] | "\(.metric.__name__) \(.value[1] | tonumber | . * 1000 | round / 1000)"' | sort
+prometheus_remote_storage_samples_failed_total 0
+prometheus_remote_storage_samples_pending 0
+prometheus_remote_storage_samples_retried_total 4000
+prometheus_remote_storage_shards_desired 0.239
+
+$ pq '/api/v1/query?query=prometheus_remote_storage_highest_timestamp_in_seconds{instance="prometheus-1.prometheus:9090"}-ignoring(remote_name,url)group_right()prometheus_remote_storage_queue_highest_sent_timestamp_seconds{instance="prometheus-1.prometheus:9090"}' | jq -c '.data.result[] | {behind_seconds: (.value[1] | tonumber | floor)}'
+{"behind_seconds":0}
+
+$ vm '/api/v1/query?query=up{job="prometheus",instance="prometheus-1.prometheus:9090"}[4m]' | jq -c '.data.result as $r | ($r[0].values | map(.[0] / 15 | floor) | unique) as $b | {series: ($r | length), samples: ($r[0].values | length), missing_15s_intervals: (($b[-1] - $b[0] + 1) - ($b | length))}'
+{"series":1,"samples":15,"missing_15s_intervals":0}
+
+$ vm '/api/v1/query?query=min_over_time(up{job="victoriametrics"}[4m])' | jq -c '.data.result[] | {lowest_up_in_4m: .value[1]}'
+{"lowest_up_in_4m":"0"}
+
+$ vm /metrics | grep -E '^(vm_deduplicated_samples_total\{type="merge"\}|vm_rows_inserted_total\{type="promremotewrite"\})'
+vm_rows_inserted_total{type="promremotewrite"} 55752
+vm_deduplicated_samples_total{type="merge"} 29271
+
+## step 8i: tear down what the lab created
+$ kubectl delete ns p13-09-ha --wait=true
+namespace "p13-09-ha" deleted
+
+$ kubectl get ns p13-09-ha 2>&1 | tail -1
+Error from server (NotFound): namespaces "p13-09-ha" not found
+
+## done
