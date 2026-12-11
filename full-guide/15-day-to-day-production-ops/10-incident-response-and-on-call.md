@@ -1114,7 +1114,8 @@ does not put a number on the difference. For the *alert definition*: the chapter
    replacement can come up from the same image, which may be the problem.
    Section 7 orders the response differently: isolate while the pod still
    runs (remove its `app` label and apply the deny-all policy), capture what
-   kubectl can read, rotate what the pod could read, then delete. For a
+   kubectl can read, roll the Deployment back to a known-good digest through
+   Git, rotate what the pod could read, then delete. For a
    security signal, the first mitigation is to cut the pod off from the
    network and its API rights, not to remove it.
 
@@ -1155,7 +1156,7 @@ does not put a number on the difference. For the *alert definition*: the chapter
 [gdpr-33]: https://gdpr-info.eu/art-33-gdpr/
 [t1078]: https://attack.mitre.org/techniques/T1078/
 [t1496]: https://attack.mitre.org/techniques/T1496/
-[nvd-3094]: https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2024-3094
+[nvd-3094]: https://nvd.nist.gov/vuln/detail/CVE-2024-3094
 [k8s-dashboard]: https://kubernetes.io/docs/tasks/access-application-cluster/web-ui-dashboard/
 [p-18-10]: ../18-devsecops-practice/10-secrets-practice-and-leak-response.md
 [p-18-10-runbook]: ../18-devsecops-practice/10-secrets-practice-and-leak-response.md#runbook-checklist
