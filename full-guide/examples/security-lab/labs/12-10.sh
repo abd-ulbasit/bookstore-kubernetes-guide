@@ -856,8 +856,8 @@ metadata: {name: sandbox-runner, namespace: p12-10-sandbox}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-runner}
 subjects: [{kind: ServiceAccount, name: mcp-server, namespace: p12-10-tools}]
 ---
-# The tool server may file a request and read the decision. It cannot update
-# an approval, so it cannot approve its own request.
+# The tool server may file a request and read the decision. It cannot patch
+# an existing approval. It can still create one with any content.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: approval-requester, namespace: p12-10-approvals}

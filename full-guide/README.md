@@ -366,6 +366,7 @@ Markdown source is authoritative.
 - [06 — Model serving and inference](12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) — **KServe** (`InferenceService` / `ServingRuntime`, serverless via Knative or `RawDeployment`), Seldon Core, **Triton**, model canary / A-B / shadow.
 - [07 — ML pipelines and workflows](12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md) — **Argo Workflows** (`Workflow` / `WorkflowTemplate` / `CronWorkflow`), **Argo Events**, Kubeflow Pipelines, Katib (HPO).
 - [08 — ML platform, cost, and MLOps capstone](12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) — the MLOps maturity ladder (L0–L3), per-tenant cost with OpenCost, MLflow tracking/registry, drift detection, the full assembled stack.
+- [10: Securing agents and MCP servers](12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md): an agent as its own identity: audience-bound tokens, a per-tool allow list, a credential broker, **Cilium** egress by name, a **gVisor** Pod per task, human approval, a description pin and an audit join, tested by a CI injection suite.
 
 ### Part 13 — Grand Capstone: Bookstore Platform v2
 
