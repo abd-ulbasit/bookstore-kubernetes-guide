@@ -407,6 +407,7 @@ exceptions:
     chapter: 05-security/07-admission-control-and-policy-as-code.md
     expires: 2027-10-31
 
+<<<<<<< HEAD
   - namespace: p11-12-spire-system
     level: privileged
     reason: >-
@@ -466,3 +467,17 @@ exceptions:
     upstream: https://tetragon.io/docs/getting-started/install-k8s/
     chapter: 18-devsecops-practice/12-detection-engineering-and-response-drills.md
     expires: 2027-06-30
+=======
+  - namespace: p11-11-csi
+    level: privileged
+    reason: >-
+      The Secrets Store CSI driver's node plugin is a privileged container with
+      hostPath mounts, and the Vault provider mounts a hostPath socket directory.
+      Restricted and baseline both forbid hostPath. The namespace holds only the
+      driver and the provider and keeps audit and warn at restricted. The 11.11
+      lab script deletes it at the end. The consumer namespaces stay restricted,
+      because the csi volume type is allowed there.
+    upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/#baseline
+    chapter: 11-advanced-production-patterns/11-secret-delivery-patterns.md
+    expires: 2027-11-30
+>>>>>>> 5be6fab (11.11: one Bookstore secret by SOPS, Sealed Secrets, ESO and CSI, with Transit, Vault JWT and OpenBao)
