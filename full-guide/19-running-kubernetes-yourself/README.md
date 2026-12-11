@@ -39,12 +39,13 @@ lab has run, and every command in it is pasted from a terminal that executed
 it.** The security rules of the rest of the guide apply unchanged. Four of
 them need a word here, because node work pulls against them.
 
-**Each lab makes its own cluster.** A lab named `lab-19-NN` creates a kind
-cluster called `lab-19-NN` from a config that keeps the Pod Security admission
-config of [`cluster-restricted-default.yaml`][kind-config], and deletes it at
-the end. Nothing in this Part touches a cluster you already have. The labs are
-sized for a small host, so run one at a time. The heavier ones say how much
-memory they want.
+**Each lab makes its own cluster.** The lab for chapter 19.NN creates a kind
+cluster whose name starts with `p19-NN-` (19.02 uses `p19-02-cgroups`) from a
+config that keeps the Pod Security admission config of
+[`cluster-restricted-default.yaml`][kind-config], and deletes it at the end.
+Nothing in this Part touches a cluster you already have. The labs are sized
+for a small host, so run one at a time. The heavier ones say how much memory
+they want.
 
 **Node work goes through `docker exec`.** A kind node is a container, so the
 labs reach the node with `docker exec`. Each chapter then names what you would
@@ -69,9 +70,9 @@ exists, the step that would let you run it on hardware you own.
 ## Chapter plan
 
 Each line gives the number, the title and what the chapter is for. The
-chapters are numbered in reading order. None of them exists yet, so each is
-named in plain text with a marker until it lands. The marker turns into a link
-in the pull request that adds the chapter.
+chapters are numbered in reading order. A chapter that has not landed is
+named in plain text with a marker, and the marker turns into a link in the
+pull request that adds the chapter.
 
 - **19.01 Kubelet configuration, eviction and node resource managers**
   (`01-kubelet-configuration-and-eviction.md`). The KubeletConfiguration and

@@ -17,12 +17,13 @@ the recorded runner job took about 4 minutes)
   into it
 - say what cpu.weight does and what cpu.max does, and when each one applies
 - read nr_periods and nr_throttled, and show a limit throttling a server
-  that averages 98m of CPU
+  that averages 86m of CPU
 - decide, with the trade-off, whether a workload gets a CPU limit
 - read a pressure file and the kubelet's pressure metrics, and tell
   throttling from contention with them
 - give a monitoring account the kubelet's metrics and stats paths, and no
-  more, and say why `nodes/proxy` is not one of them
+  more, and say why `nodes/proxy` is not one of them (with
+  [05.06][ch0506] for the full path mapping)
 - say what Memory QoS sets on 1.37 by default and once it is configured, and
   why a cgroup v1 node cannot use PSI or Memory QoS
 
@@ -104,8 +105,8 @@ or against the node that runs it. These five are specific to this chapter.
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
 | A noisy neighbour, or a compromised Pod that mines, takes the CPU of the other Pods on the node | Requests become weights, so a Pod's share under contention follows its request. Limits become ceilings, so a Pod stops at its limit even on an idle node. The QoS slices keep BestEffort at weight 1 (step 3) | [01.03](../01-core-workloads/03-resources-and-qos.md) |
-| A limit set too tight takes a service down with no attacker involved. The lab's web server under a 200m limit had a median of 152 ms, against 43 ms with no limit, at a 98m average (step 5) | Read `nr_throttled` against `nr_periods` before you change a limit. Size the limit to the burst the work needs, not to the average | [06.06](../06-production-readiness/06-capacity-and-cost.md) |
-| A monitoring account with `nodes/proxy` can run commands in any container. The kubelet maps every path it does not name to `nodes/proxy`, and `get` on it is not read-only | Grant `nodes/metrics` and `nodes/stats` only. In the lab, a token with those two got 200 on `/metrics/cadvisor` and `/stats/summary`, and 403 on `/configz` and `/pods` (step 6d) | [05.01](../05-security/01-authn-authz-rbac.md) |
+| A limit set too tight takes a service down with no attacker involved. The lab's web server under a 200m limit had a median of 142 ms, against 41 ms with no limit, at an 86m average (step 5) | Read `nr_throttled` against `nr_periods` before you change a limit. Size the limit to the burst the work needs, not to the average | [06.06](../06-production-readiness/06-capacity-and-cost.md) |
+| A monitoring account with `nodes/proxy` can run commands in any container. The kubelet maps every path it does not name to `nodes/proxy`, and `get` on it is not read-only | Grant `nodes/metrics` and `nodes/stats` only. In the lab, a token with those two got 200 on `/metrics/cadvisor` and `/stats/summary`, and 403 on `/configz` and `/pods` (step 6d) | [05.01](../05-security/01-authn-authz-rbac.md), [05.06](../05-security/06-control-plane-and-node-hardening.md#4-fine-grained-kubelet-authorization) |
 | A Pod with host access could read or change the node's cgroup files, and with them the limits of other Pods. The lab does not attempt this | Pod Security `restricted` refuses privileged containers and host namespaces ([Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)). The lab reads the files from the node, never from a Pod | [05.02](../05-security/02-pod-security.md) |
 | A cgroup v1 node has no PSI and no Memory QoS, so the pressure signal this chapter relies on is missing | Run cgroup v2. From 1.35 the kubelet field `failCgroupV1` defaults to true, so the kubelet does not start on a cgroup v1 node unless it is set to false | [Kubernetes cgroups docs](https://kubernetes.io/docs/concepts/architecture/cgroups/) |
 
@@ -133,8 +134,8 @@ flowchart LR
 
 The picture below is the model, not a capture. The quota is 20 ms per period,
 and the request needs 40 ms of CPU. The model finishes the request in two
-periods. The lab did not capture this trace. It measured a median of 152 ms
-against 43 ms (step 5), and this picture shows how a gap of that kind opens.
+periods. The lab did not capture this trace. It measured a median of 142 ms
+against 41 ms (step 5), and this picture shows how a gap of that kind opens.
 
 ```
   Model, not a capture. Quota 20 ms per 100 ms period (200m).
@@ -193,11 +194,11 @@ as lines to paste into a shell.
   [05.02](../05-security/02-pod-security.md) and
   [05.04](../05-security/04-secrets-and-cluster-hardening.md), so the lab
   adds no image.
-- **Script:** [labs/19-02.sh][script] (452 lines).
+- **Script:** [labs/19-02.sh][script] (454 lines).
 - **Evidence:** [evidence/19-02.txt][transcript] (437 lines) is the captured
   transcript.
 - **Needs, if you run it yourself:** a Linux host with Docker, kind, kubectl
-  and `jq`. The node container peaked at 754 MiB over 41 samples taken every
+  and `jq`. The node container peaked at 758 MiB over 41 samples taken every
   4 seconds on the recording (step 9). The lab was recorded on Linux only. It
   has not been run on macOS, where the node's cgroup tree sits inside Docker's
   virtual machine.
@@ -210,20 +211,20 @@ speed, so it is for a throwaway lab only.
 
 The run was recorded on a GitHub Actions runner, not on the lab host. The
 lab host was full, and the harness's overflow setting sent the run to a
-runner. The runner was Ubuntu 26.04.1 with kernel 7.0.0-1018-aws, 4 vCPU and
-about 15 GiB of memory. The run is [GitHub Actions run 48888069519][run].
+runner. The runner was Ubuntu 26.04.1 with kernel 7.0.0-1020-azure, 4 vCPU and
+about 16 GiB of memory. The run is [GitHub Actions run 48895420469][run].
 The first 14 lines of the transcript are its header, copied here:
 
 <!-- gate: output -->
 ```
-# Runner recording for 19-running-kubernetes-yourself/02-cgroups-v2-cpu-throttling-and-psi.md.
+# Runner recording for 19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48888069519 (attempt 1)
-# Commit: 17aec0aefc2263528ee0dcad38a84070e834db25
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48895420469 (attempt 1)
+# Commit: 2543bab849a9f44134a16e4c7c06b9fa1ee79abb
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/19-02.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -262,13 +263,14 @@ These problems came up on the way, and each one changed the script.
    It never returned, the runner job hung for 30 minutes, and the run was
    cancelled. The script now waits only for the process ids it started.
 5. `throttled_usec` varied between runs for the same 15 second busy loop: 576,
-   2127, 6109, 7180 and 7590 ms. The cause was not investigated. The chapter
-   reads the counts, `nr_periods` and `nr_throttled`, and treats
+   620, 2127, 6109, 7180 and 7590 ms. The cause was not investigated. The
+   chapter reads the counts, `nr_periods` and `nr_throttled`, and treats
    `throttled_usec` as a rough figure.
-6. `kubectl auth can-i` answered no for all three `nodes` subresources right
-   after the binding was created, including the two the role grants. The
-   kubelet then answered 200 for those two. The cause was not investigated,
-   so the kubelet's answers are the evidence (step 6d).
+6. The first form of the `kubectl auth can-i` check, `get nodes/metrics`,
+   answered no for all three subresources, including the two the role grants.
+   kubectl reads the second argument as TYPE/NAME, so `nodes/metrics` asked
+   about a node named `metrics`. A subresource goes in `--subresource`, and
+   the script now uses that form (step 6d).
 7. A 58 MiB memory fill took 62 seconds under `memory.high`, so the script
    writes 54 MiB, which took 29 seconds (step 7d).
 
@@ -463,7 +465,7 @@ docker exec "$NODE" find $CG -maxdepth 3 -type d -name '*kubepods*'
 <!-- gate: output -->
 ```
 /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-pod3e753c67_74b7_4442_b7b8_0ceffb2e4585.slice
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-poddbfa7e9b_d36d_4950_80d5_c97748941e8a.slice
 /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-besteffort.slice
 /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice
 ```
@@ -477,12 +479,12 @@ for p in qos-guaranteed qos-burstable qos-besteffort; do echo "$p uid=$(kubectl 
 
 <!-- gate: output -->
 ```
-qos-guaranteed uid=3e753c67-74b7-4442-b7b8-0ceffb2e4585
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-pod3e753c67_74b7_4442_b7b8_0ceffb2e4585.slice/cri-containerd-d7b4e6f2df73c2056f84f7b137a33c337c0c6f3009413f4676623af071596d2f.scope
-qos-burstable uid=6079bb91-3c51-43f4-a849-9545e8960e38
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/kubelet-kubepods-burstable-pod6079bb91_3c51_43f4_a849_9545e8960e38.slice/cri-containerd-54fe0201074640cd2b9acb481b50b1ce80240c8fc5a6824ac07203d560e606e3.scope
-qos-besteffort uid=3ffb3d5f-b275-4766-a93c-eaf8b7ec3d17
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-besteffort.slice/kubelet-kubepods-besteffort-pod3ffb3d5f_b275_4766_a93c_eaf8b7ec3d17.slice/cri-containerd-7c11a68682d35c5b4e3bd8318bab2118aaee726ad304a61bd521715eddb2412c.scope
+qos-guaranteed uid=dbfa7e9b-d36d-4950-80d5-c97748941e8a
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-poddbfa7e9b_d36d_4950_80d5_c97748941e8a.slice/cri-containerd-d80c97cf4aba728ab473e5212da9b58785a8b56348c34ba2c684969703d69018.scope
+qos-burstable uid=95d831c7-a01d-43d0-a6db-a71f9100c790
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/kubelet-kubepods-burstable-pod95d831c7_a01d_43d0_a6db_a71f9100c790.slice/cri-containerd-808bdfff79fc2bd12f0bed93250f53462159801e5fcc55a035f8d0d65394d824.scope
+qos-besteffort uid=4e63b219-6c9e-4c77-92e0-842b29256f13
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-besteffort.slice/kubelet-kubepods-besteffort-pod4e63b219_6c9e_4c77_92e0_842b29256f13.slice/cri-containerd-e5aa000eedafb5777419e8c5e33ffea09e2a13342e011a5931c524c4b5b104db.scope
 ```
 
 The path has the same shape for each class. Read it from the top.
@@ -715,7 +717,7 @@ cpu_delta spin-limited 15 & p=$!; cpu_delta spin-free 15; wait $p
 
 <!-- gate: output -->
 ```
-spin-limited: 200m of CPU used; 150 periods, 150 throttled (100%); 7590 ms throttled
+spin-limited: 200m of CPU used; 150 periods, 150 throttled (100%); 620 ms throttled
 spin-free: 999m of CPU used; 0 periods, 0 throttled; 0 ms throttled
 ```
 
@@ -742,8 +744,8 @@ controller is enabled. `spin-free` has no quota, and its `nr_periods` stayed
 at zero.
 
 The `throttled_usec` figure differed from one recording to the next. For the
-same 15 second loop the lab's runs read 576, 2127, 6109, 7180 and 7590 ms
-(7590 ms is in this transcript). The cause was not investigated, so treat
+same 15 second loop the lab's runs read 576, 620, 2127, 6109, 7180 and 7590 ms
+(620 ms is in this transcript). The cause was not investigated, so treat
 `throttled_usec` as a rough figure. The period and throttle counts are the
 numbers to compare.
 
@@ -758,11 +760,11 @@ for p in spin-limited spin-free; do echo "== $p"; docker exec "$NODE" cat $(cgdi
 <!-- gate: output -->
 ```
 == spin-limited
-some avg10=61.69 avg60=20.18 avg300=4.72 total=14926781
-full avg10=61.69 avg60=20.18 avg300=4.72 total=14925765
+some avg10=67.56 avg60=21.72 avg300=5.07 total=16073972
+full avg10=67.56 avg60=21.72 avg300=5.07 total=16073493
 == spin-free
-some avg10=0.00 avg60=0.00 avg300=0.00 total=10145
-full avg10=0.00 avg60=0.00 avg300=0.00 total=10019
+some avg10=0.00 avg60=0.00 avg300=0.00 total=17508
+full avg10=0.00 avg60=0.00 avg300=0.00 total=16417
 ```
 
 `some` is the share of time at least one task waited. `full` is the share of
@@ -771,7 +773,7 @@ seconds, and `total` is in microseconds. The
 [PSI documentation](https://docs.kernel.org/accounting/psi.html) gives the
 format.
 
-`spin-limited` spent 61.69% of the last 10 seconds waiting. The free Pod
+`spin-limited` spent 67.56% of the last 10 seconds waiting. The free Pod
 waited for nothing. The node had CPU to spare, because it has four CPUs and
 the two Pods use about 1.2 of them. A throttled container waits even on a node
 that is not short of CPU. The
@@ -789,20 +791,20 @@ for p in spin-limited spin-free; do echo "== $p"; docker exec "$NODE" sh -c "cd 
 <!-- gate: output -->
 ```
 == spin-limited
-cpu.stat:usage_usec 4225073
-cpu.stat:user_usec 4203231
-cpu.stat:system_usec 21842
+cpu.stat:usage_usec 4267242
+cpu.stat:user_usec 4245637
+cpu.stat:system_usec 21604
 cpu.stat:nice_usec 0
 cpu.stat:core_sched.force_idle_usec 0
-cpu.stat:nr_periods 210
-cpu.stat:nr_throttled 210
-cpu.stat:throttled_usec 10608732
+cpu.stat:nr_periods 213
+cpu.stat:nr_throttled 211
+cpu.stat:throttled_usec 821337
 cpu.stat:nr_bursts 0
 cpu.stat:burst_usec 0
 == spin-free
-cpu.stat:usage_usec 21143345
-cpu.stat:user_usec 21132350
-cpu.stat:system_usec 10995
+cpu.stat:usage_usec 21400757
+cpu.stat:user_usec 21374786
+cpu.stat:system_usec 25971
 cpu.stat:nice_usec 0
 cpu.stat:core_sched.force_idle_usec 0
 cpu.stat:nr_periods 0
@@ -812,8 +814,9 @@ cpu.stat:nr_bursts 0
 cpu.stat:burst_usec 0
 ```
 
-These are totals since the container started, so 210 periods is more than the
-150 in the 15 second window. Every period of `spin-limited` was throttled.
+These are totals since the container started, so 213 periods is more than the
+150 in the 15 second window. Of the 213 periods, 211 were throttled, and
+every period in the 15 second window was.
 
 ### The same limit on a small HTTP server (steps 5 and 5a)
 
@@ -907,11 +910,11 @@ result itself, which is why this block has no command above it.
 
 <!-- gate: output -->
 ```
-2000000 loop iterations took 389 ms, so a request does 205655 iterations
+2000000 loop iterations took 497 ms, so a request does 160965 iterations
 ```
 
-So one request runs 205655 iterations, which is about 40 ms of CPU here. One
-request to the free server, sent from inside the node, returns in 43 ms:
+So one request runs 160965 iterations, which is about 40 ms of CPU here. One
+request to the free server, sent from inside the node, returns in 46 ms:
 
 ```bash
 docker exec "$NODE" curl -s -m 20 -w 'HTTP %{http_code} in %{time_total}s\n' "http://$WEBIP:8080/cgi-bin/work?n=$WORK_N"
@@ -919,8 +922,8 @@ docker exec "$NODE" curl -s -m 20 -w 'HTTP %{http_code} in %{time_total}s\n' "ht
 
 <!-- gate: output -->
 ```
-21146886685
-HTTP 200 in 0.043110s
+12954785130
+HTTP 200 in 0.046343s
 ```
 
 The first line is the CGI's output, which proves the script ran. The second
@@ -938,8 +941,8 @@ bench web-free 25
 
 <!-- gate: output -->
 ```
-web-free: 25 requests, min 39 ms, median 43 ms, max 53 ms
-    average CPU 107m; 0 periods, 0 throttled
+web-free: 25 requests, min 39 ms, median 41 ms, max 59 ms
+    average CPU 106m; 0 periods, 0 throttled
 ```
 
 ```bash
@@ -948,8 +951,8 @@ bench web-wide 25
 
 <!-- gate: output -->
 ```
-web-wide: 25 requests, min 39 ms, median 43 ms, max 48 ms
-    average CPU 108m; 60 periods, 0 throttled
+web-wide: 25 requests, min 39 ms, median 47 ms, max 106 ms
+    average CPU 111m; 63 periods, 2 throttled
 ```
 
 ```bash
@@ -958,22 +961,24 @@ bench web-limited 25
 
 <!-- gate: output -->
 ```
-web-limited: 25 requests, min 52 ms, median 152 ms, max 171 ms
-    average CPU 98m; 95 periods, 45 throttled
+web-limited: 25 requests, min 87 ms, median 142 ms, max 204 ms
+    average CPU 86m; 89 periods, 38 throttled
 ```
 
-`web-free` and `web-wide` take the same time per request. Their median is 43
-ms, and the 500m limit never throttles `web-wide`, which ran 60 periods with
-none throttled. Its CPU use averaged 108m, well under 500m.
+`web-free` and `web-wide` take about the same time per request. Their medians
+are 41 ms and 47 ms. The 500m limit throttled `web-wide` in 2 of its 63
+periods, and one request took 106 ms, against 59 ms for the slowest free
+request. The cause was not investigated, so treat those 2 periods as noise on
+a shared runner. Its CPU use averaged 111m, well under 500m.
 
-`web-limited` averaged 98m against a limit of 200m. The limit is twice the
-average CPU, yet the median request took 152 ms, about 3.5 times the 43 ms of
-`web-free`. The fastest request took 52 ms, where the free server's fastest
-took 39 ms. The throttled count is 45 of 95 periods, and `web-wide` and
-`web-free` throttled none. Throttling caused the slowdown, not a lack of CPU
-on average. The average itself is what the work adds up to: 25 requests of
-about 40 ms is about 1 second of CPU, spread over the 95 periods, which is
-about 9.5 seconds.
+`web-limited` averaged 86m against a limit of 200m. The limit is more than
+twice the average CPU, yet the median request took 142 ms, about 3.5 times the
+41 ms of `web-free`. The fastest request took 87 ms, where the free server's
+fastest took 39 ms. The throttled count is 38 of 89 periods, against 2 of 63
+for `web-wide` and none for `web-free`. Throttling caused the slowdown, not a
+lack of CPU on average. The average itself is what the work adds up to: 25
+requests of about 40 ms is about 1 second of CPU, spread over the 89 periods,
+which is about 8.9 seconds.
 
 The reason is in how the quota is spent. The quota is 20 ms in each 100 ms
 period. Each request needs 40 ms of CPU, which is twice the quota. Once the
@@ -988,7 +993,7 @@ An average does not protect against this. The server sat idle between
 requests, so its average stayed low. The limit is enforced in each 100 ms
 window, and a 40 ms request does not fit in a 20 ms window. The model in the
 diagram predicts 120 ms for a request that arrives at the start of a period.
-The lab measured a median of 152 ms, so the model gives the cause and the
+The lab measured a median of 142 ms, so the model gives the cause and the
 direction, and not the number.
 
 ### Reading the throttling counters the way 06.06 does (step 5b)
@@ -1012,14 +1017,14 @@ docker exec "$NODE" cat $(cgdir web-limited)/cpu.stat
 
 <!-- gate: output -->
 ```
-usage_usec 1213831
-user_usec 1144012
-system_usec 69819
+usage_usec 1125510
+user_usec 1036603
+system_usec 88907
 nice_usec 0
 core_sched.force_idle_usec 0
-nr_periods 99
-nr_throttled 45
-throttled_usec 2124265
+nr_periods 92
+nr_throttled 38
+throttled_usec 1595049
 nr_bursts 0
 burst_usec 0
 ```
@@ -1032,21 +1037,21 @@ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep -E '^conta
 
 <!-- gate: output -->
 ```
-container_cpu_cfs_periods_total 99
-container_cpu_cfs_throttled_periods_total 45
-container_cpu_cfs_throttled_seconds_total 2.124265
+container_cpu_cfs_periods_total 92
+container_cpu_cfs_throttled_periods_total 38
+container_cpu_cfs_throttled_seconds_total 1.595049
 ```
 
-The two sources agree. `nr_periods` 99 matches
-`container_cpu_cfs_periods_total`. `nr_throttled` 45 matches
-`container_cpu_cfs_throttled_periods_total`. `throttled_usec` 2124265 is
-2.124265 seconds in `container_cpu_cfs_throttled_seconds_total`.
+The two sources agree. `nr_periods` 92 matches
+`container_cpu_cfs_periods_total`. `nr_throttled` 38 matches
+`container_cpu_cfs_throttled_periods_total`. `throttled_usec` 1595049 is
+1.595049 seconds in `container_cpu_cfs_throttled_seconds_total`.
 
 The ratio behind the throttling alert is throttled periods over all periods.
-Here it is 45 over 99, which is 45.5%. The bench run printed 45 throttled out
-of 95 periods, or 47%. The two differ because `bench` prints the change over
+Here it is 38 over 92, which is 41.3%. The bench run printed 38 throttled out
+of 89 periods, or 43%. The two differ because `bench` prints the change over
 its own window, and `cpu.stat` and cAdvisor show totals since the container
-started. The throttled count is 45 in both.
+started. The throttled count is 38 in both.
 
 The `CPUThrottlingHigh` rule in the
 [kubernetes-mixin resource alerts][mixin]
@@ -1153,11 +1158,11 @@ cpu_delta spin-big 20 & p=$!; cpu_delta spin-small 20; wait $p
 
 <!-- gate: output -->
 ```text
-spin-big: 723m of CPU used; 0 periods, 0 throttled; 0 ms throttled
-spin-small: 74m of CPU used; 0 periods, 0 throttled; 0 ms throttled
+spin-small: 73m of CPU used; 0 periods, 0 throttled; 0 ms throttled
+spin-big: 711m of CPU used; 0 periods, 0 throttled; 0 ms throttled
 ```
 
-Over the 20 seconds, `spin-big` used 723m and `spin-small` used 74m. That is
+Over the 20 seconds, `spin-big` used 711m and `spin-small` used 73m. That is
 about 91:9. Weights of 100 and 17 would split a busy CPU about 85:15, so the
 observed split is more lopsided than the weights alone predict. The control
 plane was also running on CPU 0 during the run, so treat the numbers as a
@@ -1212,15 +1217,15 @@ for p in spin-big spin-small; do echo "== $p"; docker exec "$NODE" cat $(cgdir $
 <!-- gate: output -->
 ```text
 == spin-big
-some avg10=24.82 avg60=8.75 avg300=2.09 total=6576199
-full avg10=24.82 avg60=8.75 avg300=2.09 total=6570444
+some avg10=25.47 avg60=9.07 avg300=2.17 total=6894493
+full avg10=25.47 avg60=9.07 avg300=2.17 total=6888432
 == spin-small
-some avg10=82.71 avg60=29.23 avg300=6.98 total=21690173
-full avg10=82.71 avg60=29.23 avg300=6.98 total=21685513
+some avg10=82.75 avg60=29.28 avg300=6.99 total=21999621
+full avg10=82.73 avg60=29.25 avg300=6.98 total=21991748
 ```
 
 The Pod with weight 17 waited longer: `spin-small` shows an `avg10` of
-82.71, against 24.82 for `spin-big`. Less weight means more waiting. Each Pod
+82.75, against 25.47 for `spin-big`. Less weight means more waiting. Each Pod
 runs one busy task, so its `some` and `full` lines track each other. This is
 contention, and not a limit: neither Pod has a quota, and `cpu_delta` counted
 no throttled periods for either.
@@ -1235,15 +1240,15 @@ echo "== node container cgroup"; docker exec "$NODE" cat $CG/cpu.pressure; echo 
 <!-- gate: output -->
 ```text
 == node container cgroup
-some avg10=92.96 avg60=48.88 avg300=15.49 total=52861530
-full avg10=2.76 avg60=14.90 avg300=6.72 total=25022011
+some avg10=91.93 avg60=47.04 avg300=15.00 total=52593135
+full avg10=2.90 avg60=14.11 avg300=6.39 total=23922512
 == /proc/pressure/cpu inside the node (the host's, not the node's)
-some avg10=90.80 avg60=48.71 avg300=15.98 total=56540487
+some avg10=89.14 avg60=47.34 avg300=15.91 total=57355654
 full avg10=0.00 avg60=0.00 avg300=0.00 total=0
 ```
 
-The node container's `some` reads 92.96: at almost every moment, at least one
-task in the node was waiting for CPU. Its `full` reads 2.76, so all of the
+The node container's `some` reads 91.93: at almost every moment, at least one
+task in the node was waiting for CPU. Its `full` reads 2.90, so all of the
 node's non-idle tasks were stalled together for only a small share of the
 time. The second file is the host's. Reading `/proc/pressure/cpu` from inside
 the node gives the host kernel's numbers, not the node's, which is why the
@@ -1276,8 +1281,8 @@ kubectl get --raw "/api/v1/nodes/$NODE/proxy/stats/summary" | jq -c '.node.cpu.p
 
 <!-- gate: output -->
 ```text
-{"full":{"total":25020808,"avg10":3.37,"avg60":15.41,"avg300":6.77},"some":{"total":52203332,"avg10":91.63,"avg60":47.18,"avg300":14.92}}
-{"full":{"total":3015005,"avg10":16.31,"avg60":3.85,"avg300":0.84},"some":{"total":3020759,"avg10":16.31,"avg60":3.85,"avg300":0.84}}
+{"full":{"total":23921544,"avg10":3.55,"avg60":14.59,"avg300":6.43},"some":{"total":49518770,"avg10":90.37,"avg60":45.28,"avg300":14.43}}
+{"full":{"total":3913966,"avg10":20.97,"avg60":5.64,"avg300":1.26},"some":{"total":3920027,"avg10":20.97,"avg60":5.64,"avg300":1.26}}
 ```
 
 The first line is the node's `.node.cpu.psi`. The second is the container
@@ -1286,8 +1291,8 @@ values are in microseconds: the `spin-big` totals here match the seconds in
 the cAdvisor counters below.
 
 These numbers are older than the ones in step 6b. The `spin-big` `some` total
-was 6576199 in the file a moment before and 3020759 here, and the node's
-`some` `avg10` is 91.63 here against 92.96 for the cgroup file. The kubelet
+was 6894493 in the file a moment before and 3920027 here, and the node's
+`some` `avg10` is 90.37 here against 91.93 for the cgroup file. The kubelet
 samples the files on its own interval, as the cAdvisor counters did in step
 5b, so read the kernel's files when you need the current value and the
 kubelet's numbers when you need what Prometheus will see.
@@ -1313,8 +1318,8 @@ In this lab's numbers, the `waiting` counter matched the `some` total, and the
 `stalled` counter matched the `full` total. That is what the lab read, and not
 a quote from upstream. The cAdvisor counters are in seconds, while the Summary
 API totals are in microseconds. For `spin-big`, the `stalled` counter reads
-3.015005 seconds, which is the `full` total of 3015005 microseconds. Its
-`waiting` counter reads 3.020759 seconds, which is the `some` total of 3020759
+3.913966 seconds, which is the `full` total of 3913966 microseconds. Its
+`waiting` counter reads 3.920027 seconds, which is the `some` total of 3920027
 microseconds. Filter the counters for the two Pods:
 
 ```bash
@@ -1323,13 +1328,13 @@ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep -E '^conta
 
 <!-- gate: output -->
 ```text
-container_pressure_cpu_stalled_seconds_total spin-small 12.848392
-container_pressure_cpu_stalled_seconds_total spin-big 3.015005
-container_pressure_cpu_waiting_seconds_total spin-small 12.853051
-container_pressure_cpu_waiting_seconds_total spin-big 3.020759
+container_pressure_cpu_stalled_seconds_total spin-big 3.913966
+container_pressure_cpu_stalled_seconds_total spin-small 8.58181
+container_pressure_cpu_waiting_seconds_total spin-big 3.920027
+container_pressure_cpu_waiting_seconds_total spin-small 8.589683
 ```
 
-`spin-small` waited 12.85 seconds, against 3.02 seconds for `spin-big`. The
+`spin-small` waited 8.59 seconds, against 3.92 seconds for `spin-big`. The
 counters show the same contention as the `cpu.pressure` files, now in a form a
 Prometheus query can read. The kubelet also reports `waiting` and `stalled`
 for memory and for I/O, and step 7d reads the memory ones.
@@ -1343,8 +1348,8 @@ docker exec "$NODE" cat $CG/io.pressure
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=98912
-full avg10=0.00 avg60=0.00 avg300=0.00 total=75365
+some avg10=0.00 avg60=0.00 avg300=0.00 total=203809
+full avg10=0.00 avg60=0.00 avg300=0.00 total=120391
 ```
 
 The zero readings show that the file exists and that nothing waited for I/O
@@ -1354,21 +1359,14 @@ did not produce that load, so do not read these zeros as a baseline.
 ### Who may read the kubelet's endpoints (step 6d)
 
 Step 6d asks who is allowed to read these numbers. The kubelet has its own
-HTTPS API, and it authorizes each request by the path it targets. The
-[kubelet authentication and authorization reference][kubelet-authz]
-maps the paths like this:
-
-- `/stats/*` needs `nodes/stats`.
-- `/metrics/*` needs `nodes/metrics`.
-- Every other path needs `nodes/proxy`, which covers the rest of the kubelet
-  API, including command execution.
-
-A `get` on `nodes/proxy` is therefore not a read-only grant. Some of its
-endpoints accept WebSocket upgrades over an HTTP GET.
-
-Fine-grained authorization for `/configz` and `/pods` uses `nodes/configz` and
-`nodes/pods`. Each of these falls back to `nodes/proxy` when it is not granted.
-KubeletFineGrainedAuthz is stable from 1.36 and on by default.
+HTTPS API, and it authorizes each request by the path it targets: `/stats/*`
+needs `nodes/stats`, `/metrics/*` needs `nodes/metrics`, and the paths it does
+not name need `nodes/proxy`, which reaches command execution. A `get` on
+`nodes/proxy` is therefore not a read-only grant. The path-to-subresource
+table, the WebSocket-over-GET point and the `KubeletFineGrainedAuthz` gate are
+taught in [05.06, section 4][ch0506] and the
+[kubelet authentication and authorization reference][kubelet-authz]. This step
+adds a measurement of the monitoring account that 05.06 describes.
 
 Step 6d creates a ServiceAccount named `psi-reader` in the lab namespace. It
 is bound through a ClusterRole and ClusterRoleBinding, both named
@@ -1420,31 +1418,34 @@ clusterrole.rbac.authorization.k8s.io/p19-02-psi-reader created
 clusterrolebinding.rbac.authorization.k8s.io/p19-02-psi-reader created
 ```
 
-First, `kubectl auth can-i` checks the same resources for that account:
+First, `kubectl auth can-i` checks the same resources for that account.
+A subresource is not part of the resource argument: kubectl splits that
+argument at `/` into a type and a name, so `nodes/metrics` would ask about a
+node named `metrics`. Name the resource `nodes` and pass the subresource with
+`--subresource`:
 
 ```bash
-for r in nodes/metrics nodes/stats nodes/proxy; do echo "$r: $(kubectl auth can-i get $r --as=system:serviceaccount:$NS:psi-reader)"; done
+for r in metrics stats proxy; do echo "nodes/$r: $(kubectl auth can-i get nodes --subresource=$r --as=system:serviceaccount:$NS:psi-reader)"; done
 ```
 
 <!-- gate: output -->
 ```text
 Warning: resource 'nodes' is not namespace scoped
 
-nodes/metrics: no
+nodes/metrics: yes
 Warning: resource 'nodes' is not namespace scoped
 
-nodes/stats: no
+nodes/stats: yes
 Warning: resource 'nodes' is not namespace scoped
 
 nodes/proxy: no
 ```
 
-All three answers print `no`, including the two that the role grants. The
-lab ran this check right after it created the binding. The cause was not
-investigated. `no` is the expected answer for `nodes/proxy`, and not for the
-other two, so this output is not evidence that the grant works. The kubelet's
-answers below are the evidence for what the account may read, because they
-are what the kubelet did with the token.
+The account may read `nodes/metrics` and `nodes/stats`, which the role
+grants, and may not read `nodes/proxy`, which it does not. The warning before
+each answer says that `nodes` is not namespace scoped, and the answer follows
+it. This check asks the API server's authorizer about the account. It
+does not show what the kubelet does, which is the next check.
 
 Next, the same account's token is sent straight to the kubelet, from inside
 the node container:
@@ -1519,11 +1520,12 @@ pod/memfill-default created
 pod/memfill-default condition met
 ```
 
-The second command reads the container cgroup, then the swap lines of
-`/proc/meminfo`.
+The first command reads the container cgroup. The second reads the swap lines
+of `/proc/meminfo` inside the node container. The container shares the host's
+`/proc/meminfo`, so these are the lab host's swap lines.
 
 ```bash
-docker exec "$NODE" sh -c "cd $(cgdir memfill-default) && grep -H . memory.high memory.low memory.min memory.max memory.swap.max"; grep -i "^swap" /proc/meminfo
+docker exec "$NODE" sh -c "cd $(cgdir memfill-default) && grep -H . memory.high memory.low memory.min memory.max memory.swap.max"; docker exec "$NODE" grep -i '^swap' /proc/meminfo
 ```
 
 <!-- gate: output -->
@@ -1541,7 +1543,7 @@ SwapFree:        3145724 kB
 With the defaults, `memory.high` is `max`, so no throttle is set.
 `memory.low` and `memory.min` are 0, so no protection is set.
 `memory.max` is 67108864 bytes, which is 64 MiB, the limit this Pod
-sets. `memory.swap.max` is 0. The node reports swap (`SwapTotal`), yet
+sets. `memory.swap.max` is 0. The host reports swap (`SwapTotal`), yet
 this Pod's swap limit is 0. The swap section below explains why that
 matters.
 
@@ -1555,8 +1557,8 @@ fill memfill-default
 
 <!-- gate: output -->
 ```
-56623104 bytes (54.0MB) copied, 0.015279 seconds, 3.5GB/s
-memory.current:57147392
+56623104 bytes (54.0MB) copied, 0.025244 seconds, 2.1GB/s
+memory.current:57139200
 memory.events:low 0
 memory.events:high 0
 memory.events:max 0
@@ -1711,22 +1713,22 @@ fill memfill-qos
 
 <!-- gate: output -->
 ```
-memory.current:55754752
+memory.current:56045568
 memory.events:low 0
-memory.events:high 360
+memory.events:high 325
 memory.events:max 0
 memory.events:oom 0
 memory.events:oom_kill 0
 memory.events:oom_group_kill 0
 memory.events:sock_throttled 0
-memory.pressure:some avg10=62.13 avg60=15.26 avg300=3.37 total=11166662
-memory.pressure:full avg10=62.13 avg60=15.26 avg300=3.37 total=11166662
-56623104 bytes (54.0MB) copied, 28.683407 seconds, 1.9MB/s
+memory.pressure:some avg10=60.72 avg60=14.63 avg300=3.21 total=10969421
+memory.pressure:full avg10=60.72 avg60=14.63 avg300=3.21 total=10969421
+56623104 bytes (54.0MB) copied, 27.867362 seconds, 1.9MB/s
 ```
 
-The `high` event count is 360, and `max` and `oom_kill` are both 0.
-Memory pressure is high: `some` and `full` both read `avg10=62.13`. The
-write took 28.7 seconds, against 0.015 seconds in step 7b.
+The `high` event count is 325, and `max` and `oom_kill` are both 0.
+Memory pressure is high: `some` and `full` both read `avg10=60.72`. The
+write took 27.9 seconds, against 0.025 seconds in step 7b.
 
 The kernel's cgroup v2 documentation says `memory.high` throttles
 processes and puts them under heavy reclaim, and it never invokes the
@@ -1745,13 +1747,13 @@ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep -E '^conta
 
 <!-- gate: output -->
 ```
-container_pressure_memory_stalled_seconds_total memfill-qos 23.990598
 container_pressure_memory_stalled_seconds_total memfill-default 0
-container_pressure_memory_waiting_seconds_total memfill-qos 23.990598
+container_pressure_memory_stalled_seconds_total memfill-qos 29.792261
 container_pressure_memory_waiting_seconds_total memfill-default 0
+container_pressure_memory_waiting_seconds_total memfill-qos 29.792261
 ```
 
-The `memfill-qos` Pod waited 23.99 seconds on memory. The default Pod
+The `memfill-qos` Pod waited 29.79 seconds on memory. The default Pod
 waited 0 seconds. Neither Pod restarted, as the next command shows.
 
 ```bash
@@ -1786,7 +1788,8 @@ available to Pods. BestEffort, Guaranteed and high-priority Pods get no
 swap. A Burstable Pod whose request equals its limit gets none either
 ([swap][swap]).
 
-This node reports swap. The `SwapTotal` line in step 7 is 3145724 kB,
+The node's `/proc/meminfo`, which is the host's, reports swap. The
+`SwapTotal` line in step 7 is 3145724 kB,
 but the swap limit of `memfill-default` is 0 (`memory.swap.max:0`). The
 lab does not change the swap settings, so the `NoSwap` default applies:
 the configz output in step 1 shows an empty `memorySwap`, and `failSwapOn` is
@@ -1812,7 +1815,7 @@ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' "$NODE"
 
 <!-- gate: output -->
 ```
-p19-02-cgroups-control-plane memory 751.2MiB / 15.33GiB
+p19-02-cgroups-control-plane memory 753.7MiB / 15.61GiB
 ```
 
 The second command reads the peak from the sample log the lab wrote
@@ -1824,10 +1827,10 @@ sort -n "$work/mem.log" | awk '{v[NR]=$1} END{printf "node container memory: pea
 
 <!-- gate: output -->
 ```
-node container memory: peak 754 MiB over 41 samples
+node container memory: peak 758 MiB over 41 samples
 ```
 
-The peak was 754 MiB over 41 samples. The third command reads the
+The peak was 758 MiB over 41 samples. The third command reads the
 memory pressure file of the host itself. This is a different view from
 the node container's `memory.pressure` in step 7b.
 
@@ -1837,8 +1840,8 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```
-some avg10=21.26 avg60=10.46 avg300=2.71 total=8544056
-full avg10=0.45 avg60=0.09 avg300=0.02 total=168837
+some avg10=22.70 avg60=10.54 avg300=2.70 total=8466888
+full avg10=1.68 avg60=0.73 avg300=0.18 total=760645
 ```
 
 Step 10 deletes the cluster.
@@ -1852,57 +1855,6 @@ kind delete cluster --name "$CLUSTER"
 Deleting cluster "p19-02-cgroups" ...
 Deleted nodes: ["p19-02-cgroups-control-plane"]
 ```
-
-## Cited, not run
-
-The steps above run the items they show. The items below were not run in the
-lab. Each names its source, and each claim rests on that source and not on the
-transcript.
-
-- **`io.pressure` under real I/O load.** Step 8 reads the file at idle only,
-  to spare the lab host's slow disk. The file format is in the
-  [kernel PSI documentation][psi].
-- **`cpu.max.burst`.** The lab did not set it, and `nr_bursts` and `burst_usec`
-  read 0 in `cpu.stat`. The file exists, its default is 0 and its range is 0
-  to `$MAX`, per the [cgroup v2 documentation][kcg].
-- **`LimitedSwap` with real swap use.** kind runs the default `NoSwap`, and
-  `memory.swap.max` is 0 for every container the lab read. The formula and the
-  exclusions are in the [swap documentation][swap].
-- **A Guaranteed Pod's `memory.min` protecting it under real reclaim
-  contention.** The lab shows the values only (step 7c). The behaviour, and the
-  page-cache caution, are in the [Pod QoS documentation][qos].
-- **The `CPUThrottlingHigh` alert firing.** It needs Prometheus, which
-  [06.01](../06-production-readiness/01-observability-metrics.md) sets up. The
-  rule is in the [kubernetes-mixin alerts][mixin], and its advice is in the
-  [runbook][runbook].
-- **A cgroup v1 node refusing the kubelet.** No cgroup v1 host was available.
-  `failCgroupV1` defaults to true from 1.35, per the
-  [cgroups architecture page][arch] and the [kubelet configuration
-  reference][kcfg]. The first page says the removal of cgroup v1 support
-  follows the deprecation policy.
-- **`cpuCFSQuota: false` and `cpuCFSQuotaPeriod`.** The lab left both at their
-  defaults. `cpuCFSQuotaPeriod` defaults to 100 ms, accepts 1 ms to 1 s and
-  needs the alpha `CustomCPUCFSQuotaPeriod` feature gate ([kubelet
-  configuration reference][kcfg], [feature gates][fg]).
-- **The static CPU manager policy.** The lab did not enable it. Only a
-  container in a Guaranteed Pod with an integer CPU request gets exclusive
-  CPUs, per the [CPU management policies][cpupol] page.
-- **PSI trigger monitors.** A process can ask the kernel to wake it with
-  `poll()` when stall time crosses a threshold in a window, on `/proc/pressure`
-  files or cgroup pressure files. The lab did not use them. The rules are in
-  the [kernel PSI documentation][psi].
-
-Three more statements in this chapter are cited and were not observed:
-
-- `singleProcessOOMKill` defaults to false on cgroup v2, so the kubelet sets
-  `memory.oom.group` and an OOM kill takes every process in the container
-  ([cgroups v2 blog][blog], [kubelet configuration reference][kcfg]).
-- For a BestEffort container, `memory.high` is computed with a request of zero
-  and node allocatable memory in place of the limit ([Pod QoS][qos]).
-- Memory QoS needs cgroup v2, and the docs recommend kernel 5.9 or later,
-  because older kernels can hit a `memory.high` reclaim livelock ([Pod
-  QoS][qos]).
-
 
 ## Decision: do you set a CPU limit?
 
@@ -1926,9 +1878,9 @@ means the other Pods on the same node.
 |---|---|---|---|
 | No request, no limit (BestEffort) | Not protected | Not protected | Weight 1, first in line for the OOM killer |
 | Request only | Protected by weight | Free to use idle CPU | No ceiling on a runaway process |
-| Request and a limit sized to the burst | Protected by the ceiling | Not throttled in the lab | Still a ceiling, so it must be sized |
-| Request and a tight limit | Protected by the ceiling | Throttled: median 152 ms | Latency, and idle CPU is not lent |
-| Guaranteed, whole CPUs, static CPU manager | Protected, cores not shared | Exclusive cores | The static policy, which the lab did not run (see below) |
+| Request and a limit sized to the burst | Protected by the ceiling | Barely throttled in the lab (2 of 63 periods) | Still a ceiling, so it must be sized |
+| Request and a tight limit | Protected by the ceiling | Throttled: median 142 ms | Latency, and idle CPU is not lent |
+| Guaranteed, whole CPUs, static CPU manager | Protected, cores not shared | Exclusive cores | The static policy, which the lab did not run (see "Cited, not run") |
 
 Two details behind the table. Without a limit, a Pod with a higher weight
 gets more of a contended CPU, and nothing stops a runaway loop from taking
@@ -1957,15 +1909,16 @@ numbers in one place, with the step that printed each. Nothing here is new.
 | Option | Lab Pods | Measured | Step |
 |---|---|---|---|
 | No request, no limit | `qos-besteffort` | `cpu.weight` 1, `oom_score_adj` 1000 | 3, 3b |
-| Request only | `spin-big` and `spin-small`, one shared CPU | 723m against 74m of CPU; `spin-small` waited more (`some avg10` 82.71 against 24.82) | 6, 6b |
-| Request and a limit sized to the burst | `web-wide`, 500m | median 43 ms, 0 of 60 periods throttled, the same as no limit | 5 |
-| Request and a tight limit | `web-limited`, 200m | median 152 ms against 43 ms, at 98m average CPU, 45 of 95 periods throttled | 5 |
+| Request only | `spin-big` and `spin-small`, one shared CPU | 711m against 73m of CPU; `spin-small` waited more (`some avg10` 82.75 against 25.47) | 6, 6b |
+| Request and a limit sized to the burst | `web-wide`, 500m | median 47 ms against 41 ms with no limit, 2 of 63 periods throttled | 5 |
+| Request and a tight limit | `web-limited`, 200m | median 142 ms against 41 ms, at 86m average CPU, 38 of 89 periods throttled | 5 |
 | A busy loop under a limit | `spin-limited`, 200m | 200m used, 150 of 150 periods throttled, against 999m and no counted periods with no limit | 4 |
 
-Two readings follow. The limit that was twice the average still tripled the
-latency, because a limit is checked in each period and not against the
-average. The wide limit cost nothing here, and it still bounds a runaway
-loop. The lab did not measure the static CPU manager option.
+Two readings follow. The limit that was more than twice the average still
+tripled the latency, because a limit is checked in each period and not against
+the average. The wide limit cost little here (a 6 ms higher median, and 2
+throttled periods in 63), and it still bounds a runaway loop. The lab did not
+measure the static CPU manager option.
 
 ### A default I would use, and when it flips
 
@@ -1979,7 +1932,9 @@ cluster, and measure it there.
    for Pods that must be predictable. Size the limit to the burst, not the
    average. A 40 ms burst every 100 ms period needs about 400m, because 40 ms
    of CPU inside a 100 ms period is 0.4 of a CPU. The limited Pod in step 5
-   averaged 98m and was still throttled at 200m.
+   averaged 86m and was still throttled at 200m. Threads that run in
+   parallel spend quota faster than the clock runs, so count them too: see
+   the paragraph after this list.
 3. Leave the limit off for trusted, latency-sensitive services. Watch their
    pressure and their throttled ratio instead. Pressure is the PSI metric
    from steps 6b and 6c, and the throttled ratio is the share of periods
@@ -1996,6 +1951,17 @@ The default flips in three cases:
   Pods around it.
 - A quota requires it. A namespace that quotas CPU limits will refuse a Pod
   without one. Set the limit, and size it with the process below.
+
+Single-threaded work is not the only way to hit a limit at a low average.
+A runtime that sizes its thread pools from the node's CPU count, and not from
+the Pod's limit, runs many threads at once. Four threads that each run for
+5 ms use 20 ms of quota in 5 ms of wall time. Under a 200m limit, which is
+20 ms of quota per 100 ms period, the Pod is then stopped for the other 95 ms,
+and its average CPU stays low. The lab's server was single-threaded and did
+not show this, so this paragraph is cited and was not run. The runbook lists
+making the application aware of its cgroup as a mitigation, which means
+setting the runtime's CPU count from the limit ([runbook for
+CPUThrottlingHigh][runbook]).
 
 When the throttled alert fires, the runbook says the alert is informative. It
 says not to raise limits unless the application behaves erratically. The
@@ -2102,6 +2068,57 @@ trigger rules are in the [kernel PSI documentation][psi].
 > node's for the same reason.
 
 
+## Cited, not run
+
+The lab steps run the items they show. The items below were not run in the
+lab. Each names its source, and each claim rests on that source and not on the
+transcript.
+
+- **`io.pressure` under real I/O load.** Step 8 reads the file at idle only,
+  to spare the lab host's slow disk. The file format is in the
+  [kernel PSI documentation][psi].
+- **`cpu.max.burst`.** The lab did not set it, and `nr_bursts` and `burst_usec`
+  read 0 in `cpu.stat`. The file exists, its default is 0 and its range is 0
+  to `$MAX`, per the [cgroup v2 documentation][kcg].
+- **`LimitedSwap` with real swap use.** kind runs the default `NoSwap`, and
+  `memory.swap.max` is 0 for every container the lab read. The formula and the
+  exclusions are in the [swap documentation][swap].
+- **A Guaranteed Pod's `memory.min` protecting it under real reclaim
+  contention.** The lab shows the values only (step 7c). The behaviour, and the
+  page-cache caution, are in the [Pod QoS documentation][qos].
+- **The `CPUThrottlingHigh` alert firing.** It needs Prometheus, which
+  [06.01](../06-production-readiness/01-observability-metrics.md) sets up. The
+  rule is in the [kubernetes-mixin alerts][mixin], and its advice is in the
+  [runbook][runbook].
+- **A cgroup v1 node refusing the kubelet.** No cgroup v1 host was available.
+  `failCgroupV1` defaults to true from 1.35, per the
+  [cgroups architecture page][arch] and the [kubelet configuration
+  reference][kcfg]. The first page says the removal of cgroup v1 support
+  follows the deprecation policy.
+- **`cpuCFSQuota: false` and `cpuCFSQuotaPeriod`.** The lab left both at their
+  defaults. `cpuCFSQuotaPeriod` defaults to 100 ms, accepts 1 ms to 1 s and
+  needs the alpha `CustomCPUCFSQuotaPeriod` feature gate ([kubelet
+  configuration reference][kcfg], [feature gates][fg]).
+- **The static CPU manager policy.** The lab did not enable it. Only a
+  container in a Guaranteed Pod with an integer CPU request gets exclusive
+  CPUs, per the [CPU management policies][cpupol] page.
+- **PSI trigger monitors.** A process can ask the kernel to wake it with
+  `poll()` when stall time crosses a threshold in a window, on `/proc/pressure`
+  files or cgroup pressure files. The lab did not use them. The rules are in
+  the [kernel PSI documentation][psi].
+
+Three more statements in this chapter are cited and were not observed:
+
+- `singleProcessOOMKill` defaults to false on cgroup v2, so the kubelet sets
+  `memory.oom.group` and an OOM kill takes every process in the container
+  ([cgroups v2 blog][blog], [kubelet configuration reference][kcfg]).
+- For a BestEffort container, `memory.high` is computed with a request of zero
+  and node allocatable memory in place of the limit ([Pod QoS][qos]).
+- Memory QoS needs cgroup v2, and the docs recommend kernel 5.9 or later,
+  because older kernels can hit a `memory.high` reclaim livelock ([Pod
+  QoS][qos]).
+
+
 ## Quick Reference
 
 Secure forms only. The commands run against a kind node, with `NODE` set to
@@ -2113,12 +2130,14 @@ of each one, in the step named beside it.
 # Is the node on cgroup v2? cgroup2fs means yes (step 1)
 docker exec "$NODE" stat -fc %T /sys/fs/cgroup
 
-# Find the container's cgroup from its container ID (step 3). The Pod slices
-# are the *kubepods* directories three levels down
+# Find the container's cgroup from its container ID (step 3). The class
+# slices and Guaranteed Pod slices are at depth 3; Burstable and BestEffort
+# Pod slices are one level deeper
 docker exec "$NODE" find $CG -maxdepth 3 -type d -name '*kubepods*'
 docker exec "$NODE" find $CG -type d -name 'cri-containerd-<container-id>.scope'
 
-# The CPU and memory files of one container (step 3)
+# On the node from here (the lab runs each through docker exec, in the
+# container's cgroup directory): the CPU and memory files (step 3)
 cd <that directory> && grep -H . cpu.weight cpu.max memory.min memory.low memory.high memory.max memory.swap.max
 
 # Throttling counters and pressure (steps 4 and 4b)
@@ -2195,12 +2214,11 @@ rules:
     verbs: ["get"]
 ```
 
-**Two queries.** The first is the throttled ratio of 06.06 and of the
-`CPUThrottlingHigh` alert, with `rate` in place of `increase`. The second is
-the share of time a container waited for CPU:
+**One query.** The throttled ratio is built in [06.06][ch0606] (step "Measure
+catalog's real usage"), so it is not repeated here. The pressure query is the
+share of time a container waited for CPU:
 
 ```promql
-rate(container_cpu_cfs_throttled_periods_total[5m]) / rate(container_cpu_cfs_periods_total[5m])
 rate(container_pressure_cpu_waiting_seconds_total[5m])
 ```
 
@@ -2221,7 +2239,7 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
 
 ## Test your understanding
 
-1. **A server with a 200m CPU limit averages 98m, and its requests still
+1. **A server with a 200m CPU limit averages 86m, and its requests still
    take three to four times as long as the same server with no limit. Why?**
    <details><summary>Show answer</summary>
 
@@ -2229,8 +2247,8 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
    100000` (step 4), so the container gets 20 ms of CPU in each 100 ms
    period. Step 5a calibrates one request to about 40 ms of CPU. A request
    uses the 20 ms quota and then waits for the next period. Step 5 shows
-   `web-limited` with a median of 152 ms against 43 ms for `web-free`, and 45
-   of 95 periods throttled. The average of 98m is below 200m because the
+   `web-limited` with a median of 142 ms against 41 ms for `web-free`, and 38
+   of 89 periods throttled. The average of 86m is below 200m because the
    server idles between requests, and an average hides the bursts. The wait
    happens inside each request.
 
@@ -2254,11 +2272,11 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
    <details><summary>Show answer</summary>
 
    The weights were 100 for `spin-big` and 17 for `spin-small`. Over 20
-   seconds `spin-big` used 723m and `spin-small` used 74m, about 91:9 against
+   seconds `spin-big` used 711m and `spin-small` used 73m, about 91:9 against
    85:15 from the weights alone. The control plane shared the CPU too, so the
    split is not an exact fit. The smaller Pod waits more. Step 6b shows
-   `spin-small` with a `some avg10` of 82.71, against 24.82 for `spin-big`,
-   and step 6c shows the waiting counter at 12.85 seconds against 3.02.
+   `spin-small` with a `some avg10` of 82.75, against 25.47 for `spin-big`,
+   and step 6c shows the waiting counter at 8.59 seconds against 3.92.
 
    </details>
 
@@ -2267,8 +2285,8 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
    <details><summary>Show answer</summary>
 
    Pressure alone does not tell you. In step 4b, `spin-limited` read `some
-   avg10=61.69` on a node with spare CPU, because its quota ran out in each
-   period. `cpu.stat` tells you: a rising `nr_throttled` (210 of 210
+   avg10=67.56` on a node with spare CPU, because its quota ran out in each
+   period. `cpu.stat` tells you: a rising `nr_throttled` (211 of 213
    `nr_periods` in step 4b) means the Pod's own limit is the cause, and the
    fix is that limit. `spin-small` in step 6 had high pressure and counted no
    throttled periods, so its cause was contention with `spin-big`.
@@ -2314,7 +2332,7 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
 
    For a trusted, latency-sensitive service whose request is honest, on a
    node with headroom. Step 5 shows what a tight limit costs: `web-limited`
-   at 152 ms against 43 ms. Step 6 shows the request deciding who waits once
+   at 142 ms against 41 ms. Step 6 shows the request deciding who waits once
    the node is full. Without a limit the throttled ratio reads zero and
    cannot warn you, so watch the container's CPU pressure
    (`container_pressure_cpu_waiting_seconds_total`) and the node's spare
@@ -2375,9 +2393,10 @@ rate(container_pressure_cpu_waiting_seconds_total[5m])
 [runbook]: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/cputhrottlinghigh/
 [ch0103]: ../01-core-workloads/03-resources-and-qos.md
 [ch0606]: ../06-production-readiness/06-capacity-and-cost.md
+[ch0506]: ../05-security/06-control-plane-and-node-hardening.md#4-fine-grained-kubelet-authorization
 [script]: ../examples/security-lab/labs/19-02.sh
 [transcript]: ../examples/security-lab/evidence/19-02.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48888069519
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48895420469
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [resources]: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 [cpupol]: https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/

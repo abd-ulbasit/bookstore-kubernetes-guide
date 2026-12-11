@@ -1,11 +1,11 @@
-# Runner recording for 19-running-kubernetes-yourself/02-cgroups-v2-cpu-throttling-and-psi.md.
+# Runner recording for 19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48888069519 (attempt 1)
-# Commit: 17aec0aefc2263528ee0dcad38a84070e834db25
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48895420469 (attempt 1)
+# Commit: 2543bab849a9f44134a16e4c7c06b9fa1ee79abb
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/19-02.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -84,17 +84,17 @@ qos-guaranteed   Guaranteed   200m      200m
 ## step 3: the cgroup tree: from the Pod UID down to the container
 $ docker exec "$NODE" find $CG -maxdepth 3 -type d -name '*kubepods*'
 /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-pod3e753c67_74b7_4442_b7b8_0ceffb2e4585.slice
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-poddbfa7e9b_d36d_4950_80d5_c97748941e8a.slice
 /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-besteffort.slice
 /sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice
 
 $ for p in qos-guaranteed qos-burstable qos-besteffort; do echo "$p uid=$(kubectl -n $NS get pod $p -o jsonpath='{.metadata.uid}')"; cgdir $p; done
-qos-guaranteed uid=3e753c67-74b7-4442-b7b8-0ceffb2e4585
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-pod3e753c67_74b7_4442_b7b8_0ceffb2e4585.slice/cri-containerd-d7b4e6f2df73c2056f84f7b137a33c337c0c6f3009413f4676623af071596d2f.scope
-qos-burstable uid=6079bb91-3c51-43f4-a849-9545e8960e38
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/kubelet-kubepods-burstable-pod6079bb91_3c51_43f4_a849_9545e8960e38.slice/cri-containerd-54fe0201074640cd2b9acb481b50b1ce80240c8fc5a6824ac07203d560e606e3.scope
-qos-besteffort uid=3ffb3d5f-b275-4766-a93c-eaf8b7ec3d17
-/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-besteffort.slice/kubelet-kubepods-besteffort-pod3ffb3d5f_b275_4766_a93c_eaf8b7ec3d17.slice/cri-containerd-7c11a68682d35c5b4e3bd8318bab2118aaee726ad304a61bd521715eddb2412c.scope
+qos-guaranteed uid=dbfa7e9b-d36d-4950-80d5-c97748941e8a
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-poddbfa7e9b_d36d_4950_80d5_c97748941e8a.slice/cri-containerd-d80c97cf4aba728ab473e5212da9b58785a8b56348c34ba2c684969703d69018.scope
+qos-burstable uid=95d831c7-a01d-43d0-a6db-a71f9100c790
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/kubelet-kubepods-burstable-pod95d831c7_a01d_43d0_a6db_a71f9100c790.slice/cri-containerd-808bdfff79fc2bd12f0bed93250f53462159801e5fcc55a035f8d0d65394d824.scope
+qos-besteffort uid=4e63b219-6c9e-4c77-92e0-842b29256f13
+/sys/fs/cgroup/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-besteffort.slice/kubelet-kubepods-besteffort-pod4e63b219_6c9e_4c77_92e0_842b29256f13.slice/cri-containerd-e5aa000eedafb5777419e8c5e33ffea09e2a13342e011a5931c524c4b5b104db.scope
 
 $ for p in qos-guaranteed qos-burstable qos-besteffort; do echo "== $p"; docker exec "$NODE" sh -c "cd $(cgdir $p) && grep -H . cpu.weight cpu.max memory.min memory.low memory.high memory.max memory.swap.max"; done
 == qos-guaranteed
@@ -154,34 +154,34 @@ cpu.max:max 100000
 cpu.weight:17
 
 $ cpu_delta spin-limited 15 & p=$!; cpu_delta spin-free 15; wait $p
-spin-limited: 200m of CPU used; 150 periods, 150 throttled (100%); 7590 ms throttled
+spin-limited: 200m of CPU used; 150 periods, 150 throttled (100%); 620 ms throttled
 spin-free: 999m of CPU used; 0 periods, 0 throttled; 0 ms throttled
 
 ## step 4b: PSI of the two containers: the throttled one waits, the free one does not
 $ for p in spin-limited spin-free; do echo "== $p"; docker exec "$NODE" cat $(cgdir $p)/cpu.pressure; done
 == spin-limited
-some avg10=61.69 avg60=20.18 avg300=4.72 total=14926781
-full avg10=61.69 avg60=20.18 avg300=4.72 total=14925765
+some avg10=67.56 avg60=21.72 avg300=5.07 total=16073972
+full avg10=67.56 avg60=21.72 avg300=5.07 total=16073493
 == spin-free
-some avg10=0.00 avg60=0.00 avg300=0.00 total=10145
-full avg10=0.00 avg60=0.00 avg300=0.00 total=10019
+some avg10=0.00 avg60=0.00 avg300=0.00 total=17508
+full avg10=0.00 avg60=0.00 avg300=0.00 total=16417
 
 $ for p in spin-limited spin-free; do echo "== $p"; docker exec "$NODE" sh -c "cd $(cgdir $p) && grep -H . cpu.stat"; done
 == spin-limited
-cpu.stat:usage_usec 4225073
-cpu.stat:user_usec 4203231
-cpu.stat:system_usec 21842
+cpu.stat:usage_usec 4267242
+cpu.stat:user_usec 4245637
+cpu.stat:system_usec 21604
 cpu.stat:nice_usec 0
 cpu.stat:core_sched.force_idle_usec 0
-cpu.stat:nr_periods 210
-cpu.stat:nr_throttled 210
-cpu.stat:throttled_usec 10608732
+cpu.stat:nr_periods 213
+cpu.stat:nr_throttled 211
+cpu.stat:throttled_usec 821337
 cpu.stat:nr_bursts 0
 cpu.stat:burst_usec 0
 == spin-free
-cpu.stat:usage_usec 21143345
-cpu.stat:user_usec 21132350
-cpu.stat:system_usec 10995
+cpu.stat:usage_usec 21400757
+cpu.stat:user_usec 21374786
+cpu.stat:system_usec 25971
 cpu.stat:nice_usec 0
 cpu.stat:core_sched.force_idle_usec 0
 cpu.stat:nr_periods 0
@@ -200,41 +200,41 @@ pod/web-wide condition met
 pod/web-free condition met
 
 ## step 5a: calibrate the work per request to about 40 ms of CPU on this host, with no limit
-2000000 loop iterations took 389 ms, so a request does 205655 iterations
+2000000 loop iterations took 497 ms, so a request does 160965 iterations
 $ docker exec "$NODE" curl -s -m 20 -w 'HTTP %{http_code} in %{time_total}s\n' "http://$WEBIP:8080/cgi-bin/work?n=$WORK_N"
-21146886685
-HTTP 200 in 0.043110s
+12954785130
+HTTP 200 in 0.046343s
 
 $ bench web-free 25
-web-free: 25 requests, min 39 ms, median 43 ms, max 53 ms
-    average CPU 107m; 0 periods, 0 throttled
+web-free: 25 requests, min 39 ms, median 41 ms, max 59 ms
+    average CPU 106m; 0 periods, 0 throttled
 
 $ bench web-wide 25
-web-wide: 25 requests, min 39 ms, median 43 ms, max 48 ms
-    average CPU 108m; 60 periods, 0 throttled
+web-wide: 25 requests, min 39 ms, median 47 ms, max 106 ms
+    average CPU 111m; 63 periods, 2 throttled
 
 $ bench web-limited 25
-web-limited: 25 requests, min 52 ms, median 152 ms, max 171 ms
-    average CPU 98m; 95 periods, 45 throttled
+web-limited: 25 requests, min 87 ms, median 142 ms, max 204 ms
+    average CPU 86m; 89 periods, 38 throttled
 
 ## step 5b: the kubelet reports the same counters, which is what the throttling query reads
 # cAdvisor samples on its own interval, so the Pod sits idle for 25 seconds first
 $ docker exec "$NODE" cat $(cgdir web-limited)/cpu.stat
-usage_usec 1213831
-user_usec 1144012
-system_usec 69819
+usage_usec 1125510
+user_usec 1036603
+system_usec 88907
 nice_usec 0
 core_sched.force_idle_usec 0
-nr_periods 99
-nr_throttled 45
-throttled_usec 2124265
+nr_periods 92
+nr_throttled 38
+throttled_usec 1595049
 nr_bursts 0
 burst_usec 0
 
 $ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep -E '^container_cpu_cfs_(periods|throttled_periods|throttled_seconds)_total\{.*container="app".*pod="web-limited"' | sed -E 's/\{.*\} / /' | awk '{print $1, $2}'
-container_cpu_cfs_periods_total 99
-container_cpu_cfs_throttled_periods_total 45
-container_cpu_cfs_throttled_seconds_total 2.124265
+container_cpu_cfs_periods_total 92
+container_cpu_cfs_throttled_periods_total 38
+container_cpu_cfs_throttled_seconds_total 1.595049
 
 ## step 6: CPU weight under real contention: the node pinned to one CPU, two busy Pods
 # the node container's CPUs before the pin: 0-3
@@ -256,30 +256,30 @@ p19-02-cgroups-control-plane
 0
 
 $ cpu_delta spin-big 20 & p=$!; cpu_delta spin-small 20; wait $p
-spin-big: 723m of CPU used; 0 periods, 0 throttled; 0 ms throttled
-spin-small: 74m of CPU used; 0 periods, 0 throttled; 0 ms throttled
+spin-small: 73m of CPU used; 0 periods, 0 throttled; 0 ms throttled
+spin-big: 711m of CPU used; 0 periods, 0 throttled; 0 ms throttled
 
 ## step 6b: PSI under contention: the Pods, then the node container, then the host
 $ for p in spin-big spin-small; do echo "== $p"; docker exec "$NODE" cat $(cgdir $p)/cpu.pressure; done
 == spin-big
-some avg10=24.82 avg60=8.75 avg300=2.09 total=6576199
-full avg10=24.82 avg60=8.75 avg300=2.09 total=6570444
+some avg10=25.47 avg60=9.07 avg300=2.17 total=6894493
+full avg10=25.47 avg60=9.07 avg300=2.17 total=6888432
 == spin-small
-some avg10=82.71 avg60=29.23 avg300=6.98 total=21690173
-full avg10=82.71 avg60=29.23 avg300=6.98 total=21685513
+some avg10=82.75 avg60=29.28 avg300=6.99 total=21999621
+full avg10=82.73 avg60=29.25 avg300=6.98 total=21991748
 
 $ echo "== node container cgroup"; docker exec "$NODE" cat $CG/cpu.pressure; echo "== /proc/pressure/cpu inside the node (the host's, not the node's)"; docker exec "$NODE" cat /proc/pressure/cpu
 == node container cgroup
-some avg10=92.96 avg60=48.88 avg300=15.49 total=52861530
-full avg10=2.76 avg60=14.90 avg300=6.72 total=25022011
+some avg10=91.93 avg60=47.04 avg300=15.00 total=52593135
+full avg10=2.90 avg60=14.11 avg300=6.39 total=23922512
 == /proc/pressure/cpu inside the node (the host's, not the node's)
-some avg10=90.80 avg60=48.71 avg300=15.98 total=56540487
+some avg10=89.14 avg60=47.34 avg300=15.91 total=57355654
 full avg10=0.00 avg60=0.00 avg300=0.00 total=0
 
 ## step 6c: the kubelet exposes PSI: Summary API and the cAdvisor endpoint
 $ kubectl get --raw "/api/v1/nodes/$NODE/proxy/stats/summary" | jq -c '.node.cpu.psi, (.pods[] | select(.podRef.name == "spin-big") | .containers[0].cpu.psi)'
-{"full":{"total":25020808,"avg10":3.37,"avg60":15.41,"avg300":6.77},"some":{"total":52203332,"avg10":91.63,"avg60":47.18,"avg300":14.92}}
-{"full":{"total":3015005,"avg10":16.31,"avg60":3.85,"avg300":0.84},"some":{"total":3020759,"avg10":16.31,"avg60":3.85,"avg300":0.84}}
+{"full":{"total":23921544,"avg10":3.55,"avg60":14.59,"avg300":6.43},"some":{"total":49518770,"avg10":90.37,"avg60":45.28,"avg300":14.43}}
+{"full":{"total":3913966,"avg10":20.97,"avg60":5.64,"avg300":1.26},"some":{"total":3920027,"avg10":20.97,"avg60":5.64,"avg300":1.26}}
 
 $ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep -o '^container_pressure_[a-z_]*' | sort -u
 container_pressure_cpu_stalled_seconds_total
@@ -290,10 +290,10 @@ container_pressure_memory_stalled_seconds_total
 container_pressure_memory_waiting_seconds_total
 
 $ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep -E '^container_pressure_cpu_(waiting|stalled)_seconds_total\{.*container="app".*pod="spin-(big|small)"' | sed -E 's/\{.*pod="([^"]*)".*\} / \1 /' | awk '{print $1, $2, $3}'
-container_pressure_cpu_stalled_seconds_total spin-small 12.848392
-container_pressure_cpu_stalled_seconds_total spin-big 3.015005
-container_pressure_cpu_waiting_seconds_total spin-small 12.853051
-container_pressure_cpu_waiting_seconds_total spin-big 3.020759
+container_pressure_cpu_stalled_seconds_total spin-big 3.913966
+container_pressure_cpu_stalled_seconds_total spin-small 8.58181
+container_pressure_cpu_waiting_seconds_total spin-big 3.920027
+container_pressure_cpu_waiting_seconds_total spin-small 8.589683
 
 $ docker exec "$NODE" cat $CG/cpuset.cpus.effective
 0-3
@@ -304,13 +304,13 @@ serviceaccount/psi-reader created
 clusterrole.rbac.authorization.k8s.io/p19-02-psi-reader created
 clusterrolebinding.rbac.authorization.k8s.io/p19-02-psi-reader created
 
-$ for r in nodes/metrics nodes/stats nodes/proxy; do echo "$r: $(kubectl auth can-i get $r --as=system:serviceaccount:$NS:psi-reader)"; done
+$ for r in metrics stats proxy; do echo "nodes/$r: $(kubectl auth can-i get nodes --subresource=$r --as=system:serviceaccount:$NS:psi-reader)"; done
 Warning: resource 'nodes' is not namespace scoped
 
-nodes/metrics: no
+nodes/metrics: yes
 Warning: resource 'nodes' is not namespace scoped
 
-nodes/stats: no
+nodes/stats: yes
 Warning: resource 'nodes' is not namespace scoped
 
 nodes/proxy: no
@@ -327,7 +327,7 @@ $ kubectl apply -f memfill-default.yaml && kubectl -n $NS wait --for=condition=R
 pod/memfill-default created
 pod/memfill-default condition met
 
-$ docker exec "$NODE" sh -c "cd $(cgdir memfill-default) && grep -H . memory.high memory.low memory.min memory.max memory.swap.max"; grep -i "^swap" /proc/meminfo
+$ docker exec "$NODE" sh -c "cd $(cgdir memfill-default) && grep -H . memory.high memory.low memory.min memory.max memory.swap.max"; docker exec "$NODE" grep -i '^swap' /proc/meminfo
 memory.high:max
 memory.low:0
 memory.min:0
@@ -339,8 +339,8 @@ SwapFree:        3145724 kB
 
 ## step 7b: 54 MiB of tmpfs in that Pod: no memory.high, so no throttling and no pressure
 $ fill memfill-default
-56623104 bytes (54.0MB) copied, 0.015279 seconds, 3.5GB/s
-memory.current:57147392
+56623104 bytes (54.0MB) copied, 0.025244 seconds, 2.1GB/s
+memory.current:57139200
 memory.events:low 0
 memory.events:high 0
 memory.events:max 0
@@ -391,23 +391,23 @@ kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-burstable.slice/memory.low
 
 ## step 7d: the same 54 MiB, now above memory.high (48 MiB) and under memory.max (64 MiB)
 $ fill memfill-qos
-memory.current:55754752
+memory.current:56045568
 memory.events:low 0
-memory.events:high 360
+memory.events:high 325
 memory.events:max 0
 memory.events:oom 0
 memory.events:oom_kill 0
 memory.events:oom_group_kill 0
 memory.events:sock_throttled 0
-memory.pressure:some avg10=62.13 avg60=15.26 avg300=3.37 total=11166662
-memory.pressure:full avg10=62.13 avg60=15.26 avg300=3.37 total=11166662
-56623104 bytes (54.0MB) copied, 28.683407 seconds, 1.9MB/s
+memory.pressure:some avg10=60.72 avg60=14.63 avg300=3.21 total=10969421
+memory.pressure:full avg10=60.72 avg60=14.63 avg300=3.21 total=10969421
+56623104 bytes (54.0MB) copied, 27.867362 seconds, 1.9MB/s
 
 $ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep -E '^container_pressure_memory_(waiting|stalled)_seconds_total\{.*container="app".*pod="memfill-(default|qos)"' | sed -E 's/\{.*pod="([^"]*)".*\} / \1 /' | awk '{print $1, $2, $3}'
-container_pressure_memory_stalled_seconds_total memfill-qos 23.990598
 container_pressure_memory_stalled_seconds_total memfill-default 0
-container_pressure_memory_waiting_seconds_total memfill-qos 23.990598
+container_pressure_memory_stalled_seconds_total memfill-qos 29.792261
 container_pressure_memory_waiting_seconds_total memfill-default 0
+container_pressure_memory_waiting_seconds_total memfill-qos 29.792261
 
 $ kubectl -n $NS get pod memfill-default memfill-qos -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount,PHASE:.status.phase
 NAME              RESTARTS   PHASE
@@ -416,19 +416,19 @@ memfill-qos       0          Running
 
 ## step 8: I/O pressure exists too (it is read, not stressed, to spare the lab host disk)
 $ docker exec "$NODE" cat $CG/io.pressure
-some avg10=0.00 avg60=0.00 avg300=0.00 total=98912
-full avg10=0.00 avg60=0.00 avg300=0.00 total=75365
+some avg10=0.00 avg60=0.00 avg300=0.00 total=203809
+full avg10=0.00 avg60=0.00 avg300=0.00 total=120391
 
 ## step 9: footprint of the lab host, measured
 $ docker stats --no-stream --format '{{.Name}} memory {{.MemUsage}}' "$NODE"
-p19-02-cgroups-control-plane memory 751.2MiB / 15.33GiB
+p19-02-cgroups-control-plane memory 753.7MiB / 15.61GiB
 
 $ sort -n "$work/mem.log" | awk '{v[NR]=$1} END{printf "node container memory: peak %.0f MiB over %d samples\n", v[NR], NR}'
-node container memory: peak 754 MiB over 41 samples
+node container memory: peak 758 MiB over 41 samples
 
 $ cat /proc/pressure/memory
-some avg10=21.26 avg60=10.46 avg300=2.71 total=8544056
-full avg10=0.45 avg60=0.09 avg300=0.02 total=168837
+some avg10=22.70 avg60=10.54 avg300=2.70 total=8466888
+full avg10=1.68 avg60=0.73 avg300=0.18 total=760645
 
 ## step 10: cleanup
 $ kind delete cluster --name "$CLUSTER"
