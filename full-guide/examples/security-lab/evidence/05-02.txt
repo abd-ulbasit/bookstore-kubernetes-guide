@@ -291,16 +291,17 @@ namespace "p05-02-unlabelled" deleted
 
 
 # Steps 12a to 12p, recorded later by running examples/security-lab/labs/05-02-migrate.sh
-# on a GitHub Actions runner (ubuntu-latest, 4 vCPU), from the workflow
-# lab-on-runner.yml with cluster=kind. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716636178
-# (attempt 1). Part one (12a to 12i) ran in the runner's kind cluster, built from
-# kind/cluster-restricted-default.yaml, Kubernetes v1.37.0, kubectl v1.37.2.
-# Part two (12j to 12p) created its own kind cluster, p05-02-psa, with kind
-# v0.33.0 downloaded by the script and checked against the SHA-256 the release
-# publishes. Its node image is pinned by digest in the script. The lines that
-# start "check ok" are the script's own assertions on the output above them.
-# The script exited 0, with no failed check.
+# on the lab host (a 4-core Linux laptop with about 7 GiB of memory, Docker
+# 29.8.2), with the local harness that mirrors the generic job of
+# lab-on-runner.yml with cluster=kind. No GitHub Actions runner and no cloud
+# was involved. Part one (12a to 12i) ran in a kind cluster built from
+# kind/cluster-restricted-default.yaml, Kubernetes v1.37.0, kubectl v1.37.2,
+# with etcd --unsafe-no-fsync because the host disk is slow. Part two (12j to
+# 12p) created its own kind cluster, p05-02-psa, with kind v0.33.0 downloaded
+# by the script and checked against the SHA-256 the release publishes. Its node
+# image is pinned by digest in the script. The lines that start "check ok" are
+# the script's own assertions on the output above them. The harness redacts the
+# checkout and temporary paths. The script exited 0, with no failed check.
 ## step 12a: the tools this run used
 $ curl -fsSL -o bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-$KIND_OS-$KIND_ARCH"
 $ echo "$KIND_SHA  bin/kind" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; }
@@ -328,22 +329,20 @@ deployment.apps/legacy-ok created
 $ kubectl rollout status deployment/legacy-web deployment/legacy-api deployment/legacy-ok -n p05-02-legacy --timeout=180s
 Waiting for deployment "legacy-web" rollout to finish: 0 of 1 updated replicas are available...
 deployment "legacy-web" successfully rolled out
-Waiting for deployment "legacy-api" rollout to finish: 0 of 1 updated replicas are available...
 deployment "legacy-api" successfully rolled out
-Waiting for deployment "legacy-ok" rollout to finish: 0 of 1 updated replicas are available...
 deployment "legacy-ok" successfully rolled out
 check ok: the legacy workloads are admitted under baseline
 check ok: baseline draws no warning
 $ kubectl get pods -n p05-02-legacy -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,UID:.spec.securityContext.runAsUser
 NAME                          READY   UID
-legacy-api-568858cdbf-skhwz   true    65532
-legacy-ok-fd785589b-l7f6z     true    65532
-legacy-web-dcbb9ffdd-t554l    true    <none>
+legacy-api-568858cdbf-lthm9   true    65532
+legacy-ok-fd785589b-2m2vg     true    65532
+legacy-web-dcbb9ffdd-66pfg    true    <none>
 ## step 12c: a dry run of enforce at restricted names the Pods that would break
 $ kubectl label --dry-run=server --overwrite ns p05-02-legacy pod-security.kubernetes.io/enforce=restricted
 Warning: existing pods in namespace "p05-02-legacy" violate the new PodSecurity enforce level "restricted:latest"
-Warning: legacy-api-568858cdbf-skhwz: allowPrivilegeEscalation != false, unrestricted capabilities
-Warning: legacy-web-dcbb9ffdd-t554l: allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true, seccompProfile
+Warning: legacy-api-568858cdbf-lthm9: allowPrivilegeEscalation != false, unrestricted capabilities
+Warning: legacy-web-dcbb9ffdd-66pfg: allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true, seccompProfile
 namespace/p05-02-legacy labeled (server dry run)
 check ok: the dry run warns about existing Pods
 check ok: the dry run names legacy-web
@@ -359,7 +358,7 @@ $ kubectl apply --dry-run=server -f legacy.yaml
 deployment.apps/legacy-web unchanged (server dry run)
 deployment.apps/legacy-api unchanged (server dry run)
 cronjob.batch/legacy-nightly unchanged (server dry run)
-check ok: an unchanged object draws no warning
+check ok: applying an unchanged manifest draws no warning
 $ kubectl patch deployment legacy-web -n p05-02-legacy --dry-run=server -p '{"spec":{"template":{"metadata":{"annotations":{"lab/touched":"1"}}}}}'
 Warning: would violate PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "app" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "app" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "app" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "app" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 deployment.apps/legacy-web patched
@@ -370,9 +369,9 @@ cronjob.batch/legacy-nightly patched
 check ok: the CronJob template is judged the same way, though no Pod of it exists
 $ kubectl get pods -n p05-02-legacy -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
 NAME                          PHASE
-legacy-api-568858cdbf-skhwz   Running
-legacy-ok-fd785589b-l7f6z     Running
-legacy-web-dcbb9ffdd-t554l    Running
+legacy-api-568858cdbf-lthm9   Running
+legacy-ok-fd785589b-2m2vg     Running
+legacy-web-dcbb9ffdd-66pfg    Running
 check ok: no running Pod was touched
 ## step 12e: fix the workloads, and check the fixed manifests against the labels
 $ kubectl apply --dry-run=server -f fixed.yaml
@@ -393,9 +392,9 @@ Waiting for deployment "legacy-api" rollout to finish: 1 old replicas are pendin
 deployment "legacy-api" successfully rolled out
 $ kubectl get pods -n p05-02-legacy -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,UID:.spec.securityContext.runAsUser
 NAME                         READY   UID
-legacy-api-84c746774-xdzj8   true    65532
-legacy-ok-fd785589b-l7f6z    true    65532
-legacy-web-75876978d-rn2w5   true    65532
+legacy-api-84c746774-nz98c   true    65532
+legacy-ok-fd785589b-2m2vg    true    65532
+legacy-web-75876978d-jd86g   true    65532
 ## step 12f: enforce restricted, pinned to the cluster minor
 $ kubectl label --dry-run=server --overwrite ns p05-02-legacy pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.37
 namespace/p05-02-legacy labeled (server dry run)
@@ -430,7 +429,7 @@ $ kubectl get deployment late-comer -n p05-02-legacy
 NAME         READY   UP-TO-DATE   AVAILABLE   AGE
 late-comer   0/1     0            0           0s
 $ kubectl get rs -n p05-02-legacy -l app=late-comer -o jsonpath='{.items[0].status.conditions[?(@.type=="ReplicaFailure")].message}'
-pods "late-comer-799976f7fb-xvqgw" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+pods "late-comer-799976f7fb-b4zzw" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 check ok: the Deployment exists with no Pod
 check ok: the ReplicaSet reports the PodSecurity refusal
 ## step 12i: tear down part one
@@ -494,7 +493,7 @@ $ kubectl config current-context
 kind-p05-02-psa
 $ kubectl get nodes
 NAME                       STATUS   ROLES           AGE   VERSION
-p05-02-psa-control-plane   Ready    control-plane   21s   v1.37.0
+p05-02-psa-control-plane   Ready    control-plane   41s   v1.37.0
 check ok: the second cluster is the current context
 $ kubectl -n kube-system wait --for=condition=Ready pod -l component=kube-apiserver --timeout=120s
 pod/kube-apiserver-p05-02-psa-control-plane condition met
@@ -510,8 +509,8 @@ $ kubectl label namespace p05-02-exempt pod-security.kubernetes.io/enforce=restr
 namespace/p05-02-exempt labeled
 $ kubectl get ns p05-02-plain p05-02-exempt --show-labels
 NAME            STATUS   AGE   LABELS
-p05-02-plain    Active   0s    kubernetes.io/metadata.name=p05-02-plain
-p05-02-exempt   Active   0s    kubernetes.io/metadata.name=p05-02-exempt,pod-security.kubernetes.io/enforce-version=v1.37,pod-security.kubernetes.io/enforce=restricted
+p05-02-plain    Active   1s    kubernetes.io/metadata.name=p05-02-plain
+p05-02-exempt   Active   1s    kubernetes.io/metadata.name=p05-02-exempt,pod-security.kubernetes.io/enforce-version=v1.37,pod-security.kubernetes.io/enforce=restricted
 $ kubectl run root-default --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-plain -- sleep 3600
 Error from server (Forbidden): pods "root-default" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "root-default" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "root-default" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "root-default" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "root-default" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 check ok: the default refuses a root Pod in a namespace with no labels
@@ -535,9 +534,9 @@ $ kubectl create deployment root-deploy --image=busybox@sha256:73aaf090f3d85aa34
 deployment.apps/root-deploy created
 $ kubectl get deployment root-deploy -n p05-02-plain
 NAME          READY   UP-TO-DATE   AVAILABLE   AGE
-root-deploy   0/1     0            0           0s
+root-deploy   0/1     0            0           3s
 $ kubectl get rs -n p05-02-plain -l app=root-deploy -o jsonpath='{.items[0].status.conditions[?(@.type=="ReplicaFailure")].message}'
-pods "root-deploy-7b795465c7-btctn" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+pods "root-deploy-7b795465c7-lnzz7" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 check ok: the exempt user's Deployment is created but its Pod is refused
 ## step 12n: the runtime class exemption
 $ kubectl apply -f runtimeclass.yaml
@@ -551,12 +550,12 @@ p05-02-exempt-rc
 check ok: a Pod that names the exempt runtime class is admitted
 ## step 12o: the exemption counter on the API server
 $ kubectl get --raw /metrics | grep -F 'pod_security_exemptions_total{request_operation="create",resource="pod"'
-pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 14
+pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 13
 $ kubectl run root-metric --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-exempt -- sleep 3600
 pod/root-metric created
 $ kubectl get --raw /metrics | grep -F 'pod_security_exemptions_total{request_operation="create",resource="pod"'
-pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 15
-check ok: one more exempt Pod create is counted (14 to 15)
+pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 14
+check ok: one more exempt Pod create is counted (13 to 14)
 ## step 12p: tear down part two
 $ kubectl delete namespace p05-02-plain p05-02-exempt --wait=true --timeout=300s
 namespace "p05-02-plain" deleted
@@ -567,4 +566,7 @@ $ bin/kind delete cluster --name p05-02-psa
 Deleting cluster "p05-02-psa" ...
 Deleted nodes: ["p05-02-psa-control-plane"]
 $ bin/kind get clusters
-bookstore
+lab-05-02-migrate
+lab-13-09-ha-prom
+## done
+failed checks: 0

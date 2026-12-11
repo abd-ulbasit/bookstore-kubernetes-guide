@@ -13,11 +13,12 @@
 #
 # What it creates. Part one runs in the kind cluster that kubectl points at,
 # in two namespaces, p05-02-legacy and p05-02-oldver. Part two creates its own
-# kind cluster, p05-02-psa, and three namespaces in it, p05-02-plain,
-# p05-02-exempt and a RuntimeClass. Everything is deleted at the end, and an
+# kind cluster, p05-02-psa, and in it two namespaces, p05-02-plain and
+# p05-02-exempt, and a RuntimeClass. Everything is deleted at the end, and an
 # exit trap deletes the cluster and the namespaces if the script stops early.
 # It runs only against kind clusters you own: it refuses any kubectl context
-# that is not kind-*, and it refuses to start if one of its names is taken.
+# that is not kind-*, it refuses to start if one of its names is taken, and it
+# stops with exit 2 if kind create does not leave kubectl on the new cluster.
 #
 # Needs kubectl, docker and curl. It downloads kind v0.33.0 itself and checks
 # it against the SHA-256 that the release publishes. The node image of the
@@ -44,6 +45,7 @@ NS_LEGACY=p05-02-legacy
 NS_OLDVER=p05-02-oldver
 NS_PLAIN=p05-02-plain
 NS_EXEMPT=p05-02-exempt
+RC_EXEMPT=p05-02-exempt-rc
 FAILS=0
 OUT=
 export IMG
@@ -91,17 +93,26 @@ case "$CONTEXT" in
   kind-*) ;;
   *) echo "refusing: kubectl context '$CONTEXT' is not a kind cluster" >&2; exit 2 ;;
 esac
-for ns in "$NS_LEGACY" "$NS_OLDVER"; do
+# The names of part two are checked here too: the exit trap deletes them in the
+# starting cluster, in case part two ever ran there.
+for ns in "$NS_LEGACY" "$NS_OLDVER" "$NS_PLAIN" "$NS_EXEMPT"; do
   if kubectl get namespace "$ns" >/dev/null 2>&1; then
     echo "refusing: namespace $ns exists; delete the old lab first" >&2
     exit 2
   fi
 done
+if kubectl get runtimeclass "$RC_EXEMPT" >/dev/null 2>&1; then
+  echo "refusing: runtimeclass $RC_EXEMPT exists; delete the old lab first" >&2
+  exit 2
+fi
 
 WORK=$(mktemp -d)
 MADE_CLUSTER=
 cleanup_quietly() {
-  kubectl --context "$CONTEXT" delete namespace "$NS_LEGACY" "$NS_OLDVER" --wait=false >/dev/null 2>&1
+  # Part one's namespaces, and part two's names in the starting cluster, which
+  # only exist there if the guard after step 12k did not hold.
+  kubectl --context "$CONTEXT" delete namespace "$NS_LEGACY" "$NS_OLDVER" "$NS_PLAIN" "$NS_EXEMPT" --wait=false >/dev/null 2>&1
+  kubectl --context "$CONTEXT" delete runtimeclass "$RC_EXEMPT" --wait=false >/dev/null 2>&1
   [ -n "$MADE_CLUSTER" ] && "$WORK/bin/kind" delete cluster --name "$PSA_CLUSTER" >/dev/null 2>&1
   kubectl config use-context "$CONTEXT" >/dev/null 2>&1
   rm -rf "$WORK"
@@ -312,7 +323,7 @@ run <<'CMD'
 kubectl label --overwrite ns p05-02-legacy pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=latest pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=latest
 kubectl apply --dry-run=server -f legacy.yaml
 CMD
-absent "an unchanged object draws no warning" 'Warning'
+absent "applying an unchanged manifest draws no warning" 'Warning'
 run <<'CMD'
 kubectl patch deployment legacy-web -n p05-02-legacy --dry-run=server -p '{"spec":{"template":{"metadata":{"annotations":{"lab/touched":"1"}}}}}'
 CMD
@@ -471,6 +482,13 @@ kubectl config current-context
 kubectl get nodes
 CMD
 expect "the second cluster is the current context" 'kind-p05-02-psa'
+# Every part-two command below runs against the current context. Stop here
+# rather than create root Pods in whatever cluster kubectl points at.
+NOW=$(kubectl config current-context 2>/dev/null)
+if [ "$NOW" != "kind-$PSA_CLUSTER" ]; then
+  echo "refusing: kubectl context is '$NOW', not kind-$PSA_CLUSTER, after kind create" >&2
+  exit 2
+fi
 run <<'CMD'
 kubectl -n kube-system wait --for=condition=Ready pod -l component=kube-apiserver --timeout=120s
 kubectl -n kube-system get pod -l component=kube-apiserver -o jsonpath='{.items[0].spec.containers[0].command}' | tr ',' '\n' | grep admission-control-config-file
