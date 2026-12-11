@@ -490,8 +490,9 @@ chapter plans the work, it is named in the plain-text plan of Part 18:
 - Each team has a security champion: [18.02](02-devsecops-lifecycle-and-operating-model.md).
 - Exploit likelihood estimation and SLA per criticality: 18.04
   <!-- link-later: 18.04 -->, which ranks findings and enforces windows.
-- Block pushes containing secrets: 18.10 <!-- link-later: 18.10 -->, which
-  covers push protection.
+- Block pushes containing secrets:
+  [18.10](10-secrets-practice-and-leak-response.md), which covers push
+  protection.
 - Number of vulnerabilities/severity and Patching mean time to resolution via
   PR: this chapter computes time to fix by severity, but from a made-up
   ledger, so these rows stay none until the numbers come from a real findings
