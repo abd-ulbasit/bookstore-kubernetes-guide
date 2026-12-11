@@ -715,6 +715,10 @@ Deleting cluster "p05-06-oidc" ...
 Deleted nodes: ["p05-06-oidc-control-plane"]
 
 # Verified again on 2026-12-12: examples/security-lab/labs/05-06-oidc.sh,
-# with the kind version guard added, ran end to end on the lab host (a
-# 4-core laptop) with the local harness; every step gave the same result
-# as the recording above, which is unchanged. Exit code 0.
+# with the kind version guard added (the final form matches "kind v0.33.0"
+# followed by a space or the end of the line), ran end to end on a GitHub
+# Actions runner through lab-on-runner.yml, run
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48880716352.
+# Every step gave the same results as the recording above, apart from
+# timings, token ids and certificate bytes, which is why the recording is
+# unchanged. Exit code 0.
