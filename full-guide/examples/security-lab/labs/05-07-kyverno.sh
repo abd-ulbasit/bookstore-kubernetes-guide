@@ -569,7 +569,7 @@ run <<'CMD'
 kubectl apply -f allowed.yaml
 CMD
 run <<'CMD'
-kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep kyverno | sort
+kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}'
 CMD
 
 echo '## step 17h: remove Kyverno, its CRDs, its webhook configurations and the lab objects'
