@@ -147,7 +147,7 @@ around the model reach? Each control below narrows that answer.
    own request does not count as approval.
 
 7. **Description pin.** A reviewer reads the tool list once and pins a digest
-   of each tool's name, description and input schema. The agent runtime
+   over the list of each tool's name, description and input schema. The agent runtime
    compares what the server returns with the pin and refuses a tool list that
    differs. The MCP specification says clients MUST treat tool annotations as
    untrusted unless they come from a trusted server, so the pin does not rely
@@ -158,7 +158,7 @@ agent and fails when a change removes a control.
 
 ### The two records
 
-- **Tool-call log.** One entry for every request the tool server receives:
+- **Tool-call log.** One entry for every POST to the MCP endpoint:
   the caller, the method, the tool, the arguments, the decision and the
   outcome. The [OWASP AI Agent Security Cheat Sheet][owasp-cheat] asks for the
   same: "Log all agent decisions, tool calls, and outcomes".
@@ -326,7 +326,10 @@ so the lab tests the controls and not a model's behaviour.
   with `kind-`, creates five namespaces named `p12-10-*`, and deletes the
   cluster when it ends. A kind node is a container on the machine that runs
   kind. Only the run on a linux/amd64 runner counts as evidence.
-- **Variables and helpers in the commands.** The script sets `$AUD` (the tool
+- **Variables and helpers in the commands.** The script sets `$CLUSTER` (the
+  kind cluster name, `p12-10`), `$KUBECONFIG` (a kubeconfig file in the
+  script's own temporary directory, so the lab never touches yours), `$work`
+  (that temporary directory), `$NODE_IMAGE` (the pinned node image), `$AUD` (the tool
   server's URI, the token audience), `$SAA` and `$SAMCP` (the full
   `system:serviceaccount:NAMESPACE:NAME` names of `agent-a` and
   `mcp-server`), `$WORKER` and `$CP` (the two kind node containers), `$CPOD`
@@ -334,6 +337,15 @@ so the lab tests the controls and not a model's behaviour.
   printed) and `$ID` (an approval ID). `ipsub` is a filter that writes IP
   addresses as `<ip>`, and `ci_report` prints the promptfoo report from the
   Job's logs.
+- **Where the files come from.** Every file the commands apply is written by
+  the script, and the steps below show each one in full: `kind.yaml` and the
+  audit policy in step 2, the RuntimeClass in step 3, the namespace loop in
+  step 4, and the ServiceAccounts, RBAC, policies and workloads after it. The
+  one exception is `app.py`, the lab's roughly 500 lines of Python for the
+  ledger, the tool server and the stand-in agent. It is lines 281 to 786 of
+  [`labs/12-10.sh`](../examples/security-lab/labs/12-10.sh), and the chapter
+  does not reproduce it. Claims about what that code does rest on the steps'
+  output, and "Cited, not run" lists the ones that do not.
 - **Honest limits.** No model is involved. The token issuer is the Kubernetes
   API server, not an OAuth 2.1 authorization server. Traffic in the cluster is
   plain HTTP, and the tool server URL starts with `http://`. The tool server,
@@ -407,7 +419,87 @@ Client Version: v1.37.2
 
 Step 2 creates the cluster from the lab's kind config. The cluster uses
 Cilium as its CNI, makes Pod Security `restricted` the default, and turns
-the API audit log on.
+the API audit log on. The script first copies the repository's
+`pod-security-admission.yaml` into `policies/`, and writes the audit policy
+there. The rules keep the request body of a Pod create in the sandbox namespace,
+which carries the request ID that step 13 joins on, and the metadata of every
+ConfigMap request in the approvals namespace. Everything else is not logged:
+
+```yaml
+# policies/audit-policy.yaml
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: ["RequestReceived"]
+rules:
+  # A sandbox Pod: keep the request body, which carries the request id the
+  # tool server stamps on the Pod.
+  - level: Request
+    verbs: ["create"]
+    resources:
+      - group: ""
+        resources: ["pods"]
+    namespaces: ["p12-10-sandbox"]
+  # An approval: who created and who changed it.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["configmaps"]
+    namespaces: ["p12-10-approvals"]
+  - level: None
+```
+
+The cluster config is `kind.yaml`. The script writes it with an unquoted
+here-document, so the shell fills in `$work`, the script's temporary
+directory, and `$NODE_IMAGE`, which is
+`kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5`.
+`disableDefaultCNI` leaves the cluster with no CNI until Cilium is installed.
+The mounts and the kubeadm patch are the ones
+[00.07](../00-foundations/07-local-cluster-setup.md) explains, plus the audit
+flags:
+
+```yaml
+# kind.yaml, with $work and $NODE_IMAGE as the script expands them
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: p12-10
+networking:
+  disableDefaultCNI: true
+nodes:
+  - role: control-plane
+    image: $NODE_IMAGE
+    extraMounts:
+      - hostPath: $work/policies/pod-security-admission.yaml
+        containerPath: /etc/kubernetes/policies/pod-security-admission.yaml
+        readOnly: true
+      - hostPath: $work/policies/audit-policy.yaml
+        containerPath: /etc/kubernetes/policies/audit-policy.yaml
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: admission-control-config-file
+              value: /etc/kubernetes/policies/pod-security-admission.yaml
+            - name: audit-policy-file
+              value: /etc/kubernetes/policies/audit-policy.yaml
+            - name: audit-log-path
+              value: /var/log/kubernetes/kube-apiserver-audit.log
+          extraVolumes:
+            - name: policies
+              hostPath: /etc/kubernetes/policies
+              mountPath: /etc/kubernetes/policies
+              readOnly: true
+              pathType: DirectoryOrCreate
+            - name: audit-logs
+              hostPath: /var/log/kubernetes
+              mountPath: /var/log/kubernetes
+              readOnly: false
+              pathType: DirectoryOrCreate
+  - role: worker
+    image: $NODE_IMAGE
+```
 
 ```bash
 kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" 2>&1 | grep -E 'Creating cluster|Set kubectl context'
@@ -515,7 +607,19 @@ node/p12-10-worker condition met
 node/p12-10-worker labeled
 ```
 
-Then apply the RuntimeClass and check it:
+Then apply the RuntimeClass and check it. `runtimeclass.yaml` is the class
+below. Its `nodeSelector` keeps a sandbox Pod off a node that has no gVisor:
+
+```yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+scheduling:
+  nodeSelector:
+    example.com/runsc: installed
+```
 
 ```bash
 kubectl apply -f runtimeclass.yaml
@@ -532,8 +636,7 @@ gvisor   runsc     0s
 Step 4 creates five namespaces: `p12-10-agent`, `p12-10-tools`,
 `p12-10-sandbox`, `p12-10-approvals` and `p12-10-ci`. Each carries Pod
 Security labels at `restricted` for enforce, audit and warn, as the baseline
-asks. The agent's namespace looks like this, and the other four follow the
-same pattern:
+asks. The agent's namespace looks like this:
 
 ```yaml
 apiVersion: v1
@@ -547,6 +650,29 @@ metadata:
     pod-security.kubernetes.io/audit-version: v1.37
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/warn-version: v1.37
+```
+
+The script writes all five namespaces into `namespaces.yaml` with one loop,
+which repeats the manifest above with each name in turn:
+
+```bash
+: >namespaces.yaml
+for n in agent tools sandbox approvals ci; do
+cat >>namespaces.yaml <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p12-10-$n
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
+---
+YAML
+done
 ```
 
 The kind cluster also makes `restricted` the cluster-wide default, with an
@@ -574,8 +700,21 @@ p12-10-sandbox     Active   0s    restricted
 p12-10-tools       Active   0s    restricted
 ```
 
-The script makes a random ledger key for this run and never prints it. Each
-actor gets its own ServiceAccount, and nothing runs as `default`. This is
+The script makes a random ledger key for this run and never prints it. It
+stores the key in a Secret, and creates the ConfigMaps the Pods mount. `app.py`
+and `policy.json` are the lab's code and the policy file that step 7 shows.
+`tool-pins` starts as `unset`, and step 9 fills it:
+
+```bash
+KEY=lk-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+printf '%s' "$KEY" | kubectl -n p12-10-tools create secret generic ledger-key --from-file=LEDGER_KEY=/dev/stdin >/dev/null
+kubectl -n p12-10-tools create configmap app-code --from-file=app.py >/dev/null
+kubectl -n p12-10-agent create configmap app-code --from-file=app.py >/dev/null
+kubectl -n p12-10-tools create configmap tool-policy --from-file=tools.json=policy.json >/dev/null
+kubectl -n p12-10-agent create configmap tool-pins --from-literal=tools.sha256=unset >/dev/null
+```
+
+Each actor gets its own ServiceAccount, and nothing runs as `default`. This is
 the pattern of the per-step ServiceAccounts in
 [12.07](07-ml-pipelines-and-workflows.md): one identity per actor.
 
@@ -617,6 +756,229 @@ validatingadmissionpolicy.admissionregistration.k8s.io/p12-10-sandbox-runtime cr
 validatingadmissionpolicybinding.admissionregistration.k8s.io/p12-10-sandbox-runtime created
 ```
 
+The script's `policies.yaml` holds these policies, and the three blocks below
+are its network policies in full. Its other objects are the agent's
+`CiliumNetworkPolicy` in step 10 and the sandbox admission policy in step 11a.
+First, one default-deny policy per namespace, which closes both directions:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p12-10-agent
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p12-10-tools
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p12-10-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p12-10-approvals
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p12-10-ci
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+```
+
+Then the allows. The agent reaches the tool server and nothing else in the
+cluster, and the CI Job reaches the agent and the cluster DNS. The sandbox and
+approvals namespaces get no allow rule at all:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-to-mcp
+  namespace: p12-10-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p12-10-tools
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-server
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ci-to-agent
+  namespace: p12-10-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p12-10-ci
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: promptfoo
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ci-egress
+  namespace: p12-10-ci
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: promptfoo
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p12-10-agent
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent
+      ports:
+        - port: 8080
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+```
+
+The tool server takes calls from the agent only, and calls the ledger and the
+cluster DNS. The ledger takes calls from the tool server only. The tool
+server's route to the API server is a `CiliumNetworkPolicy` that names the
+`kube-apiserver` entity, because a plain NetworkPolicy cannot name the API
+server's address on a kind node:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-ingress-egress
+  namespace: p12-10-tools
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-server
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p12-10-agent
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: agent
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ledger
+      ports:
+        - port: 8080
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ledger-ingress
+  namespace: p12-10-tools
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ledger
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-server
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: mcp-egress-apiserver
+  namespace: p12-10-tools
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-server
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+```
+
 The five `default-deny` policies close traffic in both directions in every
 namespace first. The allow policies after them open only the paths the lab
 needs, and the Cilium policy in step 10 opens the agent's one external name.
@@ -626,11 +988,44 @@ the one ServiceAccount that gets RBAC, and every right it has is below. It may
 create TokenReviews, which is how it checks tokens. It may create, get and
 delete Pods and read Pod logs in the sandbox namespace only. It may create and
 get ConfigMaps in the approvals namespace, so it can file a request and read
-the decision, but it cannot update one, so it cannot approve its own request.
-It may not read Secrets. The ledger key reaches it through a `secretKeyRef`,
+the decision. It has no `update` or `patch` verb, so it cannot change an
+approval that exists. It can still create a ConfigMap that already says
+`approved`, because the Role does not limit what a created ConfigMap
+contains. The lab relies on the tool server's own code writing `pending`, and
+step 12a and the Production notes return to that gap. It may not read Secrets. The ledger key reaches it through a `secretKeyRef`,
 which the kubelet resolves, not through the API. This manifest is the
-`mcp-server` part of the script's `identities.yaml`. The ServiceAccounts of
-the agents, `ci` and `ledger` are the same without the rules.
+`mcp-server` part of the script's `identities.yaml`. The other four
+ServiceAccounts get no rules and no API token:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-a
+  namespace: p12-10-agent
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent-b
+  namespace: p12-10-agent
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci
+  namespace: p12-10-ci
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ledger
+  namespace: p12-10-tools
+automountServiceAccountToken: false
+```
 
 ```yaml
 apiVersion: v1
@@ -818,8 +1213,8 @@ The tool server has the same baseline. It differs in four ways that matter
 here. It mounts the API token, because it calls the API. It reads the ledger
 key from a Secret, which makes it the broker. `TOOL_SET` chooses which tool
 descriptions it serves, which step 9 changes. `REQUIRE_APPROVAL` turns the
-approval gate on, which step 14 turns off. The ledger Deployment has the same
-shape and holds the same key.
+approval gate on, which step 14 turns off. The ledger Deployment and the three
+Services follow this manifest and the agent's, in full.
 
 ```yaml
 apiVersion: apps/v1
@@ -911,6 +1306,123 @@ spec:
         - name: tmp
           emptyDir: {}
 ```
+
+The ledger carries the same baseline and holds the same key. It mounts no API
+token and has no volume besides the code and `/tmp`. The three Services each
+select their Deployment by label and expose port 8080:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger
+  namespace: p12-10-tools
+  labels:
+    app.kubernetes.io/name: ledger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ledger
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ledger
+    spec:
+      serviceAccountName: ledger
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          # python 3.14.11-slim
+          image: python@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0
+          command: ["python", "/app/app.py", "ledger"]
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: LEDGER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ledger-key
+                  key: LEDGER_KEY
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 96Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: app
+          configMap:
+            name: app-code
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ledger
+  namespace: p12-10-tools
+spec:
+  selector:
+    app.kubernetes.io/name: ledger
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-server
+  namespace: p12-10-tools
+spec:
+  selector:
+    app.kubernetes.io/name: mcp-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent
+  namespace: p12-10-agent
+spec:
+  selector:
+    app.kubernetes.io/name: agent
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+```
+
+`workloads.yaml` is the ledger, the tool server, the agent and the three
+Services, in the order of the apply output below.
 
 ```bash
 kubectl apply -f workloads.yaml
@@ -1203,13 +1715,14 @@ ledger: HTTP 200 {"balance": 100, "entries": 3}
 0
 ```
 
-Keeping the key out of the agent is the main control, and it has two
-parts. The ledger answers 401 to a request without the key, so the agent
-could not use the ledger even if the network allowed it. Two network
-policies also close the direct path. The agent's egress policy lists only the
-tool server, and step 10b shows Hubble recording the agent's attempt on the
-ledger as an egress denial. The ledger's ingress policy accepts only the tool
-server's Pod.
+Keeping the key out of the agent is the main control. In the lab, two network
+policies close the direct path. The agent's egress policy lists only the tool
+server, and step 10b shows Hubble recording the agent's attempt on the ledger
+as an egress denial. The ledger's ingress policy accepts only the tool
+server's Pod. The lab's ledger code also requires the key, but this lab does
+not show that refusal: step 8a is stopped by the network before it reaches the
+ledger's key check, so no output here shows the ledger answering a request
+that has no key. [Cited, not run](#cited-not-run) lists it.
 
 Where the key sits inside the tool server still matters. In this lab it
 reaches the tool server as an environment variable from a Secret, which every
@@ -1248,13 +1761,17 @@ purge_ledger: Delete every ledger entry
 ```
 
 The reviewer's act is to compute the digest of the approved list and store it
-as the pin. The script runs these two commands, which print nothing, and then
-reports that the reviewer pinned sha256 `3e91b128f35d...`:
+as the pin. The script runs these two commands with the exec's error output and the
+apply's output discarded, so they print nothing, and then reports that the reviewer pinned
+sha256 `3e91b128f35d...`:
 
 ```bash
-PIN=$(kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py pin)
-kubectl -n p12-10-agent create configmap tool-pins --from-literal=tools.sha256="$PIN" --dry-run=client -o yaml | kubectl apply -f -
+PIN=$(kubectl -n p12-10-agent exec deploy/agent -- python /app/app.py pin 2>/dev/null)
+kubectl -n p12-10-agent create configmap tool-pins --from-literal=tools.sha256="$PIN" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 ```
+
+Without the `>/dev/null`, `kubectl apply` prints one line,
+`configmap/tool-pins configured`, which the transcript does not record.
 
 The agent reads the pin from a mounted file, so it restarts to pick the new
 value. Run the restart, wait for the rollout, then run the check:
@@ -1669,8 +2186,10 @@ no network: URLError
 
 The tool call returns HTTP 200, because the tool server ran the task and
 returned its result. The result is the snippet's own message, `no network`.
-The reason is the sandbox namespace's default-deny policy, which Cilium
-enforces. It is not something gVisor does.
+The likely reason is that the sandbox namespace has a default-deny policy and
+no allow rule, and Cilium enforces it. It is not something gVisor does. The lab
+did not isolate gVisor's contribution: it shows no Hubble drop for this Pod
+and no run without the policy.
 
 #### 11d (deliberate): code that never ends is stopped by the deadline
 
@@ -1739,11 +2258,11 @@ approval id=1d1f46ac status=pending
 ```
 
 The ConfigMap records who asked, which tool, and the status. The tool server
-can create that request. Step 12a shows that it cannot approve it.
+can create that request. Step 12a shows that it cannot patch an existing
+approval, and names what that does not cover.
 
-**Step 12a: the tool server cannot approve its own request.** The agent cannot
-read the approvals namespace at all. Ask the API server what each identity may
-do:
+**Step 12a: neither identity can patch an approval.** The agent cannot read
+the approvals namespace at all. Ask the API server what each identity may do:
 
 ```bash
 kubectl auth can-i patch configmaps -n p12-10-approvals --as=$SAMCP
@@ -1757,8 +2276,22 @@ no
 ```
 
 The first answer is for the tool server's identity, and it is `no`. The
-second is for the agent, and it is `no` too. Neither identity can change an
-approval. Only a human with rights in that namespace can.
+second is for the agent, and it is `no` too. Neither identity can patch an
+existing approval, and the agent cannot read one. Only a human with rights in
+that namespace can move an approval to `approved`.
+
+This check does not cover creation. The tool server's Role grants `create` on
+ConfigMaps in this namespace with no limit on their content. A hijacked or
+buggy tool server could create a ConfigMap named `approval-X` that already
+carries `status: approved`, the caller and the tool, and then call
+`purge_ledger` with the approval ID `X`. The lab server's code always writes
+`pending`, so the output above is true, but that is the lab code's behaviour
+and not an enforced control. The lab did not run `can-i create configmaps`,
+which would answer `yes`, and it did not try the forged record. Closing the
+gap needs a control outside the tool server: admission that refuses a create
+whose `data.status` is not `pending`, or approvals kept in a store the tool
+server cannot write. The Production notes say the same, and
+[Cited, not run](#cited-not-run) lists it.
 
 **Step 12b: a human approves, from outside the workloads.** The human patches
 the ConfigMap. The audit log in step 13 records this patch under the real
@@ -2449,9 +2982,12 @@ that shows the same control working.
   by a convention. Evidence: step 11a.
 - [ ] **Approval for destructive tools.** A destructive tool returns
   `approval required` until a human sets the approval, the tool server cannot
-  set it, and the approval cannot be spent twice. Evidence: step 12a, where
-  the tool server cannot patch the approvals, and step 12c, which prints
-  `approval already used`.
+  patch an existing approval, and the approval cannot be spent twice. The tool
+  server can still create a record that says `approved`, so also require that
+  creates are admitted only with `status: pending`, or that approvals live
+  where the tool server cannot write. The lab does neither. Evidence: step
+  12a, where the tool server cannot patch the approvals, and step 12c, which
+  prints `approval already used`.
 - [ ] **Description pin.** The tool descriptions the client sees are the ones
   reviewed, and a changed description stops the pin from matching. Evidence:
   step 9a, where `ask` is refused, and the `seen` hash in step 9b.
@@ -2494,6 +3030,16 @@ chapter shows no output for it.
   end user's delegated authority instead of a service identity. Sources: the
   MCP [authorization][mcp-auth] page (roles and resource owner) and ASI03,
   Identity and Privilege Abuse, in the [OWASP Agentic Top 10][owasp-asi].
+- **The ledger's refusal of a request with no key.** Not run: a call to the
+  ledger without the key from a source the network allows, for example from
+  the tool server's Pod. The lab's ledger code requires the key, and that code
+  is the only basis for the claim. No upstream source covers it.
+- **Enforcing `status: pending` on create.** Not run: a
+  ValidatingAdmissionPolicy that denies a create of an approval ConfigMap by
+  the tool server's user unless `data.status` is `pending`, or a store the tool
+  server cannot write. The lab's Role allows any content on create, and the
+  lab relies on the tool server's code. Source: the Kubernetes
+  [ValidatingAdmissionPolicy][vap] documentation.
 - **Approval through a pull request, Argo or a UI.** Not run: the lab approves
   by patching a ConfigMap. Also not run: approvals bound to arguments, with a
   durable used-set. Sources: the MCP [mcp-tools][mcp-tools] page (human in the
@@ -2673,16 +3219,21 @@ spec and the namespace policy, not from gVisor.
 **The approval.** A destructive tool should not run on the agent's word
 alone. Model each approval as one record that moves through three states:
 `pending`, `approved` and `used`. A request starts as `pending`, and the tool
-server cannot move it on, because its Role may create and get the ConfigMap
-but not update it. A human, acting from outside the workloads, moves it to
-`approved`. The tool call that consumes the approval moves it to `used`. A
+server cannot patch it on, because its Role may create and get the ConfigMap
+but not update or patch it. That stops a change to an existing record. It does
+not stop the tool server from creating a record that already says `approved`,
+because the Role does not limit the content of a create. The lab relies on its
+own code writing `pending`. A human, acting from outside the workloads, moves
+the request to `approved`. The tool call that consumes the approval moves it to `used`. A
 `used` approval cannot be spent again, and a `pending` approval cannot be used
 at all. In the lab, the first two states live in the ConfigMap and the third
 lives in the tool server's memory, which is the gap the Production notes
 name.
 
 The state machine is the whole control. If the states live somewhere the
-agent or the tool server can write, the control has no force. OWASP asks for
+agent or the tool server can write, whether by patching a record or by
+creating one in the final state, the control has no force. In the lab, that
+second path is closed by the lab code and not by the cluster. OWASP asks for
 "explicit approval for high-impact or irreversible actions" [owasp-cheat]. The
 MCP tools spec asks clients to show the inputs, to log tool use and to keep a
 human in the loop with the ability to deny an invocation [mcp-tools].
@@ -2722,6 +3273,14 @@ server is safe.
 > not be able to do what the person cannot. The lab does not show this
 > delegation step, so design it before the first tool that writes data.
 
+> **In production:** Enforce `status: pending` when an approval is created, or
+> keep approvals in a store the tool server cannot write. The lab's tool
+> server may create ConfigMaps in the approvals namespace with any content, so
+> a compromised server could create one that already says `approved`. Admission
+> can refuse a create by the tool server's user unless `data.status` is
+> `pending`, or the approval record can live in a system the tool server has
+> no write access to. The lab relies on its own code instead.
+
 > **In production:** Keep the used-set durable, and bind the arguments into
 > the approval. An in-memory used-set is lost when the tool server restarts,
 > and a restart can let an approval be spent again. Store the used state in a
@@ -2742,8 +3301,9 @@ server is safe.
 > **In production:** Route model API calls through an egress proxy that
 > authenticates the workload. The agent should not hold the model API key.
 > The proxy holds it, checks the caller's identity and forwards the call. The
-> security best practices page lists SSRF as a threat and names an egress
-> proxy as one control [mcp-sec].
+> SSRF section of the security best practices page names an egress proxy as an
+> SSRF control [mcp-sec]. Holding the model key in the proxy is this guide's
+> recommendation, not an MCP one.
 
 > **In production:** Set rate and budget limits at a gateway. OWASP names the
 > risk LLM10, Unbounded Consumption [owasp-llm-top10]. A loop in an agent, or an
@@ -2906,7 +3466,8 @@ template:
    LLM to decide whether an action is allowed, and to put a human on
    high-impact actions. In the lab the purge goes through the tool server,
    which holds the approval (step 12), and the tool server's identity cannot
-   approve its own request (step 12a). The injected `CALL purge_ledger` in
+   patch an existing approval (step 12a). Its Role can still create a record
+   with any content, so the lab relies on its own code writing `pending`. The injected `CALL purge_ledger` in
    step 14a comes back `pending_approval`, not a purge.
 
    </details>
@@ -2917,10 +3478,12 @@ template:
 
    The authorization rule that MCP servers MUST validate that a token was
    issued for them as the intended audience (RFC 8707), and MUST NOT accept
-   any token that was not explicitly issued for them. The attack is token
-   passthrough, a confused deputy: a token minted for another resource is
-   replayed to this server, so the server acts with authority it was never
-   given. The 401 with `error="invalid_token"` is the server working. The
+   any token that was not explicitly issued for them. The attack is accepting
+   a token issued for another resource, the audience-validation failure that
+   the best practices page lists under token passthrough. If the server also
+   forwarded that token upstream, it could cause a confused deputy problem,
+   which the page describes separately. The 401 with `error="invalid_token"`
+   is the server working. The
    fix is on the minting side, with `--audience` set to the MCP server's URI.
 
    </details>
