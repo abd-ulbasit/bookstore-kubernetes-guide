@@ -101,7 +101,7 @@ if [ -z "$subnet" ]; then echo 'the kind network has no IPv4 /16 subnet' >&2; ex
 prefix=${subnet%.*.*}
 pool_addr="$prefix.255.200/32"
 
-cat >app.yaml <<YAML
+cat >ns.yaml <<YAML
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -113,7 +113,9 @@ metadata:
     pod-security.kubernetes.io/audit-version: v1.37
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/warn-version: v1.37
----
+YAML
+
+cat >app.yaml <<YAML
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -220,7 +222,7 @@ YAML
 
 echo '## step 2: an app and a Service of type LoadBalancer; nothing in a kind cluster implements it'
 run <<'CMD'
-kubectl apply -f app.yaml
+kubectl apply -f ns.yaml -f app.yaml
 CMD
 run <<'CMD'
 kubectl -n p10-08-app rollout status deployment/web --timeout=180s
@@ -456,19 +458,9 @@ apiVersion: v1alpha1
 kind: KubeAdmissionControlConfig
 name: PodSecurity
 configuration:
-  apiVersion: pod-security.admission.config.k8s.io/v1
-  kind: PodSecurityConfiguration
   defaults:
     enforce: restricted
     enforce-version: latest
-    audit: restricted
-    audit-version: latest
-    warn: restricted
-    warn-version: latest
-  exemptions:
-    usernames: []
-    runtimeClasses: []
-    namespaces: [kube-system]
 YAML
 
 echo '## step 15: deliberate: the older form of the Pod Security patch fails validation on Talos 1.14'
@@ -476,40 +468,20 @@ run <<'CMD'
 talosctl gen config p10-08 https://127.0.0.1:6443 --config-patch-control-plane @pss-legacy.yaml --output-dir gen-legacy --force >/dev/null && talosctl validate --config gen-legacy/controlplane.yaml --mode container
 CMD
 
-echo '## step 16: the same default as a KubeAdmissionControlConfig document validates'
+echo '## step 16: a patch to the KubeAdmissionControlConfig document, which already exempts kube-system, validates'
 run <<'CMD'
 talosctl gen config p10-08 https://127.0.0.1:6443 --config-patch-control-plane @pss.yaml --output-dir gen-doc --force >/dev/null && talosctl validate --config gen-doc/controlplane.yaml --mode container
 CMD
 
 echo '## step 17: create the cluster with that patch'
 talos_made=1
-# EXPLORING: variant A (apiVersion v1), then variant B (v1alpha1), then no patch.
-talos_up() { KUBECONFIG="$work/talos.kubeconfig" kubectl get nodes >/dev/null 2>&1; }
-talos_logs() {
-  id=$(talosctl -n 10.5.0.2 -e 10.5.0.2 containers -k 2>/dev/null | grep -o 'kube-system/kube-apiserver-[^ ]*:kube-apiserver:[0-9a-f]*' | head -1)
-  echo "container: $id"
-  talosctl -n 10.5.0.2 -e 10.5.0.2 logs --namespace cri "$id" --tail 20 2>&1 | cut -c1-400
-}
-cp pss.yaml pss-a.yaml
-sed 's#pod-security.admission.config.k8s.io/v1$#pod-security.admission.config.k8s.io/v1alpha1#' pss.yaml > pss-b.yaml
-patch=pss-a.yaml
-for variant in a b; do
-  echo "## EXPLORING: variant $variant"
-  run <<CMD
-KUBECONFIG="\$work/talos.kubeconfig" timeout 150 talosctl cluster create docker --name p10-08-talos --state "\$work/talos-state" --talosconfig-destination "\$work/talosconfig" --image "\$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss-$variant.yaml 2>&1 | tail -n 2 | cut -c1-200
+run <<'CMD'
+KUBECONFIG="$work/talos.kubeconfig" timeout 400 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss.yaml 2>&1 | tail -n 12
 CMD
-  if talos_up; then echo "variant $variant came up"; break; fi
-  echo "variant $variant did not come up"
-  run <<'CMD'
-talos_logs
-CMD
-  talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" >/dev/null 2>&1
-done
-if ! talos_up; then
-  echo '## EXPLORING: no patch'
-  run <<'CMD'
-KUBECONFIG="$work/talos.kubeconfig" timeout 300 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 2>&1 | tail -n 3 | cut -c1-200
-CMD
+if ! KUBECONFIG="$work/talos.kubeconfig" kubectl get nodes >/dev/null 2>&1; then
+  echo 'the Talos cluster did not come up; node log follows' >&2
+  docker logs --tail 20 p10-08-talos-controlplane-1 2>&1 | cut -c1-400 >&2
+  exit 1
 fi
 
 echo '## step 18: the nodes, as Kubernetes sees them'
@@ -533,7 +505,7 @@ run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 read /etc/os-release
 CMD
 run <<'CMD'
-talosctl -n 10.5.0.2 -e 10.5.0.2 list /
+talosctl -n 10.5.0.2 -e 10.5.0.2 list / | tr '\n' ' '; echo
 CMD
 run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 list /usr/bin | grep -c -E '^(sh|bash|ash|ssh|sshd)$'
@@ -555,18 +527,24 @@ run <<'CMD'
 curl -sS -k --max-time 10 https://10.5.0.2:50000/ ; echo "curl exit code: $?"
 CMD
 
-echo '## step 23: deliberate: a privileged Pod is refused by Kubernetes on the Talos cluster'
+echo '## step 23: the app from part 1 is admitted under the restricted default'
+run <<'CMD'
+kubectl --kubeconfig "$work/talos.kubeconfig" apply -f ns.yaml
+kubectl --kubeconfig "$work/talos.kubeconfig" apply --dry-run=server -f app.yaml
+CMD
+
+echo '## step 24: deliberate: a privileged Pod is refused by Kubernetes on the Talos cluster'
 run <<'CMD'
 kubectl --kubeconfig "$work/talos.kubeconfig" create namespace p10-08-probe
 kubectl --kubeconfig "$work/talos.kubeconfig" -n p10-08-probe run privileged --image="$AGNHOST" --privileged --dry-run=server
 CMD
 
-echo '## step 24: deliberate: an OS upgrade on a container node, which Talos does not support'
+echo '## step 25: deliberate: an OS upgrade on a container node, which Talos does not support'
 run <<'CMD'
 talosctl -n 10.5.0.3 -e 10.5.0.2 upgrade 2>&1 | head -5
 CMD
 
-echo '## step 25: destroy the Talos cluster'
+echo '## step 26: destroy the Talos cluster'
 run <<'CMD'
 talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" 2>&1 | tail -n 8
 CMD
@@ -575,7 +553,7 @@ run <<'CMD'
 docker ps -a --filter name=p10-08-talos --format '{{.Names}}' | wc -l
 CMD
 
-echo '## step 26: clean up the kind cluster'
+echo '## step 27: clean up the kind cluster'
 run <<'CMD'
 kubectl delete ns p10-08-app --wait=false
 CMD
