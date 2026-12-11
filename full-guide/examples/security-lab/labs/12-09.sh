@@ -145,7 +145,7 @@ pickle.dump(Exec(), open("/art/hostile-exec.pkl", "wb"))
 
 class Timeit:
     def __reduce__(self):
-        return (timeit.timeit, ("print('payload ran')", "pass", None, 1))
+        return (timeit.timeit, ("print('payload ran')", "pass", timeit.default_timer, 1))
 pickle.dump(Timeit(), open("/art/hostile-timeit.pkl", "wb"))
 PY
 cp art-make.py art/.make.py
@@ -153,7 +153,7 @@ run <<'CMD'
 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 -v "$work/art:/art" p12-09-tools:lab python -I /art/.make.py && wc -c art/*.pkl
 CMD
 
-echo '## step 4 (deliberate: two scans that fail): ModelScan on each file'
+echo '## step 4: ModelScan on the clean file, then (deliberate: a scan that fails) on a hostile one'
 run <<'CMD'
 docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/art:/art:ro" p12-09-tools:lab modelscan -p /art/clean.pkl 2>&1 | tail -3; echo "exit=${PIPESTATUS[0]}"
 CMD
@@ -292,8 +292,8 @@ echo '## step 10, continued (deliberate: two verifications that fail): a one-byt
 run <<'CMD'
 for d in model-changed model-extra; do docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/keys:/keys:ro" -v "$work/$d:/model:ro" -v "$work/out:/out:ro" p12-09-tools:lab model_signing verify key /model --signature /out/model.sig --public_key /keys/pub.pem 2>&1 | cut -c1-110; echo "$d exit=${PIPESTATUS[0]}"; done
 CMD
-expect "Hash mismatch for 'config.json'" 'a one-byte change fails verification'
-expect "Extra files found in model '/model': extra.bin" 'an unsigned extra file fails verification'
+expect "Hash mismatch for .+config.json" 'a one-byte change fails verification'
+expect "Extra files found in model 'model': extra.bin" 'an unsigned extra file fails verification'
 rm -rf model-changed model-extra
 
 echo '## part 4: serving on a kind cluster you own'
@@ -413,7 +413,7 @@ kubectl apply -f policy.yaml; kubectl get validatingadmissionpolicy p12-09-model
 CMD
 
 # The serving Pod. LLM_DIR names the model directory under /models.
-llm_pod() { # name dir
+llm_pod() { # name dir cpu-request memory-request
   cat <<YAML
 apiVersion: v1
 kind: Pod
@@ -473,7 +473,7 @@ spec:
         capabilities:
           drop: ["ALL"]
       resources:
-        requests: {cpu: "2", memory: 3Gi}
+        requests: {cpu: "$3", memory: $4}
         limits: {memory: 6Gi}
       startupProbe:
         httpGet: {path: /health, port: 8000}
@@ -495,8 +495,8 @@ spec:
     - {name: shm, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
 YAML
 }
-llm_pod llm smollm2 > llm.yaml
-llm_pod llm-tampered tampered > llm-tampered.yaml
+llm_pod llm smollm2 2 3Gi > llm.yaml
+llm_pod llm-tampered tampered 100m 256Mi > llm-tampered.yaml
 cat > llm-svc.yaml <<YAML
 apiVersion: v1
 kind: Service
@@ -623,10 +623,22 @@ run <<'CMD'
 kubectl exec -n p12-09-llm llm -c vllm -- sh -c 'id -u; touch /models/x 2>&1; touch /opt/x 2>&1; grep -E "^(Seccomp|CapEff|NoNewPrivs):" /proc/self/status'
 CMD
 expect 'Read-only file system' 'the model volume and the root filesystem are read-only'
+cat > nonet.py <<'PY'
+import socket
+try:
+    socket.create_connection(("huggingface.co", 443), timeout=8)
+    print("connected")
+except Exception as e:
+    print("no connection:", type(e).__name__, e)
+PY
 run <<'CMD'
-kubectl exec -n p12-09-llm llm -c vllm -- python -c "import urllib.request; urllib.request.urlopen('https://huggingface.co', timeout=8)" 2>&1 | tail -1
+kubectl exec -i -n p12-09-llm llm -c vllm -- python -I - < nonet.py
 CMD
-expect 'URLError|timed out|resolution' 'the model server has no egress'
+expect 'no connection' 'the model server has no egress'
+run <<'CMD'
+kubectl exec -n p12-09-llm llm -c vllm -- python -c "import vllm; print('vllm', vllm.__version__)" 2>&1 | tail -1; echo "log lines about blocked syscalls: $(kubectl logs llm -n p12-09-llm -c vllm | grep -ciE 'mempolicy|not permitted')"
+CMD
+expect 'vllm 0.35.0' 'the image runs vLLM 0.35.0'
 
 echo '## step 15 (deliberate: the model has changed): a Pod that mounts the tampered copy'
 run <<'CMD'
@@ -644,7 +656,7 @@ expect 'vllm container: PodInitializing' 'vLLM never started on the tampered mod
 run <<'CMD'
 kubectl logs llm-tampered -n p12-09-llm -c verify --tail=1 | cut -c1-120
 CMD
-expect "Hash mismatch for 'config.json'" 'the verifier names the file that changed'
+expect "Hash mismatch for .+config.json" 'the verifier names the file that changed'
 kubectl delete pod llm-tampered -n $LLM --wait=false >/dev/null 2>&1
 
 echo '## step 16 (deliberate: the first version, a client that can reach vLLM): what its own key covers'
@@ -998,8 +1010,8 @@ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm
 CMD
 expect '^200' 'tenant A reaches /v1/models through the gateway'
 run <<'CMD'
-kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/metrics --key "$KEY_A" < probe.py
-kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/tokenize --key "$KEY_A" --data '{"model":"smollm2","prompt":"hello"}' < probe.py
+kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/metrics --key "$KEY_A" --show 28 < probe.py
+kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/tokenize --key "$KEY_A" --data '{"model":"smollm2","prompt":"hello"}' --show 28 < probe.py
 CMD
 expect '^404' 'routes outside the allow-list are not served'
 run <<'CMD'
@@ -1010,7 +1022,7 @@ echo '## step 18, continued (deliberate: four requests the limits refuse)'
 run <<'CMD'
 kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/completions --key "$KEY_A" --data '{"model":"smollm2","prompt":"The capital of France is","max_tokens":1000}' --show 150 < probe.py
 CMD
-expect '^400 .*(maximum|context length)' 'a request past the context length is refused'
+expect '^400 .*max_model_len=512' 'a request past the context length is refused'
 run <<'CMD'
 kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/completions --key "$KEY_A" --bytes 5000 --show 0 < probe.py
 CMD
@@ -1029,7 +1041,7 @@ run <<'CMD'
 kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/completions --key "$KEY_A" --data '{"model":"smollm2","prompt":"CANARY-7F3A is a made-up secret","max_tokens":2}' --pick usage < probe.py
 CMD
 run <<'CMD'
-echo "vllm log lines with the canary: $(kubectl logs llm -n p12-09-llm -c vllm | grep -c CANARY-7F3A)"; echo "gateway log lines with the canary: $(kubectl logs deploy/gateway -n p12-09-llm | grep -c CANARY-7F3A)"; kubectl logs deploy/gateway -n p12-09-llm | grep 'completions' | sort | uniq -c
+echo "vllm log lines with the canary: $(kubectl logs llm -n p12-09-llm -c vllm | grep -c CANARY-7F3A)"; echo "gateway log lines with the canary: $(kubectl logs deploy/gateway -n p12-09-llm | grep -c CANARY-7F3A)"; kubectl logs deploy/gateway -n p12-09-llm | grep '^tenant=' | sort | uniq -c
 CMD
 expect 'vllm log lines with the canary: 0' 'vLLM does not log the prompt by default'
 expect 'gateway log lines with the canary: 0' 'the gateway log carries no prompt'
@@ -1253,7 +1265,7 @@ kubectl exec -i -n p12-09-egress agent -- python -I - http://llm-api.p12-09-egre
 CMD
 expect '429' 'a loop of calls is cut off by the request cap'
 run <<'CMD'
-kubectl logs deploy/egress-gw -n p12-09-egress | sed 's/^[^"]*//' | sort | uniq -c
+kubectl logs deploy/egress-gw -n p12-09-egress | grep '^"' | sort | uniq -c
 CMD
 
 echo '## step 22: clean up'
