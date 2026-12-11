@@ -2599,7 +2599,8 @@ side.
 
 For the delivery patterns that put a secret into a cluster without keeping
 it in Git, such as SOPS, Sealed Secrets, the CSI driver, Vault Transit and
-`PushSecret`, see chapter 11.11 <!-- link-later: 11.11 -->.
+`PushSecret`, see chapter
+[11.11](../11-advanced-production-patterns/11-secret-delivery-patterns.md).
 
 ## Cited, not run
 
