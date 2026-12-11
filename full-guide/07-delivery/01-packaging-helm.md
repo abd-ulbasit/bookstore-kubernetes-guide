@@ -643,7 +643,7 @@ helm verify --keyring cm.gpg tamper/out/cert-manager-v1.21.3.tgz
 <!-- gate: output -->
 ```text
 Successfully packaged chart and saved it to: <tmp>/cert-manager-v1.21.3.tgz
-Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:9ec7b058f08917a3955ee3fb38aed025820685d6159880b8bb6fceabb1021801"
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:64df3bf2486846929744f4dad97939143617a1695c01f650461a91b981f340a0"
 ```
 
 The provenance route is one way. cert-manager's code-signing page also
@@ -1051,7 +1051,7 @@ helm push --plain-http cm/cert-manager-v1.21.3.tgz oci://localhost:5001/pushed
 <!-- gate: output -->
 ```text
 Pushed: localhost:5001/pushed/cert-manager:v1.21.3
-Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Digest: sha256:4c5ba7dce46d8472ec3c3b414bdf96f02811ea7a72b33e334292a803b45576c7
 ```
 
 List the layers of the pushed manifest, then pull it with `--verify` and the
@@ -1071,21 +1071,21 @@ application/vnd.cncf.helm.chart.content.v1.tar+gzip sha256:9ec67938b2981d8b333af
 <!-- gate: output -->
 ```text
 Pulled: localhost:5001/pushed/cert-manager:v1.21.3
-Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Digest: sha256:4c5ba7dce46d8472ec3c3b414bdf96f02811ea7a72b33e334292a803b45576c7
 Pulled: localhost:5001/pushed/cert-manager:v1.21.3
-Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Digest: sha256:4c5ba7dce46d8472ec3c3b414bdf96f02811ea7a72b33e334292a803b45576c7
 Signed by: cert-manager Maintainers
 Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
 Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
 ```
 
 The provenance layer survived the push, and its `.prov` content is the same
-layer digest as in the upstream mirror. The chart hash the key signed is
-unchanged, so `helm pull --verify` passes against `pushed/` by tag. The
-manifest digest is the new one. A cosign signature for the upstream manifest
-digest does not cover it, but the Helm provenance route does. That is one run
-with one chart and one Helm version: repeat the layer check for your own
-charts.
+layer digest that the mirror listing further down this section shows. The
+chart hash the key signed is unchanged, so `helm pull --verify` passes against
+`pushed/` by tag. The manifest digest is the new one. A cosign signature for
+the upstream manifest digest does not cover it, but the Helm provenance route
+does. That is one run with one chart and one Helm version: repeat the layer
+check for your own charts.
 
 Now pin. The values file below holds the five image digests from the cosign
 loop in 1c. It is a values fragment, not a manifest, so it has no `kind:`
@@ -1202,8 +1202,8 @@ mkdir retag-pull && helm pull oci://localhost:5001/mirror/cert-manager --version
 <!-- gate: output -->
 ```text
 Pushed: localhost:5001/mirror/cert-manager:v1.21.3
-Digest: sha256:26be9cac09c43a29c48e3e0d80e435b19a7764b57bd5cdac52ddadd36ec57c72
-the tag now serves sha256:26be9cac09c43a29c48e3e0d80e435b19a7764b57bd5cdac52ddadd36ec57c72
+Digest: sha256:a093d5654b5a83ae3c1f6cc2980999617997c9e96333790cce790fde68651dde
+the tag now serves sha256:a093d5654b5a83ae3c1f6cc2980999617997c9e96333790cce790fde68651dde
 ```
 
 <!-- gate: output -->
@@ -1214,7 +1214,7 @@ images in a render from the digest: 0  point at registry.invalid
 
 <!-- gate: output -->
 ```text
-Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:9ec7b058f08917a3955ee3fb38aed025820685d6159880b8bb6fceabb1021801"
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:64df3bf2486846929744f4dad97939143617a1695c01f650461a91b981f340a0"
 ```
 
 The tag now serves a new digest. A render from the tag points all five images
