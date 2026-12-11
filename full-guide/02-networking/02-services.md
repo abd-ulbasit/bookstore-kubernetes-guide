@@ -622,11 +622,15 @@ forwards:
   under you.
 - **IPVS (deprecated since v1.35).** Uses the kernel's L4 load balancer (hash
   tables) and was once *the* answer to iptables scaling, but it never covered
-  every Service edge case. Upstream's plan (KEP-5495, and the Virtual IPs
-  page): kube-proxy warns in ipvs mode from v1.35, ipvs is disabled by default
-  from v1.40 (the `KubeProxyIPVS` feature gate turns it back on) and is
-  removed in v1.43. Kubernetes recommends nftables for clusters on v1.36 or
-  later with kernel 5.13 or later (nftables has been GA since v1.33).
+  every Service edge case. Upstream's plan ([KEP-5495][keps-5495], and the
+  [Virtual IPs page][virtual-ips]): kube-proxy warns in ipvs mode from v1.35,
+  ipvs is disabled by default from v1.40 (the `KubeProxyIPVS` feature gate
+  turns it back on) and is removed in v1.43. The
+  [Kubernetes blog post of 2026-11-16][ipvs-blog] recommends nftables for
+  clusters on v1.36 or later with kernel 5.13 or later (nftables has been GA
+  since v1.33). The same post says removal in v1.40. The docs page and the
+  KEP, which agree with each other, put removal at v1.43 and the default-off
+  change at v1.40, and this guide follows them.
 - **eBPF (CNI replacement).** Cilium (or Calico eBPF) **replaces kube-proxy
   entirely**: an eBPF program does the Service load-balancing/DNAT in the
   kernel fast path: best performance and integrates with policy/observability.
@@ -860,3 +864,7 @@ Checklist:
 - The Kubernetes project blog post of 2026-05-14 on the deprecation of
   `spec.externalIPs` in v1.36:
   <https://kubernetes.io/blog/2026/05/14/kubernetes-v1-36-deprecation-and-removal-of-service-externalips/>.
+
+[keps-5495]: https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/5495-deprecate-ipvs-mode-in-kube-proxy/README.md
+[virtual-ips]: https://kubernetes.io/docs/reference/networking/virtual-ips/
+[ipvs-blog]: https://kubernetes.io/blog/2026/11/16/ipvs-removal/
