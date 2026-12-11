@@ -160,8 +160,10 @@ control-plane outage is a quorum or maintenance fact about the back.**
 - **Controller-manager/scheduler HA is just a `Lease`.** They run on every
   control-plane node but only the **leader-elected** one acts (`--leader-elect`
   renews a `coordination.k8s.io/Lease`; on leader loss another acquires it
-  within the lease duration). This is *why* running them redundantly is safe:
-  exactly one is active, so no work is done twice. It is the same declarative
+  within the lease duration). Running them redundantly is safe because
+  normally one is active and because the API server rejects stale
+  `resourceVersion` writes. The Lease alone does not guarantee a single actor
+  (section 6). It is the same declarative
   model applied to the control plane's own coordination ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)).
 - **etcd trusts certificates, not network position.** Port 2379 listens on
@@ -871,10 +873,25 @@ kubectl -n kube-system get lease kube-scheduler kube-controller-manager
 kubectl -n kube-system get lease kube-scheduler -o jsonpath='{.spec.holderIdentity}{"\n"}'
 kubectl -n kube-system get lease kube-scheduler \
   -o jsonpath='{.spec.renewTime} (renews every {.spec.leaseDurationSeconds}s){"\n"}'
-# Only the HOLDER schedules. If that node dies, another scheduler acquires the
-# Lease within leaseDurationSeconds and takes over — no double-scheduling,
-# zero config beyond --leader-elect. THIS is why running 3 is safe.
+# Normally only the HOLDER schedules. If that node dies, another scheduler
+# acquires the Lease after leaseDurationSeconds and takes over, with no config
+# beyond --leader-elect. Two active holders are unlikely, not impossible: see
+# the note below the block for what keeps running 3 safe.
 ```
+
+A Lease makes two active holders unlikely. It does not rule them out. A holder
+that is paused for longer than `leaseDurationSeconds` (a garbage-collection
+pause, a frozen node, a partition) only finds out it lost the Lease when it
+next tries to renew, and it can act in that gap after another replica took
+over. The client-go `leaderelection` package says so in its package comment:
+"This implementation does not guarantee that only one client is acting as a
+leader (a.k.a. fencing)." What makes redundant controllers safe is the API
+server, not the Lease. An update that carries a stale `resourceVersion` is
+rejected with `409 Conflict` ([API
+concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)), and
+controllers that write level-triggered state converge when two of them act
+briefly. Work outside the API server (cloud calls, an external database) is
+not covered. It needs its own fencing token or a conditional write.
 
 The lab's single control-plane node holds both leases. The output is:
 
@@ -2218,8 +2235,10 @@ kind delete cluster --name bookstore-ha
   reconciled object.** `--leader-elect` makes controller-manager/scheduler
   contend for a `coordination.k8s.io/Lease`; the holder renews it within
   `leaseDurationSeconds`, and on holder death another acquires it after the
-  lease expires. So N replicas → exactly one active → no duplicated work, and
-  failover is automatic and bounded. It is the same level-triggered,
+  lease expires. So N replicas → normally one active, and failover is automatic
+  and bounded. The Lease does not fence a paused holder, so duplicated work is
+  made harmless by `resourceVersion` conflicts at the API server, not by the
+  Lease. It is the same level-triggered,
   declarative model as everything else ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)/[Part 11
   ch.02](02-operator-development.md)'s operator uses the *identical* mechanism):
@@ -2359,7 +2378,8 @@ Checklist:
 - [ ] **Odd** etcd (3 default / 5 large); **never even** (no tolerance gain);
       members spread across **failure domains** (no AZ holds the majority)
 - [ ] Apiservers **active-active behind an LB/VIP**; ctrl-mgr & scheduler
-      **`--leader-elect`** (redundant is safe: exactly one active)
+      **`--leader-elect`** (redundant is safe: one active, and stale
+      writes are rejected by `resourceVersion`)
 - [ ] etcd on **fast low-jitter SSD**; `--heartbeat-interval`/`--election-
       timeout` matched to inter-member RTT
 - [ ] **Auto-compaction on**, **defrag scheduled one-member-at-a-time off-peak,

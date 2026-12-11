@@ -99,7 +99,9 @@ are hypothesis-driven, blast-radius-bounded, postmortem-closed.**
   - **RTO actual** vs **RTO target** (how long until recovery?
     target is 30 minutes for v2).
   - **RPO actual** vs **RPO target** (how much data was lost?
-    target is < 5 minutes for v2 via CNPG sync replication).
+    target is < 5 minutes for v2; the CNPG replicas stream
+    asynchronously, so the drill measures it, see
+    [13.03](03-multi-region-active-active.md)).
   - **Human action time** (how long did the responders take? The
     point of monthly drills is to drive this number down.)
 - **Chaos game-day pattern.** Hypothesis → safety boundary →
@@ -511,9 +513,11 @@ simulation in `dr-drill-script.sh`. The five Chaos Mesh CRs:
    namespace). This disrupts what the *application* sees of remote
    regions; complements the cordon-based simulation in
    `dr-drill-script.sh` which disrupts what the *cluster* sees of its
-   own nodes. Tests the DR runbook + saga compensation.
+   own nodes. Tests the DR runbook; the saga compensation part waits for
+   a consumer the example does not have (ch.13.06).
 5. **HTTPChaos: payments-failure** (the webhook receiver answers 500 for
-   three minutes). Tests the saga compensation (ch.13.06).
+   three minutes). Meant to test the saga compensation (ch.13.06), which
+   needs a compensation consumer the example does not have.
 
 Each experiment has:
 - A hypothesis ("storefront stays up").
@@ -600,9 +604,13 @@ ships them.
   failure is injected; stops when the customer flow works again.
   Compare to RTO target (v2: 30 minutes).
 - **RPO actual** (data loss). How much data was committed in the
-  failing region that was lost in the failover? CNPG sync
-  replication keeps this < 5 minutes (often < 5 seconds);
-  measured by the timestamp of the last replicated transaction.
+  failing region that was lost in the failover? The v2 target is
+  < 5 minutes. The example CNPG Clusters stream asynchronously (none sets
+  `spec.postgresql.synchronous`), so nothing guarantees it: the drill
+  measures it by the timestamp of the last replicated transaction. Only
+  synchronous replication with `dataDurability: required` gives RPO zero,
+  and it pauses writes when the standbys are unavailable
+  ([CNPG replication](https://cloudnative-pg.io/docs/1.30/replication)).
 - **Human action time**. How long was the human in the loop?
   Each subsequent drill should reduce this: automation replaces
   manual steps. The point of the monthly cadence: drive this
