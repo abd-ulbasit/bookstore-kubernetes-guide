@@ -169,8 +169,9 @@ tree and operates it. It does not change the Kustomize tree: Argo CD consumes
 > Section 6a is a second recording, appended to the same transcript as
 > transcript steps 10a to 10l. The script
 > [`07-04-gpg.sh`](../examples/security-lab/labs/07-04-gpg.sh) ran on a
-> GitHub Actions runner ([run][gpg-run]), on a kind cluster with its own
-> Argo CD and Git server, and it exited 0 with all 13 of its checks passed.
+> lab host (a 4-core Linux laptop, with a local harness), on a kind cluster
+> with its own Argo CD and Git server, and it exited 0 with all 13 of its
+> checks passed.
 > It used Helm v3.22.1, where steps 1 to 11 used Helm v4.1.4. The Argo CD CLI
 > and UI key commands, and gitsign, were not run, and step 6a lists them as
 > cited, not run.
@@ -605,13 +606,13 @@ the next major version. This section teaches `signatureKeys` first, because
 it is the simpler form, and ends on its replacement, `sourceIntegrity`, which
 is the form to use.
 
-This part is a separate recording. It ran on a GitHub Actions runner, on a
-kind cluster (tier A), with its own Argo CD and its own Git server in
-namespaces named `p07-04-gpg-*`. It does not depend on steps 1 to 9, which
-ran on another host. The script is
-[`07-04-gpg.sh`](../examples/security-lab/labs/07-04-gpg.sh), the
-[run][gpg-run] is linked in the lab header above, and its steps are numbered
-10a to 10l in the [transcript](../examples/security-lab/evidence/07-04.txt).
+This part is a separate recording. It ran on the lab host, a 4-core Linux
+laptop, with a local harness, on a kind cluster (tier A), with its own Argo CD
+and its own Git server in namespaces named `p07-04-gpg-*`. It does not depend
+on steps 1 to 9, which ran on another host. The script is
+[`07-04-gpg.sh`](../examples/security-lab/labs/07-04-gpg.sh), and its steps
+are numbered 10a to 10l in the
+[transcript](../examples/security-lab/evidence/07-04.txt).
 In this chapter, a number with a letter, such as 10h, is always a transcript
 step. A plain number is a section.
 Run the script only against a kind cluster you own. It refuses any other
@@ -685,8 +686,8 @@ exit=0
 # ...
 exit=0
 # ...
-8337F2D2C517A4AD p07-04 lab signer
-1415247740A7C2C3 p07-04 lab other
+8CBB0198A93A044B p07-04 lab signer
+8F7E3F9C0416A17A p07-04 lab other
 ```
 
 Now the history. The first commit is signed by the signer. The second is not
@@ -733,17 +734,17 @@ SSH signature is valid. Argo CD has no way to check it, as transcript step
 <!-- gate: output -->
 
 ```text
-8369e16 G release v4, signed by the other key
 error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification
-5eb1d7c N release v3, signed with an SSH key
-2329a5c N release v2, unsigned
-362f515 G release v1, signed by the trusted key
+b6f3f62 G release v4, signed by the other key
+d8dca08 N release v3, signed with an SSH key
+480862a N release v2, unsigned
+e9bff21 G release v1, signed by the trusted key
 ```
 
 <!-- gate: output -->
 
 ```text
-git itself reads the SSH signature on 5eb1d7c: G
+git itself reads the SSH signature on d8dca08: G
 ```
 
 #### Serve the repository from a Pod, and install Argo CD
@@ -945,11 +946,11 @@ p07-04-gpg-argocd   Active   0s    restricted
 p07-04-gpg-git      Active   0s    restricted
 p07-04-gpg-app      Active   0s    restricted
 # ...
-362f515 release v1, signed by the trusted key
+e9bff21 release v1, signed by the trusted key
 # ...
 NAME                POD-SELECTOR   AGE
-allow-repo-server   app=gitd       5s
-default-deny        <none>         5s
+allow-repo-server   app=gitd       3m15s
+default-deny        <none>         3m15s
 ```
 
 Now Argo CD. The values file pins both images by digest, turns on the
@@ -1024,8 +1025,8 @@ Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 ```
 
 The `grep` line stops the step before the install if the digest differs.
-The lab script compares the digest after the install, as the recorded run
-did, so the output above is the same either way.
+The lab script does the same: it pulls, compares the digest, exits with
+status 2 if it differs, and only then installs from the pulled file.
 
 Two images run in the install, both pinned by digest, and the
 default-deny setting creates five NetworkPolicies in the Argo namespace:
@@ -1083,8 +1084,8 @@ kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- gi
 <!-- gate: output -->
 
 ```text
-362f515 HEAD
-362f515 refs/heads/main
+e9bff21 HEAD
+e9bff21 refs/heads/main
 ```
 
 The probe is a Pod with the same baseline:
@@ -1187,8 +1188,8 @@ configmap/argocd-gpg-keys-cm patched
 
 The docs say a key "may take a while" to propagate. The lab polls the
 repo-server's keyring, which is at `/app/config/gpg/keys`, until it holds
-both keys. In the recorded run the step took about 50 seconds (the
-elapsed counter went from 45 s to 94 s across it). The listing reads the
+both keys. In the recorded run the step took about 36 seconds (the
+elapsed counter went from 280 s to 316 s across it). The listing reads the
 keyring in the repo-server Pod:
 
 ```sh
@@ -1198,10 +1199,10 @@ kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- sh
 <!-- gate: output -->
 
 ```text
-pub   rsa3072/1415247740A7C2C3 2026-12-11 [SC]
-uid                 [ultimate] p07-04 lab other
-pub   rsa3072/8337F2D2C517A4AD 2026-12-11 [SC]
+pub   rsa3072/8CBB0198A93A044B 2026-12-11 [SC]
 uid                 [ultimate] p07-04 lab signer
+pub   rsa3072/8F7E3F9C0416A17A 2026-12-11 [SC]
+uid                 [ultimate] p07-04 lab other
 ```
 
 The same two steps from the Argo CD CLI are shown below. They were not run
@@ -1313,7 +1314,7 @@ show
 appproject.argoproj.io/p07-04-gpg created
 application.argoproj.io/release created
 # ...
-[{"keyID":"8337F2D2C517A4AD"}]
+[{"keyID":"8CBB0198A93A044B"}]
 ```
 
 The first `show` has no sync yet: the Application is `OutOfSync` and
@@ -1324,12 +1325,12 @@ key, found no problem, and rendered it:
 <!-- gate: output -->
 
 ```text
-{"sync":"OutOfSync","health":"Missing","revision":"362f515","conditions":[]}
+{"sync":"OutOfSync","health":"Missing","revision":"e9bff21","conditions":[]}
 ConfigMap release version: none
 # ...
 {"phase":"Succeeded","message":"successfully synced (all tasks run)"}
 # ...
-{"sync":"Synced","health":"Healthy","revision":"362f515","conditions":[]}
+{"sync":"Synced","health":"Healthy","revision":"e9bff21","conditions":[]}
 ConfigMap release version: v1
 ```
 
@@ -1355,9 +1356,9 @@ reports `unsigned` with an empty key ID:
 <!-- gate: output -->
 
 ```text
-{"sync":"OutOfSync","health":"Healthy","revision":"2329a5c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"480862a","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 480862a2b80dd7c5eea1daa59144230058ea58a8 by 'lab <lab>': unsigned (key_id=)"}]}
 # ...
-{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 480862a2b80dd7c5eea1daa59144230058ea58a8 by 'lab <lab>': unsigned (key_id=)"}
 # ...
 ConfigMap release version: v1
 ```
@@ -1372,9 +1373,9 @@ policy on, because every commit they push is refused:
 <!-- gate: output -->
 
 ```text
-{"sync":"OutOfSync","health":"Healthy","revision":"5eb1d7c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"d8dca08","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision d8dca080809d945a8561c426d8f5345e29069f63 by 'lab <lab>': unsigned (key_id=)"}]}
 # ...
-{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)"}
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision d8dca080809d945a8561c426d8f5345e29069f63 by 'lab <lab>': unsigned (key_id=)"}
 # ...
 ConfigMap release version: v1
 ```
@@ -1386,9 +1387,9 @@ not list it. Argo CD reports a different reason and names the key:
 <!-- gate: output -->
 
 ```text
-{"sync":"OutOfSync","health":"Healthy","revision":"8369e16","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"b6f3f62","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision b6f3f621b213d0384539fc09cbfd212ad9252c0a by 'lab <lab>': signed with unallowed key (key_id=8F7E3F9C0416A17A)"}]}
 # ...
-{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)"}
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision b6f3f621b213d0384539fc09cbfd212ad9252c0a by 'lab <lab>': signed with unallowed key (key_id=8F7E3F9C0416A17A)"}
 # ...
 ConfigMap release version: v1
 ```
@@ -1421,12 +1422,12 @@ show
 <!-- gate: output -->
 
 ```text
-{"sync":"OutOfSync","health":"Healthy","revision":"e5ee6e9","conditions":[]}
+{"sync":"OutOfSync","health":"Healthy","revision":"cd11345","conditions":[]}
 ConfigMap release version: v1
 # ...
 {"phase":"Succeeded","message":"successfully synced (all tasks run)"}
 # ...
-{"sync":"Synced","health":"Healthy","revision":"e5ee6e9","conditions":[]}
+{"sync":"Synced","health":"Healthy","revision":"cd11345","conditions":[]}
 ConfigMap release version: v5
 ```
 
@@ -1440,12 +1441,12 @@ git -C repo log --format='%h %G? %s'
 <!-- gate: output -->
 
 ```text
-e5ee6e9 G release v5, signed by the trusted key
-8369e16 G release v4, signed by the other key
+cd11345 G release v5, signed by the trusted key
 error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification
-5eb1d7c N release v3, signed with an SSH key
-2329a5c N release v2, unsigned
-362f515 G release v1, signed by the trusted key
+b6f3f62 G release v4, signed by the other key
+d8dca08 N release v3, signed with an SSH key
+480862a N release v2, unsigned
+e9bff21 G release v1, signed by the trusted key
 ```
 
 This is what `signatureKeys` does, and the docs say the legacy form is all
@@ -1500,10 +1501,10 @@ most 10 problem commits, so a long bad history does not list in full:
 <!-- gate: output -->
 
 ```text
-{"sync":"OutOfSync","health":"Healthy","revision":"3d4cdbc","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)\nGIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+{"sync":"OutOfSync","health":"Healthy","revision":"cd31a58","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision b6f3f621b213d0384539fc09cbfd212ad9252c0a by 'lab <lab>': signed with unallowed key (key_id=8F7E3F9C0416A17A)\nGIT/GPG: Failed verifying revision d8dca080809d945a8561c426d8f5345e29069f63 by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 480862a2b80dd7c5eea1daa59144230058ea58a8 by 'lab <lab>': unsigned (key_id=)"}]}
 ConfigMap release version: v5
 # ...
-{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)\nGIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision b6f3f621b213d0384539fc09cbfd212ad9252c0a by 'lab <lab>': signed with unallowed key (key_id=8F7E3F9C0416A17A)\nGIT/GPG: Failed verifying revision d8dca080809d945a8561c426d8f5345e29069f63 by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 480862a2b80dd7c5eea1daa59144230058ea58a8 by 'lab <lab>': unsigned (key_id=)"}
 # ...
 ConfigMap release version: v5
 ```
@@ -1692,7 +1693,7 @@ on its own objects only, and then the deletes finished.
   the key ID with the policy ([`client.go`][git-client]). A refused revision
   is not applied, and the refusal lands on the Application as a
   `ComparisonError` condition that names the commit and the reason. A key
-  patched into the ConfigMap reached the keyring about 50 seconds later in
+  patched into the ConfigMap reached the keyring about 36 seconds later in
   transcript step 10e, and the docs say it may take a while.
 
 ## Production notes
@@ -1900,4 +1901,3 @@ Checklist:
 [cli-gpg-add]: https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_gpg_add/
 [cli-proj-sig]: https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_add-signature-key/
 [comparison-error]: https://github.com/argoproj/argo-cd/blob/v3.5.6/pkg/apis/application/v1alpha1/types.go
-[gpg-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716104301

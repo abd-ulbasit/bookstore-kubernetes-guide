@@ -8,8 +8,9 @@
 # installs Argo CD and removes its definitions at the end). Needs git, gpg,
 # ssh-keygen, jq, helm and kubectl on a linux host. No cloud account and no
 # credential is used. Nothing is downloaded as a binary: the chart comes from
-# its OCI registry by version and the script compares the digest Helm reports
-# with the one pinned below, and the images are pinned by digest.
+# its OCI registry by version, the script compares the digest Helm reports
+# with the one pinned below before it installs, and the images are pinned by
+# digest.
 #
 # What it shows, in this order:
 #   10a  two throwaway GnuPG keys and one SSH key, and a Git history that mixes
@@ -337,6 +338,8 @@ publish() {
   tar -C srv -cf - bookstore.git |
     kubectl -n $NS_GIT exec -i deploy/gitd -- sh -c 'rm -rf /srv/git/bookstore.git && tar -xf - -C /srv/git'
 }
+# From here the script owns the namespaces, so an interrupt cleans them up.
+crds_ours=1
 run <<'CMD'
 kubectl apply -f namespaces.yaml
 kubectl get ns p07-04-gpg-argocd p07-04-gpg-git p07-04-gpg-app -L pod-security.kubernetes.io/enforce
@@ -395,15 +398,22 @@ redisSecretInit:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}
 EOF
-crds_ours=1
 run <<'CMD'
 helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGO_CHART" -d charts 2>&1 | tee pull.out | tail -2
+CMD
+# The digest is compared before anything is installed from the pulled file.
+if grep -q "Digest: $ARGO_CHART_DIGEST" "$work/pull.out"; then
+  echo ok > "$work/.digest-ok"
+else
+  echo "refusing to install: the pulled chart digest is not the pinned $ARGO_CHART_DIGEST" >&2
+  exit 2
+fi
+run <<'CMD'
 helm install argocd charts/argo-cd-10.11.6.tgz -n p07-04-gpg-argocd -f argo-values.yaml --wait --timeout 8m | head -3
 kubectl -n p07-04-gpg-argocd get pods
 kubectl -n p07-04-gpg-argocd get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | sort -u
 kubectl -n p07-04-gpg-argocd get networkpolicy -o name
 CMD
-grep -q "Digest: $ARGO_CHART_DIGEST" "$work/pull.out" && echo ok > "$work/.digest-ok"
 check 'the chart digest is the pinned one, and the repo-server and controller are Ready' '[ -e "$work/.digest-ok" ] && kubectl -n $NS_ARGO get pods --no-headers | grep -q "argocd-repo-server.*1/1 *Running" && kubectl -n $NS_ARGO get pods --no-headers | grep -q "argocd-application-controller.*1/1 *Running"'
 run <<'CMD'
 baseline_table p07-04-gpg-argocd
