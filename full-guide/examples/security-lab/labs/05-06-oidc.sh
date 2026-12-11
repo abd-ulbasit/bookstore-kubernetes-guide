@@ -88,6 +88,10 @@ fail() { echo "FAILED: $*"; note "FAILED: $*"; diag; exit 1; }
 for t in kind kubectl docker jq openssl curl; do
   command -v "$t" >/dev/null 2>&1 || { echo "needs $t on PATH" >&2; exit 2; }
 done
+# The cluster config uses a kubeadm v1beta4 patch, which an older kind rejects
+# late, after the node image is pulled. Stop first, with a clear message.
+kind version 2>/dev/null | grep -q '^kind v0\.33\.0\b' || {
+  echo "needs kind v0.33.0, found: $(kind version 2>&1 | head -1)" >&2; exit 2; }
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   echo "refusing to run: a kind cluster named $CLUSTER exists, and this lab deletes it" >&2; exit 2
 fi
