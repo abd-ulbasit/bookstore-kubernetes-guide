@@ -178,6 +178,95 @@ in the incident loop longer than necessary (high customer impact).
 | Routing keys or other credentials typed into the response stay in shell history or chat | Deliver them as an ExternalSecret from Vault, and rotate on exposure | [15.05](./05-production-secrets-vault-eso.md), [11.05](../11-advanced-production-patterns/05-secrets-at-scale.md) |
 | Emergency access granted during the incident and never taken back | AWS: a one-hour breakglass role behind a Vault login with MFA, found by the 24-hour CloudTrail review. This guide ships no alert on use. Kubernetes: a time-limited grant is not built | [15.09](./09-hotfix-workflow-and-breakglass.md) |
 
+## Security incidents
+
+A security incident looks like a reliability incident on the dashboard:
+something is down, slow or costing too much. The four phases still apply,
+but four things change, and each one goes wrong if the on-call follows the
+reliability playbook by reflex. [NIST SP 800-61 Revision 3][nist] (final,
+April 2025, superseding Revision 2) is written as a community profile of
+CSF 2.0, so its incident advice sits inside the wider CSF 2.0 work.
+
+### How a security incident differs
+
+- **Preserve evidence before the restore.** A rollback or a Pod delete is
+  the fastest fix for an outage and also the fastest way to lose evidence.
+  Copy what can still be read first: the API audit records, the Pod spec,
+  the image digest, the container logs and the NetworkPolicy state.
+  Kubernetes writes an audit event for each request at each stage, and keeps
+  old log files only up to the `maxage` and `maxbackup` limits [k8s-audit].
+  Copy the records off the cluster before any cleanup job runs.
+
+- **Name who is told, and who tells them.** A reliability incident goes to the
+  IC and the status page. A security incident also needs a named owner for
+  legal and privacy from triage on. The IC decides who outside the team hears
+  and when. Keep secret values out of the incident channel and the ticket.
+  Neither is an evidence store, and a pasted token is a second leak.
+
+- **Start the legal clocks at awareness.** Some duties run from the moment the
+  team becomes aware, not from the fix. Under GDPR Article 33 the controller
+  must notify the supervisory authority of a personal data breach "not later
+  than 72 hours after having become aware of it", unless the breach is
+  unlikely to risk people's rights and freedoms. A processor must tell the
+  controller "without undue delay" [gdpr-33]. Which regime applies is a legal
+  question for the organization. Record the time of first awareness at triage,
+  and keep it with the incident record.
+
+- **Rotate before the all-clear.** Revoke and replace every credential the
+  attacker could have read. A restore that keeps the old token leaves the
+  attacker's copy working, and a restored service looks healthy while it is
+  still open. The leak order is in [18.10][p-18-10]: revoke at the source,
+  measure the blast radius, rotate, then decide on any history rewrite. For a
+  Pod, section 7 isolates the suspect, brings up a replacement from a
+  known-good digest, rotates, then deletes.
+
+### The common types on a Kubernetes platform
+
+Five types cover most platform cases.
+
+- **Leaked credential.** A kubeconfig, a ServiceAccount token, a cloud access
+  key or a registry token shows up in a repository, an image layer, a log or
+  a chat. MITRE describes adversaries who "obtain and abuse credentials of
+  existing accounts as a means of gaining Initial Access, Persistence,
+  Privilege Escalation, or Defense Evasion" [t1078]. Work the
+  [leak runbook in 18.10][p-18-10-runbook], and drill it as described in
+  [18.12][p-18-12].
+
+- **Compromised image or dependency.** Code in a base image, a library or a
+  build step was not written by the team. The NVD record for CVE-2024-3094
+  says malicious code "was discovered in the upstream tarballs of xz, starting
+  with version 5.6.0", scores it 10.0, and notes that the modified liblzma can
+  affect any software linked against it [nvd-3094]. The first question is
+  which image digests carry the library, not which tags are running.
+
+- **Exposed workload or dashboard.** A service or an admin UI is reachable from
+  outside the cluster when it was meant for the team. The Kubernetes Dashboard
+  page calls the project "deprecated and unmaintained", and its sample user
+  "will have administrative privileges" [k8s-dashboard]. An exposed admin UI
+  is a credential incident too, because a login to it is a cluster login.
+
+- **Cryptomining.** MITRE defines resource hijacking as adversaries using "the
+  resources of co-opted systems to complete resource-intensive tasks", and
+  mining is one example [t1496]. It usually appears first as CPU or cost on a
+  workload nobody changed, so it arrives as a reliability or cost page. Treat
+  it as a security incident once a miner process or a pool connection is
+  confirmed. The drill in [18.12][p-18-12] runs both as atomic actions against
+  Falco.
+
+- **Insider misuse.** Someone with valid access uses it for a purpose they were
+  not granted: reading Secrets, exec into a production Pod, or deleting audit
+  records. MITRE's valid-account technique includes inactive accounts, such as
+  those of former employees [t1078]. Periodic review of who can read Secrets
+  and exec, with audit records kept off-cluster, is one control that can find
+  this ([05.08](../05-security/08-audit-detection-and-incident-response.md)).
+  The AWS breakglass role in [15.09](./09-hotfix-workflow-and-breakglass.md)
+  is found by the 24-hour CloudTrail review, and this guide ships no alert on
+  its use.
+
+> **In production:** Write the security branch of the runbook before the first
+> incident. An on-call who must decide on legal duties at 3 a.m. with no list
+> will restore first and ask questions later.
+
 ## Diagrams
 
 ### Diagram A — the four phases end-to-end (Mermaid)
@@ -1060,3 +1149,14 @@ does not put a number on the difference. For the *alert definition*: the chapter
 - **Beyer et al., *Site Reliability Workbook* ch.9 — Incident
   Response**; the SRE-Workbook update to the SRE-Book chapter,
   with practical implementation notes.
+
+[nist]: https://csrc.nist.gov/pubs/sp/800/61/r3/final
+[k8s-audit]: https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/
+[gdpr-33]: https://gdpr-info.eu/art-33-gdpr/
+[t1078]: https://attack.mitre.org/techniques/T1078/
+[t1496]: https://attack.mitre.org/techniques/T1496/
+[nvd-3094]: https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2024-3094
+[k8s-dashboard]: https://kubernetes.io/docs/tasks/access-application-cluster/web-ui-dashboard/
+[p-18-10]: ../18-devsecops-practice/10-secrets-practice-and-leak-response.md
+[p-18-10-runbook]: ../18-devsecops-practice/10-secrets-practice-and-leak-response.md#runbook-checklist
+[p-18-12]: ../18-devsecops-practice/12-detection-engineering-and-response-drills.md
