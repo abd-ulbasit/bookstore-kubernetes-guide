@@ -435,23 +435,23 @@ $ helm template bookstore examples/bookstore/helm/bookstore -n bookstore -f exam
 # Step 2d to 2n, recorded later by running
 # examples/security-lab/labs/07-01-verify.sh on the lab host with the local
 # harness (a 4-core laptop on the LAN, not a GitHub Actions runner; Ubuntu
-# 26.04.1 LTS, kernel 7.0.0-38-generic, about 7 GiB of memory, Docker 29.8.2).
-# The recording replaces the earlier runner recording of these steps. It ran
-# from commit 5a44729e3f51bad977a256f5ba71639d78a611d2 with the lab-script
-# changes of this branch applied (the worktree was uncommitted). No cluster is
-# involved: the script never calls kubectl, and the chapter's own cluster is
-# not used. Tools: Helm v3.22.1 (the chapter's pin), cosign v3.1.4, trivy
-# 0.76.1, yq v4.54.3 and oras 1.4.0, each downloaded at its pinned release and
-# accepted only if its SHA-256 equals both the pin and the release's published
+# 26.04.1 LTS, kernel 7.0.0-38-generic, about 7 GiB of memory, Docker
+# 29.8.2). The recording replaces the earlier runner recording of these
+# steps. It ran from commit 315b9019e80af02c1edc5f805edc5acf5c42de59, the
+# committed script, with a clean worktree. No cluster is involved: the
+# script never calls kubectl, and the chapter's own cluster is not used.
+# Tools: Helm v3.22.1 (the chapter's pin), cosign v3.1.4, trivy 0.76.1, yq
+# v4.54.3 and oras 1.4.0, each downloaded at its pinned release and accepted
+# only if its SHA-256 equals both the pin and the release's published
 # checksum, plus one registry:3 container pinned by digest and bound to
 # 127.0.0.1:5001. Everything else is a chart and its images from quay.io and
-# ghcr.io, read over the network on 2026-12-12. The signer's e-mail address in
-# Helm's "Signed by" line is cut by the sed shown in each command. The digest
-# that `helm push` reports, the digest of the retagged chart and the hash of
-# the repacked chart change on every run. A step that starts with a
-# "# deliberate action" line shows a failure on purpose. The script refuses to
-# start if something already answers on localhost:5001, which this run did
-# not. The script exited 0.
+# ghcr.io, read over the network on 2026-12-12. The signer's e-mail address
+# in Helm's "Signed by" line is cut by the sed shown in each command. The
+# digest that `helm push` reports, the digest of the retagged chart and the
+# hash of the repacked chart change on every run. A step that starts with a
+# "# deliberate action" line shows a failure on purpose. The script refuses
+# to start if something already answers on localhost:5001, which this run
+# did not. The script exited 0.
 ## step 2d: the tools, by pinned release and published SHA-256
 sha256 ok: cosign  424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
 sha256 ok: trivy.tgz  c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
@@ -539,7 +539,7 @@ helm package tamper/src/cert-manager -d tamper/out | sed 's#saved it to: .*/#sav
 cp cm/cert-manager-$CM_VERSION.tgz.prov tamper/out/
 helm verify --keyring cm.gpg tamper/out/cert-manager-$CM_VERSION.tgz
 Successfully packaged chart and saved it to: <tmp>/cert-manager-v1.21.3.tgz
-Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:9ec7b058f08917a3955ee3fb38aed025820685d6159880b8bb6fceabb1021801"
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:64df3bf2486846929744f4dad97939143617a1695c01f650461a91b981f340a0"
 
 ## step 2h: the cosign signatures on the chart and on the five images it names
 $ V="cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --key cm.pem"
@@ -678,16 +678,16 @@ Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4e
 # the other way to mirror: helm push builds a new manifest, so its digest is not upstream's
 $ helm push --plain-http cm/cert-manager-$CM_VERSION.tgz oci://$REG_ADDR/pushed
 Pushed: localhost:5001/pushed/cert-manager:v1.21.3
-Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Digest: sha256:4c5ba7dce46d8472ec3c3b414bdf96f02811ea7a72b33e334292a803b45576c7
 
 $ oras manifest fetch --plain-http $REG_ADDR/pushed/cert-manager:$CM_VERSION | jq -r '.layers[] | .mediaType + " " + .digest'
 mkdir pushed-pull && helm pull oci://$REG_ADDR/pushed/cert-manager --version $CM_VERSION --plain-http --verify --keyring cm.gpg -d pushed-pull 2>&1 | sed 's/ <[^>]*>//'
 application/vnd.cncf.helm.chart.provenance.v1.prov sha256:92c767331c38926678a4951a9444da3f04c8e4845aa74504072846ba1984e89c
 application/vnd.cncf.helm.chart.content.v1.tar+gzip sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
 Pulled: localhost:5001/pushed/cert-manager:v1.21.3
-Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Digest: sha256:4c5ba7dce46d8472ec3c3b414bdf96f02811ea7a72b33e334292a803b45576c7
 Pulled: localhost:5001/pushed/cert-manager:v1.21.3
-Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Digest: sha256:4c5ba7dce46d8472ec3c3b414bdf96f02811ea7a72b33e334292a803b45576c7
 Signed by: cert-manager Maintainers
 Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
 Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
@@ -745,8 +745,8 @@ application/vnd.cncf.helm.chart.content.v1.tar+gzip sha256:9ec67938b2981d8b333af
 $ helm push --plain-http tamper/out/cert-manager-$CM_VERSION.tgz oci://$REG_ADDR/mirror
 echo "the tag now serves $(oras resolve --plain-http $REG_ADDR/mirror/cert-manager:$CM_VERSION)"
 Pushed: localhost:5001/mirror/cert-manager:v1.21.3
-Digest: sha256:26be9cac09c43a29c48e3e0d80e435b19a7764b57bd5cdac52ddadd36ec57c72
-the tag now serves sha256:26be9cac09c43a29c48e3e0d80e435b19a7764b57bd5cdac52ddadd36ec57c72
+Digest: sha256:a093d5654b5a83ae3c1f6cc2980999617997c9e96333790cce790fde68651dde
+the tag now serves sha256:a093d5654b5a83ae3c1f6cc2980999617997c9e96333790cce790fde68651dde
 
 $ echo "images in a render from the tag:    $(helm template cert-manager oci://$REG_ADDR/mirror/cert-manager --version $CM_VERSION --plain-http -n $NS --set crds.enabled=true 2>/dev/null | grep -c 'registry.invalid')  point at registry.invalid"
 echo "images in a render from the digest: $(helm template cert-manager oci://$REG_ADDR/mirror/cert-manager@$CM_DIGEST --plain-http -n $NS --set crds.enabled=true 2>/dev/null | grep -c 'registry.invalid')  point at registry.invalid"
@@ -754,7 +754,7 @@ images in a render from the tag:    5  point at registry.invalid
 images in a render from the digest: 0  point at registry.invalid
 
 $ mkdir retag-pull && helm pull oci://$REG_ADDR/mirror/cert-manager --version $CM_VERSION --plain-http --verify --keyring cm.gpg -d retag-pull 2>&1 | grep '^Error'
-Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:9ec7b058f08917a3955ee3fb38aed025820685d6159880b8bb6fceabb1021801"
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:64df3bf2486846929744f4dad97939143617a1695c01f650461a91b981f340a0"
 
 ## step 2n: clean up
 $ docker rm -f p07-01-registry
