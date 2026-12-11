@@ -1,22 +1,26 @@
-# Step 8a to 8k, recorded later by running examples/security-lab/labs/15-09-breakglass.sh
-# on a GitHub Actions runner through the workflow lab-on-runner.yml (generic
-# job). Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48711600316
-# (attempt 1), commit 902c0f70b117208e266d9fc2a0f3b2bfafe5d440. This is run 2 of
-# 2; run 1 failed one check, because the token was still accepted shortly
-# after its exp (the API server allows one minute), and the script now
-# probes the token twice (see step 8h).
-# Tier A: the script built its own kind cluster, p15-09-audit, with one node
-# (Kubernetes v1.37.0, node image pinned by digest in the script) whose API
-# server writes an audit log under the policy in
-# examples/security-lab/audit/audit-policy.yaml. kind v0.33.0, kubectl v1.37.2,
-# on Ubuntu 26.04.1 LTS, kernel 7.0.0, 4 vCPU, about 16 GiB, Docker 29.4.2.
-# The cluster the runner builds before the script starts was not used. No tool
-# was downloaded; jq and openssl came with the runner image. The script exited
-# 0 (13 checks passed, 0 failed). The chapter's own steps 0 to 8 are not in
-# this file: they are illustrative. Paths of the runner's checkout and
-# temporary directory would be written as <repo> and <tmp>; none appear here.
-# Two numbers vary between runs: the Pod names (their hash suffixes) and the
-# seconds in the "expired N seconds ago" lines.
+# Runner recording for 15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716081298 (attempt 1)
+# Commit: 9a62f27d12291e2e8529f514c3490182083cf0c4
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/15-09-breakglass.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+# Steps 8a to 8k. This is run 3. Run 1 failed one check: the token was still
+# accepted shortly after its exp, because the API server allows one minute of
+# leeway, and the script now probes the token twice (see step 8h). Run 2
+# passed. Run 3 added a default-deny NetworkPolicy to the target in step 8a
+# and a GNU date check at the start, and passed again with the same 13
+# checks. The chapter's own steps 0 to 8 are not in this file: they are
+# illustrative. Two numbers vary between runs: the Pod names (their hash
+# suffixes) and the seconds in the "expired N seconds ago" lines.
 ## step 8a: a kind cluster whose API server writes an audit log, and one workload
 $ kubectl config current-context
 kind-p15-09-audit
@@ -32,6 +36,7 @@ kubectl -n "$NS" rollout status deploy/search --timeout=180s
 namespace/p15-09-app created
 serviceaccount/search created
 deployment.apps/search created
+networkpolicy.networking.k8s.io/default-deny created
 Waiting for deployment "search" rollout to finish: 0 of 1 updated replicas are available...
 deployment "search" successfully rolled out
 
@@ -78,7 +83,7 @@ kubectl --kubeconfig "$SA_KC" rollout restart deploy/search
 kubectl --kubeconfig "$SA_KC" rollout status deploy/search --timeout=180s
 kubectl --kubeconfig "$SA_KC" logs deploy/search --tail=1
 NAME                      READY   STATUS    RESTARTS   AGE
-search-6c79f47468-xr7rw   1/1     Running   0          2s
+search-6c79f47468-r7j5g   1/1     Running   0          2s
 deployment.apps/search scaled
 deployment.apps/search restarted
 Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
@@ -88,7 +93,7 @@ Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have 
 Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
 deployment "search" successfully rolled out
-Found 4 pods, using pod/search-6c79f47468-xr7rw
+Found 4 pods, using pod/search-6c79f47468-r7j5g
 search up
 
 ## what the Role does not allow (each is a deliberate attempt)
@@ -96,7 +101,7 @@ $ kubectl --kubeconfig "$SA_KC" get secrets
 kubectl --kubeconfig "$SA_KC" exec deploy/search -- id
 kubectl --kubeconfig "$SA_KC" -n kube-system get pods
 Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
-error: unable to upgrade connection: pods "search-9f47c9d6f-5wn9k" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
+error: unable to upgrade connection: pods "search-7bbf79669f-9wc2t" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
 Error from server (Forbidden): pods is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "pods" in API group "" in the namespace "kube-system"
 
 $ kubectl --kubeconfig "$SA_KC" create clusterrolebinding bg-escalate --clusterrole=cluster-admin --serviceaccount="$NS:breakglass"
@@ -137,10 +142,10 @@ kubectl --kubeconfig "$CERT_KC" scale deploy/search --replicas=1
 kubectl --kubeconfig "$CERT_KC" get secrets
 rolebinding.rbac.authorization.k8s.io/breakglass-group created
 NAME                      READY   STATUS        RESTARTS   AGE
-search-6c79f47468-9n7xm   1/1     Terminating   0          3s
-search-6c79f47468-xr7rw   1/1     Terminating   0          5s
-search-9f47c9d6f-5wn9k    1/1     Running       0          3s
-search-9f47c9d6f-vp7qv    1/1     Running       0          2s
+search-6c79f47468-8h758   1/1     Terminating   0          2s
+search-6c79f47468-r7j5g   1/1     Terminating   0          4s
+search-7bbf79669f-9wc2t   1/1     Running       0          1s
+search-7bbf79669f-x5mlb   1/1     Running       0          1s
 deployment.apps/search scaled
 Error from server (Forbidden): secrets is forbidden: User "p15-09-alice" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
 
@@ -162,12 +167,12 @@ get deployments search 200 allow
 watch deployments search 200 allow
 get deployments search 200 allow
 list pods - 200 allow
-get pods/log search-6c79f47468-xr7rw 200 allow
+get pods/log search-6c79f47468-r7j5g 200 allow
 list secrets - 403 forbid
 get deployments search 200 allow
 list pods - 200 allow
-get pods/exec search-9f47c9d6f-5wn9k 403 forbid
-create pods/exec search-9f47c9d6f-5wn9k 403 forbid
+get pods/exec search-7bbf79669f-9wc2t 403 forbid
+create pods/exec search-7bbf79669f-9wc2t 403 forbid
 list pods - 403 forbid
 create clusterrolebindings - 403 forbid
 create selfsubjectaccessreviews - 201 allow
@@ -217,10 +222,10 @@ Error from server (Forbidden): pods is forbidden: User "p15-09-alice" cannot lis
 no
 Certificate will not expire
 NAME                      READY   STATUS        RESTARTS   AGE
-search-6c79f47468-9n7xm   1/1     Terminating   0          4s
-search-6c79f47468-xr7rw   1/1     Terminating   0          6s
-search-9f47c9d6f-5wn9k    1/1     Terminating   0          4s
-search-9f47c9d6f-vp7qv    1/1     Running       0          3s
+search-6c79f47468-8h758   1/1     Terminating   0          3s
+search-6c79f47468-r7j5g   1/1     Terminating   0          5s
+search-7bbf79669f-9wc2t   1/1     Running       0          2s
+search-7bbf79669f-x5mlb   1/1     Terminating   0          2s
 
 check ok: with its binding gone the live certificate is refused
 check ok: the token, whose binding is intact, still works
@@ -261,9 +266,9 @@ $ jq -r 'select(.responseStatus.code == 401) | "401 " + .verb + " " + (.requestU
 $ jq -r 'select(.responseStatus.code == 403 and (.user.username == "p15-09-alice" or .user.username == "system:serviceaccount:p15-09-app:breakglass")) | .user.username + " " + .verb + " " + (.requestURI | split("?")[0]) + " " + .annotations["authorization.k8s.io/decision"]' "$WORK/audit.log" | sort | uniq -c
       2 p15-09-alice list /api/v1/namespaces/p15-09-app/pods forbid
       1 p15-09-alice list /api/v1/namespaces/p15-09-app/secrets forbid
-      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-7bbf79669f-9wc2t/exec forbid
       1 system:serviceaccount:p15-09-app:breakglass create /apis/rbac.authorization.k8s.io/v1/clusterrolebindings forbid
-      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-7bbf79669f-9wc2t/exec forbid
       1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/kube-system/pods forbid
       1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/p15-09-app/secrets forbid
 

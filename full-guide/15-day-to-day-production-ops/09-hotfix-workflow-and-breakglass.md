@@ -25,14 +25,18 @@ and the recording is
 [`evidence/15-09.txt`](../examples/security-lab/evidence/15-09.txt). It ran on
 a GitHub Actions runner (4 vCPU) with kind v0.33.0 and kubectl v1.37.2, in
 about 14 minutes: [run
-48711600316](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48711600316).
-The script refuses to start if the cluster `p15-09-audit` or a `p15-09-*`
-namespace already exists, because its cleanup deletes both. It waits ten
-minutes for the credentials to expire, because ten minutes is the shortest
-lifetime the API allows. Run 1 failed one check: the token was still accepted
-shortly after its `exp`, because the API server allows one minute of leeway.
-The script was changed to probe the token twice, and the recording is run 2,
-with 13 checks passed and 0 failed.
+48716081298](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716081298).
+The script needs docker, kind, kubectl, jq, openssl and GNU `date`. It stops
+at the start if `date -d` does not work, as on macOS, where you install
+coreutils and put `gdate` first. It refuses to start if the cluster
+`p15-09-audit` or a `p15-09-*` namespace already exists, because its cleanup
+deletes both. It waits ten minutes for the credentials to expire, because
+ten minutes is the shortest lifetime the API allows. Run 1 failed one check:
+the token was still accepted shortly after its `exp`, because the API server
+allows one minute of leeway. The script was changed to probe the token
+twice, and run 2 passed. Run 3, the recording, added the default-deny
+NetworkPolicy of step 8a and the `date` check, and passed with 13 checks and
+0 failed.
 
 **You'll know after this:** • configure a CI fast-path that keeps `scan` but skips the slow integration suite for P0 mitigation in 5-15 minutes · • design a breakglass IAM role with broad admin, a 1-hour session, and an audit trail it cannot switch off · • execute the post-incident cleanup checklist (rotate credentials, drift-check Terraform, review CloudTrail) within 24 hours · • write the hotfix postmortem within 48 hours and surface the root cause that needed the hotfix · • measure the "hotfix became normal" anti-pattern via quarterly hotfix-PR-by-author review · • grant a Kubernetes break-glass identity whose binding and credential both end, and show the use in the audit log
 
@@ -614,9 +618,12 @@ first:
   (8i).
 - The audit log records who asked for a token, never the token (8f). The
   Kubernetes docs say that issued tokens are not recorded centrally, so one
-  token cannot be revoked before it expires ([managing service
+  token cannot be revoked on its own before it expires ([managing service
   accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)).
-  Removing the binding, or deleting the ServiceAccount, are the levers.
+  That holds for the unbound token the lab uses. Removing the binding, or
+  deleting the ServiceAccount, are the levers for it. A token bound to a
+  Secret at creation can be revoked alone, by deleting the Secret (cited,
+  not run; see "Cited, not run" below).
 
 The commands in 8a to 8k use these shell variables, which the script sets.
 `$WORK` is a private temporary directory that holds the manifests, the keys
@@ -671,7 +678,13 @@ for enforce, audit and warn. It carries the full workload baseline that
 [Part 01 ch.01](../01-core-workloads/01-pods.md) explains field by field.
 The image is busybox, pinned by digest, with the tag in a comment. The
 manifest sets UID and GID 65534 by number, so `runAsNonRoot` can be checked.
-Save it as `$WORK/app.yaml`.
+The last object is the namespace's default-deny NetworkPolicy, as
+[Part 02 ch.06](../02-networking/06-network-policies.md) teaches it. It
+selects every pod and names both directions with no rules, so nothing is
+allowed in or out. The workload needs no allow, because `search` only prints
+a line and sleeps. The lab does not test the policy: it has no second pod to
+send traffic. A real workload adds its allows, and DNS egress, beside this
+object. Save the manifest as `$WORK/app.yaml`.
 
 ```yaml
 apiVersion: v1
@@ -734,6 +747,15 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p15-09-app
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
 ```
 
 ```sh
@@ -746,6 +768,7 @@ kubectl -n "$NS" rollout status deploy/search --timeout=180s
 namespace/p15-09-app created
 serviceaccount/search created
 deployment.apps/search created
+networkpolicy.networking.k8s.io/default-deny created
 Waiting for deployment "search" rollout to finish: 0 of 1 updated replicas are available...
 deployment "search" successfully rolled out
 ```
@@ -772,9 +795,13 @@ ClusterRoleBinding kubeadm:cluster-admins -> Group:kubeadm:cluster-admins
 
 A new kind cluster has two. The first is the default binding to
 `system:masters`, which the RBAC page names. The second is to
-`kubeadm:cluster-admins`, which the pages cited here do not name, so this
-recording is the only source for it; check your own cluster. Both are the
-cluster's own and the break-glass grant must leave this list unchanged. Run
+`kubeadm:cluster-admins`, a group that kubeadm binds to `cluster-admin`
+during `kubeadm init` on v1.29 or later.
+[Part 05 ch.01](../05-security/01-authn-authz-rbac.md) gives the source, the
+kubeadm [implementation
+details](https://kubernetes.io/docs/reference/setup-tools/kubeadm/implementation-details/)
+page. Both are the cluster's own, and the break-glass grant must leave this
+list unchanged. Run
 the query before an emergency, after it, and on a schedule. A line that
 appears during an incident and is still there afterwards is the anti-pattern
 growing back. Members of `system:masters` are not removed by deleting a
@@ -972,7 +999,7 @@ kubectl --kubeconfig "$SA_KC" logs deploy/search --tail=1
 <!-- gate: output -->
 ```text
 NAME                      READY   STATUS    RESTARTS   AGE
-search-6c79f47468-xr7rw   1/1     Running   0          2s
+search-6c79f47468-r7j5g   1/1     Running   0          2s
 deployment.apps/search scaled
 deployment.apps/search restarted
 Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
@@ -982,7 +1009,7 @@ Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have 
 Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
 deployment "search" successfully rolled out
-Found 4 pods, using pod/search-6c79f47468-xr7rw
+Found 4 pods, using pod/search-6c79f47468-r7j5g
 search up
 ```
 
@@ -998,7 +1025,7 @@ kubectl --kubeconfig "$SA_KC" -n kube-system get pods
 <!-- gate: output -->
 ```text
 Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
-error: unable to upgrade connection: pods "search-9f47c9d6f-5wn9k" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
+error: unable to upgrade connection: pods "search-7bbf79669f-9wc2t" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
 Error from server (Forbidden): pods is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "pods" in API group "" in the namespace "kube-system"
 ```
 
@@ -1107,7 +1134,8 @@ issuer=CN=kubernetes
 ```
 
 The script reads the certificate's `notBefore` and `notAfter` into
-`CERT_START` and `CERT_END`, in seconds (this uses GNU `date`).
+`CERT_START` and `CERT_END`, in seconds (this uses GNU `date`; see the Lab
+tier line).
 
 ```sh
 CERT_START=$(date -d "$(openssl x509 -in "$WORK/$CERT_USER.crt" -noout \
@@ -1123,10 +1151,18 @@ certificate lifetime: 900 seconds
 ```
 
 The request said 600 and the certificate spans 900. The signer backdates
-`notBefore`, so the span is longer than the request. An earlier run of the
-lab saw the same span, and the certificate ended about ten minutes after it
-was issued. The usable time is the request, not the span. Measure both on
-your own cluster before you plan a drill around them.
+`notBefore` by five minutes. The Kubernetes source says so: the built-in
+signer passes `Backdate: 5 * time.Minute` and `Short: 8 * time.Hour`
+([signer.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/certificates/signer/signer.go)),
+and for a certificate shorter than `Short` the policy sets `NotBefore = Now()
+- Backdate` and `NotAfter = Now() + TTL`
+([policies.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/certificates/authority/policies.go)).
+So the span is the request plus five minutes, and the certificate ends ten
+minutes after it was issued. The recording shows the 900-second span and the
+refusal just after the end (8h). The same file explains the ten-minute
+floor: its comment calls ten minutes "2x hard coded backdate". The usable
+time is the request, not the span. Measure both on your own cluster before
+you plan a drill around them.
 
 Next the kubeconfig. It embeds the certificate and the key, and its command
 line holds only paths. Before any binding exists, the certificate
@@ -1190,10 +1226,10 @@ kubectl --kubeconfig "$CERT_KC" get secrets
 ```text
 rolebinding.rbac.authorization.k8s.io/breakglass-group created
 NAME                      READY   STATUS        RESTARTS   AGE
-search-6c79f47468-9n7xm   1/1     Terminating   0          3s
-search-6c79f47468-xr7rw   1/1     Terminating   0          5s
-search-9f47c9d6f-5wn9k    1/1     Running       0          3s
-search-9f47c9d6f-vp7qv    1/1     Running       0          2s
+search-6c79f47468-8h758   1/1     Terminating   0          2s
+search-6c79f47468-r7j5g   1/1     Terminating   0          4s
+search-7bbf79669f-9wc2t   1/1     Running       0          1s
+search-7bbf79669f-x5mlb   1/1     Running       0          1s
 deployment.apps/search scaled
 Error from server (Forbidden): secrets is forbidden: User "p15-09-alice" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
 ```
@@ -1267,12 +1303,12 @@ get deployments search 200 allow
 watch deployments search 200 allow
 get deployments search 200 allow
 list pods - 200 allow
-get pods/log search-6c79f47468-xr7rw 200 allow
+get pods/log search-6c79f47468-r7j5g 200 allow
 list secrets - 403 forbid
 get deployments search 200 allow
 list pods - 200 allow
-get pods/exec search-9f47c9d6f-5wn9k 403 forbid
-create pods/exec search-9f47c9d6f-5wn9k 403 forbid
+get pods/exec search-7bbf79669f-9wc2t 403 forbid
+create pods/exec search-7bbf79669f-9wc2t 403 forbid
 list pods - 403 forbid
 create clusterrolebindings - 403 forbid
 create selfsubjectaccessreviews - 201 allow
@@ -1427,10 +1463,10 @@ Error from server (Forbidden): pods is forbidden: User "p15-09-alice" cannot lis
 no
 Certificate will not expire
 NAME                      READY   STATUS        RESTARTS   AGE
-search-6c79f47468-9n7xm   1/1     Terminating   0          4s
-search-6c79f47468-xr7rw   1/1     Terminating   0          6s
-search-9f47c9d6f-5wn9k    1/1     Terminating   0          4s
-search-9f47c9d6f-vp7qv    1/1     Running       0          3s
+search-6c79f47468-8h758   1/1     Terminating   0          3s
+search-6c79f47468-r7j5g   1/1     Terminating   0          5s
+search-7bbf79669f-9wc2t   1/1     Running       0          2s
+search-7bbf79669f-x5mlb   1/1     Terminating   0          2s
 ```
 
 <!-- gate: output -->
@@ -1442,10 +1478,15 @@ check ok: the token, whose binding is intact, still works
 Authority ends with the binding, on the next request. The credential's
 expiry is the backstop, not the control. For a certificate, removing the
 binding is the only way to stop it before its end. For a token, the docs say
-individual tokens cannot be revoked, and that deleting and re-creating the
-ServiceAccount invalidates every token made for it. The lab did not probe a
-token after its binding was removed, and it did not delete the
-ServiceAccount, so both are cited, not run.
+there is no way to revoke individual tokens, and that deleting and
+re-creating the ServiceAccount invalidates every token made for it. That
+sentence is about tokens with no bound object, which is the kind the lab
+makes. The same page lists a Secret as a bound object that "can be used to
+allow revoking a token by deleting the Secret", and `kubectl create token`
+takes `--bound-object-kind Secret --bound-object-name NAME` for it. The lab
+did not probe a token after its binding was removed, did not delete the
+ServiceAccount and did not bind a token to a Secret, so all three are
+cited, not run.
 
 ### 8h. Expiry, proved
 
@@ -1570,9 +1611,9 @@ jq -r 'select(.responseStatus.code == 403
 ```text
       2 p15-09-alice list /api/v1/namespaces/p15-09-app/pods forbid
       1 p15-09-alice list /api/v1/namespaces/p15-09-app/secrets forbid
-      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-7bbf79669f-9wc2t/exec forbid
       1 system:serviceaccount:p15-09-app:breakglass create /apis/rbac.authorization.k8s.io/v1/clusterrolebindings forbid
-      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-9f47c9d6f-5wn9k/exec forbid
+      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-7bbf79669f-9wc2t/exec forbid
       1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/kube-system/pods forbid
       1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/p15-09-app/secrets forbid
 ```
@@ -1700,6 +1741,13 @@ on.
   re-creating the ServiceAccount changes its UID and invalidates its tokens,
   and that there is no central record of issued tokens. See [managing service
   accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+- **Revoking one token by binding it to a Secret.** The same page lists a
+  Secret as an object a token can be bound to, "can be used to allow
+  revoking a token by deleting the Secret". The command is `kubectl create
+  token breakglass --bound-object-kind Secret --bound-object-name NAME`,
+  and its help text says the token expires when the object is deleted. The
+  lab's token had no bound object, so it was not tried. Whether this is
+  worth the extra object for a ten-minute token is a choice for your runbook.
 - **A token refused after its binding is removed.** 8g shows this for the
   certificate only. The binding mechanism is the same ([RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
 - **A second token minted for the ServiceAccount after expiry.** It follows
@@ -1716,8 +1764,10 @@ on.
 - **A scheduled sweep and an alert on first use.** The lab ran the sweep by
   hand and wrote no alert.
 - **Whether the signer backdates `notBefore` in every Kubernetes version.**
-  The docs do not say. 900 seconds is what the lab measured on v1.37.0,
-  in two runs.
+  The rule and the five-minute value are in the v1.37.0 source (signer.go
+  and policies.go, linked in 8e). The docs do not state them, and other
+  versions were not checked. 900 seconds is what the lab measured on
+  v1.37.0.
 
 ## How it works under the hood
 
@@ -1921,7 +1971,9 @@ the team gets the time + tooling to fix the gap.
 > minute at request time. Expiry is also not exact: a token works for up to a
 > minute past its `exp` (step 8h). The realistic window is about eleven
 > minutes for a token and ten for a certificate, so size a drill for that.
-> When access must stop earlier, remove the binding (step 8g).
+> When access must stop earlier, remove the binding (step 8g). A token
+> bound to a Secret can also be cut off alone by deleting the Secret (cited,
+> not run).
 
 > **In production we did not build:** a formal change-management
 > board (CAB). GitHub PR review serves as the change-management record;
@@ -2104,8 +2156,11 @@ post-breakglass cleanup checklist is in
    Expiry is a clock, and a clock is the wrong control when access must stop
    now. Step 8g shows it: the certificate had not reached its end, and it
    was refused as soon as its group binding was deleted. A token works for
-   up to a minute past its `exp` (step 8h), and the docs say a single token
-   cannot be revoked, so the binding is the lever that acts at once. A
+   up to a minute past its `exp` (step 8h), and the docs say an unbound
+   token cannot be revoked alone, so the binding is the lever that acts at
+   once. A token bound to a Secret can be cut off by deleting the Secret, but
+   the lab did not use one, and the binding still covers every credential
+   the identity holds. A
    binding left behind also stays attached to the ServiceAccount's name, and
    RBAC matches subjects by name. The next token minted for that name by
    anyone who can create tokens is live authority again. That is how a
