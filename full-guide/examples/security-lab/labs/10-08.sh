@@ -305,6 +305,7 @@ helm install metallb metallb-0.16.2.tgz -n p10-08-metallb -f metallb-values.yaml
 CMD
 
 echo '## step 6: what runs, and the default-deny policies the chart installed'
+kubectl -n "$NS_LB" rollout status daemonset/metallb-speaker --timeout=120s >/dev/null 2>&1
 run <<'CMD'
 kubectl -n p10-08-metallb get deployment,daemonset,networkpolicy
 CMD
@@ -374,7 +375,7 @@ spec:
       targetPort: http
 YAML
 
-echo '## step 10b: the host learned the address as the MAC address of that node'
+echo '## step 11: the host learned the address as the MAC address of that node'
 run <<'CMD'
 lb=$(kubectl -n p10-08-app get svc web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
@@ -382,7 +383,7 @@ echo "host's neighbour entry: $(ip neigh show "$lb" | awk '{print $1, $2, $3, $4
 echo "node container's MAC:   $(docker inspect -f '{{(index .NetworkSettings.Networks "kind").MacAddress}}' "$node")"
 CMD
 
-echo '## step 11: deliberate: a second Service asks for an address, and the pool of one is empty'
+echo '## step 12: deliberate: a second Service asks for an address, and the pool of one is empty'
 run <<'CMD'
 kubectl apply -f second.yaml
 CMD
@@ -394,7 +395,7 @@ run <<'CMD'
 kubectl -n p10-08-app describe svc web-second | sed -n '/^Events:/,$p'
 CMD
 
-echo '## step 12: drill: delete the speaker, then confirm the address answers again'
+echo '## step 13: drill: delete the speaker, then confirm the address answers again'
 run <<'CMD'
 kubectl -n p10-08-metallb delete pod -l app.kubernetes.io/component=speaker --wait=true
 CMD
@@ -408,7 +409,7 @@ CMD
 
 echo '## part 2: Talos Linux as Docker containers'
 
-echo '## step 13: download talosctl at a pinned release and check it against sha256sum.txt'
+echo '## step 14: download talosctl at a pinned release and check it against sha256sum.txt'
 mkdir -p bin
 talos_base="https://github.com/siderolabs/talos/releases/download/$TALOS_VERSION"
 run <<CMD
@@ -429,7 +430,7 @@ run <<'CMD'
 talosctl version --client --short
 CMD
 
-cat >pss.yaml <<'YAML'
+cat >pss-legacy.yaml <<'YAML'
 cluster:
   apiServer:
     admissionControl:
@@ -450,34 +451,53 @@ cluster:
             namespaces: [kube-system]
 YAML
 
-echo '## step 14: create the cluster; Pod Security default restricted, set by a config patch'
-talos_made=1
-# EXPLORING: three variants, each stopped after 300 seconds, with the node logs on failure.
-talos_try() {
-  local label=$1 image=$2 patch=$3
-  echo "## variant: $label"
-  rm -f "$work/talos.kubeconfig"
-  if [ -n "$patch" ]; then
-    KUBECONFIG="$work/talos.kubeconfig" timeout 300 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$image" --workers 1 --config-patch-controlplanes "@$patch" 2>&1 | tail -n 12
-  else
-    KUBECONFIG="$work/talos.kubeconfig" timeout 300 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$image" --workers 1 2>&1 | tail -n 12
-  fi
-  if [ -f "$work/talos.kubeconfig" ]; then echo "variant ok: $label"; return 0; fi
-  echo "variant failed: $label"
-  docker ps -a --filter name=p10-08-talos --format '{{.Names}} {{.Status}}'
-  docker logs --tail 25 p10-08-talos-controlplane-1 2>&1 | cut -c1-240
-  talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" 2>&1 | tail -n 3
-  return 1
-}
-talos_try 'digest image, patch' "$TALOS_IMAGE" pss.yaml || talos_try 'tag image, patch' ghcr.io/siderolabs/talos:v1.14.8 pss.yaml || talos_try 'tag image, no patch' ghcr.io/siderolabs/talos:v1.14.8 ''
-echo
+cat >pss.yaml <<'YAML'
+apiVersion: v1alpha1
+kind: KubeAdmissionControlConfig
+name: PodSecurity
+configuration:
+  apiVersion: pod-security.admission.config.k8s.io/v1
+  kind: PodSecurityConfiguration
+  defaults:
+    enforce: restricted
+    enforce-version: latest
+    audit: restricted
+    audit-version: latest
+    warn: restricted
+    warn-version: latest
+  exemptions:
+    usernames: []
+    runtimeClasses: []
+    namespaces: [kube-system]
+YAML
 
-echo '## step 15: the nodes, as Kubernetes sees them'
+echo '## step 15: deliberate: the older form of the Pod Security patch fails validation on Talos 1.14'
+run <<'CMD'
+talosctl gen config p10-08 https://127.0.0.1:6443 --config-patch-control-plane @pss-legacy.yaml --output-dir gen-legacy --force >/dev/null && talosctl validate --config gen-legacy/controlplane.yaml --mode container
+CMD
+
+echo '## step 16: the same default as a KubeAdmissionControlConfig document validates'
+run <<'CMD'
+talosctl gen config p10-08 https://127.0.0.1:6443 --config-patch-control-plane @pss.yaml --output-dir gen-doc --force >/dev/null && talosctl validate --config gen-doc/controlplane.yaml --mode container
+CMD
+
+echo '## step 17: create the cluster with that patch'
+talos_made=1
+run <<'CMD'
+KUBECONFIG="$work/talos.kubeconfig" timeout 400 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss.yaml 2>&1 | tail -n 12
+CMD
+if [ ! -f "$work/talos.kubeconfig" ]; then
+  echo 'the Talos cluster did not come up; node log follows' >&2
+  docker logs --tail 20 p10-08-talos-controlplane-1 2>&1 | cut -c1-400 >&2
+  exit 1
+fi
+
+echo '## step 18: the nodes, as Kubernetes sees them'
 run <<'CMD'
 kubectl --kubeconfig "$work/talos.kubeconfig" get nodes -o wide
 CMD
 
-echo '## step 16: the node, as the Talos API sees it'
+echo '## step 19: the node, as the Talos API sees it'
 run <<'CMD'
 talosctl cluster show --name p10-08-talos --state "$work/talos-state"
 CMD
@@ -488,36 +508,42 @@ run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 service
 CMD
 
-echo '## step 17: the OS has no shell and no SSH; it is read through the API'
+echo '## step 20: the OS has no shell and no SSH; it is read through the API'
 run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 read /etc/os-release
 CMD
 run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 list /
 CMD
+run <<'CMD'
+talosctl -n 10.5.0.2 -e 10.5.0.2 list /bin
+talosctl -n 10.5.0.2 -e 10.5.0.2 list /usr/bin | head -10
+talosctl -n 10.5.0.2 -e 10.5.0.2 read /etc/ssh/sshd_config
+talosctl -n 10.5.0.2 -e 10.5.0.2 read /proc/mounts | head -5
+CMD
 
-echo '## step 18: the Pod Security default came from the machine config'
+echo '## step 21: the Pod Security default came from the machine config'
 run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 get admissioncontrolconfigs.kubernetes.talos.dev admission-control -o yaml | grep -E 'enforce|audit|warn|namespaces' | head -12
 CMD
 
-echo '## step 19: deliberate: a caller with no client certificate is refused by the Talos API'
+echo '## step 22: deliberate: a caller with no client certificate is refused by the Talos API'
 run <<'CMD'
 curl -sS -k --max-time 10 https://10.5.0.2:50000/ ; echo "curl exit code: $?"
 CMD
 
-echo '## step 20: deliberate: a privileged Pod is refused by Kubernetes on the Talos cluster'
+echo '## step 23: deliberate: a privileged Pod is refused by Kubernetes on the Talos cluster'
 run <<'CMD'
 kubectl --kubeconfig "$work/talos.kubeconfig" create namespace p10-08-probe
 kubectl --kubeconfig "$work/talos.kubeconfig" -n p10-08-probe run privileged --image="$AGNHOST" --privileged --dry-run=server
 CMD
 
-echo '## step 21: deliberate: an OS upgrade on a container node, which Talos does not support'
+echo '## step 24: deliberate: an OS upgrade on a container node, which Talos does not support'
 run <<'CMD'
-talosctl -n 10.5.0.3 -e 10.5.0.2 upgrade --image ghcr.io/siderolabs/installer:v1.14.8 2>&1 | head -5
+talosctl -n 10.5.0.3 -e 10.5.0.2 upgrade 2>&1 | head -5
 CMD
 
-echo '## step 22: destroy the Talos cluster'
+echo '## step 25: destroy the Talos cluster'
 run <<'CMD'
 talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" 2>&1 | tail -n 8
 CMD
@@ -526,7 +552,7 @@ run <<'CMD'
 docker ps -a --filter name=p10-08-talos --format '{{.Names}}' | wc -l
 CMD
 
-echo '## step 23: clean up the kind cluster'
+echo '## step 26: clean up the kind cluster'
 run <<'CMD'
 kubectl delete ns p10-08-app --wait=false
 CMD
