@@ -5,8 +5,8 @@ takes a reader from container fundamentals to running multi-region
 production platforms across 17 Parts and 142 chapters, anchored on one
 evolving microservices application called *Bookstore*. Concepts compound
 instead of resetting per topic: every chapter's hands-on section advances
-the *same* app. Two more Parts, 16 and 17 on GKE, are outlines until their
-labs have run.
+the *same* app. Part 18 covers DevSecOps practice. Two more Parts, 16 and 17
+on GKE, are outlines until their labs have run.
 
 ## Author
 
