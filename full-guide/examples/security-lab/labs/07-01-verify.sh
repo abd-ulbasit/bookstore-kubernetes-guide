@@ -292,7 +292,7 @@ CMD
   # The docker run above prints nothing on failure but its own error, and the
   # wait loop below would not notice. Stop here unless the container is up.
   if [ "$(docker inspect -f '{{.State.Running}}' "$REG_NAME" 2>/dev/null)" != true ]; then
-    echo "the registry container $REG_NAME is not running, so the lab cannot continue"
+    echo "the registry container $REG_NAME is not running, so the lab cannot continue" >&2
     exit 2
   fi
 fi
