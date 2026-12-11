@@ -526,7 +526,8 @@ rights, and the images are separate artifacts. The fingerprint comparison
 guards against a swapped key file. The key file and the README both come from
 the publisher, so it does not show that the publisher is who you think it is.
 
-Grafana's chart is the foil. Its publisher signs nothing, by either route.
+Grafana's chart is the foil. Its publisher signs nothing on either route
+this chapter checks.
 Pull it with the same flags, then ask cosign:
 
 ```sh
@@ -551,8 +552,8 @@ No Supply Chain Security Related Artifacts found for image ghcr.io/grafana/helm-
 On 2026-12-11 this chart is unsigned by both routes. It has no provenance
 file, and cosign finds no signature, attestation or SBOM. For this chart the
 digest pin and the render review are the only checks. Write that in the
-review record in those words, so the next reader knows no signature was
-checked and did not exist.
+review record in those words, so the next reader knows that no signature
+existed on either route this chapter checks.
 
 cert-manager is the chart that signs, and it is the worked example for the
 rest of this section. It publishes its keyring on the code-signing page, and
@@ -822,7 +823,8 @@ Both webhook configurations use `failurePolicy=Fail`. While the webhook is
 down, creating the objects it matches fails. That is an availability decision
 for the team that runs the cluster, not a vulnerability. The hook is a Job,
 with its own ServiceAccount, Role and RoleBinding. `helm install` runs it.
-`helm template` only renders it, which is why 1b searched for hooks.
+`helm template` only renders it, which is why 1b says to search the render
+for hooks.
 
 Last, the images. The `grep` pattern matches `quay.io` references wherever
 they appear, not only after `image:`.
@@ -846,8 +848,9 @@ Five image references, all by tag, none by digest. The `acmesolver` image
 appears only in a container argument, so a `grep image:` would miss it. This
 pattern does not.
 
-The last check is the baseline from section 1 of
-[01.01](../01-core-workloads/01-pods.md), against the three Deployments:
+The last check is the security baseline in
+[01.01](../01-core-workloads/01-pods.md#baseline), against the three
+Deployments:
 
 ```sh
 jq -r 'select(.kind == "Deployment") | .metadata.name as $n | .spec.template.spec as $p | $p.containers[] | [$n, "runAsNonRoot=" + ($p.securityContext.runAsNonRoot | tostring), "seccomp=" + ($p.securityContext.seccompProfile.type // "none"), "allowPrivilegeEscalation=" + (.securityContext.allowPrivilegeEscalation | tostring), "readOnlyRootFilesystem=" + (.securityContext.readOnlyRootFilesystem | tostring), "drop=" + ((.securityContext.capabilities.drop // []) | join(",")), "resources=" + (if (.resources // {}) == {} then "none" else "set" end)] | join(" ")' cert-manager.json
@@ -1024,8 +1027,10 @@ Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4e
 There is another way to fill a mirror. `helm push` uploads the archive again,
 and it builds a new manifest. The digest is then not upstream's, so a cosign
 signature made for the upstream digest does not apply to the new one. The
-`.prov` layer is kept, so `helm pull --verify` still works. Choose one way per
-mirror, and record which digest your lock file means.
+Helm registries page says a `.prov` file next to the archive is uploaded
+with it. This lab did not check that, so list the layers of the pushed
+repository before you rely on `helm pull --verify` against it. Choose one
+way per mirror, and record which digest your lock file means.
 
 ```sh
 helm push --plain-http cm/cert-manager-v1.21.3.tgz oci://localhost:5001/pushed
