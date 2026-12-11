@@ -382,9 +382,20 @@ YAML
 }
 # Replay a file of audit events through a rules file. Alerts, one JSON object
 # per line, go to stdout.
-fa_replay() { # fa_replay RULES-FILE EVENTS-FILE
+# Falco with the k8saudit plugin still starts its syscall machinery, which reads
+# /host/proc, so the replay mounts the runner's /proc there and turns the syscall
+# source off. The next two variants are fallbacks; the first that starts is kept.
+FA_FLAGS_LIST=("-v /proc:/host/proc:ro --disable-source syscall" "-e HOST_ROOT=/ --disable-source syscall" "-v /proc:/host/proc:ro")
+FA_FLAGS=""
+fa_replay() { # fa_replay RULES-FILE EVENTS-FILE: alerts as JSON lines on stdout
   cp "$1" "$FA/rules.yaml"; cp "$2" "$FA/events.jsonl"; fa_config /w/events.jsonl
-  timeout 90 docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml --disable-source syscall 2>"$FA/stderr.txt" | grep '^{'
+  local f
+  if [ -n "$FA_FLAGS" ]; then set -- "$FA_FLAGS"; else set -- "${FA_FLAGS_LIST[@]}"; fi
+  for f in "$@"; do
+    timeout 45 docker run --rm --entrypoint falco $f -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml >"$FA/replay-out.txt" 2>"$FA/stderr.txt"
+    if ! grep -qiE 'runtime error|^Error:|error occurred in an event source' "$FA/stderr.txt"; then FA_FLAGS="$f"; break; fi
+  done
+  grep '^{' "$FA/replay-out.txt"
 }
 
 echo '## step 5: falco -V checks the rules file against the plugin it will run with'
@@ -393,13 +404,6 @@ run <<CMD
 docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
 CMD
 
-# PROBE (temporary): which replay flags load the plugin
-cp "$FA/rules-v1.yaml" "$FA/rules.yaml"; fa_config /w/events.jsonl; : > "$FA/events.jsonl"
-for v in "--dry-run" "--dry-run --disable-source syscall" "-e HOST_ROOT=/ --dry-run"; do
-  echo "# probe: $v"
-  case "$v" in -e*) docker run --rm --entrypoint falco -e HOST_ROOT=/ -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml --dry-run 2>&1 | tail -3 | cut -c1-200;; *) docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml $v 2>&1 | tail -3 | cut -c1-200;; esac
-done
-docker run --rm --entrypoint ls -v "$FA:/w:ro" "$FALCO_IMG" -l /w/plugins 2>&1 | head -5
 echo '## step 6: the unit test, eleven audit events each replayed through the rules'
 admin=kubernetes-admin
 bld="system:serviceaccount:p18-12-aud:builder"
