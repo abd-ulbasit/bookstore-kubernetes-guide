@@ -752,7 +752,7 @@ CMD
 echo '## part 5, step 5: what the state records about each secret'
 run <<'CMD'
 jq -r '.resources[] | select(.type == "kubernetes_secret_v1") | .instances[0].attributes | "\(.metadata[0].name) data_keys=\((.data // {}) | keys | length) data_wo_in_state=\(.data_wo | tostring) revision=\(.data_wo_revision)"' state.json | sort
-terraform show -no-color | grep -E '^ +(data|data_wo) +='
+terraform show -no-color | grep -E '^# kubernetes_secret_v1|^ +(data|data_wo) +='
 CMD
 
 echo '## part 5, step 5b: the namespace'"'"'s Pod Security labels, in the cluster and in the state'
@@ -805,6 +805,7 @@ terraform plan -no-color -generate-config-out=generated.tf 2>&1 | grep -E '^Plan
 cat generated.tf
 kubectl get ns p10-07-clickops --show-labels
 CMD
+check "the generated config records no labels although the cluster has the restricted label" bash -c 'grep -q "labels *= null" generated.tf && [ "$(kubectl get ns p10-07-clickops -o jsonpath="{.metadata.labels.pod-security\\.kubernetes\\.io/enforce}")" = restricted ]'
 
 echo '## part 5, step 9: plan the import, apply it, and plan again'
 run <<'CMD'
@@ -831,6 +832,8 @@ resource "kubernetes_namespace_v1" "clickops" {
 HCL
 run <<'CMD'
 terraform plan -no-color -detailed-exitcode 2>&1 | grep -E 'No changes|^Plan:|labels'; echo "plan exit=${PIPESTATUS[0]}"
+terraform apply -no-color -auto-approve 2>&1 | grep -E '^Apply complete|Error'
+terraform plan -no-color -detailed-exitcode 2>&1 | grep -E 'No changes|^Plan:'; echo "plan exit=${PIPESTATUS[0]}"
 kubectl get ns p10-07-clickops --show-labels
 CMD
 
