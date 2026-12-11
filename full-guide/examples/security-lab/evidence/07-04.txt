@@ -260,9 +260,11 @@ Error from server (NotFound): namespaces "p07-04-argocd" not found
 
 # Step 10a to 10l, recorded again by running
 # examples/security-lab/labs/07-04-gpg.sh on a GitHub Actions runner through
-# the workflow lab-on-runner.yml, not on the host of the steps above. This recording replaces the earlier ones of these
-# steps: the script changed (it now compares the chart digest before it
-# installs, and it sets its cleanup flag before it creates the namespaces).
+# the workflow lab-on-runner.yml, not on the host of the steps above. This
+# recording replaces the earlier ones of these steps: the script changed (it
+# now compares the chart digest before it installs, and it sets its cleanup
+# flag before it creates the namespaces). Runner commit:
+# db2423e1c1788354c6a000d126841c552aa4cb19.
 # Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48877651891
 # (attempt 1). A kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0),

@@ -1025,7 +1025,8 @@ Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 
 The `grep` line stops the step before the install if the digest differs.
 The lab script does the same: it pulls, compares the digest, exits with
-status 2 if it differs, and only then installs from the pulled file.
+status 2 unless the pull reports the pinned digest, and only then installs
+from the pulled file.
 
 Two images run in the install, both pinned by digest, and the
 default-deny setting creates five NetworkPolicies in the Argo namespace:
