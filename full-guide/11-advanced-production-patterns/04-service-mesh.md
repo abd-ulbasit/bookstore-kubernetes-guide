@@ -19,14 +19,15 @@
 own. The first recording does not install Istio; the setup note in the
 hands-on says which steps are cited instead of captured. A second, later
 recording ([`labs/11-04-svid.sh`](../examples/security-lab/labs/11-04-svid.sh),
-steps 9a to 9g of the transcript) ran on a kind cluster of its own, on the lab
+steps 9a to 9h of the transcript) ran on a kind cluster of its own, on the lab
 host, not on a GitHub Actions runner. It installs Istio ambient 1.32.1 with
 `istioctl`, reads one real SVID and shows the mTLS between two workloads
 (section 2b). This is a heavy lab: the script asks for about 2 GiB of free
 memory. The first two runs of that script failed at the openssl step, because
-the certificate in the JSON is base64 of the PEM. The third run, recorded
-here, decodes it. STRICT mTLS, the waypoint, authorization and the canary stay
-cited, not captured.
+the certificate in the JSON is base64 of the PEM. The third run decoded it.
+The fourth run, recorded here, also stops on a bad checksum and adds a probe
+that shows the NetworkPolicy refusing a Pod. STRICT mTLS, the waypoint,
+authorization and the canary stay cited, not captured.
 **Prerequisites:** [Part 02 ch.06](../02-networking/06-network-policies.md) — L3/L4 segmentation the mesh complements at L7 · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) — workload-identity gap mTLS fills · [Part 02 ch.05](../02-networking/05-gateway-api.md) — Gateway API the mesh interoperates with
 **You'll know after this:** • compare sidecar / Istio ambient / Linkerd data-plane models · • turn on strict mTLS for a namespace and verify the cryptographic identity · • run a mesh-layer canary and contrast it with an Argo Rollouts replica-ratio canary · • avoid the sidecar-injection-vs-PSA-restricted footgun · • justify when NOT to adopt a mesh
 
@@ -246,7 +247,7 @@ authorization** at that waypoint; (4) confront the
 > `p11-04-mesh` where this chapter prints `bookstore`. The captured runs cover
 > the chart renders, the `restricted` admission of the node agents, the
 > waypoint and the init container, and the Pods that were refused. A second
-> recording, steps 9a to 9g, ran later on a kind cluster of its own with Istio
+> recording, steps 9a to 9h, ran later on a kind cluster of its own with Istio
 > 1.32.1. It installed ambient, enrolled a restricted namespace, and read one
 > SVID and the mTLS between two workloads (section 2b). **Not run:** the Istio
 > install in the first recording (the second covers it at 1.32.1), the STRICT
@@ -304,13 +305,17 @@ Install via the **pinned Helm charts** — per this guide's rule, **never**
 when a new release ships; same precedent as the Kyverno/KEDA/Argo CD/cert-
 manager installs):
 
-Istio 1.30.7 is pinned. Its charts are the latest stable release in Istio's
-chart repository, and their digests match the repository index. Istio's
-supported-releases page lists 1.31 and 1.32 as current minors that support
-Kubernetes 1.37, but no 1.31 chart is published yet, so this chapter pins
-1.30.7, whose listed Kubernetes range is 1.32 to 1.36. Section 2b installs
-1.32.1 with `istioctl` for that reason. Before you install on a 1.37 cluster,
-check that page and move the pin to a chart that supports your version.
+Istio 1.30.7 is pinned because its charts were verified against the digests
+in Istio's chart repository index, not because it is the newest 1.30 chart:
+the repository also holds 1.30.8 (2026-11-06) and 1.30.9 (2026-12-02). Istio's
+supported-releases page lists 1.30.9 as the first 1.30 patch with no known
+CVEs, and it expects 1.30 to reach end of life on 16 December 2026. The same
+page lists 1.31 and 1.32 as current minors that support Kubernetes 1.37, but
+the repository holds only 1.31.0 prereleases and no 1.32 chart, so no stable
+chart for either is published. This chapter keeps 1.30.7, whose listed
+Kubernetes range is 1.32 to 1.36. Section 2b installs 1.32.1 with `istioctl`
+for that reason. Before you install on a 1.37 cluster, check that page and
+move the pin to a chart that supports your version.
 
 ```sh
 ISTIO_CHART_VERSION=1.30.7          # pinned; see the note above
@@ -416,12 +421,27 @@ Step 2 says that ambient keeps each workload's SVID in the node's ztunnel,
 not in the app Pod. This section reads one of those SVIDs from a real run.
 It is a separate recording, because the first recording did not install
 Istio. The second one ran later, on a kind cluster of its own named
-`lab-11-04-svid`. Its steps are 9a to 9g in the transcript,
+`lab-11-04-svid`. Its steps are 9a to 9h in the transcript,
 [`evidence/11-04.txt`](../examples/security-lab/evidence/11-04.txt), and the
 script that ran them is
 [`labs/11-04-svid.sh`](../examples/security-lab/labs/11-04-svid.sh). The
 script needs a Linux x86_64 host, because it pins the linux-amd64 `istioctl`.
-It refuses to run unless the kubectl context is a kind cluster.
+It refuses to run unless the kubectl context is a kind cluster, and it exits
+before it creates anything if the namespace `istio-system` or `p11-04-svid`
+already exists, because it deletes both at the end and must not remove an
+Istio install it did not make.
+
+To get a cluster for it, create one from a Kubernetes 1.37 node image. The
+kind config
+[`cluster-restricted-default.yaml`][kind-cfg]
+pins that image by digest, and this recording used it. Run the command from
+the `full-guide/` directory, because the config mounts a file by a relative
+path:
+
+```sh
+kind create cluster --name lab-11-04-svid \
+  --config examples/security-lab/kind/cluster-restricted-default.yaml
+```
 
 This recording uses Istio 1.32.1 through `istioctl`, not the 1.30.7 Helm
 charts pinned in step 1. Istio's supported-releases page lists 1.32 for
@@ -433,7 +453,12 @@ against a SHA-256 value pinned in the script. The `.sha256` file that Istio
 publishes beside the tarball has to match that pin too, and it does. The
 published file only confirms the pin: a pin that lives in the script cannot
 change because the download did. Istio's download page does not describe
-checksum checks, so the release assets are the source here.
+checksum checks, so the release assets are the source here. The check gates
+the install: these commands run with `set -e`, so a failed download or a
+checksum that does not match stops the script with exit 1, before it unpacks
+or runs `istioctl`. A trial with a wrong pin, run outside the recording,
+stopped with exit 1 at the `FAILED` line. The transcript holds only the
+passing run.
 
 ```sh
 # REL, ISTIO_VERSION and ISTIOCTL_SHA256 are set by the lab script.
@@ -451,7 +476,7 @@ istioctl version --remote=false
 ```
 published: a658dc3b11cfcf765f4c7511a4be6783330825d19c16c2d518cdba6d7d9575ad
 pinned:    a658dc3b11cfcf765f4c7511a4be6783330825d19c16c2d518cdba6d7d9575ad
-/tmp/tmp.6j0vbGhItg/dl/istioctl.tar.gz: OK
+/tmp/tmp.jE9U6kkS01/dl/istioctl.tar.gz: OK
 ```
 
 <!-- gate: output -->
@@ -511,9 +536,9 @@ daemon set "ztunnel" successfully rolled out
 daemon set "istio-cni-node" successfully rolled out
 deployment "istiod" successfully rolled out
 NAME                      READY   STATUS    RESTARTS   AGE
-istio-cni-node-8wtl6      1/1     Running   0          23s
-istiod-75884c5797-n6kqq   1/1     Running   0          23s
-ztunnel-r7dbz             1/1     Running   0          5s
+istio-cni-node-m4mx2      1/1     Running   0          25s
+istiod-75884c5797-c6n6w   1/1     Running   0          25s
+ztunnel-gxmf7             1/1     Running   0          17s
 ```
 
 ```sh
@@ -539,16 +564,18 @@ memory.
 The namespace `p11-04-svid` carries the `restricted` Pod Security labels and
 the `istio.io/dataplane-mode=ambient` label. It holds two Deployments, `web`
 (nginx, uid 101) and `client` (curl, uid 100), each with its own
-ServiceAccount. Both carry the full baseline from the security-first
-chapters, so the `restricted` namespace admits them. The script writes the
-manifests to a temporary `app.yaml`, and the complete text is in
+ServiceAccount. Both use the Pod baseline of
+[Part 05 ch.02](../05-security/02-pod-security.md), so the namespace admits
+them. The script writes the manifests to a temporary `app.yaml`, and the
+complete text is in
 [`labs/11-04-svid.sh`](../examples/security-lab/labs/11-04-svid.sh).
 
-The script also applies a default-deny NetworkPolicy and two allows. Ambient
-traffic reaches an application Pod on TCP 15008, the HBONE port, so an allow
-that selects that Pod must list 15008 as well as the app port. A policy that
-leaves it out breaks ambient traffic (cited: Istio's ambient NetworkPolicy
-page). This is the ingress allow for `web`:
+The script also applies a default-deny NetworkPolicy and two allows (see
+[Part 02 ch.06](../02-networking/06-network-policies.md)). Ambient traffic
+reaches an application Pod on TCP 15008, the HBONE port, so an allow that
+selects that Pod must list 15008 as well as the app port. A policy that leaves
+it out breaks ambient traffic (cited: Istio's ambient NetworkPolicy page). This
+is the ingress allow for `web`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -588,10 +615,10 @@ kubectl -n "$NS" logs deploy/client --tail=3
 <!-- gate: output -->
 ```
 NAME          STATUS   AGE   ENFORCE      DATAPLANE-MODE
-p11-04-svid   Active   4s    restricted   ambient
+p11-04-svid   Active   5s    restricted   ambient
 NAME                      SA       CONTAINERS
-client-5b65484fb7-k6tx4   client   client
-web-68988c95d-pg6nk       web      web
+client-5b65484fb7-hk92b   client   client
+web-68988c95d-xmqb2       web      web
 ```
 
 <!-- gate: output -->
@@ -611,12 +638,13 @@ Each Pod has one container. Ambient added no `istio-proxy` container, so
 this run is the first captured check of the claim in step 2 that nothing is
 injected into the app Pod. The `web` Pod runs as uid 101 and the `client` Pod
 as uid 100, both non-root. The client logs show `200` from `web`, so the edge
-works under the default-deny policy.
+works with the policies applied. That alone does not show that the policies
+are enforced. Section 2b.5 tests it.
 
 #### 2b.2 The SVIDs ztunnel holds
 
 The ztunnel Pod on the node holds the certificates for the Pods on that node.
-`$ZT` is that Pod. In this run it was `ztunnel-r7dbz`, the name in the Pod
+`$ZT` is that Pod. In this run it was `ztunnel-gxmf7`, the name in the Pod
 list above. The script polls for up to 60 seconds until the node's ztunnel
 holds a Leaf for both identities, and then prints the table.
 
@@ -631,10 +659,10 @@ istioctl ztunnel-config certificates "$ZT.istio-system"
 <!-- gate: output -->
 ```
 CERTIFICATE NAME                                    TYPE     STATUS        VALID CERT     SERIAL NUMBER                        NOT AFTER                NOT BEFORE
-spiffe://cluster.local/ns/p11-04-svid/sa/client     Leaf     Available     true           1cad1ec326f7c770f39d48550605434e     2026-12-12T20:34:24Z     2026-12-11T20:32:24Z
-spiffe://cluster.local/ns/p11-04-svid/sa/client     Root     Available     true           14494436f3804c7dad89364d4733b662     2036-12-08T20:34:05Z     2026-12-11T20:34:05Z
-spiffe://cluster.local/ns/p11-04-svid/sa/web        Leaf     Available     true           e307c94f0af4a3503d980604d11899df     2026-12-12T20:34:23Z     2026-12-11T20:32:23Z
-spiffe://cluster.local/ns/p11-04-svid/sa/web        Root     Available     true           14494436f3804c7dad89364d4733b662     2036-12-08T20:34:05Z     2026-12-11T20:34:05Z
+spiffe://cluster.local/ns/p11-04-svid/sa/client     Leaf     Available     true           dc0dcb940067e011fea67cc2744cde1b     2026-12-12T22:16:38Z     2026-12-11T22:14:38Z
+spiffe://cluster.local/ns/p11-04-svid/sa/client     Root     Available     true           84c9436f71e54143c7c8778dfbd63708     2036-12-08T22:16:16Z     2026-12-11T22:16:16Z
+spiffe://cluster.local/ns/p11-04-svid/sa/web        Leaf     Available     true           2ea90e8adb3ee5989c573b9622bd9bad     2026-12-12T22:16:38Z     2026-12-11T22:14:38Z
+spiffe://cluster.local/ns/p11-04-svid/sa/web        Root     Available     true           84c9436f71e54143c7c8778dfbd63708     2036-12-08T22:16:16Z     2026-12-11T22:16:16Z
 ```
 
 The table has one Leaf and one Root for each ServiceAccount, not one per Pod.
@@ -709,9 +737,9 @@ openssl x509 -in "$work/client.pem" -noout -ext subjectAltName,keyUsage,extended
 ```
 subject=
 issuer=O=cluster.local
-serial=1CAD1EC326F7C770F39D48550605434E
-notBefore=Dec 11 20:32:24 2026 GMT
-notAfter=Dec 12 20:34:24 2026 GMT
+serial=DC0DCB940067E011FEA67CC2744CDE1B
+notBefore=Dec 11 22:14:38 2026 GMT
+notAfter=Dec 12 22:16:38 2026 GMT
 X509v3 Key Usage: critical
     Digital Signature, Key Encipherment
 X509v3 Extended Key Usage:
@@ -749,7 +777,7 @@ openssl verify -CAfile "$work/root.pem" "$work/client.pem"
 <!-- gate: output -->
 ```
 lifetime: 24 hours 2 minutes
-/tmp/tmp.6j0vbGhItg/client.pem: OK
+/tmp/tmp.jE9U6kkS01/client.pem: OK
 ```
 
 The window is 24 hours 2 minutes. istiod's default workload certificate TTL
@@ -779,8 +807,8 @@ istioctl ztunnel-config workloads "$ZT.istio-system" | grep -E "NAMESPACE|$NS"
 <!-- gate: output -->
 ```
 NAMESPACE          POD NAME                                             ADDRESS     NODE                         WAYPOINT PROTOCOL
-p11-04-svid        client-5b65484fb7-k6tx4                              10.244.0.11 lab-11-04-svid-control-plane None     HBONE
-p11-04-svid        web-68988c95d-pg6nk                                  10.244.0.10 lab-11-04-svid-control-plane None     HBONE
+p11-04-svid        client-5b65484fb7-hk92b                              10.244.0.11 lab-11-04-svid-control-plane None     HBONE
+p11-04-svid        web-68988c95d-xmqb2                                  10.244.0.10 lab-11-04-svid-control-plane None     HBONE
 ```
 
 HBONE alone does not make a workload refuse plaintext. A STRICT
@@ -800,19 +828,19 @@ done
 <!-- gate: output -->
 ```
 -- outbound
-src.workload="client-5b65484fb7-k6tx4"
+src.workload="client-5b65484fb7-hk92b"
 src.identity="spiffe://cluster.local/ns/p11-04-svid/sa/client"
 dst.addr=10.244.0.10:15008
 dst.hbone_addr=10.244.0.10:8080
-dst.workload="web-68988c95d-pg6nk"
+dst.workload="web-68988c95d-xmqb2"
 dst.identity="spiffe://cluster.local/ns/p11-04-svid/sa/web"
 direction="outbound"
 -- inbound
-src.workload="client-5b65484fb7-k6tx4"
+src.workload="client-5b65484fb7-hk92b"
 src.identity="spiffe://cluster.local/ns/p11-04-svid/sa/client"
 dst.addr=10.244.0.10:15008
 dst.hbone_addr=10.244.0.10:8080
-dst.workload="web-68988c95d-pg6nk"
+dst.workload="web-68988c95d-xmqb2"
 dst.identity="spiffe://cluster.local/ns/p11-04-svid/sa/web"
 direction="inbound"
 ```
@@ -835,8 +863,8 @@ curl -s http://127.0.0.1:25020/metrics | grep '^istio_tcp_connections_opened_tot
 
 <!-- gate: output -->
 ```
-istio_tcp_connections_opened_total{reporter="destination",source_workload="client",source_principal="spiffe://cluster.local/ns/p11-04-svid/sa/client",destination_service="web.p11-04-svid.svc.cluster.local",destination_workload="web",destination_principal="spiffe://cluster.local/ns/p11-04-svid/sa/web",connection_security_policy="mutual_tls"} 6
-istio_tcp_connections_opened_total{reporter="source",source_workload="client",source_principal="spiffe://cluster.local/ns/p11-04-svid/sa/client",destination_service="web.p11-04-svid.svc.cluster.local",destination_workload="web",destination_principal="spiffe://cluster.local/ns/p11-04-svid/sa/web",connection_security_policy="mutual_tls"} 6
+istio_tcp_connections_opened_total{reporter="source",source_workload="client",source_principal="spiffe://cluster.local/ns/p11-04-svid/sa/client",destination_service="web.p11-04-svid.svc.cluster.local",destination_workload="web",destination_principal="spiffe://cluster.local/ns/p11-04-svid/sa/web",connection_security_policy="mutual_tls"} 8
+istio_tcp_connections_opened_total{reporter="destination",source_workload="client",source_principal="spiffe://cluster.local/ns/p11-04-svid/sa/client",destination_service="web.p11-04-svid.svc.cluster.local",destination_workload="web",destination_principal="spiffe://cluster.local/ns/p11-04-svid/sa/web",connection_security_policy="mutual_tls"} 8
 ```
 
 The counter has `connection_security_policy="mutual_tls"` on both reporters,
@@ -851,7 +879,104 @@ identities read in 2b.3. It does not show that a plaintext Pod is refused:
 no plaintext client was tried, and no PeerAuthentication was applied. Step 2
 cites that behaviour.
 
-#### 2b.5 Clean up
+#### 2b.5 A Pod that is not the client is refused
+
+The `200` responses in 2b.1 come from the one Pod that the policies allow.
+They do not show that the policies are enforced. A refusal does. The script
+adds a Pod named `stranger`, with the same restricted baseline as the other
+two and the label `app: stranger`, which `web-from-client` does not allow. It
+also adds an egress policy for that label, so that the Pod can resolve names
+and send to `web`. The only thing standing between it and `web` is the
+ingress allow.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: stranger-egress
+  namespace: p11-04-svid
+spec:
+  podSelector:
+    matchLabels:
+      app: stranger
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: web
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 15008}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+```
+
+```sh
+kubectl -n "$NS" wait --for=condition=Ready pod/stranger --timeout=120s
+```
+
+<!-- gate: output -->
+```
+pod/stranger condition met
+```
+
+The first probe runs the same `curl` from the client and from the stranger,
+each with an 8-second limit. The second relabels the stranger to
+`app: client` and runs it again.
+
+```sh
+echo "-- the client, which web-from-client allows"
+kubectl -n "$NS" exec deploy/client -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "-- stranger, labelled app=stranger"
+kubectl -n "$NS" exec stranger -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "exit code: $?"
+```
+
+<!-- gate: output -->
+```
+-- the client, which web-from-client allows
+200
+-- stranger, labelled app=stranger
+curl: (28) Operation timed out after 8001 milliseconds with 0 bytes received
+000
+command terminated with exit code 28
+exit code: 28
+```
+
+```sh
+kubectl -n "$NS" label pod stranger app=client --overwrite
+sleep 5
+echo "-- stranger, now labelled app=client"
+kubectl -n "$NS" exec stranger -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "exit code: $?"
+```
+
+<!-- gate: output -->
+```
+pod/stranger labeled
+-- stranger, now labelled app=client
+200
+exit code: 0
+```
+
+The client gets `200`. The stranger gets no response: `curl` gives up after
+its 8 seconds with exit code 28. When the same Pod carries the label
+`app: client`, it gets `200`. Only the label changed between the two runs, so
+the kind cluster's network plugin enforces the `web-from-client` allow, and
+this is a refusal, not a broken route. The run does not show which hop drops
+the packets, and it did not test a policy that leaves out port 15008, so the
+claim that ambient needs 15008 stays cited. The label is also all that
+`web-from-client` checks. A Pod that copies `app: client` is let in by the
+network layer, and that gap is why the mesh identity of 2b.3 matters (the S6
+row of the threats table).
+
+#### 2b.6 Clean up
 
 ```sh
 kubectl delete namespace "$NS" --wait=true
@@ -870,6 +995,7 @@ The last two lines run together in the capture because the `istioctl` line
 does not end with a newline.
 
 [sec-2b]: #2b-read-one-svid-that-ztunnel-holds-a-separate-recording-istio-1321
+[kind-cfg]: ../examples/security-lab/kind/cluster-restricted-default.yaml
 [istioctl-cert]: https://istio.io/latest/docs/reference/commands/istioctl/#istioctl-ztunnel-config-certificate
 [ztunnel-tpl]: https://raw.githubusercontent.com/istio/istio/1.32.1/manifests/charts/ztunnel/templates/daemonset.yaml
 
@@ -1342,7 +1468,7 @@ kubectl get peerauthentication,authorizationpolicy,httproute,gateway -n bookstor
 # script, and $PILOT, $ZTUNNEL and $CNI are the digest references in 2b.
 mkdir -p "$work/dl" "$work/bin"
 curl -fsSL -o "$work/dl/istioctl.tar.gz" "$REL/istioctl-$ISTIO_VERSION-linux-amd64.tar.gz"
-echo "$ISTIOCTL_SHA256  $work/dl/istioctl.tar.gz" | sha256sum -c -
+echo "$ISTIOCTL_SHA256  $work/dl/istioctl.tar.gz" | sha256sum -c -   # stop if this fails
 tar -xzf "$work/dl/istioctl.tar.gz" -C "$work/bin" istioctl
 istioctl install --skip-confirmation --set profile=ambient \
   --set values.pilot.image="$PILOT" \
@@ -1505,7 +1631,7 @@ Checklist:
   <https://kubernetes.io/docs/concepts/security/rbac-good-practices/>, and the
   feature gates reference
   <https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/>.
-- Istio pages used by the section 2b lab (steps 9a to 9g):
+- Istio pages used by the section 2b lab (steps 9a to 9h):
   [ambient getting started](https://istio.io/latest/docs/ambient/getting-started/),
   [add workloads](https://istio.io/latest/docs/ambient/usage/add-workloads/),
   [troubleshoot ztunnel](https://istio.io/latest/docs/ambient/usage/troubleshoot-ztunnel/),

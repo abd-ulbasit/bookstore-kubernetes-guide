@@ -6,14 +6,18 @@
 # runs two baseline workloads that use distinct ServiceAccounts, lists the
 # SVIDs the node's ztunnel holds, extracts one and reads it with openssl, and
 # shows from the ztunnel logs and metrics that the traffic between the two
-# workloads is mutual TLS. Its output is appended to the chapter's transcript
-# as steps 9a to 9g.
+# workloads is mutual TLS. A last probe shows that the NetworkPolicy is
+# enforced: a Pod that is not the client is refused. Its output is appended
+# to the chapter's transcript as steps 9a to 9h.
 #
 # Run it from the guide's full-guide/ directory or the repository root, against
 # a kind cluster you own (the context must start with kind-). It creates the
 # namespaces istio-system and p11-04-svid and removes both, with the Istio
-# install, at the end. Needs kubectl, jq, curl, openssl and sha256sum on a
-# Linux x86_64 host, and about 2 GiB of free memory for the cluster.
+# install, at the end, so it exits 2 before it creates anything if either
+# namespace already exists: it never tears down an Istio install it did not
+# make. If a download or the SHA-256 check fails, it stops with exit 1 before
+# it unpacks or runs istioctl. Needs kubectl, jq, curl, openssl and sha256sum on
+# a Linux x86_64 host, and about 2 GiB of free memory for the cluster.
 #
 # istio-system is the one privileged namespace: istio-cni-node and ztunnel are
 # node agents that need NET_ADMIN, SYS_ADMIN and hostPath volumes, which
@@ -42,6 +46,17 @@ CURL=docker.io/curlimages/curl@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d155
 
 # Read a command from stdin, print it exactly as it runs, then run it.
 run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
+# Like run, but the commands run with set -e in a subshell, and a failure
+# stops the script (exit 1). The printed transcript is the same as run's.
+must() {
+  local cmd rc
+  cmd=$(cat)
+  printf '$ %s\n' "$cmd"
+  (set -e; eval "$cmd") 2>&1
+  rc=$?
+  echo
+  [ "$rc" -eq 0 ] || { echo "stopping: a step that must pass failed (exit $rc)" >&2; exit 1; }
+}
 
 ctx=$(kubectl config current-context 2>/dev/null)
 case $ctx in
@@ -49,6 +64,15 @@ case $ctx in
   *) echo "refusing to run: the context is '$ctx', not a kind cluster" >&2; exit 2 ;;
 esac
 [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || { echo "this lab pins the linux-amd64 istioctl" >&2; exit 2; }
+
+# The cleanup at the end deletes both namespaces and the Istio install, so
+# refuse to start if either namespace is already there.
+for n in istio-system "$NS"; do
+  if kubectl get namespace "$n" >/dev/null 2>&1; then
+    echo "refusing to run: namespace $n already exists, and this script deletes it at the end" >&2
+    exit 2
+  fi
+done
 
 work=$(mktemp -d)
 export ISTIO_VERSION ISTIOCTL_SHA256 REL NS TRUST_DOMAIN PILOT ZTUNNEL CNI NGINX CURL work
@@ -68,7 +92,7 @@ PF=
 trap cleanup EXIT
 
 echo '## step 9a: istioctl at the pinned release, checked against the published SHA-256'
-run <<'CMD'
+must <<'CMD'
 mkdir -p "$work/dl" "$work/bin"
 curl -fsSL -o "$work/dl/istioctl.tar.gz" "$REL/istioctl-$ISTIO_VERSION-linux-amd64.tar.gz"
 curl -fsSL -o "$work/dl/istioctl.tar.gz.sha256" "$REL/istioctl-$ISTIO_VERSION-linux-amd64.tar.gz.sha256"
@@ -76,7 +100,7 @@ echo "published: $(cut -d' ' -f1 "$work/dl/istioctl.tar.gz.sha256")"
 echo "pinned:    $ISTIOCTL_SHA256"
 echo "$ISTIOCTL_SHA256  $work/dl/istioctl.tar.gz" | sha256sum -c -
 CMD
-run <<'CMD'
+must <<'CMD'
 tar -xzf "$work/dl/istioctl.tar.gz" -C "$work/bin" istioctl
 istioctl version --remote=false
 CMD
@@ -321,7 +345,69 @@ CMD
 kill "$PF" 2>/dev/null
 PF=
 
-echo '## step 9g: tear down what the lab created'
+echo '## step 9g: a Pod that is not the client is refused, so the NetworkPolicy is enforced'
+run <<'CMD'
+kubectl apply -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: stranger
+  namespace: $NS
+  labels: {app: stranger}
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 101
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: stranger
+      image: $CURL
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: stranger-egress, namespace: $NS}
+spec:
+  podSelector: {matchLabels: {app: stranger}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: web}}}]
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 15008}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+YAML
+kubectl -n "$NS" wait --for=condition=Ready pod/stranger --timeout=120s
+CMD
+run <<'CMD'
+echo "-- the client, which web-from-client allows"
+kubectl -n "$NS" exec deploy/client -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "-- stranger, labelled app=stranger"
+kubectl -n "$NS" exec stranger -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "exit code: $?"
+CMD
+run <<'CMD'
+kubectl -n "$NS" label pod stranger app=client --overwrite
+sleep 5
+echo "-- stranger, now labelled app=client"
+kubectl -n "$NS" exec stranger -- curl -sS -m 8 -o /dev/null -w "%{http_code}\n" http://web:8080/
+echo "exit code: $?"
+CMD
+
+echo '## step 9h: tear down what the lab created'
 run <<'CMD'
 kubectl delete namespace "$NS" --wait=true
 istioctl uninstall --purge -y 2>&1 | tail -n 2
