@@ -309,6 +309,7 @@ YAML
   kubectl apply -f "probe-$1.yaml" 2>&1 | grep -v Warning
 }
 kubectl apply -f npd-rbac.yaml >/dev/null
+awk '/^---$/{n++} n==0' npd.yaml | kubectl apply -f - >/dev/null
 W1=$CLUSTER-worker
 echo "uname: $(docker exec "$W1" uname -r)  dmesg_restrict: $(docker exec "$W1" cat /proc/sys/kernel/dmesg_restrict)  kmsg: $(docker exec "$W1" ls -l /dev/kmsg)"
 probe a "$W1" '        privileged: false
@@ -322,7 +323,7 @@ probe b "$W1" '        privileged: true
         runAsUser: 65534
         runAsGroup: 65534'
 probe c "$W1" '        privileged: true'
-sleep 25
+sleep 45
 for p in a b c; do
   echo "--- probe $p"
   kubectl get pod "probe-$p" -n "$NPDNS" -o jsonpath='{.status.phase} {.status.containerStatuses[0].state}{"\n"}' 2>&1
@@ -345,12 +346,14 @@ run <<'CMD'
 kubectl get nodes -o custom-columns='NODE:.metadata.name,READONLY:.status.conditions[?(@.type=="ReadonlyFilesystem")].status,DEADLOCK:.status.conditions[?(@.type=="KernelDeadlock")].status'
 CMD
 
+sleep 20
+for p in $(kubectl get pods -n "$NPDNS" -o name); do echo "--- debug $p"; kubectl logs "$p" -n "$NPDNS" --tail=10 2>&1 | cut -c1-200; done
 echo '## step 11g: write a kernel log line on one node and read the event NPD raises'
 run <<'CMD'
 W1=$CLUSTER-worker
 docker exec "$W1" sh -c "echo 'kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING' > /dev/kmsg"
 CMD
-for _ in $(seq 1 20); do kubectl get events -A --field-selector reason=KernelOops --no-headers 2>/dev/null | grep -q . && break; sleep 3; done
+for _ in $(seq 1 30); do [ "$(kubectl get events -A --field-selector reason=KernelOops --no-headers 2>/dev/null | wc -l)" -ge 3 ] && break; sleep 3; done
 run <<'CMD'
 kubectl get events -A --field-selector reason=KernelOops
 CMD
@@ -359,7 +362,7 @@ echo '## step 11h: a line NPD turns into a node condition'
 run <<'CMD'
 docker exec "$W1" sh -c "echo 'kernel: EXT4-fs (sda1): Remounting filesystem read-only' > /dev/kmsg"
 CMD
-for _ in $(seq 1 20); do kubectl get node "$W1" -o jsonpath='{.status.conditions[?(@.type=="ReadonlyFilesystem")].status}' 2>/dev/null | grep -q True && break; sleep 3; done
+for _ in $(seq 1 30); do [ "$(kubectl get nodes -o jsonpath='{.items[*].status.conditions[?(@.type=="ReadonlyFilesystem")].status}' 2>/dev/null)" = "True True True" ] && break; sleep 3; done
 run <<'CMD'
 kubectl get node "$W1" -o jsonpath='{range .status.conditions[*]}{.type}={.status} reason={.reason}{"\n"}{end}'
 CMD
@@ -581,7 +584,13 @@ docker exec "$T" systemctl start kubelet
 docker exec "$T" systemctl is-active kubelet
 CMD
 T0=$SECONDS
-follow_node "$T" 'Ready=True taints=[]' 240
+follow_node "$T" 'Ready=True taints=[]' 150 || {
+  echo '--- debug: the node did not recover'
+  kubectl get node "$T" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' | cut -c1-300
+  docker exec "$T" systemctl status kubelet --no-pager 2>&1 | head -n 12 | cut -c1-200
+  docker exec "$T" journalctl -u kubelet -n 30 --no-pager 2>&1 | cut -c1-260
+  docker exec "$T" crictl ps -a 2>&1 | head -n 20 | cut -c1-200
+}
 for _ in $(seq 1 40); do
   [ "$(kubectl get pods -n "$NS" --no-headers | grep -c Terminating)" = 0 ] && break
   sleep 3
