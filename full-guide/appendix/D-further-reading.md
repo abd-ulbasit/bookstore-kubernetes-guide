@@ -538,7 +538,7 @@ Standout articles:
 
 ---
 
-## Part 18 — DevSecOps in Practice
+## Part 18: DevSecOps in practice
 
 Threat modelling, the lifecycle and operating model, maturity and metrics,
 vulnerability management, dependency and pipeline attacks, application and API
