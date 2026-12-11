@@ -5,7 +5,8 @@
 # with different external labels are not deduplicated), the fix (drop the
 # replica label on remote write), a Prometheus Pod deleted with no gap in the
 # receiver, the queue_config settings and the remote write metrics, and a
-# receiver outage that the WAL covers.
+# receiver outage that the WAL covers. A Pod that no allow rule names is
+# shown failing to reach the receiver.
 #
 # Run this ONLY against a kind cluster you own, from the repository root or
 # from full-guide/. It needs only kubectl, jq and network access to quay.io;
@@ -234,6 +235,44 @@ kubectl exec -n p13-09-ha deploy/victoriametrics -- /victoria-metrics-prod -vers
 CMD
 run <<'CMD'
 kubectl get deploy victoriametrics -n p13-09-ha -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}'
+CMD
+# A denied request: a Pod that no allow rule names tries the receiver. It
+# uses the Prometheus image for its busybox wget and carries the baseline.
+cat > intruder.yaml <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: intruder
+  namespace: p13-09-ha
+  labels:
+    app.kubernetes.io/name: intruder
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: intruder
+      image: quay.io/prometheus/prometheus@sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94
+      command: ["/bin/wget", "-T", "5", "-qO-", "http://victoriametrics:8428/health"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}
+YAML
+run <<'CMD'
+kubectl apply -f intruder.yaml
+kubectl wait pod/intruder -n p13-09-ha --for=jsonpath='{.status.phase}'=Failed --timeout=90s
+kubectl logs intruder -n p13-09-ha
+kubectl delete pod intruder -n p13-09-ha --wait=true
 CMD
 
 echo '## step 8c: two plain Prometheus replicas, no operator'
