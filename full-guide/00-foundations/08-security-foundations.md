@@ -61,6 +61,16 @@ flowchart LR
     operator["Operator or CI<br/>R2, R3"] -->|"TB7"| apiserver
 ```
 
+The diagram is a data flow diagram (DFD). A DFD shows a system, its data
+flows and its interactions with external entities. OWASP's threat modelling
+cheat sheet says a threat model's diagram should give a clear view of trust
+boundaries, data flows, data stores, processes and external entities
+([OWASP cheat sheet][owasp-cs]). The diagram has each of these. The gateway,
+the apps, the API server and the kubelet are processes. etcd is the one data
+store it draws. Postgres, which holds A1, is not in it. The internet client
+and the operator or CI are external entities. The arrows are data flows, and
+each TB label names the trust boundary that its arrow crosses.
+
 Every arrow crosses a line where a different party is in charge. That line is
 the trust boundary. Part 00 has already shown most of these arrows from the
 inside: the request pipeline in 00.04, the node in 00.05.
@@ -70,12 +80,35 @@ inside: the request pipeline in 00.04, the node in 00.05.
 Only threats specific to threat modelling and to this guide's own process
 appear here. The system threats each have their own chapter.
 
-| Threat | Control taught here | Goes deeper |
+Each threat is tagged with the CIA property it attacks: Confidentiality,
+Integrity or Availability. These are the three properties that
+[FIPS 199][fips199] uses to categorize information. For a process threat,
+the tag is the property that the guide's own controls would lose. The full
+method is in
+[18.01](../18-devsecops-practice/01-threat-modelling-as-a-method.md).
+
+| Threat | CIA | Control taught here | Goes deeper |
+|---|---|---|---|
+| A threat model written once and never updated describes a cluster that no longer exists. | I | The model is a file in the repository. A change to a workload changes the model in the same pull request. | `examples/bookstore/THREAT-MODEL.md`, and [05.00](../05-security/00-the-attackers-view.md) |
+| An insecure example copied into a real namespace. | C, I, A | Insecure blocks appear only in Part 05 labs and the capstone overlay. The gates fail any other placement, in both directions. | [05.00](../05-security/00-the-attackers-view.md) |
+| A control listed in the model that nothing enforces. | I | Each row states a status: `baseline`, `review`, `cluster` or `open`. A `baseline` field is one that admission or the static gate tests. A `review` field is one that only a reader checks. The table under "The baseline answers specific threats" names the enforcer of each field. | Section "The baseline answers specific threats" |
+| An exception with no reason and no expiry lives forever. | I | One registry. Each entry records a reason, the chapter that explains it, and an expiry within 12 months. | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
+
+### The principles against the DevSecOps Manifesto
+
+The [DevSecOps Manifesto](https://www.devsecops.org/) sets out nine value pairs,
+each one preferring a practice over the one it replaces. The table maps six
+of this chapter's rules to the value pair that fits them best. The mapping is
+this chapter's reading, not a claim the Manifesto makes about the guide.
+
+| Rule in this chapter | Section | Manifesto value pair |
 |---|---|---|
-| A threat model written once and never updated describes a cluster that no longer exists. | The model is a file in the repository. A change to a workload changes the model in the same pull request. | `examples/bookstore/THREAT-MODEL.md`, and [05.00](../05-security/00-the-attackers-view.md) |
-| An insecure example copied into a real namespace. | Insecure blocks appear only in Part 05 labs and the capstone overlay. The gates fail any other placement, in both directions. | [05.00](../05-security/00-the-attackers-view.md) |
-| A control listed in the model that nothing enforces. | Each row states a status: `baseline`, `review`, `cluster` or `open`. A `baseline` field is one that admission or the static gate tests. A `review` field is one that only a reader checks. The table under "The baseline answers specific threats" names the enforcer of each field. | Section "The baseline answers specific threats" |
-| An exception with no reason and no expiry lives forever. | One registry. Each entry records a reason, the chapter that explains it, and an expiry within 12 months. | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
+| The model is a file in the repository, changed in the same pull request as the workload. | Threats and controls | Compliance Operations over Clipboards & Checklists |
+| Each control carries a status that says who checks it, through admission, the gate or a reader. | The baseline answers specific threats | Consumable Security Services with APIs over Mandated Security Controls & Paperwork |
+| The gate decides from a fixed rule, not a judgment call: five core checks and any HIGH or CRITICAL finding, and no other. | The baseline answers specific threats | Data & Security Science over Fear, Uncertainty and Doubt |
+| An open row is a visible decision that someone can see and argue with. | Mental model | Leaning in over Always Saying "No" |
+| An exception carries a reason, a chapter and an expiry within 12 months, so a risk accepted today is looked at again before it ages. | How the guide marks insecure examples and registers exceptions | 24x7 Proactive Security Monitoring over Reacting after being Informed of an Incident |
+| The attacker goals come from public matrices: MITRE's ATT&CK for Containers and Microsoft's Kubernetes matrix. | The Kubernetes threat matrix as a map of attacker goals | Shared Threat Intelligence over Keeping Info to Ourselves |
 
 ## What the bookstore protects
 
@@ -560,3 +593,12 @@ Setup checklist:
   (2020): an ATT&CK-like matrix for Kubernetes, published before MITRE's.
 - Adam Shostack, *Threat Modeling: Designing for Security* (Wiley, 2014): the
   source of the STRIDE questions.
+- OWASP, [Threat Modeling Cheat Sheet][owasp-cs]: what a DFD shows, and the
+  security property that each STRIDE category attacks.
+- DevSecOps, [DevSecOps Manifesto](https://www.devsecops.org/): the nine value
+  pairs mapped in "The principles against the DevSecOps Manifesto" above.
+- NIST, [FIPS 199][fips199]: the standard that categorizes information by
+  confidentiality, integrity and availability.
+
+[owasp-cs]: https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html
+[fips199]: https://csrc.nist.gov/pubs/fips/199/final
