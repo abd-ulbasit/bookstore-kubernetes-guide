@@ -1,7 +1,7 @@
 # Runner recording for 18-devsecops-practice/04-vulnerability-management-at-scale.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48661068947 (attempt 1)
-# Commit: 6ca7dee53cbea6e8424add88fc04a611f0596b9c
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48884787249 (attempt 1)
+# Commit: a8b34f0e92e171044c0b128e107450e0a5c12945
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -39,10 +39,10 @@ pip-audit 2.10.1
 $ grype db update -q; grype db status | grep -E '^(Schema|Built|Status)'
 Vulnerability database updated to latest version!
 Schema:    v6.1.10
-Built:     2026-12-10T06:26:23Z
+Built:     2026-12-11T06:24:32Z
 Status:    valid
 
-# elapsed 122s
+# elapsed 65s
 ## part 2: findings to rank
 ## step 3: three SBOMs: the catalog module, the MLflow requirements, and an npm fixture with two known dependencies
 $ (cd fix && npm install --package-lock-only --ignore-scripts --no-audit --no-fund >/dev/null && npm ls --package-lock-only --all | sed 's/@/ /')
@@ -79,32 +79,32 @@ node-fixture  CVE-2020-11022   jquery 3.4.1                           Medium    
 node-fixture  CVE-2021-44906   minimist 0.0.8                         Critical  9.8
 node-fixture  CVE-2020-7598    minimist 0.0.8                         Medium    5.6
 
-# elapsed 135s
+# elapsed 75s
 ## part 3: ranking
 ## step 5: fetch EPSS from the FIRST API for these CVEs, and the CISA KEV catalog
 $ cves=$(jq -r '[.[].cve] | unique | join(",")' findings.json); echo "${#cves} characters in the cve parameter (limit 2000)"
 curlj "https://api.first.org/data/v1/epss?cve=$cves" -o epss.json && jq -r '"EPSS scores: \(.data | length), score date \(.data[0].date)"' epss.json
 119 characters in the cve parameter (limit 2000)
-EPSS scores: 8, score date 2026-12-10
+EPSS scores: 8, score date 2026-12-11
 
 $ KEV_URL=https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
 curlj -m 120 "$KEV_URL" -o kev.json || curlj -m 120 https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json -o kev.json
 jq -r '"KEV catalog \(.catalogVersion): \(.count) entries, released \(.dateReleased)"' kev.json
 jq -r '.vulnerabilities[0] | keys | join(" ")' kev.json
-KEV catalog 2026.12.10: 1825 entries, released 2026-12-10T20:48:33.5411Z
+KEV catalog 2026.12.11: 1826 entries, released 2026-12-11T20:18:40.5654Z
 cveID cwes dateAdded dueDate forensicTriage knownRansomwareCampaignUse notes product requiredAction shortDescription vendorProject vulnerabilityName
 
 ## step 6: rank by the rule, and by CVSS alone
 $ jq --slurpfile epss epss.json --slurpfile kev kev.json -f rank.jq findings.json > ranked.json
 jq -r '["rank","tier","cve","package","cvss","epss","kev"], (to_entries[] | [(.key + 1), .value.tier, .value.cve, (.value.pkg + " " + .value.version), (.value.cvss // "n/a"), (((.value.epss * 1000 | round) / 10 | tostring) + "%"), .value.kev]) | @tsv' ranked.json | column -t -s "$(printf '\t')"
 rank  tier  cve              package                                cvss  epss   kev
-1     1     CVE-2020-11023   jquery 3.4.1                           6.9   84.9%  true
-2     2     CVE-2020-11022   jquery 3.4.1                           6.9   99.2%  false
-3     3     CVE-2021-44906   minimist 0.0.8                         9.8   4.6%   false
+1     1     CVE-2020-11023   jquery 3.4.1                           6.9   68.6%  true
+2     2     CVE-2020-11022   jquery 3.4.1                           6.9   87.8%  false
+3     3     CVE-2021-44906   minimist 0.0.8                         9.8   3.5%   false
 4     3     CVE-2026-53995   mlflow 3.17.2                          8.8   0.6%   false
 5     3     CVE-2026-116591  github.com/klauspost/compress v1.18.0  8.7   0.5%   false
 6     3     CVE-2026-63209   github.com/klauspost/compress v1.18.0  7.5   0.6%   false
-7     3     CVE-2020-7598    minimist 0.0.8                         5.6   1.9%   false
+7     3     CVE-2020-7598    minimist 0.0.8                         5.6   1.8%   false
 8     3     CVE-2026-39824   golang.org/x/sys v0.34.0               3.3   0.1%   false
 
 $ jq -r 'sort_by(-(.cvss // 0)) | ["rank","cve","package","cvss"], (to_entries[] | [(.key + 1), .value.cve, (.value.pkg + " " + .value.version), (.value.cvss // "n/a")]) | @tsv' ranked.json | column -t -s "$(printf '\t')"
@@ -123,8 +123,8 @@ $ for id in CVE-2021-44906 CVE-2020-11023; do
   jq -r --arg id "$id" 'sort_by(-(.cvss // 0)) as $c | . as $r | .[] | select(.cve == $id) | . as $f |
     "\($f.cve) \($f.pkg) \($f.version): CVSS \($f.cvss) (\($f.severity)), EPSS \(($f.epss * 1000 | round) / 10)%, KEV \($f.kev), rule rank \(($r | map(.cve) | index($id)) + 1), CVSS-only rank \(($c | map(.cve) | index($id)) + 1)"' ranked.json
 done
-CVE-2021-44906 minimist 0.0.8: CVSS 9.8 (Critical), EPSS 4.6%, KEV false, rule rank 3, CVSS-only rank 1
-CVE-2020-11023 jquery 3.4.1: CVSS 6.9 (Medium), EPSS 84.9%, KEV true, rule rank 1, CVSS-only rank 5
+CVE-2021-44906 minimist 0.0.8: CVSS 9.8 (Critical), EPSS 3.5%, KEV false, rule rank 3, CVSS-only rank 1
+CVE-2020-11023 jquery 3.4.1: CVSS 6.9 (Medium), EPSS 68.6%, KEV true, rule rank 1, CVSS-only rank 5
 
 ## step 8: Grype's own risk column, which reads the same two feeds, for the fixture
 $ grype sbom:store/node-fixture.cdx.json --by-cve --sort-by risk -q
@@ -134,7 +134,7 @@ jquery    3.4.1      3.5.0     npm   CVE-2020-11022  Medium    99.2% (99th)  59.
 minimist  0.0.8      0.2.4     npm   CVE-2021-44906  Critical  4.6% (91st)   4.3          
 minimist  0.0.8      0.2.1     npm   CVE-2020-7598   Medium    1.9% (80th)   1.0
 
-# elapsed 138s
+# elapsed 77s
 ## part 4: windows
 ## step 9: the window table, the exposure of each service, and the first-seen ledger
 $ jq -c '.windows_days | to_entries[] | {band: .key, internet: .value.internet, internal: .value.internal}' sla.json; cat apps.json; jq -c 'to_entries[]' ledger.json | head -3
@@ -144,9 +144,9 @@ $ jq -c '.windows_days | to_entries[] | {band: .key, internet: .value.internet, 
 {"band":"medium","internet":30,"internal":90}
 {"band":"low","internet":90,"internal":180}
 {"node-fixture": "internet", "catalog": "internal", "ml-tracking": "internal"}
-{"key":"node-fixture|CVE-2020-11023","value":"2026-12-04"}
-{"key":"node-fixture|CVE-2020-11022","value":"2026-12-04"}
-{"key":"node-fixture|CVE-2021-44906","value":"2026-12-04"}
+{"key":"node-fixture|CVE-2020-11023","value":"2026-12-05"}
+{"key":"node-fixture|CVE-2020-11022","value":"2026-12-05"}
+{"key":"node-fixture|CVE-2021-44906","value":"2026-12-05"}
 
 ## step 10: deliberate: the window check, as a pipeline stage runs it, exits 1 while findings are overdue
 $ ./sla-check.sh ranked.json ledger.json sla.json apps.json "$today"; echo "exit=$?"
@@ -177,7 +177,7 @@ CVE-2026-39824   catalog       internal  low       180     1    179   ok
 0 finding(s) past their window
 exit=0
 
-# elapsed 138s
+# elapsed 77s
 ## part 5: the new-findings-only gate
 ## step 12: the baseline is the accepted findings of the fixture; then a change adds lodash 4.17.15
 $ cp out/node-fixture.json baseline.json
@@ -215,36 +215,36 @@ $ ./gate.sh new baseline.json baseline.json; echo "exit=$?"
 gate new: 0 blocking finding(s)
 exit=0
 
-# elapsed 141s
+# elapsed 79s
 ## part 6: rescan
 ## step 16: the store: each SBOM with the date it was stored, which is when its input last changed in git
 $ jq -c '.[]' store/index.json
-{"name":"catalog","sbom":"store/catalog.cdx.json","stored":"2026-12-11"}
-{"name":"ml-tracking","sbom":"store/ml-tracking.cdx.json","stored":"2026-12-11"}
+{"name":"catalog","sbom":"store/catalog.cdx.json","stored":"2026-10-24"}
+{"name":"ml-tracking","sbom":"store/ml-tracking.cdx.json","stored":"2026-10-31"}
 
 ## step 17: rescan the stored SBOMs
 $ ./rescan.sh store/index.json
 No vulnerability database update available
-catalog stored 2026-12-11: 3 findings now
+catalog stored 2026-10-24: 3 findings now
   old CVE-2026-63209 GHSA-259r-337f-4rfw published 2026-10-20 github.com/klauspost/compress v1.18.0
-  old CVE-2026-116591 GO-2026-6865 published 2026-11-05 github.com/klauspost/compress v1.18.0
+  NEW CVE-2026-116591 GHSA-fpmh-frq8-7rj8 published 2026-10-27 github.com/klauspost/compress v1.18.0
   old CVE-2026-39824 GO-2026-5024 published 2026-05-22 golang.org/x/sys v0.34.0
-ml-tracking stored 2026-12-11: 1 findings now
+ml-tracking stored 2026-10-31: 1 findings now
   old CVE-2026-53995 GHSA-wqmh-qccw-pqwf published 2026-10-20 mlflow 3.17.2
 
 ## step 18: rescan the base images the Bookstore pins by digest, as a scheduled job would
 $ grep -h '^FROM .*@sha256' "$BOOK"/app/*/Dockerfile | grep -v ' AS ' | awk '{print $2}' | sed 's/:[^@/]*@/@/' | sort -u > digests.txt; cat digests.txt
 gcr.io/distroless/static@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
-nginx@sha256:0e52bd054126cdc040b1276c0af347aeb02a41b9cfe305d6094767ac30e97949
+nginx@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849
 
 $ for ref in $(cat digests.txt); do
   grype "registry:$ref" --by-cve -q -o json > out/digest.json
   echo "$ref: $(jq '.matches | length' out/digest.json) findings: $(jq -r '[.matches[].vulnerability.severity] | group_by(.) | map("\(length) \(.[0])") | join(", ")' out/digest.json)"
 done
 gcr.io/distroless/static@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99: 0 findings: 
-nginx@sha256:0e52bd054126cdc040b1276c0af347aeb02a41b9cfe305d6094767ac30e97949: 118 findings: 21 Critical, 70 High, 3 Low, 24 Medium
+nginx@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849: 7 findings: 1 Critical, 3 High, 3 Medium
 
-# elapsed 158s
+# elapsed 91s
 ## part 7: Python, Node and Go: what to do when the fix is not a bump
 ## step 19: pip-audit on the three Bookstore ML requirement files
 $ for s in serve train tracking; do
@@ -358,9 +358,9 @@ $ NEW=v0.44.0
 replace golang.org/x/sys => golang.org/x/sys v0.44.0
 golang.org/x/sys v0.34.0 => golang.org/x/sys v0.44.0
 
-# elapsed 186s
+# elapsed 124s
 ## part 8: Dependency-Track, on a kind cluster you own
-# elapsed 186s
+# elapsed 124s
 ## step 25: the namespace at restricted, the secrets, a default-deny policy, and PostgreSQL
 $ psa p18-04-dt | kubectl apply -f -
 namespace/p18-04-dt created
@@ -377,7 +377,7 @@ serviceaccount/postgres created
 deployment.apps/postgres created
 service/postgres created
 
-# elapsed 186s
+# elapsed 125s
 ## step 26: the API server, with the baseline; it runs its migrations and mirrors the KEV and EPSS feeds on first start
 $ kubectl apply -f dt-apiserver.yaml
 serviceaccount/apiserver created
@@ -390,7 +390,7 @@ deployment "postgres" successfully rolled out
 Waiting for deployment "apiserver" rollout to finish: 0 of 1 updated replicas are available...
 deployment "apiserver" successfully rolled out
 
-# elapsed 206s
+# elapsed 141s
 ## step 27: log in as the default admin, change its password at once, and mint an API key for the pipeline
 $ curl -sS -m 60 -o /dev/null -w 'default login: HTTP %{http_code}\n' -X POST "http://127.0.0.1:$DT_PORT/api/v1/user/login" -d username=admin -d password=admin
 curl -sS -m 60 -o /dev/null -w 'force change password: HTTP %{http_code}\n' -X POST "http://127.0.0.1:$DT_PORT/api/v1/user/forceChangePassword" -d username=admin -d password=admin -d newPassword="$DT_ADMIN_PW" -d confirmPassword="$DT_ADMIN_PW"
@@ -414,7 +414,7 @@ grant PROJECT_CREATION_UPLOAD: HTTP 200
 API key of 45 characters, expires in 1 day
 {"permissions":["BOM_UPLOAD","PROJECT_CREATION_UPLOAD"]}
 
-# elapsed 214s
+# elapsed 147s
 ## step 28: turn on the OSV source for the two ecosystems the SBOMs use, and mirror it
 $ curl -sS -m 60 -H "Authorization: Bearer $DT_TOKEN" "http://127.0.0.1:$DT_PORT/api/v2/extension-points" | jq -c '.items // . | map(.name?) '
 curl -sS -m 60 -o /dev/null -w 'update OSV config: HTTP %{http_code}\n' -X PUT -H "Authorization: Bearer $DT_TOKEN" -H 'Content-Type: application/json' -d @osv-config.json "http://127.0.0.1:$DT_PORT/api/v2/extension-points/vuln-data-source/extensions/osv/config"
@@ -432,7 +432,7 @@ mirror KEV enisa: HTTP 202
 KEV source cisa: COMPLETED
 KEV source enisa: COMPLETED
 
-# elapsed 259s
+# elapsed 183s
 ## step 29: upload the two SBOMs with the API key, the way a pipeline would
 $ for p in "catalog store/catalog.cdx.json" "ml-tracking store/ml-tracking.cdx.json"; do set -- $p
   r=$(dtkey POST /api/v1/bom -F "projectName=$1" -F projectVersion=main -F autoCreate=true -F "bom=@$2" -w ' HTTP %{http_code}')
@@ -445,7 +445,7 @@ upload ml-tracking: HTTP 200
 catalog main
 ml-tracking main
 
-# elapsed 260s
+# elapsed 183s
 ## step 30: the findings, with CVSS, EPSS and KEV as Dependency-Track stores them
 $ for pr in catalog ml-tracking; do
   U=$(dt GET "/api/v1/project/lookup?name=$pr&version=main" | jq -r '.uuid')
@@ -453,25 +453,23 @@ $ for pr in catalog ml-tracking; do
   echo "== $pr: ${cnt:-0} findings"
   dt GET "/api/v1/finding/project/$U" | jq -r '.[] | [.component.name, .component.version, .vulnerability.vulnId, .vulnerability.severity, (.vulnerability.cvssV3BaseScore // .vulnerability.cvssV4Score // "n/a"), (.vulnerability.epssScore // "n/a"), (.vulnerability.isKev // "n/a")] | @tsv' | column -t -s "$(printf '\t')"
 done
-== catalog: 7 findings
-github.com/jackc/pgx/v5        v5.9.2   CVE-2026-33815       CRITICAL    9.8  n/a  n/a
+== catalog: 5 findings
 github.com/klauspost/compress  v1.18.0  GHSA-259r-337f-4rfw  HIGH        7.5  n/a  n/a
 github.com/klauspost/compress  v1.18.0  GHSA-fpmh-frq8-7rj8  HIGH        8.7  n/a  n/a
 github.com/klauspost/compress  v1.18.0  GO-2026-5841         UNASSIGNED  n/a  n/a  n/a
 github.com/klauspost/compress  v1.18.0  GO-2026-6865         UNASSIGNED  n/a  n/a  n/a
 golang.org/x/sys               v0.34.0  GO-2026-5024         UNASSIGNED  n/a  n/a  n/a
-google.golang.org/protobuf     v1.36.6  CVE-2026-0994        HIGH        7.5  n/a  n/a
 == ml-tracking: 1 findings
 mlflow  3.17.2  GHSA-wqmh-qccw-pqwf  HIGH  8.2  n/a  n/a
 
-# elapsed 266s
+# elapsed 188s
 ## step 31: delete the Dependency-Track namespace before DefectDojo needs the memory
 $ kubectl delete ns p18-04-dt --wait=true --timeout=180s
 namespace "p18-04-dt" deleted
 
-# elapsed 308s
+# elapsed 231s
 ## part 9: DefectDojo, on the same kind cluster
-# elapsed 308s
+# elapsed 231s
 ## step 32: the namespace at restricted, the secrets, a default-deny policy, PostgreSQL and Valkey
 $ psa p18-04-dd | kubectl apply -f -
 namespace/p18-04-dd created
@@ -497,7 +495,7 @@ Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are
 deployment "postgres" successfully rolled out
 deployment "valkey" successfully rolled out
 
-# elapsed 313s
+# elapsed 235s
 ## step 33: the initializer runs the migrations and creates the admin; the web pod, with nginx beside uwsgi, follows
 $ kubectl apply -f dd-app.yaml
 serviceaccount/defectdojo created
@@ -510,7 +508,7 @@ job.batch/defectdojo-init condition met
 Waiting for deployment "defectdojo" rollout to finish: 0 of 1 updated replicas are available...
 deployment "defectdojo" successfully rolled out
 
-# elapsed 356s
+# elapsed 280s
 ## step 34: log in through the API, turn deduplication on, and set the SLA windows to the internet-facing row of the table
 $ echo "token of ${#DD_TOKEN} characters"
 dojo GET /api/v2/system_settings/ | jq -c '.results[0] | {enable_deduplication, delete_duplicates, max_dupes}'
@@ -524,20 +522,16 @@ token of 40 characters
 {"id":2,"name":"No SLA Enforced","critical":7,"high":30,"medium":90,"low":120}
 {"name":"Default","critical":7,"high":14,"medium":30,"low":90}
 
-# elapsed 356s
+# elapsed 280s
 ## step 35: an organization, an asset (a "product" in the API), and an owner for it
 $ PT=$(dojo POST /api/v2/product_types/ -H 'Content-Type: application/json' -d '{"name": "Bookstore platform"}' | jq -r '.id')
 OWNER=$(dojo POST /api/v2/users/ -H 'Content-Type: application/json' -d "{\"username\": \"storefront-owner\", \"email\": \"storefront-owner$(printf '\100')example.test\", \"password\": \"$(openssl rand -hex 16)A1!\"}" | jq -rc '.id // .')
 PROD=$(dojo POST /api/v2/products/ -H 'Content-Type: application/json' -d "{\"name\": \"node-fixture\", \"description\": \"stands in for the storefront\", \"prod_type\": $PT, \"team_manager\": $OWNER, \"technical_contact\": $OWNER}" | jq -r '.id')
-ROLE=$(dojo GET /api/v2/roles/ | jq -r '.results[] | select(.name == "Owner") | .id')
-dojo POST /api/v2/product_members/ -H 'Content-Type: application/json' -d "{\"product\": $PROD, \"user\": $OWNER, \"role\": $ROLE}" | jq -c 'if .id then {product, user, role} else . end'
 dojo GET "/api/v2/products/$PROD/" | jq -c '{name, prod_type, team_manager, technical_contact, sla_configuration}'
 echo "$PT $OWNER $PROD" > ids.txt
-jq: parse error: Invalid numeric literal at line 8, column 10
-jq: parse error: Invalid numeric literal at line 8, column 10
 {"name":"node-fixture","prod_type":2,"team_manager":2,"technical_contact":2,"sla_configuration":1}
 
-# elapsed 357s
+# elapsed 280s
 ## step 36: a Trivy report of the same SBOM, and the Grype report; import Grype first, with the findings dated 40 days ago
 $ trivy sbom --quiet --format json --scanners vuln store/node-fixture.cdx.json > out/trivy-node.json
 grype sbom:store/node-fixture.cdx.json --by-cve -q -o json > out/grype-node.json
@@ -553,7 +547,7 @@ CVE-2020-11022 in jquery:3.4.1    Medium    true  false  0.99215  n/a   -10
 CVE-2021-44906 in minimist:0.0.8  Critical  true  false  0.04581  n/a   -33
 CVE-2020-7598 in minimist:0.0.8   Medium    true  false  0.01931  n/a   -10
 
-# elapsed 366s
+# elapsed 288s
 ## step 37: import the Trivy report into the same asset: does a second tool deduplicate against the first?
 $ import "Trivy Scan" out/trivy-node.json trivy | jq -c '{test}'
 echo "originals: $(dojo GET '/api/v2/findings/?duplicate=false&limit=100' | jq '.count'), duplicates: $(dojo GET '/api/v2/findings/?duplicate=true&limit=100' | jq '.count')"
@@ -572,7 +566,7 @@ CVE-2020-11023
 CVE-2021-44906
 CVE-2020-7598
 
-# elapsed 367s
+# elapsed 289s
 ## step 38: the hash covers every id a tool reports, so make the ids match: Grype again, with its related ids removed
 $ jq 'del(.matches[].relatedVulnerabilities)' out/grype-node.json > out/grype-node-ids.json
 import "Anchore Grype" out/grype-node-ids.json grype-ids | jq -c '{test}'
@@ -585,14 +579,14 @@ CVE-2020-11022 in jquery:3.4.1    Medium    false  true
 CVE-2021-44906 in minimist:0.0.8  Critical  false  true
 CVE-2020-7598 in minimist:0.0.8   Medium    false  true
 
-# elapsed 367s
+# elapsed 289s
 ## step 39: import the Grype report again into a second test: the same tool, the same findings
 $ import "Anchore Grype" out/grype-node.json grype-again | jq -c '{test}'
 echo "findings: $(dojo GET '/api/v2/findings/?limit=1' | jq '.count'), duplicates: $(dojo GET '/api/v2/findings/?duplicate=true&limit=1' | jq '.count')"
 {"test":4}
 findings: 16, duplicates: 8
 
-# elapsed 368s
+# elapsed 290s
 ## step 40: the override is merged: scan the fixed SBOM and reimport it into the Grype test, closing what it no longer reports
 $ syft dir:fix-override -q -o cyclonedx-json=out/node-override.cdx.json
 grype sbom:out/node-override.cdx.json --by-cve -q -o json > out/grype-node-fixed.json
@@ -607,7 +601,7 @@ CVE-2020-11022 in jquery:3.4.1    Medium    true   false
 CVE-2021-44906 in minimist:0.0.8  Critical  false  true
 CVE-2020-7598 in minimist:0.0.8   Medium    false  true
 
-# elapsed 371s
+# elapsed 292s
 ## step 41: clean up: both namespaces
 $ kubectl delete ns p18-04-dd --ignore-not-found --wait=false
 namespace "p18-04-dd" deleted
