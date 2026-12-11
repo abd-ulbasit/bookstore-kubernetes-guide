@@ -563,6 +563,17 @@ kubectl -n $T exec standin -- sh -c '"$HOME/bin/Runner.Listener" --version 2>&1 
 CMD
 check 'the stand-in runs under restricted with a read-only root' 'kubectl -n $T get pod standin --no-headers | grep -q "1/1 *Running"'
 
+# Wait until the victim Service has a ready endpoint, then a moment for kube-proxy.
+until_endpoints() {
+  local i
+  for i in $(seq 1 30); do
+    kubectl -n p18-09-victim get endpointslices -l kubernetes.io/service-name=victim -o jsonpath='{.items[0].endpoints[0].addresses[0]}' 2>/dev/null | grep -q . && break
+    sleep 2
+  done
+  sleep 3
+  echo "victim Service has an endpoint"
+}
+
 echo '## step 11: a victim in another namespace, and what the runner can reach before any policy'
 cat > victim.yaml <<EOF
 apiVersion: v1
@@ -632,6 +643,7 @@ EOF
 run <<'CMD'
 kubectl apply -f victim.yaml
 kubectl -n p18-09-victim wait --for=condition=Ready pod/victim --timeout=120s
+until_endpoints
 kubectl -n $T exec standin -- curl -sS -m 5 -o /dev/null -w 'victim http=%{http_code}\n' http://victim.p18-09-victim.svc.cluster.local:8080/
 kubectl -n $T exec standin -- curl -sSk -m 5 -o /dev/null -w 'API server http=%{http_code}\n' https://kubernetes.default.svc/version
 kubectl -n $T exec standin -- curl -sS -m 10 -o /dev/null -w 'api.github.com http=%{http_code}\n' https://api.github.com/zen
@@ -989,7 +1001,7 @@ echo '## step 21: a repository with a signed commit, an unsigned one and one sig
 mkdir -p repo/app && cd repo || exit 1
 git init -q -b main .
 git config user.name lab
-git config user.email lab@example.invalid
+git config user.email lab
 git config gpg.program gpg
 git config user.signingkey "$SIGNER"
 cat > app/configmap.yaml <<'YAML'
@@ -1237,9 +1249,14 @@ look() {
     if $APP | jq -e --arg c "$1" --arg t "$t0" '(.status.sync.status == "Synced" and .status.sync.revision == $c) or (((.status.conditions // []) | length) > 0 and (.status.reconciledAt // "") > $t)' >/dev/null 2>&1; then
       echo "settled after about $((i * 3)) s"; return 0
     fi
+    # Argo CD clears the request once it has looked, and a comparison that
+    # clears an error does not start a sync until the next one, so ask again.
+    [ $((i % 5)) = 0 ] && kubectl -n p18-09-argocd annotate application p18-09-app argocd.argoproj.io/refresh=hard --overwrite >/dev/null
     sleep 3
   done
-  echo "not settled in 90 s"; return 1
+  echo "not settled in 90 s"
+  $APP | jq -c '.status.operationState | {phase, message}'
+  return 1
 }
 show() {
   $APP | jq -c '{sync: .status.sync.status, health: .status.health.status, revision: (.status.sync.revision // "none")[0:7], conditions: [.status.conditions[]? | {type, message}]}'
