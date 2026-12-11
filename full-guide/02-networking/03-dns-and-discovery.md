@@ -758,11 +758,13 @@ whose resolv.conf names `127.0.0.53`, the stub that systemd-resolved
 listens on. That address is also loopback inside a Pod.
 
 The `loop` plugin is built for this. It sends a random HINFO query to itself.
-If it sees that probe more than twice, it halts the process. It checks at
-start-up, for the first zone of a server block only, and it tries for up to
-30 seconds before it turns itself off. The default kubeadm Corefile lists
-`loop`, as the [Corefile](#coredns-and-the-corefile) above shows, so a
-cluster built that way already runs the check.
+If it sees that probe more than twice, it halts the process. It runs once at
+start-up and probes the first zone of the server block only. It retries the
+probe for up to 30 seconds so that CoreDNS has time to start, and once a probe
+has been sent it disables itself. It finds only loops that exist at start-up,
+and only for HINFO queries. The default kubeadm Corefile lists `loop`, as the
+[Corefile](#coredns-and-the-corefile) below shows, so a cluster built that way
+already runs the check.
 
 The Pod's ConfigMap and Pod:
 
@@ -869,8 +871,8 @@ loopy   1/1     Running   0          41s
 10.20.30.40
 ```
 
-The lab waits 40 seconds before this read, longer than the plugin's 30
-seconds. The Pod is Ready with no restarts and answers the stub zone. On a
+The lab waits 40 seconds before this read, so that a failure after start-up
+would show as a restart. The Pod is Ready with no restarts and answers the stub zone. On a
 real node, a forward to `/etc/resolv.conf` is fine only when that file names
 a real upstream. If it names `127.0.0.53`, point the kubelet's `resolvConf`
 setting at the real file, or forward to an explicit upstream address.
@@ -887,8 +889,9 @@ replicas = max(ceil(cores / coresPerReplica), ceil(nodes / nodesPerReplica))
 The result is clamped between `min` and `max`. With `preventSinglePointFailure`
 set to true, it keeps at least two replicas when the cluster has more than one
 node. The formula counts cores and nodes. It does not count queries, so CPA
-does not react to a burst of lookups. The parameters live in a ConfigMap
-that CPA watches, so a change takes effect without a restart. See the
+does not react to a burst of lookups. The parameters live in a ConfigMap.
+CPA re-reads it every poll period (10 seconds by default), so a change takes
+effect without a restart. See the
 Kubernetes page [Autoscale the DNS Service in a Cluster][fr-cpa] for the
 formula and the `ladder` mode.
 
@@ -1079,19 +1082,26 @@ listens on both the link-local address and the kube-dns ClusterIP, so the
 kubelet's `--cluster-dns` setting stays as it is. In IPVS mode it listens only
 on the link-local address and the kubelet setting must change. The
 [kube-proxy modes](02-services.md#kube-proxy-modes-iptables-vs-nftables-vs-ebpf)
-in ch.02 give the dates for IPVS, which is deprecated.
+in ch.02 give the dates for IPVS, which is deprecated. The upstream page
+describes only the iptables and ipvs modes, and this lab ran in iptables mode.
+NodeLocal in nftables mode is not documented there and was not run, so test it
+before you move a cluster that uses it.
 
-The privilege matters here. The manifest runs as root with
+The privilege matters here. The lab ran on the cluster that
+`examples/security-lab/kind/cluster-restricted-default.yaml` builds. The
+manifest runs as root with
 `hostNetwork: true`, the `NET_ADMIN` capability and a `hostPath` mount of
 `/run/xtables.lock`. The restricted profile allows none of these, so the
 DaemonSet cannot run in a restricted namespace. It stays in `kube-system`,
-the namespace the cluster exempts from the Pod Security defaults, because
+the namespace that cluster config exempts from the Pod Security defaults
+(on a plain `make kind-up` cluster it is unlabelled, and so privileged by
+default), because
 the `kube-dns-upstream` Service must select the CoreDNS Pods there and a
 Service selects only in its own namespace. While it stays there, it needs no
 namespace label and no new exception. If you move it to a namespace of your
 own, that namespace needs the `privileged` label and an entry in
-`security/namespace-exceptions.yaml` (reason, chapter, and an expiry within
-12 months).
+`security/namespace-exceptions.yaml` (every field the file header lists:
+namespace, level, reason, upstream, chapter and an expiry within 12 months).
 
 The manifest is not shown as a block here, because it cannot meet the
 restricted profile. The lab downloads the file at the Kubernetes v1.37.0 tag
@@ -1271,6 +1281,22 @@ request of 5Mi and no limit. So:
   although this section did not measure one. The manifest's update strategy
   replaces at most 10% of nodes at a time.
 
+Two more facts come from the [NodeLocal README][nld-readme] at the v1.37.0
+tag, and the lab ran neither. First, on a cluster with a default-deny egress
+policy, the DNS destination can be the node-local Pod or the link-local
+address and not a CoreDNS Pod. The README ("Network policy and DNS
+connectivity") says that a namespace-selector rule for DNS egress might not be
+enough, because the `node-local-dns` Pods run with `hostNetwork: true`. It
+gives an `ipBlock` rule for the cluster DNS IP as a `/32`, port 53 over TCP
+and UDP. The namespace-selector allow that this guide teaches for CoreDNS (see
+[ch.06](06-network-policies.md)) may therefore not match. The failure depends
+on the CNI, so test the policy on your CNI before you enable NodeLocal.
+Second, the README ("Negative caching") says the node cache's `cluster.local`
+block keeps denials for 5 seconds, the minimum. That is the node cache's own
+figure, apart from the cluster Corefile's `disable denial` described in
+[the Corefile section](#coredns-and-the-corefile), so a Service created just
+after a failed lookup can stay unresolved for up to 5 seconds on that node.
+
 ### 6g. The conntrack race and 5 second timeouts
 
 The lab does not force this race. It is a timing race, and a run may not hit
@@ -1298,12 +1324,14 @@ timeout comes from (the `timeout` option in
   commit that stops it deleting clash entries on reply,
   [c46172147ebb][commit-c461], is in v5.9 and not in v5.8. The threaded
   resolver case, [8af79d3edb5f][commit-8af7], is in v6.12 and not in v6.11.
-  On a kernel older than 5.6, UDP DNS through DNAT is still exposed to the
-  race. The `uname -r` below prints the kernel of the node that recorded this
+  On a kernel older than 5.6, UDP DNS through DNAT may still be exposed to
+  the race, unless your distribution backported the fixes, because commit
+  ancestry says nothing about stable-branch or distribution backports. The `uname -r` below prints the kernel of the node that recorded this
   section, 7.0.0-1020-azure, which is newer than all three. Compare your own
   against them.
 - The glibc option `single-request-reopen`, which makes the resolver open a
-  new socket for the second query. It has been in glibc since 2.9.
+  new socket for the second query. It has been in glibc since 2.9. In a Pod,
+  set it with one `dnsConfig.options` entry, `- name: single-request-reopen`.
 - TCP to the upstream. TCP entries leave the table when the connection closes,
   while UDP entries wait for their timeout, which defaults to 30 seconds.
 - NodeLocal DNSCache, which skips connection tracking for the Pod-to-cache
@@ -1397,6 +1425,11 @@ or measure them. Each names the source the section relies on instead.
 - **NodeLocal DNSCache without a stub-zone block.** The failure is described
   in 6f and not run, because the result depends on the host's upstream
   resolver. The source is the [NodeLocal DNSCache page][fr-nld].
+- **NodeLocal DNSCache with a default-deny egress policy.** The README's
+  `ipBlock` rule is cited in 6f and not run. The source is the
+  [NodeLocal README][nld-readme].
+- **NodeLocal DNSCache in nftables mode.** The upstream page documents only
+  iptables and ipvs, and the lab ran iptables. Test it before a move.
 - **A footprint on the lab host.** Step 6h is a runner's number. The estimate
   of about 1.3 GiB for a laptop was not replaced by a measurement.
 - **The effect of `ndots:5` under load, `autopath` and the `hosts` plugin.**
@@ -1587,7 +1620,8 @@ DNS resolving a name is not being allowed to *connect* to it
 > cluster Corefile and NodeLocal's Corefile
 > ([6b](#6b-a-stub-zone-corpinternal-on-a-second-server),
 > [6f](#6f-nodelocal-dnscache)), and keep `loop` in every Corefile you
-> write ([6d](#6d-a-forward-loop-deliberate-caught-by-the-loop-plugin)).
+> write ([6d](#6d-a-forward-loop-deliberate-caught-by-the-loop-plugin)),
+> knowing that it catches only loops present at start-up.
 
 > **In production:** **negative caching bites where the Corefile allows it.** A
 > Service referenced before it exists (an ordering bug, a typo) can have its
@@ -1712,7 +1746,7 @@ Checklist:
 8. **NodeLocal DNSCache needs `hostNetwork`, `NET_ADMIN` and a host path, and the CoreDNS binary needs a file capability. How does each fit the restricted profile, and what does the guide do about it?**
    <details><summary>Show answer</summary>
 
-   The restricted profile allows none of `hostNetwork`, `NET_ADMIN` or a host path, so NodeLocal cannot run in a restricted namespace. It stays in `kube-system`, which the cluster exempts, and needs no namespace label or registry entry there. If you move it, that namespace needs the `privileged` label and an entry in the namespace exceptions registry. CoreDNS stays restricted: it drops `ALL` and adds back `NET_BIND_SERVICE`, the one capability the restricted profile lets a container add, so that its binary can start. See [6f](#6f-nodelocal-dnscache) and the start of [Operating CoreDNS, run](#operating-coredns-run).
+   The restricted profile allows none of `hostNetwork`, `NET_ADMIN` or a host path, so NodeLocal cannot run in a restricted namespace. It stays in `kube-system`, which the lab cluster config exempts, and needs no namespace label or registry entry there. If you move it, that namespace needs the `privileged` label and an entry in the namespace exceptions registry. CoreDNS stays restricted: it drops `ALL` and adds back `NET_BIND_SERVICE`, the one capability the restricted profile lets a container add, so that its binary can start. See [6f](#6f-nodelocal-dnscache) and the start of [Operating CoreDNS, run](#operating-coredns-run).
 
    </details>
 
@@ -1737,4 +1771,5 @@ Checklist:
 [fr-dns-custom]: https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
 [fr-cpa]: https://kubernetes.io/docs/tasks/administer-cluster/dns-horizontal-autoscaling/
 [fr-nld]: https://kubernetes.io/docs/tasks/administer-cluster/nodelocaldns/
+[nld-readme]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/cluster/addons/dns/nodelocaldns/README.md
 [fr-cpa-readme]: https://github.com/kubernetes-sigs/cluster-proportional-autoscaler/blob/master/README.md
