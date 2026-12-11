@@ -40,9 +40,16 @@
 #
 # Tools. Each is downloaded here at a pinned release and checked against the
 # SHA-256 published beside it (Cilium's chart is checked against the digest in
-# its repository index). Third-party images are pinned by digest. Where the
-# lab host already has kind at that version, its own kind comes first on PATH
-# (it keeps node images on an SSD); the downloaded one is the fallback.
+# its repository index). Third-party images are pinned by digest. A kind that
+# the lab host already has is used only if "kind version" reports the pinned
+# release (the lab host keeps node images on an SSD through its own kind);
+# otherwise the downloaded one comes first on PATH.
+#
+# Host needs. A Linux host (the lab reads node kernels), bpftool, and root
+# through "sudo -n" (no password prompt), which part B uses to list the eBPF
+# programs attached to cgroups. The script checks these before it makes any
+# cluster and exits 2 if one is missing, because a missing bpftool would
+# otherwise print a count of 0 that reads like a clean host.
 #
 # Deliberate steps are labelled "deliberate": a request that must be refused,
 # a connection that must time out, and the MTU fault itself.
@@ -63,13 +70,30 @@ REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
 [ -f "$PSA" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
+# Pre-flight, before anything is created: refuse if any of this lab's three
+# cluster names exists, and check what part B needs on the host.
+for c in $CI $CN $CC; do
+  if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qE "^$c-(control-plane|worker)\$"; then
+    echo "refusing to run: a kind cluster named $c already exists; delete it first" >&2
+    exit 2
+  fi
+done
+sudo -n true >/dev/null 2>&1 || { echo "part B needs root through sudo -n (no password prompt)" >&2; exit 2; }
+sudo -n bpftool cgroup tree >/dev/null 2>&1 || { echo "sudo -n bpftool cgroup tree fails: part B needs bpftool" >&2; exit 2; }
 
 work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin
 export KUBECONFIG="$work/kubeconfig"
-export PATH="$work/bin:$PATH:$work/bin-kind"
+# Use the host's kind only if it is the pinned release; else the download first.
+if command -v kind >/dev/null 2>&1 && kind version 2>/dev/null | grep -q " $KIND_V "; then
+  export PATH="$work/bin:$PATH:$work/bin-kind"
+else
+  export PATH="$work/bin:$work/bin-kind:$PATH"
+fi
+# Clusters this run created, so that cleanup never deletes one it refused to touch.
+made=""
 cleanup() {
-  for c in $CI $CN $CC; do kind delete cluster --name "$c" >/dev/null 2>&1; done
+  for c in $made; do kind delete cluster --name "$c" >/dev/null 2>&1; done
   cd / && rm -rf "$work"
 }
 trap cleanup EXIT
@@ -160,6 +184,7 @@ mkcluster() {
     echo "refusing to run: a kind cluster named $name already exists; delete it first" >&2
     exit 2
   fi
+  made="$made $name"
   echo "$ kind create cluster --config kind-$name.yaml"
   kind create cluster --config "kind-$name.yaml" --kubeconfig "$KUBECONFIG" 2>&1 | grep -E 'Creating cluster|Set kubectl context'
   case "$(kubectl config current-context)" in kind-*) echo "kubectl context: $(kubectl config current-context)" ;; *) echo "refusing: the kubectl context is not a kind cluster" >&2; exit 2 ;; esac
