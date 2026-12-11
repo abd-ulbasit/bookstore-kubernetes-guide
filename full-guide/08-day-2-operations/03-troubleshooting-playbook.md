@@ -252,11 +252,11 @@ failures in the live Bookstore with `kubectl set image`, `kubectl patch` and
 > hands-on, so add about 15 minutes to the estimate. The script itself ran for
 > a few minutes on the runner.
 >
-> The first two runs failed. With the host's default inotify instance limit of
-> 128, a restarted kubelet exited with "too many open files" and the node stayed
-> NotReady, and Pods on the workers could not reach the API server. The kind
-> known issue "Pod errors due to too many open files" names the cause. The
-> script now raises `fs.inotify.max_user_instances` to 512 and
+> The first two runs failed. With the host's default inotify instance limit
+> of 128, a restarted kubelet exited with "too many open files" and the node
+> stayed NotReady, and Pods on the workers could not reach the API server.
+> The kind known issue "Pod errors due to too many open files" names the cause.
+> The script now raises `fs.inotify.max_user_instances` to 512 and
 > `fs.inotify.max_user_watches` to 524288 when they are lower, through a short
 > privileged container. That changes the host until its next reboot. The lab's
 > namespaces are `p08-03-nodes` and `p08-03-npd`, and the script deletes them
@@ -1054,8 +1054,9 @@ spec:
 ```
 
 A privileged container cannot carry the full baseline. The static gate flags
-this block for running as root, for `privileged` and for the container's
-capabilities, and each finding is accepted in `.trivyignore.yaml` with this
+this block for running as root, for `privileged`, for
+`allowPrivilegeEscalation` and for the container's capabilities, and each
+finding is accepted in `.trivyignore.yaml` with this
 section as the reason. The Pod Security Standards say that privileged Pods
 disable most security mechanisms, so a `capabilities.drop` list here would
 add a line to the manifest and no control.
@@ -1148,9 +1149,10 @@ probe-c: {"privileged":true}
 
 Only the root and privileged probe opened the device. Neither a privileged
 container that runs as a non-root user nor a root container with `SYSLOG`
-did. That is why the namespace is `privileged` and not something narrower, and
-why the DaemonSet runs as root. The result is for the runner's kernel. A host
-with `dmesg_restrict` set to `0` may need less, and the lab did not test it.
+did. On the runner, that is why the namespace is `privileged` and not
+something narrower, and why the DaemonSet runs as root. The probes show only
+which security contexts opened the device on this runner. They do not isolate
+the cause, and the lab did not test it.
 The script deletes the three probe Pods before the install.
 
 #### Install it and read what it starts
@@ -1288,12 +1290,10 @@ automated form of the earlier rule that a sick node is cordoned, drained and
 replaced: the condition is the signal such a system watches.
 
 Two limits follow from how NPD works. The rules come from the two JSON files
-in the image, so a log line that no rule matches raises nothing. And NPD does
-not clear a permanent condition because the log went quiet. NPD also reads the
-last five minutes of the log when it starts (`lookback: 5m`), so a restarted
-NPD can raise a condition again from a recent line. The lab did not restart
-NPD, and this chapter does not claim a way to clear a condition. The lab
-deleted the cluster instead.
+in the image, so a log line that no rule matches raises nothing. And the lab
+did not watch whether a condition clears after the log goes quiet, so this
+chapter claims no way to clear one. The lab did not restart NPD. It deleted
+the cluster instead.
 
 ### A NotReady node: the runbook
 
@@ -1686,8 +1686,8 @@ probe-app-84f784cbdf-rljdp   1/1     Running   0          77s   10.244.1.3   p08
 
 The `plain-app` Pods were never touched. Nothing moved back, and the
 replacement Pod stays where it is. The spread constraint applies when a Pod is
-scheduled, so both `probe-app` Pods now run on `p08-03-nodes-worker2`, and
-none runs on `p08-03-nodes-worker`. A new rollout, or deleting a Pod, rebalances
+scheduled, so both `probe-app` Pods now run on `p08-03-nodes-worker2`, and none
+runs on `p08-03-nodes-worker`. A new rollout, or deleting a Pod, rebalances
 them.
 
 #### Runbook step 5: when it is not a stopped kubelet
@@ -1748,15 +1748,16 @@ nodes.
 On EKS, the node monitoring agent reads node logs and sets a NodeCondition for
 each category: `KernelReady`, `NetworkingReady`, `StorageReady`,
 `ContainerRuntimeReady` and `AcceleratedHardwareReady`. Automatic node repair
-acts on `Ready` and on those conditions. It acts after 30 minutes for most of
-them and after 10 minutes for accelerated hardware, and it replaces the node,
-or reboots it for some accelerated-hardware reasons. It does not react to
-`DiskPressure`, `MemoryPressure` or `PIDPressure`. It stops taking new
-actions when more than 20 percent of the nodes in a group are unhealthy. For
-managed node groups that limit applies only to groups of more than five
-nodes. Repair is on in EKS Auto Mode and cannot be configured there. On a
-managed node group you enable it with `--node-repair-config enabled=true`, or
-with `nodeRepairConfig.enabled: true` in eksctl, and Karpenter supports it as
+acts on `Ready` and, with the agent installed, on those conditions. It acts
+after 30 minutes for most of them and after 10 minutes for accelerated
+hardware, and it replaces the node, or reboots it for some
+accelerated-hardware reasons. It does not react to `DiskPressure`,
+`MemoryPressure` or `PIDPressure`. It stops taking new actions when more than
+20 percent of the nodes in a group are unhealthy. For managed node groups
+that limit applies only to groups of more than five nodes. Repair is on in
+EKS Auto Mode and cannot be configured there. On a managed node group you
+enable it with `--node-repair-config enabled=true`, or with
+`nodeRepairConfig.enabled: true` in eksctl, and Karpenter supports it as
 well.
 
 The EKS repair page has one caveat for workloads. On Auto Mode, and on older
@@ -1784,8 +1785,10 @@ relies on instead.
 - **A remedy system acting on an NPD condition.** The Descheduler, the Node
   Health Check operator and Cluster API's MachineHealthCheck are named from
   the README's "Remedy systems" section. None was installed.
-- **NPD narrower than privileged on a host with `dmesg_restrict` at `0`.**
-  The probe results hold for the runner's kernel only.
+- **Why only the root, privileged probe opened `/dev/kmsg`, and whether a
+  narrower context works elsewhere.** The probe results hold for the runner
+  only. The lab did not change `kernel.dmesg_restrict`, and it did not test
+  whether the runtime's device rules decide the result.
 - **NPD's other monitors**, such as the container runtime monitor and the
   health checker. The lab ran only the two monitors the image starts by
   default.
@@ -1955,12 +1958,11 @@ Checklist:
       `raw-manifests/*` edited; cluster verified back to known-good
 - [ ] Fix forward via the declarative source (GitOps re-sync) over live
   `kubectl edit`; `kubectl debug` RBAC scoped and ephemeral containers audited
-
 - [ ] node-problem-detector runs only in its own namespace, labelled
-      privileged with audit and warn at `restricted`, and registered; its
-      conditions and events were read, not assumed to act
+  privileged with audit and warn at `restricted`, and registered; its
+  conditions and events were read, not assumed to act
 - [ ] A NotReady node was diagnosed from the API (Ready, taints, Lease) before
-      touching the node
+  touching the node
 - [ ] Test Pods that need fast failover set `tolerationSeconds` explicitly
 
 ## Test your understanding
@@ -2089,13 +2091,17 @@ warning.
    <details><summary>Show answer</summary>
 
 At 10 s the node is still Ready, and both Pods are `Running` with no taints.
-At 60 s Ready is `Unknown` with the reason `NodeStatusUnknown`, and the two
-`unreachable` taints are on the node, which the lab's 3 s sampling had caught by 47 s. The
-20-second Pod is not yet evicted, and the default Pod is still bound. At 90 s
-the 20-second Pod is `Terminating` and a replacement runs on another node,
-because its toleration ran out about 20 s after the taint. The default Pod is
-still bound, because its toleration lasts 300 s. On the node, both containers
-keep running, because the stopped kubelet cannot act on the deletion.
+At about 60 s Ready is `Unknown` with the reason `NodeStatusUnknown`, and the
+two `unreachable` taints are on the node. The taint has only just gone on,
+and the 20-second toleration is nearly used up, so that Pod is about to be
+evicted. The default Pod is still bound. At 90 s the 20-second Pod is
+`Terminating` and a replacement runs on another node, because its toleration
+ran out about 20 s after the taint. The default Pod is still bound, because
+its toleration lasts 300 s. On the node, both containers keep running, because
+the stopped kubelet cannot act on the deletion. The times come from one run
+and vary by a few seconds from run to run. In the lab the taints first
+showed at 47 s, and the 20-second Pod was not yet marked at 48 s and was
+`Terminating` by 67 s.
 
    </details>
 
