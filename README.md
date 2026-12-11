@@ -75,6 +75,7 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 |---|---|
 | `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (130 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
 | `full-guide/18-devsecops-practice/` | Part 18: twelve chapters on the practice around the controls (threat modelling, vulnerability ranking, pipeline and application attacks, runners, secrets, posture, detection). Labs run on kind and GitHub Actions runners |
+| `full-guide/19-running-kubernetes-yourself/` | Part 19: running Kubernetes yourself (the kubelet, cgroups, containerd, etcd and kubeadm, worked on a kind node). The overview page is written and the chapters are planned. Read it after Part 08 |
 | `full-guide/appendix/` | A–F: glossary, cheat sheets, reading paths, **concept map + tag index** |
 | `full-guide/16-gke-in-production-a-to-z/`, `full-guide/17-ml-platform-on-gke/` | Outlines for the GKE Parts, with no chapters yet. Their labs wait |
 | `full-guide/examples/security-lab/` | The lab scripts and the captured transcripts (`evidence/`) that the chapters quote and CI checks |
