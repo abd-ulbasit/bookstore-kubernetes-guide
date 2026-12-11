@@ -255,7 +255,10 @@ component that makes that virtual IP actually route:
   default in 1.37), **nftables** (GA since v1.33, the mode upstream recommends
   moving IPVS clusters to, and names as the future default), or **IPVS**,
   which is deprecated since v1.35, off by default from v1.40 and removed in
-  v1.43, or it's *replaced
+  v1.43 (dates from the
+  [Virtual IPs page][virtual-ips] and KEP-5495; the
+  [2026-11-16 blog post][ipvs-blog] says removal in v1.40, which the docs page
+  does not), or it's *replaced
   entirely* by a CNI's own dataplane (e.g. Cilium's eBPF kube-proxy
   replacement).
 
@@ -507,9 +510,10 @@ the pause container's job, described above, but this output does not show it.
 > change the default to **nftables**. Upstream advises an explicit mode, so an
 > upgrade does not change the backend without warning. **IPVS** is deprecated
 > since v1.35, goes off by default in v1.40 and is removed in v1.43, so do not
-> pick it for a new cluster. Clusters on v1.36 or later with kernel 5.13 or
-> later should move IPVS to **nftables**. An **eBPF** dataplane (Cilium) can
-> replace kube-proxy for performance and richer policy. This is a
+> pick it for a new cluster. The Kubernetes
+> [blog post of 2026-11-16][ipvs-blog] says clusters on v1.36 or later with
+> kernel 5.13 or later should move IPVS to **nftables**. An **eBPF** dataplane
+> (Cilium) can replace kube-proxy for performance and richer policy. This is a
 > cluster-build decision
 > ([Part 02 ch.01](../02-networking/01-networking-model.md)).
 
@@ -624,3 +628,6 @@ Node checklist:
 - Kubernetes, [Kubelet authentication and authorization](https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/).
 - Kubernetes, [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/), for the `hostPath` rule and the Restricted volume list.
 - runc, [GHSA-xr7r-f8xq-vfvv](https://github.com/opencontainers/runc/security/advisories/GHSA-xr7r-f8xq-vfvv), for CVE-2024-21626.
+
+[virtual-ips]: https://kubernetes.io/docs/reference/networking/virtual-ips/
+[ipvs-blog]: https://kubernetes.io/blog/2026/11/16/ipvs-removal/

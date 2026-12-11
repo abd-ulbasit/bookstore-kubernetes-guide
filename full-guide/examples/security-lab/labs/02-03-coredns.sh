@@ -32,9 +32,9 @@
 # selects only in its own namespace.
 #
 # Tools and images. The NodeLocal manifest is downloaded from the Kubernetes
-# tag v1.37.0 and checked against a pinned SHA-256 (the project publishes no
-# checksum for a file in its repository, so the pin is the hash of that file
-# on 2026-12-12). Third-party images are pinned by digest.
+# tag v1.37.0 and checked against a pinned SHA-256, the hash of that file as
+# the lab computed it on 2026-12-12. A mismatch stops the lab before it applies
+# anything from the file. Third-party images are pinned by digest.
 #
 # The CoreDNS image's binary carries a file capability (cap_net_bind_service),
 # so a container that drops ALL capabilities cannot even start it. The
@@ -66,6 +66,19 @@ kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' > "$work/Co
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 export NODE
 
+# Refuse to start when the state to restore cannot be read, or when the cluster
+# already runs something the cleanup would delete by name.
+if [ -z "$ORIG_REPLICAS" ] || [ ! -s "$work/Corefile.orig" ]; then
+  echo "refusing to run: could not read the coredns Deployment and ConfigMap" >&2
+  rm -rf "$work"; exit 2
+fi
+for res in deploy/kube-dns-autoscaler ds/node-local-dns cm/kube-dns-autoscaler cm/node-local-dns; do
+  if kubectl -n kube-system get "$res" >/dev/null 2>&1; then
+    echo "refusing to run: $res already exists in kube-system and the cleanup would delete it" >&2
+    rm -rf "$work"; exit 2
+  fi
+done
+
 cleaned=0
 cleanup() {
   [ "$cleaned" = 1 ] && return
@@ -78,9 +91,9 @@ cleanup() {
   kubectl -n kube-system delete role,rolebinding kube-dns-autoscaler --ignore-not-found >/dev/null 2>&1
   kubectl delete clusterrole,clusterrolebinding p02-03-kube-dns-autoscaler --ignore-not-found >/dev/null 2>&1
   kubectl delete ns p02-03-probe p02-03-corp p02-03-loop --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
-  kubectl -n kube-system patch cm coredns --type merge \
+  [ -s "$work/Corefile.orig" ] && kubectl -n kube-system patch cm coredns --type merge \
     -p "$(jq -n --rawfile c "$work/Corefile.orig" '{data:{Corefile:$c}}')" >/dev/null 2>&1
-  kubectl -n kube-system scale deploy coredns --replicas="$ORIG_REPLICAS" >/dev/null 2>&1
+  [ -n "$ORIG_REPLICAS" ] && kubectl -n kube-system scale deploy coredns --replicas="$ORIG_REPLICAS" >/dev/null 2>&1
 }
 trap 'cleanup; rm -rf "$work"' EXIT
 
@@ -478,6 +491,13 @@ echo '## step 6f: NodeLocal DNSCache'
 run <<'CMD'
 curl -fsSL -o "$work/nodelocaldns.yaml" "$NLD_URL" && echo "$NLD_SHA  $work/nodelocaldns.yaml" | sha256sum -c - 2>&1 | sed "s#$work/##"
 CMD
+# The run block above prints the check, but its pipeline status is sed's. This
+# silent gate is what stops the lab: nothing from the file is applied unless
+# its hash is the pinned one.
+if [ "$(sha256sum "$work/nodelocaldns.yaml" 2>/dev/null | cut -d' ' -f1)" != "$NLD_SHA" ]; then
+  echo 'NodeLocal manifest hash mismatch' >&2
+  exit 3
+fi
 echo "# iptables mode: the Pods listen on the link-local address and on the kube-dns ClusterIP."
 run <<'CMD'
 coredns=$(kubectl get svc kube-dns -n kube-system -o jsonpath='{.spec.clusterIP}')

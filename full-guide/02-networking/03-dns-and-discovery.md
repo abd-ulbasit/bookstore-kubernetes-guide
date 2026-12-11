@@ -615,7 +615,7 @@ configmap/corp-dns created
 pod/corp-dns created
 service/corp-dns created
 pod/corp-dns condition met
-10.96.202.205
+10.96.39.198
 ```
 
 Before the cluster's CoreDNS knows the zone, the query goes upstream and
@@ -628,7 +628,7 @@ kubectl -n p02-03-probe exec dns-probe -- dig +noall +comments ledger.corp.inter
 
 <!-- gate: output -->
 ```text
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 34281
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 37547
 ;; flags: qr rd; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
 ```
 
@@ -646,7 +646,7 @@ configmap/coredns patched
 corp.internal:53 {
     errors
     cache 30
-    forward . 10.96.202.205
+    forward . 10.96.39.198
 }
 ```
 
@@ -664,9 +664,9 @@ kubectl -n p02-03-probe exec dns-probe -- dig +short kubernetes.default.svc.clus
 
 <!-- gate: output -->
 ```text
-ledger.corp.internal.   30  IN  A   10.20.30.40
+ledger.corp.internal.   19  IN  A   10.20.30.40
 vault.corp.internal.    30  IN  A   10.20.30.41
-;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 44273
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 64192
 ;; flags: qr aa rd; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
 ; EDNS: version: 0, flags:; udp: 1232
 10.96.0.1
@@ -692,8 +692,8 @@ done | awk '/^coredns_cache_(hits|requests)_total/ && /corp.internal/ {k=$1; gsu
 
 <!-- gate: output -->
 ```text
-coredns_cache_hits_total{server="dns://:53",type="success",zones="corp.internal."} 1
-coredns_cache_requests_total{server="dns://:53",zones="corp.internal."} 5
+coredns_cache_hits_total{server="dns://:53",type="success",zones="corp.internal."} 6
+coredns_cache_requests_total{server="dns://:53",zones="corp.internal."} 10
 ```
 
 The lab then sends 20 lookups for an existing name and 10 for a missing one,
@@ -713,11 +713,11 @@ for i in $(seq 10); do kubectl -n p02-03-probe exec dns-probe -- dig +noall +com
 <!-- gate: output -->
 ```text
 coredns_cache_hits_total{server="dns://:53",type="denial",zones="corp.internal."} 9
-coredns_cache_hits_total{server="dns://:53",type="success",zones="corp.internal."} 21
-coredns_cache_requests_total{server="dns://:53",zones="corp.internal."} 35
+coredns_cache_hits_total{server="dns://:53",type="success",zones="corp.internal."} 26
+coredns_cache_requests_total{server="dns://:53",zones="corp.internal."} 40
 ```
 
-The success hits went from 1 to 21, so all 20 lookups of the existing name
+The success hits went from 6 to 26, so all 20 lookups of the existing name
 came from a cache. Nine of the 10 lookups of the missing name were denial
 hits, which leaves one miss. That a missing name is cached at all is the
 negative caching of the [Corefile section](#coredns-and-the-corefile), here
@@ -725,9 +725,9 @@ inside the stub zone. The filter keeps only `corp.internal`, so the numbers
 leave out the rest of the cluster.
 
 The metric `coredns_cache_misses_total` is deprecated upstream, so derive
-misses from the other two counters: requests minus hits. Here that is 35
-minus 30 (21 success and 9 denial), which is 5. Before the 20 and 10
-lookups, the same arithmetic gives 5 minus 1, or 4.
+misses from the other two counters: requests minus hits. Here that is 40
+minus 35 (26 success and 9 denial), which is 5. Before the 20 and 10
+lookups, the same arithmetic gives 10 minus 6, or 4.
 
 To see a hit on one Pod, ask the same Pod twice and watch the TTL:
 
@@ -740,8 +740,8 @@ kubectl -n p02-03-probe exec dns-probe -- dig @$IP +noall +answer ledger.corp.in
 
 <!-- gate: output -->
 ```text
-ledger.corp.internal.   27  IN  A   10.20.30.40
-ledger.corp.internal.   22  IN  A   10.20.30.40
+ledger.corp.internal.   15  IN  A   10.20.30.40
+ledger.corp.internal.   10  IN  A   10.20.30.40
 ```
 
 The second answer has a TTL five seconds lower, which is the five seconds
@@ -833,11 +833,11 @@ kubectl -n p02-03-loop get pod loopy -o jsonpath='{.status.containerStatuses[0].
 <!-- gate: output -->
 ```text
 NAME    READY   STATUS   RESTARTS      AGE
-loopy   0/1     Error    2 (15s ago)   16s
+loopy   0/1     Error    2 (17s ago)   21s
 .:53
 CoreDNS-1.14.6
 linux/amd64, go1.26.5, 424d125
-[FATAL] plugin/loop: Loop (127.0.0.1:57811 -> :53) detected for zone ".", see https://coredns.io/plugins/loop#troubleshooting. Query: "HINFO 2067368021237056165.4213270303362394758."
+[FATAL] plugin/loop: Loop (127.0.0.1:58305 -> :53) detected for zone ".", see https://coredns.io/plugins/loop#troubleshooting. Query: "HINFO 3180376898078273541.3483316724418979556."
 Error exit 1
 ```
 
@@ -1018,7 +1018,7 @@ kubectl -n kube-system rollout status deploy/kube-dns-autoscaler --timeout=180s
 ```text
 bookstore-control-plane cpu=4
 NAME      READY   UP-TO-DATE   AVAILABLE   AGE
-coredns   2/2     2            2           3m24s
+coredns   2/2     2            2           2m51s
 # ...
 deployment "kube-dns-autoscaler" successfully rolled out
 ```
@@ -1056,10 +1056,10 @@ configmap/kube-dns-autoscaler patched
 <!-- gate: output -->
 ```text
 coredns replicas: 3 desired, 3 ready
-I1211 22:13:36.633957       1 linear_controller.go:61] Params from apiserver: 
+I1211 22:51:32.978929       1 linear_controller.go:61] Params from apiserver: 
 {"coresPerReplica":1,"nodesPerReplica":1,"min":2,"max":3,"preventSinglePointFailure":true}
-I1211 22:13:36.635463       1 k8sclient.go:272] Cluster status: SchedulableNodes[1], SchedulableCores[4]
-I1211 22:13:36.635473       1 k8sclient.go:273] Replicas are not as expected : updating replicas from 1 to 3
+I1211 22:51:32.980071       1 k8sclient.go:272] Cluster status: SchedulableNodes[1], SchedulableCores[4]
+I1211 22:51:32.980084       1 k8sclient.go:273] Replicas are not as expected : updating replicas from 1 to 3
 ```
 
 The log lines show the formula at work. CPA read one schedulable node with
@@ -1095,7 +1095,10 @@ own, that namespace needs the `privileged` label and an entry in
 
 The manifest is not shown as a block here, because it cannot meet the
 restricted profile. The lab downloads the file at the Kubernetes v1.37.0 tag
-and checks its SHA-256 before it changes anything:
+and checks its SHA-256 before it applies anything from that file. The command
+below prints the check. A separate silent test in the script stops the lab
+with exit status 3 on a mismatch, because the pipeline's own status is `sed`'s.
+On macOS, use `shasum -a 256 -c` where the command has `sha256sum -c`:
 
 ```bash
 curl -fsSL -o "$work/nodelocaldns.yaml" "$NLD_URL" && echo "$NLD_SHA  $work/nodelocaldns.yaml" | sha256sum -c - 2>&1 | sed "s#$work/##"
@@ -1106,8 +1109,7 @@ curl -fsSL -o "$work/nodelocaldns.yaml" "$NLD_URL" && echo "$NLD_SHA  $work/node
 nodelocaldns.yaml: OK
 ```
 
-The Kubernetes project publishes no checksum for a file in its repository, so
-the pin is the hash of that file on 2026-12-12,
+The pin is the hash the lab computed for that file on 2026-12-12,
 `4e648f5d7e87dacdb72427ec60fa68461d7ef51debcf0e519146c42ff3afadb8`. The
 lab fills in the link-local address, the cluster domain and the kube-dns
 Service IP, swaps the image for one pinned by digest, and applies the result.
@@ -1139,7 +1141,9 @@ daemon set "node-local-dns" successfully rolled out
 
 The image is pinned by digest, and `-localip` lists both the link-local
 address and the kube-dns ClusterIP. The DaemonSet is ready, and the node has
-a `nodelocaldns` interface with both addresses:
+a `nodelocaldns` interface with both addresses. The interface is a dummy
+device that only holds the addresses the node cache binds, so `DOWN` is
+normal:
 
 ```bash
 kubectl -n kube-system get ds node-local-dns
@@ -1149,7 +1153,7 @@ docker exec "$NODE" ip -4 -br addr show dev nodelocaldns
 <!-- gate: output -->
 ```text
 NAME             DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR   AGE
-node-local-dns   1         1         1       1            1           <none>          1s
+node-local-dns   1         1         1       1            1           <none>          2s
 nodelocaldns     DOWN           169.254.20.10/32 10.96.0.10/32 
 ```
 
@@ -1245,6 +1249,28 @@ upstream resolvers and not to `corp-dns`. This section did not run that
 case, because the result depends on the host's resolver. The stub zone has
 to be in the node cache's Corefile as well as the cluster's.
 
+Before you enable NodeLocal DNSCache on real nodes, know how it fails. The
+[Kubernetes page][fr-nld] says that if a `node-local-dns` container uses
+more memory than is available, because of the node or because of a resource
+limit, the container can be OOMKilled. A killed container does not remove the
+packet filtering rules it added at startup, and those rules still send DNS
+queries to a local Pod that is not running. The DaemonSet restarts the
+container, but DNS on that node is down until it does. There is one cache per
+node and no second one to fall back to. The v1.37.0 manifest sets a memory
+request of 5Mi and no limit. So:
+
+- Set a memory limit from the peak usage you measure, not from the request.
+  The page says a full cache of the default 10000 entries uses about 30 MB for
+  each server block, and each block you add, such as a stub zone, can fill its
+  own cache.
+- Set `max_concurrent` in the `forward` plugin to cap concurrent queries,
+  because each extra query goroutine needs memory.
+- Expect a short DNS gap on a node each time the container dies. The page
+  documents that for a kill. A DaemonSet restart, like the lab's `rollout
+  restart` above, also replaces the container, so plan for a gap there too,
+  although this section did not measure one. The manifest's update strategy
+  replaces at most 10% of nodes at a time.
+
 ### 6g. The conntrack race and 5 second timeouts
 
 The lab does not force this race. It is a timing race, and a run may not hit
@@ -1267,9 +1293,15 @@ The glibc resolver waits 5 seconds by default, which is where the 5 second
 timeout comes from (the `timeout` option in
 [resolv.conf(5)][resolv-conf]). Several fixes exist:
 
-- The kernel's clash handling, the 2020 series that starts with
-  [6a757c07e51f][commit-6a75]. This section does not give a kernel release,
-  because it did not check one.
+- The kernel's clash handling. By commit ancestry in `torvalds/linux`, the
+  first fix, [6a757c07e51f][commit-6a75], is in v5.6 and not in v5.5. The
+  commit that stops it deleting clash entries on reply,
+  [c46172147ebb][commit-c461], is in v5.9 and not in v5.8. The threaded
+  resolver case, [8af79d3edb5f][commit-8af7], is in v6.12 and not in v6.11.
+  On a kernel older than 5.6, UDP DNS through DNAT is still exposed to the
+  race. The `uname -r` below prints the kernel of the node that recorded this
+  section, 7.0.0-1020-azure, which is newer than all three. Compare your own
+  against them.
 - The glibc option `single-request-reopen`, which makes the resolver open a
   new socket for the second query. It has been in glibc since 2.9.
 - TCP to the upstream. TCP entries leave the table when the connection closes,
@@ -1290,7 +1322,7 @@ kubectl -n p02-03-probe exec dns-probe -- cat /etc/resolv.conf | sed -E 's/^sear
 
 <!-- gate: output -->
 ```text
-7.0.0-1018-aws
+7.0.0-1020-azure
 insert_failed since boot, all CPUs: 0
 search <the Pod search list>
 nameserver 10.96.0.10
@@ -1319,9 +1351,9 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```text
 NAME                      CPU %     MEM USAGE / LIMIT
-bookstore-control-plane   10.38%    721.8MiB / 15.33GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=6
-full avg10=0.00 avg60=0.00 avg300=0.00 total=6
+bookstore-control-plane   11.01%    740MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 ```
 
 The memory pressure averages stayed at 0.00. The number is one
@@ -1530,6 +1562,13 @@ DNS resolving a name is not being allowed to *connect* to it
 > flaky" with no obvious culprit: DNS is the first thing to check in a
 > cluster-wide brownout.
 
+> **In production:** NodeLocal DNSCache has no second copy per node. If its
+> container is OOMKilled, the packet filtering rules stay and DNS on that node
+> is down until the container restarts ([6f](#6f-nodelocal-dnscache)). Set a
+> memory limit from the peak you measure, set `max_concurrent` on `forward`,
+> and expect a brief DNS gap on a node whenever the container or DaemonSet
+> restarts.
+
 > **In production:** the **`ndots:5` tax is real at scale.** Services doing
 > many external calls (payment gateways, S3, third-party APIs) multiply every
 > request by failed search-list lookups. Mitigate with **FQDN-with-trailing-dot**
@@ -1609,7 +1648,8 @@ Checklist:
 - [ ] CoreDNS HA: ≥2 replicas, anti-affinity, PDB, resource headroom
 - [ ] External hostnames use a trailing dot (or `dnsConfig ndots:1`)
 - [ ] NodeLocal DNSCache considered for scale and tail latency
-  ([6f](#6f-nodelocal-dnscache))
+  ([6f](#6f-nodelocal-dnscache)); if used, a memory limit from measured peak,
+  `max_concurrent` set, and a short DNS gap per node accepted on restarts
 - [ ] CoreDNS sized by CPA or a rule; stub zones also in NodeLocal's
   Corefile; `loop` kept
 - [ ] Cross-namespace calls fully qualified (short names are caller-ns only)
