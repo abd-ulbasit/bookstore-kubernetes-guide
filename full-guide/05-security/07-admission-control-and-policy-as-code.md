@@ -8,7 +8,7 @@
 > engine, then the same rule in Rego for Gatekeeper. Last, the same rules run
 > in CI before any manifest reaches a cluster.
 
-**Estimated time:** ~50 min read · ~40 min lab (scripted, shared mode) · ~30 min
+**Estimated time:** ~65 min read · ~50 min lab (scripted, shared mode) · ~30 min
 more for the engines (full mode)
 **Prerequisites:** [Part 05 ch.01](01-authn-authz-rbac.md): RBAC decides who may
 ask for a change · [Part 05 ch.02](02-pod-security.md): Pod Security Admission
@@ -28,8 +28,14 @@ baseline, field by field
 - write the same rule as Rego for Gatekeeper, and run it in dry-run
 - run the policy's unit tests and Conftest in CI, before the cluster sees the
   object
+- write an allow-list of registries, and read the refusal it prints
+- add a default with a mutate rule, and a default-deny NetworkPolicy with a
+  generate rule
+- say what admission does when the engine is down, and recover from it
+- choose between ValidatingAdmissionPolicy, Kyverno and Gatekeeper, with the
+  source for each claim
 
-<!-- tags: security, admission, policy-as-code, validating-admission-policy, kyverno, gatekeeper -->
+<!-- tags: security, admission, policy-as-code, validating-admission-policy, kyverno, gatekeeper, mutate, generate -->
 
 ## Why this exists
 
@@ -103,6 +109,8 @@ installs Gatekeeper beside it to show that the rule ports, then removes it.
 | A workload gets the default ServiceAccount token | Set `automountServiceAccountToken: false` in the manifest, and check it in CI; a policy that only changes the field does not remove the volume | [01.01](../01-core-workloads/01-pods.md#baseline) |
 | A rule is enforced in the cluster and forgotten in CI, or the reverse | One rule ID, written in Rego, unit-tested, and run by Conftest in CI | [07.03](../07-delivery/03-cicd-pipeline.md) |
 | A new rule breaks running workloads on the day it is applied | Kyverno `Audit` first, then `Enforce`, with the report read in between | [11.01](../11-advanced-production-patterns/01-admission-webhooks.md) for webhooks you write yourself |
+| A Pod pulls an image, under a valid digest, from a registry the team does not control | A Kyverno allow-list of registries, which refuses every other source | [05.03](03-supply-chain.md) for signatures |
+| The policy engine is down and its webhooks, set to `Fail`, refuse every write | A written break-glass path: delete the two resource webhook configurations, record the window, restore | [11.01](../11-advanced-production-patterns/01-admission-webhooks.md) |
 
 ## Lab: attack, harden, re-attack
 
@@ -115,18 +123,38 @@ installs Gatekeeper beside it to show that the rule ports, then removes it.
   other, and removes each before the next. The full mode needs a cluster with
   internet access, because the signature checks read ghcr.io and the public
   Sigstore services, and a host with some CPU to spare, as the notes below
-  show. The transcript below holds one recording of each mode.
+  show. The transcript below holds one recording of each mode, and a third
+  recording of a separate script, described in the bullet "A third recording"
+  below.
 - **Names.** The lab prefixes its objects with `p05-07`, as in `p05-07-open`.
   This chapter drops the prefix in its text, commands and manifests, so the
   namespace is `open`, and the `p05-07-kyverno` namespace is `kyverno-demo`.
-  The captured output keeps the lab's names. The two recordings came from two
-  lab clusters, with names different from the one this guide uses.
+  The captured output keeps the lab's names. The first two recordings came
+  from two lab clusters, with names different from the one this guide uses. The
+  third came from a third cluster, and its namespaces `p05-07-policy` and
+  `p05-07-generated` appear here as `policy` and `generated`, and its
+  policies as `allowed-registries`, `default-data-class`, `default-deny` and
+  `allowed-registries-cel`. The two policy files that the lab printed keep the
+  lab's names in the blocks that show them.
 - **Script and transcript.**
   [`labs/05-07.sh`](../examples/security-lab/labs/05-07.sh) runs every command
   below and deletes what it creates. Its recorded output is
   [`evidence/05-07.txt`](../examples/security-lab/evidence/05-07.txt), whose
   header lists the 16 invocations of the full mode and what each one did. Both
   clusters ran a Kubernetes v1.37.0 server, and the client is kubectl v1.37.2.
+- **A third recording.**
+  [`labs/05-07-kyverno.sh`](../examples/security-lab/labs/05-07-kyverno.sh),
+  steps 17a to 17h at the end of the
+  [transcript](../examples/security-lab/evidence/05-07.txt), covers the
+  allow-list, the mutate and generate rules, the break-glass path and the
+  ValidatingPolicy. It ran as one GitHub Actions run, at
+  <https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48713524941>,
+  on one kind cluster with one node, built from the restricted-default
+  config. The versions were Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2
+  and Helm v3.22.1. Kyverno was chart 3.9.2 (app v1.19.2), with the background
+  controller on, and the chart's SHA-256 was checked against the published one
+  before the install. The script exited 0. Four earlier runs of the script,
+  made while it was written, are not kept.
 - **What ran.** In the shared mode: step 0 (the tools), steps 5 and 6 (the
   attack, the policies, and the re-attack), step 12b (the API server's own
   refusal of `privileged: true` with `allowPrivilegeEscalation: false`, in a
@@ -142,7 +170,8 @@ installs Gatekeeper beside it to show that the rule ports, then removes it.
 - **What did not run.** The Kyverno removal, in the form the script now has. It
   was run twice in an earlier form and neither run ended cleanly, and the lab
   removed what was left by hand. The section on removing an engine says what
-  went wrong. Nothing else in the full mode is marked not run, and the earlier
+  went wrong. The same order was later run on a runner, in the third recording.
+  Nothing else in the full mode is marked not run, and the earlier
   steps that built a throwaway cluster, a lab registry and a lab signing key
   are gone from the script. The full mode never got past cluster creation with
   them, on three attempts, and the Bookstore's own signed image tests the same
@@ -180,6 +209,37 @@ installs Gatekeeper beside it to show that the rule ports, then removes it.
   mode, Kyverno's default verification type found no signature on a signed
   image, and a busybox image was refused for a lookup timeout and not for a
   missing signature. The `verifyImages` section keeps both.
+- **What ran, third recording.** Step 17a installed the pinned chart after
+  checking its digest. Step 17b applied the allow-list `ClusterPolicy`, refused
+  a busybox Pod and admitted the pause Pod. Step 17c added a default label by
+  mutation. Step 17d generated a default-deny NetworkPolicy into a new
+  Namespace. Step 17e took the admission controller down, showed the requests
+  that failed, and recovered it. Step 17f scaled the controller to zero and
+  back. Step 17g replaced the allow-list with a `ValidatingPolicy`. Step 17h
+  removed Kyverno and counted what was left.
+- **What did not run, third recording.** The failure path of the script's exit
+  trap, the cleanup that brings a wedged engine back before the removal, was
+  not exercised on the runner. `generateExisting`, `Audit` for the allow-list,
+  and the Pods of a Deployment (the autogen rules) were not run. The
+  break-glass steps ran only for `ClusterPolicy` and `ValidatingPolicy` rules
+  that match Pods and Namespaces. The [Cited, not run](#cited-not-run) section
+  lists the rest.
+- **Namespaces, third recording.** `policy` holds the Pods that run the pause
+  image, and `generated` is created by the generate step. Both carry the
+  `restricted` label, and so does `kyverno`. The kind cluster is the one
+  [00.07](../00-foundations/07-local-cluster-setup.md) builds, with `restricted`
+  as the cluster-wide default as well.
+- **What did not work the first time, third recording.** Run 1 tried to wedge
+  the engine by scaling it to zero, and found the webhook configurations
+  deleted by Kyverno itself. That led to the `Recreate` and node selector
+  device in the break-glass section, and to the scale-to-zero subsection. The
+  same run added a ClusterRole for the background controller, and
+  `kubectl auth can-i` showed it was not needed, so the script no longer adds
+  it. Run 4 got `connection refused` from the policy webhook the moment the
+  Deployments were Available, so the first policy was not created and every
+  later step followed from that. The script now waits until a server dry run of
+  the policy passes, and each step checks its own claim. Neither earlier run is
+  in the transcript, which keeps only the run that exited 0.
 
 The versions come first, so that each claim in this header has a captured
 source:
@@ -752,7 +812,9 @@ makes the install smaller, because the lab host was small and busy:
   available, and a lab does not need it to be.
 - `backgroundController.enabled=false` and `cleanupController.enabled=false`:
   no background controller, which serves generate and mutate-existing rules, and
-  no cleanup controller, which serves TTL cleanup. This chapter uses neither.
+  no cleanup controller, which serves TTL cleanup. The full mode uses neither.
+  The generate rule later in the chapter needs the background controller, so its
+  separate install turns it on.
 - `features.generateValidatingAdmissionPolicy.enabled=false` and
   `features.validatingAdmissionPolicyReports.enabled=false`: the chart switches
   both on, and they add watches on the API server.
@@ -1051,6 +1113,666 @@ $ kubectl -n p05-07-kyverno get pods -o name
 pod/compliant
 pod/escape-node
 ```
+
+### An allow-list of registries
+
+A digest says which bytes will run. It does not say where they came from. A
+rule that admits images only from named registries is the cheap first rule on
+that trust boundary. The
+[verifyImages](#verifyimages-the-signature-not-only-the-digest) section below
+checks a stronger property, the signature, and the allow-list does not replace
+it.
+
+The Kyverno steps in this section, in the mutate and generate section, in the
+break-glass section and in the ValidatingPolicy subsection come from a third
+recording, step 17a to step 17h of the transcript. It ran on its own kind
+cluster, with its own Kyverno install, not on the cluster of the full mode
+above. The recording ran the steps in this order: install, allow-list, mutate,
+generate, break-glass, scale to zero, ValidatingPolicy, removal. This page
+orders them by topic, so the notes below say where the order matters.
+
+The install uses the same chart pin as the full mode. The recording first
+pulled `kyverno-3.9.2.tgz` and checked its SHA-256 digest against
+`f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e`, which is
+the digest the chart repository's `index.yaml` publishes for that version.
+Checking it means the bytes that install are the bytes the repository
+published:
+
+```sh
+helm repo add kyverno https://kyverno.github.io/kyverno/ --force-update
+helm pull kyverno/kyverno --version 3.9.2 --destination .
+echo "f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e  kyverno-3.9.2.tgz" | sha256sum -c -
+kubectl create namespace kyverno
+kubectl label namespace kyverno pod-security.kubernetes.io/enforce=restricted
+```
+
+<!-- gate: output -->
+
+```
+"kyverno" has been added to your repositories
+kyverno-3.9.2.tgz: OK
+```
+
+<!-- gate: output -->
+
+```
+namespace/kyverno created
+namespace/kyverno labeled
+```
+
+The install uses seven of the eight flags from the full mode. It leaves out
+`backgroundController.enabled=false`, because chart 3.9.2 turns the background
+controller on by default and the generate rule below needs it. It installs from
+the local file that was just checked:
+
+```sh
+helm install kyverno kyverno-3.9.2.tgz --namespace kyverno \
+  --set admissionController.replicas=1 --set reportsController.replicas=1 \
+  --set cleanupController.enabled=false \
+  --set features.generateValidatingAdmissionPolicy.enabled=false \
+  --set features.validatingAdmissionPolicyReports.enabled=false \
+  --set-string 'admissionController.dnsConfig.options[0].name=ndots' \
+  --set-string 'admissionController.dnsConfig.options[0].value=1' | head -n 4
+kubectl -n kyverno get deploy
+```
+
+<!-- gate: output -->
+
+```
+NAME: kyverno
+LAST DEPLOYED: Fri Dec 11 04:30:01 2026
+NAMESPACE: kyverno
+STATUS: deployed
+```
+
+<!-- gate: output -->
+
+```
+NAME                            READY   UP-TO-DATE   AVAILABLE   AGE
+kyverno-admission-controller    1/1     1            1           19s
+kyverno-background-controller   1/1     1            1           19s
+kyverno-reports-controller      1/1     1            1           19s
+```
+
+The recording waited until all three Deployments were Available, then waited
+until a server dry run of the first policy passed. In an earlier run of the
+script the policy webhook answered `connection refused` the moment the
+Deployments were Available, so the first policy was not created. The lab header
+says more.
+
+The policy below is a `ClusterPolicy`, the form this chapter uses for Kyverno
+while the lab pins chart 3.9.2. The [Kyverno
+section](#kyverno-the-projects-engine) says that the kind is deprecated. The
+next subsection shows the same rule as a `ValidatingPolicy`. The lab
+namespace `policy` and its ServiceAccount `app` come first. The recording
+created them before step 17b and printed nothing for them. The namespace
+carries the `restricted` label for enforce, audit and warn, as every namespace
+in this lab does:
+
+```sh
+kubectl create namespace policy
+kubectl label namespace policy \
+  pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted
+kubectl -n policy create serviceaccount app
+```
+
+The lab printed the policy file before it applied it. The block below is that
+printout, so it keeps the lab's names: `p05-07-policy` is `policy` and
+`p05-07-allowed-registries` is `allowed-registries` in this chapter's
+commands. Write the chapter's names when you apply it.
+
+```sh
+cat policy-allowed-registries.yaml
+```
+
+<!-- gate: output -->
+
+```
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: p05-07-allowed-registries
+spec:
+  background: false
+  rules:
+    - name: allowed-registries
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["p05-07-policy"]
+      preconditions:
+        any:
+          - key: "{{request.operation}}"
+            operator: NotEquals
+            value: DELETE
+      validate:
+        failureAction: Enforce
+        message: "BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+        foreach:
+          - list: "request.object.spec.initContainers"
+            pattern:
+              image: "registry.k8s.io/* | ghcr.io/abd-ulbasit/*"
+          - list: "request.object.spec.containers"
+            pattern:
+              image: "registry.k8s.io/* | ghcr.io/abd-ulbasit/*"
+          - list: "request.object.spec.ephemeralContainers"
+            pattern:
+              image: "registry.k8s.io/* | ghcr.io/abd-ulbasit/*"
+```
+
+The rule covers three lists, `initContainers`, `containers` and
+`ephemeralContainers`, so a Pod that hides an image in an init container or an
+ephemeral container is checked as strictly as one that does not. The pattern is
+an or of two prefixes: in a Kyverno pattern `|` means or, and `*` matches zero
+or more alphanumeric characters, as the [validate
+page](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/validate/)
+states. The precondition skips `DELETE`, so that deleting a Pod is never
+refused by this rule, which is the form the same page's `foreach` example uses.
+`background: false` keeps the rule to admission, and `match` limits it to Pods
+in `policy`. A production scope would cover every namespace except the system
+ones, with the exclusions in an `exclude` block, as the default-deny rule below
+does.
+
+The message carries the ID `BK-POL-010`, and the ValidatingPolicy below
+carries `BK-POL-011`. Those IDs already belong to the Rego rules that the
+[CI section](#shift-left-the-same-rules-in-ci) runs, and to the rules that
+[05.09](09-running-security-on-a-platform-team.md) names. The transcript was
+recorded with these two messages and is not edited. Read them as the lab's own
+messages, and not as those Rego rules.
+
+The lab applies two Pods to test the rule. Both are the same full Pod, with
+the baseline from [01.01](../01-core-workloads/01-pods.md#baseline): its own
+ServiceAccount with no token, a `restricted` securityContext, a read-only root
+with `/tmp` as an `emptyDir`, requests and a memory limit, and an image pinned
+by digest. This is `allowed.yaml`, the one the rule admits. Its image is the
+pause image, which declares user 65535 and needs no shell:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: allowed
+  namespace: policy
+spec:
+  serviceAccountName: app
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 1
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65535
+    runAsGroup: 65535
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      # registry.k8s.io/pause:3.10.1, the multi-architecture index digest
+      image: registry.k8s.io/pause@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+```
+
+`refused.yaml` is the same Pod with four changes. Its name is `refused`, its
+user and group are 65534, its image is
+`busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662`
+(busybox 1.36 on docker.io, which is not on the allow-list), and it has the
+line `command: ["/bin/sleep", "3600"]`, because busybox needs a command to
+stay up. Neither Pod is marked insecure on purpose. Each meets the baseline,
+and the only thing wrong with the refused one is its registry, which is the
+point of the test. Pod Security admits it, so only the allow-list can refuse
+it.
+
+Apply the policy, and wait for it to become ready. The first line of the output
+is the deprecation warning that every `ClusterPolicy` request prints. Later
+blocks cut it:
+
+```sh
+kubectl apply -f policy-allowed-registries.yaml
+kubectl wait --for=condition=Ready clusterpolicy/allowed-registries --timeout=120s
+```
+
+<!-- gate: output -->
+
+```
+Warning: kyverno.io/v1 ClusterPolicy is deprecated and will be removed in a future release; migrate to ValidatingPolicy, MutatingPolicy, GeneratingPolicy or ImageValidatingPolicy (policies.kyverno.io), see https://kyverno.io/docs/guides/migration-to-cel/
+clusterpolicy.kyverno.io/p05-07-allowed-registries created
+# ...
+clusterpolicy.kyverno.io/p05-07-allowed-registries condition met
+```
+
+Now apply the refused Pod. This is a deliberate action, to show the control
+working. The refusal comes from the webhook, and not from `kubectl`:
+
+```sh
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+Error from server: error when creating "refused.yaml": admission webhook "validate.kyverno.svc-fail" denied the request: 
+
+resource Pod/p05-07-policy/refused was blocked due to the following policies 
+
+p05-07-allowed-registries:
+  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+apply exit=1
+```
+
+The request was denied, so no Pod exists. The message names the policy, the
+rule and the path of the failing field, `/image/`. The line `apply exit=1` is
+the lab's own echo of the exit code. Next, the allowed Pod, and a check that it
+runs and which image it runs:
+
+```sh
+kubectl apply -f allowed.yaml
+kubectl -n policy wait --for=condition=Ready pod/allowed --timeout=120s
+kubectl -n policy get pods -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[0].image}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+
+```
+pod/allowed created
+# ...
+pod/allowed condition met
+# ...
+allowed registry.k8s.io/pause@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c
+```
+
+The rule matches the image string as it is written in the Pod. It does not
+check a signature, and it does not say who built the image. A tag such as
+`registry.k8s.io/pause:3.10.1` passes it too, and the tag can move. The digest
+rule from the [Harden](#harden-a-policy-the-built-in-pair-can-enforce) section
+refuses a tag where it is bound, and the verifyImages section checks the
+signature. The lab ran the rule in Enforce only. Audit first, as the previous
+sections teach, is still the way to roll it out. The Kyverno validate page
+describes both actions.
+
+#### The same rule as a ValidatingPolicy
+
+The Kyverno 1.19 [overview
+page](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/overview/)
+says that `ClusterPolicy` and `Policy` "are deprecated as of Kyverno v1.19 and
+will be removed in v1.20", and that the CEL-based policy types "provide full
+feature parity". Every request that touched a `ClusterPolicy` in this
+recording printed the warning above. Kyverno v1.20.0 was published on
+2026-11-12, and this guide did not install it, so read the release notes of the
+version you run before you write a `ClusterPolicy`. The [policy
+library](https://github.com/kyverno/policies/tree/main/best-practices-vpol/restrict-image-registries)
+has moved this rule too: `restrict-image-registries` is now a `ValidatingPolicy`
+under `best-practices-vpol`. The [migration
+guide](https://release-1-19-0.kyverno.io/docs/guides/migration-to-cel/) that
+the warning links to covers the move.
+
+The recording replaced its `ClusterPolicy` with the `ValidatingPolicy` below as
+its step 17g, after the break-glass steps, and ran the same refusal against it.
+To follow the recording, read the break-glass section before you run this
+subsection. The `ValidatingPolicy` evaluates a CEL expression in Kyverno's
+webhook, in place of a YAML pattern:
+
+```yaml
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: allowed-registries-cel
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: policy
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])"
+  validations:
+    - expression: "variables.containers.all(c, c.image.startsWith('registry.k8s.io/') || c.image.startsWith('ghcr.io/abd-ulbasit/'))"
+      message: "BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+```
+
+`validationActions: [Deny]` refuses, as `Enforce` did. `matchConstraints` takes
+the place of `match`: a namespace selector on the `kubernetes.io/metadata.name`
+label, and a rule for the operations `CREATE` and `UPDATE`, so there is no
+`DELETE` precondition to write. The variable joins the three container lists,
+and the `.?` form reads an optional field, with `orValue([])` giving an empty
+list when a Pod has none. The validation then checks every image against the
+two prefixes.
+
+Remove the `ClusterPolicy` first, then apply the new policy and list it:
+
+```sh
+kubectl delete clusterpolicy allowed-registries
+kubectl apply -f vpol-allowed-registries.yaml
+kubectl get validatingpolicies
+```
+
+<!-- gate: output -->
+
+```
+# ...
+clusterpolicy.kyverno.io "p05-07-allowed-registries" deleted
+# ...
+validatingpolicy.policies.kyverno.io/p05-07-allowed-registries-cel created
+# ...
+NAME                            AGE   READY
+p05-07-allowed-registries-cel   1s    true
+```
+
+The listing shows `READY true`. Send the same refused Pod again, and the same
+allowed one. This is a deliberate refusal again:
+
+```sh
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+kubectl apply -f allowed.yaml
+```
+
+<!-- gate: output -->
+
+```
+Error from server: error when creating "refused.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy p05-07-allowed-registries-cel failed: BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit
+apply exit=1
+# ...
+pod/allowed unchanged
+```
+
+The refusal comes from a different webhook, `vpol.validate.kyverno.svc-fail`,
+and the message is one line with the policy name first. The `allowed` Pod was
+already there, so `apply` left it unchanged. The lab then listed the webhooks
+in the validating configuration:
+
+```sh
+kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+
+```
+protect-generation-labels.kyverno.svc
+validate.kyverno.svc-fail
+vpol.validate.kyverno.svc-fail
+```
+
+On Kyverno 1.19.2 the new webhook sits in the same configuration, so the
+break-glass section applies to either policy kind. The `ValidatingPolicy` is
+the form to write a new allow-list in. The `ClusterPolicy` stays in the other
+sections because the lab pins the chart that serves it.
+
+### Mutate and generate
+
+Mutate and generate are the two Kyverno rule kinds that change the cluster and
+do not only refuse a request. A mutate rule changes an object while the API
+server admits it, so the object is stored with the change. A generate rule
+creates a second object when a trigger object appears. Kyverno's [mutate
+page](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/mutate/)
+says that resource mutation occurs before validation, so a validating rule
+sees the object with the default already in it. These steps run on the same
+install as the allow-list, in `policy`, with the allow-list still in place.
+
+#### A default label, only when it is absent
+
+The first rule adds a default, so that an author does not have to remember it.
+It adds `data-classification: internal` to a Pod that has no such label, and
+leaves a Pod that sets its own value alone. The `+()` anchor does that: it sets
+the value only when the key is absent, as the mutate page says.
+
+The chapter's `MutatingAdmissionPolicy`, in
+[Harden](#harden-a-policy-the-built-in-pair-can-enforce), makes the same kind
+of change with no webhook. Use it when the built-in type can state the change.
+Use Kyverno when the team already runs it for other rules, or when the rule
+needs more than the object in front of it.
+
+```yaml
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: default-data-class
+spec:
+  rules:
+    - name: add-data-classification
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["policy"]
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              +(data-classification): internal
+```
+
+The rule matches Pods in `policy` only. Apply the policy and wait for it:
+
+```sh
+kubectl apply -f policy-default-label.yaml
+kubectl wait --for=condition=Ready clusterpolicy/default-data-class --timeout=120s
+```
+
+<!-- gate: output -->
+
+```
+# ...
+clusterpolicy.kyverno.io/p05-07-default-data-class created
+# ...
+clusterpolicy.kyverno.io/p05-07-default-data-class condition met
+```
+
+The label is missing from `plain.yaml` and present in `explicit.yaml`. Both are
+the `allowed.yaml` Pod above with another name, `plain` and `explicit`, and
+`explicit.yaml` has one more line under its `metadata`, in `labels`:
+`data-classification: public`. The lab counted the label in the two files, and
+then applied both Pods and listed them with the label as a column:
+
+```sh
+grep -c data-classification plain.yaml explicit.yaml
+kubectl apply -f plain.yaml
+kubectl apply -f explicit.yaml
+kubectl -n policy wait --for=condition=Ready pod/plain pod/explicit --timeout=120s >/dev/null; kubectl -n policy get pods -L data-classification
+```
+
+<!-- gate: output -->
+
+```
+plain.yaml:0
+explicit.yaml:1
+# ...
+pod/plain created
+pod/explicit created
+# ...
+NAME       READY   STATUS    RESTARTS   AGE   DATA-CLASSIFICATION
+allowed    1/1     Running   0          7s    
+explicit   1/1     Running   0          0s    public
+plain      1/1     Running   0          0s    internal
+```
+
+The `plain` Pod got `internal` from the rule, and the `explicit` Pod kept the
+`public` it set itself. The `allowed` Pod has no value, because it was created
+before the policy existed, and a mutate rule acts on a request as it arrives.
+
+#### A default-deny NetworkPolicy in each new namespace
+
+The chapter on network policies,
+[02.06](../02-networking/06-network-policies.md), teaches the default-deny
+policy and the allows that go on top of it. A generate rule makes the default
+hard to forget: a new Namespace gets its NetworkPolicy from the policy, whoever
+creates the Namespace. This section shows only that the object appears and
+stays. It does not show what the policy does on the network.
+
+Kyverno's [generate
+page](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/generate/)
+says that Kyverno processes generate rules in a combination of the admission
+controller and the background controller. The background controller writes the
+object, so its ServiceAccount needs the permission. The lab asked the cluster
+what that ServiceAccount may do:
+
+```sh
+kubectl auth can-i --list --as=system:serviceaccount:kyverno:kyverno-background-controller | grep -E '^Resources|networkpolicies'
+```
+
+<!-- gate: output -->
+
+```
+Resources                                               Non-Resource URLs                      Resource Names   Verbs
+networkpolicies.networking.k8s.io                       []                                     []               [get list watch create update patch delete]
+networkpolicies.extensions                              []                                     []               [get list watch]
+```
+
+Chart 3.9.2 already lets that ServiceAccount manage NetworkPolicies, so the lab
+added no ClusterRole. The generate page says that other kinds may need more
+permissions for the background controller, and this section makes no claim
+about them.
+
+The policy matches new Namespaces, skips the system namespaces and Kyverno's
+own namespace, and generates a NetworkPolicy named `default-deny` into each
+one. `synchronize: true` keeps the generated object in step with the rule. The
+generate page says that a change to the generated object is reverted. The lab
+ran the deletion of the object, which the output below shows, and did not run
+an edit.
+
+The lab printed this file too, so the block keeps the lab's names again:
+`p05-07-default-deny` is `default-deny` in the commands.
+
+```sh
+cat policy-default-deny.yaml
+```
+
+<!-- gate: output -->
+
+```
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: p05-07-default-deny
+spec:
+  rules:
+    - name: default-deny
+      match:
+        any:
+          - resources:
+              kinds: ["Namespace"]
+      exclude:
+        any:
+          - resources:
+              namespaces: ["kube-system", "kube-public", "kube-node-lease", "local-path-storage", "default", "kyverno"]
+      generate:
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        name: default-deny
+        namespace: "{{request.object.metadata.name}}"
+        synchronize: true
+        data:
+          spec:
+            podSelector: {}
+            policyTypes: ["Ingress", "Egress"]
+```
+
+```sh
+kubectl apply -f policy-default-deny.yaml
+kubectl wait --for=condition=Ready clusterpolicy/default-deny --timeout=120s
+```
+
+<!-- gate: output -->
+
+```
+# ...
+clusterpolicy.kyverno.io/p05-07-default-deny created
+# ...
+clusterpolicy.kyverno.io/p05-07-default-deny condition met
+```
+
+Create a new Namespace with the `restricted` Pod Security labels, as every
+namespace in this lab has:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: generated
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+```sh
+kubectl apply -f generated-ns.yaml
+kubectl -n generated get networkpolicy default-deny -o jsonpath='{.metadata.name} podSelector={.spec.podSelector} policyTypes={.spec.policyTypes} managed-by={.metadata.labels.app\.kubernetes\.io/managed-by}{"\n"}'
+```
+
+<!-- gate: output -->
+
+```
+namespace/p05-07-generated created
+# ...
+default-deny podSelector={} policyTypes=["Ingress","Egress"] managed-by=kyverno
+```
+
+Nobody created that NetworkPolicy. The Namespace did, through the policy, and
+the object carries the label `app.kubernetes.io/managed-by=kyverno`. The
+`policy` namespace existed before the rule, and it was not touched:
+
+```sh
+kubectl -n policy get networkpolicy
+```
+
+<!-- gate: output -->
+
+```
+No resources found in p05-07-policy namespace.
+```
+
+Now delete the generated object, which is a deliberate action, and list the
+NetworkPolicies. The second line of the first block is the lab's own note,
+which the script prints after it compares the UID before and after. It is not
+`kubectl` output:
+
+```sh
+kubectl -n generated delete networkpolicy default-deny
+kubectl -n generated get networkpolicy
+```
+
+<!-- gate: output -->
+
+```
+networkpolicy.networking.k8s.io "default-deny" deleted from p05-07-generated namespace
+recreated by Kyverno: a new object (the UID changed)
+```
+
+<!-- gate: output -->
+
+```
+NAME           POD-SELECTOR   AGE
+default-deny   <none>         0s
+```
+
+The deletion brought back a new object with a new UID, so the Namespace has its
+default-deny again. Only Namespaces created after the policy get the object.
+The generate page describes `generateExisting`, set inside the rule's
+`generate` block, which generates into existing triggers when the policy is
+created or updated. The lab did not run it, and the `policy` namespace above
+shows the gap it would close.
 
 ### verifyImages: the signature, not only the digest
 
@@ -1485,6 +2207,51 @@ privileged Pod in Enforce, and Gatekeeper refused the same manifest in `deny`,
 after reporting the one that already existed in `dryrun`. Keep both only while
 you compare. Two engines enforcing one rule is two places to keep right.
 
+### Choosing: ValidatingAdmissionPolicy, Kyverno or Gatekeeper
+
+All three can refuse a request. They differ in where the check runs, which
+language the rule is written in, and what else the engine does for the
+cluster. The table sets them side by side on the points that matter when you
+choose one. Every cell comes from the sources listed under it, and the Kyverno
+pages are the 1.19 docs, the version the lab pins. Nothing in the table is a
+measurement.
+
+| | ValidatingAdmissionPolicy | Kyverno | Gatekeeper |
+|---|---|---|---|
+| Where it runs | In the API server, "in-process"; no webhook | A webhook (the admission controller), plus background and reports controllers | A webhook, plus audit |
+| Rule language | CEL | YAML patterns in a `ClusterPolicy` (deprecated in 1.19, to be removed in 1.20); CEL in a `ValidatingPolicy` and the other new kinds | Rego in a `ConstraintTemplate`; CEL is also supported, stable since v3.18 |
+| Beyond validate | `MutatingAdmissionPolicy` is a separate API, stable since Kubernetes 1.36 | Mutate, generate, `verifyImages`, cleanup | Mutation (`Assign`, `AssignMetadata`, `ModifySet`, `AssignImage`; stable since v3.10), audit, external data; no generate rule in the docs read |
+| Objects that already exist | Checked at admission; running objects are not revisited, as the lab showed | Background scans and reports | `audit` lists what already violates |
+| When the engine is down | No webhook to lose; the API server evaluates the policy | `failurePolicy` defaults to `Fail` | `failurePolicy` defaults to `Ignore`; set `Fail` to close |
+| Choose it when | A rule CEL can state, and you want no moving part | You need mutate, generate or signature checks, or you want YAML policy | You already run OPA, or you need audit and external data |
+
+The sources are the Kubernetes pages for
+[ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
+and
+[MutatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/);
+the Kyverno 1.19 [docs index](https://release-1-19-0.kyverno.io/docs/), [policy
+types
+overview](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/overview/)
+and [installation
+customization](https://release-1-19-0.kyverno.io/docs/installation/customization/)
+pages; and the Gatekeeper [docs](https://open-policy-agent.github.io/gatekeeper/website/docs/),
+[mutation](https://open-policy-agent.github.io/gatekeeper/website/docs/mutation),
+[ConstraintTemplate
+howto](https://open-policy-agent.github.io/gatekeeper/website/docs/howto),
+[failing
+closed](https://open-policy-agent.github.io/gatekeeper/website/docs/failing-closed)
+and [ValidatingAdmissionPolicy
+integration](https://open-policy-agent.github.io/gatekeeper/website/docs/validating-admission-policy)
+pages. The lab ran Kyverno's validate, mutate, generate and `verifyImages`
+rules, and Gatekeeper's validate rule. The rest of the table is cited, not run.
+
+Start with a `ValidatingAdmissionPolicy` when CEL can state the rule. It runs
+in the API server, so it has no webhook and no engine that can be down. Choose
+Kyverno when you need a mutate, generate or signature rule, or want policy in
+YAML. Choose Gatekeeper when the team already runs OPA, or needs audit and
+external data. This is the order the chapter has followed from the start: the
+built-in pair first, and an engine only for what the pair cannot do.
+
 ### Removing an engine
 
 An engine that is removed in the wrong order can leave the cluster worse than
@@ -1564,6 +2331,441 @@ API server of the lab cluster stopped answering while it ran, and every check
 in it failed. The lab removed Kyverno by hand again, in the safe order. **The
 rewritten Kyverno removal was not run to the end.** The order it uses ran for
 Gatekeeper, as above, and not for Kyverno.
+
+The same order was run again later on a clean runner, as step 17h of the third
+recording, with the background controller on and the policies of the steps
+above installed. It left nothing. Helm printed that it kept the `kyverno`
+ConfigMap because of its resource policy, and the removal went on, because the
+namespace deletion took the ConfigMap with it. The four counts at the end were
+all zero:
+
+```sh
+kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io'
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -ci kyverno
+kubectl get clusterrole,clusterrolebinding -o name | grep -ci kyverno
+kubectl get namespace -o name | grep -cE 'namespace/(kyverno|p05-07-)'
+```
+
+<!-- gate: output -->
+
+```
+0
+0
+0
+0
+```
+
+That run is a separate script from the one this section describes, so the
+script's own removal step, F5, still has not run to the end.
+
+### When the engine is down: break-glass
+
+An engine is a dependency of every write it covers. The webhook configurations
+are how the API server finds it: for each request they match, the API server
+calls the engine's Service and waits for an answer. The `failurePolicy` decides
+what happens when no answer comes. `Fail` refuses the request, and `Ignore`
+lets it in. An explicit refusal from the engine is a refusal under either
+value, as the Kubernetes [admission webhook
+page](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)
+says. The section on removing an engine showed configurations left behind
+after the engine had gone. This section shows the engine gone while its
+configurations stay, what that does to writes, and the documented way out.
+The steps ran on the third recording's Kyverno, with the `ClusterPolicy`
+allow-list in place.
+
+Kyverno installs eight webhook configurations. The recording listed them right
+after the install:
+
+```sh
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep kyverno | sort
+```
+
+<!-- gate: output -->
+
+```
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-policy-mutating-webhook-cfg
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-resource-mutating-webhook-cfg
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-verify-mutating-webhook-cfg
+validatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-cel-exception-validating-webhook-cfg
+validatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-exception-validating-webhook-cfg
+validatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-global-context-validating-webhook-cfg
+validatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-policy-validating-webhook-cfg
+validatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-resource-validating-webhook-cfg
+```
+
+Two of them carry the rules that match the workloads you apply:
+`kyverno-resource-validating-webhook-cfg` and
+`kyverno-resource-mutating-webhook-cfg`. The lab reads both before anything is
+wrong. Each webhook has `failurePolicy=Fail` and a `timeoutSeconds` of 10:
+
+```sh
+kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" failurePolicy="}{.failurePolicy}{" timeoutSeconds="}{.timeoutSeconds}{"\n"}{end}'
+kubectl get mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" failurePolicy="}{.failurePolicy}{" timeoutSeconds="}{.timeoutSeconds}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+
+```
+protect-generation-labels.kyverno.svc failurePolicy=Fail timeoutSeconds=10
+validate.kyverno.svc-fail failurePolicy=Fail timeoutSeconds=10
+# ...
+mutate.kyverno.svc-fail failurePolicy=Fail timeoutSeconds=10
+```
+
+Kyverno's default is `Fail`, as its [installation
+customization](https://release-1-19-0.kyverno.io/docs/installation/customization/)
+page says. The chart's default namespace selector excludes `kube-system`, and
+by default it excludes the Kyverno namespace too, which the
+[troubleshooting
+guide](https://release-1-19-0.kyverno.io/docs/guides/troubleshooting) also
+says. The lab's Pods are in neither namespace, so the webhooks match them.
+
+Now take the engine down. The lab makes it look like an outage: the one
+admission Pod is gone, the Deployment still asks for one, and nothing can start
+it. This is a lab device, not a procedure, and not the way an outage happens.
+The `Recreate` strategy stops the old Pod before it starts a new one, and a
+node selector that no node carries keeps the new Pod Pending. The
+troubleshooting guide names the real symptom instead: Kyverno Pods are not
+running, and the API server times out on webhook calls. Do not run this patch
+on a cluster you care about. This is a deliberate action, on the lab cluster
+only:
+
+```sh
+kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null},"template":{"spec":{"nodeSelector":{"wedge":"none"}}}}}'
+kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller
+```
+
+<!-- gate: output -->
+
+```
+deployment.apps/kyverno-admission-controller patched
+# ...
+NAME                                            READY   STATUS    RESTARTS   AGE
+kyverno-admission-controller-7d8cd48fc6-rd9fd   0/1     Pending   0          1s
+```
+
+The old Pod is gone and the new one stays Pending. The configurations are
+still there, so every request they match now fails. The lab read the
+validating configuration again, to show that it stayed:
+
+```sh
+kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" failurePolicy="}{.failurePolicy}{" timeoutSeconds="}{.timeoutSeconds}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+
+```
+protect-generation-labels.kyverno.svc failurePolicy=Fail timeoutSeconds=10
+validate.kyverno.svc-fail failurePolicy=Fail timeoutSeconds=10
+```
+
+The lab then sent three writes. The first is a create of the compliant Pod
+`allowed-down`, which is `allowed.yaml` under another name:
+
+```sh
+kubectl apply -f allowed-down.yaml; echo "apply exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+# ...
+apply exit=1
+```
+
+The second is a Namespace create. The manifest is complete, with the
+`restricted` label the lab gives every namespace it makes:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: down
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+```
+
+```sh
+kubectl apply -f down-ns.yaml; echo "apply exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+# ...
+apply exit=1
+```
+
+The third is a delete of a Pod that already exists:
+
+```sh
+kubectl -n policy delete pod allowed; echo "delete exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+# ...
+delete exit=1
+```
+
+All three fail, and one of the failures is the compliant Pod. `Fail` refuses
+a request that the engine cannot answer, whatever the request holds. The
+`# ...` line in each block stands for the error, which is an `InternalError`.
+The block cuts the line so that the cluster's service address stays off the
+page. Each error has this shape:
+
+```text
+Error from server (InternalError): Internal error occurred: failed calling webhook "<name>": failed to call webhook: Post "<url>?timeout=10s": dial tcp <address>:443: connect: connection refused
+```
+
+The Pod create names `mutate.kyverno.svc-fail`, because mutating webhooks run
+first. The Namespace create and the Pod delete name `validate.kyverno.svc-fail`.
+The person at the keyboard sees an internal error and a webhook name, and no
+policy message. Nothing in it says that the engine is down, or what to do.
+
+The Kyverno troubleshooting guide covers this under "API server is blocked".
+Its solution is to delete the validating and mutating webhook configurations,
+and it names the two commands. It adds that Kyverno's other webhooks are for
+internal operations and usually do not need deleting, which is why six of the
+eight above stay. It says that when Kyverno recovers, its webhooks are
+recreated from the currently installed policies, and that you should then check
+your namespace exclusions. The lab ran the two commands:
+
+```sh
+kubectl delete validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg
+kubectl delete mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg
+```
+
+<!-- gate: output -->
+
+```
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-resource-validating-webhook-cfg" deleted
+# ...
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-resource-mutating-webhook-cfg" deleted
+```
+
+This is the cost of the recovery, and the lab shows it. The compliant Pod is
+admitted, and so is the Pod that the allow-list refuses, because nothing
+enforces the allow-list while the webhooks are gone. The second command is a
+deliberate action:
+
+```sh
+kubectl apply -f allowed-down.yaml; echo "apply exit=$?"
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+pod/allowed-down created
+apply exit=0
+# ...
+pod/refused created
+apply exit=0
+```
+
+No controller is running, so nothing recreates the configurations yet. The
+count of `resource` configurations is zero:
+
+```sh
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -c resource
+```
+
+<!-- gate: output -->
+
+```
+0
+```
+
+Record the window, and what was admitted in it, before you restore anything.
+Kyverno's [operational
+runbook](https://github.com/kyverno/kyverno/blob/v1.19.2/docs/operational-runbook.md)
+has a section, "What to Capture for Post-Incident Review". It asks for the
+webhook configurations as YAML, the controller logs from the window, the policy
+reports, and a note of what was created or admitted while enforcement was off.
+Then remove what got in. The lab force-deleted the two Pods it had admitted:
+
+```sh
+kubectl -n policy delete pod refused allowed-down --force --grace-period=0
+```
+
+<!-- gate: output -->
+
+```
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "refused" force deleted from p05-07-policy namespace
+pod "allowed-down" force deleted from p05-07-policy namespace
+```
+
+Now fix the cause. The lab puts back the strategy the chart had, removes the
+node selector, and waits for the Deployment:
+
+```sh
+kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":"40%"},"type":"RollingUpdate"},"template":{"spec":{"nodeSelector":null}}}}'
+kubectl -n kyverno wait --for=condition=Available deploy/kyverno-admission-controller --timeout=180s
+```
+
+<!-- gate: output -->
+
+```
+deployment.apps/kyverno-admission-controller patched
+# ...
+deployment.apps/kyverno-admission-controller condition met
+```
+
+Kyverno recreated both configurations from the policies that are installed.
+Nobody applied a policy to make that happen:
+
+```sh
+kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" failurePolicy="}{.failurePolicy}{" timeoutSeconds="}{.timeoutSeconds}{"\n"}{end}'
+kubectl get mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{" failurePolicy="}{.failurePolicy}{" timeoutSeconds="}{.timeoutSeconds}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+
+```
+protect-generation-labels.kyverno.svc failurePolicy=Fail timeoutSeconds=10
+validate.kyverno.svc-fail failurePolicy=Fail timeoutSeconds=10
+# ...
+mutate.kyverno.svc-fail failurePolicy=Fail timeoutSeconds=10
+```
+
+Then the refused Pod is refused again:
+
+```sh
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+Error from server: error when creating "refused.yaml": admission webhook "validate.kyverno.svc-fail" denied the request: 
+
+resource Pod/p05-07-policy/refused was blocked due to the following policies 
+
+p05-07-allowed-registries:
+  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+apply exit=1
+```
+
+Enforcement is back. The cost was a window in which the allow-list did not
+apply, and the output above shows what went into it: the compliant Pod, and a
+Pod that the rule would have refused. The lab ran no other writer in that
+window. A real window has other writers, so keep the record the runbook
+describes.
+
+#### A scale to zero is not a wedge
+
+Scaling the admission controller to zero looks like the same outage, and on
+Kyverno 1.19.2 it is not. The release removes its own webhook configurations
+when it goes down. The source is `pkg/webhooks/server.go` in the v1.19.2 tree,
+in `cleanup`: when the admission controller stops and `runtime.IsGoingDown()`
+is true, the server deletes two leases, and deletes the validating and mutating
+webhook configurations that carry Kyverno's managed-by label. `IsGoingDown()`,
+in `pkg/utils/runtime/utils.go`, is true when the Deployment has a deletion
+timestamp or `spec.replicas` is 0. The lab scaled the Deployment to zero. The
+`resource` configurations were gone, and the Pod the policy refuses was
+admitted:
+
+```sh
+kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=0
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -c resource
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+deployment.apps/kyverno-admission-controller scaled
+# ...
+0
+# ...
+pod/refused created
+apply exit=0
+```
+
+The lab deleted the admitted Pod at once, then scaled back up. Kyverno
+recreated the two configurations, and the refusal came back:
+
+```sh
+kubectl -n policy delete pod refused --force --grace-period=0
+kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=1
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep resource
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+```
+
+<!-- gate: output -->
+
+```
+# ...
+pod "refused" force deleted from p05-07-policy namespace
+# ...
+deployment.apps/kyverno-admission-controller scaled
+# ...
+validatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-resource-validating-webhook-cfg
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kyverno-resource-mutating-webhook-cfg
+# ...
+Error from server: error when creating "refused.yaml": admission webhook "validate.kyverno.svc-fail" denied the request: 
+
+resource Pod/p05-07-policy/refused was blocked due to the following policies 
+
+p05-07-allowed-registries:
+  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+apply exit=1
+```
+
+The two results differ for one reason. A Pending Pod leaves the configurations
+in place, so each call fails and `Fail` refuses. A Deployment at zero replicas
+makes Kyverno delete the configurations, so nothing calls the engine and
+nothing refuses. A scale to zero therefore opens admission, and it does so with
+no record of what was admitted.
+
+Kyverno's runbook for v1.19.2 says something else. In its section on scaling
+to zero it says that with `failurePolicy: Fail`, the API server will "reject
+all resource requests in scope", and it tells the operator to set `Ignore`
+first. The lab saw the observation above on 1.19.2, not that outcome. The
+observation and the source agree for that version. Read the source of the
+version you run, or rehearse it, before you rely on either text.
+
+The runbook lists five ways to limit Kyverno during an incident. Its decision
+tree sends a certificate or webhook connectivity problem to the first one:
+
+1. Set `failurePolicy` to `Ignore`, the least disruptive.
+2. Disable one policy with `spec.admission: false`.
+3. Exempt a namespace with the `webhooks` key of the `kyverno` ConfigMap.
+4. Add a `PolicyException`.
+5. Scale the admission controller to zero, the most disruptive.
+
+The lab ran only the last one, and only on the lab cluster, so the first four
+are cited, not run. It also ran the troubleshooting guide's deletion of the two
+configurations, which is a sixth way and not on the runbook's list.
+
+Gatekeeper has the opposite default. Its [failing
+closed](https://open-policy-agent.github.io/gatekeeper/website/docs/failing-closed)
+page says that Gatekeeper is "defaulting to using `failurePolicy: Ignore` for
+admission request webhook errors", and that to fail closed you set
+`failurePolicy` to `Fail` on its `ValidatingWebhookConfiguration`. It also
+warns of a circular dependency once the cluster has lost its nodes, because a
+request to add a Node is itself subject to admission, and says the loop "can
+normally be mitigated by deleting the `ValidatingWebhookConfiguration`". The
+lab did not run any of it.
+
+Three steps lower the risk, each with its source:
+
+- Run more than one admission replica. The chart's `admissionController`
+  update strategy is `RollingUpdate` with `maxSurge` 1 and `maxUnavailable`
+  40%, so a rollout does not stop the only replica first. The troubleshooting
+  guide also suggests three replicas. The lab ran one replica, so losing its
+  Pod was losing the engine. The [production notes](#production-notes) ask for
+  at least two.
+- Consider the chart's `features.excludeBootstrapResources.enabled`, whose
+  default is false. Its comment says it excludes Node and
+  CertificateSigningRequest objects from the `Fail` resource webhooks, to avoid
+  a deadlock when the cluster restarts with no Kyverno Pods running. The lab did
+  not turn it on.
+- Rehearse this on a lab cluster before you need it. The recording did, and it
+  put the engine back at the end.
 
 ### Shift left: the same rules in CI
 
@@ -1676,6 +2878,47 @@ The scanner commands ran on a Linux Docker host while this chapter was written.
 The job itself has not run on GitHub Actions, so it is read, not run, until a
 pipeline run on the repository shows it.
 
+### Cited, not run
+
+The items below belong to the Kyverno, break-glass and choosing sections, and
+the lab did not run them. Each names the source the chapter relies on, and the
+chapter shows no output for it.
+
+- **`generateExisting`.** The lab showed that a Namespace created before the
+  policy got no NetworkPolicy, and did not set the field that changes it. See
+  the Kyverno [generate
+  page](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/generate/).
+- **A generated object that is edited.** The lab deleted the NetworkPolicy and
+  did not change it. The generate page says that with `synchronize: true` a
+  change to the generated object is reverted.
+- **Permissions for other generated kinds.** Only NetworkPolicy was generated.
+  The generate page says that other kinds may need extra permissions for the
+  background controller.
+- **`Audit` for the allow-list, and a Deployment's Pods.** The allow-list ran in
+  `Enforce`, on bare Pods. See the [validate
+  page](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/validate/)
+  for the two actions.
+- **The runbook's other four options.** Setting `failurePolicy` to `Ignore`,
+  disabling one policy, exempting a namespace and a `PolicyException` are in
+  Kyverno's [operational
+  runbook](https://github.com/kyverno/kyverno/blob/v1.19.2/docs/operational-runbook.md).
+  The lab ran only the scale to zero.
+- **A wedge that Kyverno causes itself, and the chart's
+  `excludeBootstrapResources`.** The lab used a node selector to remove the
+  engine. It did not restart a cluster with no Kyverno Pods, and it did not turn
+  on the chart option. See the chart's `values.yaml` in chart 3.9.2.
+- **Kyverno 1.20.** The lab pinned chart 3.9.2, which is Kyverno 1.19.2. The
+  overview page says `ClusterPolicy` will be removed in 1.20. See the [1.20.0
+  release](https://github.com/kyverno/kyverno/releases/tag/v1.20.0) and the
+  [migration guide](https://release-1-19-0.kyverno.io/docs/guides/migration-to-cel/).
+- **Gatekeeper's `Fail` setting and its deadlock advice.** Only the validate
+  rule ran. See Gatekeeper's [failing
+  closed](https://open-policy-agent.github.io/gatekeeper/website/docs/failing-closed)
+  page.
+- **The parts of the choosing table the lab did not exercise.** That is
+  Gatekeeper mutation and its CEL engine, and the "stable since" versions. See
+  the sources under the table.
+
 ## How it works under the hood
 
 - **CEL runs in the API server.** A `ValidatingAdmissionPolicy` is compiled when
@@ -1753,6 +2996,19 @@ pipeline run on the repository shows it.
 > caused. Size the control plane for the engine, install it at a quiet time, and
 > watch the restart count of the control plane Pods while you do.
 
+> **In production:** write the break-glass path down before you need it. Set
+> `failurePolicy` on purpose for each policy, name the two resource webhook
+> configurations and who may delete them, and say what to capture before a
+> deletion. Rehearse the path on a lab cluster, and alert on the webhook's
+> availability and on the configurations being absent. The [troubleshooting
+> guide](https://release-1-19-0.kyverno.io/docs/guides/troubleshooting) and
+> the [operational
+> runbook](https://github.com/kyverno/kyverno/blob/v1.19.2/docs/operational-runbook.md)
+> are the sources for the steps. The cluster side of running a webhook engine
+> is in [Part
+> 10](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) and
+> in [11.01](../11-advanced-production-patterns/01-admission-webhooks.md).
+
 ## Quick Reference
 
 ```yaml
@@ -1813,6 +3069,65 @@ spec:
                     subject: "<the workflow identity, branch included>"
                     rekor:
                       url: https://rekor.sigstore.dev
+```
+
+```yaml
+# Allow-list: admit images from the named registries only
+spec:
+  rules:
+    - name: allowed-registries
+      validate:
+        failureAction: Enforce
+        foreach:
+          - list: "request.object.spec.containers"
+            pattern:
+              image: "<registry>/* | <registry>/*"
+```
+
+```yaml
+# Mutate: a default label, added only when the author left it out
+spec:
+  rules:
+    - name: add-default-label
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              +(data-classification): internal
+```
+
+```text
+# Generate: a default-deny NetworkPolicy in each new namespace
+spec:
+  rules:
+    - name: default-deny
+      match:
+        any:
+          - resources:
+              kinds: ["Namespace"]
+      exclude:
+        any:
+          - resources:
+              namespaces: ["kube-system", "default", "kyverno"]
+      generate:
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        name: default-deny
+        namespace: "{{request.object.metadata.name}}"
+        synchronize: true
+        data:
+          spec:
+            podSelector: {}
+            policyTypes: ["Ingress", "Egress"]
+```
+
+```sh
+# Break-glass: the engine is down and its webhooks block writes.
+# Record the window and what was admitted, then restore.
+kubectl delete validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg
+kubectl delete mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg
+# Once the engine is back, both configurations should return:
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep resource
 ```
 
 ```sh
@@ -1883,6 +3198,62 @@ conftest test --policy <policy-dir> --all-namespaces <rendered.yaml>
 
    </details>
 
+5. **An engine's Pod is Pending and its `failurePolicy` is `Fail`. What does a
+   Pod create return, why is the compliant Pod refused too, and what is the
+   documented first step?**
+   <details><summary>Show answer</summary>
+
+   The create returns an `InternalError` that names the webhook and ends in
+   `connection refused`. The compliant Pod is refused too, because `Fail`
+   refuses any request the engine cannot answer, and a Pending Pod answers
+   nothing. The documented first step is to delete the two resource webhook
+   configurations, as the troubleshooting guide's "API server is blocked"
+   section says. The lab ran that step, and then saw the refused Pod admitted
+   until the engine came back, so the next step is to record what was
+   admitted in that window.
+
+   </details>
+
+6. **Why did scaling Kyverno to zero admit the refused Pod, when a Pending Pod
+   refused it?**
+   <details><summary>Show answer</summary>
+
+   At zero replicas `IsGoingDown()` is true, and the admission controller's
+   cleanup deletes the resource webhook configurations. With no configuration,
+   nothing calls the engine, so nothing refuses the Pod. A Pending Pod leaves
+   the configurations in place, so the calls fail, and `Fail` refuses. The
+   lab showed both results on one version, and Kyverno's runbook describes the
+   scale to zero differently, so read the source of the version you run.
+
+   </details>
+
+7. **Security question: the allow-list admits `registry.k8s.io/*`. A
+   compromised image is pushed to a path under that registry. Does the rule
+   stop it, and which control in this chapter would?**
+   <details><summary>Show answer</summary>
+
+   The rule does not stop it. The image string starts with `registry.k8s.io/`,
+   so the allow-list admits it, as it admitted the pause image. The digest rule
+   does not stop it either, because a newly pushed image has a digest. The
+   `verifyImages` rule would, in a namespace it covers: it checks the signature
+   and the identity that signed the bytes, so an image without a signature from
+   the named workflow is refused. An allow-list narrows where images come from,
+   and does not show who built them.
+
+   </details>
+
+8. **A Namespace was created last month. Does the default-deny generate rule
+   give it a NetworkPolicy? What would?**
+   <details><summary>Show answer</summary>
+
+   No. The lab showed that a Namespace created before the policy got no
+   NetworkPolicy. The setting that changes this is `generateExisting`, inside
+   the rule's `generate` block, which the generate page describes. The lab did
+   not run it, so test it on a lab cluster before you rely on it. Until then,
+   apply the NetworkPolicy to the old Namespace by hand.
+
+   </details>
+
 ## Further reading
 
 - [Admission
@@ -1904,3 +3275,22 @@ conftest test --policy <policy-dir> --all-namespaces <rendered.yaml>
 - [05.03](03-supply-chain.md) for the signing and digests this chapter relies
   on, and [11.01](../11-advanced-production-patterns/01-admission-webhooks.md)
   for writing a webhook.
+- [Kyverno
+  troubleshooting](https://release-1-19-0.kyverno.io/docs/guides/troubleshooting),
+  including the "API server is blocked" section used in the break-glass steps.
+- [Kyverno operational runbook
+  (v1.19.2)](https://github.com/kyverno/kyverno/blob/v1.19.2/docs/operational-runbook.md)
+  and its five options for limiting Kyverno during an incident.
+- Kyverno
+  [mutate](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/mutate/)
+  and
+  [generate](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/generate/)
+  pages.
+- [Kyverno CEL migration
+  guide](https://release-1-19-0.kyverno.io/docs/guides/migration-to-cel/),
+  for moving a `ClusterPolicy` to a `ValidatingPolicy`.
+- [Gatekeeper: failing
+  closed](https://open-policy-agent.github.io/gatekeeper/website/docs/failing-closed).
+- [Admission
+  webhooks](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/),
+  for the `failurePolicy` values and their timeouts.
