@@ -17,7 +17,8 @@
 #           the catalog binary needs no libc at all
 #   3f      the base image policy as a check: every FROM pinned by digest, and
 #           whether each pinned tag still points at the pinned digest
-# Step 1a downloads Trivy and checks it. Step 7a removes what the lab made.
+# Step 1a downloads Trivy, checks it and pulls the images by digest. Step 7a
+# removes what the lab made.
 #
 # This lab uses no cluster. It never calls kubectl, so there is no kind
 # context to check and no p00-02-* namespace to create. Where the chapter's
@@ -97,6 +98,7 @@ fetch_verified() { # url sha256 out
   fi
 }
 
+
 echo '## step 1a: Trivy 0.76.1 at its pinned release, against the published checksum'
 run <<'CMD'
 fetch_verified "https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_$trivyarch.tar.gz" "$TRIVY_SHA" "$tools/trivy.tgz" && tar -xzf "$tools/trivy.tgz" -C "$tools/bin" trivy && trivy --version | head -1
@@ -108,19 +110,31 @@ CMD
 run <<'CMD'
 docker version --format '{{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}'; docker buildx version | cut -d' ' -f1-3
 CMD
+# Pull every image the lab names, by digest, so a pull's progress lines stay
+# out of the steps below.
+run <<'CMD'
+for ref in \
+  busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 \
+  alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 \
+  debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 \
+  golang@sha256:2c0eaf6743e8e92dbd002be17345b4abe0579a4c76cb393d2bd7cf1c6d23f8bb \
+  ghcr.io/hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d; do
+  docker pull -q "$ref" | sed -E 's/@sha256:([0-9a-f]{12})[0-9a-f]+/@sha256:\1.../'
+done
+CMD
 
 echo '## step 2a: a secret file in the build context, and COPY . . with no .dockerignore'
 run <<'CMD'
 cp -R catalog leak
 printf 'DB_PASSWORD=lab-%s\n' "$(openssl rand -hex 8)" > leak/.env
 git -C leak init -q && git -C leak add -A
-ls -A leak
 cat > df/leak <<'EOF'
 # busybox:1.36, pinned by digest
 FROM busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
 WORKDIR /app
 COPY . .
 EOF
+ls -A leak
 CMD
 run <<'CMD'
 docker build --progress=plain -f df/leak -t p00-02-hyg/leak:dev leak 2>&1 | grep -E 'transferring context: [0-9]'
@@ -130,19 +144,26 @@ docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-
 CMD
 run <<'CMD'
 docker history --no-trunc --format '{{.CreatedBy}}' p00-02-hyg/leak:dev | grep -c -i -E 'secret|token|password|api.?key'
-ok "the secret is in the image and the history grep from the chapter is blind to it" "docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/leak:dev cat /app/.env | grep -q '^DB_PASSWORD=lab-'"
 CMD
+ok "the secret is in the image, and the chapter's history grep does not see it" "docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/leak:dev cat /app/.env | grep -q '^DB_PASSWORD=lab-'"
+echo
 
-echo '## step 2b: the same build with a .dockerignore'
+echo '## step 2b: the same context with a .dockerignore'
+# A copy with its own name: BuildKit sends only what changed since the last
+# transfer of a directory, so the size would not be comparable.
 run <<'CMD'
-printf '.env\n.git\n' > leak/.dockerignore
-cat leak/.dockerignore
-docker build --progress=plain -f df/leak -t p00-02-hyg/leak:dev leak 2>&1 | grep -E 'transferring context: [0-9]'
+cp -R leak clean
+printf '.env\n.git\n' > clean/.dockerignore
+cat clean/.dockerignore
 CMD
 run <<'CMD'
-docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/leak:dev sh -c 'ls -A /app; cat /app/.env; echo "exit=$?"'
-ok "the .dockerignore keeps .env out of the image" "! docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/leak:dev test -e /app/.env"
+docker build --progress=plain -f df/leak -t p00-02-hyg/clean:dev clean 2>&1 | grep -E 'transferring context: [0-9]'
 CMD
+run <<'CMD'
+docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/clean:dev sh -c 'ls -A /app; cat /app/.env; echo "exit=$?"'
+CMD
+ok "the .dockerignore keeps .env out of the image" "! docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/clean:dev test -e /app/.env"
+echo
 
 echo '## step 2c: COPY keeps a tar as it is, ADD extracts a local tar'
 run <<'CMD'
@@ -155,9 +176,12 @@ COPY app.tar /copy/app.tar
 ADD app.tar /add/
 EOF
 docker build -q -f df/add -t p00-02-hyg/add:dev ctx-add > /dev/null && echo built
-docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/add:dev find /copy /add
-ok "COPY left the tar whole and ADD extracted it" "docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/add:dev sh -c 'test -f /copy/app.tar && test -f /add/hello.txt'"
 CMD
+run <<'CMD'
+docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/add:dev find /copy /add
+CMD
+ok "COPY left the tar whole and ADD extracted it" "docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/add:dev sh -c 'test -f /copy/app.tar && test -f /add/hello.txt'"
+echo
 
 echo '## step 2d: ADD from a URL is not extracted, and --checksum pins the bytes'
 PORT=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -174,17 +198,22 @@ ADD http://127.0.0.1:$PORT/payload.tar /url/payload.tar
 EOF
 tail -n 1 df/url | sed "s/:$PORT/:PORT/"
 docker build -q -f df/url -t p00-02-hyg/url:dev ctx-add > /dev/null && echo built
-docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/url:dev sh -c 'find /url; sha256sum /url/payload.tar'
 CMD
-[ -n "$SRV_PID" ] && kill -0 "$SRV_PID" 2>/dev/null || { echo "the local server did not start" >&2; FAIL=1; }
+{ [ -n "$SRV_PID" ] && kill -0 "$SRV_PID" 2>/dev/null; } || { echo "the local server did not start" >&2; FAIL=1; }
+run <<'CMD'
+docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/url:dev sh -c 'find /url; ls -ln /url/payload.tar; sha256sum /url/payload.tar'
+CMD
 run <<'CMD'
 printf 'changed on the server\n' > payload/hello.txt
 tar -cf srv/payload.tar -C payload .
 V2=$(sha256_of srv/payload.tar); echo "served file, second version: sha256:$V2"
 docker build -q --no-cache -f df/url -t p00-02-hyg/url:dev ctx-add > /dev/null && echo "rebuilt from the same Dockerfile"
-docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/url:dev sha256sum /url/payload.tar
-ok "the same Dockerfile fetched different bytes" "[ \"\$(docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/url:dev sha256sum /url/payload.tar | cut -d' ' -f1)\" = \"\$V2\" ] && [ \"\$V1\" != \"\$V2\" ]"
 CMD
+run <<'CMD'
+docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/url:dev sha256sum /url/payload.tar
+CMD
+ok "the same Dockerfile fetched different bytes" "[ \"\$(docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/url:dev sha256sum /url/payload.tar | cut -d' ' -f1)\" = \"\$V2\" ] && [ \"\$V1\" != \"\$V2\" ]"
+echo
 run <<'CMD'
 cat > df/url-pinned <<EOF
 FROM busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
@@ -192,8 +221,9 @@ ADD --checksum=sha256:$V1 http://127.0.0.1:$PORT/payload.tar /url/payload.tar
 EOF
 docker build --progress=plain -f df/url-pinned -t p00-02-hyg/url-pinned:dev ctx-add 2>&1 | grep -i -E 'checksum|ERROR' | sed -e "s/:$PORT/:PORT/g" -e "s/$V1/<first version>/g" -e "s/$V2/<second version>/g" | head -n 3
 echo "exit=${PIPESTATUS[0]}"
-ok "a --checksum that no longer matches stops the build" "! docker build -q -f df/url-pinned -t p00-02-hyg/url-pinned:dev ctx-add > /dev/null 2>&1"
 CMD
+ok "a --checksum that no longer matches stops the build" "! docker build -q -f df/url-pinned -t p00-02-hyg/url-pinned:dev ctx-add > /dev/null 2>&1"
+echo
 run <<'CMD'
 sed -i "s/--checksum=sha256:$V1/--checksum=sha256:$V2/" df/url-pinned
 docker build -q -f df/url-pinned -t p00-02-hyg/url-pinned:dev ctx-add > /dev/null && echo "built with a matching --checksum"
@@ -210,7 +240,11 @@ COPY deploy.env /opt/deploy.env
 RUN rm /opt/deploy.env
 EOF
 docker build -q -f df/del -t p00-02-hyg/del:dev del > /dev/null && echo built
+CMD
+run <<'CMD'
 docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/del:dev ls -A /opt; echo "exit=$?"
+CMD
+run <<'CMD'
 docker history --no-trunc --format '{{.CreatedBy}}' p00-02-hyg/del:dev | head -n 2
 CMD
 run <<'CMD'
@@ -221,8 +255,9 @@ run <<'CMD'
 for l in $(jq -r '.[0].Layers[]' saved-del/manifest.json); do tar -tf "saved-del/$l" | grep -q '^opt/deploy.env$' && tar -xOf "saved-del/$l" opt/deploy.env > recovered.env; done
 cat recovered.env
 cmp recovered.env del/deploy.env && echo "identical to the file the build deleted"
-ok "the deleted file was read back from a layer" "cmp -s recovered.env del/deploy.env"
 CMD
+ok "the deleted file was read back from a layer" "cmp -s recovered.env del/deploy.env"
+echo
 
 echo '## step 3b: a BuildKit secret mount leaves nothing in any layer'
 run <<'CMD'
@@ -232,6 +267,8 @@ FROM busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b1
 RUN --mount=type=secret,id=dbpass wc -c < /run/secrets/dbpass > /bytes.txt
 EOF
 docker build -q -f df/mount --secret id=dbpass,src=dbpass.txt -t p00-02-hyg/mount:dev del > /dev/null && echo built
+CMD
+run <<'CMD'
 docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/mount:dev cat /bytes.txt
 CMD
 run <<'CMD'
@@ -244,8 +281,9 @@ layer_hits() { # saved-dir needle: how many lines of each layer hold the needle
 mkdir saved-mount && docker save p00-02-hyg/mount:dev | tar -x -C saved-mount
 echo "control, the image with the deleted file:"; layer_hits saved-del "$(cat del/deploy.env)"
 echo "the secret mount image:"; layer_hits saved-mount "$(cat dbpass.txt)"
-ok "the search finds the deleted file's text and finds nothing for the mounted secret" "[ \"\$(layer_hits saved-del \"\$(cat del/deploy.env)\" | grep -c -v ' 0 line')\" = 1 ] && [ \"\$(layer_hits saved-mount \"\$(cat dbpass.txt)\" | grep -c -v ' 0 line')\" = 0 ]"
 CMD
+ok "the search finds the deleted file's text and finds nothing for the mounted secret" "[ \"\$(layer_hits saved-del \"\$(cat del/deploy.env)\" | grep -c -v ' 0 line')\" = 1 ] && [ \"\$(layer_hits saved-mount \"\$(cat dbpass.txt)\" | grep -c -v ' 0 line')\" = 0 ]"
+echo
 
 echo '## step 3d: a naive single stage image against the hardened catalog image'
 run <<'CMD'
@@ -281,11 +319,15 @@ for i in naive catalog; do
 done
 CMD
 run <<'CMD'
-docker run --rm -i ghcr.io/hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d /bin/hadolint --no-color - < df/naive; echo "naive, exit=$?"
-docker run --rm -i ghcr.io/hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d /bin/hadolint --no-color - < catalog/Dockerfile; echo "hardened, exit=$?"
+trivy image --quiet --input catalog.tar --format json --scanners vuln | jq -r '.Results[]? | .Class as $c | (.Vulnerabilities // [])[] | "\($c) \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) \(.Severity)"'
+CMD
+run <<'CMD'
+docker run --rm -i ghcr.io/hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d /bin/hadolint --no-color - < df/naive; echo "exit=$?"
 CMD
 run <<'CMD'
 for i in naive catalog; do echo "$i: User=$(docker image inspect --format '{{.Config.User}}' p00-02-hyg/$i:dev)"; done
+CMD
+run <<'CMD'
 docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --entrypoint sh p00-02-hyg/naive:dev -c 'echo "uid in the naive container: $(id -u)"; for t in sh curl wget git gcc make; do command -v $t >/dev/null && echo "$t: present" || echo "$t: absent"; done'
 CMD
 
@@ -308,9 +350,12 @@ file -b bin-glibc-id | sed -E 's/, (Go )?BuildID.*//'
 CMD
 run <<'CMD'
 docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 /usr/bin/id -u
-docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/glibc-on-musl:dev /glibc-id -u; echo "exit=$?"
-ok "the glibc binary does not start on Alpine and the catalog binary is static" "! docker run --rm --read-only --cap-drop=ALL p00-02-hyg/glibc-on-musl:dev /glibc-id -u >/dev/null 2>&1 && file -b bin-catalog | grep -q 'statically linked'"
 CMD
+run <<'CMD'
+docker run --rm --user 65532:65532 --read-only --cap-drop=ALL --security-opt=no-new-privileges p00-02-hyg/glibc-on-musl:dev /glibc-id -u; echo "exit=$?"
+CMD
+ok "the glibc binary does not start on Alpine and the catalog binary is static" "! docker run --rm --read-only --cap-drop=ALL p00-02-hyg/glibc-on-musl:dev /glibc-id -u >/dev/null 2>&1 && file -b bin-catalog | grep -q 'statically linked'"
+echo
 
 echo '## step 3f: the base image policy as a check'
 run <<'CMD'
@@ -319,8 +364,9 @@ echo "FROM lines of the catalog Dockerfile:"; grep -E '^FROM ' catalog/Dockerfil
 echo "not pinned by digest: $(unpinned catalog/Dockerfile | wc -l | tr -d ' ')"
 printf 'FROM alpine:latest\nRUN true\n' > df/control
 echo "control, a Dockerfile with a floating tag, not pinned by digest: $(unpinned df/control | wc -l | tr -d ' ')"
-ok "the check passes the catalog and catches the control" "[ \"\$(unpinned catalog/Dockerfile | wc -l)\" = 0 ] && [ \"\$(unpinned df/control | wc -l)\" = 1 ]"
 CMD
+ok "the check passes the catalog and catches the control" "[ \"\$(unpinned catalog/Dockerfile | wc -l)\" = 0 ] && [ \"\$(unpinned df/control | wc -l)\" = 1 ]"
+echo
 run <<'CMD'
 grep -E '^FROM ' catalog/Dockerfile | sed -n -E 's/^FROM ([^@ ]+)@(sha256:[0-9a-f]+).*/\1 \2/p' | while read -r ref pinned; do
   now=$(docker buildx imagetools inspect "$ref" | awk '/^Digest:/ {print $2; exit}')
