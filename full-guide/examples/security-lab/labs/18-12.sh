@@ -384,7 +384,7 @@ YAML
 # per line, go to stdout.
 fa_replay() { # fa_replay RULES-FILE EVENTS-FILE
   cp "$1" "$FA/rules.yaml"; cp "$2" "$FA/events.jsonl"; fa_config /w/events.jsonl
-  timeout 90 docker run --rm --entrypoint falco -e HOST_ROOT=/ -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml --disable-source syscall 2>"$FA/stderr.txt" | grep '^{'
+  timeout 90 docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml --disable-source syscall 2>"$FA/stderr.txt" | grep '^{'
 }
 
 echo '## step 5: falco -V checks the rules file against the plugin it will run with'
@@ -393,6 +393,13 @@ run <<CMD
 docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
 CMD
 
+# PROBE (temporary): which replay flags load the plugin
+cp "$FA/rules-v1.yaml" "$FA/rules.yaml"; fa_config /w/events.jsonl; : > "$FA/events.jsonl"
+for v in "--dry-run" "--dry-run --disable-source syscall" "-e HOST_ROOT=/ --dry-run"; do
+  echo "# probe: $v"
+  case "$v" in -e*) docker run --rm --entrypoint falco -e HOST_ROOT=/ -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml --dry-run 2>&1 | tail -3 | cut -c1-200;; *) docker run --rm --entrypoint falco -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml $v 2>&1 | tail -3 | cut -c1-200;; esac
+done
+docker run --rm --entrypoint ls -v "$FA:/w:ro" "$FALCO_IMG" -l /w/plugins 2>&1 | head -5
 echo '## step 6: the unit test, eleven audit events each replayed through the rules'
 admin=kubernetes-admin
 bld="system:serviceaccount:p18-12-aud:builder"
@@ -1388,9 +1395,6 @@ rbac:
   secrets: null
   leases: ["get", "update", "patch", "watch", "create"]
 config:
-  deduplication:
-    leaderElection: false
-    timeWindowSeconds: 5
   rulesOverride: |
     - action: Cut egress
       description: Replace the Pod's egress with one rule that allows only loopback.
@@ -1433,9 +1437,11 @@ config:
 YAML
 # The chart copies the image tag into a label, and a label cannot hold a digest,
 # so the chart installs the tag and a post-renderer adds the digest to the image.
+# The post-renderer also turns off leader election: the chart renders
+# `default true false`, which is always true, and a lone replica has no use for it.
 cat > "$BIN/talon-pin" <<SH
 #!/bin/sh
-exec sed 's#falcosecurity/falco-talon:0.3.0#falcosecurity/falco-talon:$TALON_TAG#'
+exec sed -e 's#falcosecurity/falco-talon:0.3.0#falcosecurity/falco-talon:$TALON_TAG#' -e 's#leader_election: true#leader_election: false#'
 SH
 chmod +x "$BIN/talon-pin"
 run <<CMD
@@ -1798,10 +1804,21 @@ w_exit=$(kubectl exec -n p18-12-app web -- cat /opt/canary/canary-credentials >/
 check "the guarded read is killed (exit 137)" test "$g_exit" = 137
 check "the watched read completes (exit 0)" test "$w_exit" = 0
 echo '# Tetragon recorded the kill; Falco recorded the read in both namespaces'
+for i in 1 2 3 4 5 6; do
+  kubectl logs -n p18-12-tetragon ds/tetragon -c export-stdout --tail=5000 2>/dev/null > "$WORK/tetragon-events.jsonl"
+  grep -q 'p18-12-canary-kill' "$WORK/tetragon-events.jsonl" && break
+  sleep 5
+done
 run <<'CMD'
 kubectl logs -n p18-12-tetragon ds/tetragon -c export-stdout --tail=3000 | jq -c 'select(.process_kprobe != null) | .process_kprobe | {policy: .policy_name, action, function: .function_name, ns: .process.pod.namespace, pod: .process.pod.name, binary: .process.binary}' | sort | uniq -c
 CMD
-tg_events=$(kubectl logs -n p18-12-tetragon ds/tetragon -c export-stdout --tail=3000 2>/dev/null | jq -c 'select(.process_kprobe != null and .process_kprobe.policy_name == "p18-12-canary-kill")' | wc -l | tr -d ' ')
+tg_events=$(jq -c 'select(.process_kprobe != null and .process_kprobe.policy_name == "p18-12-canary-kill")' "$WORK/tetragon-events.jsonl" 2>/dev/null | wc -l | tr -d ' ')
+if [ "${tg_events:-0}" -lt 1 ]; then
+  echo "# what the export log holds instead"
+  jq -r 'keys[0]' "$WORK/tetragon-events.jsonl" 2>/dev/null | sort | uniq -c | head -6
+  jq -c 'select(.process_kprobe != null) | .process_kprobe | {policy: .policy_name, fn: .function_name, action}' "$WORK/tetragon-events.jsonl" 2>/dev/null | sort | uniq -c | head -4
+  kubectl exec -n p18-12-tetragon ds/tetragon -c tetragon -- tetra tracingpolicy list 2>&1 | cut -c1-200
+fi
 check "Tetragon recorded the Sigkill" test "${tg_events:-0}" -ge 1
 wait_alert "P1812 Canary credentials read" victim "$tg0" >/dev/null
 falco_pull
