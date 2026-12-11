@@ -50,7 +50,7 @@ the work:
 - an address for every Service of type `LoadBalancer`
 - replicated block storage for every PersistentVolumeClaim
 - the node image, and its patching
-- cluster creation and upgrade
+- cluster and node creation and replacement
 - a stable endpoint for the control plane, so clients keep one address while
   the machines behind it change
 
@@ -170,7 +170,7 @@ flowchart LR
         j2["Control-plane endpoint"]
         j3["Replicated volumes"]
         j4["Node OS patches and image rotation"]
-        j5["Node creation and replacement"]
+        j5["Cluster and node creation and replacement"]
     end
     subgraph own["On bare metal you choose and run each one"]
         o1["MetalLB, kube-vip or Cilium L2"]
@@ -223,8 +223,8 @@ cell starts with who owns the job, either the provider or you.
 | endpoint      |                   | of 3+ control       | or an LB, with 3+  |
 |               |                   | planes              | control planes     |
 +---------------+-------------------+---------------------+--------------------+
-| Cluster       | you: one API call | you: kubeadm,       | you: kubeadm,      |
-| creation      | or console        | Talos or Cluster    | Talos or Cluster   |
+| Cluster and   | you: one API call | you: kubeadm,       | you: kubeadm,      |
+| node creation | or console        | Talos or Cluster    | Talos or Cluster   |
 |               |                   | API                 | API on your hosts  |
 +---------------+-------------------+---------------------+--------------------+
 ```
@@ -241,7 +241,7 @@ Flatcar keeps two usr partitions and boots the new one after an update. Its
 flatcar-linux-update-operator (FLUO) drains a node before it reboots
 ([FLUO][link-3]).
 
-The cluster creation row leaves out Cluster API's Docker provider. The
+The cluster and node creation row leaves out Cluster API's Docker provider. The
 project says it "is not designed for production use and is intended for
 development environments only"
 ([quick start][link-4]).
@@ -313,7 +313,8 @@ Choose Cilium L2 only when the cluster already runs Cilium with kube-proxy
 replacement and the beta status is acceptable to you.
 
 **kube-vip** covers two jobs. Its control-plane VIP works in ARP or BGP mode,
-and it also load balances Services of type `LoadBalancer`
+and it also announces addresses for Services of type `LoadBalancer`, though a
+separate controller such as the kube-vip cloud provider must allocate them
 ([docs][link-10]). The latest release is v1.3.2, published
 2026-11-20.
 
@@ -1132,7 +1133,7 @@ mkdir -p bin
 arch=amd64
 TALOS_IMAGE='ghcr.io/siderolabs/talos:v1.14.8@sha256:3d5d3cc018e576651eeaa7e8175bce485baa96d522d17676510d3ec17b8d87b5'
 AGNHOST='registry.k8s.io/e2e-test-images/agnhost@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85'
-curl -fsSLo bin/talosctl https://github.com/siderolabs/talos/releases/download/v1.14.8/talosctl-linux-amd64 && curl -fsSLo sha256sum.txt https://github.com/siderolabs/talos/releases/download/v1.14.8/sha256sum.txt
+curl -fsSLo bin/talosctl https://github.com/siderolabs/talos/releases/download/v1.14.8/talosctl-linux-$arch && curl -fsSLo sha256sum.txt https://github.com/siderolabs/talos/releases/download/v1.14.8/sha256sum.txt
 ```
 
 `TALOS_IMAGE` is `ghcr.io/siderolabs/talos:v1.14.8` with its index digest
@@ -1629,8 +1630,8 @@ kubectl get crd -o name | grep -c metallb.io
 [talos-pkgs]: https://github.com/siderolabs/talos/pkgs/container/talos
 [talos-pss]: https://docs.siderolabs.com/kubernetes-guides/security/pod-security
 [talos-upgrade]: https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/lifecycle-management/upgrading-talos
-[flatcar-rollback]: https://www.flatcar.org/docs/latest/setup/debug/manual-rollbacks
-[flatcar-update]: https://www.flatcar.org/docs/latest/setup/releases/update-strategies
+[flatcar-rollback]: https://www.flatcar.org/docs/latest/diagnostics/manual-rollbacks/
+[flatcar-update]: https://www.flatcar.org/docs/latest/updates-releases/releases/update-strategies/
 [fluo]: https://github.com/flatcar/flatcar-linux-update-operator
 [agnhost]: https://github.com/kubernetes/kubernetes/tree/master/test/images/agnhost
 [run-4]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48680493647
@@ -1653,17 +1654,17 @@ below is cited and was not run. Each bullet gives its source and the reason.
   Ceph needs raw devices, raw partitions, LVM logical volumes or block-mode
   PVs, and the quickstart says to always use a virtual machine when testing
   Rook. Not run: the lab ran in containers on a runner.
-- **Cilium L2 announcements and BGP.** Source: the
+- **Cilium L2 announcements.** Source: the
   [Cilium L2 announcements
   page](https://docs.cilium.io/en/stable/network/l2-announcements/).
   The feature is beta in the 1.20.5 docs, and one node announces an address,
   with failover of 10 to 20 seconds at the default lease timings. Not run: the
-  lab has one node, no router, and did not install Cilium.
+  lab has one node, no router, and did not install Cilium. Cilium BGP is not covered.
 - **kube-vip, v1.3.2.** Sources: the
   [kube-vip docs](https://kube-vip.io/docs/) and its
   [architecture page](https://kube-vip.io/docs/about/architecture/). The
   control-plane VIP uses ARP leader election, with an ARP expiry of about 30
-  seconds, and a controller serves Services of type `LoadBalancer`. Not run: no
+  seconds, and a controller (typically the kube-vip cloud provider) allocates the addresses for Services of type `LoadBalancer`. Not run: no
   virtual IP or Service address was set up with it.
 - **MetalLB BGP mode and multi-node layer 2 failover.** Source: the
   [advanced L2 configuration
@@ -1677,10 +1678,10 @@ below is cited and was not run. Each bullet gives its source and the reason.
   upgrade or roll back.
 - **Flatcar update-engine, rollback, locksmithd and FLUO.** Sources: the
   [manual rollback
-  guide](https://www.flatcar.org/docs/latest/setup/debug/manual-rollbacks)
+  guide](https://www.flatcar.org/docs/latest/diagnostics/manual-rollbacks/)
   and the
   [update strategies
-  page](https://www.flatcar.org/docs/latest/setup/releases/update-strategies).
+  page](https://www.flatcar.org/docs/latest/updates-releases/releases/update-strategies/).
   Not run: no Flatcar node was built and FLUO was not installed.
 - **Cluster API with the Docker provider, and the Talos providers.** Sources:
   the [Cluster API quick
@@ -1938,7 +1939,8 @@ MachineDeployment that refers to a TalosConfigTemplate. It is installed with
 `clusterctl init --bootstrap talos --control-plane talos --infrastructure
 <provider>`.
 
-The kubeadm route uses the KubeadmControlPlane object named above. The Talos
+The kubeadm route uses the KubeadmControlPlane object named above
+([Cluster API book](https://cluster-api.sigs.k8s.io/)). The Talos
 route uses TalosControlPlane. They are different control plane providers, so
 pick one per cluster.
 
@@ -1967,9 +1969,11 @@ the others are healthy.
 
 kube-vip, currently v1.3.2 published 2026-11-20, provides a highly
 available virtual IP for the control plane. It works in ARP mode or BGP
-mode. It also gives Services of type LoadBalancer an address, which makes
-it a second option beside MetalLB for that job. The project documentation
-is at https://kube-vip.io/docs/.
+mode. It can also advertise addresses for Services of type LoadBalancer, but
+it does not pick them. A controller, typically the kube-vip cloud provider,
+which is a separate component, has to allocate the address. So it is a second
+option beside MetalLB for that job only if you also install that controller.
+The project documentation is at https://kube-vip.io/docs/.
 
 That virtual IP is the piece that can stand in for the API-server load
 balancer the kubeadm HA page asks for. A kube-vip address floats between
@@ -1983,8 +1987,10 @@ keep the old ARP mapping until it expires, which typically takes within
 30 seconds. Expect a short gap at each failover, and test it before you
 depend on it.
 
-For Services, kube-vip records the address it hands out in the
-`kube-vip.io/loadbalancerIPs` annotation on the Service. That is where
+For Services, a controller (typically the kube-vip cloud provider, a
+separate component) picks the address and writes it to the
+`kube-vip.io/loadbalancerIPs` annotation on the Service. The kube-vip Pods
+watch that annotation and announce the address. That annotation is where
 you look to see which address a LoadBalancer Service got. The architecture
 notes are at https://kube-vip.io/docs/about/architecture/.
 
@@ -2386,8 +2392,8 @@ describes Talos as managed by a single, declarative gRPC API.
 
 </details>
 
-**5. Why did the first Pod Security patch fail validation, and why did the
-second pass validation and still break the cluster? (security)**
+**5. Why did the first Pod Security patch fail validation, and why did a
+later patch that validated still break the cluster? (security)**
 
 <details><summary>Show answer</summary>
 
@@ -2401,11 +2407,14 @@ guide](https://docs.siderolabs.com/kubernetes-guides/security/pod-security)
 still shows the older form in its example, so check a patch against
 `talosctl validate` for your version.
 
-The second patch edited that document (step 16), so it validated. It still
-broke the API server. Its namespace list was appended to the default list,
-which already exempts `kube-system`. A lab run logged the API server's
-refusal: `PodSecurity invalid: exemptions.namespaces[1]: Duplicate value:
-"kube-system"`. The API server did not start.
+The patch in step 16 edits that document instead, so it validated. A later
+patch also edited that document and validated, but it repeated the exemptions
+list (`kube-system`). Talos appended that list to the default list, which
+already exempts `kube-system`. A lab run logged the API server's refusal:
+`PodSecurity invalid: exemptions.namespaces[1]: Duplicate value:
+"kube-system"`. The API server did not start. That patch is not the one in
+step 16. The step 16 patch sets only `defaults.enforce`, and the cluster came
+up.
 
 The fix is to set only the field that changes, `defaults.enforce`. Validation
 checks the shape of the file. It does not check that the API server will start
@@ -2448,7 +2457,7 @@ and which become yours on a rack?**
 <details><summary>Show answer</summary>
 
 The five jobs are an address for a `LoadBalancer` Service, replicated block
-storage, the node image and its patching, cluster creation and upgrade, and a
+storage, the node image and its patching, cluster and node creation and replacement, and a
 stable control-plane endpoint. The matrix in
 [10.01](01-managed-kubernetes-model.md) puts the control plane and etcd with
 the provider on EKS, GKE or AKS, and node pools and their upgrades with you.
@@ -2476,7 +2485,7 @@ below, and the rack owns the choice and the operation of each one.
   and the [Talos pod-security
   guide](https://docs.siderolabs.com/kubernetes-guides/security/pod-security).
 - [Flatcar update
-  strategies](https://www.flatcar.org/docs/latest/setup/releases/update-strategies).
+  strategies](https://www.flatcar.org/docs/latest/updates-releases/releases/update-strategies/).
 - [Cluster API book](https://cluster-api.sigs.k8s.io/).
 - [Longhorn 1.13 documentation](https://longhorn.io/docs/1.13.0/), including
   [node failure
