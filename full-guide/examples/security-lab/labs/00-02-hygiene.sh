@@ -31,15 +31,16 @@
 # p00-02-hyg-*, and a Python HTTP server on 127.0.0.1 that serves one file.
 # On exit the lab removes the temporary directory, the p00-02-hyg-*
 # containers, the p00-02-hyg/* images and the Python server. It does not
-# remove the base images it pulled by digest, and it does not prune the
-# BuildKit cache, so both stay on the engine; remove them yourself with docker
-# image rm and docker buildx prune if you want the space back. Run it on Linux
-# with a local Docker engine: step 2d has the engine fetch from 127.0.0.1,
-# which a remote engine or a desktop VM cannot reach. Downloads: Trivy 0.76.1
-# from its GitHub release, checked against the SHA-256 the release publishes,
-# and base images pinned by digest. Nothing reaches a cloud account, and
-# nothing is written in the repository. Every secret in it is a random string
-# made for the run, and not a credential.
+# remove the images it pulled by digest (the base images and the hadolint
+# image), and it does not prune the BuildKit cache, so both stay on the
+# engine; remove them yourself with docker image rm and docker buildx prune if
+# you want the space back. Run it on Linux with a local Docker engine: step 2d
+# has the engine fetch from 127.0.0.1, which a remote engine or a desktop VM
+# cannot reach. Downloads: Trivy 0.76.1 from its GitHub release, checked
+# against the SHA-256 the release publishes, and base images pinned by digest.
+# Nothing reaches a cloud account, and nothing is written in the repository.
+# Every secret in it is a random string made for the run, and not a
+# credential.
 #
 # Needs docker with buildx, curl, tar, jq, openssl, git, file and python3.
 set +e
