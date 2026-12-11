@@ -127,7 +127,7 @@ openssl req -newkey rsa:2048 -nodes -subj "/CN=dex" -keyout pki/dex.key -out pki
 printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:%s,IP:127.0.0.1,DNS:localhost\n' "$DEX_IP" > pki/dex.ext
 openssl x509 -req -in pki/dex.csr -CA auth/dex-ca.crt -CAkey pki/ca.key -CAcreateserial -CAserial pki/ca.srl -days 1 -sha256 -extfile pki/dex.ext -out pki/dex.crt 2>/dev/null
 openssl x509 -in auth/dex-ca.crt -noout -text | grep 'CA:'
-openssl x509 -in pki/dex.crt -noout -text | grep -A1 'Subject Alternative Name'
+openssl x509 -in pki/dex.crt -noout -text | grep -A1 'Subject Alternative Name' | sed 's/ *$//'
 openssl verify -CAfile auth/dex-ca.crt pki/dex.crt
 CMD
 [ -s pki/dex.crt ] || fail "the certificates were not made"
@@ -206,7 +206,7 @@ run <<'CMD'
 cat kind.yaml
 CMD
 run <<'CMD'
-kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s
+kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | sed "s|$work|<work>|g"
 CMD
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in
@@ -391,15 +391,18 @@ curl -sS --cacert "$DEX_CA" https://localhost:5556/dex/.well-known/openid-config
 CMD
 
 echo '## step 6d: an anonymous request, on a cluster with the jwt authenticator'
-# A kubeconfig that carries the cluster and no user, so the only credential on
-# a request is the one the command passes.
+# Plain HTTP requests with no credential, to the API server's own address. A
+# kubeconfig that carries the cluster and no user follows, so that later the
+# only credential on a request is the one the command passes.
 run <<'CMD'
+SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > pki/apiserver-ca.crt
+curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w 'anonymous, namespaces: %{http_code}\n' "$SERVER/api/v1/namespaces"
+curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w 'anonymous, /livez: %{http_code}\n' "$SERVER/livez"
 kubectl config view --raw --minify -o json | jq 'del(.users, .contexts[0].context.user)' > "$OIDC_KC"
-kubectl --kubeconfig "$OIDC_KC" get namespaces
-kubectl --kubeconfig "$OIDC_KC" get --raw /livez; echo
 CMD
-check "an anonymous request for namespaces is refused" sh -c "! kubectl --kubeconfig '$OIDC_KC' get namespaces"
-check "an anonymous request for /livez is answered" kubectl --kubeconfig "$OIDC_KC" get --raw /livez
+check "an anonymous request for namespaces gets 401" test "$(curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w '%{http_code}' "$SERVER/api/v1/namespaces")" = 401
+check "an anonymous request for /livez gets 200" test "$(curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w '%{http_code}' "$SERVER/livez")" = 200
 
 echo '## step 6e: an ID token from Dex, with the password grant, and what is in it'
 run <<'CMD'
@@ -423,13 +426,14 @@ kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
 CMD
 check "whoami names the prefixed user" test "$(kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami -o jsonpath='{.status.userInfo.username}')" = oidc:alice
 check "whoami lists the prefixed group" sh -c "kubectl --kubeconfig '$OIDC_KC' --token '$ALICE_TOKEN' auth whoami -o jsonpath='{.status.userInfo.groups}' | grep -q 'oidc:platform-engineers'"
-[ "$fails" -eq 0 ] || fail "the API server did not accept the token"
+[ "$(kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null)" = oidc:alice ] || fail "the API server did not accept the token"
 
 echo '## step 6g: a token Dex issued to another client is refused'
 run <<'CMD'
 OTHER_TOKEN=$(curl -sS --cacert "$DEX_CA" -u "$OTHER_ID:$OTHER_SECRET" -d grant_type=password --data-urlencode 'scope=openid profile groups' --data-urlencode "username=$ALICE_LOGIN" --data-urlencode "password=$LAB_PASSWORD" "$TOKEN_URL" | jq -r .id_token)
 jq -R "$CLAIMS" <<<"$OTHER_TOKEN"
 kubectl --kubeconfig "$OIDC_KC" --token "$OTHER_TOKEN" auth whoami
+kubectl -n kube-system logs "kube-apiserver-$NODE" | grep 'Unable to authenticate' | grep -v 'not initialized' | tail -1 | sed 's/^.*Unable to authenticate the request" //'
 CMD
 check "a token for another audience is refused" sh -c "! kubectl --kubeconfig '$OIDC_KC' --token '$OTHER_TOKEN' auth whoami"
 
@@ -503,6 +507,7 @@ mv auth/authentication-config.yaml.new auth/authentication-config.yaml
 grep 'claims.exp' auth/authentication-config.yaml
 for i in $(seq 1 60); do kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami >/dev/null 2>&1 || break; sleep 5; done
 kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
+kubectl -n kube-system logs "kube-apiserver-$NODE" | grep 'Unable to authenticate' | grep -v 'not initialized' | tail -1 | sed 's/^.*Unable to authenticate the request" //'
 CMD
 check "after the edit the same token is refused" sh -c "! kubectl --kubeconfig '$OIDC_KC' --token '$ALICE_TOKEN' auth whoami"
 
