@@ -116,7 +116,7 @@ that teaches that control.
 
 | Stage | Bookstore control | Owned by |
 |---|---|---|
-| Plan | Threat model and review checklist | [00.08](../00-foundations/08-security-foundations.md), the [threat model](../05-security/09-running-security-on-a-platform-team.md#threat-modelling-as-a-habit) and [checklist](../05-security/09-running-security-on-a-platform-team.md#security-review-checklist-for-new-services) in 05.09, and 18.01 <!-- link-later: 18.01 --> |
+| Plan | Threat model and review checklist | [00.08](../00-foundations/08-security-foundations.md), the [threat model](../05-security/09-running-security-on-a-platform-team.md#threat-modelling-as-a-habit) and [checklist](../05-security/09-running-security-on-a-platform-team.md#security-review-checklist-for-new-services) in 05.09, and [18.01](01-threat-modelling-as-a-method.md) |
 | Develop | Gitleaks, TruffleHog, Semgrep, gosec and govulncheck, run as the `ci/scan.sh` stages `gitleaks`, `trufflehog`, `semgrep`, `gosec` and `govulncheck` | [07.03](../07-delivery/03-cicd-pipeline.md) |
 | Build | hadolint, Dockle, Syft for the SBOM, Grype, Trivy | [07.03](../07-delivery/03-cicd-pipeline.md), [05.03](../05-security/03-supply-chain.md) |
 | Test | KubeLinter, kubesec, Trivy config, Conftest with `opa test`, ZAP baseline | [07.03](../07-delivery/03-cicd-pipeline.md) |
@@ -130,7 +130,7 @@ platform team. The Operate stage is read by whoever triages the queue. When
 the owner of a stage is not named, its output is a warning nobody reads.
 
 The Plan stage also depends on the threat model being reread when the system
-changes, and 18.01 <!-- link-later: 18.01 --> covers that review in full. How
+changes, and [18.01](01-threat-modelling-as-a-method.md) covers that review in full. How
 to measure whether the loop below closes is 18.03 <!-- link-later: 18.03 -->.
 The people half of the model, the champions and the approvers who own the
 handoffs, is the second half of this chapter.
