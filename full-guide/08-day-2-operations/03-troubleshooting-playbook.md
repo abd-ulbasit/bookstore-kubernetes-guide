@@ -12,10 +12,11 @@
 > the live Bookstore **without editing any canonical manifest**, diagnoses each
 > with the method, and **reverts each** so the cluster returns to known-good.
 
-**Estimated time:** ~30 min read · ~90 min hands-on
+**Estimated time:** ~30 min read · ~90 min hands-on, plus about 15 min for
+the node-health steps under "Node-level debugging"
 **Lab tier:** A (kind). Run this chapter's commands only against a kind cluster you own.
 **Prerequisites:** [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md): probes and lifecycle as the failure signal · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): alerts are the trigger, and this chapter is the response · [Part 02 ch.06](../02-networking/06-network-policies.md): NetworkPolicy is one symptom in the decision tree
-**You'll know after this:** • run the observe → isolate → hypothesize → test → fix loop on a live failure · • read events, logs and `describe` output to diagnose Pending / ImagePullBackOff / CrashLoopBackOff / OOMKilled · • use `kubectl debug` ephemeral containers against distroless images without relaxing the namespace · • diagnose readiness-fail, NetworkPolicy block, PSA rejection and DNS failure separately · • explain what node-level debugging grants, and where it may run · • induce three Bookstore failures, fix each with the method, and revert to known-good
+**You'll know after this:** • run the observe → isolate → hypothesize → test → fix loop on a live failure · • read events, logs and `describe` output to diagnose Pending / ImagePullBackOff / CrashLoopBackOff / OOMKilled · • use `kubectl debug` ephemeral containers against distroless images without relaxing the namespace · • diagnose readiness-fail, NetworkPolicy block, PSA rejection and DNS failure separately · • explain what node-level debugging grants, and where it may run · • induce three Bookstore failures, fix each with the method, and revert to known-good · • run node-problem-detector in its own namespace, relaxed only as far as it needs, and read its conditions and events · • walk a NotReady node from Unknown to eviction and back to Ready
 
 <!-- tags: day-2, troubleshooting, postmortem, observability -->
 
@@ -116,8 +117,9 @@ control this chapter teaches and where the topic goes deeper.
 | A same-UID debug container reads the target's environment, which holds `DB_DSN` | `--target` shares the process view, so the debug container can read the target's environment. Only on-call gets `pods/ephemeralcontainers`, and each session is audited. Section 3 shows the read | section 3 below |
 | `pods/exec` and `pods/ephemeralcontainers` as hidden privilege | Grant both by RBAC to on-call only, and check that the workload's ServiceAccount has neither (section 2) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md); [Part 05 ch.08](../05-security/08-audit-detection-and-incident-response.md) (audit) |
 
-Node-level debugging has its own threat, a Pod that reaches the host itself.
-It is covered in the section on node-level debugging below.
+Node-level debugging has its own threats: a Pod that reaches the host itself,
+and a Pod that reads the node's kernel log and so runs privileged. Both are
+covered in the section on node-level debugging below.
 
 ## Diagrams
 
@@ -237,6 +239,29 @@ failures in the live Bookstore with `kubectl set image`, `kubectl patch` and
 > lab namespace is left out of its block, and a line that reads `# ...` marks
 > each gap. Pod name suffixes differ on every run. The transcript is committed
 > at `full-guide/examples/security-lab/evidence/08-03.txt`.
+
+> **About the node-health steps.** The node-health material under "Node-level
+> debugging" was recorded later than the rest of this chapter. The script
+> `full-guide/examples/security-lab/labs/08-03-nodes.sh` ran its steps 11a to
+> 11m on a GitHub Actions runner, on a three-node kind cluster that the script
+> builds for itself. The final run, the fifth, is
+> <https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48729837918>.
+> It used kind v0.33.0, kubectl v1.37.2, Kubernetes v1.37.0 for the node image,
+> and node-problem-detector v1.37.0. The lab is tier A (kind). Run it only
+> against a cluster you own. These steps are not part of the 90-minute
+> hands-on, so add about 15 minutes to the estimate. The script itself ran for
+> a few minutes on the runner.
+>
+> The first two runs failed. With the host's default inotify instance limit of
+> 128, a restarted kubelet exited with "too many open files" and the node stayed
+> NotReady, and Pods on the workers could not reach the API server. The kind
+> known issue "Pod errors due to too many open files" names the cause. The
+> script now raises `fs.inotify.max_user_instances` to 512 and
+> `fs.inotify.max_user_watches` to 524288 when they are lower, through a short
+> privileged container. That changes the host until its next reboot. The lab's
+> namespaces are `p08-03-nodes` and `p08-03-npd`, and the script deletes them
+> and the cluster at the end. The commands in the node-health steps name those
+> namespaces, so their output does too.
 
 ### 0. Prerequisites: a cluster you own and the catalog's dependencies
 
@@ -846,6 +871,929 @@ Keep the rules that follow with the namespace:
 - Delete the node debugger Pods when you finish. They hold the node's host
   namespaces for as long as they run.
 
+### Problems the kubelet does not report: node-problem-detector
+
+The kubelet reports readiness and the three pressure conditions. A kernel that
+logs a deadlock, a filesystem that remounts read-only or a container runtime
+that hangs is not in that report, so the scheduler never hears of it. Node
+Problem Detector (NPD) reads those logs. Its README splits what it finds in
+two: a permanent problem that makes the node unavailable for Pods is reported
+as a NodeCondition, and a temporary problem with limited impact is reported as
+an Event. NPD only reports. It does not taint, cordon or repair a node, so
+something else has to act on what it reports.
+
+The recorded steps below ran in `labs/08-03-nodes.sh`, which builds a
+three-node kind cluster of its own: one control-plane node and two workers,
+with Pod Security `restricted` as the cluster default. To follow by hand, use a
+cluster of that shape that you own. The commands use these names, and `$W1` is
+the worker that received the test log lines:
+
+```sh
+CLUSTER=p08-03-nodes
+NS=p08-03-nodes        # the test Deployments, restricted
+NPDNS=p08-03-npd       # NPD and nothing else, privileged
+W1=$CLUSTER-worker
+```
+
+The lab uses v1.37.0, the latest NPD release when the lab was written. The
+DaemonSet pins the image by its index digest and keeps the tag in a comment.
+The image carries its monitor configuration in `/config`, and its entrypoint
+starts two log monitors, `kernel-monitor.json` and `readonly-monitor.json`, so
+the lab needs no ConfigMap. The image sets no user, so it runs as root.
+
+#### The namespace, and why it is not restricted
+
+NPD reads the kernel log through the device file `/dev/kmsg`, which a Pod
+reaches with a `hostPath` volume. The baseline level forbids `hostPath` and
+privileged containers, and `restricted` forbids them too, so the namespace
+that holds NPD has to be `privileged` for enforce. The rest of the cluster
+does not follow it there. The namespace carries audit and warn at `restricted`
+so that anything beyond what NPD needs still prints a warning, and it holds
+this one DaemonSet and nothing else. It is the registered exception
+`p08-03-npd` in `security/namespace-exceptions.yaml`, and a second namespace,
+`p08-03-nodes`, stays `restricted` for the test workloads later in this
+section. Save this as `namespaces.yaml` and apply it:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p08-03-nodes
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p08-03-npd
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+```
+
+```sh
+kubectl apply -f namespaces.yaml
+kubectl get ns "$NS" "$NPDNS" -L pod-security.kubernetes.io/enforce -L pod-security.kubernetes.io/warn
+```
+
+<!-- gate: output -->
+```text
+namespace/p08-03-nodes created
+namespace/p08-03-npd created
+NAME           STATUS   AGE   ENFORCE      WARN
+p08-03-nodes   Active   0s    restricted   restricted
+p08-03-npd     Active   0s    privileged   restricted
+```
+
+#### The RBAC and the DaemonSet
+
+NPD calls the API server to write node conditions and events. The permissions
+are in the built-in ClusterRole `system:node-problem-detector`, which
+Kubernetes does not bind to anything by default. The binding below gives it to
+NPD's own ServiceAccount and to nothing else. The token is mounted, because
+NPD needs it. Save this as `npd-rbac.yaml`:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: node-problem-detector
+  namespace: p08-03-npd
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: p08-03-npd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:node-problem-detector
+subjects:
+  - kind: ServiceAccount
+    name: node-problem-detector
+    namespace: p08-03-npd
+```
+
+Here is what stays tight in the DaemonSet. The container keeps a read-only
+root filesystem (with `/tmp` as an `emptyDir`), the digest-pinned image, a CPU
+request and a memory limit, and the `RuntimeDefault` seccomp profile. Its node
+name comes from the downward API, because NPD reads `NODE_NAME`. The only
+`hostPath` is `/dev/kmsg`, mounted read-only with `type: CharDevice`. What is
+relaxed is `privileged: true`, the root user the image runs as, and that one
+device. The toleration lets a Pod land on the control-plane node as well, so
+all three nodes are watched. Save this as `npd.yaml`:
+
+```yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-problem-detector
+  namespace: p08-03-npd
+  labels:
+    app: node-problem-detector
+spec:
+  selector:
+    matchLabels:
+      app: node-problem-detector
+  template:
+    metadata:
+      labels:
+        app: node-problem-detector
+    spec:
+      serviceAccountName: node-problem-detector
+      automountServiceAccountToken: true
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: node-problem-detector
+          # registry.k8s.io node-problem-detector v1.37.0, pinned by digest
+          image: registry.k8s.io/node-problem-detector/node-problem-detector@sha256:a222c1bc31efe64a5698e8ba4ac7acf7f09f065eb2fbfb5c436488439decd69a
+          args: ["--logtostderr"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: kmsg
+              mountPath: /dev/kmsg
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: kmsg
+          hostPath:
+            path: /dev/kmsg
+            type: CharDevice
+```
+
+A privileged container cannot carry the full baseline. The static gate flags
+this block for running as root, for `privileged` and for the container's
+capabilities, and each finding is accepted in `.trivyignore.yaml` with this
+section as the reason. The Pod Security Standards say that privileged Pods
+disable most security mechanisms, so a `capabilities.drop` list here would
+add a line to the manifest and no control.
+
+#### Two deliberate checks: what the namespace has to allow
+
+Both checks below are deliberate. The first applies the DaemonSet, changed to
+the restricted namespace, as a server-side dry run, to see which fields
+`restricted` refuses:
+
+```sh
+sed "s/namespace: $NPDNS/namespace: $NS/" npd.yaml | kubectl apply --dry-run=server -f - 2>&1 | head -n 5
+```
+
+<!-- gate: output -->
+```text
+Warning: would violate PodSecurity "restricted:latest": privileged (container "node-problem-detector" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "node-problem-detector" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "node-problem-detector" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volume "kmsg" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "node-problem-detector" must set securityContext.runAsNonRoot=true)
+daemonset.apps/node-problem-detector created (server dry run)
+```
+
+The warning names `privileged`, the missing `allowPrivilegeEscalation: false`
+and capability drop, the `hostPath` volume and the missing `runAsNonRoot`. The
+second check asks how little privilege the log needs. A Pod can read the
+kernel log only if the node lets it, so the lab looked at the node first. On
+the runner `kernel.dmesg_restrict` was `1`, and `/dev/kmsg` was owned by root.
+Then three probe Pods ran the same image, on the same worker, with the same
+`/dev/kmsg` mount and only the read-only monitor. They differ only in the
+container's `securityContext`. The probe manifests are in the lab script, and
+each Pod's context is printed back below. The three contexts are:
+
+```yaml
+# probe-a: root, not privileged, the SYSLOG capability added
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    add: ["SYSLOG"]
+    drop: ["ALL"]
+  privileged: false
+  runAsUser: 0
+```
+
+```yaml
+# probe-b: privileged, but not root
+securityContext:
+  privileged: true
+  runAsGroup: 65534
+  runAsNonRoot: true
+  runAsUser: 65534
+```
+
+```yaml
+# probe-c: privileged, and root, because the image runs as root
+securityContext:
+  privileged: true
+```
+
+```sh
+docker exec "$W1" cat /proc/sys/kernel/dmesg_restrict
+docker exec "$W1" stat -c '%n %A %U:%G' /dev/kmsg
+kubectl apply -f npd-rbac.yaml
+for p in a b c; do kubectl apply -f probe-$p.yaml 2>&1 | grep -v '^Warning'; done
+for p in a b c; do
+  echo "probe-$p: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.spec.containers[0].securityContext}')"
+  echo "  phase: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.status.phase}')"
+  echo "  log: $(kubectl logs probe-$p -n "$NPDNS" | grep -m1 -oE 'failed to create kmsg parser: .*|Problem detector started')"
+done
+```
+
+<!-- gate: output -->
+```text
+dmesg_restrict on the node: 1
+/dev/kmsg crw-r--r-- root:root
+# ...
+serviceaccount/node-problem-detector created
+clusterrolebinding.rbac.authorization.k8s.io/p08-03-npd created
+pod/probe-a created
+pod/probe-b created
+pod/probe-c created
+# ...
+probe-a: {"allowPrivilegeEscalation":false,"capabilities":{"add":["SYSLOG"],"drop":["ALL"]},"privileged":false,"runAsUser":0}
+  phase: Failed
+  log: failed to create kmsg parser: open /dev/kmsg: operation not permitted
+probe-b: {"privileged":true,"runAsGroup":65534,"runAsNonRoot":true,"runAsUser":65534}
+  phase: Failed
+  log: failed to create kmsg parser: open /dev/kmsg: operation not permitted
+probe-c: {"privileged":true}
+  phase: Running
+  log: Problem detector started
+```
+
+Only the root and privileged probe opened the device. Neither a privileged
+container that runs as a non-root user nor a root container with `SYSLOG`
+did. That is why the namespace is `privileged` and not something narrower, and
+why the DaemonSet runs as root. The result is for the runner's kernel. A host
+with `dmesg_restrict` set to `0` may need less, and the lab did not test it.
+The script deletes the three probe Pods before the install.
+
+#### Install it and read what it starts
+
+The install prints the namespace's `warn` label at work: the same
+`would violate PodSecurity "restricted:latest"` warning as the dry run, because
+the DaemonSet is still not restricted-shaped. The output below leaves that line
+out. The rollout puts one Pod on each node, the control plane included:
+
+```sh
+kubectl apply -f npd.yaml
+kubectl rollout status daemonset/node-problem-detector -n "$NPDNS" --timeout=180s
+kubectl get pods -n "$NPDNS" -o wide
+```
+
+<!-- gate: output -->
+```text
+daemonset.apps/node-problem-detector created
+Waiting for daemon set "node-problem-detector" rollout to finish: 0 of 3 updated pods are available...
+Waiting for daemon set "node-problem-detector" rollout to finish: 1 of 3 updated pods are available...
+Waiting for daemon set "node-problem-detector" rollout to finish: 2 of 3 updated pods are available...
+daemon set "node-problem-detector" successfully rolled out
+NAME                          READY   STATUS    RESTARTS   AGE   IP           NODE                         NOMINATED NODE   READINESS GATES
+node-problem-detector-4p95m   1/1     Running   0          4s    10.244.1.2   p08-03-nodes-worker2         <none>           <none>
+node-problem-detector-lqc8q   1/1     Running   0          4s    10.244.2.5   p08-03-nodes-worker          <none>           <none>
+node-problem-detector-wjxmc   1/1     Running   0          4s    10.244.0.5   p08-03-nodes-control-plane   <none>           <none>
+```
+
+Each Pod started the two log monitors, and each node now carries NPD's
+conditions, all `False`. The last command prints the `rules` of the read-only
+monitor, which is the whole definition of what raises `ReadonlyFilesystem`:
+
+```sh
+kubectl logs daemonset/node-problem-detector -n "$NPDNS" 2>/dev/null | grep -E 'Start log monitor|Problem detector started' | sed -E 's/^[IEWF][0-9]+ [0-9:.]+ +[0-9]+ //'
+kubectl get nodes -o custom-columns='NODE:.metadata.name,READONLY:.status.conditions[?(@.type=="ReadonlyFilesystem")].status,DEADLOCK:.status.conditions[?(@.type=="KernelDeadlock")].status'
+kubectl exec daemonset/node-problem-detector -n "$NPDNS" -- sed -n '/"rules"/,$p' /config/readonly-monitor.json 2>/dev/null
+```
+
+<!-- gate: output -->
+```text
+log_monitor.go:113] Start log monitor /config/kernel-monitor.json
+log_monitor.go:113] Start log monitor /config/readonly-monitor.json
+problem_detector.go:77] Problem detector started
+# ...
+NODE                         READONLY   DEADLOCK
+p08-03-nodes-control-plane   False      False
+p08-03-nodes-worker          False      False
+p08-03-nodes-worker2         False      False
+# ...
+  "rules": [
+    {
+      "type": "permanent",
+      "condition": "ReadonlyFilesystem",
+      "reason": "FilesystemIsReadOnly",
+      "pattern": "Remounting filesystem read-only"
+    }
+  ]
+}
+```
+
+### Reading what NPD raises
+
+NPD sees only what the kernel writes to its log. The lab wrote test lines to
+`/dev/kmsg` on one worker with `docker exec`, which is the kind equivalent of
+logging in to the node. NPD's README documents this test. The line needs the
+`kernel: ` prefix, with a space after the colon.
+
+A temporary problem becomes an Event. This line matches the `KernelOops` rule
+in `kernel-monitor.json`:
+
+```sh
+docker exec "$W1" sh -c "echo 'kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING' > /dev/kmsg"
+kubectl get events -A --field-selector reason=KernelOops
+```
+
+<!-- gate: output -->
+```text
+NAMESPACE   LAST SEEN   TYPE      REASON       OBJECT                            MESSAGE
+default     0s          Warning   KernelOops   node/p08-03-nodes-control-plane   kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING
+default     0s          Warning   KernelOops   node/p08-03-nodes-worker          kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING
+default     0s          Warning   KernelOops   node/p08-03-nodes-worker2         kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING
+```
+
+The line went to one worker, and all three nodes raised the event. That is a
+property of kind, not of NPD. Each kind node is a container on the host's
+kernel, so they all read the same kernel log. The lab observed this and did
+not check it against an upstream statement. On a real cluster each node has its
+own kernel log.
+
+A permanent problem becomes a node condition. This line matches the rule in
+`readonly-monitor.json`, so `ReadonlyFilesystem` goes to `True`. The commands
+read the worker's condition list, then the same condition on every node, then
+the events, and last check whether the line changed anything real:
+
+```sh
+docker exec "$W1" sh -c "echo 'kernel: EXT4-fs (sda1): Remounting filesystem read-only' > /dev/kmsg"
+kubectl get node "$W1" -o jsonpath='{range .status.conditions[*]}{.type}={.status} reason={.reason}{"\n"}{end}'
+kubectl get nodes -o custom-columns='NODE:.metadata.name,READONLY:.status.conditions[?(@.type=="ReadonlyFilesystem")].status'
+kubectl get events -A --field-selector reason=FilesystemIsReadOnly
+docker exec "$W1" sh -c 'touch /tmp/rw-probe && echo "the filesystem is still writable" && rm /tmp/rw-probe'
+kubectl get node "$W1" -o jsonpath='unschedulable={.spec.unschedulable} taints={.spec.taints}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+XfsShutdown=False reason=XfsHasNotShutDown
+CperHardwareErrorFatal=False reason=CperHardwareHasNoFatalError
+ReadonlyFilesystem=True reason=FilesystemIsReadOnly
+KernelDeadlock=False reason=KernelHasNoDeadlock
+MemoryPressure=False reason=KubeletHasSufficientMemory
+DiskPressure=False reason=KubeletHasNoDiskPressure
+PIDPressure=False reason=KubeletHasSufficientPID
+Ready=True reason=KubeletReady
+# ...
+NODE                         READONLY
+p08-03-nodes-control-plane   True
+p08-03-nodes-worker          True
+p08-03-nodes-worker2         True
+# ...
+NAMESPACE   LAST SEEN   TYPE      REASON                 OBJECT                            MESSAGE
+default     3s          Warning   FilesystemIsReadOnly   node/p08-03-nodes-control-plane   Node condition ReadonlyFilesystem is now: True, reason: FilesystemIsReadOnly, message: "kernel: EXT4-fs (sda1): Remounting filesystem read-only"
+default     3s          Warning   FilesystemIsReadOnly   node/p08-03-nodes-worker          Node condition ReadonlyFilesystem is now: True, reason: FilesystemIsReadOnly, message: "kernel: EXT4-fs (sda1): Remounting filesystem read-only"
+default     3s          Warning   FilesystemIsReadOnly   node/p08-03-nodes-worker2         Node condition ReadonlyFilesystem is now: True, reason: FilesystemIsReadOnly, message: "kernel: EXT4-fs (sda1): Remounting filesystem read-only"
+# ...
+the filesystem is still writable
+unschedulable= taints=
+```
+
+The condition is set, and nothing else changed. The filesystem was still
+writable, and the node had no taint and was not unschedulable. The log line
+was only text, and NPD trusted it. Nothing in the cluster acts on a condition
+until a remedy system does. NPD's README names three, the Descheduler, the Node
+Health Check operator and Cluster API's MachineHealthCheck. That is the
+automated form of the earlier rule that a sick node is cordoned, drained and
+replaced: the condition is the signal such a system watches.
+
+Two limits follow from how NPD works. The rules come from the two JSON files
+in the image, so a log line that no rule matches raises nothing. And NPD does
+not clear a permanent condition because the log went quiet. NPD also reads the
+last five minutes of the log when it starts (`lookback: 5m`), so a restarted
+NPD can raise a condition again from a recent line. The lab did not restart
+NPD, and this chapter does not claim a way to clear a condition. The lab
+deleted the cluster instead.
+
+### A NotReady node: the runbook
+
+The kubelet is the process that keeps a node's heartbeat going. When it stops,
+the control plane sees the node go quiet, and what follows is the runbook for
+a NotReady node. The lab stopped a kubelet, read what the API showed at each
+step, and started it again. This is the manual version of what a managed
+platform automates, which the next subsection covers. Run it only against a
+cluster you own, because it stops a kubelet.
+
+#### Setup: two Deployments, one with a short toleration
+
+Both Deployments run in `p08-03-nodes`, carry the full baseline, and spread
+one Pod per worker with a `topologySpreadConstraints` that honours the node
+taints. The `probe-app` Pods tolerate the two NoExecute taints for 20
+seconds, which keeps the lab fast. The `plain-app` Pods have no toleration of
+their own, so they get the 300 seconds that Kubernetes adds by default. The
+default and its reasons are in [Part 04
+ch.02](../04-scheduling/02-affinity-taints-topology.md) and are not repeated
+here. Both share one ServiceAccount, with its token off, because neither calls
+the API. Save this as `apps.yaml`:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: probe-app
+  namespace: p08-03-nodes
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: probe-app
+  namespace: p08-03-nodes
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: probe-app
+  template:
+    metadata:
+      labels:
+        app: probe-app
+    spec:
+      serviceAccountName: probe-app
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 20
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 20
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app: probe-app
+      containers:
+        - name: app
+          # busybox:1.36, pinned by digest
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          command: ["sleep", "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: plain-app
+  namespace: p08-03-nodes
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: plain-app
+  template:
+    metadata:
+      labels:
+        app: plain-app
+    spec:
+      serviceAccountName: probe-app
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app: plain-app
+      containers:
+        - name: app
+          # busybox:1.36, pinned by digest
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          command: ["sleep", "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+```
+
+Apply it, read both Pods' tolerations, and pick the target node, the one that
+holds a `probe-app` Pod. Its Lease is the node's second heartbeat, next to the
+status the kubelet posts, and its `renewTime` is the baseline for what follows.
+The commands print the lab's names, and `$T` is the target node:
+
+```sh
+kubectl apply -f apps.yaml
+kubectl rollout status deployment/probe-app deployment/plain-app -n "$NS" --timeout=180s
+kubectl get pods -n "$NS" -o wide
+kubectl get pod -n "$NS" -l app=plain-app -o jsonpath='{range .items[0].spec.tolerations[*]}{.key} {.effect} tolerationSeconds={.tolerationSeconds}{"\n"}{end}'
+kubectl get pod -n "$NS" -l app=probe-app -o jsonpath='{range .items[0].spec.tolerations[*]}{.key} {.effect} tolerationSeconds={.tolerationSeconds}{"\n"}{end}'
+T=$(kubectl get pods -n "$NS" -l app=probe-app -o jsonpath='{.items[0].spec.nodeName}')
+echo "target node: $T"
+kubectl get lease "$T" -n kube-node-lease -o jsonpath='lease renewed at {.spec.renewTime}{"\n"}'
+echo "now                $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+```
+
+<!-- gate: output -->
+```text
+serviceaccount/probe-app created
+deployment.apps/probe-app created
+deployment.apps/plain-app created
+Waiting for deployment "probe-app" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "probe-app" rollout to finish: 1 of 2 updated replicas are available...
+deployment "probe-app" successfully rolled out
+Waiting for deployment "plain-app" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "plain-app" rollout to finish: 1 of 2 updated replicas are available...
+deployment "plain-app" successfully rolled out
+# ...
+NAME                         READY   STATUS    RESTARTS   AGE   IP           NODE                   NOMINATED NODE   READINESS GATES
+plain-app-6d85458977-pprdb   1/1     Running   0          3s    10.244.2.7   p08-03-nodes-worker    <none>           <none>
+plain-app-6d85458977-vs844   1/1     Running   0          3s    10.244.1.4   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-g86tq   1/1     Running   0          3s    10.244.2.6   p08-03-nodes-worker    <none>           <none>
+probe-app-84f784cbdf-rljdp   1/1     Running   0          3s    10.244.1.3   p08-03-nodes-worker2   <none>           <none>
+# ...
+node.kubernetes.io/not-ready NoExecute tolerationSeconds=300
+node.kubernetes.io/unreachable NoExecute tolerationSeconds=300
+node.kubernetes.io/unreachable NoExecute tolerationSeconds=20
+node.kubernetes.io/not-ready NoExecute tolerationSeconds=20
+# ...
+target node: p08-03-nodes-worker
+lease renewed at 2026-12-11T06:40:21.810002Z
+now                2026-12-11T06:40:30Z
+```
+
+The first two toleration lines belong to `plain-app`, the default pair of 300
+seconds. The last two belong to `probe-app`, 20 seconds. Each worker holds one
+Pod of each Deployment.
+
+#### The deliberate step: stop the kubelet
+
+This is a deliberate failure. It stops the kubelet on a kind node you own, so
+the control plane stops hearing from the node. The containers on the node keep
+running, because the container runtime is a separate process. The lab ran
+this only against the cluster its script built. On a real node you would do
+this over SSH. On a kind node the equivalent is `docker exec`:
+
+```sh
+docker exec "$T" systemctl stop kubelet
+docker exec "$T" systemctl is-active kubelet
+```
+
+The lab then sampled the node every 3 seconds with a small loop in the script
+and printed a line only when the Ready status or the taints changed. The
+`t+` figure is the seconds since the stop. `kubectl get node "$T" -w` shows
+the same status change as it happens:
+
+<!-- gate: output -->
+```text
+inactive
+# kubectl get node "$T" -w, sampled here every 3 s; a line is printed when the Ready status or the taints change
+t+001s Ready=True taints=[]
+t+047s Ready=Unknown taints=[node.kubernetes.io/unreachable:NoSchedule,node.kubernetes.io/unreachable:NoExecute]
+```
+
+#### Runbook step 1: read what the control plane sees
+
+Start with the API and not the node. Ready is `Unknown` with the reason
+`NodeStatusUnknown`, which means the node controller has stopped hearing from
+the kubelet. A node has two heartbeats, its status and its Lease in
+`kube-node-lease`, and a Lease whose `renewTime` stopped moving confirms it.
+Then read the taints. The node controller adds `node.kubernetes.io/unreachable`
+for `Unknown`, with both effects, `NoSchedule` and `NoExecute`. It adds the
+taint when Ready has been `Unknown` longer than
+`--node-monitor-grace-period`, which defaults to 50 seconds. A node that
+reports `Ready=False` gets `node.kubernetes.io/not-ready` instead.
+
+```sh
+kubectl get node "$T" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason}: {.status.conditions[?(@.type=="Ready")].message}{"\n"}'
+kubectl get node "$T" -o jsonpath='{range .spec.taints[*]}{.key}:{.effect}{" added "}{.timeAdded}{"\n"}{end}'
+kubectl get lease "$T" -n kube-node-lease -o jsonpath='lease renewed at {.spec.renewTime}{"\n"}'
+kubectl get nodes
+```
+
+<!-- gate: output -->
+```text
+Unknown NodeStatusUnknown: Kubelet stopped posting node status.
+node.kubernetes.io/unreachable:NoSchedule added 2026-12-11T06:41:15Z
+node.kubernetes.io/unreachable:NoExecute added 2026-12-11T06:41:15Z
+lease renewed at 2026-12-11T06:40:21.810002Z
+NAME                         STATUS     ROLES           AGE    VERSION
+p08-03-nodes-control-plane   Ready      control-plane   102s   v1.37.0
+p08-03-nodes-worker          NotReady   <none>          87s    v1.37.0
+p08-03-nodes-worker2         Ready      <none>          87s    v1.37.0
+```
+
+The Lease was last renewed at 06:40:21Z, and the taints went on at 06:41:15Z,
+about 53 seconds later. That is close to the 50 second default grace period.
+
+#### Runbook step 2: read what happens to the Pods
+
+A Pod with the default toleration stays bound to the node for 300 seconds. A
+Pod with `tolerationSeconds: 20` is evicted once the taint has been on the node
+for that long. The lab sampled the Pods every 3 seconds. The last column is the
+Pod's `deletionTimestamp`, and `<none>` means it has none:
+
+<!-- gate: output -->
+```text
+# kubectl get pods -n "$NS" -o wide, sampled every 3 s until the Pod of probe-app on the target node is gone from its Deployment
+t+048s
+plain-app-6d85458977-pprdb   p08-03-nodes-worker    Running   <none>
+plain-app-6d85458977-vs844   p08-03-nodes-worker2   Running   <none>
+probe-app-84f784cbdf-g86tq   p08-03-nodes-worker    Running   <none>
+probe-app-84f784cbdf-rljdp   p08-03-nodes-worker2   Running   <none>
+t+067s
+plain-app-6d85458977-pprdb   p08-03-nodes-worker    Running   <none>
+plain-app-6d85458977-vs844   p08-03-nodes-worker2   Running   <none>
+probe-app-84f784cbdf-g86tq   p08-03-nodes-worker    Running   2026-12-11T06:41:40Z
+probe-app-84f784cbdf-gjbcl   p08-03-nodes-worker2   Running   <none>
+probe-app-84f784cbdf-rljdp   p08-03-nodes-worker2   Running   <none>
+```
+
+The `probe-app` Pod on the stopped node has a `deletionTimestamp` of
+06:41:40Z, 25 seconds after the taint. The API defines that field as the time
+the object is expected to be gone, which is after the grace period. This Pod's
+grace period is 5 seconds, so the eviction itself came about 20 seconds after
+the taint, the length of the toleration. The sampling did not catch the
+instant. A replacement Pod, `probe-app-84f784cbdf-gjbcl`, appeared on the
+other worker. The `plain-app` Pods were untouched. Then the lab read the Pods,
+the eviction event and the node's own event:
+
+```sh
+kubectl get pods -n "$NS" -o wide
+kubectl get events -n "$NS" --field-selector reason=TaintManagerEviction
+kubectl get events -A --field-selector involvedObject.name="$T",reason=NodeNotReady
+```
+
+<!-- gate: output -->
+```text
+NAME                         READY   STATUS        RESTARTS   AGE   IP           NODE                   NOMINATED NODE   READINESS GATES
+plain-app-6d85458977-pprdb   1/1     Running       0          70s   10.244.2.7   p08-03-nodes-worker    <none>           <none>
+plain-app-6d85458977-vs844   1/1     Running       0          70s   10.244.1.4   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-g86tq   1/1     Terminating   0          70s   10.244.2.6   p08-03-nodes-worker    <none>           <none>
+probe-app-84f784cbdf-gjbcl   1/1     Running       0          2s    10.244.1.5   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-rljdp   1/1     Running       0          70s   10.244.1.3   p08-03-nodes-worker2   <none>           <none>
+# ...
+LAST SEEN   TYPE     REASON                 OBJECT                           MESSAGE
+2s          Normal   TaintManagerEviction   pod/probe-app-84f784cbdf-g86tq   Marking for deletion Pod p08-03-nodes/probe-app-84f784cbdf-g86tq
+NAMESPACE   LAST SEEN   TYPE     REASON         OBJECT                     MESSAGE
+default     22s         Normal   NodeNotReady   node/p08-03-nodes-worker   Node p08-03-nodes-worker status is now: NodeNotReady
+```
+
+The evicted Pod stays `Terminating`. The kubelet is the process that would
+confirm the Pod is gone, and it is stopped, so the Pod object waits. The
+container is still running on the node:
+
+```sh
+docker exec "$T" crictl ps --name app
+```
+
+<!-- gate: output -->
+```text
+CONTAINER           IMAGE               CREATED              STATE               NAME                ATTEMPT             POD ID              POD                          NAMESPACE
+ea5ba0a00934f       b116e15507444       About a minute ago   Running             app                 0                   6de9468675643       plain-app-6d85458977-pprdb   p08-03-nodes
+23591d789975f       b116e15507444       About a minute ago   Running             app                 0                   e7e8a08626e8b       probe-app-84f784cbdf-g86tq   p08-03-nodes
+```
+
+Both containers run, the evicted `probe-app` one included. The Kubernetes
+documentation says the same: Pods scheduled for deletion may continue to run
+on a partitioned node. The API reference for `deletionTimestamp` adds that
+under a network partition the object may exist after that time until an
+administrator or automated process can determine that it is fully terminated.
+This is the data-safety point. For a StatefulSet, or a Pod with a
+ReadWriteOnce volume, eviction alone is not failover. The old container may
+still hold the data, so do not start a second writer until you know the node
+has stopped.
+
+#### Runbook step 3: why this lab's nodes evict at all
+
+Eviction is rate limited by zone. With one of three nodes down, the unhealthy
+fraction of the zone is 0.33. That is below `--unhealthy-zone-threshold`,
+which defaults to 0.55, so eviction goes on. A zone at or above the threshold,
+in a cluster of 50 nodes or fewer, stops evicting. With two of three nodes
+down in this lab, the same rule says the Pods would have stayed put. The lab
+did not test that case. DaemonSet Pods, NPD's among them, tolerate both taints
+with no `tolerationSeconds`, so these taints never evict them.
+
+#### Runbook step 4: start the kubelet again
+
+This is the recovery half of the lab:
+
+```sh
+docker exec "$T" systemctl start kubelet
+docker exec "$T" systemctl is-active kubelet
+```
+
+<!-- gate: output -->
+```text
+active
+t+000s Ready=Unknown taints=[node.kubernetes.io/unreachable:NoExecute]
+t+004s Ready=True taints=[]
+```
+
+The node was Ready, with no taints, 4 seconds after the start. The
+`NoSchedule` taint was already gone at the first sample. The old Pod is
+removed once the kubelet is back and can confirm it, which `kubectl wait`
+shows. `$OLD` is the name of the evicted Pod, `probe-app-84f784cbdf-g86tq` in
+the lab:
+
+```sh
+kubectl wait --for=delete pod/"$OLD" -n "$NS" --timeout=90s
+kubectl get nodes
+kubectl get pods -n "$NS" -o wide
+```
+
+<!-- gate: output -->
+```text
+pod/probe-app-84f784cbdf-g86tq condition met
+# ...
+NAME                         STATUS   ROLES           AGE    VERSION
+p08-03-nodes-control-plane   Ready    control-plane   2m8s   v1.37.0
+p08-03-nodes-worker          Ready    <none>          113s   v1.37.0
+p08-03-nodes-worker2         Ready    <none>          113s   v1.37.0
+NAME                         READY   STATUS    RESTARTS   AGE   IP           NODE                   NOMINATED NODE   READINESS GATES
+plain-app-6d85458977-pprdb   1/1     Running   0          77s   10.244.2.7   p08-03-nodes-worker    <none>           <none>
+plain-app-6d85458977-vs844   1/1     Running   0          77s   10.244.1.4   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-gjbcl   1/1     Running   0          9s    10.244.1.5   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-rljdp   1/1     Running   0          77s   10.244.1.3   p08-03-nodes-worker2   <none>           <none>
+```
+
+The `plain-app` Pods were never touched. Nothing moved back, and the
+replacement Pod stays where it is. The spread constraint applies when a Pod is
+scheduled, so both `probe-app` Pods now run on `p08-03-nodes-worker2`, and
+none runs on `p08-03-nodes-worker`. A new rollout, or deleting a Pod, rebalances
+them.
+
+#### Runbook step 5: when it is not a stopped kubelet
+
+A stopped kubelet is the easy case. A real failure may be a kubelet that runs
+but cannot reach the API server, a container runtime that hangs, a full disk
+or a network fault. Read the kubelet's journal on the node, check the runtime
+with `crictl ps`, and check the disk and the network. If the kubelet will not
+start, the journal usually says why. The lab's first runs found
+`inotify_init: too many open files` there, which the note at the start of the
+hands-on describes.
+
+Last, the lab deleted what it had created, and the cluster with it:
+
+```sh
+kubectl delete -f apps.yaml --wait=true
+kubectl delete -f npd.yaml --wait=true
+kubectl delete -f npd-rbac.yaml
+kubectl delete -f namespaces.yaml --wait=true
+kind delete cluster --name "$CLUSTER"
+```
+
+<!-- gate: output -->
+```text
+serviceaccount "probe-app" deleted from p08-03-nodes namespace
+deployment.apps "probe-app" deleted from p08-03-nodes namespace
+deployment.apps "plain-app" deleted from p08-03-nodes namespace
+daemonset.apps "node-problem-detector" deleted from p08-03-npd namespace
+serviceaccount "node-problem-detector" deleted from p08-03-npd namespace
+clusterrolebinding.rbac.authorization.k8s.io "p08-03-npd" deleted
+namespace "p08-03-nodes" deleted
+namespace "p08-03-npd" deleted
+# ...
+Deleting cluster "p08-03-nodes" ...
+Deleted nodes: ["p08-03-nodes-worker" "p08-03-nodes-worker2" "p08-03-nodes-control-plane"]
+```
+
+### Auto-repair on managed platforms
+
+On a self-managed cluster you replace a node that is not healthy, as the
+earlier rule says. A managed platform can do that for you. It watches the
+node's health and repairs it, usually by draining and re-creating the node.
+The runbook above is the manual form of that repair. Nothing in this
+subsection was run, and the lab used no cloud account. The text below comes
+from the providers' documentation, which is linked in Further reading.
+
+On GKE, node auto-repair runs on each node pool. A node is repaired when it
+reports NotReady on consecutive checks for about 10 minutes, when it reports
+no status for about 10 minutes, or when its boot disk has been out of space
+for about 30 minutes. The repair drains the node and re-creates it under the
+same name. GKE waits one hour for the drain to finish, then shuts the node
+down. Autopilot always repairs, and Standard node pools have it on by
+default. Each repair shows up in `gcloud container operations list`, with an
+`operationReason` such as `AUTO_REPAIR_LONG_UNHEALTHY`. The repair uses signals
+from Node Problem Detector, which GKE enables by default on its COS and Ubuntu
+nodes.
+
+On EKS, the node monitoring agent reads node logs and sets a NodeCondition for
+each category: `KernelReady`, `NetworkingReady`, `StorageReady`,
+`ContainerRuntimeReady` and `AcceleratedHardwareReady`. Automatic node repair
+acts on `Ready` and on those conditions. It acts after 30 minutes for most of
+them and after 10 minutes for accelerated hardware, and it replaces the node,
+or reboots it for some accelerated-hardware reasons. It does not react to
+`DiskPressure`, `MemoryPressure` or `PIDPressure`. It stops taking new
+actions when more than 20 percent of the nodes in a group are unhealthy. For
+managed node groups that limit applies only to groups of more than five
+nodes. Repair is on in EKS Auto Mode and cannot be configured there. On a
+managed node group you enable it with `--node-repair-config enabled=true`, or
+with `nodeRepairConfig.enabled: true` in eksctl, and Karpenter supports it as
+well.
+
+The EKS repair page has one caveat for workloads. On Auto Mode, and on older
+Karpenter releases, repair deletes Pods with a minimal grace period and
+bypasses PodDisruptionBudgets. A workload that cannot take that has to
+checkpoint its own state.
+
+Compare this with the lab. An NPD condition is a signal, and it becomes a
+repair only where the platform wires a remedy to it. On kind nothing does,
+which is why the read-only example above ended with an untainted node that
+still took Pods. On GKE and EKS the platform supplies the remedy, and the
+policy that matters is how long it waits and what it does to the Pods.
+
+### Cited, not run
+
+The lab did not run the items below. Each one names the source the chapter
+relies on instead.
+
+- **Auto-repair on GKE and on EKS.** The lab used no cloud account. See the
+  [GKE node auto-repair page][gke-repair], the [EKS node health
+  page][eks-health] and the [EKS node repair page][eks-repair].
+- **Clearing an NPD condition.** The lab never cleared `ReadonlyFilesystem`
+  and deleted the cluster instead, so the chapter claims no way to clear one.
+  See the [NPD README][npd-readme].
+- **A remedy system acting on an NPD condition.** The Descheduler, the Node
+  Health Check operator and Cluster API's MachineHealthCheck are named from
+  the README's "Remedy systems" section. None was installed.
+- **NPD narrower than privileged on a host with `dmesg_restrict` at `0`.**
+  The probe results hold for the runner's kernel only.
+- **NPD's other monitors**, such as the container runtime monitor and the
+  health checker. The lab ran only the two monitors the image starts by
+  default.
+
+[gke-repair]: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/node-auto-repair
+[eks-health]: https://docs.aws.amazon.com/eks/latest/userguide/node-health.html
+[eks-repair]: https://docs.aws.amazon.com/eks/latest/userguide/node-repair.html
+[npd-readme]: https://github.com/kubernetes/node-problem-detector/blob/v1.37.0/README.md
 
 ## How it works under the hood
 
@@ -948,6 +1896,14 @@ Keep the rules that follow with the namespace:
 > nothing else, grant it to on-call only, and audit every use (section
 > "Node-level debugging").
 
+> **In production: the privileged exception and its remedy go together.**
+> node-problem-detector needs a privileged namespace to read the kernel log, so
+> that namespace is an exception ([Part 05
+> ch.02](../05-security/02-pod-security.md)). Keep it for NPD alone, register
+> it, and grant nothing else in it. NPD only reports. Wire a remedy to its
+> conditions, either the platform's auto-repair or an operator. Without one,
+> a condition such as `ReadonlyFilesystem=True` is a line that nobody acts on.
+
 ## Quick Reference
 
 ```sh
@@ -970,6 +1926,14 @@ kubectl debug -n bookstore <POD> --copy-to=<COPY-NAME> \
 kubectl set image deploy/<D> <C>=<GOOD-IMAGE> -n bookstore
 kubectl apply -f examples/bookstore/raw-manifests/10-catalog-deploy.yaml   # restores env
 kubectl patch deploy/<D> -n bookstore --type=json -p='[…restore…]'
+
+
+# NODE HEALTH (kind: docker exec <NODE> ...; a real node: ssh to it)
+kubectl get node <NODE> -o jsonpath='{range .status.conditions[*]}{.type}={.status} reason={.reason}{"\n"}{end}'
+kubectl get node <NODE> -o jsonpath='{range .spec.taints[*]}{.key}:{.effect}{" added "}{.timeAdded}{"\n"}{end}'
+kubectl get lease <NODE> -n kube-node-lease -o jsonpath='lease renewed at {.spec.renewTime}{"\n"}'
+kubectl get events -A --field-selector involvedObject.name="<NODE>",reason=NodeNotReady
+kubectl get events -A --field-selector reason=KernelOops
 ```
 
 Checklist:
@@ -991,6 +1955,13 @@ Checklist:
       `raw-manifests/*` edited; cluster verified back to known-good
 - [ ] Fix forward via the declarative source (GitOps re-sync) over live
   `kubectl edit`; `kubectl debug` RBAC scoped and ephemeral containers audited
+
+- [ ] node-problem-detector runs only in its own namespace, labelled
+      privileged with audit and warn at `restricted`, and registered; its
+      conditions and events were read, not assumed to act
+- [ ] A NotReady node was diagnosed from the API (Ready, taints, Lease) before
+      touching the node
+- [ ] Test Pods that need fast failover set `tolerationSeconds` explicitly
 
 ## Test your understanding
 
@@ -1093,6 +2064,53 @@ merged in with `--custom`, and the namespace label stays where it is.
 
    </details>
 
+7. **Security: why does node-problem-detector's namespace need `privileged`
+   when it only reads a log?**
+   <details><summary>Show answer</summary>
+
+Reading the log means mounting `/dev/kmsg` with a `hostPath` volume.
+Baseline and `restricted` both forbid `hostPath`, so the namespace must be
+`privileged`. The probes also showed that the container needs more than the
+mount. A privileged container that runs as a non-root user failed with
+`operation not permitted`, and so did a root container that is not
+privileged, even with `SYSLOG` added. Only the root, privileged container
+opened the device, on the runner's kernel. So the exception is broad in two
+fields, root and `privileged`, and narrow everywhere else: one read-only
+device, a digest-pinned image, a read-only root filesystem, and one
+DaemonSet in the namespace. The namespace is registered as `p08-03-npd`, and
+audit and warn stay at `restricted`, so anything extra still prints a
+warning.
+
+   </details>
+
+8. **A worker's kubelet stops at time 0. What does the API show at 10 s, 60 s
+   and 90 s for a Pod with `tolerationSeconds: 20` and for a Pod with the
+   default toleration? What is still running on the node?**
+   <details><summary>Show answer</summary>
+
+At 10 s the node is still Ready, and both Pods are `Running` with no taints.
+At 60 s Ready is `Unknown` with the reason `NodeStatusUnknown`, and the two
+`unreachable` taints are on the node, which the lab's 3 s sampling had caught by 47 s. The
+20-second Pod is not yet evicted, and the default Pod is still bound. At 90 s
+the 20-second Pod is `Terminating` and a replacement runs on another node,
+because its toleration ran out about 20 s after the taint. The default Pod is
+still bound, because its toleration lasts 300 s. On the node, both containers
+keep running, because the stopped kubelet cannot act on the deletion.
+
+   </details>
+
+9. **node-problem-detector sets `ReadonlyFilesystem=True` on a node, and
+   Pods are still scheduled there. Is that a bug?**
+   <details><summary>Show answer</summary>
+
+No. NPD reports the condition. It does not taint the node, cordon it or
+repair it. In the lab the injected line was only text, so the filesystem was
+still writable, and the node had no taint and was not unschedulable. For the
+node to stop receiving Pods, something has to read the condition and act on
+it, such as a remedy system or the platform's auto-repair.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.9: Observability** (turning
@@ -1113,3 +2131,23 @@ merged in with `--custom`, and the namespace label stays where it is.
   <https://kubernetes.io/docs/concepts/security/pod-security-standards/>, and
   the auditing guide for subresource rules
   <https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/>.
+- Official: node-problem-detector, the README at v1.37.0 (problem API,
+  exporter, the injection test and remedy systems)
+  <https://github.com/kubernetes/node-problem-detector/blob/v1.37.0/README.md>
+  and the Kubernetes task "Monitor Node Health"
+  <https://kubernetes.io/docs/tasks/debug/debug-cluster/monitor-node-health/>.
+- Official: the Ready condition and the grace period
+  <https://kubernetes.io/docs/reference/node/node-status/>, node heartbeats,
+  the node controller and eviction rate limits
+  <https://kubernetes.io/docs/concepts/architecture/nodes/>, taint-based
+  evictions
+  <https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/#taint-based-evictions>,
+  and the `deletionTimestamp` field
+  <https://kubernetes.io/docs/reference/kubernetes-api/common-definitions/object-meta/>.
+- Managed repair: GKE node auto-repair
+  <https://docs.cloud.google.com/kubernetes-engine/docs/how-to/node-auto-repair>
+  and the EKS node health and node repair pages
+  <https://docs.aws.amazon.com/eks/latest/userguide/node-health.html>,
+  <https://docs.aws.amazon.com/eks/latest/userguide/node-repair.html>.
+- kind known issues, "Pod errors due to too many open files"
+  <https://kind.sigs.k8s.io/docs/user/known-issues/#pod-errors-due-to-too-many-open-files>.
