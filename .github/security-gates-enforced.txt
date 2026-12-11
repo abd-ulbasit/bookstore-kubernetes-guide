@@ -12,6 +12,14 @@
 # are outlines whose labs wait; .github/security-gates-report-only.txt names
 # them.
 #
+# Part 19 (19-running-kubernetes-yourself/) is not listed yet. Its README is
+# the only file there, a README holds no manifest, and so no gate report would
+# mention the Part and the job would fail it as NOT CHECKED. Both gates already
+# read the directory (extract_blocks.py takes every Markdown file under
+# full-guide/, and registry_gate.py walks the whole tree), so a failure in a
+# Part 19 file fails the job today. Uncomment its line below
+# in the pull request that lands the first Part 19 chapter with a manifest.
+#
 # One path per line, relative to full-guide/. A directory covers everything
 # under it, example trees included. Remove a line only if the chapter is
 # deleted or renamed.
@@ -36,4 +44,5 @@
 14-eks-in-production-a-to-z/
 15-day-to-day-production-ops/
 18-devsecops-practice/
+# 19-running-kubernetes-yourself/
 examples/

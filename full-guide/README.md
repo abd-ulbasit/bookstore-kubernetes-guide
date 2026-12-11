@@ -489,6 +489,24 @@ is written before its lab has run against a real cluster.
 - [11: Posture and compliance as code](18-devsecops-practice/11-posture-and-compliance-as-code.md): benchmark scans as a CI gate, policy reports kept as evidence, and a recurring evidence bundle mapped to a control framework.
 - [12: Detection engineering and response drills](18-devsecops-practice/12-detection-engineering-and-response-drills.md): a runtime rule written from scratch and unit tested, detections mapped to attacker techniques, and a timed game day that measures detection and response.
 
+### Part 19: Running Kubernetes yourself
+
+> *The layer under the API.* The kubelet and its configuration, cgroups,
+> containerd, static Pods, etcd and kubeadm, each worked on a node of a kind
+> cluster the lab creates and deletes. Read it after Part 08: the number only
+> says it was added last. Its chapters are not written yet, and each runs its
+> lab before it is written.
+
+- [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight planned chapters in reading order.
+- 19.01: Kubelet configuration, eviction and node resource managers <!-- link-later: 19.01 -->
+- 19.02: cgroups v2, CPU throttling and pressure stall information <!-- link-later: 19.02 -->
+- 19.03: The Pod start path, the container runtime and node debugging <!-- link-later: 19.03 -->
+- 19.04: Node maintenance, failure and replacement <!-- link-later: 19.04 -->
+- 19.05: Control-plane failure drills <!-- link-later: 19.05 -->
+- 19.06: etcd and control-plane state: keyspace, backup, restore and rebuild <!-- link-later: 19.06 -->
+- 19.07: Upgrades you run: kubeadm, certificates, skew and removed APIs <!-- link-later: 19.07 -->
+- 19.08: Clusters as objects: Cluster API and ClusterClass <!-- link-later: 19.08 -->
+
 ### Example app & manifests
 - [`examples/bookstore/app/`](examples/bookstore/app/README.md): service source + Dockerfiles
 - `examples/bookstore/raw-manifests/`: plain YAML, layered by the early/mid chapters
