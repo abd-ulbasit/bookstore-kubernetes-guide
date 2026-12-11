@@ -4,7 +4,7 @@
 > threat model that changes with the system, triage that ends in a record,
 > exceptions whose expiry a machine enforces, and a review every new service
 > passes. The lab runs the registry's two gates, Trivy and an admission rule,
-> and maps the controls to three published references.
+> and maps the controls to four published references.
 
 **Estimated time:** ~30 min read · ~20 min hands-on (the lab is scripted)
 **Prerequisites:** [Part 05 ch.02](02-pod-security.md): the baseline's fields
@@ -20,10 +20,12 @@ least-privilege RBAC
   until that date
 - write an admission rule that enforces an expiry on namespace exceptions, and
   say what it cannot check
-- map a control to the CIS Kubernetes Benchmark, the NSA and CISA guidance and
-  NIST SP 800-190
+- map a control to the CIS Kubernetes Benchmark, the NSA and CISA guidance,
+  NIST SP 800-190 and a NIST SSDF practice group
+- set which changes get a full security review and which pass on the gates
+  alone, and name the role that approves an exception
 
-<!-- tags: security, platform, devsecops, vulnerability-management, exceptions, vex, cis-benchmark, nist-800-190, admission -->
+<!-- tags: security, platform, devsecops, vulnerability-management, exceptions, vex, cis-benchmark, nist-800-190, nist-ssdf, admission -->
 
 ## Why this exists
 
@@ -67,6 +69,13 @@ Four stages, each leaving a record:
 The loop runs on every change: a new service, a new dependency, a new image
 digest, an entry that has lapsed. Read it as a schedule with owners, not as a
 project with an end date.
+
+Team Topologies calls a platform team a grouping of other team types that
+provide a compelling internal product to accelerate delivery by stream-aligned
+teams. It calls an enabling team one that helps a stream-aligned team to
+overcome obstacles and detects missing capabilities. The platform team in this
+chapter works as an enabling team, so its security work follows the enabling
+pattern in [18.02][r02-tt] ([Team Topologies key concepts][tt]).
 
 ## Threats and controls
 
@@ -205,6 +214,18 @@ control, and an expiry date no more than 12 months out. ADR 0005 in the
 repository's `docs/adr` names the risk. A default relaxed for a few workloads
 drifts until the whole cluster runs `privileged`. An expiry date makes the
 decision come back on purpose.
+
+### Who approves an exception
+
+Three roles touch an exception. The owning team asks, and names the reason and
+an end date no more than 12 months away. The owning team's security champion
+confirms that the request is needed. A platform approver grants it, and should
+be the only role that can create the record, so the owning team cannot approve
+its own exception. The registry files have no owner or approver field, so here
+this is a process rule. In the cluster, RBAC on the exception namespace is what
+stops a team from creating its own PolicyException ([18.02][r02-part3]). The
+six steps, and what the record must hold, are set out in [18.02][r02-exc]. The
+champion role is in [18.02][r02-champ].
 
 ### This repository's registry
 
@@ -804,6 +825,28 @@ operating system. The guide's chapters cover them as follows.
 | Container | [ch.02](02-pod-security.md), [ch.04](04-secrets-and-cluster-hardening.md) and [ch.05](05-kernel-isolation.md) |
 | Host operating system | [ch.05](05-kernel-isolation.md) and the node chapter, [05.06](06-control-plane-and-node-hardening.md) |
 
+### NIST SSDF practice groups
+
+The [Secure Software Development Framework][ssdf], NIST SP 800-218, groups its
+practices into four. The group names below are the ones the
+[SSDF project page][ssdf-proj] gives. Version 1.1 (2022-02-03) is the final
+publication. A Rev. 1 draft, version 1.2, was released on 2025-12-17 and is
+still marked as a draft on the [publications list][ssdf-pubs]. Check the group
+names against the version your audit uses.
+
+| SSDF group | What NIST says it covers | Where this Part covers it |
+|---|---|---|
+| PO, Prepare the Organization | People, processes and technology ready for secure development | The champion role and the review tiers below; [18.02](../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md#champions-interaction-modes-and-review-tiers) |
+| PS, Protect the Software | All components protected from tampering and unauthorized access | Digests and signing in [ch.03](03-supply-chain.md) |
+| PW, Produce Well-Secured Software | Releases with minimal security vulnerabilities | The baseline in [ch.02](02-pod-security.md), the gates in [ch.03](03-supply-chain.md) and the checklist below |
+| RV, Respond to Vulnerabilities | Residual vulnerabilities found and answered | Triage, VEX and the registry in this chapter |
+
+The table is coarse: it puts each control under one group. The
+[practice rows][r03-map] in 18.03 say which practices are only partial or
+gaps: PO.2, PW.2, PW.6 and RV.3. Executive Order 14306 directs NIST to publish
+an SSDF update. The [Why now table][r03-why] of 18.03 lists that order with
+the other dates and rules, and this chapter does not repeat them.
+
 ## Security review checklist for new services
 
 Use this checklist before a new service gets a namespace. Each line names the
@@ -837,6 +880,22 @@ control, the chapter that teaches it, and what evidence the reviewer reads.
       alerts ([Part 05 ch.08](08-audit-detection-and-incident-response.md)).
       Evidence: the owner
       field in the model file.
+
+### Which changes need a security review
+
+The rule sorts changes into a full review and a light review. The rule is the
+guide's own, and [18.02][r02-tier] sets out its reasons. A change gets a full
+review by the platform team when it touches one of these triggers from the
+threat model above: an entry point, an identity, a secret or data store, a
+base image, a dependency or a language runtime version, a registry entry that
+names the service, or an incident or a finding the model did not name. A full
+review also applies to a namespace below `restricted`, and to any exception.
+
+Every other change is a light review. It needs two things: the automated gates
+and admission rules are green, and the champion's checklist above is complete
+for the change. For a new service, the same checklist is also read before the
+namespace is granted. Read the trigger list from the change alone, so the
+reviewer does not need a meeting to pick the tier.
 
 ## Cited, not run
 
@@ -1009,4 +1068,20 @@ metadata:
   NSA and CISA, version 1.2.
 - [NIST SP 800-190](https://csrc.nist.gov/pubs/sp/800/190/final), *Application
   Container Security Guide*.
+- [NIST SP 800-218, Secure Software Development Framework][ssdf]: version
+  1.1, final. The [SSDF project page][ssdf-proj] names the four practice
+  groups, and the [publications list][ssdf-pubs] shows the Rev. 1 draft.
+- [Team Topologies key concepts][tt]: the platform and enabling team types.
 - [Prowler](https://github.com/prowler-cloud/prowler): cited, not run.
+
+[ssdf]: https://csrc.nist.gov/pubs/sp/800/218/final
+[ssdf-proj]: https://csrc.nist.gov/projects/ssdf
+[ssdf-pubs]: https://csrc.nist.gov/projects/ssdf/publications
+[tt]: https://teamtopologies.com/key-concepts
+[r02-tt]: ../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md#team-topologies-interaction-modes-for-security
+[r02-exc]: ../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md#exceptions-approval-and-escalation
+[r02-champ]: ../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md#security-champions
+[r02-tier]: ../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md#a-risk-tiering-rule-full-review-or-light-review
+[r03-why]: ../18-devsecops-practice/03-maturity-drivers-and-metrics.md#why-now
+[r03-map]: ../18-devsecops-practice/03-maturity-drivers-and-metrics.md#ssdf-practices-mapped-to-the-pipeline
+[r02-part3]: ../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md#part-3-who-may-override-the-gate-steps-16-to-23
