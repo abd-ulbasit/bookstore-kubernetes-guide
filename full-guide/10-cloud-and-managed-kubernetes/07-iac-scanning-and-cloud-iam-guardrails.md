@@ -3,8 +3,9 @@
 > Two free scanners read one weak Terraform fixture, and neither reports the
 > role a Pod uses to reach the cloud. A plan-time test and a guardrail over the
 > plan JSON catch it. The lab also keeps a secret out of Terraform state,
-> refactors with `moved` and `import` blocks, and the chapter ends on the order
-> in which AWS evaluates IAM policy. The lab needs no cloud account.
+> refactors with `moved` and `import` blocks. The chapter then sets out the
+> order in which AWS evaluates IAM policy, from the documentation. The lab
+> needs no cloud account.
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the script runs about 3
 min on a runner, longer on a slow link)
@@ -24,7 +25,8 @@ OIDC to AWS, and drift)
 - keep a secret out of state with a write-only argument, and say what still
   reaches the cluster
 - use `moved` and `import` blocks, and plan 0 destroy and 0 replace
-- order identity policy, permissions boundary, SCP and resource policy
+- say the order in which AWS checks explicit deny, SCP, resource policy,
+  identity policy, permissions boundary and session policy
 
 <!-- tags: security, devsecops, iac, terraform, trivy, checkov, tflint, terraform-test, iam, permission-boundary, scp, passrole, workload-identity-federation, cspm -->
 
@@ -40,6 +42,10 @@ the saved plan. A pipeline like that can apply a wildcard role, because
 nothing reads the role before it exists. [10.02][p10-02] runs `trivy config`
 by hand. This chapter adds the other checks and says what each one cannot
 see.
+
+The lab uses its own weak fixture, not the platform Terraform tree in
+`examples/bookstore-platform/terraform`. This chapter does not scan that tree
+and did not run anything against it.
 
 ## Mental model
 
@@ -92,23 +98,31 @@ flowchart TD
 Each arrow says that what a layer misses is the next layer's job. The last
 box is the one the lab cannot run.
 
-### Diagram B: IAM evaluation as an intersection
+### Diagram B: IAM evaluation, in the order AWS checks
 
-The identity side is an intersection: each layer that applies must allow the
-action. The resource policy joins that result as a union, in the same account.
-An explicit deny anywhere wins ([evaluation logic][aws-eval]).
+An explicit deny in any policy wins. Then the SCP must allow, because it limits
+every request by a principal in a member account, whatever the identity and
+resource policies say. Only then do the identity-side layers and the resource
+policy decide, in one account ([evaluation order][aws-eval-order]).
 
 ```text
-  identity policy        --+
-  permissions boundary   --+
-  SCP                    --+-- all must allow --+
-  session policy         --+                    |
-                                                +--> allowed
-  resource policy        ----- union -----------+
-                                  (same account)
-
-  An explicit Deny in any policy, on either side, overrides every Allow.
+  explicit Deny anywhere?  --- yes --> DENIED
+        | no
+        v
+  SCP allows?              --- no  --> DENIED
+        | yes
+        v
+  +- identity policy allows
+  |  AND permissions boundary allows      --+
+  |  AND session policy allows (if any)     +--> ALLOWED
+  +- OR a resource policy names the         |
+     principal directly (a role session   --+
+     ARN or an IAM user ARN)
 ```
+
+A resource policy that names the role ARN is still capped by the boundary and
+the session policy. One that names a role session ARN or a user ARN is not.
+Neither case gets past the SCP.
 
 A scan of one policy file sees one box of this picture. A clean scan therefore
 does not settle what a role can do.
@@ -144,7 +158,8 @@ policy on purpose, and its `main.tf` says so in a `# WEAK ON PURPOSE` comment.
   `venv`, and runs on Linux (x86-64 or arm64) and macOS on Apple silicon.
 - **Downloads.** Every tool is downloaded at a pinned release and checked
   against its published SHA-256. The Checkov wheel is checked the same way,
-  but Checkov's own dependencies resolve from PyPI unpinned.
+  but Checkov's own dependencies resolve from PyPI unpinned, and Trivy fetches
+  its check bundle at run time (see Production notes).
 - **Cloud.** Nothing reaches a cloud. The AWS provider runs with fake static
   keys and `skip_*` flags, the mock provider runs in memory, and nothing is
   applied to AWS.
@@ -614,8 +629,9 @@ marked Recommended ([rules][tflint-tf-rules]). The `aws` ruleset is pinned to
 and are off unless `deep_check = true`, which this config never sets
 ([configuration][tflint-aws-cfg]).
 
+The file is `weak/.tflint.hcl`.
+
 ```hcl
-# weak/.tflint.hcl
 config {
   call_module_type = "none"
 }
@@ -787,8 +803,9 @@ The test file sets `mock_provider "aws" {}`, which replaces the AWS provider
 for the whole file, so no run makes an AWS call. It holds three `run` blocks,
 and every one sets `command = plan`.
 
+The file is `mod/tests/bucket.tftest.hcl`.
+
 ```hcl
-# mod/tests/bucket.tftest.hcl
 mock_provider "aws" {}
 
 variables {
@@ -1074,6 +1091,12 @@ sees what the source text does not. The first two lines overlap findings
 Checkov already makes, so the guardrail adds to the scanners and does not
 replace them.
 
+The filter reads only the `aws_iam_policy` and `aws_iam_role` resource types.
+Inline role policies (`aws_iam_role_policy`), `aws_iam_user_policy`,
+`aws_iam_group_policy` and the other policy resources need their own branch.
+The `Action` test is a literal match on `*` and `iam:*`, not a pattern match, so
+`iam:Pass*` or `s3:*` passes it.
+
 The filter reads `change.after`. A policy whose JSON is unknown until apply is
 `true` in `after_unknown` and is absent from `after`, so this filter has
 nothing to read for it. Read `after_unknown` before you trust a clean result.
@@ -1094,7 +1117,12 @@ creates `p10-07-app` and three Secrets with Terraform, makes
 
 The script sets two random 36-character values in the shell, `pw_a` and
 `pw_b`, and hands them to Terraform as `TF_VAR_db_password` and
-`TF_VAR_db_password_eph`. The commands below count how many lines of the plan
+`TF_VAR_db_password_eph`. It also exports `TF_VAR_kube_context` and
+`TF_VAR_kube_config`, because `versions.tf` below declares both variables with
+no default. If you run Part 5 by hand, export
+`TF_VAR_kube_context="$(kubectl config current-context)"` and
+`TF_VAR_kube_config="$HOME/.kube/config"` first. The context must start with
+`kind-`. The commands below count how many lines of the plan
 and the state contain each value.
 
 ```hcl
@@ -1593,7 +1621,7 @@ you rely on it.
   are not covered. Sources: [deny policies][gcp-deny], [restricting service
   accounts][gcp-sa-org] and [service account permissions][gcp-sa-perms].
 - **A live IAM evaluation and the policy simulator.** No request was sent
-  against an account. The evaluation order below is AWS's written logic, and
+  against an account. The evaluation order above is AWS's written logic, and
   the lab only tests that a boundary and one trust subject are present in the
   plan. Sources: [evaluation logic][aws-eval], [boundaries][aws-boundary] and
   [SCPs][aws-scp].
@@ -1631,17 +1659,39 @@ live account, so read them as documented behaviour.
 ### IAM evaluation order
 
 Several policy layers can apply to one request, and the request has to pass
-every layer that applies ([evaluation logic][aws-eval]).
+every layer that applies. AWS lists the order its enforcement code checks them
+([evaluation order][aws-eval-order]):
 
-- **Identity and resource policies in one account** combine as a union. An
-  explicit deny in either overrides the allow.
-- **Identity policy with a permissions boundary** give the intersection of the
-  two. An explicit deny in either overrides the allow.
-- **Identity policy with an SCP**: the action must be allowed by both, and an
-  explicit deny in either overrides the allow.
+1. **Explicit deny** in any policy. One match gives a final Deny.
+2. **Resource control policies (RCPs)** must allow.
+3. **SCPs** must allow. They limit every request by a principal in a member
+   account ([boundaries][aws-boundary]).
+4. **Resource-based policy.** Within one account, a grant that names the
+   principal directly, as a role session ARN or an IAM user ARN, can allow the
+   request even where the identity policy, boundary or session policy says
+   nothing. A grant that names a role ARN is still capped by the boundary and
+   the session policy.
+5. **Identity-based policy** must allow.
+6. **Permissions boundary** must allow.
+7. **Session policy** must allow, when the principal is a session and one was
+   passed.
 
-Worked reading, not a lab run: a role whose identity policy allows `s3:*`
-under a boundary that allows only `s3:GetObject` can use only `s3:GetObject`.
+The pairwise rules follow from that order. Identity and resource policies in
+one account combine as a union, and an explicit deny in either overrides the
+allow. The identity policy and the boundary give an intersection. The SCP sits
+above both: it is an intersection with whatever the identity and resource
+policies allow ([SCPs][aws-scp]).
+
+Worked case, not a lab run. A role session in a member account has an
+identity policy that allows `s3:*` and a boundary that allows only
+`s3:GetObject`, and a bucket policy in the same account that names the role
+session ARN and allows `s3:PutObject`. An SCP allows only `s3:GetObject` and
+`s3:PutObject` for the account. A `s3:DeleteObject` call fails at step 3, the
+SCP, before the other layers are read. A `s3:PutObject` call passes the SCP and
+is allowed at step 4, because the resource policy names the session directly
+and the boundary does not cap it. A `s3:GetObject` call is allowed through the
+identity policy and the boundary. If the SCP dropped `s3:PutObject`, the same
+bucket policy would no longer help: the SCP check comes first.
 
 The consequence for scanning is direct. A scanner reads one policy file and
 cannot see the boundary or the SCP above it, so a scan of one policy does not
@@ -1664,12 +1714,19 @@ A boundary's best use is delegation: application teams create their own
 roles, and the platform team caps what those roles can hold. AWS's pattern has
 three parts:
 
-- Allow the create and put-boundary actions for roles and users only when
+- Allow the create and put-boundary actions only when
   `iam:PermissionsBoundary` equals one boundary policy ARN.
 - Deny `iam:DeleteUserPermissionsBoundary`, so a delegated principal cannot
   remove a boundary from a user.
 - Deny edits to the boundary policy itself, so the ceiling stays under the
   platform team's control.
+
+AWS's example is written for users. The lab is about roles, so the matching
+actions are an extension of the example here, not AWS's text: allow
+`iam:CreateRole` and `iam:PutRolePermissionsBoundary` only with the
+`iam:PermissionsBoundary` condition, and deny
+`iam:DeleteRolePermissionsBoundary` the same way. Copy only the user action and
+a delegated principal can still remove the boundary from a role.
 
 The lab's code-time check for this is the test and the guardrail: the module's
 second test run asserts the role carries a boundary, and `plan-guard.jq`
@@ -1726,8 +1783,10 @@ Three more points come from AWS's PassRole page:
 - Filter `iam:PassRole` with the `Resource` element, and name one role.
 - Do not control PassRole by tagging the role and using `ResourceTag`.
 - PassRole is a permission, not an API call, so CloudTrail logs no PassRole
-  event. You cannot search the log for it, so review the policy text and the
-  plan instead.
+  event. The event for the call that creates or modifies the receiving
+  resource shows the role that was passed, so review those events, for example
+  `RunInstances` or `CreateFunction`, and read the policy text and the plan
+  too ([PassRole in CloudTrail logs][aws-passrole-ct]).
 
 Trivy's AWS-0342 still fires on the scoped policy because it reads neither
 `Resource` nor `Condition`. Read that finding, then decide.
@@ -1797,7 +1856,7 @@ the right kind of tool, not as a checklist.
 - **CIEM**, cloud infrastructure entitlement management, helps enforce least
   privilege across multicloud environments. IBM puts the split this way: "CSPM
   protects the structure of the cloud; CIEM protects who can interact with
-  that structure" ([IBM][ibm-ciem]).
+  that structure and how" ([IBM][ibm-ciem]).
 
 A rule about one resource can be checked in a file before apply, in the live
 account after it, or against the identities that can reach it. This chapter's
@@ -1807,8 +1866,11 @@ account, where it finds what was made by hand, what drifted, and what a
 pipeline never saw. CIEM is the live version of the PassRole and wildcard
 findings here: a scanner reports an `iam:PassRole` statement without knowing
 who holds it, and the live question is which principal holds it and which
-role it can pass. Because CloudTrail logs no PassRole event, a live check has
-to read the policies and cannot wait for a log line.
+role it can pass. CloudTrail logs no PassRole event, but the event that creates
+the resource, such as `RunInstances` or `CreateFunction`, names the role that
+was passed. That finds a pass after it happened. A live check that reads the
+policies finds who can pass a role before it does ([PassRole in CloudTrail
+logs][aws-passrole-ct]).
 
 The account baseline is in [14.17][p14-17], which cites Prowler. The runtime
 chapters of Part 05 cover what runs. This chapter does not repeat either.
@@ -2074,7 +2136,8 @@ The review checklist for an infrastructure change:
    An SCP does not help in the management account: SCPs affect only member
    accounts. Where you delegate role creation, allow the create and
    put-boundary actions only with `iam:PermissionsBoundary` equal to one
-   boundary policy's ARN.
+   boundary policy's ARN, and deny `iam:DeleteRolePermissionsBoundary` (that
+   role action extends AWS's user-only example).
 
    </details>
 
@@ -2164,6 +2227,8 @@ Cited upstream, checked 2026-12-11. The AWS and GCP items were cited, not run.
 [tf-json]: https://developer.hashicorp.com/terraform/internals/json-format
 [k8s-secret]: https://raw.githubusercontent.com/hashicorp/terraform-provider-kubernetes/main/docs/resources/secret_v1.md
 [aws-eval]: https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html
+[aws-eval-order]: https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html
+[aws-passrole-ct]: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html#id_roles_use_passrole-cloudtrail
 [aws-boundary]: https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html
 [aws-passrole]: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html
 [aws-scp]: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html
