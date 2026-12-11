@@ -89,6 +89,7 @@ cleanup() {
 trap cleanup EXIT
 
 command -v kind >/dev/null && command -v kubectl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null && command -v docker >/dev/null || { echo "needs docker, kind, kubectl, jq and openssl" >&2; exit 2; }
+date -d @0 >/dev/null 2>&1 || { echo "needs GNU date (on macOS, install coreutils and put gdate first)" >&2; exit 2; }
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   echo "a kind cluster named $CLUSTER already exists; delete it first" >&2; exit 2
 fi
@@ -216,6 +217,15 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: $NS
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
 YAML
 run <<'CMD'
 kubectl apply -f "$WORK/app.yaml"
