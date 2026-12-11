@@ -4,13 +4,14 @@
 # Run this ONLY against a kind cluster you own: the kubectl context must start
 # with kind-, and the cluster must not already hold Argo CD or actions-runner-
 # controller custom resource definitions (the preflight refuses, exit 2). It
-# needs a linux/amd64 host with curl, git, gpg, jq, unzip, python3, helm and
-# kubectl. Nothing here reaches a cloud account and no GitHub credential is
-# used. The script downloads Terraform from its release page and charts and
-# images from their registries, each at a pinned version, and checks every
-# download against the SHA-256 or digest the publisher lists and against a
-# value pinned in this file. The runner pods' egress test makes one
-# unauthenticated request to api.github.com, the endpoint a runner needs.
+# needs a linux/amd64 host with Docker on the same host as kind, and curl, git,
+# gpg, jq, unzip, python3, helm and kubectl. Nothing here reaches a cloud
+# account and no GitHub credential is used. The script downloads Terraform
+# from its release page and charts and images from their registries, each at a
+# pinned version, and checks every download against the SHA-256 or digest the
+# publisher lists and against a value pinned in this file. The runner pods'
+# egress test makes one unauthenticated request to api.github.com, the endpoint
+# a runner needs.
 #
 # What it shows, in three parts:
 #   1  actions-runner-controller 0.15.1 on kind. The controller installed under
@@ -29,20 +30,21 @@
 #      field names and the plan, not what GitHub accepts. A policy gate reads
 #      the plan and refuses a plan that turns SHA pinning off.
 #   3  Signed commits and Argo CD source verification. Two throwaway GnuPG keys,
-#      a Git repository with signed and unsigned commits served from inside the
-#      cluster, and Argo CD 3.5.6 with an AppProject sourceIntegrity policy: an
-#      unsigned commit and a commit signed by an untrusted key are refused,
-#      signed commits sync, strict mode refuses a history with an unsigned
-#      commit, and a signed seal commit restores it.
+#      a Git repository with signed and unsigned commits served read-only over
+#      HTTP from the machine that runs the script and reached from the cluster
+#      through a Service, and Argo CD 3.5.6 with an AppProject sourceIntegrity
+#      policy: an unsigned commit and a commit signed by an untrusted key are
+#      refused, signed commits sync, strict mode refuses a history with an
+#      unsigned commit, and a signed seal commit restores it.
 #
 # It creates seven namespaces, all labelled restricted: p18-09-controller,
 # p18-09-runners-trusted, p18-09-runners-fork, p18-09-victim, p18-09-git,
 # p18-09-argocd and p18-09-app. It also creates the controller and Argo CD
-# custom resource definitions and RBAC, and a local mock server and a
-# throwaway GnuPG home on the machine that runs the script. It deletes all of
-# it. No lab workload is privileged: the privileged Docker-in-Docker and
-# docker.sock Pods are server dry runs that restricted refuses, and are never
-# created.
+# custom resource definitions and RBAC, and on the machine that runs the script
+# two local servers (the GitHub API stand-in and the Git server), a bare Git
+# repository and a throwaway GnuPG home. It deletes all of it. No lab workload
+# is privileged: the privileged Docker-in-Docker and docker.sock Pods are server
+# dry runs that restricted refuses, and are never created.
 #
 # Deliberate failing steps are labelled "deliberate" in their step line.
 set +e
@@ -104,7 +106,7 @@ ARGO_CHART=10.11.6
 ARGO_CHART_DIGEST=sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 ARGO_IMAGE_TAG='v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335'
 REDIS_IMAGE_TAG='8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763'
-GIT_URL=http://git.p18-09-git.svc.cluster.local:8080/repo.git
+GIT_URL=http://git.p18-09-git.svc.cluster.local:8000/repo.git
 
 work=$(mktemp -d) && cd "$work" || exit 1
 mkdir -p bin charts
@@ -116,6 +118,7 @@ mkdir -p "$work/plugin-cache"
 export GNUPGHOME=$(mktemp -d /tmp/p1809gpg.XXXXXX)
 chmod 700 "$GNUPGHOME"
 MOCK_PID=''
+GIT_PID=''
 crds_ours=0
 
 # Wait for the lab's namespaces to go. Prints what is left.
@@ -131,6 +134,7 @@ wait_gone() {
 
 cleanup() {
   [ -n "$MOCK_PID" ] && kill "$MOCK_PID" 2>/dev/null
+  [ -n "$GIT_PID" ] && kill "$GIT_PID" 2>/dev/null
   gpgconf --kill gpg-agent >/dev/null 2>&1
   if [ "$crds_ours" = 1 ]; then
     kubectl delete application,appproject -n p18-09-argocd --all --ignore-not-found --wait=false >/dev/null 2>&1
@@ -290,7 +294,7 @@ run <<'CMD'
 kubectl -n p18-09-controller get pod -o jsonpath='{.items[0].spec.containers[0].image}{"\n"}'
 kubectl -n p18-09-controller get pod -o jsonpath='{.items[0].spec.securityContext}{"\n"}{.items[0].spec.containers[0].securityContext}{"\n"}'
 kubectl get crd -o name | grep actions.github.com
-kubectl get clusterrole arc-gha-rs-controller -o json | jq -r '[.rules[].resources[]?] | map(select(startswith("secrets") or startswith("pods"))) | length | "rules naming secrets or pods in the controller ClusterRole: \(.)"'
+kubectl get clusterrole arc-gha-rs-controller -o json | jq -r '.rules[] | select(.apiGroups[0] != "actions.github.com") | "\(.apiGroups | join(",") | if . == "" then "core" else . end): \(.resources | join(",")): \(.verbs | join(","))"'
 CMD
 
 echo '## step 5: render a scale set three ways, and the Roles the chart creates'
@@ -553,9 +557,9 @@ kubectl -n $T wait --for=condition=Ready pod/standin --timeout=300s
 kubectl -n $F wait --for=condition=Ready pod/standin --timeout=300s
 kubectl -n $T exec standin -- id
 kubectl -n $T exec standin -- sh -c 'ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1 | head -1'
-kubectl -n $T exec standin -- sh -c 'touch /home/runner/_work/probe && echo "wrote /home/runner/_work/probe"'
-kubectl -n $T exec standin -- sh -c 'touch /home/runner/probe 2>&1; echo "exit=$?"'
-kubectl -n $T exec standin -- /home/runner/bin/Runner.Listener --version
+kubectl -n $T exec standin -- sh -c 'touch "$HOME/_work/probe" && echo "wrote a file under _work"'
+kubectl -n $T exec standin -- sh -c 'touch "$HOME/probe" 2>&1; echo "exit=$?"'
+kubectl -n $T exec standin -- sh -c '"$HOME/bin/Runner.Listener" --version 2>&1 | grep -E "^[0-9]+[.][0-9]+[.][0-9]+$"'
 CMD
 check 'the stand-in runs under restricted with a read-only root' 'kubectl -n $T get pod standin --no-headers | grep -q "1/1 *Running"'
 
@@ -591,6 +595,9 @@ spec:
       command: ["sh", "-c", "echo victim > /www/index.html && exec httpd -f -p 8080 -h /www"]
       ports:
         - containerPort: 8080
+      readinessProbe:
+        httpGet:
+          port: 8080
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -1006,113 +1013,107 @@ CMD
 check 'the first commit verifies and the second has no signature' 'git verify-commit "$C1" && ! git verify-commit "$C2"'
 cd "$work"
 
-echo '## step 22: serve the repository from inside the cluster, as plain files over HTTP'
-cat > git-server.yaml <<EOF
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: git
-  namespace: p18-09-git
-automountServiceAccountToken: false
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: git
-  namespace: p18-09-git
-  labels:
-    app: git
-spec:
-  serviceAccountName: git
-  automountServiceAccountToken: false
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 65532
-    runAsGroup: 65532
-    fsGroup: 65532
-    seccompProfile:
-      type: RuntimeDefault
-  containers:
-    - name: httpd
-      image: $BUSYBOX_IMAGE
-      command: ["sh", "-c", "exec httpd -f -p 8080 -h /www"]
-      ports:
-        - containerPort: 8080
-      securityContext:
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities:
-          drop: ["ALL"]
-      resources:
-        requests: {cpu: 10m, memory: 16Mi}
-        limits: {memory: 64Mi}
-      volumeMounts:
-        - name: www
-          mountPath: /www
-        - name: tmp
-          mountPath: /tmp
-  volumes:
-    - name: www
-      emptyDir: {}
-    - name: tmp
-      emptyDir: {}
----
+echo '## step 22: serve the repository over smart HTTP from this machine, and reach it from the cluster through a Service'
+# A short server that hands every request to git http-backend, read-only. Argo CD
+# lists refs with its own Git library, which does not speak the plain-file HTTP
+# protocol, so the repository needs a real Git server. The lab pushes to the bare
+# repository directly and the server never receives a push.
+cat > git_http.py <<'PY'
+import os, subprocess, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = sys.argv[2]
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _serve(self):
+        path, _, query = self.path.partition("?")
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b""
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "GIT_PROJECT_ROOT": ROOT,
+            "GIT_HTTP_EXPORT_ALL": "1",
+            "REQUEST_METHOD": self.command,
+            "PATH_INFO": path,
+            "QUERY_STRING": query,
+            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+            "CONTENT_LENGTH": str(len(body)),
+            "REMOTE_ADDR": self.client_address[0],
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "HOME": ROOT,
+        }
+        if self.headers.get("Git-Protocol"):
+            env["GIT_PROTOCOL"] = self.headers["Git-Protocol"]
+        if self.headers.get("Content-Encoding"):
+            env["HTTP_CONTENT_ENCODING"] = self.headers["Content-Encoding"]
+        out = subprocess.run(["git", "http-backend"], input=body, env=env, capture_output=True).stdout
+        head, sep, payload = out.partition(b"\r\n\r\n")
+        if not sep:
+            head, sep, payload = out.partition(b"\n\n")
+        code, reason, headers = 200, "OK", []
+        for line in head.decode("latin-1").splitlines():
+            k, _, v = line.partition(":")
+            if k.lower() == "status":
+                code = int(v.split()[0])
+                reason = " ".join(v.split()[1:]) or "OK"
+            elif k:
+                headers.append((k, v.strip()))
+        self.send_response(code, reason)
+        for k, v in headers:
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    do_GET = _serve
+    do_POST = _serve
+
+ThreadingHTTPServer(("0.0.0.0", int(sys.argv[1])), H).serve_forever()
+PY
+mkdir -p srv
+git clone -q --bare repo srv/repo.git
+# The served repository starts at the first commit only.
+git -C srv/repo.git update-ref refs/heads/main "$C1"
+python3 -I git_http.py 8000 "$work/srv" &
+GIT_PID=$!
+sleep 1
+# Pods reach this machine through the gateway of the Docker network kind created.
+GW=$(docker network inspect kind | jq -r '.[0].IPAM.Config[] | select(.Gateway | test("^[0-9.]+$")) | .Gateway' | head -1)
+cat > git-service.yaml <<YAML
 apiVersion: v1
 kind: Service
 metadata:
   name: git
   namespace: p18-09-git
 spec:
-  selector:
-    app: git
   ports:
-    - port: 8080
-      targetPort: 8080
+    - port: 8000
+      targetPort: 8000
 ---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
 metadata:
-  name: default-deny
+  name: git
   namespace: p18-09-git
-spec:
-  podSelector: {}
-  policyTypes: ["Ingress", "Egress"]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-argocd
-  namespace: p18-09-git
-spec:
-  podSelector:
-    matchLabels:
-      app: git
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: p18-09-argocd
-      ports:
-        - protocol: TCP
-          port: 8080
-EOF
-mkdir -p srv
-git clone -q --bare repo srv/repo.git
-# The served repository starts at the first commit only.
-git -C srv/repo.git update-ref refs/heads/main "$C1"
-# Publish: refresh the plain-file index, then copy the bare repository into the Pod.
-publish() {
-  (cd srv/repo.git && git update-server-info)
-  tar -C srv -cf - repo.git | kubectl -n p18-09-git exec -i git -- sh -c 'rm -rf /www/repo.git && tar -x -C /www'
-}
+  labels:
+    kubernetes.io/service-name: git
+addressType: IPv4
+ports:
+  - port: 8000
+    protocol: TCP
+endpoints:
+  - addresses: ["$GW"]
+YAML
 run <<'CMD'
-kubectl apply -f git-server.yaml
-kubectl -n p18-09-git wait --for=condition=Ready pod/git --timeout=120s
-publish
-kubectl -n p18-09-git exec git -- wget -qO- http://127.0.0.1:8080/repo.git/info/refs
+git ls-remote http://127.0.0.1:8000/repo.git
+kubectl apply -f git-service.yaml
 CMD
-check 'the repository is served' 'kubectl -n p18-09-git exec git -- wget -qO- http://127.0.0.1:8080/repo.git/info/refs | grep -q refs/heads/main'
+check 'the repository is served and the Service exists' 'git ls-remote http://127.0.0.1:8000/repo.git | grep -q refs/heads/main && kubectl -n p18-09-git get svc git'
 
 echo '## step 23: install Argo CD 3.5.6 with both public keys in its keyring'
 {
@@ -1165,7 +1166,7 @@ metadata:
 spec:
   description: Lab project, commits must be signed by one key
   sourceRepos:
-    - "http://git.p18-09-git.svc.cluster.local:8080/*"
+    - "http://git.p18-09-git.svc.cluster.local:8000/*"
   destinations:
     - server: https://kubernetes.default.svc
       namespace: p18-09-app
@@ -1177,7 +1178,7 @@ spec:
     git:
       policies:
         - repos:
-            - url: "http://git.p18-09-git.svc.cluster.local:8080/*"
+            - url: "http://git.p18-09-git.svc.cluster.local:8000/*"
           gpg:
             mode: head
             keys:
@@ -1232,13 +1233,13 @@ look() {
   local t0 i
   t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   kubectl -n p18-09-argocd annotate application p18-09-app argocd.argoproj.io/refresh=hard --overwrite >/dev/null
-  for i in $(seq 1 40); do
+  for i in $(seq 1 30); do
     if $APP | jq -e --arg c "$1" --arg t "$t0" '(.status.sync.status == "Synced" and .status.sync.revision == $c) or (((.status.conditions // []) | length) > 0 and (.status.reconciledAt // "") > $t)' >/dev/null 2>&1; then
       echo "settled after about $((i * 3)) s"; return 0
     fi
     sleep 3
   done
-  echo "not settled in 120 s"; return 1
+  echo "not settled in 90 s"; return 1
 }
 show() {
   $APP | jq -c '{sync: .status.sync.status, health: .status.health.status, revision: (.status.sync.revision // "none")[0:7], conditions: [.status.conditions[]? | {type, message}]}'
@@ -1258,7 +1259,6 @@ check 'the commit signed by the trusted key synced and the ConfigMap says v1' '[
 
 echo '## step 26: the second commit is unsigned. Argo CD refuses it, and the cluster stays at v1'
 (cd repo && git push -q ../srv/repo.git "$C2":refs/heads/main 2>&1 | tail -1)
-publish
 run <<'CMD'
 look "$C2"
 show
@@ -1267,7 +1267,6 @@ check 'the unsigned commit did not sync and the ConfigMap still says v1' '[ "$(k
 
 echo '## step 27: the third commit is signed, by a key that is in the keyring but not in the project policy'
 (cd repo && git push -q ../srv/repo.git "$C3":refs/heads/main 2>&1 | tail -1)
-publish
 run <<'CMD'
 look "$C3"
 show
@@ -1280,7 +1279,6 @@ sed -i 's/"v3"/"v4"/' app/configmap.yaml
 git commit -q -a -S -m 'release v4' && C4=$(git rev-parse HEAD)
 git push -q ../srv/repo.git main 2>&1 | tail -1
 cd "$work"
-publish
 run <<'CMD'
 look "$C4"
 show
@@ -1293,9 +1291,8 @@ sed -i 's/"v4"/"v5"/' app/configmap.yaml
 git commit -q -a -S -m 'release v5' && C5=$(git rev-parse HEAD)
 git push -q ../srv/repo.git main 2>&1 | tail -1
 cd "$work"
-publish
 run <<'CMD'
-kubectl -n p18-09-argocd patch appproject p18-09 --type merge -p '{"spec":{"sourceIntegrity":{"git":{"policies":[{"repos":[{"url":"http://git.p18-09-git.svc.cluster.local:8080/*"}],"gpg":{"mode":"strict","keys":["'"$SIGNER"'"]}}]}}}}'
+kubectl -n p18-09-argocd patch appproject p18-09 --type merge -p '{"spec":{"sourceIntegrity":{"git":{"policies":[{"repos":[{"url":"http://git.p18-09-git.svc.cluster.local:8000/*"}],"gpg":{"mode":"strict","keys":["'"$SIGNER"'"]}}]}}}}'
 look "$C5"
 show
 CMD
@@ -1307,7 +1304,6 @@ git commit -q --allow-empty -S --signoff --trailer='Argocd-gpg-seal: lab review 
 git push -q ../srv/repo.git main 2>&1 | tail -1
 git log --format='%h %G? %s' -3
 cd "$work"
-publish
 run <<'CMD'
 look "$C6"
 show
