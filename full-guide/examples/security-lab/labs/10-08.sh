@@ -483,24 +483,30 @@ CMD
 
 echo '## step 17: create the cluster with that patch'
 talos_made=1
-run <<'CMD'
-KUBECONFIG="$work/talos.kubeconfig" timeout 200 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss.yaml 2>&1 | tail -n 6 | cut -c1-200
+# EXPLORING: variant A (apiVersion v1), then variant B (v1alpha1), then no patch.
+talos_up() { KUBECONFIG="$work/talos.kubeconfig" kubectl get nodes >/dev/null 2>&1; }
+talos_logs() {
+  id=$(talosctl -n 10.5.0.2 -e 10.5.0.2 containers -k 2>/dev/null | grep -o 'kube-system/kube-apiserver-[^ ]*:kube-apiserver:[0-9a-f]*' | head -1)
+  echo "container: $id"
+  talosctl -n 10.5.0.2 -e 10.5.0.2 logs --namespace cri "$id" --tail 20 2>&1 | cut -c1-400
+}
+cp pss.yaml pss-a.yaml
+sed 's#pod-security.admission.config.k8s.io/v1$#pod-security.admission.config.k8s.io/v1alpha1#' pss.yaml > pss-b.yaml
+patch=pss-a.yaml
+for variant in a b; do
+  echo "## EXPLORING: variant $variant"
+  run <<CMD
+KUBECONFIG="\$work/talos.kubeconfig" timeout 150 talosctl cluster create docker --name p10-08-talos --state "\$work/talos-state" --talosconfig-destination "\$work/talosconfig" --image "\$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss-$variant.yaml 2>&1 | tail -n 2 | cut -c1-200
 CMD
-if ! KUBECONFIG="$work/talos.kubeconfig" kubectl get nodes >/dev/null 2>&1; then
-  echo '## EXPLORING: the cluster with the patch did not come up'
+  if talos_up; then echo "variant $variant came up"; break; fi
+  echo "variant $variant did not come up"
   run <<'CMD'
-talosctl -n 10.5.0.2 -e 10.5.0.2 containers -k 2>&1 | cut -c1-200
+talos_logs
 CMD
-  run <<'CMD'
-id=$(talosctl -n 10.5.0.2 -e 10.5.0.2 containers -k 2>&1 | awk '$2 ~ /kube-apiserver/ && $2 !~ /pause/ {print $2; exit}'); echo "id=$id"; talosctl -n 10.5.0.2 -e 10.5.0.2 logs --namespace cri "$id" --tail 25 2>&1 | cut -c1-300
-CMD
-  run <<'CMD'
-talosctl -n 10.5.0.2 -e 10.5.0.2 logs kubelet --tail 400 2>&1 | grep -i -E 'apiserver|admission|pod-security' | tail -n 12 | cut -c1-300
-CMD
-  run <<'CMD'
-talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" 2>&1 | tail -n 3
-CMD
-  echo '## EXPLORING: the same cluster without the patch'
+  talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" >/dev/null 2>&1
+done
+if ! talos_up; then
+  echo '## EXPLORING: no patch'
   run <<'CMD'
 KUBECONFIG="$work/talos.kubeconfig" timeout 300 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 2>&1 | tail -n 3 | cut -c1-200
 CMD
@@ -530,10 +536,13 @@ run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 list /
 CMD
 run <<'CMD'
-talosctl -n 10.5.0.2 -e 10.5.0.2 list /bin
-talosctl -n 10.5.0.2 -e 10.5.0.2 list /usr/bin | head -10
+talosctl -n 10.5.0.2 -e 10.5.0.2 list /usr/bin | grep -c -E '^(sh|bash|ash|ssh|sshd)$'
+CMD
+run <<'CMD'
 talosctl -n 10.5.0.2 -e 10.5.0.2 read /etc/ssh/sshd_config
-talosctl -n 10.5.0.2 -e 10.5.0.2 read /proc/mounts | head -5
+CMD
+run <<'CMD'
+talosctl -n 10.5.0.2 -e 10.5.0.2 read /proc/mounts | grep -E '^overlay / ' | cut -c1-40
 CMD
 
 echo '## step 21: the Pod Security default came from the machine config'
@@ -576,6 +585,7 @@ CMD
 run <<'CMD'
 kubectl delete ns p10-08-metallb --wait=false
 CMD
+for i in $(seq 1 30); do [ "$(kubectl get crd -o name | grep -c metallb.io)" = 0 ] && break; sleep 2; done
 run <<'CMD'
-kubectl get crd | grep -c metallb.io
+kubectl get crd -o name | grep -c metallb.io
 CMD
