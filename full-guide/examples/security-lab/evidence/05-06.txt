@@ -388,3 +388,329 @@ clusterrole.rbac.authorization.k8s.io "p05-06-node-stats" deleted
 clusterrole.rbac.authorization.k8s.io "p05-06-node-pods" deleted
 clusterrole.rbac.authorization.k8s.io "p05-06-node-proxy" deleted
 
+# Steps 6a to 6i, recorded later by running
+# examples/security-lab/labs/05-06-oidc.sh on a GitHub Actions runner, through
+# the workflow lab-on-runner.yml (script=05-06-oidc, cluster=kind). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48724895443 (attempt 1)
+# The script exited 0, and every check it makes passed. It ignores the
+# cluster the workflow's generic job builds and creates its own kind cluster,
+# p05-06-oidc, from a config file, because the API server needs the flag
+# --authentication-config and a file the workflow's cluster does not carry.
+# That cluster is one node, kindest/node:v1.37.0 pinned by digest (the digest
+# in kind/cluster-restricted-default.yaml), Kubernetes v1.37.0 with containerd
+# 2.3.4. Tools on the runner: kind v0.33.0, kubectl v1.37.2, jq 1.8.1 and
+# OpenSSL 3.5.5. The Dex image is ghcr.io/dexidp/dex v2.46.1, pinned by digest.
+# The host is Ubuntu 26.04.1 LTS with 4 vCPU and about 16 GiB of memory, and
+# the run took about two minutes.
+#
+# The output below is unedited, except that the script writes the runner's
+# temporary directory in kind's output as <work>. The CA, the client secrets,
+# the user IDs and the token IDs differ on every run. The ID tokens themselves
+# are never printed.
+#
+# Two earlier runs of the same script are not kept. The first stopped after
+# step 6f: its step 6d used kubectl with no credential, and kubectl prompted
+# for a username on the 401, so step 6d now uses curl. The second passed with
+# the same steps and the same result, and differs from this one only in the
+# text of the claim rule's message, which stopped being true once step 6i
+# tightened the limit. Its URL is
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48724534865
+## step 6a: a CA and a serving certificate for Dex
+$ kind version
+kubectl version --client | head -1
+jq --version
+openssl version | cut -d' ' -f1,2
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+jq-1.8.1
+OpenSSL 3.5.5
+
+$ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj "/CN=p05-06-dex-ca" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout pki/ca.key -out auth/dex-ca.crt 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=dex" -keyout pki/dex.key -out pki/dex.csr 2>/dev/null
+printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:%s,IP:127.0.0.1,DNS:localhost\n' "$DEX_IP" > pki/dex.ext
+openssl x509 -req -in pki/dex.csr -CA auth/dex-ca.crt -CAkey pki/ca.key -CAcreateserial -CAserial pki/ca.srl -days 1 -sha256 -extfile pki/dex.ext -out pki/dex.crt 2>/dev/null
+openssl x509 -in auth/dex-ca.crt -noout -text | grep 'CA:'
+openssl x509 -in pki/dex.crt -noout -text | grep -A1 'Subject Alternative Name' | sed 's/ *$//'
+openssl verify -CAfile auth/dex-ca.crt pki/dex.crt
+                CA:TRUE
+            X509v3 Subject Alternative Name:
+                IP Address:10.96.0.250, IP Address:127.0.0.1, DNS:localhost
+pki/dex.crt: OK
+
+## step 6b: an AuthenticationConfiguration with a jwt authenticator, and a kind cluster that loads it
+$ cat auth/authentication-config.yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+anonymous:
+  enabled: true
+  conditions:
+    - path: /livez
+    - path: /readyz
+    - path: /healthz
+jwt:
+  - issuer:
+      url: https://10.96.0.250:5556/dex
+      audiences:
+        - p05-06-kubectl
+      certificateAuthority: |
+        -----BEGIN CERTIFICATE-----
+        MIIDITCCAgmgAwIBAgIUXMwO+poePXNfhU3b3NnPrIQAr6YwDQYJKoZIhvcNAQEL
+        BQAwGDEWMBQGA1UEAwwNcDA1LTA2LWRleC1jYTAeFw0yNjEyMTEwNjAxMjRaFw0y
+        NjEyMTIwNjAxMjRaMBgxFjAUBgNVBAMMDXAwNS0wNi1kZXgtY2EwggEiMA0GCSqG
+        SIb3DQEBAQUAA4IBDwAwggEKAoIBAQDNxFiLMIXZf8KyL9GWS5yhW0rOh/Aki9zi
+        f9RelOEp9iYglDKQXbH7eVWQgiNpjLvPfwE1vjXL0nsODbXpk1MOKT/Vz5c0C3jz
+        +Nxm/FSFWhPk9vvZPCv+LBNhXX0cQ+UD7I0VcdhamV0D15gv0O/trRsHWL8dt824
+        7eJZyayuqnoOtsV9mqaMrhS/+hNa7qXk9ngol+v3TsHHLJMRre046i7lYVDeBd4m
+        J7KFnsSCSa9RLrtKNfbqgw0CIGpwLuVJGbqEylhUMbN/cbFQtmaSOnQq5FcrmIoY
+        DAweEDpK77PGRMfLwv200c07sPzRziDSxZKZviBhD3ARCCPbPLVxAgMBAAGjYzBh
+        MB0GA1UdDgQWBBRulcLAfYw56uA3RTNC5E4oVhI1gzAfBgNVHSMEGDAWgBRulcLA
+        fYw56uA3RTNC5E4oVhI1gzAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIB
+        BjANBgkqhkiG9w0BAQsFAAOCAQEACbmpcVDq26GIveEquyXwoor669ErK237nUaC
+        5FsbkymrFVOSb0/SMgM0q8EMIQ35gabTe5TTLWLDmrQE7rC7nbwJ0N9gP73PeGqQ
+        8A5Bi8oV0lU6rtdigTcxxxfHA1+yvTKEcIpRzrbLVmJP0sNHgl7bESzNRhzS+SRg
+        Nfobj8F0A6WQxa3MHl42x3HOp0D/ex9U+ENCOQ1o2xIzZCWr1XjBxTvCXuNRlx3N
+        4WUE9dJPxTRz14s7N5IV4wPBsiIDRQD8l0ErPCF8DRhEFUxsod0lXxo5BXaK/K/x
+        UtyxsyYKNB5IA4w7jj9gjrMylCb3Yy3fDmOLo72lJlKW6Re7Nw==
+        -----END CERTIFICATE-----
+    claimValidationRules:
+      - expression: 'claims.exp - claims.iat <= 900'
+        message: the ID token lives longer than this cluster allows
+    claimMappings:
+      username:
+        claim: preferred_username
+        prefix: "oidc:"
+      groups:
+        claim: groups
+        prefix: "oidc:"
+
+$ cat kind.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: p05-06-oidc
+networking:
+  serviceSubnet: 10.96.0.0/16
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: auth
+        containerPath: /etc/kubernetes/auth
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: authentication-config
+              value: /etc/kubernetes/auth/authentication-config.yaml
+          extraVolumes:
+            - name: oidc-auth
+              hostPath: /etc/kubernetes/auth
+              mountPath: /etc/kubernetes/auth
+              readOnly: true
+              pathType: DirectoryOrCreate
+
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | sed "s|$work|<work>|g"
+Creating cluster "p05-06-oidc" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 3m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 3m0s for control-plane = Ready ⏳
+ • Ready after 17s 💚
+Set kubectl context to "kind-p05-06-oidc"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-p05-06-oidc --kubeconfig <work>/kubeconfig
+
+Have a nice day! 👋
+
+$ kubectl get nodes
+docker exec "$NODE" grep -n 'authentication-config' /etc/kubernetes/manifests/kube-apiserver.yaml
+NAME                        STATUS   ROLES           AGE   VERSION
+p05-06-oidc-control-plane   Ready    control-plane   21s   v1.37.0
+43:    - --authentication-config=/etc/kubernetes/auth/authentication-config.yaml
+
+## step 6c: Dex on the cluster, with one static client and two static users
+$ kubectl create namespace "$DEX_NS"
+kubectl label namespace "$DEX_NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl -n "$DEX_NS" create secret tls dex-tls --cert pki/dex.crt --key pki/dex.key
+kubectl -n "$DEX_NS" create secret generic dex-config --from-file=config.yaml=pki/dex-config.yaml
+kubectl apply -f dex.yaml
+namespace/p05-06-dex created
+namespace/p05-06-dex labeled
+secret/dex-tls created
+secret/dex-config created
+serviceaccount/dex created
+deployment.apps/dex created
+service/dex created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dex-https created
+
+$ kubectl -n "$DEX_NS" rollout status deployment/dex --timeout=240s
+Waiting for deployment "dex" rollout to finish: 0 of 1 updated replicas are available...
+deployment "dex" successfully rolled out
+
+$ kubectl -n "$DEX_NS" port-forward service/dex 5556:5556 > "$work/port-forward.log" 2>&1 &
+PF_PID=$!
+for i in $(seq 1 30); do curl -sS --cacert "$DEX_CA" -o /dev/null https://localhost:5556/dex/.well-known/openid-configuration 2>/dev/null && break; sleep 1; done
+curl -sS --cacert "$DEX_CA" https://localhost:5556/dex/.well-known/openid-configuration | jq '{issuer, token_endpoint, jwks_uri, grant_types_supported}'
+{
+  "issuer": "https://10.96.0.250:5556/dex",
+  "token_endpoint": "https://10.96.0.250:5556/dex/token",
+  "jwks_uri": "https://10.96.0.250:5556/dex/keys",
+  "grant_types_supported": [
+    "authorization_code",
+    "password",
+    "refresh_token"
+  ]
+}
+
+## step 6d: an anonymous request, on a cluster with the jwt authenticator
+$ SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > pki/apiserver-ca.crt
+curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w 'anonymous, namespaces: %{http_code}\n' "$SERVER/api/v1/namespaces"
+curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w 'anonymous, /livez: %{http_code}\n' "$SERVER/livez"
+kubectl config view --raw --minify -o json | jq 'del(.users, .contexts[0].context.user)' > "$OIDC_KC"
+anonymous, namespaces: 401
+anonymous, /livez: 200
+
+## step 6e: an ID token from Dex, with the password grant, and what is in it
+$ ALICE_TOKEN=$(curl -sS --cacert "$DEX_CA" -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password --data-urlencode 'scope=openid profile groups' --data-urlencode "username=$ALICE_LOGIN" --data-urlencode "password=$LAB_PASSWORD" "$TOKEN_URL" | jq -r .id_token)
+echo "ID tokens received: $(printf '%s\n' "$ALICE_TOKEN" | grep -c '^eyJ')"
+CLAIMS='split(".")[1] | gsub("-";"+") | gsub("_";"/") | . as $s | ($s + "===="[0:((4 - ($s|length) % 4) % 4)]) | @base64d | fromjson | {iss, aud, preferred_username, groups, lifetime_seconds: (.exp - .iat)}'
+jq -R "$CLAIMS" <<<"$ALICE_TOKEN"
+ID tokens received: 1
+{
+  "iss": "https://10.96.0.250:5556/dex",
+  "aud": "p05-06-kubectl",
+  "preferred_username": "alice",
+  "groups": [
+    "platform-engineers"
+  ],
+  "lifetime_seconds": 600
+}
+
+## step 6f: kubectl auth whoami with that token
+$ kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
+ATTRIBUTE                                           VALUE
+Username                                            oidc:alice
+Groups                                              [oidc:platform-engineers system:authenticated]
+Extra: authentication.kubernetes.io/credential-id   [JTI=818da5c6-af4a-4f63-b788-cbdb20e04f41]
+
+## step 6g: a token Dex issued to another client is refused
+$ OTHER_TOKEN=$(curl -sS --cacert "$DEX_CA" -u "$OTHER_ID:$OTHER_SECRET" -d grant_type=password --data-urlencode 'scope=openid profile groups' --data-urlencode "username=$ALICE_LOGIN" --data-urlencode "password=$LAB_PASSWORD" "$TOKEN_URL" | jq -r .id_token)
+jq -R "$CLAIMS" <<<"$OTHER_TOKEN"
+kubectl --kubeconfig "$OIDC_KC" --token "$OTHER_TOKEN" auth whoami
+kubectl -n kube-system logs "kube-apiserver-$NODE" | grep 'Unable to authenticate' | grep -v 'not initialized' | tail -1 | sed 's/^.*Unable to authenticate the request" //'
+{
+  "iss": "https://10.96.0.250:5556/dex",
+  "aud": "p05-06-other",
+  "preferred_username": "alice",
+  "groups": [
+    "platform-engineers"
+  ],
+  "lifetime_seconds": 600
+}
+error: You must be logged in to the server (Unauthorized)
+err="[invalid bearer token, oidc: verify token: oidc: expected audience \"p05-06-kubectl\" got [\"p05-06-other\"]]"
+
+## step 6h: bind the group, not the user: one request allowed, one forbidden
+$ kubectl create namespace "$DEMO_NS"
+kubectl label namespace "$DEMO_NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+cat rbac.yaml
+kubectl apply -f rbac.yaml
+namespace/p05-06-oidc-demo created
+namespace/p05-06-oidc-demo labeled
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab-notes
+  namespace: p05-06-oidc-demo
+data:
+  note: readable by the platform-engineers group
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lab-secret
+  namespace: p05-06-oidc-demo
+stringData:
+  value: lab-only
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: configmap-reader
+  namespace: p05-06-oidc-demo
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: configmap-readers
+  namespace: p05-06-oidc-demo
+subjects:
+  - kind: Group
+    name: "oidc:platform-engineers"
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: configmap-reader
+  apiGroup: rbac.authorization.k8s.io
+configmap/lab-notes created
+secret/lab-secret created
+role.rbac.authorization.k8s.io/configmap-reader created
+rolebinding.rbac.authorization.k8s.io/configmap-readers created
+
+$ kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" -n "$DEMO_NS" get configmaps -o name
+kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" -n "$DEMO_NS" get secrets
+configmap/kube-root-ca.crt
+configmap/lab-notes
+Error from server (Forbidden): secrets is forbidden: User "oidc:alice" cannot list resource "secrets" in API group "" in the namespace "p05-06-oidc-demo"
+
+$ BOB_TOKEN=$(curl -sS --cacert "$DEX_CA" -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password --data-urlencode 'scope=openid profile groups' --data-urlencode "username=$BOB_LOGIN" --data-urlencode "password=$LAB_PASSWORD" "$TOKEN_URL" | jq -r .id_token)
+kubectl --kubeconfig "$OIDC_KC" --token "$BOB_TOKEN" auth whoami
+kubectl --kubeconfig "$OIDC_KC" --token "$BOB_TOKEN" -n "$DEMO_NS" get configmaps -o name
+ATTRIBUTE                                           VALUE
+Username                                            oidc:bob
+Groups                                              [oidc:contractors system:authenticated]
+Extra: authentication.kubernetes.io/credential-id   [JTI=8b6fdef8-2720-47bb-977d-ef5dec3b09f1]
+Error from server (Forbidden): configmaps is forbidden: User "oidc:bob" cannot list resource "configmaps" in API group "" in the namespace "p05-06-oidc-demo"
+
+## step 6i: edit the file while the API server runs: the same token is refused
+$ kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
+sed 's/<= 900/<= 300/' auth/authentication-config.yaml > auth/authentication-config.yaml.new
+mv auth/authentication-config.yaml.new auth/authentication-config.yaml
+grep 'claims.exp' auth/authentication-config.yaml
+for i in $(seq 1 60); do kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami >/dev/null 2>&1 || break; sleep 5; done
+kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
+kubectl -n kube-system logs "kube-apiserver-$NODE" | grep 'Unable to authenticate' | grep -v 'not initialized' | tail -1 | sed 's/^.*Unable to authenticate the request" //'
+ATTRIBUTE                                           VALUE
+Username                                            oidc:alice
+Groups                                              [oidc:platform-engineers system:authenticated]
+Extra: authentication.kubernetes.io/credential-id   [JTI=818da5c6-af4a-4f63-b788-cbdb20e04f41]
+      - expression: 'claims.exp - claims.iat <= 300'
+error: You must be logged in to the server (Unauthorized)
+err="[invalid bearer token, oidc: error evaluating claim validation expression: validation expression 'claims.exp - claims.iat <= 300' failed: the ID token lives longer than this cluster allows]"
+
+## lab complete
+## cleanup: the port-forward and the kind cluster
+$ { kill "$PF_PID"; wait "$PF_PID"; } 2>/dev/null
+kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG"
+Deleting cluster "p05-06-oidc" ...
+Deleted nodes: ["p05-06-oidc-control-plane"]
+
