@@ -9,7 +9,7 @@
 
 **Estimated time:** ~15 min read · ~60 min hands-on
 **Prerequisites:** [Part 02 ch.01](01-networking-model.md): the default-allow fabric being locked down · [Part 02 ch.02](02-services.md): the flows you must whitelist
-**You'll know after this:** • explain default-allow and how NetworkPolicy flips it to default-deny · • write rules using `podSelector`, `namespaceSelector`, and `ipBlock` · • configure egress rules that include DNS without breaking name resolution · • know that NetworkPolicy is enforced only if the CNI supports it · • lock the Bookstore namespace down to its exact required edges
+**You'll know after this:** • explain default-allow and how NetworkPolicy flips it to default-deny · • write rules using `podSelector`, `namespaceSelector`, and `ipBlock` · • configure egress rules that include DNS without breaking name resolution · • know that NetworkPolicy is enforced only if the CNI supports it · • lock the Bookstore namespace down to its exact required edges · • say which layer decides when a ClusterNetworkPolicy and a NetworkPolicy disagree
 
 <!-- tags: networking, security, network-policies, default-deny, egress -->
 
@@ -40,7 +40,7 @@ NetworkPolicy is **a whitelist that switches on the moment you write one**.
 - The instant **any** policy selects a Pod **for a direction** (Ingress or
   Egress), that Pod becomes **default-deny for that direction**, and **only**
   the `from`/`to` rules across **all** policies selecting it are allowed.
-  Policies are **purely additive**: there is no "deny" rule, only the union of
+  Policies are **purely additive**: NetworkPolicy has no "deny" rule, only the union of
   allows; you restrict by *adding allows to a deny baseline*, never by writing
   denies.
 - It is **stateful** (reply traffic for an allowed connection is automatically
@@ -64,6 +64,8 @@ request proves enforcement on your cluster (step 0 explains why).
 | Data leaves through open egress | Egress limited to named peers and ports; no `0.0.0.0/0` without a port and an `except` (step 6) | [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md) for L7 rules |
 | Data leaves inside DNS queries | Not blocked here. The DNS allow (step 2) pins lookups to `kube-dns`, which forwards them upstream | A DNS-aware control, outside this chapter |
 | A policy that enforces nothing: the CNI ignores it, or the engine fails open | A denied request after every change; the engine's start line is a start check only (step 0) | [Part 10 ch.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md) for managed CNIs |
+| A namespace owner's allow opens a path the platform team needs closed, and NetworkPolicy has no deny | An Admin-tier ClusterNetworkPolicy Deny, which no NetworkPolicy allow lifts (steps 6b and 6c) | [Cluster policy above and below the namespace](#cluster-policy-above-and-below-the-namespace) |
+| The agent that enforces cluster-scoped policy is privileged and fails open | Pinned and checksummed install, a finished rollout, and a denied request as the proof (steps 6a and 6b) | [Cluster policy above and below the namespace](#cluster-policy-above-and-below-the-namespace) |
 
 ## Diagrams
 
@@ -139,6 +141,18 @@ The steps run in order. Each one changes one thing and repeats the same
 request, so every result is a policy decision. The captured output comes from
 lab copies of the namespaces called `p02-finish-np` and `p02-finish-traefik`;
 in your cluster they are `bookstore` and `traefik`.
+
+Steps 6a to 6h, after step 6, are a separate series about cluster-scoped
+policy. [`02-06-admin.sh`](../examples/security-lab/labs/02-06-admin.sh) runs
+them on tier A, a kind cluster that you own, and they need an alpha CRD. The
+Bookstore steps 0 to 6 do not need it. The
+[transcript](../examples/security-lab/evidence/02-06.txt) holds a second
+recording at its end. It was made later, on a lab host with a local harness
+that mirrors the `lab-on-runner.yml` workflow, not on a runner. It used kind
+v0.33.0, Kubernetes v1.37.0 and kubectl v1.37.2. Three earlier attempts on
+that host failed while kind started, because the API server or the controller
+manager did not come up while the host was busy with other labs. The fourth
+attempt exited 0.
 
 ### 0. Check that the cluster's CNI enforces policy
 
@@ -620,6 +634,806 @@ pod "probe" deleted from p02-finish-np namespace
 > Tighter identity (per-ServiceAccount), Pod Security, and admission rules that
 > enforce the labels are [Part 05](../05-security/02-pod-security.md).
 
+### 6a to 6h. Cluster-scoped policy above and below the namespace
+
+These steps run the cluster-scoped API described in
+[the subsection below](#cluster-policy-above-and-below-the-namespace). They
+use three namespaces, `p02-06-web`, `p02-06-client` and `p02-06-other`,
+labelled `restricted`, not the Bookstore. Step 6h removes them, the CRD and
+the agent. Run the steps only against a kind cluster you own, with kindnet as
+its CNI. Step 6a installs a CRD and a privileged agent, so the script refuses
+any context that is not `kind-*`, and it refuses to run if the CRD is already
+installed.
+
+The commands use GNU `sed -i` and `sha256sum`. The lab has not been run on
+macOS.
+
+#### 6a. Install the CRD and the agent, pinned and checked
+
+Upstream publishes no checksum file for the CRD or for the agent manifest. The
+script fetches each at a commit hash and checks it against a SHA-256 that its
+author computed from a download of that commit. The CRD is from the commit of
+the network-policy-api tag v0.2.1. The agent manifest is from the commit of
+the kube-network-policies tag v1.1.3.
+
+```sh
+work=$(mktemp -d)
+```
+
+```sh
+curl -fsSL -o "$work/cnp-crd.yaml" https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/2383f0113b952c1573e8f168a5caa073d26c83fc/config/crd/experimental/policy.networking.k8s.io_clusternetworkpolicies.yaml
+echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -)
+kubectl apply -f "$work/cnp-crd.yaml"
+kubectl wait --for=condition=Established crd/clusternetworkpolicies.policy.networking.k8s.io --timeout=60s
+```
+
+<!-- gate: output -->
+```text
+cnp-crd.yaml: OK
+customresourcedefinition.apiextensions.k8s.io/clusternetworkpolicies.policy.networking.k8s.io created
+customresourcedefinition.apiextensions.k8s.io/clusternetworkpolicies.policy.networking.k8s.io condition met
+```
+
+The CRD carries its bundle version and channel as annotations. Read them, and
+the versions it serves:
+
+```sh
+kubectl get crd clusternetworkpolicies.policy.networking.k8s.io -o jsonpath='bundle {.metadata.annotations.policy\.networking\.k8s\.io/bundle-version}, channel {.metadata.annotations.policy\.networking\.k8s\.io/channel}{"\n"}{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```text
+bundle v0.2.1, channel experimental
+v1alpha2 served=true storage=true
+```
+
+The agent manifest at the v1.1.3 commit still names the image tag
+`v1.1.2-npa-v1alpha2`. The `sed` replaces that tag with the digest of the
+v1.1.3 image index, which the lab author read with `docker buildx imagetools
+inspect` on 2026-12-11. The Pod then pulls the image by a digest that you can
+compare.
+
+```sh
+curl -fsSL -o "$work/install-cnp.yaml" https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/d3fc697c1acaa0c8872c262ff3e04d8299eac6b3/install-cnp.yaml
+echo "2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e  install-cnp.yaml" | (cd "$work" && sha256sum -c -)
+sed -i 's#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#' "$work/install-cnp.yaml"
+grep 'image:' "$work/install-cnp.yaml"
+kubectl apply -f "$work/install-cnp.yaml"
+kubectl -n kube-system rollout status daemonset/kube-network-policies --timeout=180s
+```
+
+<!-- gate: output -->
+```text
+install-cnp.yaml: OK
+        image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604
+clusterrole.rbac.authorization.k8s.io/kube-network-policies created
+clusterrolebinding.rbac.authorization.k8s.io/kube-network-policies created
+serviceaccount/kube-network-policies created
+daemonset.apps/kube-network-policies created
+Waiting for daemon set "kube-network-policies" rollout to finish: 0 of 1 updated pods are available...
+daemon set "kube-network-policies" successfully rolled out
+```
+
+```sh
+kubectl -n kube-system get daemonset kindnet kube-network-policies
+kubectl get clusternetworkpolicy
+```
+
+<!-- gate: output -->
+```text
+NAME                    DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
+kindnet                 1         1         1       1            1           kubernetes.io/os=linux   41s
+kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   4s
+No resources found
+```
+
+The table shows two enforcers on this cluster. kindnet, the kind CNI, runs the
+standard NetworkPolicy evaluator. The new agent adds the cluster-scoped tiers.
+Step 6e depends on this. The two use different packet queues, 101 for kindnet
+and 89 for the agent (upstream: kind's `kindnetd` source and the agent
+manifest).
+
+#### 6b. An Admin Deny that a NetworkPolicy allow cannot lift
+
+First create the three namespaces, and the Pods and Services in them. Each
+namespace enforces `restricted`, and each Pod carries the baseline. `web` and
+`legacy` are two busybox web servers in `p02-06-web`. Later steps select `web`
+and leave `legacy` unselected. One `client` Pod runs in each of the other two
+namespaces.
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p02-06-web
+  labels:
+    lab: p02-06-admin
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p02-06-client
+  labels:
+    lab: p02-06-admin
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p02-06-other
+  labels:
+    lab: p02-06-admin
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: web-sa, namespace: p02-06-web }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: client-sa, namespace: p02-06-client }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: client-sa, namespace: p02-06-other }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+  namespace: p02-06-web
+  labels: { app: web }
+spec:
+  serviceAccountName: web-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534                # nobody, a UID the image declares
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec  # busybox:1.37
+      command: ["sh", "-c", "echo web > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+      ports: [{ containerPort: 8080 }]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: legacy
+  namespace: p02-06-web
+  labels: { app: legacy }
+spec:
+  serviceAccountName: web-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec  # busybox:1.37
+      command: ["sh", "-c", "echo legacy > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+      ports: [{ containerPort: 8080 }]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: web, namespace: p02-06-web }
+spec:
+  selector: { app: web }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: legacy, namespace: p02-06-web }
+spec:
+  selector: { app: legacy }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: p02-06-client
+spec:
+  serviceAccountName: client-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100                  # curl_user, the UID the image declares
+    runAsGroup: 101                 # curl_group
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: curlimages/curl@sha256:8addc281f0ea517409209f76832b6ddc2cabc3264feb1ebbec2a2521ffad24e4  # curlimages/curl:8.9.1
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: p02-06-other
+spec:
+  serviceAccountName: client-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: curlimages/curl@sha256:8addc281f0ea517409209f76832b6ddc2cabc3264feb1ebbec2a2521ffad24e4  # curlimages/curl:8.9.1
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+EOF
+kubectl wait --for=condition=Ready pod/web pod/legacy -n p02-06-web --timeout=120s
+kubectl wait --for=condition=Ready pod/client -n p02-06-client --timeout=120s
+kubectl wait --for=condition=Ready pod/client -n p02-06-other --timeout=120s
+```
+
+<!-- gate: output -->
+```text
+namespace/p02-06-web created
+namespace/p02-06-client created
+namespace/p02-06-other created
+serviceaccount/web-sa created
+serviceaccount/client-sa created
+serviceaccount/client-sa created
+pod/web created
+pod/legacy created
+service/web created
+service/legacy created
+pod/client created
+pod/client created
+pod/web condition met
+pod/legacy condition met
+pod/client condition met
+pod/client condition met
+```
+
+The namespace owner's NetworkPolicy allows the lab clients to reach the web Pod
+on TCP 8080. Both clients are in namespaces that carry the `lab` label.
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lab-clients
+  namespace: p02-06-web
+spec:
+  podSelector:
+    matchLabels: { app: web }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { lab: p02-06-admin }
+      ports:
+        - { protocol: TCP, port: 8080 }
+EOF
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/allow-lab-clients created
+# ...
+HTTP 200
+# ...
+HTTP 200
+```
+
+Now the cluster admin adds an Admin Deny for the client namespace. The
+NetworkPolicy does not change.
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: deny-client-to-web
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: deny-client-namespace
+      action: Deny
+      from:
+        - namespaces:
+            matchLabels: { kubernetes.io/metadata.name: p02-06-client }
+      protocols:
+        - tcp:
+            destinationPort: { number: 8080 }
+EOF
+kubectl get clusternetworkpolicy
+kubectl get networkpolicy -n p02-06-web
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+clusternetworkpolicy.policy.networking.k8s.io/deny-client-to-web created
+NAME                 TIER    PRIORITY   AGE
+deny-client-to-web   Admin   10         0s
+NAME                POD-SELECTOR   AGE
+allow-lab-clients   app=web        6s
+# ...
+HTTP 000
+command terminated with exit code 28
+# ...
+HTTP 200
+```
+
+The client is dropped even though the NetworkPolicy allows it. The Admin tier
+is checked first, and its Deny ends evaluation. The other namespace does not
+match the Deny, so the NetworkPolicy allows it. Exit code 28 is a timeout,
+the same signature as a NetworkPolicy drop in step 2.
+
+Delete the CNP and repeat the request:
+
+```sh
+kubectl delete clusternetworkpolicy deny-client-to-web
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+clusternetworkpolicy.policy.networking.k8s.io "deny-client-to-web" deleted
+# ...
+HTTP 200
+```
+
+Deleting the CNP restores the flow. The NetworkPolicy was never changed.
+
+#### 6c. An Admin Pass hands the decision to the namespace owner
+
+This step adds two Admin rules. The Pass at priority 10 matches the client
+namespace. The Deny at priority 20 matches every lab namespace. Each rule has
+its own priority, because two rules with the same priority have no defined
+order.
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: pass-client-to-web
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: delegate-client-namespace
+      action: Pass
+      from:
+        - namespaces:
+            matchLabels: { kubernetes.io/metadata.name: p02-06-client }
+---
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: deny-lab-to-web
+spec:
+  tier: Admin
+  priority: 20
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: deny-every-lab-namespace
+      action: Deny
+      from:
+        - namespaces:
+            matchLabels: { lab: p02-06-admin }
+EOF
+kubectl get clusternetworkpolicy
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+clusternetworkpolicy.policy.networking.k8s.io/pass-client-to-web created
+clusternetworkpolicy.policy.networking.k8s.io/deny-lab-to-web created
+NAME                 TIER    PRIORITY   AGE
+deny-lab-to-web      Admin   20         0s
+pass-client-to-web   Admin   10         0s
+# ...
+HTTP 200
+# ...
+HTTP 000
+command terminated with exit code 28
+```
+
+The client gets through. The Pass at 10 skipped the Deny at 20, and the
+NetworkPolicy allowed the flow. The other namespace matched the Deny at 20.
+Next, the namespace owner removes the allow. The policy keeps selecting `web`
+for ingress, with an empty rule list.
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lab-clients
+  namespace: p02-06-web
+spec:
+  podSelector:
+    matchLabels: { app: web }
+  policyTypes: ["Ingress"]
+  ingress: []
+EOF
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/allow-lab-clients configured
+# ...
+HTTP 000
+command terminated with exit code 28
+```
+
+The Pass did not allow the client. It handed the decision to the next layer,
+the NetworkPolicy, and that layer allowed nobody.
+
+#### 6d. A Baseline default-deny that a NetworkPolicy can override
+
+Remove the 6c rules and the NetworkPolicy. Then add a Baseline Deny for the lab
+namespaces. The Baseline tier runs after the NetworkPolicy.
+
+```sh
+kubectl delete clusternetworkpolicy pass-client-to-web deny-lab-to-web
+kubectl delete networkpolicy allow-lab-clients -n p02-06-web
+kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: baseline-deny-lab-ingress
+spec:
+  tier: Baseline
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { lab: p02-06-admin }
+  ingress:
+    - name: deny-lab-namespaces
+      action: Deny
+      from:
+        - namespaces:
+            matchLabels: { lab: p02-06-admin }
+EOF
+kubectl get clusternetworkpolicy
+kubectl get networkpolicy -n p02-06-web
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+clusternetworkpolicy.policy.networking.k8s.io "pass-client-to-web" deleted
+clusternetworkpolicy.policy.networking.k8s.io "deny-lab-to-web" deleted
+networkpolicy.networking.k8s.io "allow-lab-clients" deleted from p02-06-web namespace
+# ...
+clusternetworkpolicy.policy.networking.k8s.io/baseline-deny-lab-ingress created
+NAME                        TIER       PRIORITY   AGE
+baseline-deny-lab-ingress   Baseline   10         0s
+No resources found in p02-06-web namespace.
+# ...
+HTTP 000
+command terminated with exit code 28
+```
+
+With no NetworkPolicy, the Baseline Deny drops the client. Now a NetworkPolicy
+allows the client namespace to reach web.
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-client-to-web
+  namespace: p02-06-web
+spec:
+  podSelector:
+    matchLabels: { app: web }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: p02-06-client }
+      ports:
+        - { protocol: TCP, port: 8080 }
+EOF
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://legacy.p02-06-web.svc:8080/
+kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/allow-client-to-web created
+# ...
+HTTP 200
+# ...
+HTTP 000
+command terminated with exit code 28
+# ...
+HTTP 000
+command terminated with exit code 28
+```
+
+The NetworkPolicy overrides the Baseline Deny for client to web. Nothing
+selects `legacy`, so the Baseline Deny still drops the client to legacy. The
+other namespace is still dropped: the NetworkPolicy selects web and allows only
+the client namespace.
+
+#### 6e. An Admin Accept ends the evaluation, with a limit on this cluster
+
+Add an Admin Accept for the lab namespaces, on the web namespace. The Baseline
+Deny and the NetworkPolicy from 6d are still in place.
+
+```sh
+kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: accept-lab-to-web
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: accept-lab-namespaces
+      action: Accept
+      from:
+        - namespaces:
+            matchLabels: { lab: p02-06-admin }
+EOF
+kubectl get clusternetworkpolicy
+kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://legacy.p02-06-web.svc:8080/
+kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+clusternetworkpolicy.policy.networking.k8s.io/accept-lab-to-web created
+NAME                        TIER       PRIORITY   AGE
+accept-lab-to-web           Admin      10         0s
+baseline-deny-lab-ingress   Baseline   10         38s
+# ...
+HTTP 200
+# ...
+HTTP 000
+command terminated with exit code 28
+```
+
+The Accept lets the client reach `legacy` past the Baseline Deny. The other
+namespace is still dropped. The NetworkPolicy `allow-client-to-web` is still in
+place, and it does not allow the other namespace.
+
+This is a limit of this cluster, not of the API. The API says an Accept ends
+evaluation, so the second request should have passed. The likely reason is
+that kindnet is a second enforcer, and it knows nothing of the cluster-scoped
+API. kindnet logs no verdicts, so the lab cannot show which enforcer dropped
+the request. Do not read this request as the API's behavior.
+
+The control is the next request. Delete the NetworkPolicy, and the same Accept
+lets the request through.
+
+```sh
+kubectl delete networkpolicy allow-client-to-web -n p02-06-web
+kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io "allow-client-to-web" deleted from p02-06-web namespace
+# ...
+HTTP 200
+```
+
+A cluster where one agent enforces every tier is the better place to test an
+Accept. The lab did not run one (see [Cited, not run](#cited-not-run)).
+
+#### 6f. The order, as the requests showed it
+
+The script writes one row for each recorded request. The columns are the
+request, the layer that the policy's design says decides, and the result. The
+script checked each result. The `decided by` column is the lab author's
+expectation, not a field that the agent prints. If you run the steps by hand,
+`$work/table` does not exist, because the script writes it.
+
+```sh
+awk -F'|' 'BEGIN { printf "%-56s %-13s %s\n", "request", "decided by", "result" } { printf "%-56s %-13s %s\n", $1, $2, $3 }' "$work/table"
+```
+
+<!-- gate: output -->
+```text
+request                                                  decided by    result
+6b client to web: NetworkPolicy allows, no CNP           NetworkPolicy allowed
+6b other to web: NetworkPolicy allows, no CNP            NetworkPolicy allowed
+6b client to web: NetworkPolicy allows, Admin Deny       Admin tier    denied
+6b other to web: NetworkPolicy allows, Deny names client NetworkPolicy allowed
+6b client to web: Admin Deny deleted                     NetworkPolicy allowed
+6c client to web: Pass at 10, Deny at 20, NP allows      NetworkPolicy allowed
+6c other to web: Deny at 20, NP allows                   Admin tier    denied
+6c client to web: Pass at 10, NP now allows nobody       NetworkPolicy denied
+6d client to web: no NP, Baseline Deny                   Baseline tier denied
+6d client to web: NP allows, Baseline Deny               NetworkPolicy allowed
+6d client to legacy: no NP selects it, Baseline Deny     Baseline tier denied
+6d other to web: NP selects web, allows only client      NetworkPolicy denied
+6e client to legacy: Admin Accept, Baseline Deny         Admin tier    allowed
+6e other to web: Admin Accept, NP drops it               NetworkPolicy denied
+6e other to web: Admin Accept, NP deleted                Admin tier    allowed
+```
+
+Read down the table. An Admin Deny beat a NetworkPolicy allow (6b). An Admin
+Pass gave the decision to the NetworkPolicy (6c). A NetworkPolicy allow beat a
+Baseline Deny, and the Baseline Deny filled the gap where no NetworkPolicy
+selected the Pod (6d). An Admin Accept beat a Baseline Deny (6e). The order
+that these rows follow is in the [precedence
+table](#cluster-policy-above-and-below-the-namespace) in the next section. The
+row `6e other to web: Admin Accept, NP drops it` departs from that order, for
+the reason given in 6e.
+
+#### 6g. The logs
+
+The agent writes a line for each verdict. The line has the verdict, `srcPod`,
+`dstPod`, `direction` and `evaluator` fields. By default it logs denies only
+(`--log-verdicts deny`). The `sed` in this command removes the text before
+`srcPod`. The `awk` keeps the last deny for each evaluator.
+
+```sh
+kubectl -n kube-system logs daemonset/kube-network-policies | grep 'verdict="deny"' | sed 's/.*srcPod=/srcPod=/' | awk '{ last[$NF] = $0 } END { for (e in last) print last[e] }' | sort
+```
+
+<!-- gate: output -->
+```text
+srcPod="p02-06-client/client" dstPod="p02-06-web/legacy" direction="ingress" evaluator="ClusterNetworkPolicyBaseline"
+srcPod="p02-06-other/client" dstPod="p02-06-web/web" direction="ingress" evaluator="ClusterNetworkPolicyAdmin"
+```
+
+The output has two lines because the pipeline keeps only the last deny for each
+evaluator: the Admin tier (6c, other to web) and the Baseline tier (6d, client
+to legacy). The 6e drop has no line here. kindnet logs no verdicts, and the
+lab cannot show which enforcer made that drop. This is the logging gap named
+under "What NetworkPolicy cannot do", seen on a cluster.
+
+#### 6h. Clean up
+
+```sh
+kubectl delete clusternetworkpolicy --all --wait=true
+kubectl delete namespace p02-06-web p02-06-client p02-06-other --wait=true
+```
+
+<!-- gate: output -->
+```text
+clusternetworkpolicy.policy.networking.k8s.io "accept-lab-to-web" deleted
+clusternetworkpolicy.policy.networking.k8s.io "baseline-deny-lab-ingress" deleted
+namespace "p02-06-web" deleted
+namespace "p02-06-client" deleted
+namespace "p02-06-other" deleted
+```
+
+Remove the agent and the CRD, in that order, and check that nothing is left:
+
+```sh
+kubectl delete -f "$work/install-cnp.yaml" --wait=true
+kubectl delete -f "$work/cnp-crd.yaml" --wait=true
+```
+
+<!-- gate: output -->
+```text
+clusterrole.rbac.authorization.k8s.io "kube-network-policies" deleted
+clusterrolebinding.rbac.authorization.k8s.io "kube-network-policies" deleted
+serviceaccount "kube-network-policies" deleted from kube-system namespace
+daemonset.apps "kube-network-policies" deleted from kube-system namespace
+customresourcedefinition.apiextensions.k8s.io "clusternetworkpolicies.policy.networking.k8s.io" deleted
+```
+
+```sh
+kubectl get namespace -o name | grep p02-06 || echo 'no p02-06 namespaces'
+kubectl get crd -o name | grep policy.networking.k8s.io || echo 'no policy.networking.k8s.io CRDs'
+```
+
+<!-- gate: output -->
+```text
+no p02-06 namespaces
+# ...
+no policy.networking.k8s.io CRDs
+```
+
 ## How it works under the hood
 
 ### The default-allow problem and the switch
@@ -637,7 +1451,7 @@ makes it all work:
 
 So **`podSelector: {}` + `policyTypes:[Ingress,Egress]` with no rules** = the
 **default-deny baseline** for the whole namespace. Every other policy then
-*adds* allowed flows on top. There is **no deny rule type**: the model is
+*adds* allowed flows on top. There is **no deny rule type** in NetworkPolicy: the model is
 strictly "deny by selection, allow by addition" (a whitelist).
 
 ### Selectors: pod / namespace / ipBlock
@@ -739,10 +1553,116 @@ only. The upstream docs list what it does not do, and the list includes:
   `hostNetwork` Pods undefined. The most common implementation treats their
   traffic as node traffic, which is allowed.
 - **Explicit deny (upstream).** Policies only add allows over a deny baseline.
-  You cannot write "deny this peer" over an allow.
+  You cannot write "deny this peer" over an allow. NetworkPolicy alone cannot
+  do it, and the cluster-scoped API in the next subsection adds Deny.
 - **Logging of blocked connections (upstream).** A dropped packet leaves no
   trace in the NetworkPolicy API. Use the CNI's own logs or flow tooling for
   that.
+
+### Cluster policy above and below the namespace
+
+A NetworkPolicy lives in one namespace and has no deny action, so a cluster
+admin cannot use it to drop a flow in every namespace. ClusterNetworkPolicy
+(CNP) adds a cluster-scoped layer: an Admin tier that runs before
+NetworkPolicy, and a Baseline tier that runs after it. Steps 6a to 6h run it.
+
+The API is alpha and out of tree. The CRDs come from the
+kubernetes-sigs/network-policy-api project, and the cluster admin installs
+them. Alpha resources can be removed or changed in incompatible ways
+([upstream versioning rules](https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/v0.2.1/site-src/versioning.md)).
+The state on 2026-12-12, from the project's
+[releases](https://github.com/kubernetes-sigs/network-policy-api/releases):
+
+| Resource | Status | Since |
+|---|---|---|
+| `AdminNetworkPolicy` and `BaselineAdminNetworkPolicy`, `v1alpha1` | no longer actively developed (upstream) | v0.1.0, 2023-05-23 |
+| `ClusterNetworkPolicy`, `v1alpha2` | one resource; the `tier` field (Admin or Baseline) replaces the two kinds | v0.2.0, 2026-04-21 |
+| `ClusterNetworkPolicy`, `v1beta1` | storage version; `v1alpha2` is still served | v0.3.0, 2026-11-06 |
+| Lab pin: `v1alpha2`, bundle v0.2.1, experimental channel | a patch release of `v1alpha2` | v0.2.1, 2026-10-30 |
+| Lab pin: kube-network-policies v1.1.3, flavor `npa-v1alpha2` | its `go.mod` builds against v0.2.1 | v1.1.3, 2026-11-02 |
+
+The `cnp` short name was removed in v0.3.1 (2026-11-19), so the lab uses the
+full name, `clusternetworkpolicy`. The lab does not run `v1beta1`. The agent's
+main branch builds against v0.3.1, but kube-network-policies has no release
+that does as of 2026-12-11.
+
+The agent is kube-network-policies, the project whose engine kindnet already
+runs for NetworkPolicy. Its `npa-v1alpha2` flavor adds the CNP tiers. The
+implementations page lists it for ClusterNetworkPolicy, with a conformance
+report for an earlier build, v1.1.1-12-g9984dcd, against bundle v0.2.0: 22
+standard tests passed and 0 failed
+([report](https://github.com/kubernetes-sigs/network-policy-api/blob/main/conformance/reports/v0.2.0/kube-network-policies.yaml)).
+The lab did not run that suite. It ran the requests of steps 6b to 6e.
+
+A packet is checked in this order (upstream API overview):
+
+| Order | Layer | Who writes it | Deny | Allow | Pass | Can a namespace owner override it |
+|---|---|---|---|---|---|---|
+| 1 | CNP, tier Admin (lowest `priority` first) | cluster admin | drops; nothing after it runs | Accept: allows; nothing after it runs | skips the rest of the Admin tier | no |
+| 2 | NetworkPolicy | namespace owner | no deny action; unmatched traffic to a selected Pod is dropped | an allow rule matches | not applicable | not applicable: it is the owner's layer |
+| 3 | CNP, tier Baseline | cluster admin | drops, if no NetworkPolicy allowed the flow | Accept: allows; nothing after it runs | skips the rest of the Baseline tier | yes, with a NetworkPolicy allow |
+| 4 | cluster default | not applicable | not applicable | allow | not applicable | not applicable |
+
+The actions work like this:
+
+- **Accept** allows the flow and ends evaluation. No later CNP rule or
+  NetworkPolicy runs. Step 6e shows what that means on a cluster with a second
+  enforcer.
+- **Deny** drops the flow and ends evaluation.
+- **Pass** skips the rest of the current tier. It does not allow anything.
+  At the Admin tier, the NetworkPolicy decides next.
+
+Inside a tier, each rule has a priority from 0 to 1000. A lower value wins.
+Two rules with the same priority have no defined order, so give each rule its
+own value.
+
+A CNP has no implicit isolation. A CNP that selects a Pod does not make that
+Pod default-deny, unlike a NetworkPolicy. Traffic from a Pod to its own IP is
+never subject to CNP.
+
+**Who may write one.** The resource is cluster scoped, so only a role bound
+at cluster level can create one. Give that role to the platform team. An
+Admin Deny or Accept overrides every namespace owner's policy.
+
+**The agent.** Enforcement comes from a privileged, host-network DaemonSet
+with `NET_ADMIN` in `kube-system`. The guide's kind config exempts
+`kube-system` from Pod Security
+([00.07](../00-foundations/07-local-cluster-setup.md)). The agent's
+`--fail-open` flag defaults to true, so if the agent stops, traffic is
+allowed. Check that its rollout finished before you rely on a CNP, and prove
+a CNP with a denied request, as step 6b does.
+
+### Cited, not run
+
+The lab did not run the items below. Each one names the source the chapter
+relies on instead.
+
+- **Names instead of IPs.** A CNP egress rule can name a domain with a
+  `domainNames` peer. kube-network-policies matches it from a DNS cache that
+  is fed by the DNS answers it sees (upstream
+  [concept page](https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/v1.1.3/site/content/docs/concepts/admin-network-policy.md)).
+  Cilium's equivalent is `toFQDNs` with `matchName` or `matchPattern`, plus a
+  DNS rule so that Cilium sees the lookups
+  ([Cilium DNS docs](https://docs.cilium.io/en/stable/security/dns/)).
+  Calico's domain rules are in Calico Enterprise and Calico Cloud, for egress
+  allow rules only
+  ([Tigera docs](https://docs.tigera.io/security/domain-based-policy)).
+  Calico Open Source 3.33 has no `domains` field in its NetworkPolicy resource
+  (checked 2026-12-12). No egress or domain rule ran in the lab.
+- **An Admin Accept on a cluster where one agent enforces every tier.** The
+  implementations page lists Calico (standard support in v3.32) and Kube-OVN
+  (experimental) for ClusterNetworkPolicy
+  ([implementations](https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/v0.2.1/site-src/implementations.md)).
+  The lab ran neither, so step 6e could not show an Accept lifting a
+  NetworkPolicy drop.
+- **`v1beta1` and the `v1alpha1` kinds.** The lab ran `v1alpha2` only. It
+  did not run `AdminNetworkPolicy`, `BaselineAdminNetworkPolicy` or
+  `v1beta1`, and it did not test the Pass action at the Baseline tier.
+  The sources are the
+  [v0.2.0](https://github.com/kubernetes-sigs/network-policy-api/releases/tag/v0.2.0)
+  and
+  [v0.3.0](https://github.com/kubernetes-sigs/network-policy-api/releases/tag/v0.3.0)
+  release notes.
 
 ## Quick Reference
 
@@ -793,6 +1713,21 @@ Checklist:
 - [ ] External egress via a tight `ipBlock` with an `except` for the metadata
       address, never blanket `0.0.0.0/0`
 
+Cluster-scoped policy (alpha, out of tree; needs the CRD and an agent):
+
+```sh
+kubectl get clusternetworkpolicy                 # TIER and PRIORITY columns
+kubectl get crd clusternetworkpolicies.policy.networking.k8s.io -o jsonpath='bundle {.metadata.annotations.policy\.networking\.k8s\.io/bundle-version}, channel {.metadata.annotations.policy\.networking\.k8s\.io/channel}{"\n"}{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
+kubectl -n kube-system logs daemonset/kube-network-policies   # the agent's verdicts
+```
+
+Tier order: Admin, then NetworkPolicy, then Baseline, then the default allow.
+Accept allows and ends evaluation. Deny drops and ends evaluation. Pass skips
+the rest of the current tier and does not allow. A drop from a CNP and a drop
+from a NetworkPolicy both time out, so both show exit 28. The agent's log
+names the evaluator for each deny it logs, and a drop by kindnet leaves no
+line.
+
 ## Test your understanding
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
@@ -832,6 +1767,49 @@ Checklist:
 
    </details>
 
+6. **A namespace owner's NetworkPolicy allows a flow, and the flow is still dropped. Name two places to look.**
+   <details><summary>Show answer</summary>
+
+   First, an Admin-tier ClusterNetworkPolicy with a Deny for that flow. List
+   them with `kubectl get clusternetworkpolicy`. Step 6b shows this: the
+   NetworkPolicy allowed the client, and the Admin Deny dropped it. Deleting
+   the CNP restored the flow, and the NetworkPolicy never changed. Second, the
+   other end of the connection. If the source is under a default-deny egress,
+   it needs its own egress allow (see "Direction-scoped (both-ends)" above).
+   The agent's log (6g) names the evaluator for the denies it logs, which
+   separates a CNP drop from the rest.
+
+   </details>
+
+7. **What is the difference between an Admin Pass and an Admin Accept?**
+   <details><summary>Show answer</summary>
+
+   A Pass (6c) skips the rest of the Admin tier and hands the decision to the
+   NetworkPolicy, which can still drop the flow. In 6c the NetworkPolicy
+   allowed nobody, and the Pass did not let the client through. An Accept (6e)
+   allows the flow and ends evaluation before the NetworkPolicy. On the lab
+   cluster, the Accept let a flow past a Baseline Deny but did not lift a
+   NetworkPolicy drop. kindnet, a second enforcer that knows nothing of the
+   API, probably made that drop, and the lab cannot show which enforcer did.
+   Deleting the NetworkPolicy let the same Accept through.
+
+   </details>
+
+8. **Your cluster's CNI enforces NetworkPolicy, but a ClusterNetworkPolicy you wrote seems to do nothing. How do you find out whether it is enforced?**
+   <details><summary>Show answer</summary>
+
+   Like a NetworkPolicy (see "Enforcement is the CNI's job" above), the API
+   server only stores a ClusterNetworkPolicy, so the object can exist and do
+   nothing. Check that the CRD is served with the bundle and version that you
+   expect, with the jsonpath in the Quick Reference. Then check that the agent
+   runs and that its rollout finished. Last, test with a request that the CNP
+   should drop, from a labelled probe, as in 6b. The request should time out
+   with exit 28, and the agent's log should name the Admin or Baseline
+   evaluator. If the request that the Deny names still gets through, the CNP
+   is not being enforced.
+
+   </details>
+
 ## Further reading
 
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.24: _Network Segmentation_**:
@@ -849,3 +1827,18 @@ Checklist:
   <https://kindnet.sigs.k8s.io/docs/user/network-policies/>
 - kube-network-policies, the engine kindnet runs:
   <https://github.com/kubernetes-sigs/kube-network-policies>
+- **Network Policy API, the project site and its API overview:**
+  <https://network-policy-api.sigs.k8s.io/> and
+  <https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/v0.2.1/site-src/api-overview.md>
+- **Releases:**
+  <https://github.com/kubernetes-sigs/network-policy-api/releases>, and the
+  v0.2.0 release note for ANP and BANP becoming ClusterNetworkPolicy:
+  <https://github.com/kubernetes-sigs/network-policy-api/releases/tag/v0.2.0>
+- **Implementations of ClusterNetworkPolicy:**
+  <https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/v0.2.1/site-src/implementations.md>
+- **kube-network-policies, the admin-network-policy concept page:**
+  <https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/v1.1.3/site/content/docs/concepts/admin-network-policy.md>
+- **Cilium, DNS and FQDN policies:**
+  <https://docs.cilium.io/en/stable/security/dns/>
+- **Calico, domain-based policy (Enterprise and Cloud):**
+  <https://docs.tigera.io/security/domain-based-policy>
