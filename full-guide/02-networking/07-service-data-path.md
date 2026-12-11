@@ -19,7 +19,9 @@ MTU note), [00.05 Node components](../00-foundations/05-node-components.md)
 [00.07 Local cluster setup](../00-foundations/07-local-cluster-setup.md) (the
 kind cluster and its restricted default). The baseline that every workload
 carries is in [01.01 Pods](../01-core-workloads/01-pods.md). No new tool is
-needed beyond Docker, kind, kubectl and Helm.
+needed beyond Docker, kind, kubectl and Helm, but part B needs a Linux host
+with `bpftool` installed and root through `sudo -n` (no password prompt). The
+script stops before it makes a cluster if either is missing.
 
 **You'll know after this:**
 
@@ -208,9 +210,9 @@ sequenceDiagram
   KP->>F: UDP entries for a removed endpoint are deleted
 ```
 
-The UDP cleanup is kube-proxy's behavior when an endpoint is removed or
-replaced, from [PR 106163][pr-106163], which was merged in 2021. Other flows
-age out on their own timeouts.
+kube-proxy deletes the UDP entries of an endpoint that is removed or
+replaced. [PR 106163][pr-106163], merged in 2021, made that detection consider
+endpoint readiness. Other flows age out on their own timeouts.
 
 ## Hands-on: the Service data path on three clusters
 
@@ -229,9 +231,13 @@ file. A step with a letter, such as 6a, is a part of the step before it.
   recording": GitHub Actions run 48888202256 on Ubuntu 26.04.1 LTS, kernel
   7.0.0-1020-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The lab
   host, a small Linux machine, was running two other labs, so the harness
-  sent this one to a runner. The script has never run on the lab host, so this
-  chapter makes no claim about how it behaves on a smaller machine. It ran
-  about 7 minutes. Run 6 is the recording, and five runs came before it.
+  sent this one to a runner. It ran about 7 minutes. Run 6 is the recording,
+  and five runs came before it. After the review fixes to the script (a
+  pre-flight check, the kind pin and a safer cleanup), it also ran once to the
+  end on the lab host, with the same steps, the same eight Cilium programs in
+  step 23 and zeros in step 24. Its Pod names, addresses and timings differ
+  from run 6, so every quoted block stays from run 6, and this chapter still
+  makes no claim about how the lab behaves on a smaller machine.
 - **Script and transcript.**
   [`labs/02-07.sh`](../examples/security-lab/labs/02-07.sh) runs every step
   below. Its recorded output is
@@ -241,15 +247,19 @@ file. A step with a letter, such as 6a, is a part of the step before it.
   [kind v0.33.0 release notes][kind-release]); kubectl v1.37.2; Helm v3.22.1;
   Cilium chart 1.20.5; agnhost 2.56 at `sha256:352a0503...`; netshoot v0.16 at
   `sha256:b09d9b21...`. The script downloads each tool at a pinned release and
-  checks it against a published SHA-256, as step 1 shows.
+  checks it against a published SHA-256, as step 1 shows. A kind that the
+  host already has is used only if `kind version` reports v0.33.0. Otherwise
+  the downloaded, verified one runs.
 - **The clusters are the script's own.** The header's "kind cluster of 0
   nodes" describes the workflow's idle cluster. Every step ran on `p02-07-i`
   (one control plane and one worker, kube-proxy in iptables mode), then
   `p02-07-n` (the same, in nftables mode) and then `p02-07-c` (one node, no
-  kube-proxy, Cilium), each deleted before the next. The script refuses a
-  cluster name that already exists, and checks that the kubectl context starts
-  with `kind-`. It uses a kubeadm patch that gives etcd `unsafe-no-fsync`,
-  because the clusters are disposable and the host disk is slow, and it keeps
+  kube-proxy, Cilium), each deleted before the next. Before it makes
+  anything, the script refuses to run if a cluster named `p02-07-i`,
+  `p02-07-n` or `p02-07-c` already exists. It checks that the kubectl context
+  starts with `kind-`, and on exit it deletes only the clusters it created. It
+  uses a kubeadm patch that gives etcd `unsafe-no-fsync`, because the clusters
+  are disposable and the host disk is slow, and it keeps
   the restricted-default PodSecurity configuration of
   [00.07](../00-foundations/07-local-cluster-setup.md).
 - **Run it only against a machine you own.** A kind node is a container on the
@@ -688,6 +698,7 @@ spec:
   selector: {app: web}
   internalTrafficPolicy: Local
   ports:
+    - {name: http, port: 80, targetPort: http}
 ```
 
 The last block is the policy. `default-deny-ingress` selects every Pod and
@@ -1000,8 +1011,12 @@ nftables mode does not do this by default, and step 16a shows the difference.
 Its NodePorts answer on the node's primary addresses, which is the
 `--nodeport-addresses primary` default. A NodePort on localhost needs the
 alpha feature gate `KubeProxyNFTablesLocalhostNodePorts`, which since
-Kubernetes 1.37 is off by default. The [migration
-section][virtual-ips-migrating] of the virtual IPs page has the details.
+Kubernetes 1.37 is off by default, and `--nodeport-addresses` set to
+`primary,localhost` instead of the default `primary`. The [migration
+section][virtual-ips-migrating] of the virtual IPs page has the details, and
+names the metric `iptables_localhost_nodeports_accepted_packets_total` as the
+way to check whether anything depends on localhost NodePorts: a value above 0
+means some client has connected through the loopback address.
 
 ### Step 6: EndpointSlices, their conditions, and what kube-proxy programs
 
@@ -1326,7 +1341,7 @@ The `web-lb` Service is a LoadBalancer with a `healthCheckNodePort` of 30082.
 kube-proxy answers on that port with 200 only when the node has a local
 endpoint for the Service, and a load balancer that probes the port sends
 traffic only to nodes that answer 200. The
-[virtual IP health check section][lb-health-check] describes the check. This
+[external traffic policy section][lb-health-check] describes the check. This
 lab has no load balancer, so it makes the request by hand. The worker has three
 local endpoints and answers 200. The control plane has none and answers 503,
 so a load balancer would stop sending it traffic.
@@ -1420,9 +1435,10 @@ tcp      6 119 TIME_WAIT src=10.244.0.5 dst=10.96.209.246 sport=58782 dport=80 s
 
 The entry has two tuples, one for each direction. The left tuple is the
 original direction: the probe Pod, `10.244.0.5`, calls the ClusterIP,
-`10.96.209.246`, on port 80. The right tuple is the reply the client expects.
-It comes from the backend Pod, `10.244.1.8`, on port 8080, which is the
-address the kernel rewrote. The state is `TIME_WAIT`, because the connection
+`10.96.209.246`, on port 80. The right tuple is the reply as the backend sends
+it: from the backend Pod, `10.244.1.8`, on port 8080, which is the address the
+kernel rewrote. Conntrack rewrites that source back to the ClusterIP before
+the client sees the reply. The state is `TIME_WAIT`, because the connection
 has closed and the kernel keeps the entry for a while. `[ASSURED]` means the
 kernel has seen traffic in both directions.
 
@@ -1483,11 +1499,11 @@ The old entry was gone at the next check, and its timer still had time left:
 the check before the wait showed 20 seconds. The default UDP timeout in the
 kernel is 30 seconds (see the sysctl page), so the entry did not wait for its
 timer to run out. The deletion comes from kube-proxy. It removes UDP conntrack
-entries when an endpoint is removed or replaced, which is the change in [PR
-106163][pr-106163], merged on 2021-11-08. Without it, datagrams from that
-source port would keep going to an address with no Pod behind it until the
-timer ran out. The next datagram from port 40000 reached the other Pod,
-`web-55758f8598-s8v4c`, and a new entry was made for it.
+entries when an endpoint is removed or replaced, and [PR 106163][pr-106163],
+merged on 2021-11-08, made that detection consider endpoint readiness. Without
+it, datagrams from that source port would keep going to an address with no Pod
+behind it until the timer ran out. The next datagram from port 40000 reached
+the other Pod, `web-55758f8598-s8v4c`, and a new entry was made for it.
 
 #### Reading the table, not filling it
 
@@ -1649,7 +1665,7 @@ the peer on the node: veth1ce13955
 
 The Pod's `eth0` has index 2, and its `iflink` is 6. The node-side end of
 that pair is the interface whose index is 6, which the run names
-`veth1ce13955`. Both ends of the pair report MTU 1500 at this point.
+`veth1ce13955`. The Pod's `eth0` reports MTU 1500 at this point.
 
 #### Step 9c: one request to a ClusterIP, seen inside the Pod
 
@@ -2290,7 +2306,11 @@ Exit status 7 is curl's code for a failed connection, so nothing listens on
 127.0.0.1:30080. nftables mode answers NodePorts only on the node's primary
 addresses by default (`--nodeport-addresses primary`). NodePorts on localhost
 need the alpha feature gate `KubeProxyNFTablesLocalhostNodePorts`, added in
-1.37 and off by default. In iptables mode the same request answered (step 5).
+1.37 and off by default, and `--nodeport-addresses` set to
+`primary,localhost`. The gate alone is not enough. Upstream names the metric
+`iptables_localhost_nodeports_accepted_packets_total` as the check for a
+dependency on localhost NodePorts. In iptables mode the same request answered
+(step 5).
 
 The script reads the memory of this cluster's nodes and the host's memory
 pressure before it deletes it. These are the figures in the lab header, from
@@ -2330,8 +2350,8 @@ Deleted nodes: ["p02-07-n-worker" "p02-07-n-control-plane"]
 
 #### The two modes compared
 
-Here is what changes between the two modes. Where the sources cited here do not
-say what iptables mode does, the cell says so.
+Here is what changes between the two modes. The three NodePort and conntrack
+rows restate the migration notes. The last row is what the lab measured.
 
 | Topic | iptables mode | nftables mode |
 |---|---|---|
@@ -2340,10 +2360,10 @@ say what iptables mode does, the cell says so.
 | Backend choice | Random by default | Random by default |
 | Rule lookup | Rules are scanned in order, O(n) | Near-constant lookup ([2025 blog][nftables-blog]) |
 | Sync cost | Tuned with `iptables.minSyncPeriod` and `syncPeriod` | Handles changes faster. The gap shows at tens of thousands of Services. |
-| NodePort addresses | Not stated in these sources | Primary addresses by default |
-| Firewall-compatibility accept rules | Not stated in these sources | None added for NodePorts |
-| Conntrack reset-bug workaround (kernel before 6.1) | Not stated in these sources | None installed. Watch `iptables_ct_state_invalid_dropped_packets_total`, and use `--conntrack-tcp-be-liberal` if needed. |
-| Lab, this run | 0 `KUBE-SVC` chains | 193 lines in one `ip kube-proxy` table |
+| NodePort addresses | All local IP addresses by default | Primary addresses by default |
+| Firewall-compatibility accept rules | Adds rules that accept inbound traffic on each NodePort | None added for NodePorts |
+| Conntrack reset-bug workaround (kernel before 6.1) | Installs the workaround | None installed. Watch `iptables_ct_state_invalid_dropped_packets_total`, and use `--conntrack-tcp-be-liberal` if needed. |
+| Lab, this run | `KUBE-SVC` chains, one per Service (step 4) | 0 `KUBE-SVC` chains in `iptables-save`, 193 lines in one `ip kube-proxy` table |
 
 The table cites the [migration notes][virtual-ips-migrating] and the [nftables
 blog post][nftables-blog].
@@ -2744,6 +2764,10 @@ live in the host kernel, and nodes share that kernel. So the check counts them
 on the host before the cluster exists (step 18), while it runs (step 23), and
 after the cluster is deleted (step 24). The `bpftool` commands need root, so
 they use `sudo -n`, which fails without a prompt when root is not available.
+Each count hides that failure: with `2>/dev/null | grep -c`, a missing
+`bpftool` or a `sudo` that wants a password prints 0, the same as a clean
+host. So the script checks `sudo -n bpftool cgroup tree` before it makes any
+cluster, and stops with exit status 2 if it fails.
 
 #### Step 18: before the cluster
 
@@ -2784,6 +2808,9 @@ These are the socket hooks for `connect4` and `connect6`, `getpeername4` and
 `getpeername6`, `post_bind4` and `post_bind6`, `sock_release`, and `sendmsg4`.
 `$CID` is the node container's ID, which the cgroup path `docker-<id>.scope`
 carries. The [bpftool cgroup page][bpftool-cgroup] documents the tree output.
+The zeros in step 24 mean something only because step 23 printed the eight
+programs: the same command, run the same way, saw them while the cluster
+existed.
 
 #### Step 24: delete the cluster, then check again
 
@@ -2854,8 +2881,9 @@ chapter relies on.
   post][ipvs-post] and the [proxy-mode-ipvs section][virtual-ips-ipvs].
   Neither mentions `ipvsadm` output, so none is shown.
 - **A NodePort on localhost in nftables mode.** Step 16a shows that it is
-  refused by default. The alpha gate `KubeProxyNFTablesLocalhostNodePorts`
-  that turns it on was not run. Source: the
+  refused by default. Turning it on takes the alpha gate
+  `KubeProxyNFTablesLocalhostNodePorts` and `--nodeport-addresses` set to
+  `primary,localhost`. Neither was run. Source: the
   [migration section][virtual-ips-migrating].
 - **Terminating endpoints on a node that has only terminating endpoints.** The
   `ProxyTerminatingEndpoints` behaviour, stable since 1.28, was not run. The
@@ -2875,9 +2903,9 @@ chapter relies on.
   [kube-proxy-free page][cilium-kpr].
 - **A real load-balancer controller and a cloud load balancer's health
   checks.** The lab wrote the status of `web-lb` by hand, with the
-  documentation address 192.0.2.10. Source: the [health check
-  section][lb-health-check] of the virtual IPs page. The cloud side is in
-  [14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md).
+  documentation address 192.0.2.10. Source: the [external traffic
+  policy section][lb-health-check] of the virtual IPs page. The cloud side is
+  in [14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md).
 - **Cilium outside its tested Kubernetes versions.** The lab ran Cilium 1.20.5
   on Kubernetes 1.37.0, which is an observation and not support. Source: the
   [compatibility page][cilium-compat].
@@ -2925,7 +2953,7 @@ The health endpoints are on a different port. The proxy's own health check is
 on port 10256 by default, and `/livez` is the recommended liveness path. A
 Local Service also gets its own `healthCheckNodePort`, which a load balancer
 probes to learn whether this node has a local endpoint (step 7a). See the
-[load balancer health checking section][lb-health-check].
+[external traffic policy section][lb-health-check].
 
 ### One rewrite per flow
 
@@ -3014,7 +3042,8 @@ Three things change with the mode:
 - NodePorts answer only on the node's primary addresses by default. Any client
   that reached a NodePort on another address must change.
 - kube-proxy adds no firewall-compatibility accept rules for NodePorts.
-- A NodePort on localhost needs the alpha feature gate, covered in
+- A NodePort on localhost needs the alpha feature gate and
+  `--nodeport-addresses` set to `primary,localhost`, covered in
   [Cited, not run](#cited-not-run).
 
 The [kube-proxy configuration reference][kube-proxy-config] lists the fields.
@@ -3318,8 +3347,8 @@ Five checks, in order, before you blame the data path:
    ```
 
    The DF sweep uses `ping -M do` at several sizes. The payloads 1472, 1400
-   and 1373 got no reply, and 1372 did. The 1372 line is left out here, because
-   it names a node address.
+   and 1373 got no reply, and 1372 did. The 1372 line is left out here only to
+   keep the answer short. Step 10c shows it in full.
 
    ```bash
    for s in 1472 1400 1372 1373; do printf 'payload %s: ' $s; kubectl -n p02-07-app exec deploy/probe-wk -- ping -M do -c 1 -W 2 -s $s $CPIP 2>&1 | grep -E 'received|bytes from' | tr '\n' ' '; echo; done
@@ -3353,12 +3382,13 @@ Five checks, in order, before you blame the data path:
    and the debug profile the lab tried adds network privileges, so the API
    refuses the container. The refusal is the control working, not a bug.
 
-The least-privilege path runs the capture beside the Pod, in the same network
-namespace, from the node. The lab did this with a capture container that drops
-ALL and adds back only what tcpdump needs. It added `NET_RAW` with `SETUID`
-and `SETGID`, so the capture never runs with a broad profile. If the team
-needs a capture Pod in a namespace, record that namespace as an exception with
-a reason and an expiry, as [05.02][ch-05-02-exceptions] describes.
+   The least-privilege path runs the capture beside the Pod, in the same
+   network namespace, from the node. The lab did this with a capture container
+   that drops ALL and adds back only what tcpdump needs. It added `NET_RAW`
+   with `SETUID` and `SETGID`, so the capture never runs with a broad profile.
+   If the team needs a capture Pod in a namespace, record that namespace as an
+   exception with a reason and an expiry, as [05.02][ch-05-02-exceptions]
+   describes.
 
    </details>
 
@@ -3446,7 +3476,7 @@ a reason and an expiry, as [05.02][ch-05-02-exceptions] describes.
 [virtual-ips-iptables]: https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-mode-iptables
 [virtual-ips-migrating]: https://kubernetes.io/docs/reference/networking/virtual-ips/#migrating-from-iptables-mode-to-nftables
 [virtual-ips-terminating]: https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-to-terminating-endpoints
-[lb-health-check]: https://kubernetes.io/docs/reference/networking/virtual-ips/#load-balancer-ip-address-health-checking
+[lb-health-check]: https://kubernetes.io/docs/reference/networking/virtual-ips/#external-traffic-policy
 [traffic-policy-page]: https://kubernetes.io/docs/concepts/services-networking/service-traffic-policy/
 [traffic-distribution]: https://kubernetes.io/docs/concepts/services-networking/service/#traffic-distribution
 [ct-source]: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/net/netfilter/nf_conntrack_core.c
