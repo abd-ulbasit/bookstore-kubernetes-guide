@@ -961,11 +961,12 @@ registry started
 registry answers /v2/ with HTTP 200
 ```
 
-The script does not start the registry blindly. Before step 2k it stops
-with an error if anything already answers on `localhost:5001`, because the wait
-loop would succeed against any registry there and the lab would then push a
-tampered chart into it. It also stops if the container is not running after
-`docker run`. By hand, check first that nothing answers:
+The script does not start the registry blindly. Before it downloads anything
+it stops with an error if something already answers on `localhost:5001`,
+because the wait loop would succeed against any registry there and the lab
+would then push a tampered chart into it. It also stops if the container is not
+running after `docker run`. To use a registry you already run, set
+`LAB_REGISTRY_RUNNING=1`. By hand, check first that nothing answers:
 
 ```sh
 curl -s -o /dev/null -m 3 http://localhost:5001/v2/ && echo "port 5001 is taken"
@@ -1055,7 +1056,8 @@ Digest: sha256:4c5ba7dce46d8472ec3c3b414bdf96f02811ea7a72b33e334292a803b45576c7
 ```
 
 List the layers of the pushed manifest, then pull it with `--verify` and the
-keyring. If the `.prov` layer had been dropped, the pull would fail:
+keyring. Without the `.prov` layer the pull would have no provenance file to
+verify against:
 
 ```sh
 oras manifest fetch --plain-http localhost:5001/pushed/cert-manager:v1.21.3 | jq -r '.layers[] | .mediaType + " " + .digest'
