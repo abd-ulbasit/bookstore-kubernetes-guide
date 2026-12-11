@@ -131,7 +131,7 @@ the owner of a stage is not named, its output is a warning nobody reads.
 
 The Plan stage also depends on the threat model being reread when the system
 changes, and [18.01](01-threat-modelling-as-a-method.md) covers that review in full. How
-to measure whether the loop below closes is 18.03 <!-- link-later: 18.03 -->.
+to measure whether the loop below closes is [18.03](03-maturity-drivers-and-metrics.md).
 The people half of the model, the champions and the approvers who own the
 handoffs, is the second half of this chapter.
 

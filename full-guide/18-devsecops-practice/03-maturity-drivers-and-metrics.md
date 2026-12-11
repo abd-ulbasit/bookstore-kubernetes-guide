@@ -36,8 +36,8 @@ points at
 ## Why this exists
 
 Part 05 builds the controls, and [07.03](../07-delivery/03-cicd-pipeline.md)
-runs them in a pipeline. Chapters 18.01 <!-- link-later: 18.01 --> and
-18.02 <!-- link-later: 18.02 --> give the method for modelling threats and
+runs them in a pipeline. Chapters [18.01](01-threat-modelling-as-a-method.md) and
+[18.02](02-devsecops-lifecycle-and-operating-model.md) give the method for modelling threats and
 the operating model around the controls. None of that tells a programme
 where it stands, why it has to move, or whether it is moving. This section
 answers those three questions with records a reviewer can read and checks a
@@ -482,13 +482,12 @@ own judgement.
 - Usage of a vulnerability management system (level 3). The evidence cites
   Dependency-Track, which 05.09 describes and does not run.
 - Creation of threat modeling processes and standards (level 3). 05.09 makes
-  threat modelling a habit. The method is planned for 18.01
-  <!-- link-later: 18.01 -->.
+  threat modelling a habit. The method is in [18.01](01-threat-modelling-as-a-method.md).
 
 **None rows.** Eight rows have no evidence in this guide yet. Where a later
 chapter plans the work, it is named in the plain-text plan of Part 18:
 
-- Each team has a security champion: 18.02 <!-- link-later: 18.02 -->.
+- Each team has a security champion: [18.02](02-devsecops-lifecycle-and-operating-model.md).
 - Exploit likelihood estimation and SLA per criticality: 18.04
   <!-- link-later: 18.04 -->, which ranks findings and enforces windows.
 - Block pushes containing secrets: 18.10 <!-- link-later: 18.10 -->, which
@@ -545,14 +544,14 @@ planned and not yet written.
 | Practice | NIST name | Bookstore control | Chapter |
 |---|---|---|---|
 | PO.1 | Define Security Requirements for Software Development | The baseline every workload carries, field by field | [01.01](../01-core-workloads/01-pods.md#baseline), [05.02](../05-security/02-pod-security.md) |
-| PO.2 | Implement Roles and Responsibilities | Partial. The review checklist asks for an owner per service. The guide sets no wider roles. Champions are planned in 18.02 | [05.09](../05-security/09-running-security-on-a-platform-team.md), 18.02 <!-- link-later: 18.02 --> |
+| PO.2 | Implement Roles and Responsibilities | Partial. The review checklist asks for an owner per service. The guide sets no wider roles. Champions are described in 18.02 | [05.09](../05-security/09-running-security-on-a-platform-team.md), [18.02](02-devsecops-lifecycle-and-operating-model.md) |
 | PO.3 | Implement Supporting Toolchains | TruffleHog, Gitleaks, Semgrep, gosec, CodeQL, Trivy, Syft, Grype and ZAP, run in CI | [07.03](../07-delivery/03-cicd-pipeline.md) |
 | PO.4 | Define and Use Criteria for Software Security Checks | The ten pipeline stages, each with a pass or fail rule for the build. Windows for findings | [07.03](../07-delivery/03-cicd-pipeline.md), [05.09](../05-security/09-running-security-on-a-platform-team.md) |
 | PO.5 | Implement and Maintain Secure Environments for Software Development | A local cluster whose default Pod Security level is `restricted` | [00.07](../00-foundations/07-local-cluster-setup.md) |
 | PS.1 | Protect All Forms of Code from Unauthorized Access and Tampering | The repository's CODEOWNERS file names a reviewer for each path (a file this guide ships and does not teach). Gitleaks and TruffleHog scan for secrets in the `secrets` stage | [07.03](../07-delivery/03-cicd-pipeline.md) |
 | PS.2 | Provide a Mechanism for Verifying Software Release Integrity | Images signed with Cosign against the digest, and verified | [05.03](../05-security/03-supply-chain.md) |
 | PS.3 | Archive and Protect Each Software Release | A CycloneDX SBOM from Syft, attested to the image digest with Cosign | [05.03](../05-security/03-supply-chain.md) |
-| PW.1 | Design Software to Meet Security Requirements and Mitigate Security Risks | A threat model per system, reread when the system changes. The Bookstore example model | [05.09](../05-security/09-running-security-on-a-platform-team.md), [THREAT-MODEL.md](../examples/bookstore/THREAT-MODEL.md), 18.01 <!-- link-later: 18.01 --> |
+| PW.1 | Design Software to Meet Security Requirements and Mitigate Security Risks | A threat model per system, reread when the system changes. The Bookstore example model | [05.09](../05-security/09-running-security-on-a-platform-team.md), [THREAT-MODEL.md](../examples/bookstore/THREAT-MODEL.md), [18.01](01-threat-modelling-as-a-method.md) |
 | PW.2 | Review the Software Design to Verify Compliance with Security Requirements and Risk Information | Partial. A review checklist for new services, with one reference workload that passes it | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
 | PW.4 | Reuse Existing, Well-Secured Software When Feasible Instead of Duplicating Functionality | Images pinned by digest, and a dependency scan in the `sca` stage. Update automation is planned in 18.05 | [01.01](../01-core-workloads/01-pods.md#baseline-image-digest), [07.03](../07-delivery/03-cicd-pipeline.md), 18.05 <!-- link-later: 18.05 --> |
 | PW.5 | Create Source Code by Adhering to Secure Coding Practices | Semgrep and gosec in the `sast` stage. A gate that blocks only new findings is planned in 18.06 | [07.03](../07-delivery/03-cicd-pipeline.md), 18.06 <!-- link-later: 18.06 --> |
@@ -562,7 +561,7 @@ planned and not yet written.
 | PW.9 | Configure Software to Have Secure Settings by Default | The `restricted` Pod Security label on each namespace, and the baseline's secure defaults | [01.01](../01-core-workloads/01-pods.md#baseline-namespace), [05.02](../05-security/02-pod-security.md) |
 | RV.1 | Identify and Confirm Vulnerabilities on an Ongoing Basis | Trivy and Grype scan the image and its SBOM in the pipeline | [05.03](../05-security/03-supply-chain.md), [07.03](../07-delivery/03-cicd-pipeline.md) |
 | RV.2 | Assess, Prioritize, and Remediate Vulnerabilities | A triage decision per finding, windows per class of service, and VEX where it applies. Pipeline-enforced windows are planned in 18.04 | [05.09](../05-security/09-running-security-on-a-platform-team.md), 18.04 <!-- link-later: 18.04 --> |
-| RV.3 | Analyze Vulnerabilities to Identify Their Root Causes | Gap. The guide has no root-cause step. The 18.02 <!-- link-later: 18.02 --> plan does not name one yet | None |
+| RV.3 | Analyze Vulnerabilities to Identify Their Root Causes | Gap. The guide has no root-cause step. The [18.02](02-devsecops-lifecycle-and-operating-model.md) chapter does not add one to this assessment | None |
 
 Four rows are partial or gaps: PO.2, PW.2, PW.6 and RV.3. The others have a
 control that a reader can run. The open rows are listed here so that nobody
@@ -576,17 +575,17 @@ tool it touches.
 #### The four open rows
 
 - **PO.2, roles.** Partial. The review checklist asks for an owner per
-  service. Champions, who would carry the practice into each team, are
-  planned for 18.02 <!-- link-later: 18.02 --> but are not written yet.
+  service. Champions, who carry the practice into each team, are
+  described in [18.02](02-devsecops-lifecycle-and-operating-model.md), which this row does not yet count.
 - **PW.2, design review.** Partial. The checklist asks for a threat model
   entry, the baseline, a registry entry for each exception and an owner before
   a namespace is granted. It does not describe a review of the design itself.
-  The threat-modelling method is planned in 18.01 <!-- link-later: 18.01 -->.
+  The threat-modelling method is in [18.01](01-threat-modelling-as-a-method.md).
 - **PW.6, build configuration.** Gap. No compiler or build setting is covered
   in Part 05 or 07.03, and no chapter in the Part 18 plan names one.
 - **RV.3, root causes.** Gap. The guide has no root-cause step after a
-  finding is fixed. The Part 18 plan for 18.02 <!-- link-later: 18.02 --> covers
-  the operating model and does not name one.
+  finding is fixed. Chapter [18.02](02-devsecops-lifecycle-and-operating-model.md) covers
+  the operating model and this assessment does not count a root-cause step from it.
 
 #### How to check a row
 
