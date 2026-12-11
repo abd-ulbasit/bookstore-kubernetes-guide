@@ -92,11 +92,11 @@ pull request that adds the chapter.
   (`04-node-maintenance-and-failure.md`). The eviction API called directly, a
   stateful Pod stuck on a dead node, an automatic reboot with a lock, and a
   node replaced with a fresh identity. <!-- link-later: 19.04 -->
-- **19.05 Control-plane failure drills**
+- **[19.05 Control-plane failure drills][ch1905]**
   (`05-control-plane-failure-drills.md`). Triage when `kubectl` does not
   answer, then four faults injected, diagnosed and reverted: a broken API
   server manifest, a missing scheduler and controller manager, an expired
-  client certificate, and a full etcd. <!-- link-later: 19.05 -->
+  client certificate, and a full etcd.
 - **19.06 etcd and control-plane state: keyspace, backup, restore and
   rebuild** (`06-etcd-backup-restore-and-rebuild.md`). What etcd holds and how
   a Secret is stored, a snapshot restored, an encrypted backup kept outside
@@ -124,6 +124,7 @@ Run these labs only on clusters you own. Several of them break a control plane
 on purpose, and every one of them does it to a throwaway kind cluster.
 
 [part08]: ../08-day-2-operations/01-cluster-lifecycle.md
+[ch1905]: 05-control-plane-failure-drills.md
 [ch0803]: ../08-day-2-operations/03-troubleshooting-playbook.md
 [ch1008]: ../10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
 [ch1108]: ../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md
