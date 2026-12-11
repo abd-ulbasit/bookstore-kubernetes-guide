@@ -430,3 +430,289 @@ $ kubectl delete namespace p02-other p02-bookstore --wait=true --timeout=180s
 namespace "p02-other" deleted
 namespace "p02-bookstore" deleted
 error: timed out waiting for the condition on namespaces/p02-other
+
+
+# Step 6a to 6i, recorded later by running examples/security-lab/labs/02-03-coredns.sh
+# from the repository root, on a GitHub Actions runner (a hosted 4 vCPU
+# machine, not the lab host), through the generic job of lab-on-runner.yml:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48886233288
+# The script ran as it stands in this commit. The commit the workflow records
+# is a temporary one it made on top of origin/main (dd64d5f) to carry the
+# script: c44b5b6f49ece338b96eab89dfbc19a750a00826.
+# Tier A: a kind cluster of one node, Kubernetes v1.37.0 (kind v0.33.0, node
+# image pinned by digest in examples/security-lab/kind, containerd 2.3.4),
+# kubectl v1.37.2, Helm v3.22.1 (unused). The cluster runs kube-proxy in
+# iptables mode and its CoreDNS is v1.14.6. Images: CoreDNS v1.14.6 for the
+# corp.internal and looping servers, cluster-proportional-autoscaler 1.8.4,
+# k8s-dns-node-cache 1.26.8 and netshoot v0.16, each pinned by digest in the
+# script. The NodeLocal manifest is the one at tag v1.37.0, checked against a
+# pinned SHA-256.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. This host is not the lab host, so the etcd
+# unsafe-no-fsync setting and the local registry caches the lab host uses
+# were not in play, and the step 6h footprint is a runner's, not the small
+# host's. The same script ran three times earlier with fixes in between, and
+# the last two runs gave the same results apart from counters and addresses.
+# The script exited 0. The steps use their own namespaces p02-03-probe,
+# p02-03-corp and p02-03-loop, and the node name below is the runner's.
+# Tab characters are expanded to four-column stops. Paths of the runner's
+# checkout and temporary directory are shown as <repo> and <tmp>.
+## step 6a: the cluster, three restricted namespaces and a probe Pod
+$ kubectl -n kube-system get deploy coredns -o jsonpath='{.spec.replicas} replicas, image {.spec.template.spec.containers[0].image}{"\n"}'
+kubectl -n kube-system get cm kube-proxy -o jsonpath='{.data.config\.conf}' | grep -E '^mode:'
+2 replicas, image registry.k8s.io/coredns/coredns:v1.14.6
+mode: iptables
+
+$ for ns in p02-03-probe p02-03-corp p02-03-loop; do
+  kubectl create namespace $ns
+  kubectl label namespace $ns pod-security.kubernetes.io/enforce=restricted \
+    pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+  kubectl -n $ns create serviceaccount lab
+  kubectl -n $ns patch serviceaccount lab -p '{"automountServiceAccountToken":false}'
+done
+namespace/p02-03-probe created
+namespace/p02-03-probe labeled
+serviceaccount/lab created
+serviceaccount/lab patched
+namespace/p02-03-corp created
+namespace/p02-03-corp labeled
+serviceaccount/lab created
+serviceaccount/lab patched
+namespace/p02-03-loop created
+namespace/p02-03-loop labeled
+serviceaccount/lab created
+serviceaccount/lab patched
+
+$ kubectl apply -n p02-03-probe -f "$work/probe.yaml"
+kubectl -n p02-03-probe wait --for=condition=Ready pod/dns-probe --timeout=300s
+pod/dns-probe created
+pod/dns-probe condition met
+
+## step 6b: a stub zone, corp.internal served by a second DNS server
+$ kubectl apply -n p02-03-corp -f "$work/corp.yaml"
+kubectl -n p02-03-corp wait --for=condition=Ready pod/corp-dns --timeout=180s
+kubectl -n p02-03-corp get svc corp-dns -o jsonpath='{.spec.clusterIP}{"\n"}'
+configmap/corp-dns created
+pod/corp-dns created
+service/corp-dns created
+pod/corp-dns condition met
+10.96.202.205
+
+# Before the change, the cluster's CoreDNS does not know the zone: it forwards the name upstream.
+$ kubectl -n p02-03-probe exec dns-probe -- dig +noall +comments ledger.corp.internal. | grep -E 'status:|ANSWER:'
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 34281
+;; flags: qr rd; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+
+$ kubectl -n kube-system patch cm coredns --type merge -p "$(jq -n --rawfile c "$work/Corefile.stub" '{data:{Corefile:$c}}')"
+kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | tail -5
+configmap/coredns patched
+corp.internal:53 {
+    errors
+    cache 30
+    forward . 10.96.202.205
+}
+
+# The reload plugin picks the change up within about a minute; poll until the zone answers.
+$ kubectl -n p02-03-probe exec dns-probe -- dig +noall +answer ledger.corp.internal. vault.corp.internal.
+kubectl -n p02-03-probe exec dns-probe -- dig +noall +comments nosuch.corp.internal. | grep -E 'status:|flags:'
+kubectl -n p02-03-probe exec dns-probe -- dig +short kubernetes.default.svc.cluster.local.
+ledger.corp.internal.   30  IN  A   10.20.30.40
+vault.corp.internal.    30  IN  A   10.20.30.41
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 44273
+;; flags: qr aa rd; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
+; EDNS: version: 0, flags:; udp: 1232
+10.96.0.1
+
+## step 6c: the cache plugin and its counters
+$ for ip in $(kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{.items[*].status.podIP}'); do
+  kubectl -n p02-03-probe exec dns-probe -- curl -s "http://$ip:9153/metrics"
+done | awk '/^coredns_cache_(hits|requests)_total/ && /corp.internal/ {k=$1; gsub(/,view=""/,"",k); n[k]+=$2} END {for (k in n) print k, n[k]}' | sort
+coredns_cache_hits_total{server="dns://:53",type="success",zones="corp.internal."} 1
+coredns_cache_requests_total{server="dns://:53",zones="corp.internal."} 5
+
+$ for i in $(seq 20); do kubectl -n p02-03-probe exec dns-probe -- dig +short ledger.corp.internal.; done | sort | uniq -c
+for i in $(seq 10); do kubectl -n p02-03-probe exec dns-probe -- dig +noall +comments nosuch.corp.internal. | grep -c NXDOMAIN; done | sort | uniq -c
+     20 10.20.30.40
+     10 1
+
+$ for ip in $(kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{.items[*].status.podIP}'); do
+  kubectl -n p02-03-probe exec dns-probe -- curl -s "http://$ip:9153/metrics"
+done | awk '/^coredns_cache_(hits|requests)_total/ && /corp.internal/ {k=$1; gsub(/,view=""/,"",k); n[k]+=$2} END {for (k in n) print k, n[k]}' | sort
+coredns_cache_hits_total{server="dns://:53",type="denial",zones="corp.internal."} 9
+coredns_cache_hits_total{server="dns://:53",type="success",zones="corp.internal."} 21
+coredns_cache_requests_total{server="dns://:53",zones="corp.internal."} 35
+
+# One Pod's cache keeps the answer for its TTL: the TTL counts down between two queries.
+$ IP=$(kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
+kubectl -n p02-03-probe exec dns-probe -- dig @$IP +noall +answer ledger.corp.internal.
+sleep 5
+kubectl -n p02-03-probe exec dns-probe -- dig @$IP +noall +answer ledger.corp.internal.
+ledger.corp.internal.   27  IN  A   10.20.30.40
+ledger.corp.internal.   22  IN  A   10.20.30.40
+
+## step 6d: a forward loop (deliberate), caught by the loop plugin
+$ kubectl apply -n p02-03-loop -f "$work/loopy.yaml"
+configmap/loopy created
+pod/loopy created
+
+$ kubectl -n p02-03-loop get pod loopy
+kubectl -n p02-03-loop logs loopy --tail=4
+kubectl -n p02-03-loop get pod loopy -o jsonpath='{.status.containerStatuses[0].lastState.terminated.reason} exit {.status.containerStatuses[0].lastState.terminated.exitCode}{"\n"}'
+NAME    READY   STATUS   RESTARTS      AGE
+loopy   0/1     Error    2 (15s ago)   16s
+.:53
+CoreDNS-1.14.6
+linux/amd64, go1.26.5, 424d125
+[FATAL] plugin/loop: Loop (127.0.0.1:57811 -> :53) detected for zone ".", see https://coredns.io/plugins/loop#troubleshooting. Query: "HINFO 2067368021237056165.4213270303362394758."
+Error exit 1
+
+# The fix: forward to a server that is not this one. The Pod starts and stays up.
+$ kubectl -n p02-03-loop delete pod loopy --wait=true
+sed "s#forward . /etc/resolv.conf#forward . $CORP_IP#" "$work/loopy.yaml" | kubectl apply -n p02-03-loop -f -
+kubectl -n p02-03-loop wait --for=condition=Ready pod/loopy --timeout=120s
+pod "loopy" deleted from p02-03-loop namespace
+configmap/loopy configured
+pod/loopy created
+pod/loopy condition met
+
+$ kubectl -n p02-03-loop get pod loopy
+kubectl -n p02-03-probe exec dns-probe -- dig +short @$(kubectl -n p02-03-loop get pod loopy -o jsonpath='{.status.podIP}') ledger.corp.internal.
+NAME    READY   STATUS    RESTARTS   AGE
+loopy   1/1     Running   0          41s
+10.20.30.40
+
+## step 6e: cluster-proportional-autoscaler scaling CoreDNS
+$ kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} cpu={.status.capacity.cpu}{"\n"}{end}'
+kubectl -n kube-system get deploy coredns
+bookstore-control-plane cpu=4
+NAME      READY   UP-TO-DATE   AVAILABLE   AGE
+coredns   2/2     2            2           3m24s
+
+$ kubectl apply -f "$work/cpa.yaml"
+kubectl -n kube-system rollout status deploy/kube-dns-autoscaler --timeout=180s
+serviceaccount/kube-dns-autoscaler created
+clusterrole.rbac.authorization.k8s.io/p02-03-kube-dns-autoscaler created
+clusterrolebinding.rbac.authorization.k8s.io/p02-03-kube-dns-autoscaler created
+role.rbac.authorization.k8s.io/kube-dns-autoscaler created
+rolebinding.rbac.authorization.k8s.io/kube-dns-autoscaler created
+deployment.apps/kube-dns-autoscaler created
+Waiting for deployment "kube-dns-autoscaler" rollout to finish: 0 of 1 updated replicas are available...
+deployment "kube-dns-autoscaler" successfully rolled out
+
+# With the documented default parameters, one node and 4 or more cores, the formula gives 1.
+$ kubectl -n kube-system get cm kube-dns-autoscaler -o jsonpath='{.data.linear}{"\n"}'
+kubectl -n kube-system get deploy coredns -o jsonpath='coredns replicas: {.spec.replicas}{"\n"}'
+{"coresPerReplica":256,"includeUnschedulableNodes":true,"nodesPerReplica":16,"preventSinglePointFailure":true}
+coredns replicas: 1
+
+$ kubectl -n kube-system patch cm kube-dns-autoscaler --type merge -p '{"data":{"linear":"{\"coresPerReplica\":1,\"nodesPerReplica\":1,\"min\":2,\"max\":3,\"preventSinglePointFailure\":true}"}}'
+configmap/kube-dns-autoscaler patched
+
+$ kubectl -n kube-system get deploy coredns -o jsonpath='coredns replicas: {.spec.replicas} desired, {.status.readyReplicas} ready{"\n"}'
+kubectl -n kube-system logs deploy/kube-dns-autoscaler --tail=4
+coredns replicas: 3 desired, 3 ready
+I1211 22:13:36.633957       1 linear_controller.go:61] Params from apiserver: 
+{"coresPerReplica":1,"nodesPerReplica":1,"min":2,"max":3,"preventSinglePointFailure":true}
+I1211 22:13:36.635463       1 k8sclient.go:272] Cluster status: SchedulableNodes[1], SchedulableCores[4]
+I1211 22:13:36.635473       1 k8sclient.go:273] Replicas are not as expected : updating replicas from 1 to 3
+
+## step 6f: NodeLocal DNSCache
+$ curl -fsSL -o "$work/nodelocaldns.yaml" "$NLD_URL" && echo "$NLD_SHA  $work/nodelocaldns.yaml" | sha256sum -c - 2>&1 | sed "s#$work/##"
+nodelocaldns.yaml: OK
+
+# iptables mode: the Pods listen on the link-local address and on the kube-dns ClusterIP.
+$ coredns=$(kubectl get svc kube-dns -n kube-system -o jsonpath='{.spec.clusterIP}')
+sed -e "s/__PILLAR__LOCAL__DNS__/169.254.20.10/g" -e "s/__PILLAR__DNS__DOMAIN__/cluster.local/g" \
+    -e "s/__PILLAR__DNS__SERVER__/$coredns/g" \
+    -e "s#registry.k8s.io/dns/k8s-dns-node-cache:1.26.8#$NODECACHE#" \
+    "$work/nodelocaldns.yaml" > "$work/nodelocaldns.local.yaml"
+grep -E 'image:|-localip' "$work/nodelocaldns.local.yaml"
+kubectl apply -f "$work/nodelocaldns.local.yaml"
+kubectl -n kube-system rollout status ds/node-local-dns --timeout=240s
+        image: registry.k8s.io/dns/k8s-dns-node-cache@sha256:bc6e64e2c85956af2fcc0aa720086410d41b4f31f378c9a92646fecc85cd4739
+        args: [ "-localip", "169.254.20.10,10.96.0.10", "-conf", "/etc/Corefile", "-upstreamsvc", "kube-dns-upstream" ]
+serviceaccount/node-local-dns created
+service/kube-dns-upstream created
+configmap/node-local-dns created
+daemonset.apps/node-local-dns created
+service/node-local-dns created
+Waiting for daemon set "node-local-dns" rollout to finish: 0 of 1 updated pods are available...
+daemon set "node-local-dns" successfully rolled out
+
+$ kubectl -n kube-system get ds node-local-dns
+docker exec "$NODE" ip -4 -br addr show dev nodelocaldns
+NAME             DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR   AGE
+node-local-dns   1         1         1       1            1           <none>          1s
+nodelocaldns     DOWN           169.254.20.10/32 10.96.0.10/32 
+
+# node-cache adds its NOTRACK rules at its first sync, up to a minute after it starts; wait for them.
+$ docker exec "$NODE" iptables-save -t raw | grep NOTRACK | head -4
+-A PREROUTING -d 10.96.0.10/32 -p udp -m udp --dport 53 -m comment --comment "NodeLocal DNS Cache: skip conntrack" -j NOTRACK
+-A PREROUTING -d 10.96.0.10/32 -p tcp -m tcp --dport 53 -m comment --comment "NodeLocal DNS Cache: skip conntrack" -j NOTRACK
+-A PREROUTING -d 169.254.20.10/32 -p udp -m udp --dport 53 -m comment --comment "NodeLocal DNS Cache: skip conntrack" -j NOTRACK
+-A PREROUTING -d 169.254.20.10/32 -p tcp -m tcp --dport 53 -m comment --comment "NodeLocal DNS Cache: skip conntrack" -j NOTRACK
+
+$ kubectl -n p02-03-probe exec dns-probe -- dig @169.254.20.10 +noall +answer kubernetes.default.svc.cluster.local.
+kubectl -n p02-03-probe exec dns-probe -- dig +short +identify kubernetes.default.svc.cluster.local.
+kubernetes.default.svc.cluster.local. 30 IN A   10.96.0.1
+10.96.0.1 from server 10.96.0.10 in 0 ms.
+
+# The cache counters of the node-local Pod, then 20 queries through the Pod's own resolver, then the counters again.
+$ kubectl -n p02-03-probe exec dns-probe -- curl -s http://169.254.20.10:9253/metrics | grep -E '^coredns_cache_(hits|requests)_total.*cluster.local' | sed 's/,view=""//'
+for i in $(seq 20); do kubectl -n p02-03-probe exec dns-probe -- dig +short kubernetes.default.svc.cluster.local.; done | sort | uniq -c
+kubectl -n p02-03-probe exec dns-probe -- curl -s http://169.254.20.10:9253/metrics | grep -E '^coredns_cache_(hits|requests)_total.*cluster.local' | sed 's/,view=""//'
+coredns_cache_hits_total{server="dns://10.96.0.10:53",type="success",zones="cluster.local."} 1
+coredns_cache_requests_total{server="dns://10.96.0.10:53",zones="cluster.local."} 1
+coredns_cache_requests_total{server="dns://169.254.20.10:53",zones="cluster.local."} 2
+     20 10.96.0.1
+coredns_cache_hits_total{server="dns://10.96.0.10:53",type="success",zones="cluster.local."} 21
+coredns_cache_requests_total{server="dns://10.96.0.10:53",zones="cluster.local."} 21
+coredns_cache_requests_total{server="dns://169.254.20.10:53",zones="cluster.local."} 2
+
+# A stub zone is not inherited: node-local-dns has its own Corefile. Add the zone there too.
+$ kubectl -n kube-system get cm node-local-dns -o jsonpath='{.data.Corefile}' > "$work/nld.Corefile"
+printf '\ncorp.internal:53 {\n    errors\n    cache 30\n    reload\n    loop\n    bind 169.254.20.10 %s\n    forward . %s\n    prometheus :9253\n}\n' \
+  "$(kubectl get svc kube-dns -n kube-system -o jsonpath='{.spec.clusterIP}')" "$CORP_IP" >> "$work/nld.Corefile"
+kubectl -n kube-system patch cm node-local-dns --type merge -p "$(jq -n --rawfile c "$work/nld.Corefile" '{data:{Corefile:$c}}')"
+kubectl -n kube-system rollout restart ds/node-local-dns
+kubectl -n kube-system rollout status ds/node-local-dns --timeout=240s
+configmap/node-local-dns patched
+daemonset.apps/node-local-dns restarted
+Waiting for daemon set "node-local-dns" rollout to finish: 0 out of 1 new pods have been updated...
+Waiting for daemon set "node-local-dns" rollout to finish: 0 of 1 updated pods are available...
+daemon set "node-local-dns" successfully rolled out
+
+$ kubectl -n p02-03-probe exec dns-probe -- dig @169.254.20.10 +noall +answer ledger.corp.internal.
+ledger.corp.internal.   30  IN  A   10.20.30.40
+
+## step 6g: the conntrack counter behind 5 second DNS timeouts (read, not forced)
+$ uname -r
+docker exec "$NODE" conntrack -S | sed -E 's/.*insert_failed=([0-9]+).*/\1/' | awk '{s+=$1} END {print "insert_failed since boot, all CPUs: " s}'
+kubectl -n p02-03-probe exec dns-probe -- cat /etc/resolv.conf | sed -E 's/^search .*/search <the Pod search list>/'
+7.0.0-1018-aws
+insert_failed since boot, all CPUs: 0
+search <the Pod search list>
+nameserver 10.96.0.10
+options ndots:5
+
+## step 6h: the footprint at its peak
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+cat /proc/pressure/memory
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   10.38%    721.8MiB / 15.33GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=6
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
+
+## step 6i: put everything back
+$ kubectl get ns | grep -c p02-03
+kubectl -n kube-system get deploy coredns -o jsonpath='coredns replicas: {.spec.replicas}{"\n"}'
+kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | grep -c corp.internal
+kubectl -n kube-system get ds,deploy -o name | grep -c -E 'node-local-dns|kube-dns-autoscaler'
+docker exec "$NODE" ip -4 -br addr show dev nodelocaldns 2>&1 | tail -1
+0
+coredns replicas: 2
+0
+0
+Device "nodelocaldns" does not exist.
+
+## done
