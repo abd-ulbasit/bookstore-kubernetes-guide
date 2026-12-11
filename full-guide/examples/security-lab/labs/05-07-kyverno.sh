@@ -170,6 +170,9 @@ ${cmdline}      securityContext:
 YAML
 }
 
+# The allow-list refuses refused.yaml: a server dry run is refused the same way as the real request and stores nothing.
+refused_now() { kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -qE "blocked|BK-POL-01[01]"; }
+
 echo '## step 17a: Kyverno, installed from a chart whose published digest was checked'
 run <<'CMD'
 kubectl config current-context
@@ -241,6 +244,8 @@ spec:
             pattern:
               image: "registry.k8s.io/* | ghcr.io/abd-ulbasit/*"
 YAML
+# Deployments Available does not mean the webhooks answer: the Service rules can lag the Pod by a few seconds, and a policy create calls a webhook.
+for i in $(seq 1 60); do kubectl apply --dry-run=server -f policy-allowed-registries.yaml >/dev/null 2>&1 && break; sleep 3; done
 run <<'CMD'
 cat policy-allowed-registries.yaml
 CMD
@@ -252,6 +257,7 @@ kubectl wait --for=condition=Ready clusterpolicy/p05-07-allowed-registries --tim
 CMD
 # The webhook carries the rule once its configuration is rewritten.
 for i in $(seq 1 30); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'blocked' && break; sleep 2; done
+refused_now || fail "17b: the allow-list did not refuse the Pod"
 run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
@@ -265,6 +271,7 @@ run <<'CMD'
 kubectl -n p05-07-policy get pods -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[0].image}{"\n"}{end}'
 CMD
 
+kubectl -n "$NS" get pod allowed >/dev/null 2>&1 || fail "17b: the allowed Pod was not admitted"
 echo '## step 17c: a mutate rule: a default label, added only when it is absent'
 cat > policy-default-label.yaml <<'YAML'
 apiVersion: kyverno.io/v1
@@ -310,6 +317,8 @@ CMD
 run <<'CMD'
 kubectl -n p05-07-policy wait --for=condition=Ready pod/plain pod/explicit --timeout=120s >/dev/null; kubectl -n p05-07-policy get pods -L data-classification
 CMD
+[ "$(kubectl -n "$NS" get pod plain -o json | jq -r '.metadata.labels["data-classification"]')" = internal ] || fail "17c: the default label was not added"
+[ "$(kubectl -n "$NS" get pod explicit -o json | jq -r '.metadata.labels["data-classification"]')" = public ] || fail "17c: the explicit label was overwritten"
 
 echo '## step 17d: a generate rule: a default-deny NetworkPolicy in each new namespace'
 cat > policy-default-deny.yaml <<'YAML'
@@ -385,6 +394,7 @@ for i in $(seq 1 30); do
   sleep 2
 done
 if [ -n "$UID2" ] && [ "$UID2" != "$UID1" ]; then echo "recreated by Kyverno: a new object (the UID changed)"; else echo "NOT recreated"; fi
+[ -n "$UID2" ] && [ "$UID2" != "$UID1" ] || fail "17d: the NetworkPolicy was not recreated"
 echo
 run <<'CMD'
 kubectl -n p05-07-generated get networkpolicy
@@ -424,6 +434,7 @@ for i in $(seq 1 60); do
   [ -n "$(kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o name 2>/dev/null)" ] && break
   sleep 3
 done
+kubectl apply --dry-run=server -f allowed-down.yaml >/dev/null 2>&1 && fail "17e: the request was admitted with the engine down"
 show "$ADM_POD"
 echo '# The webhook configurations are still there. Every request they match now fails.'
 echo
@@ -456,6 +467,7 @@ echo
 run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
+kubectl -n "$NS" get pod refused >/dev/null 2>&1 || fail "17e: with the webhooks deleted the Pod was not admitted"
 sleep 10
 echo '# No controller is running, so nothing recreates the configurations yet.'
 echo
@@ -483,6 +495,7 @@ echo
 show "$HOOKS_V"
 show "$HOOKS_M"
 for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'blocked' && break; sleep 3; done
+refused_now || fail "17e: the allow-list does not refuse the Pod after the recovery"
 run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
@@ -503,9 +516,11 @@ done
 run <<'CMD'
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -c resource
 CMD
+[ "$(kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -c resource)" = 0 ] || fail "17f: the resource webhook configurations are still there at zero replicas"
 run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
+kubectl -n "$NS" get pod refused >/dev/null 2>&1 || fail "17f: with the Deployment at zero the Pod was not admitted"
 run <<'CMD'
 kubectl -n p05-07-policy delete pod refused --force --grace-period=0
 CMD
@@ -521,6 +536,7 @@ run <<'CMD'
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep resource
 CMD
 for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'blocked' && break; sleep 3; done
+refused_now || fail "17f: the allow-list does not refuse the Pod after the scale up"
 run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
@@ -559,6 +575,7 @@ run <<'CMD'
 kubectl apply -f vpol-allowed-registries.yaml
 CMD
 for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'BK-POL-011' && break; sleep 3; done
+refused_now || fail "17g: the ValidatingPolicy did not refuse the Pod"
 run <<'CMD'
 kubectl get validatingpolicies
 CMD
