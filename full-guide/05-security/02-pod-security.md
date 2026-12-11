@@ -9,7 +9,8 @@
 > The lab also tries a user namespace Pod, which did not start on this cluster,
 > and the chapter says so.
 
-**Estimated time:** ~40 min read · ~60 min lab (scripted)
+**Estimated time:** ~50 min read · ~60 min lab (scripted), plus ~10 min for
+the migration lab
 **Prerequisites:** [Part 05 ch.01](01-authn-authz-rbac.md): RBAC controls who
 can ask the API; this chapter controls what a running Pod can do to the
 kernel · [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the
@@ -26,6 +27,10 @@ namespaces and cgroups
 - keep a workload that needs privilege in its own namespace, with a recorded
   exception
 - explain why PodSecurityPolicy is gone and what replaced it
+- move a namespace to `restricted` in order: a dry run, warn and audit, fixed
+  workloads, then enforce with a pinned version
+- read an AdmissionConfiguration, and name its three exemption dimensions:
+  usernames, runtime classes and namespaces, and what each does not cover
 
 <!-- tags: security, psa-restricted, container-escape, core-objects, day-2 -->
 
@@ -142,11 +147,37 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   the rollout wait. The manifest now sets a 1Gi limit and a startup probe, and
   the final run reached Ready ([the Bookstore](#the-bookstore-under-restricted),
   below). The user namespace Pod never started
-  ([User namespaces](#user-namespaces), below).
+  ([User namespaces](#user-namespaces), below). The second recording took
+  three runs on the runner. The first failed its own check. It expected a
+  warning from `kubectl apply --dry-run=server` of files that were already
+  applied, and an unchanged object draws none, so step 12d now patches the Pod
+  template and the chapter says what that showed. The second run passed its
+  checks, but the registry gate flagged `p05-02-oldver`, which then carried
+  `privileged` for audit and warn. That namespace now carries `restricted` at
+  `v1.18` in all three modes, and `p05-02-legacy` has its `baseline` entry in
+  the registry. The third run is the one recorded.
 - **Audit is labelled, not shown.** `p05-02-restricted` carries an `audit`
   label, but the lab captures no audit output. The API server's command line
   has no audit flag, so no audit policy is set on this cluster, and the
   script's first check counts that as `0`.
+- **Second recording.** Steps 12a to 12p, in
+  [Migrating a namespace to restricted](#migrating-a-namespace-to-restricted)
+  and [A cluster-wide default and an exemption](#a-cluster-wide-default-and-an-exemption),
+  were recorded later by running
+  [`labs/05-02-migrate.sh`](../examples/security-lab/labs/05-02-migrate.sh) on
+  a GitHub Actions runner with 4 vCPU
+  ([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716636178)),
+  from the `lab-on-runner.yml` workflow with `cluster=kind`. Part one, steps
+  12a to 12i, ran in the runner's kind cluster, on Kubernetes v1.37.0 with
+  kubectl v1.37.2. Part two, steps 12j to 12p, ran in a second kind cluster,
+  `p05-02-psa`, which the script creates with kind v0.33.0. The script checks
+  the kind binary against the SHA-256 that the release publishes. It creates
+  four namespaces, `p05-02-legacy`, `p05-02-oldver`, `p05-02-plain` and
+  `p05-02-exempt`, and one RuntimeClass, `p05-02-exempt-rc`. It refuses a
+  kubectl context that is not `kind-*`, and it deletes everything it created.
+  This recording has not been run on macOS. The first transcript section
+  names its steps, and the cleanup is the twelfth, so these steps continue as
+  12a.
 - **Cluster-scoped objects.** The script applies the Bookstore's
   PriorityClasses, which the postgres StatefulSet needs. On a cluster that
   already has them, that apply can reconfigure them to match the file. The
@@ -1097,6 +1128,883 @@ namespace "p05-02-bookstore" deleted
 namespace "p05-02-unlabelled" deleted
 ```
 
+### Migrating a namespace to restricted
+
+The two subsections that follow were recorded later than the lab above, in a
+separate run on a GitHub Actions runner, with their own namespaces and their
+own kind cluster. They share no state with the five namespaces above. The
+transcript numbers their steps 12a to 12p, after the cleanup step above, which
+is the twelfth. Step 12a only downloads and checks the kind binary, and step
+12i only deletes the namespaces of part one, so neither is quoted.
+
+This is the playbook for a namespace that already runs workloads and enforces
+`baseline`, or nothing. The Kubernetes page on
+[migrating from PodSecurityPolicy](https://kubernetes.io/docs/tasks/configure-pod-container/migrate-from-psp/)
+aims to minimize both the risk of a production outage and the risk of a
+security gap. Its tools are a dry run of the new level, then `audit` and
+`warn` mode for what the dry run cannot see, then enforce. The order here is
+five steps: dry run, warn and audit, fix, enforce with a pinned version, and
+a check that the pin matters. Each is a command and its recorded output.
+
+**Setup (12b).** The namespace `p05-02-legacy` enforces, audits and warns at
+`baseline`. It holds four workloads. `legacy-web` sets no `securityContext`.
+`legacy-api` is half hardened: it is non-root and sets a seccomp profile, but
+sets neither `allowPrivilegeEscalation` nor `capabilities`. `legacy-nightly` is
+a CronJob with no `securityContext`, and it never fires during the lab. These
+three are in `legacy.yaml`, which is insecure on purpose: `baseline` admits all
+three, and `restricted` refuses all three. The fourth, `legacy-ok`, already
+carries the [baseline](../01-core-workloads/01-pods.md#baseline). The
+namespace has an entry in the exceptions registry at `baseline`, for this
+chapter, because the lab raises it to `restricted` before it deletes it.
+
+<!-- gate: insecure-on-purpose -->
+
+```yaml
+# INSECURE ON PURPOSE: three workloads written before the namespace had a restricted label, one of them a CronJob that never fires in this lab. Lab cluster only.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-web
+  namespace: p05-02-legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: legacy-web
+  template:
+    metadata:
+      labels:
+        app: legacy-web
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+          command: ["sleep", "3600"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-api
+  namespace: p05-02-legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: legacy-api
+  template:
+    metadata:
+      labels:
+        app: legacy-api
+    spec:
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+          command: ["sleep", "3600"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legacy-nightly
+  namespace: p05-02-legacy
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: legacy-nightly
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: app
+              image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+              command: ["true"]
+```
+
+`legacy-ok.yaml` is the baseline in full, as a Deployment. The lab fixes the
+other three workloads into the same shape. `terminationGracePeriodSeconds: 1`
+is only there so that the lab's teardown is quick.
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-ok
+  namespace: p05-02-legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: legacy-ok
+  template:
+    metadata:
+      labels:
+        app: legacy-ok
+    spec:
+      serviceAccountName: legacy-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+          command: ["sleep", "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {memory: 16Mi}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+```
+
+Save both files in one directory and run the setup from there. The legacy Pods
+use the namespace's `default` ServiceAccount, so the script waits for it to
+exist between the second command and the apply, as the
+[lab header](#lab-header) describes.
+
+```sh
+kubectl create namespace p05-02-legacy
+kubectl label namespace p05-02-legacy pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/audit=baseline pod-security.kubernetes.io/warn=baseline
+kubectl create serviceaccount legacy-sa -n p05-02-legacy
+kubectl apply -f legacy.yaml -f legacy-ok.yaml
+kubectl rollout status deployment/legacy-web deployment/legacy-api deployment/legacy-ok -n p05-02-legacy --timeout=180s
+kubectl get pods -n p05-02-legacy -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,UID:.spec.securityContext.runAsUser
+```
+
+<!-- gate: output -->
+
+```
+namespace/p05-02-legacy created
+# ...
+namespace/p05-02-legacy labeled
+# ...
+serviceaccount/legacy-sa created
+# ...
+deployment.apps/legacy-web created
+deployment.apps/legacy-api created
+cronjob.batch/legacy-nightly created
+deployment.apps/legacy-ok created
+# ...
+Waiting for deployment "legacy-web" rollout to finish: 0 of 1 updated replicas are available...
+deployment "legacy-web" successfully rolled out
+Waiting for deployment "legacy-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "legacy-api" successfully rolled out
+Waiting for deployment "legacy-ok" rollout to finish: 0 of 1 updated replicas are available...
+deployment "legacy-ok" successfully rolled out
+# ...
+NAME                          READY   UID
+legacy-api-568858cdbf-skhwz   true    65532
+legacy-ok-fd785589b-l7f6z     true    65532
+legacy-web-dcbb9ffdd-t554l    true    <none>
+```
+
+All four are admitted, and `baseline` draws no warning. `legacy-web` sets no
+`runAsUser`, so its UID column reads `<none>`. Pod names carry a random
+suffix, so yours will differ.
+
+**1. Dry run the target level (12c).** Ask the API server what
+`enforce=restricted` would do, without setting it. A server dry run still
+runs the checks, and it evaluates the Pods that exist in the namespace
+against the new level. It returns a warning for each Pod that would break
+([enforce standards with namespace labels](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/)).
+
+```sh
+kubectl label --dry-run=server --overwrite ns p05-02-legacy pod-security.kubernetes.io/enforce=restricted
+kubectl get ns p05-02-legacy --show-labels | tr ',' '\n' | grep -c 'enforce=restricted'
+```
+
+<!-- gate: output -->
+
+```
+Warning: existing pods in namespace "p05-02-legacy" violate the new PodSecurity enforce level "restricted:latest"
+Warning: legacy-api-568858cdbf-skhwz: allowPrivilegeEscalation != false, unrestricted capabilities
+Warning: legacy-web-dcbb9ffdd-t554l: allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true, seccompProfile
+namespace/p05-02-legacy labeled (server dry run)
+# ...
+0
+```
+
+The dry run names `legacy-web` with four reasons and `legacy-api` with two,
+and it does not name `legacy-ok`, which already meets `restricted`. The
+warning says `restricted:latest` because the command set no version. The
+`grep -c` counts `enforce=restricted` in the labels afterwards and prints
+`0`, so the dry run changed nothing.
+
+The dry run reads Pods, so it cannot see a workload that has none. The
+migration page says so: a level chosen from existing Pods "may miss workloads
+that aren't currently running, such as CronJobs, scale-to-zero workloads, or
+other workloads that haven't rolled out". `legacy-nightly` is one. The dry
+run above said nothing about it.
+
+**2. Warn and audit at restricted (12d).** Warn and audit are applied to the
+workload objects as well as to Pods, and the migration page names audit as
+the better tool for workloads that are not running. Set both at `restricted`,
+at `latest`, so that the tightening in a later Kubernetes release shows up in
+the warnings early. Then test what they see.
+
+```sh
+kubectl label --overwrite ns p05-02-legacy pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=latest pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=latest
+kubectl apply --dry-run=server -f legacy.yaml
+kubectl patch deployment legacy-web -n p05-02-legacy --dry-run=server -p '{"spec":{"template":{"metadata":{"annotations":{"lab/touched":"1"}}}}}'
+kubectl patch cronjob legacy-nightly -n p05-02-legacy --dry-run=server -p '{"spec":{"jobTemplate":{"spec":{"template":{"metadata":{"annotations":{"lab/touched":"1"}}}}}}}'
+kubectl get pods -n p05-02-legacy -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
+```
+
+<!-- gate: output -->
+
+```
+namespace/p05-02-legacy labeled
+# ...
+deployment.apps/legacy-web unchanged (server dry run)
+deployment.apps/legacy-api unchanged (server dry run)
+cronjob.batch/legacy-nightly unchanged (server dry run)
+# ...
+Warning: would violate PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "app" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "app" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "app" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "app" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+deployment.apps/legacy-web patched
+# ...
+Warning: would violate PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "app" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "app" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "app" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "app" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+cronjob.batch/legacy-nightly patched
+# ...
+NAME                          PHASE
+legacy-api-568858cdbf-skhwz   Running
+legacy-ok-fd785589b-l7f6z     Running
+legacy-web-dcbb9ffdd-t554l    Running
+```
+
+The result is narrower than the labels suggest. Warn and audit judge an object
+when it is created or when its Pod template changes. Applying the files that
+are already applied changes nothing, so the dry run apply prints only
+`unchanged` lines and no warning. The annotation patch changes the Pod
+template, and that draws the `restricted` warning, for the Deployment and for
+the CronJob, though no Pod of the CronJob exists. In practice a routine image
+bump changes the template, so it brings the warning. The last command shows
+that no running Pod was touched.
+
+Audit does the same judging but writes an annotation to the audit log
+instead of a warning to the client
+([Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/)).
+This cluster records no audit log, as the
+[lab header](#lab-header) says, so the transcript shows warn only.
+
+**3. Fix the workloads (12e).** Bring each workload to the baseline. The
+Deployments are `legacy-ok.yaml` under two more names, and the CronJob carries
+the same Pod spec one level deeper, under `jobTemplate.spec.template`, with
+`restartPolicy: OnFailure` beside it. `fixed.yaml` holds the three:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-web
+  namespace: p05-02-legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: legacy-web
+  template:
+    metadata:
+      labels:
+        app: legacy-web
+    spec:
+      serviceAccountName: legacy-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+          command: ["sleep", "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {memory: 16Mi}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-api
+  namespace: p05-02-legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: legacy-api
+  template:
+    metadata:
+      labels:
+        app: legacy-api
+    spec:
+      serviceAccountName: legacy-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+          command: ["sleep", "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {memory: 16Mi}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legacy-nightly
+  namespace: p05-02-legacy
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: legacy-nightly
+        spec:
+          serviceAccountName: legacy-sa
+          automountServiceAccountToken: false
+          terminationGracePeriodSeconds: 1
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: app
+              image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+              command: ["sleep", "3600"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: {cpu: 10m, memory: 8Mi}
+                limits: {memory: 16Mi}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+          restartPolicy: OnFailure
+```
+
+Dry run the apply first. It prints `configured` and no warning, because the
+Pod templates now meet `restricted`. Then apply for real.
+
+```sh
+kubectl apply --dry-run=server -f fixed.yaml
+kubectl apply -f fixed.yaml
+kubectl rollout status deployment/legacy-web deployment/legacy-api -n p05-02-legacy --timeout=180s
+kubectl get pods -n p05-02-legacy -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,UID:.spec.securityContext.runAsUser
+```
+
+<!-- gate: output -->
+
+```
+deployment.apps/legacy-web configured (server dry run)
+deployment.apps/legacy-api configured (server dry run)
+cronjob.batch/legacy-nightly configured (server dry run)
+# ...
+deployment.apps/legacy-web configured
+deployment.apps/legacy-api configured
+cronjob.batch/legacy-nightly configured
+# ...
+Waiting for deployment "legacy-web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "legacy-web" rollout to finish: 1 old replicas are pending termination...
+deployment "legacy-web" successfully rolled out
+Waiting for deployment "legacy-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "legacy-api" rollout to finish: 1 old replicas are pending termination...
+deployment "legacy-api" successfully rolled out
+# ...
+NAME                         READY   UID
+legacy-api-84c746774-xdzj8   true    65532
+legacy-ok-fd785589b-l7f6z    true    65532
+legacy-web-75876978d-rn2w5   true    65532
+```
+
+All three Deployments run as UID 65532. `legacy-ok` is not in `fixed.yaml`, so
+it keeps its original Pod.
+
+**4. Enforce, pinned (12f).** Dry run the enforce label once more, now with
+`enforce-version` set to the cluster's minor, `v1.37`. It is clean, so set it
+for real and list the labels.
+
+```sh
+kubectl label --dry-run=server --overwrite ns p05-02-legacy pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.37
+kubectl label --overwrite ns p05-02-legacy pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.37
+kubectl get ns p05-02-legacy --show-labels | tr ',' '\n' | grep pod-security
+```
+
+<!-- gate: output -->
+
+```
+namespace/p05-02-legacy labeled (server dry run)
+# ...
+namespace/p05-02-legacy labeled
+# ...
+pod-security.kubernetes.io/audit-version=latest
+pod-security.kubernetes.io/audit=restricted
+pod-security.kubernetes.io/enforce-version=v1.37
+pod-security.kubernetes.io/enforce=restricted
+pod-security.kubernetes.io/warn-version=latest
+pod-security.kubernetes.io/warn=restricted
+```
+
+Six labels. Only `enforce` is pinned. Audit and warn stay at `latest` on
+purpose: when an upgrade tightens `restricted`, the new rule shows up as a
+warning on the next change to a workload, before any enforce decision moves.
+The next step shows why the pin is needed.
+
+**5. Why the pin matters (12g).** The same label value means different rules
+in different versions. The lab creates `p05-02-oldver` at `restricted:v1.18`
+in all three modes, and dry runs one Pod into it and into `p05-02-legacy`,
+which is at `restricted:v1.37`. The Pod, `semi`, is insecure on purpose. It is
+non-root and sets `allowPrivilegeEscalation: false`, and it sets no seccomp
+profile and drops no capabilities. Its Pod fields are these, and the rest of
+`semi-pod.yaml` is a Pod named `semi` with the same pinned image as above and
+`sleep 3600` as its command (the script writes it in full):
+
+```yaml
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+  containers:
+    - name: app
+      securityContext:
+        allowPrivilegeEscalation: false
+```
+
+```sh
+kubectl create namespace p05-02-oldver
+kubectl label namespace p05-02-oldver pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.18 pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=v1.18 pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=v1.18
+kubectl apply --dry-run=server -n p05-02-oldver -f semi-pod.yaml
+kubectl apply --dry-run=server -n p05-02-legacy -f semi-pod.yaml
+```
+
+<!-- gate: output -->
+
+```
+namespace/p05-02-oldver created
+# ...
+namespace/p05-02-oldver labeled
+# ...
+pod/semi created (server dry run)
+# ...
+Error from server (Forbidden): error when creating "semi-pod.yaml": pods "semi" is forbidden: violates PodSecurity "restricted:v1.37": unrestricted capabilities (container "app" must set securityContext.capabilities.drop=["ALL"]), seccompProfile (pod or container "app" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+```
+
+`restricted:v1.18` admits the Pod, and `restricted:v1.37` refuses it for two
+reasons, capabilities and seccomp. The
+[Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+page dates those rules: the seccomp requirement arrived in v1.19 and the
+capabilities requirement in v1.22. Under `latest`, a Kubernetes upgrade that
+adds a rule to `restricted` changes what the label means for a namespace that
+nobody touched. The pin makes that a decision. The
+[version paragraph](#pod-security-levels-modes-and-exceptions) below says to
+pin on a regulated cluster, and this run is the measured difference.
+
+**After enforce: a workload that missed the migration (12h).** A Deployment
+that nobody migrated is not refused at `kubectl create`. Enforce is not applied
+to workload objects, only to the Pods they create, so the Deployment exists and
+its ReplicaSet fails. The command below is a deliberate root workload, for the
+lab cluster only. The script waits a few seconds for the ReplicaSet to report
+before it reads the condition.
+
+```sh
+kubectl create deployment late-comer --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 -n p05-02-legacy -- sleep 3600
+kubectl get deployment late-comer -n p05-02-legacy
+kubectl get rs -n p05-02-legacy -l app=late-comer -o jsonpath='{.items[0].status.conditions[?(@.type=="ReplicaFailure")].message}'
+```
+
+<!-- gate: output -->
+
+```
+Warning: would violate PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+deployment.apps/late-comer created
+# ...
+NAME         READY   UP-TO-DATE   AVAILABLE   AGE
+late-comer   0/1     0            0           0s
+# ...
+pods "late-comer-799976f7fb-xvqgw" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+```
+
+The warning at create time comes from the warn label, which follows `latest`.
+The Deployment shows `0/1` with no Pod, and the ReplicaSet's `ReplicaFailure`
+condition holds the refusal. It names `restricted:v1.37`, which is the pinned
+enforce label. A migration that goes wrong is undone by putting `enforce` back
+at the old level, which is `baseline` here. Step 12i deletes both namespaces,
+and it is not quoted: the [Clean up](#clean-up) step above shows the pattern.
+
+### A cluster-wide default and an exemption
+
+The labels above belong to one namespace. A namespace with no labels is judged
+by the cluster's default, and
+[00.07](../00-foundations/07-local-cluster-setup.md#why-restricted-is-the-cluster-default)
+builds a kind cluster whose default is `restricted`, with the file that sets
+it. This subsection takes the other half of that file, which 00.07 keeps
+short: a pinned version, and the `exemptions` list.
+
+`exemptions` holds three arrays: `usernames`, `runtimeClasses` and
+`namespaces`. A request that matches an entry is ignored, and "all enforce,
+audit and warn behaviors are skipped"
+([PSA exemptions](https://kubernetes.io/docs/concepts/security/pod-security-admission/#exemptions)).
+An entry in the list is how a Pod gets past the standard without a label that
+says so, which is why the list is worth reading.
+
+The lab needs its own cluster. The API server takes the file through the
+`--admission-control-config-file` flag, so a new file means a new API server
+process. The runner job gave part one a kind cluster built from 00.07's
+config, and the script then created a second cluster, `p05-02-psa`, beside it
+and deleted it at the end (step 12p, not quoted).
+
+**The files (12j).** Both are printed with `cat`, so the output is the exact
+content. The AdmissionConfiguration differs from 00.07's in two ways. The
+default version is `v1.37`, for the same reason as the pin in the migration.
+And the two lists that 00.07 leaves empty, `usernames` and `runtimeClasses`,
+hold one entry each, while `namespaces` adds `p05-02-exempt` to the four that
+kind needs. The kind config mounts the file into the control-plane node and
+points the API server at it through a kubeadm `v1beta4` patch. In `v1beta4`,
+`extraArgs` is a list of `name` and `value` pairs. The Kubernetes tutorial on
+[cluster-level Pod Security](https://kubernetes.io/docs/tutorials/security/cluster-level-pss/)
+shows the older map form, which is the `v1beta3` shape
+([kubeadm v1beta4](https://kubernetes.io/docs/reference/config-api/kubeadm-config.v1beta4/)).
+The `extraVolumes` entry makes the mounted directory visible inside the API
+server's Pod.
+
+```sh
+cat psa/pod-security-admission.yaml
+cat psa/kind.yaml
+```
+
+<!-- gate: output -->
+
+```
+apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+  - name: PodSecurity
+    configuration:
+      apiVersion: pod-security.admission.config.k8s.io/v1
+      kind: PodSecurityConfiguration
+      defaults:
+        enforce: restricted
+        enforce-version: v1.37
+        audit: restricted
+        audit-version: v1.37
+        warn: restricted
+        warn-version: v1.37
+      exemptions:
+        usernames:
+          - p05-02-breakglass
+        runtimeClasses:
+          - p05-02-exempt-rc
+        namespaces:
+          - kube-system
+          - kube-public
+          - kube-node-lease
+          - local-path-storage
+          - p05-02-exempt
+# ...
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: psa/pod-security-admission.yaml
+        containerPath: /etc/kubernetes/policies/pod-security-admission.yaml
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: admission-control-config-file
+              value: /etc/kubernetes/policies/pod-security-admission.yaml
+          extraVolumes:
+            - name: pod-security-config
+              hostPath: /etc/kubernetes/policies
+              mountPath: /etc/kubernetes/policies
+              readOnly: true
+              pathType: DirectoryOrCreate
+```
+
+**The cluster, and the flag read back (12k).** Run `kind create cluster` from
+the directory that holds `psa/`, because the `hostPath` is relative. The
+`bin/kind` below is the kind v0.33.0 binary that step 12a downloaded and
+checked against the SHA-256 that the release publishes; any kind v0.33.0 you
+already trust does the same. `--quiet` makes the create command print nothing.
+It also switches kubectl's current context to the new cluster, so every
+command from here runs against `p05-02-psa`. The last command reads the flag
+back from the API server's own command line, so the check does not rest on
+the config file.
+
+```sh
+bin/kind create cluster --name p05-02-psa --config psa/kind.yaml --wait 180s --quiet
+kubectl config current-context
+kubectl get nodes
+kubectl -n kube-system wait --for=condition=Ready pod -l component=kube-apiserver --timeout=120s
+kubectl -n kube-system get pod -l component=kube-apiserver -o jsonpath='{.items[0].spec.containers[0].command}' | tr ',' '\n' | grep admission-control-config-file
+```
+
+<!-- gate: output -->
+
+```
+kind-p05-02-psa
+# ...
+NAME                       STATUS   ROLES           AGE   VERSION
+p05-02-psa-control-plane   Ready    control-plane   21s   v1.37.0
+# ...
+pod/kube-apiserver-p05-02-psa-control-plane condition met
+# ...
+"--admission-control-config-file=/etc/kubernetes/policies/pod-security-admission.yaml"]
+```
+
+**The default, and an exempt namespace (12l).** Two namespaces:
+`p05-02-plain` has no Pod Security labels, so the cluster default applies to
+it, and `p05-02-exempt` is on the exemption list and also carries
+`enforce=restricted` and `enforce-version=v1.37`. The two `kubectl run`
+commands make the same root Pod, with no `securityContext`. They are
+deliberate and insecure, for the lab cluster only.
+
+```sh
+kubectl create namespace p05-02-plain
+kubectl create namespace p05-02-exempt
+kubectl label namespace p05-02-exempt pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.37
+kubectl get ns p05-02-plain p05-02-exempt --show-labels
+kubectl run root-default --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-plain -- sleep 3600
+kubectl run root-exempt --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-exempt -- sleep 3600
+kubectl wait --for=condition=Ready pod/root-exempt -n p05-02-exempt --timeout=120s
+kubectl exec -n p05-02-exempt root-exempt -- id
+```
+
+<!-- gate: output -->
+
+```
+namespace/p05-02-plain created
+# ...
+namespace/p05-02-exempt created
+# ...
+namespace/p05-02-exempt labeled
+# ...
+NAME            STATUS   AGE   LABELS
+p05-02-plain    Active   0s    kubernetes.io/metadata.name=p05-02-plain
+p05-02-exempt   Active   0s    kubernetes.io/metadata.name=p05-02-exempt,pod-security.kubernetes.io/enforce-version=v1.37,pod-security.kubernetes.io/enforce=restricted
+# ...
+Error from server (Forbidden): pods "root-default" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "root-default" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "root-default" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "root-default" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "root-default" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+# ...
+pod/root-exempt created
+# ...
+pod/root-exempt condition met
+# ...
+uid=0(root) gid=0(root) groups=0(root),10(wheel)
+```
+
+The unlabelled namespace refuses the root Pod, and the refusal names
+`restricted:v1.37`, so the default applied at its pinned version. The exempt
+namespace admits the same Pod, which runs as `uid=0(root)`, though the
+namespace carries `enforce=restricted`. The exemption wins over the label.
+The upstream page says an exempt request skips every enforce, audit and warn
+behaviour. It does not say what happens to a namespace's own labels, and the
+run answers that: they do not bring the check back. A reviewer who reads the
+label sees `restricted` and is wrong. An exempt namespace needs a registry
+entry like any other exception, as the rules under
+[Exceptions, not exemptions](#pod-security-levels-modes-and-exceptions) say.
+
+**The username exemption (12m).** A username exemption applies to requests
+from that authenticated or impersonated user. The lab impersonates two users
+with `--as`. The impersonating user needs RBAC for that
+([user impersonation](https://kubernetes.io/docs/reference/access-authn-authz/user-impersonation/)),
+which `--as-group=system:masters` supplies here, and the exemption keys on the
+username alone. Only `p05-02-breakglass` is listed. The third command creates
+a Deployment as the exempt user.
+
+```sh
+kubectl run root-breakglass --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-plain --as=p05-02-breakglass --as-group=system:masters -- sleep 3600
+kubectl run root-other --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-plain --as=p05-02-other --as-group=system:masters -- sleep 3600
+kubectl create deployment root-deploy --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 -n p05-02-plain --as=p05-02-breakglass --as-group=system:masters -- sleep 3600
+kubectl get deployment root-deploy -n p05-02-plain
+kubectl get rs -n p05-02-plain -l app=root-deploy -o jsonpath='{.items[0].status.conditions[?(@.type=="ReplicaFailure")].message}'
+```
+
+<!-- gate: output -->
+
+```
+pod/root-breakglass created
+# ...
+Error from server (Forbidden): pods "root-other" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "root-other" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "root-other" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "root-other" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "root-other" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+# ...
+deployment.apps/root-deploy created
+# ...
+NAME          READY   UP-TO-DATE   AVAILABLE   AGE
+root-deploy   0/1     0            0           0s
+# ...
+pods "root-deploy-7b795465c7-btctn" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+```
+
+The exempt user creates a root Pod directly, and the other user is refused.
+The exempt user's Deployment is created, and its Pod is not: the Deployment
+shows `0/1`, and the ReplicaSet's condition holds the refusal. The ReplicaSet
+controller creates the Pod under its own identity, and that identity is not
+exempt. The upstream caution is that exempting an end user covers only the
+Pods they create directly, and that controller service accounts such as
+`system:serviceaccount:kube-system:replicaset-controller` "should generally
+not be exempted" (same page). So a username exemption is narrower than it
+looks, and it is no fix for a workload that cannot meet `restricted`.
+
+**The RuntimeClass exemption (12n).** A RuntimeClass has two significant
+fields, `metadata.name` and `handler`
+([RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/)).
+This one names the `runc` handler, which the kind node already has, and its
+name is on the exemption list.
+
+```yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: p05-02-exempt-rc
+handler: runc
+```
+
+```sh
+kubectl apply -f runtimeclass.yaml
+kubectl run root-rc --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-plain --overrides='{"spec":{"runtimeClassName":"p05-02-exempt-rc"}}' -- sleep 3600
+kubectl wait --for=condition=Ready pod/root-rc -n p05-02-plain --timeout=120s
+kubectl get pod root-rc -n p05-02-plain -o jsonpath='{.spec.runtimeClassName}{"\n"}'
+```
+
+<!-- gate: output -->
+
+```
+runtimeclass.node.k8s.io/p05-02-exempt-rc created
+# ...
+pod/root-rc created
+# ...
+pod/root-rc condition met
+# ...
+p05-02-exempt-rc
+```
+
+A root Pod that names the exempt class is admitted in a namespace with no
+labels, and it becomes Ready. Anyone who can create a Pod and name the class
+gets past the standard, so this is a poor exemption for anything but a
+sandboxed runtime that gives the isolation `restricted` would. The RuntimeClass
+page recommends that its write operations be restricted to the cluster
+administrator. With an exempt class, that stops being a tidiness rule:
+whoever can create or change a RuntimeClass can open the exemption.
+
+**The counter (12o).** The API server counts exempt requests in
+`pod_security_exemptions_total`, "the number of exempt requests, not counting
+ignored or out of scope requests"
+([PSA metrics](https://kubernetes.io/docs/concepts/security/pod-security-admission/#metrics)).
+Read it before and after one more exempt Pod. The value does not start at
+zero, so read the rise and not the number.
+
+```sh
+kubectl get --raw /metrics | grep -F 'pod_security_exemptions_total{request_operation="create",resource="pod"'
+kubectl run root-metric --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-exempt -- sleep 3600
+kubectl get --raw /metrics | grep -F 'pod_security_exemptions_total{request_operation="create",resource="pod"'
+```
+
+<!-- gate: output -->
+
+```
+pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 14
+# ...
+pod/root-metric created
+# ...
+pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 15
+```
+
+The counter rose from 14 to 15. This is how to see that an exemption is in
+use, because the namespace labels never show it.
+
+**Rules from this lab.**
+
+- The default stays `restricted`. An exemption is a line in a file the API
+  server reads, not a label, so review it like a registry entry: a reason, an
+  owner and an expiry.
+- Prefer the namespace exemption, recorded in the registry, over a username or
+  a RuntimeClass. A namespace is a place the platform team can name and
+  review. A username or a class travels with whoever holds it.
+- The registry gate reads namespace labels, and it cannot see this file. A
+  person keeps the two in step, so check `exemptions` whenever a namespace
+  admits a Pod its label says it should not (see
+  [the Quick Reference](#quick-reference)).
+- Never exempt a controller service account to make a workload start. Fix
+  the Pod template.
+
+**Cited, not run.** Three things in these two subsections come from the
+upstream pages and were not run:
+
+- The audit annotation that `audit` mode writes to the audit log
+  ([PSA](https://kubernetes.io/docs/concepts/security/pod-security-admission/)).
+  The cluster records no audit log.
+- An exempt controller service account. The upstream caution warns against
+  it, so the lab does not try it.
+- A RuntimeClass whose handler is a sandboxed runtime, which is what such an
+  exemption is meant for. The lab's handler is `runc`.
+
+Teardown (steps 12i and 12p) deletes the namespaces, the RuntimeClass and the
+second cluster. It is not quoted.
+
 ## Pod Security: levels, modes, and exceptions
 
 PSA selects a standard per namespace through labels, and nothing else. The
@@ -1111,12 +2019,17 @@ the signal the Bookstore check reads
 ([PSA docs](https://kubernetes.io/docs/concepts/security/pod-security-admission/)).
 Set all three at the same level, so a regression that gets past review still
 shows up. Roll out in the order `warn`, `audit`, `enforce`, and never the other
-way round.
+way round. A dry run of `enforce` comes first, because it names the Pods that
+would break, and
+[Migrating a namespace to restricted](#migrating-a-namespace-to-restricted)
+runs the whole order.
 
 **Version.** The `-version` label pins the ruleset to a Kubernetes minor, such
 as `v1.37`, or follows the newest with `latest`. `latest` is right while you
 test upgrades. A regulated cluster pins the version, so an upgrade cannot change
 what `restricted` means without a deliberate change.
+[Why the pin matters](#migrating-a-namespace-to-restricted) shows the same Pod
+admitted at `restricted:v1.18` and refused at `restricted:v1.37`.
 
 **Exceptions, not exemptions.** Some legitimate workloads cannot run under
 `restricted`, and they are not a reason to loosen the default.
@@ -1140,9 +2053,12 @@ what `restricted` means without a deliberate change.
 The labels cannot be tuned to fit. They select a level and a version and nothing
 between them, so there is no "baseline plus host networking". The other route is
 an exemption in the admission controller configuration, which a namespace label
-does not show, and the
+does not show. The
 [PSA exemptions](https://kubernetes.io/docs/concepts/security/pod-security-admission/#exemptions)
-page describes it.
+page describes it, and
+[A cluster-wide default and an exemption](#a-cluster-wide-default-and-an-exemption)
+builds one and shows an exempt namespace admitting a root Pod although it
+carries an `enforce` label.
 
 The rules the guide applies:
 
@@ -1222,6 +2138,28 @@ kubectl explain pod.spec.securityContext --recursive
 kubectl explain pod.spec.containers.securityContext --recursive
 ```
 
+Migrating a namespace to `restricted`, in order (steps 12c to 12f). Dry run,
+then warn and audit, then check the fixed manifests, then enforce pinned:
+
+```sh
+kubectl label --dry-run=server --overwrite ns <NS> pod-security.kubernetes.io/enforce=restricted
+kubectl label --overwrite ns <NS> pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=latest pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=latest
+kubectl apply --dry-run=server -f fixed.yaml
+kubectl label --overwrite ns <NS> pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=v1.NN
+kubectl label --overwrite ns <NS> pod-security.kubernetes.io/enforce=<OLD-LEVEL>   # rollback
+```
+
+The `exemptions` keys of a PodSecurity AdmissionConfiguration. The API
+server reads the file through `--admission-control-config-file`, and it is
+read when the API server starts:
+
+```yaml
+exemptions:
+  usernames: []        # direct Pod creates only, never a controller account
+  runtimeClasses: []   # any Pod author who can name the class gets through
+  namespaces: []       # the labels on these namespaces are ignored
+```
+
 The minimal `restricted`-compliant skeleton, which is the baseline in short. The
 image is pinned by digest unless you built it:
 
@@ -1258,8 +2196,13 @@ Checklist:
 - [ ] `readOnlyRootFilesystem: true`, with an `emptyDir` for each writable path,
   remembering that an `emptyDir` is executable too
 - [ ] Only `restricted`-allowed volume types, and no `hostPath`, host ports or
-  host namespaces - [ ] Namespace labelled `enforce: restricted` (+ `audit`,
-  `warn` and `-version`)
+  host namespaces
+- [ ] Namespace labelled `enforce: restricted` (+ `audit`, `warn` and
+  `-version`)
+- [ ] During a migration, `enforce-version` pinned to a minor, with `warn` and
+  `audit` left at `latest`
+- [ ] Every exemption (namespace, username or runtime class) has a registry
+  entry, and none is a controller service account
 - [ ] Server dry run of every workload shows no `Warning:` line, in a namespace
   that carries the labels
 
@@ -1319,6 +2262,47 @@ Checklist:
 
    </details>
 
+5. **A namespace passed a clean dry run of `enforce=restricted`. A CronJob in
+   it is refused when it next fires. How can that happen?**
+   <details><summary>Show answer</summary>
+
+   The dry run judges the Pods that exist, and a CronJob has none between
+   runs. The migration page names CronJobs among the workloads such a dry run
+   can miss. When the CronJob fires, the Job asks for a Pod, and enforce
+   judges that Pod at admission. Warn and audit judge the CronJob's Pod
+   template when it is created or changed, so they show the problem before the
+   first run. Step 12d shows the warning on the CronJob. The lab did not fire
+   the CronJob.
+
+   </details>
+
+6. **A namespace carries `enforce: restricted`, yet a root Pod is admitted in
+   it. Name two places to look.**
+   <details><summary>Show answer</summary>
+
+   Look at the exemptions in the API server's AdmissionConfiguration: a
+   namespace on the `namespaces` list is exempt whatever its labels say, and a
+   Pod is also exempt when the user's name is on `usernames` or its
+   `runtimeClassName` is on `runtimeClasses`. Step 12k reads the
+   `--admission-control-config-file` flag back from the API server, and step
+   12o reads `pod_security_exemptions_total`, which rises when an exemption is
+   used.
+
+   </details>
+
+7. **You exempt a platform engineer's username. They create a Deployment whose
+   Pod template runs as root. What happens, and why?**
+   <details><summary>Show answer</summary>
+
+   The Deployment is created, and its Pods are refused. The ReplicaSet
+   controller creates the Pods under its own identity, which is not exempt, so
+   the ReplicaSet reports the refusal and the Deployment stays at `0/1`
+   (step 12m). The username exemption covers only the Pods that user creates
+   directly. Do not exempt the controller's service account to fix it. Make
+   the Pod template meet `restricted`.
+
+   </details>
+
 ## Further reading
 
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.23 _Process Containment_**:
@@ -1333,3 +2317,12 @@ Checklist:
   and user namespaces,
   <https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/>.
 - kind's "a node is a container": <https://kind.sigs.k8s.io/docs/design/initial/>.
+- The migration playbook's sources: migrating a namespace with a dry run, audit
+  and warn,
+  <https://kubernetes.io/docs/tasks/configure-pod-container/migrate-from-psp/>.
+- The AdmissionConfiguration file and its flag:
+  <https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-admission-controller/>.
+  The kind walk-through for a cluster-wide default:
+  <https://kubernetes.io/docs/tutorials/security/cluster-level-pss/>.
+- The exemption counter, `pod_security_exemptions_total`:
+  <https://kubernetes.io/docs/concepts/security/pod-security-admission/#metrics>.
