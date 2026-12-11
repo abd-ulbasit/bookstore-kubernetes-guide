@@ -44,7 +44,7 @@ v2 wires the full loop with the production-shape components:
 - **MLflow**: the model registry. Stages (None / Staging / Production
   / Archived), aliases (the v2 way: `models:/recommender@production`),
   full run + metric + artifact tracking, OpenAPI surface.
-- **Argo Workflows**: the training engine (Part 12 ch.07: re-used,
+- **Argo Workflows**: the training engine (Part 12 ch.07, re-used,
   not re-taught).
 - **KServe**: the predictor with traffic split + canary (Part 12
   ch.06, re-used; the chapter adds the promote step that writes the
@@ -670,7 +670,7 @@ Checklist (the ML loop closed when all seven are yes):
 3. **You promote a new recommender model v2 to KServe with `canaryTrafficPercent: 5`. Latency p99 jumps from 80ms to 400ms on v2. What do you check and what do you do?**
    <details><summary>Show answer</summary>
 
-   (1) **Inference latency split**: Prometheus `kserve_request_duration_seconds{model="recommender",revision="v2"}`: is v2's predictor itself slow, or is the transformer/explainer the culprit? (2) **Model size**: v2 may be 3x larger; check `storageUri` and the predictor's memory usage. Cold start with a big model takes longer; first requests are slow. (3) **Hardware mismatch**: v2 needs more memory and is OOM-killed-then-restarted, looking like high latency. (4) **Roll back**: set `canaryTrafficPercent: 0`, traffic returns to v1, file a quality bug. The AnalysisTemplate gate should have caught this; if it didn't, tighten the gate's thresholds. The promotion path is reversible by design.
+   (1) **Inference latency split** (Prometheus `kserve_request_duration_seconds{model="recommender",revision="v2"}`): is v2's predictor itself slow, or is the transformer/explainer the culprit? (2) **Model size**: v2 may be 3x larger; check `storageUri` and the predictor's memory usage. Cold start with a big model takes longer; first requests are slow. (3) **Hardware mismatch**: v2 needs more memory and is OOM-killed-then-restarted, looking like high latency. (4) **Roll back**: set `canaryTrafficPercent: 0`, traffic returns to v1, file a quality bug. The AnalysisTemplate gate should have caught this; if it didn't, tighten the gate's thresholds. The promotion path is reversible by design.
 
    </details>
 
