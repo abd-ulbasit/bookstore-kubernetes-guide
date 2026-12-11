@@ -1,0 +1,1099 @@
+# Runner recording for 18-devsecops-practice/12-detection-engineering-and-response-drills.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48681173141 (attempt 1)
+# Commit: 8efb693b646a82e8b579e9ab3bbac97b30275e4c
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/18-12.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). One edit by hand: the plugin name and version in one Falco log line
+# were joined by an at sign, which the leak check reads as an email address, so
+# the sign is replaced by a space (the script now does this itself).
+#
+## part 1: Falco rules written from scratch, validated and unit-tested
+## step 1: the tools, and the context this run is allowed to touch
+$ kubectl version --client | head -1; helm version --short; kind version; jq --version; docker version --format 'docker {{.Server.Version}}'
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+kind v0.33.0 go1.26.7 linux/amd64
+jq-1.8.1
+docker 29.4.2
+
+$ uname -r; kubectl config current-context; kubectl get nodes -o wide --no-headers | awk '{print $1, $2, $5}'
+7.0.0-1020-azure
+kind-bookstore
+bookstore-control-plane Ready v1.37.0
+
+## step 2: Stratus Red Team, downloaded at a pinned release and checked against its SHA-256
+$ curl -fsSL -o "<tmp>/p1812.m1hpX8/dl/checksums.txt" "https://github.com/DataDog/stratus-red-team/releases/download/v2.38.2/checksums.txt" && curl -fsSL -o "<tmp>/p1812.m1hpX8/dl/stratus-red-team_Linux_x86_64.tar.gz" "https://github.com/DataDog/stratus-red-team/releases/download/v2.38.2/stratus-red-team_Linux_x86_64.tar.gz"
+grep " stratus-red-team_Linux_x86_64.tar.gz$" "<tmp>/p1812.m1hpX8/dl/checksums.txt"
+echo "pinned in this script: 2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4  stratus-red-team_Linux_x86_64.tar.gz"
+echo "downloaded file:       $(sha256sum "<tmp>/p1812.m1hpX8/dl/stratus-red-team_Linux_x86_64.tar.gz" | awk '{print $1}')  stratus-red-team_Linux_x86_64.tar.gz"
+2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4  stratus-red-team_Linux_x86_64.tar.gz
+pinned in this script: 2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4  stratus-red-team_Linux_x86_64.tar.gz
+downloaded file:       2e2448f42dc5ab44aaef602ed2a8d9b7220a82f987d2a06620cf341a192873b4  stratus-red-team_Linux_x86_64.tar.gz
+
+check ok: Stratus Red Team matches the pinned and the published SHA-256
+$ stratus version; stratus list --platform kubernetes 2>&1 | head -20
+
+
+View the list of all available attack techniques at: https://stratus-red-team.cloud/attack-techniques/list/
+
++--------------------------------------------------+-----------------------------------------------------+------------+----------------------+
+| TECHNIQUE ID                                     | TECHNIQUE NAME                                      | PLATFORM   | MITRE ATT&CK TACTIC  |
++--------------------------------------------------+-----------------------------------------------------+------------+----------------------+
+| k8s.credential-access.dump-secrets               | Dump All Secrets                                    | kubernetes | Credential Access    |
+| k8s.credential-access.steal-serviceaccount-token | Steal Pod Service Account Token                     | kubernetes | Credential Access    |
+| k8s.persistence.create-admin-clusterrole         | Create Admin ClusterRole                            | kubernetes | Persistence          |
+|                                                  |                                                     |            | Privilege Escalation |
+| k8s.persistence.create-client-certificate        | Create Client Certificate Credential                | kubernetes | Persistence          |
+| k8s.persistence.create-token                     | Create Long-Lived Token                             | kubernetes | Persistence          |
+| k8s.privilege-escalation.hostpath-volume         | Container breakout via hostPath volume mount        | kubernetes | Privilege Escalation |
+| k8s.privilege-escalation.nodes-proxy             | Privilege escalation through node/proxy permissions | kubernetes | Privilege Escalation |
+| k8s.privilege-escalation.privileged-pod          | Run a Privileged Pod                                | kubernetes | Privilege Escalation |
++--------------------------------------------------+-----------------------------------------------------+------------+----------------------+
+
+## step 3: Falco, the k8saudit plugin and the json plugin, by digest
+ghcr.io/falcosecurity/plugins/plugin/k8saudit:0.18.0 published digest sha256:ca794b24fee51095579b63b4e8a57030de6e3a8489bcd11d1960aa26a021308f
+  matches the digest pinned here
+check ok: ghcr.io/falcosecurity/plugins/plugin/k8saudit:0.18.0 is the pinned artifact
+ghcr.io/falcosecurity/plugins/plugin/json:0.7.4 published digest sha256:b867a72796552499e3212f5b7af51cbeb5587348041f72d6f2131c575f6fb312
+  matches the digest pinned here
+check ok: ghcr.io/falcosecurity/plugins/plugin/json:0.7.4 is the pinned artifact
+$ docker pull -q "docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e" && docker pull -q "docker.io/falcosecurity/falcoctl:0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023"
+docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+docker.io/falcosecurity/falcoctl:0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023
+
+$ docker run --rm --entrypoint falco "docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e" --version | head -3
+2026-12-11T00:25:44+0000: Falco version: 0.45.2 (x86_64)
+2026-12-11T00:25:44+0000: Falco initialized with configuration files:
+2026-12-11T00:25:44+0000:    /etc/falco/config.d/falco.container_plugin.yaml | schema validation: ok
+2026-12-11T00:25:44+0000:    /etc/falco/config.d/falco.iso8601_timeformat.yaml | schema validation: ok
+2026-12-11T00:25:44+0000:    /etc/falco/falco.yaml | schema validation: ok
+2026-12-11T00:25:44+0000: System info: Linux version 7.0.0-1020-azure (buildd@lcy02-amd64-082) (x86_64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, GNU ld (GNU Binutils for Ubuntu) 2.46) #21-Ubuntu SMP PREEMPT Tue Oct 27 22:34:38 UTC 2026
+Falco version: 0.45.2
+Libs version:  0.26.1
+Plugin API:    3.12.0
+
+$ docker run --rm --user 0:0 -v "<tmp>/p1812.m1hpX8/falco-audit/plugins:/plugins" "docker.io/falcosecurity/falcoctl:0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023" artifact install "ghcr.io/falcosecurity/plugins/plugin/k8saudit:0.18.0@sha256:ca794b24fee51095579b63b4e8a57030de6e3a8489bcd11d1960aa26a021308f" "ghcr.io/falcosecurity/plugins/plugin/json:0.7.4@sha256:b867a72796552499e3212f5b7af51cbeb5587348041f72d6f2131c575f6fb312" --plugins-dir /plugins --rulesfiles-dir /plugins/rules 2>&1 | tail -8
+ls "<tmp>/p1812.m1hpX8/falco-audit/plugins"
+2026-12-11 00:25:51 INFO  Extracting and installing artifact
+                      ├ type: plugin
+                      └ file: json-0.7.4-linux-x86_64.tar.gz
+2026-12-11 00:25:52 INFO  Artifact successfully installed
+                      ├ name: ghcr.io/falcosecurity/plugins/plugin/json@sha256:b867a72796552499e3212f5b7af51cbeb5587348041f72d6f2131c575f6fb312
+                      ├ type: plugin
+                      ├ digest: sha256:9f898f44312dd433ca507190e759277b34d7558cf4a378f97e9b46d705da5f72
+                      └ directory: /plugins
+libjson.so
+libk8saudit.so
+
+## step 4: the audit rules, written from scratch
+$ cat "<tmp>/p1812.m1hpX8/falco-audit/rules-v1.yaml"
+# Detection rules for Kubernetes audit events. Written for chapter 18.12.
+# Every rule carries its ATT&CK technique ID as a tag.
+- required_engine_version: 15
+
+# Identities that may read Secrets. A real list is owned by the team that owns
+# the workload, and a change to it goes through review.
+- list: p1812_secret_readers
+  items:
+    - "system:serviceaccount:p18-12-aud:app-config"
+
+# Cluster components that list Secrets across all namespaces as part of normal work.
+- list: p1812_cluster_listers
+  items:
+    - "system:apiserver"
+    - "system:kube-controller-manager"
+    - "system:kube-scheduler"
+
+# The identity that creates the cluster's own RBAC when it is built.
+- list: p1812_bootstrap_users
+  items:
+    - "system:apiserver"
+    - "kubernetes-super-admin"
+    - "system:kube-controller-manager"
+
+- macro: p1812_complete
+  condition: ka.stage=ResponseComplete
+
+- macro: p1812_started
+  condition: ka.stage=ResponseStarted
+
+- macro: p1812_workload_identity
+  condition: ka.user.name startswith "system:serviceaccount:"
+
+- macro: p1812_exec_request
+  condition: (ka.target.resource=pods and ka.target.subresource in (exec, attach))
+
+- macro: p1812_privileged_request
+  condition: >
+    (ka.req.pod.containers.privileged intersects (true) or
+     ka.req.pod.initContainers.privileged intersects (true) or
+     ka.req.pod.ephemeralContainers.privileged intersects (true))
+
+- macro: p1812_rbac_escalation
+  condition: >
+    ((ka.target.resource in (clusterrolebindings, rolebindings) and ka.req.binding.role=cluster-admin) or
+     (ka.target.resource in (clusterroles, roles) and
+      (ka.req.role.rules.verbs intersects ("*") or ka.req.role.rules.resources intersects ("*"))))
+
+- rule: P1812 Exec into pod by a workload identity
+  desc: A ServiceAccount opened a shell or ran a command in a Pod. People exec; workloads should not.
+  condition: p1812_started and p1812_exec_request and p1812_workload_identity
+  output: >-
+    P1812 Exec into pod by a workload identity (user=%ka.user.name pod=%ka.target.name
+    ns=%ka.target.namespace command=%ka.uri.param[command] auditid=%ka.auditid)
+  priority: WARNING
+  source: k8s_audit
+  tags: [p18-12, k8s_audit, mitre_execution, T1609]
+
+- rule: P1812 Exec into pod by a person
+  desc: A person or a tool without a workload identity opened a shell or ran a command in a Pod.
+  condition: p1812_started and p1812_exec_request and not p1812_workload_identity
+  output: >-
+    P1812 Exec into pod by a person (user=%ka.user.name pod=%ka.target.name
+    ns=%ka.target.namespace command=%ka.uri.param[command] auditid=%ka.auditid)
+  priority: NOTICE
+  source: k8s_audit
+  tags: [p18-12, k8s_audit, mitre_execution, T1609]
+
+- rule: P1812 Secret read by an unlisted workload identity
+  desc: A ServiceAccount that is not on the reader list read a Secret.
+  condition: >
+    p1812_complete and ka.target.resource=secrets and ka.verb in (get, list)
+    and p1812_workload_identity and not ka.user.name in (p1812_secret_readers)
+  output: >-
+    P1812 Secret read by an unlisted workload identity (user=%ka.user.name secret=%ka.target.name
+    ns=%ka.target.namespace verb=%ka.verb resp=%ka.response.code auditid=%ka.auditid)
+  priority: WARNING
+  source: k8s_audit
+  tags: [p18-12, k8s_audit, mitre_credential_access, T1552.007]
+
+- rule: P1812 Secrets listed across all namespaces
+  desc: One request listed every Secret in the cluster. Few components do that.
+  condition: >
+    p1812_complete and ka.target.resource=secrets and ka.verb=list
+    and not ka.target.namespace exists and not ka.user.name in (p1812_cluster_listers)
+  output: >-
+    P1812 Secrets listed across all namespaces (user=%ka.user.name resp=%ka.response.code
+    agent=%ka.useragent auditid=%ka.auditid)
+  priority: CRITICAL
+  source: k8s_audit
+  tags: [p18-12, k8s_audit, mitre_credential_access, T1552.007]
+
+- rule: P1812 RBAC grants cluster-admin or a wildcard
+  desc: A binding to cluster-admin, or a role with a wildcard verb or resource, was written.
+  condition: >
+    p1812_complete and ka.verb in (create, update, patch) and p1812_rbac_escalation
+    and not ka.user.name in (p1812_bootstrap_users)
+  output: >-
+    P1812 RBAC grants cluster-admin or a wildcard (user=%ka.user.name object=%ka.target.name
+    kind=%ka.target.resource subjects=%ka.req.binding.subjects resp=%ka.response.code auditid=%ka.auditid)
+  priority: CRITICAL
+  source: k8s_audit
+  tags: [p18-12, k8s_audit, mitre_persistence, T1098.006]
+
+- rule: P1812 Privileged pod requested
+  desc: A request for a Pod with a privileged container, whether or not admission accepted it.
+  condition: >
+    p1812_complete and ka.verb=create and ka.target.resource=pods and not ka.target.subresource exists
+    and p1812_privileged_request and not ka.target.namespace=kube-system
+  output: >-
+    P1812 Privileged pod requested (user=%ka.user.name pod=%ka.target.name ns=%ka.target.namespace
+    images=%ka.req.pod.containers.image resp=%ka.response.code auditid=%ka.auditid)
+  priority: CRITICAL
+  source: k8s_audit
+  tags: [p18-12, k8s_audit, mitre_execution, T1610, T1611]
+
+## step 5: falco -V checks the rules file against the plugin it will run with
+$ docker run --rm --entrypoint falco -v "<tmp>/p1812.m1hpX8/falco-audit:/w:ro" "docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
+Fri Dec 11 00:25:52 2026: Falco version: 0.45.2 (x86_64)
+Fri Dec 11 00:25:52 2026: Falco initialized with configuration files:
+Fri Dec 11 00:25:52 2026:    /w/falco.yaml | schema validation: ok
+Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
+Fri Dec 11 00:25:52 2026: Loaded plugin 'k8saudit 0.18.0' from file /w/plugins/libk8saudit.so
+Fri Dec 11 00:25:52 2026: Loaded plugin 'json 0.7.4' from file /w/plugins/libjson.so
+Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
+Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
+Fri Dec 11 00:25:52 2026: Validating rules file(s):
+Fri Dec 11 00:25:52 2026:    /w/rules.yaml
+{"falco_load_results":[{"errors":[],"name":"/w/rules.yaml","schema_valid":true,"schema_warnings":[],"successful":true,"warnings":[]}]}
+
+## step 6: the unit test, eleven audit events each replayed through the rules
+events replayed: 11, alerts: 0
+id   expected                                             got                                                  verdict
+t01  P1812 Exec into pod by a workload identity           -                                                    FAIL
+t02  P1812 Exec into pod by a person                      -                                                    FAIL
+t03  P1812 Secret read by an unlisted workload identity   -                                                    FAIL
+t04  -                                                    -                                                    PASS
+t05  P1812 Secrets listed across all namespaces           -                                                    FAIL
+t06  -                                                    -                                                    PASS
+t07  P1812 RBAC grants cluster-admin or a wildcard        -                                                    FAIL
+t08  -                                                    -                                                    PASS
+t09  P1812 RBAC grants cluster-admin or a wildcard        -                                                    FAIL
+t10  P1812 Privileged pod requested                       -                                                    FAIL
+t11  -                                                    -                                                    PASS
+
+unit test, rules v1: 4 passed, 7 failed
+check FAILED: every audit-rule unit case passes
+unknown flag: --disable-source
+
+Usage:  docker run [OPTIONS] IMAGE [COMMAND] [ARG...]
+
+Run 'docker run --help' for more information
+## step 7: tuning a rule, and proving the tuned rule still fires
+$ diff "<tmp>/p1812.m1hpX8/falco-audit/rules-v1.yaml" "<tmp>/p1812.m1hpX8/falco-audit/rules-v2.yaml"
+76a77,82
+>   exceptions:
+>     - name: sync_job
+>       fields: [ka.user.name, ka.target.namespace]
+>       comps: [=, =]
+>       values:
+>         - ["system:serviceaccount:p18-12-aud:builder-sync", "p18-12-aud"]
+
+$ docker run --rm --entrypoint falco -v "<tmp>/p1812.m1hpX8/falco-audit:/w:ro" "docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
+Fri Dec 11 00:25:52 2026: Falco version: 0.45.2 (x86_64)
+Fri Dec 11 00:25:52 2026: Falco initialized with configuration files:
+Fri Dec 11 00:25:52 2026:    /w/falco.yaml | schema validation: ok
+Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
+Fri Dec 11 00:25:52 2026: Loaded plugin 'k8saudit 0.18.0' from file /w/plugins/libk8saudit.so
+Fri Dec 11 00:25:52 2026: Loaded plugin 'json 0.7.4' from file /w/plugins/libjson.so
+Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
+Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
+Fri Dec 11 00:25:52 2026: Validating rules file(s):
+Fri Dec 11 00:25:52 2026:    /w/rules.yaml
+{"falco_load_results":[{"errors":[],"name":"/w/rules.yaml","schema_valid":true,"schema_warnings":[],"successful":true,"warnings":[]}]}
+
+id   expected                                             got                                                  verdict
+t01  P1812 Exec into pod by a workload identity           -                                                    FAIL
+t02  P1812 Exec into pod by a person                      -                                                    FAIL
+t03  P1812 Secret read by an unlisted workload identity   -                                                    FAIL
+t04  -                                                    -                                                    PASS
+t05  P1812 Secrets listed across all namespaces           -                                                    FAIL
+t06  -                                                    -                                                    PASS
+t07  P1812 RBAC grants cluster-admin or a wildcard        -                                                    FAIL
+t08  -                                                    -                                                    PASS
+t09  P1812 RBAC grants cluster-admin or a wildcard        -                                                    FAIL
+t10  P1812 Privileged pod requested                       -                                                    FAIL
+t11  -                                                    -                                                    PASS
+t12  -                                                    -                                                    PASS
+t13  P1812 Secret read by an unlisted workload identity   -                                                    FAIL
+
+unit test, rules v2: 5 passed, 8 failed
+check FAILED: the tuned rules pass all thirteen cases
+unknown flag: --disable-source
+
+Usage:  docker run [OPTIONS] IMAGE [COMMAND] [ARG...]
+
+Run 'docker run --help' for more information
+
+## part 2: the audit rules on a real API server, with atomic actions and Stratus Red Team
+## step 8: a throwaway cluster whose API server writes an audit log
+$ kind create cluster --config "<tmp>/p1812.m1hpX8/audit-cluster/cluster.yaml" --kubeconfig "<tmp>/p1812.m1hpX8/audit.kubeconfig" --wait 300s 2>&1 | tail -4
+
+kubectl cluster-info --context kind-p18-12-audit --kubeconfig <tmp>/p1812.m1hpX8/audit.kubeconfig
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
+
+audit cluster context: kind-p18-12-audit
+$ docker exec p18-12-audit-control-plane grep -n 'audit-' /etc/kubernetes/manifests/kube-apiserver.yaml | head -4
+43:    - --audit-policy-file=/etc/kubernetes/policies/audit-policy.yaml
+44:    - --audit-log-path=/var/log/kubernetes/kube-apiserver-audit.log
+86:      name: audit-logs
+88:      name: audit-policies
+
+## step 9: a victim namespace, two identities and a Secret
+$ kubectl --kubeconfig "<tmp>/p1812.m1hpX8/audit.kubeconfig" apply -f "<tmp>/p1812.m1hpX8/audit-lab.yaml"
+kubectl --kubeconfig "<tmp>/p1812.m1hpX8/audit.kubeconfig" wait --for=condition=Ready pod/web -n p18-12-aud --timeout=180s
+namespace/p18-12-aud created
+serviceaccount/builder created
+serviceaccount/web created
+role.rbac.authorization.k8s.io/builder created
+rolebinding.rbac.authorization.k8s.io/builder created
+secret/db created
+pod/web created
+pod/web condition met
+
+## step 10: atomic actions, one per technique, each tagged with its ATT&CK ID
+# T1609 Container Administration Command: the builder identity runs a command in the Pod
+$ kubectl --kubeconfig /dev/null --server https://127.0.0.1:32931 --certificate-authority <tmp>/p1812.m1hpX8/audit-ca.crt --token=$BTOK exec -n p18-12-aud web -- id
+uid=10001 gid=10001 groups=10001
+
+# T1552.007 Unsecured Credentials: Container API: the builder identity reads a Secret
+$ kubectl --kubeconfig /dev/null --server https://127.0.0.1:32931 --certificate-authority <tmp>/p1812.m1hpX8/audit-ca.crt --token=$BTOK get secret db -n p18-12-aud -o name
+secret/db
+
+# T1098.006 Additional Container Cluster Roles: a binding gives a ServiceAccount cluster-admin
+$ kubectl --kubeconfig "<tmp>/p1812.m1hpX8/audit.kubeconfig" create clusterrolebinding p18-12-web-admin --clusterrole=cluster-admin --serviceaccount=p18-12-aud:web
+clusterrolebinding.rbac.authorization.k8s.io/p18-12-web-admin created
+
+# T1610 Deploy Container, deliberate: a privileged Pod, which Pod Security refuses. The request is still audited.
+$ kubectl --kubeconfig "<tmp>/p1812.m1hpX8/audit.kubeconfig" apply -f "<tmp>/p1812.m1hpX8/privileged.yaml"
+Error from server (Forbidden): error when creating "<tmp>/p1812.m1hpX8/privileged.yaml": pods "p18-12-evil" is forbidden: violates PodSecurity "restricted:latest": privileged (container "c" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "c" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "c" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "c" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "c" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+## step 11: two Stratus Red Team techniques against the same cluster
+$ KUBECONFIG="<tmp>/p1812.m1hpX8/audit.kubeconfig" HOME="<tmp>/p1812.m1hpX8/stratus-home" stratus detonate k8s.credential-access.dump-secrets 2>&1 | tail -8
+2026/12/11 00:26:23 Checking your authentication against kubernetes
+2026/12/11 00:26:23 Creating <tmp>/p1812.m1hpX8/stratus-home/.stratus-red-team as it doesn't exist yet
+2026/12/11 00:26:24 Attempting to dump secrets in all namespaces
+2026/12/11 00:26:24 Successfully dumped 2 secrets from the cluster
+
+$ KUBECONFIG="<tmp>/p1812.m1hpX8/audit.kubeconfig" HOME="<tmp>/p1812.m1hpX8/stratus-home" timeout 25 stratus detonate k8s.persistence.create-admin-clusterrole 2>&1 | tail -8
+2026/12/11 00:26:24 Checking your authentication against kubernetes
+2026/12/11 00:26:24 Creating Cluster Role stratus-red-team-clusterrole
+2026/12/11 00:26:24 Creating Service Account stratus-red-team-serviceaccount
+2026/12/11 00:26:24 Creating Cluster Role Binding to map the service account to the cluster role
+2026/12/11 00:26:24 Finding secret associated to the newly created service account
+
+## step 12: the real audit log, replayed through the rules
+events in the audit log: 1674
+alerts: 0
+unknown flag: --disable-source
+
+Usage:  docker run [OPTIONS] IMAGE [COMMAND] [ARG...]
+
+Run 'docker run --help' for more information
+$ jq -r '[.priority, .rule, .output_fields["ka.user.name"], (.output_fields["ka.target.name"] // .output_fields["ka.target.namespace"] // "-")] | @tsv' "<tmp>/p1812.m1hpX8/falco-audit/audit-alerts.jsonl" | sort | uniq -c | sort -k2,2 -k1,1nr
+
+# what else fired: any user that is not kubernetes-admin or one of the lab identities
+$ jq -r 'select(.output_fields["ka.user.name"] != "kubernetes-admin" and (.output_fields["ka.user.name"] | test("p18-12-aud") | not)) | [.rule, .output_fields["ka.user.name"]] | @tsv' "<tmp>/p1812.m1hpX8/falco-audit/audit-alerts.jsonl" | sort | uniq -c
+
+check FAILED: exec by the builder identity is detected
+check FAILED: the Secret read by the builder identity is detected
+check FAILED: the cluster-admin binding is detected
+check FAILED: the refused privileged Pod request is detected
+check FAILED: Stratus dump-secrets is detected
+check FAILED: Stratus create-admin-clusterrole is detected
+## step 13: the throwaway cluster is deleted before the runtime tools start
+$ kind delete cluster --name p18-12-audit
+Deleting cluster "p18-12-audit" ...
+Deleted nodes: ["p18-12-audit-control-plane"]
+
+
+## part 3: runtime detection and response on the cluster you passed in
+## step 14: the lab's namespaces, workloads and network policies
+$ kubectl apply -f "<tmp>/p1812.m1hpX8/lab.yaml" 2>&1 | grep -c created
+kubectl get namespaces -l 'pod-security.kubernetes.io/enforce' --no-headers -o 'custom-columns=NAME:.metadata.name,ENFORCE:.metadata.labels.pod-security\.kubernetes\.io/enforce' | grep p18-12 | sort
+28
+p18-12-app        restricted
+p18-12-falco      privileged
+p18-12-guarded    restricted
+p18-12-naive      restricted
+p18-12-response   restricted
+p18-12-tetragon   privileged
+
+$ kubectl wait --for=condition=Ready pod/web -n p18-12-app --timeout=240s; kubectl wait --for=condition=Ready pod/victim -n p18-12-guarded --timeout=240s; kubectl wait --for=condition=Ready pod/legit -n p18-12-naive --timeout=240s; kubectl wait --for=condition=Ready pod/pager pod/pool -n p18-12-response --timeout=240s
+pod/web condition met
+pod/victim condition met
+pod/legit condition met
+pod/pager condition met
+pod/pool condition met
+
+## step 15: the runtime rules, written from scratch
+$ cat "<tmp>/p1812.m1hpX8/syscall-rules.yaml"
+# Detection rules for system calls inside containers. Written for chapter 18.12.
+# They use no macro or list from the default ruleset, so they load on their own.
+- list: p1812_app_namespaces
+  items: [p18-12-app, p18-12-guarded, p18-12-naive]
+
+- list: p1812_shells
+  items: [sh, ash, bash, dash]
+
+- list: p1812_miner_names
+  items: [xmrig, minerd, cpuminer, cgminer, ethminer]
+
+- list: p1812_pool_ports
+  items: [3333, 4444, 5555, 7777, 14444]
+
+# Programs that may read the ServiceAccount token. The list is the allowlist a
+# team writes for its own workload; here it names one program that never runs.
+- list: p1812_token_readers
+  items: [app-client]
+
+- macro: p1812_exec
+  condition: (evt.type in (execve, execveat))
+
+- macro: p1812_open_read
+  condition: (evt.type in (open, openat, openat2) and evt.is_open_read=true and fd.typechar='f' and fd.num>=0)
+
+- macro: p1812_outbound
+  condition: (evt.type=connect and (fd.typechar=4 or fd.typechar=6) and evt.rawres>=0)
+
+- macro: p1812_in_app
+  condition: (container.id != host and k8s.ns.name in (p1812_app_namespaces))
+
+- rule: P1812 Shell spawned in app container
+  desc: A shell started inside a container of an application namespace. Someone ran exec, or a process did.
+  condition: p1812_exec and p1812_in_app and proc.name in (p1812_shells)
+  output: >-
+    P1812 Shell spawned in app container (cmd=%proc.cmdline user=%user.name
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name container=%container.name)
+  priority: WARNING
+  tags: [p18-12, container, mitre_execution, T1059.004]
+
+- rule: P1812 Service account token read
+  desc: A program that is not on the allowlist read the Pod's ServiceAccount token.
+  condition: >
+    p1812_open_read and p1812_in_app and fd.name contains "secrets/kubernetes.io/serviceaccount"
+    and not proc.name in (p1812_token_readers)
+  output: >-
+    P1812 Service account token read (cmd=%proc.cmdline file=%fd.name
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
+  priority: WARNING
+  tags: [p18-12, container, mitre_credential_access, T1552.007]
+
+- rule: P1812 Canary credentials read
+  desc: Nothing legitimate reads the decoy credentials file, so any read is an intruder.
+  condition: p1812_open_read and p1812_in_app and fd.name endswith "canary-credentials"
+  output: >-
+    P1812 Canary credentials read (cmd=%proc.cmdline file=%fd.name
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
+  priority: CRITICAL
+  tags: [p18-12, container, mitre_credential_access, T1552.001]
+
+- rule: P1812 Cryptominer process started
+  desc: A process with a miner's name, or a command line that names a mining pool, started in a container.
+  condition: >
+    p1812_exec and p1812_in_app
+    and (proc.name in (p1812_miner_names) or proc.cmdline contains "stratum+tcp://")
+  output: >-
+    P1812 Cryptominer process started (cmd=%proc.cmdline user=%user.name
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
+  priority: CRITICAL
+  tags: [p18-12, container, mitre_impact, T1496.001]
+
+- rule: P1812 Mining pool connection
+  desc: A container connected to a port that mining pools use.
+  condition: p1812_outbound and p1812_in_app and fd.sport in (p1812_pool_ports)
+  output: >-
+    P1812 Mining pool connection (cmd=%proc.cmdline dest=%fd.sip:%fd.sport
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
+  priority: CRITICAL
+  tags: [p18-12, container, mitre_impact, T1496.001]
+
+- rule: P1812 Process started in app container
+  desc: Every process start in an application namespace. Useful for a hunt, far too noisy to keep.
+  condition: p1812_exec and p1812_in_app
+  output: >-
+    P1812 Process started in app container (cmd=%proc.cmdline
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
+  priority: INFORMATIONAL
+  tags: [p18-12, container, hunt]
+
+$ docker run --rm --entrypoint falco -v "<tmp>/p1812.m1hpX8/falco-audit:/w:ro" "docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e" -V /w/rules.yaml 2>&1 | head -12
+2026-12-11T00:26:54+0000: Falco version: 0.45.2 (x86_64)
+2026-12-11T00:26:54+0000: Falco initialized with configuration files:
+2026-12-11T00:26:54+0000:    /etc/falco/config.d/falco.container_plugin.yaml | schema validation: ok
+2026-12-11T00:26:54+0000:    /etc/falco/config.d/falco.iso8601_timeformat.yaml | schema validation: ok
+2026-12-11T00:26:54+0000:    /etc/falco/falco.yaml | schema validation: ok
+2026-12-11T00:26:54+0000: System info: Linux version 7.0.0-1020-azure (buildd@lcy02-amd64-082) (x86_64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, GNU ld (GNU Binutils for Ubuntu) 2.46) #21-Ubuntu SMP PREEMPT Tue Oct 27 22:34:38 UTC 2026
+2026-12-11T00:26:54+0000: [libs]: Cannot read host init process proc root: 2
+2026-12-11T00:26:54+0000: Loaded plugin 'container 0.7.6' from file /usr/share/falco/plugins/libcontainer.so
+2026-12-11T00:26:54+0000: [libs]: Cannot read host init process proc root: 2
+2026-12-11T00:26:54+0000: [libs]: container: Enabled 'podman' container engine.
+2026-12-11T00:26:54+0000: [libs]: container: * enabled container runtime socket at '/host/run/podman/podman.sock'
+2026-12-11T00:26:54+0000: [libs]: container: Enabled 'docker' container engine.
+
+## step 16: the charts, checked against the digests their repositories publish
+chart falco 9.2.2: index sha256 b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d
+chart falco 9.2.2: file  sha256 b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d
+chart falco 9.2.2: match
+chart falco-talon 0.5.1: index sha256 3caf5bf854837af976589b9be70c83d750611cdfa3ab1171843962277baa5610
+chart falco-talon 0.5.1: file  sha256 3caf5bf854837af976589b9be70c83d750611cdfa3ab1171843962277baa5610
+chart falco-talon 0.5.1: match
+chart tetragon 1.8.0: index sha256 38a10bca4bffd3efac7cbcc7f99b24dbcd3ef76402aa7bbb72c0b2e2dc0c8111
+chart tetragon 1.8.0: file  sha256 38a10bca4bffd3efac7cbcc7f99b24dbcd3ef76402aa7bbb72c0b2e2dc0c8111
+chart tetragon 1.8.0: match
+check ok: the Falco chart matches its published digest
+check ok: the Falco Talon chart matches its published digest
+check ok: the Tetragon chart matches its published digest
+## step 17: Falco Talon, with the rules that decide when it acts
+$ cat "<tmp>/p1812.m1hpX8/talon-values.yaml"
+replicaCount: 1
+image:
+  registry: docker.io
+  repository: falcosecurity/falco-talon
+  pullPolicy: IfNotPresent
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1234
+  runAsGroup: 1234
+  fsGroup: 1234
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+extraEnv:
+  - name: LOG_LEVEL
+    value: info
+extraVolumes:
+  - name: tmp
+    emptyDir: {}
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp
+# The chart's default grants delete on namespaces, secrets and roles. This
+# install needs to read Pods, write NetworkPolicies and Events, and hold a lease.
+rbac:
+  namespaces: null
+  pods: ["get", "list"]
+  podsEphemeralcontainers: null
+  nodes: null
+  podsLog: null
+  podsExec: null
+  podsEviction: null
+  events: ["get", "update", "patch", "create"]
+  daemonsets: ["get"]
+  deployments: ["get"]
+  replicasets: ["get"]
+  statefulsets: ["get"]
+  networkpolicies: ["get", "update", "patch", "create"]
+  caliconetworkpolicies: null
+  ciliumnetworkpolicies: null
+  roles: null
+  clusterroles: null
+  configmaps: null
+  secrets: null
+  leases: ["get", "update", "patch", "watch", "create"]
+config:
+  rulesOverride: |
+    - action: Cut egress
+      description: Replace the Pod's egress with one rule that allows only loopback.
+      actionner: kubernetes:networkpolicy
+      parameters:
+        allow_cidr:
+          - "127.0.0.1/32"
+
+    - rule: Isolate on a miner
+      description: A miner process or a mining pool connection in the app namespace.
+      match:
+        rules:
+          - P1812 Cryptominer process started
+          - P1812 Mining pool connection
+        output_fields:
+          - k8s.ns.name=p18-12-app
+      actions:
+        - action: Cut egress
+
+    - rule: Would isolate on a shell
+      description: The same action on a noisy rule, in dry run, to see what it would have done.
+      dry_run: "true"
+      match:
+        rules:
+          - P1812 Shell spawned in app container
+        output_fields:
+          - k8s.ns.name=p18-12-app
+      actions:
+        - action: Cut egress
+
+    - rule: Naive isolate on any shell
+      description: Isolate on any shell. Only the false-positive drill uses it.
+      match:
+        rules:
+          - P1812 Shell spawned in app container
+        output_fields:
+          - k8s.ns.name=p18-12-naive
+      actions:
+        - action: Cut egress
+
+$ helm install falco-talon "<tmp>/p1812.m1hpX8/charts/falco-talon-0.5.1.tgz" --namespace p18-12-response -f "<tmp>/p1812.m1hpX8/talon-values.yaml" --post-renderer "<tmp>/p1812.m1hpX8/bin/talon-pin" 2>&1 | head -12
+kubectl rollout status deployment/falco-talon -n p18-12-response --timeout=240s
+kubectl get deployment falco-talon -n p18-12-response -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
+NAME: falco-talon
+LAST DEPLOYED: Fri Dec 11 00:26:56 2026
+NAMESPACE: p18-12-response
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+Waiting for deployment "falco-talon" rollout to finish: 0 of 1 updated replicas are available...
+deployment "falco-talon" successfully rolled out
+docker.io/falcosecurity/falco-talon:0.3.0@sha256:333224a111a0722ff3f418ffe6bc5d8a3be0941f37c67520bc845e62f1234ad3
+
+## step 18: Falco, with Falcosidekick routing to a pager stand-in and to Talon
+$ sed -n '1,/^customRules:/p' "<tmp>/p1812.m1hpX8/falco-values.yaml"
+tty: true
+driver:
+  kind: modern_ebpf
+  modernEbpf:
+    leastPrivileged: true
+image:
+  tag: "0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e"
+falcoctl:
+  image:
+    tag: "0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023"
+  artifact:
+    follow:
+      enabled: false
+  config:
+    artifact:
+      install:
+        refs: [falco-rules:5.2.0]
+falco:
+  json_output: true
+  priority: notice
+  rule_matching: all
+falcosidekick:
+  enabled: true
+  replicaCount: 1
+  image:
+    tag: "2.35.1@sha256:a9bb60d2c7742febd912315ca1155839abc0199bf322c58d3adbb8b0849fadb9"
+  config:
+    debug: true
+    slack:
+      webhookurl: "http://pager.p18-12-response.svc.cluster.local:8080/cgi-bin/page"
+      minimumpriority: "critical"
+    talon:
+      address: "http://falco-talon.p18-12-response.svc.cluster.local:2803"
+customRules:
+
+$ helm install falco "<tmp>/p1812.m1hpX8/charts/falco-9.2.2.tgz" --namespace p18-12-falco -f "<tmp>/p1812.m1hpX8/falco-values.yaml" 2>&1 | head -12
+I1211 00:27:10.997596   25989 warnings.go:107] "Warning: spec.template.metadata.annotations[container.apparmor.security.beta.kubernetes.io/falco]: deprecated since v1.30; use the \"appArmorProfile\" field instead"
+I1211 00:27:10.997630   25989 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": forbidden AppArmor profile (annotation must not set AppArmor profile type to \"container.apparmor.security.beta.kubernetes.io/falco=\"unconfined\"\"), allowPrivilegeEscalation != false (containers \"falcoctl-artifact-install\", \"falco\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers \"falcoctl-artifact-install\", \"falco\" must set securityContext.capabilities.drop=[\"ALL\"]; container \"falco\" must not include \"BPF\", \"PERFMON\", \"SYS_PTRACE\", \"SYS_RESOURCE\" in securityContext.capabilities.add), restricted volume types (volumes \"container-engine-socket-0\", \"container-engine-socket-1\", \"container-engine-socket-2\", \"container-engine-socket-3\", \"container-engine-socket-4\", \"container-engine-socket-5\", \"boot-fs\", \"lib-modules\", \"usr-fs\", \"etc-fs\", \"sys-fs\", \"proc-fs\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or containers \"falcoctl-artifact-install\", \"falco\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers \"falcoctl-artifact-install\", \"falco\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+I1211 00:27:11.003692   25989 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": allowPrivilegeEscalation != false (container \"falcosidekick\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container \"falcosidekick\" must set securityContext.capabilities.drop=[\"ALL\"]), runAsNonRoot != true (pod or container \"falcosidekick\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container \"falcosidekick\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+NAME: falco
+LAST DEPLOYED: Fri Dec 11 00:27:10 2026
+NAMESPACE: p18-12-falco
+STATUS: deployed
+REVISION: 1
+NOTES:
+Falco agents are spinning up on each node in your cluster. After a few
+seconds, they are going to start monitoring your containers looking for
+security issues.
+
+falco ready on 1 of 1 nodes; falcosidekick available: 1 (after 25 seconds)
+check ok: Falco and Falcosidekick are ready
+$ kubectl get pods -n p18-12-falco -o wide --no-headers | awk '{print $1, $2, $3}'
+falco-bfjsc 1/1 Running
+falco-falcosidekick-7bf75b96bf-fk8s4 1/1 Running
+
+$ kubectl logs -n p18-12-falco ds/falco -c falco 2>/dev/null | grep -iE 'Falco version|Loading rules|Loaded|engine|priority' | head -6 | cut -c1-180 | sed -E 's/@([0-9])/ \1/g'
+Fri Dec 11 00:27:23 2026: Falco version: 0.45.2 (x86_64)
+Fri Dec 11 00:27:23 2026: Loaded plugin 'container 0.7.6' from file /usr/share/falco/plugins/libcontainer.so
+Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'podman' container engine.
+Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'docker' container engine.
+Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'cri' container engine.
+Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'containerd' container engine.
+
+## step 19: Tetragon, from its own chart and its own namespace
+# attempt 1: the chart defaults, which keep the agent unprivileged and mount bpffs from an init container
+$ helm install tetragon "<tmp>/p1812.m1hpX8/charts/tetragon-1.8.0.tgz" --namespace p18-12-tetragon -f "<tmp>/p1812.m1hpX8/tetragon-values.yaml" 2>&1 | head -12
+I1211 00:27:32.144900   26532 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": forbidden AppArmor profile (container \"tetragon\" must not set AppArmor profile type to \"Unconfined\"), host namespaces (hostNetwork=true), privileged (container \"mount-bpf-fs\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers \"mount-bpf-fs\", \"export-stdout\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers \"mount-bpf-fs\", \"export-stdout\" must set securityContext.capabilities.drop=[\"ALL\"]; container \"tetragon\" must not include \"DAC_OVERRIDE\", \"SYSLOG\", \"SYS_ADMIN\", \"SYS_PTRACE\", \"SYS_RESOURCE\" in securityContext.capabilities.add), restricted volume types (volumes \"cilium-run\", \"tetragon-run\", \"export-logs\", \"bpf-maps\", \"host-proc\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or containers \"mount-bpf-fs\", \"export-stdout\", \"tetragon\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers \"mount-bpf-fs\", \"export-stdout\", \"tetragon\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+I1211 00:27:32.153404   26532 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": seccompProfile (pod or container \"tetragon-operator\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+NAME: tetragon
+LAST DEPLOYED: Fri Dec 11 00:27:31 2026
+NAMESPACE: p18-12-tetragon
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+
+tetragon ready on 1 of 1 nodes (after 25 seconds)
+$ kubectl rollout status deployment/tetragon-operator -n p18-12-tetragon --timeout=120s
+deployment "tetragon-operator" successfully rolled out
+
+check ok: Tetragon is running and its policy CRDs exist
+$ kubectl get pods -n p18-12-tetragon --no-headers | awk '{print $1, $2, $3}'
+kubectl get crd tracingpolicies.cilium.io tracingpoliciesnamespaced.cilium.io --no-headers | awk '{print $1}'
+tetragon-operator-568c7df57b-4gs9c 1/1 Running
+tetragon-wc5wr 2/2 Running
+tracingpolicies.cilium.io
+tracingpoliciesnamespaced.cilium.io
+
+$ kubectl get pods -n p18-12-response --no-headers | awk '{print $1, $2, $3}'
+kubectl logs -n p18-12-response deploy/falco-talon --tail=8 2>&1 | cut -c1-200
+falco-talon-687fc56db9-4b58n 1/1 Running
+pager 1/1 Running
+pool 1/1 Running
+2026-12-11T00:26:59Z INF init category=kubernetes status=success
+2026-12-11T00:26:59Z INF init result="3 rule(s) has/have been successfully loaded"
+2026-12-11T00:26:59Z INF init result="watch of rules enabled"
+2026-12-11T00:26:59Z INF http result="Falco Talon is up and listening on 0.0.0.0:2803"
+
+
+## part 4: atomic actions inside Pods, and the detection coverage matrix
+## step 20: a quiet period, then the noise the default rules make on their own
+$ jq -r '[.priority, .rule] | @tsv' "<tmp>/p1812.m1hpX8/falco-all.jsonl" | sort | uniq -c | sort -nr | head -8
+     18 Notice  Redirect STDOUT/STDIN to Network Connection in Container
+     14 Critical    Drop and execute new binary in container
+      2 Notice  Contact K8S API Server From Container
+
+alerts before any action in an application namespace: 34
+## step 21: one atomic action per technique
+# T1059.004: a shell in the container
+$ kubectl exec -n p18-12-app web -- sh -c 'id -u'
+10001
+
+-> P1812 Shell spawned in app container fired for web, 0.07 s after the command started
+
+check ok: no automatic isolation after the shell alone (the Talon rule is in dry run)
+# T1552.007: read the ServiceAccount token (the length is printed, not the token)
+$ kubectl exec -n p18-12-app web -- cat /var/run/secrets/kubernetes.io/serviceaccount/token | wc -c
+1162
+
+-> P1812 Service account token read fired for web, 0.07 s after the command started
+
+# T1552.001: read the decoy credentials file
+$ kubectl exec -n p18-12-app web -- cat /opt/canary/canary-credentials
+canary_key = not-a-real-credential-0000
+
+-> P1812 Canary credentials read fired for web, 0.08 s after the command started
+
+# T1496.001: connect to a mining pool port
+$ kubectl exec -n p18-12-app web -- sh -c 'echo hello | nc -w 2 pool.p18-12-response.svc.cluster.local 3333'; echo exit=$?
+exit=0
+
+-> P1812 Mining pool connection fired for web, 0.08 s after the command started
+
+## step 22: Falco Talon cut the Pod's egress, and the pool is unreachable now
+check ok: Falco Talon created a NetworkPolicy for the Pod after the pool connection
+$ kubectl get networkpolicy web -n p18-12-app -o json | jq '{name: .metadata.name, managedBy: .metadata.labels["app.kubernetes.io/managed-by"], podSelector: .spec.podSelector, policyTypes: .spec.policyTypes, egress: .spec.egress}'
+{
+  "name": "web",
+  "managedBy": null,
+  "podSelector": {
+    "matchLabels": {
+      "app": "web"
+    }
+  },
+  "policyTypes": [
+    "Egress"
+  ],
+  "egress": [
+    {
+      "to": [
+        {
+          "ipBlock": {
+            "cidr": "127.0.0.1/32"
+          }
+        }
+      ]
+    }
+  ]
+}
+
+$ kubectl exec -n p18-12-app web -- sh -c 'echo hello | nc -w 2 pool.p18-12-response.svc.cluster.local 3333'; echo exit=$?
+nc: bad address 'pool.p18-12-response.svc.cluster.local'
+command terminated with exit code 1
+exit=1
+
+$ kubectl logs -n p18-12-response deploy/falco-talon --tail=40 | grep -iE 'networkpolicy|Isolate|Would|dry' | tail -6 | cut -c1-260
+2026-12-11T00:28:28Z INF match event="P1812 Shell spawned in app container" output="P1812 Shell spawned in app container (cmd=sh -c echo hello | nc -w 2 pool.p18-12-response.svc.cluster.local 3333 user=<NA> k8s.ns.na
+2026-12-11T00:28:28Z INF action action="Cut egress" actionner=kubernetes:networkpolicy event="P1812 Shell spawned in app container (cmd=sh -c echo hello | nc -w 2 pool.p18-12-response.svc.cluster.local 3333 
+2026-12-11T00:28:28Z INF match event="P1812 Mining pool connection" output="P1812 Mining pool connection (cmd=nc -w 2 pool.p18-12-response.svc.cluster.local 3333 dest=10.96.157.103:3333 k8s.ns.name=p18-12-app k8s.pod
+2026-12-11T00:28:28Z INF action action="Cut egress" actionner=kubernetes:networkpolicy event="P1812 Mining pool connection (cmd=nc -w 2 pool.p18-12-response.svc.cluster.local 3333 dest=10.96.157.103:3333 k8s
+2026-12-11T00:28:28Z INF action action="Cut egress" actionner=kubernetes:networkpolicy event="P1812 Mining pool connection (cmd=nc -w 2 pool.p18-12-response.svc.cluster.local 3333 dest=10.96.157.103:3333 k8s
+2026-12-11T00:28:28Z INF notification action="Cut egress" actionner=kubernetes:networkpolicy notifier=k8sevents rule="Isolate on a miner" stage=action status=success trace_id=
+
+# the policy is the only change, so deleting it restores the Pod
+$ kubectl delete networkpolicy web -n p18-12-app
+networkpolicy.networking.k8s.io "web" deleted from p18-12-app namespace
+
+# T1496.001: run a process named like a miner (a copy of busybox called xmrig)
+$ kubectl exec -n p18-12-app web -- sh -c 'cp /bin/busybox /tmp/xmrig && /tmp/xmrig --url stratum+tcp://pool.example.invalid:3333'; echo exit=$?
+xmrig: applet not found
+command terminated with exit code 127
+exit=127
+
+-> P1812 Cryptominer process started fired for web, 0.07 s after the command started
+
+check ok: Falco Talon cut the Pod's egress again after the miner process
+$ kubectl delete networkpolicy web -n p18-12-app --ignore-not-found
+networkpolicy.networking.k8s.io "web" deleted from p18-12-app namespace
+
+## step 23: the detection coverage matrix
+technique  source    rule                                       result    seconds
+T1609      k8s_audit P1812 Exec into pod by a workload identity MISSED    -
+T1552.007  k8s_audit P1812 Secret read by an unlisted workload identity MISSED    -
+T1552.007  k8s_audit P1812 Secrets listed across all namespaces (Stratus) MISSED    -
+T1098.006  k8s_audit P1812 RBAC grants cluster-admin (kubectl)  MISSED    -
+T1098.006  k8s_audit P1812 RBAC grants a wildcard (Stratus)     MISSED    -
+T1610      k8s_audit P1812 Privileged pod requested (refused)   MISSED    -
+T1059.004  syscall   P1812 Shell spawned in app container       DETECTED  0.07
+check ok: P1812 Shell spawned in app container detects its atomic action
+T1552.007  syscall   P1812 Service account token read           DETECTED  0.07
+check ok: P1812 Service account token read detects its atomic action
+T1552.001  syscall   P1812 Canary credentials read              DETECTED  0.08
+check ok: P1812 Canary credentials read detects its atomic action
+T1496.001  syscall   P1812 Mining pool connection               DETECTED  0.08
+check ok: P1812 Mining pool connection detects its atomic action
+T1496.001  syscall   P1812 Cryptominer process started          DETECTED  0.07
+check ok: P1812 Cryptominer process started detects its atomic action
+## step 24: the host kernel, which decides what Tetragon can enforce here
+$ uname -r
+grep -E '^CONFIG_(BPF_KPROBE_OVERRIDE|BPF_LSM|DEBUG_INFO_BTF)=' "/boot/config-$(uname -r)" 2>&1 | head -5
+cat /sys/kernel/security/lsm 2>&1; echo
+7.0.0-1020-azure
+CONFIG_BPF_LSM=y
+CONFIG_DEBUG_INFO_BTF=y
+CONFIG_BPF_KPROBE_OVERRIDE=y
+lockdown,capability,landlock,yama,apparmor,bpf,ima,evm
+
+## part 5: Tetragon Sigkill against Falco, on the same action
+## step 25: the policy, applied to one namespace
+$ cat "<tmp>/p1812.m1hpX8/tracing-policy.yaml"
+kubectl apply -f "<tmp>/p1812.m1hpX8/tracing-policy.yaml"
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: p18-12-canary-kill
+  namespace: p18-12-guarded
+spec:
+  kprobes:
+    - call: "security_file_permission"
+      syscall: false
+      return: true
+      args:
+        - index: 0
+          type: "file"
+        - index: 1
+          type: "int"
+      returnArg:
+        index: 0
+        type: "int"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Postfix"
+              values:
+                - "canary-credentials"
+            - index: 1
+              operator: "Equal"
+              values:
+                - "4" # MAY_READ
+          matchActions:
+            - action: Sigkill
+tracingpolicynamespaced.cilium.io/p18-12-canary-kill created
+
+$ kubectl exec -n p18-12-tetragon ds/tetragon -c tetragon -- tetra tracingpolicy list 2>&1 | cut -c1-160
+ID   NAME                 DOMAIN   STATE     FILTERID   NAMESPACE        SENSORS          KERNELMEMORY   MODE      NPOST   NENFORCE   NMONITOR
+2    p18-12-canary-kill   k8s      loading   2          p18-12-guarded   generic_kprobe   0 B            unknown   0       0          0
+
+check ok: Tetragon loaded the namespaced policy
+## step 26: the same read in a watched namespace and in the guarded one
+$ kubectl exec -n p18-12-app web -- cat /opt/canary/canary-credentials; echo exit=$?
+canary_key = not-a-real-credential-0000
+exit=0
+
+$ kubectl exec -n p18-12-guarded victim -- cat /opt/canary/canary-credentials; echo exit=$?
+command terminated with exit code 137
+exit=137
+
+# a read the policy does not match, in the guarded namespace
+$ kubectl exec -n p18-12-guarded victim -- cat /etc/hostname >/dev/null; echo exit=$?
+exit=0
+
+check ok: the guarded read is killed (exit 137)
+check ok: the watched read completes (exit 0)
+# Tetragon recorded the kill; Falco recorded the read in both namespaces
+$ kubectl logs -n p18-12-tetragon ds/tetragon -c export-stdout --tail=3000 | jq -c 'select(.process_kprobe != null) | .process_kprobe | {policy: .policy_name, action, function: .function_name, ns: .process.pod.namespace, pod: .process.pod.name, binary: .process.binary}' | sort | uniq -c
+      2 {"policy":"p18-12-canary-kill","action":"KPROBE_ACTION_SIGKILL","function":"security_file_permission","ns":"p18-12-guarded","pod":"victim","binary":"/bin/cat"}
+
+check ok: Tetragon recorded the Sigkill
+$ jq -r 'select(.rule == "P1812 Canary credentials read") | [.output_fields["k8s.ns.name"], .output_fields["k8s.pod.name"], .priority] | @tsv' "<tmp>/p1812.m1hpX8/falco-all.jsonl" | sort | uniq -c
+      3 p18-12-app  web Critical
+      2 p18-12-guarded  victim  Critical
+
+check ok: Falco alerted on the guarded read as well
+## part 6: automatic isolation, and what it costs when the alert is wrong
+## step 27: a legitimate Pod, in a namespace whose Talon rule isolates on any shell
+$ kubectl exec -n p18-12-naive legit -- wget -q -T 3 -O /dev/null http://pager.p18-12-response.svc.cluster.local:8080/; echo exit=$?
+exit=0
+
+# a person runs one maintenance command through a shell: a true shell alert, and no attack
+$ kubectl exec -n p18-12-naive legit -- sh -c 'echo maintenance'
+maintenance
+
+check ok: Talon isolated the legitimate Pod on a harmless shell (the false positive)
+$ kubectl exec -n p18-12-naive legit -- wget -q -T 3 -O /dev/null http://pager.p18-12-response.svc.cluster.local:8080/; echo exit=$?
+wget: bad address 'pager.p18-12-response.svc.cluster.local:8080'
+command terminated with exit code 1
+exit=1
+
+check ok: the legitimate Pod lost its egress
+from the command to the outage: about 40.40 s including the checks
+$ kubectl get networkpolicy legit -n p18-12-naive -o json | jq '{name: .metadata.name, podSelector: .spec.podSelector, egress: .spec.egress}'
+{
+  "name": "legit",
+  "podSelector": {
+    "matchLabels": {
+      "app": "legit"
+    }
+  },
+  "egress": [
+    {
+      "to": [
+        {
+          "ipBlock": {
+            "cidr": "127.0.0.1/32"
+          }
+        }
+      ]
+    }
+  ]
+}
+
+# the same shell in the app namespace only produced a dry-run line, so the Pod there still has its egress
+$ kubectl logs -n p18-12-response deploy/falco-talon --tail=80 | grep -iE 'dry|would' | tail -3 | cut -c1-260
+2026-12-11T00:28:28Z INF action action="Cut egress" actionner=kubernetes:networkpolicy event="P1812 Shell spawned in app container (cmd=sh -c echo hello | nc -w 2 pool.p18-12-response.svc.cluster.local 3333 
+2026-12-11T00:28:49Z INF match event="P1812 Shell spawned in app container" output="P1812 Shell spawned in app container (cmd=sh -c cp /bin/busybox /tmp/xmrig && /tmp/xmrig --url stratum+tcp://pool.example.invalid:33
+2026-12-11T00:28:49Z INF action action="Cut egress" actionner=kubernetes:networkpolicy event="P1812 Shell spawned in app container (cmd=sh -c cp /bin/busybox /tmp/xmrig && /tmp/xmrig --url stratum+tcp://pool
+
+$ kubectl delete networkpolicy legit -n p18-12-naive
+networkpolicy.networking.k8s.io "legit" deleted from p18-12-naive namespace
+
+check ok: deleting the policy restores the legitimate Pod
+## part 7: the security alert map
+## step 28: what paged, what was logged, what was dropped, from this run
+pages received by the pager stand-in: 22
+priority    rule                                     in Falco   paged    route
+CRITICAL    P1812 Cryptominer process started        2          2        page
+CRITICAL    P1812 Mining pool connection             1          1        page
+CRITICAL    P1812 Canary credentials read            5          5        page
+WARNING     P1812 Shell spawned in app container     5          0        log
+WARNING     P1812 Service account token read         1          0        log
+INFO        P1812 Process started in app container   0          0        dropped
+
+alerts from the default ruleset, which nothing here pages on:
+$ jq -r 'select(.rule | startswith("P1812") | not) | [.priority, .rule] | @tsv' "<tmp>/p1812.m1hpX8/falco-all.jsonl" | sort | uniq -c | sort -nr | head -6
+     30 Notice  Redirect STDOUT/STDIN to Network Connection in Container
+     14 Critical    Drop and execute new binary in container
+      2 Notice  Contact K8S API Server From Container
+
+check ok: a Critical rule paged
+check ok: a Warning rule was logged and did not page
+check ok: the Informational rule was dropped before any alert
+alerts at the start, before any action: 34; total now: 60
+## part 8: the game day
+## step 29: the drill, with the responder following the 05.08 runbook
+# the attacker has a foothold in web: discovery, the token, then a miner
+$ kubectl exec -n p18-12-app web -- sh -c 'id -u; ls /opt/canary > /dev/null'
+10001
+
+$ kubectl exec -n p18-12-app web -- cat /var/run/secrets/kubernetes.io/serviceaccount/token | wc -c
+1162
+
+$ kubectl exec -n p18-12-app web -- sh -c 'cp /bin/busybox /tmp/xmrig && /tmp/xmrig --url stratum+tcp://pool.example.invalid:3333'; echo exit=$?
+xmrig: applet not found
+command terminated with exit code 127
+exit=127
+
+the pager stand-in received the page (its clock: 1796948982)
+# the responder acknowledges and works the runbook: isolate
+$ kubectl get networkpolicy -n p18-12-app --no-headers | awk '{print $1}'
+web
+
+$ kubectl apply -f "<tmp>/p1812.m1hpX8/quarantine.yaml"
+networkpolicy.networking.k8s.io/p18-12-quarantine created
+
+$ kubectl label pod web -n p18-12-app quarantine=true
+pod/web labeled
+
+the pool is unreachable from web: nc exit=1
+check ok: the quarantined Pod cannot reach the pool
+# capture before deleting: the Pod object, its log, its events, and what the debug container sees
+$ kubectl get pod web -n p18-12-app -o yaml > "<tmp>/p1812.m1hpX8/evidence/pod.yaml"; kubectl logs web -n p18-12-app > "<tmp>/p1812.m1hpX8/evidence/container.log" 2>&1; kubectl get events -n p18-12-app --sort-by=.lastTimestamp > "<tmp>/p1812.m1hpX8/evidence/events.txt" 2>&1
+
+$ timeout 120 kubectl debug web -n p18-12-app -i -q --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1
+
+$ cut -c1-120 "<tmp>/p1812.m1hpX8/evidence/debug.txt" | head -24
+
+$ kubectl cp -n p18-12-app -c app web:/tmp/xmrig "<tmp>/p1812.m1hpX8/evidence/xmrig" 2>&1 | tail -2; ls -l "<tmp>/p1812.m1hpX8/evidence/xmrig" | awk '{print $5, "bytes"}'
+tar: removing leading '/' from member names
+1013320 bytes
+
+# hash everything at capture time, then verify the hashes
+$ (cd "<tmp>/p1812.m1hpX8/evidence" && sha256sum pod.yaml container.log events.txt debug.txt xmrig > SHA256SUMS && cat SHA256SUMS | awk '{print substr($1,1,16) "...", $2}' && sha256sum -c SHA256SUMS)
+2b1b3fe36030b0c8... pod.yaml
+e3b0c44298fc1c14... container.log
+6766f609c93e1f0f... events.txt
+e3b0c44298fc1c14... debug.txt
+f060103f9d9c62ab... xmrig
+pod.yaml: OK
+container.log: OK
+events.txt: OK
+debug.txt: OK
+xmrig: OK
+
+# triage by hash: the dropped file against the image's own busybox
+$ echo "dropped file: $(sha256sum "<tmp>/p1812.m1hpX8/evidence/xmrig" | awk '{print substr($1,1,16)}')..."
+echo "image busybox: $(kubectl exec -n p18-12-naive legit -- sha256sum /bin/busybox | awk '{print substr($1,1,16)}')..."
+dropped file: f060103f9d9c62ab...
+image busybox: f060103f9d9c62ab...
+
+check ok: the evidence hashes verify
+# the cordon step is not run: a node of this cluster is the only node
+# recover: delete the Pod, remove both policies, start a clean Pod from the same manifest
+$ kubectl delete pod web -n p18-12-app --wait=true --timeout=90s
+pod "web" deleted from p18-12-app namespace
+
+$ kubectl delete networkpolicy p18-12-quarantine web -n p18-12-app --ignore-not-found
+networkpolicy.networking.k8s.io "p18-12-quarantine" deleted from p18-12-app namespace
+networkpolicy.networking.k8s.io "web" deleted from p18-12-app namespace
+
+$ kubectl apply -f "<tmp>/p1812.m1hpX8/lab.yaml" 2>&1 | grep 'pod/web'
+pod/web created
+
+$ kubectl wait --for=condition=Ready pod/web -n p18-12-app --timeout=180s
+pod/web condition met
+
+check ok: the replacement Pod reaches the pool again
+## step 30: the timeline
+event                      t+ (s)    NIST CSF 2.0 function
+attack starts              0.0       -
+Falco alert (Critical)     0.26      Detect
+pager stand-in paged       0.43      Detect
+Talon cut the egress       0.48      Respond (automated)
+responder acknowledges     0.48      Respond
+quarantine verified        20.75     Respond (contain)
+evidence hashed            21.20     Respond (collect)
+replacement Pod serving    54.82     Recover
+
+MTTD  (attack start to alert):               0.26 s
+MTTR  (alert to contained, this drill):      20.49 s
+alert to recovered:                          54.56 s
+one sample from a scripted responder; a person adds time to read the page and decide
+check ok: the drill measured a detection time
+## step 31: clean up
+$ helm uninstall falco -n p18-12-falco --wait --timeout 3m
+release "falco" uninstalled
+
+$ helm uninstall falco-talon -n p18-12-response --wait --timeout 3m
+release "falco-talon" uninstalled
+
+$ helm uninstall tetragon -n p18-12-tetragon --wait --timeout 3m
+release "tetragon" uninstalled
+
+$ kubectl delete crd tracingpolicies.cilium.io tracingpoliciesnamespaced.cilium.io podinfo.cilium.io --ignore-not-found
+customresourcedefinition.apiextensions.k8s.io "tracingpolicies.cilium.io" deleted
+customresourcedefinition.apiextensions.k8s.io "tracingpoliciesnamespaced.cilium.io" deleted
+
+$ kubectl delete namespace p18-12-falco p18-12-tetragon p18-12-response p18-12-app p18-12-guarded p18-12-naive --wait=false
+namespace "p18-12-falco" deleted
+namespace "p18-12-tetragon" deleted
+namespace "p18-12-response" deleted
+namespace "p18-12-app" deleted
+namespace "p18-12-guarded" deleted
+namespace "p18-12-naive" deleted
+
+lab namespaces left after 50 seconds: 0
+$ kind get clusters
+kubectl get clusterrole,clusterrolebinding -o name | grep -ciE 'falco|tetragon'
+bookstore
+0
+
+
+## summary: 31 checks passed, 8 failed
