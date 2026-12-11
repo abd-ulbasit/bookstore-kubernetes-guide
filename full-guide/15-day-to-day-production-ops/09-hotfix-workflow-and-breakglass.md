@@ -1084,22 +1084,24 @@ signs client certificates the API server honours, asks for
 `expirationSeconds` is 600, and the controller manager never approves this
 signer's requests by itself
 ([CSR reference](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)).
-The CSR is cluster-scoped, so it sits in a block of its own. In the lab the
-`request` field holds the base64 of `$WORK/p15-09-alice.csr` on one line
-(`base64 < "$WORK/$CERT_USER.csr" | tr -d '\n'`). Save the file as
-`$WORK/csr.yaml`.
+The CSR is cluster-scoped. Its `request` field holds the base64 of the
+`.csr` file on one line, which only the shell can fill in, so the file is
+written with a heredoc, as the script does.
 
-```yaml
+```sh
+CSR_B64=$(base64 < "$WORK/$CERT_USER.csr" | tr -d '\n')
+cat > "$WORK/csr.yaml" <<YAML
 apiVersion: certificates.k8s.io/v1
 kind: CertificateSigningRequest
 metadata:
-  name: p15-09-alice
+  name: $CERT_USER
 spec:
-  request: "<base64 of the .csr file, on one line>"
+  request: $CSR_B64
   signerName: kubernetes.io/kube-apiserver-client
   expirationSeconds: 600
   usages:
     - client auth
+YAML
 ```
 
 ```sh
