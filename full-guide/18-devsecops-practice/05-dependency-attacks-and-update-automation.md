@@ -129,7 +129,7 @@ this chapter and not in an earlier one.
 | Invented name (slopsquatting): a model suggests a package that does not exist, and an attacker registers it | Check the name against its registry before it is added to a manifest | This chapter, Part 5 |
 | Poisoned update: a bot or developer takes a new release that is malicious | A cooldown on new releases, and a policy that says what the bot may merge | This chapter, Part 7 |
 | Third-party chart or image: a release from outside the project is trusted as is | Pin by digest; verify chart provenance before install | [01.01](../01-core-workloads/01-pods.md#baseline-image-digest), [05.03](../05-security/03-supply-chain.md), [07.01](../07-delivery/01-packaging-helm.md); this chapter, Part 8 |
-| Pipeline compromise: the build or its tokens are used to publish | Pinned actions, least-privilege tokens and the gates in the pipeline | [07.03](../07-delivery/03-cicd-pipeline.md), [15.02](../15-day-to-day-production-ops/02-application-cicd-pipelines.md), 18.08 <!-- link-later: 18.08 --> |
+| Pipeline compromise: the build or its tokens are used to publish | Pinned actions, least-privilege tokens and the gates in the pipeline | [07.03](../07-delivery/03-cicd-pipeline.md), [15.02](../15-day-to-day-production-ops/02-application-cicd-pipelines.md), [18.08](08-the-pipeline-as-a-target.md) |
 
 The rows for typosquatting and confusion are checked in the registry and the
 installer. The rows for altered bytes and install-time code are checked when
@@ -192,8 +192,9 @@ Four controls answer most of what follows: pin every version, give each name
 one trusted source, check that a release is old enough and real before you
 take it, and run only the install scripts someone approved. You will meet each
 of them again below. Ranking the findings a scanner does produce is the
-subject of 18.04 <!-- link-later: 18.04 -->, and the build pipeline as a target
-is 18.08 <!-- link-later: 18.08 -->.
+subject of
+[18.04](04-vulnerability-management-at-scale.md), and the build pipeline as a
+target is [18.08](08-the-pipeline-as-a-target.md).
 
 ### Typosquatting
 
@@ -2042,7 +2043,8 @@ A cooldown cannot do these things:
 > [Part 05 ch.03](../05-security/03-supply-chain.md). Then rotate the
 > credentials the malicious code could read: npm tokens, GitHub personal
 > access tokens and cloud API keys. Re-scanning what is already built and
-> published is the subject of 18.04 <!-- link-later: 18.04 -->.
+> published is the subject of
+> [18.04](04-vulnerability-management-at-scale.md).
 
 > **In production:** Make the registry check a required status check on every
 > pull request that adds a dependency. Lab step 26 runs the depvet check on
