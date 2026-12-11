@@ -553,7 +553,12 @@ CMD
 # The legacy request goes first: it is allowed only once the agent has
 # programmed the Accept, so it marks the moment to look at the second one.
 expect allowed "$NS_CLIENT" "$LEGACY" "6e client to legacy: Admin Accept, Baseline Deny" "Admin tier"
-expect denied "$NS_OTHER" "$WEB" "6e other to web: Admin Accept, kindnet NP drop" "kindnet NP"
+expect denied "$NS_OTHER" "$WEB" "6e other to web: Admin Accept, NP drops it" "NetworkPolicy"
+# Remove the namespace NetworkPolicy: the same request now follows the Accept.
+run <<'CMD'
+kubectl delete networkpolicy allow-client-to-web -n p02-06-web
+CMD
+expect allowed "$NS_OTHER" "$WEB" "6e other to web: Admin Accept, NP deleted" "Admin tier"
 
 echo '## step 6f: the order the requests followed, one row per recorded request'
 run <<'CMD'
