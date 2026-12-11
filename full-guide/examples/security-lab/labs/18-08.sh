@@ -186,7 +186,10 @@ event 'Fix typo in README' 'docs/readme' > event-honest.json
 event "$title_attack" 'docs/readme' > event-title.json
 event 'Fix typo in README' "$branch_attack" > event-branch.json
 
-echo '## step 2: the planted workflow, and what the two linters say about it'
+echo '## step 2: the guide'"'"'s planted fixture, then a planted workflow of the lab'"'"'s own, through the two linters'
+run <<'CMD'
+zizmor --offline --no-progress --color never --format plain "$REPO/full-guide/examples/bookstore/ci/fixtures/vulnerable/bad-workflow.yml" 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
+CMD
 run <<'CMD'
 cat .github/workflows/triage.yml
 CMD
@@ -556,7 +559,7 @@ cd "$REPO" || exit 1
 run <<'CMD'
 awk '/^    inputs:/{f=1;next} /^    outputs:/{f=0} f && /^      [a-z-]+:/{gsub(/[: ]/,""); print}' .github/workflows/bookstore-pipeline.yml | tr '\n' ' '; echo
 awk '/^  [a-z-]+:$/ {job=$1} /^    if: .*inputs\./ {sub(/^ +/,""); print job, $0}' .github/workflows/bookstore-pipeline.yml
-grep -n 'contains(fromJSON' .github/workflows/bookstore-pipeline.yml
+grep -n 'contains(fromJSON.*needs\.' .github/workflows/bookstore-pipeline.yml
 grep -n -E '^      (publish|dast|repo-wide):' .github/workflows/bookstore-pipeline-check.yml .github/workflows/bookstore-release.yml
 awk '/^      workflow-files:/ {print FILENAME ": " NF - 1 " workflow files passed to zizmor"}' .github/workflows/bookstore-pipeline-check.yml .github/workflows/bookstore-release.yml
 CMD
