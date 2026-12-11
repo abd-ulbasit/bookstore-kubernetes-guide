@@ -24,8 +24,7 @@ another language (shell, text, json) that still shows a column-zero `kind:`
 outside every extracted heredoc is a manifest nobody gated, so it becomes an
 `unparseable` block and fails. Fences that show Markdown, and fences under
 `<!-- gate: output -->` (captured output), are exempt from that rule.
-Chapters under `examples/` and Part 18 are skipped: examples have their own
-checks and Part 18 is unpublished scratch work.
+Chapters under `examples/` are skipped: examples have their own checks.
 
 Exit codes: 0 blocks were extracted, 2 the root is missing or no chapter
 holds a manifest, which means the extractor stopped seeing the guide's
@@ -69,7 +68,6 @@ _HEREDOC = re.compile(
 )
 _TEMPLATE = re.compile(r"\{\{|\{%")
 _KIND_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")  # `<Kind>` is a skeleton, not a kind
-_EXCLUDED_PART = re.compile(r"^18-")
 
 
 @dataclass(frozen=True)
@@ -266,10 +264,10 @@ def yaml_fences(text: str):
 
 
 def chapter_files(root: Path):
-    """Yield the Markdown chapters to gate, skipping examples/ and Part 18."""
+    """Yield the Markdown chapters to gate, skipping examples/."""
     for path in sorted(root.rglob("*.md")):
         parts = path.relative_to(root).parts
-        if "examples" in parts[:-1] or _EXCLUDED_PART.match(parts[0]):
+        if "examples" in parts[:-1]:
             continue
         yield path
 

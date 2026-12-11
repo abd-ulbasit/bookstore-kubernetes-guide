@@ -253,10 +253,10 @@ def _read_file(path: Path, text: str, where: str) -> tuple[list[LabelUse], Count
 
 
 def _text_files(root: Path):
-    """Yield the files under root that can hold a label: not Part 18, not a chart's raw templates."""
+    """Yield the files under root that can hold a label: not a chart's raw templates."""
     for path in gr.walk(root):
         parts = path.relative_to(root).parts
-        if re.match(r"18-", parts[0]) and len(parts) > 1 or gr.is_chart_template(path):
+        if gr.is_chart_template(path):
             continue
         yield path
 
