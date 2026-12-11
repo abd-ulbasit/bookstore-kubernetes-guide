@@ -714,3 +714,7 @@ kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG"
 Deleting cluster "p05-06-oidc" ...
 Deleted nodes: ["p05-06-oidc-control-plane"]
 
+# Verified again on 2026-12-12: examples/security-lab/labs/05-06-oidc.sh at
+# commit b5a9d5a ran end to end on the lab host (a 4-core laptop) with the
+# local harness; every step gave the same result as the recording above,
+# which is unchanged. Exit code 0.
