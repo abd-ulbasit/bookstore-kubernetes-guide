@@ -636,9 +636,13 @@ kubectl exec -i -n p12-09-llm llm -c vllm -- python -I - < nonet.py
 CMD
 expect 'no connection' 'the model server has no egress'
 run <<'CMD'
-kubectl exec -n p12-09-llm llm -c vllm -- python -c "import vllm; print('vllm', vllm.__version__)" 2>&1 | tail -1; echo "log lines about blocked syscalls: $(kubectl logs llm -n p12-09-llm -c vllm | grep -ciE 'mempolicy|not permitted')"
+kubectl exec -n p12-09-llm llm -c vllm -- python -c "import vllm; print('vllm', vllm.__version__)" 2>&1 | tail -1
 CMD
 expect 'vllm 0.35.0' 'the image runs vLLM 0.35.0'
+echo '## step 14, continued: what the default seccomp profile costs vLLM on this CPU image'
+run <<'CMD'
+kubectl logs llm -n p12-09-llm -c vllm | grep -iE 'mempolicy|not permitted|numa' | cut -c1-170 | head -4; echo "matching log lines: $(kubectl logs llm -n p12-09-llm -c vllm | grep -ciE 'mempolicy|not permitted|numa')"
+CMD
 
 echo '## step 15 (deliberate: the model has changed): a Pod that mounts the tampered copy'
 run <<'CMD'
@@ -793,6 +797,8 @@ CMD
 expect '^200' 'vLLM accepts its own key'
 run <<'CMD'
 kubectl exec -i -n p12-09-client client -- python -I - http://llm.p12-09-llm.svc:8000/metrics --show 40 < probe.py
+CMD
+run <<'CMD'
 kubectl exec -i -n p12-09-client client -- python -I - http://llm.p12-09-llm.svc:8000/tokenize --data '{"model":"smollm2","prompt":"hello"}' --show 60 < probe.py
 CMD
 expect '^200 .*count' 'with --api-key set, /tokenize still answers without a key'
@@ -1011,6 +1017,8 @@ CMD
 expect '^200' 'tenant A reaches /v1/models through the gateway'
 run <<'CMD'
 kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/metrics --key "$KEY_A" --show 28 < probe.py
+CMD
+run <<'CMD'
 kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/tokenize --key "$KEY_A" --data '{"model":"smollm2","prompt":"hello"}' --show 28 < probe.py
 CMD
 expect '^404' 'routes outside the allow-list are not served'
