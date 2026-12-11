@@ -1,0 +1,316 @@
+# Runner recording for 10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48683971653 (attempt 1)
+# Commit: 2c174b4808ec32a8a9b919de3ccf31fc8ec22fc2
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/10-08.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 1: a LoadBalancer address without a cloud
+## step 1: the cluster, and the tools
+$ kubectl get nodes
+NAME                      STATUS   ROLES           AGE   VERSION
+bookstore-control-plane   Ready    control-plane   35s   v1.37.0
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+## step 2: an app and a Service of type LoadBalancer; nothing in a kind cluster implements it
+$ kubectl apply -f ns.yaml -f app.yaml
+namespace/p10-08-app created
+serviceaccount/web created
+deployment.apps/web created
+service/web created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-http-from-the-kind-network created
+
+$ kubectl -n p10-08-app rollout status deployment/web --timeout=180s
+Waiting for deployment "web" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 2 updated replicas are available...
+deployment "web" successfully rolled out
+
+$ kubectl -n p10-08-app get svc
+NAME   TYPE           CLUSTER-IP   EXTERNAL-IP   PORT(S)        AGE
+web    LoadBalancer   10.96.54.7   <pending>     80:31538/TCP   12s
+
+## step 3: download the MetalLB chart and check it against its published SHA-256
+$ curl -fsSLo metallb-0.16.2.tgz https://github.com/metallb/metallb/releases/download/metallb-chart-0.16.2/metallb-0.16.2.tgz && curl -fsSLo index.yaml https://metallb.github.io/metallb/index.yaml
+
+$ awk -v v="$METALLB_CHART_VERSION" '/^    digest: /{d=$2} $0 == "    version: " v {print "published digest for " v ": " d; exit}' index.yaml
+published digest for 0.16.2: 96667a810bdf9b9d1e6d320af16a4e66c63ba56301bc21005e645cd7a1c298a4
+
+$ echo "pinned in this script:   $METALLB_CHART_SHA"
+echo "$METALLB_CHART_SHA  metallb-$METALLB_CHART_VERSION.tgz" | sha256sum -c -
+pinned in this script:   96667a810bdf9b9d1e6d320af16a4e66c63ba56301bc21005e645cd7a1c298a4
+metallb-0.16.2.tgz: OK
+
+## step 4: deliberate: the speaker, dry-run into a restricted namespace, draws Pod Security warnings
+$ helm template metallb metallb-0.16.2.tgz -n p10-08-app -f metallb-values.yaml --show-only templates/speaker.yaml | kubectl apply --dry-run=server -f -
+Warning: would violate PodSecurity "restricted:v1.37": host namespaces (hostNetwork=true), probe or lifecycle host (container "speaker" uses probe or lifecycle host "127.0.0.1"), unrestricted capabilities (container "speaker" must not include "NET_RAW" in securityContext.capabilities.add), runAsNonRoot != true (pod or container "speaker" must set securityContext.runAsNonRoot=true)
+daemonset.apps/metallb-speaker created (server dry run)
+
+## step 5: label the namespace first, then install; only enforce is privileged
+$ kubectl create namespace p10-08-metallb
+kubectl label namespace p10-08-metallb pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/enforce-version=v1.37 pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=v1.37 pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=v1.37
+namespace/p10-08-metallb created
+namespace/p10-08-metallb labeled
+
+$ helm install metallb metallb-0.16.2.tgz -n p10-08-metallb -f metallb-values.yaml --wait --timeout 5m 2>&1 | grep -v -E '^(NAME|LAST DEPLOYED|NAMESPACE|STATUS|REVISION|TEST SUITE|NOTES)' | head -20
+I1211 00:44:20.139671   15828 warnings.go:107] "Warning: would violate PodSecurity \"restricted:v1.37\": host namespaces (hostNetwork=true), probe or lifecycle host (container \"speaker\" uses probe or lifecycle host \"127.0.0.1\"), unrestricted capabilities (container \"speaker\" must not include \"NET_RAW\" in securityContext.capabilities.add), runAsNonRoot != true (pod or container \"speaker\" must set securityContext.runAsNonRoot=true)"
+MetalLB is now running in the cluster.
+
+Now you can configure it via its CRs. Please refer to the metallb official docs
+on how to use the CRs.
+
+## step 6: what runs, and the default-deny policies the chart installed
+$ kubectl -n p10-08-metallb get deployment,daemonset,networkpolicy
+NAME                                 READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/metallb-controller   1/1     1            1           18s
+
+NAME                             DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
+daemonset.apps/metallb-speaker   1         1         1       1            1           kubernetes.io/os=linux   18s
+
+NAME                                           POD-SELECTOR                                                                                               AGE
+networkpolicy.networking.k8s.io/controller     app.kubernetes.io/component=controller,app.kubernetes.io/instance=metallb,app.kubernetes.io/name=metallb   18s
+networkpolicy.networking.k8s.io/default-deny   <none>                                                                                                     18s
+
+## step 7: one address from the kind network, announced in layer 2
+$ for i in 1 2 3 4 5 6 7 8 9 10; do kubectl apply -f pool.yaml && break; sleep 3; done
+ipaddresspool.metallb.io/p10-08-pool created
+l2advertisement.metallb.io/p10-08-l2 created
+
+## step 8: the Service that waited now has an address
+$ kubectl -n p10-08-app get svc web
+NAME   TYPE           CLUSTER-IP   EXTERNAL-IP      PORT(S)        AGE
+web    LoadBalancer   10.96.54.7   172.18.255.200   80:31538/TCP   31s
+
+## step 9: reach the app from the host through that address
+$ lb=$(kubectl -n p10-08-app get svc web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+for i in $(seq 1 30); do curl -sf --max-time 3 "http://$lb/hostname" >/dev/null && break; sleep 2; done
+for i in 1 2 3 4 5 6; do curl -sf --max-time 5 "http://$lb/hostname"; echo; done | sort | uniq -c
+      3 web-7fb9494cb8-26gff
+      3 web-7fb9494cb8-85lxr
+
+## step 10: which node announces the address
+$ kubectl -n p10-08-metallb get servicel2statuses.metallb.io -o custom-columns=SERVICE:.status.serviceName,NAMESPACE:.status.serviceNamespace,NODE:.status.node
+SERVICE   NAMESPACE    NODE
+web       p10-08-app   bookstore-control-plane
+
+## step 11: the host learned the address as the MAC address of that node
+$ lb=$(kubectl -n p10-08-app get svc web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+echo "host's neighbour entry: $(ip neigh show "$lb" | awk '{print $1, $2, $3, $4, $5}')"
+echo "node container's MAC:   $(docker inspect -f '{{(index .NetworkSettings.Networks "kind").MacAddress}}' "$node")"
+host's neighbour entry: 172.18.255.200 dev br-b9dec4eef5ef lladdr aa:03:9c:71:a8:6e
+node container's MAC:   aa:03:9c:71:a8:6e
+
+## step 12: deliberate: a second Service asks for an address, and the pool of one is empty
+$ kubectl apply -f second.yaml
+service/web-second created
+
+$ kubectl -n p10-08-app get svc web-second
+NAME         TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
+web-second   LoadBalancer   10.96.150.179   <pending>     80:32535/TCP   8s
+
+$ kubectl -n p10-08-app describe svc web-second | sed -n '/^Events:/,$p'
+Events:
+  Type     Reason            Age   From                Message
+  ----     ------            ----  ----                -------
+  Warning  AllocationFailed  8s    metallb-controller  Failed to allocate IP for "p10-08-app/web-second": no available IPs
+
+## step 13: drill: delete the speaker, then confirm the address answers again
+$ kubectl -n p10-08-metallb delete pod -l app.kubernetes.io/component=speaker --wait=true
+pod "metallb-speaker-phjr7" deleted from p10-08-metallb namespace
+
+$ kubectl -n p10-08-metallb rollout status daemonset/metallb-speaker --timeout=120s
+Waiting for daemon set "metallb-speaker" rollout to finish: 0 of 1 updated pods are available...
+daemon set "metallb-speaker" successfully rolled out
+
+$ lb=$(kubectl -n p10-08-app get svc web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+for i in $(seq 1 30); do curl -s --max-time 3 "http://$lb/hostname" >/dev/null && { echo "answered on probe $i"; break; }; sleep 2; done
+answered on probe 1
+
+## part 2: Talos Linux as Docker containers
+## step 14: download talosctl at a pinned release and check it against sha256sum.txt
+$ curl -fsSLo bin/talosctl https://github.com/siderolabs/talos/releases/download/v1.14.8/talosctl-linux-amd64 && curl -fsSLo sha256sum.txt https://github.com/siderolabs/talos/releases/download/v1.14.8/sha256sum.txt
+
+$ grep " talosctl-linux-$arch\$" sha256sum.txt | sed "s/talosctl-linux-$arch/bin\/talosctl/" | sha256sum -c -
+bin/talosctl: OK
+
+$ talosctl version --client --short
+Client:
+Talos v1.14.8
+
+## step 15: deliberate: the older form of the Pod Security patch fails validation on Talos 1.14
+$ talosctl gen config p10-08 https://127.0.0.1:6443 --config-patch-control-plane @pss-legacy.yaml --output-dir gen-legacy --force >/dev/null && talosctl validate --config gen-legacy/controlplane.yaml --mode container
+generating PKI and tokens
+Created gen-legacy/controlplane.yaml
+Created gen-legacy/worker.yaml
+Created gen-legacy/talosconfig
+4 errors occurred:
+    * admission control plugin config is already set in v1alpha1 config
+    * admission control plugin config is already set in v1alpha1 config
+    * admission control plugin config is already set in v1alpha1 config
+    * kube-apiserver config is already set in v1alpha1 config (.cluster.apiServer)
+
+
+
+## step 16: a patch to the KubeAdmissionControlConfig document, which already exempts kube-system, validates
+$ talosctl gen config p10-08 https://127.0.0.1:6443 --config-patch-control-plane @pss.yaml --output-dir gen-doc --force >/dev/null && talosctl validate --config gen-doc/controlplane.yaml --mode container
+generating PKI and tokens
+Created gen-doc/controlplane.yaml
+Created gen-doc/worker.yaml
+Created gen-doc/talosconfig
+gen-doc/controlplane.yaml is valid for container mode
+
+## step 17: create the cluster with that patch
+$ KUBECONFIG="$work/talos.kubeconfig" timeout 400 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss.yaml 2>&1 | tail -n 12
+NAME                  p10-08-talos
+NETWORK NAME          p10-08-talos
+NETWORK CIDR          10.5.0.0/24
+NETWORK GATEWAY       10.5.0.1
+NETWORK MTU           1500
+KUBERNETES ENDPOINT   https://127.0.0.1:43473
+
+NODES:
+
+NAME                           TYPE           IP         CPU    RAM      DISK
+/p10-08-talos-controlplane-1   controlplane   10.5.0.2   2.00   2.1 GB   -
+/p10-08-talos-worker-1         worker         10.5.0.3   2.00   2.1 GB   -
+
+## step 18: the nodes, as Kubernetes sees them
+$ kubectl --kubeconfig "$work/talos.kubeconfig" get nodes -o wide
+NAME                          STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE          KERNEL-VERSION           CONTAINER-RUNTIME
+p10-08-talos-controlplane-1   Ready    control-plane   34s   v1.37.1   10.5.0.2      <none>        Talos (v1.14.8)   7.0.0-1018-aws (amd64)   containerd://2.3.8
+p10-08-talos-worker-1         Ready    <none>          34s   v1.37.1   10.5.0.3      <none>        Talos (v1.14.8)   7.0.0-1018-aws (amd64)   containerd://2.3.8
+
+## step 19: the node, as the Talos API sees it
+$ talosctl cluster show --name p10-08-talos --state "$work/talos-state"
+PROVISIONER           docker
+NAME                  p10-08-talos
+NETWORK NAME          p10-08-talos
+NETWORK CIDR          10.5.0.0/24
+NETWORK GATEWAY       10.5.0.1
+NETWORK MTU           1500
+KUBERNETES ENDPOINT   https://127.0.0.1:43473
+
+NODES:
+
+NAME                          TYPE           IP         CPU    RAM      DISK
+p10-08-talos-controlplane-1   controlplane   10.5.0.2   2.00   2.1 GB   -
+p10-08-talos-worker-1         worker         10.5.0.3   2.00   2.1 GB   -
+
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 version
+Client:
+    Tag:         v1.14.8
+    SHA:         e3d06c54
+    Built:       
+    Go version:  go1.26.12
+    OS/Arch:     linux/amd64
+Server:
+    NODE:        10.5.0.2
+    Tag:         v1.14.8
+    SHA:         e3d06c54
+    Built:       
+    Go version:  go1.26.12
+    OS/Arch:     linux/amd64
+    Enabled:     RBAC
+
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 service
+NODE       SERVICE      STATE     HEALTH   LAST CHANGE   LAST EVENT
+10.5.0.2   apid         Running   OK       1m46s ago     Health check successful
+10.5.0.2   containerd   Running   OK       1m47s ago     Health check successful
+10.5.0.2   cri          Running   OK       1m46s ago     Health check successful
+10.5.0.2   etcd         Running   OK       1m40s ago     Health check successful
+10.5.0.2   kubelet      Running   OK       1m40s ago     Health check successful
+10.5.0.2   machined     Running   OK       1m47s ago     Health check successful
+10.5.0.2   trustd       Running   OK       1m46s ago     Health check successful
+
+## step 20: the OS has no shell and no SSH; it is read through the API
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 read /etc/os-release
+NAME="Talos"
+ID=talos
+VERSION_ID=v1.14.8
+PRETTY_NAME="Talos (v1.14.8)"
+HOME_URL="https://www.talos.dev/"
+BUG_REPORT_URL="https://github.com/siderolabs/talos/issues"
+VENDOR_NAME="Sidero Labs"
+VENDOR_URL="https://www.siderolabs.com/"
+
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 list / | tr '\n' ' '; echo
+. .dockerenv .extra bin boot dev etc lib lib64 mnt opt proc root run sbin sys system tmp usr var 
+
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 list /usr/bin | grep -c -E '^(sh|bash|ash|ssh|sshd)$'
+0
+
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 read /etc/ssh/sshd_config
+error reading: rpc error: code = NotFound desc = stat /etc/ssh/sshd_config: no such file or directory
+
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 read /proc/mounts | grep -E '^overlay / ' | cut -c1-40
+overlay / overlay ro,relatime,lowerdir=/
+
+## step 21: the Pod Security default came from the machine config
+$ talosctl -n 10.5.0.2 -e 10.5.0.2 get admissioncontrolconfigs.kubernetes.talos.dev admission-control -o yaml | grep -E 'enforce|audit|warn|namespaces' | head -12
+                audit: restricted
+                audit-version: latest
+                enforce: restricted
+                enforce-version: latest
+                warn: restricted
+                warn-version: latest
+                namespaces:
+
+## step 22: deliberate: a caller with no client certificate is refused by the Talos API
+$ curl -sS -k --max-time 10 https://10.5.0.2:50000/ ; echo "curl exit code: $?"
+curl: (55) OpenSSL SSL_read: OpenSSL/3.5.5: error:0A00045C:SSL routines::tlsv13 alert certificate required, errno 0
+curl exit code: 55
+
+## step 23: the app from part 1 is admitted under the restricted default
+$ kubectl --kubeconfig "$work/talos.kubeconfig" apply -f ns.yaml
+kubectl --kubeconfig "$work/talos.kubeconfig" apply --dry-run=server -f app.yaml
+namespace/p10-08-app created
+serviceaccount/web created (server dry run)
+deployment.apps/web created (server dry run)
+service/web created (server dry run)
+networkpolicy.networking.k8s.io/default-deny created (server dry run)
+networkpolicy.networking.k8s.io/allow-http-from-the-kind-network created (server dry run)
+
+## step 24: deliberate: a privileged Pod is refused by Kubernetes on the Talos cluster
+$ kubectl --kubeconfig "$work/talos.kubeconfig" create namespace p10-08-probe
+kubectl --kubeconfig "$work/talos.kubeconfig" -n p10-08-probe run privileged --image="$AGNHOST" --privileged --dry-run=server
+namespace/p10-08-probe created
+Error from server (Forbidden): pods "privileged" is forbidden: violates PodSecurity "restricted:latest": privileged (container "privileged" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "privileged" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "privileged" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "privileged" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "privileged" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+## step 25: deliberate: an OS upgrade on a container node, which Talos does not support
+$ talosctl -n 10.5.0.3 -e 10.5.0.2 upgrade 2>&1 | head -5
+10.5.0.3: pulled image factory.talos.dev/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:7d226f055d7d7ef57d3334960fa770a0e88f385442c3c3bae2bca86b258c4b5d
+error during upgrade: error from node 10.5.0.3: rpc error: code = FailedPrecondition desc = method is not supported in container mode
+
+## step 26: destroy the Talos cluster
+$ talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" 2>&1 | tail -n 8
+destroying node p10-08-talos-controlplane-1
+destroying node p10-08-talos-worker-1
+destroying network p10-08-talos
+
+$ docker ps -a --filter name=p10-08-talos --format '{{.Names}}' | wc -l
+0
+
+## step 27: clean up the kind cluster
+$ kubectl delete ns p10-08-app --wait=false
+namespace "p10-08-app" deleted
+
+$ helm uninstall metallb -n p10-08-metallb
+release "metallb" uninstalled
+
+$ kubectl delete ns p10-08-metallb --wait=false
+namespace "p10-08-metallb" deleted
+
+$ kubectl get crd -o name | grep -c metallb.io
+0
+
