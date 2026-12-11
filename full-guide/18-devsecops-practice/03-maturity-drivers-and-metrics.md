@@ -546,7 +546,7 @@ planned and not yet written.
 | Practice | NIST name | Bookstore control | Chapter |
 |---|---|---|---|
 | PO.1 | Define Security Requirements for Software Development | The baseline every workload carries, field by field | [01.01](../01-core-workloads/01-pods.md#baseline), [05.02](../05-security/02-pod-security.md) |
-| PO.2 | Implement Roles and Responsibilities | Partial. The review checklist asks for an owner per service. The guide sets no wider roles. Champions are described in 18.02 | [05.09](../05-security/09-running-security-on-a-platform-team.md), [18.02](02-devsecops-lifecycle-and-operating-model.md) |
+| PO.2 | Implement Roles and Responsibilities | Partial. Roles exist for an owner per service, a security champion, a platform approver and a full or light review tier. The guide has no role-based training plan, no upper-management commitment and no periodic review of the roles | [05.09](../05-security/09-running-security-on-a-platform-team.md#who-approves-an-exception), [18.02](02-devsecops-lifecycle-and-operating-model.md#security-champions), [18.02](02-devsecops-lifecycle-and-operating-model.md#a-risk-tiering-rule-full-review-or-light-review) |
 | PO.3 | Implement Supporting Toolchains | TruffleHog, Gitleaks, Semgrep, gosec, CodeQL, Trivy, Syft, Grype and ZAP, run in CI | [07.03](../07-delivery/03-cicd-pipeline.md) |
 | PO.4 | Define and Use Criteria for Software Security Checks | The ten pipeline stages, each with a pass or fail rule for the build. Windows for findings | [07.03](../07-delivery/03-cicd-pipeline.md), [05.09](../05-security/09-running-security-on-a-platform-team.md) |
 | PO.5 | Implement and Maintain Secure Environments for Software Development | A local cluster whose default Pod Security level is `restricted` | [00.07](../00-foundations/07-local-cluster-setup.md) |
@@ -563,11 +563,11 @@ planned and not yet written.
 | PW.9 | Configure Software to Have Secure Settings by Default | The `restricted` Pod Security label on each namespace, and the baseline's secure defaults | [01.01](../01-core-workloads/01-pods.md#baseline-namespace), [05.02](../05-security/02-pod-security.md) |
 | RV.1 | Identify and Confirm Vulnerabilities on an Ongoing Basis | Trivy and Grype scan the image and its SBOM in the pipeline | [05.03](../05-security/03-supply-chain.md), [07.03](../07-delivery/03-cicd-pipeline.md) |
 | RV.2 | Assess, Prioritize, and Remediate Vulnerabilities | A triage decision per finding, windows per class of service, and VEX where it applies. Pipeline-enforced windows are planned in 18.04 | [05.09](../05-security/09-running-security-on-a-platform-team.md), [18.04](04-vulnerability-management-at-scale.md) |
-| RV.3 | Analyze Vulnerabilities to Identify Their Root Causes | Gap. The guide has no root-cause step. The [18.02](02-devsecops-lifecycle-and-operating-model.md) chapter does not add one to this assessment | None |
+| RV.3 | Analyze Vulnerabilities to Identify Their Root Causes | Partial. A postmortem records the contributing causes of a security incident and ends in action items: a control change, a registry entry or a test. Nothing analyses root causes over time, and no step reviews the software for similar flaws after a scanner finding | [18.02](02-devsecops-lifecycle-and-operating-model.md#a-blameless-security-postmortem) |
 
-Four rows are partial or gaps: PO.2, PW.2, PW.6 and RV.3. The others have a
-control that a reader can run. The open rows are listed here so that nobody
-reads them as covered.
+Four rows are not fully covered: PO.2, PW.2 and RV.3 are partial, and PW.6
+is a gap. The others have a control that a reader can run. The open rows are
+listed here so that nobody reads them as covered.
 
 A tool can support more than one practice. Trivy, for example, appears under
 RV.1 for images and SBOMs, and in the `sca` stage under PW.4 for dependencies.
@@ -577,17 +577,30 @@ tool it touches.
 #### The four open rows
 
 - **PO.2, roles.** Partial. The review checklist asks for an owner per
-  service. Champions, who carry the practice into each team, are
-  described in [18.02](02-devsecops-lifecycle-and-operating-model.md), which this row does not yet count.
+  service. [18.02](02-devsecops-lifecycle-and-operating-model.md#security-champions)
+  sets the security champion, who completes the checklist for the team, and
+  [05.09](../05-security/09-running-security-on-a-platform-team.md#who-approves-an-exception)
+  sets the platform approver, the only role that can grant an exception. The
+  [review tiers](02-devsecops-lifecycle-and-operating-model.md#a-risk-tiering-rule-full-review-or-light-review)
+  say which changes the platform team reads. What is missing is role-based
+  training for each role (PO.2.2), upper management commitment (PO.2.3) and a
+  periodic review of the roles themselves (PO.2.1). The guide cites a
+  training programme for champions as useful and does not teach one.
 - **PW.2, design review.** Partial. The checklist asks for a threat model
   entry, the baseline, a registry entry for each exception and an owner before
   a namespace is granted. It does not describe a review of the design itself.
   The threat-modelling method is in [18.01](01-threat-modelling-as-a-method.md).
 - **PW.6, build configuration.** Gap. No compiler or build setting is covered
   in Part 05 or 07.03, and no chapter in the Part 18 plan names one.
-- **RV.3, root causes.** Gap. The guide has no root-cause step after a
-  finding is fixed. Chapter [18.02](02-devsecops-lifecycle-and-operating-model.md) covers
-  the operating model and this assessment does not count a root-cause step from it.
+- **RV.3, root causes.** Partial. The security postmortem in
+  [18.02](02-devsecops-lifecycle-and-operating-model.md#a-blameless-security-postmortem)
+  has a "Contributing causes" field that names the control and its
+  configuration, and its action items become a control change, a registry
+  entry or a test. That covers recording a cause and changing the process
+  (RV.3.1 and RV.3.4) for an incident. The lab entry is a drill, not a real
+  incident. The guide has no step that analyses causes over time (RV.3.2),
+  and none that reviews the software for similar flaws (RV.3.3). A finding
+  from a scanner, once fixed, still has no root-cause step.
 
 #### How to check a row
 
