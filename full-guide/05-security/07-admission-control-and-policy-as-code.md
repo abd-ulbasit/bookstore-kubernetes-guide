@@ -148,12 +148,12 @@ installs Gatekeeper beside it to show that the rule ports, then removes it.
   [transcript](../examples/security-lab/evidence/05-07.txt), covers the
   allow-list, the mutate and generate rules, the break-glass path and the
   ValidatingPolicy. It ran as one GitHub Actions run, at
-  <https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48713524941>,
+  <https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48717761767>,
   on one kind cluster with one node, built from the restricted-default
   config. The versions were Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2
   and Helm v3.22.1. Kyverno was chart 3.9.2 (app v1.19.2), with the background
   controller on, and the chart's SHA-256 was checked against the published one
-  before the install. The script exited 0. Four earlier runs of the script,
+  before the install. The script exited 0. Earlier runs of the script,
   made while it was written, are not kept.
 - **What ran.** In the shared mode: step 0 (the tools), steps 5 and 6 (the
   attack, the policies, and the re-attack), step 12b (the API server's own
@@ -1180,7 +1180,7 @@ kubectl -n kyverno get deploy
 
 ```
 NAME: kyverno
-LAST DEPLOYED: Fri Dec 11 04:30:01 2026
+LAST DEPLOYED: Fri Dec 11 05:04:29 2026
 NAMESPACE: kyverno
 STATUS: deployed
 ```
@@ -1189,10 +1189,16 @@ STATUS: deployed
 
 ```
 NAME                            READY   UP-TO-DATE   AVAILABLE   AGE
-kyverno-admission-controller    1/1     1            1           19s
-kyverno-background-controller   1/1     1            1           19s
-kyverno-reports-controller      1/1     1            1           19s
+kyverno-admission-controller    1/1     1            1           25s
+kyverno-background-controller   1/1     1            1           25s
+kyverno-reports-controller      1/1     1            1           25s
 ```
+
+The chart pulls Kyverno's own images, such as
+`reg.kyverno.io/kyverno/kyverno:v1.19.2`, by tag, and the lab did not override
+them with digests. The chart file is pinned by digest, and so are the lab's
+Pods. A production install should pin the controller images by digest too, as
+[05.03](03-supply-chain.md) pins third-party images.
 
 The recording waited until all three Deployments were Available, then waited
 until a server dry run of the first policy passed. In an earlier run of the
@@ -1250,7 +1256,7 @@ spec:
             value: DELETE
       validate:
         failureAction: Enforce
-        message: "BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+        message: "BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
         foreach:
           - list: "request.object.spec.initContainers"
             pattern:
@@ -1276,12 +1282,11 @@ in `policy`. A production scope would cover every namespace except the system
 ones, with the exclusions in an `exclude` block, as the default-deny rule below
 does.
 
-The message carries the ID `BK-POL-010`, and the ValidatingPolicy below
-carries `BK-POL-011`. Those IDs already belong to the Rego rules that the
-[CI section](#shift-left-the-same-rules-in-ci) runs, and to the rules that
-[05.09](09-running-security-on-a-platform-team.md) names. The transcript was
-recorded with these two messages and is not edited. Read them as the lab's own
-messages, and not as those Rego rules.
+The message carries the ID `BK-LAB-001`, and the ValidatingPolicy below
+carries `BK-LAB-002`. They use the prefix `BK-LAB`, so that neither ID is one
+of the `BK-POL` rules that the [CI section](#shift-left-the-same-rules-in-ci)
+runs or that [05.09](09-running-security-on-a-platform-team.md) names. A rule
+keeps one ID for one rule.
 
 The lab applies two Pods to test the rule. Both are the same full Pod, with
 the baseline from [01.01](../01-core-workloads/01-pods.md#baseline): its own
@@ -1372,7 +1377,7 @@ Error from server: error when creating "refused.yaml": admission webhook "valida
 resource Pod/p05-07-policy/refused was blocked due to the following policies 
 
 p05-07-allowed-registries:
-  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+  allowed-registries: 'validation failure: validation error: BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
 apply exit=1
 ```
 
@@ -1449,7 +1454,7 @@ spec:
       expression: "object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])"
   validations:
     - expression: "variables.containers.all(c, c.image.startsWith('registry.k8s.io/') || c.image.startsWith('ghcr.io/abd-ulbasit/'))"
-      message: "BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+      message: "BK-LAB-002: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
 ```
 
 `validationActions: [Deny]` refuses, as `Enforce` did. `matchConstraints` takes
@@ -1477,30 +1482,36 @@ clusterpolicy.kyverno.io "p05-07-allowed-registries" deleted
 validatingpolicy.policies.kyverno.io/p05-07-allowed-registries-cel created
 # ...
 NAME                            AGE   READY
-p05-07-allowed-registries-cel   1s    true
+p05-07-allowed-registries-cel   0s    true
 ```
 
-The listing shows `READY true`. Send the same refused Pod again, and the same
-allowed one. This is a deliberate refusal again:
+The listing shows `READY true`. Send the same refused Pod again, then the
+allowed one, and then a new compliant Pod, `allowed-cel`, which is
+`allowed.yaml` under another name. `allowed` already exists, so only
+`allowed-cel` is a request that the CEL rule can admit. The first command is a
+deliberate refusal again:
 
 ```sh
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 kubectl apply -f allowed.yaml
+kubectl apply -f allowed-cel.yaml
 ```
 
 <!-- gate: output -->
 
 ```
-Error from server: error when creating "refused.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy p05-07-allowed-registries-cel failed: BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit
+Error from server: error when creating "refused.yaml": admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy p05-07-allowed-registries-cel failed: BK-LAB-002: images must come from registry.k8s.io or ghcr.io/abd-ulbasit
 apply exit=1
 # ...
 pod/allowed unchanged
+pod/allowed-cel created
 ```
 
 The refusal comes from a different webhook, `vpol.validate.kyverno.svc-fail`,
 and the message is one line with the policy name first. The `allowed` Pod was
-already there, so `apply` left it unchanged. The lab then listed the webhooks
-in the validating configuration:
+already there, so `apply` left it unchanged, and `allowed-cel` was created
+through the rule. The lab then listed the webhooks in the validating
+configuration:
 
 ```sh
 kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}'
@@ -1635,7 +1646,7 @@ kubectl auth can-i --list --as=system:serviceaccount:kyverno:kyverno-background-
 
 ```
 Resources                                               Non-Resource URLs                      Resource Names   Verbs
-networkpolicies.networking.k8s.io                       []                                     []               [get list watch create update patch delete]
+networkpolicies.networking.k8s.io                       []                                     []               [create update patch delete get list watch]
 networkpolicies.extensions                              []                                     []               [get list watch]
 ```
 
@@ -1647,9 +1658,9 @@ about them.
 The policy matches new Namespaces, skips the system namespaces and Kyverno's
 own namespace, and generates a NetworkPolicy named `default-deny` into each
 one. `synchronize: true` keeps the generated object in step with the rule. The
-generate page says that a change to the generated object is reverted. The lab
-ran the deletion of the object, which the output below shows, and did not run
-an edit.
+generate page says that a change to the generated object may be reverted. The
+lab ran the deletion of the object, which the output below shows, and did not
+run an edit.
 
 The lab printed this file too, so the block keeps the lab's names again:
 `p05-07-default-deny` is `default-deny` in the commands.
@@ -2219,7 +2230,7 @@ measurement.
 | | ValidatingAdmissionPolicy | Kyverno | Gatekeeper |
 |---|---|---|---|
 | Where it runs | In the API server, "in-process"; no webhook | A webhook (the admission controller), plus background and reports controllers | A webhook, plus audit |
-| Rule language | CEL | YAML patterns in a `ClusterPolicy` (deprecated in 1.19, to be removed in 1.20); CEL in a `ValidatingPolicy` and the other new kinds | Rego in a `ConstraintTemplate`; CEL is also supported, stable since v3.18 |
+| Rule language | CEL | YAML patterns in a `ClusterPolicy` (deprecated in 1.19; the 1.19 docs planned removal in 1.20, and the v1.20.0 tag still ships the CRD); CEL in a `ValidatingPolicy` and the other new kinds | Rego in a `ConstraintTemplate`; CEL is also supported, stable since v3.18 |
 | Beyond validate | `MutatingAdmissionPolicy` is a separate API, stable since Kubernetes 1.36 | Mutate, generate, `verifyImages`, cleanup | Mutation (`Assign`, `AssignMetadata`, `ModifySet`, `AssignImage`; stable since v3.10), audit, external data; no generate rule in the docs read |
 | Objects that already exist | Checked at admission; running objects are not revisited, as the lab showed | Background scans and reports | `audit` lists what already violates |
 | When the engine is down | No webhook to lose; the API server evaluates the policy | `failurePolicy` defaults to `Fail` | `failurePolicy` defaults to `Ignore`; set `Fail` to close |
@@ -2441,7 +2452,7 @@ kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller
 deployment.apps/kyverno-admission-controller patched
 # ...
 NAME                                            READY   STATUS    RESTARTS   AGE
-kyverno-admission-controller-7d8cd48fc6-rd9fd   0/1     Pending   0          1s
+kyverno-admission-controller-7d8cd48fc6-ld4w2   0/1     Pending   0          2s
 ```
 
 The old Pod is gone and the new one stays Pending. The configurations are
@@ -2645,7 +2656,7 @@ Error from server: error when creating "refused.yaml": admission webhook "valida
 resource Pod/p05-07-policy/refused was blocked due to the following policies 
 
 p05-07-allowed-registries:
-  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+  allowed-registries: 'validation failure: validation error: BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
 apply exit=1
 ```
 
@@ -2711,7 +2722,7 @@ Error from server: error when creating "refused.yaml": admission webhook "valida
 resource Pod/p05-07-policy/refused was blocked due to the following policies 
 
 p05-07-allowed-registries:
-  allowed-registries: 'validation failure: validation error: BK-POL-010: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
+  allowed-registries: 'validation failure: validation error: BK-LAB-001: images must come from registry.k8s.io or ghcr.io/abd-ulbasit. rule allowed-registries failed at path /image/'
 apply exit=1
 ```
 
@@ -2890,7 +2901,7 @@ chapter shows no output for it.
   page](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/generate/).
 - **A generated object that is edited.** The lab deleted the NetworkPolicy and
   did not change it. The generate page says that with `synchronize: true` a
-  change to the generated object is reverted.
+  change to the generated object may be reverted.
 - **Permissions for other generated kinds.** Only NetworkPolicy was generated.
   The generate page says that other kinds may need extra permissions for the
   background controller.
@@ -3096,7 +3107,7 @@ spec:
               +(data-classification): internal
 ```
 
-```text
+```yaml
 # Generate: a default-deny NetworkPolicy in each new namespace
 spec:
   rules:
