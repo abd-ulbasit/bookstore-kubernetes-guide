@@ -255,13 +255,11 @@ kubectl get runtimeclass gvisor
 CMD
 
 echo '## step 4: five namespaces labelled restricted, identities, RBAC, network policy, workloads'
-: >namespaces.yaml
-for n in agent tools sandbox approvals ci; do
-cat >>namespaces.yaml <<YAML
+cat >namespace.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: p12-10-$n
+  name: p12-10-agent
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: v1.37
@@ -271,6 +269,9 @@ metadata:
     pod-security.kubernetes.io/warn-version: v1.37
 ---
 YAML
+: >namespaces.yaml
+for n in agent tools sandbox approvals ci; do
+sed "s/p12-10-agent/p12-10-$n/" namespace.yaml >>namespaces.yaml
 done
 run <<'CMD'
 kubectl apply -f namespaces.yaml
