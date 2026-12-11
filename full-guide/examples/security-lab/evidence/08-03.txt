@@ -251,3 +251,326 @@ $ kubectl delete namespace p08-03-bookstore --wait --timeout=300s
 namespace "p08-03-bookstore" deleted
 $ kubectl delete namespace node-debug --wait --timeout=300s
 namespace "node-debug" deleted
+
+
+# Steps 11a to 11m, recorded later by running
+# examples/security-lab/labs/08-03-nodes.sh on a GitHub Actions runner, from
+# the workflow lab-on-runner.yml (generic job, script 08-03-nodes). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48729837918
+# (attempt 1, commit b21c4b594501c3fa2ccd097eb055cb771664c15b). It is the
+# fifth run of the script. The first two runs failed: with the host's default
+# inotify instance limit (128), a restarted kubelet exited with "too many open
+# files" and the node stayed NotReady, and Pods on the workers could not reach
+# the API server. Step 11b now raises the limit before the cluster is built.
+# Runs three and four passed, and run five tidied the output of step 11f.
+# Unlike the steps above, these did not run on the lab host and did not use
+# the cluster above. The script built its own three-node kind cluster,
+# p08-03-nodes, in its own kubeconfig, and deleted it in step 11m. The
+# workflow's own one-node cluster stayed idle, so a line of its header that
+# counts one node does not describe this recording.
+# Versions: kind v0.33.0 and kubectl v1.37.2, each downloaded and checked
+# against the SHA-256 the project publishes; Kubernetes v1.37.0 (the node
+# image pinned by digest in examples/security-lab/kind); containerd 2.3.4;
+# node-problem-detector v1.37.0 (image pinned by digest); busybox 1.36 pinned
+# by digest. Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about
+# 16 GiB of memory, Docker 29.4.2. The lab namespaces are p08-03-nodes and
+# p08-03-npd; the second is labelled privileged on purpose, and is entry
+# p08-03-npd in security/namespace-exceptions.yaml. The script exited 0.
+# The recorded lines below are the runner's output, untouched. Two things in
+# it are the environment's: the image pull lines in step 11b, and the
+# elapsed-time figures, which vary from run to run.
+## step 11a: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+## step 11b: the inotify limits of the host, which a three-node cluster can exhaust (a kind known issue)
+$ for k in max_user_instances max_user_watches; do echo "fs.inotify.$k = $(docker run --rm "$BUSYBOX" cat /proc/sys/fs/inotify/$k)"; done
+Unable to find image 'busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662' locally
+docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662: Pulling from library/busybox
+034d6572bf28: Pulling fs layer
+034d6572bf28: Download complete
+5108bc06b83a: Download complete
+034d6572bf28: Pull complete
+Digest: sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+Status: Downloaded newer image for busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+fs.inotify.max_user_instances = 128
+fs.inotify.max_user_watches = 129238
+
+$ docker run --rm --privileged busybox sysctl -w fs.inotify.max_user_instances=512
+fs.inotify.max_user_instances = 512
+
+$ docker run --rm --privileged busybox sysctl -w fs.inotify.max_user_watches=524288
+fs.inotify.max_user_watches = 524288
+
+## step 11c: a three-node kind cluster of its own, Pod Security restricted by default
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p08-03-nodes" ...
+Set kubectl context to "kind-p08-03-nodes"
+
+kubectl context: kind-p08-03-nodes
+
+$ kubectl get nodes
+NAME                         STATUS   ROLES           AGE   VERSION
+p08-03-nodes-control-plane   Ready    control-plane   29s   v1.37.0
+p08-03-nodes-worker          Ready    <none>          14s   v1.37.0
+p08-03-nodes-worker2         Ready    <none>          14s   v1.37.0
+
+## step 11d: the two namespaces, and why the one for NPD is not restricted
+$ kubectl apply -f namespaces.yaml
+kubectl get ns "$NS" "$NPDNS" -L pod-security.kubernetes.io/enforce -L pod-security.kubernetes.io/warn
+namespace/p08-03-nodes created
+namespace/p08-03-npd created
+NAME           STATUS   AGE   ENFORCE      WARN
+p08-03-nodes   Active   0s    restricted   restricted
+p08-03-npd     Active   0s    privileged   restricted
+
+## step 11e: deliberate: the NPD DaemonSet checked against a restricted namespace, to see what it needs
+$ sed "s/namespace: $NPDNS/namespace: $NS/" npd.yaml | kubectl apply --dry-run=server -f - 2>&1 | head -n 5
+Warning: would violate PodSecurity "restricted:latest": privileged (container "node-problem-detector" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "node-problem-detector" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "node-problem-detector" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volume "kmsg" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "node-problem-detector" must set securityContext.runAsNonRoot=true)
+daemonset.apps/node-problem-detector created (server dry run)
+
+## step 11f: deliberate: what the node allows a Pod to read of its kernel log
+$ W1=$CLUSTER-worker
+echo "dmesg_restrict on the node: $(docker exec "$W1" cat /proc/sys/kernel/dmesg_restrict)"
+docker exec "$W1" stat -c '%n %A %U:%G' /dev/kmsg
+dmesg_restrict on the node: 1
+/dev/kmsg crw-r--r-- root:root
+
+$ kubectl apply -f npd-rbac.yaml
+for p in a b c; do kubectl apply -f probe-$p.yaml 2>&1 | grep -v '^Warning'; done
+serviceaccount/node-problem-detector created
+clusterrolebinding.rbac.authorization.k8s.io/p08-03-npd created
+pod/probe-a created
+pod/probe-b created
+pod/probe-c created
+
+$ for p in a b c; do
+  echo "probe-$p: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.spec.containers[0].securityContext}')"
+  echo "  phase: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.status.phase}')"
+  echo "  log: $(kubectl logs probe-$p -n "$NPDNS" | grep -m1 -oE 'failed to create kmsg parser: .*|Problem detector started')"
+done
+probe-a: {"allowPrivilegeEscalation":false,"capabilities":{"add":["SYSLOG"],"drop":["ALL"]},"privileged":false,"runAsUser":0}
+  phase: Failed
+  log: failed to create kmsg parser: open /dev/kmsg: operation not permitted
+probe-b: {"privileged":true,"runAsGroup":65534,"runAsNonRoot":true,"runAsUser":65534}
+  phase: Failed
+  log: failed to create kmsg parser: open /dev/kmsg: operation not permitted
+probe-c: {"privileged":true}
+  phase: Running
+  log: Problem detector started
+
+## step 11g: install NPD
+$ kubectl apply -f npd.yaml
+kubectl rollout status daemonset/node-problem-detector -n "$NPDNS" --timeout=180s
+kubectl get pods -n "$NPDNS" -o wide
+Warning: would violate PodSecurity "restricted:latest": privileged (container "node-problem-detector" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "node-problem-detector" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "node-problem-detector" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volume "kmsg" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "node-problem-detector" must set securityContext.runAsNonRoot=true)
+daemonset.apps/node-problem-detector created
+Waiting for daemon set "node-problem-detector" rollout to finish: 0 of 3 updated pods are available...
+Waiting for daemon set "node-problem-detector" rollout to finish: 1 of 3 updated pods are available...
+Waiting for daemon set "node-problem-detector" rollout to finish: 2 of 3 updated pods are available...
+daemon set "node-problem-detector" successfully rolled out
+NAME                          READY   STATUS    RESTARTS   AGE   IP           NODE                         NOMINATED NODE   READINESS GATES
+node-problem-detector-4p95m   1/1     Running   0          4s    10.244.1.2   p08-03-nodes-worker2         <none>           <none>
+node-problem-detector-lqc8q   1/1     Running   0          4s    10.244.2.5   p08-03-nodes-worker          <none>           <none>
+node-problem-detector-wjxmc   1/1     Running   0          4s    10.244.0.5   p08-03-nodes-control-plane   <none>           <none>
+
+$ kubectl logs daemonset/node-problem-detector -n "$NPDNS" 2>/dev/null | grep -E 'Start log monitor|Problem detector started' | sed -E 's/^[IEWF][0-9]+ [0-9:.]+ +[0-9]+ //'
+log_monitor.go:113] Start log monitor /config/kernel-monitor.json
+log_monitor.go:113] Start log monitor /config/readonly-monitor.json
+problem_detector.go:77] Problem detector started
+
+$ kubectl get nodes -o custom-columns='NODE:.metadata.name,READONLY:.status.conditions[?(@.type=="ReadonlyFilesystem")].status,DEADLOCK:.status.conditions[?(@.type=="KernelDeadlock")].status'
+NODE                         READONLY   DEADLOCK
+p08-03-nodes-control-plane   False      False
+p08-03-nodes-worker          False      False
+p08-03-nodes-worker2         False      False
+
+$ kubectl exec daemonset/node-problem-detector -n "$NPDNS" -- sed -n '/"rules"/,$p' /config/readonly-monitor.json 2>/dev/null
+  "rules": [
+    {
+      "type": "permanent",
+      "condition": "ReadonlyFilesystem",
+      "reason": "FilesystemIsReadOnly",
+      "pattern": "Remounting filesystem read-only"
+    }
+  ]
+}
+
+## step 11h: write a kernel log line on one node and read the event NPD raises
+$ W1=$CLUSTER-worker
+docker exec "$W1" sh -c "echo 'kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING' > /dev/kmsg"
+
+$ kubectl get events -A --field-selector reason=KernelOops
+NAMESPACE   LAST SEEN   TYPE      REASON       OBJECT                            MESSAGE
+default     0s          Warning   KernelOops   node/p08-03-nodes-control-plane   kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING
+default     0s          Warning   KernelOops   node/p08-03-nodes-worker          kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING
+default     0s          Warning   KernelOops   node/p08-03-nodes-worker2         kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING
+
+## step 11i: a line NPD turns into a node condition
+$ docker exec "$W1" sh -c "echo 'kernel: EXT4-fs (sda1): Remounting filesystem read-only' > /dev/kmsg"
+
+$ kubectl get node "$W1" -o jsonpath='{range .status.conditions[*]}{.type}={.status} reason={.reason}{"\n"}{end}'
+XfsShutdown=False reason=XfsHasNotShutDown
+CperHardwareErrorFatal=False reason=CperHardwareHasNoFatalError
+ReadonlyFilesystem=True reason=FilesystemIsReadOnly
+KernelDeadlock=False reason=KernelHasNoDeadlock
+MemoryPressure=False reason=KubeletHasSufficientMemory
+DiskPressure=False reason=KubeletHasNoDiskPressure
+PIDPressure=False reason=KubeletHasSufficientPID
+Ready=True reason=KubeletReady
+
+$ kubectl get nodes -o custom-columns='NODE:.metadata.name,READONLY:.status.conditions[?(@.type=="ReadonlyFilesystem")].status'
+NODE                         READONLY
+p08-03-nodes-control-plane   True
+p08-03-nodes-worker          True
+p08-03-nodes-worker2         True
+
+$ kubectl get events -A --field-selector reason=FilesystemIsReadOnly
+NAMESPACE   LAST SEEN   TYPE      REASON                 OBJECT                            MESSAGE
+default     3s          Warning   FilesystemIsReadOnly   node/p08-03-nodes-control-plane   Node condition ReadonlyFilesystem is now: True, reason: FilesystemIsReadOnly, message: "kernel: EXT4-fs (sda1): Remounting filesystem read-only"
+default     3s          Warning   FilesystemIsReadOnly   node/p08-03-nodes-worker          Node condition ReadonlyFilesystem is now: True, reason: FilesystemIsReadOnly, message: "kernel: EXT4-fs (sda1): Remounting filesystem read-only"
+default     3s          Warning   FilesystemIsReadOnly   node/p08-03-nodes-worker2         Node condition ReadonlyFilesystem is now: True, reason: FilesystemIsReadOnly, message: "kernel: EXT4-fs (sda1): Remounting filesystem read-only"
+
+$ docker exec "$W1" sh -c 'touch /tmp/rw-probe && echo "the filesystem is still writable" && rm /tmp/rw-probe'
+kubectl get node "$W1" -o jsonpath='unschedulable={.spec.unschedulable} taints={.spec.taints}{"\n"}'
+the filesystem is still writable
+unschedulable= taints=
+
+check: NPD raised the ReadonlyFilesystem condition on the node: ok
+## step 11j: NotReady runbook, before: two Deployments, one with a short toleration
+$ kubectl apply -f apps.yaml
+kubectl rollout status deployment/probe-app deployment/plain-app -n "$NS" --timeout=180s
+serviceaccount/probe-app created
+deployment.apps/probe-app created
+deployment.apps/plain-app created
+Waiting for deployment "probe-app" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "probe-app" rollout to finish: 1 of 2 updated replicas are available...
+deployment "probe-app" successfully rolled out
+Waiting for deployment "plain-app" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "plain-app" rollout to finish: 1 of 2 updated replicas are available...
+deployment "plain-app" successfully rolled out
+
+$ kubectl get pods -n "$NS" -o wide
+NAME                         READY   STATUS    RESTARTS   AGE   IP           NODE                   NOMINATED NODE   READINESS GATES
+plain-app-6d85458977-pprdb   1/1     Running   0          3s    10.244.2.7   p08-03-nodes-worker    <none>           <none>
+plain-app-6d85458977-vs844   1/1     Running   0          3s    10.244.1.4   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-g86tq   1/1     Running   0          3s    10.244.2.6   p08-03-nodes-worker    <none>           <none>
+probe-app-84f784cbdf-rljdp   1/1     Running   0          3s    10.244.1.3   p08-03-nodes-worker2   <none>           <none>
+
+$ kubectl get pod -n "$NS" -l app=plain-app -o jsonpath='{range .items[0].spec.tolerations[*]}{.key} {.effect} tolerationSeconds={.tolerationSeconds}{"\n"}{end}'
+kubectl get pod -n "$NS" -l app=probe-app -o jsonpath='{range .items[0].spec.tolerations[*]}{.key} {.effect} tolerationSeconds={.tolerationSeconds}{"\n"}{end}'
+node.kubernetes.io/not-ready NoExecute tolerationSeconds=300
+node.kubernetes.io/unreachable NoExecute tolerationSeconds=300
+node.kubernetes.io/unreachable NoExecute tolerationSeconds=20
+node.kubernetes.io/not-ready NoExecute tolerationSeconds=20
+
+$ T=$(kubectl get pods -n "$NS" -l app=probe-app -o jsonpath='{.items[0].spec.nodeName}')
+echo "target node: $T"
+kubectl get lease "$T" -n kube-node-lease -o jsonpath='lease renewed at {.spec.renewTime}{"\n"}'
+echo "now                $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+target node: p08-03-nodes-worker
+lease renewed at 2026-12-11T06:40:21.810002Z
+now                2026-12-11T06:40:30Z
+
+## step 11k: NotReady runbook, deliberate: stop the kubelet on the target node
+$ docker exec "$T" systemctl stop kubelet
+docker exec "$T" systemctl is-active kubelet
+inactive
+
+# kubectl get node "$T" -w, sampled here every 3 s; a line is printed when the Ready status or the taints change
+t+001s Ready=True taints=[]
+t+047s Ready=Unknown taints=[node.kubernetes.io/unreachable:NoSchedule,node.kubernetes.io/unreachable:NoExecute]
+check: the node went Unknown and was tainted unreachable: ok
+$ kubectl get node "$T" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason}: {.status.conditions[?(@.type=="Ready")].message}{"\n"}'
+kubectl get node "$T" -o jsonpath='{range .spec.taints[*]}{.key}:{.effect}{" added "}{.timeAdded}{"\n"}{end}'
+kubectl get lease "$T" -n kube-node-lease -o jsonpath='lease renewed at {.spec.renewTime}{"\n"}'
+kubectl get nodes
+Unknown NodeStatusUnknown: Kubelet stopped posting node status.
+node.kubernetes.io/unreachable:NoSchedule added 2026-12-11T06:41:15Z
+node.kubernetes.io/unreachable:NoExecute added 2026-12-11T06:41:15Z
+lease renewed at 2026-12-11T06:40:21.810002Z
+NAME                         STATUS     ROLES           AGE    VERSION
+p08-03-nodes-control-plane   Ready      control-plane   102s   v1.37.0
+p08-03-nodes-worker          NotReady   <none>          87s    v1.37.0
+p08-03-nodes-worker2         Ready      <none>          87s    v1.37.0
+
+# kubectl get pods -n "$NS" -o wide, sampled every 3 s until the Pod of probe-app on the target node is gone from its Deployment
+t+048s
+plain-app-6d85458977-pprdb   p08-03-nodes-worker    Running   <none>
+plain-app-6d85458977-vs844   p08-03-nodes-worker2   Running   <none>
+probe-app-84f784cbdf-g86tq   p08-03-nodes-worker    Running   <none>
+probe-app-84f784cbdf-rljdp   p08-03-nodes-worker2   Running   <none>
+t+067s
+plain-app-6d85458977-pprdb   p08-03-nodes-worker    Running   <none>
+plain-app-6d85458977-vs844   p08-03-nodes-worker2   Running   <none>
+probe-app-84f784cbdf-g86tq   p08-03-nodes-worker    Running   2026-12-11T06:41:40Z
+probe-app-84f784cbdf-gjbcl   p08-03-nodes-worker2   Running   <none>
+probe-app-84f784cbdf-rljdp   p08-03-nodes-worker2   Running   <none>
+
+$ kubectl get pods -n "$NS" -o wide
+NAME                         READY   STATUS        RESTARTS   AGE   IP           NODE                   NOMINATED NODE   READINESS GATES
+plain-app-6d85458977-pprdb   1/1     Running       0          70s   10.244.2.7   p08-03-nodes-worker    <none>           <none>
+plain-app-6d85458977-vs844   1/1     Running       0          70s   10.244.1.4   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-g86tq   1/1     Terminating   0          70s   10.244.2.6   p08-03-nodes-worker    <none>           <none>
+probe-app-84f784cbdf-gjbcl   1/1     Running       0          2s    10.244.1.5   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-rljdp   1/1     Running       0          70s   10.244.1.3   p08-03-nodes-worker2   <none>           <none>
+
+$ kubectl get events -n "$NS" --field-selector reason=TaintManagerEviction
+kubectl get events -A --field-selector involvedObject.name="$T",reason=NodeNotReady
+LAST SEEN   TYPE     REASON                 OBJECT                           MESSAGE
+2s          Normal   TaintManagerEviction   pod/probe-app-84f784cbdf-g86tq   Marking for deletion Pod p08-03-nodes/probe-app-84f784cbdf-g86tq
+NAMESPACE   LAST SEEN   TYPE     REASON         OBJECT                     MESSAGE
+default     22s         Normal   NodeNotReady   node/p08-03-nodes-worker   Node p08-03-nodes-worker status is now: NodeNotReady
+
+$ docker exec "$T" crictl ps --name app
+CONTAINER           IMAGE               CREATED              STATE               NAME                ATTEMPT             POD ID              POD                          NAMESPACE
+ea5ba0a00934f       b116e15507444       About a minute ago   Running             app                 0                   6de9468675643       plain-app-6d85458977-pprdb   p08-03-nodes
+23591d789975f       b116e15507444       About a minute ago   Running             app                 0                   e7e8a08626e8b       probe-app-84f784cbdf-g86tq   p08-03-nodes
+
+## step 11l: NotReady runbook, recovery: start the kubelet again
+$ docker exec "$T" systemctl start kubelet
+docker exec "$T" systemctl is-active kubelet
+active
+
+t+000s Ready=Unknown taints=[node.kubernetes.io/unreachable:NoExecute]
+t+004s Ready=True taints=[]
+
+$ kubectl wait --for=delete pod/"$OLD" -n "$NS" --timeout=90s
+pod/probe-app-84f784cbdf-g86tq condition met
+
+$ kubectl get nodes
+kubectl get pods -n "$NS" -o wide
+NAME                         STATUS   ROLES           AGE    VERSION
+p08-03-nodes-control-plane   Ready    control-plane   2m8s   v1.37.0
+p08-03-nodes-worker          Ready    <none>          113s   v1.37.0
+p08-03-nodes-worker2         Ready    <none>          113s   v1.37.0
+NAME                         READY   STATUS    RESTARTS   AGE   IP           NODE                   NOMINATED NODE   READINESS GATES
+plain-app-6d85458977-pprdb   1/1     Running   0          77s   10.244.2.7   p08-03-nodes-worker    <none>           <none>
+plain-app-6d85458977-vs844   1/1     Running   0          77s   10.244.1.4   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-gjbcl   1/1     Running   0          9s    10.244.1.5   p08-03-nodes-worker2   <none>           <none>
+probe-app-84f784cbdf-rljdp   1/1     Running   0          77s   10.244.1.3   p08-03-nodes-worker2   <none>           <none>
+
+check: the node is Ready again with no taints: ok
+## step 11m: tear down what the lab created
+$ kubectl delete -f apps.yaml --wait=true
+kubectl delete -f npd.yaml --wait=true
+kubectl delete -f npd-rbac.yaml
+kubectl delete -f namespaces.yaml --wait=true
+serviceaccount "probe-app" deleted from p08-03-nodes namespace
+deployment.apps "probe-app" deleted from p08-03-nodes namespace
+deployment.apps "plain-app" deleted from p08-03-nodes namespace
+daemonset.apps "node-problem-detector" deleted from p08-03-npd namespace
+serviceaccount "node-problem-detector" deleted from p08-03-npd namespace
+clusterrolebinding.rbac.authorization.k8s.io "p08-03-npd" deleted
+namespace "p08-03-nodes" deleted
+namespace "p08-03-npd" deleted
+
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p08-03-nodes" ...
+Deleted nodes: ["p08-03-nodes-worker" "p08-03-nodes-worker2" "p08-03-nodes-control-plane"]
+
+## done
