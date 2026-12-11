@@ -61,10 +61,10 @@ This chapter names each bug class, maps it to its OWASP and CWE entries, shows
 the fix for it, and sets the policy for the gate that runs on every pull
 request. The same policy decides which findings block and which ones wait.
 
-Three later chapters of Part 18 are related and are not written yet:
-18.01 <!-- link-later: 18.01 --> on threat modelling, 18.05
-<!-- link-later: 18.05 --> on dependency attacks, and 18.07
-<!-- link-later: 18.07 --> on API security.
+Three other chapters of Part 18 are related:
+[18.01](01-threat-modelling-as-a-method.md) on threat modelling, 18.05
+<!-- link-later: 18.05 --> on dependency attacks, and
+[18.07](07-api-security-and-dast.md) on API security.
 
 ## Mental model
 
@@ -118,9 +118,9 @@ teach says so and links out.
 | Weak hash | [A04][a04], CWE-328 | Use a current digest for integrity. Do not use a weak hash for security. | gosec G401; Bandit B324 | [A04][a04] |
 | Error text returned to the caller | [A10][a10], CWE-209 | Return a fixed message and keep the detail in the log. | No rule in this chapter. The review checklist covers it. | [A10][a10] |
 | Software supply chain failures | [A03][a03], no CWE taught here | Not taught in this chapter. | The `sca` stage of [Part 07 ch.03][cicd] | [Part 05 ch.03][supply]; 18.05 <!-- link-later: 18.05 --> |
-| Insecure design | [A06][top10], no CWE taught here | Not taught in this chapter. | None. A scanner cannot read a design. | [Part 05 ch.09][platform]; 18.01 <!-- link-later: 18.01 --> |
+| Insecure design | [A06][top10], no CWE taught here | Not taught in this chapter. | None. A scanner cannot read a design. | [Part 05 ch.09][platform]; [18.01](01-threat-modelling-as-a-method.md) |
 | Logging and alerting failures | [A09][top10], no CWE taught here | Not taught in this chapter. | None here. | [Part 05 ch.08][audit] |
-| Broken object-level authorization | [A01][a01], no CWE taught here | Not taught in this chapter. | None here. | 18.07 <!-- link-later: 18.07 --> |
+| Broken object-level authorization | [A01][a01], no CWE taught here | Not taught in this chapter. | None here. | [18.07](07-api-security-and-dast.md) |
 
 Each row with a fix is a pattern you can check in your own code. Search for
 the sink, follow the value back to its source, and ask which of the three
@@ -2418,8 +2418,8 @@ service passes. This list is the application-code part of it.
 - [ ] **Authorization changes.** Look for a route that moved, a role check that
   was removed or widened, or a handler that now reads an object without an
   owner check. No scanner in this chapter checks this. The authorization
-  controls come in 18.07 <!-- link-later: 18.07 -->, and until then a human
-  reads every change to them.
+  controls are in [18.07](07-api-security-and-dast.md), and a human reads
+  every change to them.
 
 A human must still review:
 
