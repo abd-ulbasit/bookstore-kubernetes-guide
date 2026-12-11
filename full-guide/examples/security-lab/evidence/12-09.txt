@@ -1,0 +1,423 @@
+# Runner recording for 12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48684649265 (attempt 1)
+# Commit: 0be37b34e4e09a8b0d2beaea7f159762ddee6dad
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-09.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part 1: the tools, pinned and hash-checked
+## step 1: what this host runs
+$ kubectl version 2>&1 | grep -E 'Client Version|Server Version'; docker version --format 'docker server {{.Server.Version}}'; df -h / | tail -1 | awk '{print "disk free on /: " $4}'
+Client Version: v1.37.2
+Server Version: v1.37.0
+docker server 29.4.2
+disk free on /: 84G
+
+## step 2: build the tools image from a pinned base and a hash-locked requirements file
+$ grep -c -- '--hash=sha256:' tools/requirements.txt; docker build -q -t p12-09-tools:lab tools >/dev/null && echo built p12-09-tools:lab
+84
+built p12-09-tools:lab
+
+$ docker run --rm p12-09-tools:lab pip list --format=freeze | grep -iE '^(modelscan|picklescan|model-signing|safetensors|numpy|cyclonedx-python-lib)=='
+cyclonedx-python-lib==11.14.0
+model-signing==1.1.1
+modelscan==0.8.8
+numpy==2.5.5
+picklescan==1.0.5
+safetensors==0.8.0
+
+## part 2: a model file is code until it is shown otherwise
+## step 3: make a clean checkpoint and two hostile ones, in a sandbox
+$ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 -v "$work/art:/art" p12-09-tools:lab python -I /art/.make.py && wc -c art/*.pkl
+263 art/clean.pkl
+ 59 art/hostile-exec.pkl
+ 86 art/hostile-timeit.pkl
+408 total
+
+## step 4: ModelScan on the clean file, then (deliberate: a scan that fails) on a hostile one
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/art:/art:ro" p12-09-tools:lab modelscan -p /art/clean.pkl 2>&1 | tail -3; echo "exit=${PIPESTATUS[0]}"
+--- Summary ---
+
+ No issues found! 🎉
+exit=0
+
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/art:/art:ro" p12-09-tools:lab modelscan -p /art/hostile-exec.pkl 2>&1 | grep -E 'Total Issues:|CRITICAL: |Description'; echo "exit=${PIPESTATUS[0]}"
+Total Issues: 1
+    - CRITICAL: 1
+  - Description: Use of unsafe operator 'exec' from module 'builtins'
+exit=1
+
+## step 5: picklescan on the same three files
+$ for f in clean hostile-exec hostile-timeit; do docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/art:/art:ro" p12-09-tools:lab picklescan -p /art/$f.pkl 2>&1 | grep -E 'FOUND|Infected files'; echo "$f exit=${PIPESTATUS[0]}"; done
+Infected files: 0
+clean exit=0
+/art/hostile-exec.pkl: dangerous import 'builtins exec' FOUND
+Infected files: 1
+hostile-exec exit=1
+/art/hostile-timeit.pkl: dangerous import 'timeit timeit' FOUND
+Infected files: 1
+hostile-timeit exit=1
+
+## step 6 (deliberate: a scan that passes a hostile file): ModelScan on hostile-timeit.pkl
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/art:/art:ro" p12-09-tools:lab modelscan -p /art/hostile-timeit.pkl 2>&1 | tail -2; echo "exit=${PIPESTATUS[0]}"
+
+ No issues found! 🎉
+exit=0
+
+## step 6, continued (deliberate): load that file, in a container with no network and a read-only root
+$ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 -v "$work/art:/art:ro" p12-09-tools:lab python -I -c "import pickle; pickle.load(open('/art/hostile-timeit.pkl', 'rb'))"
+payload ran
+
+## step 7: convert the clean checkpoint to safetensors, then scan and read the result
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/art:/art:ro" -v "$work/out:/out" p12-09-tools:lab python -I /art/.convert.py
+header bytes: 120
+header: {"bias": {"data_offsets": [0, 16], "dtype": "F32", "shape": [4]}, "embed": {"data_offsets": [16, 64], "dtype": "F32", "shape": [3, 4]}}
+tensors: {'bias': ('float32', [4]), 'embed': ('float32', [3, 4])}
+
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/out:/out:ro" p12-09-tools:lab modelscan -p /out/clean.safetensors --show-skipped 2>&1 | grep -E 'No issues|skipped|did not scan'
+ No issues found! 🎉
+Total skipped: 1 - run with --show-skipped to see the full list.
+The following file /out/clean.safetensors was skipped during a ModelScan scan: 
+Model Scan did not scan file
+
+## part 3: a real model, pinned, listed and signed
+## step 8: fetch HuggingFaceTB/SmolLM2-135M-Instruct at commit 12fd25f77366fa6b3b4b768ec3050bf629380bac and check every file
+$ for f in $(awk '{print $2}' model.sha256); do curl -fsSL --retry 3 -o model/$f "https://huggingface.co/$REPO/resolve/$REV/$f" || echo "download failed: $f"; done; (cd model && sha256sum -c ../model.sha256)
+config.json: OK
+generation_config.json: OK
+merges.txt: OK
+model.safetensors: OK
+special_tokens_map.json: OK
+tokenizer.json: OK
+tokenizer_config.json: OK
+vocab.json: OK
+
+$ curl -fsSL "https://huggingface.co/$REPO/raw/$REV/model.safetensors" | grep -E '^(oid|size)'; echo "local: sha256:$(sha256sum model/model.safetensors | cut -d' ' -f1)"
+oid sha256:5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c
+size 269060552
+local: sha256:5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c
+
+$ echo "pickle-format files: $(ls model | grep -cE '\.(bin|pt|pth|pkl|ckpt)$')"; echo "auto_map entries (custom code) in config.json: $(grep -c '"auto_map"' model/config.json)"
+pickle-format files: 0
+auto_map entries (custom code) in config.json: 0
+
+## step 9: an ML-BOM for the service, validated against the CycloneDX 1.6 schema
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/art:/art:ro" -v "$work/model:/model:ro" -v "$work/out:/out" p12-09-tools:lab python -I /art/.bom.py "$REV" "$REPO" "${VLLM#*@sha256:}" "${NGINX#*@sha256:}"
+schema 1.6: valid
+with a misspelt component type: 'machine-learning-modell' is not one of ['application', 'framework', '
+
+$ jq -c '.components[] | {type, name, version: (.version | .[0:12]), sha256: (.hashes[0].content | .[0:12])}' out/ai-bom.cdx.json; jq -c '.components[0].modelCard' out/ai-bom.cdx.json
+{"type":"machine-learning-model","name":"HuggingFaceTB/SmolLM2-135M-Instruct","version":"12fd25f77366","sha256":"5af571cbf074"}
+{"type":"container","name":"vllm/vllm-openai-cpu","version":"v0.35.0-x86_","sha256":"5af55dea0e78"}
+{"type":"container","name":"nginx/nginx-unprivileged","version":"1.31.11-alpi","sha256":"0f745d7ec5cb"}
+{"modelParameters":{"task":"text-generation","architectureFamily":"llama","modelArchitecture":"LlamaForCausalLM"}}
+
+## step 10: sign the model with a key, verify it, then change one byte
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/keys:/keys:ro" -v "$work/model:/model:ro" -v "$work/out:/out" p12-09-tools:lab model_signing sign key /model --private_key /keys/key.priv --signature /out/model.sig; echo "exit=$?"
+Signing succeeded
+exit=0
+
+$ jq -r .dsseEnvelope.payload out/model.sig | base64 -d | jq -c '{predicateType, files: [.predicate.resources[].name]}'
+{"predicateType":"https://model_signing/signature/v1.0","files":["config.json","generation_config.json","merges.txt","model.safetensors","special_tokens_map.json","tokenizer.json","tokenizer_config.json","vocab.json"]}
+
+$ docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/keys:/keys:ro" -v "$work/model:/model:ro" -v "$work/out:/out:ro" p12-09-tools:lab model_signing verify key /model --signature /out/model.sig --public_key /keys/pub.pem; echo "exit=$?"
+Verification succeeded
+exit=0
+
+## step 10, continued (deliberate: two verifications that fail): a one-byte change, then an extra file
+$ for d in model-changed model-extra; do docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$work/keys:/keys:ro" -v "$work/$d:/model:ro" -v "$work/out:/out:ro" p12-09-tools:lab model_signing verify key /model --signature /out/model.sig --public_key /keys/pub.pem 2>&1 | cut -c1-110; echo "$d exit=${PIPESTATUS[0]}"; done
+Verification failed with error: Signature mismatch: ['Hash mismatch for \'config.json\': Expected \'Digest(alg
+model-changed exit=1
+Verification failed with error: Signature mismatch: ["Extra files found in model 'model': extra.bin"]
+model-extra exit=1
+
+## part 4: serving on a kind cluster you own
+## step 11: three restricted namespaces, one ServiceAccount per workload, default-deny
+$ kubectl apply -f namespaces.yaml 2>&1 | grep -E 'namespace/|networkpolicy'
+namespace/p12-09-llm created
+networkpolicy.networking.k8s.io/default-deny created
+namespace/p12-09-client created
+networkpolicy.networking.k8s.io/default-deny created
+namespace/p12-09-egress created
+networkpolicy.networking.k8s.io/default-deny created
+
+$ kubectl get sa -A --no-headers | grep p12-09 | awk '{print $1, $2}'; kubectl get ns $LLM $CLI $EGR -L pod-security.kubernetes.io/enforce
+p12-09-client client
+p12-09-client default
+p12-09-egress agent
+p12-09-egress default
+p12-09-egress egress-gw
+p12-09-egress stub
+p12-09-llm default
+p12-09-llm gateway
+p12-09-llm llm
+p12-09-llm loader
+NAME            STATUS   AGE   ENFORCE
+p12-09-llm      Active   0s    restricted
+p12-09-client   Active   0s    restricted
+p12-09-egress   Active   0s    restricted
+
+$ kubectl create secret generic vllm-key ... (the key is generated and not printed)
+
+## step 12: an admission rule on image digests, model sources and pinned revisions
+$ kubectl apply -f policy.yaml; kubectl get validatingadmissionpolicy p12-09-model-serving -o jsonpath='{.status.typeChecking}'; echo
+validatingadmissionpolicy.admissionregistration.k8s.io/p12-09-model-serving created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/p12-09-model-serving created
+{}
+
+binding enforced after about 2 second(s)
+
+## step 12, continued (deliberate: five Pods the policy refuses, then the one it admits)
+$ sed 's|image: vllm/vllm-openai-cpu@sha256:[0-9a-f]*.*|image: vllm/vllm-openai-cpu:v0.35.0-x86_64|' llm.yaml | kubectl apply --dry-run=server -f - 2>&1 | sed 's/.*denied request: //'
+every image must be pinned by digest (the locally built p12-09-tools image is the one exception)
+
+$ sed 's|"--max-num-seqs"|"--trust-remote-code", "--max-num-seqs"|' llm.yaml | kubectl apply --dry-run=server -f - 2>&1 | sed 's/.*denied request: //'
+--trust-remote-code runs code from the model repository and is not allowed
+
+$ sed 's|args: \["/models/smollm2"|args: ["HuggingFaceTB/SmolLM2-135M-Instruct"|' llm.yaml | kubectl apply --dry-run=server -f - 2>&1 | sed 's/.*denied request: //'
+vLLM must serve a verified local path under /models/, not a hub name
+
+$ sed -E 's|(models.example/source: .*)@[0-9a-f]{40}|\1@main|' llm.yaml | kubectl apply --dry-run=server -f - 2>&1 | sed 's/.*denied request: //'
+a vLLM Pod must declare models.example/source as hf://HuggingFaceTB/<name>@<40-hex commit>
+
+$ sed 's|hf://HuggingFaceTB/|hf://attacker/|' llm.yaml | kubectl apply --dry-run=server -f - 2>&1 | sed 's/.*denied request: //'
+a vLLM Pod must declare models.example/source as hf://HuggingFaceTB/<name>@<40-hex commit>
+
+$ kubectl apply --dry-run=server -f llm.yaml
+pod/llm created (server dry run)
+
+## step 13: put the signed model on a volume, with a second copy that has one byte changed
+$ kubectl wait --for=condition=Ready pod/loader -n p12-09-llm --timeout=300s
+pod/loader condition met
+
+$ kubectl exec -n p12-09-llm loader -- mkdir -p /models/smollm2 && tar -C model -cf - . | kubectl exec -i -n p12-09-llm loader -- tar -xf - -C /models/smollm2 --no-same-owner && tar -C out -cf - model.sig | kubectl exec -i -n p12-09-llm loader -- tar -xf - -C /models --no-same-owner
+
+$ kubectl exec -n p12-09-llm loader -- sh -c 'cp -r /models/smollm2 /models/tampered && printf " " >> /models/tampered/config.json && ls /models && du -sh /models/smollm2 | cut -f1'
+model.sig
+smollm2
+tampered
+260M
+
+$ kubectl delete pod loader -n p12-09-llm --wait=true >/dev/null && echo "loader removed; the volume stays"
+loader removed; the volume stays
+
+## step 14: start vLLM, with the signature check in an init container
+$ kubectl apply -f llm.yaml -f llm-svc.yaml
+pod/llm created
+service/llm created
+
+$ kubectl get pod llm -n p12-09-llm -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[0].ready,INIT:.status.initContainerStatuses[0].state.terminated.reason
+NAME   PHASE     READY   INIT
+llm    Running   true    Completed
+
+$ kubectl logs llm -n p12-09-llm -c verify
+Verification succeeded
+
+$ kubectl exec -n p12-09-llm llm -c vllm -- sh -c 'id -u; touch /models/x 2>&1; touch /opt/x 2>&1; grep -E "^(Seccomp|CapEff|NoNewPrivs):" /proc/self/status'
+65532
+touch: cannot touch '/models/x': Read-only file system
+touch: cannot touch '/opt/x': Read-only file system
+CapEff: 0000000000000000
+NoNewPrivs: 1
+Seccomp:    2
+
+$ kubectl exec -i -n p12-09-llm llm -c vllm -- python -I - < nonet.py
+no connection: gaierror [Errno -3] Temporary failure in name resolution
+
+$ kubectl exec -n p12-09-llm llm -c vllm -- python -c "import vllm; print('vllm', vllm.__version__)" 2>&1 | tail -1
+vllm 0.35.0
+
+## step 14, continued: what the default seccomp profile costs vLLM on this CPU image
+$ kubectl logs llm -n p12-09-llm -c vllm | grep -iE 'mempolicy|not permitted|numa' | cut -c1-170 | head -4; echo "matching log lines: $(kubectl logs llm -n p12-09-llm -c vllm | grep -ciE 'mempolicy|not permitted|numa')"
+(APIServer pid=1) INFO 12-11 00:51:08 [numa_utils.py:575] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+get_mempolicy: Operation not permitted
+[W1211 00:51:22.076201971 utils.cpp:41] Warning: numa_migrate_pages failed. errno: 1 (function init_cpu_memory_env)
+set_mempolicy: Operation not permitted
+matching log lines: 5
+
+## step 15 (deliberate: the model has changed): a Pod that mounts the tampered copy
+$ kubectl apply -f llm-tampered.yaml
+pod/llm-tampered created
+
+$ kubectl get pod llm-tampered -n p12-09-llm -o json | jq -r '"init verify: exitCode=\((.status.initContainerStatuses[0] | (.state.terminated // .lastState.terminated)).exitCode)", "vllm container: \(.status.containerStatuses[0].state.waiting.reason)"'
+init verify: exitCode=1
+vllm container: PodInitializing
+
+$ kubectl logs llm-tampered -n p12-09-llm -c verify --tail=1 | cut -c1-120
+Verification failed with error: Signature mismatch: ['Hash mismatch for \'config.json\': Expected \'Digest(algorithm=\'s
+
+## step 16 (deliberate: the first version, a client that can reach vLLM): what its own key covers
+$ kubectl apply -f direct.yaml -f client.yaml 2>&1 | grep -E 'created|configured'; kubectl wait --for=condition=Ready pod/client -n p12-09-client --timeout=300s
+networkpolicy.networking.k8s.io/allow-client-direct created
+networkpolicy.networking.k8s.io/client-egress-direct created
+pod/client created
+pod/client condition met
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://llm.p12-09-llm.svc:8000/v1/models < probe.py
+401 {"error":"Unauthorized"}
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://llm.p12-09-llm.svc:8000/v1/models --key "$KEY_UP" --show 70 < probe.py
+200 {"object":"list","data":[{"id":"smollm2","object":"model","created":17
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://llm.p12-09-llm.svc:8000/metrics --show 40 < probe.py
+200 # HELP python_gc_objects_collected_total
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://llm.p12-09-llm.svc:8000/tokenize --data '{"model":"smollm2","prompt":"hello"}' --show 60 < probe.py
+200 {"count":1,"max_model_len":512,"tokens":[28120],"token_strs"
+
+## step 17: an authenticating gateway in front, and NetworkPolicy that admits only the gateway
+$ sed -E 's/Bearer sk-lab-[0-9a-f]+/Bearer <key>/' gateway.rendered
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+events { worker_connections 256; }
+http {
+  client_body_temp_path /tmp/client_temp;
+  proxy_temp_path /tmp/proxy_temp;
+  fastcgi_temp_path /tmp/fastcgi_temp;
+  uwsgi_temp_path /tmp/uwsgi_temp;
+  scgi_temp_path /tmp/scgi_temp;
+  log_format gw 'tenant=$tenant "$request_method $uri" $status';
+  access_log /dev/stdout gw;
+  map $http_authorization $tenant {
+    default "";
+    "Bearer <key>" tenant-a;
+    "Bearer <key>" tenant-b;
+  }
+  limit_req_zone $tenant zone=per_tenant:1m rate=30r/m;
+  limit_req_status 429;
+  server {
+    listen 8080;
+    client_max_body_size 4k;
+    location = /health { return 200 "ok\n"; }
+    location ~ ^/v1/(completions|chat/completions|models)$ {
+      if ($tenant = "") { return 401 "missing or unknown key\n"; }
+      limit_req zone=per_tenant burst=5 nodelay;
+      proxy_pass http://llm:8000;
+      proxy_set_header Authorization "Bearer <key>";
+      proxy_read_timeout 120s;
+    }
+    location / { return 404; }
+  }
+}
+
+$ kubectl apply -f lockdown.yaml -f gateway.yaml && kubectl wait --for=condition=Available deployment/gateway -n p12-09-llm --timeout=300s
+networkpolicy.networking.k8s.io/llm-from-gateway created
+networkpolicy.networking.k8s.io/gateway-in-and-out created
+networkpolicy.networking.k8s.io/client-to-gateway created
+deployment.apps/gateway created
+service/gateway created
+deployment.apps/gateway condition met
+
+$ kubectl delete networkpolicy allow-client-direct -n p12-09-llm && kubectl delete networkpolicy client-egress-direct -n p12-09-client && kubectl get networkpolicy -A --no-headers | grep p12-09 | awk '{print $1, $2}'
+networkpolicy.networking.k8s.io "allow-client-direct" deleted from p12-09-llm namespace
+networkpolicy.networking.k8s.io "client-egress-direct" deleted from p12-09-client namespace
+p12-09-client client-to-gateway
+p12-09-client default-deny
+p12-09-egress default-deny
+p12-09-llm default-deny
+p12-09-llm gateway-in-and-out
+p12-09-llm llm-from-gateway
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://llm.p12-09-llm.svc:8000/metrics --timeout 6 < probe.py
+no answer URLError: timed out
+
+## step 18: through the gateway: keys, routes, tokens, size and rate
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/models < probe.py
+401 missing or unknown key
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/models --key "$KEY_A" --show 70 < probe.py
+200 {"object":"list","data":[{"id":"smollm2","object":"model","created":17
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/metrics --key "$KEY_A" --show 28 < probe.py
+404 <html> <head><title>404 Not
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/tokenize --key "$KEY_A" --data '{"model":"smollm2","prompt":"hello"}' --show 28 < probe.py
+404 <html> <head><title>404 Not
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/completions --key "$KEY_A" --data '{"model":"smollm2","prompt":"The capital of France is","max_tokens":8,"temperature":0}' --pick usage < probe.py
+200 {"completion_tokens": 8, "completion_tokens_details": null, "prompt_tokens": 5, "total_tokens": 13}
+
+## step 18, continued (deliberate: four requests the limits refuse)
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/completions --key "$KEY_A" --data '{"model":"smollm2","prompt":"The capital of France is","max_tokens":1000}' --show 150 < probe.py
+400 {"error":{"message":"max_tokens=1000 cannot be greater than max_model_len=512. Please request fewer output tokens. (parameter=max_tokens, value=1000)"
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/completions --key "$KEY_A" --bytes 5000 --show 0 < probe.py
+413 
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/models --key "$KEY_B" --repeat 12 < probe.py
+statuses: {200: 6, 429: 6}
+
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/models --key "$KEY_A" --show 40 < probe.py
+200 {"object":"list","data":[{"id":"smollm2"
+
+## step 19: the prompt does not reach the logs
+$ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm.svc:8080/v1/completions --key "$KEY_A" --data '{"model":"smollm2","prompt":"CANARY-7F3A is a made-up secret","max_tokens":2}' --pick usage < probe.py
+200 {"completion_tokens": 2, "completion_tokens_details": null, "prompt_tokens": 14, "total_tokens": 16}
+
+$ echo "vllm log lines with the canary: $(kubectl logs llm -n p12-09-llm -c vllm | grep -c CANARY-7F3A)"; echo "gateway log lines with the canary: $(kubectl logs deploy/gateway -n p12-09-llm | grep -c CANARY-7F3A)"; kubectl logs deploy/gateway -n p12-09-llm | grep '^tenant=' | sort | uniq -c
+vllm log lines with the canary: 0
+gateway log lines with the canary: 0
+      1 tenant= "GET /v1/models" 401
+      1 tenant=tenant-a "GET /metrics" 404
+      2 tenant=tenant-a "GET /v1/models" 200
+      1 tenant=tenant-a "POST /tokenize" 404
+      2 tenant=tenant-a "POST /v1/completions" 200
+      1 tenant=tenant-a "POST /v1/completions" 400
+      1 tenant=tenant-a "POST /v1/completions" 413
+      6 tenant=tenant-b "GET /v1/models" 200
+      6 tenant=tenant-b "GET /v1/models" 429
+
+## part 5: egress to an LLM API, by hostname
+## step 20: an agent namespace, a stub upstream with two names, and an egress gateway
+$ kubectl apply -f egress.yaml 2>&1 | grep -E 'deployment|pod/|networkpolicy|service/'; kubectl wait --for=condition=Available deployment/egress-gw deployment/stub -n p12-09-egress --timeout=300s; kubectl wait --for=condition=Ready pod/agent -n p12-09-egress --timeout=300s
+deployment.apps/egress-gw created
+service/egress-gw created
+deployment.apps/stub created
+service/stub created
+service/llm-api created
+service/exfil created
+pod/agent created
+networkpolicy.networking.k8s.io/agent-to-egress-gw created
+networkpolicy.networking.k8s.io/egress-gw-in-and-out created
+networkpolicy.networking.k8s.io/stub-from-egress-gw created
+deployment.apps/egress-gw condition met
+deployment.apps/stub condition met
+pod/agent condition met
+
+## step 21: the agent can reach the allowed host only through the gateway
+$ kubectl exec -i -n p12-09-egress agent -- python -I - http://llm-api.p12-09-egress.svc.cluster.local/v1/chat --timeout 6 < probe.py
+no answer URLError: timed out
+
+$ kubectl exec -i -n p12-09-egress agent -- python -I - http://llm-api.p12-09-egress.svc.cluster.local/v1/chat --proxy http://egress-gw:8080 < probe.py
+200 {"served_by":"stub","host":"llm-api.p12-09-egress.svc.cluster.local"}
+
+## step 21, continued (deliberate: a host that is not on the list, then a loop)
+$ kubectl exec -i -n p12-09-egress agent -- python -I - http://exfil.p12-09-egress.svc.cluster.local/steal --proxy http://egress-gw:8080 < probe.py
+403 egress to this host is not on the allow-list
+
+$ kubectl exec -i -n p12-09-egress agent -- python -I - http://llm-api.p12-09-egress.svc.cluster.local/v1/chat --proxy http://egress-gw:8080 --repeat 12 < probe.py
+statuses: {200: 5, 429: 7}
+
+$ kubectl logs deploy/egress-gw -n p12-09-egress | grep '^"' | sort | uniq -c
+      1 "GET http://exfil.p12-09-egress.svc.cluster.local/steal" 403
+      6 "GET http://llm-api.p12-09-egress.svc.cluster.local/v1/chat" 200
+      7 "GET http://llm-api.p12-09-egress.svc.cluster.local/v1/chat" 429
+
+## step 22: clean up
+$ kubectl delete ns p12-09-llm p12-09-client p12-09-egress --wait=false; kubectl delete validatingadmissionpolicybinding p12-09-model-serving; kubectl delete validatingadmissionpolicy p12-09-model-serving
+namespace "p12-09-llm" deleted
+namespace "p12-09-client" deleted
+namespace "p12-09-egress" deleted
+validatingadmissionpolicybinding.admissionregistration.k8s.io "p12-09-model-serving" deleted
+validatingadmissionpolicy.admissionregistration.k8s.io "p12-09-model-serving" deleted
+
+all checks passed in 499s
