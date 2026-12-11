@@ -431,3 +431,318 @@ $ helm template bookstore examples/bookstore/helm/bookstore -n bookstore | grep 
   POSTGRES_PASSWORD: "devpassword"
 $ helm template bookstore examples/bookstore/helm/bookstore -n bookstore -f examples/bookstore/helm/bookstore/values-prod.yaml | grep -c "name: rabbitmq-conn"
 1
+
+# Step 2d to 2n, recorded later by running
+# examples/security-lab/labs/07-01-verify.sh on a GitHub Actions runner
+# (Ubuntu 26.04.1 LTS, 4 vCPU, about 16 GiB of memory, Docker 29.4.2). Run:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48711902170
+# (attempt 1, commit cf7d1fa277732041d95dc242e320d7efd20ce8ed). No cluster is
+# involved: the script never calls kubectl, and the chapter's own cluster is
+# not used. Tools: Helm v3.22.1 (the chapter's pin), cosign v3.1.4, trivy
+# 0.76.1, yq v4.54.3 and oras 1.4.0, each downloaded at its pinned release and
+# accepted only if its SHA-256 equals both the pin and the release's published
+# checksum, plus one registry:3 container pinned by digest and bound to
+# 127.0.0.1:5001. Everything else is a chart and its images from quay.io and
+# ghcr.io, read over the network on 2026-12-11. The signer's e-mail address in
+# Helm's "Signed by" line is cut by the sed shown in each command. The digest
+# that `helm push` reports and the digest of the retagged chart change on
+# every run. A step that starts with a "# deliberate action" line shows a
+# failure on purpose. The script exited 0.
+## step 2d: the tools, by pinned release and published SHA-256
+sha256 ok: cosign  424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+sha256 ok: trivy.tgz  c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+sha256 ok: yq  129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+sha256 ok: oras.tgz  d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+
+$ helm version --short
+cosign version | grep GitVersion
+trivy --version | head -n 1
+yq --version
+oras version | head -n 1
+v3.22.1+gd6c1a0e
+GitVersion:    v3.1.4
+Version: 0.76.1
+yq (https://github.com/mikefarah/yq/) version v4.54.3
+Version:        1.4.0
+
+## step 2e: the chapter's Argo CD chart, checked with the route cosign cannot see
+$ curl -fsSL -o argo-pgp-keys.asc "$ARGO_KEY_URL" && gpg --dearmor < argo-pgp-keys.asc > argo.gpg
+got=$(gpg --show-keys --with-colons argo.gpg | awk -F: '$1=="fpr" {print $10; exit}')
+echo "key fingerprint: $got"
+[ "$got" = "$ARGO_FPR" ] && echo "matches the fingerprint in the argo-helm README" || echo "DOES NOT MATCH the README"
+key fingerprint: 2B8F22F57260EFA67BE1C5824B11F800CD9D2252
+matches the fingerprint in the argo-helm README
+
+$ mkdir argo && helm pull oci://$ARGO_REF --version $ARGO_VERSION --verify --keyring argo.gpg -d argo | sed 's/ <[^>]*>//'
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+Signed by: Argo Helm maintainers
+Using Key With Fingerprint: 2B8F22F57260EFA67BE1C5824B11F800CD9D2252
+Chart Hash Verified: sha256:d8f096d87513b41ff754053a7f9604c943bf29c15436a79226fd51595ea67d05
+
+## step 2f: a popular chart whose publisher signs nothing
+$ mkdir grafana && helm pull oci://$GRAFANA_REF --version $GRAFANA_VERSION --verify --keyring argo.gpg -d grafana
+Pulled: ghcr.io/grafana/helm-charts/grafana:10.5.15
+Digest: sha256:3d75dc3173c3fb07eaa8853283f38558c7c27259f7ed00cf8c096173667426a1
+Error: failed to fetch provenance "oci://ghcr.io/grafana/helm-charts/grafana:10.5.15.prov"
+
+$ cosign tree $GRAFANA_REF:$GRAFANA_VERSION
+📦 Supply Chain Security Related artifacts for an image: ghcr.io/grafana/helm-charts/grafana:10.5.15
+No Supply Chain Security Related Artifacts found for image ghcr.io/grafana/helm-charts/grafana:10.5.15,
+ start creating one with simply running$ cosign sign <img>
+## step 2g: cert-manager, helm pull --verify against the keyring it publishes
+$ curl -fsSL -o cm.gpg "$CM_KEYRING_URL" && curl -fsSL -o cm.pem "$CM_COSIGN_KEY_URL"
+echo "$CM_KEYRING_SHA  cm.gpg" | sha256sum -c -
+echo "$CM_COSIGN_KEY_SHA  cm.pem" | sha256sum -c -
+got=$(gpg --show-keys --with-colons cm.gpg | awk -F: '$1=="fpr" {print $10; exit}')
+[ "$got" = "$CM_KEYRING_FPR" ] && echo "keyring fingerprint $got matches the one in the file name on the code-signing page"
+cm.gpg: OK
+cm.pem: OK
+keyring fingerprint 1020CF3C033D4F35BAE1C19E1226061C665DF13E matches the one in the file name on the code-signing page
+
+$ mkdir cm && helm pull oci://$CM_REF --version $CM_VERSION --verify --keyring cm.gpg -d cm | sed 's/ <[^>]*>//'
+ls cm
+Pulled: quay.io/jetstack/charts/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Pulled: quay.io/jetstack/charts/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+cert-manager-v1.21.3.tgz
+cert-manager-v1.21.3.tgz.prov
+
+$ verified=$(helm pull oci://$CM_REF --version $CM_VERSION --verify --keyring cm.gpg -d cm 2>&1 | awk '/^Chart Hash Verified/ {print $4}')
+tag_digest=$(helm pull oci://$CM_REF --version $CM_VERSION -d cm 2>&1 | awk '/^Digest:/ {print $2; exit}')
+echo "hash the signature covers: $verified"
+echo "digest the tag serves now: $tag_digest"
+[ "$tag_digest" = "$CM_DIGEST" ] && echo "the tag still serves the digest this review recorded"
+hash the signature covers: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+digest the tag serves now: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+the tag still serves the digest this review recorded
+
+$ helm verify --keyring cm.gpg cm/cert-manager-$CM_VERSION.tgz | sed 's/ <[^>]*>//'
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+
+# deliberate action: change one value in a copy of the chart, repack it, and check it against the original provenance
+$ mkdir -p tamper/src tamper/out && tar -xzf cm/cert-manager-$CM_VERSION.tgz -C tamper/src
+sed 's#^imageRegistry: .*#imageRegistry: registry.invalid#' tamper/src/cert-manager/values.yaml > tamper/values.new && mv tamper/values.new tamper/src/cert-manager/values.yaml
+helm package tamper/src/cert-manager -d tamper/out | sed 's#saved it to: .*/#saved it to: <tmp>/#'
+cp cm/cert-manager-$CM_VERSION.tgz.prov tamper/out/
+helm verify --keyring cm.gpg tamper/out/cert-manager-$CM_VERSION.tgz
+Successfully packaged chart and saved it to: <tmp>/cert-manager-v1.21.3.tgz
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:835ae6b80a48a01fa41f89c2567169db7a526f7ab3f243f532ba32e0b3e358ea"
+
+## step 2h: the cosign signatures on the chart and on the five images it names
+$ V="cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --key cm.pem"
+echo "chart  $($V $CM_REF@$CM_DIGEST 2>/dev/null | jq -r '.[0].critical.image."docker-manifest-digest"')"
+: > image-digests.txt
+for img in cert-manager-controller cert-manager-webhook cert-manager-cainjector cert-manager-acmesolver cert-manager-startupapicheck; do
+  d=$($V quay.io/jetstack/$img:$CM_VERSION 2>/dev/null | jq -r '.[0].critical.image."docker-manifest-digest"')
+  echo "$img $d" | tee -a image-digests.txt
+done
+chart  sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+cert-manager-controller sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+cert-manager-webhook sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+cert-manager-cainjector sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+cert-manager-acmesolver sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+cert-manager-startupapicheck sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1
+
+$ cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp 'https://github.com/cert-manager/.*' $CM_REF@$CM_DIGEST
+Flag --signature-digest-algorithm has been deprecated, please use --bundle, which already includes the digest algorithm
+WARNING: Skipping tlog verification is an insecure practice that lacks transparency and auditability verification for the signature.
+Error: no matching signatures: no certificate found on signature
+error during command execution: no matching signatures: no certificate found on signature
+
+## step 2i: render the chart and read what it creates
+$ helm template cert-manager cm/cert-manager-$CM_VERSION.tgz -n $NS --set crds.enabled=true > review/cert-manager.yaml
+yq -o=json -I=0 '.' review/cert-manager.yaml > cert-manager.json
+jq -r 'select(.kind) | .kind' cert-manager.json | sort | uniq -c | sort -rn
+     13 ClusterRole
+     10 ClusterRoleBinding
+      6 CustomResourceDefinition
+      4 ServiceAccount
+      4 RoleBinding
+      4 Role
+      3 Service
+      3 Deployment
+      1 ValidatingWebhookConfiguration
+      1 MutatingWebhookConfiguration
+      1 Job
+
+$ jq -r 'select(.kind) | if .metadata.namespace then "namespaced" else "cluster-scoped" end' cert-manager.json | sort | uniq -c
+jq -r 'select(.kind and (.metadata.namespace | not)) | .kind' cert-manager.json | sort -u | paste -sd' ' -
+     31 cluster-scoped
+     19 namespaced
+ClusterRole ClusterRoleBinding CustomResourceDefinition MutatingWebhookConfiguration ValidatingWebhookConfiguration
+
+$ jq -r --arg ns "$NS" 'select(.metadata.namespace != null and .metadata.namespace != $ns) | .kind + " " + .metadata.name + " in " + .metadata.namespace' cert-manager.json
+Role cert-manager-cainjector:leaderelection in kube-system
+Role cert-manager:leaderelection in kube-system
+RoleBinding cert-manager-cainjector:leaderelection in kube-system
+RoleBinding cert-manager:leaderelection in kube-system
+
+$ jq -r 'select(.kind == "ClusterRole") | select(any(.rules[]; (.resources // []) | index("secrets"))) | .metadata.name + ": " + ([.rules[] | select((.resources // []) | index("secrets")) | .verbs | join(",")] | join(" | "))' cert-manager.json
+jq -s '[.[] | select(.kind == "Role" or .kind == "ClusterRole") | .rules[] | select(((.verbs // []) | index("*")) or ((.resources // []) | index("*")))] | length' cert-manager.json
+cert-manager-cainjector: get,list,watch
+cert-manager-controller-issuers: get,list,watch,create,update,delete
+cert-manager-controller-clusterissuers: get,list,watch,create,update,delete
+cert-manager-controller-certificates: get,list,watch,create,update,delete,patch
+cert-manager-controller-orders: get,list,watch
+cert-manager-controller-challenges: get,list,watch | get,list,watch
+0
+
+$ jq -r 'select(.kind | test("WebhookConfiguration")) | [.kind, .metadata.name, (.webhooks | length | tostring) + " webhook(s)", "failurePolicy=" + .webhooks[0].failurePolicy] | join(" ")' cert-manager.json
+jq -r 'select(.metadata.annotations["helm.sh/hook"]) | [.kind, .metadata.name, .metadata.annotations["helm.sh/hook"]] | join(" ")' cert-manager.json
+MutatingWebhookConfiguration cert-manager-webhook 1 webhook(s) failurePolicy=Fail
+ValidatingWebhookConfiguration cert-manager-webhook 1 webhook(s) failurePolicy=Fail
+ServiceAccount cert-manager-startupapicheck post-install
+Role cert-manager-startupapicheck:create-cert post-install
+RoleBinding cert-manager-startupapicheck:create-cert post-install
+Job cert-manager-startupapicheck post-install
+
+$ grep -oE 'quay\.io/[^" ]+' review/cert-manager.yaml | sort | uniq -c
+grep -c '@sha256:' review/cert-manager.yaml
+      1 quay.io/jetstack/cert-manager-acmesolver:v1.21.3
+      1 quay.io/jetstack/cert-manager-cainjector:v1.21.3
+      1 quay.io/jetstack/cert-manager-controller:v1.21.3
+      1 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
+      1 quay.io/jetstack/cert-manager-webhook:v1.21.3
+0
+
+$ jq -r 'select(.kind == "Deployment") | .metadata.name as $n | .spec.template.spec as $p | $p.containers[] | [$n, "runAsNonRoot=" + ($p.securityContext.runAsNonRoot | tostring), "seccomp=" + ($p.securityContext.seccompProfile.type // "none"), "allowPrivilegeEscalation=" + (.securityContext.allowPrivilegeEscalation | tostring), "readOnlyRootFilesystem=" + (.securityContext.readOnlyRootFilesystem | tostring), "drop=" + ((.securityContext.capabilities.drop // []) | join(",")), "resources=" + (if (.resources // {}) == {} then "none" else "set" end)] | join(" ")' cert-manager.json
+cert-manager-cainjector runAsNonRoot=true seccomp=RuntimeDefault allowPrivilegeEscalation=false readOnlyRootFilesystem=true drop=ALL resources=none
+cert-manager runAsNonRoot=true seccomp=RuntimeDefault allowPrivilegeEscalation=false readOnlyRootFilesystem=true drop=ALL resources=none
+cert-manager-webhook runAsNonRoot=true seccomp=RuntimeDefault allowPrivilegeEscalation=false readOnlyRootFilesystem=true drop=ALL resources=none
+
+## step 2j: scan the render
+$ trivy config --quiet --severity HIGH,CRITICAL review | grep -E "Tests:|Failures:"
+Tests: 44 (SUCCESSES: 34, FAILURES: 10)
+Failures: 10 (HIGH: 2, CRITICAL: 8)
+
+$ trivy config --quiet --severity HIGH,CRITICAL --format json review | jq -r '.Results[]?.Misconfigurations[]? | .ID + " " + .Severity + " " + .Title' | sort | uniq -c
+      7 KSV-0041 CRITICAL Manage secrets
+      2 KSV-0056 HIGH Manage Kubernetes networking
+      1 KSV-0114 CRITICAL Manage webhookconfigurations
+
+$ trivy config --quiet --include-non-failures --format json review | jq -r '[.Results[]?.Misconfigurations[]? | select(.ID | IN("KSV-0012","KSV-0014","KSV-0001","KSV-0003","KSV-0030"))] | group_by(.ID) | map(.[0].ID + " " + (map(.Status) | group_by(.) | map(.[0] + "=" + (length | tostring)) | join(" "))) | .[]'
+KSV-0001 PASS=1
+KSV-0003 PASS=1
+KSV-0012 PASS=1
+KSV-0014 PASS=1
+KSV-0030 PASS=1
+
+## step 2k: mirror the chart into a registry the lab runs
+$ docker rm -f p07-01-registry >/dev/null 2>&1
+docker pull -q 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null
+docker run -d --name p07-01-registry --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --tmpfs /var/lib/registry:rw,uid=65532,gid=65532,size=256m -p 127.0.0.1:5001:5000 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null && echo "registry started"
+registry started
+
+$ curl -sS -o /dev/null -w 'registry answers /v2/ with HTTP %{http_code}\n' http://$REG_ADDR/v2/
+registry answers /v2/ with HTTP 200
+
+$ sig_tag=sha256-${CM_DIGEST#sha256:}.sig
+oras cp --no-tty --to-plain-http $CM_REF@$CM_DIGEST $REG_ADDR/mirror/cert-manager:$CM_VERSION | tail -n 1
+oras cp --no-tty --to-plain-http $CM_REF:$sig_tag $REG_ADDR/mirror/cert-manager:$sig_tag | tail -n 1
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Digest: sha256:18900685597037ed7cebf912a9bdc9f49bfdd663bcce7408af36310d8f599131
+
+$ mirror_digest=$(oras resolve --plain-http $REG_ADDR/mirror/cert-manager:$CM_VERSION)
+echo "mirror tag $CM_VERSION serves $mirror_digest"
+[ "$mirror_digest" = "$CM_DIGEST" ] && echo "same digest as upstream"
+oras repo tags --plain-http $REG_ADDR/mirror/cert-manager
+mirror tag v1.21.3 serves sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+same digest as upstream
+sha256-e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240.sig
+v1.21.3
+
+$ cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --key cm.pem $REG_ADDR/mirror/cert-manager@$CM_DIGEST 2>/dev/null | jq -r '.[0].critical.image."docker-manifest-digest"'
+mkdir mirror-pull && helm pull oci://$REG_ADDR/mirror/cert-manager --version $CM_VERSION --plain-http --verify --keyring cm.gpg -d mirror-pull | sed 's/ <[^>]*>//'
+sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Pulled: localhost:5001/mirror/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Pulled: localhost:5001/mirror/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+
+# the other way to mirror: helm push builds a new manifest, so its digest is not upstream's
+$ helm push --plain-http cm/cert-manager-$CM_VERSION.tgz oci://$REG_ADDR/pushed
+Pushed: localhost:5001/pushed/cert-manager:v1.21.3
+Digest: sha256:1dbf8df767e66e96e744bd5a2b2865b806ca8a8384b2aa59abc109abecdded05
+
+## step 2l: pin the mirrored chart and its images by digest
+$ cat values-pinned.yaml
+image:
+  digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+webhook:
+  image:
+    digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+cainjector:
+  image:
+    digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+acmesolver:
+  image:
+    digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+startupapicheck:
+  image:
+    digest: sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1
+
+$ helm template cert-manager oci://$REG_ADDR/mirror/cert-manager@$CM_DIGEST --plain-http -n $NS --set crds.enabled=true -f values-pinned.yaml > review/pinned.yaml
+grep -c '^kind:' review/pinned.yaml
+grep -oE 'quay\.io/[^" ]+' review/pinned.yaml | sort | uniq -c | sed -E 's/(@sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
+grep -c '@sha256:' review/pinned.yaml
+Pulled: localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+50
+      1 quay.io/jetstack/cert-manager-acmesolver@sha256:c8c1225bb2fe...
+      1 quay.io/jetstack/cert-manager-cainjector@sha256:083d0e906f8e...
+      1 quay.io/jetstack/cert-manager-controller@sha256:9f4f96a33c77...
+      1 quay.io/jetstack/cert-manager-startupapicheck@sha256:1c519d4afca1...
+      1 quay.io/jetstack/cert-manager-webhook@sha256:055ac8e9de6a...
+5
+
+$ echo "lines that differ from the first render: $(diff review/cert-manager.yaml review/pinned.yaml | grep -c '^>')"
+echo "of those, not about an image: $(diff review/cert-manager.yaml review/pinned.yaml | grep '^>' | grep -vc 'image')"
+lines that differ from the first render: 5
+of those, not about an image: 0
+
+$ mkdir by-digest && helm pull oci://$REG_ADDR/mirror/cert-manager@$CM_DIGEST --plain-http --verify --keyring cm.gpg -d by-digest 2>&1 | grep '^Error' | sed -E 's/(named ").*(")/\1<file named after the digest reference>\2/'
+Error: provenance does not contain a SHA for a file named "<file named after the digest reference>"
+
+$ helm pull oci://$REG_ADDR/mirror/cert-manager@$CM_DIGEST --plain-http -d by-digest >/dev/null 2>&1
+echo "sha256 of the file pulled by digest: $(sha256sum by-digest/*.tgz | cut -d' ' -f1)"
+echo "hash the verified signature covers:  ${verified#sha256:}"
+oras manifest fetch --plain-http $REG_ADDR/mirror/cert-manager@$CM_DIGEST | jq -r '.layers[] | .mediaType + " " + .digest'
+sha256 of the file pulled by digest: 9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+hash the verified signature covers:  9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+application/vnd.cncf.helm.chart.provenance.v1.prov sha256:92c767331c38926678a4951a9444da3f04c8e4845aa74504072846ba1984e89c
+application/vnd.cncf.helm.chart.content.v1.tar+gzip sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+
+## step 2m: a retag of the mirror, and what still holds
+# deliberate action: push the repacked chart from step 2g over the tag the mirror serves
+$ helm push --plain-http tamper/out/cert-manager-$CM_VERSION.tgz oci://$REG_ADDR/mirror
+echo "the tag now serves $(oras resolve --plain-http $REG_ADDR/mirror/cert-manager:$CM_VERSION)"
+Pushed: localhost:5001/mirror/cert-manager:v1.21.3
+Digest: sha256:20c9303fb26798fd923c368c72443878e8497cfd5bb76b576a7cdecc7b52686b
+the tag now serves sha256:20c9303fb26798fd923c368c72443878e8497cfd5bb76b576a7cdecc7b52686b
+
+$ echo "images in a render from the tag:    $(helm template cert-manager oci://$REG_ADDR/mirror/cert-manager --version $CM_VERSION --plain-http -n $NS --set crds.enabled=true 2>/dev/null | grep -c 'registry.invalid')  point at registry.invalid"
+echo "images in a render from the digest: $(helm template cert-manager oci://$REG_ADDR/mirror/cert-manager@$CM_DIGEST --plain-http -n $NS --set crds.enabled=true 2>/dev/null | grep -c 'registry.invalid')  point at registry.invalid"
+images in a render from the tag:    5  point at registry.invalid
+images in a render from the digest: 0  point at registry.invalid
+
+$ mkdir retag-pull && helm pull oci://$REG_ADDR/mirror/cert-manager --version $CM_VERSION --plain-http --verify --keyring cm.gpg -d retag-pull 2>&1 | grep '^Error'
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:835ae6b80a48a01fa41f89c2567169db7a526f7ab3f243f532ba32e0b3e358ea"
+
+## step 2n: clean up
+$ docker rm -f p07-01-registry
+p07-01-registry
+
+scratch directory removed on exit
+## done
