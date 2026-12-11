@@ -288,7 +288,8 @@ $ kubectl -n kube-system exec etcd-sf-pilot-control-plane -- etcdctl --endpoints
 # This replaces the narration of chapter sections 7 to 9. It ran on a GitHub
 # Actions runner, not on the lab host: the lab host was full, so the local
 # harness sent the lab to a runner, as the owner allowed. The same lab script is
-# the one a reader runs on a laptop with Docker. Run URL:
+# the one a reader runs on a Linux host with Docker and GNU coreutils; it does
+# not run on macOS (GNU date, /proc/pressure/memory). Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48882401940 (attempt 1)
 # Commit: the harness recorded c1f2ab28c0c1 (a temporary commit of the worktree
 # on top of origin/main dd64d5f; the script was not committed yet).
@@ -314,6 +315,9 @@ $ kubectl -n kube-system exec etcd-sf-pilot-control-plane -- etcdctl --endpoints
 # Timestamps and the hashes, IDs and revisions in snapshot lines are from this
 # run only. Paths are written as <repo> and <tmp>, colour codes are removed and
 # tabs become spaces; nothing else is edited.
+# After this recording the script gained a header note about the Linux
+# requirement and a check that exits when run as root. Neither changes a command
+# that this run executed, so the section was not recorded again.
 # What did not work first: three earlier runs of the script found an unwritable
 # work directory on the runner and etcd's JSON log lines in the output; the
 # script was fixed and this fourth run is the recorded one.

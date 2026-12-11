@@ -41,8 +41,13 @@
 # be applied (kubeadm rejects local and external together); the flag goes to
 # the member containers instead.
 #
-# Needs docker, kind, kubectl, jq, openssl and python3 with PyYAML. No tool is
-# downloaded. Run it from anywhere inside the repository.
+# Needs a Linux host with GNU coreutils: step 8b uses GNU date for millisecond
+# timestamps (date +%T.%3N and +%s%N, which macOS date does not support) and
+# step 9c reads /proc/pressure/memory. The recorded run used Ubuntu. Also needs
+# docker, kind, kubectl, jq, openssl and python3 with PyYAML. No tool is
+# downloaded. Run it from anywhere inside the repository, as a user other than
+# root: the etcd containers run as your UID and GID, and the script exits if
+# that is root.
 set +e
 
 IMG='registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5'
@@ -54,6 +59,7 @@ KINDCFG=$GUIDE/examples/security-lab/kind/cluster-restricted-default.yaml
 for t in docker kind kubectl jq openssl python3; do
   command -v $t >/dev/null || { echo "missing tool: $t" >&2; exit 2; }
 done
+[ "$(id -u)" != 0 ] || { echo "run as a non-root user: the etcd containers use your UID" >&2; exit 2; }
 
 # Read a command from stdin, print it exactly as it runs, then run it.
 run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
