@@ -77,6 +77,54 @@ cited, not run: steps 11 and 12 need a throwaway cluster.
 | You **cannot say what built the image**, or from what | A signed SBOM attestation and BuildKit's SLSA provenance | Supply-chain security on EKS, [14.12](../14-eks-in-production-a-to-z/12-supply-chain-security.md) |
 | A manifest asks for **privilege** the workload does not need | KubeLinter, kubesec and Trivy config flag it before it reaches the cluster | The same checks in CI, [07.03](../07-delivery/03-cicd-pipeline.md) |
 
+### Dependency attacks this chapter does not teach
+
+This chapter secures the image. The attacks below reach the packages a build
+installs before the image exists, and this chapter does not teach them.
+[18.05][ch1805]
+covers the first two, with labs. It covers the third only in part: its
+Shai-Hulud case shows how a stolen npm token was used to republish other
+packages. One sentence each, so the gap is visible:
+
+- **Typosquatting**: an attacker publishes a package under a name one
+  character or word away from a popular one, and waits for a typo.
+- **Dependency confusion**: a build takes a private package name from a
+  public registry, so an attacker who publishes that name there wins.
+- **A hijacked maintainer account**: an attacker who takes over a maintainer's
+  account can publish malware under a name people already trust.
+
+A signed image does not cover any of these. The signature proves who signed
+the image. It says nothing about which packages the build chose to install.
+
+### AI-assisted code that names packages that do not exist
+
+An AI coding assistant can suggest a package that does not exist. An attacker
+who sees the same suggestion can register that name and publish a payload
+under it. The next developer or agent who installs the suggestion runs the
+payload. The term for this is **slopsquatting**. Andrew Nesbitt defines it as
+an LLM hallucinating a package name that does not exist, plus a bad actor
+registering it maliciously. He calls it the AI brother of typosquatting. The
+mistake comes from a model rather than a person. He credits Seth Larson with
+the name ([Nesbitt, quoted by Willison on 12 April 2025][nesbitt-quote]). A
+USENIX Security 2025 study by Spracklen et al. measured an average
+hallucinated-package rate of at least 5.2% for commercial models and 21.7% for
+open-source models, across 576,000 code samples. It counted 205,474 unique
+hallucinated package names ([arXiv:2406.10279][arxiv]).
+
+The controls follow the same idea the chapter applies to images, applied to a
+dependency instead of an image. [18.05][ch1805] teaches them in full:
+
+- **An allow-list or a lockfile.** Install only names the team has approved,
+  or only what a lockfile pins by name, version and hash. A name the
+  assistant invented then cannot enter the build without review.
+- **A private registry or mirror.** Route installs through a mirror that
+  serves approved public packages, as 18.05 describes. The installer then does
+  not ask the public index for a name the team has not approved.
+- **Review of new dependencies.** Before a name reaches the lockfile, check
+  that it exists and how old it is, as
+  [18.05][ch1805]
+  shows. A name that is missing is a stop, not a pass.
+
 ## Diagrams
 
 ### Secure pipeline: build → scan → SBOM → sign → admit → run (Mermaid)
@@ -763,3 +811,13 @@ Checklist:
   Sigstore Cosign <https://docs.sigstore.dev/cosign/overview/>,
   the OpenVEX specification <https://github.com/openvex/spec>, and the SLSA
   provenance specification <https://slsa.dev/spec/v1.1/provenance>.
+- Sources for the slopsquatting note: Andrew Nesbitt's definition and the
+  credit to Seth Larson, as quoted by Simon Willison on 12 April 2025 in "A
+  quote from Andrew Nesbitt",
+  <https://simonwillison.net/2025/Apr/12/andrew-nesbitt/>; and Spracklen et
+  al., "We Have a Package for You!" (USENIX Security 2025),
+  <https://arxiv.org/abs/2406.10279>.
+
+[nesbitt-quote]: https://simonwillison.net/2025/Apr/12/andrew-nesbitt/
+[arxiv]: https://arxiv.org/abs/2406.10279
+[ch1805]: ../18-devsecops-practice/05-dependency-attacks-and-update-automation.md
