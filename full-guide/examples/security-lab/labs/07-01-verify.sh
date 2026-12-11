@@ -29,6 +29,8 @@
 # Needs on the host: Linux x86_64 (or macOS arm64 for a dry run), Helm v3.22.1,
 # curl, jq, gpg and Docker. Set LAB_REGISTRY_RUNNING=1 to use a registry you
 # already run at localhost:5001 instead of starting one (it is then left alone).
+# Without that variable the script exits 2 before it downloads anything if
+# something already answers at localhost:5001.
 set +e
 
 # ---------------------------------------------------------------------------
@@ -101,6 +103,20 @@ case "$(helm version --short 2>/dev/null)" in
   v3.22.1+*) ;;
   *) echo "needs Helm v3.22.1, the chapter's pin: $(helm version --short 2>&1)" >&2; exit 2 ;;
 esac
+
+# Refuse to start when something already answers on the registry port. The wait
+# loop in step 2k would succeed against any registry there, and the lab would
+# then copy charts into, and push a tampered chart over, a registry that is
+# not the lab's own. A leftover container of this lab's own name is removed
+# first, so a rerun after a crash is not refused.
+if [ "${LAB_REGISTRY_RUNNING:-0}" != 1 ]; then
+  docker rm -f "$REG_NAME" >/dev/null 2>&1
+  if curl -s -o /dev/null -m 3 "http://$REG_ADDR/v2/"; then
+    echo "something already answers on $REG_ADDR, so the lab will not start its registry there." >&2
+    echo "Stop it, or set LAB_REGISTRY_RUNNING=1 to use it (it is then left alone)." >&2
+    exit 2
+  fi
+fi
 
 work=$(mktemp -d) && cd "$work" || exit 2
 mkdir bin review
@@ -273,6 +289,12 @@ docker rm -f p07-01-registry >/dev/null 2>&1
 docker pull -q 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null
 docker run -d --name p07-01-registry --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --tmpfs /var/lib/registry:rw,uid=65532,gid=65532,size=256m -p 127.0.0.1:5001:5000 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null && echo "registry started"
 CMD
+  # The docker run above prints nothing on failure but its own error, and the
+  # wait loop below would not notice. Stop here unless the container is up.
+  if [ "$(docker inspect -f '{{.State.Running}}' "$REG_NAME" 2>/dev/null)" != true ]; then
+    echo "the registry container $REG_NAME is not running, so the lab cannot continue"
+    exit 2
+  fi
 fi
 tries=0
 until curl -fsS "http://$REG_ADDR/v2/" >/dev/null 2>&1 || [ $tries -ge 30 ]; do tries=$((tries + 1)); sleep 1; done
@@ -297,6 +319,10 @@ CMD
 echo '# the other way to mirror: helm push builds a new manifest, so its digest is not upstream'"'"'s'
 run <<'CMD'
 helm push --plain-http cm/cert-manager-$CM_VERSION.tgz oci://$REG_ADDR/pushed
+CMD
+run <<'CMD'
+oras manifest fetch --plain-http $REG_ADDR/pushed/cert-manager:$CM_VERSION | jq -r '.layers[] | .mediaType + " " + .digest'
+mkdir pushed-pull && helm pull oci://$REG_ADDR/pushed/cert-manager --version $CM_VERSION --plain-http --verify --keyring cm.gpg -d pushed-pull 2>&1 | sed 's/ <[^>]*>//'
 CMD
 
 # ---------------------------------------------------------------------------

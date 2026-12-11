@@ -180,18 +180,17 @@ behaviour.
 
 Subsections 1c to 1f are a second script, `labs/07-01-verify.sh`, which you
 can run from any directory. It needs no cluster and never calls `kubectl`.
-Its output there is from one recorded run on a GitHub Actions runner (Ubuntu,
-4 vCPU, about 16 GiB of memory, Docker 29.4.2) on 2026-12-11, in transcript
-steps 2d to 2n. The run exited 0. Its URL is:
-
-<https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48711902170>
+Its output there is from one recorded run on the lab host (a 4-core Linux
+laptop with about 7 GiB of memory, Ubuntu 26.04.1 LTS, Docker 29.8.2), driven
+by a local harness and not a GitHub Actions runner, on 2026-12-12, in
+transcript steps 2d to 2n. The run exited 0.
 
 The tools are Helm v3.22.1, cosign v3.1.4, trivy 0.76.1, yq v4.54.3 and oras
 1.4.0. The script downloads each at its pinned release and accepts the file
 only when its SHA-256 matches both the pin and the release's published
 checksum. To follow by hand you need those tools at those versions, plus
 `gpg`, `jq`, `curl` and Docker. The charts and images come from quay.io and
-ghcr.io, and the tools from their release pages, all read on 2026-12-11. If a
+ghcr.io, and the tools from their release pages, all read on 2026-12-12. If a
 publisher moves a tag, the success line in 1c stops printing. No namespace is
 created or labelled, no exception is registered, and nothing is applied: the
 render goes to a file. The script writes the name `p07-01-cert-manager` into
@@ -549,7 +548,7 @@ No Supply Chain Security Related Artifacts found for image ghcr.io/grafana/helm-
  start creating one with simply running$ cosign sign <img>
 ```
 
-On 2026-12-11 this chart is unsigned by both routes. It has no provenance
+On 2026-12-12 this chart is unsigned by both routes. It has no provenance
 file, and cosign finds no signature, attestation or SBOM. For this chart the
 digest pin and the render review are the only checks. Write that in the
 review record in those words, so the next reader knows that no signature
@@ -644,7 +643,7 @@ helm verify --keyring cm.gpg tamper/out/cert-manager-v1.21.3.tgz
 <!-- gate: output -->
 ```text
 Successfully packaged chart and saved it to: <tmp>/cert-manager-v1.21.3.tgz
-Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:835ae6b80a48a01fa41f89c2567169db7a526f7ab3f243f532ba32e0b3e358ea"
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:9ec7b058f08917a3955ee3fb38aed025820685d6159880b8bb6fceabb1021801"
 ```
 
 The provenance route is one way. cert-manager's code-signing page also
@@ -962,6 +961,19 @@ registry started
 registry answers /v2/ with HTTP 200
 ```
 
+The script does not start the registry blindly. Before step 2k it stops
+with an error if anything already answers on `localhost:5001`, because the wait
+loop would succeed against any registry there and the lab would then push a
+tampered chart into it. It also stops if the container is not running after
+`docker run`. By hand, check first that nothing answers:
+
+```sh
+curl -s -o /dev/null -m 3 http://localhost:5001/v2/ && echo "port 5001 is taken"
+```
+
+A line `port 5001 is taken` means to stop the other registry or pick another
+port. No line means the port is free.
+
 This is a lab registry: plain HTTP on loopback. It has no TLS, no
 authentication, no retention policy and no garbage collection. A team mirror
 needs all four, and this section does not show them.
@@ -1028,9 +1040,9 @@ There is another way to fill a mirror. `helm push` uploads the archive again,
 and it builds a new manifest. The digest is then not upstream's, so a cosign
 signature made for the upstream digest does not apply to the new one. The
 Helm registries page says a `.prov` file next to the archive is uploaded
-with it. This lab did not check that, so list the layers of the pushed
-repository before you rely on `helm pull --verify` against it. Choose one
-way per mirror, and record which digest your lock file means.
+with it, and the lab checks that. The `cm/` directory from 1c holds the
+archive and its `.prov` file side by side, so `helm push` has both to upload.
+Choose one way per mirror, and record which digest your lock file means.
 
 ```sh
 helm push --plain-http cm/cert-manager-v1.21.3.tgz oci://localhost:5001/pushed
@@ -1039,8 +1051,41 @@ helm push --plain-http cm/cert-manager-v1.21.3.tgz oci://localhost:5001/pushed
 <!-- gate: output -->
 ```text
 Pushed: localhost:5001/pushed/cert-manager:v1.21.3
-Digest: sha256:1dbf8df767e66e96e744bd5a2b2865b806ca8a8384b2aa59abc109abecdded05
+Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
 ```
+
+List the layers of the pushed manifest, then pull it with `--verify` and the
+keyring. If the `.prov` layer had been dropped, the pull would fail:
+
+```sh
+oras manifest fetch --plain-http localhost:5001/pushed/cert-manager:v1.21.3 | jq -r '.layers[] | .mediaType + " " + .digest'
+mkdir pushed-pull && helm pull oci://localhost:5001/pushed/cert-manager --version v1.21.3 --plain-http --verify --keyring cm.gpg -d pushed-pull 2>&1 | sed 's/ <[^>]*>//'
+```
+
+<!-- gate: output -->
+```text
+application/vnd.cncf.helm.chart.provenance.v1.prov sha256:92c767331c38926678a4951a9444da3f04c8e4845aa74504072846ba1984e89c
+application/vnd.cncf.helm.chart.content.v1.tar+gzip sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+```
+
+<!-- gate: output -->
+```text
+Pulled: localhost:5001/pushed/cert-manager:v1.21.3
+Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Pulled: localhost:5001/pushed/cert-manager:v1.21.3
+Digest: sha256:550d5e446cea50761abbb1fdcc905a6398d53140e3d57cb4b802915cba2a18aa
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+```
+
+The provenance layer survived the push, and its `.prov` content is the same
+layer digest as in the upstream mirror. The chart hash the key signed is
+unchanged, so `helm pull --verify` passes against `pushed/` by tag. The
+manifest digest is the new one. A cosign signature for the upstream manifest
+digest does not cover it, but the Helm provenance route does. That is one run
+with one chart and one Helm version: repeat the layer check for your own
+charts.
 
 Now pin. The values file below holds the five image digests from the cosign
 loop in 1c. It is a values fragment, not a manifest, so it has no `kind:`
@@ -1157,8 +1202,8 @@ mkdir retag-pull && helm pull oci://localhost:5001/mirror/cert-manager --version
 <!-- gate: output -->
 ```text
 Pushed: localhost:5001/mirror/cert-manager:v1.21.3
-Digest: sha256:20c9303fb26798fd923c368c72443878e8497cfd5bb76b576a7cdecc7b52686b
-the tag now serves sha256:20c9303fb26798fd923c368c72443878e8497cfd5bb76b576a7cdecc7b52686b
+Digest: sha256:26be9cac09c43a29c48e3e0d80e435b19a7764b57bd5cdac52ddadd36ec57c72
+the tag now serves sha256:26be9cac09c43a29c48e3e0d80e435b19a7764b57bd5cdac52ddadd36ec57c72
 ```
 
 <!-- gate: output -->
@@ -1169,7 +1214,7 @@ images in a render from the digest: 0  point at registry.invalid
 
 <!-- gate: output -->
 ```text
-Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:835ae6b80a48a01fa41f89c2567169db7a526f7ab3f243f532ba32e0b3e358ea"
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:9ec7b058f08917a3955ee3fb38aed025820685d6159880b8bb6fceabb1021801"
 ```
 
 The tag now serves a new digest. A render from the tag points all five images
