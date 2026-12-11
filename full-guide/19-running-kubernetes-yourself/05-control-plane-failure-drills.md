@@ -2347,22 +2347,18 @@ page documents the same order.
 
 ### A CSR with expirationSeconds
 
-The lab's `csr_for` helper builds this request. The minimum `expirationSeconds`
-is 600, so the certificate lives ten minutes. Replace the `request` value with
-the base64 of your PEM CSR, with the newlines removed. Approve it only after
-you have read the subject and the usages.
+The lab's `csr_for` helper builds this request, as a
+`CertificateSigningRequest` object in `certificates.k8s.io/v1` (the
+[lab script][lab-script] has the full manifest). It sets four fields under
+`spec`:
 
-```yaml
-apiVersion: certificates.k8s.io/v1
-kind: CertificateSigningRequest
-metadata:
-  name: alice-client
-spec:
-  request: <base64 of the PEM CSR, newlines removed>
-  signerName: kubernetes.io/kube-apiserver-client
-  expirationSeconds: 600
-  usages: [client auth]
-```
+- `request`: the base64 of your PEM CSR, with the newlines removed.
+- `signerName`: `kubernetes.io/kube-apiserver-client`.
+- `expirationSeconds`: `600`, which is the minimum, so the certificate lives
+  ten minutes.
+- `usages`: `client auth`.
+
+Approve it only after you have read the subject and the usages.
 
 ### Checklist
 
