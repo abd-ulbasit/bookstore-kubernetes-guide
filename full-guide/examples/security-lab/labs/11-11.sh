@@ -42,6 +42,17 @@ work=$(mktemp -d) && cd "$work" || exit 1
 mkdir -p bin charts
 export PATH="$work/bin:$PATH"
 have_cluster=0
+owns_cluster_scoped=0   # set once step 3 has shown no CRD or CSIDriver of these charts exists
+
+# foreign KIND NAME: succeeds when the object exists and was not installed by an
+# earlier p11-11 Helm release. Cleanup deletes only what this lab installed.
+foreign() {
+  local ns
+  kubectl get "$1" "$2" >/dev/null 2>&1 || return 1
+  ns=$(kubectl get "$1" "$2" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-namespace}' 2>/dev/null)
+  case "$ns" in p11-11-*) return 1 ;; esac
+  return 0
+}
 
 cleanup() {
   if [ "$have_cluster" = 1 ]; then
@@ -56,11 +67,15 @@ cleanup() {
       helm uninstall "$1" -n "$2" --wait --timeout 120s >/dev/null 2>&1
     done
     kubectl delete ns $ALL_NS --ignore-not-found --wait=false >/dev/null 2>&1
-    kubectl delete crd sealedsecrets.bitnami.com secretproviderclasses.secrets-store.csi.x-k8s.io secretproviderclasspodstatuses.secrets-store.csi.x-k8s.io --ignore-not-found >/dev/null 2>&1
-    kubectl delete csidriver secrets-store.csi.k8s.io --ignore-not-found >/dev/null 2>&1
-    until_ok 90 "! kubectl get crd -o name | grep -qE 'external-secrets.io|bitnami.com|secrets-store.csi'"
-    echo "cluster-scoped objects of the four charts left behind:"
-    kubectl get crd,clusterrole,clusterrolebinding,csidriver -o name 2>/dev/null | grep -E 'sealedsecret|sealed-secrets|secretprovider|secrets-store|vault-csi|external-secrets|externalsecret|pushsecret|generators.external'; echo "(end of list)"
+    if [ "$owns_cluster_scoped" = 1 ]; then
+      kubectl delete crd sealedsecrets.bitnami.com secretproviderclasses.secrets-store.csi.x-k8s.io secretproviderclasspodstatuses.secrets-store.csi.x-k8s.io --ignore-not-found >/dev/null 2>&1
+      kubectl delete csidriver secrets-store.csi.k8s.io --ignore-not-found >/dev/null 2>&1
+      until_ok 90 "! kubectl get crd -o name | grep -qE 'external-secrets.io|bitnami.com|secrets-store.csi'"
+      echo "cluster-scoped objects of the four charts left behind:"
+      kubectl get crd,clusterrole,clusterrolebinding,csidriver -o name 2>/dev/null | grep -E 'sealedsecret|sealed-secrets|secretprovider|secrets-store|vault-csi|external-secrets|externalsecret|pushsecret|generators.external'; echo "(end of list)"
+    else
+      echo "cluster-scoped objects left alone: step 3 did not clear them for this run"
+    fi
   fi
   rm -rf "$work"
 }
@@ -191,6 +206,7 @@ chart() {
   local got; got=$(sha_of "charts/$1-$3.tgz" 2>/dev/null)
   if [ "$got" = "$4" ]; then echo "sha256 ok  $4  $1-$3.tgz"; return 0; fi
   echo "sha256 MISMATCH for $1-$3.tgz: got ${got:-nothing}, want $4" >&2
+  rm -f "charts/$1-$3.tgz"
   return 1
 }
 
@@ -254,12 +270,19 @@ sops --version 2>&1 | head -1; age --version; kubeseal --version; kustomize vers
 CMD
 
 echo '## step 2: pull the four charts at pinned versions'
-chart sealed-secrets https://bitnami.github.io/sealed-secrets 2.22.0 "$SHA_CHART_SEALED"
-chart vault https://helm.releases.hashicorp.com 0.34.1 "$SHA_CHART_VAULT"
-chart secrets-store-csi-driver https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts 1.6.2 "$SHA_CHART_CSI"
+# A chart that does not match its published digest stops the script (exit 2).
+chart sealed-secrets https://bitnami.github.io/sealed-secrets 2.22.0 "$SHA_CHART_SEALED" || exit 2
+chart vault https://helm.releases.hashicorp.com 0.34.1 "$SHA_CHART_VAULT" || exit 2
+chart secrets-store-csi-driver https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts 1.6.2 "$SHA_CHART_CSI" || exit 2
 chart external-secrets https://charts.external-secrets.io 2.12.0 "$SHA_CHART_ESO" || {
   curl -fsSL -o charts/external-secrets-2.12.0.tgz https://github.com/external-secrets/external-secrets/releases/download/helm-chart-2.12.0/external-secrets-2.12.0.tgz
-  [ "$(sha_of charts/external-secrets-2.12.0.tgz)" = "$SHA_CHART_ESO" ] && echo "sha256 ok  $SHA_CHART_ESO  external-secrets-2.12.0.tgz (release asset)"
+  if [ "$(sha_of charts/external-secrets-2.12.0.tgz 2>/dev/null)" = "$SHA_CHART_ESO" ]; then
+    echo "sha256 ok  $SHA_CHART_ESO  external-secrets-2.12.0.tgz (release asset)"
+  else
+    rm -f charts/external-secrets-2.12.0.tgz
+    echo "sha256 MISMATCH for external-secrets-2.12.0.tgz (release asset); stopping" >&2
+    exit 2
+  fi
 }
 echo
 for f in sops age kubeseal ksops kustomize; do command -v $f >/dev/null || { echo "tool $f missing; stopping" >&2; exit 2; }; done
@@ -272,6 +295,15 @@ case "$ctx" in
 esac
 have_cluster=1
 echo '## step 3: no p11-11 namespace from an earlier run is left'
+found=0
+for o in crd/sealedsecrets.bitnami.com crd/secretproviderclasses.secrets-store.csi.x-k8s.io crd/secretproviderclasspodstatuses.secrets-store.csi.x-k8s.io csidriver/secrets-store.csi.k8s.io $(kubectl get crd -o name 2>/dev/null | grep -E '\.external-secrets\.io$'); do
+  if foreign "${o%%/*}" "${o#*/}"; then echo "refused: $o already exists and is not from a p11-11 install" >&2; found=1; fi
+done
+if [ "$found" = 1 ]; then
+  echo "this lab installs Sealed Secrets, the Secrets Store CSI driver and External Secrets and deletes their cluster-scoped objects at the end; use a cluster without them" >&2
+  exit 2
+fi
+owns_cluster_scoped=1
 kubectl delete ns $ALL_NS --ignore-not-found --wait=false >/dev/null 2>&1
 if gone_wait; then echo 'none left'; else echo 'a p11-11 namespace is still terminating after 300 seconds; rerun later' >&2; exit 2; fi
 echo

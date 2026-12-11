@@ -98,12 +98,12 @@ names the lab step that shows the control.
 |---|---|---|---|
 | Plaintext in Git | Encrypt, or commit references | 5, 7 | [07.04][c07-04] |
 | Lost key | Back up the key, test the restore | 16-19 | [15.05][c15-05] |
-| Removed recipient | Rotate the data key and value | 9-11b | Prod. notes |
+| Removed recipient | Rotate the data key and value | 9-11b | [Prod. notes](#production-notes) |
 | A Secret in etcd | Know which patterns leave one | 30 | [05.04][c05-04] |
 | Long-lived CI token | Vault JWT with bound claims | 40-45 | [07.03][c07-03] |
-| App holds a key | Transit, rewrap-only token | 35-36 | Part 7 |
+| App holds a key | Transit, rewrap-only token | 35-36 | [Part 7](#part-7-vault-transit-a-key-that-never-leaves-vault) |
 | CSI needs privilege | One registry exception | 26 | [05.09][c05-09] |
-| Licence risk | Same steps on OpenBao | 46-48 | Part 9 |
+| Licence risk | Same steps on OpenBao | 46-48 | [Part 9](#part-9-openbao-and-the-bsl-change) |
 
 **Plaintext in Git.** An encrypted file is safe to commit only when the values
 are encrypted. Step 5 encrypts the values and leaves the keys and metadata
@@ -260,6 +260,16 @@ delivery paths. It then reads etcd after each, rotates the value, and runs
 Transit, a JWT login and OpenBao against the same Vault. Each Part is a
 stretch of the lab script, and the Step numbers are the script's.
 
+To rerun it, build a kind cluster from
+`examples/security-lab/kind/cluster-restricted-default.yaml`, then run this from
+the guide root. The cluster must not already run Sealed Secrets, the Secrets
+Store CSI driver or External Secrets, because the lab installs its own and
+removes them at the end.
+
+```sh
+bash examples/security-lab/labs/11-11.sh
+```
+
 Commands are in `bash` blocks, and a line that starts with `$` is where the
 script printed a command. Each output block is copied from the lab transcript.
 A line `# ...` marks a line left out. A step that fails on purpose is labelled
@@ -284,6 +294,10 @@ as a deliberate failure.
 - **Cleanup.** The script removes the ten `p11-11-*` namespaces, then the chart
   CRDs, RBAC and the CSIDriver. It lists anything left over. The final run
   listed none.
+- **Needs a clean cluster.** Step 3 refuses to start if the cluster already has
+  the Sealed Secrets, Secrets Store CSI or External Secrets CRDs, or the
+  `secrets-store.csi.k8s.io` CSIDriver, that an earlier p11-11 install did not
+  create. Cleanup deletes only cluster-scoped objects that this run installed.
 - **Scope.** A kind node is a container. Vault runs in dev mode, with the root
   token `root`, in memory and over HTTP. That is the same deliberate exception
   [11.05](05-secrets-at-scale.md) makes. Nothing reaches a cloud.
@@ -293,10 +307,10 @@ as a deliberate failure.
     function.
   - The etcd probe showed the SOPS Secret with the password on two lines. Step
     30b explains why and shows one line.
-  - The third run timed the rotations one after another, so ESO and CSI both
+  - The fourth run timed the rotations one after another, so ESO and CSI both
     read 89 seconds. The final run starts the three waits together (8, 45 and
     86 seconds).
-  - In the third run the PushSecret deletion timed out, because the Vault
+  - In the fourth run the PushSecret deletion timed out, because the Vault
     policy had no `delete`. Steps 25b and 25c now show that on purpose.
   - Vault 2.0.4 warns that a role has no audience. The ESO role now sets
     `audience=vault`, and the CSI role does not, so the warning stays.
@@ -310,7 +324,8 @@ the file's SHA-256 with a value the project publishes. sops, kubeseal, KSOPS and
 kustomize publish a checksum file with each release. age publishes none, so the
 lab uses the SHA-256 that GitHub reports as the asset digest for the release.
 The charts use the digest in the repository index. ESO uses the digest of its
-release asset.
+release asset. A mismatch stops the script before anything from that file is
+used.
 
 - sops: [v3.13.3 release][rel-sops]
 - age: [v1.4.0 release][age]
@@ -844,6 +859,7 @@ controller decrypts it and creates the Secret of the same name:
 
 ```bash
 $ kubectl apply -f sealed.yaml
+$ until_ok 60 "kubectl -n p11-11-sealed get secret bookstore-db"
 $ kubectl -n p11-11-sealed get sealedsecret,secret
 ```
 
@@ -937,13 +953,14 @@ the same object. The other two are opt-in, set by annotations on the
 `sealedsecrets.bitnami.com/cluster-wide`. The lab does not run either one.
 Read the [README][sealed] before you pick a scope.
 
-Step 15 tests the default. A `sed` copies `sealed.yaml` to
+Step 15 tests the default. The script runs a `sed` silently, so it has no `$`
+line. It copies `sealed.yaml` to
 `sealed-renamed.yaml` and changes the two `name` fields to `renamed-db`, the
 one under `metadata` and the one under `spec.template.metadata`. The ciphertext
 is untouched.
 
 ```bash
-$ sed 's/^  name: bookstore-db/  name: renamed-db/; s/^      name: bookstore-db/      name: renamed-db/' sealed.yaml > sealed-renamed.yaml
+sed 's/^  name: bookstore-db/  name: renamed-db/; s/^      name: bookstore-db/      name: renamed-db/' sealed.yaml > sealed-renamed.yaml
 kubectl apply -f sealed-renamed.yaml
 sleep 8
 kubectl -n p11-11-sealed get secret renamed-db 2>&1 | head -2
@@ -1632,7 +1649,11 @@ LAST DEPLOYED: Thu Dec 10 23:27:23 2026
 
 The helm install prints PodSecurity warnings for the driver's own Pods. The
 node plugin's `secrets-store` container is `privileged`, and its volumes are
-`hostPath`. Those are the two findings the exception exists for.
+`hostPath`. Those two findings force the exception. The same warnings also
+list a missing `allowPrivilegeEscalation`, `capabilities`, `runAsNonRoot` and
+`seccompProfile` on the driver containers and the `crds-upgrade` job. Chart
+1.6.2 exposes no `securityContext` values, so none of those can be set. That is
+why this namespace is the only one outside `restricted`.
 
 The Vault provider comes from chart 0.34.1. It turns off the Vault server and
 the auth delegator, and enables the CSI provider. The Vault Agent in the
@@ -2126,7 +2147,9 @@ shows that a new key leaves the old SealedSecret unable to unseal.
 Use SOPS when decryption belongs in CI or in the GitOps tool. Keep at least
 two reachable recipients. When a recipient leaves, rotate the data key and the
 values, because removing a recipient keeps the old data key. Every rotation
-is a commit.
+is a commit. With Argo CD, decrypting at render time is the style its docs
+caution against, because the rendered plaintext is cached. Prefer Flux's native
+SOPS decryption, or decrypt in CI.
 
 Platforms usually combine two of these: a store for runtime secrets, and an
 encrypt-and-commit path for the bootstrap values that must exist before the
@@ -2297,6 +2320,9 @@ of no use.
   version without seeing the data.
 - **A policy can allow rewrap alone.** Step 36 shows the 403. A stolen rotation
   token cannot read the data.
+- **The price is a runtime dependency.** Each call goes to Vault, so Vault's
+  availability and latency are on the application's path. Envelope encryption
+  with a cached or wrapped data key (Step 39) reduces the calls.
 
 The Transit docs say the engine "doesn't store the data", and that `rewrap`
 uses "the latest version of the named key". Sources:
