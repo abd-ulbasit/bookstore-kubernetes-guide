@@ -295,6 +295,7 @@ Markdown source is authoritative.
 - [04 — Autoscaling](06-production-readiness/04-autoscaling.md)
 - [05 — Reliability and disruptions](06-production-readiness/05-reliability-and-disruptions.md)
 - [06 — Capacity and cost](06-production-readiness/06-capacity-and-cost.md)
+- [07 — SLOs and error budgets](06-production-readiness/07-slos-and-error-budgets.md)
 
 ### Part 07 — Delivery
 - [01 — Packaging with Helm](07-delivery/01-packaging-helm.md)
