@@ -1,0 +1,409 @@
+# Runner recording for 10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48677652989 (attempt 1)
+# Commit: 0a18e3409c9c8a076b9ca15f3cc8087f5a91fc65
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/10-07.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: install the tools at pinned releases, each checked against its published SHA-256
+verified tf.zip sha256 c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+verified trivy.tgz sha256 c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
+verified tflint.zip sha256 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+verified checkov-3.4.14-py3-none-any.whl sha256 8d3f647d24efd27552aed22084067afef080e767be91dc7c4c24d5f77fb021cc
+
+$ terraform version | head -1; trivy --version | head -1; tflint --version | head -1; checkov --version
+Terraform v1.17.3
+Version: 0.76.1
+TFLint version 0.66.0
+3.4.14
+
+## part 1: two scanners, one deliberately weak fixture
+## step 1: Trivy config on the fixture
+$ trivy config --quiet --format json --skip-dirs .terraform weak > trivy-weak.json
+jq -r '.Results[]?.Misconfigurations[]? | "\(.ID) \(.Severity) \(.CauseMetadata.Resource)"' trivy-weak.json | sort
+AWS-0026 HIGH aws_ebs_volume.scratch
+AWS-0027 LOW aws_ebs_volume.scratch
+AWS-0028 HIGH aws_instance.bastion
+AWS-0086 HIGH aws_s3_bucket.artifacts
+AWS-0087 HIGH aws_s3_bucket.artifacts
+AWS-0089 LOW aws_s3_bucket.artifacts
+AWS-0090 MEDIUM aws_s3_bucket.artifacts
+AWS-0091 HIGH aws_s3_bucket.artifacts
+AWS-0093 HIGH aws_s3_bucket.artifacts
+AWS-0094 LOW aws_s3_bucket.artifacts
+AWS-0107 HIGH aws_security_group.admin
+AWS-0131 HIGH aws_instance.bastion
+AWS-0132 HIGH aws_s3_bucket.artifacts
+AWS-0342 MEDIUM data.aws_iam_policy_document.controller
+
+## step 2: Checkov on the same fixture
+$ checkov -d weak --framework terraform --compact --quiet --skip-path .terraform -o json 2>/dev/null > checkov-weak.json
+jq -r '.summary | "passed \(.passed) failed \(.failed) skipped \(.skipped) checkov \(.checkov_version)"' checkov-weak.json
+jq -r '.results.failed_checks[] | "\(.check_id) \(.resource)"' checkov-weak.json | sort
+passed 31 failed 29 skipped 0 checkov 3.4.14
+CKV2_AWS_40 aws_iam_policy_document.wildcard
+CKV2_AWS_41 aws_instance.bastion
+CKV2_AWS_5 aws_security_group.admin
+CKV2_AWS_6 aws_s3_bucket.artifacts
+CKV2_AWS_61 aws_s3_bucket.artifacts
+CKV2_AWS_62 aws_s3_bucket.artifacts
+CKV_AWS_1 aws_iam_policy_document.wildcard
+CKV_AWS_107 aws_iam_policy_document.wildcard
+CKV_AWS_108 aws_iam_policy_document.wildcard
+CKV_AWS_109 aws_iam_policy_document.controller
+CKV_AWS_109 aws_iam_policy_document.wildcard
+CKV_AWS_110 aws_iam_policy_document.controller
+CKV_AWS_110 aws_iam_policy_document.wildcard
+CKV_AWS_111 aws_iam_policy_document.controller
+CKV_AWS_111 aws_iam_policy_document.wildcard
+CKV_AWS_126 aws_instance.bastion
+CKV_AWS_135 aws_instance.bastion
+CKV_AWS_144 aws_s3_bucket.artifacts
+CKV_AWS_145 aws_s3_bucket.artifacts
+CKV_AWS_18 aws_s3_bucket.artifacts
+CKV_AWS_189 aws_ebs_volume.scratch
+CKV_AWS_21 aws_s3_bucket.artifacts
+CKV_AWS_24 aws_security_group.admin
+CKV_AWS_3 aws_ebs_volume.scratch
+CKV_AWS_356 aws_iam_policy_document.controller
+CKV_AWS_356 aws_iam_policy_document.wildcard
+CKV_AWS_49 aws_iam_policy_document.wildcard
+CKV_AWS_79 aws_instance.bastion
+CKV_AWS_8 aws_instance.bastion
+
+## step 3: findings per resource, side by side
+$ jq -rn --slurpfile t trivy-weak.json --slurpfile c checkov-weak.json '
+  ([$t[0].Results[]?.Misconfigurations[]? | {r: (.CauseMetadata.Resource | sub("^data\\."; "")), tool: "trivy"}]
+   + [$c[0].results.failed_checks[] | {r: .resource, tool: "checkov"}])
+  | group_by(.r) | .[]
+  | "\(.[0].r) trivy=\([.[] | select(.tool == "trivy")] | length) checkov=\([.[] | select(.tool == "checkov")] | length)"' | column -t
+aws_ebs_volume.scratch              trivy=2  checkov=2
+aws_iam_policy_document.controller  trivy=1  checkov=4
+aws_iam_policy_document.wildcard    trivy=0  checkov=9
+aws_instance.bastion                trivy=2  checkov=5
+aws_s3_bucket.artifacts             trivy=8  checkov=7
+aws_security_group.admin            trivy=1  checkov=2
+
+check ok: Trivy reports nothing on the wildcard policy document
+
+check ok: Checkov reports CKV_AWS_49 and CKV_AWS_1 on the wildcard policy document
+
+check ok: both tools report the PassRole controller policy
+
+## step 4: the same wildcard policy written inline, scanned by each tool
+$ echo "trivy findings: $(trivy config --quiet --format json inline | jq '[.Results[]?.Misconfigurations[]?] | length')"
+echo "checkov failed checks: $(checkov -d inline --framework terraform --quiet --compact -o json 2>/dev/null | jq '.summary.failed')"
+trivy findings: 0
+checkov failed checks: 9
+
+## step 5: the wildcard service-account trust on aws_iam_role.irsa, in each tool
+$ echo "trivy findings on aws_iam_role.irsa: $(jq '[.Results[]?.Misconfigurations[]? | select(.CauseMetadata.Resource == "aws_iam_role.irsa")] | length' trivy-weak.json)"
+echo "checkov failed checks on aws_iam_role.irsa: $(jq '[.results.failed_checks[] | select(.resource == "aws_iam_role.irsa")] | length' checkov-weak.json)"
+trivy findings on aws_iam_role.irsa: 0
+checkov failed checks on aws_iam_role.irsa: 0
+
+check ok: neither tool reports the wildcard service-account trust
+
+## step 6: the fix for the PassRole policy, one role and one service
+$ echo "checkov failed checks: $(checkov -d fixed-policy --framework terraform --quiet --compact -o json 2>/dev/null | jq '.summary.failed')"
+trivy config --quiet --format json fixed-policy | jq -r '.Results[]?.Misconfigurations[]? | "\(.ID) \(.Severity) \(.Title)"'
+checkov failed checks: 0
+AWS-0342 MEDIUM IAM Pass Role Filtering
+
+check ok: Checkov passes the scoped PassRole policy
+
+## step 7: SARIF from each tool, the format a code-scanning upload reads
+$ checkov -d weak --framework terraform --compact --quiet --skip-path .terraform -o sarif --output-file-path checkov-sarif >/dev/null 2>&1
+trivy config --quiet --format sarif --skip-dirs .terraform --output trivy.sarif weak
+echo "checkov: $(jq -r '.runs[0].tool.driver.name' checkov-sarif/results_sarif.sarif), $(jq '.runs[0].results | length' checkov-sarif/results_sarif.sarif) results"
+echo "trivy: $(jq -r '.runs[0].tool.driver.name' trivy.sarif), $(jq '.runs[0].results | length' trivy.sarif) results"
+checkov: Checkov, 29 results
+trivy: Trivy, 14 results
+
+## step 8: a gate that fails on HIGH or CRITICAL, run on the weak fixture (deliberate: it must fail)
+$ trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 --format json --skip-dirs .terraform weak | jq '[.Results[]?.Misconfigurations[]?] | length'
+trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 --skip-dirs .terraform weak >/dev/null 2>&1; echo "trivy exit=$?"
+9
+trivy exit=1
+
+check ok: the HIGH,CRITICAL gate fails the weak fixture
+
+## step 9: the module that fixes it, with and without its inline skips
+$ echo "without the skip comments:"
+checkov -d mod-noskip --framework terraform --quiet --compact -o json 2>/dev/null | jq -r '.summary | "  passed \(.passed) failed \(.failed) skipped \(.skipped)"'
+echo "with them:"
+checkov -d mod --framework terraform --compact --skip-path .terraform -o json 2>/dev/null > checkov-mod.json
+jq -r '.summary | "  passed \(.passed) failed \(.failed) skipped \(.skipped)"' checkov-mod.json
+jq -r '.results.skipped_checks[] | "  \(.check_id) \(.check_result.suppress_comment)"' checkov-mod.json | sort
+trivy config --quiet --severity HIGH,CRITICAL --exit-code 1 --skip-dirs .terraform mod >/dev/null 2>&1; echo "trivy HIGH,CRITICAL gate on the module: exit=$?"
+without the skip comments:
+  passed 15 failed 4 skipped 0
+with them:
+  passed 15 failed 0 skipped 4
+  CKV2_AWS_61 artifacts are kept until the release is retired
+  CKV2_AWS_62 no consumer reads bucket events
+  CKV_AWS_144 single-region artifact bucket, replication adds cost and no recovery objective needs it
+  CKV_AWS_18 access logs go to the platform log bucket through the account baseline
+trivy HIGH,CRITICAL gate on the module: exit=0
+
+check ok: the skip comments carry four reasons and leave no failed check
+
+check ok: the HIGH,CRITICAL gate passes the module
+
+## part 2: tflint on the weak fixture
+## step 10: install the aws ruleset at its pinned version, then lint
+$ (cd weak && tflint --init 2>&1 | grep -v '^$')
+Installing "aws" plugin...
+Installed "aws" (source: github.com/terraform-linters/tflint-ruleset-aws, version: 0.50.0)
+
+$ (cd weak && tflint --format compact; echo "tflint exit=$?")
+2 issue(s) found:
+
+main.tf:29:1: Warning - variable "unused_region" is declared but not used (terraform_unused_declarations)
+main.tf:26:19: Error - "t2.nope" is an invalid value as instance_type (aws_instance_invalid_type)
+tflint exit=2
+
+check ok: tflint reports two issues
+
+## part 3: terraform test with a mock provider and command = plan
+## step 11: the module's tests, planned against a mock provider
+$ (cd mod && terraform init -backend=false -no-color 2>&1 | grep -E 'Installing|Installed|Terraform has been successfully initialized')
+- Installing hashicorp/aws v6.75.0...
+- Installed hashicorp/aws v6.75.0 (signed by HashiCorp)
+Terraform has been successfully initialized!
+
+$ (cd mod && terraform test -no-color; echo "exit=$?")
+tests/bucket.tftest.hcl... in progress
+  run "bucket_is_private_encrypted_and_versioned"... pass
+  run "role_has_a_boundary_and_one_subject"... pass
+  run "a_wildcard_subject_is_refused"... pass
+tests/bucket.tftest.hcl... tearing down
+tests/bucket.tftest.hcl... pass
+
+Success! 3 passed, 0 failed.
+exit=0
+
+$ (cd mod && ls; test -e terraform.tfstate && echo "state file present" || echo "no state file: nothing was created")
+main.tf
+tests
+versions.tf
+no state file: nothing was created
+
+## step 12: a regression that drops KMS for AES256 (deliberate: the test must fail)
+$ (cd mod-regressed && terraform init -backend=false -no-color >/dev/null 2>&1; terraform test -no-color; echo "exit=$?")
+tests/bucket.tftest.hcl... in progress
+  run "bucket_is_private_encrypted_and_versioned"... fail
+
+Error: Test assertion failed
+
+  on tests/bucket.tftest.hcl line 16, in run "bucket_is_private_encrypted_and_versioned":
+  16:     condition     = [for r in aws_s3_bucket_server_side_encryption_configuration.this.rule : r.apply_server_side_encryption_by_default[0].sse_algorithm] == ["aws:kms"]
+    ├────────────────
+    │ Diff:
+    │ --- actual
+    │ +++ expected
+    │   [
+    │ -   "AES256"
+    │ +   "aws:kms"
+    │   ]
+
+
+the bucket must use KMS encryption
+  run "role_has_a_boundary_and_one_subject"... pass
+  run "a_wildcard_subject_is_refused"... pass
+tests/bucket.tftest.hcl... tearing down
+tests/bucket.tftest.hcl... fail
+
+Failure! 2 passed, 1 failed.
+exit=1
+
+check ok: the module's three test runs pass
+
+check ok: the regressed module fails its test
+
+## part 4: an offline plan, read with terraform show -json
+## step 13: plan the weak fixture with no account, and save the plan
+$ (cd weak-plan && terraform init -backend=false -no-color 2>&1 | grep -E 'Installed|successfully initialized'
+terraform plan -no-color -out=tfplan 2>&1 | grep -E '^Plan:|^Saved'
+terraform show -json tfplan > plan.json)
+- Installed hashicorp/aws v6.75.0 (signed by HashiCorp)
+Terraform has been successfully initialized!
+Plan: 7 to add, 0 to change, 0 to destroy.
+
+## step 14: what the plan would do, by address
+$ jq -r '.resource_changes[] | "\(.change.actions | join(",")) \(.address)"' weak-plan/plan.json | sort
+create aws_ebs_volume.scratch
+create aws_iam_policy.controller
+create aws_iam_policy.wildcard
+create aws_iam_role.irsa
+create aws_instance.bastion
+create aws_s3_bucket.artifacts
+create aws_security_group.admin
+
+## step 15: a guardrail over the plan JSON, for what both scanners missed (deliberate: it must find violations)
+$ jq -r -f plan-guard.jq weak-plan/plan.json | sort
+aws_iam_policy.controller: allows iam:PassRole,ec2:RunInstances on *
+aws_iam_policy.wildcard: allows * on *
+aws_iam_role.irsa: no permissions boundary
+aws_iam_role.irsa: trust policy accepts a wildcard subject
+
+check ok: the plan guardrail finds four violations, two of them on a role the scanners passed
+
+## part 5: secrets out of state, moved blocks and import blocks, on a kind cluster you own
+## part 5, step 0: the context is kind-bookstore, a kind cluster
+## part 5, step 1: init, then plan to a saved file and read it as JSON
+$ terraform init -no-color 2>&1 | grep -E 'Installing|Installed|successfully initialized'
+terraform plan -no-color -out=tfplan 2>&1 | grep -E '^Plan:|^Saved'
+terraform show -json tfplan > plan.json
+- Installing hashicorp/random v3.9.1...
+- Installed hashicorp/random v3.9.1 (signed by HashiCorp)
+- Installing hashicorp/kubernetes v3.6.0...
+- Installed hashicorp/kubernetes v3.6.0 (signed by HashiCorp)
+Terraform has been successfully initialized!
+Plan: 4 to add, 0 to change, 0 to destroy.
+
+## part 5, step 2: where the two secret values appear in the plan file
+$ echo "lines holding the ordinary secret:    $(grep -c -F "$pw_a" plan.json)"
+echo "lines holding the write-only secret:  $(grep -c -F "$pw_b" plan.json)"
+jq -r '.resource_changes[] | select(.type == "kubernetes_secret_v1") | "\(.address) after_sensitive=\(.change.after_sensitive | tojson)"' plan.json
+lines holding the ordinary secret:    1
+lines holding the write-only secret:  0
+kubernetes_secret_v1.generated after_sensitive={"binary_data":true,"data":true,"metadata":[{}]}
+kubernetes_secret_v1.in_state after_sensitive={"binary_data":true,"data":true,"metadata":[{}]}
+kubernetes_secret_v1.write_only after_sensitive={"binary_data":true,"data":true,"metadata":[{}]}
+
+## part 5, step 3: apply the saved plan, then look in the state
+$ terraform apply -no-color tfplan 2>&1 | grep -E '^Apply complete|Error'
+terraform state pull > state.json
+echo "lines holding the ordinary secret:    $(grep -c -F "$pw_a" state.json)"
+echo "lines holding the write-only secret:  $(grep -c -F "$pw_b" state.json)"
+Apply complete! Resources: 4 added, 0 changed, 0 destroyed.
+lines holding the ordinary secret:    1
+lines holding the write-only secret:  0
+
+## part 5, step 4: the generated value, which only the cluster ever held
+$ gen=$(kubectl -n p10-07-app get secret api-generated -o jsonpath='{.data.token}' | base64 -d)
+echo "generated token length in the cluster: ${#gen}"
+echo "lines holding it in the state: $(grep -c -F "$gen" state.json)"
+echo "write-only secret value in the cluster matches what was supplied: $([ "$(kubectl -n p10-07-app get secret db-write-only -o jsonpath='{.data.password}' | base64 -d)" = "$pw_b" ] && echo yes || echo no)"
+generated token length in the cluster: 24
+lines holding it in the state: 0
+write-only secret value in the cluster matches what was supplied: yes
+
+## part 5, step 5: what the state records about each secret
+$ jq -r '.resources[] | select(.type == "kubernetes_secret_v1") | .instances[0].attributes | "\(.metadata[0].name) data_keys=\((.data // {}) | keys | length) data_wo_in_state=\(.data_wo | tostring) revision=\(.data_wo_revision)"' state.json | sort
+terraform show -no-color | grep -E '^# kubernetes_secret_v1|^ +(data|data_wo) +='
+api-generated data_keys=0 data_wo_in_state=null revision=1
+db-in-state data_keys=1 data_wo_in_state=null revision=null
+db-write-only data_keys=0 data_wo_in_state=null revision=1
+# kubernetes_secret_v1.generated:
+    data_wo                        = (write-only attribute)
+# kubernetes_secret_v1.in_state:
+    data                           = (sensitive value)
+    data_wo                        = (write-only attribute)
+# kubernetes_secret_v1.write_only:
+    data_wo                        = (write-only attribute)
+
+## part 5, step 5b: the namespace's Pod Security labels, in the cluster and in the state
+$ kubectl get ns p10-07-app -o jsonpath='{.metadata.labels}'; echo
+jq -c '.resources[] | select(.type == "kubernetes_namespace_v1") | .instances[0].attributes.metadata[0].labels' state.json
+{"kubernetes.io/metadata.name":"p10-07-app","pod-security.kubernetes.io/audit":"restricted","pod-security.kubernetes.io/enforce":"restricted","pod-security.kubernetes.io/warn":"restricted"}
+{"pod-security.kubernetes.io/audit":"restricted","pod-security.kubernetes.io/enforce":"restricted","pod-security.kubernetes.io/warn":"restricted"}
+
+check ok: the ordinary secret is in the plan file
+
+check ok: the ordinary secret is in the state
+
+check ok: the write-only secret is not in the plan file
+
+check ok: the write-only secret is not in the state
+
+## part 5, step 6: rename the namespace in code with no moved block (deliberate: a plan only, never applied)
+$ terraform plan -no-color -out=rename.tfplan 2>&1 | grep -E '^Plan:|will be destroyed|will be created'
+terraform show -json rename.tfplan | jq -r '.resource_changes[] | select(.type == "kubernetes_namespace_v1") | "\(.address) \(.change.actions | join(",")) \(.action_reason // "")"' | sort
+  # kubernetes_namespace_v1.app will be destroyed
+  # kubernetes_namespace_v1.bookstore will be created
+Plan: 1 to add, 0 to change, 1 to destroy.
+kubernetes_namespace_v1.app delete delete_because_no_resource_config
+kubernetes_namespace_v1.bookstore create 
+
+## part 5, step 7: the same rename with a moved block
+$ terraform plan -no-color -out=moved.tfplan 2>&1 | grep -E '^Plan:|has moved|No changes'
+terraform apply -no-color moved.tfplan 2>&1 | grep -E '^Apply complete|Error'
+  # kubernetes_namespace_v1.app has moved to kubernetes_namespace_v1.bookstore
+Plan: 0 to add, 0 to change, 0 to destroy.
+Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
+
+check ok: the namespace kept its UID across the rename
+
+## part 5, step 8: adopt a namespace somebody created by hand, with an import block
+$ kubectl create namespace p10-07-clickops
+kubectl label namespace p10-07-clickops pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+namespace/p10-07-clickops created
+namespace/p10-07-clickops labeled
+
+$ terraform plan -no-color -generate-config-out=generated.tf 2>&1 | grep -E '^Plan:|Error|Warning'
+cat generated.tf
+kubectl get ns p10-07-clickops --show-labels
+Plan: 1 to import, 0 to add, 0 to change, 0 to destroy.
+# __generated__ by Terraform
+# Please review these resources and move them into your main configuration files.
+
+# __generated__ by Terraform from "p10-07-clickops"
+resource "kubernetes_namespace_v1" "clickops" {
+  wait_for_default_service_account = false
+  metadata {
+    annotations   = null
+    generate_name = null
+    labels        = null
+    name          = "p10-07-clickops"
+  }
+}
+NAME              STATUS   AGE   LABELS
+p10-07-clickops   Active   1s    kubernetes.io/metadata.name=p10-07-clickops,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
+
+check ok: the generated config records no labels although the cluster has the restricted label
+
+## part 5, step 9: plan the import, apply it, and plan again
+$ terraform plan -no-color -out=import.tfplan 2>&1 | grep -E '^Plan:|will be imported|No changes'
+terraform apply -no-color import.tfplan 2>&1 | grep -E '^Apply complete|Error'
+terraform plan -no-color -detailed-exitcode 2>&1 | grep -E 'No changes|^Plan:'; echo "plan exit=${PIPESTATUS[0]}"
+  # kubernetes_namespace_v1.clickops will be imported
+Plan: 1 to import, 0 to add, 0 to change, 0 to destroy.
+Apply complete! Resources: 1 imported, 0 added, 0 changed, 0 destroyed.
+No changes. Your infrastructure matches the configuration.
+plan exit=0
+
+check ok: the imported namespace kept its UID
+
+## part 5, step 9b: put the Pod Security labels into the imported resource by hand, then plan
+$ terraform plan -no-color -detailed-exitcode 2>&1 | grep -E 'No changes|^Plan:|labels'; echo "plan exit=${PIPESTATUS[0]}"
+terraform apply -no-color -auto-approve 2>&1 | grep -E '^Apply complete|Error'
+terraform plan -no-color -detailed-exitcode 2>&1 | grep -E 'No changes|^Plan:'; echo "plan exit=${PIPESTATUS[0]}"
+kubectl get ns p10-07-clickops --show-labels
+          + labels           = {
+Plan: 0 to add, 1 to change, 0 to destroy.
+plan exit=2
+Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+No changes. Your infrastructure matches the configuration.
+plan exit=0
+NAME              STATUS   AGE   LABELS
+p10-07-clickops   Active   5s    kubernetes.io/metadata.name=p10-07-clickops,pod-security.kubernetes.io/audit=restricted,pod-security.kubernetes.io/enforce=restricted,pod-security.kubernetes.io/warn=restricted
+
+## part 5, step 10: destroy what Terraform manages, and confirm nothing is left
+$ terraform destroy -auto-approve -no-color 2>&1 | grep -E '^Destroy complete|Error'
+kubectl delete ns p10-07-app p10-07-clickops --ignore-not-found --wait=true --timeout=120s
+kubectl get ns --no-headers | grep -c p10-07 || true
+Destroy complete! Resources: 5 destroyed.
+0
+
+## summary
+checks failed: 0
