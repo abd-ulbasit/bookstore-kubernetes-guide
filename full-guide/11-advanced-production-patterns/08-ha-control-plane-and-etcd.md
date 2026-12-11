@@ -37,8 +37,11 @@ containers and a one-node kind cluster whose API server uses them as its etcd
 [`labs/11-08-quorum.sh`](../examples/security-lab/labs/11-08-quorum.sh)). That
 second recording ran on a GitHub-hosted runner, not on the lab host, so its
 footprint numbers are the runner's: the three containers used 12 to 22 MiB
-each and the kind node 472 MiB. The script needs Docker, kind, kubectl, jq,
-openssl and python3 with PyYAML. The run time was not recorded. The captured
+each and the kind node 472 MiB. The script needs a Linux host with GNU
+coreutils (the run used Ubuntu) and Docker, and kind, kubectl, jq, openssl and
+python3 with PyYAML. On macOS the `date` timestamps and the
+`/proc/pressure/memory` read in step 9c do not work. The script also refuses
+to run as root. The run time was not recorded. The captured
 runs are in
 [`examples/security-lab/evidence/11-08.txt`](../examples/security-lab/evidence/11-08.txt).
 
@@ -313,17 +316,18 @@ the backend size; (3) show that port 2379 refuses a client with no certificate;
 (4) show that a snapshot holds Secret values, then delete it; (5) defragment,
 and read the quota and alarm mechanics; (6) read the `kube-scheduler` `Lease`.
 Sections 0 to 6 run on one control-plane node. Sections 7 to 9 run on three
-etcd containers and a one-node kind cluster (steps 7a to 9d, under the section
-6 heading). The narrated sections 7 to 9 further down are the heavier variant
-on three control-plane nodes, and they are marked not run.
+etcd containers and a one-node kind cluster (steps 7a to 9d, under the heading
+Sections 7 to 9, run on three containers). The narrated sections 7 to 9
+further down are the heavier variant on three control-plane nodes, and they
+are marked not run.
 
 > **The honest HA story (read this first).** Sections 7 to 9 ran on three etcd
 > containers and a one-node kind cluster, in a recorded run on a runner. That
 > gives a real three-member etcd with a real quorum, real member loss and a
-> real restore, and an API server whose etcd fails with it. What a laptop
+> real restore, and an API server whose etcd fails with it. What these runs
 > still cannot show is a real **API load balancer / VIP**, true **machine or
-> AZ** failure domains, and the three-control-plane kind cluster, which stays
-> narrated and marked not run. The restore on a kind node's own etcd static
+> AZ** failure domains, and the three-control-plane kind cluster, which was not
+> run and stays narrated. The restore on a kind node's own etcd static
 > Pod does run on kind, because a kind node is built by kubeadm and has
 > `/etc/kubernetes/manifests` and `/etc/kubernetes/pki/etcd`: it is Part 19
 > ch.06 <!-- link-later: 19.06 -->. The captured runs in the evidence file
@@ -906,11 +910,12 @@ network only to pull the etcd image and the kind node image.
 
 The Pod baseline of [01.01](../01-core-workloads/01-pods.md) has no Pod to
 apply to here, so each etcd container gets the Docker form of the same
-controls: a non-root user (the run used 1001:1001), a read-only root
-filesystem, all capabilities dropped, `no-new-privileges`, a 384 MiB memory
-limit and a limit of 512 processes. No seccomp option is passed, so Docker's
-default profile applies. etcd runs with `--unsafe-no-fsync`, which skips the
-fsync on each write. That is safe only for a cluster you throw away, and this
+controls: a non-root user (the script uses the UID and GID of the person who
+runs it, 1001:1001 in the recorded run, and exits if that is root), a
+read-only root filesystem, all capabilities dropped, `no-new-privileges`, a
+384 MiB memory limit and a limit of 512 processes. No seccomp option is
+passed, so Docker's default profile applies. etcd runs with
+`--unsafe-no-fsync`, which skips the fsync on each write. That is safe only for a cluster you throw away, and this
 one is removed in step 9d.
 
 Where it ran: the recorded run did not run on the lab host. The lab host was
@@ -920,10 +925,12 @@ evidence file has the details). Every footprint number in step 9c is the
 runner's. The narrated three-control-plane kind cluster was not created in
 any run.
 
-What you need: Docker on the same machine as your shell, because the script
-bind-mounts its certificate and data directories. Also kind, kubectl, jq,
-openssl and python3 with PyYAML. Run it only on a machine you own, because it
-creates containers and a kind cluster.
+What you need: a Linux host, because the script uses GNU `date` for
+millisecond timestamps and reads `/proc/pressure/memory` in step 9c (the
+recorded run used Ubuntu 26.04). Docker must be on the same machine as your
+shell, because the script bind-mounts its certificate and data directories.
+Also kind, kubectl, jq, openssl and python3 with PyYAML. Run it only on a
+machine you own, because it creates containers and a kind cluster.
 
 The `etcdctl` helper: the script defines `etcdctl` as a shell function near
 its top. The function runs `etcdctl` with `docker exec` inside one member
@@ -1326,7 +1333,7 @@ kill`, which sends SIGKILL by default ([docker kill][docker-kill]) and stops
 the process at once, with no shutdown and no handover. The run used the etcd
 defaults: an election timeout of 1000 ms and a heartbeat interval of 100 ms
 (both from the [configuration page][etcd-config]). No flag in the run changes
-them. A graceful `docker stop` is not part of this run.
+them. A graceful `docker stop` of the leader is not part of this run.
 
 ```sh
 etcdctl endpoint status -w json | jq -r '.[] | "\(.Endpoint) leader=\(.Status.leader == .Status.header.member_id) term=\(.Status.raftTerm)"'
@@ -1476,6 +1483,9 @@ Member cfc001ecfd39a8b6 removed from cluster 746b1a19b95344c8
 └──────────────────┴─────────┴──────────────┴───────────────────────────┴───────────────────────────┴────────────┘
 ```
 
+Two voting members remain, so the cluster can lose none until the replacement
+is promoted. That is why the replacement should be started without delay.
+
 Next, the new member is added as a learner. The add prints its member ID and
 four `ETCD_*` lines. The last of them, `ETCD_INITIAL_CLUSTER_STATE="existing"`,
 is the one the start command needs. The new row has status `unstarted`, no name
@@ -1570,9 +1580,10 @@ etcdctl member list -w table
 
 This run promoted on the first try. The final list has the same name,
 `p11-08-etcd3`, with a new member ID (`ea7b66dd6aa29205` in place of
-`cfc001ecfd39a8b6`). The cluster treats the replacement as a new member. The
-etcd docs do not give fixed wording for the promote error, so the two messages
-above are as observed.
+`cfc001ecfd39a8b6`). The cluster treats the replacement as a new member. Both
+error messages above are the ones the [runtime configuration
+page][etcd-runtime] shows, and the page says to wait and retry a promote that
+fails.
 
 #### 9a. Two of three down: what fails, and what still answers
 
@@ -1669,11 +1680,16 @@ Error from server: etcdserver: request timed out
 ```
 
 The last line is the output of the final command, a list with
-`resourceVersion=0`. The API concepts page says that value is served from the
-watch cache, with no read from etcd ([API concepts][k8s-api-concepts]). In
-this run the list printed no names. Its only output is the timeout error, so
-it did not come from the cache. The run does not record why, and this chapter
-does not guess.
+`resourceVersion=0` and `limit=500`. In this run it printed no names, only
+the timeout error. The [API concepts page][k8s-api-concepts] documents a case
+that fits. When the watch cache is uninitialized, for example after a
+runtime resync or disconnection, a list with `limit` above 0 and no selector
+is delegated directly to etcd as a safe fallback, so it waits for a quorum.
+Unpaginated or filtered lists get HTTP 429 instead. The recorded run is
+consistent with that, but the run did not check the cache state, so this is
+the likely cause and not a proven one. An earlier run of the same script
+printed both namespace names for this command, so the outcome depends on the
+cache state.
 
 The script starts the two stopped members again and waits eight seconds. The
 write then works, so the quorum is back:
@@ -1851,7 +1867,7 @@ same names and addresses as the old ones. If a restored cluster has other
 addresses, repoint the API servers at it. [Part 08
 ch.02](../08-day-2-operations/02-backup-and-dr.md) covers the backup side.
 
-#### 9c. Footprint and clean up
+#### 9c. Footprint
 
 These numbers are the runner's. They are not from the lab host.
 
@@ -1874,6 +1890,8 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 Each etcd container used 12 to 22 MiB, against its 384 MiB limit. The kind node
 used 472 MiB. The four containers together are about 0.5 GiB. The memory
 pressure lines are cumulative totals, and every average in them is 0.00.
+
+#### 9d. Clean up
 
 Clean up removes the kind cluster and the three containers, then counts the
 containers left (0):
@@ -1901,9 +1919,9 @@ The recorded run is one machine with containers, and these need more than that
 or something different.
 
 - The same drills on a three-control-plane, one-worker kind cluster, which is
-  what sections 7 and 8 narrate. It needs about 4 GiB (an estimate, not a
-  measurement), which a small lab host cannot hold, and no run of it was
-  recorded on a runner either. The reader path is the three containers above.
+  what sections 7 and 8 narrate. It was not run in this batch, on the lab
+  host or on a runner. About 4 GiB is an estimate made before the work, not
+  a measurement. The reader path is the three containers above.
 - Footprint on the small lab host: not measured. The host was full on every
   start, so all four runs went to a runner. The numbers in step 9c are the
   runner's, from a 16 GiB machine, and the memory pressure there was near zero.
@@ -1912,9 +1930,10 @@ or something different.
   survivors (the [recovery documentation][etcd-recovery] describes a restore
   as a new cluster). Step 9b shows only the cluster ID changing. The
   rejection itself was not run.
-- A graceful leader stop with `docker stop` and the leadership transfer that
-  may come with it. Only `docker kill` (SIGKILL) and `move-leader` were
-  recorded, in step 8b.
+- A graceful stop of the leader with `docker stop`, and the leadership
+  transfer that may come with it. Only `docker kill` (SIGKILL) and
+  `move-leader` were recorded for the leader, in step 8b. A `docker stop` of a
+  follower is step 8a.
 - A load balancer or a virtual IP in front of the API servers. The run had one
   API server.
 - Real failure domains: separate machines, disks or zones. Every container ran
@@ -1926,6 +1945,7 @@ or something different.
 
 [kubeadm-constants]: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.0/cmd/kubeadm/app/constants/constants.go
 [etcd-config]: https://etcd.io/docs/latest/op-guide/configuration/
+[etcd-runtime]: https://etcd.io/docs/latest/op-guide/runtime-configuration/
 [docker-kill]: https://docs.docker.com/reference/cli/docker/container/kill/
 [etcd-recovery]: https://etcd.io/docs/latest/op-guide/recovery/
 [k8s-api-concepts]: https://kubernetes.io/docs/reference/using-api/api-concepts/
@@ -1937,9 +1957,10 @@ or something different.
 ### 7. Three control planes: prerequisites (heavy, not run)
 
 **Not run:** this is the same drill on a three-control-plane kind cluster
-(about 4 GiB, an estimate). Steps 7a to 9d, above, run it on containers. What
-follows is the heavier variant, given as commands, with the Bookstore on the
-workers so that the data point in section 8 can be checked.
+(about 4 GiB, an estimate made before the work, not a measurement). Steps 7a
+to 9d, above, run it on containers. What follows is the heavier variant,
+given as commands, with the Bookstore on the workers so that the data point
+in section 8 can be checked.
 
 [`platform/ha-kind-3cp.yaml`](../examples/bookstore/platform/ha-kind-3cp.yaml)
 declares 3 control-plane + 2 worker nodes. kind, given ≥2 control-plane nodes,
@@ -2056,14 +2077,16 @@ provider's.
 #   DO NOT restore a snapshot. The cluster is fine; just replace the member
 #   (step 8c ran this, with the new member added as a learner):
 #   1. remove the dead member from the cluster:
-etcd member remove <DEAD_MEMBER_ID>
+etcdctl member remove <DEAD_MEMBER_ID>
 #   2. on the replacement node: WIPE its old etcd data-dir (stale = corruption):
 #      rm -rf /var/lib/etcd
-#   3. add it back, then start etcd with --initial-cluster-state=existing:
-etcd member add <NEW-NAME> --peer-urls=https://<NEW_NODE_IP>:2380
+#   3. add it back as a learner, then start etcd with --initial-cluster-state=existing:
+etcdctl member add <NEW-NAME> --learner --peer-urls=https://<NEW_NODE_IP>:2380
 #      (start etcd: --initial-cluster="<SURVIVING-MEMBERS>,<NEW-NAME>=https://<NEW_NODE_IP>:2380"
 #       --initial-cluster-state=existing)   # JOIN an existing cluster, do NOT bootstrap a new one
-etcd member list -w table        # 3 'started' again; quorum restored. NO snapshot used.
+#   4. promote the learner once it is in sync (retry if etcd says it is not):
+etcdctl member promote <NEW_MEMBER_ID>
+etcdctl member list -w table        # 3 'started' again; quorum restored. NO snapshot used.
 
 # CASE B: quorum LOST / all members gone (total etcd loss; step 9b ran it).
 #   ONLY here do you restore a snapshot — and it builds a NEW LOGICAL CLUSTER:
@@ -2357,10 +2380,21 @@ Checklist:
 
    </details>
 
-4. **Hands-on: with the three-container lab (steps 8a and 9a), stop one member, then a second. What still answers, and what does not?**
+4. **Hands-on: with the three-container lab (steps 8a and 9a), stop one
+   member, then a second. What still answers, and what does not?**
    <details><summary>What you should see</summary>
 
-   After stopping 1 of 3, quorum is preserved (2 of 3): writes and reads succeed, and the stopped member still shows as `started` in `member list` until someone removes it (step 8a). If you stopped the leader, writes fail until a new leader is elected, which took 1.4 s at most in the recorded run (step 8b). After stopping 2 of 3, quorum is lost: `endpoint status` on the survivor shows `etcdserver: no leader`, `put` and the default `get` fail with `context deadline exceeded`, and only `get --consistency=s` answers, with data that may be stale. Through the API server, `kubectl create` and `kubectl get namespace` time out, and `/readyz` shows the etcd checks failing (step 9a). Recovery: start at least one stopped member. If its data directory is intact, the cluster regains quorum without a restore.
+   After stopping 1 of 3, quorum is preserved (2 of 3): writes and reads
+   succeed, and the stopped member still shows as `started` in `member list`
+   until someone removes it (step 8a). If you stopped the leader, writes fail
+   until a new leader is elected, which took 1.4 s at most in the recorded run
+   (step 8b). After stopping 2 of 3, quorum is lost: `endpoint status` on the
+   survivor shows `etcdserver: no leader`, `put` and the default `get` fail
+   with `context deadline exceeded`, and only `get --consistency=s` answers,
+   with data that may be stale. Through the API server, `kubectl create` and
+   `kubectl get namespace` time out, and `/readyz` shows the etcd checks
+   failing (step 9a). Recovery: start at least one stopped member. If its data
+   directory is intact, the cluster regains quorum without a restore.
 
    </details>
 
@@ -2378,24 +2412,53 @@ Checklist:
 
    </details>
 
-7. **A second `member add --learner` fails, and so does an early `member promote`. Why, and what do you do?**
+7. **A second `member add --learner` fails, and so does an early `member
+   promote`. Why, and what do you do?**
    <details><summary>Show answer</summary>
 
-   etcd allows one learner at a time by default (`--max-learners` is 1), so a second add is refused with `too many learner members in cluster`. A learner can be promoted only after its log has caught up with the leader's, so a promote sent before the learner has started fails with `can only promote a learner member which is in sync with leader`. Start the first learner with `--initial-cluster-state=existing`, retry `member promote` until it succeeds, and add the next learner after that. This run promoted on the first try; the wait depends on how much log the learner has to fetch (step 8c).
+   etcd allows one learner at a time by default (`--max-learners` is 1), so a
+   second add is refused with `too many learner members in cluster`. A learner
+   can be promoted only after its log has caught up with the leader's, so a
+   promote sent before the learner has started fails with `can only promote a
+   learner member which is in sync with leader`. Start the first learner with
+   `--initial-cluster-state=existing`, retry `member promote` until it
+   succeeds, and add the next learner after that. The [runtime configuration
+   page][etcd-runtime] shows both messages and says to wait and retry a
+   promote that fails. This run promoted on the first try; the wait depends on
+   how much log the learner has to fetch (step 8c).
 
    </details>
 
-8. **With two of three members down, which of `put`, `get`, `get --consistency=s` and `kubectl get namespace` work, and why?**
+8. **With two of three members down, which of `put`, `get`, `get
+   --consistency=s` and `kubectl get namespace` work, and why?**
    <details><summary>Show answer</summary>
 
-   Only `get --consistency=s` works. A write needs a majority, so `put` fails. The default `get` is linearizable and goes through Raft, so it needs the majority too and fails. A serializable read is answered from the member's own data without asking the quorum, so it works and may be stale. `kubectl get namespace` goes through the API server, which reads etcd with a quorum read, and it failed with `etcdserver: request timed out`. A list with `resourceVersion=0` is documented as served from the watch cache, but in the recorded run it timed out too (step 9a), so do not count on it.
+   Only `get --consistency=s` works. A write needs a majority, so `put`
+   fails. The default `get` is linearizable and goes through Raft, so it
+   needs the majority too and fails. A serializable read is answered from
+   the member's own data without asking the quorum, so it works and may be
+   stale. `kubectl get namespace` goes through the API server, which reads
+   etcd with a quorum read, and it failed with `etcdserver: request timed
+   out`. The list with `resourceVersion=0` timed out here too (step 9a)
+   because `limit=500` lets the API server delegate it to etcd once its
+   watch cache is disconnected, so do not count on it. The API concepts
+   page describes this under "Request rejection during cache
+   initialization".
 
    </details>
 
-9. **Why restore with `--bump-revision` and `--mark-compacted` for Kubernetes, and what does the cluster ID tell you?**
+9. **Why restore with `--bump-revision` and `--mark-compacted` for Kubernetes,
+   and what does the cluster ID tell you?**
    <details><summary>Show answer</summary>
 
-   `--bump-revision` moves the restored revision well past the old cluster's, and `--mark-compacted` marks the earlier history as compacted, so watches and informer caches from before the restore are invalidated and clients list again instead of trusting stale state. The cluster ID tells you whether you are looking at the old cluster or a restored one: a restore writes a new ID, so a member restored from a snapshot is a new logical cluster and cannot rejoin the old one. In the run it changed from 8388827428693427400 to 11131415297724528060 (step 9b).
+   `--bump-revision` moves the restored revision well past the old cluster's,
+   and `--mark-compacted` marks the earlier history as compacted, so watches
+   and informer caches from before the restore are invalidated and clients
+   list again instead of trusting stale state. The cluster ID tells you
+   whether you are looking at the old cluster or a restored one: a restore
+   writes a new ID, so a member restored from a snapshot is a new logical
+   cluster and cannot rejoin the old one. In the run it changed from
+   8388827428693427400 to 11131415297724528060 (step 9b).
 
    </details>
 
@@ -2430,7 +2493,9 @@ Checklist:
   <https://etcd.io/docs/latest/op-guide/failures/>
 - etcd API guarantees, linearizable and serializable reads:
   <https://etcd.io/docs/latest/learning/api_guarantees/>
-- kubeadm HA with external etcd, the `etcd.external` configuration step 7c uses:
+- kubeadm HA with external etcd, the `etcd.external` configuration step 7c
+  uses:
   <https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/>
-- Kubernetes API concepts, resource versions and what each read semantic means:
+- Kubernetes API concepts, resource versions and what each read semantic
+  means:
   <https://kubernetes.io/docs/reference/using-api/api-concepts/>
