@@ -431,9 +431,9 @@ removes the files that match its patterns before the context is sent. The
 
 The hygiene checks below work in one scratch directory, so nothing is
 written in the repository. Later sections continue in it. Set `REPO` to the
-path of your clone. The `df` directory holds the Dockerfiles. The commands use bash and
-the Linux versions of `sha256sum`, `ls` and `xargs`, and they need `jq`,
-`openssl`, `git`, `file` and `python3`. Every
+path of your clone. The `df` directory holds the Dockerfiles. The commands
+use bash and the Linux versions of `sha256sum`, `ls` and `xargs`, and they
+need `jq`, `openssl`, `git`, `file` and `python3`. Every
 `FROM busybox@sha256:73aaf0...` is the busybox 1.36 image that the chapter
 already uses. The containers run with the chapter's hardening flags and a
 numeric user.
@@ -1534,6 +1534,13 @@ kill "$SRV_PID"
 docker image ls -q --filter 'reference=p00-02-hyg/*' | sort -u | xargs -r docker image rm -f > /dev/null
 cd / && rm -rf "$work"
 ```
+
+This removes only the images tagged `p00-02-hyg/`. The base images that the
+steps pulled stay on the engine, and so does the BuildKit cache. They are
+busybox, alpine, debian, golang, hadolint, and the golang-alpine and
+distroless images of the catalog build. On an engine you use for other work,
+list them with `docker image ls` and remove the ones you do not want with
+`docker image rm`. `docker builder prune` clears the build cache.
 
 ### Cited, not run
 
