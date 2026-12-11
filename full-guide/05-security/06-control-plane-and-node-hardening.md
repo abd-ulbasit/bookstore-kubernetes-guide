@@ -6,7 +6,9 @@
 > a monitoring token only the kubelet's stats, and sorts kube-bench's failures
 > into the ones that matter and the ones a kind node cannot pass. It also
 > checks a release binary by checksum and signature. The lab changes no flag
-> on the cluster it runs on. The flag edits are cited and labelled not run.
+> on the cluster it runs on. Section 6 sets one flag, on a cluster of its
+> own, to log a person in through an identity provider. The flag edits are
+> cited and labelled not run.
 
 **Estimated time:** ~40 min read, ~30 min hands-on (the lab is scripted)
 
@@ -27,11 +29,15 @@
   401 from the authenticator on another
 - read the API server, kubelet and etcd settings from a running node
 - show that etcd refuses a client that presents no certificate
-- grant a token the kubelet's stats endpoint, and probe every path it reaches, and show where
-  that boundary holds
+- grant a token the kubelet's stats endpoint, and probe every path it reaches,
+  and show where that boundary holds
 - read kube-bench output, pin its benchmark, and sort its failures into fixes
   and limits
 - check a release binary by checksum and by signature
+- send an ID token from an identity provider to the API server, and read the
+  user and groups that it maps to
+- bind a role to an identity provider's group, and show one request allowed
+  and one forbidden
 
 <!-- tags: security, control-plane, kubelet, etcd, kube-bench, supply-chain, day-2 -->
 
@@ -47,13 +53,15 @@ running until someone reads it.
 
 This chapter has three jobs. It shows which of these settings are the
 defaults, reads what a node actually runs, and closes the ones that are wrong.
-The lab runs on a kind cluster whose flags it does not change. So it proves
-the side that already holds, and it cites the rest.
+The main lab runs on a kind cluster whose flags it does not change. So it
+proves the side that already holds, and it cites the rest. Section 6 adds a
+second cluster, with one flag set, for human login through an identity
+provider.
 
 ## Mental model
 
-Four parts answer for the cluster, and each one decides who may ask by a
-setting, not by a rule in a manifest:
+Five parts answer for the cluster. The first four decide who may ask by a
+setting, not by a rule in a manifest, and the fifth decides by what it signs:
 
 - **The API server** authenticates every request. A request with no
   credentials becomes `system:anonymous` in the group
@@ -70,6 +78,9 @@ setting, not by a rule in a manifest:
 - **The binaries and config files** that start all of these are the control
   plane's supply chain. A binary you cannot check is a component you cannot
   trust.
+- **An identity provider** signs the ID tokens that people present. The API
+  server checks each token's signature, audience and rules in the file, and
+  RBAC then decides what the user may do.
 
 kube-bench reads the flags of the running processes and the config files on
 the node, then compares what it finds with a benchmark. It sees the settings.
@@ -88,6 +99,7 @@ yours.
 | A profiling endpoint exposes runtime data from the API server, the scheduler and the controller manager | `--profiling=false` on each component | the kube-bench triage below, checks `1.2.15`, `1.3.2` and `1.4.1` |
 | A tampered release binary runs on the control plane | A checksum and a signature, checked before the binary runs | [08.01](../08-day-2-operations/01-cluster-lifecycle.md) step 6 (not run); [05.03](03-supply-chain.md) for signed images; [15.03](../15-day-to-day-production-ops/03-image-signing-and-provenance.md) for signing in production |
 | A cluster left on an old minor version keeps bugs the release fixed | Upgrades one minor version at a time, cited and not run | [08.01](../08-day-2-operations/01-cluster-lifecycle.md) for the upgrade and CVE procedure; [10.01](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) for a managed control plane |
+| A long-lived human credential, such as a token in a kubeconfig, that outlives the person's access | A `jwt` authenticator in the `AuthenticationConfiguration`, ID tokens capped by a CEL rule, and RBAC bound to the identity provider's group | [05.01](01-authn-authz-rbac.md) for RBAC; [section 6](#6-human-login-through-an-identity-provider) for the lab |
 
 The runtime and the operating system under each node have their own
 patching and hardening, and this chapter does not teach either as a lab:
@@ -117,10 +129,27 @@ patching and hardening, and this chapter does not teach either as a lab:
 > that is not `kind-*`. It creates three namespaces, `kube-bench`,
 > `p05-attack` and `p05-kubelet-authz`, and a few cluster-scoped objects named
 > `p05-06-*`, and deletes them when it finishes. The commands below call the
-> last two `attack` and `kubelet-authz`. It changes no flag on the node. A kind
-> node is a container on the machine that runs kind, and it shares that
-> machine's kernel. The probes run from a Pod on the node network or through
-> kubectl, and nothing here reaches a cloud or runs a kernel exploit.
+> last two `attack` and `kubelet-authz`. It changes no flag on the `sf-pilot`
+> node. A kind node is a container on the machine that runs kind, and it
+> shares that machine's kernel. The probes run from a Pod on the node network
+> or through kubectl, and nothing here reaches a cloud or runs a kernel
+> exploit.
+>
+> **Section 6 (steps 6a to 6i).** Those steps ran later, on a GitHub Actions
+> runner, from
+> [`labs/05-06-oidc.sh`](../examples/security-lab/labs/05-06-oidc.sh). Run:
+> https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48724895443
+> Tier A. The script creates a kind cluster named `p05-06-oidc`, with one
+> control-plane node, `kindest/node:v1.37.0`, pinned by digest, and it runs
+> one API server flag, `--authentication-config`, on that cluster only. The
+> versions are Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2 and Dex
+> v2.46.1, which is pinned by its index digest in [section
+> 6.2](#62-dex-with-two-clients-and-two-users). It creates the namespaces
+> `p05-06-dex` and `p05-06-oidc-demo`, both labelled `restricted`, and it
+> deletes the cluster when it finishes. Section 6 uses those names as they
+> are. The script refuses to start if a kind cluster named `p05-06-oidc`
+> exists. Its kubeconfig is a file of its own in the script's temporary
+> directory, so it never touches the current kubectl context.
 
 What did not work the first time, kept in the transcript rather than tidied
 away:
@@ -138,8 +167,19 @@ away:
   after the broad grant is removed.
 - The lab was first meant to run on a throwaway cluster, so it could edit the
   flags. A new control plane did not come up during this run, even with no
-  patches, so those steps did not run. See
-  [What the lab did not run](#6-what-the-lab-did-not-run).
+  patches, so those steps did not run. The chapter does not know why. Section
+  6 later built a cluster with one flag, `--authentication-config`, and that
+  cluster came up. See
+  [What the lab did not run](#7-what-the-lab-did-not-run).
+- The first of the two earlier runs of the section 6 script stopped after
+  step 6f. Its step 6d used kubectl with no credential. kubectl prompted for a
+  username on the 401, so step 6d now uses curl.
+- A request sent straight after the cluster starts can be refused with
+  `oidc: authenticator not initialized`. The API server loads the identity
+  provider's keys in the background and polls for them every 10 seconds. The
+  first run's job log shows the message, in
+  [run 48724121051](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48724121051).
+  See [6.4](#64-an-id-token-and-who-the-api-server-says-you-are).
 
 ### 1. The settings the node runs with
 
@@ -196,8 +236,8 @@ the Job until it completes, fails or times out.
 
 The `kube-bench` namespace is labelled `privileged`, because the Job reads the
 node's files and process table as root, which the baseline forbids. That is an
-exception to `restricted`. Its reason is the diagnostic, its chapter is this one,
-and its expiry is 2027-10-31, within twelve months. The entry is in
+exception to `restricted`. Its reason is the diagnostic, its chapter is this
+one, and its expiry is 2027-10-31, within twelve months. The entry is in
 `security/namespace-exceptions.yaml` at the repository root, which
 [05.09](09-running-security-on-a-platform-team.md) explains.
 
@@ -418,8 +458,9 @@ is. The checks that matter most here are these:
   benchmark, so kube-bench cannot read a value and warns. The benchmark leaves
   it to the operator because a flag set to false breaks clusters whose health
   checks need anonymous requests. KEP-4633 says so in its motivation, and the
-  `AuthenticationConfiguration` form is the one that keeps those checks working. Section 3 shows the
-  answer that matters: anonymous requests get 403 from RBAC.
+  `AuthenticationConfiguration` form is the one that keeps those checks
+  working. Section 3 shows the answer that matters: anonymous requests get
+  403 from RBAC.
 - `[PASS] 2.2`, `[PASS] 4.2.1`, `[PASS] 4.2.2` and `[PASS] 4.2.4`: client
   certificates on etcd, anonymous kubelet access off, no `AlwaysAllow`, and a
   read-only port of 0. These are the kubelet and etcd settings from section 1.
@@ -809,7 +850,850 @@ The lab checks the workstation's binary, not the node's. The same two steps
 apply to `kube-apiserver` and `kubelet` from the same release path, and the
 lab did not run them on the node.
 
-### 6. What the lab did not run
+### 6. Human login through an identity provider
+
+The chapter's `AuthenticationConfiguration` limits anonymous requests to the
+three health paths. The same file can also take a `jwt` list, which lets a
+person reach the API server with an ID token that an identity provider
+signed. This section adds that. It needs a cluster of its own, because the
+API server needs the flag `--authentication-config` and a file on its node,
+and the main lab changes no flag on the cluster it reads.
+
+The transcript records a run on a GitHub Actions runner, from
+[`labs/05-06-oidc.sh`](../examples/security-lab/labs/05-06-oidc.sh). It is
+tier A: the script creates a kind cluster named `p05-06-oidc`, runs Dex as
+the identity provider on that cluster, and deletes the cluster at the end.
+The namespaces keep the script's names, `p05-06-dex` and `p05-06-oidc-demo`,
+in the commands and in the manifests.
+
+The commands use shell variables that the script sets. `$DEX_NS` and
+`$DEMO_NS` are those two namespaces, `$NODE` is the node's name, and
+`$DEX_IP` is the Dex Service's fixed address, `10.96.0.250`. `$CLIENT_ID` is
+`p05-06-kubectl` and `$OTHER_ID` is `p05-06-other`. `$ALICE_LOGIN` and
+`$BOB_LOGIN` are the two users' login addresses, and the chapter does not
+print them. `$CLIENT_SECRET` and `$OTHER_SECRET` are random hex strings that
+change on every run, and `$LAB_PASSWORD` is the string `password`. `$DEX_CA`
+is the CA file from step 6a, `$TOKEN_URL` is Dex's token endpoint through the
+port-forward of step 6c, and `$OIDC_KC` is the kubeconfig that step 6d
+writes. The token variables hold ID tokens, and the chapter never prints
+them.
+
+The transcript numbers these steps 6a to 6i, because they follow its step 6,
+the kubectl check, which is section 5 here. The steps keep the transcript's
+letters, and each subsection below names the letters it quotes.
+
+#### 6.1 The CA and the file
+
+The API server fetches the identity provider's discovery document and its
+keys over https. Kubernetes accepts only an `https` issuer URL, and the
+server checks the issuer's certificate against a CA that it is given. The
+lab makes that CA with openssl in step 6a. The Kubernetes authentication
+page says a self-provided identity provider's certificate must come from a
+CA certificate with the CA flag set to TRUE, even when the certificate is
+self-signed. The check below prints that flag, the address the server
+certificate covers, and the verification result.
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj "/CN=p05-06-dex-ca" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout pki/ca.key -out auth/dex-ca.crt 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=dex" -keyout pki/dex.key -out pki/dex.csr 2>/dev/null
+printf 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:%s,IP:127.0.0.1,DNS:localhost\n' "$DEX_IP" > pki/dex.ext
+openssl x509 -req -in pki/dex.csr -CA auth/dex-ca.crt -CAkey pki/ca.key -CAcreateserial -CAserial pki/ca.srl -days 1 -sha256 -extfile pki/dex.ext -out pki/dex.crt 2>/dev/null
+openssl x509 -in auth/dex-ca.crt -noout -text | grep 'CA:'
+openssl x509 -in pki/dex.crt -noout -text | grep -A1 'Subject Alternative Name' | sed 's/ *$//'
+openssl verify -CAfile auth/dex-ca.crt pki/dex.crt
+```
+
+<!-- gate: output -->
+```text
+                CA:TRUE
+            X509v3 Subject Alternative Name:
+                IP Address:10.96.0.250, IP Address:127.0.0.1, DNS:localhost
+pki/dex.crt: OK
+```
+
+The file that gives the CA to the API server comes next. The lab prints it
+with `cat`. The PEM body is replaced by `# ...`, and the rest is copied as
+the lab printed it.
+
+```bash
+cat auth/authentication-config.yaml
+```
+
+<!-- gate: output -->
+```yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+anonymous:
+  enabled: true
+  conditions:
+    - path: /livez
+    - path: /readyz
+    - path: /healthz
+jwt:
+  - issuer:
+      url: https://10.96.0.250:5556/dex
+      audiences:
+        - p05-06-kubectl
+      certificateAuthority: |
+# ...
+    claimValidationRules:
+      - expression: 'claims.exp - claims.iat <= 900'
+        message: the ID token lives longer than this cluster allows
+    claimMappings:
+      username:
+        claim: preferred_username
+        prefix: "oidc:"
+      groups:
+        claim: groups
+        prefix: "oidc:"
+```
+
+Each field below comes from the Kubernetes authentication page, linked in
+Further reading.
+
+| Field | What it does |
+|---|---|
+| `anonymous` | Lets anonymous requests through on the paths in `conditions`. It is the block the chapter already teaches. |
+| `jwt[].issuer.url` | The issuer's URL. It must use `https`, and it must be unique in the file. |
+| `jwt[].issuer.certificateAuthority` | PEM CA certificates, used to check the issuer when the server fetches its discovery information. |
+| `jwt[].issuer.audiences` | At least one entry must match the token's `aud` claim. |
+| `jwt[].claimValidationRules` | CEL expressions over the claims. A token is refused unless each one is true. The `message` appears in the API server's log (step 6i). |
+| `jwt[].claimMappings.username` | The claim that becomes the user name. |
+| `jwt[].claimMappings.groups` | The claim that becomes the group list. |
+| `prefix` | Added in front of a mapped name. Required when `claim` is set. `""` means no prefix. |
+
+**Why a prefix.** The `system:` prefix is reserved for Kubernetes, as the
+RBAC page says. A prefix such as `oidc:` keeps the names an identity
+provider sends out of that space. Reasoning, not measured: without one, a
+claim could name a group that an existing binding already trusts.
+
+**Why 900 seconds.** The rule `claims.exp - claims.iat <= 900` refuses any
+token whose lifetime is longer than 15 minutes. Dex's sample config,
+`config.yaml.dist` at v2.46.1, shows an ID token lifetime of 24 hours, and
+Dex's docs recommend short-lived ID tokens, about 10 minutes. The lab's Dex
+config sets `idTokens: "10m"` (6.2), and step 6e decodes a token with a
+600-second lifetime, which is inside the 900-second cap.
+
+The kind config gives the API server its flag and its file. `cat` prints it:
+
+```bash
+cat kind.yaml
+```
+
+<!-- gate: output -->
+```yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: p05-06-oidc
+networking:
+  serviceSubnet: 10.96.0.0/16
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: auth
+        containerPath: /etc/kubernetes/auth
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: authentication-config
+              value: /etc/kubernetes/auth/authentication-config.yaml
+          extraVolumes:
+            - name: oidc-auth
+              hostPath: /etc/kubernetes/auth
+              mountPath: /etc/kubernetes/auth
+              readOnly: true
+              pathType: DirectoryOrCreate
+```
+
+`extraMounts` mounts the host's `auth` directory into the control-plane
+container, read-only, at the path the flag names. The kind configuration page
+defines `hostPath`, `containerPath` and `readOnly`. `kubeadmConfigPatches`
+edits the kubeadm ClusterConfiguration that kind writes. The patch adds
+`--authentication-config` under `apiServer.extraArgs`, and it declares the
+volume for the same path, so the API server's static Pod can read the file.
+
+**Why a directory.** Step 6i replaces the file with a new one, in section
+6.7. A bind mount of a single file keeps the old file after a rename over
+it, while a mount of its directory sees the new one. Reasoning, not
+measured here.
+
+**Why a fixed issuer address.** The issuer is `https://10.96.0.250:5556/dex`.
+The address sits in the cluster's service range, which the kind config sets
+with `serviceSubnet` to `10.96.0.0/16`. The Dex Service takes the address as
+its `clusterIP` (section 6.2). The address is fixed before Dex starts, so the
+certificate can name it. Reasoning, not measured: the API server runs as a
+static Pod on the node network, and it cannot rely on the cluster's DNS names.
+A real cluster gives the issuer a DNS name and a certificate for that name.
+
+kind builds the cluster from that file. The output below keeps the lines
+that show the cluster reaching Ready. The `sed` at the end of the command
+replaces the runner's temporary directory with `<work>`, in a line that the
+block leaves out. The kubeconfig is a file in that directory.
+
+```bash
+kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s 2>&1 | sed "s|$work|<work>|g"
+```
+
+<!-- gate: output -->
+```text
+Creating cluster "p05-06-oidc" ...
+# ...
+ ✓ Waiting ≤ 3m0s for control-plane = Ready ⏳
+ • Ready after 17s 💚
+Set kubectl context to "kind-p05-06-oidc"
+```
+
+The check that the flag reached the node: the node is Ready, and its API
+server manifest carries the flag.
+
+```bash
+kubectl get nodes
+docker exec "$NODE" grep -n 'authentication-config' /etc/kubernetes/manifests/kube-apiserver.yaml
+```
+
+<!-- gate: output -->
+```text
+NAME                        STATUS   ROLES           AGE   VERSION
+p05-06-oidc-control-plane   Ready    control-plane   21s   v1.37.0
+43:    - --authentication-config=/etc/kubernetes/auth/authentication-config.yaml
+```
+
+#### 6.2 Dex with two clients and two users
+
+Dex is the identity provider. It runs in the `p05-06-dex` namespace, and the
+Dex Pod carries the [baseline](../01-core-workloads/01-pods.md#baseline) in
+full. Its image is pinned by index digest, with the tag in a comment on the
+`image` line, as the next block shows.
+
+The image runs as `dex:dex`. The Dockerfile at v2.46.1 creates that user as
+UID 1001 and GID 1001, so the baseline's `runAsUser` and `runAsGroup` are
+1001 and `runAsNonRoot` is true.
+
+Dex reads one config file. The fields the lab uses come from Dex's
+`config.yaml.dist` at v2.46.1: `issuer`; `storage`, with type `memory`;
+`web`, with `https`, `tlsCert` and `tlsKey`; `oauth2`, with `grantTypes` and
+`passwordConnector: local`; `expiry.idTokens`; `enablePasswordDB`;
+`staticClients`; and `staticPasswords`, each with `email`, a bcrypt `hash`,
+`username`, `userID`, `preferredUsername` and `groups`. The lab writes the
+file to `pki/dex-config.yaml`. It holds the client secrets, so the lab
+mounts it from a Secret, not a ConfigMap. The block below is the file, not a
+Kubernetes manifest. Each secret, user ID and login address is a
+placeholder, because the script generates the secrets and the user IDs, and
+the chapter does not print the logins.
+
+```yaml
+# The file Dex reads, not a Kubernetes manifest. Placeholders are in angle
+# brackets.
+issuer: https://10.96.0.250:5556/dex
+storage:
+  type: memory
+web:
+  https: 0.0.0.0:5556
+  tlsCert: /etc/dex/tls/tls.crt
+  tlsKey: /etc/dex/tls/tls.key
+oauth2:
+  grantTypes: ["authorization_code", "refresh_token", "password"]
+  passwordConnector: local
+expiry:
+  idTokens: "10m"
+enablePasswordDB: true
+staticClients:
+  - id: p05-06-kubectl
+    name: kubectl
+    secret: <random hex>
+    redirectURIs:
+      - http://localhost:8000
+  - id: p05-06-other
+    name: another application
+    secret: <random hex>
+    redirectURIs:
+      - http://localhost:8000
+staticPasswords:
+  - email: <alice's login>
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: alice
+    preferredUsername: alice
+    userID: <a unique ID>
+    groups:
+      - platform-engineers
+  - email: <bob's login>
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: bob
+    preferredUsername: bob
+    userID: <a unique ID>
+    groups:
+      - contractors
+```
+
+The `issuer` is the same URL as the one in the API server's file. Dex puts
+it in its discovery document and in each token's `iss` claim, and both
+appear below. The `idTokens` lifetime of 10 minutes is
+the 600 seconds that step 6e reads back. The `staticClients` list holds two
+clients, one for kubectl and one for another application, so 6.5 can show a
+token that was issued to the wrong client. The `staticPasswords` list holds
+the two users. Alice's group is `platform-engineers` and bob's is
+`contractors`. The transcript's heading for step 6c says one static client,
+and the config the lab ran lists two. The second is the one step 6g uses.
+
+The Dex objects follow, complete and with the namespace at the head. The lab
+created the namespace with kubectl, as the commands further down show, and
+applied the other five objects from `dex.yaml`. Putting them in one block
+shows the labelled namespace next to the workload it holds.
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p05-06-dex
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dex
+  namespace: p05-06-dex
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: p05-06-dex
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dex
+  template:
+    metadata:
+      labels:
+        app: dex
+    spec:
+      serviceAccountName: dex
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab # ghcr.io/dexidp/dex:v2.46.1
+          command: ["/usr/local/bin/dex", "serve", "/etc/dex/config/config.yaml"]
+          ports:
+            - name: https
+              containerPort: 5556
+          readinessProbe:
+            tcpSocket:
+              port: https
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /etc/dex/config
+              readOnly: true
+            - name: tls
+              mountPath: /etc/dex/tls
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          secret:
+            secretName: dex-config
+        - name: tls
+          secret:
+            secretName: dex-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: p05-06-dex
+spec:
+  clusterIP: 10.96.0.250
+  selector:
+    app: dex
+  ports:
+    - name: https
+      port: 5556
+      targetPort: https
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p05-06-dex
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dex-https
+  namespace: p05-06-dex
+spec:
+  podSelector:
+    matchLabels:
+      app: dex
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 5556
+          protocol: TCP
+```
+
+The Deployment is the baseline, with the parts Dex adds. The root filesystem
+is read-only, and the Pod has an emptyDir for `/tmp`. Its config and its
+certificate come from two Secrets, mounted read-only. The ServiceAccount
+token is off, and Dex ran without one. Reasoning, not measured: the lab's
+Dex has memory storage and static users, so it has no reason to call the
+Kubernetes API. `fsGroup` is the image's group, as the baseline asks when a
+volume is mounted, and the transcript does not show whether Dex needs it.
+The `default-deny` policy blocks all ingress and egress in the namespace,
+and `allow-dex-https` opens ingress to port 5556 only, with no source named.
+Dex worked under both policies, so this lab's Dex needed no egress, and the
+API server reached it for the keys (step 6f).
+
+The lab creates the namespace, labels it, creates the two Secrets from the
+Dex TLS files and the Dex config, and applies the other five objects. The
+output lists each object as created.
+
+```bash
+kubectl create namespace "$DEX_NS"
+kubectl label namespace "$DEX_NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl -n "$DEX_NS" create secret tls dex-tls --cert pki/dex.crt --key pki/dex.key
+kubectl -n "$DEX_NS" create secret generic dex-config --from-file=config.yaml=pki/dex-config.yaml
+kubectl apply -f dex.yaml
+```
+
+<!-- gate: output -->
+```text
+namespace/p05-06-dex created
+namespace/p05-06-dex labeled
+secret/dex-tls created
+secret/dex-config created
+serviceaccount/dex created
+deployment.apps/dex created
+service/dex created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dex-https created
+```
+
+Then the script waits for the rollout.
+
+```bash
+kubectl -n "$DEX_NS" rollout status deployment/dex --timeout=240s
+```
+
+<!-- gate: output -->
+```text
+Waiting for deployment "dex" rollout to finish: 0 of 1 updated replicas are available...
+deployment "dex" successfully rolled out
+```
+
+Next the script forwards Dex's port and reads the discovery document. The
+document lists the grant types, and the password grant is among them.
+
+```bash
+kubectl -n "$DEX_NS" port-forward service/dex 5556:5556 > "$work/port-forward.log" 2>&1 &
+PF_PID=$!
+for i in $(seq 1 30); do curl -sS --cacert "$DEX_CA" -o /dev/null https://localhost:5556/dex/.well-known/openid-configuration 2>/dev/null && break; sleep 1; done
+curl -sS --cacert "$DEX_CA" https://localhost:5556/dex/.well-known/openid-configuration | jq '{issuer, token_endpoint, jwks_uri, grant_types_supported}'
+```
+
+<!-- gate: output -->
+```text
+{
+  "issuer": "https://10.96.0.250:5556/dex",
+  "token_endpoint": "https://10.96.0.250:5556/dex/token",
+  "jwks_uri": "https://10.96.0.250:5556/dex/keys",
+  "grant_types_supported": [
+    "authorization_code",
+    "password",
+    "refresh_token"
+  ]
+}
+```
+
+**The password grant is a lab shortcut.** Dex's OAuth2 page says the grant
+is deprecated and less secure. The lab uses it only because the runner has
+no browser to run a browser login. The password hash is the one from Dex's
+own example: its local connector page hashes the string `password`. This
+is not a pattern for a real cluster. Section 6.8 describes the browser path.
+
+#### 6.3 Anonymous requests on this cluster
+
+With the file in place, only the three health paths stay anonymous. Every
+other anonymous request gets a 401 from the authenticator, before
+authorization runs. Section 3 showed the other half, on the cluster the main
+lab reads: anonymous requests passed authentication and got a 403 from RBAC.
+Read together, the two sections show one request answered by two layers. The
+check here uses curl, because
+kubectl prompts for a username on a 401, and the lab's first run hit that
+prompt (the Lab header lists it).
+
+```bash
+SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > pki/apiserver-ca.crt
+curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w 'anonymous, namespaces: %{http_code}\n' "$SERVER/api/v1/namespaces"
+curl -s --cacert pki/apiserver-ca.crt -o /dev/null -w 'anonymous, /livez: %{http_code}\n' "$SERVER/livez"
+kubectl config view --raw --minify -o json | jq 'del(.users, .contexts[0].context.user)' > "$OIDC_KC"
+```
+
+<!-- gate: output -->
+```text
+anonymous, namespaces: 401
+anonymous, /livez: 200
+```
+
+The first line is the 401 on the namespaces list, and the second is the 200
+on `/livez`, which the file keeps open. The last command in the block wrote
+the kubeconfig the rest of the steps use. It keeps the cluster and deletes
+the user, so the token is the only credential.
+
+#### 6.4 An ID token, and who the API server says you are
+
+Step 6e asks Dex for a token with the password grant. The request is a POST
+to Dex's token endpoint, with the client's ID and secret, the scopes, and
+the user's login and password. The `groups` scope is what puts the group
+list in the token (Dex's custom scopes page).
+
+```bash
+ALICE_TOKEN=$(curl -sS --cacert "$DEX_CA" -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password --data-urlencode 'scope=openid profile groups' --data-urlencode "username=$ALICE_LOGIN" --data-urlencode "password=$LAB_PASSWORD" "$TOKEN_URL" | jq -r .id_token)
+echo "ID tokens received: $(printf '%s\n' "$ALICE_TOKEN" | grep -c '^eyJ')"
+CLAIMS='split(".")[1] | gsub("-";"+") | gsub("_";"/") | . as $s | ($s + "===="[0:((4 - ($s|length) % 4) % 4)]) | @base64d | fromjson | {iss, aud, preferred_username, groups, lifetime_seconds: (.exp - .iat)}'
+jq -R "$CLAIMS" <<<"$ALICE_TOKEN"
+```
+
+The token is never printed. The script counts the tokens it received and
+decodes their claims, so the output shows the claims and nothing that could
+be used as a token.
+
+<!-- gate: output -->
+```text
+ID tokens received: 1
+{
+  "iss": "https://10.96.0.250:5556/dex",
+  "aud": "p05-06-kubectl",
+  "preferred_username": "alice",
+  "groups": [
+    "platform-engineers"
+  ],
+  "lifetime_seconds": 600
+}
+```
+
+`iss` is the issuer, and `aud` is the client the token was issued to.
+`preferred_username` and `groups` are the claims the file maps to the user
+name and the groups. `lifetime_seconds` is `exp - iat`, the value the CEL
+rule reads.
+
+Step 6f runs `kubectl auth whoami` with the token:
+
+```bash
+kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
+```
+
+<!-- gate: output -->
+```text
+ATTRIBUTE                                           VALUE
+Username                                            oidc:alice
+Groups                                              [oidc:platform-engineers system:authenticated]
+```
+
+Kubectl prints one more row, a credential ID, which changes on every run. The
+block ends at the Groups row. The user is `oidc:alice`, and the groups row
+lists `oidc:platform-engineers` next to `system:authenticated`.
+
+The API server uses the `id_token` from Dex's response as the bearer token.
+It does not use the `access_token` (the Kubernetes authentication page).
+kubectl's `--token` takes the same value.
+
+**A first request can fail.** A request sent right after the cluster starts
+can be refused with `oidc: authenticator not initialized`. The API server
+loads the identity provider's keys in the background, and the verifier polls
+for them every 10 seconds (`oidc.go` in the Kubernetes source). The first run
+of the script saw this message in its job log, so it was observed and not
+designed. The script now polls for the first accepted request before step 6f,
+out of the transcript, so the recorded output does not show whether this run
+saw the message.
+
+#### 6.5 A token for another client
+
+Step 6g gets a second token for the same user, from Dex's second client. The
+claims show `aud: p05-06-other`.
+
+```bash
+OTHER_TOKEN=$(curl -sS --cacert "$DEX_CA" -u "$OTHER_ID:$OTHER_SECRET" -d grant_type=password --data-urlencode 'scope=openid profile groups' --data-urlencode "username=$ALICE_LOGIN" --data-urlencode "password=$LAB_PASSWORD" "$TOKEN_URL" | jq -r .id_token)
+jq -R "$CLAIMS" <<<"$OTHER_TOKEN"
+kubectl --kubeconfig "$OIDC_KC" --token "$OTHER_TOKEN" auth whoami
+kubectl -n kube-system logs "kube-apiserver-$NODE" | grep 'Unable to authenticate' | grep -v 'not initialized' | tail -1 | sed 's/^.*Unable to authenticate the request" //'
+```
+
+<!-- gate: output -->
+```text
+{
+  "iss": "https://10.96.0.250:5556/dex",
+  "aud": "p05-06-other",
+  "preferred_username": "alice",
+  "groups": [
+    "platform-engineers"
+  ],
+  "lifetime_seconds": 600
+}
+error: You must be logged in to the server (Unauthorized)
+err="[invalid bearer token, oidc: verify token: oidc: expected audience \"p05-06-kubectl\" got [\"p05-06-other\"]]"
+```
+
+The API server refused the token. The file names one audience,
+`p05-06-kubectl`, and this token's `aud` is `p05-06-other`, so the audience
+check fails. The last line is the API server's own log entry for the refusal,
+and it spells out the mismatch. Kubernetes requires at least one `audiences`
+entry to match `aud` (the authentication page). One identity provider can
+serve many applications, and a token issued to one of them is still refused
+here.
+
+#### 6.6 Bind the group, not the user
+
+The identity provider sends the group `platform-engineers`. The API server
+adds the `oidc:` prefix from the file, so the group is
+`oidc:platform-engineers`, and the RoleBinding names that group as its
+subject. The lab created its namespace with kubectl, and labelled it as in
+6.2, then applied `rbac.yaml`, which it printed with `cat` first. The block
+below puts the namespace and the four objects of `rbac.yaml` together. The
+ConfigMap and the Secret give the checks something to read, and the Secret's
+value is a lab string.
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p05-06-oidc-demo
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab-notes
+  namespace: p05-06-oidc-demo
+data:
+  note: readable by the platform-engineers group
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lab-secret
+  namespace: p05-06-oidc-demo
+stringData:
+  value: lab-only
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: configmap-reader
+  namespace: p05-06-oidc-demo
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: configmap-readers
+  namespace: p05-06-oidc-demo
+subjects:
+  - kind: Group
+    name: "oidc:platform-engineers"
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: configmap-reader
+  apiGroup: rbac.authorization.k8s.io
+```
+
+The Role grants `get` and `list` on configmaps and nothing else, in one
+namespace. The RoleBinding's subject is a Group, with the name as the
+authenticator will produce it, prefix included. Reasoning, not measured: a
+binding to the bare name `platform-engineers` would match no one on this
+cluster, because the authenticator never produces that name.
+
+Step 6h checks the group binding with alice's token, then with bob's.
+
+```bash
+kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" -n "$DEMO_NS" get configmaps -o name
+kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" -n "$DEMO_NS" get secrets
+```
+
+<!-- gate: output -->
+```text
+configmap/kube-root-ca.crt
+configmap/lab-notes
+Error from server (Forbidden): secrets is forbidden: User "oidc:alice" cannot list resource "secrets" in API group "" in the namespace "p05-06-oidc-demo"
+```
+
+Alice's token lists the two configmaps in the namespace: the one the lab made
+and `kube-root-ca.crt`. The request for secrets is forbidden, because the
+Role grants `get` and `list` on configmaps only.
+
+```bash
+BOB_TOKEN=$(curl -sS --cacert "$DEX_CA" -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=password --data-urlencode 'scope=openid profile groups' --data-urlencode "username=$BOB_LOGIN" --data-urlencode "password=$LAB_PASSWORD" "$TOKEN_URL" | jq -r .id_token)
+kubectl --kubeconfig "$OIDC_KC" --token "$BOB_TOKEN" auth whoami
+kubectl --kubeconfig "$OIDC_KC" --token "$BOB_TOKEN" -n "$DEMO_NS" get configmaps -o name
+```
+
+<!-- gate: output -->
+```text
+ATTRIBUTE                                           VALUE
+Username                                            oidc:bob
+Groups                                              [oidc:contractors system:authenticated]
+Extra: authentication.kubernetes.io/credential-id   [JTI=8b6fdef8-2720-47bb-977d-ef5dec3b09f1]
+Error from server (Forbidden): configmaps is forbidden: User "oidc:bob" cannot list resource "configmaps" in API group "" in the namespace "p05-06-oidc-demo"
+```
+
+Bob's token authenticates. The whoami output shows `oidc:bob` in the group
+`oidc:contractors`, and this block keeps the credential ID row that 6.4 left
+out. His request for configmaps is forbidden, because no
+binding names that group. Authentication and authorization are separate
+answers. Bob is known to the cluster and still has no access. RBAC has no
+deny rules, so access comes only from a binding, and the binding names a
+group, not a user.
+
+**Reasoning, not measured.** A new engineer who joins `platform-engineers` in
+the identity provider gets the binding's rights on the next token, with no
+change in the cluster. Leaving the group takes effect when the last token
+that carries it expires. The rule in 6.1 caps token life at 900 seconds, so
+that is the most a removed group can keep working. The lab did not measure
+either case.
+
+#### 6.7 Edit the file, not the API server
+
+Step 6i tightens the cap from 900 seconds to 300, by editing the file while
+the API server runs. The token from step 6e lives 600 seconds, so the new
+cap refuses it.
+
+```bash
+kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
+sed 's/<= 900/<= 300/' auth/authentication-config.yaml > auth/authentication-config.yaml.new
+mv auth/authentication-config.yaml.new auth/authentication-config.yaml
+grep 'claims.exp' auth/authentication-config.yaml
+for i in $(seq 1 60); do kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami >/dev/null 2>&1 || break; sleep 5; done
+kubectl --kubeconfig "$OIDC_KC" --token "$ALICE_TOKEN" auth whoami
+kubectl -n kube-system logs "kube-apiserver-$NODE" | grep 'Unable to authenticate' | grep -v 'not initialized' | tail -1 | sed 's/^.*Unable to authenticate the request" //'
+```
+
+<!-- gate: output -->
+```text
+ATTRIBUTE                                           VALUE
+Username                                            oidc:alice
+Groups                                              [oidc:platform-engineers system:authenticated]
+Extra: authentication.kubernetes.io/credential-id   [JTI=818da5c6-af4a-4f63-b788-cbdb20e04f41]
+      - expression: 'claims.exp - claims.iat <= 300'
+error: You must be logged in to the server (Unauthorized)
+err="[invalid bearer token, oidc: error evaluating claim validation expression: validation expression 'claims.exp - claims.iat <= 300' failed: the ID token lives longer than this cluster allows]"
+```
+
+The first whoami runs before the edit and succeeds. The grep in the same step
+shows the new limit in the file. After the edit, the same token is refused,
+and the log names the rule and the message the file gave it. The script did not
+restart the API server.
+
+Kubernetes reloads the file when it changes (the authentication page). The
+edit should be atomic: write a new file beside the old one, then rename it
+over the old one, so the server never reads half an edit. The script does that
+with `sed` and `mv`. The same page names a metric that records the last
+reload. Its name is long, so it is set apart here:
+
+```text
+apiserver_authentication_config_controller_automatic_reload_last_timestamp_seconds
+```
+
+The lab did not read that metric. The transcript does not time the reload,
+so this section gives no reload time.
+
+#### 6.8 The interactive path, not run
+
+This subsection is cited and not run. A person logs in through a browser,
+and the runner has no browser, so the password grant in 6.2 stands in for
+that step and for nothing else. Kubernetes has no web interface that starts
+a login. The user authenticates to the identity provider first, and kubectl
+then sends the token it gets (the authentication page).
+
+kubelogin is a kubectl plugin that does the browser step. Install it with
+`kubectl krew install oidc-login` or `brew install kubelogin` (its README).
+Its setup page sets up the kubeconfig user with an exec entry. The entry
+below is a fragment. It has no `kind:` line, because it belongs in a
+kubeconfig's `users` list.
+
+```yaml
+# Not run. A kubeconfig user that runs kubelogin for a browser login.
+users:
+  - name: oidc-user
+    user:
+      exec:
+        apiVersion: client.authentication.k8s.io/v1
+        command: kubectl
+        args:
+          - oidc-login
+          - get-token
+          - --oidc-issuer-url=<https issuer URL>
+          - --oidc-client-id=<client ID>
+          - --oidc-extra-scope=groups
+          - --certificate-authority=<path to the issuer CA>
+          - --token-cache-storage=keyring
+        interactiveMode: Never
+```
+
+The flags do the following (kubelogin's usage page).
+`--oidc-extra-scope=groups` asks the issuer for the groups claim, and Dex's
+kubelogin guide sets extra scopes the same way. `--oidc-client-secret` is
+needed when the provider requires a client secret (setup page).
+`--certificate-authority` names the issuer's CA, the one from 6.1.
+`--token-cache-storage=keyring` keeps cached tokens in the operating
+system's keyring. The default is a file cache.
+
+When kubectl runs the plugin, kubelogin starts a local server and opens the
+browser at the issuer's login page. Its default `--listen-address` is
+`127.0.0.1:8000,127.0.0.1:18000`, and it tries the addresses in order (usage
+page). The client must list a redirect URI for the address the plugin gets:
+`http://localhost:8000`, and `http://localhost:18000` for when port 8000 is
+busy. The lab's Dex clients list only the first. The plugin takes the code
+the issuer redirects back, exchanges it for tokens, caches the ID token and
+the refresh token, and returns the ID token to kubectl.
+
+This was not run. The runner has no browser, and the step needs a person at
+one. `kubectl oidc-login setup` prints the setup steps for the same client,
+and the lab did not run that either. The sources are the kubelogin v1.36.5
+README, setup page and usage page, the client-go credential plugin text on
+the Kubernetes authentication page, and Dex's kubelogin guide.
+
+### 7. What the lab did not run
 
 These are cited and labelled not run. None of them is evidence in this
 chapter.
@@ -817,10 +1701,13 @@ chapter.
 - **The flag edits.** Setting `--anonymous-auth=false`, `--profiling=false`,
   `readOnlyPort: 0`, the kubelet's anonymous and authorization settings, and
   `--client-cert-auth=true` on a node that starts without them needs a cluster
-  built with those settings. A fresh kind cluster did not come up during this run. A plain cluster with no patches failed in the same
-  kubeadm wait. The cluster the lab reads already runs the secure side, so the before-and-after kube-bench comparison,
-  the re-attack after hardening, and an open read-only port are not shown
-  here. The settings are cited to the
+  built with those settings. A fresh kind cluster did not come up during
+  this run, and the chapter does not know why. Section 6 later built one with
+  `--authentication-config`, and that cluster came up. A plain cluster with no
+  patches failed in the same kubeadm wait. The cluster the lab reads already
+  runs the secure side, so the before-and-after kube-bench comparison, the
+  re-attack after hardening, and an open read-only port are not shown here.
+  The settings are cited to the
   [kube-apiserver](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/)
   and [kubelet
   configuration](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/)
@@ -834,6 +1721,16 @@ chapter.
   on a host.
 - **Verifying the node's binaries.** The lab checked the workstation's kubectl
   only.
+- **The interactive login.** The browser path through kubelogin, with its
+  kubeconfig `exec` entry, is described in
+  [section 6.8](#68-the-interactive-path-not-run) from the kubelogin v1.36.5
+  documentation, the Kubernetes authentication page and Dex's kubelogin guide.
+  The runner has no browser, so the script used the password grant. Cited, not
+  run.
+- **The reload metric.** The authentication page names a metric that records
+  the last reload of the file, and
+  [section 6.7](#67-edit-the-file-not-the-api-server) gives its name. The lab
+  did not read it, and it did not time the reload. Cited, not run.
 
 ## How it works under the hood
 
@@ -879,6 +1776,19 @@ an issuer, not to a key you hold. The certificate in the `.cert` file names
 the identity that signed, and cosign checks that name against the one you
 pass. Checking the identity is what makes a keyless check meaningful.
 
+**The jwt authenticator.** The same file can take a `jwt` list next to
+`anonymous`. Each entry names an issuer and its CA, the audiences a token may
+carry, CEL rules over its claims, and how its claims map to a user name and
+groups. The API server starts its verifier in the background, so the server
+starts even when the issuer is unreachable. Until the verifier has the
+issuer's keys, tokens are refused with `authenticator not initialized`. The
+verifier polls for the keys every 10 seconds. The server reloads the file
+when it changes, and it takes the ID token, not the access token, as the
+bearer token. Setting any `--oidc-*` flag together with
+`--authentication-config` is an error, and the server exits (the
+authentication page). [05.01](01-authn-authz-rbac.md) cites the shape of the
+`jwt` list and does not run it. Section 6 runs it.
+
 ## Production notes
 
 - A managed control plane has no flags you can set. Read the provider's
@@ -893,6 +1803,18 @@ pass. Checking the identity is what makes a keyless check meaningful.
 - Signed images and provenance are [05.03](03-supply-chain.md) here and
   [15.03](../15-day-to-day-production-ops/03-image-signing-and-provenance.md) in
   production.
+- Replace the password grant with the authorization-code flow and a real
+  connector. Dex's OAuth2 page calls the password grant deprecated and less
+  secure. Section 6.8 describes the browser path.
+- Serve the identity provider over https, with a certificate from a CA that
+  has the CA flag set, and keep it reachable from the API server. Dex's guide
+  says the API server must be able to reach Dex. The browser needs the same
+  address for the login (reasoning).
+- Keep ID tokens short. Dex's token page recommends about 10 minutes, and the
+  CEL rule in section 6.1 is the cap the API server enforces.
+- Prefix and review the group names. The identity provider is now on the trust
+  path, so each group it can issue is a name that RBAC may bind. Reasoning,
+  not measured here.
 
 ## Quick Reference
 
@@ -945,6 +1867,60 @@ rules:
 kube-bench run --benchmark cis-1.12
 ```
 
+Section 6 adds three fragments. The first is a `jwt` list to put next to
+`anonymous` in the file above. The second binds a group. The third is a
+kubeconfig user, and it is not run in this lab (section 6.8).
+
+```yaml
+# Added to the AuthenticationConfiguration above, next to anonymous: one jwt
+# issuer, its CA, a CEL cap of 900 seconds, and prefixed claim mappings
+jwt:
+  - issuer:
+      url: <https issuer URL>
+      audiences:
+        - <client ID>
+      certificateAuthority: |
+        <PEM>
+    claimValidationRules:
+      - expression: 'claims.exp - claims.iat <= 900'
+        message: the ID token lives longer than this cluster allows
+    claimMappings:
+      username:
+        claim: preferred_username
+        prefix: "oidc:"
+      groups:
+        claim: groups
+        prefix: "oidc:"
+```
+
+```yaml
+# RoleBinding subject: a group from the identity provider, with its prefix
+subjects:
+  - kind: Group
+    name: "oidc:platform-engineers"
+    apiGroup: rbac.authorization.k8s.io
+```
+
+```yaml
+# Not run in this lab (section 6.8): a kubeconfig user that runs kubelogin.
+# It is a fragment, so it has no kind line.
+users:
+  - name: oidc-user
+    user:
+      exec:
+        apiVersion: client.authentication.k8s.io/v1
+        command: kubectl
+        args:
+          - oidc-login
+          - get-token
+          - --oidc-issuer-url=<https issuer URL>
+          - --oidc-client-id=<client ID>
+          - --oidc-extra-scope=groups
+          - --certificate-authority=<path to the issuer CA>
+          - --token-cache-storage=keyring
+        interactiveMode: Never
+```
+
 ## Test your understanding
 
 1. **An anonymous request to `/api/v1/pods` returns 403 on this cluster. What
@@ -956,7 +1932,8 @@ kube-bench run --benchmark cis-1.12
    `system:unauthenticated`. The request passes the authenticator as
    `system:anonymous`, so RBAC is the only gate, and RBAC refuses it only
    because no such binding exists. One permissive binding removes the gate,
-   which is why turning off anonymous access in an `AuthenticationConfiguration` is a second, independent control.
+   which is why turning off anonymous access in an
+   `AuthenticationConfiguration` is a second, independent control.
 
    </details>
 
@@ -1010,6 +1987,31 @@ kube-bench run --benchmark cis-1.12
 
    </details>
 
+6. **A token for the right user, with a valid signature, is refused with
+   401. Name two causes that the lab hit, and say how the API server log tells
+   them apart.**
+   <details><summary>Show answer</summary>
+
+   An audience the file does not list. The log says `expected audience` and
+   names the audience it got (step 6g). A CEL rule that fails. The log says
+   `validation expression ... failed` and gives the rule's `message` (step
+   6i). A third cause is a request sent before the verifier has the issuer's
+   keys, which the log reports as `authenticator not initialized`.
+
+   </details>
+
+7. **Bob's token is accepted, and his request for configmaps is forbidden.
+   Where is that decided, and what change would let him read them?**
+   <details><summary>Show answer</summary>
+
+   RBAC decides, after authentication has already named him. The change goes
+   in the identity provider: add bob to `platform-engineers`, so the group
+   binding applies. Do not add a binding for `oidc:bob`. Reasoning, not
+   measured: a token issued before the change keeps its old groups until it
+   expires.
+
+   </details>
+
 ## Further reading
 
 - Kubernetes:
@@ -1046,4 +2048,39 @@ kube-bench run --benchmark cis-1.12
 - kube-bench:
   [aquasecurity/kube-bench](https://github.com/aquasecurity/kube-bench), for
   the benchmark files and the version map used in v0.16.0.
+- Kubernetes: [RBAC
+  authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/),
+  for group subjects and additive rules. The Authenticating page above also
+  gives the `jwt` fields, the CEL claim rules, the reload rule and the
+  client-go credential plugins that section 6 uses.
+- Dex: [Using Kubernetes with Dex](https://dexidp.io/docs/guides/kubernetes/),
+  for what the API server needs from Dex.
+- Dex: [Local connector](https://dexidp.io/docs/connectors/local/), for static
+  users, the bcrypt hash and the password grant.
+- Dex: [OAuth2](https://dexidp.io/docs/configuration/oauth2/), for the grant
+  types and the warning about the password grant.
+- Dex: [config.yaml.dist at
+  v2.46.1](https://github.com/dexidp/dex/blob/v2.46.1/config.yaml.dist), for
+  the config fields that section 6.2 lists.
+- Dex: [Kubelogin
+  guide](https://dexidp.io/docs/guides/kubelogin-activedirectory/), for the
+  extra scopes and the CA option in a kubelogin setup. Not run.
+- kubelogin:
+  [README](https://github.com/int128/kubelogin/blob/master/README.md),
+  [setup](https://github.com/int128/kubelogin/blob/master/docs/setup.md) and
+  [usage](https://github.com/int128/kubelogin/blob/master/docs/usage.md), for
+  the flags and the exec entry (v1.36.5). Not run.
+- Dex: [Tokens](https://dexidp.io/docs/configuration/tokens/), for the
+  short ID token lifetime it recommends and the claims in a token.
+- Dex: [Custom scopes, claims and client
+  features](https://dexidp.io/docs/configuration/custom-scopes-claims-clients/),
+  for the `groups` scope.
+- Dex: [Dockerfile at
+  v2.46.1](https://github.com/dexidp/dex/blob/v2.46.1/Dockerfile), for the
+  `dex:dex` user with UID and GID 1001.
+- Kubernetes source: [`oidc.go` at
+  v1.37.0](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/plugin/pkg/authenticator/token/oidc/oidc.go),
+  for the verifier that starts in the background and polls every 10 seconds.
+- kind: [Configuration](https://kind.sigs.k8s.io/docs/user/configuration/),
+  for `extraMounts`, `kubeadmConfigPatches` and the service subnet.
 
