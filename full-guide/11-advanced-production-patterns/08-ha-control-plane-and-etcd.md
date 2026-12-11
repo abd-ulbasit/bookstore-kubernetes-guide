@@ -66,9 +66,11 @@ ways, and every one is an etcd or quorum misunderstanding:
    tolerates **one** failure. Lose two (a bad two-node drain, an AZ outage with
    2 of 3 etcd in it, a botched rolling upgrade) and etcd stops
    accepting writes: no scheduling, no scaling, no deploys, until you recover
-   quorum. Reads fail too, through the apiserver as well (step 9a): only a
-   stale `--consistency=s` read on a member still answers. Teams discover the
-   failure-tolerance table *during* the outage.
+   quorum. A default read fails too, through the apiserver as well (step 9a).
+   Only a stale `--consistency=s` read on a member answers reliably. A
+   `resourceVersion=0` list from the apiserver's watch cache may answer, but it
+   did not in the recorded run. Teams discover the failure-tolerance table
+   *during* the outage.
 2. **The disk filled and nobody knew the alarm semantics.** etcd's keyspace
    grows; after compaction the file does **not** shrink (it is only
    internally freed) until you **defrag**; the backend hits
@@ -915,8 +917,8 @@ runs it, 1001:1001 in the recorded run, and exits if that is root), a
 read-only root filesystem, all capabilities dropped, `no-new-privileges`, a
 384 MiB memory limit and a limit of 512 processes. No seccomp option is
 passed, so Docker's default profile applies. etcd runs with
-`--unsafe-no-fsync`, which skips the fsync on each write. That is safe only for a cluster you throw away, and this
-one is removed in step 9d.
+`--unsafe-no-fsync`, which skips the fsync on each write. That is safe only for
+a cluster you throw away, and this one is removed in step 9d.
 
 Where it ran: the recorded run did not run on the lab host. The lab host was
 full at each start, so the script ran on a GitHub-hosted runner with 4 vCPU
@@ -930,7 +932,19 @@ millisecond timestamps and reads `/proc/pressure/memory` in step 9c (the
 recorded run used Ubuntu 26.04). Docker must be on the same machine as your
 shell, because the script bind-mounts its certificate and data directories.
 Also kind, kubectl, jq, openssl and python3 with PyYAML. Run it only on a
-machine you own, because it creates containers and a kind cluster.
+machine you own, because it creates containers and a kind cluster. The
+recorded run used kind v0.33.0 and kubectl v1.37.2. The node image is pinned
+by digest, but other kind releases were not tried. From the `full-guide`
+directory, run:
+
+```sh
+bash examples/security-lab/labs/11-08-quorum.sh
+```
+
+The script keeps its temporary directory under `$LAB_WORK` if you set it, and
+under `$TMPDIR` otherwise (`/tmp` if that is unset). That directory is
+bind-mounted into the etcd containers, so it must be on the filesystem of the
+machine that runs the Docker engine.
 
 The `etcdctl` helper: the script defines `etcdctl` as a shell function near
 its top. The function runs `etcdctl` with `docker exec` inside one member
@@ -1365,10 +1379,13 @@ done
 21:46:58.993 + 1388ms put probe/2 ok
 ```
 
-The first attempt was logged at 1093 ms after the kill, with a one-second
-command timeout. The second succeeded at 1388 ms. The loop only sees a success
-at its next poll, and it polls every 200 ms. So 1.39 s is an upper bound on the
-first success, not a measured election time.
+The `+NNNN ms` clock starts when `docker kill` returns, which is about 0.19 s
+after the `killing` line. The first attempt failed at +1093 ms, with a
+one-second command timeout. The second put returned at +1388 ms. Counted from
+the `killing` line, the first success came 1.58 s later (21:46:57.416 to
+21:46:58.993). So about 1.6 s is an upper bound on the time from the kill to
+the first successful write. That figure includes the one-second client timeout
+and the 200 ms sleep, so it is not a measured election time.
 
 The status now shows a new leader and term 3:
 
@@ -1687,9 +1704,10 @@ runtime resync or disconnection, a list with `limit` above 0 and no selector
 is delegated directly to etcd as a safe fallback, so it waits for a quorum.
 Unpaginated or filtered lists get HTTP 429 instead. The recorded run is
 consistent with that, but the run did not check the cache state, so this is
-the likely cause and not a proven one. An earlier run of the same script
-printed both namespace names for this command, so the outcome depends on the
-cache state.
+the likely cause and not a proven one. A run of an older version of the script
+did print two namespace names for this command. That run is not in the
+evidence file, so treat the outcome as depending on a cache state that nothing
+here recorded.
 
 The script starts the two stopped members again and waits eight seconds. The
 write then works, so the quorum is back:
@@ -1722,9 +1740,9 @@ a new cluster ID, so the restored data is not the old cluster. Every member
 restores the same snapshot. Two restore flags matter for Kubernetes, and the
 [recovery page][etcd-recovery] recommends both. `--bump-revision 1000000` adds
 a million revisions to the restored revision, so it moves well ahead of the
-old cluster. `--mark-compacted` marks the history before the restore as
-compacted, so watches and informer caches from before the restore are
-invalidated and clients list again.
+old cluster. `--mark-compacted` marks every revision up to and including
+the bump as compacted, so watches and informer caches from before the restore
+are invalidated and clients list again.
 
 Before the members are removed, the script records the cluster ID, the revision
 and the snapshot's own status:
@@ -1863,7 +1881,11 @@ ok
 
 The restored data is a new cluster, and every write made after the snapshot is
 gone. Here the API server needed no change, because the new members have the
-same names and addresses as the old ones. If a restored cluster has other
+same names and addresses as the old ones. The lab left the API server running
+through the restore only because the cluster is disposable: the restore flags
+made it list again, and there was one API server with unchanged addresses. On
+a real cluster, stop every API server before the restore, as Case B in the
+narrated section 9 and Part 08 ch.02 say. If a restored cluster has other
 addresses, repoint the API servers at it. [Part 08
 ch.02](../08-day-2-operations/02-backup-and-dr.md) covers the backup side.
 
@@ -2387,14 +2409,15 @@ Checklist:
    After stopping 1 of 3, quorum is preserved (2 of 3): writes and reads
    succeed, and the stopped member still shows as `started` in `member list`
    until someone removes it (step 8a). If you stopped the leader, writes fail
-   until a new leader is elected, which took 1.4 s at most in the recorded run
-   (step 8b). After stopping 2 of 3, quorum is lost: `endpoint status` on the
-   survivor shows `etcdserver: no leader`, `put` and the default `get` fail
-   with `context deadline exceeded`, and only `get --consistency=s` answers,
-   with data that may be stale. Through the API server, `kubectl create` and
-   `kubectl get namespace` time out, and `/readyz` shows the etcd checks
-   failing (step 9a). Recovery: start at least one stopped member. If its data
-   directory is intact, the cluster regains quorum without a restore.
+   until a new leader is elected, which took about 1.6 s at most in the
+   recorded run (step 8b). After stopping 2 of 3, quorum is lost: `endpoint
+   status` on the survivor shows `etcdserver: no leader`, `put` and the
+   default `get` fail with `context deadline exceeded`, and only `get
+   --consistency=s` answers, with data that may be stale. Through the API
+   server, `kubectl create` and `kubectl get namespace` time out, and
+   `/readyz` shows the etcd checks failing (step 9a). Recovery: start at least
+   one stopped member. If its data directory is intact, the cluster regains
+   quorum without a restore.
 
    </details>
 
@@ -2439,9 +2462,9 @@ Checklist:
    the member's own data without asking the quorum, so it works and may be
    stale. `kubectl get namespace` goes through the API server, which reads
    etcd with a quorum read, and it failed with `etcdserver: request timed
-   out`. The list with `resourceVersion=0` timed out here too (step 9a)
-   because `limit=500` lets the API server delegate it to etcd once its
-   watch cache is disconnected, so do not count on it. The API concepts
+   out`. The list with `resourceVersion=0` timed out here too (step 9a),
+   most likely because `limit=500` lets the API server delegate it to etcd
+   once its watch cache is disconnected, so do not count on it. The API concepts
    page describes this under "Request rejection during cache
    initialization".
 
@@ -2452,9 +2475,10 @@ Checklist:
    <details><summary>Show answer</summary>
 
    `--bump-revision` moves the restored revision well past the old cluster's,
-   and `--mark-compacted` marks the earlier history as compacted, so watches
-   and informer caches from before the restore are invalidated and clients
-   list again instead of trusting stale state. The cluster ID tells you
+   and `--mark-compacted` marks every revision up to and including the bump as
+   compacted, so watches and informer caches from before the restore are
+   invalidated and clients list again instead of trusting stale state. The
+   cluster ID tells you
    whether you are looking at the old cluster or a restored one: a restore
    writes a new ID, so a member restored from a snapshot is a new logical
    cluster and cannot rejoin the old one. In the run it changed from
