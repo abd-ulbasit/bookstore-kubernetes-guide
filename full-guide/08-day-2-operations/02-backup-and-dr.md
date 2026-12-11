@@ -252,10 +252,10 @@ kubectl exec -n bookstore postgres-0 -- psql -U bookstore -d bookstore -c \
 > re-`kind load` the four images, re-run the chain above, then re-install Velero (step
 > 2), since a fresh cluster has none of it.
 
-### 1. Layer 1: the etcd snapshot (conceptual on kind; runnable on kubeadm)
+### 1. Layer 1: the etcd snapshot (runnable on kind, which is built by kubeadm)
 
-On a **self-managed kubeadm** control-plane node, etcd runs as a static Pod and
-its client certs are on disk. The snapshot is one command:
+On a **kubeadm-built** control-plane node (a kind node is one), etcd runs as a
+static Pod and its client certs are on disk. The snapshot is one command:
 
 ```sh
 # ON the control-plane node (etcdctl talks to the local etcd over mTLS):
@@ -284,16 +284,19 @@ stores them. Unless the API server encrypts Secrets at rest, those values are
 plain. Store snapshots like the Secrets they contain; see
 [Backup security](#backup-security).
 
-> **Why this is narrated, not run on kind.** kind runs etcd inside the
-> control-plane *container*; you do not have a kubeadm node with
-> `/etc/kubernetes/pki/etcd/` and a static-Pod manifest to move. The sequence
-> above is the real one on a self-managed cluster and is shown so the order
-> (stop apiserver+etcd → restore → repoint data-dir) is concrete. **On managed
-> EKS/GKE/AKS you cannot do *any* of this**: etcd is the provider's, there is
-> no etcd endpoint or cert for you, and the provider snapshots/restores it
-> behind their SLA. For the Bookstore the practical Layer-1 recovery is **not**
-> etcd at all, it is Git (step 4 / Scenario 3): GitOps makes the etcd snapshot
-> *optional* for a declaratively-managed app.
+> **Where the restore runs.** A kind node is built by kubeadm, so it has the
+> same static-Pod manifests in `/etc/kubernetes/manifests` and the same etcd
+> certificates in `/etc/kubernetes/pki/etcd/` as a kubeadm node. The restore
+> sequence above therefore runs on kind: Part 19 ch.06
+> <!-- link-later: 19.06 -->. The member and quorum steps, including a full
+> restore from one snapshot, also run on etcd containers in [Part 11
+> ch.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md),
+> steps 8c and 9b. This chapter's own transcript did not run step 1. **On
+> managed EKS/GKE/AKS you cannot do *any* of this**: etcd is the provider's,
+> there is no etcd endpoint or cert for you, and the provider snapshots/restores
+> it behind their SLA. For the Bookstore the practical Layer-1 recovery is
+> **not** etcd at all, it is Git (step 4 / Scenario 3): GitOps makes the etcd
+> snapshot *optional* for a declaratively-managed app.
 
 ### 2. Install Velero (Helm, pinned, with security values)
 
