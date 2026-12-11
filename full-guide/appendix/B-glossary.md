@@ -2,8 +2,8 @@
 
 > **Seeded with the original guide; expanded as new Parts shipped.** Every
 > significant term and acronym introduced across the guide (currently
-> **Parts 00–15 and 18, 142 chapters**) appears here, with a precise 1–3 sentence
-> definition and a link to the chapter that defines or most-covers it.
+> **Parts 00–15 and 18, 142 chapters**) appears here, with a precise 1–3
+> sentence definition and a link to the chapter that defines or most-covers it.
 > Definitions are deliberately brief; the linked chapter has the full
 > treatment and the "why".
 
@@ -618,7 +618,7 @@ your browser's find for a specific term; **bold** is the headword.
 | **Capacity review cadence (bi-weekly Friday)** | The fixed bi-weekly slot for capacity decisions: nodepool sizes, Karpenter `disruption.budgets`, HPA min/max, PDBs, request-vs-limit drift; the forum where "we should bump the system NodePool" stops being a Slack message and becomes a tracked change. | [15-day-to-day-production-ops/11-day-to-day-production-ops.md](../15-day-to-day-production-ops/11-day-to-day-production-ops.md) |
 | **90-day production-ownership runbook** | The Part 15 capstone artefact: a structured 90-day plan for a team taking over a production Bookstore Platform v2 — weeks 1–4 (orient + on-call shadowing + the lifecycle), weeks 5–8 (own the change discipline: CI/CD + signing + rollback + flags + hotfix), weeks 9–12 (own production: incidents + cadence + the 90-day check-in), with explicit checkpoints + deliverables + readiness scorecard. | [15-day-to-day-production-ops/12-capstone-first-90-days.md](../15-day-to-day-production-ops/12-capstone-first-90-days.md) |
 
-## Part 18 — DevSecOps in Practice terms
+## Part 18: DevSecOps in practice terms
 
 | Term | Definition | Covered in |
 |---|---|---|

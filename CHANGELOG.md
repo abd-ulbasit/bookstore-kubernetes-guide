@@ -68,7 +68,37 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   through `env:`, and uploads the transcript as the artifact `lab-<script>`.
   The three named lab jobs behave as before when `script` is empty.
 
+- Nineteen chapters, each written after its lab ran (PRs 45 to 51, 53 to 61,
+  63, 65 and 66). Part 18 is complete at twelve chapters: threat modelling,
+  the lifecycle and operating model, maturity and metrics, vulnerability
+  management, dependency attacks, application security, API security and DAST,
+  the pipeline as a target, runners and repository governance, secrets
+  practice, posture and compliance as code, and detection engineering. The
+  other seven sit in existing Parts: 06.07 SLOs and error budgets, 10.07 IaC
+  scanning and cloud IAM guardrails, 10.08 self-managed and bare metal, 11.11
+  secret delivery patterns, 11.12 PKI and workload identity, 12.09 securing LLM
+  serving and the model supply chain, and 12.10 securing agents and MCP
+  servers. The guide now has 142 chapters in 17 Parts that hold chapters, 130
+  of them in Parts 00 to 15.
+- Part 18 integration. The static and registry gates read Part 18 (see
+  Changed), the Part 18 index links all twelve chapters, the guide's table of
+  contents lists them and the four chapters in Parts 10 to 12 that it had
+  missed, Appendix B has 29 Part 18 terms, and Appendix D has a Part 18
+  section with each chapter's primary sources.
+
 ### Changed
+- The static gate and the registry gate no longer skip Part 18. Both skips
+  dated from the first gate commit, when the planned Part 18 was another
+  subject. `extract_blocks.py` and `registry_gate.py` read the Part,
+  `18-devsecops-practice/` is on `.github/security-gates-enforced.txt`, and the
+  tests that asserted the skip now assert the Part is read. Run over the whole
+  guide, the static gate judged 786 of 786 blocks in scope with 0 failures, and
+  the registry gate passed.
+- 00.08 and the Bookstore threat model said the insecure-on-purpose marker is
+  for Part 05 only. They now say Part 05 and Part 18, as the gate does.
+- Counts: the README and the about page say 17 Parts and 142 chapters, 15.12
+  and the Part 17 outline say what is true of Parts 00 to 15 (130 chapters, and
+  100,290 words in Part 12's ten).
 - Part 10's GKE steps ran on a live GKE 1.37.1-gke.1552000 cluster on
   2026-11-04. What ran is labelled in each chapter, and the claims the run
   disproved are corrected: Secret reads leave no audit entry by default
@@ -284,6 +314,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- CI (PR 52): Go 1.26.12, patched `golang.org/x/net` and compress modules, and
+  gitleaks scoped to `HEAD`, so a false positive on another open branch no
+  longer fails every pull request.
 - The GKE lab budget counts spend before credits; it measured spend after
   credits, so on a promotional credit it never alerted. Its filter uses the
   project number, which removes a diff on every plan.
