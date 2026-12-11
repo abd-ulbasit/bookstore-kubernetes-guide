@@ -85,7 +85,7 @@ This chapter is the capstone of Part 11: the **paved road** assembled from
 parts the guide already shipped: Crossplane to expose infra/environments as
 a custom Kubernetes API, the guardrail stack as what those APIs *produce*,
 Backstage as the developer-facing catalog/scaffolder, GitOps as the delivery
-spine: with the honest counterweight that *most teams should buy or stay
+spine, with the honest counterweight that *most teams should buy or stay
 simple, and a platform nobody asked for is waste*. The reference is *Production
 Kubernetes* ch.11 (Building Platform Services) & ch.16 (Platform Abstractions),
 *Kubernetes Patterns* ch.27–28 (Controller/Operator), and the Crossplane /
@@ -210,7 +210,7 @@ and this chapter does not narrow it.
 
 ## Diagrams
 
-### Diagram A: the paved road: developer → Backstage template → Git → GitOps/Crossplane → guarded cluster (Mermaid)
+### Diagram A: the paved road, developer → Backstage template → Git → GitOps/Crossplane → guarded cluster (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -250,7 +250,7 @@ flowchart TB
     xp -.-> note
 ```
 
-### Diagram B: platform capability stack: guardrails ↔ self-service, mapped to the Part that built each (ASCII)
+### Diagram B: platform capability stack, guardrails ↔ self-service, mapped to the Part that built each (ASCII)
 
 ```
  THE PAVED ROAD = the guide's stack, PRODUCTISED (nothing new — assembled) ──
@@ -887,7 +887,7 @@ kind delete cluster --name bookstore        # also removes everything above
   *identical* loop semantics as [ch.02](02-operator-development.md)/[Part 00
   ch.06](../00-foundations/06-declarative-api-model.md), which is why a deleted
   child is healed back).
-- **XR vs Claim: and why v2 changes the term.** In Crossplane **v1**, an XRD
+- **XR vs Claim, and why v2 changes the term.** In Crossplane **v1**, an XRD
   defaulted to *cluster-scoped* (`scope: LegacyCluster`) and you defined
   **`claimNames`**: a developer created a *namespaced* **Claim** which Crossplane
   bound to a cluster-scoped **Composite Resource (XR)**: Claim = the
@@ -950,7 +950,7 @@ kind delete cluster --name bookstore        # also removes everything above
 ## Production notes
 
 > **In production: the golden path must make guardrails the *construction*, not
-> a gate; and keep a policy backstop.** The whole value is that a self-service
+> a gate, and keep a policy backstop.** The whole value is that a self-service
 > request can *only* yield the hardened/bounded/isolated stack ([Part 05](../05-security/02-pod-security.md)/[Part
 > 01 ch.03](../01-core-workloads/03-resources-and-qos.md)/[Part 02
 > ch.06](../02-networking/06-network-policies.md)/[Part 08

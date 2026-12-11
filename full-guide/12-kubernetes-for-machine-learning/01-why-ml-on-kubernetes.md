@@ -28,7 +28,7 @@ a cluster you own.
 The earlier Parts of this guide made the Bookstore a **stateless-ish web
 system**: Deployments that scale on CPU, a StatefulSet for Postgres, Jobs for
 migrations, all hardened to PSA `restricted`, delivered by GitOps. That is the
-overwhelmingly common Kubernetes workload; and it is *not* what a machine
+overwhelmingly common Kubernetes workload, and it is *not* what a machine
 learning system looks like.
 
 An ML system has a different center of gravity. Its expensive, long-running
@@ -37,8 +37,8 @@ scheduler must treat as a *scarce, countable, non-overcommittable* device, not
 the elastic CPU/memory the guide has used everywhere. Its serving path looks
 like a Deployment but with a multi-gigabyte model artifact, a warm-up cost, and
 autoscaling driven by a queue or token rate rather than CPU. Between them sits a
-**pipeline**: data prep → train → evaluate → register → deploy → monitor →
-*retrain*, that is itself a graph of Jobs with data dependencies. And the
+**pipeline** (data prep → train → evaluate → register → deploy → monitor →
+*retrain*) that is itself a graph of Jobs with data dependencies. And the
 people running it want exactly what platform teams always want: to not buy and
 babysit a second, bespoke "ML cluster" when they already operate Kubernetes.
 
@@ -453,16 +453,16 @@ adds its own tree.
   by Job `…`, from dataset snapshot `…`, with config `…`", you cannot debug a
   regression or satisfy an audit. Kubernetes gives you the mechanisms
   (immutable images, content-addressed artifacts, labels/annotations, a Job's
-  recorded spec); MLOps is the discipline of *using* them: which is why the
+  recorded spec); MLOps is the discipline of *using* them, which is why the
   loop diagram has explicit **register** and **monitor** nodes and why the
   Bookstore thread pins its (generated) dataset.
 - **The cost profile inverts.** A stateless API's cost is roughly proportional
   to traffic and bin-packs well. ML cost is dominated by **accelerator idle
   time**: a GPU node left holding a finished or stalled job burns money doing
-  nothing, and GPUs do not bin-pack like CPU. So the levers Part 06 taught:
-  requests/limits accuracy, autoscaling, capacity/cost
-  ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md),
-  [ch.06](../06-production-readiness/06-capacity-and-cost.md)), get a sharper
+  nothing, and GPUs do not bin-pack like CPU. So the levers Part 06 taught
+  (requests/limits accuracy, autoscaling, capacity/cost;
+  [Part 06 ch.04](../06-production-readiness/04-autoscaling.md),
+  [ch.06](../06-production-readiness/06-capacity-and-cost.md)) get a sharper
   edge here: GPU **utilisation** (DCGM → Prometheus, ch.02), **quota +
   fair-sharing** so idle GPUs are reclaimable (ch.03), **scale-to-zero** serving
   and node autoscaling for spiky inference. "Make the GPU busy or give it back"

@@ -43,8 +43,8 @@ These four are not "applications you might install on the cluster";
 they are part of what makes the cluster a usable Kubernetes cluster
 at all. Their lifecycle is structurally different from everything
 else in the platform, and AWS exposes that difference via the
-**EKS-managed addon** API. The other dozen controllers in the tree,
-Karpenter, the LB Controller, Velero, Argo CD, Cilium, are not
+**EKS-managed addon** API. The other dozen controllers in the tree
+(Karpenter, the LB Controller, Velero, Argo CD, Cilium) are not
 EKS-managed addons; they're plain Helm releases. The line between the
 two paradigms is what this chapter is about.
 

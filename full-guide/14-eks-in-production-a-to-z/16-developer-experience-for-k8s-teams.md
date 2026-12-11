@@ -87,7 +87,7 @@ The three pattern families that solve this:
 [Part 13 ch.11](../13-grand-capstone-bookstore-platform/11-backstage-developer-portal-idp.md)
 shipped Backstage as the IDP (Internal Developer Portal); the
 scaffolder template creates a new service end-to-end. **This
-chapter is what happens *after* a developer has a service**: 
+chapter is what happens *after* a developer has a service**:
 how do they iterate on it fast?
 
 > **In production:** Inner-loop tooling is **opt-in per developer,

@@ -418,8 +418,8 @@ digest of tag 0.5.0, and the tag stays in a comment.
 **Token-bucket vs leaky-bucket.** Envoy's local rate limiter is a
 **token bucket**: a bucket holds N tokens; each request consumes one;
 the bucket refills `tokens_per_fill` every `fill_interval`. When the
-bucket is empty, requests get 429 + `Retry-After`. The alternative:
-**leaky bucket**: accumulates incoming requests and drains them at a
+bucket is empty, requests get 429 + `Retry-After`. The alternative,
+**leaky bucket**, accumulates incoming requests and drains them at a
 fixed rate. Production picks token-bucket for the edge because the
 operator-visible cost ("X req / Y seconds / tenant") is familiar.
 

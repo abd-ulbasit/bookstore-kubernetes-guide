@@ -23,8 +23,8 @@
 ## Why this exists
 
 [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)
-built the reliability machinery: PodDisruptionBudgets, replicas + spread,
-graceful shutdown, an SLO + error budget, and ended on the precise sentence
+built the reliability machinery (PodDisruptionBudgets, replicas + spread,
+graceful shutdown, an SLO + error budget) and ended on the precise sentence
 this chapter cashes: *"budget healthy → you have room for aggressive delivery
 and **chaos testing of the disruption path**."* It also said an **untested PDB
 is a latent incident**. Every resilience control in this guide, the catalog
@@ -62,7 +62,7 @@ and the Google SRE Workbook.
 **Chaos engineering is the scientific method applied to resilience: form a
 hypothesis about steady state, inject the smallest fault that could disprove
 it, observe against your SLO, and either learn (you found a weakness) or gain
-confidence (it held): then make it routine.**
+confidence (it held), then make it routine.**
 
 - **Steady-state hypothesis, not "what breaks?".** You don't inject a fault to
   see what happens; you inject it to test a *specific prediction* ("the
@@ -81,8 +81,8 @@ confidence (it held): then make it routine.**
   container-kill), **NetworkChaos** (delay / loss / partition / corrupt),
   **IOChaos** (fault / delay on filesystem), **StressChaos** (CPU / memory),
   **TimeChaos** (clock skew), **DNSChaos** (resolution failure). A
-  `selector` (namespace + label) picks the targets: *must match the real
-  workload labels*; and `mode` + `duration` bound the scope and time.
+  `selector` (namespace + label) picks the targets (*must match the real
+  workload labels*), and `mode` + `duration` bound the scope and time.
 - **Observe against the SLO, not vibes.** The experiment's verdict is the
   Bookstore's existing telemetry: did `CatalogHighErrorRate` stay quiet, did
   p95 stay under threshold, did the PDB keep ≥2 catalog Pods Ready? The SLO is
@@ -722,7 +722,7 @@ kind delete cluster --name bookstore
 > Mesh/Litmus are cloud-agnostic, but the highest-value experiments are often
 > cloud-level: **AZ failure, node-group/instance termination
 > (spot reclaim: [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)),
-> managed-DB failover, LB/ingress disruption**: exercised with the provider's
+> managed-DB failover, LB/ingress disruption**, exercised with the provider's
 > fault tooling (**AWS FIS**, GCP fault injection, **Azure Chaos Studio**)
 > alongside in-cluster chaos. Test the controls you don't own (managed node
 > upgrades respecting PDBs: [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md);

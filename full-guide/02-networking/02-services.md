@@ -21,7 +21,7 @@ network. But Pod IPs are **ephemeral**: a rollout
 replaces every `catalog` Pod with new ones on new IPs; the HPA
 ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md)) adds and removes
 them; a crash reschedules one elsewhere. If `storefront` hardcoded a `catalog`
-Pod IP it would break on the next deploy; and there are *several* catalog
+Pod IP it would break on the next deploy, and there are *several* catalog
 Pods; which one?
 
 A **Service** is the answer to both problems at once: a **stable virtual IP and
@@ -654,7 +654,7 @@ records the choice → reply is un-DNATed transparently. No extra hop.
   [Part 00 ch.03](../00-foundations/03-architecture-overview.md)) targeting the
   NodePort. On bare `kind` there is no cloud LB so it stays `<pending>` (use
   `port-forward`/NodePort, or MetalLB): a key local-vs-cloud difference.
-- **ExternalName**, **no selector, no proxy, no VIP**: DNS returns a **CNAME**
+- **ExternalName** (**no selector, no proxy, no VIP**): DNS returns a **CNAME**
   to an external host. Used to give an out-of-cluster dependency (e.g. a
   managed RDS) a stable in-cluster name.
 - **`spec.externalIPs`**: not a type. Any type can carry a list of IPs that
@@ -840,7 +840,7 @@ Checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.11: "Exposing Pods with Services"**:
+- **Lukša, _Kubernetes in Action_ 2e, ch.11: "Exposing Pods with Services"**
   (Service types, endpoints, kube-proxy, headless, sessionAffinity).
 - **Rosso et al., _Production Kubernetes_, ch.6: "Service Routing"**:
   kube-proxy dataplanes and routing at production scale; **Ibryam & Huß,

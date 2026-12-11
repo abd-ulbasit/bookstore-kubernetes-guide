@@ -39,8 +39,8 @@ ch.02](../05-security/02-pod-security.md) leaned on **Pod Security Admission**.
 Both are *admission controllers*; they intercept a request at the API server
 *before* it reaches etcd and either mutate it or say no. The guide used them as
 black boxes ("write a policy, it gets enforced"). This chapter opens the box:
-**Kyverno, Gatekeeper, and PSA are all consumers of one extension point: the
-admission webhook; and sometimes you need to build that primitive yourself.**
+**Kyverno, Gatekeeper, and PSA are all consumers of one extension point, the
+admission webhook, and sometimes you need to build that primitive yourself.**
 
 You reach for a hand-written webhook (or its in-tree successors,
 ValidatingAdmissionPolicy and, since v1.36, MutatingAdmissionPolicy) when:
@@ -68,7 +68,7 @@ ch.07](../05-security/07-admission-control-and-policy-as-code.md), not a
 contradiction of it: Kyverno
 *registers a `ValidatingWebhookConfiguration` for itself* and runs its policy
 engine behind it. Most teams should use Kyverno/Gatekeeper/VAP and never write
-this code. You learn it so the policy layer is no longer magic; and so you can
+this code. You learn it so the policy layer is no longer magic, and so you can
 build the cases it can't. The reference is *Production Kubernetes* ch.8
 (Admission Control) and *Kubernetes Patterns* (Access Control / Secure
 Configuration).
@@ -91,7 +91,7 @@ may only judge.**
   validation, and a validating webhook always sees the final, mutated,
   schema-checked object.
 - **The contract is `AdmissionReview` in, `AdmissionReview` out.** Allow:
-  `{allowed: true}`. Deny: `{allowed: false, status: {message: "..."}}`, that
+  `{allowed: true}`. Deny: `{allowed: false, status: {message: "..."}}`; that
   message is what the user sees. Mutate: `{allowed: true, patch: <base64
   JSONPatch>, patchType: JSONPatch}`. controller-runtime's generic
   `admission.Defaulter[T]`/`admission.Validator[T]` hide the wire format: you
@@ -178,7 +178,7 @@ sequenceDiagram
     end
 ```
 
-### Diagram B: webhook vs ValidatingAdmissionPolicy: which to use (ASCII)
+### Diagram B, webhook vs ValidatingAdmissionPolicy: which to use (ASCII)
 
 ```
  ADMISSION ENFORCEMENT — pick the lowest-power tool that fits ──────────────
@@ -389,7 +389,7 @@ with no operator behind it.
 + the Certificate) into the operator's **own** namespace
 `bookstore-operator-system` (the manager Pod is itself fully
 restricted-compliant: `runAsNonRoot`, UID 65532, `drop: ["ALL"]`, seccomp
-`RuntimeDefault`, read-only root FS; the same hardening it imposes on others;
+`RuntimeDefault`, read-only root FS, the same hardening it imposes on others;
 [ch.02](02-operator-development.md) covers the operator side in depth):
 
 ```sh
@@ -935,7 +935,7 @@ kind delete cluster --name bookstore
   webhook over TLS whose server cert verifies against the
   `clientConfig.caBundle` in the configuration. cert-manager issues the serving
   cert *and* (via `inject-ca-from`) writes the CA into the configs and rotates
-  both before expiry. An expired/missing `caBundle` makes every call fail:
+  both before expiry. An expired/missing `caBundle` makes every call fail,
   which, for a `failurePolicy: Fail` webhook, is a cluster-wide write outage
   for the matched resources. This is the operational reason the chapter
   mandates cert-manager (or a *disciplined* manual rotation).
@@ -961,7 +961,7 @@ kind delete cluster --name bookstore
   `ValidatingWebhookConfiguration` (Kyverno also a mutating one) pointing at
   their own controller, which evaluates your YAML/Rego per request. They add
   policy-as-data, reporting, and fleet management *on top of* the exact
-  primitive this chapter builds; and increasingly delegate the simple cases to
+  primitive this chapter builds, and increasingly delegate the simple cases to
   VAP. Knowing the primitive is what lets you reason about *their* failure
   modes (their webhook's `failurePolicy`, their selectors, their own
   namespace's exclusion); the same footguns, one layer down.

@@ -645,7 +645,7 @@ Checklist:
 ## Further reading
 
 - **Lukša, _Kubernetes in Action_ 2e, ch.11: "Exposing Pods with Services"**:
-  (the DNS records for Services/headless Services and how discovery works).
+  the DNS records for Services/headless Services and how discovery works.
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.13: _Service Discovery_**:
   DNS- vs. API-based discovery and when each applies.
 - Official: <https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/>

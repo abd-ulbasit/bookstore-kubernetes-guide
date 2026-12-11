@@ -475,7 +475,7 @@ staging on Vault path `staging/`, prod on `prod/`. The catalog code on
 staging references a new key (`STRIPE_WEBHOOK_SECRET`); a developer
 adds it to the `staging/` Vault path and the staging ExternalSecret
 template, deploys, tests, succeeds. The PR promoting the image to prod
-**does not** add the same key in the `prod/` Vault path: because the
+**does not** add the same key in the `prod/` Vault path, because the
 `prod/` ExternalSecret patch is "the same shape", the team forgets.
 Prod deploys, catalog crashloops because `STRIPE_WEBHOOK_SECRET` is
 empty. The fix: any change that adds a key to a tenant ExternalSecret
@@ -501,7 +501,7 @@ cleanly: the PR is the policy gate, the Rollout is the runtime gate.
 > CRD) goes to `base/` so every overlay gets it on the same PR. Adding
 > a per-env *parameter* (a tunable, a connection string) goes to a
 > per-env patch in a category the platform's PR template explicitly
-> allows. Adding a per-env *feature*, staging has X, prod doesn't, 
+> allows. Adding a per-env *feature* (staging has X, prod doesn't)
 > is the moment to stop and ask whether you are about to break the
 > parity invariant.
 

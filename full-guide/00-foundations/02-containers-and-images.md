@@ -15,9 +15,9 @@
 Kubernetes runs **containers**. Every Pod is one or more containers; every
 deploy ships **images**. If "container" and "image" are fuzzy, everything above
 them (Pods, probes, registries, image pull policy, supply-chain security) is
-fuzzy too. The errors you will hit most as a beginner: `ImagePullBackOff`,
+fuzzy too. The errors you will hit most as a beginner (`ImagePullBackOff`,
 `CrashLoopBackOff`, "works locally, fails in the cluster", a 900 MB image that
-takes forever to pull, "why is it running as root?", are *all* container/image
+takes forever to pull, "why is it running as root?") are *all* container/image
 problems, not Kubernetes problems. This chapter makes the foundation concrete so
 the rest of the guide stands on rock.
 
@@ -149,7 +149,7 @@ single blob; it is:
 **Layers.** Each build instruction that changes the filesystem produces a
 layer: a *diff* over the layer below. At run time the layers are stacked
 read-only via an overlay filesystem, plus a thin writable layer on top for that
-container instance (discarded when the container is removed, this is why
+container instance (discarded when the container is removed; this is why
 in-container writes are ephemeral and why state must go to
 [volumes](../03-config-and-storage/03-volumes.md)).
 
@@ -314,7 +314,7 @@ What each line does and *why it is written this way*:
   ([01.01](../01-core-workloads/01-pods.md#baseline)).
 - **`EXPOSE 8080`**: documents the listening port (metadata; does not publish
   anything by itself). Matches the app's default `PORT`.
-- **`ENTRYPOINT ["/catalog"]`**: exec form: PID 1 in the container *is* the Go
+- **`ENTRYPOINT ["/catalog"]`**: exec form; PID 1 in the container *is* the Go
   binary directly (no shell wrapper), so it receives `SIGTERM` and runs its
   graceful-shutdown path, which is exactly what Kubernetes needs for clean
   rollouts and Pod termination ([health & lifecycle](../01-core-workloads/02-health-and-lifecycle.md)).

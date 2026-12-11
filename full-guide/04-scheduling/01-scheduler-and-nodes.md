@@ -20,13 +20,13 @@ scheduler "filters then scores, then writes a Binding". That two-line summary is
 enough to *understand* the architecture; it is not enough to *operate* it. The
 moment you run more than one node, or set resource
 [requests](../01-core-workloads/03-resources-and-qos.md), or use storage with
-`WaitForFirstConsumer`, you start seeing Pods stuck in `Pending`: and the only
+`WaitForFirstConsumer`, you start seeing Pods stuck in `Pending`, and the only
 way to fix that is to know **exactly** what the scheduler does, in what order,
 and where it records *why* it could not place a Pod.
 
-This chapter opens the scheduler. Every later scheduling control:
+This chapter opens the scheduler. Every later scheduling control,
 [affinity, taints, topology spread](02-affinity-taints-topology.md),
-[priority and preemption](03-priority-and-preemption.md): is a *plugin at a
+[priority and preemption](03-priority-and-preemption.md), is a *plugin at a
 specific extension point* in the pipeline described here, so this is the
 foundation those two chapters build on. It is also the single most useful
 debugging skill in Kubernetes: "why is this Pod Pending?" is answered entirely
@@ -376,7 +376,7 @@ This is the key distinction this chapter teaches: **`Insufficient cpu/memory` /
 `didn't match node selector` / `had taint` = a Filter (scheduling-cycle)
 failure**; **`waiting for first consumer` / `unbound PersistentVolumeClaim` /
 `node affinity conflict` = a binding-cycle (volume) failure**. Same `Pending`
-phase, different half of the pipeline: and `describe pod` Events tell you
+phase, different half of the pipeline, and `describe pod` Events tell you
 which every time.
 
 ### 5. `nodeName` skips the scheduler's taint check
@@ -717,11 +717,11 @@ kubectl taint nodes bookstore-worker2 dedicated=database:NoSchedule-
   **NodeAffinity**, **NodeName**, **NodeUnschedulable**, **TaintToleration**,
   **PodTopologySpread**, **VolumeBinding**, **VolumeZone**,
   **NodeVolumeLimits**, **NodePorts**, **InterPodAffinity**. Default Score
-  plugins include **NodeResourcesFit**: whose **default scoring strategy is
+  plugins include **NodeResourcesFit**, whose **default scoring strategy is
   `LeastAllocated`** (prefer the node with the *most* remaining capacity, which
   **spreads** load across nodes); the alternatives `MostAllocated` (bin-pack
   onto the fullest node, e.g. to scale down / save cost) and
-  `RequestedToCapacityRatio` are opt-in via the plugin's config:
+  `RequestedToCapacityRatio` are opt-in via the plugin's config,
   **ImageLocality** (prefer nodes that already have the image: fewer pulls),
   **InterPodAffinity**,
   **TaintToleration**, **PodTopologySpread**, **NodeAffinity**. Score plugins
@@ -868,7 +868,7 @@ Checklist:
 1. **Walk through the difference between the scheduling cycle and the binding cycle. Why does Kubernetes deliberately separate them, and what would go wrong if they were merged into one synchronous step?**
    <details><summary>Show answer</summary>
 
-   Scheduling cycle (PreFilter→…→Reserve→Permit) is synchronous, one Pod at a time: so resource accounting is consistent (no two Pods racing onto the same last slot). Binding cycle (PreBind→Bind→PostBind) is async because PreBind can be slow (cloud volume attach, image pre-pull). Merging them would mean a single 30-second volume attach stalls scheduling of every other Pod cluster-wide. `Reserve` exists precisely to hold the seat during the async bind (see §Mental model and §How it works, scheduling vs. binding cycle).
+   Scheduling cycle (PreFilter→…→Reserve→Permit) is synchronous, one Pod at a time, so resource accounting is consistent (no two Pods racing onto the same last slot). Binding cycle (PreBind→Bind→PostBind) is async because PreBind can be slow (cloud volume attach, image pre-pull). Merging them would mean a single 30-second volume attach stalls scheduling of every other Pod cluster-wide. `Reserve` exists precisely to hold the seat during the async bind (see §Mental model and §How it works, scheduling vs. binding cycle).
 
    </details>
 

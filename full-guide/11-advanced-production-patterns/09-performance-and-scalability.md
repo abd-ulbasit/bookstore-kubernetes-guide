@@ -75,7 +75,7 @@ Scalability fails in production in specific, measurable ways:
 4. **"It's fine" measured wrong.** Capacity is judged by an *average* over a
    quiet window, or a single ad-hoc run, so a p99 cliff and a regression
    between releases are both invisible. Performance is **percentiles at steady
-   state, control vs treatment**; or it is anecdote.
+   state, control vs treatment**, or it is anecdote.
 
 This chapter makes control-plane performance *legible*: the request path's
 latency contributors, the apiserver/etcd/kubelet/scheduler knobs that move
@@ -162,7 +162,7 @@ state: never averages, never one run.**
   A single number from one ad-hoc run is an anecdote, not a measurement.
 
 The trap to keep in view: **most "Kubernetes doesn't scale" is a workload doing
-something quadratic to the control plane: not a Kubernetes limit.** The
+something quadratic to the control plane, not a Kubernetes limit.** The
 fix is almost never "tune the apiserver harder"; it is *remove the work*
 (paginate, watch instead of poll-LIST, scope LISTs to a namespace, bound the
 controller [ch.03](03-api-priority-and-fairness.md)) and *protect the floor*
@@ -744,7 +744,7 @@ kind delete cluster --name bookstore
   classified and possibly **queued by APF** ([ch.03](03-api-priority-and-fairness.md):
   `apiserver_flowcontrol_request_wait_duration_seconds` is *that* wait), then
   authn/authz, then **admission** (each webhook on the path is a synchronous
-  network call added to the request, [ch.01](01-admission-webhooks.md)'s
+  network call added to the request: [ch.01](01-admission-webhooks.md)'s
   `timeoutSeconds` is a per-request latency tax), then **serialization** (large
   objects/big LISTs cost CPU + a large allocation here), then either the
   **watch cache** (RAM, fast) or **etcd**. `apiserver_request_duration_

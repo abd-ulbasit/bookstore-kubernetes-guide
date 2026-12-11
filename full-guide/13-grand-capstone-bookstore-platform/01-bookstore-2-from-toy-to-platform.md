@@ -520,9 +520,9 @@ Phase 13b's first chapter (13.05) is the first place app workloads land.
 What "production-shape" actually means here is **discipline that carries
 across every chapter**. Three pieces, each grounded in earlier Parts:
 
-- **PSA `restricted` everywhere.** Every namespace the platform owns:
-  cluster-wide `bookstore-platform-*` and per-tenant
-  `bookstore-platform-<TENANT>`, carries three Pod Security Admission
+- **PSA `restricted` everywhere.** Every namespace the platform owns
+  (cluster-wide `bookstore-platform-*` and per-tenant
+  `bookstore-platform-<TENANT>`) carries three Pod Security Admission
   labels set to `restricted`: `enforce` refuses a non-compliant Pod, while
   `audit` and `warn` record and report one, so a regression shows up even
   where enforce is relaxed. Every Pod template the platform ships meets the

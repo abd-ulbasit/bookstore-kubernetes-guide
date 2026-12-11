@@ -30,8 +30,8 @@ because most teams want to control the GitOps bootstrap order
 explicitly. When you flip it on, Terraform creates the `argocd`
 namespace, installs the Argo CD Helm chart, and applies a root
 `AppProject` (`platform-bootstrap`) and a single root `Application`
-(`root-app`) that points at your GitOps repo's `argocd/apps/` directory. Every other Application, for cert-manager,
-External Secrets Operator, Istio, the bookstore workloads, anything,
+(`root-app`) that points at your GitOps repo's `argocd/apps/` directory. Every other Application (for cert-manager,
+External Secrets Operator, Istio, the bookstore workloads, anything)
 is a child Application under that root, discovered via the
 **App-of-Apps** pattern.
 
@@ -118,7 +118,7 @@ The three phases:
   `directory: { recurse: true }`. The contents of that directory are **more
   Application manifests**: `app-cert-manager.yaml`,
   `app-external-secrets.yaml`, `app-istio.yaml`,
-  `app-bookstore-storefront.yaml`, ...: each pointing at its
+  `app-bookstore-storefront.yaml`, ..., each pointing at its
   own Helm chart or Kustomize overlay elsewhere in the repo (or in
   a different repo). Argo CD walks the directory, finds the
   Applications, creates them. Each child Application then
@@ -236,7 +236,7 @@ These are the threats the bootstrap itself creates or widens:
 
 ## Diagrams
 
-### Diagram A: Bootstrap sequence: Terraform -> Argo CD -> App-of-Apps -> children (Mermaid)
+### Diagram A: Bootstrap sequence, Terraform -> Argo CD -> App-of-Apps -> children (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -985,7 +985,7 @@ Application for the cleaner ownership model.
 > places Argo CD on one cluster and lets it reconcile every other
 > cluster via the Cluster generator + ApplicationSet. That cluster
 > is a single point of failure unless you stand up **two** Argo CDs
-> in two regions (passive-active): the
+> in two regions (passive-active); the
 > [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)
 > production-notes section walks the trade.
 
@@ -1094,7 +1094,7 @@ GitOps-bootstrap checklist (GitOps-managed when every box is ticked):
 1. **The chapter calls Terraform's install of Argo CD an "imperative seed." Why doesn't this break GitOps purity?**
    <details><summary>Show answer</summary>
 
-   GitOps requires a reconciler that watches Git, but the reconciler itself cannot reconcile its own first installation; nothing is yet running. The "imperative seed" is the minimum bootstrap: Terraform installs Argo CD once, plus a single root Application pointing at the GitOps repo. From that moment on, the root Application is in Git, every child Application is in Git, and a separate `app-argo-cd-self.yaml` Application points at the same Helm chart Terraform used; so Argo CD self-manages thereafter. The seed is one-shot; everything continuous after that is GitOps. The chapter explicitly contrasts this with putting non-trivial manifests in Terraform, which would defeat the pattern.
+   GitOps requires a reconciler that watches Git, but the reconciler itself cannot reconcile its own first installation; nothing is yet running. The "imperative seed" is the minimum bootstrap: Terraform installs Argo CD once, plus a single root Application pointing at the GitOps repo. From that moment on, the root Application is in Git, every child Application is in Git, and a separate `app-argo-cd-self.yaml` Application points at the same Helm chart Terraform used, so Argo CD self-manages thereafter. The seed is one-shot; everything continuous after that is GitOps. The chapter explicitly contrasts this with putting non-trivial manifests in Terraform, which would defeat the pattern.
 
    </details>
 

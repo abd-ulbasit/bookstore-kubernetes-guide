@@ -35,7 +35,7 @@ error-prone, 03:00 tasks into an automated control system you describe once and
 the cluster keeps true.** It is, at its core, a machine that continuously makes
 reality match a description you give it.
 
-This chapter is the *why*. No `kubectl` yet, that starts in
+This chapter is the *why*. No `kubectl` yet; that starts in
 [chapter 07](07-local-cluster-setup.md). Here we earn the concepts so the rest
 of the guide is "of course" instead of "what is this".
 
@@ -340,7 +340,7 @@ Hold those three and the rest of this part is just detail and naming.
 > instance death is expected and handled*, so you design for "any Pod can
 > vanish at any time" (graceful shutdown, no local irreplaceable state,
 > readiness gating). The Bookstore services already do this (e.g. `catalog`
-> handles `SIGTERM` and drains in-flight requests, see
+> handles `SIGTERM` and drains in-flight requests; see
 > [chapter 02](02-containers-and-images.md)); apps that don't will fight the
 > platform.
 

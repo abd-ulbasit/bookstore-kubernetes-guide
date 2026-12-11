@@ -680,8 +680,8 @@ spec:
 > **CRD-backed object: expected dry-run note.** `ServiceMonitor` is a
 > Prometheus Operator CRD, not a built-in kind. On a cluster *without* the
 > Operator, `kubectl apply --dry-run=client -f 80-servicemonitor.yaml` prints
-> `no matches for kind "ServiceMonitor" in version "monitoring.coreos.com/v1"`
-> . **Expected and not a defect**, exactly like the Gateway API
+> `no matches for kind "ServiceMonitor" in version "monitoring.coreos.com/v1"`.
+> **Expected and not a defect**, exactly like the Gateway API
 > ([Part 02 ch.05](../02-networking/05-gateway-api.md)), VolumeSnapshot
 > ([Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)) and
 > Kyverno ([Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md)) objects. After
@@ -1028,8 +1028,8 @@ derives them from an actual SLO and error budget.
   apply` of a ServiceMonitor, never editing a config file.
 - **The TSDB.** Samples append to a per-series in-memory head block, flushed
   to immutable on-disk blocks (default 2h) with a WAL for crash recovery;
-  old blocks are compacted and expire at the retention horizon (default 15d,
-  Prometheus is **not** long-term storage; that is Thanos/Cortex/Mimir).
+  old blocks are compacted and expire at the retention horizon (default 15d).
+  Prometheus is **not** long-term storage; that is Thanos/Cortex/Mimir.
   Each unique label-set is its own series.
 - **PromQL evaluates over the series.** `rate()` needs a **counter** (the
   client library guarantees monotonicity; `rate` corrects for counter

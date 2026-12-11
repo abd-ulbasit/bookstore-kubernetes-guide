@@ -921,7 +921,7 @@ Day-to-day ops checklist (the cadence is healthy when all six are yes):
 
    </details>
 
-4. **Hands-on extension: run the Monday cost-review for the bookstore platform: open OpenCost + AWS Budgets, compare last week's spend, post the three numbers (total spend, $/tenant top-5, biggest WoW delta) in the team channel.**
+4. **Hands-on extension: run the Monday cost-review for the bookstore platform; open OpenCost + AWS Budgets, compare last week's spend, post the three numbers (total spend, $/tenant top-5, biggest WoW delta) in the team channel.**
    <details><summary>What you should see</summary>
 
    The total-spend number should match within ~24h-lag of Cost Explorer's reported figure. The $/tenant top-5 surfaces who's actually consuming compute: if the top tenant is "platform" (cluster-internals like Argo CD, Prometheus, Falco) that's expected; if it's a customer tenant with 5x the typical share, that's the conversation. The biggest WoW delta catches the surprises: a new test cluster someone spun up, a Karpenter pool that drifted up, an EBS snapshot lifecycle that's accumulating. The exercise's value isn't the numbers themselves; it's that **someone looks every Monday**: surprises caught in week 1 are usually cheaper to fix than the same surprises caught in week 4, because they have had less time to spread.

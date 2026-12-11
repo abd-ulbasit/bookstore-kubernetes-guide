@@ -23,7 +23,7 @@ orders  (id SERIAL PK, book_id INT, qty INT, created_at TIMESTAMPTZ)
 `orders` has **no explicit basket/customer column** (the app posts one
 `{book_id, qty}` per order). So the recommender uses a documented, deliberately
 simple **basket proxy**: orders are grouped into pseudo-baskets by a synthetic
-`customer_id` (assigned by the generator): equivalently, a time-window or
+`customer_id` (assigned by the generator), equivalently a time-window or
 modulo grouping over `created_at`/`id`. This is *good enough for a teaching
 recommender* and is stated honestly; a production system would carry a real
 basket/session id.

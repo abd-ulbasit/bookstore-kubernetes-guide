@@ -156,7 +156,7 @@ in rough order:
    describing volumes. Modest aggregate volume.
 6. **KMS calls** for envelope encryption of encrypted resources. Many
    calls, each small.
-7. **Cross-AZ data transfer**, *Not* NAT but the same shape: AWS
+7. **Cross-AZ data transfer** (*not* NAT, but the same shape): AWS
    bills $0.01/GB between AZs. A misbehaving service mesh or a
    replicated stateful workload can rack up large lines.
 

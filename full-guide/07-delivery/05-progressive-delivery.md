@@ -21,7 +21,7 @@
 
 ## Why this exists
 
-[ch.04](04-gitops-argocd.md) made the Bookstore deploy itself from Git, Argo
+[ch.04](04-gitops-argocd.md) made the Bookstore deploy itself from Git: Argo
 CD reconciles the Kustomize overlays, CI ([ch.03](03-cicd-pipeline.md)) commits
 signed digests, drift self-heals. But *how* a new catalog image reaches 100% of
 users is still the Part 01 ch.08 **RollingUpdate**: `maxSurge: 1,
@@ -1088,7 +1088,7 @@ kubectl get clusterrole,clusterrolebinding | grep -c argo-rollouts
 - **Automated rollback is the controller's reaction to a Failed run.** When
   the AnalysisRun fails, the Rollout enters **Aborted**: the controller scales
   the **canary ReplicaSet to 0** and the **stable ReplicaSet back to 100%**.
-  the new version is removed *before* it ever reached full traffic, with **no
+  The new version is removed *before* it ever reached full traffic, with **no
   `kubectl rollout undo`** and no human. (`abortScaleDownDelaySeconds` can keep
   the canary briefly for forensics.) This is the property RollingUpdate
   structurally cannot provide: its progress is unconditional.

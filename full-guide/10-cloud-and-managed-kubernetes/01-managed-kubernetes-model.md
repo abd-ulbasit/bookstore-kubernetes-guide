@@ -76,7 +76,7 @@ seam.**
   control plane, cannot `etcdctl` it, and cannot change apiserver flags. AKS
   states that customers cannot alter its managed components.
 - **You own everything that runs your app.** Worker **nodes** (their OS image/
-  AMI, kubelet version, autoscaling, patching cadence, even "managed node
+  AMI, kubelet version, autoscaling, patching cadence; even "managed node
   groups" are *your* EC2/Compute instances on *your* bill), every **workload**,
   the **networking wiring** (VPC/subnets, the CNI choice where offered,
   Services/Ingress/NetworkPolicy), the **cloud-IAM ↔ Kubernetes-identity**
@@ -449,7 +449,7 @@ and Layers 2 (Git) + 3 (the Postgres PVC, via Velero/CSI snapshot) stay
 
 ## Production notes
 
-> **In production: read the SLA: it covers the API endpoint, not your app.**
+> **In production: read the SLA; it covers the API endpoint, not your app.**
 > The provider's 99.95% (or similar) is **control-plane reachability**: that
 > `kubectl`/controllers can talk to the API. Your *application* availability is
 > the sum of *your* probes, PDBs, replica counts, AZ spread, and the data
@@ -467,7 +467,7 @@ and Layers 2 (Git) + 3 (the Postgres PVC, via Velero/CSI snapshot) stay
 > backups of *your* data ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)).
 > "We're on EKS" is not a reliability strategy.
 
-> **In production: plan the upgrade cadence: the version window is shorter
+> **In production: plan the upgrade cadence; the version window is shorter
 > than you think.** A minor leaves standard provider support in 12 to 14
 > months (later only if you pay for extended support or LTS), and a provider
 > may upgrade a cluster that stays out of support. EKS does so when its window

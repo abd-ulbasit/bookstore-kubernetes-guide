@@ -96,7 +96,7 @@ piece a thin layer the guide already built, **glued by GitOps**, **with
 explicit cost levers and a clear maturity ladder**.**
 
 - **The MLOps maturity ladder is the diagnostic.** **L0**, *manual*:
-  notebooks, hand-trained models, copy-pasted to prod. **L1**: *CI/CD for
+  notebooks, hand-trained models, copy-pasted to prod. **L1**, *CI/CD for
   ML code*: the training script is in Git, CI builds an image
   ([Part 07 ch.03](../07-delivery/03-cicd-pipeline.md)), a training Job
   runs in a cluster, but humans still trigger the training and the
@@ -163,8 +163,8 @@ explicit cost levers and a clear maturity ladder**.**
   `InferenceService` scaffold, a per-team `ResourceQuota` ([Part 08
   ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)).
   Same Backstage `Template` shape as the existing one in
-  [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml),
-  the guide does **not** modify that file; the ML template is the
+  [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml);
+  the guide does **not** modify that file, and the ML template is the
   parallel artifact a real platform team would author next.
 - **GitOps wires everything.** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
   Argo CD reconciles the cluster from Git. For ML that means: every
@@ -1326,7 +1326,7 @@ Checklist:
 2. **Your team is at MLOps L1 (CI/CD for ML code, manual training, manual serving). Walk through what L2 (CI/CD for ML pipelines) actually requires you to add.**
    <details><summary>Show answer</summary>
 
-   (1) A pipeline DSL/runtime: Argo Workflows or KFP, so pipelines are versioned code, not "run this notebook." (2) A model registry that pipelines publish to (MLflow Registry) and that serving reads from; so models are decoupled from training runs. (3) Lineage as data: every pipeline run records dataset + code SHA + hyperparameters + metrics. (4) Pipeline manifests in Git, reconciled by Argo CD. (5) Triggers (CronWorkflow, Argo Events) so retraining is not manual. (6) A promotion gate: "model X scored ≥ baseline" → tag it `production` in the registry → Argo CD picks it up. L2 is the rung where ML stops being "Bob runs a notebook" and becomes a system the team operates collectively.
+   (1) A pipeline DSL/runtime: Argo Workflows or KFP, so pipelines are versioned code, not "run this notebook." (2) A model registry that pipelines publish to (MLflow Registry) and that serving reads from, so models are decoupled from training runs. (3) Lineage as data: every pipeline run records dataset + code SHA + hyperparameters + metrics. (4) Pipeline manifests in Git, reconciled by Argo CD. (5) Triggers (CronWorkflow, Argo Events) so retraining is not manual. (6) A promotion gate: "model X scored ≥ baseline" → tag it `production` in the registry → Argo CD picks it up. L2 is the rung where ML stops being "Bob runs a notebook" and becomes a system the team operates collectively.
 
    </details>
 
@@ -1337,7 +1337,7 @@ Checklist:
 
    </details>
 
-4. **Why "spot for training, on-demand for inference", what would go wrong if you reversed it?**
+4. **Why "spot for training, on-demand for inference": what would go wrong if you reversed it?**
    <details><summary>Show answer</summary>
 
    Training is a long-running batch workload that can checkpoint and resume; a spot interruption costs you a few minutes of recompute. Inference is request-response with an SLO; a spot interruption mid-request causes errors, and cold-start of a new pod takes 5-30s during which SLO is breached. Spot for inference: when AWS reclaims a serving node, you fail open requests and your error budget burns. On-demand for training: you're paying 3-4x more for stability you don't need (the trainer doesn't care if it gets evicted; the checkpointer handles it). Reversed = worst-of-both: more cost AND worse availability. Use Karpenter `NodePool`s with capacity-type taints to enforce this split.
@@ -1398,7 +1398,7 @@ Checklist:
   (the canonical write-up of the L0/L1/L2 maturity ladder).
 - **Microsoft, "MLOps maturity model"**
   <https://learn.microsoft.com/azure/architecture/ai-ml/guide/mlops-maturity-model>
-  (the Azure variant, finer-grained (Levels 0-4)).
+  (the Azure variant, finer-grained: Levels 0-4).
 - Kubernetes: **ResourceQuota** <https://kubernetes.io/docs/concepts/policy/resource-quotas/>;
   **Jobs** (`suspend`, `backoffLimit`, `activeDeadlineSeconds`)
   <https://kubernetes.io/docs/concepts/workloads/controllers/job/>;

@@ -100,7 +100,7 @@ that NEVER kills user experience to satisfy the rollout".**
   surface for: (a) overnight soaks; (b) coordinating with another
   team's deploy; (c) waiting for a customer's incident window to
   close; (d) holding traffic during a black-Friday freeze. The rule:
-  **pause does not block subsequent rollouts of OTHER services**:
+  **pause does not block subsequent rollouts of OTHER services**;
   only this one waits.
 - **Auto-rollback sends a notification.** Rollback is mechanical (the
   controller moves traffic back to stable and scales the canary down),
@@ -132,7 +132,7 @@ PR: Part 15 ch.07's pattern).
 
 ## Diagrams
 
-### Diagram A: The catalog Rollout: steps, analysis, abort path (Mermaid)
+### Diagram A: the catalog Rollout (steps, analysis, abort path) (Mermaid)
 
 ```mermaid
 flowchart TD

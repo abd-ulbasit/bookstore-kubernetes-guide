@@ -6,7 +6,7 @@ the **application** CI/CD pipeline; the infrastructure CI/CD (Terraform)
 lives one directory up at
 [`../terraform/.github/workflows/terraform.yml`](../terraform/.github/workflows/terraform.yml).
 
-> **Honesty note about service names.** This tree's workflows target `app/catalog/`, `app/orders/`, `app/payments-worker/`, the conceptual Bookstore service names used throughout Parts 00-09. The actual `app/` directory currently ships `auth/`, `events/`, `payments-gateway/`, `recommendations/`, `search/` instead. The workflows are the **contract a future build will satisfy**; to run them today, either (a) adapt the `working-directory:` + path filters to one of the existing services, or (b) add stub `catalog/orders/payments-worker` directories with a single `main.go`. The chapter (ch.15.02) discusses this gap explicitly in its Production notes.
+> **Honesty note about service names.** This tree's workflows target `app/catalog/`, `app/orders/`, `app/payments-worker/`: the conceptual Bookstore service names used throughout Parts 00-09. The actual `app/` directory currently ships `auth/`, `events/`, `payments-gateway/`, `recommendations/`, `search/` instead. The workflows are the **contract a future build will satisfy**; to run them today, either (a) adapt the `working-directory:` + path filters to one of the existing services, or (b) add stub `catalog/orders/payments-worker` directories with a single `main.go`. The chapter (ch.15.02) discusses this gap explicitly in its Production notes.
 
 Part 15 ch.02 walks through these workflows in prose. Part 15 ch.03 covers
 the cosign keyless + Kyverno verification arc that this code is the CI half

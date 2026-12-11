@@ -39,7 +39,7 @@ training is *a script that runs in CI*, it is **a person poking at a
 dataset**: a notebook, with a kernel, with a PVC of data they refuse to
 re-download every morning. Pretending that part doesn't happen leads to
 two predictable failures: (a) data scientists run notebooks on their laptops
-against production data ("just this once": until the laptop dies), and
+against production data ("just this once", until the laptop dies), and
 (b) the notebook code that produced "the model that worked" lives only in
 the kernel's RAM and is gone the moment it shuts down. Neither is
 acceptable.
@@ -987,7 +987,7 @@ Checklist:
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Self-Awareness* (ch.16)** and
   ***Stateful Service* (ch.12)**: long-lived stateful Pods (which is what
   a per-user notebook is) and how data gravity drives shape decisions.
-- **Rosso et al., _Production Kubernetes_, ch.12: "Multitenancy"**: 
+- **Rosso et al., _Production Kubernetes_, ch.12: "Multitenancy"**:
   exactly the multi-tenant ceiling story the per-user PVC + per-namespace
   quota + Hub-authenticator stack is solving.
 - Official: **Zero-to-JupyterHub on Kubernetes** docs <https://z2jh.jupyter.org/>

@@ -22,7 +22,7 @@
 
 [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) ended on a sentence this
 chapter cashes in: *"the projected, audience-bound SA token is exchanged for a
-cloud credential: so the bound-token mechanics are not academic, they are how
+cloud credential, so the bound-token mechanics are not academic, they are how
 Pods get cloud access without static keys."* Now the Bookstore is on a managed
 cluster ([ch.01](01-managed-kubernetes-model.md)–[ch.02](02-provisioning-and-iac.md)),
 a real cloud need appears: say `catalog` must read book-cover images from an S3/

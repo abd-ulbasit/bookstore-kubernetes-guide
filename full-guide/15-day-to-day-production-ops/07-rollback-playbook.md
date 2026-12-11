@@ -5,7 +5,7 @@
 > (backup + DR): the three rollback **layers** every production
 > platform needs: **code** (Argo CD / Argo Rollouts / Helm), **data**
 > (Postgres PITR / S3 versioning / Velero), **config** (Argo CD
-> Application git-revert): with the **decision tree** that picks the
+> Application git-revert), with the **decision tree** that picks the
 > right layer per symptom, the **forward-compatible-schema** footgun
 > that turns code rollback into data corruption, the **canary-blast-
 > radius** trade-off during peak traffic, and the **monthly rollback
@@ -647,7 +647,7 @@ abort doesn't scale up stable; stable is already at 100%.
 > support (a controller that reads symptoms and recommends a layer):
 > the failure mode of bad automated advice is worse than a slower
 > manual decision; cross-layer atomic rollback (code + data + config
-> in one command); each layer needs independent verification;
+> in one command): each layer needs independent verification;
 > application-tier "soft" rollback via Istio `VirtualService` weight
 > shift: cache-invalidation and version-skew handling are too
 > application-specific to bundle; and rollback-to-arbitrary-revision

@@ -359,7 +359,7 @@ reaches this job. On a merged-to-`main` push:
    and 9, and the SLSA provenance in step 10.
 6. **Trivy again**: this time against the *pushed digest*
    (`image-ref: ...@${{ steps.build.outputs.digest }}`). This catches
-   CVEs in the base image (distroless still has packages: `glibc`,
+   CVEs in the base image (distroless still has packages, `glibc`,
    `tzdata`, that may have published CVEs after the image was last
    refreshed). Same `--exit-code 1` gate. The two scans complement: the
    filesystem scan catches Go-module CVEs, the image scan catches
@@ -595,8 +595,8 @@ makes the safe pattern *enforceable at admission* via Kyverno
 
 - **The path filter is a runner-minutes optimisation, not a security
   boundary.** `paths: ['app/catalog/**']` makes the catalog workflow
-  *skip* when only `app/orders/` changes. It is a cost optimisation. 
-  GitHub-hosted runner minutes are not free, and a focus optimisation
+  *skip* when only `app/orders/` changes. It is a cost optimisation
+  (GitHub-hosted runner minutes are not free) and a focus optimisation
   (PR reviewers only see relevant CI noise). It is **not** a security
   boundary: a malicious PR can be crafted to match any path filter,
   and changes to the workflow file itself bypass it. The security

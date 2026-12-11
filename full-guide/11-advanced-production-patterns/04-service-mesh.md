@@ -278,7 +278,7 @@ every Pod to add a proxy container, which **must** then be
 restricted-compliant or PSA rejects the Pod (the footgun, step 4). **Ambient
 injects nothing into app Pods**: a per-node `ztunnel` DaemonSet and an
 optional per-service `waypoint` carry the data path *outside* the workload, in
-`istio-system`/their own namespace; so enrolling a restricted namespace
+`istio-system`/their own namespace, so enrolling a restricted namespace
 leaves every Bookstore Pod byte-for-byte unchanged and PSA-clean. That is the
 decisive reason here. (Linkerd is an excellent, smaller sidecar mesh; it has
 the same restricted-namespace sidecar consideration as Istio sidecar, covered

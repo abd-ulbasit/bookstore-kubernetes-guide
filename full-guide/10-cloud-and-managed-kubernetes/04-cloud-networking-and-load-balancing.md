@@ -38,7 +38,7 @@ exactly where cloud networking incidents come from:
    difference between an internal NLB and an accidental public database.
 2. **Pod IPs come from the VPC now, and you can run out.** kind's Pod CIDR is
    imaginary. AWS's **VPC CNI** gives every Pod a **real routable VPC IP** out
-   of your subnets: so subnet sizing, ENI limits, and **IP exhaustion** are
+   of your subnets, so subnet sizing, ENI limits, and **IP exhaustion** are
    suddenly a hard scaling ceiling the Bookstore never hit on kind.
 3. **NetworkPolicy can be a silent no-op, again, but for cloud reasons.**
    [Part 02 ch.06](../02-networking/06-network-policies.md) hammered "the CNI
@@ -717,7 +717,7 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 > ([ch.02](02-provisioning-and-iac.md) teardown).
 
 > **In production: plan VPC CIDRs and Pod density before you scale.** With the
-> AWS VPC CNI, **every Pod is a subnet IP** and **Pods/node is ENI-bounded**.
+> AWS VPC CNI, **every Pod is a subnet IP** and **Pods/node is ENI-bounded**;
 > subnet exhaustion and per-node IP caps are hard scaling ceilings that show
 > up as `Pending` Pods with *no IP* (not no CPU). Enable **prefix
 > delegation**, size subnets generously, and account for the Bookstore's

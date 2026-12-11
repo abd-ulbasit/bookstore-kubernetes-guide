@@ -24,7 +24,7 @@
 ## Why this exists
 
 Every prior part ran the Bookstore on **one cluster**. [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
-showed how far one cluster goes with namespaces + RBAC + quotas; and that is
+showed how far one cluster goes with namespaces + RBAC + quotas, and that is
 *correct and simpler* for most teams. But [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
 Production notes ended on a forward reference: *"One Argo CD can manage many
 clusters … an ApplicationSet with a cluster generator rolls a change

@@ -777,7 +777,7 @@ Control-plane checklist:
 4. **A Pod sits in `Pending` for ten minutes with no events about node binding. Walk through which control-plane component is most likely at fault and how you'd confirm.**
    <details><summary>Show answer</summary>
 
-   The scheduler couldn't find a feasible node: likely because no node satisfies the Pod's resource requests, nodeSelector, or tolerated taints. Confirm with `kubectl describe pod` (events will show `FailedScheduling` with the per-node reason from the filtering phase). The scheduler logs the rejection per filter plugin (see §kube-scheduler: what it decides, filtering phase).
+   The scheduler couldn't find a feasible node, likely because no node satisfies the Pod's resource requests, nodeSelector, or tolerated taints. Confirm with `kubectl describe pod` (events will show `FailedScheduling` with the per-node reason from the filtering phase). The scheduler logs the rejection per filter plugin (see §kube-scheduler: what it decides, filtering phase).
 
    </details>
 

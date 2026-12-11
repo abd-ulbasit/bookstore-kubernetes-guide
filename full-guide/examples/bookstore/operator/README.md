@@ -5,7 +5,7 @@ The runnable Go for **Part 11**:
 - **ch.01, Admission webhooks**: `internal/webhook/v1/pod_webhook.go` (a
   mutating + a validating Pod webhook) and `config/webhook/manifests.yaml`
   (`Mutating`/`ValidatingWebhookConfiguration`), `config/certmanager/`.
-- **ch.02, Operator development**: a Kubebuilder (Go layout v4) project: the
+- **ch.02, Operator development**: a Kubebuilder (Go layout v4) project, the
   cluster-scoped `BookstoreTenant` CRD (`bookstore.example.com`, `v1alpha1`
   spoke + `v1beta1` hub, conversion webhook), the reconcile loop
   (`internal/controller/`), finalizers, status conditions/observedGeneration,

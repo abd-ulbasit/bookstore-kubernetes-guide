@@ -832,7 +832,7 @@ cluster and expect `dbSizeInUse` to stay the same while `dbSize` falls.
 > healthy, `etcd alarm list` empty). Skipping the **disarm** is why a
 > "disk-full → cleared the disk" incident *stays* an outage. On kind you can
 > see the knob and the (empty) alarm list; deliberately filling etcd to trip it
-> is destructive and is **described, not run**, here, the exact precedent of
+> is destructive and is **described, not run**, here: the exact precedent of
 > [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)'s narrated
 > destructive sequences.
 
@@ -970,7 +970,7 @@ sleep 20; etcd endpoint health --cluster -w table 2>/dev/null   # 3/3 healthy ag
 > runs them independently of the control plane; the data is still in the PVC);
 > but you cannot *change* anything. Recovery is **not** "wait": with quorum
 > permanently lost you either bring a stopped member back (restores quorum
-> instantly: the kind-feasible path: `docker start` the node) **or**, if
+> instantly, the kind-feasible path: `docker start` the node) **or**, if
 > members are truly gone, perform the **full-cluster snapshot restore** of §9.
 > This destructive 2-of-3 case is **described, not run** (it wedges the lab
 > cluster); the kind-reproducible lesson is the **1-of-3** case above: quorum
@@ -1027,7 +1027,7 @@ etcdutl snapshot restore /backups/etcd-<DATE>.db \
 > **member replace** (Case A, no snapshot); snapshot restore = **whole-cluster,
 > all-members-from-the-same-snapshot** (Case B). For the **Bookstore
 > specifically**, the practical total-loss recovery is *not* the etcd restore
-> at all: it is **GitOps**: a fresh cluster + Argo CD re-points at Git and
+> at all; it is **GitOps**: a fresh cluster + Argo CD re-points at Git and
 > rebuilds every object ([Part 07
 > ch.04](../07-delivery/04-gitops-argocd.md)/[Part 08
 > ch.02](../08-day-2-operations/02-backup-and-dr.md)), and only the **Postgres
@@ -1288,7 +1288,7 @@ Checklist:
 5. **Distinguish "single member replace" from "full cluster restore": when does each apply?**
    <details><summary>Show answer</summary>
 
-   **Single member replace**: one member's disk is corrupted/lost, but the cluster still has quorum (e.g. 2 of 3 healthy). Procedure: `etcdctl member remove` the bad one, wipe its data-dir, `etcdctl member add` it back with the same name, start with `--initial-cluster-state=existing`. The new member learns the keyspace from the leader via Raft. **No snapshot is used**; the cluster's live state is the source. **Full cluster restore**: you lost quorum (all members or majority gone). Procedure: use the most recent snapshot, `etcdutl snapshot restore` it to a fresh data-dir on each member (with that member's `--name` and `--initial-advertise-peer-urls https://<THIS-IP>:2380`, the full `--initial-cluster` and a new `--initial-cluster-token`; left out, the peer URL defaults to `http://localhost:2380`, which does not match that member's `--initial-cluster` entry, so the restore is rejected), then start every member on its restored data-dir as a new cluster (`--initial-cluster-state=new`, etcd's default; it is a flag of `etcd` itself, not of the restore). **this creates a NEW logical cluster** (new cluster ID), so all controllers/operators must reauthenticate, and any in-flight writes after the snapshot are lost. The two are entirely different runbooks; confusing them is a recovery incident on top of an outage.
+   **Single member replace**: one member's disk is corrupted/lost, but the cluster still has quorum (e.g. 2 of 3 healthy). Procedure: `etcdctl member remove` the bad one, wipe its data-dir, `etcdctl member add` it back with the same name, start with `--initial-cluster-state=existing`. The new member learns the keyspace from the leader via Raft. **No snapshot is used**; the cluster's live state is the source. **Full cluster restore**: you lost quorum (all members or majority gone). Procedure: use the most recent snapshot, `etcdutl snapshot restore` it to a fresh data-dir on each member (with that member's `--name` and `--initial-advertise-peer-urls https://<THIS-IP>:2380`, the full `--initial-cluster` and a new `--initial-cluster-token`; left out, the peer URL defaults to `http://localhost:2380`, which does not match that member's `--initial-cluster` entry, so the restore is rejected), then start every member on its restored data-dir as a new cluster (`--initial-cluster-state=new`, etcd's default; it is a flag of `etcd` itself, not of the restore), and **this creates a NEW logical cluster** (new cluster ID), so all controllers/operators must reauthenticate, and any in-flight writes after the snapshot are lost. The two are entirely different runbooks; confusing them is a recovery incident on top of an outage.
 
    </details>
 

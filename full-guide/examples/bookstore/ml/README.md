@@ -74,7 +74,7 @@ non-root `runAsUser`, `allowPrivilegeEscalation: false`,
 `restricted`-allowed volume types (`emptyDir`, `configMap`, `secret`,
 `persistentVolumeClaim`, `projected`, `downwardAPI`). This matters: many
 GPU/ML/notebook base images default to **root** and would be **rejected** by
-PSA: Part 12 ch.02 teaches the compliant `securityContext` that still works on
+PSA. Part 12 ch.02 teaches the compliant `securityContext` that still works on
 a CUDA image. ML pods are **not** exempt from Pod Security.
 
 ## CRD-backed manifests here

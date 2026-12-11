@@ -24,7 +24,7 @@ default it picks well, but it cannot read your intent. It does not know that:
 - the three `catalog` replicas must land on **different nodes/zones**, so one
   machine or one zone failing does not take the whole catalog tier down;
 - `postgres` should run on a **dedicated, isolated node** with fast disks and no
-  noisy neighbours: and that *nothing else* should drift onto that node;
+  noisy neighbours, and that *nothing else* should drift onto that node;
 - a node reserved for the data tier must **repel** general workloads unless they
   explicitly opt in.
 
@@ -46,7 +46,7 @@ with the control that answers it.
 
 ## Mental model
 
-Two of these mechanisms **attract**, two **repel**: and they combine:
+Two of these mechanisms **attract**, two **repel**, and they combine:
 
 - **Node affinity / `nodeSelector`**: *Pod → node label* matching. "Schedule
   me only on (or preferably on) nodes carrying these labels." Pure attraction
@@ -805,7 +805,7 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
   node"), spread constraints for "balance across domains".
 - **Taints & tolerations mechanics.** A taint is `key[=value]:effect` on
   `node.spec.taints`. A toleration matches if `key` matches **and** `effect`
-  matches **and** (for `operator: Equal`) `value` matches: with two wildcards:
+  matches **and** (for `operator: Equal`) `value` matches, with two wildcards:
   `operator: Exists` matches **any value** for that key (and an *empty-key*
   `Exists` toleration tolerates **all** taints: a dangerous catch-all), and an
   **empty `effect`** in the toleration matches **all effects** for that key
@@ -831,7 +831,7 @@ that *does* act on running Pods is a **`NoExecute` taint**, which is why
   the new Pod. `whenUnsatisfiable: DoNotSchedule` makes the constraint a Filter
   (Pending if no domain keeps skew ≤ maxSkew); `ScheduleAnyway` makes it a Score
   signal only. Refinements: **`minDomains`** (GA in 1.30) forces the scheduler to
-  treat the topology as having *at least* N domains: so 3 replicas don't all
+  treat the topology as having *at least* N domains, so 3 replicas don't all
   pack into the only 1 domain currently present; **`nodeAffinityPolicy`** /
   **`nodeTaintsPolicy`** (`Honor`|`Ignore`; beta since 1.26, GA in 1.33) decide
   whether nodes the Pod cannot use, by its own nodeAffinity or by taints, are
@@ -980,7 +980,7 @@ Checklist:
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
-1. **A teammate adds a toleration to a Pod for the `dedicated=database:NoSchedule` taint but the Pod is still scheduled on a random node: not the dedicated one. Why, and what's missing?**
+1. **A teammate adds a toleration to a Pod for the `dedicated=database:NoSchedule` taint but the Pod is still scheduled on a random node, not the dedicated one. Why, and what's missing?**
    <details><summary>Show answer</summary>
 
    Tolerations lift the taint's refusal. They never attract a Pod to a node. Without `nodeAffinity` (or `nodeSelector`) pulling the Pod toward the pool, the scheduler treats the pool node as one of many feasible nodes and may pick any. The dedicated-pool recipe is **taint + toleration + required node affinity**, all three (see §3. Pin postgres to the dedicated pool).

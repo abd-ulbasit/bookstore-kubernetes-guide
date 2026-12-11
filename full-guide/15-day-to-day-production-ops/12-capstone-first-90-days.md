@@ -922,7 +922,7 @@ the application on top of it.
   security, production-readiness, delivery, day-2, end-to-end.
   The reader who finished Part 09 had **a working app**.
 - **Parts 10-12** made it **cloud-deployable + advanced + ML-
-  capable**, managed K8s (EKS / GKE / AKS), advanced patterns
+  capable**: managed K8s (EKS / GKE / AKS), advanced patterns
   (service mesh, chaos, Backstage, multi-region, secrets at
   scale), ML workloads (GPUs, distributed training, KServe).
   The reader who finished Part 12 had **a cloud-native app

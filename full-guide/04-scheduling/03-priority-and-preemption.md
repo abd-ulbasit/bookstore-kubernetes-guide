@@ -21,7 +21,7 @@
 [ch.02](02-affinity-taints-topology.md) decide *where* a Pod goes when there is
 room. This chapter answers the harder question: **what happens when there
 isn't.** A node fills up, the migration `Job` and `postgres` both want to
-schedule, and the cluster must decide who waits and who wins: and, if it
+schedule, and the cluster must decide who waits and who wins, and, if it
 matters enough, who gets *kicked off* to make room.
 
 Without an explicit policy, that decision is essentially arbitrary (FIFO-ish by
@@ -33,7 +33,7 @@ ranking explicit and gives the scheduler permission to **preempt** (evict
 lower-priority Pods to schedule a higher-priority one). This chapter also draws
 the precise line between the four things people conflate:
 **preemption**, **node-pressure eviction**, **API-initiated eviction**, and
-**`kubectl drain`**: because confusing them is a classic production
+**`kubectl drain`**, because confusing them is a classic production
 mis-diagnosis.
 
 The same lever is a threat on a shared cluster. Whoever may set a class on a
@@ -154,7 +154,7 @@ New file
 [`examples/bookstore/raw-manifests/35-priorityclasses.yaml`](../examples/bookstore/raw-manifests/35-priorityclasses.yaml):
 three `PriorityClass` objects, **none `globalDefault: true`** (justification
 in the file: a cluster-wide default would silently re-prioritise *every*
-namespace's Pods: not ours to set; Pods without a class keep priority 0, which
+namespace's Pods, not ours to set; Pods without a class keep priority 0, which
 is correctly below every Bookstore tier):
 
 ```yaml
@@ -817,7 +817,7 @@ here, just know which mechanism honors them strictly.
   permits it **only if it would not violate a `PodDisruptionBudget`** (otherwise
   `429 TooManyRequests`). `kubectl drain` = add the unschedulable taint
   (`cordon`) **then** API-evict each Pod, **strictly** honoring PDBs, retrying
-  until the budget allows: which is why a too-strict PDB can make a drain hang
+  until the budget allows, which is why a too-strict PDB can make a drain hang
   (a real day-2 incident). `--ignore-daemonsets` is required because DaemonSet
   Pods are intentionally on every node and would just be recreated;
   `--delete-emptydir-data` acknowledges that `emptyDir` contents on that node

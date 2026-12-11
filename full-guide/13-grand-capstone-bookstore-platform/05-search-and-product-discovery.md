@@ -37,7 +37,7 @@ It fails for the **real** e-commerce shape along five specific axes:
 
 v2 ships a real search engine. The architecture is two pieces: an
 **index** (Meilisearch, OpenSearch, Typesense, or Algolia) and a **way
-to keep it in sync with Postgres** (Debezium CDC -> Kafka -> sink):
+to keep it in sync with Postgres** (Debezium CDC -> Kafka -> sink),
 each chosen with the operational shape of a Kubernetes e-commerce
 platform in mind.
 
@@ -689,7 +689,7 @@ strategies:
 > `snapshot.mode: initial`, wait for the backfill". This is the same
 > shape the chapter taught in [Part 12 ch.07](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md)
 > for ML artifacts ("the model is recomputable from the training
-> data"): applied to search.
+> data"), applied to search.
 
 ## Quick Reference
 

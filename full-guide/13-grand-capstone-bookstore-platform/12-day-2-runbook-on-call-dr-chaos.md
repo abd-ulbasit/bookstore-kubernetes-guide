@@ -888,7 +888,7 @@ Closing checklist (the Day-2 story closed when all seven are yes):
 
    </details>
 
-2. **Walk through the structure of a runbook that an on-call engineer can open and act on at 3am, what 5 sections does it need, and what's the failure mode if you omit any?**
+2. **Walk through the structure of a runbook that an on-call engineer can open and act on at 3am: what 5 sections does it need, and what's the failure mode if you omit any?**
    <details><summary>Show answer</summary>
 
    (1) **Alert**: what fired, the exact PromQL, the dashboard link. Without this, the engineer rummages. (2) **Likely causes**: 2-3 prioritized hypotheses with diagnostic commands. Without this, they Google. (3) **Resolution steps**: concrete kubectl/CLI commands to fix the top 1-2 causes. Without this, they ad-hoc. (4) **Escalation**: when (after 15 min, after data loss risk) to page secondary / engineering manager. Without this, they sit on it. (5) **Verify + close**: how to confirm the alert is genuinely resolved (re-check metric, watch for re-fire over 10 min). Without this, the alert flaps. A runbook missing any of these wastes 10-30 minutes per incident, and the on-call engineer's mood is the difference between "I can do another night" and "I quit."
