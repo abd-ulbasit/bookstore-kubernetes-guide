@@ -168,8 +168,9 @@ guide uses it as a map of goals, not as a checklist of techniques.
 ## Insecure examples and exceptions
 
 - **Insecure on purpose.** None in this file. The guide's rule: insecure
-  examples appear only in Part 05 labs and the capstone overlay, and never
-  in the `bookstore` or `default` namespace. The gates enforce it.
+  examples appear only in Part 05 and Part 18 labs and the capstone
+  overlay, and never in the `bookstore` or `default` namespace. The gates
+  enforce it.
 - **Exceptions.** A namespace above `restricted`, or a suppressed scanner
   finding, needs an entry in the registry before it merges. The registry is
   `security/namespace-exceptions.yaml` for namespaces and `.trivyignore.yaml`
