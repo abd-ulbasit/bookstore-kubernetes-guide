@@ -102,7 +102,16 @@ run <<'CMD'
 kind version; kubectl version --client | head -1
 CMD
 
-echo '## step 11b: a three-node kind cluster of its own, Pod Security restricted by default'
+echo '## step 11b: the inotify limits of the host, which a three-node cluster can exhaust (a kind known issue)'
+run <<'CMD'
+for k in max_user_instances max_user_watches; do echo "fs.inotify.$k = $(docker run --rm "$BUSYBOX" cat /proc/sys/fs/inotify/$k)"; done
+CMD
+for pair in max_user_instances=512 max_user_watches=524288; do
+  k=${pair%=*}; want=${pair#*=}
+  [ "$(docker run --rm "$BUSYBOX" cat /proc/sys/fs/inotify/$k)" -ge "$want" ] || { printf '$ docker run --rm --privileged busybox sysctl -w fs.inotify.%s=%s\n' "$k" "$want"; docker run --rm --privileged "$BUSYBOX" sysctl -w "fs.inotify.$k=$want" 2>&1; echo; }
+done
+
+echo '## step 11c: a three-node kind cluster of its own, Pod Security restricted by default'
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   echo "refusing to run: a kind cluster named $CLUSTER already exists; delete it first" >&2
   exit 2
@@ -153,7 +162,7 @@ kubectl get nodes
 CMD
 CP=$CLUSTER-control-plane
 
-echo '## step 11c: the two namespaces, and why the one for NPD is not restricted'
+echo '## step 11d: the two namespaces, and why the one for NPD is not restricted'
 cat >namespaces.yaml <<YAML
 apiVersion: v1
 kind: Namespace
@@ -268,12 +277,12 @@ subjects:
     namespace: $NPDNS
 YAML
 
-echo '## step 11d: deliberate: the NPD DaemonSet checked against a restricted namespace, to see what it needs'
+echo '## step 11e: deliberate: the NPD DaemonSet checked against a restricted namespace, to see what it needs'
 run <<'CMD'
 sed "s/namespace: $NPDNS/namespace: $NS/" npd.yaml | kubectl apply --dry-run=server -f - 2>&1 | head -n 5
 CMD
 
-echo '## step 11e: probe: which of three narrower grants can open /dev/kmsg'
+echo '## step 11f: probe: which of three narrower grants can open /dev/kmsg'
 probe() { # probe NAME NODE SECURITYCONTEXT-YAML(indented)
   cat >"probe-$1.yaml" <<YAML
 apiVersion: v1
@@ -323,16 +332,16 @@ probe b "$W1" '        privileged: true
         runAsUser: 65534
         runAsGroup: 65534'
 probe c "$W1" '        privileged: true'
-sleep 45
+sleep 60
 for p in a b c; do
   echo "--- probe $p"
   kubectl get pod "probe-$p" -n "$NPDNS" -o jsonpath='{.status.phase} {.status.containerStatuses[0].state}{"\n"}' 2>&1
-  kubectl logs "probe-$p" -n "$NPDNS" 2>&1 | head -n 12 | cut -c1-220
+  kubectl logs "probe-$p" -n "$NPDNS" 2>&1 | tail -n 4 | cut -c1-220
 done
 kubectl delete pod probe-a probe-b probe-c -n "$NPDNS" --wait=false >/dev/null 2>&1
 echo
 
-echo '## step 11f: install NPD'
+echo '## step 11g: install NPD'
 run <<'CMD'
 kubectl apply -f npd-rbac.yaml
 kubectl apply -f npd.yaml
@@ -348,7 +357,7 @@ CMD
 
 sleep 20
 for p in $(kubectl get pods -n "$NPDNS" -o name); do echo "--- debug $p"; kubectl logs "$p" -n "$NPDNS" --tail=10 2>&1 | cut -c1-200; done
-echo '## step 11g: write a kernel log line on one node and read the event NPD raises'
+echo '## step 11h: write a kernel log line on one node and read the event NPD raises'
 run <<'CMD'
 W1=$CLUSTER-worker
 docker exec "$W1" sh -c "echo 'kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING' > /dev/kmsg"
@@ -358,7 +367,7 @@ run <<'CMD'
 kubectl get events -A --field-selector reason=KernelOops
 CMD
 
-echo '## step 11h: a line NPD turns into a node condition'
+echo '## step 11i: a line NPD turns into a node condition'
 run <<'CMD'
 docker exec "$W1" sh -c "echo 'kernel: EXT4-fs (sda1): Remounting filesystem read-only' > /dev/kmsg"
 CMD
@@ -378,7 +387,7 @@ kubectl get node "$W1" -o jsonpath='unschedulable={.spec.unschedulable} taints={
 CMD
 check "NPD raised the ReadonlyFilesystem condition on the node" test "$(kubectl get node "$W1" -o jsonpath='{.status.conditions[?(@.type=="ReadonlyFilesystem")].status}')" = True
 
-echo '## step 11i: NotReady runbook, before: two Deployments, one with a short toleration'
+echo '## step 11j: NotReady runbook, before: two Deployments, one with a short toleration'
 cat >apps.yaml <<YAML
 apiVersion: v1
 kind: ServiceAccount
@@ -542,7 +551,7 @@ follow_node() {
   echo "timed out after $3 s waiting for: $2"; return 1
 }
 
-echo '## step 11j: NotReady runbook, deliberate: stop the kubelet on the target node'
+echo '## step 11k: NotReady runbook, deliberate: stop the kubelet on the target node'
 run <<'CMD'
 docker exec "$T" systemctl stop kubelet
 docker exec "$T" systemctl is-active kubelet
@@ -578,7 +587,7 @@ run <<'CMD'
 docker exec "$T" crictl ps --name app
 CMD
 
-echo '## step 11k: NotReady runbook, recovery: start the kubelet again'
+echo '## step 11l: NotReady runbook, recovery: start the kubelet again'
 run <<'CMD'
 docker exec "$T" systemctl start kubelet
 docker exec "$T" systemctl is-active kubelet
@@ -601,7 +610,7 @@ kubectl get pods -n "$NS" -o wide
 CMD
 check "the node is Ready again with no taints" test "$(node_state "$T")" = 'Ready=True taints=[]'
 
-echo '## step 11l: tear down what the lab created'
+echo '## step 11m: tear down what the lab created'
 run <<'CMD'
 kubectl delete -f apps.yaml --wait=true
 kubectl delete -f npd.yaml --wait=true
