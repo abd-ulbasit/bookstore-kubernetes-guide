@@ -6,14 +6,15 @@
 > cluster. It writes every object a project allows and it holds the keys to
 > every repository it reads. This chapter fences it: an AppProject for each
 > trust level, Argo RBAC mapped from SSO groups, no admin password, read-only
-> repository credentials, a manual gate on production and a root Application
-> the tenant cannot write to. It reconciles the Bookstore's Kustomize overlays
+> repository credentials, a signature check on the commits it reads, a manual
+> gate on production and a root Application the tenant cannot write to. It
+> reconciles the Bookstore's Kustomize overlays
 > from [ch.02](02-packaging-kustomize.md), which [ch.03](03-cicd-pipeline.md)
 > promotes by digest, and recovers by `git revert`.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
 **Prerequisites:** [Part 07 ch.02](02-packaging-kustomize.md): the overlays Argo will reconcile · [Part 07 ch.03](03-cicd-pipeline.md): CI commits the digests Argo deploys · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC, which Argo's own RBAC follows · [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline the chart's pods are checked against
-**You'll know after this:** • explain why the GitOps controller is a privileged system and fence it with AppProjects · • install Argo CD from a pinned chart with the local admin disabled and SSO in front · • write Argo RBAC so developers can sync dev and staging but not production · • keep production behind a manual sync and say why auto-sync is a blast radius · • recover by `git revert`, and say what a Git-only rollback cannot undo
+**You'll know after this:** • explain why the GitOps controller is a privileged system and fence it with AppProjects · • install Argo CD from a pinned chart with the local admin disabled and SSO in front · • write Argo RBAC so developers can sync dev and staging but not production · • keep production behind a manual sync and say why auto-sync is a blast radius · • recover by `git revert`, and say what a Git-only rollback cannot undo · • make Argo CD refuse a commit that no trusted GnuPG key signed, and say which signatures it cannot read
 
 <!-- tags: gitops, argo-cd, platform-engineering, ci-cd, drift, security -->
 
@@ -89,6 +90,7 @@ components is [01.01](../01-core-workloads/01-pods.md#baseline).
 | A standing admin password on the most privileged UI in the cluster | `admin.enabled: false`, so SSO is the only way in | [05.01](../05-security/01-authn-authz-rbac.md) |
 | A repository credential that can push, or that reaches every repo | Read-only deploy key or GitHub App per repo; the credential is a Secret in the Argo namespace, so reading that namespace reads every repository credential | [03.02](../03-config-and-storage/02-secrets.md) |
 | A merged commit reaches production with no human in the loop | Prod has no `automated` block; a platform role runs `argocd app sync` | [07.03](03-cicd-pipeline.md) |
+| A commit from a stolen account or a bad merge reaches the controller | The AppProject requires a GnuPG signature from a trusted key before Argo CD renders; keys live in `argocd-gpg-keys-cm`; `strict` mode reads the history too | [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md) |
 | A commit under the tenant's path rewrites its own project | The root and the project objects belong to a `platform` project; the tenant project holds no Argo kinds | this chapter |
 | A plaintext Secret in Git becomes permanent | Never plaintext in Git; SOPS, Sealed Secrets or External Secrets | [15.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md) |
 | Auto-sync fights the HPA, or erases an incident mitigation | `ignoreDifferences` on replicas; a mitigation becomes a commit | [07.05](05-progressive-delivery.md) |
@@ -163,6 +165,15 @@ tree and operates it. It does not change the Kustomize tree: Argo CD consumes
 > while. On retry the install succeeded, and the RBAC, admin and AppProject
 > checks ran against it. Where a step below says **not run**, the lab did not
 > reach it, and the claim rests on the cited upstream documentation.
+>
+> Step 6a is a second recording, appended to the same transcript as steps 10a
+> to 10l. The script
+> [`07-04-gpg.sh`](../examples/security-lab/labs/07-04-gpg.sh) ran on a
+> GitHub Actions runner ([run][gpg-run]), on a kind cluster with its own
+> Argo CD and Git server, and it exited 0 with all 13 of its checks passed.
+> It used Helm v3.22.1, where steps 1 to 11 used Helm v4.1.4. The Argo CD CLI
+> and UI key commands, and gitsign, were not run, and step 6a lists them as
+> cited, not run.
 
 ### 1. Pin the chart and install with the secure values
 
@@ -518,8 +529,9 @@ The status reads `InvalidSpecError`, and the probe's sync status stayed
 `Unknown`. The lab removed the probe afterwards.
 
 > **Not run.** The kind-level refusal, a ClusterRole or a CRD that the project
-> does not allow, needs a Git source with that object in it. The lab had none,
-> so the check is still to do. The destination refusal above is what ran.
+> does not allow, needs a Git source with that object in it. The first
+> recording had none, and the step 6a recording did not test it, so the check
+> is still to do. The destination refusal above is what ran.
 
 ### 5. Production is a reviewed promotion followed by a sync
 
@@ -571,7 +583,982 @@ namespace. Three rules follow.
   strictest RBAC in the cluster.
 
 Add a repository with a read-only credential and the project's `sourceRepos`
-list. No repository was added in the lab, so this step is **not run**.
+list. The first recording added no repository, so this step is **not run**.
+The step 6a recording served a repository with no credential at all, so it
+does not test one either. Step 6a adds the other control on the Git side: a
+check on what the controller accepts from the repository.
+
+
+### 6a. Refuse commits the project does not trust: GnuPG signatures
+
+A commit is the production control plane. Whatever is on the tracked branch
+is what the controller renders and applies, so the commit is where a change
+is approved or refused. Step 6 sets the Git credential to read-only. That
+stops a write through the controller, but it does not stop a malicious commit
+that someone merged, or a stolen maintainer account that merges one. A signature
+ties a commit to a key the platform chose to trust, and Argo CD can check
+that before it renders anything.
+
+Argo CD 3.5 verifies GnuPG signatures on the commits it reads. The older
+form is `signatureKeys` on the AppProject. The upstream
+[GnuPG page][si-gpg] marks it as deprecated and says it will be removed with
+the next major version. This section teaches `signatureKeys` first, because
+it is the simpler form, and ends on its replacement, `sourceIntegrity`, which
+is the form to use.
+
+This part is a separate recording. It ran on a GitHub Actions runner, on a
+kind cluster (tier A), with its own Argo CD and its own Git server in
+namespaces named `p07-04-gpg-*`. It does not depend on steps 1 to 9, which
+ran on another host. The script is
+[`07-04-gpg.sh`](../examples/security-lab/labs/07-04-gpg.sh), the
+[run][gpg-run] is linked in the lab header above, and its steps are numbered
+10a to 10l in the [transcript](../examples/security-lab/evidence/07-04.txt).
+Run the script only against a kind cluster you own. It refuses any other
+context, installs Argo CD, and removes the Argo CD definitions at the end.
+
+#### What Argo CD checks, and what it cannot read
+
+The control has four parts. Each is a separate setting, and each can be set
+wrong without the others noticing.
+
+- **The keyring.** Public keys live in the ConfigMap `argocd-gpg-keys-cm`.
+  The entry name is the key ID, and the value is the ASCII-armored public
+  key. Once a key is imported, Argo CD trusts it. The docs say there is no
+  complex trust model, and the imported keys do not need to be signed
+  ([GnuPG page][si-gpg]).
+- **The project allow list.** The AppProject names the key IDs it accepts, as
+  `signatureKeys: [{keyID: <KEYID>}]`. A key in the keyring but not in the
+  project is refused. The keyring and the project are two gates.
+- **The check.** The repo-server runs `git verify-commit` (or `verify-tag`
+  for an annotated tag) against a GnuPG keyring at `/app/config/gpg/keys`.
+  In head mode it checks only the commit the target revision points to, and
+  commits below it are not read ([GnuPG page][si-gpg]).
+- **What it cannot read.** The method is GnuPG only. Git can also sign with
+  SSH keys (`gpg.format=ssh`, verified against a
+  `gpg.ssh.allowedSignersFile`) or with X.509 certificates
+  ([git-config][git-config]). [gitsign][gitsign] is the X.509 signer: it sets
+  `gpg.x509.program gitsign` and `gpg.format x509`, and gets its certificates
+  from Sigstore. Argo CD 3.5.6 documents GnuPG as the only method, and it has
+  no setting for an SSH allowed-signers file or an X.509 trust root. So an
+  SSH-signed or gitsign-signed commit cannot satisfy the policy. That last
+  step is an inference from the GnuPG-only method, because the docs do not
+  say it in those words. Step 10h tests the SSH case. gitsign is cited and
+  not run, because it needs a Sigstore identity.
+
+Three more limits come from the same docs, and each is cited, not run:
+verification covers Git sources only, not Helm or OCI sources; with source
+integrity enforced, `argocd app sync --local` no longer works; and
+signature verification is not supported for ApplicationSets that use the git
+generator with a templated `project` ([source integrity page][si]).
+
+#### Make the keys and a repository that mixes signed and unsigned commits
+
+The lab makes two throwaway GnuPG keys, `p07-04 lab signer` and
+`p07-04 lab other`, and one SSH key. All are made on the spot and never
+leave the run. Do not use a person's key in a lab. Point GnuPG and Git at
+scratch locations first, so the lab never touches your own keyring or Git
+configuration:
+
+```sh
+work=$(mktemp -d) && cd "$work"
+export GNUPGHOME=$(mktemp -d /tmp/p0704gpg.XXXXXX)
+chmod 700 "$GNUPGHOME"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'p07-04 lab signer' rsa3072 sign never 2>/dev/null; echo "exit=$?"
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'p07-04 lab other' rsa3072 sign never 2>/dev/null; echo "exit=$?"
+gpg --list-keys --keyid-format long --with-colons 2>/dev/null | awk -F: '/^pub/ {k=$5} /^uid/ {print k, $10}'
+ssh-keygen -q -t ed25519 -N '' -C p07-04-lab -f "$work/sshkey"
+```
+
+The key IDs change on every run. These are the ones the recorded run made.
+The rest of this section writes `<KEYID>` where a manifest needs the signer's
+ID, and the recorded IDs where it quotes output:
+
+<!-- gate: output -->
+
+```text
+exit=0
+# ...
+exit=0
+# ...
+8337F2D2C517A4AD p07-04 lab signer
+1415247740A7C2C3 p07-04 lab other
+```
+
+Now the history. The first commit is signed by the signer. The second is not
+signed. The third is signed with the SSH key. The fourth is signed by the
+other key. Each commit changes one ConfigMap value, so the live ConfigMap
+says which commit Argo CD applied:
+
+```sh
+SIGNER=$(gpg --list-keys --with-colons 'p07-04 lab signer' | awk -F: '/^pub/ {print $5}')
+OTHER=$(gpg --list-keys --with-colons 'p07-04 lab other' | awk -F: '/^pub/ {print $5}')
+echo "lab ssh-ed25519 $(cut -d' ' -f2 "$work/sshkey.pub")" > "$work/allowed_signers"
+mkdir -p repo/app && cd repo
+git init -q -b main .
+git config user.name lab
+git config user.email lab
+git config gpg.program gpg
+git config user.signingkey "$SIGNER"
+cat > app/configmap.yaml <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: release
+data:
+  version: "v1"
+YAML
+git add app && git commit -q -S -m 'release v1, signed by the trusted key' && C1=$(git rev-parse HEAD)
+sed -i 's/"v1"/"v2"/' app/configmap.yaml
+git commit -q -a --no-gpg-sign -m 'release v2, unsigned' && C2=$(git rev-parse HEAD)
+sed -i 's/"v2"/"v3"/' app/configmap.yaml
+git -c gpg.format=ssh -c user.signingkey="$work/sshkey" commit -q -a -S -m 'release v3, signed with an SSH key' && C3=$(git rev-parse HEAD)
+sed -i 's/"v3"/"v4"/' app/configmap.yaml
+git -c user.signingkey="$OTHER" commit -q -a -S -m 'release v4, signed by the other key' && C4=$(git rev-parse HEAD)
+git log --format='%h %G? %s'
+git -c gpg.ssh.allowedSignersFile="$work/allowed_signers" log -1 --format='git itself reads the SSH signature on %h: %G?' "$C3"
+cd "$work"
+```
+
+The `%G?` letter is Git's own verdict: `G` is a good signature and `N` is no
+signature. Git cannot read the SSH signature without an allowed-signers
+file, and says so. With the file, Git reports `G` for the same commit. The
+SSH signature is valid. Argo CD has no way to check it, as step 10h shows
+below.
+
+<!-- gate: output -->
+
+```text
+8369e16 G release v4, signed by the other key
+error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification
+5eb1d7c N release v3, signed with an SSH key
+2329a5c N release v2, unsigned
+362f515 G release v1, signed by the trusted key
+```
+
+<!-- gate: output -->
+
+```text
+git itself reads the SSH signature on 5eb1d7c: G
+```
+
+#### Serve the repository from a Pod, and install Argo CD
+
+The lab needs a Git server that the repo-server can read and that nothing
+can push to. It runs `git daemon` in a Pod in namespace `p07-04-gpg-git`,
+from the Argo CD image, which already carries Git. By default the daemon
+enables only the `upload-pack` service, so clients can fetch and cannot push
+([git-daemon][git-daemon]). The lab copies the repository into the Pod with
+`tar` over `kubectl exec`. A default-deny NetworkPolicy then admits only the
+repo-server, on port 9418.
+
+Label the namespaces first. All three are `restricted`: the Argo CD
+namespace, the Git namespace, and a third one, `p07-04-gpg-app`, which holds
+the deployed ConfigMap and a probe Pod:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p07-04-gpg-argocd
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p07-04-gpg-git
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p07-04-gpg-app
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+The Git server carries the
+[baseline](../01-core-workloads/01-pods.md#baseline): no ServiceAccount
+token, a numeric non-root user (999, which the Argo CD image declares), the
+`RuntimeDefault` seccomp profile, a read-only root filesystem, dropped
+capabilities, a memory limit and a writable `/tmp` from an `emptyDir`.
+`--export-all` serves every repository under `--base-path`, and `HOME` points
+at `/tmp` because the root filesystem is read-only. The image is the same
+digest the chart installs below (tag `v3.5.6`):
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gitd
+  namespace: p07-04-gpg-git
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitd
+  namespace: p07-04-gpg-git
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gitd
+  template:
+    metadata:
+      labels:
+        app: gitd
+    spec:
+      serviceAccountName: gitd
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gitd
+          image: quay.io/argoproj/argocd@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335  # v3.5.6
+          command: ["git"]
+          args:
+            - daemon
+            - --verbose
+            - --export-all
+            - --reuseaddr
+            - --listen=0.0.0.0
+            - --port=9418
+            - --base-path=/srv/git
+            - /srv/git
+          env:
+            - name: HOME
+              value: /tmp
+          ports:
+            - name: git
+              containerPort: 9418
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: repos
+              mountPath: /srv/git
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: repos
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitd
+  namespace: p07-04-gpg-git
+spec:
+  selector:
+    app: gitd
+  ports:
+    - name: git
+      port: 9418
+      targetPort: git
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p07-04-gpg-git
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-repo-server
+  namespace: p07-04-gpg-git
+spec:
+  podSelector:
+    matchLabels:
+      app: gitd
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p07-04-gpg-argocd
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+      ports:
+        - protocol: TCP
+          port: 9418
+```
+
+Save the namespaces as `namespaces.yaml` and the Git server as `gitd.yaml`.
+Apply them, then publish the first commit. `publish` pushes the commit to a
+bare repository on the machine and copies that repository into the Pod. The
+Git server never receives a push:
+
+```sh
+git init -q --bare -b main srv/bookstore.git
+publish() {
+  git -C repo push -q ../srv/bookstore.git "$1":refs/heads/main || return 1
+  tar -C srv -cf - bookstore.git |
+    kubectl -n p07-04-gpg-git exec -i deploy/gitd -- sh -c 'rm -rf /srv/git/bookstore.git && tar -xf - -C /srv/git'
+}
+kubectl apply -f namespaces.yaml
+kubectl get ns p07-04-gpg-argocd p07-04-gpg-git p07-04-gpg-app -L pod-security.kubernetes.io/enforce
+kubectl apply -f gitd.yaml
+kubectl -n p07-04-gpg-git rollout status deploy/gitd --timeout=240s
+publish "$C1"
+kubectl -n p07-04-gpg-git exec deploy/gitd -- git --git-dir=/srv/git/bookstore.git log --format='%h %s'
+kubectl -n p07-04-gpg-git get networkpolicy
+```
+
+<!-- gate: output -->
+
+```text
+NAME                STATUS   AGE   ENFORCE
+p07-04-gpg-argocd   Active   0s    restricted
+p07-04-gpg-git      Active   0s    restricted
+p07-04-gpg-app      Active   0s    restricted
+# ...
+362f515 release v1, signed by the trusted key
+# ...
+NAME                POD-SELECTOR   AGE
+allow-repo-server   app=gitd       5s
+default-deny        <none>         5s
+```
+
+Now Argo CD. The values file pins both images by digest, turns on the
+chart's default-deny ingress NetworkPolicy for its own namespace, turns the
+dex and notifications components off, keeps the admin account off, and sets
+resource limits. The API server runs zero replicas, because nothing here uses
+the UI. The repo-server and redis do not mount a ServiceAccount token. The
+controller is the one component that calls the Kubernetes API, so it keeps
+its token:
+
+```yaml
+global:
+  image:
+    tag: "v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335"
+  networkPolicy:
+    create: true
+    defaultDenyIngress: true
+configs:
+  cm:
+    admin.enabled: false
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+server:
+  replicas: 0
+controller:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+repoServer:
+  automountServiceAccountToken: false
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  copyutil:
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 64Mi}
+redis:
+  automountServiceAccountToken: false
+  image:
+    repository: docker.io/library/redis
+    tag: "8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763"
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}
+redisSecretInit:
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+```
+
+Save it as `argo-values.yaml`. The chart is the same one step 1 pinned. Pull
+it by version and check that the digest matches step 1, then install from
+the file you pulled:
+
+```sh
+ARGO_CHART=10.11.6
+helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGO_CHART" -d charts 2>&1 | tee pull.out | tail -2
+helm install argocd charts/argo-cd-10.11.6.tgz -n p07-04-gpg-argocd -f argo-values.yaml --wait --timeout 8m
+```
+
+<!-- gate: output -->
+
+```text
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+```
+
+Two images run in the install, both pinned by digest, and the
+default-deny setting creates five NetworkPolicies in the Argo namespace:
+
+```sh
+kubectl -n p07-04-gpg-argocd get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | sort -u
+kubectl -n p07-04-gpg-argocd get networkpolicy -o name
+```
+
+<!-- gate: output -->
+
+```text
+docker.io/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+quay.io/argoproj/argocd:v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335
+# ...
+networkpolicy.networking.k8s.io/argocd-application-controller
+networkpolicy.networking.k8s.io/argocd-default-deny
+networkpolicy.networking.k8s.io/argocd-redis
+networkpolicy.networking.k8s.io/argocd-repo-server
+networkpolicy.networking.k8s.io/argocd-server
+```
+
+The lab's `baseline_table` helper (a `kubectl` and `jq` one-liner in the
+script) reads the baseline fields of every running container from the API
+server. Its output for the two namespaces follows. The controller is the one
+Pod with a mounted ServiceAccount token, because it calls the API. The
+helper strips the generated hash from each Pod name:
+
+<!-- gate: output -->
+
+```text
+POD                              CONTAINER               NONROOT  ROOTFS-RO  ALLOW-PRIVESC  DROP  SECCOMP         SA-TOKEN  MEM-LIMIT
+argocd-application-controller-0  application-controller  true     true       false          ALL   RuntimeDefault  true      768Mi
+argocd-redis                     redis                   true     true       false          ALL   RuntimeDefault  false     128Mi
+argocd-repo-server               repo-server             true     true       false          ALL   RuntimeDefault  false     512Mi
+```
+
+<!-- gate: output -->
+
+```text
+POD   CONTAINER  NONROOT  ROOTFS-RO  ALLOW-PRIVESC  DROP  SECCOMP         SA-TOKEN  MEM-LIMIT
+gitd  gitd       true     true       false          ALL   RuntimeDefault  false     128Mi
+```
+
+Next, check the allow rule from both sides. The repo-server reads the
+repository over `git://`, which the rule permits. A probe Pod in the third
+namespace runs the same `git ls-remote` under `timeout 10`, and the
+default-deny policy drops it:
+
+```sh
+GIT_URL="git://gitd.p07-04-gpg-git.svc.cluster.local/bookstore.git"
+kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- git ls-remote "$GIT_URL" | awk '{print substr($1,1,7), $2}'
+```
+
+<!-- gate: output -->
+
+```text
+362f515 HEAD
+362f515 refs/heads/main
+```
+
+The probe is a Pod with the same baseline:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: probe
+  namespace: p07-04-gpg-app
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe
+  namespace: p07-04-gpg-app
+spec:
+  serviceAccountName: probe
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: probe
+      image: quay.io/argoproj/argocd@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335  # v3.5.6
+      command: ["timeout", "10", "git", "ls-remote", "git://gitd.p07-04-gpg-git.svc.cluster.local/bookstore.git"]
+      env:
+        - name: HOME
+          value: /tmp
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+```
+
+Apply it as `probe.yaml` and wait until the Pod ends. `timeout` exits with
+status 124 when it kills the command:
+
+```sh
+kubectl apply -f probe.yaml
+kubectl -n p07-04-gpg-app get pod probe -o jsonpath='{.status.phase}{" exit="}{.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
+kubectl -n p07-04-gpg-app logs probe
+```
+
+<!-- gate: output -->
+
+```text
+Failed exit=124
+```
+
+The `logs` command printed nothing, so the probe ended by the timeout and not
+with an error from the server. That is what the policy is for: one reader,
+the repo-server, and no other Pod.
+
+#### Add the key, name it in the project, and sync a signed commit
+
+Export each public key with `gpg --armor --export <KEYID>` and put it in the
+keyring ConfigMap. The ConfigMap entry name is the key ID and its value is
+the armored key. The chart's `configs.gpg.keys` value takes the same map, and
+its comment tells you to export keys with `gpg --export --armor`. The lab
+patches the live ConfigMap instead. It builds a merge patch with `jq`, then
+patches both keys in, the signer and the other key:
+
+```sh
+jq -n --arg a "$SIGNER" --arg ak "$(gpg --armor --export "$SIGNER")" \
+      --arg b "$OTHER" --arg bk "$(gpg --armor --export "$OTHER")" \
+      '{data: {($a): $ak, ($b): $bk}}' > gpg-keys-patch.json
+kubectl -n p07-04-gpg-argocd patch configmap argocd-gpg-keys-cm --type merge --patch-file gpg-keys-patch.json
+kubectl -n p07-04-gpg-argocd get configmap argocd-gpg-keys-cm -o json | jq -r '.data | keys[]' | wc -l
+```
+
+<!-- gate: output -->
+
+```text
+configmap/argocd-gpg-keys-cm patched
+# ...
+2
+```
+
+The docs say a key "may take a while" to propagate. The lab polls the
+repo-server's keyring, which is at `/app/config/gpg/keys`, until it holds
+both keys. In the recorded run the step took about 50 seconds (the
+elapsed counter went from 45 s to 94 s across it). The listing reads the
+keyring in the repo-server Pod:
+
+```sh
+kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- sh -c "GNUPGHOME=/app/config/gpg/keys gpg --list-keys --keyid-format long $SIGNER $OTHER 2>/dev/null" | grep -E '^(pub|uid)'
+```
+
+<!-- gate: output -->
+
+```text
+pub   rsa3072/1415247740A7C2C3 2026-12-11 [SC]
+uid                 [ultimate] p07-04 lab other
+pub   rsa3072/8337F2D2C517A4AD 2026-12-11 [SC]
+uid                 [ultimate] p07-04 lab signer
+```
+
+The same two steps from the Argo CD CLI are shown below. They were not run
+in the lab. They are cited from the CLI reference for
+[`argocd gpg add`][cli-gpg-add] and
+[`argocd proj add-signature-key`][cli-proj-sig], and the second is marked
+deprecated there, as the form it sets is:
+
+```sh
+# Cited, not run. Neither command was executed in the lab.
+argocd gpg add --from <file>
+argocd proj add-signature-key <PROJECT> <KEYID>
+```
+
+Now the AppProject and the Application. The project allows one repository
+pattern, one destination, no cluster-scoped kind and one namespaced kind
+(ConfigMap), and trusts one key. Write the signer's key ID where `<KEYID>`
+is. The Application `release` tracks the `main` branch of the Git server and
+deploys the `app` directory to the third namespace:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: p07-04-gpg
+  namespace: p07-04-gpg-argocd
+spec:
+  description: Lab project, commits must be signed by one key
+  sourceRepos:
+    - "git://gitd.p07-04-gpg-git.svc.cluster.local/*"
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: p07-04-gpg-app
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+  signatureKeys:
+    - keyID: "<KEYID>"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: release
+  namespace: p07-04-gpg-argocd
+spec:
+  project: p07-04-gpg
+  source:
+    repoURL: git://gitd.p07-04-gpg-git.svc.cluster.local/bookstore.git
+    targetRevision: main
+    path: app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: p07-04-gpg-app
+```
+
+Save it as `argo-app.yaml` and apply it. The lab uses three small helpers
+to keep the steps short, and they are defined below. `look` sets the
+annotation `argocd.argoproj.io/refresh=hard`, which asks Argo CD to compare
+again, and waits until the status names the commit it was given, whether the
+comparison passed or was refused.
+`sync_now` starts a sync the way `argocd app sync` does, by setting the
+operation on the Application, and waits for it to end. `show` prints the sync
+status, the health, the short revision and the conditions of the Application,
+then the live ConfigMap version. `show` is the one to read closely, because
+the refusals appear in its `conditions` field:
+
+```sh
+APP='kubectl -n p07-04-gpg-argocd get application release -o json'
+look() {
+  local i t0
+  t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  kubectl -n p07-04-gpg-argocd annotate application release argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+  for i in $(seq 1 40); do
+    if $APP | jq -e --arg c "$1" --arg t "$t0" '((.status.reconciledAt // "") >= $t) and ((.status.sync.revision // "") == $c or ((.status.conditions // []) | map((.message // "") | contains($c)) | any))' >/dev/null 2>&1; then
+      echo "compared after about $((i * 3)) s"; return 0
+    fi
+    sleep 3
+  done
+  echo "not compared in 120 s"
+  return 1
+}
+sync_now() {
+  local t0 i ph
+  t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  kubectl -n p07-04-gpg-argocd patch application release --type merge -p '{"operation":{"sync":{}}}' >/dev/null
+  for i in $(seq 1 30); do
+    ph=$($APP | jq -r --arg t "$t0" 'if (.status.operationState.startedAt // "") >= $t then .status.operationState.phase else "" end')
+    case "$ph" in Succeeded|Failed|Error) break ;; esac
+    sleep 3
+  done
+  $APP | jq -c '.status.operationState | {phase, message}'
+}
+show() {
+  $APP | jq -c '{sync: .status.sync.status, health: .status.health.status, revision: (.status.sync.revision // "none")[0:7], conditions: [.status.conditions[]? | {type, message}]}'
+  echo "ConfigMap release version: $(kubectl -n p07-04-gpg-app get cm release -o jsonpath='{.data.version}' 2>/dev/null || echo none)"
+}
+kubectl apply -f argo-app.yaml
+kubectl -n p07-04-gpg-argocd get appproject p07-04-gpg -o jsonpath='{.spec.signatureKeys}{"\n"}'
+look "$C1"
+show
+sync_now
+show
+```
+
+<!-- gate: output -->
+
+```text
+appproject.argoproj.io/p07-04-gpg created
+application.argoproj.io/release created
+# ...
+[{"keyID":"8337F2D2C517A4AD"}]
+```
+
+The first `show` has no sync yet: the Application is `OutOfSync` and
+`Missing`, and the ConfigMap does not exist. After `sync_now` the signed
+commit is applied. Argo CD ran its check on a commit signed by the trusted
+key, found no problem, and rendered it:
+
+<!-- gate: output -->
+
+```text
+{"sync":"OutOfSync","health":"Missing","revision":"362f515","conditions":[]}
+ConfigMap release version: none
+# ...
+{"phase":"Succeeded","message":"successfully synced (all tasks run)"}
+# ...
+{"sync":"Synced","health":"Healthy","revision":"362f515","conditions":[]}
+ConfigMap release version: v1
+```
+
+#### Deliberate: three commits Argo CD refuses
+
+The next three steps are deliberate failures. Each one publishes a commit
+that breaks the policy, and Argo CD refuses it. The Application's status
+carries a `ComparisonError` condition. That is Argo CD's condition type for a
+failed comparison in general ([types.go][comparison-error]), so the type
+alone says only that the comparison failed. The message holds the reason.
+An explicit sync ends in phase `Error` with the same text. The live
+ConfigMap keeps its last good value, and the sync status reads `OutOfSync`
+while health stays `Healthy`: what runs is untouched, and the new revision is
+held back.
+
+For each step the lab runs `publish "$Cn"` and then `look`, `show`,
+`sync_now` and `show`. The blocks below keep the first status line, the
+phase of the sync, and the ConfigMap line of the last `show`.
+
+**Deliberate: the second commit, `release v2`, is unsigned.** Argo CD
+reports `unsigned` with an empty key ID:
+
+<!-- gate: output -->
+
+```text
+{"sync":"OutOfSync","health":"Healthy","revision":"2329a5c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+# ...
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}
+# ...
+ConfigMap release version: v1
+```
+
+**Deliberate: the third commit, `release v3`, is signed with an SSH key.**
+The SSH signature is valid, and Git can verify it with an allowed-signers
+file, as above. Argo CD reads only GnuPG, so it reports the same text as for
+an unsigned commit. The message does not mention SSH.
+Anyone who signs commits with SSH keys must know this before turning the
+policy on, because every commit they push is refused:
+
+<!-- gate: output -->
+
+```text
+{"sync":"OutOfSync","health":"Healthy","revision":"5eb1d7c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)"}]}
+# ...
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)"}
+# ...
+ConfigMap release version: v1
+```
+
+**Deliberate: the fourth commit, `release v4`, is signed by the other key.**
+That key is in the keyring and the signature is good, but the project does
+not list it. Argo CD reports a different reason and names the key:
+
+<!-- gate: output -->
+
+```text
+{"sync":"OutOfSync","health":"Healthy","revision":"8369e16","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)"}]}
+# ...
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)"}
+# ...
+ConfigMap release version: v1
+```
+
+Two things follow. The keyring and the project are two gates: adding a key
+to `argocd-gpg-keys-cm` does not let that key sign for every project. And
+the refusal appears as a condition on the Application, so an alert that
+watches only sync status and health shows `OutOfSync` and `Healthy` and says
+nothing about why. Read the condition message when you want the reason.
+
+#### Head mode checks one commit; strict mode checks all of them
+
+Now a fifth commit, `release v5`, signed by the trusted key, goes on top of
+the three bad ones. Argo CD in head mode checks only the commit the branch
+points to. That commit is good, so it syncs, and the content of the unsigned
+and wrongly signed commits goes live with it:
+
+```sh
+cd repo
+sed -i 's/"v4"/"v5"/' app/configmap.yaml
+git commit -q -a -S -m 'release v5, signed by the trusted key' && C5=$(git rev-parse HEAD)
+cd "$work"
+publish "$C5"
+look "$C5"
+show
+sync_now
+show
+```
+
+<!-- gate: output -->
+
+```text
+{"sync":"OutOfSync","health":"Healthy","revision":"e5ee6e9","conditions":[]}
+ConfigMap release version: v1
+# ...
+{"phase":"Succeeded","message":"successfully synced (all tasks run)"}
+# ...
+{"sync":"Synced","health":"Healthy","revision":"e5ee6e9","conditions":[]}
+ConfigMap release version: v5
+```
+
+The ConfigMap now says `v5`. The history under it is the one from the start,
+with three commits Argo CD refused when each one was the head:
+
+```sh
+git -C repo log --format='%h %G? %s'
+```
+
+<!-- gate: output -->
+
+```text
+e5ee6e9 G release v5, signed by the trusted key
+8369e16 G release v4, signed by the other key
+error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification
+5eb1d7c N release v3, signed with an SSH key
+2329a5c N release v2, unsigned
+362f515 G release v1, signed by the trusted key
+```
+
+This is what `signatureKeys` does, and the docs say the legacy form is all
+head mode. A control that checks only the head is only as good as the rule
+that every merge to the branch is signed. A signed commit on top does not
+vouch for what lies below it. Signed merges, enforced by a ruleset on the
+branch that requires signed commits, are the other half of the control, and
+[18.09](../18-devsecops-practice/09-runners-and-repository-governance.md)
+covers them.
+
+Source integrity has a `strict` mode that checks the target revision and
+every ancestor. The lab converts the project. It removes `signatureKeys`,
+which cannot be used together with `sourceIntegrity`, and adds a policy for
+the repository with the GnuPG method in `strict` mode and the same trusted
+key. Write the signer's key ID where `<KEYID>` is, and save the patch as
+`strict-patch.json`:
+
+```json
+{"spec":{"signatureKeys":null,"sourceIntegrity":{"git":{"policies":[{"repos":[{"url":"git://gitd.p07-04-gpg-git.svc.cluster.local/*"}],"gpg":{"mode":"strict","keys":["<KEYID>"]}}]}}}}
+```
+
+The lab also adds a sixth commit, `release v6`, signed by the trusted key, so
+Argo CD has a new revision to compare. Its head is good. Its history is not:
+
+```sh
+cd repo
+sed -i 's/"v5"/"v6"/' app/configmap.yaml
+git commit -q -a -S -m 'release v6, signed by the trusted key' && C6=$(git rev-parse HEAD)
+cd "$work"
+publish "$C6"
+kubectl -n p07-04-gpg-argocd patch appproject p07-04-gpg --type merge --patch-file strict-patch.json
+kubectl -n p07-04-gpg-argocd get appproject p07-04-gpg -o json | jq -c '.spec | {signatureKeys, mode: .sourceIntegrity.git.policies[0].gpg.mode}'
+look "$C6"
+show
+sync_now
+show
+```
+
+<!-- gate: output -->
+
+```text
+appproject.argoproj.io/p07-04-gpg patched
+# ...
+{"signatureKeys":null,"mode":"strict"}
+```
+
+Argo CD refuses the signed head because of the history. The message lists the
+three bad ancestors, one `GIT/GPG:` line each, in one long JSON string, and
+the ConfigMap stays at `v5`. The docs say at most the ten most recent
+problem commits are reported, so a long bad history does not list in full:
+
+<!-- gate: output -->
+
+```text
+{"sync":"OutOfSync","health":"Healthy","revision":"3d4cdbc","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)\nGIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v5
+# ...
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)\nGIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}
+# ...
+ConfigMap release version: v5
+```
+
+The forms compare as follows. The `signatureKeys` row is head mode and is
+deprecated. The two `sourceIntegrity` rows are the supported form. The head
+row for `sourceIntegrity` was not run:
+
+| Form | Mode | What it checks | Seen in |
+|---|---|---|---|
+| `signatureKeys` | head (deprecated) | the commit the branch points to | steps 10f to 10j |
+| `sourceIntegrity` | head | the same single commit | not run |
+| `sourceIntegrity` | strict | the target and every ancestor | step 10k |
+
+An old unsigned history does not have to be rewritten. The way out is a
+signed seal commit, made with `git commit --signoff --gpg-sign
+--trailer="Argocd-gpg-seal: <justification>"`. It states that a person reviewed everything below it. Verification in
+`strict` mode stops at the most recent seal on each branch, so the history
+below it is not read ([GnuPG page][si-gpg]). Chapter 18.09 runs a seal
+commit in its own lab. This section does not repeat it.
+
+The lab's last step (10l) removes everything it made, in the order of
+step 9 and with the same reason for it: the chart keeps its custom resource
+definitions when you uninstall it. A lab helper, `wait_gone`, polls until no
+namespace named `p07-04-gpg-*` is left. Then the lab counts what remains:
+
+```sh
+kubectl -n p07-04-gpg-argocd delete application release --wait=false
+helm uninstall argocd -n p07-04-gpg-argocd --wait --timeout 3m
+kubectl delete ns p07-04-gpg-argocd p07-04-gpg-git p07-04-gpg-app --wait=false
+kubectl get crd -o name | grep 'argoproj\.io' | xargs kubectl delete --wait=false
+wait_gone
+echo "argoproj CRDs left: $(kubectl get crd -o name | grep -c 'argoproj\.io')"
+echo "ClusterRoles left from the chart: $(kubectl get clusterrole -o name | grep -c argocd)"
+```
+
+The run found no namespace, no definition and no chart ClusterRole left:
+
+<!-- gate: output -->
+
+```text
+p07-04-gpg namespaces left: 0
+# ...
+argoproj CRDs left: 0
+# ...
+ClusterRoles left from the chart: 0
+```
+
+#### Cited, not run
+
+> **Not run.** The lab did not execute these, and each rests on the cited
+> upstream source.
+>
+> - The `argocd gpg add` and `argocd proj add-signature-key` commands, and
+>   the UI form of the key import ([CLI reference][cli-gpg-add]).
+> - The chart value `configs.gpg.keys` as the way to load keys at install
+>   time. It is documented in the chart's values, and the lab patched the
+>   live ConfigMap instead.
+> - A gitsign-signed commit. gitsign needs a Sigstore identity, so the claim
+>   that Argo CD 3.5.6 cannot read it rests on the GnuPG-only method
+>   ([gitsign][gitsign]) and on the inference stated above.
+> - `sourceIntegrity` in `head` mode, and `none` mode.
+> - A seal commit under `strict` mode. This lab did not make one.
+>   [18.09](../18-devsecops-practice/09-runners-and-repository-governance.md)
+>   runs it.
+> - Signed merges on the Git host: the branch ruleset that makes the
+>   "every merge is signed" rule true.
 
 ### 7. Drift and rollback: a commit is the only fix
 
@@ -585,8 +1572,10 @@ and the repository and the cluster never disagree. Argo keeps its own history
 of synced revisions, and `argocd app rollback` can go back to one. The durable
 record is still Git, so prefer the revert.
 
-> **Not run.** Both need a Git remote the lab did not have and a sync that did
-> not run. The mechanism is upstream behaviour, and it is cited above.
+> **Not run.** Both need a Git remote with history to revert and a sync that
+> did not run in the first recording. The step 6a recording synced, but it
+> tested no drift and no rollback. The mechanism is upstream behaviour, and it
+> is cited above.
 
 ### 8. Sync waves and hooks: the migration runs before the app
 
@@ -677,6 +1666,14 @@ on its own objects only, and then the deletes finished.
 - **Health and status.** Sync status ("does live equal Git?") and health ("is
   what runs OK?") are separate, and both are surfaced. A Deployment is Healthy
   when its rollout completes.
+- **Signature verification.** The repo-server holds a GnuPG keyring at
+  `/app/config/gpg/keys`, which Argo CD rebuilds from `argocd-gpg-keys-cm`
+  on each restart. When a project requires signatures, the repo-server runs
+  `git verify-commit` (`verify-tag` for an annotated tag) on the commits the
+  policy covers. A refused revision is not applied, and the refusal lands on
+  the Application as a `ComparisonError` condition that names the commit and
+  the reason. A key patched into the ConfigMap reached the keyring about 50
+  seconds later in step 10e, and the docs say it may take a while.
 
 ## Production notes
 
@@ -706,6 +1703,16 @@ on its own objects only, and then the deletes finished.
 > Stateful data, such as the postgres volume, still needs its own backup
 > ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)).
 
+> **In production: sign at merge, and verify the head and the history.** Let
+> the merge path sign commits with a key the platform controls, and keep the
+> allow list to those keys and nothing else. The Argo CD docs show GitHub's
+> web-flow signing key, `4AEE18F83AFDEB23`, as their example of a key to
+> import. Once the history is clean, use `sourceIntegrity` in `strict` mode
+> with a seal commit, and not `signatureKeys`, which checks only the head and
+> is deprecated. Keep the private signing key out of the cluster: the keyring
+> needs only the public half. The lab key was throwaway, and this chapter does
+> not show how to store a real one.
+
 ## Quick Reference
 
 ```sh
@@ -727,6 +1734,12 @@ argocd app sync bookstore-prod                # a platform role, after review
 kubectl -n argocd exec deploy/argocd-server -- \
   argocd admin settings rbac can role:bookstore-syncer sync applications bookstore/bookstore-prod
 argocd app history bookstore-dev              # rollback = git revert, not this
+
+# Verify signatures before sync (GnuPG, strict mode)
+gpg --armor --export <KEYID>                  # the public key for the keyring
+kubectl -n argocd patch configmap argocd-gpg-keys-cm --type merge \
+  --patch-file gpg-keys-patch.json            # entry name = key ID
+# AppProject: sourceIntegrity.git.policies[].gpg.mode: strict, keys: [<KEYID>]
 ```
 
 The production Application's `spec`: a project, a source, and no `automated`
@@ -761,6 +1774,8 @@ Checklist:
 - [ ] Prod has no `automated` block; dev and staging do.
 - [ ] Repository credentials are read-only and scoped to one repository.
 - [ ] No plaintext Secret in Git.
+- [ ] The project verifies signatures in `strict` mode from a seal commit,
+      with the trusted keys in `argocd-gpg-keys-cm`.
 
 ## Test your understanding
 
@@ -801,6 +1816,33 @@ Checklist:
 
    </details>
 
+6. **A commit signed with your SSH signing key is pushed to the branch Argo
+   CD tracks, and the project requires a signature. What does Argo CD do, and
+   why?**
+   <details><summary>Show answer</summary>
+
+   It refuses the commit and reports `unsigned (key_id=)` on the Application,
+   as step 10h did, and a sync of it ends in phase `Error`. Argo CD verifies
+   only GnuPG signatures against its keyring. The 3.5.6 docs list GnuPG as
+   the only method, and there is no setting for an SSH allowed-signers file,
+   so the SSH signature does not count, however valid it is. Git itself
+   verifies it once it has that file, as the lab showed.
+
+   </details>
+
+7. **The head of the branch is signed by a trusted key. The three commits
+   before it are not. Does `signatureKeys` sync it? Does `strict` mode? What
+   fixes the history without rewriting it?**
+   <details><summary>Show answer</summary>
+
+   `signatureKeys` is head mode, so it syncs the head and the unsigned
+   content goes live, as step 10j showed. `strict` mode refuses it and names
+   the three bad ancestors, as step 10k showed. A signed seal commit with an
+   `Argocd-gpg-seal` trailer fixes the history without a rewrite, because
+   verification stops at the most recent seal. Chapter 18.09 runs one.
+
+   </details>
+
 ## Further reading
 
 - **_Argo CD Up & Running_ (O'Reilly).** The primary reference for the App,
@@ -816,3 +1858,23 @@ Checklist:
   auto-sync (<https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/>)
   and sync waves (<https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/>).
 - The GitOps principles from the CNCF OpenGitOps project: <https://opengitops.dev/>.
+- Argo CD, Source Integrity Verification, the `sourceIntegrity` field that
+  step 6a ends on:
+  <https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity/>.
+- Argo CD, Git GnuPG verification, the method, the modes and the seal commit:
+  <https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity-git-gpg/>.
+- git-config, the `gpg.*` settings, including `gpg.format`:
+  <https://git-scm.com/docs/git-config>. git-daemon, which serves
+  `upload-pack` only by default: <https://git-scm.com/docs/git-daemon>.
+- gitsign, the X.509 signer that Argo CD does not read:
+  <https://github.com/sigstore/gitsign>.
+
+[si]: https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity/
+[si-gpg]: https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity-git-gpg/
+[git-config]: https://git-scm.com/docs/git-config
+[git-daemon]: https://git-scm.com/docs/git-daemon
+[gitsign]: https://github.com/sigstore/gitsign
+[cli-gpg-add]: https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_gpg_add/
+[cli-proj-sig]: https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_add-signature-key/
+[comparison-error]: https://github.com/argoproj/argo-cd/blob/v3.5.6/pkg/apis/application/v1alpha1/types.go
+[gpg-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716104301
