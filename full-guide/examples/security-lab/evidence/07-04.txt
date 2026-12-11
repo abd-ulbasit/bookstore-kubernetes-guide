@@ -257,3 +257,340 @@ Error from server (NotFound): namespaces "p07-04-argocd" not found
 # clears them was uninstalled first. Those objects were the lab's own.
 # The kind-level refusal (a ClusterRole or a Namespace rejected by the project)
 # was not run. It needs a Git source the lab did not have.
+
+# Step 10a to 10l, recorded later by running examples/security-lab/labs/07-04-gpg.sh
+# on a GitHub Actions runner through the workflow lab-on-runner.yml, not on the
+# host of the steps above. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716104301
+# (attempt 1), commit 169377972f9a5612abbf4c0d022a16f283d2a890. A kind cluster
+# of 1 node, Kubernetes v1.37.0 (kind v0.33.0), kubectl v1.37.2, Helm v3.22.1,
+# Argo CD chart 10.11.6 (Argo CD v3.5.6), Git 2.56.1 and GnuPG 2.4.8 on Ubuntu
+# 26.04.1 LTS with 4 vCPU. The lab installs its own Argo CD in namespace
+# p07-04-gpg-argocd and serves its own Git repository from namespace
+# p07-04-gpg-git, so it does not depend on steps 1 to 11. The keys are
+# throwaway keys the script generates, so their ids change on every run. Paths
+# of the runner are written as <repo> and <tmp>; commit ids differ on every run.
+# The script exited 0, and all 13 of its checks passed.
+## step 10a: two throwaway GnuPG keys, one SSH key, and a repository that mixes signed and unsigned commits
+$ git --version
+git version 2.56.1
+
+$ gpg --version | head -1
+gpg (GnuPG) 2.4.8
+
+$ helm version --short
+v3.22.1+gd6c1a0e
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'p07-04 lab signer' rsa3072 sign never 2>/dev/null; echo "exit=$?"
+exit=0
+
+$ gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'p07-04 lab other' rsa3072 sign never 2>/dev/null; echo "exit=$?"
+exit=0
+
+$ gpg --list-keys --keyid-format long --with-colons 2>/dev/null | awk -F: '/^pub/ {k=$5} /^uid/ {print k, $10}'
+8337F2D2C517A4AD p07-04 lab signer
+1415247740A7C2C3 p07-04 lab other
+
+$ ssh-keygen -q -t ed25519 -N '' -C p07-04-lab -f "$work/sshkey" && echo "ssh key: $(ssh-keygen -l -f "$work/sshkey.pub" | cut -d' ' -f1,2)"
+ssh key: 256 SHA256:ju71b2k2rlmLtGaKs1byzHBK5LVouHGFAHn04KRYZco
+
+check: PASS both GnuPG keys exist and differ
+
+$ git log --format='%h %G? %s'
+8369e16 G release v4, signed by the other key
+error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification
+5eb1d7c N release v3, signed with an SSH key
+2329a5c N release v2, unsigned
+362f515 G release v1, signed by the trusted key
+
+$ git -c gpg.ssh.allowedSignersFile="$work/allowed_signers" log -1 --format='git itself reads the SSH signature on %h: %G?' "$C3"
+git itself reads the SSH signature on 5eb1d7c: G
+
+check: PASS Git verifies the first and fourth commits and not the second
+
+# elapsed: 1s
+
+## step 10b: a read-only Git server in a Pod, a default-deny NetworkPolicy, and the repository copied in
+$ kubectl apply -f namespaces.yaml
+namespace/p07-04-gpg-argocd created
+namespace/p07-04-gpg-git created
+namespace/p07-04-gpg-app created
+
+$ kubectl get ns p07-04-gpg-argocd p07-04-gpg-git p07-04-gpg-app -L pod-security.kubernetes.io/enforce
+NAME                STATUS   AGE   ENFORCE
+p07-04-gpg-argocd   Active   0s    restricted
+p07-04-gpg-git      Active   0s    restricted
+p07-04-gpg-app      Active   0s    restricted
+
+$ kubectl apply -f gitd.yaml
+serviceaccount/gitd created
+deployment.apps/gitd created
+service/gitd created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-repo-server created
+
+$ kubectl -n p07-04-gpg-git rollout status deploy/gitd --timeout=240s
+Waiting for deployment "gitd" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gitd" successfully rolled out
+
+$ publish "$C1"
+
+$ kubectl -n p07-04-gpg-git exec deploy/gitd -- git --git-dir=/srv/git/bookstore.git log --format='%h %s'
+362f515 release v1, signed by the trusted key
+
+$ kubectl -n p07-04-gpg-git get networkpolicy
+NAME                POD-SELECTOR   AGE
+allow-repo-server   app=gitd       5s
+default-deny        <none>         5s
+
+check: PASS the Git server Pod is running and serves the first commit
+
+# elapsed: 6s
+
+## step 10c: install Argo CD 3.5.6 from the pinned chart, in a namespace labelled restricted
+$ helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGO_CHART" -d charts 2>&1 | tee pull.out | tail -2
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+
+$ helm install argocd charts/argo-cd-10.11.6.tgz -n p07-04-gpg-argocd -f argo-values.yaml --wait --timeout 8m | head -3
+NAME: argocd
+LAST DEPLOYED: Fri Dec 11 04:50:50 2026
+NAMESPACE: p07-04-gpg-argocd
+
+$ kubectl -n p07-04-gpg-argocd get pods
+NAME                                  READY   STATUS      RESTARTS   AGE
+argocd-application-controller-0       1/1     Running     0          17s
+argocd-redis-564c45459f-lmbf8         1/1     Running     0          17s
+argocd-redis-secret-init-k627m        0/1     Completed   0          24s
+argocd-repo-server-6f8c64d9cf-z2rx2   1/1     Running     0          17s
+
+$ kubectl -n p07-04-gpg-argocd get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}' | sort -u
+docker.io/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+quay.io/argoproj/argocd:v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335
+
+$ kubectl -n p07-04-gpg-argocd get networkpolicy -o name
+networkpolicy.networking.k8s.io/argocd-application-controller
+networkpolicy.networking.k8s.io/argocd-default-deny
+networkpolicy.networking.k8s.io/argocd-redis
+networkpolicy.networking.k8s.io/argocd-repo-server
+networkpolicy.networking.k8s.io/argocd-server
+
+check: PASS the chart digest is the pinned one, and the repo-server and controller are Ready
+
+$ baseline_table p07-04-gpg-argocd
+POD                              CONTAINER               NONROOT  ROOTFS-RO  ALLOW-PRIVESC  DROP  SECCOMP         SA-TOKEN  MEM-LIMIT
+argocd-application-controller-0  application-controller  true     true       false          ALL   RuntimeDefault  true      768Mi
+argocd-redis                     redis                   true     true       false          ALL   RuntimeDefault  false     128Mi
+argocd-repo-server               repo-server             true     true       false          ALL   RuntimeDefault  false     512Mi
+
+$ baseline_table p07-04-gpg-git
+POD   CONTAINER  NONROOT  ROOTFS-RO  ALLOW-PRIVESC  DROP  SECCOMP         SA-TOKEN  MEM-LIMIT
+gitd  gitd       true     true       false          ALL   RuntimeDefault  false     128Mi
+
+# elapsed: 32s
+
+## step 10d: the Git server answers the repo-server, and drops a Pod in another namespace
+$ kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- git ls-remote "$GIT_URL" | awk '{print substr($1,1,7), $2}'
+362f515 HEAD
+362f515 refs/heads/main
+
+check: PASS the repo-server reads the repository over git://
+
+$ kubectl -n p07-04-gpg-app get pod probe -o jsonpath='{.status.phase}{" exit="}{.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
+Failed exit=124
+
+$ kubectl -n p07-04-gpg-app logs probe
+
+check: PASS the probe Pod in the other namespace timed out
+
+# elapsed: 45s
+
+## step 10e: add both public keys to argocd-gpg-keys-cm, and read the repo-server keyring
+$ kubectl -n p07-04-gpg-argocd patch configmap argocd-gpg-keys-cm --type merge --patch-file gpg-keys-patch.json
+configmap/argocd-gpg-keys-cm patched
+
+$ kubectl -n p07-04-gpg-argocd get configmap argocd-gpg-keys-cm -o json | jq -r '.data | keys[]' | wc -l
+2
+
+$ kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- sh -c "GNUPGHOME=/app/config/gpg/keys gpg --list-keys --keyid-format long $SIGNER $OTHER 2>/dev/null" | grep -E '^(pub|uid)'
+pub   rsa3072/1415247740A7C2C3 2026-12-11 [SC]
+uid                 [ultimate] p07-04 lab other
+pub   rsa3072/8337F2D2C517A4AD 2026-12-11 [SC]
+uid                 [ultimate] p07-04 lab signer
+
+check: PASS the repo-server keyring holds both keys
+
+# elapsed: 94s
+
+## step 10f: a project that trusts one key through signatureKeys, an Application on the repository, and the signed commit syncing
+$ kubectl apply -f argo-app.yaml
+appproject.argoproj.io/p07-04-gpg created
+application.argoproj.io/release created
+
+$ kubectl -n p07-04-gpg-argocd get appproject p07-04-gpg -o jsonpath='{.spec.signatureKeys}{"\n"}'
+[{"keyID":"8337F2D2C517A4AD"}]
+
+$ look "$C1"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Missing","revision":"362f515","conditions":[]}
+ConfigMap release version: none
+
+$ sync_now
+{"phase":"Succeeded","message":"successfully synced (all tasks run)"}
+
+$ show
+{"sync":"Synced","health":"Healthy","revision":"362f515","conditions":[]}
+ConfigMap release version: v1
+
+check: PASS the commit signed by the trusted key synced and the ConfigMap says v1
+
+# elapsed: 101s
+
+## step 10g: deliberate, the second commit is unsigned: Argo CD refuses it in the Application status
+$ look "$C2"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"2329a5c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v1
+
+$ sync_now
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"2329a5c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v1
+
+check: PASS the unsigned commit was refused with a ComparisonError and the ConfigMap still says v1
+
+# elapsed: 104s
+
+## step 10h: deliberate, the third commit is signed with an SSH key, which Argo CD does not read
+$ look "$C3"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"5eb1d7c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v1
+
+$ sync_now
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)"}
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"5eb1d7c","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v1
+
+check: PASS the SSH-signed commit was refused and the ConfigMap still says v1
+
+# elapsed: 108s
+
+## step 10i: deliberate, the fourth commit is signed by a key that is in the keyring but not in the project
+$ look "$C4"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"8369e16","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)"}]}
+ConfigMap release version: v1
+
+$ sync_now
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)"}
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"8369e16","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)"}]}
+ConfigMap release version: v1
+
+check: PASS the commit signed by the other key was refused and the ConfigMap still says v1
+
+# elapsed: 111s
+
+## step 10j: a fifth commit, signed by the trusted key, syncs even on top of the three bad ones
+$ look "$C5"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"e5ee6e9","conditions":[]}
+ConfigMap release version: v1
+
+$ sync_now
+{"phase":"Succeeded","message":"successfully synced (all tasks run)"}
+
+$ show
+{"sync":"Synced","health":"Healthy","revision":"e5ee6e9","conditions":[]}
+ConfigMap release version: v5
+
+$ git -C repo log --format='%h %G? %s'
+e5ee6e9 G release v5, signed by the trusted key
+8369e16 G release v4, signed by the other key
+error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification
+5eb1d7c N release v3, signed with an SSH key
+2329a5c N release v2, unsigned
+362f515 G release v1, signed by the trusted key
+
+check: PASS the signed head synced and the ConfigMap says v5
+
+# elapsed: 118s
+
+## step 10k: the same project converted to sourceIntegrity in strict mode, which checks every ancestor
+$ kubectl -n p07-04-gpg-argocd patch appproject p07-04-gpg --type merge --patch-file strict-patch.json
+appproject.argoproj.io/p07-04-gpg patched
+
+$ kubectl -n p07-04-gpg-argocd get appproject p07-04-gpg -o json | jq -c '.spec | {signatureKeys, mode: .sourceIntegrity.git.policies[0].gpg.mode}'
+{"signatureKeys":null,"mode":"strict"}
+
+$ look "$C6"
+compared after about 6 s
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"3d4cdbc","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)\nGIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v5
+
+$ sync_now
+{"phase":"Error","message":"ComparisonError: GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)\nGIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}
+
+$ show
+{"sync":"OutOfSync","health":"Healthy","revision":"3d4cdbc","conditions":[{"type":"ComparisonError","message":"GIT/GPG: Failed verifying revision 8369e16f351e6668c0296951288f26a8e01fecf9 by 'lab <lab>': signed with unallowed key (key_id=1415247740A7C2C3)\nGIT/GPG: Failed verifying revision 5eb1d7c61bfd647e78cdc86e84eb41877da6ed2b by 'lab <lab>': unsigned (key_id=)\nGIT/GPG: Failed verifying revision 2329a5cab95fbf6e4696a097e2e1dd22661df5c9 by 'lab <lab>': unsigned (key_id=)"}]}
+ConfigMap release version: v5
+
+check: PASS strict mode refused the signed head over the unsigned history and the ConfigMap still says v5
+
+# elapsed: 122s
+
+## step 10l: cleanup: everything this run created
+$ kubectl -n p07-04-gpg-argocd delete application release --wait=false
+application.argoproj.io "release" deleted from p07-04-gpg-argocd namespace
+
+$ helm uninstall argocd -n p07-04-gpg-argocd --wait --timeout 3m
+These resources were kept due to the resource policy:
+[CustomResourceDefinition] applications.argoproj.io
+[CustomResourceDefinition] applicationsets.argoproj.io
+[CustomResourceDefinition] appprojects.argoproj.io
+
+release "argocd" uninstalled
+
+$ kubectl delete ns p07-04-gpg-argocd p07-04-gpg-git p07-04-gpg-app --wait=false
+namespace "p07-04-gpg-argocd" deleted
+namespace "p07-04-gpg-git" deleted
+namespace "p07-04-gpg-app" deleted
+
+$ kubectl get crd -o name | grep 'argoproj\.io' | xargs kubectl delete --wait=false
+customresourcedefinition.apiextensions.k8s.io "applications.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "applicationsets.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "appprojects.argoproj.io" deleted
+
+$ wait_gone
+p07-04-gpg namespaces left: 0
+
+$ echo "argoproj CRDs left: $(kubectl get crd -o name | grep -c 'argoproj\.io')"
+argoproj CRDs left: 0
+
+$ echo "ClusterRoles left from the chart: $(kubectl get clusterrole -o name | grep -c argocd)"
+ClusterRoles left from the chart: 0
+
+# elapsed: 135s
+
+## lab complete: every check passed
