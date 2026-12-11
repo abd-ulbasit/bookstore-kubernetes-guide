@@ -1234,15 +1234,14 @@ spec:
 EOF
 
 APP='kubectl -n p18-09-argocd get application p18-09-app -o json'
-# Ask Argo CD to compare the repository again and wait until it has, whatever the
-# outcome, for the given commit.
+# Ask Argo CD to compare the repository again and wait until its status names the
+# given commit, whether the comparison passed or was refused.
 #   look COMMIT
 look() {
-  local t0 i
-  t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  local i
   kubectl -n p18-09-argocd annotate application p18-09-app argocd.argoproj.io/refresh=hard --overwrite >/dev/null
   for i in $(seq 1 30); do
-    if $APP | jq -e --arg c "$1" --arg t "$t0" '(.status.reconciledAt // "") > $t and (.status.sync.revision // "") == $c' >/dev/null 2>&1; then
+    if $APP | jq -e --arg c "$1" '(.status.sync.revision // "") == $c' >/dev/null 2>&1; then
       echo "compared after about $((i * 3)) s"; return 0
     fi
     sleep 3
