@@ -313,8 +313,10 @@ kyverno CRDs: 0
 kyverno webhooks: 0
 kyverno cluster roles: 0
 
-# Verified again on 2026-12-12: examples/security-lab/labs/18-02.sh at commit
+# Verified again on 2026-12-12 (local time): examples/security-lab/labs/18-02.sh at commit
 # 5a44729 ran end to end on the lab host (a 4-core laptop) with the local
 # harness; every step gave the same result as the recording above, which is
 # unchanged, apart from ages, the lapsed-exception date, and the sort order
 # of the ledger and ledger-client lines in the report listings. Exit code 0.
+# The run used a clean kind cluster, so only the not-refused path of the
+# part 2 pre-check ran; the refusal path was not exercised.
