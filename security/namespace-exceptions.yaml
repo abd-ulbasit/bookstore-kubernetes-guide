@@ -491,3 +491,17 @@ exceptions:
     upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/#baseline
     chapter: 11-advanced-production-patterns/11-secret-delivery-patterns.md
     expires: 2027-11-30
+
+  - namespace: p08-03-npd
+    level: privileged
+    reason: >-
+      The 08.03 lab runs node-problem-detector as a DaemonSet. It reads the node's
+      kernel log through the device file /dev/kmsg, mounted as a hostPath volume,
+      which baseline and restricted both forbid, and it needs a privileged
+      container to open that device: the lab's probe pods show the same image
+      failing to read the log with a narrower grant. The namespace holds only
+      that DaemonSet and keeps audit and warn at restricted. The lab runs on its
+      own kind cluster and deletes the namespace at the end.
+    upstream: https://github.com/kubernetes/node-problem-detector/blob/v1.37.0/deployment/node-problem-detector.yaml
+    chapter: 08-day-2-operations/03-troubleshooting-playbook.md
+    expires: 2027-06-30
