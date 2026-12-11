@@ -79,7 +79,7 @@ network, the tool server and the approval step.
 
 This chapter does not cover model quality, guardrail models or RAG poisoning
 (LLM08) beyond one line. It does not cover the AI-generated-code pull request
-gate either, which is 18.05 <!-- link-later: 18.05 -->.
+gate either, which is [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md).
 
 Sources for this section:
 
@@ -229,7 +229,7 @@ description and the rug pull.
 RAG poisoning, where the documents an agent retrieves carry the injection, is
 out of scope. A retrieved document is one more path for an injection, and the
 controls above apply to it too. The pull request gate for AI-generated code
-belongs to 18.05 <!-- link-later: 18.05 -->.
+belongs to [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md).
 
 ## Diagrams
 
@@ -3060,8 +3060,7 @@ chapter shows no output for it.
   [05.08](../05-security/08-audit-detection-and-incident-response.md) teaches
   Falco in general.
 - **The AI-generated-code pull request gate.** Not run: slopsquatting checks
-  and SAST or SCA on agent pull requests. Its half belongs to 18.05
-  <!-- link-later: 18.05 -->.
+  and SAST or SCA on agent pull requests. Its half belongs to [18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md).
 - **Signing of MCP server images and the supply chain of MCP packages.** Not
   run. Sources: the Local MCP Server Compromise part of the
   [security best practices][mcp-sec] and ASI04 in the

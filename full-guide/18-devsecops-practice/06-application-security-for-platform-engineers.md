@@ -61,9 +61,10 @@ This chapter names each bug class, maps it to its OWASP and CWE entries, shows
 the fix for it, and sets the policy for the gate that runs on every pull
 request. The same policy decides which findings block and which ones wait.
 
-Three later chapters of Part 18 are related and are not written yet:
-[18.01](01-threat-modelling-as-a-method.md) on threat modelling, 18.05
-<!-- link-later: 18.05 --> on dependency attacks, and [18.07](07-api-security-and-dast.md) on API security.
+Three other chapters of Part 18 are related:
+[18.01](01-threat-modelling-as-a-method.md) on threat modelling,
+[18.05](05-dependency-attacks-and-update-automation.md) on dependency attacks, and
+[18.07](07-api-security-and-dast.md) on API security.
 
 ## Mental model
 
@@ -116,7 +117,7 @@ teach says so and links out.
 | Insecure deserialization | [A08][a08], CWE-502 | Load only formats that cannot run code. Never load a model file from an untrusted source. | Semgrep `appsec-ml-joblib-load`. Bandit B301 covers pickle, and its page does not name joblib. | [Part 12 ch.06][mlserve] |
 | Weak hash | [A04][a04], CWE-328 | Use a current digest for integrity. Do not use a weak hash for security. | gosec G401; Bandit B324 | [A04][a04] |
 | Error text returned to the caller | [A10][a10], CWE-209 | Return a fixed message and keep the detail in the log. | No rule in this chapter. The review checklist covers it. | [A10][a10] |
-| Software supply chain failures | [A03][a03], no CWE taught here | Not taught in this chapter. | The `sca` stage of [Part 07 ch.03][cicd] | [Part 05 ch.03][supply]; 18.05 <!-- link-later: 18.05 --> |
+| Software supply chain failures | [A03][a03], no CWE taught here | Not taught in this chapter. | The `sca` stage of [Part 07 ch.03][cicd] | [Part 05 ch.03][supply]; [18.05](05-dependency-attacks-and-update-automation.md) |
 | Insecure design | [A06][top10], no CWE taught here | Not taught in this chapter. | None. A scanner cannot read a design. | [Part 05 ch.09][platform]; [18.01](01-threat-modelling-as-a-method.md) |
 | Logging and alerting failures | [A09][top10], no CWE taught here | Not taught in this chapter. | None here. | [Part 05 ch.08][audit] |
 | Broken object-level authorization | [A01][a01], no CWE taught here | Not taught in this chapter. | None here. | [18.07](07-api-security-and-dast.md) |
