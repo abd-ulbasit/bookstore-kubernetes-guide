@@ -1,4 +1,4 @@
-# 13.12 — Day-2: runbook + on-call playbook + DR drill + chaos game-day
+# 13.12, Day-2: runbook + on-call playbook + DR drill + chaos game-day
 
 > The page an on-call engineer opens at 3am; the monthly DR drill; the
 > quarterly chaos game-day; the operational story that turns the
@@ -6,7 +6,7 @@
 > Part 13.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 13 ch.01-11](01-bookstore-2-from-toy-to-platform.md) — every v2 capability this chapter operationalises · [Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md) — chaos discipline this chapter schedules · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) — DR drill foundation · [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) — SLO + error budget that drive the runbook
+**Prerequisites:** [Part 13 ch.01-11](01-bookstore-2-from-toy-to-platform.md): every v2 capability this chapter operationalises · [Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md): chaos discipline this chapter schedules · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): DR drill foundation · [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md): SLO + error budget that drive the runbook
 **You'll know after this:** • synthesise the eleven prior chapters' capabilities into a single operational discipline · • author a runbook that an on-call engineer can open at 3am and act on · • plan a monthly DR drill that exercises multi-region failover end-to-end · • plan a quarterly chaos game-day with bounded blast radius and learning outcomes · • close the loop from incident → postmortem → SLO budget → backlog · • prove the v2 platform's capabilities hold under coordinated failure · • close the Part 13 capstone with an honest "what we did not build" list
 
 <!-- tags: bookstore-v2, day-2, dr, postmortem, slo, capstone -->
@@ -34,7 +34,7 @@ that discipline:
    from [Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md)).
 
 [Part 08](../08-day-2-operations/02-backup-and-dr.md) built the
-Day-2 chapters — backup/DR, multi-tenancy, upgrades, capacity. [Part 11
+Day-2 chapters: backup/DR, multi-tenancy, upgrades, capacity. [Part 11
 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md)
 built Chaos Mesh. This chapter is the **platform-v2-shaped** synthesis:
 real runbooks against the v2 alerts; the on-call rotation that fits
@@ -63,18 +63,18 @@ RUNS quarterly). The runbook is structured (alert → check → diagnose
 explicit escalation. DR drills are scripted, scored. Chaos game-days
 are hypothesis-driven, blast-radius-bounded, postmortem-closed.**
 
-- **The runbook structure — five sections.** Every runbook in
+- **The runbook structure: five sections.** Every runbook in
   `examples/bookstore-platform/runbooks/` follows the same shape:
-  1. **Alert** — the alert name, the Prometheus query, the
+  1. **Alert**: the alert name, the Prometheus query, the
      dashboard link. The first sentence answers "what fired?".
-  2. **Check** — fast (< 60s) commands to confirm it's a real
+  2. **Check**: fast (< 60s) commands to confirm it's a real
      incident, not a flapping alert. The "is it real?" gate.
-  3. **Diagnose** — ordered commands to localise the cause. The
+  3. **Diagnose**: ordered commands to localise the cause. The
      branching tree of "if the answer is X, jump to step Y."
-  4. **Mitigate** — the action to stop the bleeding. Cite the
+  4. **Mitigate**: the action to stop the bleeding. Cite the
      exact command + the safety check ("does this affect any other
      tenant?").
-  5. **Postmortem link** — the template for the writeup. Required
+  5. **Postmortem link**: the template for the writeup. Required
      within 48h for any P0/P1 incident.
 - **On-call rotation patterns.** Two shapes work at platform scale:
   - **Primary + secondary (the v2 default).** A primary engineer is
@@ -85,15 +85,15 @@ are hypothesis-driven, blast-radius-bounded, postmortem-closed.**
     time-of-day to the awake team. The right shape at > 100
     engineers; over-engineered at < 50. v2 ships primary+secondary;
     follow-the-sun is a production-graduate.
-- **Severity definitions — P0 / P1 / P2.** Each severity ties to
+- **Severity definitions: P0 / P1 / P2.** Each severity ties to
   customer impact:
-  - **P0** — production down (50 % of customers affected; data
+  - **P0**: production down (50 % of customers affected; data
     loss; safety / regulatory). Page; customer comm in 15 minutes;
     postmortem mandatory; war-room within 30 minutes.
-  - **P1** — degraded (single-region down; single feature broken
+  - **P1**: degraded (single-region down; single feature broken
     for all tenants; tenant isolation breach). Page; customer
     comm in 1 hour; postmortem within 48h.
-  - **P2** — minor (single tenant affected, workaround exists;
+  - **P2**: minor (single tenant affected, workaround exists;
     cosmetic). Slack only; no postmortem.
 - **DR-drill scoring.** Every drill produces three numbers:
   - **RTO actual** vs **RTO target** (how long until recovery?
@@ -104,15 +104,15 @@ are hypothesis-driven, blast-radius-bounded, postmortem-closed.**
     point of monthly drills is to drive this number down.)
 - **Chaos game-day pattern.** Hypothesis → safety boundary →
   experiment → observe → learn:
-  - **Hypothesis** — a falsifiable claim ("storefront stays up
+  - **Hypothesis**: a falsifiable claim ("storefront stays up
     when one payments-gateway Pod dies").
-  - **Safety boundary** — what we WON'T break (no chaos in
+  - **Safety boundary**: what we WON'T break (no chaos in
     production; one Pod, one namespace; a stated duration).
-  - **Experiment** — the Chaos Mesh CR.
-  - **Observe** — against the SLO (the Prometheus dashboard +
+  - **Experiment**: the Chaos Mesh CR.
+  - **Observe**: against the SLO (the Prometheus dashboard +
     the Grafana panel for active alerts).
-  - **Learn** — postmortem template; action items.
-- **Postmortem culture — blameless, action-item-driven.** The
+  - **Learn**: postmortem template; action items.
+- **Postmortem culture: blameless, action-item-driven.** The
   template (the file in `examples/bookstore-platform/runbooks/
   postmortem-template.md`) has structured sections: Summary,
   Impact, Timeline, Root Cause, Action Items, Lessons. The writeup
@@ -120,11 +120,11 @@ are hypothesis-driven, blast-radius-bounded, postmortem-closed.**
   tracked to completion.
 
 The trap to keep in view: **runbooks decay**. A runbook written and
-not exercised is wrong within 30 days — the service evolved, the
+not exercised is wrong within 30 days: the service evolved, the
 alert renamed, the dashboard moved. The defence: every runbook is
 exercised at least once per quarter, either in a chaos game-day
 (intentional) or a real incident (unfortunate). Runbooks not
-exercised in 90 days carry a banner: "STALE — exercise before
+exercised in 90 days carry a banner: "STALE: exercise before
 trusting."
 
 ## Threats and controls
@@ -138,7 +138,7 @@ trusting."
 
 ## Diagrams
 
-### Diagram A — the on-call flow (Mermaid)
+### Diagram A: the on-call flow (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -164,7 +164,7 @@ flowchart TB
     learn -.->|"runbook gets sharper"| rb
 ```
 
-### Diagram B — incident severity matrix (ASCII)
+### Diagram B: incident severity matrix (ASCII)
 
 ```text
 SEV  CUSTOMER IMPACT              PAGE?   CUSTOMER COMM?         POSTMORTEM?    EXAMPLES
@@ -186,7 +186,7 @@ RESPONSE TIME TARGETS (the on-call SLA):
   P2  ack within 1 business day, mitigate when convenient
 ```
 
-### Diagram C — the chaos game-day arc (Mermaid)
+### Diagram C: the chaos game-day arc (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -503,7 +503,7 @@ simulation in `dr-drill-script.sh`. The five Chaos Mesh CRs:
 
 1. **PodChaos: pod-kill** on payments-gateway (tests the replica count and
    any PodDisruptionBudget you add first).
-2. **NetworkChaos — network-delay** on catalog → orders (test timeouts + retries).
+2. **NetworkChaos: network-delay** on catalog → orders (test timeouts + retries).
 3. **IOChaos: io-latency** on the CNPG primary's data volume (test
    replication lag and failover).
 4. **DNSChaos: region-DNS-loss** (DNS queries for
@@ -575,7 +575,7 @@ what we did not build.
 
 ## How it works under the hood
 
-**Why structured runbooks — the 3am cognitive load story.** At 3am,
+**Why structured runbooks: the 3am cognitive load story.** At 3am,
 an on-call engineer is sleep-deprived; the on-call is the worst time
 for ad-hoc reasoning. The runbook offloads the reasoning: each step
 is a command + the expected output + the branching decision. The
@@ -595,7 +595,7 @@ ships them.
   starter; primary + secondary (the v2 default) = production-shape;
   follow-the-sun = global. Each adds operational overhead.
 
-**DR-drill scoring — the three numbers.** Every drill outputs:
+**DR-drill scoring: the three numbers.** Every drill outputs:
 - **RTO actual** (time to recovery). The clock starts when the
   failure is injected; stops when the customer flow works again.
   Compare to RTO target (v2: 30 minutes).
@@ -604,7 +604,7 @@ ships them.
   replication keeps this < 5 minutes (often < 5 seconds);
   measured by the timestamp of the last replicated transaction.
 - **Human action time**. How long was the human in the loop?
-  Each subsequent drill should reduce this — automation replaces
+  Each subsequent drill should reduce this: automation replaces
   manual steps. The point of the monthly cadence: drive this
   number toward zero (zero = fully automated DR; the production
   goal).
@@ -625,10 +625,10 @@ ships them.
    hold? If yes, the resilience control works; if no, an
    incident-in-staging that you found controlled.
 5. **Postmortem.** Even passing experiments produce action items
-   ("the alert fired at 873ms but the runbook says 500ms — update
+   ("the alert fired at 873ms but the runbook says 500ms; update
    one or the other").
 
-**Postmortem culture — blameless, structured, published widely.**
+**Postmortem culture: blameless, structured, published widely.**
 The template's sections (the file in `runbooks/postmortem-template.md`):
 - **Summary** (1 paragraph; what happened, customer impact).
 - **Timeline** (UTC timestamps; what was seen, what was done).
@@ -651,15 +651,15 @@ made the mistake?".
 > work?" question. Runbooks not exercised in 90 days carry a
 > "STALE" banner.
 
-> **In production:** **On-call burnout — limit page volume.**
+> **In production:** **On-call burnout: limit page volume.**
 > The target: < 2 pages per shift, < 1 P0 per quarter per
 > engineer. Beyond that, on-call is destructive; the team will
-> burn out. Mitigations: (1) **alert hygiene** — quarterly review
+> burn out. Mitigations: (1) **alert hygiene**: quarterly review
 > of every alert; deletes the noisy ones; tunes the
-> burn-rate thresholds; (2) **load shedding** — pages over a
+> burn-rate thresholds; (2) **load shedding**: pages over a
 > threshold (e.g. > 10 per shift) escalate to "the alerting is
 > broken; the platform team's next sprint is to fix it"; (3)
-> **dignified off-time** — no Slack expectations off-shift; the
+> **dignified off-time**: no Slack expectations off-shift; the
 > primary owns the page, period.
 
 > **In production:** **The DR drill that "passed" because we
@@ -670,7 +670,7 @@ made the mistake?".
 > runbook**; the engineer running the drill cannot edit them
 > day-of; any target change requires a PR review.
 
-> **In production:** **Chaos in production — earn it.** Production
+> **In production:** **Chaos in production: earn it.** Production
 > chaos is the right end-state; jumping there before staging
 > chaos passes is reckless. The maturity ladder: (1) chaos in
 > kind / dev, (2) chaos in staging during business hours, (3)
@@ -745,28 +745,28 @@ the core operational story; deliberately deferred to follow-up work:
 Part 13's twelve chapters built the v2 platform. Chapter by chapter,
 the v1 toy became a production-shape artifact:
 
-- **ch.01** — v1 had one service per concern; v2 has the eleven
+- **ch.01**: v1 had one service per concern; v2 has the eleven
   disciplines a platform requires.
-- **ch.02** — v1 had one tenant (implicit); v2 has the
+- **ch.02**: v1 had one tenant (implicit); v2 has the
   `BookstoreTenant` API + Crossplane Composition.
-- **ch.03** — v1 had one region; v2 has three regions, active-
+- **ch.03**: v1 had one region; v2 has three regions, active-
   active, with CNPG replication + ApplicationSet fanout.
-- **ch.04** — v1 had a toy HMAC; v2 has Keycloak OIDC for humans +
+- **ch.04**: v1 had a toy HMAC; v2 has Keycloak OIDC for humans +
   IRSA for workloads + mesh-verified JWT.
-- **ch.05** — v1 had no search; v2 has Meilisearch + Debezium CDC.
-- **ch.06** — v1 had a fake payment; v2 has Stripe + outbox +
+- **ch.05**: v1 had no search; v2 has Meilisearch + Debezium CDC.
+- **ch.06**: v1 had a fake payment; v2 has Stripe + outbox +
   Kafka + saga compensation.
-- **ch.07** — v1 was bare; v2 has Istio Gateway + Coraza WAF +
+- **ch.07**: v1 was bare; v2 has Istio Gateway + Coraza WAF +
   per-tenant rate limiting.
-- **ch.08** — v1 had a rule-based recommender; v2 has MLflow +
+- **ch.08**: v1 had a rule-based recommender; v2 has MLflow +
   KServe + Alibi-Detect drift + Argo Events retraining.
-- **ch.09** — v1 had Prometheus metrics; v2 has the three pillars
+- **ch.09**: v1 had Prometheus metrics; v2 has the three pillars
   with one collector.
-- **ch.10** — v1 had no cost story; v2 has OpenCost + per-tenant
+- **ch.10**: v1 had no cost story; v2 has OpenCost + per-tenant
   showback + budget alerts.
-- **ch.11** — v1 had four services a developer could navigate by
+- **ch.11**: v1 had four services a developer could navigate by
   filename; v2 has Backstage as the developer's entry point.
-- **ch.12** — v1 had no Day-2 discipline; v2 has runbooks +
+- **ch.12**: v1 had no Day-2 discipline; v2 has runbooks +
   on-call + DR drills + chaos game-days.
 
 Every chapter applied a concept the guide had already taught (Part
@@ -888,10 +888,10 @@ Closing checklist (the Day-2 story closed when all seven are yes):
 
    </details>
 
-2. **Walk through the structure of a runbook that an on-call engineer can open and act on at 3am — what 5 sections does it need, and what's the failure mode if you omit any?**
+2. **Walk through the structure of a runbook that an on-call engineer can open and act on at 3am, what 5 sections does it need, and what's the failure mode if you omit any?**
    <details><summary>Show answer</summary>
 
-   (1) **Alert** — what fired, the exact PromQL, the dashboard link. Without this, the engineer rummages. (2) **Likely causes** — 2-3 prioritized hypotheses with diagnostic commands. Without this, they Google. (3) **Resolution steps** — concrete kubectl/CLI commands to fix the top 1-2 causes. Without this, they ad-hoc. (4) **Escalation** — when (after 15 min, after data loss risk) to page secondary / engineering manager. Without this, they sit on it. (5) **Verify + close** — how to confirm the alert is genuinely resolved (re-check metric, watch for re-fire over 10 min). Without this, the alert flaps. A runbook missing any of these wastes 10-30 minutes per incident, and the on-call engineer's mood is the difference between "I can do another night" and "I quit."
+   (1) **Alert**: what fired, the exact PromQL, the dashboard link. Without this, the engineer rummages. (2) **Likely causes**: 2-3 prioritized hypotheses with diagnostic commands. Without this, they Google. (3) **Resolution steps**: concrete kubectl/CLI commands to fix the top 1-2 causes. Without this, they ad-hoc. (4) **Escalation**: when (after 15 min, after data loss risk) to page secondary / engineering manager. Without this, they sit on it. (5) **Verify + close**: how to confirm the alert is genuinely resolved (re-check metric, watch for re-fire over 10 min). Without this, the alert flaps. A runbook missing any of these wastes 10-30 minutes per incident, and the on-call engineer's mood is the difference between "I can do another night" and "I quit."
 
    </details>
 
@@ -905,28 +905,28 @@ Closing checklist (the Day-2 story closed when all seven are yes):
 4. **Plan a quarterly chaos game-day. What experiments do you run, what's the bounded blast radius, and what's the learning outcome?**
    <details><summary>Show answer</summary>
 
-   **Experiments** (sequenced for compounding stress): (1) Pod-kill `catalog` 50% — does HPA absorb? (2) Network latency 200ms on `catalog → postgres` — does the SLO hold? (3) Stress CPU on storefront — does HPA scale, does PDB hold during deploy? (4) Kill the Karpenter controller — do nodes still scale? (5) Combine: pod-kill + network latency + a deploy simultaneously. **Blast radius**: staging cluster, not prod; bounded by namespace selector; aborted automatically if Bookstore SLO breaches. **Learning outcome**: a list of findings (PDB too loose, retry budget too tight, runbook step missing), each filed as a bug and tracked. The game-day is the chaos-engineering discipline ([Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md)) applied as a coordinated team event — the team practices working an incident together when it isn't actually one.
+   **Experiments** (sequenced for compounding stress): (1) Pod-kill `catalog` 50%: does HPA absorb? (2) Network latency 200ms on `catalog → postgres`: does the SLO hold? (3) Stress CPU on storefront: does HPA scale, does PDB hold during deploy? (4) Kill the Karpenter controller: do nodes still scale? (5) Combine: pod-kill + network latency + a deploy simultaneously. **Blast radius**: staging cluster, not prod; bounded by namespace selector; aborted automatically if Bookstore SLO breaches. **Learning outcome**: a list of findings (PDB too loose, retry budget too tight, runbook step missing), each filed as a bug and tracked. The game-day is the chaos-engineering discipline ([Part 11 ch.07](../11-advanced-production-patterns/07-chaos-engineering.md)) applied as a coordinated team event. The team practices working an incident together when it isn't actually one.
 
    </details>
 
 5. **Close the loop: incident → postmortem → SLO budget → backlog. Walk through one cycle.**
    <details><summary>Show answer</summary>
 
-   (1) **Incident**: catalog 5xx at 14:32 EU region, 35 min duration, ~12k requests failed. (2) **Detection-to-mitigation timeline**: alert fired 14:34 (good), on-call paged 14:35, root cause found 14:48 (Postgres connection pool exhausted), mitigated 15:07 (bumped pool size). (3) **Postmortem (blameless)**: write-up — root cause, timeline, what went well, what went poorly, action items. (4) **SLO budget**: 35 min × 0.5% of EU traffic ≈ 12k errors against monthly budget of ~80k errors. Now at 75% budget — flag to product/eng. (5) **Backlog**: action items become tickets — PGB pool size monitoring + alert, runbook for "pool exhausted" added, load-test gate for pool size in CI. (6) **Quarterly review**: did action items close? Did SLO trend improve? The loop's whole point is that incidents make the system better; without closing the loop, you incident-and-repeat.
+   (1) **Incident**: catalog 5xx at 14:32 EU region, 35 min duration, ~12k requests failed. (2) **Detection-to-mitigation timeline**: alert fired 14:34 (good), on-call paged 14:35, root cause found 14:48 (Postgres connection pool exhausted), mitigated 15:07 (bumped pool size). (3) **Postmortem (blameless)**: write-up, root cause, timeline, what went well, what went poorly, action items. (4) **SLO budget**: 35 min × 0.5% of EU traffic ≈ 12k errors against monthly budget of ~80k errors. Now at 75% budget: flag to product/eng. (5) **Backlog**: action items become tickets. PGB pool size monitoring + alert, runbook for "pool exhausted" added, load-test gate for pool size in CI. (6) **Quarterly review**: did action items close? Did SLO trend improve? The loop's whole point is that incidents make the system better; without closing the loop, you incident-and-repeat.
 
    </details>
 
-6. **The "what we did NOT build" list — pick three things the v2 platform deliberately does not include, and justify each.**
+6. **The "what we did NOT build" list: pick three things the v2 platform deliberately does not include, and justify each.**
    <details><summary>Show answer</summary>
 
-   Open-ended; honest answers: (1) **No service mesh enforced everywhere** — we ambient-mesh the bookstore namespace but don't enforce mesh on platform-system; the cost/complexity vs benefit isn't there for the small platform. (2) **No automated production model promotion** — drift triggers a retrain, but production rollout is human-gated. We don't trust the eval gate to be safe enough for "deploy without a human." (3) **No multi-master Postgres** — active-passive with manual failover is the chosen RTO/RPO. Multi-master adds operational complexity that outweighs the ~3 min RTO improvement at our scale. (4) **No comprehensive cost showback yet** — OpenCost reports but we don't bill tenants per-cluster-hour. Other reasonable picks: no compliance-as-code (SOC2 evidence collection), no zero-trust micro-segmentation, no fully automated chaos in prod (we keep it staging-only). The discipline is: every "did not build" is a deliberate trade with a written reason — not an oversight.
+   Open-ended; honest answers: (1) **No service mesh enforced everywhere**: we ambient-mesh the bookstore namespace but don't enforce mesh on platform-system; the cost/complexity vs benefit isn't there for the small platform. (2) **No automated production model promotion**: drift triggers a retrain, but production rollout is human-gated. We don't trust the eval gate to be safe enough for "deploy without a human." (3) **No multi-master Postgres**: active-passive with manual failover is the chosen RTO/RPO. Multi-master adds operational complexity that outweighs the ~3 min RTO improvement at our scale. (4) **No comprehensive cost showback yet**: OpenCost reports but we don't bill tenants per-cluster-hour. Other reasonable picks: no compliance-as-code (SOC2 evidence collection), no zero-trust micro-segmentation, no fully automated chaos in prod (we keep it staging-only). The discipline is: every "did not build" is a deliberate trade with a written reason, not an oversight.
 
    </details>
 
 7. **Reflection: looking across Parts 00-13, what's the single most important Kubernetes idea that ties the whole guide together?**
    <details><summary>Show answer</summary>
 
-   Open-ended; common reflections: "**Desired state + reconcile loop**" — every controller (deployment, HPA, Argo CD, Crossplane, KServe, operator) is the same pattern at different layers. Once you see it, Kubernetes stops being a list of resource types and starts being a single idea applied recursively. "**Composition**" — Pod is built from Container + SecurityContext + Volume + Probes; Deployment is built from Pods + replicas + strategy; the platform is built from Deployments + Crossplane + Argo CD; every abstraction up the stack is the same compositional model. "**The seam is the API server**" — workloads, infrastructure, identity, policy, all converge on apiserver objects; if you can describe it as a CRD, you can compose it. The point: the guide is one idea taught at 13 levels of zoom. Pick the framing that resonates and use it as your mental model going forward.
+   Open-ended; common reflections: "**Desired state + reconcile loop**": every controller (deployment, HPA, Argo CD, Crossplane, KServe, operator) is the same pattern at different layers. Once you see it, Kubernetes stops being a list of resource types and starts being a single idea applied recursively. "**Composition**": Pod is built from Container + SecurityContext + Volume + Probes; Deployment is built from Pods + replicas + strategy; the platform is built from Deployments + Crossplane + Argo CD; every abstraction up the stack is the same compositional model. "**The seam is the API server**": workloads, infrastructure, identity, policy, all converge on apiserver objects; if you can describe it as a CRD, you can compose it. The point: the guide is one idea taught at 13 levels of zoom. Pick the framing that resonates and use it as your mental model going forward.
 
    </details>
 
@@ -948,13 +948,13 @@ Closing checklist (the Day-2 story closed when all seven are yes):
 
 ## Further reading
 
-- **Google SRE Book ch.11 — Being On-Call**
+- **Google SRE Book ch.11: Being On-Call**
   <https://sre.google/sre-book/being-on-call/>; the discipline of
   on-call this chapter applies.
-- **Google SRE Book ch.14 — Managing Incidents**
+- **Google SRE Book ch.14: Managing Incidents**
   <https://sre.google/sre-book/managing-incidents/>; the incident-
   response model behind this chapter's severity matrix.
-- **Google SRE Book ch.15 — Postmortem Culture**
+- **Google SRE Book ch.15: Postmortem Culture**
   <https://sre.google/sre-book/postmortem-culture/>; the blameless-
   postmortem discipline.
 - **Chaos Mesh docs**
@@ -962,9 +962,9 @@ Closing checklist (the Day-2 story closed when all seven are yes):
 - **PagerDuty Incident Response guide**
   <https://response.pagerduty.com/>; the production-grade incident
   playbook this chapter draws from.
-- **Rosso et al., *Production Kubernetes* ch.14 — Application
+- **Rosso et al., *Production Kubernetes* ch.14: Application
   Considerations**; the resilience-controls validation this
   chapter automates.
-- **Ibryam & Huß, *Kubernetes Patterns* 2e — *Self Healing***;
+- **Ibryam & Huß, *Kubernetes Patterns* 2e: *Self Healing***;
   the discipline of explicit recovery + replication this chapter's
   resilience controls express.

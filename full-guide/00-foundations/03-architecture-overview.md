@@ -1,11 +1,11 @@
-# 03 — Architecture overview
+# 03: Architecture overview
 
 > The whole cluster on one page: control plane vs. data plane, every core
 > component and what it owns, and the journey of a single `kubectl apply` from
 > your terminal to a running container.
 
 **Estimated time:** ~15 min read · one short exercise (question 4)
-**Prerequisites:** [Part 00 ch.01](01-why-kubernetes.md) — control-loop premise · [Part 00 ch.02](02-containers-and-images.md) — what a container is
+**Prerequisites:** [Part 00 ch.01](01-why-kubernetes.md): control-loop premise · [Part 00 ch.02](02-containers-and-images.md): what a container is
 **You'll know after this:** • name every control-plane and node-plane component and what it owns · • trace a `kubectl apply` from CLI through API server, etcd, scheduler, controller, kubelet, runtime · • distinguish control plane vs. data plane responsibilities · • explain the role of `etcd` as the single source of truth · • spot which component is at fault when something is broken · • name the trust boundaries of a cluster and what crosses each one
 
 <!-- tags: foundations, architecture, control-plane, api-server, etcd -->
@@ -33,7 +33,7 @@ a single doorway and a single shared notebook.
   happen.
 - The **worker nodes** are the hands: each runs an agent (kubelet) that reads
   the part of the notebook assigned to its machine and makes that machine
-  match — pulling images, starting containers, wiring local networking.
+  match: pulling images, starting containers, wiring local networking.
 
 You talk to the doorway. You write *intent* into the notebook through
 it; the brain's deciders turn intent into instructions; the hands carry them
@@ -130,7 +130,7 @@ flowchart TB
     kp2 -. programs node networking .- p2
 ```
 
-Two rules this picture encodes — internalize them now:
+Two rules this picture encodes. Internalize them now:
 
 1. **Everything goes through the API server.** The API server is the one
    component meant to read or write etcd. The scheduler, controllers, kubelets,
@@ -143,7 +143,7 @@ Two rules this picture encodes — internalize them now:
    the kubelet, watching the API server, sees it and acts. This *level-triggered,
    shared-state* design ([ch.06](06-declarative-api-model.md)) is why the system
    is resilient and extensible: any component can crash and, on restart, simply
-   re-reads current state and resumes — nothing is lost in transit.
+   re-reads current state and resumes; nothing is lost in transit.
 
 ## Control plane vs. data plane
 
@@ -167,7 +167,7 @@ is why Kubernetes degrades gracefully rather than failing catastrophically.
 
 Control plane:
 
-- **kube-apiserver** — the front door and hub. A stateless REST server: every
+- **kube-apiserver**: the front door and hub. A stateless REST server: every
   read/write of every object passes through it; it performs authentication,
   authorization (RBAC), admission control, validation, and is the
   process designed to read and write etcd. Horizontally scalable (run several behind a
@@ -175,13 +175,13 @@ Control plane:
   every client uses. Anything that can reach that port can send it a request,
   so the checks run on each request decide what gets through. Deep dive:
   [ch.04](04-control-plane-deep-dive.md).
-- **etcd** — a distributed, strongly-consistent key-value store (Raft
+- **etcd**: a distributed, strongly-consistent key-value store (Raft
   consensus). It holds the entire cluster state: every object's spec *and*
   status. **Lose etcd without a backup → lose the cluster.**
   **Attack surface:** its client port, 2379 by default. Only the API server
   should reach it. Reading etcd reads every object, Secrets included, and RBAC
   is not applied there. Deep dive: [ch.04](04-control-plane-deep-dive.md).
-- **kube-scheduler** — watches for Pods with no node assigned and, for each,
+- **kube-scheduler**: watches for Pods with no node assigned and, for each,
   picks the best node (filters by feasibility: resources, taints, affinity;
   then scores). It only *writes the choice* (a binding) back via the API
   server; it does not start anything.
@@ -189,7 +189,7 @@ Control plane:
   default). Its RBAC role limits what a compromised scheduler could change.
   Deep dive: [ch.04](04-control-plane-deep-dive.md);
   [Part 04](../04-scheduling/01-scheduler-and-nodes.md).
-- **kube-controller-manager** — one process running *many* independent control
+- **kube-controller-manager**: one process running *many* independent control
   loops: the Node controller (notices dead nodes), ReplicaSet controller
   (keeps replica counts), Deployment controller (drives rollouts), Job, EndpointSlice,
   ServiceAccount controllers, and more. Each is a reconciliation loop.
@@ -197,7 +197,7 @@ Control plane:
   port (10257 by default). The loops write many kinds of object, so their RBAC
   decides how far a compromise could reach.
   Deep dive: [ch.04](04-control-plane-deep-dive.md).
-- **cloud-controller-manager** — present on managed/cloud clusters; the loops
+- **cloud-controller-manager**: present on managed/cloud clusters; the loops
   that integrate with the cloud provider: provision a real load balancer for a
   `Service` type `LoadBalancer`, attach cloud disks, manage node lifecycle and
   routes. Absent (or a no-op) on a local kind cluster.
@@ -206,7 +206,7 @@ Control plane:
 
 Data plane (per worker node):
 
-- **kubelet** — the node agent. Watches the API server for Pods bound to *its*
+- **kubelet**: the node agent. Watches the API server for Pods bound to *its*
   node, instructs the container runtime to make them real, runs liveness/
   readiness/startup probes, and continuously reports Pod and node status back.
   It is the bridge between the cluster's desired state and Linux.
@@ -214,14 +214,14 @@ Data plane (per worker node):
   server calls it for `logs`, `exec` and `port-forward`. A caller that reaches
   it directly skips the API server, so only the kubelet's own checks apply.
   Deep dive: [ch.05](05-node-components.md).
-- **container runtime** — containerd (or CRI-O), spoken to via the **CRI**.
+- **container runtime**: containerd (or CRI-O), spoken to via the **CRI**.
   Pulls images and creates/starts/stops the actual containers (via `runc`,
   using the namespaces/cgroups from [ch.02](02-containers-and-images.md)).
   **Attack surface:** its local socket, which the kubelet uses. Anyone who can
   write to that socket can start a container with any settings, host access
   included.
   Deep dive: [ch.05](05-node-components.md).
-- **kube-proxy** — programs each node's networking (iptables/nftables, or
+- **kube-proxy**: programs each node's networking (iptables/nftables, or
   replaced by a CNI's own dataplane like eBPF) so that a Service's stable
   virtual IP load-balances to the current healthy Pod IPs.
   **Attack surface:** little of its own. It turns Service and EndpointSlice
@@ -229,7 +229,7 @@ Data plane (per worker node):
   traffic.
   Deep dive: [ch.05](05-node-components.md);
   [Part 02](../02-networking/02-services.md).
-- **CNI plugin** — (Calico, Cilium, kindnet…) gives each Pod its own routable
+- **CNI plugin**: (Calico, Cilium, kindnet…) gives each Pod its own routable
   IP and connects Pod networks across nodes. **Attack surface:** the network
   paths between Pods. A NetworkPolicy limits them only where the CNI enforces
   it, as [ch.07](07-local-cluster-setup.md) shows. The networking model is
@@ -244,7 +244,7 @@ pipeline. They are workloads the control plane manages like any other.
 This is the single most clarifying sequence in Kubernetes. Follow it once and
 the whole architecture clicks. (Each numbered step is expanded in
 [ch.04](04-control-plane-deep-dive.md)/[ch.05](05-node-components.md); here it's
-the overview arc — the exact path your `catalog` Pod will take in
+the overview arc: the exact path your `catalog` Pod will take in
 [ch.07](07-local-cluster-setup.md).)
 
 ```mermaid
@@ -280,11 +280,11 @@ sequenceDiagram
 
 The crucial takeaway: **`kubectl apply` does not run anything.** It records
 *desired state* via the API server, and the request returns successfully the
-instant that intent is *accepted and stored* — long before a container exists.
+instant that intent is *accepted and stored*, long before a container exists.
 Independent watchers (scheduler, kubelet, controllers) then converge reality
 toward that intent, each doing one small reconciliation step and writing the
 result back. "I applied it but it's still `Pending`/`ContainerCreating`" is not
-an error — it's you observing the loop in flight. This decoupling of *declare*
+an error; it's you observing the loop in flight. This decoupling of *declare*
 from *converge* is the entire architecture in one sentence.
 
 ## Hands-on with the Bookstore
@@ -446,13 +446,13 @@ Remove the namespace when you are done with `kubectl delete namespace demo`.
 A few structural facts that the deep-dive chapters build on:
 
 - **The API server is stateless; the state is in etcd.** You can run multiple
-  API server replicas behind a load balancer because none of them holds state —
+  API server replicas behind a load balancer because none of them holds state;
   they all read/write the same etcd. This is the basis of control-plane HA
   ([ch.04](04-control-plane-deep-dive.md)).
 - **Controllers and kubelets use *watches*, not polling.** They open a
   long-lived "watch" against the API server and receive a stream of changes to
   the objects they care about, reconciling on each (with periodic full resyncs
-  as a safety net). Efficient *and* self-correcting — the resync re-asserts
+  as a safety net). Efficient *and* self-correcting: the resync re-asserts
   desired state even if an event was somehow missed.
 - **Spec vs. status is the universal shape.** Almost every object has a `spec`
   (desired, written by you/controllers) and a `status` (observed, written by
@@ -465,18 +465,18 @@ A few structural facts that the deep-dive chapters build on:
 
 ## Production notes
 
-> **In production:** the control plane is **replicated for HA** — typically 3
+> **In production:** the control plane is **replicated for HA**: typically 3
 > (or 5) API server / controller-manager / scheduler instances and a 3+ node
 > etcd cluster (odd number, for Raft quorum). One control-plane node failing
 > must be a non-event. Topologies (stacked vs. external etcd) are detailed in
 > [ch.04](04-control-plane-deep-dive.md).
 
-> **In production (managed — EKS/GKE/AKS):** the cloud *operates the control
+> **In production (managed, EKS/GKE/AKS):** the cloud *operates the control
 > plane for you* (etcd, API server HA, upgrades, backups). You typically only
 > see and pay for it as an endpoint; you still own the **worker nodes**
 > (patching, scaling, capacity) and everything you deploy. The
 > **cloud-controller-manager** is what wires `Service` type `LoadBalancer` to a
-> real cloud LB and `PersistentVolumeClaim`s to real cloud disks — exactly the
+> real cloud LB and `PersistentVolumeClaim`s to real cloud disks: exactly the
 > parts that *don't* exist on your local kind cluster.
 
 > **In production:** back up **etcd** and test the restore. Its loss is cluster
@@ -485,7 +485,7 @@ A few structural facts that the deep-dive chapters build on:
 
 > **In production:** beware the anti-pattern of treating the control plane as
 > "set and forget". Version skew between control plane and kubelets, etcd disk
-> pressure, and unbacked-up etcd are classic outages — [Part 08
+> pressure, and unbacked-up etcd are classic outages; [Part 08
 > ch.01](../08-day-2-operations/01-cluster-lifecycle.md) covers lifecycle and
 > upgrades.
 
@@ -536,21 +536,21 @@ Architecture checklist:
 1. **Why does Kubernetes route every read/write through the API server instead of letting controllers and `kubectl` talk to etcd directly? What would you lose if that rule were relaxed for performance?**
    <details><summary>Show answer</summary>
 
-   The API server is the single place authN, authZ (RBAC), admission, validation, and storage versioning are enforced — bypassing it means bypassing every security and policy control. You'd also lose the watch-based reconciliation model, since direct etcd access has different semantics than the API server's typed/validated objects (see §Component map, kube-apiserver, and Rule 1 under §The cluster on one page).
+   The API server is the single place authN, authZ (RBAC), admission, validation, and storage versioning are enforced; bypassing it means bypassing every security and policy control. You'd also lose the watch-based reconciliation model, since direct etcd access has different semantics than the API server's typed/validated objects (see §Component map, kube-apiserver, and Rule 1 under §The cluster on one page).
 
    </details>
 
 2. **Your control plane goes down for 45 minutes during an etcd disk replacement. Do already-running Pods keep serving traffic? Explain what stops working and what doesn't.**
    <details><summary>Show answer</summary>
 
-   Running Pods keep serving — kube-proxy keeps routing from in-memory rules, kubelets keep restarting crashed containers from their last known PodSpec. What stops: any *change* (deploy, scale, schedule onto another node, self-heal a Pod onto a different node). The cluster degrades gracefully because the control plane decides *changes*, not the data plane (see §Control plane vs. data plane).
+   Running Pods keep serving: kube-proxy keeps routing from in-memory rules, kubelets keep restarting crashed containers from their last known PodSpec. What stops: any *change* (deploy, scale, schedule onto another node, self-heal a Pod onto a different node). The cluster degrades gracefully because the control plane decides *changes*, not the data plane (see §Control plane vs. data plane).
 
    </details>
 
 3. **You apply a manifest and `kubectl apply` returns immediately with `pod/catalog created`, but `kubectl get pod` shows `Pending` for the next 30 seconds. Walk through what each component is doing during those 30 seconds and where you'd look to find a stuck stage.**
    <details><summary>Show answer</summary>
 
-   `apply` only persisted desired state into etcd via the API server — nothing is running yet. The scheduler watches for unscheduled Pods, filters/scores nodes, and writes a Binding (Pending → scheduled). The kubelet on the chosen node sees the binding, mounts volumes, creates the sandbox, pulls the image, starts containers (ContainerCreating → Running). `kubectl describe pod` shows the Events section narrating each step; a stuck stage names itself there (see §Lifecycle: from kubectl apply to a running Pod).
+   `apply` only persisted desired state into etcd via the API server; nothing is running yet. The scheduler watches for unscheduled Pods, filters/scores nodes, and writes a Binding (Pending → scheduled). The kubelet on the chosen node sees the binding, mounts volumes, creates the sandbox, pulls the image, starts containers (ContainerCreating → Running). `kubectl describe pod` shows the Events section narrating each step; a stuck stage names itself there (see §Lifecycle: from kubectl apply to a running Pod).
 
    </details>
 
@@ -563,11 +563,11 @@ Architecture checklist:
 
 ## Further reading
 
-- **Poulton, _The Kubernetes Book_, ch.2** — "Kubernetes architecture": the
+- **Poulton, _The Kubernetes Book_, ch.2**, "Kubernetes architecture": the
   control plane / node split and the role of each component.
-- **Lukša, _Kubernetes in Action_ 2e, ch.3** — "Deploying your first
+- **Lukša, _Kubernetes in Action_ 2e, ch.3**, "Deploying your first
   application": the components and the apply→running-Pod flow end to end.
-- **Rosso et al., _Production Kubernetes_, ch.1** — "A Path to Production":
+- **Rosso et al., _Production Kubernetes_, ch.1**, "A Path to Production":
   architecture in the context of building a real, operable cluster.
-- Official: <https://kubernetes.io/docs/concepts/overview/components/> —
+- Official: <https://kubernetes.io/docs/concepts/overview/components/>,
   "Kubernetes Components" (the canonical component map).

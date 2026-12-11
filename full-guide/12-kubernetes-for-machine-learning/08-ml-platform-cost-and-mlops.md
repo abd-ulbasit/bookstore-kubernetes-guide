@@ -1,9 +1,9 @@
-# 08 — ML platform, cost, and MLOps capstone
+# 08: ML platform, cost, and MLOps capstone
 
 > The Part 12 capstone: the **MLOps maturity ladder** (L0 manual notebook ->
 > L1 CI/CD for ML code -> L2 CI/CD for ML pipelines -> L3 continuous training
 > + monitoring); the **full ML platform stack on Kubernetes** assembled from
-> the pieces the guide built — compute ([ch.02](02-gpus-and-accelerators.md)
+> the pieces the guide built: compute ([ch.02](02-gpus-and-accelerators.md)
 > GPUs + [ch.03](03-batch-and-gang-scheduling.md) Kueue + [Part 10
 > ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)
 > Karpenter), data (PVCs from [Part 03](../03-config-and-storage/05-stateful-data-patterns.md) +
@@ -16,7 +16,7 @@
 > OCI), monitoring (Prometheus from
 > [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md));
 > **cost & FinOps for ML** (GPU $/hr economics with on-demand vs spot vs
-> MIG slice; **GPU sharing strategies as cost levers** — time-slicing /
+> MIG slice; **GPU sharing strategies as cost levers**: time-slicing /
 > MPS / MIG, recapping [ch.02](02-gpus-and-accelerators.md);
 > right-sizing training jobs with VPA; **spot for training, on-demand for
 > inference**; the
@@ -24,20 +24,20 @@
 > cross-ref; scale-to-zero for inference via KEDA + Knative recap;
 > idle-singleuser-Jupyter culling from [ch.05](05-notebooks-and-interactive.md);
 > **OpenCost / Kubecost** for per-tenant + per-pipeline-run unit
-> economics — pinned Helm in their own ns); **Kubeflow-the-distribution
+> economics: pinned Helm in their own ns); **Kubeflow-the-distribution
 > vs the a-la-carte stack** the guide built piece by piece (Argo
-> Workflows + KServe + MLflow + Karpenter + Kueue) — a fair tradeoff;
+> Workflows + KServe + MLflow + Karpenter + Kueue): a fair tradeoff;
 > **the internal developer platform for ML** (Backstage scaffolder that
 > creates a new ML project namespace + Kueue queue + Argo WorkflowTemplate
-> scaffold — cross-ref to [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
+> scaffold: cross-ref to [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
 > and [`examples/bookstore/platform/`](../examples/bookstore/platform/));
 > the **capstone exercise** end-to-end on kind; an honest **"what we did
 > not build"** list (DVC/LakeFS, Feast/Tecton, Alibi-Explain, FedML, mesh
-> for inference, multi-cluster training) — closing Part 12 and the through-
+> for inference, multi-cluster training), closing Part 12 and the through-
 > line of the whole guide.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 12 ch.02-07](02-gpus-and-accelerators.md) — all Part 12 capabilities this capstone assembles · [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) — Karpenter + spot economics underneath ML cost · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md) — IDP shape the ML platform plugs into
+**Prerequisites:** [Part 12 ch.02-07](02-gpus-and-accelerators.md): all Part 12 capabilities this capstone assembles · [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): Karpenter + spot economics underneath ML cost · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): IDP shape the ML platform plugs into
 **You'll know after this:** • place a team on the MLOps maturity ladder (L0 → L3) and name the next rung · • assemble the full ML stack (compute + data + train + notebook + serve + orchestrate + track + register + monitor) on K8s · • model GPU $/hr economics with on-demand vs spot vs MIG slice + sharing levers · • compare Kubeflow-the-distribution vs the a-la-carte stack this part built · • design a Backstage software-template for a new ML project (namespace + queue + WorkflowTemplate) · • cap GPU spend, job count and tracker access with the controls this chapter adds
 
 <!-- tags: ml, mlops, cost, finops, platform-engineering, gpu -->
@@ -48,8 +48,8 @@ The seven prior chapters of Part 12 built the **parts** of an ML platform
 on Kubernetes: a GPU/accelerator story, batch/queue/gang scheduling,
 distributed training, notebooks, serving, and pipelines. Each one ships
 with a working slice of the Bookstore recommendations thread.
-Individually they are correct. Together — without a deliberate **platform
-view** — they are seven CRDs and four namespaces a developer must wire
+Individually they are correct. Together, without a deliberate **platform
+view**, they are seven CRDs and four namespaces a developer must wire
 together every time they want to train a new model. That is exactly the
 mistake [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
 named for application teams: **N teams x same heavy lifting = N
@@ -63,7 +63,7 @@ three jobs at once:
    somewhere between L0 ("notebooks in a private repo, models trained
    on a laptop, deployed by SSHing into a VM") and L2 ("CI runs the
    training pipeline; the model lands in a registry; the inference
-   service redeploys on a tag"). The ladder is not aspirational — it is
+   service redeploys on a tag"). The ladder is not aspirational; it is
    a *diagnostic*. Each rung names what is automated and what is
    monitored; you climb when the failure pattern on this rung demands
    the *next* rung.
@@ -76,7 +76,7 @@ three jobs at once:
    for the visibility layer.
 3. **It closes the loop honestly.** The Bookstore now has every
    chapter's slice. The capstone exercise composes them into one
-   end-to-end run on kind — and then names, with deliberate honesty,
+   end-to-end run on kind, and then names, with deliberate honesty,
    the **things this guide did not build** (data versioning, feature
    stores, explainability platforms, federated learning, ML-aware
    service mesh, multi-cluster training topologies). The point is not
@@ -95,14 +95,14 @@ KServe / MLflow** docs.
 piece a thin layer the guide already built, **glued by GitOps**, **with
 explicit cost levers and a clear maturity ladder**.**
 
-- **The MLOps maturity ladder is the diagnostic.** **L0** — *manual*:
-  notebooks, hand-trained models, copy-pasted to prod. **L1** — *CI/CD for
+- **The MLOps maturity ladder is the diagnostic.** **L0**, *manual*:
+  notebooks, hand-trained models, copy-pasted to prod. **L1**: *CI/CD for
   ML code*: the training script is in Git, CI builds an image
   ([Part 07 ch.03](../07-delivery/03-cicd-pipeline.md)), a training Job
-  runs in a cluster — but humans still trigger the training and the
-  promotion. **L2** — *CI/CD for ML pipelines*: training is one step in
+  runs in a cluster, but humans still trigger the training and the
+  promotion. **L2**, *CI/CD for ML pipelines*: training is one step in
   an Argo Workflow ([ch.07](07-ml-pipelines-and-workflows.md));
-  registration is automated; promotion is a GitOps commit. **L3** —
+  registration is automated; promotion is a GitOps commit. **L3**,
   *continuous training + monitoring*: a `CronWorkflow` retrains on a
   schedule (or an Argo Events trigger on new data), evaluation gates the
   promotion, monitoring detects drift and feeds a *retrain* signal. The
@@ -112,7 +112,7 @@ explicit cost levers and a clear maturity ladder**.**
   -> GitOps wiring everything.** Each layer is **one thin operator (or
   Deployment) the guide already taught**. The platform team's job is to
   install all of them with **consistent pinning, namespacing, PSA, and
-  RBAC posture** — and to expose a *small set of namespace primitives*
+  RBAC posture**, and to expose a *small set of namespace primitives*
   ("an ML team gets a `bookstore-ml`-shaped namespace with a Kueue
   queue, a Workflow SA, and a Kserve InferenceService template")
   through an internal developer platform ([Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md))
@@ -163,7 +163,7 @@ explicit cost levers and a clear maturity ladder**.**
   `InferenceService` scaffold, a per-team `ResourceQuota` ([Part 08
   ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)).
   Same Backstage `Template` shape as the existing one in
-  [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml) —
+  [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml),
   the guide does **not** modify that file; the ML template is the
   parallel artifact a real platform team would author next.
 - **GitOps wires everything.** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
@@ -184,7 +184,7 @@ ch.04](../07-delivery/04-gitops-argocd.md) + [05](../07-delivery/05-progressive-
 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)
 (Karpenter spot pools for training); [Part 11
 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
-(IDP / Backstage / Crossplane — the *paved-road* pattern). It does
+(IDP / Backstage / Crossplane: the *paved-road* pattern). It does
 **not** re-teach any of them.
 
 ## Threats and controls
@@ -205,7 +205,7 @@ and the one registered exception, the GPU stack, from [ch.02](02-gpus-and-accele
 
 ## Diagrams
 
-### The full ML platform stack on Kubernetes — what the guide built, layer by layer (Mermaid)
+### The full ML platform stack on Kubernetes: what the guide built, layer by layer (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -879,7 +879,7 @@ To wire the Bookstore pipeline to MLflow: replace the `register` step's
 `kubectl create configmap` with an MLflow `log_model` / `log_artifact`
 call from a small Python helper (one container image swap; no DAG
 change). The chapter calls this out **without** mutating the existing
-`ml/pipeline/recommender-workflow.yaml` — the swap is a deliberate next
+`ml/pipeline/recommender-workflow.yaml`: the swap is a deliberate next
 step that the platform team would land as a separate PR.
 
 ### 4. The capstone exercise: the Bookstore ML platform end-to-end on kind
@@ -972,11 +972,11 @@ install and one set of manifests; no migration.
 The existing
 [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml)
 ([Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md))
-is a Backstage scaffolder for "an app environment" — namespace + RBAC +
+is a Backstage scaffolder for "an app environment": namespace + RBAC +
 Quota + NetworkPolicy. The parallel **ML** template would produce: an
 **ML namespace** (`<TEAM>-ml`, PSA `enforce: restricted`), a **Kueue
 `LocalQueue`** pointing at a shared `ClusterQueue` ([ch.03](03-batch-and-gang-scheduling.md)),
-a starter **`WorkflowTemplate`** scaffold (train/eval/register/promote — the
+a starter **`WorkflowTemplate`** scaffold (train/eval/register/promote: the
 [ch.07](07-ml-pipelines-and-workflows.md) shape), a starter
 **`InferenceService`** scaffold ([ch.06](06-model-serving-and-inference.md)),
 a per-team `ResourceQuota` ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)),
@@ -1031,11 +1031,11 @@ same `scaffolder.backstage.io/v1beta3` shape.
   often too long for user-facing traffic. **Pick by
   SLO**: scale-to-zero for *spiky internal* or *async* inference; warm
   pool (`min-scale: 1` or higher) for *user-facing low-latency*.
-- **MIG vs time-slice vs MPS — the cost framing.** [ch.02](02-gpus-and-accelerators.md)
+- **MIG vs time-slice vs MPS: the cost framing.** [ch.02](02-gpus-and-accelerators.md)
   named them as **isolation models**; this chapter names them as
   **cost levers**. MIG (NVIDIA A100/H100): **isolated slices** of one
-  GPU, near-linear price scaling — buy one A100, sell *seven* tenants
-  a 1g slice. Time-slicing (any GPU): **shared concurrent** — every
+  GPU, near-linear price scaling: buy one A100, sell *seven* tenants
+  a 1g slice. Time-slicing (any GPU): **shared concurrent**: every
   tenant's kernels interleave, *no isolation*, *no per-tenant memory
   cap*, max throughput per dollar but unpredictable latency. MPS:
   **multi-process service**, the better-behaved time-slicing variant.
@@ -1067,7 +1067,7 @@ same `scaffolder.backstage.io/v1beta3` shape.
   fields (team name, namespace size, GPU ceiling); the road builds
   the rest.
 - **GitOps for ML works the same as for apps, with one wrinkle.** The
-  *model artifact* itself is **not in Git** — it is too big, and Git's
+  *model artifact* itself is **not in Git**; it is too big, and Git's
   semantics are wrong for a binary blob. The model's *storage URI* and
   *version tag* are in Git
   ([`recommender-inferenceservice.yaml`](../examples/bookstore/ml/serve/recommender-inferenceservice.yaml)'s
@@ -1091,7 +1091,7 @@ same `scaffolder.backstage.io/v1beta3` shape.
 > levers. Without visibility, "optimisation" is folklore.
 
 > **In production:** **training on spot, serving on on-demand** is the
-> default split — a separate Karpenter `NodePool` per workload class
+> default split: a separate Karpenter `NodePool` per workload class
 > (see [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)
 > and [`examples/bookstore/cloud/karpenter-nodepool.yaml`](../examples/bookstore/cloud/karpenter-nodepool.yaml)).
 > Tolerate spot taints from training Pods; do **not** tolerate them
@@ -1121,7 +1121,7 @@ same `scaffolder.backstage.io/v1beta3` shape.
 > platform-team* decision, not a technology one.** Both ship correct ML
 > on Kubernetes. A small team with no platform engineers: Kubeflow.
 > A platform team operating shared infra for many ML teams: a-la-carte
-> (the stack the guide taught) — more flexible, more components to
+> (the stack the guide taught), more flexible, more components to
 > upgrade. **Decide, document, do not switch every six months**.
 
 > **In production:** **the IDP for ML is a thin layer over the same
@@ -1140,7 +1140,7 @@ same `scaffolder.backstage.io/v1beta3` shape.
 > developer copies, so a new ML project starts compliant by default.
 
 > **In production:** the platform-design backlog is its own discipline,
-> not a 3am SRE checklist. (a) **IDP for ML** — a Backstage template (or
+> not a 3am SRE checklist. (a) **IDP for ML**: a Backstage template (or
 > Crossplane XR) produces "an ML project" with the same guardrails as
 > every other team. (b) **Kubeflow vs a-la-carte decision** is
 > documented; the team isn't accidentally running both. (c) **The "what
@@ -1149,7 +1149,7 @@ same `scaffolder.backstage.io/v1beta3` shape.
 
 ## What we did not build
 
-Honest list — each line is **one thing a production ML platform may
+Honest list: each line is **one thing a production ML platform may
 need that this guide did not include**, with a one-line pointer to
 where it fits.
 
@@ -1160,17 +1160,17 @@ where it fits.
 - **Feature stores (Feast, Tecton, Hopsworks).** Online + offline feature
   registries with consistency between training and serving. Fits between
   the dataset and [ch.04](04-distributed-training.md)/[ch.06](06-model-serving-and-inference.md);
-  the Bookstore's tiny recommender does not need one — most real
+  the Bookstore's tiny recommender does not need one; most real
   recommendations / fraud / pricing systems do.
 - **Model explainability (Alibi-Explain, SHAP, LIME, Captum).**
-  Per-prediction explanations — "why did the model say what it said?".
+  Per-prediction explanations: "why did the model say what it said?".
   Fits as a KServe `explainer` ([ch.06](06-model-serving-and-inference.md)),
   or as a sidecar; out of scope here.
 - **Federated / decentralised training (Flower, FedML).** Training across
   organisations without centralising data. A different topology from
   [ch.04](04-distributed-training.md); usually a separate platform.
 - **ML-aware service mesh for inference.** Token-/request-aware
-  routing, multi-model packing, batched calls — sometimes overlays
+  routing, multi-model packing, batched calls: sometimes overlays
   KServe via Istio/Linkerd ([Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md))
   or vLLM/TGI; not built here.
 - **Multi-cluster training topologies.** Sharding workers across
@@ -1192,7 +1192,7 @@ This is **not** "stuff we forgot"; it is **stuff with deliberate scope
 boundaries**. Each line is a real next chapter for the platform team
 that picks up where this guide ends.
 
-## Closing the loop — the through-line of the guide
+## Closing the loop: the through-line of the guide
 
 The guide started with a Pod that ran the Bookstore's `catalog`. It
 added a Deployment, a Service, an Ingress, a StatefulSet, a Job, a
@@ -1204,8 +1204,8 @@ demand. Each Part added one capability; each Part deepened the same
 posture; the Bookstore got more ambitious without the operating model
 changing.
 
-Part 12 added a *new shape of workload* on top of all of it — training
-Pods, serving Pods, pipeline Pods, notebook Pods — and showed that **the
+Part 12 added a *new shape of workload* on top of all of it: training
+Pods, serving Pods, pipeline Pods, notebook Pods, and showed that **the
 posture does not change**. PSA still applies. RBAC still applies. Quotas
 still apply. GitOps still applies. The Argo CD that reconciles the
 Bookstore reconciles the WorkflowTemplate. The Karpenter that scales the
@@ -1271,8 +1271,8 @@ kubectl get configmap -n bookstore-ml \
   -l app.kubernetes.io/component=recommender-model-registry
 ```
 
-The parameter schema of an ML project (a Backstage scaffolder `Template`
-— the IDP touch-point parallel to `examples/bookstore/platform/backstage-template.yaml`):
+The parameter schema of an ML project (a Backstage scaffolder `Template`,
+the IDP touch-point parallel to `examples/bookstore/platform/backstage-template.yaml`):
 
 ```yaml
 # The parameter schema of the ML project template. The full template, with
@@ -1305,9 +1305,9 @@ Checklist:
 - [ ] **Cost visibility installed** (OpenCost or Kubecost); workflow + training + serving Pods labelled for attribution
 - [ ] **Spot for training, on-demand for inference** (separate Karpenter NodePools / tolerations / `karpenter.sh/do-not-disrupt` on serving)
 - [ ] **Scale-to-zero for inference** chosen deliberately per endpoint SLO (cold-start budget understood)
-- [ ] **A model registry** is in use (MLflow / KFP / OCI) — *not* a ConfigMap in prod
+- [ ] **A model registry** is in use (MLflow / KFP / OCI), *not* a ConfigMap in prod
 - [ ] **Lineage** = dataset URI + image SHA + hyperparameters recorded per pipeline run
-- [ ] **GitOps wires it all** — pipeline manifests, serving manifests, NodePools, Helm releases all in Git, reconciled by Argo CD
+- [ ] **GitOps wires it all**: pipeline manifests, serving manifests, NodePools, Helm releases all in Git, reconciled by Argo CD
 - [ ] **Spend capped**: a GPU ceiling from ch.03, a job count cap, and `backoffLimit` and `activeDeadlineSeconds` on every GPU Job
 - [ ] **Tracker authenticated**: `--app-name basic-auth`, admin password from a Secret, ClusterIP only, default-deny ingress
 - [ ] **Scaffolder holds no cluster credentials**, and the team name is pattern-checked before any step runs
@@ -1326,7 +1326,7 @@ Checklist:
 2. **Your team is at MLOps L1 (CI/CD for ML code, manual training, manual serving). Walk through what L2 (CI/CD for ML pipelines) actually requires you to add.**
    <details><summary>Show answer</summary>
 
-   (1) A pipeline DSL/runtime — Argo Workflows or KFP — so pipelines are versioned code, not "run this notebook." (2) A model registry that pipelines publish to (MLflow Registry) and that serving reads from — so models are decoupled from training runs. (3) Lineage as data — every pipeline run records dataset + code SHA + hyperparameters + metrics. (4) Pipeline manifests in Git, reconciled by Argo CD. (5) Triggers (CronWorkflow, Argo Events) so retraining is not manual. (6) A promotion gate — "model X scored ≥ baseline" → tag it `production` in the registry → Argo CD picks it up. L2 is the rung where ML stops being "Bob runs a notebook" and becomes a system the team operates collectively.
+   (1) A pipeline DSL/runtime: Argo Workflows or KFP, so pipelines are versioned code, not "run this notebook." (2) A model registry that pipelines publish to (MLflow Registry) and that serving reads from; so models are decoupled from training runs. (3) Lineage as data: every pipeline run records dataset + code SHA + hyperparameters + metrics. (4) Pipeline manifests in Git, reconciled by Argo CD. (5) Triggers (CronWorkflow, Argo Events) so retraining is not manual. (6) A promotion gate: "model X scored ≥ baseline" → tag it `production` in the registry → Argo CD picks it up. L2 is the rung where ML stops being "Bob runs a notebook" and becomes a system the team operates collectively.
 
    </details>
 
@@ -1337,31 +1337,31 @@ Checklist:
 
    </details>
 
-4. **Why "spot for training, on-demand for inference" — what would go wrong if you reversed it?**
+4. **Why "spot for training, on-demand for inference", what would go wrong if you reversed it?**
    <details><summary>Show answer</summary>
 
-   Training is a long-running batch workload that can checkpoint and resume — a spot interruption costs you a few minutes of recompute. Inference is request-response with an SLO; a spot interruption mid-request causes errors, and cold-start of a new pod takes 5-30s during which SLO is breached. Spot for inference: when AWS reclaims a serving node, you fail open requests and your error budget burns. On-demand for training: you're paying 3-4x more for stability you don't need (the trainer doesn't care if it gets evicted; the checkpointer handles it). Reversed = worst-of-both: more cost AND worse availability. Use Karpenter `NodePool`s with capacity-type taints to enforce this split.
+   Training is a long-running batch workload that can checkpoint and resume; a spot interruption costs you a few minutes of recompute. Inference is request-response with an SLO; a spot interruption mid-request causes errors, and cold-start of a new pod takes 5-30s during which SLO is breached. Spot for inference: when AWS reclaims a serving node, you fail open requests and your error budget burns. On-demand for training: you're paying 3-4x more for stability you don't need (the trainer doesn't care if it gets evicted; the checkpointer handles it). Reversed = worst-of-both: more cost AND worse availability. Use Karpenter `NodePool`s with capacity-type taints to enforce this split.
 
    </details>
 
 5. **You've installed MLflow Registry as the canonical model store. A new model has `accuracy: 0.91` (baseline is 0.88). What's the promotion path from "saved in MLflow" to "serving traffic in production"?**
    <details><summary>Show answer</summary>
 
-   (1) **Eval gate**: the training pipeline's eval step compares to the baseline and only registers the model if it passes; if not, the run fails. (2) **Stage tag**: MLflow tags the new model `staging`. (3) **PR**: a bot opens a PR in the GitOps repo updating the KServe `InferenceService.spec.predictor.model.storageUri` from `models/v1` to `models/v2`. (4) **Human review** + auto-tests (smoke prediction on a fixed input). (5) **Merge** -> Argo CD syncs -> KServe rolls out v2 with `canaryTrafficPercent: 5`. (6) **SLO gate**: AnalysisTemplate watches latency + acceptance rate; if green, ramps to 100%; if red, rolls back. (7) **Promote** in MLflow: tag the model `production`. The promotion path is human-gated + SLO-gated + GitOps-traced — every step is an audit record.
+   (1) **Eval gate**: the training pipeline's eval step compares to the baseline and only registers the model if it passes; if not, the run fails. (2) **Stage tag**: MLflow tags the new model `staging`. (3) **PR**: a bot opens a PR in the GitOps repo updating the KServe `InferenceService.spec.predictor.model.storageUri` from `models/v1` to `models/v2`. (4) **Human review** + auto-tests (smoke prediction on a fixed input). (5) **Merge** -> Argo CD syncs -> KServe rolls out v2 with `canaryTrafficPercent: 5`. (6) **SLO gate**: AnalysisTemplate watches latency + acceptance rate; if green, ramps to 100%; if red, rolls back. (7) **Promote** in MLflow: tag the model `production`. The promotion path is human-gated + SLO-gated + GitOps-traced; every step is an audit record.
 
    </details>
 
 6. **Reflection: what is the *honest* L3 (continuous training + monitoring) capability that this guide does NOT yet give you, and what would you need to add?**
    <details><summary>Show answer</summary>
 
-   The guide covers: pipelines, registry, serving, lineage, cost. L3 also needs (a) **drift detection** in production — input drift, prediction drift, label drift (the [Part 13 ch.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) Alibi-Detect step closes this); (b) **automatic retraining** triggered by drift OR by SLO breach; (c) **feature store** — Feast or similar — so training and serving use the same feature transformations (otherwise training-serving skew silently degrades the model); (d) **A/B test infrastructure** that ties model version to business KPI (not just ML metrics). The full L3 is a multi-quarter platform investment; the guide gets you to L2 cleanly and lays the L3 bricks.
+   The guide covers: pipelines, registry, serving, lineage, cost. L3 also needs (a) **drift detection** in production: input drift, prediction drift, label drift (the [Part 13 ch.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) Alibi-Detect step closes this); (b) **automatic retraining** triggered by drift OR by SLO breach; (c) **feature store**, Feast or similar, so training and serving use the same feature transformations (otherwise training-serving skew silently degrades the model); (d) **A/B test infrastructure** that ties model version to business KPI (not just ML metrics). The full L3 is a multi-quarter platform investment; the guide gets you to L2 cleanly and lays the L3 bricks.
 
    </details>
 
 7. **Reflection: name one thing about ML on Kubernetes that genuinely changed the way you think about Kubernetes itself, after Part 12.**
    <details><summary>Show answer</summary>
 
-   Open-ended. Common honest answers: "GPUs as a countable resource showed me that schedulers don't have to be about CPU — extended resources extend cleanly." "Gang scheduling forced me to realize that some workloads need to be 100% admitted or 0%, and that quota-based admission is its own scheduler." "Long-running training with checkpointing taught me that durable state matters even for batch work." "Cost visibility per tenant via labels — once I saw it for ML I wanted it everywhere." "The MLOps loop is the same idea as GitOps but for models — desired state + reconcile applied to a different artifact." The point: ML pushes Kubernetes into corners (GPUs, gangs, long jobs, model artifacts) that crystallize patterns useful far beyond ML.
+   Open-ended. Common honest answers: "GPUs as a countable resource showed me that schedulers don't have to be about CPU: extended resources extend cleanly." "Gang scheduling forced me to realize that some workloads need to be 100% admitted or 0%, and that quota-based admission is its own scheduler." "Long-running training with checkpointing taught me that durable state matters even for batch work." "Cost visibility per tenant via labels: once I saw it for ML I wanted it everywhere." "The MLOps loop is the same idea as GitOps but for models: desired state + reconcile applied to a different artifact." The point: ML pushes Kubernetes into corners (GPUs, gangs, long jobs, model artifacts) that crystallize patterns useful far beyond ML.
 
    </details>
 
@@ -1382,23 +1382,23 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.13 "Capacity Planning"** —
+- **Rosso et al., _Production Kubernetes_, ch.13 "Capacity Planning"**:
   the production basis for the FinOps story (right-sizing, requests vs
   limits, scheduler vs autoscaler interaction), applied here to GPU-
   scarce ML workloads.
 - **Rosso et al., _Production Kubernetes_, ch.11 "Building Platform
-  Services"** and **ch.16 "Platform Abstractions"** — the production
+  Services"** and **ch.16 "Platform Abstractions"**: the production
   basis for the IDP-for-ML thesis (parallel to [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
   for apps).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Capacity Planning*** —
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Capacity Planning***:
   the same patterns the guide opened with, applied to ML's scarce-
   accelerator world.
-- **Google Cloud — "MLOps: Continuous delivery and automation pipelines
+- **Google Cloud, "MLOps: Continuous delivery and automation pipelines
   in machine learning"** <https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning>
-  — the canonical write-up of the L0/L1/L2 maturity ladder.
-- **Microsoft — "MLOps maturity model"**
+  (the canonical write-up of the L0/L1/L2 maturity ladder).
+- **Microsoft, "MLOps maturity model"**
   <https://learn.microsoft.com/azure/architecture/ai-ml/guide/mlops-maturity-model>
-  — the Azure variant, finer-grained (Levels 0-4).
+  (the Azure variant, finer-grained (Levels 0-4)).
 - Kubernetes: **ResourceQuota** <https://kubernetes.io/docs/concepts/policy/resource-quotas/>;
   **Jobs** (`suspend`, `backoffLimit`, `activeDeadlineSeconds`)
   <https://kubernetes.io/docs/concepts/workloads/controllers/job/>;

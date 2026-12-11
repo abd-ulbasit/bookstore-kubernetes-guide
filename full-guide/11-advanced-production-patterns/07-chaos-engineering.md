@@ -1,4 +1,4 @@
-# 07 — Chaos engineering
+# 07: Chaos engineering
 
 > Resilience as a *discipline*, not random breakage: the **steady-state
 > hypothesis → bounded blast radius → inject → observe → abort/learn →
@@ -7,15 +7,15 @@
 > latency/loss/partition, IO fault/delay, stress CPU/mem, time skew, DNS
 > chaos), scoping/selectors/scheduling/duration, the dashboard and abort;
 > chaos as a **CI/CD gate** ([Part 07](../07-delivery/03-cicd-pipeline.md));
-> and validating against the Bookstore's **SLOs/PDBs** ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md))
-> — applied by running pod-kill, network-latency, and CPU-stress experiments
+> and validating against the Bookstore's **SLOs/PDBs** ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
+> applied by running pod-kill, network-latency, and CPU-stress experiments
 > against the running Bookstore and checking that the storefront stays up,
 > the catalog PDB holds, and the SLO is preserved. The chaos tooling is the
 > one part of this chapter that needs a privileged namespace, so it gets a
 > scoped install.
 
 **Estimated time:** ~45 min read · ~120 min hands-on
-**Prerequisites:** [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) — PDBs + SLOs this chapter exercises · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md) — metrics that prove steady-state · [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md) — CI/CD gate this chapter plugs chaos into
+**Prerequisites:** [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md): PDBs + SLOs this chapter exercises · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): metrics that prove steady-state · [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md): CI/CD gate this chapter plugs chaos into
 **You'll know after this:** • articulate the steady-state hypothesis → bounded blast-radius → inject → observe → abort/learn loop · • author Chaos Mesh experiments (pod-kill / network-latency / IO fault / stress) with scoping + duration · • prove a PDB holds and an SLO is preserved under pod-kill chaos · • gate a release on chaos pass/fail in a CI/CD pipeline · • design a game-day plan that ratchets blast radius safely
 
 <!-- tags: day-2, observability, slo, platform-engineering, chaos -->
@@ -23,30 +23,30 @@
 ## Why this exists
 
 [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)
-built the reliability machinery — PodDisruptionBudgets, replicas + spread,
-graceful shutdown, an SLO + error budget — and ended on the precise sentence
+built the reliability machinery: PodDisruptionBudgets, replicas + spread,
+graceful shutdown, an SLO + error budget, and ended on the precise sentence
 this chapter cashes: *"budget healthy → you have room for aggressive delivery
 and **chaos testing of the disruption path**."* It also said an **untested PDB
-is a latent incident**. Every resilience control in this guide — the catalog
+is a latent incident**. Every resilience control in this guide, the catalog
 PDB ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
 the HPA ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md)),
 timeouts/retries ([ch.04](04-service-mesh.md)), graceful shutdown ([Part 01
-ch.02](../01-core-workloads/02-health-and-lifecycle.md)) — is a *hypothesis*
+ch.02](../01-core-workloads/02-health-and-lifecycle.md)), is a *hypothesis*
 until something actually takes a Pod away, slows the network, or burns CPU
 **and you observe the system survive**. Chaos engineering is how you turn
 "should be resilient" into "is resilient, verified".
 
-The discipline exists because the alternative — *discovering* whether your
-resilience works during a real incident — is the most expensive possible time
+The discipline exists because the alternative (*discovering* whether your
+resilience works during a real incident) is the most expensive possible time
 to find out. Crucially, chaos engineering is **not** "randomly break things":
 
 1. **It starts from a steady-state hypothesis.** A measurable claim about
    normal behaviour ("catalog 5xx ratio stays under the SLO; the storefront
    stays up") that you expect to *still hold* under the fault.
-2. **It bounds the blast radius.** One Pod, one edge, 60 seconds — the
+2. **It bounds the blast radius.** One Pod, one edge, 60 seconds: the
    *smallest* fault that tests the hypothesis, with an explicit abort
    condition, *then* climb the ladder.
-3. **It observes against the SLO**, learns, and **automates** — chaos becomes
+3. **It observes against the SLO**, learns, and **automates**: chaos becomes
    a repeatable game day and eventually a CI/CD gate, run (eventually) in
    production where the real failure modes live.
 
@@ -62,7 +62,7 @@ and the Google SRE Workbook.
 **Chaos engineering is the scientific method applied to resilience: form a
 hypothesis about steady state, inject the smallest fault that could disprove
 it, observe against your SLO, and either learn (you found a weakness) or gain
-confidence (it held) — then make it routine.**
+confidence (it held): then make it routine.**
 
 - **Steady-state hypothesis, not "what breaks?".** You don't inject a fault to
   see what happens; you inject it to test a *specific prediction* ("the
@@ -71,32 +71,32 @@ confidence (it held) — then make it routine.**
   failing one is *a weakness found in a controlled window instead of an
   incident*.
 - **Blast radius is a dial you turn up slowly.** Start with the **smallest**
-  scope (`mode: one` — one Pod), shortest duration, least-critical
+  scope (`mode: one`, one Pod), shortest duration, least-critical
   environment; widen (one → a fixed count → all; staging → prod; longer)
   **only as confidence accrues**. An abort condition (the real error budget
-  burning — [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md))
+  burning: [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md))
   stops it immediately.
 - **Experiments are typed CRDs with selectors + duration.** Chaos Mesh models
   each fault as an object: **PodChaos** (pod-kill / pod-failure /
   container-kill), **NetworkChaos** (delay / loss / partition / corrupt),
   **IOChaos** (fault / delay on filesystem), **StressChaos** (CPU / memory),
   **TimeChaos** (clock skew), **DNSChaos** (resolution failure). A
-  `selector` (namespace + label) picks the targets — *must match the real
-  workload labels* — and `mode` + `duration` bound the scope and time.
+  `selector` (namespace + label) picks the targets: *must match the real
+  workload labels*; and `mode` + `duration` bound the scope and time.
 - **Observe against the SLO, not vibes.** The experiment's verdict is the
   Bookstore's existing telemetry: did `CatalogHighErrorRate` stay quiet, did
   p95 stay under threshold, did the PDB keep ≥2 catalog Pods Ready? The SLO is
   the hypothesis's pass/fail oracle ([Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)/[ch.05](../06-production-readiness/05-reliability-and-disruptions.md)).
 - **Automate it: game day → CI gate → prod.** A one-off experiment proves a
   point once. A **Workflow** chains experiments into a repeatable game day;
-  wired into delivery it becomes a **gate** ([Part 07](../07-delivery/03-cicd-pipeline.md))
-  — promote only if the system survived the fault set; ultimately run
+  wired into delivery it becomes a **gate** ([Part 07](../07-delivery/03-cicd-pipeline.md)):
+  promote only if the system survived the fault set; ultimately run
   controlled chaos **in production**, where the real dependencies and failure
   modes are.
 
 The trap to keep in view: **chaos without a hypothesis, a bounded blast
 radius, an abort condition, and SLO observation is just an outage you caused.**
-The value is entirely in the discipline — the experiment is the cheap part;
+The value is entirely in the discipline: the experiment is the cheap part;
 the steady-state claim, the small scope, and the observed verdict are the
 chapter.
 
@@ -114,7 +114,7 @@ carry, so they add no row.
 
 ## Diagrams
 
-### Diagram A — the chaos loop: hypothesis → inject → observe (SLO) → learn → automate (Mermaid)
+### Diagram A: the chaos loop: hypothesis → inject → observe (SLO) → learn → automate (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -134,7 +134,7 @@ flowchart TB
     o -.-> note
 ```
 
-### Diagram B — experiment catalog + the blast-radius ladder (ASCII)
+### Diagram B: experiment catalog + the blast-radius ladder (ASCII)
 
 ```
  CHAOS MESH EXPERIMENT CATALOG (typed CRDs; selector = REAL labels) ─────────
@@ -165,7 +165,7 @@ flowchart TB
 **Assumed working directory: the guide repo root (`full-guide/`).** This
 chapter adds the **new** [`examples/bookstore/chaos/`](../examples/bookstore/chaos/)
 tree and runs it against the running Bookstore. It does **not** modify any
-canonical manifest — the experiments *select* the real Bookstore Pods by
+canonical manifest: the experiments *select* the real Bookstore Pods by
 their existing labels (`app: catalog` / `app: postgres`, verified against
 `raw-manifests/10-`/`20-`) and inject nothing into them (the same additive
 discipline as the mesh/ESO/operator precedents).
@@ -186,12 +186,12 @@ discipline as the mesh/ESO/operator precedents).
 
 We will: (0) self-bootstrap the Bookstore *with* its PDB/HPA/SLO; (1) install
 **Chaos Mesh** (pinned Helm, own namespace) and justify it over Litmus;
-(2) **Experiment 1** — pod-kill a catalog Pod, PDB holds; (3) **Experiment 2**
-— network latency catalog→postgres, observe SLO impact; (4) **Experiment 3** —
+(2) **Experiment 1**: pod-kill a catalog Pod, PDB holds; (3) **Experiment 2**:
+network latency catalog→postgres, observe SLO impact; (4) **Experiment 3**:
 CPU stress, HPA reacts; (5) chain them as a **game day Workflow / CI gate**.
 
 > **The honest setup story (read first).** Chaos Mesh genuinely needs
-> installing (CRDs + a controller + a privileged node DaemonSet) — no
+> installing (CRDs + a controller + a privileged node DaemonSet): no
 > zero-setup path. Everything here is **fully reproducible on a single kind
 > cluster**. Experiments are **bounded** (`duration`, auto-revert) and
 > **reversible** (`kubectl delete -f` aborts immediately); no output is faked.
@@ -201,22 +201,22 @@ CPU stress, HPA reacts; (5) chain them as a **game day Workflow / CI gate**.
 > dry run checks it against the installed CRDs
 > (`kubectl apply --dry-run=server`).
 
-### 0. Prerequisites — the Bookstore with PDB + HPA + the SLO-oracle stack (self-bootstrapping)
+### 0. Prerequisites: the Bookstore with PDB + HPA + the SLO-oracle stack (self-bootstrapping)
 
 The experiments are only meaningful against the resilience controls [Part
-06](../06-production-readiness/05-reliability-and-disruptions.md) added — so
+06](../06-production-readiness/05-reliability-and-disruptions.md) added, so
 the bootstrap applies `84-pdb.yaml` (catalog `minAvailable: 2`) **and**
 `82-hpa-catalog.yaml` (the autoscaler Experiment 3 tests).
 
-> **Honest prerequisite — the SLO oracle is a Part 06 ch.01 stack, not
+> **Honest prerequisite: the SLO oracle is a Part 06 ch.01 stack, not
 > magic.** This chapter's own rule is *"no oracle ⇒ just an outage"*, so be
 > precise about what the oracle *is*: the HPA needs **metrics-server**, and
 > the SLO alerts (`raw-manifests/80-servicemonitor.yaml` /
 > `81-prometheusrule.yaml`) need **kube-prometheus-stack** (Prometheus
-> Operator) — both are [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)/[ch.04](../06-production-readiness/04-autoscaling.md)
+> Operator). Both are [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)/[ch.04](../06-production-readiness/04-autoscaling.md)
 > prerequisites, **not** re-taught here. Two honest options, pick one:
-> **(A) Full oracle** — install the pinned stacks below and apply `80-`/`81-`,
-> then every "observe the SLO" step is literal; **(B) Conceptual** — skip the
+> **(A) Full oracle**: install the pinned stacks below and apply `80-`/`81-`,
+> then every "observe the SLO" step is literal; **(B) Conceptual**: skip the
 > stacks and *reason about* the SLO/HPA outcome (the PDB and `kubectl get hpa`/pod state
 > are still directly observable without Prometheus). The
 > bootstrap below does **(A)** so its claims match exactly what the shell
@@ -528,26 +528,26 @@ calls an untested PDB a latent incident. This experiment is the replica side of
 that test. To exercise the eviction gate, drain a node. Both matter, and they
 test different controls.
 
-### 3. Experiment 2 — network latency catalog→postgres; observe the SLO
+### 3. Experiment 2: network latency catalog→postgres; observe the SLO
 
 **Hypothesis:** 200ms±50ms latency on the catalog→postgres edge for 60s
 *degrades* catalog p95 but does **not** breach the error SLO (timeouts +
 pooling absorb a slow dependency rather than cascading). Latency is the most
-common real degradation — higher-value than a clean kill. Apply
+common real degradation, higher-value than a clean kill. Apply
 [`chaos/20-networkchaos-latency-catalog-postgres.yaml`](../examples/bookstore/chaos/20-networkchaos-latency-catalog-postgres.yaml)
-(scoped to the catalog→postgres edge specifically — `direction: to` + a
+(scoped to the catalog→postgres edge specifically: `direction: to` + a
 postgres-side target selector, both real labels):
 
 > **Why this one is `mode: all`, not `mode: one` (consistent with the
 > ladder).** The blast-radius ladder starts at `mode: one` for a *Pod-targeted*
-> fault (Experiments 1 & 3 — one Pod is the smallest unit). This is an **edge
+> fault (Experiments 1 & 3: one Pod is the smallest unit). This is an **edge
 > experiment**: the *hypothesis is about the catalog→postgres EDGE*, so the
-> edge/service **is** the blast-radius unit — impairing only one of three
+> edge/service **is** the blast-radius unit: impairing only one of three
 > catalog Pods' egress would not actually test "the catalog→postgres
 > dependency is slow" (the other two Pods serve unaffected and mask it).
 > `mode: all` on the source + the postgres-side `target` selector is therefore
 > the *deliberate, correct* minimal scope for *this* hypothesis (still bounded:
-> one edge, 60s, auto-revert) — not a ladder violation. Climbing the ladder is
+> one edge, 60s, auto-revert): not a ladder violation. Climbing the ladder is
 > per-hypothesis: pick the smallest scope that can actually disprove *that*
 > claim.
 
@@ -564,11 +564,11 @@ kubectl delete -f examples/bookstore/chaos/20-networkchaos-latency-catalog-postg
 # (Auto-reverts after 60s anyway — `duration` bounds it; delete aborts early.)
 ```
 
-### 4. Experiment 3 — CPU stress; the HPA reacts
+### 4. Experiment 3: CPU stress; the HPA reacts
 
 **Hypothesis:** burning CPU in a catalog Pod for 60s drives CPU toward the
 container limit, the catalog HPA ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md))
-scales out, and the SLO is preserved — requests/limits + autoscaling absorb
+scales out, and the SLO is preserved: requests/limits + autoscaling absorb
 the pressure as designed. Apply
 [`chaos/30-stresschaos-catalog-cpu.yaml`](../examples/bookstore/chaos/30-stresschaos-catalog-cpu.yaml)
 (`mode: one`):
@@ -584,10 +584,10 @@ kubectl delete -f examples/bookstore/chaos/30-stresschaos-catalog-cpu.yaml
 # weakness is HPA sizing / limits — found in 60s, not at 3am.
 ```
 
-### 5. Make it a game day / CI gate — the Workflow
+### 5. Make it a game day / CI gate: the Workflow
 
 Three ad-hoc applies prove three points once. [`chaos/40-workflow-gameday.yaml`](../examples/bookstore/chaos/40-workflow-gameday.yaml)
-chains the *same three specs* into a sequential, time-bounded **Workflow** —
+chains the *same three specs* into a sequential, time-bounded **Workflow**: 
 the discipline as code, a repeatable **game day**, and the shape you wire into
 delivery as a **CI/CD gate** ([Part 07](../07-delivery/03-cicd-pipeline.md)):
 promote only if the Bookstore survived the fault set with its SLO intact:
@@ -641,7 +641,7 @@ kind delete cluster --name bookstore
   `fixed-percent`; `all`). A selector that matches the *wrong* or *too many*
   workloads is the chaos-engineering analog of a too-broad NetworkPolicy/PDB
   selector ([Part 02 ch.06](../02-networking/06-network-policies.md)/[Part 06
-  ch.05](../06-production-readiness/05-reliability-and-disruptions.md)) — which
+  ch.05](../06-production-readiness/05-reliability-and-disruptions.md)), which
   is why these files pin to the *verified* Bookstore labels (`app: catalog`,
   `app: postgres`) and start at `mode: one`. Scope is the primary safety
   control; `duration` and an external abort are the others.
@@ -650,7 +650,7 @@ kind delete cluster --name bookstore
   another namespace still cannot delete it, whatever the selector says. Scope
   is enforced by RBAC here, and not by the selector alone.
 - **The hypothesis's oracle is the SLO, evaluated independently.** The
-  experiment does not decide pass/fail — the Bookstore's existing
+  experiment does not decide pass/fail: the Bookstore's existing
   observability does. `CatalogHighErrorRate` / `CatalogHighLatencyP95`
   (`raw-manifests/81-prometheusrule.yaml`) and the PDB's `disruptionsAllowed`
   ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md))
@@ -665,22 +665,22 @@ kind delete cluster --name bookstore
   the replica count keeps enough Ready Pods for the PDB floor. Drain a node to
   exercise the eviction path. Both matter, and they test different controls.
 - **Game days, CI gates, and run-in-prod.** A **Workflow** sequences
-  experiments with per-step deadlines and an overall deadline — a *repeatable*
+  experiments with per-step deadlines and an overall deadline: a *repeatable*
   game day instead of a one-off. Wired into delivery ([Part 07 ch.03](../07-delivery/03-cicd-pipeline.md)/[ch.04](../07-delivery/04-gitops-argocd.md))
   it is a **gate**: run the Workflow against a prod-like environment, assert no
-  SLO alert fired during it, and only then promote — resilience becomes a
+  SLO alert fired during it, and only then promote; resilience becomes a
   release criterion, not a hope. The discipline's endpoint is **controlled
-  chaos in production** (low-traffic window, abort armed, error-budget-aware —
+  chaos in production** (low-traffic window, abort armed, error-budget-aware:
   [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
   because staging never has prod's real dependencies, scale, and failure
-  modes — but you *earn* prod chaos by climbing the blast-radius ladder in
+  modes, but you *earn* prod chaos by climbing the blast-radius ladder in
   staging first.
 - **Why this is a discipline, not breakage.** The mechanical fault injection
   is the easy 10%. The 90% that makes it engineering: a *falsifiable
   steady-state hypothesis*, the *smallest* fault that could disprove it, an
   *independent SLO oracle*, an *abort condition*, and a *learning loop* that
   feeds fixes back into the resilience controls ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)).
-  Remove any of those and you have an outage you caused with no lesson — the
+  Remove any of those and you have an outage you caused with no lesson: the
   exact anti-pattern this chapter exists to prevent.
 
 ## Production notes
@@ -689,19 +689,19 @@ kind delete cluster --name bookstore
 > and an armed abort.** Never inject a fault without a measurable steady-state
 > claim and an SLO oracle ([Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)/[ch.05](../06-production-readiness/05-reliability-and-disruptions.md)).
 > Start at `mode: one`, short `duration`, least-critical environment; tie the
-> abort to the **real error budget** burning — budget healthy is the
+> abort to the **real error budget** burning: budget healthy is the
 > *precondition* for running chaos ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)).
 > Chaos with no oracle/abort is a self-inflicted incident, not a test.
 
 > **In production: pin selectors to verified labels and climb the blast-radius
 > ladder deliberately.** A wrong/too-broad `selector` makes a chaos experiment
-> hit the wrong workload — the same class of mistake as a mis-scoped
+> hit the wrong workload: the same class of mistake as a mis-scoped
 > PDB/NetworkPolicy. Verify labels against the live workload, start narrow
 > (one Pod, one edge), widen (fixed → all; staging → prod; longer) **only as
 > each rung passes**. Where the daemon runs, and who may create chaos objects,
 > is set in the hands-on section above.
 
-> **In production: make resilience a release criterion — chaos as a CI/CD
+> **In production: make resilience a release criterion, chaos as a CI/CD
 > gate, then continuous in prod.** A Workflow run against a prod-like
 > environment that asserts no SLO alert fired is a promotion gate ([Part 07](../07-delivery/03-cicd-pipeline.md));
 > mature programs run continuous, automated, low-blast-radius chaos **in
@@ -715,18 +715,18 @@ kind delete cluster --name bookstore
 > abort. Run **game days** with the on-call team, a written hypothesis, a
 > scribe, and a blameless review that feeds findings back into PDB sizing,
 > timeouts/retries ([ch.04](04-service-mesh.md)), HPA tuning ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md)),
-> and runbooks ([Part 08 ch.03](../08-day-2-operations/03-troubleshooting-playbook.md))
-> — the learning loop is the deliverable, not the broken Pod.
+> and runbooks ([Part 08 ch.03](../08-day-2-operations/03-troubleshooting-playbook.md));
+> the learning loop is the deliverable, not the broken Pod.
 
-> **In production (managed — EKS/GKE/AKS):** the principles and Chaos
+> **In production (managed: EKS/GKE/AKS):** the principles and Chaos
 > Mesh/Litmus are cloud-agnostic, but the highest-value experiments are often
-> cloud-level — **AZ failure, node-group/instance termination
-> (spot reclaim — [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)),
-> managed-DB failover, LB/ingress disruption** — exercised with the provider's
+> cloud-level: **AZ failure, node-group/instance termination
+> (spot reclaim: [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)),
+> managed-DB failover, LB/ingress disruption**: exercised with the provider's
 > fault tooling (**AWS FIS**, GCP fault injection, **Azure Chaos Studio**)
 > alongside in-cluster chaos. Test the controls you don't own (managed node
-> upgrades respecting PDBs — [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md);
-> multi-AZ spread — [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md))
+> upgrades respecting PDBs: [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md);
+> multi-AZ spread: [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md))
 > against real provider faults, not just simulated ones.
 
 ## Quick Reference
@@ -771,7 +771,7 @@ Checklist:
       with an **SLO oracle** ([Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)/[ch.05](../06-production-readiness/05-reliability-and-disruptions.md))
 - [ ] **Smallest blast radius first** (`mode: one`, short `duration`,
       staging); climb the ladder only as each rung passes
-- [ ] **Abort condition armed** (real error budget burning — [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md));
+- [ ] **Abort condition armed** (real error budget burning: [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md));
       `duration` set; `kubectl delete` rehearsed as the kill switch
 - [ ] Selectors pinned to **verified real labels**; experiment can't hit the
       wrong workload (the mis-scoped-selector trap)
@@ -795,7 +795,7 @@ Checklist:
 1. **What is the "steady-state hypothesis" and why is it the first step of a chaos experiment, not the last?**
    <details><summary>Show answer</summary>
 
-   The steady-state hypothesis is a falsifiable statement about system behavior under normal conditions, expressed as observable metrics: e.g. "storefront p99 latency stays under 250ms and error rate under 0.5% when measured over a 5-min window." It is the *first* step because without it you can't tell whether the chaos experiment broke anything — you'd be just kicking the system and seeing what falls over. A steady-state hypothesis lets you (a) abort the experiment if the metric breaches, (b) declare success/failure deterministically, (c) regress the result over time as the system evolves.
+   The steady-state hypothesis is a falsifiable statement about system behavior under normal conditions, expressed as observable metrics: e.g. "storefront p99 latency stays under 250ms and error rate under 0.5% when measured over a 5-min window." It is the *first* step because without it you can't tell whether the chaos experiment broke anything; you'd be just kicking the system and seeing what falls over. A steady-state hypothesis lets you (a) abort the experiment if the metric breaches, (b) declare success/failure deterministically, (c) regress the result over time as the system evolves.
 
    </details>
 
@@ -813,17 +813,17 @@ Checklist:
 
    </details>
 
-4. **Your chaos CI gate runs pod-kill on `catalog` every PR. The CI fails 10% of the time intermittently — sometimes the SLO breaches, sometimes not. What's the right response?**
+4. **Your chaos CI gate runs pod-kill on `catalog` every PR. The CI fails 10% of the time intermittently: sometimes the SLO breaches, sometimes not. What's the right response?**
    <details><summary>Show answer</summary>
 
-   Intermittent failure is a *signal*, not a flake — the system is at the edge of meeting its SLO under failure. Options: (a) reduce the chaos intensity (single Pod kill, not all Pods) and tighten the gate; (b) keep the chaos and treat the failures as findings — file each one as a reliability bug; (c) loosen the SLO if the chaos is unrealistic (you'd never kill all `catalog` Pods in production at once). The wrong response is "mark flaky and retry" — that masks the signal. Use the variability to tune PDBs, HPA cooldown, preStop, and connection-pool retries.
+   Intermittent failure is a *signal*, not a flake; the system is at the edge of meeting its SLO under failure. Options: (a) reduce the chaos intensity (single Pod kill, not all Pods) and tighten the gate; (b) keep the chaos and treat the failures as findings: file each one as a reliability bug; (c) loosen the SLO if the chaos is unrealistic (you'd never kill all `catalog` Pods in production at once). The wrong response is "mark flaky and retry"; that masks the signal. Use the variability to tune PDBs, HPA cooldown, preStop, and connection-pool retries.
 
    </details>
 
 5. **Hands-on: design a "network latency" chaos experiment that adds 200ms latency on egress from the `catalog` Pods only (not ingress). What change in `storefront` behavior do you expect, and what happens to your storefront SLO?**
    <details><summary>What you should see</summary>
 
-   `catalog` outbound calls (to Postgres) take 200ms longer; `catalog` request latency increases by ~200ms per upstream round-trip; storefront's calls to `catalog` increase by the same amount. If storefront's SLO is p99 < 500ms and its baseline is 200ms, the experiment pushes p99 to ~400ms — within budget. If the SLO is p99 < 250ms, you'll breach. The experiment exposes the layered nature of latency budgets: every downstream sensitivity compounds. The mesh's request-timeout setting is a hard upper bound — make sure it's looser than your SLO target plus expected variance.
+   `catalog` outbound calls (to Postgres) take 200ms longer; `catalog` request latency increases by ~200ms per upstream round-trip; storefront's calls to `catalog` increase by the same amount. If storefront's SLO is p99 < 500ms and its baseline is 200ms, the experiment pushes p99 to ~400ms, within budget. If the SLO is p99 < 250ms, you'll breach. The experiment exposes the layered nature of latency budgets: every downstream sensitivity compounds. The mesh's request-timeout setting is a hard upper bound. Make sure it's looser than your SLO target plus expected variance.
 
    </details>
 
@@ -836,12 +836,12 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.14 — "Application
+- **Rosso et al., _Production Kubernetes_, ch.14: "Application
   Considerations"** (designing and *verifying* applications that survive
-  disruption — the production framing around the chaos mechanics) — paired
+  disruption: the production framing around the chaos mechanics), paired
   with the **Google SRE Workbook, "Reliability Testing" / chaos & disaster
   role-playing (DiRT)** for the game-day discipline and error-budget gating.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Health Probe* (ch.4) and
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Health Probe* (ch.4) and
   *Singleton Service* (ch.10)** for the resilience properties chaos
   experiments validate, and the principles of chaos engineering
   (<https://principlesofchaos.org/>).

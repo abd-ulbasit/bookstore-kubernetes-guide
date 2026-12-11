@@ -1,4 +1,4 @@
-# Runbook — Postgres point-in-time recovery (DATA layer)
+# Runbook: Postgres point-in-time recovery (DATA layer)
 
 > When to reach for this: a Postgres database (orders / catalog / etc.,
 > all CNPG-managed on the Bookstore Platform) suffered a **bad data
@@ -11,7 +11,7 @@
 > on database size + WAL volume. **Plan for downtime on the affected
 > tenant.**
 
-## Pre-flight — the brutally-honest preface
+## Pre-flight: the brutally-honest preface
 
 PITR is not free; the cost is honesty about three things:
 
@@ -24,7 +24,7 @@ PITR is not free; the cost is honesty about three things:
 2. **You will lose post-mutation writes.** Any writes accepted between
    the bad mutation and the recovery cut-over are gone unless you
    manually replay them. The orders shipped, the payments captured,
-   the search-index updates — all rolled back. The trade-off: a
+   the search-index updates: all rolled back. The trade-off: a
    smaller blast radius (one mutation gone) for a larger blast
    radius (everything since). Sometimes the trade-off is worth it;
    sometimes the right answer is "manually correct the bad rows".
@@ -45,7 +45,7 @@ PITR is not free; the cost is honesty about three things:
   the bug after the migration ran in staging-prod-clone; the
   postmortem decision is "the wrong rows shipped; recover".
 
-## Step 1 — Check (< 5 min)
+## Step 1: Check (< 5 min)
 
 ```sh
 # Confirm the CNPG cluster name + namespace.
@@ -80,10 +80,10 @@ TARGET_TIME="2026-05-20T13:45:00.000000Z"
 If `firstRecoverabilityPoint` is AFTER your target timestamp → you
 cannot PITR to that point (the base backup + WAL is gone). Fallback:
 the older base backup is in cold storage; manually restore the dump
-(see `data-rollback-velero.md`'s S3-restore section) — a much longer
+(see `data-rollback-velero.md`'s S3-restore section): a much longer
 recovery.
 
-## Step 2 — Diagnose (< 10 min)
+## Step 2: Diagnose (< 10 min)
 
 ```sh
 # Locate the exact bad mutation in the WAL.
@@ -108,7 +108,7 @@ kubectl -n cnpg-system exec bookstore-platform-cnpg-orders-1 -- \
 # Target time: 1 minute BEFORE -> 13:43:00.000000Z
 ```
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Stop writes to the affected DB
 
@@ -208,7 +208,7 @@ kill %1   # stop port-forward
 
 Two strategies:
 
-**Strategy A — repoint** (faster; ~2 min). Update the orders
+**Strategy A: repoint** (faster; ~2 min). Update the orders
 ExternalSecret + the orders `DB_HOST` env var to point at
 `bookstore-platform-cnpg-orders-recovered-rw.cnpg-system`. Roll the
 Deployment. The recovered cluster is now the orders DB.
@@ -224,7 +224,7 @@ kubectl -n bookstore-platform-acme-books scale deployment/orders --replicas=3
 kubectl -n bookstore-platform-acme-books logs -l app=orders --tail=20
 ```
 
-**Strategy B — rename** (safer; ~10 min). Delete the bad cluster,
+**Strategy B: rename** (safer; ~10 min). Delete the bad cluster,
 rename the recovered cluster to take its name + service. The
 application's existing DB_HOST keeps working.
 
@@ -253,7 +253,7 @@ kubectl -n bookstore-platform-acme-books scale deployment/api-gateway --replicas
 # Watch readiness probes turn green; metric: orders/s back to baseline.
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 PITR is almost always **P0** (data loss event). Customer comm:
 
@@ -266,7 +266,7 @@ PITR is almost always **P0** (data loss event). Customer comm:
 - **`#bookstore-platform-status` updates** every 15 minutes during
   the recovery.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 PITR-postmortems are dense; the template has extra sections:
 
@@ -302,17 +302,17 @@ PITR-postmortems are dense; the template has extra sections:
 
 ## Related runbooks
 
-- [`code-rollback-argocd.md`](code-rollback-argocd.md) — if the bad
+- [`code-rollback-argocd.md`](code-rollback-argocd.md): if the bad
   mutation rode in with a code release; rollback the code FIRST so
   the recovered DB matches the binary's schema.
-- [`data-rollback-velero.md`](data-rollback-velero.md) — if the
+- [`data-rollback-velero.md`](data-rollback-velero.md): if the
   affected workload is the whole tenant namespace (PVs + workloads
   together), Velero's restore is simpler than rebuilding from CNPG
   base backup.
-- [Part 08 ch.02 — backup and DR](../../../08-day-2-operations/02-backup-and-dr.md) —
+- [Part 08 ch.02: backup and DR](../../../08-day-2-operations/02-backup-and-dr.md):
   the backup discipline this runbook depends on (the cluster MUST
   be backing up its WAL + base; if it's not, this runbook is moot).
-- [Part 13 ch.03 — multi-region active-active](../../../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md) —
+- [Part 13 ch.03: multi-region active-active](../../../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md):
   the cross-region replication shape that, in a multi-region
   outage, is a different recovery story.
 

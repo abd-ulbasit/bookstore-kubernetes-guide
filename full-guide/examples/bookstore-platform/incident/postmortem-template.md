@@ -1,4 +1,4 @@
-# Postmortem — \<INCIDENT-TITLE\>
+# Postmortem: \<INCIDENT-TITLE\>
 
 > Blameless. Action-item-driven. Published widely. **The goal is that
 > the same mistake does not happen twice.** This template is the fuller
@@ -43,8 +43,8 @@ Example shape:
 
 - **Number of customers affected:** \<exact count if known; estimate otherwise\>.
 - **Tenants affected (named):** \<list; mark which got proactive comm\>.
-- **Revenue impact:** \<estimated $ — orders lost, refunds issued, SLA credits owed\>.
-- **Data impact:** \<none | corrupted | lost — be specific; the postmortem reader needs to know if data is OK\>.
+- **Revenue impact:** \<estimated $: orders lost, refunds issued, SLA credits owed\>.
+- **Data impact:** \<none | corrupted | lost: be specific; the postmortem reader needs to know if data is OK\>.
 - **SLO impact:** \<error budget consumed: how much of the monthly budget\>.
 - **Status-page entry:** \<URL\>.
 - **Customer-comm artifacts:** \<email IDs, status page updates, support tickets\>.
@@ -62,12 +62,12 @@ guesswork; a postmortem written from a dense timeline writes itself.**
 | HH:MM  | \<PagerDuty page sent; receiver\>                              | \<PD incident ID\> |
 | HH:MM  | \<primary acked\>                                              | \<PD\>         |
 | HH:MM  | \<runbook opened; which one\>                                  | \<runbook link\> |
-| HH:MM  | \<Step 1 (Check) — what was observed; PASS/FAIL\>              |               |
-| HH:MM  | \<Step 2 (Diagnose) — branching decision; chosen path\>        |               |
+| HH:MM  | \<Step 1 (Check): what was observed; PASS/FAIL\>              |               |
+| HH:MM  | \<Step 2 (Diagnose): branching decision; chosen path\>        |               |
 | HH:MM  | \<incident escalated (if applicable); to whom; why\>           |               |
 | HH:MM  | \<IC announced; war room opened (URL)\>                        |               |
 | HH:MM  | \<first status-page update posted\>                            | \<status-page link\> |
-| HH:MM  | \<Step 3 (Mitigate) — what was tried; outcome\>                |               |
+| HH:MM  | \<Step 3 (Mitigate): what was tried; outcome\>                |               |
 | HH:MM  | \<additional mitigation tried; outcome\>                       |               |
 | HH:MM  | \<root cause identified (working hypothesis)\>                 |               |
 | HH:MM  | \<customer-visible impact ended (metrics returned to green)\>  | \<dashboard\>  |
@@ -81,31 +81,31 @@ guesswork; a postmortem written from a dense timeline writes itself.**
 The technical chain of events that allowed the incident. We use **5 Whys**
 because the surface explanation almost never names the system-level cause.
 Each "why" drives one level deeper. Stop when the answer is "we made a
-deliberate trade-off" or "the system was designed this way" — that is the
+deliberate trade-off" or "the system was designed this way." That is the
 true root.
 
 > **Example application of 5 Whys:**
 >
 > **Problem:** Checkout returned 5xx for 28 minutes.
 >
-> **Why 1 — Why did checkout return 5xx?**
+> **Why 1: Why did checkout return 5xx?**
 > The payments-gateway pod was OOMKilled by the kernel.
 >
-> **Why 2 — Why was it OOMKilled?**
+> **Why 2: Why was it OOMKilled?**
 > Memory usage spiked when a customer submitted a 50 MB cart payload that
 > exceeded the gateway's in-memory parser buffer.
 >
-> **Why 3 — Why was there no size limit?**
+> **Why 3: Why was there no size limit?**
 > The gateway's request-size limit was set to 64 MB (default) instead of
 > a tighter 1 MB; the 1 MB limit existed in the storefront but was not
 > propagated to the gateway.
 >
-> **Why 4 — Why was the limit not propagated?**
+> **Why 4: Why was the limit not propagated?**
 > The two services use independent configurations; the limits drifted
 > when the gateway was rewritten in Q1 and the storefront's limit was
 > never copied over.
 >
-> **Why 5 — Why didn't we catch the drift?**
+> **Why 5: Why didn't we catch the drift?**
 > We have no configuration-consistency check across services with the
 > same logical contract. Code reviews focus on per-service changes;
 > cross-service invariants are invisible.
@@ -116,17 +116,17 @@ true root.
 
 Use this structure. Stop at the deepest "why" that admits an action item.
 
-- **Why 1 — \<surface question\>**
+- **Why 1: \<surface question\>**
   \<answer\>
 
-- **Why 2 — \<deeper question\>**
+- **Why 2: \<deeper question\>**
   \<answer\>
 
-- **Why 3 — ...**
+- **Why 3: ...**
 
-- **Why 4 — ...**
+- **Why 4: ...**
 
-- **Why 5 — ...**
+- **Why 5: ...**
 
 - **Root cause statement:**
   \<one or two sentences naming the system-level cause\>
@@ -137,12 +137,12 @@ The 5-Whys identifies the primary cause. Contributing factors are the
 secondary system gaps that allowed the primary cause to become an
 incident.
 
-- **Contributing factor 1:** \<e.g. monitoring gap — the alert that
+- **Contributing factor 1:** \<e.g. monitoring gap: the alert that
   should have fired earlier didn't, because…\>.
-- **Contributing factor 2:** \<e.g. runbook gap — the runbook for this
+- **Contributing factor 2:** \<e.g. runbook gap: the runbook for this
   alert was last updated 18 months ago and the dashboard panel had
   moved\>.
-- **Contributing factor 3:** \<e.g. communication gap — the IC was not
+- **Contributing factor 3:** \<e.g. communication gap: the IC was not
   named for the first 12 minutes\>.
 
 ### Why we did not catch this earlier
@@ -152,19 +152,19 @@ failure.** If the alert had fired sooner, the incident would have been
 shorter or smaller. Name the monitoring gap:
 
 - **The alert that should have caught this:** \<alert name, why it
-  didn't fire — wrong query, wrong threshold, wrong service, no alert
+  didn't fire: wrong query, wrong threshold, wrong service, no alert
   exists\>.
 - **The dashboard panel that would have shown this:** \<which panel,
-  why it wasn't checked — not in the runbook, not on the on-call's
+  why it wasn't checked: not in the runbook, not on the on-call's
   standard dashboard set\>.
 - **The chaos experiment that would have surfaced this:** \<which
-  experiment, why we don't run it — not in the workflow, scope too
+  experiment, why we don't run it: not in the workflow, scope too
   narrow\>.
 
 ## What went right
 
 Specific things to celebrate. Public acknowledgment of what worked is as
-important as naming what didn't — it reinforces the resilience patterns
+important as naming what didn't; it reinforces the resilience patterns
 the team should keep investing in.
 
 - \<the runbook step that resolved the page in 2 minutes\>.
@@ -181,7 +181,7 @@ rational one?"
 
 - \<the runbook did not cover the case where X\>.
 - \<the alert fired but routed to the wrong PagerDuty service\>.
-- \<the dashboard panel was broken — broken for 6 weeks, nobody noticed\>.
+- \<the dashboard panel was broken: broken for 6 weeks, nobody noticed\>.
 - \<the IC was not named for 12 minutes; the on-call primary tried to debug AND communicate AND coordinate, doing all three poorly\>.
 
 ## Action items
@@ -205,12 +205,12 @@ the postmortem reviewer's job to fix before the doc is published.
   ship this quarter.
 
 **Target:** > 80 % action-item closure rate by the postmortem's quarterly
-review (see ch.15.11 — postmortem review). The platform lead tracks the
+review (see ch.15.11: postmortem review). The platform lead tracks the
 closure rate as a team metric.
 
 ## Lessons
 
-A short list of takeaways. NOT prescriptive ("we must do X") — those are
+A short list of takeaways. NOT prescriptive ("we must do X"). Those are
 in the action items. The lessons section is for the **insights** that
 emerged from the incident.
 
@@ -238,7 +238,7 @@ emerged from the incident.
   - \<URL of resolution\>
 - **Email to affected tenants:** \<draft + final + recipients + send time\>.
 - **Support tickets opened by customers:** \<count + IDs\>.
-- **Public-facing postmortem published?** Y / N — link if yes.
+- **Public-facing postmortem published?** Y / N: link if yes.
 
 ## Publication checklist
 
@@ -266,7 +266,7 @@ emerged from the incident.
 This document names systems, not people. Every action a human took was
 the rational choice given the information they had at the time. If a
 human action contributed to the incident, the question is "what system
-let that choice be the most rational one?" — never "who do we blame?".
+let that choice be the most rational one?" Never "who do we blame?".
 
 The action items are about the system. **Never about a person.** A
 postmortem that recommends "Alice should be more careful" is a broken

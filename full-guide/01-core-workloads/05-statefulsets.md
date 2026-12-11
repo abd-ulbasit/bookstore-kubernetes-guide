@@ -1,9 +1,9 @@
-# 05 — StatefulSets
+# 05: StatefulSets
 
 > When Pods need a **stable identity** (name, DNS, and their *own* persistent
-> volume) and **ordered** lifecycle — the headless-Service requirement,
+> volume) and **ordered** lifecycle: the headless-Service requirement,
 > `volumeClaimTemplates`, `podManagementPolicy`, partitioned updates, and the
-> StatefulSet-vs-Deployment decision — applied by adding Postgres to the
+> StatefulSet-vs-Deployment decision, applied by adding Postgres to the
 > Bookstore.
 
 **Estimated time:** ~15 min read · ~60 min hands-on
@@ -15,7 +15,7 @@
 ## Why this exists
 
 A Deployment ([01.04](04-replicasets-and-deployments.md)) treats its Pods as
-**interchangeable, anonymous, disposable** — any replica is as good as any
+**interchangeable, anonymous, disposable**: any replica is as good as any
 other, names are random, all share (or have none of) the same storage. That is
 exactly right for stateless services like catalog. It is exactly *wrong* for a
 database, a message broker, or any clustered/quorum system, where each instance
@@ -36,14 +36,14 @@ cattle": stable identity + per-Pod storage + ordered operations. This is the
 A StatefulSet is "a ReplicaSet whose Pods are **named, ordered, and own their
 disk**". For a StatefulSet named `postgres` with `replicas: 3`:
 
-- Pods are `postgres-0`, `postgres-1`, `postgres-2` — **stable ordinal names**,
+- Pods are `postgres-0`, `postgres-1`, `postgres-2`: **stable ordinal names**,
   not random hashes. A replaced `postgres-1` is *still* `postgres-1`.
 - Each Pod gets a **stable DNS name** via a required **headless Service**:
   `postgres-0.postgres.<NS>.svc.cluster.local`. The address survives
-  reschedule/restart — peers can hardcode it.
+  reschedule/restart: peers can hardcode it.
 - Each Pod gets its **own PersistentVolumeClaim** from `volumeClaimTemplates`
   (`data-postgres-0`, `data-postgres-1`, …). The claim/volume is **not deleted**
-  when the Pod is deleted and is **re-attached** to the same ordinal — that is
+  when the Pod is deleted and is **re-attached** to the same ordinal, that is
   how data persists across rescheduling.
 - Operations are **ordered** by default (`OrderedReady`): scale-up creates
   `0`,`1`,`2` in sequence (each Ready before the next); scale-down removes them
@@ -510,14 +510,14 @@ data-postgres-0   Bound    pvc-2eb0f1fa-584a-41e9-882c-e2302b84dcd9   1Gi       
 
 - **Identity is the ordinal index, and it's sticky.** The StatefulSet
   controller names Pods `<NAME>-<ORDINAL>` (0-based, contiguous). A deleted
-  `postgres-1` is recreated **with the same name, hostname, and DNS** — the
+  `postgres-1` is recreated **with the same name, hostname, and DNS**: the
   controller never "renumbers". This is why peers can put
   `postgres-0.postgres` in config files: it's a permanent address.
 - **Stable DNS needs the headless Service.** `spec.serviceName` must name a
   Service with `clusterIP: None`. A headless Service creates **per-Pod DNS A
   records** (`<POD>.<SVC>.<NS>.svc.cluster.local`) instead of one VIP. (DNS
   internals: [02.03](../02-networking/03-dns-and-discovery.md).) Omit
-  or mismatch `serviceName` and you lose stable per-Pod addressing — a classic
+  or mismatch `serviceName` and you lose stable per-Pod addressing: a classic
   StatefulSet misconfiguration.
 - **`volumeClaimTemplates` ≠ a volume; it's a PVC factory.** For each Pod the
   controller instantiates a PVC named `<TEMPLATE>-<NAME>-<ORDINAL>` (e.g.
@@ -531,9 +531,9 @@ data-postgres-0   Bound    pvc-2eb0f1fa-584a-41e9-882c-e2302b84dcd9   1Gi       
   the StatefulSet sets an owner reference on the claims, and they are removed
   with their owner.
 - **`podManagementPolicy`.** `OrderedReady` (default): bring Pods up `0→1→2`,
-  each **Ready** before the next, and tear down in reverse — needed when later
+  each **Ready** before the next, and tear down in reverse, needed when later
   members must register with earlier ones (typical for primaries/seeds).
-  `Parallel`: act on all Pods at once — faster, valid when members are
+  `Parallel`: act on all Pods at once; faster, valid when members are
   independent and order doesn't matter.
 - **`updateStrategy` + `partition` = staged/canary rollout for stateful sets.**
   `RollingUpdate` updates Pods **highest ordinal → lowest**, one at a time,
@@ -543,11 +543,11 @@ data-postgres-0   Bound    pvc-2eb0f1fa-584a-41e9-882c-e2302b84dcd9   1Gi       
   `postgres-2` first, validate, then lower the partition). `OnDelete` =
   controller updates a Pod only when *you* delete it (fully manual).
 - **Why a Deployment can't do this.** A Deployment's ReplicaSet uses a
-  `pod-template-hash` and random suffixes — names and storage are deliberately
+  `pod-template-hash` and random suffixes: names and storage are deliberately
   *not* stable, and there is no ordering. Those non-guarantees are a feature
   for stateless apps and a data-corruption hazard for stateful ones.
 
-### StatefulSet vs. Deployment — the decision
+### StatefulSet vs. Deployment: the decision
 
 | Need | Deployment | StatefulSet |
 |---|---|---|
@@ -560,7 +560,7 @@ data-postgres-0   Bound    pvc-2eb0f1fa-584a-41e9-882c-e2302b84dcd9   1Gi       
 
 Rule: **default to Deployment**; reach for StatefulSet only when you genuinely
 need stable identity *and/or* per-Pod durable storage *and/or* ordering. "It
-has a database" doesn't automatically mean StatefulSet — a stateless app
+has a database" doesn't automatically mean StatefulSet: a stateless app
 talking to an *external* managed DB is still a Deployment.
 
 ## Production notes
@@ -570,14 +570,14 @@ talking to an *external* managed DB is still a Deployment.
 > **managed database** (RDS/Cloud SQL/Azure Database) for primary data when you
 > can; if you must self-host, use a **mature operator**
 > (CloudNativePG, Zalando, Crunchy, Strimzi for Kafka) rather than a raw
-> StatefulSet — the operator encodes the failover/backup logic a bare
+> StatefulSet: the operator encodes the failover/backup logic a bare
 > StatefulSet does not ([03.05](../03-config-and-storage/05-stateful-data-patterns.md),
 > [08.05](../08-day-2-operations/05-operators-and-crds.md)).
 
 > **In production:** a StatefulSet gives stable identity and storage, **not
 > high availability by itself**. One Postgres Pod is a single point of failure
 > regardless of the StatefulSet. HA requires replication/quorum *inside* the
-> workload (streaming replicas, Raft) — that logic is the app/operator's, not
+> workload (streaming replicas, Raft): that logic is the app/operator's, not
 > the StatefulSet's.
 
 > **In production:** PVCs from `volumeClaimTemplates` **outlive the
@@ -588,7 +588,7 @@ talking to an *external* managed DB is still a Deployment.
 > ([08.02](../08-day-2-operations/02-backup-and-dr.md)).
 
 > **In production:** on EKS/GKE/AKS, `volumeClaimTemplates` bind to **cloud
-> block storage** (EBS/PD/Azure Disk) — typically **zonal**. A Pod and its
+> block storage** (EBS/PD/Azure Disk), typically **zonal**. A Pod and its
 > disk are then pinned to one AZ; on node loss the Pod can only reschedule in
 > the same zone. Plan topology (zonal vs. regional disks, anti-affinity across
 > zones) deliberately ([04.02](../04-scheduling/02-affinity-taints-topology.md)).
@@ -599,7 +599,7 @@ talking to an *external* managed DB is still a Deployment.
 > **In production:** use `OrderedReady` for systems where members must join in
 > sequence; `Parallel` only when truly independent. Use `partition` to canary
 > stateful upgrades (update the highest ordinal, validate, then lower the
-> partition) — a botched all-at-once DB upgrade is very hard to undo.
+> partition): a botched all-at-once DB upgrade is very hard to undo.
 
 ## Quick Reference
 
@@ -639,35 +639,35 @@ Checklist:
 1. **Why does a StatefulSet require a headless Service (`clusterIP: None`) instead of a normal Service? What capability is lost without it?**
    <details><summary>Show answer</summary>
 
-   A headless Service publishes per-Pod DNS A records (`postgres-0.postgres.bookstore.svc...`) instead of a single load-balanced VIP — exactly the stable per-Pod addressing peers need to reach a specific ordinal (e.g., a Postgres primary). Without it (or with a mismatched `serviceName`), Pods get random ephemeral IPs and no stable DNS, defeating the whole identity guarantee (see §How it works under the hood, "Stable DNS needs the headless Service").
+   A headless Service publishes per-Pod DNS A records (`postgres-0.postgres.bookstore.svc...`) instead of a single load-balanced VIP: exactly the stable per-Pod addressing peers need to reach a specific ordinal (e.g., a Postgres primary). Without it (or with a mismatched `serviceName`), Pods get random ephemeral IPs and no stable DNS, defeating the whole identity guarantee (see §How it works under the hood, "Stable DNS needs the headless Service").
 
    </details>
 
 2. **A teammate proposes running a clustered Redis as a Deployment with replicas=3 and an `emptyDir` per Pod "to keep it simple". Walk through three things that go wrong.**
    <details><summary>Show answer</summary>
 
-   (1) Random Pod names — Redis nodes can't be addressed individually for replication topology. (2) `emptyDir` dies with the Pod — restart loses all state, including cluster membership. (3) Pods are not ordered — replicas may start before the master is up; reschedules churn cluster membership. The right answer is a StatefulSet (stable identity + per-Pod PVC + ordered bring-up) or a Redis operator (see §StatefulSet vs. Deployment).
+   (1) Random Pod names: Redis nodes can't be addressed individually for replication topology. (2) `emptyDir` dies with the Pod: restart loses all state, including cluster membership. (3) Pods are not ordered: replicas may start before the master is up; reschedules churn cluster membership. The right answer is a StatefulSet (stable identity + per-Pod PVC + ordered bring-up) or a Redis operator (see §StatefulSet vs. Deployment).
 
    </details>
 
 3. **You scale the Postgres StatefulSet from `replicas: 3` to `replicas: 1`. What happens to the PVCs of the removed Pods, and what's the design intent?**
    <details><summary>Show answer</summary>
 
-   By default the PVCs `data-postgres-1` and `data-postgres-2` are retained — the Pods are removed, but their data sits in storage. Intent is data safety: scale-down is recoverable by scaling back up (the same PVCs re-attach to the same ordinals). Cost-wise, you may want `persistentVolumeClaimRetentionPolicy: WhenScaled: Delete` for ephemeral state, but the default favors not losing data (see §How it works under the hood, "volumeClaimTemplates is a PVC factory" and §Production notes).
+   By default the PVCs `data-postgres-1` and `data-postgres-2` are retained: the Pods are removed, but their data sits in storage. Intent is data safety: scale-down is recoverable by scaling back up (the same PVCs re-attach to the same ordinals). Cost-wise, you may want `persistentVolumeClaimRetentionPolicy: WhenScaled: Delete` for ephemeral state, but the default favors not losing data (see §How it works under the hood, "volumeClaimTemplates is a PVC factory" and §Production notes).
 
    </details>
 
-4. **You want to do a canary upgrade of a 3-replica StatefulSet — test the new version on `postgres-2` first, then `1`, then `0`. Which field do you adjust and how?**
+4. **You want to do a canary upgrade of a 3-replica StatefulSet: test the new version on `postgres-2` first, then `1`, then `0`. Which field do you adjust and how?**
    <details><summary>Show answer</summary>
 
-   Use `spec.updateStrategy.rollingUpdate.partition`. With `partition: 2`, the controller updates only ordinals ≥ 2 (just `postgres-2`); ordinals 0 and 1 stay on the old image. Validate, then set `partition: 1` (updates `postgres-1`), then `partition: 0` (updates everything). This is the built-in canary for stateful upgrades — far safer than all-at-once (see §How it works under the hood, "updateStrategy + partition").
+   Use `spec.updateStrategy.rollingUpdate.partition`. With `partition: 2`, the controller updates only ordinals ≥ 2 (just `postgres-2`); ordinals 0 and 1 stay on the old image. Validate, then set `partition: 1` (updates `postgres-1`), then `partition: 0` (updates everything). This is the built-in canary for stateful upgrades, far safer than all-at-once (see §How it works under the hood, "updateStrategy + partition").
 
    </details>
 
 5. **Hands-on extension: bring up the Postgres StatefulSet, `INSERT` a row, `kubectl delete pod -n bookstore postgres-0`, wait for it to come back, then `SELECT`. Now `kubectl delete statefulset postgres -n bookstore --cascade=orphan` and re-create the StatefulSet. What do you observe in each case, and why?**
    <details><summary>What you should see</summary>
 
-   After Pod deletion: the row is still there — `postgres-0` was recreated and re-attached to PVC `data-postgres-0`. After StatefulSet deletion with `--cascade=orphan`: the Pod and PVC remain orphaned; recreating the StatefulSet adopts the existing PVC (same ordinal name) and the row is *still* there. This is the data-safety design — volumes outlive the controller, so accidental teardown is recoverable (see §Production notes, "PVCs outlive the StatefulSet").
+   After Pod deletion: the row is still there; `postgres-0` was recreated and re-attached to PVC `data-postgres-0`. After StatefulSet deletion with `--cascade=orphan`: the Pod and PVC remain orphaned; recreating the StatefulSet adopts the existing PVC (same ordinal name) and the row is *still* there. This is the data-safety design: volumes outlive the controller, so accidental teardown is recoverable (see §Production notes, "PVCs outlive the StatefulSet").
 
    </details>
 

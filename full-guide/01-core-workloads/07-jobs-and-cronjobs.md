@@ -1,4 +1,4 @@
-# 07 — Jobs and CronJobs
+# 07: Jobs and CronJobs
 
 > Run-to-**completion** workloads: `Job` (completions, parallelism,
 > backoffLimit, activeDeadlineSeconds, indexed Jobs, TTL cleanup) and

@@ -1,4 +1,4 @@
-# 14.13 — Runtime defense & container security
+# 14.13: Runtime defense & container security
 
 > **Admission control stops bad images. PSA stops bad Pod specs. Image signing
 > proves provenance. None of those mechanisms can see what happens *inside* a
@@ -34,7 +34,7 @@ They cannot answer the question *"what is my cluster doing *right now*?"*
 A signed, scanned, admission-passed image can still:
 
 - **Get exploited at runtime.** Log4Shell, the Spring4Shell variants,
-  the steady drip of CVE-of-the-week in popular base images — none of
+  the steady drip of CVE-of-the-week in popular base images: none of
   these CVEs were knowable at scan time. The CVE database catches up
   *after* an exploit is in the wild; runtime defense catches what the
   scanner missed.
@@ -200,7 +200,7 @@ day 1**. A fresh install fires on legitimate ops: `kubectl exec`
 into Pods is common during debugging; package managers in a build
 container trip the package-management rules; CronJobs in `kube-system`
 trip several rules per minute. **The first
-production-grade Falco operation is rule tuning** — adding
+production-grade Falco operation is rule tuning**: adding
 `exception` clauses (or `override` rules) for the noise sources,
 not silencing the rule entirely. A team that doesn't tune for a
 week ends up disabling alerts; a team that tunes for a week ends
@@ -226,7 +226,7 @@ admission has passed.
 
 ## Diagrams
 
-### Diagram A — Falco runtime alert flow (Mermaid)
+### Diagram A: Falco runtime alert flow (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -265,7 +265,7 @@ for; this chapter's run did not capture them. The commands match chart
 
 The Terraform shipping this is in
 [`../examples/bookstore-platform/terraform/falco.tf`](../examples/bookstore-platform/terraform/falco.tf).
-Read it end-to-end before running anything — it documents the
+Read it end-to-end before running anything. It documents the
 PSA-privileged exception and the IRSA scoping.
 
 ### 1. Confirm Falco landed
@@ -428,11 +428,11 @@ Illustrative output (one JSON line per alert):
 
 Five facts the alert tells you:
 
-- **rule** — *Read sensitive file untrusted* (the matched rule name).
-- **priority** — `Warning` (matches Falco's configured priority floor).
-- **container.image.repository** — `public.ecr.aws/docker/library/busybox` (which image).
-- **proc.name** — `cat` (which process inside the container).
-- **fd.name** — `/etc/shadow` (which file).
+- **rule**: *Read sensitive file untrusted* (the matched rule name).
+- **priority**: `Warning` (matches Falco's configured priority floor).
+- **container.image.repository**: `public.ecr.aws/docker/library/busybox` (which image).
+- **proc.name**: `cat` (which process inside the container).
+- **fd.name**: `/etc/shadow` (which file).
 
 Falco writes the alert to stdout. Email arrives only after you add the
 output in step 7.
@@ -454,7 +454,7 @@ To see the alert, set `falco.priority = "notice"` in a test copy of
 
 This is the alert that fires in production when an attacker (or a
 human operator) `exec`s into a workload Pod. The production runbook
-is *every alert is investigated* — even the legitimate operator
+is *every alert is investigated*, even the legitimate operator
 shells, because absence of false-positives in the runbook *is the
 runbook's contract*. (Quietly tuning the rule to allow your SREs
 without recording who/when/why is how Falco gets ignored.)
@@ -462,7 +462,7 @@ without recording who/when/why is how Falco gets ignored.)
 ### 6. Inspect a rule and add an exception
 
 The legitimate-shell case is *team-sre exec'ing into kube-system
-debug Pods* — happens daily, fires on every exec, drowns the
+debug Pods*, happens daily, fires on every exec, drowns the
 signal. The right fix is an **exception**, not deletion.
 
 The rule's condition includes `not user_expected_terminal_shell_in_container_conditions`.
@@ -609,7 +609,7 @@ control of the ruleset and no per-vCPU bill.
 
 > **In production:** Falco's alerts should drive **incidents**, not
 > tickets. A genuinely-fired Falco rule is, by construction, a
-> potential security event — a shell that shouldn't exist, a file
+> potential security event: a shell that shouldn't exist, a file
 > read that shouldn't happen, a binary that shouldn't be on the
 > filesystem. Route to PagerDuty (or your equivalent), severity
 > "WARNING" for `priority=warning` rules + "CRITICAL" for
@@ -699,7 +699,7 @@ Runtime-defense checklist (the production setup is right when all six are yes):
 1. **Admission control, PSA, and image signing are all in place. What class of attacks does runtime defense (Falco) catch that none of those layers can?**
    <details><summary>Show answer</summary>
 
-   Anything that goes wrong **after** a Pod has been admitted and started. The pre-admission layers prove the image is signed, the Pod spec is sane, the container won't run privileged — but a CVE in libssl exploited at runtime, a confused-deputy read of the IRSA token, a web shell, a cryptojacker spawned from a compromised dependency, lateral movement attempts — these all happen at runtime inside the kernel. Falco's eBPF probes attach to syscall tracepoints (`execve`, `openat`, `connect`, `setuid`) and match patterns; the kernel sees what the process is actually doing, regardless of how the image got to the cluster.
+   Anything that goes wrong **after** a Pod has been admitted and started. The pre-admission layers prove the image is signed, the Pod spec is sane, the container won't run privileged, but a CVE in libssl exploited at runtime, a confused-deputy read of the IRSA token, a web shell, a cryptojacker spawned from a compromised dependency, lateral movement attempts. These all happen at runtime inside the kernel. Falco's eBPF probes attach to syscall tracepoints (`execve`, `openat`, `connect`, `setuid`) and match patterns; the kernel sees what the process is actually doing, regardless of how the image got to the cluster.
 
    </details>
 
@@ -758,7 +758,7 @@ Runtime-defense checklist (the production setup is right when all six are yes):
 - **Kubernetes Pod Security Standards**
   <https://kubernetes.io/docs/concepts/security/pod-security-standards/>;
   what `restricted` and `privileged` allow.
-- **NIST SP 800-190 — Application Container Security Guide**
+- **NIST SP 800-190: Application Container Security Guide**
   <https://csrc.nist.gov/publications/detail/sp/800-190/final>; the
   US government guidance on container security including runtime
   defense; the threat-model framing in this chapter aligns with

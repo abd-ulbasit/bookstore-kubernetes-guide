@@ -1,4 +1,4 @@
-# 08 — HA control plane and etcd
+# 08: HA control plane and etcd
 
 > [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md) sketched the
 > HA topology and the quorum table; [Part 08
@@ -8,8 +8,8 @@
 > external etcd and **why ≥3 control-plane nodes behind an API LB**
 > (apiserver stateless/active-active vs etcd the consensus core); **etcd Raft &
 > quorum** (leader election, quorum = ⌊n/2⌋+1, the failure-tolerance table for
-> 1/3/5/7, why even counts waste, split-brain prevention); **etcd maintenance**
-> — `member list`/`endpoint status`/`endpoint health`, **defragmentation**
+> 1/3/5/7, why even counts waste, split-brain prevention); **etcd maintenance**:
+> `member list`/`endpoint status`/`endpoint health`, **defragmentation**
 > (post-compaction fragmentation, the latency spike, one-member-at-a-time),
 > **auto-compaction** (revision vs periodic), the **space quota +
 > `NOSPACE`/`alarm disarm`** recovery, backend-DB-size monitoring; **etcd DR
@@ -25,7 +25,7 @@
 > Postgres StatefulSet, not etcd** (cluster state ≠ app data).
 
 **Estimated time:** ~60 min read · ~120 min hands-on
-**Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md) — HA topology + quorum table this chapter operationalises · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) — etcd snapshot save/restore basics this chapter deepens
+**Prerequisites:** [Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md): HA topology + quorum table this chapter operationalises · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): etcd snapshot save/restore basics this chapter deepens
 **You'll know after this:** • justify ≥3 control-plane nodes behind an API LB from the Raft quorum math · • run defragmentation, set the space quota, and recover from `NOSPACE` alarms · • restore etcd from a snapshot and explain "restore = a new logical cluster" · • diagnose a lost-quorum scenario and execute member-replace recovery · • separate cluster state (etcd) from app data (Postgres) in a DR plan
 
 **Lab tier:** A (kind). Run the labs only against a cluster you own. Sections
@@ -42,7 +42,7 @@ kubeadm node, so they are narrated. The captured run is in
 Production note: *"run 3 (or 5) control-plane nodes with etcd quorum sized odd…
 a single control-plane node is acceptable only for learning (kind is exactly
 that)."* [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) gave you
-the snapshot and the stop-apiserver→restore→repoint sequence — and was explicit
+the snapshot and the stop-apiserver→restore→repoint sequence, and was explicit
 it was **deepened here**: *"restoring a single failed member vs full-cluster
 restore… the 'restore is a new logical cluster' gotcha, member replace"*. This
 is that chapter, and it is the difference between *having* an HA control plane
@@ -53,7 +53,7 @@ ways, and every one is an etcd or quorum misunderstanding:
 
 1. **Quorum lost by losing the wrong number of members.** A 3-member etcd
    tolerates **one** failure. Lose two (a bad two-node drain, an AZ outage with
-   2 of 3 etcd in it, a botched rolling upgrade) and etcd goes **read-only** —
+   2 of 3 etcd in it, a botched rolling upgrade) and etcd goes **read-only**:
    the apiserver can serve reads from cache but **no writes**: no scheduling, no
    scaling, no deploys, until you recover quorum. Teams discover the
    failure-tolerance table *during* the outage.
@@ -61,18 +61,18 @@ ways, and every one is an etcd or quorum misunderstanding:
    grows; after compaction the file does **not** shrink (it is only
    internally freed) until you **defrag**; the backend hits
    `--quota-backend-bytes`; etcd raises a **`NOSPACE` alarm** and goes
-   **read-only cluster-wide** — and stays there even after you free space until
+   **read-only cluster-wide**, and stays there even after you free space until
    you explicitly **`etcdctl alarm disarm`**. This is one of the most common
    real etcd outages and it is 100% operational.
 3. **"Restore" was treated as "undo".** Restoring an etcd snapshot creates a
-   **new logical cluster** with a new cluster ID — you cannot restore one member
+   **new logical cluster** with a new cluster ID; you cannot restore one member
    from a snapshot into a live cluster and expect it to rejoin; doing so
    corrupts the cluster. Single-member loss and full-cluster loss have
    **different** procedures, and conflating them turns a one-member blip into a
    total outage.
 4. **Defrag run cluster-wide at once.** `etcdctl defrag` blocks the member it
    runs against (it rewrites the backend file). Defragging **all members
-   simultaneously** stalls the whole etcd cluster — the maintenance becomes the
+   simultaneously** stalls the whole etcd cluster; the maintenance becomes the
    incident. It must be **one member at a time**.
 5. **Anyone who can reach etcd reads every Secret.** etcd sits below the
    API server, so RBAC and admission do not apply to it. A client that opens a
@@ -85,7 +85,7 @@ ways, and every one is an etcd or quorum misunderstanding:
 This chapter makes the control plane operable: the quorum arithmetic you size
 for, the maintenance you schedule (defrag/compaction/alarm), the DR procedures
 you rehearse (single-member vs full-cluster), and the node-loss recovery you
-practice — with the Bookstore proving the orthogonality the whole guide leans
+practice, with the Bookstore proving the orthogonality the whole guide leans
 on: **app data lives in the Postgres PVC, not etcd**, so cluster-state failures
 and data failures are *different* failure domains with *different* recoveries
 ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)'s three layers).
@@ -101,8 +101,8 @@ load balancer; you make the back survivable by an odd Raft quorum. Almost every
 control-plane outage is a quorum or maintenance fact about the back.**
 
 - **The apiserver is stateless; etcd is the cluster.** The apiserver holds no
-  durable state ([Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md))
-  — it is the *only* etcd client, and N apiservers behind an LB/VIP are all
+  durable state ([Part 00 ch.04](../00-foundations/04-control-plane-deep-dive.md));
+  it is the *only* etcd client, and N apiservers behind an LB/VIP are all
   active. So front-end HA is trivial: add apiservers. **etcd** is the hard part:
   it is a Raft cluster where every write must be durably acknowledged by a
   **majority** before it commits. Lose the majority and the cluster is
@@ -110,17 +110,17 @@ control-plane outage is a quorum or maintenance fact about the back.**
   etcd's quorum correctly".
 - **Quorum = ⌊n/2⌋+1; failures tolerated = n − quorum.** A Raft cluster of `n`
   members commits a write only when a strict **majority** has persisted it
-  (this guarantees a single linearizable history — no split-brain, because two
+  (this guarantees a single linearizable history: no split-brain, because two
   disjoint majorities cannot exist). So 3 members → quorum 2 → tolerate **1**
   loss; 5 → quorum 3 → tolerate **2**; 7 → quorum 4 → tolerate **3**. An **even**
   count never improves tolerance (4 still tolerates only 1, like 3) while adding
-  a member that can fail and slowing every write — hence **always odd, almost
+  a member that can fail and slowing every write, hence **always odd, almost
   always 3, 5 for large/critical, rarely 7**. Beyond ~5–7, cross-member
   replication latency dominates and write throughput drops.
 - **Stacked vs external is a failure-domain choice.** *Stacked* (kubeadm
-  default): etcd runs on the same nodes as the apiservers — fewer machines, but
+  default): etcd runs on the same nodes as the apiservers: fewer machines, but
   a node loss removes an apiserver **and** an etcd member together (coupled
-  domains). *External*: etcd is its own dedicated cluster — more machines and
+  domains). *External*: etcd is its own dedicated cluster, more machines and
   surface, but etcd and apiservers fail independently and etcd can be tuned in
   isolation. 3 stacked control-plane nodes is the right default for most
   clusters; external is for large/high-stakes ones.
@@ -132,13 +132,13 @@ control-plane outage is a quorum or maintenance fact about the back.**
   (`--quota-backend-bytes`), which trips a **`NOSPACE` alarm** that makes etcd
   **read-only until disarmed**. So an operated etcd has: **auto-compaction on**,
   **periodic defrag (one member at a time)**, **quota set**, and **DB size
-  alerted** — none of which the stateless apiserver requires.
-- **Restore creates a NEW logical cluster — single-member ≠ full-cluster
+  alerted**: none of which the stateless apiserver requires.
+- **Restore creates a NEW logical cluster: single-member ≠ full-cluster
   recovery.** A snapshot (`etcdctl snapshot save`) is a consistent copy of the
   keyspace; `snapshot restore` builds a **fresh** etcd data-dir with a **new
   cluster ID**. Therefore: to replace **one** failed member in a still-quorate
   cluster you do **member replace** (`member remove` the dead one, fresh
-  data-dir, `member add` + `--initial-cluster-state existing`) — you do **not**
+  data-dir, `member add` + `--initial-cluster-state existing`). You do **not**
   restore a snapshot into it. You restore a snapshot only for **total loss**
   (lost quorum / all members gone), and the result is a new cluster the
   apiservers must be repointed at. Conflating the two is the canonical way to
@@ -146,7 +146,7 @@ control-plane outage is a quorum or maintenance fact about the back.**
 - **Controller-manager/scheduler HA is just a `Lease`.** They run on every
   control-plane node but only the **leader-elected** one acts (`--leader-elect`
   renews a `coordination.k8s.io/Lease`; on leader loss another acquires it
-  within the lease duration). This is *why* running them redundantly is safe —
+  within the lease duration). This is *why* running them redundantly is safe:
   exactly one is active, so no work is done twice. It is the same declarative
   model applied to the control plane's own coordination ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)).
@@ -160,13 +160,13 @@ control-plane outage is a quorum or maintenance fact about the back.**
   the gate, because Kubernetes leaves its effect on `hostNetwork` pods
   undefined ([Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)).
 
-The trap to keep in view: **HA is not "more replicas everywhere" — it is "an
+The trap to keep in view: **HA is not "more replicas everywhere"; it is "an
 odd, correctly-operated etcd quorum, an LB in front of stateless apiservers,
 and rehearsed member-level recovery".** Adding a 4th etcd member, defragging all
 members at once, restoring a snapshot to fix one dead member, or not knowing
 `alarm disarm` are each a way an "HA" cluster takes a *longer* outage than a
 single-node one would have. And throughout, remember the Bookstore: its
-**Postgres data is in a PVC**, not etcd — an etcd disaster loses *cluster
+**Postgres data is in a PVC**, not etcd; an etcd disaster loses *cluster
 state* (recoverable from snapshot + GitOps, [Part 08
 ch.02](../08-day-2-operations/02-backup-and-dr.md)), never the *application
 data*.
@@ -183,7 +183,7 @@ The Bookstore threat model holds the first row as I7 in
 
 ## Diagrams
 
-### Diagram A — HA topology: LB → 3 stateless apiservers, odd etcd Raft quorum, workers (Mermaid)
+### Diagram A: HA topology: LB → 3 stateless apiservers, odd etcd Raft quorum, workers (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -233,7 +233,7 @@ flowchart TB
     w1 --- w2
 ```
 
-### Diagram B — etcd member count → quorum / failure tolerance, and the maintenance loop (ASCII)
+### Diagram B: etcd member count → quorum / failure tolerance, and the maintenance loop (ASCII)
 
 ```
  etcd QUORUM & FAILURE TOLERANCE — always ODD, almost always 3 ──────────────
@@ -288,14 +288,14 @@ flowchart TB
 chapter adds the **new**
 [`examples/bookstore/platform/`](../examples/bookstore/platform/) tree's HA
 artefact
-[`ha-kind-3cp.yaml`](../examples/bookstore/platform/ha-kind-3cp.yaml) — a
+[`ha-kind-3cp.yaml`](../examples/bookstore/platform/ha-kind-3cp.yaml): a
 **`kind` Cluster config** (a *kind* config object, **not** a Kubernetes API
 object: it is validated as well-formed YAML, never `kubectl apply`-ed; the
 real artefact is the `kind create cluster --config` command, the same honesty
 pattern as the apiserver-level `cluster/` files and
 `multicluster/00-two-cluster-topology.yaml`). It modifies **no** canonical
 Bookstore manifest, Helm chart, Kustomize overlay, the operator, or any other
-`examples/bookstore/**` file — purely additive (the Gateway-vs-Ingress / CNPG /
+`examples/bookstore/**` file: purely additive (the Gateway-vs-Ingress / CNPG /
 multicluster precedent).
 
 We will, in order: (0) read the control plane's TLS flags, which changes
@@ -818,12 +818,12 @@ A second attempt, through the node's runtime, found the etcd container had
 restarted, so the lab has no defrag result to show. Run the loop on a quiet
 cluster and expect `dbSizeInUse` to stay the same while `dbSize` falls.
 
-> **The `NOSPACE` alarm — the classic etcd outage, and its recovery.** etcd is
+> **The `NOSPACE` alarm: the classic etcd outage, and its recovery.** etcd is
 > started with **`--quota-backend-bytes`**. Left at `0`, it uses etcd's built-in
 > 2 GiB quota; the endpoint status in section 2 reports it as `dbSizeQuota`.
 > Set it explicitly for your cluster. If the backend exceeds the quota, etcd
 > raises a **`NOSPACE` alarm** and
-> rejects **all writes cluster-wide** (reads still work) — and **stays
+> rejects **all writes cluster-wide** (reads still work), and **stays
 > read-only even after you free space**, until you explicitly **disarm** it.
 > The recovery, in order: `etcd alarm list` (see `NOSPACE`) → free space
 > (compact to a recent revision → defrag every member, one at a time,
@@ -832,7 +832,7 @@ cluster and expect `dbSizeInUse` to stay the same while `dbSize` falls.
 > healthy, `etcd alarm list` empty). Skipping the **disarm** is why a
 > "disk-full → cleared the disk" incident *stays* an outage. On kind you can
 > see the knob and the (empty) alarm list; deliberately filling etcd to trip it
-> is destructive and is **described, not run**, here — the exact precedent of
+> is destructive and is **described, not run**, here, the exact precedent of
 > [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)'s narrated
 > destructive sequences.
 
@@ -935,9 +935,9 @@ kubectl exec -n bookstore postgres-0 -- psql -U bookstore -d bookstore -c \
 
 **Narrated, not run.** It needs the three-node cluster from section 7.
 
-Stop one control-plane node (an etcd member + an apiserver go down together —
+Stop one control-plane node (an etcd member + an apiserver go down together:
 the stacked-topology coupling). With 3 members, quorum is 2: **losing 1 keeps
-read+write**. The Bookstore is unaffected — and crucially **its data was never
+read+write**. The Bookstore is unaffected, and crucially **its data was never
 in etcd**:
 
 ```sh
@@ -962,18 +962,18 @@ docker start bookstore-ha-control-plane3     # member rejoins, re-syncs Raft
 sleep 20; etcd endpoint health --cluster -w table 2>/dev/null   # 3/3 healthy again
 ```
 
-> **Lose 2 of 3 → quorum LOST (read-only) — the recovery.** `docker stop`-ing a
+> **Lose 2 of 3 → quorum LOST (read-only): the recovery.** `docker stop`-ing a
 > **second** control-plane node leaves 1 of 3 members: **below quorum (2)**.
 > etcd goes **read-only**: `kubectl get` (served from apiserver/etcd cache)
-> mostly works, but **every write hangs/fails** — no scheduling, no scaling, no
+> mostly works, but **every write hangs/fails**: no scheduling, no scaling, no
 > deploys. **The already-running Bookstore Pods keep serving** (the kubelet
-> runs them independently of the control plane; the data is still in the PVC) —
+> runs them independently of the control plane; the data is still in the PVC);
 > but you cannot *change* anything. Recovery is **not** "wait": with quorum
 > permanently lost you either bring a stopped member back (restores quorum
-> instantly — the kind-feasible path: `docker start` the node) **or**, if
+> instantly: the kind-feasible path: `docker start` the node) **or**, if
 > members are truly gone, perform the **full-cluster snapshot restore** of §9.
 > This destructive 2-of-3 case is **described, not run** (it wedges the lab
-> cluster); the kind-reproducible lesson is the **1-of-3** case above — quorum
+> cluster); the kind-reproducible lesson is the **1-of-3** case above: quorum
 > *held*.
 
 ### 9. etcd DR beyond a snapshot: single-member replace vs full-cluster restore (narrated)
@@ -983,11 +983,11 @@ sleep 20; etcd endpoint health --cluster -w table 2>/dev/null   # 3/3 healthy ag
 [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) covered `snapshot
 save` and the stop-apiserver→restore→repoint sequence for **total loss**. The
 operational depth it deferred to here is **which procedure for which
-failure** — they are *different*, and conflating them is the canonical
+failure**: they are *different*, and conflating them is the canonical
 own-goal. Both are narrated against a **kubeadm** control-plane node (kind has
 no `/etc/kubernetes/manifests/` to move; [Part 08
 ch.02](../08-day-2-operations/02-backup-and-dr.md)'s "why narrated, not run on
-kind" applies identically — and on **managed EKS/GKE/AKS you cannot do *either***:
+kind" applies identically, and on **managed EKS/GKE/AKS you cannot do *either***:
 etcd is the provider's):
 
 ```sh
@@ -1023,16 +1023,16 @@ etcdutl snapshot restore /backups/etcd-<DATE>.db \
 > **The "restore is a NEW logical cluster" gotcha.** `snapshot restore` mints a
 > new cluster ID and `--initial-cluster-token`. You therefore **cannot** restore
 > a snapshot into a *single* member and have it rejoin a surviving cluster (the
-> cluster IDs won't match — it is rejected, or worse). Single-member loss =
+> cluster IDs won't match; it is rejected, or worse). Single-member loss =
 > **member replace** (Case A, no snapshot); snapshot restore = **whole-cluster,
 > all-members-from-the-same-snapshot** (Case B). For the **Bookstore
 > specifically**, the practical total-loss recovery is *not* the etcd restore
-> at all — it is **GitOps**: a fresh cluster + Argo CD re-points at Git and
+> at all: it is **GitOps**: a fresh cluster + Argo CD re-points at Git and
 > rebuilds every object ([Part 07
 > ch.04](../07-delivery/04-gitops-argocd.md)/[Part 08
 > ch.02](../08-day-2-operations/02-backup-and-dr.md)), and only the **Postgres
 > PVC** needs a data restore. Cluster state is regenerable; the data is the
-> only irreplaceable layer — which is the whole point of the three-layer model.
+> only irreplaceable layer, which is the whole point of the three-layer model.
 
 Clean up:
 
@@ -1042,7 +1042,7 @@ kind delete cluster --name bookstore-ha
 
 ## How it works under the hood
 
-- **Raft commits on a majority — that is the entire HA story of etcd.** etcd
+- **Raft commits on a majority: that is the entire HA story of etcd.** etcd
   elects one **leader** per term; clients' writes are forwarded to the leader,
   which appends to its log and replicates to followers. The entry **commits**
   only once a **strict majority** (⌊n/2⌋+1) has persisted it to disk; only then
@@ -1050,7 +1050,7 @@ kind delete cluster --name bookstore-ha
   majorities cannot exist in the same cluster, at most one leader can make
   progress at a time → a **single linearizable history** → **no split-brain**. A
   minority partition cannot elect a leader (it can't reach a majority of votes)
-  or accept writes — it goes read-only, by design, rather than diverge. This is
+  or accept writes; it goes read-only, by design, rather than diverge. This is
   why "lose a minority → fine; lose the majority → read-only" is not a policy
   choice but a mathematical consequence, and why the member count must be
   **odd** (an even N has the same majority threshold as N−1 while adding a
@@ -1061,26 +1061,26 @@ kind delete cluster --name bookstore-ha
   clients across all of them and any can serve any request (linearizable reads
   go to etcd; cached reads from the apiserver's watch cache). So front-end HA =
   "add apiservers behind an LB" with no coordination. The *only* stateful,
-  consensus-bound component is etcd — which is precisely why this chapter is
+  consensus-bound component is etcd, which is precisely why this chapter is
   90% about etcd and 10% about everything else.
 - **MVCC is why etcd needs compaction *and* defrag, and the apiserver doesn't.**
   Every write creates a new key **revision**; reads can target old revisions
   (this is what `watch` and consistent lists are built on). History is bounded
-  by **compaction** (drop everything below revision R) — but compaction only
+  by **compaction** (drop everything below revision R), but compaction only
   marks pages free in the bbolt backend; the file does **not** shrink.
   **Defragmentation** rewrites the backend to actually return the space, and
   because it must hold the backend while rewriting, it **blocks that member**
-  for its duration — hence one-member-at-a-time and off-peak. The Kubernetes
+  for its duration, hence one-member-at-a-time and off-peak. The Kubernetes
   apiserver auto-compacts (its `--etcd-compaction-interval`, default `5m0s`); etcd can *also*
   auto-compact (`--auto-compaction-mode/-retention`). Defrag is *not*
-  automatic — it is the operator's scheduled job, and "compaction is on so
+  automatic; it is the operator's scheduled job, and "compaction is on so
   we're fine" is the common mistake that ends in a slowly-growing,
   never-shrinking backend.
 - **The space quota + alarm is a deliberate fail-safe, not a bug.**
   `--quota-backend-bytes` bounds the backend; exceeding it raises a **`NOSPACE`
   alarm** and etcd **rejects writes cluster-wide** (reads continue). This is
   *intentional*: a full etcd that kept accepting writes would corrupt or crash;
-  read-only is the safe degradation. The alarm is **sticky** — it persists in
+  read-only is the safe degradation. The alarm is **sticky**; it persists in
   the cluster's alarm state until **`etcdctl alarm disarm`**, even after you
   free space, so that an operator consciously confirms the cluster is healthy
   before writes resume. (Same shape for the `CORRUPT` alarm.) Understanding
@@ -1092,17 +1092,17 @@ kind delete cluster --name bookstore-ha
   once). External etcd decouples them: apiserver nodes and etcd nodes fail
   independently, etcd is sized/tuned/secured in isolation, at the cost of more
   machines and a separate cluster to operate. The quorum math is identical
-  either way — the topology only changes *which failures are correlated*, which
+  either way; the topology only changes *which failures are correlated*, which
   is exactly what you reason about when sizing AZ spread.
-- **Member replace ≠ snapshot restore — different invariants.** A still-quorate
+- **Member replace ≠ snapshot restore: different invariants.** A still-quorate
   cluster has an authoritative current state; a replacement member must **catch
   up from the leader** (`member add` + a wiped data-dir + `--initial-cluster-
-  state=existing`) — a snapshot would inject *stale* state and a *foreign
+  state=existing`); a snapshot would inject *stale* state and a *foreign
   cluster ID*. A cluster that lost quorum has **no authoritative state to catch
   up from**; the snapshot *is* the new source of truth, so restore mints a
   **new cluster** (new ID/token) that every member is rebuilt from
   consistently. The apiserver doesn't care that the cluster ID changed (it
-  reconnects), but the *etcd members* absolutely do — which is why you never
+  reconnects), but the *etcd members* absolutely do, which is why you never
   mix the procedures.
 - **Leader election makes redundant controllers safe and is itself a
   reconciled object.** `--leader-elect` makes controller-manager/scheduler
@@ -1112,8 +1112,8 @@ kind delete cluster --name bookstore-ha
   failover is automatic and bounded. It is the same level-triggered,
   declarative model as everything else ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)/[Part 11
-  ch.02](02-operator-development.md)'s operator uses the *identical* mechanism)
-  — the control plane coordinating itself with the same primitives it offers
+  ch.02](02-operator-development.md)'s operator uses the *identical* mechanism):
+  the control plane coordinating itself with the same primitives it offers
   workloads.
 
 ## Production notes
@@ -1122,7 +1122,7 @@ kind delete cluster --name bookstore-ha
 > LB/VIP, spread across failure domains.** 3 stacked control-plane nodes
 > (tolerate 1 loss) is the right default; 5 for large/critical; **never even**
 > (no tolerance gain, slower writes, more to fail). Put each etcd member in a
-> **different AZ/rack** so a single domain failure can't take the majority — a
+> **different AZ/rack** so a single domain failure can't take the majority. A
 > 3-member etcd with 2 members in one AZ tolerates **zero** AZ failures despite
 > "having HA". Prefer **external etcd** for large/high-stakes clusters
 > (independent failure domains, isolated tuning); stacked is fine for most.
@@ -1132,11 +1132,11 @@ kind delete cluster --name bookstore-ha
 > **In production: put etcd on fast, low-jitter SSD and treat its disk latency
 > as the cluster's floor.** Every write blocks on a majority **fsync**; slow or
 > jittery etcd disks are the classic cause of a sluggish/flapping control plane
-> ([ch.09](09-performance-and-scalability.md) quantifies this — `etcd_disk_wal_fsync_duration_seconds` is the metric).
+> ([ch.09](09-performance-and-scalability.md) quantifies this: `etcd_disk_wal_fsync_duration_seconds` is the metric).
 > Dedicated disks for etcd, no
 > noisy neighbours, low-latency network between members; `--heartbeat-interval`
 > /`--election-timeout` tuned to the inter-member RTT (defaults assume a tight
-> LAN — too tight across regions causes spurious leader elections).
+> LAN: too tight across regions causes spurious leader elections).
 
 > **In production: schedule defrag (one member at a time, followers first then
 > the leader), keep auto-compaction on, set the quota, and alert on backend
@@ -1147,14 +1147,14 @@ kind delete cluster --name bookstore-ha
 > `--quota-backend-bytes` deliberately
 > sized to your data and alert on `etcd_mvcc_db_total_size_in_bytes` approaching
 > `etcd_server_quota_backend_bytes` and on `etcd_server_has_leader == 0` /
-> `etcd_server_health_failures` — so you defrag/compact **before** `NOSPACE`,
+> `etcd_server_health_failures`, so you defrag/compact **before** `NOSPACE`,
 > not after. **Rehearse the `alarm list → free space → alarm disarm`
-> recovery** — the disarm step is the one teams forget under pressure.
+> recovery**: the disarm step is the one teams forget under pressure.
 
 > **In production: rehearse single-member replace and full-cluster restore as
 > *distinct* runbooks.** A dead member in a quorate cluster is **member
-> replace** (remove → wiped data-dir → `member add` → `--initial-cluster-state=existing`)
-> — **never** a snapshot restore. Total etcd loss is **restore
+> replace** (remove → wiped data-dir → `member add` → `--initial-cluster-state=existing`):
+> **never** a snapshot restore. Total etcd loss is **restore
 > the same snapshot into a fresh data-dir on every member** (a *new* logical
 > cluster, repoint apiservers). Test restore on a schedule and validate the
 > *cluster*, not just that etcd starts. Treat snapshots as Secrets and keep client and peer TLS on (sections 0
@@ -1164,12 +1164,12 @@ kind delete cluster --name bookstore-ha
 > optional**: rebuild cluster state from Git, restore only the PVC data ([Part
 > 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)).
 
-> **In production (managed — EKS/GKE/AKS):** the provider runs etcd and the
+> **In production (managed: EKS/GKE/AKS):** the provider runs etcd and the
 > apiservers, sizes the quorum, handles HA across AZs, defrag/compaction,
-> upgrades, and etcd backup/restore behind an SLA — **you cannot `etcdctl` it,
+> upgrades, and etcd backup/restore behind an SLA: **you cannot `etcdctl` it,
 > snapshot it, or disarm its alarms**. What stays yours: assuming the provider's
 > control-plane SLA is finite (design app availability so a brief control-plane
-> blip doesn't take the *app* down — your already-running Pods keep serving),
+> blip doesn't take the *app* down: your already-running Pods keep serving),
 > the **declarative state in Git**, and **PV data backup** ([Part 08
 > ch.02](../08-day-2-operations/02-backup-and-dr.md)). Know exactly which layer
 > the provider owns so you don't assume coverage you don't have.
@@ -1235,7 +1235,7 @@ Checklist:
 - [ ] **Odd** etcd (3 default / 5 large); **never even** (no tolerance gain);
       members spread across **failure domains** (no AZ holds the majority)
 - [ ] Apiservers **active-active behind an LB/VIP**; ctrl-mgr & scheduler
-      **`--leader-elect`** (redundant is safe — exactly one active)
+      **`--leader-elect`** (redundant is safe: exactly one active)
 - [ ] etcd on **fast low-jitter SSD**; `--heartbeat-interval`/`--election-
       timeout` matched to inter-member RTT
 - [ ] **Auto-compaction on**, **defrag scheduled one-member-at-a-time off-peak,
@@ -1246,10 +1246,10 @@ Checklist:
       **`alarm disarm`** (the sticky-alarm step teams forget)
 - [ ] **Single-member replace** (member remove → wiped data-dir → `member add`
       → `--initial-cluster-state=existing`, **no snapshot**) vs **full-cluster
-      restore** (same snapshot, fresh data-dir, **new logical cluster**) — two
+      restore** (same snapshot, fresh data-dir, **new logical cluster**): two
       distinct rehearsed runbooks
 - [ ] Lose 1 of 3 → quorum holds; lose 2 of 3 → read-only recovery understood;
-      **app data (Postgres PVC) is independent of etcd** — GitOps recovers
+      **app data (Postgres PVC) is independent of etcd**; GitOps recovers
       cluster state, PV backup recovers data ([Part 08
       ch.02](../08-day-2-operations/02-backup-and-dr.md))
 
@@ -1260,7 +1260,7 @@ Checklist:
 1. **Why is 3 etcd members better than 2, and why is 4 worse than 3?**
    <details><summary>Show answer</summary>
 
-   Quorum = ⌊n/2⌋+1. With 3 members, quorum is 2 — you can lose 1 and still write. With 2 members, quorum is 2 — you can lose 0 and still write (any single failure stops writes; effectively "no HA"). With 4 members, quorum is 3 — you can still only lose 1, the same as 3 members, but you've added a fourth member's failure surface and cross-DC latency. Even counts waste resources without improving tolerance. The useful counts are 3, 5, 7.
+   Quorum = ⌊n/2⌋+1. With 3 members, quorum is 2; you can lose 1 and still write. With 2 members, quorum is 2; you can lose 0 and still write (any single failure stops writes; effectively "no HA"). With 4 members, quorum is 3; you can still only lose 1, the same as 3 members, but you've added a fourth member's failure surface and cross-DC latency. Even counts waste resources without improving tolerance. The useful counts are 3, 5, 7.
 
    </details>
 
@@ -1274,21 +1274,21 @@ Checklist:
 3. **The apiserver tail latency p99 is at 2s; etcd metrics are clean (sub-10ms fsync). What else could be the bottleneck?**
    <details><summary>Show answer</summary>
 
-   apiserver tail latency without etcd contention usually points to: (a) admission webhooks (one slow webhook adds latency to every Create/Update — see [ch.01](01-admission-webhooks.md) and `apiserver_admission_webhook_admission_duration_seconds`); (b) APF queueing under load (see [ch.03](03-api-priority-and-fairness.md)); (c) the watch cache being undersized so cache-miss reads hit etcd directly; (d) audit logging to a slow sink (`apiserver_audit_event_total` vs egress latency); (e) authentication callouts to an external OIDC provider. Always check `apiserver_request_duration_seconds` broken down by `verb`, `resource`, and `subresource` — that tells you which layer is hot.
+   apiserver tail latency without etcd contention usually points to: (a) admission webhooks (one slow webhook adds latency to every Create/Update: see [ch.01](01-admission-webhooks.md) and `apiserver_admission_webhook_admission_duration_seconds`); (b) APF queueing under load (see [ch.03](03-api-priority-and-fairness.md)); (c) the watch cache being undersized so cache-miss reads hit etcd directly; (d) audit logging to a slow sink (`apiserver_audit_event_total` vs egress latency); (e) authentication callouts to an external OIDC provider. Always check `apiserver_request_duration_seconds` broken down by `verb`, `resource`, and `subresource`: that tells you which layer is hot.
 
    </details>
 
 4. **Hands-on: in a 3-member etcd cluster, simulate a member failure (stop one node). Run `etcdctl endpoint status` and try a `kubectl get pods`. Now stop a second member. What changes?**
    <details><summary>What you should see</summary>
 
-   After stopping 1 of 3, quorum is preserved (2/3) — writes still succeed, reads are fine, leader election may happen if you stopped the leader. After stopping 2 of 3, no quorum — writes block (the apiserver hangs on Update/Create), but reads from the cache may still work for a while. `etcdctl endpoint status` will hang on the unreachable endpoints. Recovery: bring at least one of the failed members back; if both data dirs are intact, the cluster regains quorum automatically.
+   After stopping 1 of 3, quorum is preserved (2/3); writes still succeed, reads are fine, leader election may happen if you stopped the leader. After stopping 2 of 3, no quorum: writes block (the apiserver hangs on Update/Create), but reads from the cache may still work for a while. `etcdctl endpoint status` will hang on the unreachable endpoints. Recovery: bring at least one of the failed members back; if both data dirs are intact, the cluster regains quorum automatically.
 
    </details>
 
-5. **Distinguish "single member replace" from "full cluster restore" — when does each apply?**
+5. **Distinguish "single member replace" from "full cluster restore": when does each apply?**
    <details><summary>Show answer</summary>
 
-   **Single member replace**: one member's disk is corrupted/lost, but the cluster still has quorum (e.g. 2 of 3 healthy). Procedure: `etcdctl member remove` the bad one, wipe its data-dir, `etcdctl member add` it back with the same name, start with `--initial-cluster-state=existing`. The new member learns the keyspace from the leader via Raft. **No snapshot is used** — the cluster's live state is the source. **Full cluster restore**: you lost quorum (all members or majority gone). Procedure: use the most recent snapshot, `etcdutl snapshot restore` it to a fresh data-dir on each member (with that member's `--name` and `--initial-advertise-peer-urls https://<THIS-IP>:2380`, the full `--initial-cluster` and a new `--initial-cluster-token`; left out, the peer URL defaults to `http://localhost:2380`, which does not match that member's `--initial-cluster` entry, so the restore is rejected), then start every member on its restored data-dir as a new cluster (`--initial-cluster-state=new`, etcd's default; it is a flag of `etcd` itself, not of the restore) — **this creates a NEW logical cluster** (new cluster ID), so all controllers/operators must reauthenticate, and any in-flight writes after the snapshot are lost. The two are entirely different runbooks; confusing them is a recovery incident on top of an outage.
+   **Single member replace**: one member's disk is corrupted/lost, but the cluster still has quorum (e.g. 2 of 3 healthy). Procedure: `etcdctl member remove` the bad one, wipe its data-dir, `etcdctl member add` it back with the same name, start with `--initial-cluster-state=existing`. The new member learns the keyspace from the leader via Raft. **No snapshot is used**; the cluster's live state is the source. **Full cluster restore**: you lost quorum (all members or majority gone). Procedure: use the most recent snapshot, `etcdutl snapshot restore` it to a fresh data-dir on each member (with that member's `--name` and `--initial-advertise-peer-urls https://<THIS-IP>:2380`, the full `--initial-cluster` and a new `--initial-cluster-token`; left out, the peer URL defaults to `http://localhost:2380`, which does not match that member's `--initial-cluster` entry, so the restore is rejected), then start every member on its restored data-dir as a new cluster (`--initial-cluster-state=new`, etcd's default; it is a flag of `etcd` itself, not of the restore). **this creates a NEW logical cluster** (new cluster ID), so all controllers/operators must reauthenticate, and any in-flight writes after the snapshot are lost. The two are entirely different runbooks; confusing them is a recovery incident on top of an outage.
 
    </details>
 
@@ -1301,17 +1301,17 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.1 — "A Path to Production" & ch.2
-  — "Deployment Models"**: control-plane architecture, HA topology (stacked vs
-  external etcd, AZ spread), and etcd operability from a production standpoint
-  — the operational backbone of this chapter.
-- **Lukša, _Kubernetes in Action_ 2e, ch.3** — the control-plane components and
+- **Rosso et al., _Production Kubernetes_, ch.1, "A Path to Production" & ch.2,
+  "Deployment Models"**: control-plane architecture, HA topology (stacked vs
+  external etcd, AZ spread), and etcd operability from a production standpoint:
+  the operational backbone of this chapter.
+- **Lukša, _Kubernetes in Action_ 2e, ch.3**: the control-plane components and
   etcd's role; pair with the book's HA / securing-the-control-plane material
   for the quorum and topology grounding this chapter deepens.
 - Official: operating etcd for Kubernetes
   <https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/>
   (backup/restore, the stop→restore→repoint sequence), the etcd operations
-  guides — maintenance (compaction, defragmentation, space quota/alarms)
+  guides: maintenance (compaction, defragmentation, space quota/alarms)
   <https://etcd.io/docs/latest/op-guide/maintenance/>, disaster recovery
   <https://etcd.io/docs/latest/op-guide/recovery/>, runtime reconfiguration
   (member add/remove)

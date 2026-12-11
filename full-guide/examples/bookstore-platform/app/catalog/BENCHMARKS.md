@@ -1,11 +1,11 @@
-# Catalog service — benchmarks
+# Catalog service: benchmarks
 
 Two benchmarking surfaces:
 
-1. **In-process Go benchmarks** (`bench_test.go`) — measure the handler
+1. **In-process Go benchmarks** (`bench_test.go`): measure the handler
    chain end-to-end *without* network I/O, so the numbers reflect the
    service's own work. Run with: `go test -run='^$' -bench=. -benchmem ./...`
-2. **End-to-end k6 load test** (`bench/load.js`) — drives real HTTP
+2. **End-to-end k6 load test** (`bench/load.js`): drives real HTTP
    traffic at constant + ramping arrival rates with pass/fail thresholds.
    Run with: `k6 run bench/load.js` (service must be listening).
 
@@ -22,7 +22,7 @@ Captured **2026-05-23** on:
 * Hardware: Apple M1 Pro (8 cores, 32 GB RAM)
 * OS: macOS 25.5.0 (Darwin)
 * Go: 1.26.2
-* Storage: in-memory `MemRepo` (eliminates DB I/O from the numbers — the
+* Storage: in-memory `MemRepo` (eliminates DB I/O from the numbers: the
   k6 run below adds the Postgres round-trip back in)
 
 ```text
@@ -44,7 +44,7 @@ BenchmarkBookValidate-8    648520       1950 ns/op    6823 B/op      5 allocs/op
 | Benchmark | Latency | Single-core throughput ceiling | Notes |
 |---|---:|---:|---|
 | `Healthz` | **2.5 µs/req** | ~406 k req/s | Liveness probe noise floor; anything heavier here is a regression. |
-| `GetBook_Hot` (in-memory) | **2.5 µs/req** | ~402 k req/s | Single-row read, hot path, no allocation pressure. The Postgres path adds the network + query parse cost — see the k6 run below. |
+| `GetBook_Hot` (in-memory) | **2.5 µs/req** | ~402 k req/s | Single-row read, hot path, no allocation pressure. The Postgres path adds the network + query parse cost. See the k6 run below. |
 | `ListBooks` (page of 50 / 100) | **31 µs/req** | ~32 k req/s | Pagination + JSON encode of a 50-element array. Allocation count (30) is dominated by the JSON encoder's per-field intermediate buffers. |
 | `CreateBook` (POST) | **7.8 µs/req** | ~128 k req/s | Full POST path: JSON decode → validate (regex + trim + uppercase) → in-memory insert. |
 | `MetricsScrape` (warm) | **156 µs/scrape** | ~6.4 k scrapes/s | Prometheus scrapes typically run every 15s in production; 156µs is comfortably below the "scrape took too long" threshold (>100ms is concerning). |
@@ -61,7 +61,7 @@ BenchmarkBookValidate-8    648520       1950 ns/op    6823 B/op      5 allocs/op
   this by ~70% when the scraper supports it (Prometheus does, since 2.x).
 * `ListBooks` at 30 allocations is largely the inevitable cost of the
   result-set JSON encode. A streaming encoder could shave allocations at
-  the cost of code complexity — not worth it at this latency.
+  the cost of code complexity: not worth it at this latency.
 
 ---
 
@@ -70,8 +70,8 @@ BenchmarkBookValidate-8    648520       1950 ns/op    6823 B/op      5 allocs/op
 The k6 script at [`bench/load.js`](bench/load.js) runs two concurrent
 scenarios for ~30 seconds:
 
-* **`reads`** — `constant-arrival-rate` at 1000 RPS of `GET /books/{id}`
-* **`writes`** — `ramping-arrival-rate` to 100 RPS of `POST /books`
+* **`reads`**: `constant-arrival-rate` at 1000 RPS of `GET /books/{id}`
+* **`writes`**: `ramping-arrival-rate` to 100 RPS of `POST /books`
 
 with thresholds:
 
@@ -116,9 +116,9 @@ overhead (~30-80µs per request on macOS via colima / Linux with cgroup-v2):
 | Metric | In-process | Expected over loopback (k6 vs local service) |
 |---|---:|---:|
 | GET /books/{id} p50 | ~2.5 µs | ~0.3 – 1 ms |
-| GET /books/{id} p95 | — | ~3 – 10 ms |
-| GET /books/{id} p99 | — | ~10 – 30 ms |
-| POST /books p95 | — | ~5 – 15 ms (incl. DB INSERT) |
+| GET /books/{id} p95 | n/a | ~3 – 10 ms |
+| GET /books/{id} p99 | n/a | ~10 – 30 ms |
+| POST /books p95 | n/a | ~5 – 15 ms (incl. DB INSERT) |
 
 If your run measures latencies materially worse than these, the most
 common causes are:
@@ -141,7 +141,7 @@ common causes are:
   catalog-service test job (see
   [`.github/workflows/example-trees-check.yml`](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/.github/workflows/example-trees-check.yml)),
   with a `benchstat`-driven comparison to catch regressions ≥10%.
-* The k6 run is *not* part of CI by default — load tests on shared
+* The k6 run is *not* part of CI by default: load tests on shared
   runners are noisy and produce false positives. Run it manually before
   cutting a release, or against a dedicated soak-test environment.
 
@@ -152,7 +152,7 @@ common causes are:
 * Each Go benchmark uses Go 1.22+'s `b.Loop()` (not `for i := 0; i < b.N`)
   so the compiler keeps the loop body honest about cleanup. Allocations
   are reported via `-benchmem`.
-* All benchmarks use `httptest.NewRecorder` — no real TCP, no kernel
+* All benchmarks use `httptest.NewRecorder`: no real TCP, no kernel
   scheduling jitter. This makes the numbers tight + reproducible but
   excludes the network-stack cost.
 * The MemRepo path is used for in-process tests so the DB isn't on the

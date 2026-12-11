@@ -1,4 +1,4 @@
-# Bookstore ML — training (Part 12 ch.04)
+# Bookstore ML: training (Part 12 ch.04)
 
 This directory is the **training side** of the recommendations thread. It is
 deliberately tiny and CPU-only so the entire `train -> joblib -> serve` loop
@@ -11,10 +11,10 @@ artifact the serving side loads.
 | File | What it is | Runs on kind? |
 |---|---|---|
 | `train.py` | the real CPU trainer (item-kNN / co-occurrence over the Bookstore schema) | yes (no cluster) |
-| `requirements.txt` | pinned Python deps | — |
+| `requirements.txt` | pinned Python deps | n/a |
 | `Dockerfile` | multi-stage slim Python image, non-root UID 65532 | yes (`docker build`) |
 | `Makefile` | `compile` / `build` / `run` / `test` targets | yes |
-| `recommender-train-job.yaml` | **built-in** `batch/v1` Job + PVC — produces `model.joblib` | **yes — the artifact path** |
+| `recommender-train-job.yaml` | **built-in** `batch/v1` Job + PVC: produces `model.joblib` | **yes: the artifact path** |
 | `recommender-pytorchjob.yaml` | Kubeflow Training Operator `PyTorchJob` (CRD-backed) | needs the Training Operator |
 | `recommender-rayjob.yaml` | KubeRay `RayJob` (CRD-backed) | needs the KubeRay operator |
 
@@ -22,11 +22,11 @@ artifact the serving side loads.
 > see [`../README.md`](../README.md)). Every Pod is restricted-compliant. The
 > three CRD-backed files each carry the **CRD-intrinsic** header note: a
 > client dry-run prints `no matches for kind …` until the operator is
-> installed — schema-correct, not a bug. Same precedent as
+> installed: schema-correct, not a bug. Same precedent as
 > `raw-manifests/51-`, `70-`, `83-`, `argocd/`, `operators/`, `chaos/`,
 > `ml/batch/`.
 
-## The model — what `train.py` actually does
+## The model: what `train.py` actually does
 
 The recommendations model is item-kNN / co-occurrence over the Bookstore's
 own schema (`books(id,title,author,price)` + `orders(id,book_id,qty,created_at)`,
@@ -40,7 +40,7 @@ The artifact (`model.joblib`) is the top-K map plus a tiny title/author
 index for nicer responses; the serving side (`../serve/predictor.py`) loads
 it directly.
 
-This is real ML — just deliberately small. The GPU scale-up shape is in
+This is real ML, just deliberately small. The GPU scale-up shape is in
 [`../gpu/recommender-train-gpu.yaml`](../gpu/recommender-train-gpu.yaml)
 (ch.02); the gang/queue shape is in [`../batch/`](../batch/) (ch.03).
 
@@ -71,11 +71,11 @@ side mounts.
 
 ## The CRD-backed paths (need their operators)
 
-- **`recommender-pytorchjob.yaml`** — Kubeflow Training Operator
+- **`recommender-pytorchjob.yaml`**: Kubeflow Training Operator
   (`kubeflow.org/v1 PyTorchJob`). Install the operator (own namespace,
   pinned) per Part 12 ch.04 Hands-on first. Kueue's PyTorchJob integration
   gates the whole job in via `runPolicy.suspend`.
-- **`recommender-rayjob.yaml`** — KubeRay (`ray.io/v1 RayJob`). Install
+- **`recommender-rayjob.yaml`**: KubeRay (`ray.io/v1 RayJob`). Install
   KubeRay (own namespace, pinned Helm) first. Kueue's RayJob integration
   gates the whole submission in via `spec.suspend`.
 

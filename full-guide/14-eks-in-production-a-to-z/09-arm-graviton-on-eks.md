@@ -1,4 +1,4 @@
-# 14.09 — ARM/Graviton on EKS
+# 14.09: ARM/Graviton on EKS
 
 > **AWS states that Graviton (its ARM-based EC2 line) costs up to 20%
 > less than comparable x86 instances, and a c7g/m7g/r7g node looks
@@ -25,7 +25,7 @@ The bookstore-platform tree at
 defaults to x86 (Karpenter's `general` NodePool selects `amd64`).
 The bookstore tree ships an **opt-in** Graviton NodePool at
 [`../examples/bookstore-platform/terraform/karpenter-graviton.tf`](../examples/bookstore-platform/terraform/karpenter-graviton.tf)
-gated by `var.enable_graviton_pool = false` — off by default precisely
+gated by `var.enable_graviton_pool = false`: off by default precisely
 because flipping it on without first verifying every workload's image
 is multi-arch is the failure mode that wastes an afternoon for any
 team that didn't do the homework.
@@ -65,7 +65,7 @@ ships.
 > **In production:** Graviton is the right default for any new
 > greenfield Kubernetes cluster running stateless services on
 > mainstream runtimes. The 20% discount is the highest-ROI single
-> Terraform flag you can flip — but only after a one-time `docker
+> Terraform flag you can flip, but only after a one-time `docker
 > buildx --platform linux/amd64,linux/arm64` audit of every image in
 > the fleet. The audit is cheap; the discount compounds.
 
@@ -75,21 +75,21 @@ ships.
 arm64 instances and the al2023-arm64 AMI), the image (a multi-arch
 manifest serving both layer sets), and the Pod (default-scheduled by
 NodePool weight, optionally pinned by `nodeSelector`). The
-disciplinary surface is the image — get multi-arch right and the rest
+disciplinary surface is the image: get multi-arch right and the rest
 is plumbing.**
 
 The three layers:
 
-- **Layer 1 — NodePool & AMI.** Karpenter's `arm64` NodePool selects
+- **Layer 1: NodePool & AMI.** Karpenter's `arm64` NodePool selects
   on `kubernetes.io/arch: arm64` (the requirement that triggers AWS
   to launch a c7g/m7g/r7g instance) and references an
   `EC2NodeClass` whose `amiSelectorTerms` resolves to the
-  EKS-optimized `al2023@latest` AMI — which, *because* the NodePool
+  EKS-optimized `al2023@latest` AMI, which, *because* the NodePool
   pins arch=arm64, resolves to the **arm64 variant** of the same AMI
   family. One NodePool, one EC2NodeClass, the AL2023 AMI alias does
   the right thing. The bookstore tree's Graviton NodePool is at
   [`karpenter-graviton.tf`](../examples/bookstore-platform/terraform/karpenter-graviton.tf).
-- **Layer 2 — Multi-arch container image.** A container image is a
+- **Layer 2: Multi-arch container image.** A container image is a
   manifest. A **single-arch** manifest contains one entry pointing
   at one layer set: `linux/amd64`. A **multi-arch (multi-platform)
   manifest** is a *manifest list* (or OCI image index) with multiple
@@ -99,7 +99,7 @@ The three layers:
   node's architecture. `docker buildx build
   --platform linux/amd64,linux/arm64 --push` builds and pushes a
   manifest list in one step.
-- **Layer 3 — Pod scheduling.** A Pod with no `nodeSelector` on
+- **Layer 3: Pod scheduling.** A Pod with no `nodeSelector` on
   arch gets scheduled wherever the scheduler + Karpenter decide is
   cheapest/fittest. In the bookstore tree the `spot` NodePool (weight 50)
   is amd64, so it outranks `graviton` (weight 30, arm64) for a Pod with no
@@ -109,13 +109,13 @@ The three layers:
 **`docker buildx` is the only sane build path.** Building two
 images and tagging them separately (`my-service:v1.2.3-amd64`,
 `my-service:v1.2.3-arm64`) breaks Kubernetes' architecture-aware
-pull — the kubelet pulls `my-service:v1.2.3` and the registry has to
+pull: the kubelet pulls `my-service:v1.2.3` and the registry has to
 know which to serve. The manifest list does this; two separately-
 tagged images do not. The `docker buildx` toolchain handles the
 manifest list automatically: one build invocation produces both
 architectures and pushes a single multi-arch tag.
 
-A minimal Dockerfile change for Go services — typically nothing. Go
+A minimal Dockerfile change for Go services: typically nothing. Go
 cross-compiles cleanly; `GOOS=linux GOARCH=arm64 go build` produces a
 working arm64 binary on an amd64 build machine. For multi-arch
 builds, `docker buildx` uses **QEMU emulation** under the hood for
@@ -124,7 +124,7 @@ the arch the build machine doesn't natively support (or
 builds are much faster than emulated ones, so for serious CI volume, run
 native.
 
-**When ARM doesn't make sense — the honest list.**
+**When ARM doesn't make sense: the honest list.**
 
 1. **NVIDIA CUDA workloads.** Graviton GPU instances are narrow: AWS
    documents G5g as Graviton2 hosts with NVIDIA T4G GPUs
@@ -142,7 +142,7 @@ native.
 3. **JNI libraries without ARM builds.** A Java image that bundles
    a native shared library (`.so`) compiled for `linux/amd64`
    crashes on arm64 with `UnsatisfiedLinkError`. The fix is to ship
-   the arm64 variant of the library — sometimes available, sometimes
+   the arm64 variant of the library: sometimes available, sometimes
    not.
 4. **Some compute-heavy benchmarks favor x86 SIMD.** AVX-512 (Intel
    advanced vector extensions) accelerates certain workloads (some
@@ -152,8 +152,8 @@ native.
 5. **Anything that depends on Intel ME or specific x86 firmware
    features.** Rare in containers, but exists.
 
-For everything else — the entire bookstore-platform stack, every
-mainstream microservice, every modern Go/Java/Python web service —
+For everything else: the entire bookstore-platform stack, every
+mainstream microservice, every modern Go/Java/Python web service.
 Graviton works.
 
 **Mixed-arch cluster pattern.** The right pattern for a real fleet is
@@ -185,7 +185,7 @@ availability fault, so it stays in the troubleshooting text.
 
 ## Diagrams
 
-### Diagram A — Pod -> NodePool -> Graviton instance -> multi-arch image pull (Mermaid)
+### Diagram A: Pod -> NodePool -> Graviton instance -> multi-arch image pull (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -207,7 +207,7 @@ flowchart TB
     reg -.-> note
 ```
 
-### Diagram B — Single-arch vs multi-arch manifest (ASCII)
+### Diagram B: Single-arch vs multi-arch manifest (ASCII)
 
 ```text
 SINGLE-ARCH IMAGE (legacy):
@@ -295,7 +295,7 @@ kubectl get nodepool
 # graviton   default     0       True    1m
 ```
 
-`graviton` has zero nodes — that's normal. Karpenter only provisions
+`graviton` has zero nodes. That's normal. Karpenter only provisions
 nodes when a Pod requires them.
 
 ### 2. Build a multi-arch image
@@ -315,7 +315,7 @@ docker buildx build \
   --push .
 ```
 
-The build runs both architectures concurrently — amd64 on the native
+The build runs both architectures concurrently: amd64 on the native
 host CPU, arm64 via QEMU emulation if the host is amd64. On a
 native arm64 builder (a hosted arm64 runner in your CI provider, or a
 self-hosted Graviton machine), arm64 builds run natively.
@@ -357,7 +357,7 @@ Manifests:
 ```
 
 Two `Manifests:` entries, one per platform. If you see only `linux/amd64`,
-the build failed to produce arm64 — check the build logs.
+the build failed to produce arm64: check the build logs.
 
 ### 4. Deploy a Pod that lands on Graviton
 
@@ -633,10 +633,10 @@ the right thing.
 **Pod scheduling: arch-aware affinity.** The kubelet on every node
 sets a built-in label `kubernetes.io/arch=<ARCH>` (amd64 or arm64).
 A Pod with `nodeSelector: kubernetes.io/arch: arm64` requires nodes
-matching that label — only arm64 nodes qualify. Without the selector,
+matching that label: only arm64 nodes qualify. Without the selector,
 the scheduler tries any node; the NodePool weight determines
 preference, but a Pod that *can't* run on arm64 (its image is amd64-
-only) won't surface that as a scheduling error — it'll surface at
+only) won't surface that as a scheduling error; it'll surface at
 **image pull time**, after the node is provisioned and containerd
 attempts the pull. That's the trap.
 
@@ -646,7 +646,7 @@ platform entries against the node and fails with `no match for platform`
 when none fits
 ([containerd source](https://github.com/containerd/containerd/blob/main/core/images/image.go)).
 There's no admission-time check that "this Pod's image supports this
-node's architecture" — admission runs before the Pod is scheduled,
+node's architecture": admission runs before the Pod is scheduled,
 before the node is even chosen. So a multi-arch image audit is **a
 build-time discipline**, not an admission-time enforcement. Tools
 like Trivy can list a manifest's platforms; integrate that into CI.
@@ -658,7 +658,7 @@ like Trivy can list a manifest's platforms; integrate that into CI.
 > simple script: `for img in $(kubectl get pods --all-namespaces -o
 > jsonpath='{..spec.containers[*].image}'); do docker buildx
 > imagetools inspect "$img" 2>&1 | grep -q linux/arm64 || echo
-> "MISSING: $img"; done`. The output is the work list — every image
+> "MISSING: $img"; done`. The output is the work list. Every image
 > on the MISSING list either needs to multi-arch or its Pod needs to
 > pin `kubernetes.io/arch: amd64`.
 
@@ -782,7 +782,7 @@ Graviton-readiness checklist (the cluster is ready when all six are yes):
 3. **A Java team reports their Spring Boot service crashes on arm64 with `UnsatisfiedLinkError` even though the Dockerfile uses `eclipse-temurin:21-jre` (multi-arch base). What's likely happening?**
    <details><summary>Show answer</summary>
 
-   The service bundles a native JNI library (`.so`) compiled for `linux/amd64` only — the multi-arch base image carries the JVM for both archs, but the application's bundled native dependency is x86-only. Common offenders: image-processing libraries with native bindings, some cryptography accelerators, vendor-provided database clients. The fix is to ship the arm64 build of the library (sometimes available from the upstream project, sometimes you have to compile it). If the library has no arm64 build, the service stays pinned to amd64 with an explicit `nodeSelector`.
+   The service bundles a native JNI library (`.so`) compiled for `linux/amd64` only; the multi-arch base image carries the JVM for both archs, but the application's bundled native dependency is x86-only. Common offenders: image-processing libraries with native bindings, some cryptography accelerators, vendor-provided database clients. The fix is to ship the arm64 build of the library (sometimes available from the upstream project, sometimes you have to compile it). If the library has no arm64 build, the service stays pinned to amd64 with an explicit `nodeSelector`.
 
    </details>
 

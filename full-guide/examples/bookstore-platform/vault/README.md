@@ -1,4 +1,4 @@
-# `vault/` — Production secrets: Vault + ESO + rotation
+# `vault/`, Production secrets: Vault + ESO + rotation
 
 This tree is the **production replacement** for Part 11 ch.05's dev-mode
 Vault. It assumes a real Vault is running on EKS (HA mode, KMS auto-unseal,
@@ -16,7 +16,7 @@ secrets-vault-eso.md`) first. The chapter walks this directory end-to-end.
 |------|------------|-------------|
 | `policies/bookstore-platform-app.hcl` | Tenant-scoped READ-ONLY policy (Vault HCL). The Composition templates `<TENANT>` per tenant. | `vault policy write` (admin token) |
 | `policies/bookstore-platform-admin.hcl` | Onboarding policy: create per-tenant policies, KV paths, auth roles. | `vault policy write` (admin token, bootstrap-only) |
-| `auth-k8s/role-bookstore-platform.yaml` | Conceptual YAML for the `kubernetes` auth method role binding. **NOT a kubectl object** — see file header. | `vault write auth/kubernetes/role/...` |
+| `auth-k8s/role-bookstore-platform.yaml` | Conceptual YAML for the `kubernetes` auth method role binding. **NOT a kubectl object**: see file header. | `vault write auth/kubernetes/role/...` |
 | `secret-store.yaml` | ESO SecretStore for one tenant namespace: binds that namespace's ServiceAccount to its Vault role. **CRD-intrinsic dry-run.** | `kubectl apply` (after ESO installed) |
 | `external-secret-sample.yaml` | Per-tenant ExternalSecret: pulls catalog DB creds from a static KV path into a Secret. **CRD-intrinsic dry-run.** | `kubectl apply` (after ESO installed) |
 | `dynamic-db-creds.yaml` | VaultDynamicSecret generator and ExternalSecret: a new Postgres role on each refresh. **CRD-intrinsic dry-run.** | `kubectl apply` (after ESO installed) |
@@ -28,11 +28,11 @@ secrets-vault-eso.md`) first. The chapter walks this directory end-to-end.
    Service `vault-active.vault.svc`. The dev-mode Vault from Part 11 ch.05
    also works for local validation; only `secret-store.yaml`'s `server`
    URL changes.
-2. **External Secrets Operator installed** — pinned Helm, own namespace
+2. **External Secrets Operator installed**: pinned Helm, own namespace
    (Part 11 ch.05 install step). The `SecretStore`, `ExternalSecret` and
    `VaultDynamicSecret` CRDs are required before any `kubectl apply` of the
    files in this tree.
-3. **Per-tenant K8s ServiceAccount exists** — the Crossplane Composition
+3. **Per-tenant K8s ServiceAccount exists**: the Crossplane Composition
    (Part 13 ch.02) stamps `bookstore-platform-eso` SA in each tenant ns.
 
 ## Bootstrap order (the three steps)
@@ -76,7 +76,7 @@ vault write auth/kubernetes/role/bookstore-platform-${TENANT} \
 A static `VAULT_TOKEN` baked into a Kubernetes Secret means every Pod
 with access to that Secret has full Vault credentials valid until manual
 revocation. A leaked token from a CI log, a Pod-exec, or an etcd dump is
-catastrophic — Part 03 ch.02 / Part 05 ch.04 / Part 07 ch.04's "plaintext
+catastrophic: Part 03 ch.02 / Part 05 ch.04 / Part 07 ch.04's "plaintext
 in Git is plaintext forever" applies to Vault tokens just as much as to
 DB passwords. The Kubernetes auth method binds Vault's trust to the K8s
 SA token (which the kubelet rotates) plus the Vault policy (which
@@ -89,7 +89,7 @@ ch.03 cloud workload identity, applied to Vault.
 | Pattern | What rotates | How fast | When to use |
 |---------|--------------|----------|-------------|
 | **Static + `refreshInterval`** | The value in Vault KV; ESO re-syncs on schedule. | Bounded by `refreshInterval` (1h default). | Third-party API keys, vendor secrets, anything Vault cannot mint. |
-| **Static + force-restart** | Rotate value in Vault → annotate the Deployment with `secret-rotation: <timestamp>` to force a rollout. | Immediate. | Emergency rotation of an env-var consumer (env vars are read at Pod-start only — Part 03 ch.02). |
+| **Static + force-restart** | Rotate value in Vault → annotate the Deployment with `secret-rotation: <timestamp>` to force a rollout. | Immediate. | Emergency rotation of an env-var consumer (env vars are read at Pod-start only: Part 03 ch.02). |
 | **Dynamic Postgres role** | Vault mints a new role per request; expires on lease. | Lease TTL (1h default). | The strongest. Tenant catalog DB credentials, internal service-to-service Postgres. |
 | **Vault Agent template** | Sidecar re-renders a file in the Pod on Vault change. | Live (re-render); app must re-read file. | Apps that re-read config periodically (rare). PSA-restricted footgun applies. |
 
@@ -97,7 +97,7 @@ The platform's default is **dynamic Postgres roles for the catalog DB
 password** (`dynamic-db-creds.yaml` + `rotation/postgres-rotate.sh`)
 and **static + `refreshInterval=1h`** for everything else (vendor API
 keys, OAuth client secrets). The dev/staging clusters use the same Vault
-instance with different mount paths and different policies — never a
+instance with different mount paths and different policies, never a
 separate "non-prod" Vault, which would lull teams into testing rotation
 in dev but skipping it in prod.
 
@@ -128,7 +128,7 @@ vault kv metadata delete -mount=secret bookstore-platform/${TENANT}/catalog/db-p
 
 ## Further reading
 
-- Part 15 ch.05 — the chapter that owns this directory.
-- Part 11 ch.05 — the dev-mode Vault foundations this builds on.
-- Part 13 ch.02 — the Composition that stamps per-tenant policies / roles.
-- Vault docs — Kubernetes auth method, database secrets engine, KV v2.
+- Part 15 ch.05: the chapter that owns this directory.
+- Part 11 ch.05: the dev-mode Vault foundations this builds on.
+- Part 13 ch.02: the Composition that stamps per-tenant policies / roles.
+- Vault docs: Kubernetes auth method, database secrets engine, KV v2.

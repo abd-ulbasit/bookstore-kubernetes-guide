@@ -1,11 +1,11 @@
-# Runbook — code rollback via Argo Rollouts (CODE layer)
+# Runbook: code rollback via Argo Rollouts (CODE layer)
 
 > When to reach for this: a service deployed as an **Argo Rollouts
 > `Rollout`** (catalog, payments-gateway, recommendations on the
 > Bookstore Platform) is regressing during a canary or after a
 > finished rollout. The Argo Rollouts `abort` + `undo` pattern is
 > faster than a git rollback because the **stable ReplicaSet is still
-> alive** — promoting it back to 100% is a controller-side weight
+> alive**: promoting it back to 100% is a controller-side weight
 > change, not a Pod rebuild. Time to mitigate: **< 60 seconds** for
 > the abort; **2-3 minutes** total to verify metric recovery.
 
@@ -25,7 +25,7 @@ serving 100% of traffic and the bad ReplicaSet scaled to zero.
 ## Pre-flight
 
 1. **Confirm it's a Rollout, not a Deployment.** `kubectl get rollout
-   -n bookstore-platform-${TENANT}` — if empty, this is the wrong
+   -n bookstore-platform-${TENANT}`: if empty, this is the wrong
    runbook (open `code-rollback-argocd.md`).
 2. **Confirm Argo CD won't fight you.** Find the Argo CD Application
    that owns this Rollout. If `automated: { selfHeal: true }`, the
@@ -41,13 +41,13 @@ serving 100% of traffic and the bad ReplicaSet scaled to zero.
 - The Rollout's **AnalysisRun fired the auto-rollback already**
   (`failed`, `Aborted`). Confirm with `kubectl argo rollouts get
   rollout <NAME>`; if the status is `Degraded` + `AnalysisRunStatus:
-  Failed`, the controller already aborted — proceed to Step 1, but
+  Failed`, the controller already aborted. Proceed to Step 1, but
   most of the work is post-incident analysis.
 - The AnalysisRun has NOT fired (the threshold was too lax / the metric
-  is delayed) — humans must abort. The page is from
+  is delayed). Humans must abort. The page is from
   `BookstoreCanaryNotProgressing` or a regression alert.
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 # Where is the Rollout right now?
@@ -86,7 +86,7 @@ If `Status: Paused` or `Progressing` → use **`abort`** (Step 3a). If
 `Status: Healthy` and you're rolling back a recently-finished rollout
 → use **`undo`** (Step 3b).
 
-## Step 2 — Diagnose (< 2 min)
+## Step 2: Diagnose (< 2 min)
 
 ```sh
 # Was an AnalysisRun fired? Did it already abort?
@@ -108,7 +108,7 @@ If the AnalysisRun did **not** fire (false positives masked the
 regression; or the alert thresholds were too lax), the human must
 abort.
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Abort a mid-flight canary
 
@@ -164,7 +164,7 @@ kubectl argo rollouts undo catalog \
 > `undo` is exposed by the Argo Rollouts kubectl plugin and writes to
 > `.spec.template` to point at the chosen revision's ReplicaSet spec.
 > The CRD's `.spec.template` is now **drifted** from the Git source of
-> truth — Argo CD will see the diff and (depending on auto-sync)
+> truth: Argo CD will see the diff and (depending on auto-sync)
 > revert. **Git-revert the bad commit + push** to make the rollback
 > durable; only then re-enable auto-sync.
 
@@ -183,12 +183,12 @@ kubectl -n prometheus-system exec -ti prometheus-kube-prometheus-stack-prometheu
 # Expect: drops below 0.01 within 2 minutes.
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 Same as `code-rollback-argocd.md` Step 4. P1 within 1h; P0 within 15
 min.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 Mandatory questions for an Argo Rollouts postmortem:
 
@@ -211,12 +211,12 @@ Mandatory questions for an Argo Rollouts postmortem:
 
 - **`kubectl argo rollouts abort` succeeded but traffic still hits
   v1.5.1.** The Service selector is `app=catalog` (no `rollouts-pod-
-  template-hash` discriminator) — the stable RS Pods are receiving
+  template-hash` discriminator). The stable RS Pods are receiving
   traffic too, **but only after the canary RS scaled to 0**. Watch
   `kubectl argo rollouts get rollout` until `SetWeight: 0` AND
   `Available: <stable replicas>`.
 - **`undo` did not change anything.** The Rollout has no previous
-  revision in its history (it's the first deployment) — there's
+  revision in its history (it's the first deployment): there's
   nothing to undo. Use the Argo CD git-revert path instead.
 - **Argo CD re-syncs the bad image after `abort`/`undo`.** Auto-sync
   fighting the rollback. Disable Argo CD auto-sync OR (better) merge
@@ -225,11 +225,11 @@ Mandatory questions for an Argo Rollouts postmortem:
 
 ## Related runbooks
 
-- [`code-rollback-argocd.md`](code-rollback-argocd.md) — if the app is
+- [`code-rollback-argocd.md`](code-rollback-argocd.md): if the app is
   a raw Deployment (not a Rollout).
-- [`code-rollback-helm.md`](code-rollback-helm.md) — if the Rollout
+- [`code-rollback-helm.md`](code-rollback-helm.md): if the Rollout
   ships inside a Helm chart on the platform-base path.
-- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md) —
+- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md):
   if the bad change was a values.yaml edit (not an image bump).
 
 ## When this runbook last worked

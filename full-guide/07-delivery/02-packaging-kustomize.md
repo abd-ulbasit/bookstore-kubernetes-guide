@@ -1,4 +1,4 @@
-# 02 — Packaging with Kustomize
+# 02: Packaging with Kustomize
 
 > Why the *other* answer to "same app, N environments" is **patch a base, no
 > templating language**; the `kustomization.yaml` model (resources, namespace,
@@ -7,7 +7,7 @@
 > configMapGenerator/secretGenerator + content-hash suffix, replacements,
 > components, base/overlay composition); the build/transformer pipeline;
 > `kubectl apply -k` vs `kubectl kustomize` vs standalone `kustomize build`;
-> how Argo CD/Flux consume it — applied by packaging the **entire** cumulative
+> how Argo CD/Flux consume it: applied by packaging the **entire** cumulative
 > Bookstore as a base + dev/staging/prod overlays that stay logically
 > equivalent to [ch.01](01-packaging-helm.md)'s Helm chart and the raw
 > manifests, restricted-PSA and all. Closes with a balanced **Helm vs
@@ -24,15 +24,15 @@
 [ch.01](01-packaging-helm.md) opened with four pressures that break a raw
 `kubectl apply -f` directory: many environments, the release-as-a-unit, lifecycle
 ordering, and discoverability. **Helm** answered them with a templating +
-release-management layer. Kustomize answers the *first* one — **same app, a few
-per-environment deltas** — from the opposite direction, and it is worth
+release-management layer. Kustomize answers the *first* one: **same app, a few
+per-environment deltas**, from the opposite direction, and it is worth
 understanding *why a second tool exists* rather than treating it as a Helm
 competitor.
 
 Helm's mechanism is **string substitution before parse**: a template is text,
 you interpolate values, then it becomes YAML. That is maximally flexible
 (loops, conditionals, functions) and also its cost: a chart with many toggles
-becomes "YAML with extra steps" — every `{{ if }}` is debugging surface and a
+becomes "YAML with extra steps": every `{{ if }}` is debugging surface and a
 place a value can make the app insecure by default (ch.01's *template soup*
 warning, and its closing pointer **here**).
 
@@ -44,11 +44,11 @@ the base and layers a few more transformations. The base is **the deployable
 app, runnable and lint-able with no tool** (`kubectl apply -f base/` works);
 the overlay is a **small, declarative diff**. There is no templating language,
 so there is nothing to learn beyond Kubernetes itself, the render is
-transparent, and — because the inputs are real manifests in Git — it is the
+transparent, and (because the inputs are real manifests in Git) it is the
 native shape for GitOps ([ch.04](04-gitops-argocd.md)).
 
 This chapter packages the *exact same Bookstore* as
-[`examples/bookstore/kustomize/`](../examples/bookstore/kustomize/) — a `base`
+[`examples/bookstore/kustomize/`](../examples/bookstore/kustomize/): a `base`
 that renders the **same 49-object set** as the Helm default and the raw
 manifests (every restricted `securityContext`, the Part 04 scheduling layer,
 the byte-identical `catalog`/`orders` `DB_DSN`, the PSA-`restricted`
@@ -69,14 +69,14 @@ a stack of typed, declarative patches, rendered by a fixed pipeline.**
   them under `resources:`. It is a complete, applyable app on its own.
 - **Overlay** = a `kustomization.yaml` whose `resources:` is `[../../base]`
   plus a few transformations (`replicas:`, `images:`, `patches:`, an extra
-  label). `kubectl kustomize overlays/prod` emits the base **transformed** —
+  label). `kubectl kustomize overlays/prod` emits the base **transformed**:
   one multi-document YAML stream, identical inputs → identical output (no
   `now`/random, so it is safe for GitOps reconcilation).
 - **`kubectl apply -k overlays/dev`** = *render that overlay, then apply the
-  result* — Kustomize is **built into `kubectl`** (here: `kubectl` v1.37.2,
+  result*. Kustomize is **built into `kubectl`** (here: `kubectl` v1.37.2,
   embedded Kustomize v5.8.1). `kubectl kustomize <DIR>` renders only;
   `kustomize build <DIR>` is the standalone binary's equivalent (mind version
-  skew — the embedded copy lags the standalone release).
+  skew: the embedded copy lags the standalone release).
 - **Transformers, not text.** Each knob is a *typed operation on parsed
   objects*: `namespace:` stamps `.metadata.namespace` (and is smart enough to
   skip cluster-scoped kinds), `images:` rewrites image refs, `replicas:` sets
@@ -87,14 +87,14 @@ a stack of typed, declarative patches, rendered by a fixed pipeline.**
   changes only **safe knobs** (replica count, resources, image tag, ingress
   host, env-specific config, toggling an optional component). It must **never**
   weaken a `securityContext`, drop the scheduling layer, or mutate a
-  **selector** — and the single sharpest way to violate the last one by
+  **selector**, and the single sharpest way to violate the last one by
   accident is `commonLabels` (see *the footgun*, below). Get that right and an
   overlay is a safe, reviewable diff; get it wrong and `kubectl apply` of an
   upgrade fails on an immutable field.
 
 The trap to keep in view (covered in *Helm vs Kustomize*): with no
 conditionals or loops, genuinely *divergent* environments turn into **patch
-sprawl** — many overlays each patching many fields — which is its own kind of
+sprawl**: many overlays each patching many fields, which is its own kind of
 unreadable. Kustomize is at its best when environments are *the same app with
 a few deltas*; that is exactly the Bookstore here.
 
@@ -125,7 +125,7 @@ components step reports violations and blocks nothing.
 
 The Bookstore's actual render. The overlay's `resources: [../../base]` pulls
 the base in; generators run first, then the transformer chain in pipeline
-order, then validation — emitting one deterministic multi-doc stream.
+order, then validation: emitting one deterministic multi-doc stream.
 
 ```mermaid
 flowchart TD
@@ -177,7 +177,7 @@ flowchart TD
 
 **Assumed working directory: the guide repo root (`full-guide/`).** All
 `kubectl`/`kubectl kustomize` commands are run from there; kustomize paths are
-relative to it. This chapter does **not** modify `raw-manifests/` — it operates
+relative to it. This chapter does **not** modify `raw-manifests/`. It operates
 the parallel [`examples/bookstore/kustomize/`](../examples/bookstore/kustomize/)
 tree. `kustomize` is **built into `kubectl`** here, so there is nothing extra
 to install.
@@ -190,7 +190,7 @@ generated Secret in the render; (7) pin a remote base to a commit; (8) promote
 one image pin and read the diff; (9) enable optional components and see the
 honest "needs the CRD" behaviour.
 
-### 0. Prerequisites — a fresh cluster, the images (self-bootstrapping)
+### 0. Prerequisites: a fresh cluster, the images (self-bootstrapping)
 
 Identical self-bootstrap to every prior chapter. The base pulls postgres, redis
 and rabbitmq from the registry, each pinned by digest with its tag in a comment
@@ -210,16 +210,16 @@ for s in catalog orders payments-worker storefront; do kind load docker-image bo
 ```
 
 > **Self-bootstrapping note.** After any `kind delete && kind create` you must
-> re-`kind load` the four images and re-run the `kubectl apply -k` below — a
+> re-`kind load` the four images and re-run the `kubectl apply -k` below: a
 > fresh cluster has neither. Like the Helm chapter and unlike the raw-manifests
 > chapters, there is **no multi-command apply chain to replay**: a single
 > `kubectl apply -k overlays/<ENV>` creates the namespace (PSA-labelled),
 > every object, and the migration Job. That consolidation is the point.
 
-### 1. Render — read what Kustomize will apply
+### 1. Render: read what Kustomize will apply
 
 `kubectl kustomize` renders locally (no cluster, no state) so you **read
-exactly what would be applied** — the habit that keeps overlays honest:
+exactly what would be applied**, the habit that keeps overlays honest:
 
 ```sh
 kubectl kustomize examples/bookstore/kustomize/base | less
@@ -252,9 +252,9 @@ for kind`: every object in the base is a built-in kind.
 
 That zero is by design: every CRD-backed object (ServiceMonitor,
 PrometheusRule, KEDA `ScaledObject`, Gateway, Kyverno `ClusterPolicy`,
-VolumeSnapshot) lives in a **component** that the base does not include — so a
+VolumeSnapshot) lives in a **component** that the base does not include, so a
 plain base render is 100% built-in API kinds, exactly like the Helm chart's
-defaults-off toggles. The base emits **49 objects** — the same
+defaults-off toggles. The base emits **49 objects**: the same
 `(kind, name, namespace)` set as `helm template` with default values.
 
 ### 2. Apply the dev overlay
@@ -288,7 +288,7 @@ kubectl get pods -n bookstore        # Expected: all Running, with no admission 
 ```
 
 The dev overlay rendered **45** objects: the base's 49 minus the HPA and the
-three PDBs (dev turns them off — fewer moving parts while iterating, exactly
+three PDBs (dev turns them off: fewer moving parts while iterating, exactly
 like Helm `values-dev.yaml`'s `hpa.enabled:false`/`pdb.enabled:false`).
 
 ### 3. Diff overlays, read the typed knobs
@@ -359,13 +359,13 @@ transformer rewrites each reference in the render, so no Deployment is edited.
 
 > **Strategic-merge vs JSON6902, and the legacy spelling.** A
 > **strategic-merge** patch is a partial object merged by the field's patch
-> strategy (lists keyed by `name` merge, not replace) — readable for "change
+> strategy (lists keyed by `name` merge, not replace): readable for "change
 > these fields". A **JSON6902** patch (`op/path/value`) is a precise RFC-6902
-> operation — the right tool for "replace exactly `/spec/minReplicas`" or
+> operation: the right tool for "replace exactly `/spec/minReplicas`" or
 > editing one list element by index. Both go under the modern unified
 > **`patches:`** (each entry has a `target:` selector). The older
 > **`patchesStrategicMerge:`** / **`patchesJson6902:`** keys still work but are
-> legacy — `patches:` supersedes both and is what this tree uses.
+> legacy: `patches:` supersedes both and is what this tree uses.
 
 ### 4. Prove restricted admission with a server-side dry-run
 
@@ -786,15 +786,15 @@ The same pattern holds for every component (each documents its prerequisite in
 and its own `kustomization.yaml` header): `servicemonitor`/`prometheusRule`
 need `kube-prometheus-stack`; `gateway` needs the Gateway API CRDs + a
 controller and **swaps the Ingress out** (the structural analog of the chart's
-mutually-exclusive `ingress`/`gateway` `fail` — there is never a double bind);
+mutually-exclusive `ingress`/`gateway` `fail`: there is never a double bind);
 `kyverno` needs Kyverno, and its `ClusterPolicy` stays in **Audit** for the
 reason [ch.01](01-packaging-helm.md) gives; `snapshot`
 needs the external-snapshotter CRDs + a snapshot-capable CSI driver. `canary`
-needs **no** CRD — it swaps the single `catalog` Deployment for the
+needs **no** CRD. It swaps the single `catalog` Deployment for the
 stable/canary pair (manual replica-ratio canary; the automated, metric-gated
 form is [ch.05](05-progressive-delivery.md)). Because the canary component
 deletes the `catalog` Deployment, it also `$patch: delete`s the base catalog
-**HPA** (82-) in the same component — its `scaleTargetRef` would otherwise
+**HPA** (82-) in the same component; its `scaleTargetRef` would otherwise
 point at a deleted Deployment and orphan the autoscaler; re-introduce
 autoscaling against `catalog-stable` in the overlay if you want it.
 
@@ -822,19 +822,19 @@ kind delete cluster --name bookstore
 
 **The build pipeline.** `kubectl kustomize <DIR>` (equivalently `kustomize
 build`, or the render half of `kubectl apply -k`) runs a **fixed, ordered
-pipeline** — there is no templating step anywhere in it:
+pipeline**. There is no templating step anywhere in it:
 
 1. **Load & accumulate `resources:`.** Each entry is read; a directory entry
    (e.g. an overlay's `../../base`) is recursively built first and its output
    accumulated. Two resources with the same Group/Version/Kind/namespace/name
    are an **error at this stage** (this is *why* the `canary` component cannot
-   re-declare the base's `catalog` Service — the clash is detected before any
+   re-declare the base's `catalog` Service; the clash is detected before any
    patch could resolve it; the component instead reuses the base Service and
    only swaps the Deployment).
 2. **Load restrictor.** By default Kustomize is `RootOnly`: a `resources:`
    path may **not** escape the kustomization root directory. This is *why this
    tree vendors byte-identical copies into `base/` instead of referencing
-   `../../raw-manifests/<F>.yaml`* — `kubectl apply -k` does **not** expose
+   `../../raw-manifests/<F>.yaml`*; `kubectl apply -k` does **not** expose
    `--load-restrictor LoadRestrictionsNone`, so a `../../raw-manifests`
    reference would make `kubectl apply -k` (and Argo CD / Flux, which also
    default to the restricted loader) fail. Vendoring keeps the tree
@@ -848,7 +848,7 @@ pipeline** — there is no templating step anywhere in it:
    **rollout-on-change**: edit the data, the name changes, the Deployment's pod
    template changes, a rollout happens automatically (raw ConfigMaps are the
    "env vars don't hot-reload" problem from Part 03 ch.01). `generatorOptions:
-   { disableNameSuffixHash: true }` turns the suffix off — *do not* do that for
+   { disableNameSuffixHash: true }` turns the suffix off: *do not* do that for
    config you want to trigger rollouts; it is for a fixed name another system
    references. This tree keeps `16-db-credentials` as a **static** manifest
    (not a `secretGenerator`) so its demo-only / base64-≠-encryption warning
@@ -860,7 +860,7 @@ pipeline** — there is no templating step anywhere in it:
    `labels`/`annotations` → `namePrefix`/`nameSuffix` → `images` → `replicas`
    → `patches` → reference rewrites. Each is a typed operation on the parsed
    objects. `namespace:` sets `.metadata.namespace` **and is built-in-aware**:
-   it does **not** stamp a namespace onto cluster-scoped kinds — the
+   it does **not** stamp a namespace onto cluster-scoped kinds; the
    Bookstore's three `PriorityClass` objects (and, in components, `GatewayClass`
    / `ClusterPolicy` / `VolumeSnapshotClass`) render **namespace-free**
    (verified). `namePrefix`/`nameSuffix` rename objects *and* fix references to
@@ -868,8 +868,8 @@ pipeline** — there is no templating step anywhere in it:
    counts on workloads by name.
 5. **Validate & emit** one deterministic multi-document stream. `kubectl
    kustomize` stops here; `kubectl apply -k` pipes it to the API server, where
-   **normal admission still runs** — schema validation and **Pod Security
-   Admission** — which is why a restricted-noncompliant overlay would be
+   **normal admission still runs**: schema validation and **Pod Security
+   Admission**, which is why a restricted-noncompliant overlay would be
    rejected here exactly as a raw manifest would.
 
 **The `labels:`-vs-`commonLabels` immutability footgun (teach this).**
@@ -903,7 +903,7 @@ labels:
 ```
 
 and each overlay adds `app.kubernetes.io/environment: <ENV>` the same way. The
-measurable result, from the actual render — the catalog Deployment in **base**:
+measurable result, from the actual render, the catalog Deployment in **base**:
 
 ```yaml
 metadata:
@@ -920,31 +920,31 @@ spec:
 and in **every overlay** that `spec.selector.matchLabels` is **byte-identical**
 (`{app: catalog}`) even though `metadata.labels` also gains
 `app.kubernetes.io/environment`. Because the selector never changes between
-base and overlays — or between two overlays — `kubectl apply` of any
+base and overlays (or between two overlays) `kubectl apply` of any
 environment over any other never hits the immutable-field error. (Verify it:
 diff the `.spec.selector` of each Deployment/StatefulSet from `kubectl
 kustomize base` against each `overlays/<ENV>`; they are identical. And
-`grep -rnE '^[[:space:]]*commonLabels[[:space:]]*:'` the tree returns nothing —
+`grep -rnE '^[[:space:]]*commonLabels[[:space:]]*:'` the tree returns nothing:
 `commonLabels` is taught, never used.) `commonAnnotations:` has **no** such
 hazard (annotations are not selectors) and is the right tool for
 audit/owner/contact metadata.
 
 **Patches change only safe knobs.** Every patch in the overlays targets
 replica count, resources, image (via `images:`, never a hand-edited string),
-ingress host, env-specific config, or *toggles an optional component* — never
+ingress host, env-specific config, or *toggles an optional component*. Never
 `securityContext`, never the scheduling layer, never a selector. `replicas:`
 (or a small strategic-merge patch) sets counts; `images:` sets tags. The
 `$patch: delete` directive removes a base object from an overlay (dev drops the
 HPA + 3 PDBs; prod drops the demo Secret). That last is the production secret
 story: prod's `$patch: delete` of `db-credentials` means Git carries no
-password — a Secret of the same name is supplied out of band by **External
+password: a Secret of the same name is supplied out of band by **External
 Secrets Operator / Sealed Secrets / Vault**, and the workloads' unchanged
 `secretKeyRef`/`envFrom` resolve it at runtime (the env-built `DB_DSN` is
 identical; only the *source* of the values moves out of Git).
 
 **Components vs overlays.** An **overlay** (`kind: Kustomization`) is a
-*concrete environment* — it is built directly. A **component**
-(`kind: Component`) is a *reusable, optional mix-in* — it is **not** built on
+*concrete environment*. It is built directly. A **component**
+(`kind: Component`) is a *reusable, optional mix-in*; it is **not** built on
 its own; an overlay pulls it in via `components:`, and it can itself add
 `resources:` and `patches:`. Components are the exact Kustomize analog of
 ch.01's Helm value toggles: the base stays vanilla-cluster-clean (zero `no
@@ -952,9 +952,9 @@ matches for kind`), and an environment opts into `servicemonitor` / `keda` /
 `gateway` / `kyverno` / `snapshot` / `canary`. Components run **after** the
 base's transformers in the overlay's pipeline, which is why a component can
 `$patch: delete` a base object (the `gateway` component deletes the base
-Ingress so only the Gateway-API stack remains — the structural form of the
+Ingress so only the Gateway-API stack remains: the structural form of the
 chart's `ingress`-XOR-`gateway` invariant; the `canary` component deletes the
-base `catalog` Deployment **and its HPA 82-** — both, in the one component, so
+base `catalog` Deployment **and its HPA 82-**: both, in the one component, so
 the stable/canary pair replaces the Deployment and no autoscaler is left
 pointing at a resource that no longer exists; an overlay enabling `canary`
 must not *also* delete the HPA itself, as kustomize errors on two patches
@@ -962,17 +962,17 @@ deleting the same resource id).
 
 **`vars` → `replacements`.** Old Kustomize used `vars:` to substitute a value
 from one object into another. It is **deprecated**; the modern, more
-predictable mechanism is **`replacements:`** — declare a `source`
+predictable mechanism is **`replacements:`**: declare a `source`
 (object+fieldpath) and one or more `targets` (object+fieldpath, with
 list/wildcard support). The Bookstore needs none (the `DB_DSN` is intentionally
 a single literal in `catalog`/`orders`, kept byte-identical *without*
-indirection so it cannot skew), but reach for `replacements:` — not `vars:`,
-not a generator hack — when a value genuinely must flow between objects.
+indirection so it cannot skew), but reach for `replacements:`, not `vars:`,
+not a generator hack, when a value genuinely must flow between objects.
 
 **OpenAPI & built-in transformers.** Kustomize knows the OpenAPI schema of
 built-in kinds (so strategic-merge knows which lists are keyed). For a CRD's
 custom fields you can supply `openapi:` (a schema) or use a JSON6902 patch
-(which needs no schema) — this tree uses JSON6902 for the HPA field edits,
+(which needs no schema); this tree uses JSON6902 for the HPA field edits,
 which is schema-free and exact. Every transformer above is a **built-in
 plugin**; Kustomize also supports out-of-tree plugins, deliberately unused here
 (an external plugin reintroduces the "needs a tool/lang to understand the
@@ -985,7 +985,7 @@ drifted: the postgres copy lacked the liveness probe's `failureThreshold: 12`
 that the raw file sets for a slow first start, so that probe ran on the
 default of three failures. The copies were re-vendored, so every overlay now
 runs postgres with the 12-failure liveness probe. `kubectl kustomize base` emits the **same
-`(kind, name, namespace)` set as `helm template` with default values — 49
+`(kind, name, namespace)` set as `helm template` with default values: 49
 objects**. `staging` renders that **identical 49-set**; `dev` is 45 (−HPA −3
 PDB, the documented dev knobs); `prod` is 48 (−demo Secret, the documented prod
 knob) with **nothing extra and nothing else missing**. The `catalog` and
@@ -1005,14 +1005,14 @@ app did not.
 > (`spec.source.path` → it runs `kustomize build`); Flux's `Kustomization`
 > controller does the same on an interval. The cluster state always equals Git,
 > rollback is `git revert`, and drift is auto-corrected. That is
-> [ch.04](04-gitops-argocd.md); this tree is built to be reconciled — it
+> [ch.04](04-gitops-argocd.md); this tree is built to be reconciled. It
 > vendors its inputs (the default `RootOnly` load-restrictor that the GitOps
 > controllers also enforce), and the render is **deterministic** (no `now`/
-> random; two `kubectl kustomize` runs are byte-identical — mandatory, or every
+> random; two `kubectl kustomize` runs are byte-identical: mandatory, or every
 > reconcile shows false drift).
 
 > **In production: promote environments by overlay, not by editing.** dev →
-> staging → prod is "the same base, three small overlays" — a promotion is a
+> staging → prod is "the same base, three small overlays". A promotion is a
 > reviewed change to *one small file* (a digest in the image pins, a count in
 > `replicas:`). The base is never edited per environment, so environments
 > cannot silently diverge. Pin prod images by **digest**, not tag (step 8;
@@ -1021,7 +1021,7 @@ app did not.
 
 > **In production: the `commonLabels` immutability footgun is a real outage.**
 > Adding an env/version label via `commonLabels` (or a `labels:` block without
-> `includeSelectors: false`) mutates `spec.selector` — and the next `kubectl apply`/Argo sync
+> `includeSelectors: false`) mutates `spec.selector`, and the next `kubectl apply`/Argo sync
 > fails on the immutable field, wedging the rollout until the
 > workload is deleted and recreated (downtime). Standardise on `labels:` with
 > `includeSelectors: false`; keep `app:`/selector labels stable and identical
@@ -1030,9 +1030,9 @@ app did not.
 
 > **In production: structured edits beat patch sprawl.** Prefer the typed
 > transformers (`images:`, `replicas:`, `namespace:`, `labels:`) over a pile of
-> strategic-merge patches — they are intent-revealing and review cleanly. When
+> strategic-merge patches; they are intent-revealing and review cleanly. When
 > an overlay accumulates many large patches, that is the signal the
-> environments have genuinely *diverged* (not "same app, few deltas") — at that
+> environments have genuinely *diverged* (not "same app, few deltas"), at that
 > point reconsider the boundary (a real second app? a Helm chart with a
 > conditional? a component?) rather than letting overlays become an ad-hoc
 > template engine. Components factor a *recurring* optional concern out of
@@ -1050,33 +1050,33 @@ app did not.
 ## Helm vs Kustomize (and both)
 
 This is the section [ch.01](01-packaging-helm.md) and the *Mental model* above
-point to. It is **not a verdict** — both tools are correct; they answer
+point to. It is **not a verdict**: both tools are correct; they answer
 different questions, and ch.01's closing note ("when a chart becomes mostly
-conditionals reach for Kustomize overlays — patch-the-base, no templating
-language — often the better fit for *same app, few env deltas*") is the same
+conditionals reach for Kustomize overlays: patch-the-base, no templating
+language, often the better fit for *same app, few env deltas*") is the same
 framing from the other side. They are also **composable**.
 
 | | **Helm** ([ch.01](01-packaging-helm.md)) | **Kustomize** (this chapter) |
 |---|---|---|
-| Core mechanism | **Templating** — Go `text/template`+Sprig render text → YAML | **Overlay/patch** — typed transforms on real manifests; no template language |
+| Core mechanism | **Templating**: Go `text/template`+Sprig render text → YAML | **Overlay/patch**: typed transforms on real manifests; no template language |
 | Inputs in Git | Templates with `{{ … }}` (not directly applyable) | Plain manifests (`kubectl apply -f base/` works tool-free) |
-| Conditionals / loops | Yes (`if`/`range`/`fail`) — express genuinely *divergent* shapes | **No** — only declarative patches; divergence → patch sprawl |
-| Lifecycle / ordering | **Hooks** (the migration-Job-as-`post-install` pattern) | None — emits one ordered stream; ordering is by kind, not lifecycle |
-| Release management | **Yes** — named release, revisions, `helm rollback`, history Secret | None of its own — the *renderer*; rollback = `git revert` (via GitOps) |
+| Conditionals / loops | Yes (`if`/`range`/`fail`): express genuinely *divergent* shapes | **No**: only declarative patches; divergence → patch sprawl |
+| Lifecycle / ordering | **Hooks** (the migration-Job-as-`post-install` pattern) | None: emits one ordered stream; ordering is by kind, not lifecycle |
+| Release management | **Yes**: named release, revisions, `helm rollback`, history Secret | None of its own: the *renderer*; rollback = `git revert` (via GitOps) |
 | Discoverable tuning surface | `values.yaml` + `values.schema.json` (validated) | The overlay/`kustomization.yaml` files themselves (no schema) |
 | Render transparency | Indirect (must `helm template` to see output) | Direct (`kubectl kustomize` is the output; trivial to diff) |
-| GitOps fit | Good (Argo/Flux render charts) — but values≠final until rendered | **Native** (inputs are manifests; deterministic; the default loader matches the controllers') |
+| GitOps fit | Good (Argo/Flux render charts), but values≠final until rendered | **Native** (inputs are manifests; deterministic; the default loader matches the controllers') |
 | Built into `kubectl` | No (separate `helm` binary) | **Yes** (`kubectl -k` / `kubectl kustomize`) |
 | Secrets | `values` leak into the release Secret; needs External Secrets/SOPS | Static/`secretGenerator` is still base64; needs External Secrets/SOPS+KSOPS |
 | Sweet spot | One app, **many environments with structural variation**, redistributable packages (OCI), lifecycle ordering | One app, **same shape, a few per-env deltas**; GitOps; no DSL to learn |
-| Hurts when | "Template soup" — every toggle is debugging surface / an insecure-by-default risk | "Patch sprawl" — many overlays each patching many fields; no loops |
+| Hurts when | "Template soup": every toggle is debugging surface / an insecure-by-default risk | "Patch sprawl": many overlays each patching many fields; no loops |
 
 For the **Bookstore specifically**, both are deliberately equivalent: the Helm
 default render and `kubectl kustomize base` produce the **same 49-object set**,
 restricted-PSA and scheduling intact, the `catalog`/`orders` `DB_DSN`
 byte-identical. The env deltas here (replica counts, resources, image
 registry/tag, ingress host, optional components, demo-Secret off in prod) are
-exactly "same app, a few knobs" — Kustomize's sweet spot — which is why this
+exactly "same app, a few knobs" (Kustomize's sweet spot), which is why this
 guide ships *both* and treats them as peers, not rivals.
 
 The two prod renders have the same shape, not the same images. The Helm prod
@@ -1087,7 +1087,7 @@ call two environments equal.
 
 ### Using both: Kustomize-renders-Helm, or Helm-then-Kustomize
 
-The two are not mutually exclusive — there are two well-defined ways to chain
+The two are not mutually exclusive: there are two well-defined ways to chain
 them, and they differ in *who is the outer tool*:
 
 - **Kustomize renders the chart (`helmCharts:` + `--enable-helm`).** A
@@ -1116,14 +1116,14 @@ them, and they differ in *who is the outer tool*:
         - { op: replace, path: /spec/replicas, value: 4 }
   ```
 
-  (`--enable-helm` is required — it is off by default because it shells out to
+  (`--enable-helm` is required; it is off by default because it shells out to
   `helm`; the deterministic-render and version-pin notes still apply, now to
   *both* tools.)
 
 - **Helm renders, then a post-renderer (`helm install --post-renderer`).**
   Helm is the **outer** tool (you keep `helm install`/`upgrade`, releases,
   rollback, hooks); `--post-renderer` pipes Helm's rendered manifests through
-  an external command **before** they are applied — and that command is
+  an external command **before** they are applied, and that command is
   commonly `kustomize build` of a tiny overlay (or `kubectl kustomize`)
   reading Helm's output on stdin. Good when you must run a chart you do not
   own *and* keep Helm's release lifecycle, but need a last-mile patch the
@@ -1151,7 +1151,7 @@ them, and they differ in *who is the outer tool*:
 
 Rule of thumb: **`helmCharts:` when Kustomize/GitOps owns delivery and you
 just consume a chart; `--post-renderer` when Helm owns the release lifecycle
-and you need a final patch.** Either way the same disciplines hold — pin both
+and you need a final patch.** Either way the same disciplines hold: pin both
 tool versions, keep the render deterministic, and never let the chaining
 mutate a selector (the `commonLabels` footgun) or weaken the restricted
 `securityContext`.
@@ -1211,16 +1211,16 @@ Checklist:
 - [ ] `kubectl kustomize base | kubectl apply --dry-run=server -f -` admitted
       (incl. **PodSecurity**) into a `restricted` namespace; **zero** `no
       matches for kind` (CRD extras live in components, not base)
-- [ ] **`commonLabels` never used** — additive labels via `labels:` with
+- [ ] **`commonLabels` never used**: additive labels via `labels:` with
       `includeSelectors: false`; `.spec.selector` byte-identical base↔overlays
 - [ ] Overlays change only safe knobs (replicas/resources/image/host/config/
-      component toggle) — `securityContext` & scheduling layer **unweakened**
-- [ ] Render is **deterministic** (no `now`/random) — required for GitOps;
+      component toggle): `securityContext` & scheduling layer **unweakened**
+- [ ] Render is **deterministic** (no `now`/random), required for GitOps;
       base ≡ Helm-default 49-set; `catalog`/`orders` `DB_DSN` byte-identical
 - [ ] Cluster-scoped kinds (PriorityClass/…) render **namespace-free**;
       namespace kept across envs OR cross-refs (DSN/AMQP/NetPol) fully rewritten
 - [ ] Secrets: static demo Secret warned & `$patch: delete`'d in prod
-      (External Secrets / SOPS+KSOPS in real life — generators are not encryption)
+      (External Secrets / SOPS+KSOPS in real life: generators are not encryption)
 - [ ] `kubectl` embedded-Kustomize version pinned == the GitOps controller's
 - [ ] Every render passes `trivy config` and the `restricted` dry run; a patch
       that drops `readOnlyRootFilesystem` fails the scan (step 5)
@@ -1237,7 +1237,7 @@ Checklist:
 1. **In one sentence, explain why a Kustomize overlay can be applied by hand (`kubectl apply -f base/`) but a Helm chart cannot.**
    <details><summary>Show answer</summary>
 
-   A Kustomize base is **plain, valid Kubernetes YAML** — `kubectl apply -f` works directly; the kustomization file is opt-in syntactic sugar. A Helm chart is **Go template text** (`{{ ... }}`) which is not valid YAML until rendered with values. That's the central architectural difference: Helm renders text then parses YAML; Kustomize parses YAML then transforms objects. See §Mental model.
+   A Kustomize base is **plain, valid Kubernetes YAML**. `kubectl apply -f` works directly; the kustomization file is opt-in syntactic sugar. A Helm chart is **Go template text** (`{{ ... }}`) which is not valid YAML until rendered with values. That's the central architectural difference: Helm renders text then parses YAML; Kustomize parses YAML then transforms objects. See §Mental model.
 
    </details>
 
@@ -1266,7 +1266,7 @@ Checklist:
 
    </details>
 
-4. **Hands-on extension — render and count. Run `kubectl kustomize examples/bookstore/kustomize/overlays/dev | grep -c '^kind:'`. Repeat for `overlays/staging` and `overlays/prod`. What do the three numbers tell you, and why are they different?**
+4. **Hands-on extension: render and count. Run `kubectl kustomize examples/bookstore/kustomize/overlays/dev | grep -c '^kind:'`. Repeat for `overlays/staging` and `overlays/prod`. What do the three numbers tell you, and why are they different?**
    <details><summary>What you should see</summary>
 
    45 / 49 / 48, the invariant from ADR 0007. No component is enabled in these
@@ -1281,22 +1281,22 @@ Checklist:
 5. **`configMapGenerator` produces ConfigMaps with a content-hash suffix (`catalog-config-7gktc28h2k`). Why? What happens during a rolling deploy if you turn the suffix off (`disableNameSuffixHash: true`)?**
    <details><summary>Show answer</summary>
 
-   The suffix turns each content version into a **new object name** — the Deployment's `volumes:` reference changes, which triggers a rollout. With the suffix off, an updated ConfigMap is the *same* name, the Deployment's pod template is unchanged, the rollout doesn't trigger, and Pods continue running with the old config until they restart for some other reason. The hash suffix is what makes "edit the ConfigMap → automatic rolling restart" actually work. See §Quick Reference / generators.
+   The suffix turns each content version into a **new object name**: the Deployment's `volumes:` reference changes, which triggers a rollout. With the suffix off, an updated ConfigMap is the *same* name, the Deployment's pod template is unchanged, the rollout doesn't trigger, and Pods continue running with the old config until they restart for some other reason. The hash suffix is what makes "edit the ConfigMap → automatic rolling restart" actually work. See §Quick Reference / generators.
 
    </details>
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.11 — Building Platform
+- **Rosso et al., _Production Kubernetes_, ch.11: Building Platform
   Services** (delivering an application as a consumable, versioned,
   environment-promotable artifact; where templating vs overlay packaging fits
   in an internal developer platform and the operational trade-offs of each).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Configuration Template*
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Configuration Template*
   (ch.22)** (parameterising the variant while fixing the invariant as a
-  pattern — Kustomize realises it *without* a template engine: the base is the
+  pattern: Kustomize realises it *without* a template engine: the base is the
   invariant app, the overlay is the declarative variant; contrast ch.01, where
   Helm realises the same pattern *with* a template engine).
-- Official: Kustomize docs — <https://kubectl.docs.kubernetes.io/references/kustomize/>
+- Official: Kustomize docs, <https://kubectl.docs.kubernetes.io/references/kustomize/>
   (the `kustomization.yaml` field reference and the
   [glossary](https://kubectl.docs.kubernetes.io/references/kustomize/glossary/)),
   the Kubernetes task

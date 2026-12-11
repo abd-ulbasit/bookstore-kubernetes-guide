@@ -1,4 +1,4 @@
-# 14.14 — Backup and restore with Velero
+# 14.14: Backup and restore with Velero
 
 > **[EKS](https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html)
 > runs the Kubernetes control plane for you. [AWS
@@ -13,15 +13,15 @@
 > Velero is the Kubernetes-shaped backup tool: it
 > snapshots **API objects + the PVs those objects reference** to S3,
 > on schedule, and can restore a single namespace, a label-selected
-> subset, or the whole cluster — to the same cluster after corruption,
+> subset, or the whole cluster: to the same cluster after corruption,
 > or to a *new* cluster as a migration. Phase 14-R's `velero.tf` ships
 > the install + the IRSA scoping + the daily 30-day schedule; this
 > chapter walks the architecture, the schedule discipline, the
 > restore drill, and the **honest list of what Velero can't back up**
-> (cloud-side state — RDS data, S3 buckets, IAM — covered by ch.14.17).
+> (cloud-side state, RDS data, S3 buckets, IAM, covered by ch.14.17).
 
 **Estimated time:** ~30 min read · ~90 min hands-on
-**Prerequisites:** [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) — backup discipline framing · [Part 14 ch.04](./04-storage-classes-and-ebs.md) — EBS volumes whose snapshots Velero coordinates · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md) — bookstore namespaces that need cluster-shaped backup
+**Prerequisites:** [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup discipline framing · [Part 14 ch.04](./04-storage-classes-and-ebs.md): EBS volumes whose snapshots Velero coordinates · [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): bookstore namespaces that need cluster-shaped backup
 
 **You'll know after this:** • understand why EBS snapshots + RDS PITR together still leave Kubernetes-shaped state unbacked up · • configure Velero schedules that snapshot API objects + the PVs they reference to S3 · • restore a single namespace, a label-selected subset, or a whole cluster from a Velero backup · • rehearse restore-to-new-cluster as a cluster-migration tool · • know the honest list of what Velero CAN'T back up (RDS data, S3 buckets, IAM) and how Part 14.17 covers it
 
@@ -35,7 +35,7 @@ runs CNPG, Strimzi, Argo CD, Kyverno, Falco, OpenCost, the bookstore
 application namespaces, and a fleet of CRDs that drive all of the
 above. Phase 14-R shipped Velero in
 [`velero.tf`](../examples/bookstore-platform/terraform/velero.tf)
-gated by `var.enable_velero = false` — off by default because backup
+gated by `var.enable_velero = false`: off by default because backup
 costs (S3 storage + EBS snapshot fees) compound monthly and a
 production backup story is more than the install.
 
@@ -78,8 +78,8 @@ sits alongside the AWS-side billing reality.
 ## Mental model
 
 **Three Velero concepts compose the backup story: the
-`BackupStorageLocation` (where to write — an S3 bucket via IRSA),
-the `VolumeSnapshotLocation` (how to snapshot PVs — via CSI or AWS
+`BackupStorageLocation` (where to write: an S3 bucket via IRSA),
+the `VolumeSnapshotLocation` (how to snapshot PVs: via CSI or AWS
 EBS snapshots), and the `Schedule` (when to run + what to include).
 Backups are *additive snapshots*: an API-object dump in JSON +
 EBS-volume snapshots referenced by snapshot ID; restores reverse
@@ -87,7 +87,7 @@ the operation.**
 
 The four concepts:
 
-- **`BackupStorageLocation` (BSL) — where backup metadata + objects
+- **`BackupStorageLocation` (BSL): where backup metadata + objects
   live.** A namespaced CR pointing at an object-storage bucket. The
   example configures one BSL named `default` against the
   `<cluster>-velero-backups-<account-suffix>` S3 bucket (created by
@@ -99,7 +99,7 @@ The four concepts:
   selected), `<NAME>-volumesnapshots.json.gz` (the EBS snapshot IDs),
   and `<NAME>-logs.gz`. File-system backup data goes under `kopia/`
   when enabled.
-- **`VolumeSnapshotLocation` (VSL) — how PV snapshots are taken.**
+- **`VolumeSnapshotLocation` (VSL): how PV snapshots are taken.**
   Also a namespaced CR. The example configures the AWS provider VSL
   pointing at the cluster's region. For each EBS-backed PV in a backup,
   the AWS plugin calls `ec2:CreateSnapshot` with Velero's IRSA role and
@@ -109,14 +109,14 @@ The four concepts:
   which needs the `EnableCSI` feature flag and a VolumeSnapshotClass
   labelled `velero.io/csi-volumesnapshot-class`. The example sets
   neither.
-- **`Schedule` — when to back up.** A CR with a cron-string + a
+- **`Schedule`: when to back up.** A CR with a cron-string + a
   `BackupSpec` template. The example's default `Schedule` is
   `nightly-cluster-backup`, runs at 02:00 UTC daily, retains 30
   days, includes every namespace except the EKS-managed ones
   (`kube-system`, `kube-public`, `kube-node-lease`), snapshot
   volumes with the AWS plugin. The Schedule controller materialises a `Backup`
   CR each time the cron fires.
-- **`Restore` — apply a backup back to a cluster.** A CR identifying
+- **`Restore`: apply a backup back to a cluster.** A CR identifying
   a backup name and (optionally) selectors (namespaces, label
   selector, resource types). The Restore controller reads the
   backup's S3 prefix, recreates the API objects (with optional
@@ -193,7 +193,7 @@ snapshot is **crash-consistent**: the snapshot captures the volume's
 state at the snapshot moment, but in-flight database writes may or
 may not be in it. For Postgres, that's usually fine (Postgres
 recovers via WAL on restart); for *some* databases, snapshotting
-mid-transaction is genuinely lossy. Velero supports **hooks** — pre-
+mid-transaction is genuinely lossy. Velero supports **hooks**: pre-
 and post-backup commands run inside the target Pod via `kubectl
 exec`. The canonical pattern:
 
@@ -209,7 +209,7 @@ CRD** (which uses `pg_basebackup` + WAL streaming for proper PITR);
 Velero handles the surrounding Kubernetes API objects + the EBS
 snapshot for crash-consistent insurance.
 
-**What Velero CAN'T back up — the honest list.** Velero backs up
+**What Velero CAN'T back up: the honest list.** Velero backs up
 **Kubernetes API objects + the PVs Kubernetes manages**. It does NOT
 back up:
 
@@ -218,7 +218,7 @@ back up:
   + Manual Snapshots are the answer; AWS Backup orchestrates them
   centrally.
 - **S3 bucket contents.** Backups of S3 objects = S3 versioning +
-  Cross-Region Replication (CRR). Same as RDS — outside the cluster.
+  Cross-Region Replication (CRR). Same as RDS: outside the cluster.
 - **IAM roles + policies.** Terraform state IS the IAM backup; the
   S3 backend (Phase 14a, ch.14.01) is what protects this. Velero
   has no IAM API access.
@@ -241,7 +241,7 @@ through the night. Chapter 14.17 ties them together.
 
 The trap to keep in view: **the namespace exclusion list**. Phase
 14-R's Schedule excludes `kube-system`, `kube-public`,
-`kube-node-lease` for good reason — these are EKS-managed; restoring
+`kube-node-lease` for good reason. These are EKS-managed; restoring
 their objects causes weird state (a restored CoreDNS config might
 conflict with the running one). The exclusion list is correct as
 shipped; the trap is **adding** to it carelessly. Excluding
@@ -294,7 +294,7 @@ also blocks your own cleanup.
 
 ## Diagrams
 
-### Diagram A — Velero backup flow (Mermaid)
+### Diagram A: Velero backup flow (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -321,7 +321,7 @@ flowchart TB
     obs -.-> note
 ```
 
-### Diagram B — Backup retention math (ASCII)
+### Diagram B: Backup retention math (ASCII)
 
 ```text
 RETENTION SCHEME           BACKUPS HELD   STORAGE (200 GB base)      $/mo
@@ -369,7 +369,7 @@ from a run.
 
 The Terraform shipping this is in
 [`../examples/bookstore-platform/terraform/velero.tf`](../examples/bookstore-platform/terraform/velero.tf).
-Read it end-to-end — the IRSA scoping, the bucket lifecycle, and the
+Read it end-to-end: the IRSA scoping, the bucket lifecycle, and the
 schedule comments are all there.
 
 ### 1. Confirm Velero is running + the BackupStorageLocation is available
@@ -446,13 +446,13 @@ velero backup describe bookstore-test-... --details
 
 Key fields:
 
-- `Phase: Completed` — happy path. `Failed` or `PartiallyFailed`
+- `Phase: Completed`: happy path. `Failed` or `PartiallyFailed`
   needs investigation.
-- `Total items to be backed up: NNN` — every resource the K8s API
+- `Total items to be backed up: NNN`: every resource the K8s API
   returned for this namespace.
 - `Volume snapshots: N of N completed`: every EBS-backed PV in the
   namespace got an EBS snapshot.
-- `Backup format version: 1.1.0` — Velero's metadata version.
+- `Backup format version: 1.1.0`: Velero's metadata version.
 
 ### 3. Inspect what landed in S3
 
@@ -471,7 +471,7 @@ aws s3 ls "s3://$BUCKET/backups/$BACKUP_NAME/"
 
 Files you'll see:
 
-- `velero-backup.json` — the backup manifest (which namespaces, which
+- `velero-backup.json`: the backup manifest (which namespaces, which
   resources, the time, the status).
 - `<NAME>.tar.gz`: every object the backup includes, as JSON. Secrets
   are in this file.
@@ -518,11 +518,11 @@ Two things to confirm:
   before it allows a delete.
 - `State: completed`: the snapshot is complete.
 
-### 5. Run a restore drill — destroy + restore
+### 5. Run a restore drill: destroy + restore
 
 The fire drill is **destroy bookstore's payments namespace, then
-restore from the backup**. Pick a namespace that's safely restorable
-— for the bookstore platform, `bookstore` itself is the right
+restore from the backup**. Pick a namespace that's safely restorable,
+for the bookstore platform, `bookstore` itself is the right
 target.
 
 ```bash
@@ -531,7 +531,7 @@ kubectl -n bookstore get pods --no-headers | wc -l
 # expected: N pods
 ```
 
-**WARNING — this destroys data**: run only on a test/staging cluster.
+**WARNING, this destroys data**: run only on a test/staging cluster.
 
 ```bash
 # Delete the namespace. This destroys every workload in it.
@@ -613,7 +613,7 @@ kubectl -n velero get schedule nightly-cluster-backup -o yaml | head -40
 ```
 
 The schedule spec mirrors the Terraform `velero.tf`'s schedule
-config — `excludedNamespaces`, `snapshotVolumes: true`, `ttl: 720h`
+config: `excludedNamespaces`, `snapshotVolumes: true`, `ttl: 720h`
 (30 days).
 
 ### 7. Implement the 23-backup retention scheme
@@ -749,7 +749,7 @@ velero backup get -o json | jq -r '.items[].metadata.name | select(startswith("b
 
 To remove Velero entirely, set `enable_velero = false` and
 `terraform apply`. The S3 bucket has `force_destroy = false` in
-Phase 14-R — backups won't auto-delete on uninstall (this is
+Phase 14-R: backups won't auto-delete on uninstall (this is
 intentional). To fully tear down, run the pre-destroy cleanup
 documented in `terraform/cleanup-pre-destroy.sh`.
 
@@ -761,22 +761,22 @@ the `velero` namespace, running the `velero/velero` image with the
 shared plugin binary (`velero-plugin-for-aws`) into a shared volume;
 the main `velero` server process dynamically loads plugins from that
 volume. The plugin model decouples AWS-specific code from the core
-Velero binary — there's a plugin for GCP, Azure, AWS, MinIO, etc.
+Velero binary: there's a plugin for GCP, Azure, AWS, MinIO, etc.
 
 The Velero server's controllers reconcile a set of CRDs:
 
-- **Backup controller** — watches Backup CRs; when one appears
+- **Backup controller**: watches Backup CRs; when one appears
   (created manually or by a Schedule), it walks the included
   namespaces, lists resources, writes them to S3 as tarballs, and
   triggers the AWS plugin to snapshot the EBS-backed PVCs. On the native
   path this chapter configures, no Kubernetes VolumeSnapshot object is created.
-- **Restore controller** — watches Restore CRs; reads the backup
+- **Restore controller**: watches Restore CRs; reads the backup
   from S3, applies the API objects (with namespace remapping, label
   filtering, name remapping as configured), and triggers PV
   provisioning from the recorded snapshot IDs.
-- **Schedule controller** — watches Schedule CRs; on cron firing,
+- **Schedule controller**: watches Schedule CRs; on cron firing,
   creates a Backup CR (which the Backup controller then handles).
-- **GarbageCollectionController** — periodically scans Backup CRs;
+- **GarbageCollectionController**: periodically scans Backup CRs;
   deletes the ones whose age exceeds `ttl`, then deletes the
   underlying snapshots via the AWS plugin.
 
@@ -827,7 +827,7 @@ run against an AWS account.
 CRs every hour by default; backups past their TTL are deleted (the
 Backup CR is removed, then the AWS plugin deletes the underlying S3
 prefix + EBS snapshots). The S3 bucket has its own lifecycle (Phase
-14-R's `aws_s3_bucket_lifecycle_configuration.velero`) — backup
+14-R's `aws_s3_bucket_lifecycle_configuration.velero`): backup
 objects transition to GLACIER_IR after 30 days, non-current
 versions expire after 180 days. Velero's TTL is the **primary**
 retention mechanism; the S3 lifecycle is the **safety net** for
@@ -840,7 +840,7 @@ Velero's node-agent DaemonSet mounts each PV's
 filesystem and runs `kopia snapshot` against it. Kopia is a
 deduplicated, encrypted file-backup tool; its repository lives in
 the same S3 bucket as Velero's metadata (under a `kopia/` prefix).
-A restore via Kopia path reverses the operation — Velero asks the
+A restore via Kopia path reverses the operation. Velero asks the
 node-agent to mount a fresh PV, runs `kopia restore`, and the data
 is in the new volume. Slower than the native snapshot (file scan and
 S3 write per file), but it works on any PV.
@@ -883,7 +883,7 @@ S3 write per file), but it works on any PV.
 > state in S3 backend (IAM + cluster config) + S3 versioning + CRR
 > (object stores) + CNPG ScheduledBackup (database PITR)**. Each
 > layer catches a different class of state. Velero alone isn't
-> "your backup" — Velero plus the others is.
+> "your backup": Velero plus the others is.
 
 > **In production:** **Application-consistent backups via hooks**
 > are the right answer for any stateful workload that has a
@@ -901,7 +901,7 @@ S3 write per file), but it works on any PV.
 > <NAME> --selector app=catalog` restores all label-matched
 > resources. `velero restore create --from-backup <NAME> --include-resources
 > configmaps,secrets` restores only specific resource types. The
-> production runbook uses selective restore for surgical recovery —
+> production runbook uses selective restore for surgical recovery:
 > e.g., restore just the catalog's ConfigMaps to undo a config
 > rollout without touching the rest.
 
@@ -982,7 +982,7 @@ Backup checklist (the production setup is right when all seven are yes):
 2. **Someone runs `kubectl delete ns bookstore` at 03:00. You discover at 09:00. Your Velero schedule runs nightly at 02:00 UTC and the bookstore had RDS data behind it. What can Velero restore and what's outside its scope?**
    <details><summary>Show answer</summary>
 
-   Velero restores: the Kubernetes API objects in the bookstore namespace (Deployments, Services, ConfigMaps, the bookstore-managed CRDs like Kyverno policies and OpenCost Allocations), plus any in-cluster PVs (CNPG data, if not on RDS) snapshotted at 02:00. **Outside Velero's scope**: the RDS database content — RDS lives outside the cluster, Velero has no RDS API access. The fix for the RDS side is **RDS Automated Backups + Manual Snapshots** (covered by AWS Backup); the chapter's "honest list" explicitly calls this out. The complete restore is Velero (cluster state + EBS PVs) + RDS PITR (database content), executed together; either alone leaves you with half a working system.
+   Velero restores: the Kubernetes API objects in the bookstore namespace (Deployments, Services, ConfigMaps, the bookstore-managed CRDs like Kyverno policies and OpenCost Allocations), plus any in-cluster PVs (CNPG data, if not on RDS) snapshotted at 02:00. **Outside Velero's scope**: the RDS database content. RDS lives outside the cluster, Velero has no RDS API access. The fix for the RDS side is **RDS Automated Backups + Manual Snapshots** (covered by AWS Backup); the chapter's "honest list" explicitly calls this out. The complete restore is Velero (cluster state + EBS PVs) + RDS PITR (database content), executed together; either alone leaves you with half a working system.
 
    </details>
 
@@ -1033,8 +1033,8 @@ Backup checklist (the production setup is right when all seven are yes):
 - **CNPG Backup CRD documentation**
   <https://cloudnative-pg.io/documentation/current/backup_recovery/>;
   for Postgres workloads, this is the production-grade application-
-  consistent path — Velero's hook is the general-purpose
+  consistent path; Velero's hook is the general-purpose
   complement.
-- **Rosso, *Production Kubernetes* — *Backup and Restore***; the
+- **Rosso, *Production Kubernetes*: *Backup and Restore***; the
   three-state-layer framing (etcd / app desired state / PV data)
   this chapter's mental model builds on.

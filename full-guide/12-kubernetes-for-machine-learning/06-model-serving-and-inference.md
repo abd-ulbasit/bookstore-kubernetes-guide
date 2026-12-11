@@ -1,4 +1,4 @@
-# 06 — Model serving and inference
+# 06: Model serving and inference
 
 > The serving problem (low-latency request/response over HTTP/gRPC,
 > autoscaling on **request load** rather than CPU, **scale-to-zero**, model
@@ -1134,7 +1134,7 @@ had to be turned on. Knative scales a
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.13 — "Autoscaling"** and
+- **Rosso et al., _Production Kubernetes_, ch.13: "Autoscaling"** and
   **ch.7, "Workload Runtimes"**: the production basis for the request-driven
   autoscaling and runtime-as-component patterns KServe formalises.
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Elastic Scale* (ch.29)** and

@@ -1,7 +1,7 @@
-# Incident-channel automation — wiring PagerDuty → Slack → Zoom → Status page
+# Incident-channel automation: wiring PagerDuty → Slack → Zoom → Status page
 
 > Every P0/P1 page should produce: a dedicated Slack channel, a Zoom
-> bridge, a status-page entry, and an Incident Commander prompt — all
+> bridge, a status-page entry, and an Incident Commander prompt: all
 > within 90 seconds of the page, with zero on-call typing. This file
 > describes how those pieces wire together using off-the-shelf incident-
 > management platforms (Incident.io, FireHydrant, Rootly), without
@@ -17,31 +17,31 @@ that runs before the on-call even types the first command.
 The trigger is a PagerDuty incident creation event (P0 or P1).
 Downstream of that single trigger, the automation:
 
-1. **Creates a dedicated Slack channel** — `#inc-YYYY-MM-DD-NNN`. The
+1. **Creates a dedicated Slack channel**: `#inc-YYYY-MM-DD-NNN`. The
    channel name encodes the date + sequence number so postmortem
    linking + audit trail is one-glance.
-2. **Pages the on-call + auto-invites the right team** — pulls the
+2. **Pages the on-call + auto-invites the right team**: pulls the
    service owner from Backstage; invites the team's `@oncall` group +
    the platform lead.
-3. **Opens a Zoom bridge** — auto-generates a Zoom meeting URL; posts
+3. **Opens a Zoom bridge**: auto-generates a Zoom meeting URL; posts
    to the channel. Optional Slack huddle as a low-friction alternative.
-4. **Creates a status-page entry** — posts an "Investigating" entry on
+4. **Creates a status-page entry**: posts an "Investigating" entry on
    the public status page; the IC can update with one Slack command.
-5. **Prompts for IC role claim** — posts a "Who is the IC?" message
+5. **Prompts for IC role claim**: posts a "Who is the IC?" message
    that any responder can claim with a reaction or button.
-6. **Posts the runbook + dashboard URLs** — pulled from the
+6. **Posts the runbook + dashboard URLs**: pulled from the
    PagerDuty incident details (the `runbook_url` + `dashboard_url`
    annotations from `pagerduty-integration.yaml`).
-7. **Starts the timeline** — every message in the channel gets a UTC
+7. **Starts the timeline**: every message in the channel gets a UTC
    timestamp; the postmortem timeline can be auto-extracted from the
    channel history.
-8. **Tracks the postmortem deadline** — schedules a reminder for
+8. **Tracks the postmortem deadline**: schedules a reminder for
    YYYY-MM-DD + 5 business days; pages the on-call primary if the
    postmortem is overdue.
 
 ## The three off-the-shelf options
 
-The bookstore platform spec does not prescribe one — the operational
+The bookstore platform spec does not prescribe one: the operational
 discipline matters more than the tool. The shortlist:
 
 ### Incident.io
@@ -49,7 +49,7 @@ discipline matters more than the tool. The shortlist:
 - **Strengths:** Slack-native; very fast time-to-value; "post a status
   page update" works via Slack slash commands; IC role-tracking is
   built in; auto-generates a Confluence/Notion postmortem stub.
-- **Trade-offs:** Slack-only (no Teams support yet — was on the roadmap
+- **Trade-offs:** Slack-only (no Teams support yet, was on the roadmap
   as of 2026); pricing per-responder-per-month.
 - **Wire-up:** PagerDuty -> Incident.io via Incident.io's "PagerDuty
   integration" (built-in); Incident.io -> Slack via OAuth; Incident.io
@@ -156,13 +156,13 @@ on-call rotation.
 If the team can't yet adopt a paid orchestrator, the minimum viable
 automation uses only PagerDuty + Slack + a small bot:
 
-1. **PagerDuty webhook to a Slack bot** — every PD incident creation
+1. **PagerDuty webhook to a Slack bot**: every PD incident creation
    pings the bot.
-2. **Bot creates a Slack channel** — using the Slack `conversations.create`
+2. **Bot creates a Slack channel**: using the Slack `conversations.create`
    API; channel name follows the `inc-YYYY-MM-DD-NNN` pattern.
-3. **Bot posts the PD details** — alert name, severity, affected
+3. **Bot posts the PD details**: alert name, severity, affected
    service, runbook URL, dashboard URL.
-4. **Bot pings the on-call** — using a `@oncall-payments` Slack group
+4. **Bot pings the on-call**: using a `@oncall-payments` Slack group
    (the group's membership rotates via a small cron job).
 5. **Manual:** the on-call opens the Zoom bridge manually; updates the
    status page manually.
@@ -192,20 +192,20 @@ The flow:
      customer email).
 
 If no one claims within 5 minutes, the orchestrator escalates: posts
-**"IC role unclaimed for 5 minutes — escalating to platform lead."**
+**"IC role unclaimed for 5 minutes, escalating to platform lead."**
 The platform lead is paged.
 
 ## The status-page automation
 
 Status-page updates can be one of three modes:
 
-1. **Manual via Slack slash command** — IC types `/status update
+1. **Manual via Slack slash command**: IC types `/status update
    "Mitigation deployed; monitoring"`; orchestrator posts to the
    status page. Lowest friction; works for ~80 % of incidents.
-2. **Templated via runbook** — runbook has pre-canned status-page
+2. **Templated via runbook**: runbook has pre-canned status-page
    templates for each phase (investigating / identified / monitoring /
    resolved); IC selects via dropdown. Good for repeat failure modes.
-3. **Fully automated for the "common case"** — for known incidents
+3. **Fully automated for the "common case"**: for known incidents
    (e.g. specific alert names), the orchestrator can auto-post the
    status-page entry. Use sparingly; auto-posts that get the
    customer-comm wrong are worse than no auto-post.
@@ -236,7 +236,7 @@ rule is aspirational; with it, the rule is enforced.
   unreconstructible, the postmortem is guesswork. The auto-created
   channel forces channel-discipline.
 - **The "I forgot to update the status page" anti-pattern.** Without
-  automation, status-page updates rely on the IC remembering — and at
+  automation, status-page updates rely on the IC remembering, and at
   3am, the IC is debugging, not remembering. The auto-prompts
   ("update the status page" reminder at 5/15/30 min) close this gap.
 - **The "we never wrote the postmortem" anti-pattern.** Without the

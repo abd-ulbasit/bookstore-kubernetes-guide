@@ -1,6 +1,6 @@
-# 14.10 — GitOps bootstrap on a fresh EKS cluster
+# 14.10: GitOps bootstrap on a fresh EKS cluster
 
-> **GitOps reconciles the cluster from Git — but Argo CD itself must
+> **GitOps reconciles the cluster from Git, but Argo CD itself must
 > first exist in the cluster, and Argo CD's own manifests should
 > probably also be in Git, which means somebody has to install
 > Argo CD from outside of GitOps.** This chicken-and-egg has a clean
@@ -25,14 +25,14 @@ The bookstore-platform tree at
 [`../examples/bookstore-platform/terraform/`](../examples/bookstore-platform/terraform/)
 ships an opt-in Argo CD bootstrap at
 [`../examples/bookstore-platform/terraform/argocd-bootstrap.tf`](../examples/bookstore-platform/terraform/argocd-bootstrap.tf)
-gated by `var.enable_argocd_bootstrap = false` — off by default
+gated by `var.enable_argocd_bootstrap = false` (off by default)
 because most teams want to control the GitOps bootstrap order
 explicitly. When you flip it on, Terraform creates the `argocd`
 namespace, installs the Argo CD Helm chart, and applies a root
 `AppProject` (`platform-bootstrap`) and a single root `Application`
-(`root-app`) that points at your GitOps repo's `argocd/apps/` directory. Every other Application: for cert-manager,
-External Secrets Operator, Istio, the bookstore workloads, anything
-— is a child Application under that root, discovered via the
+(`root-app`) that points at your GitOps repo's `argocd/apps/` directory. Every other Application, for cert-manager,
+External Secrets Operator, Istio, the bookstore workloads, anything,
+is a child Application under that root, discovered via the
 **App-of-Apps** pattern.
 
 The chicken-and-egg, stated precisely:
@@ -47,7 +47,7 @@ The chicken-and-egg, stated precisely:
 3. **Argo CD can sync itself.** Argo CD can have an `Application`
    that points at the same chart's Helm values and reconciles its own
    Deployment when those values change. But that Application can only
-   be **created after Argo CD exists** — Argo CD must run first to
+   be **created after Argo CD exists**: Argo CD must run first to
    process the Application that updates Argo CD.
 
 The resolution is **one-shot Terraform bootstrap + GitOps self-
@@ -88,7 +88,7 @@ like, and how to recover from the bootstrap going sideways.
 > **In production:** The bootstrap pattern is "Terraform installs
 > Argo CD once; Argo CD owns everything else, including itself, from
 > then on". Resist the temptation to put non-trivial manifests in
-> Terraform — every new resource you add to Terraform is one more
+> Terraform: every new resource you add to Terraform is one more
 > resource you can't manage through GitOps later. The bookstore tree's
 > Terraform installs the cluster substrate, IRSA roles, the
 > Argo CD controller, and stops. Everything else flows through Git.
@@ -103,7 +103,7 @@ Argo CD self-manages from that point on. Phase 1 is one-shot; phases
 
 The three phases:
 
-- **Phase 1 — Imperative seed (Terraform).** `terraform apply`
+- **Phase 1: Imperative seed (Terraform).** `terraform apply`
   brings up the EKS control plane, attaches addons, creates IRSA
   roles, then runs the `helm_release.argocd` that installs Argo CD
   itself. The release is **pinned** (`var.argocd_helm_chart_version
@@ -113,19 +113,19 @@ The three phases:
   named `root-app` that points at `<argocd_repo_url>/<argocd_root_
   app_path>`. That's the entire imperative surface. Nothing else
   lives in Terraform; everything else is in Git.
-- **Phase 2 — Reconcile via App-of-Apps.** The `root-app`
+- **Phase 2: Reconcile via App-of-Apps.** The `root-app`
   Application's source is `<YOUR-REPO>/argocd/apps` with
   `directory: { recurse: true }`. The contents of that directory are **more
-  Application manifests** — `app-cert-manager.yaml`,
+  Application manifests**: `app-cert-manager.yaml`,
   `app-external-secrets.yaml`, `app-istio.yaml`,
-  `app-bookstore-storefront.yaml`, ... — each pointing at its
+  `app-bookstore-storefront.yaml`, ...: each pointing at its
   own Helm chart or Kustomize overlay elsewhere in the repo (or in
   a different repo). Argo CD walks the directory, finds the
   Applications, creates them. Each child Application then
   reconciles its own workload. The tree is one root + N children;
   the operator commits one `Application` manifest per new
   workload, and Argo CD picks it up at next sync.
-- **Phase 3 — Argo CD self-manages.** A best-practice setup has a
+- **Phase 3: Argo CD self-manages.** A best-practice setup has a
   separate Application (in the `argocd/apps/` directory) that
   points at the same Helm chart Terraform used to install Argo CD,
   with the **same values**. When you bump the chart version in
@@ -135,14 +135,14 @@ The three phases:
   Argo CD "takes over" from Terraform. From that point on, every
   Argo CD change is a Git PR.
 
-**Argo CD self-management — the cycle that works.** Argo CD on the
+**Argo CD self-management: the cycle that works.** Argo CD on the
 inside is just a set of Deployments + Services + CRDs. The same way
 Argo CD reconciles cert-manager (apply Helm chart, watch for drift,
 re-apply if drift), it can reconcile its own Deployment. The trick:
 the Argo CD Application that points at the argo-cd Helm chart is
 processed by the **same Argo CD running it**. If you change the
 chart's `version` in Git, Argo CD downloads the new chart, renders
-new manifests, applies them, and updates **itself** — the running
+new manifests, applies them, and updates **itself**: the running
 controller picks up the new Pod template, the StatefulSet rolls,
 the new controller takes over. The risk: a bad value can take down
 Argo CD itself; recovery means re-running Terraform's `helm_release`
@@ -193,13 +193,13 @@ Pods consume it. The chicken-and-egg: the IRSA trust must be in
 place before ESO starts. Solved the same way Argo CD's is: Terraform
 creates it once, GitOps takes over.
 
-**Argo CD `selfHeal` + `prune` — the production toggles.**
+**Argo CD `selfHeal` + `prune`: the production toggles.**
 
-- **`automated.selfHeal: true`** — if someone `kubectl edit`s a
+- **`automated.selfHeal: true`**: if someone `kubectl edit`s a
   resource Argo CD manages, Argo CD reverts the change on next
   sync (default 3-minute reconciliation loop). The "GitOps is the
   source of truth" guarantee.
-- **`automated.prune: true`** — when a resource is removed from
+- **`automated.prune: true`**: when a resource is removed from
   Git, Argo CD deletes it from the cluster on next sync. The
   "no orphan resources" guarantee.
 
@@ -212,7 +212,7 @@ running indefinitely (zombie workloads).
 The trap to keep in view: **the bootstrap is irreversible without
 careful planning**. Once Argo CD takes over, the Terraform `helm_
 release.argocd` resource is no longer the source of truth for
-Argo CD's configuration — Git is. If you change the chart values in
+Argo CD's configuration: Git is. If you change the chart values in
 `.tfvars` and `terraform apply`, Terraform may "win" briefly (it
 re-renders the Helm release), but Argo CD's self-management
 Application will re-apply its own values on the next sync and revert
@@ -236,7 +236,7 @@ These are the threats the bootstrap itself creates or widens:
 
 ## Diagrams
 
-### Diagram A — Bootstrap sequence: Terraform -> Argo CD -> App-of-Apps -> children (Mermaid)
+### Diagram A: Bootstrap sequence: Terraform -> Argo CD -> App-of-Apps -> children (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -271,7 +271,7 @@ flowchart TB
     ac -.-> note
 ```
 
-### Diagram B — App-of-Apps tree (ASCII)
+### Diagram B: App-of-Apps tree (ASCII)
 
 ```text
                     +---------------------------+
@@ -335,7 +335,7 @@ flowchart TB
   read-only credential set up in step 1.
 - `kubectl` configured against the cluster.
 - `argocd-bootstrap.tf` at
-  [`../examples/bookstore-platform/terraform/argocd-bootstrap.tf`](../examples/bookstore-platform/terraform/argocd-bootstrap.tf) —
+  [`../examples/bookstore-platform/terraform/argocd-bootstrap.tf`](../examples/bookstore-platform/terraform/argocd-bootstrap.tf):
   read it end-to-end before running anything.
 
 ### 1. Prepare the GitOps repo
@@ -578,7 +578,7 @@ kubectl -n argocd port-forward svc/argo-cd-server 8080:443 &
 ```
 
 Visit `https://localhost:8080`. Username `admin`, password from above.
-You should see one Application (`root-app`) — and within ~30 seconds of
+You should see one Application (`root-app`), and within ~30 seconds of
 the `root-app` syncing, a second Application (`example-podinfo`)
 appears.
 
@@ -626,7 +626,7 @@ public chart repo.
 
 ### 5. Add a new workload via Git PR
 
-This is the **operational test** — the production workflow.
+This is the **operational test**: the production workflow.
 
 Create `argocd/apps/app-cert-manager.yaml` in your repo:
 
@@ -820,7 +820,7 @@ spec:
 > **Critical:** `prune: false` on the self-management Application.
 > If `prune: true` and Argo CD's own resources ever look "missing"
 > from Git (e.g. a misconfigured source), Argo CD would prune
-> itself — at which point you cannot recover without re-running
+> itself, at which point you cannot recover without re-running
 > Terraform. With `prune: false`, the worst case is "Argo CD's
 > Application is out of sync" (visible in the UI, fixable in Git),
 > not "Argo CD's own controller has been deleted".
@@ -870,28 +870,28 @@ terraform apply
 ```
 
 The `atomic = true` setting on the Helm release means failures roll
-back the partial install — you should never see a half-installed
+back the partial install: you should never see a half-installed
 Argo CD chart. If you do, `helm uninstall` + `terraform apply` is the
 clean path.
 
 ## How it works under the hood
 
-**Argo CD architecture — three controllers, one Git source.**
+**Argo CD architecture: three controllers, one Git source.**
 
-- **argocd-application-controller** — watches `Application` CRs,
+- **argocd-application-controller**: watches `Application` CRs,
   reconciles each one. For each Application, it fetches the source
   from Git (delegating to argocd-repo-server), renders the
   manifests (Helm/Kustomize/Plain), compares against the cluster,
   applies diffs. The reconciliation loop runs every 3 minutes by
   default per Application (configurable; webhooks bypass the
   interval).
-- **argocd-repo-server** — clones Git repositories, caches them,
+- **argocd-repo-server**: clones Git repositories, caches them,
   renders Helm charts or Kustomize overlays on demand. The
   application-controller asks repo-server "what's the manifest set
   for Application X at revision Y?" and repo-server returns the
   rendered output. Repo-server runs Helm/Kustomize binaries
   internally; that's where the chart-rendering CPU goes.
-- **argocd-server** — the UI + REST API. Reads the Applications
+- **argocd-server**: the UI + REST API. Reads the Applications
   through the Kubernetes API; the application-controller is the only
   thing writing to them. Server-only operations (login, port-
   forwards, syncs triggered from UI) go through this component.
@@ -902,7 +902,7 @@ bearing fields: `source` (where the manifests come from),
 `syncPolicy` (manual vs automated, prune, selfHeal). The
 application-controller polls source (or receives webhook), renders,
 compares, and applies. Multiple sources (Helm chart + value-overrides
-in a different repo) are supported via `sources:` — a more advanced
+in a different repo) are supported via `sources:`, a more advanced
 shape this chapter doesn't use; the bookstore tree's children use
 single-source per Application.
 
@@ -918,12 +918,12 @@ Applications.
 
 **Why Argo CD can self-manage.** The application-controller doesn't
 treat its own deployment specially. From its perspective, the
-`argo-cd` Application is the same as any other Application — fetch
+`argo-cd` Application is the same as any other Application: fetch
 the chart, render manifests, apply. When applying the chart's
 StatefulSet for the application-controller itself, Kubernetes rolls
 the StatefulSet (pod-by-pod); the new application-controller takes
 over from the old one. Between the moment the old controller is
-killed and the new one is `Ready`, no Applications reconcile — a
+killed and the new one is `Ready`, no Applications reconcile: a
 brief sync gap. But because `selfHeal` retries indefinitely, all
 Applications catch up within minutes of the new controller becoming
 ready.
@@ -934,7 +934,7 @@ the same state. After Phase 1, subsequent `terraform apply` runs
 are no-ops unless you change something in `.tfvars`. If you change
 `argocd_helm_chart_version`, Terraform re-renders the chart with the
 new version, which conflicts with Argo CD's self-management
-Application — Terraform "wins" briefly, then Argo CD reverts on its
+Application: Terraform "wins" briefly, then Argo CD reverts on its
 next sync. The clean discipline: change Argo CD's version in Git
 (the `app-argo-cd-self.yaml`'s `targetRevision`), let Argo CD apply
 it, then update `.tfvars` to match (so future Terraform runs don't
@@ -979,13 +979,13 @@ Application for the cleaner ownership model.
 
 > **In production:** Use a dedicated **management cluster** for Argo
 > CD in multi-cluster setups. The Argo CD that manages 10 clusters
-> shouldn't be on the same cluster as a tenant workload — a tenant
+> shouldn't be on the same cluster as a tenant workload: a tenant
 > outage shouldn't drag Argo CD down. The multi-cluster pattern
 > ([Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md))
 > places Argo CD on one cluster and lets it reconcile every other
 > cluster via the Cluster generator + ApplicationSet. That cluster
 > is a single point of failure unless you stand up **two** Argo CDs
-> in two regions (passive-active) — the
+> in two regions (passive-active): the
 > [Part 13 ch.03](../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md)
 > production-notes section walks the trade.
 
@@ -1076,7 +1076,7 @@ GitOps-bootstrap checklist (GitOps-managed when every box is ticked):
 - [ ] Child Applications (one per workload) live in `argocd/apps/`
       and are discovered by `directory: { recurse: true }`.
 - [ ] `automated: { prune: true, selfHeal: true }` on every child
-      Application — drift remediation is the production discipline.
+      Application: drift remediation is the production discipline.
 - [ ] An `app-argo-cd-self.yaml` exists with `prune: false`; the
       chart version in Git matches `var.argocd_helm_chart_version` in
       Terraform.
@@ -1094,7 +1094,7 @@ GitOps-bootstrap checklist (GitOps-managed when every box is ticked):
 1. **The chapter calls Terraform's install of Argo CD an "imperative seed." Why doesn't this break GitOps purity?**
    <details><summary>Show answer</summary>
 
-   GitOps requires a reconciler that watches Git, but the reconciler itself cannot reconcile its own first installation — nothing is yet running. The "imperative seed" is the minimum bootstrap: Terraform installs Argo CD once, plus a single root Application pointing at the GitOps repo. From that moment on, the root Application is in Git, every child Application is in Git, and a separate `app-argo-cd-self.yaml` Application points at the same Helm chart Terraform used — so Argo CD self-manages thereafter. The seed is one-shot; everything continuous after that is GitOps. The chapter explicitly contrasts this with putting non-trivial manifests in Terraform, which would defeat the pattern.
+   GitOps requires a reconciler that watches Git, but the reconciler itself cannot reconcile its own first installation; nothing is yet running. The "imperative seed" is the minimum bootstrap: Terraform installs Argo CD once, plus a single root Application pointing at the GitOps repo. From that moment on, the root Application is in Git, every child Application is in Git, and a separate `app-argo-cd-self.yaml` Application points at the same Helm chart Terraform used; so Argo CD self-manages thereafter. The seed is one-shot; everything continuous after that is GitOps. The chapter explicitly contrasts this with putting non-trivial manifests in Terraform, which would defeat the pattern.
 
    </details>
 
@@ -1108,7 +1108,7 @@ GitOps-bootstrap checklist (GitOps-managed when every box is ticked):
 3. **A teammate adds a new workload by editing `argocd/apps/app-new-service.yaml` and pushing. Nothing happens for 3 minutes. Then nothing happens for another 3. What's likely going on?**
    <details><summary>Show answer</summary>
 
-   No Git webhook configured. Argo CD's default reconciliation interval is 3 minutes (180s poll); without a webhook from the Git host to the Argo CD server, every change waits up to that interval. The fix is to set up the webhook (GitHub → Argo CD `/api/webhook`, with a shared secret) so pushes trigger reconciliation in seconds. The chapter's checklist includes "Git webhook is configured" — production-grade GitOps shouldn't wait on the poll loop.
+   No Git webhook configured. Argo CD's default reconciliation interval is 3 minutes (180s poll); without a webhook from the Git host to the Argo CD server, every change waits up to that interval. The fix is to set up the webhook (GitHub → Argo CD `/api/webhook`, with a shared secret) so pushes trigger reconciliation in seconds. The chapter's checklist includes "Git webhook is configured": production-grade GitOps shouldn't wait on the poll loop.
 
    </details>
 
@@ -1144,7 +1144,7 @@ GitOps-bootstrap checklist (GitOps-managed when every box is ticked):
   repository Secrets.
 - **Argo CD official docs**
   <https://argo-cd.readthedocs.io/en/stable/>; the canonical
-  upstream documentation — start with `getting_started.md` and the
+  upstream documentation: start with `getting_started.md` and the
   `operator-manual/applicationset/` subdirectory for the patterns
   this chapter uses.
 - **App-of-Apps pattern (Argo CD operator manual)**

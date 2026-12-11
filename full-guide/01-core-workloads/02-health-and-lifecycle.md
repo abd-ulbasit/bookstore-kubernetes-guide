@@ -1,12 +1,12 @@
-# 02 — Health and lifecycle
+# 02: Health and lifecycle
 
 > Liveness, readiness, and startup probes; the four probe handlers and every
 > tuning parameter; `postStart`/`preStop` hooks; `SIGTERM` +
-> `terminationGracePeriodSeconds` and the graceful-shutdown contract — applied
+> `terminationGracePeriodSeconds` and the graceful-shutdown contract: applied
 > by making the catalog Pod self-diagnosing and shutdown-safe.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
-**Prerequisites:** [Part 01 ch.01](01-pods.md) — Pod phases and conditions, and the `bookstore` namespace from [01.01 step 1](01-pods.md#restricted-namespace)
+**Prerequisites:** [Part 01 ch.01](01-pods.md): Pod phases and conditions, and the `bookstore` namespace from [01.01 step 1](01-pods.md#restricted-namespace)
 **You'll know after this:** • choose between liveness, readiness, and startup probes for a service · • configure all four probe handlers (httpGet, tcpSocket, exec, grpc) and tune timing parameters · • implement `preStop` hooks and respect `terminationGracePeriodSeconds` · • write a graceful-shutdown handler that drains connections before SIGKILL · • debug a Pod that fails or flaps on its probes · • say what unauthenticated probe endpoints expose, and how to limit it
 
 <!-- tags: core-objects, probes, liveness, readiness, lifecycle, graceful-shutdown -->
@@ -23,7 +23,7 @@ users to a hung Pod and never restart a process stuck in an infinite loop.
 
 Equally, the *end* of a Pod's life is a contract, not an event. When Kubernetes
 removes a Pod (rollout, scale-down, eviction) it must let in-flight requests
-finish and the process flush state — otherwise every deploy drops connections.
+finish and the process flush state; otherwise every deploy drops connections.
 This chapter is the **liveness/readiness/startup** triad plus the **termination
 sequence**: the two halves that make a workload survivable in production. They
 are exactly the [Health Probe](#further-reading) and [Managed
@@ -34,14 +34,14 @@ Lifecycle](#further-reading) patterns.
 Kubernetes cannot read your app's mind, so the app must **answer three
 questions on demand**, and Kubernetes acts on the answers:
 
-- **Liveness — "are you wedged?"** Fail repeatedly → kubelet **kills and
+- **Liveness: "are you wedged?"** Fail repeatedly → kubelet **kills and
   restarts the container** (same Pod, same node). For unrecoverable internal
   hangs only.
-- **Readiness — "should you get traffic *right now*?"** Fail → the Pod is
+- **Readiness: "should you get traffic *right now*?"** Fail → the Pod is
   **removed from Service endpoints** (no traffic) but **not restarted**. For
   transient "busy / dependency down / draining" states. This is the probe that
   sets the `Ready` condition from [ch.01](01-pods.md).
-- **Startup — "have you finished booting?"** While it has not yet succeeded,
+- **Startup: "have you finished booting?"** While it has not yet succeeded,
   **liveness and readiness are suspended**. For slow-starting apps, so a long
   boot is not misread as a liveness failure.
 
@@ -555,7 +555,7 @@ The controls, from the simplest to the strongest:
 - **`postStart`** runs immediately *after* the container is created, **not**
   ordered against the entrypoint (they race). It must finish before the
   container is considered `Running`/started; a failing `postStart` kills the
-  container. Rarely needed (use init/native-sidecar containers for setup) — but
+  container. Rarely needed (use init/native-sidecar containers for setup), but
   useful for registering with an external system.
 - **`preStop`** runs *before* `SIGTERM` is sent and **blocks** it until the
   hook returns (bounded by the grace period). The canonical use is a short
@@ -567,10 +567,10 @@ The controls, from the simplest to the strongest:
   waits for connection drain is the precise one.)
 
 > **Why the native `sleep` handler, not `exec`.** A `preStop` can be `exec`,
-> `httpGet`, or **`sleep`**. The obvious "sleep" —
-> `exec: { command: ["/bin/sleep","5"] }` — **does not work on distroless/static images**: the
+> `httpGet`, or **`sleep`**. The obvious "sleep":
+> `exec: { command: ["/bin/sleep","5"] }`, **does not work on distroless/static images**: the
 > Bookstore Go images are `gcr.io/distroless/static:nonroot`, which contain
-> *only* the app binary — no shell **and no coreutils**, so neither `/bin/sh`
+> *only* the app binary: no shell **and no coreutils**, so neither `/bin/sh`
 > nor `/bin/sleep` exists. An `exec` preStop pointing at a missing binary
 > fails at once. In the `catalog-lab` run the app received `SIGTERM` about two
 > seconds after the delete started, so the five-second hook did not delay it.
@@ -592,7 +592,7 @@ drain. Every container in the Pod shares this one budget, sidecars included.
 
 > The graceful-shutdown **contract** the app must uphold (the Bookstore catalog
 > does): on `SIGTERM`, *stop accepting new work, finish in-flight work, release
-> resources, exit 0* — all within the grace period. Kubernetes guarantees the
+> resources, exit 0*, all within the grace period. Kubernetes guarantees the
 > signal and the window; the application must do the draining. A process that
 > ignores `SIGTERM` is always `SIGKILL`ed and always drops connections on every
 > deploy.
@@ -607,16 +607,16 @@ drain. Every container in the Pod shares this one budget, sidecars included.
   watches that and adds/removes the Pod IP from Service EndpointSlices. So
   "readiness controls traffic" is two decoupled loops: kubelet writes
   readiness; endpoint controller reacts. There is inherent propagation delay
-  (probe period + watch + kube-proxy program time) — the reason for the
+  (probe period + watch + kube-proxy program time), the reason for the
   `preStop` sleep.
 - **Restart from liveness is local and backed-off.** A liveness kill restarts
   the container *in place* (same Pod/IP) with exponential backoff capped at
-  5 min (`CrashLoopBackOff`) — identical mechanism to a crash
+  5 min (`CrashLoopBackOff`), identical mechanism to a crash
   ([ch.01](01-pods.md)). Liveness does **not** reschedule to another node.
 - **`SIGTERM` goes to PID 1 of the container.** Whether the app receives it
   depends on it being PID 1 (or a proper init forwarding signals). Distroless
   static images run your binary as PID 1, so the Go `signal.Notify` handler
-  fires directly — which is why the Bookstore drains cleanly. The
+  fires directly, which is why the Bookstore drains cleanly. The
   `log-sidecar` is a shell loop that is PID 1 in its own container. The shell
   has no `SIGTERM` handler, and the kernel gives PID 1 no default action for a
   signal it has no handler for, so the signal does nothing and that container
@@ -629,7 +629,7 @@ drain. Every container in the Pod shares this one budget, sidecars included.
   describes the same handover.
 - **Termination concurrency.** Endpoint removal and the preStop/SIGTERM path
   run **concurrently** the moment the Pod gets a `deletionTimestamp`. Nothing
-  serializes "traffic fully stopped" before "SIGTERM sent" — that ordering is
+  serializes "traffic fully stopped" before "SIGTERM sent"; that ordering is
   *approximated* by the `preStop` sleep, which is why it exists.
 
 ## Production notes
@@ -638,7 +638,7 @@ drain. Every container in the Pod shares this one budget, sidecars included.
 > probe only "is this process internally functional" (a cheap in-process
 > check). If liveness transitively pings the DB, a brief DB blip restarts every
 > replica at once → a self-inflicted full outage. Dependency checks belong in
-> **readiness** (lose traffic, recover automatically) — never in liveness.
+> **readiness** (lose traffic, recover automatically); never in liveness.
 
 > **In production:** always set a **`startupProbe`** for anything with a
 > non-trivial boot (JVM warmup, large cache load, migrations). Sizing liveness
@@ -716,28 +716,28 @@ Checklist:
 1. **Why is "liveness checks the DB" a classic outage anti-pattern, and where should that check actually live?**
    <details><summary>Show answer</summary>
 
-   If liveness pings the DB, a brief DB outage makes every replica fail liveness, the kubelet kills and restarts each, they restart-loop simultaneously — the cluster amplifies the DB blip into a full self-inflicted outage with no human action. Liveness must check only intra-process health (event loop alive, mutexes not deadlocked). Dependency reachability belongs in readiness, where failure drops the Pod from endpoints *without* restart (see §Production notes and §Probe handlers).
+   If liveness pings the DB, a brief DB outage makes every replica fail liveness, the kubelet kills and restarts each, they restart-loop simultaneously; the cluster amplifies the DB blip into a full self-inflicted outage with no human action. Liveness must check only intra-process health (event loop alive, mutexes not deadlocked). Dependency reachability belongs in readiness, where failure drops the Pod from endpoints *without* restart (see §Production notes and §Probe handlers).
 
    </details>
 
 2. **A teammate observes ~1 second of `connection refused` errors on every rollout. The app handles SIGTERM correctly. What's the most likely cause and what one-line manifest change fixes it?**
    <details><summary>Show answer</summary>
 
-   The endpoint-removal propagation race: the Pod gets `deletionTimestamp` and SIGTERM concurrently, but kube-proxy on every node hasn't yet flushed its rules — new traffic still arrives at a closing socket. Fix with `lifecycle.preStop.sleep.seconds: 5` (native sleep handler) so endpoint removal propagates before the app stops accepting (see §Lifecycle hooks and §Production notes, "preStop sleep is load-bearing").
+   The endpoint-removal propagation race: the Pod gets `deletionTimestamp` and SIGTERM concurrently, but kube-proxy on every node hasn't yet flushed its rules; new traffic still arrives at a closing socket. Fix with `lifecycle.preStop.sleep.seconds: 5` (native sleep handler) so endpoint removal propagates before the app stops accepting (see §Lifecycle hooks and §Production notes, "preStop sleep is load-bearing").
 
    </details>
 
 3. **The catalog image is `gcr.io/distroless/static:nonroot`. Why does `lifecycle.preStop.exec: { command: ["/bin/sleep","5"] }` skip the grace delay without failing the Pod, and what's the right replacement?**
    <details><summary>Show answer</summary>
 
-   Distroless static has no shell *and no coreutils* — there is no `/bin/sleep`. An `exec` preStop pointing at a missing binary fails, the kubelet records a `FailedPreStopHook` event, sends SIGTERM with no delay, and the drain is skipped. Use the native `lifecycle.preStop.sleep: { seconds: 5 }` handler (beta default-on in 1.30, GA 1.34) implemented by the kubelet itself — no in-image binary required (see §Why the native `sleep` handler).
+   Distroless static has no shell *and no coreutils*. There is no `/bin/sleep`. An `exec` preStop pointing at a missing binary fails, the kubelet records a `FailedPreStopHook` event, sends SIGTERM with no delay, and the drain is skipped. Use the native `lifecycle.preStop.sleep: { seconds: 5 }` handler (beta default-on in 1.30, GA 1.34) implemented by the kubelet itself, no in-image binary required (see §Why the native `sleep` handler).
 
    </details>
 
-4. **The catalog Pod sets `failureThreshold: 30` and `periodSeconds: 5` on its startup probe but a much shorter liveness `failureThreshold: 3`. Explain the design — what would break if you tried to encode boot time via a large `initialDelaySeconds` on liveness instead?**
+4. **The catalog Pod sets `failureThreshold: 30` and `periodSeconds: 5` on its startup probe but a much shorter liveness `failureThreshold: 3`. Explain the design: what would break if you tried to encode boot time via a large `initialDelaySeconds` on liveness instead?**
    <details><summary>Show answer</summary>
 
-   Startup gates liveness/readiness — they don't run until startup passes (effective boot window = 5×30 = 150s here). After boot, liveness runs at its tight cadence so a post-boot hang is caught in ~30s. Encoding boot via large `initialDelaySeconds` on liveness means *post-boot* hangs also take that long to detect — slow detection of real wedges. Startup decouples slow boot from fast hang detection (see §Probe handlers and parameters).
+   Startup gates liveness/readiness: they don't run until startup passes (effective boot window = 5×30 = 150s here). After boot, liveness runs at its tight cadence so a post-boot hang is caught in ~30s. Encoding boot via large `initialDelaySeconds` on liveness means *post-boot* hangs also take that long to detect: slow detection of real wedges. Startup decouples slow boot from fast hang detection (see §Probe handlers and parameters).
 
    </details>
 
@@ -765,9 +765,9 @@ Checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e**, the chapter on the Pod lifecycle —
+- **Lukša, _Kubernetes in Action_ 2e**, the chapter on the Pod lifecycle:
   liveness/readiness/startup probes, lifecycle hooks, and graceful shutdown.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e** — *Health Probe* and
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e**: *Health Probe* and
   *Managed Lifecycle*: the contract an app must implement to be a
   well-behaved Kubernetes citizen.
 - Official:

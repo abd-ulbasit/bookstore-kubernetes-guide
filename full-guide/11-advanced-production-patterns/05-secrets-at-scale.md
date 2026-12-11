@@ -1,8 +1,8 @@
-# 05 — Secrets at scale
+# 05: Secrets at scale
 
 > The demo `Secret` does not scale: base64≠encryption ([Part 03 ch.02](../03-config-and-storage/02-secrets.md)),
 > plaintext-in-Git is forever ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)),
-> manual rotation doesn't happen. The production answer — **External Secrets
+> manual rotation doesn't happen. The production answer: **External Secrets
 > Operator** (`SecretStore`/`ClusterSecretStore`/`ExternalSecret`, refresh,
 > templating) syncing from **HashiCorp Vault** (Kubernetes auth method,
 > least-privilege policies, KV v2, **dynamic short-lived DB credentials**,
@@ -10,12 +10,12 @@
 > Store vs ESO** trade-off, **SOPS/Sealed-Secrets** and when each, and the
 > **cloud-Secrets-Manager bridge** (ESO with AWS/GCP/Azure SM, tying [Part 10
 > ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) workload
-> identity) — applied by replacing the demo `16-db-credentials.yaml` with a
+> identity): applied by replacing the demo `16-db-credentials.yaml` with a
 > Vault-backed `ExternalSecret`, ADDITIVELY (canonical untouched; swap +
 > revert shown).
 
 **Estimated time:** ~60 min read · ~120 min hands-on
-**Prerequisites:** [Part 03 ch.02](../03-config-and-storage/02-secrets.md) — demo Secret this chapter replaces with ESO+Vault · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md) — GitOps that makes plaintext-in-Git existential · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) — workload identity the cloud-SM bridge consumes
+**Prerequisites:** [Part 03 ch.02](../03-config-and-storage/02-secrets.md): demo Secret this chapter replaces with ESO+Vault · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): GitOps that makes plaintext-in-Git existential · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): workload identity the cloud-SM bridge consumes
 **You'll know after this:** • compare ESO + Vault vs Vault Agent injector vs CSI Secrets Store vs SOPS/Sealed-Secrets · • author a SecretStore + ExternalSecret pulling from Vault with templating · • configure Vault Kubernetes auth + dynamic short-lived DB credentials · • bridge ESO to AWS / GCP / Azure Secrets Manager via cloud workload identity · • design a secrets-rotation strategy that survives leak + audit
 **Lab tier:** A (kind). Run it only against a cluster you own. The captured run in [`examples/security-lab/evidence/11-05.txt`](../examples/security-lab/evidence/11-05.txt) used a shared kind cluster with another name, and its namespaces carried a run prefix. The transcript header records each substitution.
 
@@ -35,7 +35,7 @@ one of those chapters deferred the *operational* answer to here. This chapter
 is that answer.
 
 The demo Secret has three problems that only get worse with scale, and this
-chapter does **not** re-teach the ones already taught — it builds on them:
+chapter does **not** re-teach the ones already taught; it builds on them:
 
 1. **It is not really protected at rest by default** (base64; [Part 03
    ch.02](../03-config-and-storage/02-secrets.md)) and even with encryption-at-rest
@@ -45,7 +45,7 @@ chapter does **not** re-teach the ones already taught — it builds on them:
 2. **The value lives in Git** (or someone's laptop), so it leaks via the
    single most common path and cannot be cleanly rotated or revoked.
 3. **It is static.** A leaked static credential is valid until a human
-   notices and rotates it — an unbounded blast-radius window.
+   notices and rotates it: an unbounded blast-radius window.
 
 The production model inverts all three: the **source of truth is an external
 secrets manager** (HashiCorp Vault, or a cloud Secrets Manager), the cluster
@@ -59,7 +59,7 @@ ch.7 (Secret Management).
 ## Mental model
 
 **Stop treating the Kubernetes `Secret` as the source of truth. It becomes a
-*projection* — synced from, or mounted from, an external manager that owns the
+*projection*, synced from, or mounted from, an external manager that owns the
 value, its rotation, its audit trail, and (ideally) its short lifetime.**
 
 - **`SecretStore` / `ClusterSecretStore` = "which backend, authenticated
@@ -72,7 +72,7 @@ value, its rotation, its audit trail, and (ideally) its short lifetime.**
   it fresh".** It references a store, lists `remoteRef`s, and ESO **creates
   and continuously reconciles** a normal `Secret`. `refreshInterval` is the
   rotation cadence; `template` lets you reshape values. The workloads consume
-  an ordinary `Secret` — **no app change**.
+  an ordinary `Secret`: **no app change**.
 - **Static vs dynamic secrets.** A *static* secret is one value the manager
   stores (rotation = you change it). A **dynamic** secret has *no stored
   password*: the manager (Vault's database engine) **mints a unique,
@@ -80,9 +80,9 @@ value, its rotation, its audit trail, and (ideally) its short lifetime.**
   leaked dynamic credential is dead in an hour; revocation is instant. ESO
   reads these through a **generator** (`VaultDynamicSecret`), because its
   Vault provider reads only KV paths. Section 5 of the hands-on shows it.
-- **Three ways to get a manager's secret into a Pod** — ESO (sync to a
+- **Three ways to get a manager's secret into a Pod**: ESO (sync to a
   `Secret`, app unchanged), the **Vault Agent Sidecar Injector** (an injected
-  sidecar templates the secret to a file in the Pod — *injects a container*,
+  sidecar templates the secret to a file in the Pod, *injects a container*,
   the [ch.04](04-service-mesh.md)/[ch.01](01-admission-webhooks.md) PSA
   footgun applies), and the **Secrets Store CSI driver** (mount the secret as
   a CSI volume; optionally also sync to a `Secret`). Same goal, different
@@ -91,7 +91,7 @@ value, its rotation, its audit trail, and (ideally) its short lifetime.**
   variants.** **Sealed Secrets**: commit an *encrypted* `SealedSecret`; an
   in-cluster controller decrypts it to a `Secret`. **SOPS** (+ KSOPS/Flux):
   encrypt the values *in the YAML* with a KMS/age key, decrypt at apply. They
-  keep cleartext out of Git **without** running Vault — different operational
+  keep cleartext out of Git **without** running Vault; different operational
   model, not strictly worse (when to use which: How it works). Both are
   described here for comparison. No example tree in the guide contains a
   `SealedSecret`, a `.sops.yaml` or an encrypted file, and nothing was run;
@@ -99,7 +99,7 @@ value, its rotation, its audit trail, and (ideally) its short lifetime.**
   plugin.
 
 The trap to keep in view: **adopting ESO/Vault does not delete the demo
-Secret's lessons — it operationalizes them, and it adds its own footguns**
+Secret's lessons; it operationalizes them, and it adds its own footguns**
 (an injected Vault-agent sidecar in a PSA-`restricted` namespace; a
 too-broad Vault policy; a `refreshInterval` longer than the Vault dynamic
 lease, so the credential expires before the next refresh; the synced `Secret` is still a `Secret`, and RBAC on it still discloses
@@ -120,7 +120,7 @@ Section 2 shows that residual, and the Production notes say what to do about it.
 
 ## Diagrams
 
-### Diagram A — ESO → SecretStore → Vault (k8s auth) → synced Secret → Pod, with rotation (Mermaid)
+### Diagram A: ESO → SecretStore → Vault (k8s auth) → synced Secret → Pod, with rotation (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -153,7 +153,7 @@ flowchart LR
     sa -.-> note
 ```
 
-### Diagram B — ESO vs Vault-Agent vs CSI, and static vs dynamic (ASCII)
+### Diagram B: ESO vs Vault-Agent vs CSI, and static vs dynamic (ASCII)
 
 ```
  GET A MANAGER'S SECRET INTO A POD — pick the delivery model ────────────────
@@ -189,7 +189,7 @@ flowchart LR
 chapter adds the **new** [`examples/bookstore/secrets/`](../examples/bookstore/secrets/)
 tree and uses it as the **production replacement** for the demo
 `raw-manifests/16-db-credentials.yaml`. It does **not** modify
-`16-db-credentials.yaml` or any other canonical file — the swap is
+`16-db-credentials.yaml` or any other canonical file: the swap is
 operational and reversible (the `16-` file remains the documented local-lab
 baseline; same additive discipline as the operator/mesh precedents).
 
@@ -202,19 +202,19 @@ defaults and then scoped; (3) apply the `SecretStore` + `ExternalSecret` and
 **dynamic** short-lived DB creds; (6) **revert** and clean up.
 
 > **The honest setup story (read first).** Vault and ESO genuinely need
-> installing — no zero-setup path. Everything is **fully reproducible on a
+> installing; no zero-setup path. Everything is **fully reproducible on a
 > single kind cluster**; **Vault is run in DEV mode** (in-memory,
-> auto-unsealed, root token `root`) — that is *not* production Vault (no HA,
+> auto-unsealed, root token `root`); that is *not* production Vault (no HA,
 > no real seal/unseal, no audit device, data lost on restart). The ESO/Vault
 > *mechanics* (k8s auth, policy, KV v2, dynamic engine, sync) are real and
 > unfaked; only the Vault *deployment topology* is the local substitute.
 > Client dry-runs of the built-in kinds need no cluster. The ESO kinds need
 > the ESO CRDs, which section 2 installs first.
 
-### 0. Prerequisites — the running Bookstore (self-bootstrapping)
+### 0. Prerequisites: the running Bookstore (self-bootstrapping)
 
 Identical self-bootstrap to the prior chapters (Vault and ESO install into
-their **own** namespaces — `vault` / `external-secrets` — never `bookstore`):
+their **own** namespaces, `vault` / `external-secrets`, never `bookstore`):
 
 ```sh
 kind delete cluster --name bookstore 2>/dev/null || true
@@ -285,7 +285,7 @@ kubectl -n vault wait --for=condition=Ready pod/vault-0 --timeout=240s
 > [Part 15 ch.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md).
 
 Configure Vault exactly as [`secrets/00-vault-policy-and-role.yaml`](../examples/bookstore/secrets/00-vault-policy-and-role.yaml)
-documents (that file is **not** a kubectl object — it is the `vault` CLI it
+documents (that file is **not** a kubectl object: it is the `vault` CLI it
 encodes, the same honesty pattern as the apiserver-level
 `cluster/encryption-config.yaml`). Each command runs in the Vault Pod:
 
@@ -412,13 +412,13 @@ needs, and the same message appears before the CRDs exist.
 > ExternalSecrets until the release's own manifest was applied again. If you
 > rebuild the namespace, reapply the release's Role and RoleBinding for it.
 
-### 3. SecretStore + ExternalSecret — the swap from the demo Secret
+### 3. SecretStore + ExternalSecret: the swap from the demo Secret
 
 Apply the ESO identity, the `SecretStore`, then the `ExternalSecret` that is
 the **production replacement** for `16-db-credentials.yaml`. The synced
 `Secret` is named **exactly `db-credentials` with the same three database
 keys**, so catalog/orders and postgres (all `secretKeyRef`) consume it
-**unchanged** — that byte-identical-keys design is what makes the swap
+**unchanged**: that byte-identical-keys design is what makes the swap
 transparent. The Deployments build `DB_DSN` from those three keys, so it does
 not change.
 
@@ -817,13 +817,13 @@ blast-radius window" production note, made real.
 > **Honest scope.** The Bookstore builds **one** `DB_DSN` at startup ([Part 03
 > ch.02](../03-config-and-storage/02-secrets.md)), so consuming *rotating*
 > dynamic creds end-to-end would need a re-render/rollout or a Vault-Agent
-> template sidecar — out of scope to wire into the app here. `30-` is
+> template sidecar; out of scope to wire into the app here. `30-` is
 > demonstrated as the **pattern and production direction**; `20-` is the
 > drop-in `16-` replacement.
 
 ### 6. Revert to the demo baseline (and clean up)
 
-The swap is **reversible** — back to the documented local-lab Secret:
+The swap is **reversible**: back to the documented local-lab Secret:
 
 ```sh
 kubectl delete -f examples/bookstore/secrets/30-externalsecret-dynamic-db.yaml --ignore-not-found
@@ -844,7 +844,7 @@ kind delete cluster --name bookstore
   `template`, and **creates/updates a normal `Secret`** (with
   `creationPolicy: Owner` it also deletes it when the `ExternalSecret` is
   removed, which is why the revert in step 6 cleanly drops `db-credentials`).
-  Every `refreshInterval` it re-fetches and re-reconciles — that loop *is* the
+  Every `refreshInterval` it re-fetches and re-reconciles; that loop *is* the
   rotation mechanism. The workloads only ever see a `Secret`; ESO is the part
   that knows about Vault.
 - **Vault Kubernetes auth = no static credential.** ESO asks the API server
@@ -853,34 +853,34 @@ kind delete cluster --name bookstore
   `kubernetes` auth method. Vault calls the cluster's TokenReview to verify it, checks the
   token's SA against the role's `bound_service_account_names`/`namespaces`,
   and returns a **short-lived Vault token** scoped to the bound **policy**
-  (`bookstore-ro` — read *only* `secret/data/bookstore/db` and the dynamic
+  (`bookstore-ro`: read *only* `secret/data/bookstore/db` and the dynamic
   role path; least privilege, the [Part 05 ch.01](../05-security/01-authn-authz-rbac.md)
   rule applied to Vault). There is no long-lived secret to leak; the trust
   anchor is the short-lived token the API server minted, plus the Vault policy. This
   is the same "identity, not a stored credential" idea as the [ch.04](04-service-mesh.md)
   SPIFFE mTLS and [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)
-  cloud workload identity — one pattern, three surfaces.
+  cloud workload identity: one pattern, three surfaces.
 - **KV v2 vs the database engine (static vs dynamic).** KV v2
-  (`secret/data/...`) is a versioned key/value store — a *static* secret you
+  (`secret/data/...`) is a versioned key/value store, a *static* secret you
   put and rotate. The **database** secrets engine stores only a privileged
   connection + a role's SQL `creation_statements`; on each read it **executes
   them to create a brand-new Postgres user**, returns the creds with a
   **lease**, and on lease expiry/revoke runs the revocation SQL to **drop the
   user**. Dynamic secrets shrink the leaked-credential blast radius from
   "until a human rotates" to "the lease TTL", and make revocation a single
-  API call — the strongest version of [Part 03 ch.02](../03-config-and-storage/02-secrets.md)/[Part
+  API call: the strongest version of [Part 03 ch.02](../03-config-and-storage/02-secrets.md)/[Part
   05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)'s rotation
   note. ESO reads the engine through the `VaultDynamicSecret` generator, one
   read per refresh, so the username and password come from one lease.
-- **ESO vs Vault Agent Injector vs CSI — the trade-off, and the PSA footgun.**
+- **ESO vs Vault Agent Injector vs CSI: the trade-off, and the PSA footgun.**
   - **ESO** (this chapter): syncs to a `Secret`; **app unchanged**, GitOps-
     clean, many backends; the cost is a real `Secret` object exists (RBAC on
-    it still discloses). **Injects nothing into app Pods** — the
+    it still discloses). **Injects nothing into app Pods**: the
     catalog/orders/postgres Pods stay PSA-`restricted`-compliant untouched.
   - **Vault Agent Sidecar Injector**: a **mutating webhook** injects an
     `vault-agent` sidecar (and init) that logs into Vault and templates the
     secret to a file in the Pod. Powerful (no `Secret` object; live re-render
-    on rotation) but it **injects a container** — in a PSA-`restricted`
+    on rotation) but it **injects a container**, in a PSA-`restricted`
     namespace that sidecar/init **must** be restricted-compliant or PSA
     **rejects the whole Pod**: the *same* footgun as [ch.04](04-service-mesh.md)'s
     mesh sidecar and [ch.01](01-admission-webhooks.md)'s mutate-before-validate.
@@ -902,7 +902,7 @@ kind delete cluster --name bookstore
   condition and keeps retrying on its interval. It does not delete the target
   Secret, so the last value stays until a sync succeeds. Section 3a shows both
   cases.
-- **Sealed Secrets / SOPS — the no-manager GitOps path, and when to use
+- **Sealed Secrets / SOPS: the no-manager GitOps path, and when to use
   which.** **Sealed Secrets**: a controller holds a private key; you encrypt a
   `Secret` into a `SealedSecret` (safe to commit) that **only that cluster's
   controller** can decrypt back into a `Secret`. **SOPS**: encrypts the
@@ -910,16 +910,16 @@ kind delete cluster --name bookstore
   Use Sealed Secrets/SOPS when you want **cleartext out of Git without
   operating Vault** and don't need dynamic secrets/central rotation/audit;
   use **ESO + Vault/cloud SM** when you need a real secrets manager (dynamic
-  creds, central rotation, audit, many consumers, cross-cluster — [ch.06](06-multi-cluster-and-fleet.md)).
+  creds, central rotation, audit, many consumers, cross-cluster: [ch.06](06-multi-cluster-and-fleet.md)).
   This is the menu [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
   "never plaintext in Git" note pointed at; this chapter is the depth.
 - **The cloud-Secrets-Manager bridge.** This chapter does not run it. ESO's
   provider list includes **AWS
   Secrets Manager / GCP Secret Manager / Azure Key Vault**. The
   `SecretStore.spec.provider` changes; the `ExternalSecret` shape is
-  identical. Crucially the *auth* uses **cloud workload identity** — IRSA /
-  GKE Workload Identity / AKS Workload Identity ([Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md))
-  — so, exactly like Vault k8s auth, **no static cloud credential** is stored
+  identical. Crucially the *auth* uses **cloud workload identity**: IRSA /
+  GKE Workload Identity / AKS Workload Identity ([Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)):
+  So, exactly like Vault k8s auth, **no static cloud credential** is stored
   in the cluster. ESO is the uniform Kubernetes interface over "whatever
   secrets manager you run".
 
@@ -929,17 +929,17 @@ kind delete cluster --name bookstore
 > Kubernetes `Secret` is a disposable projection.** Run ESO (or CSI/Agent)
 > against Vault or a cloud Secrets Manager; **never commit the value to Git**
 > ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md)). The demo
-> `16-db-credentials.yaml` is the documented local-lab exception — treat any
+> `16-db-credentials.yaml` is the documented local-lab exception: treat any
 > real plaintext Secret in history as a leaked credential. Keep
 > encryption-at-rest on ([Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md))
-> and least-privilege RBAC on the synced `Secret` ([Part 03 ch.02](../03-config-and-storage/02-secrets.md))
-> — ESO stacks on those, it does not replace them.
+> and least-privilege RBAC on the synced `Secret` ([Part 03 ch.02](../03-config-and-storage/02-secrets.md)):
+> ESO stacks on those, it does not replace them.
 
-> **In production: run Vault properly — this guide's dev-mode is a teaching
+> **In production: run Vault properly: this guide's dev-mode is a teaching
 > substitute only.** Production Vault is **HA** (Raft/Consul, ≥3 nodes),
 > **auto-unsealed** via a cloud KMS/HSM (never manual unseal keys in a
 > runbook), **audit-logged** to a tamper-evident sink, and TLS everywhere. A
-> dev-mode Vault loses every secret on restart and has no audit trail —
+> dev-mode Vault loses every secret on restart and has no audit trail; 
 > acceptable to *learn* the k8s-auth/ESO/dynamic mechanics, unacceptable to
 > *operate*.
 
@@ -948,13 +948,13 @@ kind delete cluster --name bookstore
 > radius at the lease TTL and make revocation one API call. Where you must use
 > static secrets, set a real `refreshInterval` and remember **env-var
 > consumers need a rollout to pick up a rotated value** ([Part 03 ch.02](../03-config-and-storage/02-secrets.md))
-> while file/CSI mounts re-sync live — plan the rotation path per consumer,
+> while file/CSI mounts re-sync live; plan the rotation path per consumer,
 > and keep `refreshInterval` **shorter than** any Vault dynamic lease.
 
 > **In production: choose the delivery model with the PSA footgun in mind.**
 > In a PSA-`restricted` namespace ([Part 05 ch.02](../05-security/02-pod-security.md)),
 > the **Vault Agent Sidecar Injector** injects a container that **must** be
-> restricted-compliant or PSA rejects every consumer Pod — the same
+> restricted-compliant or PSA rejects every consumer Pod; the same
 > mutate-before-validate footgun as [ch.04](04-service-mesh.md)/[ch.01](01-admission-webhooks.md).
 > **ESO injects nothing into app Pods** (a `Secret` is synced; consumers
 > untouched) and is the safest default for hardened namespaces; if you need
@@ -962,24 +962,24 @@ kind delete cluster --name bookstore
 > and add an admission/CI check.
 
 > **In production: least-privilege the Vault policy and the auth binding, and
-> isolate per tenant.** A Vault policy is RBAC for secrets — scope it to the
+> isolate per tenant.** A Vault policy is RBAC for secrets: scope it to the
 > exact paths a workload needs (the `bookstore-ro` policy reads *one* KV path
 > + *one* dynamic role, nothing else), bind the k8s auth role to a **dedicated
 > SA in a specific namespace**, and give each team/cluster its own policy and
-> mount. Audit Vault access; alert on broad reads — the [Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)
+> mount. Audit Vault access; alert on broad reads: the [Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)
 > audit discipline extended to the secrets manager. Keep `SecretStore`
 > namespaced. A `ClusterSecretStore` lets every namespace it matches read the
 > same Vault paths, and the chart's `processClusterStore: false` turns that
 > reconciler off where you do not need it.
 
-> **In production (managed — EKS/GKE/AKS):** ESO with the **cloud Secrets
+> **In production (managed: EKS/GKE/AKS):** ESO with the **cloud Secrets
 > Manager** + **cloud workload identity** (IRSA / GKE WI / AKS WI, [Part 10
 > ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md)) is the
-> common pattern — no static cloud credential in the cluster, the manager's
+> common pattern: no static cloud credential in the cluster, the manager's
 > rotation/audit/IAM for free. The `ExternalSecret` is portable; the
 > `SecretStore.provider` + the identity binding are provider-specific. (Cloud
 > KMS also backs the [Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)
-> encryption-at-rest provider — same KMS, two jobs.)
+> encryption-at-rest provider: same KMS, two jobs.)
 
 ## Quick Reference
 
@@ -1040,7 +1040,7 @@ spec:
 Checklist:
 
 - [ ] Secrets manager (Vault / cloud SM) is the **source of truth**; the K8s
-      `Secret` is a **synced projection** — **never plaintext in Git**
+      `Secret` is a **synced projection**: **never plaintext in Git**
       ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md))
 - [ ] ESO via **pinned Helm** in its **own namespace**; Vault in its own
       (prod = HA + auto-unseal + audit; dev-mode is a teaching substitute)
@@ -1049,7 +1049,7 @@ Checklist:
       Vault **policy least-privilege**, per-tenant
 - [ ] Prefer **dynamic short-lived creds**; `refreshInterval` < dynamic lease;
       env-var consumers need a **rollout** to pick up rotation ([Part 03 ch.02](../03-config-and-storage/02-secrets.md))
-- [ ] Delivery model chosen with the **PSA footgun** in mind — ESO injects
+- [ ] Delivery model chosen with the **PSA footgun** in mind: ESO injects
       nothing; **Vault-Agent/CSI injected components must be `restricted`**
       ([Part 05 ch.02](../05-security/02-pod-security.md), [ch.04](04-service-mesh.md))
 - [ ] Canonical `16-db-credentials.yaml` **untouched**; swap is additive +
@@ -1079,7 +1079,7 @@ Checklist:
 2. **You're rotating the Postgres password via Vault's dynamic database secrets engine. Apps still hold the old password for ~30s after rotation and fail. What's the design fix?**
    <details><summary>Show answer</summary>
 
-   Either (a) wrap DB access in a connection pool that re-fetches credentials on auth failure and retries (the app handles rotation transparently), (b) sync the credential into a Kubernetes Secret via ESO with a `refreshInterval` shorter than the Vault lease, and use a sidecar (e.g. reloader) to bounce the Pod when the Secret changes — this trades availability for simplicity, (c) for env-var consumers that read the password once at startup, mount the secret as a *file* and have the app re-read on signal/timer. The general pattern: rotation strategy must match how the consumer reads the credential, not the other way around.
+   Either (a) wrap DB access in a connection pool that re-fetches credentials on auth failure and retries (the app handles rotation transparently), (b) sync the credential into a Kubernetes Secret via ESO with a `refreshInterval` shorter than the Vault lease, and use a sidecar (e.g. reloader) to bounce the Pod when the Secret changes; this trades availability for simplicity, (c) for env-var consumers that read the password once at startup, mount the secret as a *file* and have the app re-read on signal/timer. The general pattern: rotation strategy must match how the consumer reads the credential, not the other way around.
 
    </details>
 
@@ -1103,11 +1103,11 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.7 — "Secret Management"**: the
+- **Rosso et al., _Production Kubernetes_, ch.7, "Secret Management"**: the
   external-secret-manager model, encryption-at-rest, rotation and the
   operational trade-offs of syncing vs mounting vs injecting (the backbone of
   this chapter).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.25 — _Secure Configuration_**:
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.25, _Secure Configuration_**:
   managing sensitive configuration as a pattern and where an external store
   fits relative to the in-cluster `Secret`.
 - External Secrets Operator's Vault provider, which reads KV only, and its

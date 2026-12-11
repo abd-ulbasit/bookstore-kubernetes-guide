@@ -1,4 +1,4 @@
-# `app/search/` — v2 search API (per-tenant Meilisearch wrapper)
+# `app/search/`: v2 search API (per-tenant Meilisearch wrapper)
 
 A small Go service introduced in ch.13.05. Reads the verified
 `x-jwt-payload` header that the Istio gateway injects (ch.13.04), extracts
@@ -9,15 +9,15 @@ the `tenant` claim, queries the per-tenant Meilisearch index
 
 The service is a 150-line wrapper that demonstrates two patterns:
 
-1. **Per-tenant routing from a JWT claim** — the same pattern every v2
+1. **Per-tenant routing from a JWT claim**: the same pattern every v2
    service applies (recommendations, payments-gateway). One place to
    teach it.
-2. **Trusting the gateway-verified JWT** — downstream services do NOT
+2. **Trusting the gateway-verified JWT**: downstream services do NOT
    re-validate the JWT; they trust the `x-jwt-payload` header the
    gateway wrote. The mesh's mTLS is the trust boundary (ch.13.04).
 
 A full search service would add ranking customisation, faceted filters,
-query autocomplete, click-through tracking, etc. — out of scope for the
+query autocomplete, click-through tracking, etc., out of scope for the
 chapter.
 
 ## Build + run locally
@@ -48,7 +48,7 @@ curl -sk -H "Authorization: Bearer $JWT" \
 
 ## Cross-references
 
-- Ch.13.05 — the chapter that introduces this service.
-- `../../search/meilisearch.yaml` — the search engine.
-- `../../auth/` (ch.13.04) — the JWT verification that writes
+- Ch.13.05: the chapter that introduces this service.
+- `../../search/meilisearch.yaml`: the search engine.
+- `../../auth/` (ch.13.04): the JWT verification that writes
   `x-jwt-payload`.

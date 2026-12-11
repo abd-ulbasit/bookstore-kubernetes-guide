@@ -1,4 +1,4 @@
-# 15.06 — Progressive delivery in production
+# 15.06: Progressive delivery in production
 
 > The production deepening of [Part 07 ch.05](../07-delivery/05-progressive-delivery.md):
 > an Argo Rollouts canary in **production**, gated by an `AnalysisTemplate`
@@ -7,7 +7,7 @@
 > for stateful workloads** where rolling-traffic-shift would split
 > writes, **manual pause / resume** as a deliberate intervention surface,
 > the SLO-gate handoff between Rollouts and Grafana, and the production
-> footguns the dev-cluster demo couldn't surface — the "canary that
+> footguns the dev-cluster demo couldn't surface: the "canary that
 > succeeded but the long-tail user broke", canary-as-percentage vs
 > canary-as-cohort, and the rollback-to-last-known-good runbook.
 
@@ -41,13 +41,13 @@ In **production** three things change:
    imminent failure (CPU, memory, queue depth).
 2. **The traffic is real and adversarial.** Demo traffic is uniform;
    production traffic has cohorts (large customer A, region B, browser
-   C). A 10% canary serves a 10% slice of *random* requests by default
-   — but the long-tail customer whose query plan takes 2 seconds is
+   C). A 10% canary serves a 10% slice of *random* requests by default,
+   but the long-tail customer whose query plan takes 2 seconds is
    unevenly distributed, and a 10% canary that successfully serves 999
    out of 1000 normal users while breaking the 1 enterprise customer's
    $50k/month order is a successful rollout *by metrics* and a fired
-   account manager *by reality*. The platform's defense — **canary by
-   cohort, not just by percentage** — costs more to wire but saves
+   account manager *by reality*. The platform's defense, **canary by
+   cohort, not just by percentage**, costs more to wire but saves
    careers.
 3. **The blast radius compounds with the platform.** A canary that
    takes down the catalog might not just take orders; it might
@@ -77,7 +77,7 @@ that NEVER kills user experience to satisfy the rollout".**
   the controller shifts a *slice* of traffic to vN+1 in steps (10 → 25
   → 50 → 100%), measures SLOs at each step, promotes if green, aborts
   + rolls back if red. The catalog Deployment is the textbook canary
-  target — stateless, idempotent reads, horizontal scaling.
+  target: stateless, idempotent reads, horizontal scaling.
 - **Blue-green = full-stack swap.** vN and vN+1 both run at full scale
   in parallel; the controller flips the Service from blue to green at
   one instant. Use it where the two versions must not serve writes at
@@ -87,9 +87,9 @@ that NEVER kills user experience to satisfy the rollout".**
   a flip back is a clean rollback only until green has written data
   that blue cannot read. Hands-on step 5 covers the database side.
 - **AnalysisTemplate = the SLO encoded as PromQL.** Three queries
-  matter: (a) **success-rate** — the inverse of error-rate, gated to
-  the canary's traffic (not the stable's); (b) **p99 latency** —
-  bounded to the SLO's promised tail; (c) **saturation** — CPU /
+  matter: (a) **success-rate**: the inverse of error-rate, gated to
+  the canary's traffic (not the stable's); (b) **p99 latency**:
+  bounded to the SLO's promised tail; (c) **saturation**: CPU /
   memory / queue depth predicting near-future failure even when
   current errors are zero. All three must pass; any one failing more
   than failureLimit times aborts the rollout.
@@ -100,7 +100,7 @@ that NEVER kills user experience to satisfy the rollout".**
   surface for: (a) overnight soaks; (b) coordinating with another
   team's deploy; (c) waiting for a customer's incident window to
   close; (d) holding traffic during a black-Friday freeze. The rule:
-  **pause does not block subsequent rollouts of OTHER services** —
+  **pause does not block subsequent rollouts of OTHER services**:
   only this one waits.
 - **Auto-rollback sends a notification.** Rollback is mechanical (the
   controller moves traffic back to stable and scales the canary down),
@@ -119,7 +119,7 @@ Canary is *necessary*, not *sufficient*. The discipline: pair every
 canary with a **post-release SLO watch window** (the platform's rule:
 24h after 100% rollout, the on-call watches the same dashboards the
 canary's AnalysisTemplate queried; any regression triggers a rollback
-PR — Part 15 ch.07's pattern).
+PR: Part 15 ch.07's pattern).
 
 ## Threats and controls
 
@@ -132,7 +132,7 @@ PR — Part 15 ch.07's pattern).
 
 ## Diagrams
 
-### Diagram A — The catalog Rollout: steps, analysis, abort path (Mermaid)
+### Diagram A: The catalog Rollout: steps, analysis, abort path (Mermaid)
 
 ```mermaid
 flowchart TD
@@ -160,7 +160,7 @@ flowchart TD
     an3 -- "failureLimit exceeded" --> abort
 ```
 
-### Diagram B — Canary by percentage vs canary by cohort (ASCII)
+### Diagram B: Canary by percentage vs canary by cohort (ASCII)
 
 ```
  CANARY BY PERCENTAGE (the default) ───────────────────────────────────────
@@ -226,7 +226,7 @@ promote; (4) ship a bad digest and watch it abort; (5) look at the
 blue-green strategy and the database beneath it; (6) check who may
 promote or abort.
 
-### 0. Prerequisites — Rollouts, Prometheus, Istio, Argo CD
+### 0. Prerequisites: Rollouts, Prometheus, Istio, Argo CD
 
 ```sh
 # Argo Rollouts (Part 07 ch.05, own namespace); Prometheus from
@@ -570,7 +570,7 @@ Deployment's. The controller creates a ReplicaSet per template-hash
 which RS is "stable", which is "canary", how to set their replica
 counts to match the step weight. The traffic routing (Istio
 VirtualService, a Gateway API HTTPRoute, ALB) is what shifts the actual traffic
-percentages — Argo Rollouts patches the routing object as part of each
+percentages: Argo Rollouts patches the routing object as part of each
 step. Without traffic routing, the percentage IS the replica ratio
 (works on kind; works in production at low scale; not good at high
 scale where you want fine-grained percentage control without scaling
@@ -609,11 +609,11 @@ trigger then sends the page.
 canary serves 10% of *requests*, not 10% of *customers*. If customer A
 makes 1000 requests per minute and customer B makes 1 request per
 minute, the canary serves ~100 of A's requests and ~0.1 of B's. The
-analysis sees only A's behavior — a regression that ONLY breaks B is
+analysis sees only A's behavior: a regression that ONLY breaks B is
 invisible to the percentage canary. The defense: cohort routing (the
 storefront sets `x-canary-cohort: enterprise` for B; the
 VirtualService routes B's traffic 100% to stable). The cohort is the
-*business unit's blast-radius decision*, not a technical one — the
+*business unit's blast-radius decision*, not a technical one; the
 storefront product team decides which customers are "never canary",
 and the platform's VirtualService encodes that decision.
 
@@ -664,7 +664,7 @@ needs it too.
 > **In production:** Every Rollout has an `AnalysisTemplate`, never
 > "promote on time alone". The "pause 60s then go" pattern in tutorials
 > is the dev pattern; production gates on Prometheus, not on
-> wall-clock. A rollout without analysis is a slow RollingUpdate — it
+> wall-clock. A rollout without analysis is a slow RollingUpdate; it
 > proves nothing. Make CI fail a Rollout PR whose spec has no `analysis`
 > step.
 
@@ -802,7 +802,7 @@ The production-canary checklist:
 1. **Why does the chapter say "a successful canary is not a successful release"?**
    <details><summary>Show answer</summary>
 
-   A canary proves the new code didn't break the 10-50% of traffic measured during analysis windows of 5-15 minutes each. It does not prove the new code handles a Black Friday spike, an enterprise customer's midnight batch job, a cohort the canary didn't sample, or a feature flag not yet flipped. Canary is necessary but not sufficient. The discipline: pair every canary with a **post-release 24h SLO watch window** — the on-call watches the same dashboards the canary's AnalysisTemplate queried; any regression triggers a rollback PR.
+   A canary proves the new code didn't break the 10-50% of traffic measured during analysis windows of 5-15 minutes each. It does not prove the new code handles a Black Friday spike, an enterprise customer's midnight batch job, a cohort the canary didn't sample, or a feature flag not yet flipped. Canary is necessary but not sufficient. The discipline: pair every canary with a **post-release 24h SLO watch window**: the on-call watches the same dashboards the canary's AnalysisTemplate queried; any regression triggers a rollback PR.
 
    </details>
 
@@ -837,23 +837,23 @@ The production-canary checklist:
 
 ## Further reading
 
-- **Argo Rollouts documentation — Analysis & Progressive Delivery**
+- **Argo Rollouts documentation: Analysis & Progressive Delivery**
   <https://argoproj.github.io/argo-rollouts/features/analysis/>; the
   authoritative reference for AnalysisTemplate / AnalysisRun /
   ClusterAnalysisTemplate, metric providers, expression language.
-- **Argo Rollouts — Best Practices**
+- **Argo Rollouts: Best Practices**
   <https://argoproj.github.io/argo-rollouts/best-practices/>; the
   upstream team's guidance on choosing canary vs blue-green, sizing
   analysis windows, and integrating with traffic providers.
-- **Sloss et al., _Site Reliability Engineering_ ch.4 — SLOs and
-  Error Budgets** — the SLO definition this chapter's
+- **Sloss et al., _Site Reliability Engineering_ ch.4: SLOs and
+  Error Budgets**: the SLO definition this chapter's
   AnalysisTemplate encodes; the error-budget framing of canary
   failure-budget.
-- **Sloss et al., _Site Reliability Engineering_ ch.6 — Monitoring
-  Distributed Systems** — the RED + USE method this chapter's three
+- **Sloss et al., _Site Reliability Engineering_ ch.6: Monitoring
+  Distributed Systems**: the RED + USE method this chapter's three
   metrics (success-rate, latency, saturation) implement.
-- **Beyer et al., _Site Reliability Workbook_ ch.16 — Canarying
-  Releases** — the canary discipline as practiced at Google;
+- **Beyer et al., _Site Reliability Workbook_ ch.16: Canarying
+  Releases**: the canary discipline as practiced at Google;
   cohort routing, blast-radius bounding, the "successful canary
   but feature still broke" pattern.
 - **Argo Rollouts: Notifications**
@@ -865,10 +865,10 @@ The production-canary checklist:
 - **CloudNativePG: Rolling updates** and **Replica clusters**
   <https://cloudnative-pg.io/docs/current/rolling_update> and
   <https://cloudnative-pg.io/docs/current/replica_cluster>.
-- Part 07 ch.05 — the Argo Rollouts foundations this deepens.
-- Part 06 ch.01 — the observability foundation the SLO queries rest
+- Part 07 ch.05: the Argo Rollouts foundations this deepens.
+- Part 06 ch.01: the observability foundation the SLO queries rest
   on.
-- Part 15 ch.04 — the GitOps mechanic that fires this canary
+- Part 15 ch.04: the GitOps mechanic that fires this canary
   (Argo CD sync of an updated Rollout spec).
-- Part 15 ch.07 — the rollback playbook for when canary missed a
+- Part 15 ch.07: the rollback playbook for when canary missed a
   bug that surfaced later.

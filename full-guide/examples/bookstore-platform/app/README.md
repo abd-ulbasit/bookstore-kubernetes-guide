@@ -1,4 +1,4 @@
-# `app/` — Bookstore Platform v2 service source
+# `app/`: Bookstore Platform v2 service source
 
 Phase 13b adds five service skeletons under this directory; Phase 13a
 shipped only this README pointing forward. Each service is small (~150-200
@@ -43,9 +43,9 @@ done
 
 ## Cross-references
 
-- Ch.13.05 / 13.06 / 13.07 / 13.08 — the four chapters that introduce
+- Ch.13.05 / 13.06 / 13.07 / 13.08: the four chapters that introduce
   these services.
-- `../../bookstore/app/` — the v1 services these extend.
+- `../../bookstore/app/`: the v1 services these extend.
 - `../auth/` / `../search/` / `../payments/` / `../edge/` / `../ml/` /
-  `../kafka/` — the platform-level manifests that surround these
+  `../kafka/`: the platform-level manifests that surround these
   services.

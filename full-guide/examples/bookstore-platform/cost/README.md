@@ -1,4 +1,4 @@
-# `cost/` — Phase 13c
+# `cost/`: Phase 13c
 
 Phase 13a does not ship cost manifests. Phase 13c (ch.13.10) adds:
 

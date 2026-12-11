@@ -1,20 +1,20 @@
-# 13.11 — Developer portal: Backstage scaffolder + software catalog + tech docs
+# 13.11, Developer portal: Backstage scaffolder + software catalog + tech docs
 
-> Backstage as the developer's entry point — the scaffolder template
+> Backstage as the developer's entry point: the scaffolder template
 > that creates a new microservice from a golden path; the software
 > catalog seeded from Argo CD + Crossplane; the tech docs from the
 > bookstore-platform repo; the plugins that surface CD + dashboards +
 > on-call in one pane.
 
 **Estimated time:** ~45 min read · half-day hands-on
-**Prerequisites:** [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md) — Backstage as the IDP front · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md) — Crossplane catalog feed · [Part 13 ch.09](09-observability-otel-tempo-loki-prometheus-grafana.md) — dashboards Backstage surfaces
+**Prerequisites:** [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): Backstage as the IDP front · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): Crossplane catalog feed · [Part 13 ch.09](09-observability-otel-tempo-loki-prometheus-grafana.md): dashboards Backstage surfaces
 **You'll know after this:** • install Backstage with a software catalog seeded by Argo CD + Crossplane · • author a scaffolder template that creates a new microservice from a golden path · • publish TechDocs from the bookstore-platform repo · • surface CD status + dashboards + on-call rota in a single Backstage view · • measure portal adoption via DORA + cognitive-load metrics
 
 <!-- tags: bookstore-v2, platform-engineering, backstage, gitops, multi-tenancy -->
 
 ## Why this exists
 
-The v1 Bookstore had **four services** — a developer could navigate
+The v1 Bookstore had **four services**: a developer could navigate
 them by file path. The v2 platform has **nine services** (catalog,
 orders, payments-gateway, search, events, recommendations, storefront,
 the v1 four + the v2 five), running across **three regions**, with
@@ -22,10 +22,10 @@ the v1 four + the v2 five), running across **three regions**, with
 Grafana dashboards + Argo CD application + PagerDuty schedule + tech
 docs. A new engineer's first day looks like:
 
-- *"What services exist?"* — open Argo CD, count Applications, ignore
+- *"What services exist?"*: open Argo CD, count Applications, ignore
   the ones owned by the platform team, hope nobody renamed anything.
-- *"Who owns `payments-gateway`?"* — git blame, ask in #platform-help.
-- *"How do I create a new microservice?"* — clone the closest existing
+- *"Who owns `payments-gateway`?"*: git blame, ask in #platform-help.
+- *"How do I create a new microservice?"*: clone the closest existing
   one, find/replace its name, commit, push, wait, debug.
 
 That is the **discovery problem** every multi-team platform faces, and
@@ -33,22 +33,22 @@ the [Backstage](https://backstage.io/) project (Spotify, donated to the
 CNCF) is the most-adopted solution. Backstage is **four things at
 once**:
 
-1. **Software Catalog** — the source of truth for "what services exist
+1. **Software Catalog**: the source of truth for "what services exist
    and who owns them." Seeded from `catalog-info.yaml` files in each
    service repo.
-2. **Scaffolder** — the "create a new microservice in 5 minutes" UX. A
+2. **Scaffolder**: the "create a new microservice in 5 minutes" UX. A
    form-driven template that clones a skeleton repo, parametrises it,
    and opens a PR.
-3. **TechDocs** — the "where are the docs for this service?" UX. Each
+3. **TechDocs**: the "where are the docs for this service?" UX. Each
    service repo carries a `docs/` directory + `mkdocs.yml`; Backstage
    renders the site in-place.
-4. **Plugins** — the "where is my CD status / Grafana dashboard /
+4. **Plugins**: the "where is my CD status / Grafana dashboard /
    PagerDuty schedule?" UX. The Argo CD plugin, the Prometheus plugin,
-   the PagerDuty plugin — each surfaces the third-party tool's data in
+   the PagerDuty plugin: each surfaces the third-party tool's data in
    the service's Backstage page.
 
 [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
-introduced Backstage **as a concept** — the developer-facing surface of
+introduced Backstage **as a concept**: the developer-facing surface of
 the Crossplane-shaped platform. It did not ship the install + the
 scaffolder template + the catalog seeding + the plugin wiring. This
 chapter does, and ties it back to the v2 platform: the scaffolder
@@ -73,7 +73,7 @@ tech docs are the discoverable knowledge (MkDocs rendered from each
 repo). The plugins are the third-party surface (Argo CD / Prometheus /
 PagerDuty all visible per service).**
 
-- **Software Catalog — the entity graph.** Backstage stores a graph of
+- **Software Catalog: the entity graph.** Backstage stores a graph of
   `Component` (a service), `API` (a service's API surface), `System`
   (a logical group of components), `Domain` (a higher group), `Group`
   (an owning team), `User` (a person), `Resource` (a database, a
@@ -82,23 +82,23 @@ PagerDuty all visible per service).**
   (`catalog-info.yaml` in each repo, discovered via GitHub) +
   controller-based (a Backstage Crossplane plugin reads
   `BookstoreTenant` claims and materialises Components).
-- **Scaffolder — the parameterised templating engine.** A `Template`
+- **Scaffolder: the parameterised templating engine.** A `Template`
   YAML defines: a form (Backstage renders), parameters (the form
   fills), and steps (each step is an action like `fetch:template`,
   `publish:github`, `catalog:register`). The scaffolder runs the
   template; the new service exists with one form submission.
-- **TechDocs — MkDocs-as-a-service.** Each repo declares
+- **TechDocs: MkDocs-as-a-service.** Each repo declares
   `mkdocs.yml` + a `docs/` directory. The TechDocs builder (a
   Backstage action; can run inline or as a sidecar) renders the docs
   into HTML; Backstage serves them at `/docs/<NAMESPACE>/<KIND>/<NAME>`.
-- **Plugins — third-party surface.** The Backstage frontend imports
+- **Plugins: third-party surface.** The Backstage frontend imports
   plugin packages; each plugin adds a tab to the entity page. The
   Argo CD plugin renders the sync status; the Prometheus plugin
   renders alert panels; the PagerDuty plugin renders the on-call
   rotation. The backend proxies the third-party API calls (so a user
   who can see Backstage can see ArgoCD/Prom/PD data without a direct
   account).
-- **Permission framework — who can do what.** Backstage's permission
+- **Permission framework: who can do what.** Backstage's permission
   framework lets you say "only team-payments can scaffold a new
   service in the payments domain". Plugged into Keycloak via OIDC
   (ch.13.04); group claims map to Backstage Groups; permission rules
@@ -128,7 +128,7 @@ it proxies, so its threats are about what it can reach.
 
 ## Diagrams
 
-### Diagram A — the four surfaces of Backstage (Mermaid)
+### Diagram A: the four surfaces of Backstage (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -174,7 +174,7 @@ flowchart LR
     scaf -->|"creates Application"| argo
 ```
 
-### Diagram B — the scaffolder flow (Mermaid)
+### Diagram B: the scaffolder flow (Mermaid)
 
 ```mermaid
 sequenceDiagram
@@ -195,7 +195,7 @@ sequenceDiagram
     Note over D: One form submission. The tenant already exists.
 ```
 
-### Diagram C — build-vs-buy matrix (ASCII)
+### Diagram C: build-vs-buy matrix (ASCII)
 
 ```text
 TOOL              FOSS?    SCAFFOLDER?  CATALOG?  PLUGINS?    NOTES
@@ -222,7 +222,7 @@ WHEN WHICH:
 
 ### 0. Prerequisites
 
-- ch.13.04 ran — Keycloak is up; the `backstage` client is registered.
+- ch.13.04 ran: Keycloak is up; the `backstage` client is registered.
 - ch.13.03 ran: Argo CD is up. ch.13.03 creates no Backstage account, so
   add the one below first.
 - Crossplane is up; `BookstoreTenant` XRD + Composition exist (ch.13.02),
@@ -277,7 +277,7 @@ kubectl apply -f examples/bookstore-platform/backstage/backstage-application.yam
 kubectl -n argocd get application backstage
 ```
 
-> The Backstage Helm chart wraps a **container image you build** — the
+> The Backstage Helm chart wraps a **container image you build**: the
 > Backstage app is a JS project that bundles plugins; the recommended
 > shape is a per-org image (`ghcr.io/your-org/bookstore-platform-backstage`)
 > built from the Backstage `app-cli` template. The chart deploys the
@@ -388,7 +388,7 @@ spec:
 The annotations are **the magic**: each plugin reads the annotation
 that names it; the plugin's tab in the entity page populates.
 
-### 4. Use the scaffolder — create a new microservice
+### 4. Use the scaffolder: create a new microservice
 
 ```sh
 # Open Backstage -> Create -> "New Bookstore microservice"
@@ -547,12 +547,12 @@ controller); `entityProcessor` validates + resolves references;
 **The Scaffolder action plugin model.** Backstage ships a built-in
 set of actions:
 
-- `fetch:template` — clone a repo, render Jinja2/Handlebars
+- `fetch:template`: clone a repo, render Jinja2/Handlebars
   placeholders against the form params.
-- `publish:github` — create a GitHub repo, push the rendered
+- `publish:github`: create a GitHub repo, push the rendered
   content.
-- `publish:github:pull-request` — open a PR.
-- `catalog:register` — add the new entity to the catalog.
+- `publish:github:pull-request`: open a PR.
+- `catalog:register`: add the new entity to the catalog.
 - `kubernetes:apply`: apply a manifest (v2 uses this for the Argo CD
   Application). It is not built in: the custom image must bundle the
   Kubernetes scaffolder module that provides it.
@@ -563,7 +563,7 @@ set of actions:
 Plugins can add custom actions. The template in this chapter uses only the
 built-in ones.
 
-**TechDocs integration — `techdocs-cli`.** The CLI builds an MkDocs
+**TechDocs integration: `techdocs-cli`.** The CLI builds an MkDocs
 site to static HTML; uploads to S3 (or the local filesystem).
 Backstage's TechDocs backend reads the site from S3 and proxies it
 to the frontend. Two builder modes: **local** (Backstage backend
@@ -571,7 +571,7 @@ runs `techdocs-cli` inline; slow; OK for small docs) and
 **external** (a CI job runs the build; Backstage just reads). v2
 uses external for production speed.
 
-**The Argo CD plugin — the server-side proxy.** The frontend plugin
+**The Argo CD plugin: the server-side proxy.** The frontend plugin
 calls `/api/proxy/argocd/api/v1/applications/<NAME>`; the Backstage
 backend's proxy forwards to the Argo CD API with the read-only account's
 token. The end-user does not need a personal Argo CD account; the proxy
@@ -629,7 +629,7 @@ edit changes what the backend does on every later run.
 > **In production:** **The Scaffolder template is brittle on
 > first apply.** New templates ship with broken parameter
 > handling, wrong file paths, undefined Jinja2 variables. The
-> remedy: **test the template like CI tests** — the Backstage
+> remedy: **test the template like CI tests**: the Backstage
 > `e2e-test` plugin runs the template against a sandbox GitHub
 > org and asserts the output is valid. v2 wires the e2e test
 > for the `new-bookstore-service` template into a nightly
@@ -723,7 +723,7 @@ Checklist (the developer portal closed when all seven are yes):
 1. **What problem does Backstage solve that "a wiki page with links" does not?**
    <details><summary>Show answer</summary>
 
-   (1) **Software catalog as a queryable, automated entity** — services, owners, dependencies, lifecycle are data, not prose. Backstage can answer "all services owned by team X with no on-call rota" in one query. (2) **Scaffolder templates** that codify the golden path — a developer fills a form, the template renders a new repo + manifests + dashboard + on-call rotation in one action. (3) **Unified UX** — Argo CD status, dashboards, on-call, TechDocs, security scans all under one URL with one auth. (4) **Discoverability** — new engineers find services without asking. The wiki replaces only the documentation surface; Backstage is "the platform's UI."
+   (1) **Software catalog as a queryable, automated entity**: services, owners, dependencies, lifecycle are data, not prose. Backstage can answer "all services owned by team X with no on-call rota" in one query. (2) **Scaffolder templates** that codify the golden path: a developer fills a form, the template renders a new repo + manifests + dashboard + on-call rotation in one action. (3) **Unified UX**: Argo CD status, dashboards, on-call, TechDocs, security scans all under one URL with one auth. (4) **Discoverability**: new engineers find services without asking. The wiki replaces only the documentation surface; Backstage is "the platform's UI."
 
    </details>
 
@@ -748,10 +748,10 @@ Checklist (the developer portal closed when all seven are yes):
 
    </details>
 
-4. **How do you measure whether the developer portal is "successful" — what metrics do you watch?**
+4. **How do you measure whether the developer portal is "successful"? What metrics do you watch?**
    <details><summary>Show answer</summary>
 
-   (1) **Adoption**: number of services scaffolded via the template vs the total number of new services (the rest came from `kubectl apply -f` or manual repos). Goal: >80% from the template. (2) **DORA**: deployment frequency, lead time, change-failure rate, MTTR. Did the portal make these better? (3) **Cognitive load survey**: developer survey rating "I can find what I need to operate my service." (4) **Time to first deploy** for a new engineer's first service — before vs after. (5) **Support ticket volume** asking "where do I find X" — a falling number = the portal is working. Adoption alone can be misleading (people use it because they have to); pair with cognitive-load metrics for the honest picture.
+   (1) **Adoption**: number of services scaffolded via the template vs the total number of new services (the rest came from `kubectl apply -f` or manual repos). Goal: >80% from the template. (2) **DORA**: deployment frequency, lead time, change-failure rate, MTTR. Did the portal make these better? (3) **Cognitive load survey**: developer survey rating "I can find what I need to operate my service." (4) **Time to first deploy** for a new engineer's first service: before vs after. (5) **Support ticket volume** asking "where do I find X": a falling number = the portal is working. Adoption alone can be misleading (people use it because they have to); pair with cognitive-load metrics for the honest picture.
 
    </details>
 
@@ -779,7 +779,7 @@ Checklist (the developer portal closed when all seven are yes):
   permission-policy-as-code model.
 - **Spotify Backstage Adoption Lessons**
   <https://backstage.spotify.com/blog>; the canonical case study.
-- **Rosso et al., *Production Kubernetes* ch.16 — Platform
+- **Rosso et al., *Production Kubernetes* ch.16, Platform
   Abstractions**; the IDP discipline this chapter ships.
-- **Skelton & Pais, *Team Topologies*** — the team-organisation
+- **Skelton & Pais, *Team Topologies***: the team-organisation
   framing behind "paved road" and the platform-as-product idea.

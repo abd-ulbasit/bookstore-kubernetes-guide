@@ -1,10 +1,10 @@
-# 13.07 — Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting
+# 13.07, Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting
 
 > Gateway API at the edge, Coraza WAF (ModSecurity-compatible OWASP CRS),
 > per-tenant rate limiting via Envoy's local rate limiter.
 
 **Estimated time:** ~45 min read · half-day hands-on
-**Prerequisites:** [Part 02 ch.05](../02-networking/05-gateway-api.md) — Gateway API at the north-south edge · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md) — Istio data plane behind the edge · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md) — tenant identity rate-limits key off
+**Prerequisites:** [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API at the north-south edge · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md): Istio data plane behind the edge · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenant identity rate-limits key off
 **You'll know after this:** • author an Istio `Gateway` + `HTTPRoute` set at the edge with TLS termination · • deploy Coraza WAF with the OWASP Core Rule Set and verify it blocks SQLi / XSS · • configure Envoy local rate limiter scoped per tenant via headers/JWT claims · • compare local vs global rate limiting and choose for a traffic profile · • plan staged rollout of WAF rules to avoid false-positives killing traffic
 
 <!-- tags: bookstore-v2, security, networking, istio, coraza, multi-tenancy -->
@@ -20,9 +20,9 @@ shape for the v1 lesson (Part 02 ch.04 Ingress; Part 09's end-to-end capstone
 wiring). It is the **wrong shape for real e-commerce** in three specific ways:
 
 1. **No WAF.** A vanilla Ingress passes whatever the attacker sends.
-   Common attacks — SQL injection (`?q=1' OR '1'='1`), XSS
+   Common attacks: SQL injection (`?q=1' OR '1'='1`), XSS
    (`?q=<script>alert(1)</script>`), command injection (`?id=$(rm -rf /)`),
-   path traversal (`/static/../../../etc/passwd`) — all reach the
+   path traversal (`/static/../../../etc/passwd`): all reach the
    application unfiltered. Real e-commerce platforms run a Web
    Application Firewall (WAF) at the edge.
 2. **No rate limiting.** A bot scraping the catalog at 10,000 req/s
@@ -41,7 +41,7 @@ than a self-hosted stack.
 
 The chapter ships:
 
-- **Gateway API** at the entry — the standardised replacement for
+- **Gateway API** at the entry: the standardised replacement for
   Ingress, GA since Gateway API v1.0 (October 2023); it ships as CRDs
   you install separately, not tied to a Kubernetes minor. Replaces the
   controller-specific Ingress annotations with a typed `Gateway` +
@@ -50,7 +50,7 @@ The chapter ships:
   Envoy WASM filter (an Istio `WasmPlugin`) on the gateway. Runs OWASP
   Core Rule Set v4 (sql-injection, xss, command-injection, path-traversal,
   file-upload, http-protocol-violation rules).
-- **Envoy local rate limiter** — in-process token-bucket per worker,
+- **Envoy local rate limiter**: in-process token-bucket per worker,
   keyed per-tenant on the verified JWT claim, which ch.13.04 copies to a
   header.
 
@@ -69,19 +69,19 @@ rate limit + bot), authenticate (Part 13.04). v2 wires all three at
 the Istio gateway; the request passes through five filters before
 the application sees it.**
 
-- **Gateway API at the edge — the v2 standard.** Three primitives:
-  - `GatewayClass` — which controller implements `Gateway` (Istio,
+- **Gateway API at the edge: the v2 standard.** Three primitives:
+  - `GatewayClass`: which controller implements `Gateway` (Istio,
     Envoy Gateway, Contour, Cilium). The platform v2 picks Istio
-    because the mesh + the edge are the same Envoy fleet — one set
+    because the mesh + the edge are the same Envoy fleet: one set
     of EnvoyFilters covers both layers.
-  - `Gateway` — a logical load-balancer. Carries listeners (port +
+  - `Gateway`: a logical load-balancer. Carries listeners (port +
     protocol + TLS), addresses, and `allowedRoutes`. One per
     cluster usually; per-tenant `Gateway`s are possible but operate
     at higher overhead. Istio provisions a Deployment and a Service
     named `<gateway>-<gatewayclass>` for each one, labelled
     `gateway.networking.k8s.io/gateway-name`; the policies here select
     pods by that label.
-  - `HTTPRoute` — how requests reaching the `Gateway` map to
+  - `HTTPRoute`: how requests reaching the `Gateway` map to
     backend Services. Matches by path, header, method; routes to
     one or more backends with optional weighted split.
   Gateway API is **the** replacement for Ingress: Ingress will
@@ -90,21 +90,21 @@ the application sees it.**
 - **WAF, Coraza + OWASP CRS as a WASM filter.** Coraza uses the same
   rule format as ModSecurity (`SecRule`) and is maintained upstream. The
   OWASP **Core Rule Set** is the canonical attack-pattern bundle:
-  - 920000-929999 — protocol enforcement.
-  - 930000-933999 — local file inclusion + path traversal.
-  - 941000-941999 — XSS.
-  - 942000-942999 — SQL injection.
-  - 943000-943999 — session fixation.
-  - 944000-944999 — Java-specific attacks.
+  - 920000-929999: protocol enforcement.
+  - 930000-933999: local file inclusion + path traversal.
+  - 941000-941999: XSS.
+  - 942000-942999: SQL injection.
+  - 943000-943999: session fixation.
+  - 944000-944999: Java-specific attacks.
   Each rule has an anomaly score; the request's total score is
   evaluated against a threshold (default: deny on anomaly >= 5).
-  Coraza runs as an Envoy WASM filter — INSIDE the gateway Envoy
+  Coraza runs as an Envoy WASM filter: INSIDE the gateway Envoy
   process, no extra Pods, no extra hop.
-- **Rate limiting — local in-Envoy, keyed per-tenant via the JWT
+- **Rate limiting: local in-Envoy, keyed per-tenant via the JWT
   claim.** Two flavours of rate-limiter Envoy supports:
-  - **Local** — each Envoy worker maintains its own token-bucket;
+  - **Local**: each Envoy worker maintains its own token-bucket;
     sum across N workers is approximate. Fast (no extra hop).
-  - **Global** — Envoy calls a separate rate-limit-service (RLS) via
+  - **Global**: Envoy calls a separate rate-limit-service (RLS) via
     gRPC; the RLS keeps a Redis-backed exact counter. Slower
     (extra hop per request).
   The platform v2 picks **local** because the per-tenant budget is
@@ -145,7 +145,7 @@ mode, watch the audit log, build a whitelist, flip to `On`.
 
 ## Diagrams
 
-### Diagram A — request flow through the edge (Mermaid)
+### Diagram A: request flow through the edge (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -169,7 +169,7 @@ flowchart LR
     l4 -.- note
 ```
 
-### Diagram B — WAF rules matrix (ASCII)
+### Diagram B: WAF rules matrix (ASCII)
 
 ```text
 ATTACK CLASS              SAMPLE PAYLOAD                 CRS RULE   COMMON FP
@@ -185,7 +185,7 @@ HTTP smuggling            Transfer-Encoding: chunked     921110     none — blo
 Bad user-agent            User-Agent: sqlmap             913100     none — block
 ```
 
-### Diagram C — local vs global rate-limit (ASCII)
+### Diagram C: local vs global rate-limit (ASCII)
 
 ```text
 DIMENSION              LOCAL RATE LIMITER           GLOBAL RATE LIMITER (RLS)
@@ -359,7 +359,7 @@ done | sort | uniq -c
 ```
 
 The 429 response carries `Retry-After: 10` and the `x-rate-limit:
-per-tenant` header — the client knows when to retry and the operator
+per-tenant` header: the client knows when to retry and the operator
 sees which budget the request hit.
 
 ### 7. Tune CRS: exclude one rule on one path
@@ -384,7 +384,7 @@ SecRule REQUEST_URI "@beginsWith /api/v1/" "id:1000001,phase:1,pass,nolog,ctl:ru
 
 ## How it works under the hood
 
-**Gateway API vs Ingress — the semantic differences.**
+**Gateway API vs Ingress: the semantic differences.**
 
 - **Roles.** Ingress collapsed everything into one resource; Gateway API
   splits **infra-team** concerns (the `Gateway` + listeners + TLS) from
@@ -418,8 +418,8 @@ digest of tag 0.5.0, and the tag stays in a comment.
 **Token-bucket vs leaky-bucket.** Envoy's local rate limiter is a
 **token bucket**: a bucket holds N tokens; each request consumes one;
 the bucket refills `tokens_per_fill` every `fill_interval`. When the
-bucket is empty, requests get 429 + `Retry-After`. The alternative —
-**leaky bucket** — accumulates incoming requests and drains them at a
+bucket is empty, requests get 429 + `Retry-After`. The alternative:
+**leaky bucket**: accumulates incoming requests and drains them at a
 fixed rate. Production picks token-bucket for the edge because the
 operator-visible cost ("X req / Y seconds / tenant") is familiar.
 
@@ -445,18 +445,18 @@ them. Real-time paths with a tight budget may need a smaller rule set.
 > "wait random(0, N)"). This chapter sends a fixed `10`, and it does
 > not build a global limiter that would smooth the curve.
 
-> **In production:** **WAF blocked but the attacker was legitimate**
-> — the highest-friction misconfiguration. A legitimate customer
+> **In production:** **WAF blocked but the attacker was legitimate**:
+> the highest-friction misconfiguration. A legitimate customer
 > types a book title with a quote; CRS 942100 fires; the request gets
 > 403; the customer's checkout breaks. Two defences: (a) the path-scoped
 > exclusion in step 7; (b) a **trust list** for known-good clients (large
 > customers' IP ranges, the platform team's own offices) that skips the
 > WAF. This chapter does not build the trust list.
 
-> **In production:** **Bot detection — punt to a vendor.** Self-hosted
+> **In production:** **Bot detection: punt to a vendor.** Self-hosted
 > bot detection is a deep rabbit hole (IP reputation, browser
 > fingerprinting, behavioural scoring, CAPTCHA challenges). Real
-> platforms buy this from a vendor — Cloudflare Bot Management,
+> platforms buy this from a vendor: Cloudflare Bot Management,
 > Akamai Bot Manager, hCaptcha Enterprise. The integration is
 > usually "the vendor sets a cookie; the WAF checks the cookie". This
 > chapter builds none of it.
@@ -466,7 +466,7 @@ them. Real-time paths with a tight budget may need a smaller rule set.
 > origin's WAF. The CDN catches the volumetric attacks (DDoS,
 > obvious scrapers); your origin's WAF catches the targeted ones
 > (SQL-injection on a specific endpoint). They should overlap on
-> the OWASP CRS rules to give defence in depth — the CDN's CRS may
+> the OWASP CRS rules to give defence in depth; the CDN's CRS may
 > be a different version than yours, and *that* is the value of
 > running both.
 
@@ -574,7 +574,7 @@ Checklist (edge wired correctly when all six are yes):
 1. **Why is the WAF at the edge gateway and not in each app?**
    <details><summary>Show answer</summary>
 
-   (1) **Single point of policy** — one CRS ruleset protects all services; otherwise every team reimplements input validation differently. (2) **No code change** — security can deploy a rule without an app release. (3) **Performance** — Envoy's WASM filter at the edge runs once per request; in-app middleware runs N times across services. (4) **Audit** — one WAF log to ship to Loki, not N. (5) **Defense-in-depth** — apps still validate inputs, but the WAF catches mass-exploit patterns (SQLi, XSS, command injection) before they reach the app. The trade is the false-positive risk: a WAF rule blocks a legitimate request from one customer, and now you're paging at 2am.
+   (1) **Single point of policy**: one CRS ruleset protects all services; otherwise every team reimplements input validation differently. (2) **No code change**: security can deploy a rule without an app release. (3) **Performance**: Envoy's WASM filter at the edge runs once per request; in-app middleware runs N times across services. (4) **Audit**: one WAF log to ship to Loki, not N. (5) **Defense-in-depth**: apps still validate inputs, but the WAF catches mass-exploit patterns (SQLi, XSS, command injection) before they reach the app. The trade is the false-positive risk: a WAF rule blocks a legitimate request from one customer, and now you're paging at 2am.
 
    </details>
 
@@ -585,7 +585,7 @@ Checklist (edge wired correctly when all six are yes):
 
    </details>
 
-3. **Compare local rate limiting (per-Envoy) vs global rate limiting (shared service) — when do you choose each?**
+3. **Compare local rate limiting (per-Envoy) vs global rate limiting (shared service): when do you choose each?**
    <details><summary>Show answer</summary>
 
    **Local** (Envoy's `local_ratelimit`): each replica counts independently. If you have 10 storefront pods and a 100 req/s/tenant limit, each pod allows 100, total 1000. Simple, no coordination, no latency added. Good when (a) load is roughly balanced across pods, (b) you accept ~10x the limit at peak, (c) you don't have a shared store. **Global** (`global_ratelimit` + Redis or Envoy's RLS): all pods share a counter, hard 100 req/s/tenant total. Adds one network hop per request for the lookup, requires Redis, scales differently. Choose global for hard contractual limits ("tenant X gets exactly 1000 req/min"), local for noisy-neighbor protection where approximations are fine.
@@ -602,7 +602,7 @@ Checklist (edge wired correctly when all six are yes):
 5. **Hands-on: send a SQL injection (`?id=1' OR '1'='1`) and a normal request through the gateway. Check the WAF audit log in Loki. What fields prove the block was correct?**
    <details><summary>What you should see</summary>
 
-   The audit log entry shows `rule_id`, `severity`, `category` (e.g. `942100` SQL Injection), the `matched_data` (the offending substring), the `request_uri`, the `tenant` header. The 403 response includes a request ID that ties back to the log line. The normal request is logged at info level with `rule_id: 0` (no match). The fields together prove (a) which rule fired, (b) what input triggered it, (c) which tenant/request. This is what you give the customer when they complain about a false positive — "rule X fired on input Y because Z." Without rich audit logs, every WAF complaint becomes a black box.
+   The audit log entry shows `rule_id`, `severity`, `category` (e.g. `942100` SQL Injection), the `matched_data` (the offending substring), the `request_uri`, the `tenant` header. The 403 response includes a request ID that ties back to the log line. The normal request is logged at info level with `rule_id: 0` (no match). The fields together prove (a) which rule fired, (b) what input triggered it, (c) which tenant/request. This is what you give the customer when they complain about a false positive: "rule X fired on input Y because Z." Without rich audit logs, every WAF complaint becomes a black box.
 
    </details>
 
@@ -625,5 +625,5 @@ Checklist (edge wired correctly when all six are yes):
   <https://istio.io/latest/docs/reference/config/security/request_authentication/>;
   `outputClaimToHeaders`, which step 4's tenant header depends on.
 - **cert-manager CA issuer** <https://cert-manager.io/docs/configuration/ca/>.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Stateless Service*
-  (ch.5)** — the request-response shape WAF + rate-limit specialise.
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Stateless Service*
+  (ch.5)**: the request-response shape WAF + rate-limit specialise.

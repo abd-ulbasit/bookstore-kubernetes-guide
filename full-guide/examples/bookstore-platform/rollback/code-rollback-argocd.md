@@ -1,9 +1,9 @@
-# Runbook — code rollback via Argo CD (CODE layer)
+# Runbook: code rollback via Argo CD (CODE layer)
 
 > When to reach for this: an **Argo CD Application** synced a bad
 > manifest revision (a new container image digest, a Helm `values.yaml`
 > bump, a Kustomize image-tag patch) and the running workload is
-> regressing — error rate, latency, OOMKills, crashloops. The fastest
+> regressing: error rate, latency, OOMKills, crashloops. The fastest
 > safe action is "sync the Application back to a previous revision".
 > Time to mitigate: **30 seconds - 2 minutes** for the rollback to
 > propagate; total wall-clock with verification: **5-10 minutes**.
@@ -13,7 +13,7 @@
 Confirm **all three** before clicking rollback:
 
 1. **The change was code, not schema.** Run the `migration-rollback-
-   check.sh` script (Step 0) — if a Postgres migration shipped with
+   check.sh` script (Step 0): if a Postgres migration shipped with
    the bad release, code rollback alone is insufficient; see
    `data-rollback-postgres-pitr.md` first.
 2. **You know the last-known-good revision.** `argocd app history`
@@ -28,10 +28,10 @@ Confirm **all three** before clicking rollback:
   `BookstoreOrders5xxRate`, OR a manual decision after a deploy from
   CI's `Deploy succeeded; metrics regressed` Slack message.
 - The Argo CD UI shows the Application as `Synced` + `Healthy` on a
-  revision that landed in the last 30 minutes — strong signal the
+  revision that landed in the last 30 minutes: strong signal the
   deploy itself caused the regression.
 
-## Step 0 — Schema-compatibility check (< 60s)
+## Step 0: Schema-compatibility check (< 60s)
 
 Before rolling code back, confirm the bad release did NOT ship a
 forward-only DB migration. If the binary you're rolling back to cannot
@@ -56,7 +56,7 @@ git -C ./bookstore-platform-config diff "$LAST_GOOD..$CURRENT" -- \
 #   Open data-rollback-postgres-pitr.md.
 ```
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 Confirm the Application is what you think it is.
 
@@ -79,9 +79,9 @@ argocd app history bookstore-catalog-us-east --limit 5
 ```
 
 If history ID 42 landed within the last 30 minutes and the alert fired
-**after** that timestamp — strong evidence the deploy caused it.
+**after** that timestamp: strong evidence the deploy caused it.
 
-## Step 2 — Diagnose (< 2 min)
+## Step 2: Diagnose (< 2 min)
 
 ```sh
 # What changed in the bad revision?
@@ -95,11 +95,11 @@ kubectl -n bookstore-platform-acme-books get deploy catalog \
 ```
 
 If the bad revision **only** changed app config (a feature flag, a env
-var) — consider the feature-flag kill switch FIRST (see
+var). Consider the feature-flag kill switch FIRST (see
 `../feature-flags/README.md`). Flag flip is **faster** than rollback
 (<60s vs ~2 min) and lower blast radius.
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 ### 3a. Disable auto-sync (so the rollback sticks)
 
@@ -156,7 +156,7 @@ argocd app set bookstore-catalog-us-east --sync-policy automated
 # reconciliation loop.
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 - **P1:** Slack `#bookstore-platform-status` within 1 hour:
   > Catalog regression detected after deploy d8f3c2a in us-east;
@@ -164,7 +164,7 @@ argocd app set bookstore-catalog-us-east --sync-policy automated
   > investigating root cause.
 - **P0:** above + tenant contact + status-page entry.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 Open `../runbooks/postmortem-template.md`. Within 48h for P0 / P1.
 Mandatory action items for any rollback:
@@ -194,13 +194,13 @@ Mandatory action items for any rollback:
 
 ## Related runbooks
 
-- [`code-rollback-rollouts.md`](code-rollback-rollouts.md) — if the
+- [`code-rollback-rollouts.md`](code-rollback-rollouts.md): if the
   app is an Argo Rollout (most Bookstore Platform services).
-- [`code-rollback-helm.md`](code-rollback-helm.md) — if the bad change
+- [`code-rollback-helm.md`](code-rollback-helm.md): if the bad change
   was inside a raw Helm release outside Argo CD.
-- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md) —
+- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md):
   if Step 0 reveals an incompatible schema change.
-- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md) —
+- [`config-rollback-argocd-app.md`](config-rollback-argocd-app.md):
   if the bad change was config-only (a values.yaml edit, not an
   image bump). Same tool, different "is rollback needed?" question.
 

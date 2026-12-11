@@ -1,4 +1,4 @@
-# 08 — Deployment strategies
+# 08: Deployment strategies
 
 > How you move from version N to N+1 with controlled risk: recreate, rolling,
 > blue-green and canary. A rollout is also a security event: it decides which

@@ -1,4 +1,4 @@
-# 03 — Supply chain security
+# 03: Supply chain security
 
 > Supply-chain security as a lab on the catalog image. Scan an image and its
 > SBOM, watch two scanners disagree about the same SBOM, suppress one finding
@@ -801,9 +801,9 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.15 — "Software Supply Chain"** —
+- **Rosso et al., _Production Kubernetes_, ch.15, "Software Supply Chain"**:
   building, scanning, signing, and admitting images as a production pipeline.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.30 — _Image Builder_** — image
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.30, _Image Builder_**: image
   construction and provenance as a pattern; minimal-base rationale.
 - Official / project docs:
   <https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy>,

@@ -1,14 +1,14 @@
-# Bookstore — Kustomize base + overlays + components
+# Bookstore: Kustomize base + overlays + components
 
 This tree packages the **same cumulative Bookstore** (Parts 00–06) that
 [`../raw-manifests/`](../raw-manifests/) and [`../helm/bookstore/`](../helm/bookstore/)
-deploy — as a Kustomize **base** plus **dev / staging / prod overlays** and
+deploy, as a Kustomize **base** plus **dev / staging / prod overlays** and
 opt-in **components** for the CRD-backed / variant extras. The full teaching
 walkthrough is [`07-delivery/02-packaging-kustomize.md`](../../../07-delivery/02-packaging-kustomize.md).
 
-> Kustomize is built into `kubectl` — `kubectl kustomize <DIR>` renders,
+> Kustomize is built into `kubectl`; `kubectl kustomize <DIR>` renders,
 > `kubectl apply -k <DIR>` renders **and** applies. A standalone `kustomize`
-> binary also works (`kustomize build <DIR>`); mind version skew — the
+> binary also works (`kustomize build <DIR>`); mind version skew: the
 > embedded Kustomize lags the standalone release. All commands below are run
 > from the **guide repo root** (`full-guide/`).
 
@@ -52,7 +52,7 @@ kubectl get pods -n bookstore -w
 
 `kubectl apply -k overlays/<ENV>` creates the `bookstore` namespace
 (PSA-`restricted`-labelled), every object, and the db-migrate Job. There is
-**no separate apply-order chain** — Kustomize emits one ordered stream
+**no separate apply-order chain**: Kustomize emits one ordered stream
 (namespace and cluster-scoped first). After any `kind delete && kind create`
 you must re-`kind load` the four images and re-run `kubectl apply -k`.
 
@@ -65,26 +65,26 @@ Kustomize's default **load restrictor** (`RootOnly`) refuses any `resources:`
 path outside the kustomization root, and `kubectl apply -k` does **not**
 expose `--load-restrictor`. Vendoring keeps the tree self-contained, makes
 `kubectl apply -k` work with zero special flags, and keeps it consumable by
-Argo CD / Flux (which also default to the restricted loader). The trade-off —
-two copies that could drift — is mitigated by the chapter's equivalence check
+Argo CD / Flux (which also default to the restricted loader). The trade-off (two
+copies that could drift) is mitigated by the chapter's equivalence check
 (rendered base ≡ the Helm default 49-object set, `DB_DSN` byte-identical).
 
 **Namespace stays `bookstore` across all envs.** `DB_DSN` /
 the postgres headless-Service DNS / the NetworkPolicy
 `namespaceSelectors` all hardcode `bookstore`. Renaming the namespace per env
 would silently break those cross-resource references unless every one were
-rewritten coherently — a much larger, error-prone change for no real benefit
+rewritten coherently: a much larger, error-prone change for no real benefit
 in this guide. Environments are separated by overlay (and, in a real cluster,
 by separate clusters or by RBAC), not by namespace string. The `namespace:`
 transformer in `base/` does **not** stamp a namespace onto the cluster-scoped
-PriorityClasses (verified) — they render namespace-free, as required.
+PriorityClasses (verified): they render namespace-free, as required.
 
 **`labels:` transformer, never `commonLabels`.** Additive metadata labels
 (`app.kubernetes.io/managed-by: kustomize` in base,
 `app.kubernetes.io/environment: <ENV>` per overlay) use the modern `labels:`
 transformer with **`includeSelectors: false`** (and `includeTemplates:
 false`). `commonLabels` injects labels into `spec.selector.matchLabels` and
-Service selectors, which are **immutable** on Deployment/StatefulSet — an
+Service selectors, which are **immutable** on Deployment/StatefulSet: an
 overlay adding a label that way makes the first `kubectl apply` of an upgrade
 **fail** with "field is immutable". With `includeSelectors:false` the
 rendered `.spec.selector` is **byte-identical in base and every overlay**
@@ -93,7 +93,7 @@ rendered `.spec.selector` is **byte-identical in base and every overlay**
 **Static demo Secret (no `secretGenerator`).** `16-db-credentials.yaml` is
 kept as a static manifest so its **demo-only / base64-≠-encryption** warning
 travels verbatim and the catalog/orders `DB_DSN` stays byte-identical. The
-**prod** overlay `$patch: delete`s it entirely — in production a Secret of the
+**prod** overlay `$patch: delete`s it entirely; in production a Secret of the
 same name is supplied out of band by **External Secrets Operator / Sealed
 Secrets / Vault** (the `secretKeyRef` references resolve it at runtime; the
 env-built DSN is unchanged). It needs six keys: the three `POSTGRES_` keys and
@@ -105,7 +105,7 @@ chapter.
 ## Components and their CRD prerequisites
 
 Each component is `kind: Component`. Enable it by adding to an overlay's
-`components:` list — exactly the analog of a Helm value toggle. Base stays
+`components:` list, exactly the analog of a Helm value toggle. Base stays
 vanilla-cluster-clean (zero `no matches for kind` on a plain cluster).
 
 | Component | Adds / changes | Prerequisite (install first) |
@@ -120,15 +120,15 @@ vanilla-cluster-clean (zero `no matches for kind` on a plain cluster).
 
 Enabling a CRD-backed component before its CRD is installed produces, on a
 client dry-run, the **expected** `no matches for kind …` for that component's
-objects only — every built-in object still validates. This is the identical
+objects only; every built-in object still validates. This is the identical
 intrinsic behaviour of the raw manifests (`80-`/`83-`/…) and the Helm toggles.
 Install the operator with **Helm / the official stable manifest** (never a
-`releases/latest/download/<PINNED-FILE>.yaml` URL — it 404s when a new release
+`releases/latest/download/<PINNED-FILE>.yaml` URL: it 404s when a new release
 ships), then the same component applies cleanly.
 
 Example overlay enabling components (note `gateway` swaps the Ingress; the
 `canary` component removes the base catalog Deployment **and its HPA** itself,
-so an overlay enabling `canary` must NOT also `$patch: delete` the HPA — two
+so an overlay enabling `canary` must NOT also `$patch: delete` the HPA: two
 patches deleting the same resource id is a kustomize error):
 
 ```yaml

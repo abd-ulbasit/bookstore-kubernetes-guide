@@ -9,7 +9,7 @@ apiserver-level `examples/bookstore/cluster/` files. Every restricted
 catalog/orders `DB_DSN`, and the namespace Pod Security Admission `restricted`
 labels are preserved exactly (see `templates/_helpers.tpl`).
 
-This chart is taught in [Part 07 ch.01 — Packaging with
+This chart is taught in [Part 07 ch.01: Packaging with
 Helm](../../../../07-delivery/01-packaging-helm.md).
 
 ## TL;DR
@@ -62,25 +62,25 @@ the toggles and image blocks. Highlights:
 | `priorityClasses.create` | `true` | The 3 cluster-scoped PriorityClasses (annotated `helm.sh/resource-policy: keep`) |
 | `migrationJob.enabled` | `true` | DB migrate Job as a **post-install/post-upgrade hook** (after the StatefulSet) |
 | `cleanupCronJob.enabled` | `true` | Nightly cleanup CronJob (a normal release object) |
-| `ingress.enabled` | `true` | Ingress edge (built-in API) — **XOR** `gateway` |
+| `ingress.enabled` | `true` | Ingress edge (built-in API): **XOR** `gateway` |
 | `ingress.traefikRewrite.enabled` | `false` | Traefik Middleware that strips `/api` (CRD) plus the annotation that attaches it; the services serve `/books` and `/orders` |
-| `gateway.enabled` | `false` | Gateway API edge (CRD) — **XOR** `ingress` |
+| `gateway.enabled` | `false` | Gateway API edge (CRD): **XOR** `ingress` |
 | `networkPolicy.enabled` | `true` | All 10 NetworkPolicies (enforcement needs a policy CNI) |
 | `hpa.enabled` | `true` | catalog HPA (built-in `autoscaling/v2`) |
 | `pdb.enabled` | `true` | catalog/storefront/orders PDBs (built-in `policy/v1`) |
-| `canary.enabled` | `false` | Manual canary variant — **XOR** `catalog` |
+| `canary.enabled` | `false` | Manual canary variant: **XOR** `catalog` |
 | `serviceMonitor.enabled` | `false` | CRD (Prometheus Operator) |
 | `prometheusRule.enabled` | `false` | CRD (Prometheus Operator) |
 | `keda.enabled` | `false` | CRDs (KEDA); needs `keda.connectionSecretName` |
 | `keda.connectionSecretName` | `""` | Name of an existing Secret (key `host`, the AMQP URL) that you create; the chart renders none, and the render fails if `keda.enabled` is set without it |
-| `kyverno.enabled` | `false` | CRD (Kyverno) — Audit-only policy |
+| `kyverno.enabled` | `false` | CRD (Kyverno): Audit-only policy |
 | `snapshot.enabled` | `false` | CRDs (external-snapshotter) + snapshot-capable CSI |
 
 ### Mutually exclusive toggles (the chart fails the render if violated)
 
-- `ingress.enabled` **XOR** `gateway.enabled` — both would bind the same
+- `ingress.enabled` **XOR** `gateway.enabled`: both would bind the same
   hostname/paths via two data planes (`50-ingress.yaml` vs `51-gateway.yaml`).
-- `catalog.enabled` **XOR** `canary.enabled` — both define `app: catalog` Pods
+- `catalog.enabled` **XOR** `canary.enabled`: both define `app: catalog` Pods
   and a `catalog` Service (`30-catalog-canary.yaml` lineage).
 
 ## CRD-backed toggles and their operator prerequisites

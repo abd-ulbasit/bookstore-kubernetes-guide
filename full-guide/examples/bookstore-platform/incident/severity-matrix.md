@@ -1,4 +1,4 @@
-# Incident severity matrix — Bookstore Platform v2
+# Incident severity matrix: Bookstore Platform v2
 
 > The contract between the platform team, the on-call rotation, and the
 > business. Every alert that fires has a severity. Every severity has a
@@ -12,7 +12,7 @@ and the postmortem template's `Severity` field.
 
 ## Severity ladder
 
-(War room = synchronous video bridge — Zoom/Meet/Slack huddle — opened for P0 incidents.)
+(War room = synchronous video bridge, Zoom/Meet/Slack huddle, opened for P0 incidents.)
 
 | Sev | Customer impact                                            | Page? | Customer comm    | War room | Postmortem  | Examples |
 |-----|------------------------------------------------------------|-------|------------------|----------|-------------|----------|
@@ -35,7 +35,7 @@ non-negotiable.
 | P2  | 1 business day | next business day                   | n/a                  | On-call primary |
 | P3  | next sprint planning | next sprint                   | n/a                  | Team owner |
 
-The clock starts when PagerDuty pages. **Acknowledge** is the PD ack button —
+The clock starts when PagerDuty pages. **Acknowledge** is the PD ack button:
 not a Slack message; not a "saw it on my phone"; the literal API ack that
 stops the escalation timer. **Mitigate** is when the customer-visible
 impact is over; the root-cause fix can wait. **Postmortem published** means
@@ -59,21 +59,21 @@ means.
 
 Every P0 and P1 incident has a customer-communication artifact:
 
-- **Status page** at `status.bookstore-platform.example.com` — public,
+- **Status page** at `status.bookstore-platform.example.com`, public,
   Statuspage / Statusgator / Cachet / Atlassian Statuspage style. Updated
   by the Incident Commander (P0) or on-call primary (P1).
-- **Email to affected tenants** — for P0 only; the IC drafts; legal +
+- **Email to affected tenants**: for P0 only; the IC drafts; legal +
   customer-success sign off; sent within 1 hour of the all-clear.
-- **Postmortem published** — the public-facing version of the postmortem
+- **Postmortem published**: the public-facing version of the postmortem
   (sanitized of internal vendor names + dollar figures) goes on the status
   page within 7 business days of the incident.
 
 The two customer-comm anti-patterns we explicitly forbid:
 
-1. **The "silent fix"** — the team rolls back, customer impact ends, and no
+1. **The "silent fix"**: the team rolls back, customer impact ends, and no
    status-page entry is ever created. **Forbidden.** Every P0/P1 must have
    a public-facing artifact; the audit trail is non-negotiable.
-2. **The "all clear too soon"** — a status-page entry that goes to "resolved"
+2. **The "all clear too soon"**: a status-page entry that goes to "resolved"
    while customers are still seeing residual errors. The rule: status-page
    "resolved" requires a 15-minute clean-window of green metrics + customer
    verification (a tenant on Slack confirming).
@@ -81,7 +81,7 @@ The two customer-comm anti-patterns we explicitly forbid:
 ## Postmortem requirements (the 5-business-day rule)
 
 The biggest postmortem anti-pattern is the "we'll write it next week"
-trap — next week never comes; the incident's details fade; the postmortem
+trap: next week never comes; the incident's details fade; the postmortem
 either never appears or appears two months later with half the timeline
 guessed from Slack search.
 
@@ -89,7 +89,7 @@ The rule: **published in `#bookstore-platform-postmortems` within 5
 business days of the all-clear, no exceptions.** Concretely:
 
 - Day 0 (incident day): the on-call drafts the timeline DURING the
-  incident — every command run, every observation, with UTC timestamps.
+  incident: every command run, every observation, with UTC timestamps.
 - Day 1: draft Summary + Impact + Timeline; circulate to the IC and the
   on-call secondary.
 - Day 2-3: root cause + contributing factors + action items.
@@ -102,7 +102,7 @@ strict because postmortems that miss the window almost never get
 published. (We measured: at the 7-day mark, the publish rate dropped to
 40 %; at the 14-day mark, 12 %. 5 days is the inflection point.)
 
-> **48h vs. 5-day:** Part 13 ch.12 sets a 48-hour deadline — that is the
+> **48h vs. 5-day:** Part 13 ch.12 sets a 48-hour deadline: that is the
 > **draft-by** target (timeline + summary written while details are fresh).
 > This section's 5-business-day deadline is the **publish-by** target
 > (action items filed, owners assigned, platform lead signed off).
@@ -117,7 +117,7 @@ information arrives. The rules:
 - **Escalation** (P1 -> P0): any responder can escalate; the page goes to
   the P0 escalation policy; war room opens; status-page entry upgraded.
   The on-call records the escalation in the timeline with the trigger
-  (e.g. "16:42 UTC — we discovered the issue affects all tenants, not just
+  (e.g. "16:42 UTC: we discovered the issue affects all tenants, not just
   acme-books; escalated to P0").
 - **De-escalation** (P0 -> P1): requires the IC's explicit decision +
   agreement from the on-call primary. Recorded in the timeline. The
@@ -125,7 +125,7 @@ information arrives. The rules:
   severity drops (the tenants who saw a status-page P0 banner need closure
   on that banner, not silent demotion).
 
-## Triggering events — which alert maps to which severity
+## Triggering events: which alert maps to which severity
 
 The Alertmanager labels (in `incident/pagerduty-integration.yaml`) carry
 the severity. The mapping from alert name to severity is reviewed
@@ -147,7 +147,7 @@ quarterly during alert-hygiene review.
 | `BookstoreBackupRetentionDriftFromPolicy`     | P3          | Velero retention mismatched with policy |
 
 The full mapping lives in
-[`../runbooks/`](../runbooks/) — each runbook header carries the alert
+[`../runbooks/`](../runbooks/): each runbook header carries the alert
 name + severity + the rationale.
 
 ## On-call burnout protection
@@ -166,10 +166,10 @@ This metric ties to the on-call review cadence in chapter 15.11.
 
 ## Review cadence
 
-- **Quarterly alert-hygiene review** — every alert reviewed; noisy ones
+- **Quarterly alert-hygiene review**: every alert reviewed; noisy ones
   deleted; severities adjusted; thresholds re-tuned against actual page
   volume.
-- **Annual severity-matrix review** — does the matrix still match the
+- **Annual severity-matrix review**: does the matrix still match the
   business? (After a major product release, the P0/P1 boundary often
   needs revising.)
 

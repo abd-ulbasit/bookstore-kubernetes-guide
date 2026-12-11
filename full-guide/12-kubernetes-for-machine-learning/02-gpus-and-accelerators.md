@@ -1,19 +1,19 @@
-# 02 — GPUs and accelerators
+# 02: GPUs and accelerators
 
 > The **device-plugin** model (kubelet ↔ device-plugin gRPC, the
 > `nvidia.com/gpu` extended resource, why GPUs are countable,
 > non-overcommittable resources unlike CPU/memory); the **NVIDIA GPU Operator**
 > (driver, container toolkit, device plugin, DCGM exporter, node feature
-> discovery — what each component does) installed via **pinned Helm** into its
+> discovery: what each component does) installed via **pinned Helm** into its
 > own namespace; requesting a GPU in a Pod (`limits: nvidia.com/gpu: 1`, why
 > `limits == requests` for devices); GPU node pools + the
 > `nvidia.com/gpu:NoSchedule` taint + tolerations + nodeAffinity so only GPU
-> work lands on costly GPU nodes; **sharing** a GPU — time-slicing vs MPS vs
+> work lands on costly GPU nodes; **sharing** a GPU: time-slicing vs MPS vs
 > **MIG** (tradeoffs, when which); GPU **observability** (DCGM → Prometheus,
 > ties [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md))
 > and utilisation as the cost lever
 > ([Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md)); and the
-> PSA-`restricted` GPU-pod footgun (CUDA images default to root) — applied with
+> PSA-`restricted` GPU-pod footgun (CUDA images default to root); applied with
 > the **honest GPU reality** (a real GPU node is required; exact commands +
 > representative labelled output, never faked) plus a CPU-only fallback note,
 > the one privileged namespace the GPU stack needs (a registered exception),
@@ -21,7 +21,7 @@
 > [`examples/bookstore/ml/gpu/`](../examples/bookstore/ml/gpu/).
 
 **Estimated time:** ~45 min read · ~90 min hands-on
-**Prerequisites:** [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md) — CPU/memory resources GPUs structurally differ from · [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md) — taints/tolerations that gate GPU node pools · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md) — Prometheus pipeline DCGM exporter feeds
+**Prerequisites:** [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md): CPU/memory resources GPUs structurally differ from · [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md): taints/tolerations that gate GPU node pools · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): Prometheus pipeline DCGM exporter feeds
 **You'll know after this:** • explain the device-plugin model and why GPUs are non-overcommittable · • install the NVIDIA GPU Operator and verify driver + DCGM + device plugin · • request a GPU in a Pod and gate scheduling via taints + nodeAffinity · • compare time-slicing vs MPS vs MIG for GPU sharing · • avoid the PSA-restricted CUDA-image root-user footgun · • say which GPU components need host access, and why they get the one exception
 
 <!-- tags: ml, gpu, mig, scheduling, observability, cost -->
@@ -36,7 +36,7 @@ those assumptions.** A physical GPU is not time-sliced by the kernel the way
 CPU is; you cannot give a Pod "0.3 of a GPU" by default; you cannot overcommit
 it; and a node either *has* the NVIDIA driver + runtime wired up or the GPU is
 invisible to Kubernetes entirely. On top of that, GPU nodes are the most
-expensive thing in the cluster and are frequently supply-constrained — so
+expensive thing in the cluster and are frequently supply-constrained; so
 *which* Pods are even allowed onto them, and how busy they are kept, is a
 first-order cost decision, not a tuning detail.
 
@@ -49,7 +49,7 @@ workloads *off* costly GPU nodes (the [Part 04 ch.02](../04-scheduling/02-affini
 taint/toleration/affinity recipe, now load-bearing), the three ways to *share*
 one GPU (time-slicing / MPS / MIG), and how to *see* GPU utilisation (DCGM →
 Prometheus, the [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)
-pipeline). And it is **honest**: real GPU steps need a real GPU node — the
+pipeline). And it is **honest**: real GPU steps need a real GPU node: the
 Bookstore recommendations model is deliberately tiny and CPU-only (chapters
 [03](03-batch-and-gang-scheduling.md) and [04](04-distributed-training.md)),
 so GPU here is the *"now scale it up"* path with exact commands and
@@ -57,7 +57,7 @@ representative, clearly-labelled output, never invented `nvidia-smi` numbers.
 
 ## Mental model
 
-**A GPU is an *extended resource* a per-node agent advertises — countable,
+**A GPU is an *extended resource* a per-node agent advertises: countable,
 indivisible by default, request==limit, and gated onto a tainted node pool.**
 
 - **Device plugin = "this node has N of resource X".** The kubelet does not
@@ -67,14 +67,14 @@ indivisible by default, request==limit, and gated onto a tainted node pool.**
   scheduler then treats `nvidia.com/gpu` like any **extended resource**: a Pod
   that requests it only fits a node with enough *uncommitted* count. This is
   the same extended-resource machinery the guide mentioned for scheduling
-  ([Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md)) — GPUs are its
+  ([Part 04 ch.01](../04-scheduling/01-scheduler-and-nodes.md)): GPUs are its
   most important real use.
 - **You don't request a GPU; you *limit* one.** For devices you set
   `resources.limits["nvidia.com/gpu"]: 1`. Kubernetes auto-copies it to
-  `requests` and **requires `limits == requests` for extended resources** —
+  `requests` and **requires `limits == requests` for extended resources**;
   there is no fractional or burstable GPU at the core API level. A whole device
   is assigned to the container for its lifetime. (Sharing one GPU across Pods
-  is possible but *opt-in* via time-slicing / MPS / MIG — below — never the
+  is possible but *opt-in* via time-slicing / MPS / MIG (below), never the
   default.)
 - **GPU nodes are a fenced, expensive pool.** A GPU node should run *only* GPU
   work, or you waste money parking a stateless web Pod on a $$$ accelerator
@@ -91,7 +91,7 @@ indivisible by default, request==limit, and gated onto a tainted node pool.**
   container toolkit + device plugin + DCGM metrics exporter + node feature
   discovery is a lot of node plumbing. The **NVIDIA GPU Operator** is a single
   operator (one `ClusterPolicy` CR) that deploys and lifecycles all of it via a
-  pinned Helm chart in its own namespace — the [Operator](#further-reading)
+  pinned Helm chart in its own namespace: the [Operator](#further-reading)
   pattern applied to "make GPUs work". That namespace is the one privileged
   namespace in Part 12, because the stack needs host access (below).
 
@@ -509,7 +509,7 @@ kubectl delete -f examples/bookstore/ml/gpu/recommender-train-gpu.yaml
 You rarely give every small job a whole GPU. **Sharing is opt-in config** on
 the device plugin / GPU Operator:
 
-- **Time-slicing** — a device-plugin config tells the plugin to advertise one
+- **Time-slicing**: a device-plugin config tells the plugin to advertise one
   physical GPU as N `nvidia.com/gpu` "replicas"; the driver round-robins. The
   replicas have **no memory or fault isolation** between them. The
   [GPU Operator's sharing page](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-sharing.html)
@@ -533,7 +533,7 @@ the device plugin / GPU Operator:
 Exclusive GPUs stay the default. Sharing is a deliberate choice, and the
 threat table's second-tenant row is the reason.
 
-Utilisation is the **cost lever** (idle GPUs burn money — [ch.01](01-why-ml-on-kubernetes.md)
+Utilisation is the **cost lever** (idle GPUs burn money: [ch.01](01-why-ml-on-kubernetes.md)
 and [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md)). The
 GPU Operator's **DCGM exporter** publishes Prometheus metrics; scrape them with
 the exact [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)
@@ -563,7 +563,7 @@ kubectl get svc -n gpu-operator -l app=nvidia-dcgm-exporter
   mounts, and any extra mounts to inject so the container can use that specific
   GPU. The kubelet enforces the count; the *scheduler* only does fit math on
   the advertised integer. This is why a node with no plugin (or a broken
-  driver) shows `nvidia.com/gpu: <none>` and GPU Pods stay `Pending` — exactly
+  driver) shows `nvidia.com/gpu: <none>` and GPU Pods stay `Pending`: exactly
   the failure mode shown honestly in the hands-on.
 - **Why `limits == requests` and no overcommit.** Extended resources have no
   notion of compressibility or burst. For an extended resource the API server
@@ -574,7 +574,7 @@ kubectl get svc -n gpu-operator -l app=nvidia-dcgm-exporter
   Pod's GPU "QoS" is effectively always Guaranteed for that resource, and
   *Predictable Demands* ([Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md))
   is not advice here, it is the only mode. **Sharing** (slicing/MPS/MIG) does
-  not change this at the core API — it changes *what one advertised unit means*
+  not change this at the core API; it changes *what one advertised unit means*
   (a slice, an MPS context, a MIG instance) at the device-plugin layer.
 - **What the GPU Operator actually reconciles.** It owns one cluster-scoped
   **`ClusterPolicy`** CR that describes the desired stack. Its controllers label
@@ -604,7 +604,7 @@ kubectl get svc -n gpu-operator -l app=nvidia-dcgm-exporter
   *same* metrics pipeline you built in
   [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md). The
   only ML-specific insight is *what to alert on*: a GPU that is **allocated but
-  near-0% utilised** is the cost smell — it is the GPU equivalent of an
+  near-0% utilised** is the cost smell: it is the GPU equivalent of an
   over-provisioned request, and the lever for the
   [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) /
   [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md)
@@ -725,7 +725,7 @@ Checklist:
 2. **Your GPU node has 8 GPUs but only 4 Pods schedule on it, leaving 4 GPUs idle. DCGM shows 0% utilization on those 4. What's the diagnosis order?**
    <details><summary>Show answer</summary>
 
-   (1) `kubectl describe node` — does the node advertise 8 `nvidia.com/gpu`? If less, the device plugin DaemonSet may be unhealthy on that node — check its logs. (2) Are 4 Pods *actually* requesting GPUs? If the workload requests `nvidia.com/gpu: 2` per Pod, 4 Pods consume 8 GPUs — fully utilized at the device level even though usage is 0%. (3) Pending Pods that *want* GPUs but didn't schedule — `kubectl get pods --field-selector=status.phase=Pending` then `describe` to see if taints/tolerations/affinity blocked them. (4) Is MIG enabled? Then the device count is 7×1g.5gb or similar, not 8 GPUs — the resource name is `nvidia.com/mig-1g.5gb`, not `nvidia.com/gpu`.
+   (1) `kubectl describe node`: does the node advertise 8 `nvidia.com/gpu`? If less, the device plugin DaemonSet may be unhealthy on that node: check its logs. (2) Are 4 Pods *actually* requesting GPUs? If the workload requests `nvidia.com/gpu: 2` per Pod, 4 Pods consume 8 GPUs: fully utilized at the device level even though usage is 0%. (3) Pending Pods that *want* GPUs but didn't schedule: `kubectl get pods --field-selector=status.phase=Pending` then `describe` to see if taints/tolerations/affinity blocked them. (4) Is MIG enabled? Then the device count is 7×1g.5gb or similar, not 8 GPUs: the resource name is `nvidia.com/mig-1g.5gb`, not `nvidia.com/gpu`.
 
    </details>
 
@@ -752,12 +752,12 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Operator* (ch.28)** and
-  ***Predictable Demands* (ch.2)** — operators that manage node-level
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Operator* (ch.28)** and
+  ***Predictable Demands* (ch.2)**: operators that manage node-level
   infrastructure (the GPU Operator), and why declaring exact resource demands
   is mandatory for a non-overcommittable device.
-- **Rosso et al., _Production Kubernetes_, ch.9 — "Observability"** and
-  **ch.13 — "Autoscaling"** — wiring device/GPU metrics into the monitoring
+- **Rosso et al., _Production Kubernetes_, ch.9: "Observability"** and
+  **ch.13: "Autoscaling"**: wiring device/GPU metrics into the monitoring
   pipeline and scaling expensive capacity by real utilisation.
 - Official: NVIDIA GPU Operator docs
   <https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/index.html>,

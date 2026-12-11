@@ -1,4 +1,4 @@
-# 15.09 — Hotfix workflow and breakglass
+# 15.09: Hotfix workflow and breakglass
 
 > The **emergency lane**: when [ch.02](02-application-cicd-pipelines.md)'s
 > normal CI/CD pipeline (lint → test → scan → cosign sign → push →
@@ -15,7 +15,7 @@
 
 **Estimated time:** ~30 min read · ~60 min hands-on for steps 0 to 8, plus
 ~15 min for the scripted kind lab in 8a to 8k
-**Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md) — normal-flow CI you'll fast-path around · [Part 15 ch.07](./07-rollback-playbook.md) — rollback is the alternative when hotfix is wrong · [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md) — runtime audit trail that backstops breakglass · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the cluster-side grant is made of · [Part 05 ch.08](../05-security/08-audit-detection-and-incident-response.md): the API server audit log · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
+**Prerequisites:** [Part 15 ch.02](./02-application-cicd-pipelines.md): normal-flow CI you'll fast-path around · [Part 15 ch.07](./07-rollback-playbook.md): rollback is the alternative when hotfix is wrong · [Part 14 ch.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md): runtime audit trail that backstops breakglass · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the cluster-side grant is made of · [Part 05 ch.08](../05-security/08-audit-detection-and-incident-response.md): the API server audit log · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
 **Lab tier:** steps 0 to 8 describe AWS, GitHub and Vault and are
 illustrative: nothing in them ran. Steps 8a to 8k are tier A, a kind cluster
 that the script builds for itself (one node, Kubernetes v1.37.0), and run
@@ -55,25 +55,25 @@ A **P0 incident** is the 1% case. Production is down for ≥ 50% of
 customers; or data loss; or safety/regulatory. The clock starts when
 the page fires. The team's options:
 
-1. **Rollback** ([ch.07](07-rollback-playbook.md)) — 2-5 minutes for
+1. **Rollback** ([ch.07](07-rollback-playbook.md)): 2-5 minutes for
    code; the right choice when a rollback target exists.
-2. **Flag flip** ([ch.08](08-feature-flags-and-dark-launches.md)) —
+2. **Flag flip** ([ch.08](08-feature-flags-and-dark-launches.md)):
    < 60 seconds for kill switches; the right choice when the
    regression is flag-gated.
-3. **Hotfix forward** — required when neither of the above works
+3. **Hotfix forward**: required when neither of the above works
    (the fix is a forward change; no rollback target; not flag-gated).
 
 This chapter is the **third path**. It is **deliberately uncomfortable**:
 it bypasses the gates the team set up for good reasons; it consumes
 audit-trail debt that must be paid back; it accumulates technical
-debt that must be cleaned up. The discomfort is the **feature** —
+debt that must be cleaned up. The discomfort is the **feature**:
 the right shape for an emergency lane is one the team chooses NOT
 to use 99% of the time.
 
 > **In production:** Without a documented hotfix workflow, P0
-> incidents either (a) get hotfixed informally — engineers SSH-into
+> incidents either (a) get hotfixed informally: engineers SSH-into
 > CI runners, force-pushes happen, audit trails go dark, secrets
-> rotate out of band — or (b) drag on for hours while the normal
+> rotate out of band, or (b) drag on for hours while the normal
 > pipeline runs. Both outcomes hurt; the right answer is a
 > **disciplined emergency lane** that ships fast AND preserves the
 > audit trail AND is followed by mandatory cleanup.
@@ -218,7 +218,7 @@ felt wrong.
 
 ## Diagrams
 
-### Diagram A — the four-gate decision tree (Mermaid)
+### Diagram A: the four-gate decision tree (Mermaid)
 
 ```mermaid
 flowchart TD
@@ -244,7 +244,7 @@ flowchart TD
     hotfix -.->|"cleanup in 24h;<br/>postmortem in 48h"| pm
 ```
 
-### Diagram B — the hotfix CI fast-path vs normal flow (ASCII)
+### Diagram B: the hotfix CI fast-path vs normal flow (ASCII)
 
 Timings are illustrative, not measured.
 
@@ -272,7 +272,7 @@ RE-RUN on the cleanup PR (within 24h):
   5. perf regression
 ```
 
-### Diagram C — the breakglass session lifecycle (Mermaid)
+### Diagram C: the breakglass session lifecycle (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -1903,16 +1903,16 @@ The TTL is enforced **twice**: Vault's TTL (`default_sts_ttl` and
 Defense in depth: if Vault's lease tracking fails, the IAM credentials
 still expire.
 
-**Cleanup vs forgetting — the half-life of orphaned resources.** A
+**Cleanup vs forgetting: the half-life of orphaned resources.** A
 breakglass session that creates a temporary EC2 instance, an S3
-bucket, a snapshot — those resources have **no built-in
+bucket, a snapshot: those resources have **no built-in
 expiration**. (IAM users, access keys and roles are the worst kind of
 ghost, because they are credentials. The breakglass policy denies
 creating them outright; the cleanup checklist still checks.) The
 cleanup checklist
 (`examples/bookstore-platform/hotfix/cleanup-after-breakglass.md`)
 is the **only** thing that removes them. A team that skips cleanup
-accumulates "ghost resources" — unattributable IAM users from 6
+accumulates "ghost resources": unattributable IAM users from 6
 months ago; EC2 instances no one remembers creating; S3 buckets
 with bad permissions.
 
@@ -1929,7 +1929,7 @@ quarterly review:
 
 If the same team assumes breakglass 4 times in a quarter and the
 postmortems list the same gap each time, the gap is real. The
-quarterly review treats this as a process bug, not a people bug —
+quarterly review treats this as a process bug, not a people bug:
 the team gets the time + tooling to fix the gap.
 
 ## Production notes
@@ -1955,7 +1955,7 @@ the team gets the time + tooling to fix the gap.
 > to a P0 is "could this be a rollback?" before "let me hotfix
 > this". Junior engineers gravitate toward hotfix because forward
 > momentum feels productive; rollback feels like failure. The
-> mentorship is the discipline transfer — "rollback first; hotfix
+> mentorship is the discipline transfer: "rollback first; hotfix
 > only when rollback won't work".
 
 > **In production:** a standing `cluster-admin` binding is the anti-pattern.
@@ -2187,19 +2187,19 @@ post-breakglass cleanup checklist is in
 
 ## Further reading
 
-- **[Google SRE Book ch.8 — "Release Engineering"](https://sre.google/sre-book/release-engineering/)** —
+- **[Google SRE Book ch.8: "Release Engineering"](https://sre.google/sre-book/release-engineering/)**:
   the foundational separation of "deploy" from "release" + the
   emergency-change discipline.
-- **[Atlassian — "Incident Management"](https://www.atlassian.com/incident-management/incident-response)** —
+- **[Atlassian: "Incident Management"](https://www.atlassian.com/incident-management/incident-response)**:
   the incident-response model the Bookstore Platform's hotfix
   declaration shape borrows from.
-- **[Vault AWS Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/aws)** —
+- **[Vault AWS Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/aws)**:
   the STS-credentials-on-demand mechanism the breakglass role
   uses.
-- **[AWS — CloudTrail best practices](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/best-practices-security.html)** —
+- **[AWS: CloudTrail best practices](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/best-practices-security.html)**:
   the audit-trail tamper-resistance the policy's `DenyCloudTrailManagement`
   SID protects.
-- **[GitHub — "Protected branches" + Bypass](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)** —
+- **[GitHub: "Protected branches" + Bypass](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)**:
   the admin-merge mechanism the hotfix lane uses.
 - **[Google SRE Book, "Managing Incidents"](https://sre.google/sre-book/managing-incidents/)**:
   the incident practice this lane sits inside.

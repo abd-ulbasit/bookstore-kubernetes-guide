@@ -1,4 +1,4 @@
-# Postmortem — Checkout 5xx Spike During Spring Sale (INC-2026-04-15-001)
+# Postmortem: Checkout 5xx Spike During Spring Sale (INC-2026-04-15-001)
 
 > **Reader's guide:** this is a fully worked example postmortem, written
 > against the [postmortem template](postmortem-template.md), for a real-
@@ -77,14 +77,14 @@ request-size contract (Action Item A1).
 | 14:03  | PagerDuty paged primary Bob Park (high-urgency)                                    | PD incident `Q7N8K2` |
 | 14:04  | Bob acked the page from his phone                                                  | PD ack at 14:04:18 |
 | 14:05  | Bob opened [`runbook-payments-failure-rate.md`](../runbooks/runbook-payments-failure-rate.md) | runbook link |
-| 14:06  | Bob ran `kubectl get pods -n bookstore-platform-payments` — saw 4 pods, 3 of them with restartCount ≥ 2 in the last 5 min | runbook Step 1 PASS (real alert, not flapping) |
+| 14:06  | Bob ran `kubectl get pods -n bookstore-platform-payments`, saw 4 pods, 3 of them with restartCount ≥ 2 in the last 5 min | runbook Step 1 PASS (real alert, not flapping) |
 | 14:07  | Bob created incident Slack channel `#inc-2026-04-15-001`                            | [Slack channel](https://...) |
 | 14:08  | `BookstoreCheckoutSLOBurnRate` fired (burn rate >14.4× SLO; 1-hour budget consumed in 4 min) | Alert |
 | 14:09  | Bob paged the secondary, Dave Lin: "need a hand; checkout is OOMing"               | PD escalation manual |
 | 14:09  | Status-page entry created (manual; Bob): "Investigating checkout errors"           | [status-page v1](https://...) |
-| 14:11  | Dave joined; began Step 2 (Diagnose) of the runbook — checked Grafana payments dashboard | Grafana |
+| 14:11  | Dave joined; began Step 2 (Diagnose) of the runbook, checked Grafana payments dashboard | Grafana |
 | 14:11  | Dave observed: pod memory plot showed 4 GB peak (limit was 2 GB) before OOMKill    | [memory chart](https://...) |
-| 14:12  | Bob announced "I'm escalating to a war room; please respect the IC role" — IC role unclaimed at this point | Slack message |
+| 14:12  | Bob announced "I'm escalating to a war room; please respect the IC role" (IC role unclaimed at this point) | Slack message |
 | 14:13  | Carol Mendez (platform lead) joined the Slack channel after seeing the P0 in #platform-leadership | Slack |
 | 14:14  | Carol took the IC role: "Carol IC. Bob, you're on diagnosis. Dave, on mitigation. Eve, recording. Status comms through me." | Slack message |
 | 14:15  | Zoom war room opened: `https://zoom.us/j/...` (Incident.io auto-created)            | Zoom |
@@ -104,13 +104,13 @@ request-size contract (Action Item A1).
 | 14:42  | 12-min clean window of green metrics complete; Carol declared all-clear            | Slack message |
 | 14:42  | Status-page resolved entry posted                                                  | [status-page v4](https://...) |
 | 14:55  | Incident Slack channel pinned for postmortem; Eve finalized timeline                | Slack |
-| 14:58  | Postmortem doc started (this document) — first draft outline within 16 minutes of all-clear | This file |
+| 14:58  | Postmortem doc started (this document): first draft outline within 16 minutes of all-clear | This file |
 
 ## Root cause (5 Whys)
 
 **Problem:** Checkout returned 5xx for 39 minutes during the Spring Sale promotion, affecting ~4,200 customers across all 10 tenants.
 
-**Why 1 — Why did checkout return 5xx?**
+**Why 1: Why did checkout return 5xx?**
 The `payments-gateway` pods were OOMKilled by the kernel within 5
 seconds of receiving certain requests; the kernel killed the process,
 the kubelet restarted the pod, but during the 30-second restart window
@@ -119,7 +119,7 @@ also began OOMKilling. The error rate spiked because requests routed
 to pods that were dying or restarting received TCP RSTs (502s at the
 ingress).
 
-**Why 2 — Why were the pods OOMKilled?**
+**Why 2: Why were the pods OOMKilled?**
 Each pod's memory usage spiked to ~4 GB (limit: 2 GB) when parsing
 oversized JSON cart payloads. The `payments-gateway` parses the
 entire cart payload in memory before validation; a 47 MB JSON payload
@@ -127,7 +127,7 @@ with deeply nested item structures expanded to ~3.2 GB in the
 in-memory representation. Combined with the gateway's normal ~600 MB
 working-set, this exceeded the 2 GB limit.
 
-**Why 3 — Why was a 47 MB cart payload reaching the gateway?**
+**Why 3: Why was a 47 MB cart payload reaching the gateway?**
 The storefront enforces a 1 MB request-body limit (cart size,
 inclusive of headers), but the `payments-gateway` accepted bodies up
 to 64 MB (the Go `http.MaxBytesReader` default). The customer's cart
@@ -136,7 +136,7 @@ probably a misconfigured tenant integration) and the cart payload
 contained 1,847 line items with full metadata = 47 MB. The gateway
 saw it, accepted it (under its 64 MB limit), and tried to parse it.
 
-**Why 4 — Why did the gateway have a higher limit than the storefront?**
+**Why 4: Why did the gateway have a higher limit than the storefront?**
 The 1 MB limit existed in the storefront from day 1. The
 `payments-gateway` was rewritten in Q1 2026 (the Go service that
 replaced the legacy Java implementation) and the new service used the
@@ -145,7 +145,7 @@ to match the storefront's limit. The rewrite PR was reviewed and
 approved; the reviewers did not catch the limit drift because the
 limit configuration was not in either service's contract definition.
 
-**Why 5 — Why didn't we catch the cross-service drift?**
+**Why 5: Why didn't we catch the cross-service drift?**
 There is no mechanism to enforce cross-service configuration
 invariants. The storefront's request-size limit and the
 payments-gateway's request-size limit are independent configurations
@@ -153,8 +153,8 @@ maintained by independent teams. Code reviews focus on per-service
 changes; cross-service invariants (e.g. "request-size limit at the
 edge must be ≥ request-size limit at every downstream service") are
 invisible to the reviewer of a single PR. We have similar invariants
-that ARE enforced — e.g. the OpenAPI spec generation pipeline enforces
-that every API exposed by the gateway is documented — but we have no
+that ARE enforced, e.g. the OpenAPI spec generation pipeline enforces
+that every API exposed by the gateway is documented; but we have no
 configuration-invariant checker.
 
 **Root cause statement:**
@@ -168,20 +168,20 @@ invariant check was the cause.
 
 ### Contributing factors
 
-- **Contributing factor 1 — pod memory limit too tight for the actual
+- **Contributing factor 1: pod memory limit too tight for the actual
   workload.** Even if the request-size limit had matched, the
   `payments-gateway`'s 2 GB memory limit was set 18 months ago for a
   smaller request profile. The Q1 rewrite increased the working-set
   size; nobody re-VPA'd the limit. A 4 GB limit would have absorbed
   the oversized request without OOMKilling (though the request would
   still have been malformed).
-- **Contributing factor 2 — IC role unclaimed for 12 minutes (14:02 to
+- **Contributing factor 2: IC role unclaimed for 12 minutes (14:02 to
   14:14).** Bob attempted to debug AND coordinate AND communicate, all
   three poorly. The status-page entry was 13 minutes late (the P0 SLA
   is "within 15 minutes"; we cleared the bar by 2 minutes). The
   proper IC pattern is one of the responders explicitly takes the IC
   role within 5 minutes of the page.
-- **Contributing factor 3 — chaos game-day gap.** The chaos workflow
+- **Contributing factor 3: chaos game-day gap.** The chaos workflow
   has a `payments-failure` experiment (HTTP 500 from Stripe webhook)
   and a `pod-kill` experiment (kills 1 pod), but no experiment for
   "pod OOMKilled under sustained load." The OOMKill blast radius
@@ -192,7 +192,7 @@ invariant check was the cause.
 ### Why we did not catch this earlier
 
 - **The alert that should have caught this:** A `BookstorePodOOMKilledRecent`
-  alert would have fired on the FIRST OOMKill at 14:02 — a full minute
+  alert would have fired on the FIRST OOMKill at 14:02, a full minute,
   before the customer-visible error rate breached the SLO. We do not
   have this alert. (Action item A2.)
 - **The dashboard panel that would have shown this:** The
@@ -218,11 +218,11 @@ invariant check was the cause.
   failed checkout. The architectural decision in ch.13.06 paid off
   exactly as designed.
 - **The runbook `runbook-payments-failure-rate.md` Step 1 (Check) and
-  Step 2 (Diagnose) led Bob to the OOMKill pattern within 9 minutes**
-  — fast enough that a competent on-call who had never seen this
+  Step 2 (Diagnose) led Bob to the OOMKill pattern within 9 minutes**:
+  fast enough that a competent on-call who had never seen this
   failure mode could still resolve it without expert help.
 - **Karpenter provisioned the new node in 90 seconds** to absorb the
-  scaled-up replica count. The cluster autoscaling design (Part 10 ch.06 — node autoscaling)
+  scaled-up replica count. The cluster autoscaling design (Part 10 ch.06: node autoscaling)
   delivered on its promised behaviour.
 - **The two-mitigation approach worked.** Mitigation 1 (scale-up)
   reduced the blast radius from 78 % to 31 % within 3 minutes;
@@ -231,7 +231,7 @@ invariant check was the cause.
   team correctly identified that more capacity wouldn't fix the
   underlying parser issue and added mitigation 2.
 - **Carol took the IC role explicitly at 14:14 and the response
-  improved immediately** — status-page updates, customer email,
+  improved immediately**: status-page updates, customer email,
   recorder role all flowed from a single coordinator.
 - **The status-page communication was prompt enough** that no
   enterprise tenant escalated to support before Carol's proactive
@@ -276,7 +276,7 @@ invariant check was the cause.
 
 **Closure target:** > 80 % closure by the quarterly review on 2026-07-15.
 The platform lead (Carol) reports closure rate at the monthly
-postmortem review (see ch.15.11 — postmortem review).
+postmortem review (see ch.15.11: postmortem review).
 
 ## Lessons
 
@@ -287,7 +287,7 @@ postmortem review (see ch.15.11 — postmortem review).
   ship checks for each.
 - **OOMKill is a distinct failure mode that deserves its own alert.**
   We had alerts for "pod restarting too often" but not for "pod
-  OOMKilled" — the two failure modes overlap but are not identical.
+  OOMKilled"; the two failure modes overlap but are not identical.
   OOMKill alerts give us 30-60 seconds of head start over the
   cascading 5xx alert.
 - **The IC role must be claimed within 5 minutes of a P0 page, by
@@ -323,9 +323,9 @@ postmortem review (see ch.15.11 — postmortem review).
   - v2 (14:16): "Checkout currently degraded; investigating"
   - v3 (14:31): "Mitigation deployed; monitoring"
   - v4 (14:42): "Resolved"
-- **Email to affected tenants:** drafted 14:35, final 14:36, sent 14:38 to enterprise tenants (acme-books, globex-press, initech-reads, umbrella-publishing) — recipient list: each tenant's incident-contact per CRM.
+- **Email to affected tenants:** drafted 14:35, final 14:36, sent 14:38 to enterprise tenants (acme-books, globex-press, initech-reads, umbrella-publishing). Recipient list: each tenant's incident-contact per CRM.
 - **Support tickets opened by customers:** 38 total; 100 % responded to within 2 hours; 250 customers offered a 10 % discount on next purchase.
-- **Public-facing postmortem published?** Yes — sanitized version published to status page on 2026-04-21 (6 business days, slightly past target; tracked as a process improvement under A5).
+- **Public-facing postmortem published?** Yes: sanitized version published to status page on 2026-04-21 (6 business days, slightly past target; tracked as a process improvement under A5).
 
 ## Publication checklist
 
@@ -352,8 +352,8 @@ postmortem review (see ch.15.11 — postmortem review).
 
 This postmortem demonstrates the discipline the template asks for:
 
-1. **The 5 Whys went all the way to a system-level cause** — the
-   absence of cross-service invariant enforcement — rather than
+1. **The 5 Whys went all the way to a system-level cause**: the
+   absence of cross-service invariant enforcement, rather than
    stopping at "Bob should have caught it in code review."
 2. **Every action item has all four fields** (owner, ticket, due date,
    priority). Items without all four don't ship; the platform lead

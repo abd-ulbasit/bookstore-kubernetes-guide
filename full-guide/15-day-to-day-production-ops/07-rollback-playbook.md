@@ -1,18 +1,18 @@
-# 15.07 — Rollback playbook
+# 15.07: Rollback playbook
 
 > The production deepening of [Part 07 ch.05](../07-delivery/05-progressive-delivery.md)
 > (Argo Rollouts auto-rollback) and [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)
 > (backup + DR): the three rollback **layers** every production
-> platform needs — **code** (Argo CD / Argo Rollouts / Helm), **data**
+> platform needs: **code** (Argo CD / Argo Rollouts / Helm), **data**
 > (Postgres PITR / S3 versioning / Velero), **config** (Argo CD
-> Application git-revert) — with the **decision tree** that picks the
+> Application git-revert): with the **decision tree** that picks the
 > right layer per symptom, the **forward-compatible-schema** footgun
 > that turns code rollback into data corruption, the **canary-blast-
 > radius** trade-off during peak traffic, and the **monthly rollback
 > drill** discipline that keeps the runbooks current.
 
 **Estimated time:** ~30 min read · ~90 min hands-on
-**Prerequisites:** [Part 15 ch.06](./06-progressive-delivery-in-production.md) — automated canary rollback is the first layer · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) — backup + DR underpinning data rollback · [Part 14 ch.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md) — Velero that anchors cluster-shaped rollback
+**Prerequisites:** [Part 15 ch.06](./06-progressive-delivery-in-production.md): automated canary rollback is the first layer · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup + DR underpinning data rollback · [Part 14 ch.14](../14-eks-in-production-a-to-z/14-backup-and-restore-velero.md): Velero that anchors cluster-shaped rollback
 
 **You'll know after this:** • name the three rollback layers (code, data, config) and the tools that own each (Argo CD/Rollouts/Helm, Postgres PITR/S3 versioning/Velero, Argo CD git-revert) · • apply the decision tree that picks the right layer per symptom · • avoid the forward-compatible-schema footgun that turns code rollback into data corruption · • weigh the canary-blast-radius trade-off during peak traffic when deciding "rollback now or pause" · • run the monthly rollback drill that keeps every runbook fresh
 
@@ -23,7 +23,7 @@
 [Part 07 ch.05](../07-delivery/05-progressive-delivery.md) shipped the
 **automated** rollback: an Argo Rollouts AnalysisRun fails three times,
 the controller scales the canary ReplicaSet to zero, the stable comes
-back. That's the **best case** — a regression caught inside the canary
+back. That's the **best case**: a regression caught inside the canary
 window, by metrics, before any human is paged. It works for code
 regressions that produce visible 5xx or latency signals on the canary
 slice.
@@ -75,7 +75,7 @@ runbook structured so the on-call can execute it without thinking) ×
 layers are not interchangeable; picking the wrong layer is the most
 common rollback failure mode.
 
-- **The three layers — code, data, config.**
+- **The three layers: code, data, config.**
   - **Code.** The binary serving traffic regressed; the data is fine;
     the config is fine. **Tool**: a revert PR that Argo CD syncs, or Argo Rollouts
     `abort` for an in-flight canary. **RTO**: 30 seconds to 5
@@ -119,7 +119,7 @@ common rollback failure mode.
   caught a regression. The choice:
   - **Abort the canary** (the conservative move). Scale canary RS to
     0, stable RS to 100%. The 50% of users currently on the canary
-    are briefly served by stable Pods that need to scale up — a
+    are briefly served by stable Pods that need to scale up: a
     capacity event during peak. Possible **brown-out** as the stable
     RS scales.
   - **Hold and observe** (the dangerous move). The canary is at 50%;
@@ -163,7 +163,7 @@ future, not a fix.
 
 > **In production:** Rollback ≠ undo. A rollback restores function;
 > it does NOT restore time. Customer trust, lost orders, the
-> on-call's sleep — none of it is rolled back. The discipline of
+> on-call's sleep: none of it is rolled back. The discipline of
 > rollback-drills + forward-fixes is what makes the rollback
 > tool affordable. A team that needs rollback every week has a CI
 > investment problem, not a rollback problem.
@@ -180,7 +180,7 @@ carries back into the cluster.
 
 ## Diagrams
 
-### Diagram A — the rollback decision tree (Mermaid)
+### Diagram A: the rollback decision tree (Mermaid)
 
 ```mermaid
 flowchart TD
@@ -228,7 +228,7 @@ flowchart TD
     ns_gone --> rb_velero
 ```
 
-### Diagram B — the three layers and their tools (ASCII)
+### Diagram B: the three layers and their tools (ASCII)
 
 ```text
 ROLLBACK LAYER        SYMPTOM                                    TOOL                        RTO
@@ -256,7 +256,7 @@ PRE-FLIGHT (every rollback):
      roll forward.
 ```
 
-### Diagram C — the expand-contract migration that makes rollback safe (Mermaid)
+### Diagram C: the expand-contract migration that makes rollback safe (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -280,14 +280,14 @@ flowchart LR
 We walk the three layers against the Bookstore Platform's catalog
 service. The order: (1) prerequisites; (2) walk the decision tree
 through a simulated regression; (3) execute a code rollback (Argo
-Rollouts); (4) execute a data rollback (CNPG PITR — dry-run);
+Rollouts); (4) execute a data rollback (CNPG PITR, dry-run);
 (5) execute a config rollback (Argo CD git-revert).
 
 The output after `#` in these blocks is illustrative: it describes a
 made-up incident, not a captured run. Steps that call AWS are reference
 only and were not run for this chapter.
 
-### 0. Prerequisites — runbooks, Argo CD, Argo Rollouts, Velero
+### 0. Prerequisites: runbooks, Argo CD, Argo Rollouts, Velero
 
 ```sh
 # The runbook tree, one file per runbook:
@@ -340,7 +340,7 @@ argocd app history bookstore-catalog-us-east | head -4
 # (After flag flip, write the rollback PR for the bad image bump.)
 ```
 
-### 2. Execute a code rollback — the Argo Rollouts path
+### 2. Execute a code rollback: the Argo Rollouts path
 
 Before a rollback that deploys an older digest, check that digest. A git revert, or a commit that re-pins an older digest, deploys it
 again. An abort keeps the stable ReplicaSet that already runs, so it
@@ -402,7 +402,7 @@ kubectl -n monitoring exec -ti \
 # Expect: drops below 0.5 within 2-3 minutes.
 ```
 
-### 3. The data-rollback dry-run — Postgres PITR via CNPG
+### 3. The data-rollback dry-run: Postgres PITR via CNPG
 
 The full procedure is destructive (creates a recovered cluster +
 cuts over the application). We **dry-run** the discovery + planning
@@ -490,7 +490,7 @@ the restore brought back. For dynamic Vault roles, confirm that the roles
 created before the backup have passed their `VALID UNTIL`. ESO's refresh
 updates the Secret only; it does not change the password inside the database.
 
-### 4. The config-rollback exercise — `git revert` + Argo CD sync
+### 4. The config-rollback exercise: `git revert` + Argo CD sync
 
 ```sh
 # Suppose PR a1b2c3d landed a bad ResourceQuota change:
@@ -545,14 +545,14 @@ previous release's stored Secret; the same Pod-roll semantics.
 The **data** layer rolls back what's on disk. **CNPG PITR** stands up
 a NEW cluster from a base backup + replays WAL up to the target
 timestamp; the application is repointed at the new cluster. **S3
-versioning** does not even copy data — deleting a delete-marker re-
+versioning** does not even copy data: deleting a delete-marker re-
 exposes the previous object version. **Velero restore** re-applies
 the Kubernetes objects in the backup and **separately** restores PV
 data via CSI VolumeSnapshots (a Velero `--restore-volumes=true`
 flag); the workloads come up against pre-restored disks.
 
 The **config** layer rolls back what's in git. `git revert` creates a
-new commit that undoes the bad PR's changes (NOT a `reset` —
+new commit that undoes the bad PR's changes (NOT a `reset`:
 `revert` preserves history). Argo CD's auto-sync picks up the new
 commit and applies the diff (which is the inverse of the bad change).
 Crossplane's twist: a `Composition` revision is immutable; `git
@@ -644,14 +644,14 @@ abort doesn't scale up stable; stable is already at 100%.
 > [Part 15 ch.09](09-hotfix-workflow-and-breakglass.md).
 
 > **In production we did not build:** automated rollback-decision
-> support (a controller that reads symptoms and recommends a layer)
-> — the failure mode of bad automated advice is worse than a slower
+> support (a controller that reads symptoms and recommends a layer):
+> the failure mode of bad automated advice is worse than a slower
 > manual decision; cross-layer atomic rollback (code + data + config
-> in one command) — each layer needs independent verification;
+> in one command); each layer needs independent verification;
 > application-tier "soft" rollback via Istio `VirtualService` weight
-> shift — cache-invalidation and version-skew handling are too
+> shift: cache-invalidation and version-skew handling are too
 > application-specific to bundle; and rollback-to-arbitrary-revision
-> beyond Argo CD's history limit — for older revisions the procedure
+> beyond Argo CD's history limit: for older revisions the procedure
 > is `git checkout <SHA> + argocd app sync --revision <SHA>`,
 > documented in the runbooks but not the default path.
 
@@ -714,7 +714,7 @@ Drill them monthly.
 2. **A code rollback's first step in the chapter's runbook is `git diff` on the migration directory. You inherit an incident where someone already reverted a commit on a service that had a forward-only `ALTER TABLE ... DROP COLUMN` migration. The pod CrashLoops with column-not-found errors. What's the recovery?**
    <details><summary>Show answer</summary>
 
-   You're in the canonical "rollback when migration already ran" trap. The schema is at vN+1 (column dropped), the binary is at vN (expecting the column). Two options: (1) **roll forward** — re-deploy vN+1 binary (since it's compatible with the new schema) and accept the regression that caused the original rollback, while you build a fix; or (2) **data-layer rollback first** — restore the database from PITR or a Velero snapshot taken before the migration ran, then roll the binary back. Option 1 is fastest if vN+1's regression isn't catastrophic; option 2 is correct if vN+1's regression was data-corrupting. The chapter's discipline: the pre-flight `git diff` of the migration directory exists to prevent this exact situation — if the diff has `DROP` or `NOT NULL`, the runbook says "stop; data-layer rollback required first."
+   You're in the canonical "rollback when migration already ran" trap. The schema is at vN+1 (column dropped), the binary is at vN (expecting the column). Two options: (1) **roll forward**: re-deploy vN+1 binary (since it's compatible with the new schema) and accept the regression that caused the original rollback, while you build a fix; or (2) **data-layer rollback first**: restore the database from PITR or a Velero snapshot taken before the migration ran, then roll the binary back. Option 1 is fastest if vN+1's regression isn't catastrophic; option 2 is correct if vN+1's regression was data-corrupting. The chapter's discipline: the pre-flight `git diff` of the migration directory exists to prevent this exact situation: if the diff has `DROP` or `NOT NULL`, the runbook says "stop; data-layer rollback required first."
 
    </details>
 
@@ -728,11 +728,11 @@ Drill them monthly.
 4. **The chapter says "a rollback is not a victory; it's a debt to repay." What's the discipline that turns a rollback into a complete operation rather than a partial fix?**
    <details><summary>Show answer</summary>
 
-   Every rollback opens a ticket; the ticket is owned by a specific engineer; the forward fix (the same change, without the regression) ships within the same sprint as the rollback. Skipping the forward fix means: (1) the team has the same release blocked indefinitely; (2) velocity drops because each new attempt at the change feels riskier; (3) pressure to skip the next canary builds because "canary slows us down." The complete operation is rollback → postmortem with action items → forward fix → re-deploy with stricter analysis → verify. The chapter's mantra: rollback restores function; it does not restore time. Customer trust, lost orders, the on-call's sleep — none of those are rolled back. The forward-fix is what pays the debt.
+   Every rollback opens a ticket; the ticket is owned by a specific engineer; the forward fix (the same change, without the regression) ships within the same sprint as the rollback. Skipping the forward fix means: (1) the team has the same release blocked indefinitely; (2) velocity drops because each new attempt at the change feels riskier; (3) pressure to skip the next canary builds because "canary slows us down." The complete operation is rollback → postmortem with action items → forward fix → re-deploy with stricter analysis → verify. The chapter's mantra: rollback restores function; it does not restore time. Customer trust, lost orders, the on-call's sleep: none of those are rolled back. The forward-fix is what pays the debt.
 
    </details>
 
-5. **Hands-on extension — apply a Helm chart that overrides a Deployment's `resources.limits.memory` to `64Mi` (intentionally too low). Roll it out, watch pods OOMKill, then practice the config-layer rollback runbook.**
+5. **Hands-on extension: apply a Helm chart that overrides a Deployment's `resources.limits.memory` to `64Mi` (intentionally too low). Roll it out, watch pods OOMKill, then practice the config-layer rollback runbook.**
    <details><summary>What you should see</summary>
 
    Pods start, immediately get OOMKilled, restart, OOMKill, enter CrashLoopBackOff. The symptom: code is fine, data is fine, *config* changed. That is the wrong layer for a digest rollback, because the values lived in Git. The right tool: `git revert <BAD-SHA>` in the GitOps repo + Argo CD sync. RTO measured from "PR opens" to "pods stable" should be 2-10 minutes (the PR review is the bottleneck; drill it on a non-prod cluster to remove friction). The lesson: the symptom (CrashLoop) doesn't tell you the layer; the *change* that introduced it does. Always check what changed in the last 30 minutes before picking the rollback tool.
@@ -762,15 +762,15 @@ Drill them monthly.
 - **[`kubectl argo rollouts abort`](https://github.com/argoproj/argo-rollouts/blob/master/docs/generated/kubectl-argo-rollouts/kubectl-argo-rollouts_abort.md)**:
   reverts the steps and keeps the new version in `spec.template`, so a Git
   revert must follow it.
-- **[Helm docs — `helm rollback`](https://helm.sh/docs/helm/helm_rollback/)** —
+- **[Helm docs: `helm rollback`](https://helm.sh/docs/helm/helm_rollback/)**:
   the release ledger + rollback semantics + the CRDs-not-rolled-back
   footgun.
 - **[CloudNativePG: "Recovery"](https://cloudnative-pg.io/docs/current/recovery)**:
   recovery as a bootstrap method, the `recoveryTarget` options, and the
   deprecation of native Barman Cloud in 1.26.
-- **[Velero — "Restore"](https://velero.io/docs/main/restore-reference/)** —
+- **[Velero: "Restore"](https://velero.io/docs/main/restore-reference/)**:
   restore flags, including the resource filters and volume restore.
-- **[Google SRE Book ch.16 — "Tracking Outages"](https://sre.google/sre-book/tracking-outages/)** —
+- **[Google SRE Book ch.16: "Tracking Outages"](https://sre.google/sre-book/tracking-outages/)**:
   the postmortem-after-rollback discipline this chapter assumes.
-- **[Martin Fowler — "Parallel Change" (expand-contract)](https://martinfowler.com/bliki/ParallelChange.html)** —
+- **[Martin Fowler: "Parallel Change" (expand-contract)](https://martinfowler.com/bliki/ParallelChange.html)**:
   the schema-migration pattern that makes rollback safe.

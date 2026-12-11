@@ -1,4 +1,4 @@
-# 14.01 — Production-grade Terraform state
+# 14.01: Production-grade Terraform state
 
 > Why local Terraform state is a one-laptop fiction and every team running
 > EKS hits the wall the moment a second human or a CI runner shows up; the
@@ -9,7 +9,7 @@
 > blast-radius rule that decides how many state files you actually want.
 
 **Estimated time:** ~30 min read · ~60 min hands-on
-**Prerequisites:** [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md) — Bookstore Platform Terraform tree you'll move to remote state · [Part 10 ch.01](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) — why cloud K8s requires shared state from day one
+**Prerequisites:** [Part 13 ch.01](../13-grand-capstone-bookstore-platform/01-bookstore-2-from-toy-to-platform.md): Bookstore Platform Terraform tree you'll move to remote state · [Part 10 ch.01](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md): why cloud K8s requires shared state from day one
 
 **You'll know after this:** • understand why local Terraform state breaks the moment a second operator or CI runner appears · • configure an S3 backend with `use_lockfile = true` (GA in Terraform 1.11, no DynamoDB) · • bootstrap the state bucket with `bootstrap-state.sh` without a chicken-and-egg loop · • run the core `terraform state` commands (`list`, `show`, `mv`, `rm`) safely · • choose blast-radius boundaries that decide how many state files your tree actually wants
 
@@ -34,12 +34,12 @@ incident waiting to happen.
    to create everything from scratch, and either collides with the
    existing AWS resources (EKS cluster name already taken, IAM role
    already exists) or silently builds a parallel duplicate. Recovery is
-   a manual `terraform import` per resource — for the bookstore-platform
+   a manual `terraform import` per resource: for the bookstore-platform
    tree that's 100+ imports, each one a careful read of AWS console + a
    precisely-shaped `import` block.
 2. **Two-laptop drift.** A second engineer joins. They `git clone` the
-   tree, run `terraform plan`, and Terraform — with no state to read
-   from — plans to create the cluster *again*. Or worse: they pull a
+   tree, run `terraform plan`, and Terraform, with no state to read
+   from, plans to create the cluster *again*. Or worse: they pull a
    stale state from a Slack DM and apply on top of someone else's
    half-applied change, racing two `apply`s into mutual-corruption land.
 3. **CI runners.** The first CI job that runs `terraform apply` has the
@@ -56,12 +56,12 @@ incident waiting to happen.
 Each of these failures has the same shape: **state is a singleton, and
 local state has none of (durability, concurrency, history, access
 control)**. The fix we recommend is an S3 backend with versioning +
-native locking + encryption + IAM-scoped access — every dimension
+native locking + encryption + IAM-scoped access: every dimension
 addressed at the storage layer, transparent to `terraform plan`/`apply`/`destroy`.
 
 > **In production:** State migration is a one-time, irreversible
-> decision per Terraform root module. Doing it early — before the tree
-> hits production — is a 30-minute task. Doing it after the tree owns
+> decision per Terraform root module. Doing it early, before the tree
+> hits production, is a 30-minute task. Doing it after the tree owns
 > dozens of resources is the same 30 minutes plus a multi-hour audit
 > that no resource was created concurrently with the migration. Migrate
 > on day one.
@@ -78,8 +78,8 @@ as artifacts; this chapter walks through them.
 
 ## Mental model
 
-**A Terraform state backend is the product of four dimensions —
-durability, concurrency, history, access control — and "local"
+**A Terraform state backend is the product of four dimensions:
+durability, concurrency, history, access control, and "local"
 delivers zero of them. The S3 backend with `use_lockfile = true`
 delivers all four with one bucket, no DynamoDB, no companion services.**
 
@@ -91,7 +91,7 @@ The four dimensions and how the S3-with-lockfile backend addresses each:
   ([S3 storage classes](https://aws.amazon.com/s3/storage-classes/)). A
   laptop disk carries no such design target.
 - **Concurrency.** Two `terraform apply` invocations against the same
-  state simultaneously is undefined behavior — both reading the same
+  state simultaneously is undefined behavior: both reading the same
   pre-apply state, both writing back their own post-apply states, the
   second clobbering the first. Locking serializes them: the first apply
   takes the lock, and the second fails with a lock error (or retries for as
@@ -103,13 +103,13 @@ The four dimensions and how the S3-with-lockfile backend addresses each:
   completes the lock object is deleted.
 - **History.** S3 versioning keeps every prior state file. A bad apply
   that corrupted state, a `terraform state rm` that removed the wrong
-  resource, a typo that resource-graphed a destroy — all recoverable by
+  resource, a typo that resource-graphed a destroy: all recoverable by
   restoring a prior version (see the production notes). The bootstrap
   script's lifecycle rule expires noncurrent versions after 90 days, which
   bounds storage and how far back recovery reaches.
 - **Access control.** IAM policies on the S3 bucket scope who can read
   state (read = "can see every resource Terraform manages, including
-  any secrets stored inline — the IAM access keys in
+  any secrets stored inline: the IAM access keys in
   `aws_iam_access_key.foo.secret`, [written to state in plaintext](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_access_key)") and who can write (write = "can
   break production"). The bootstrap script turns on all four
   public-access-block settings, so an ACL or bucket policy cannot make the
@@ -130,7 +130,7 @@ setting, for no benefit. **Migrate.**
 The trap to keep in view: **the state file is not just metadata about
 your resources; it is the canonical authority on what exists**. If the
 state says "the EKS cluster exists at this ARN", Terraform believes
-that — even if AWS no longer agrees. If the state says "the EKS
+that, even if AWS no longer agrees. If the state says "the EKS
 cluster does not exist", Terraform will plan to create it again, even
 if the real cluster is sitting there serving traffic. Treat state with
 the same care as production database backups: versioned, encrypted,
@@ -147,7 +147,7 @@ access-controlled, recoverable.
 
 ## Diagrams
 
-### Diagram A — terraform apply with S3 backend and native locking (Mermaid)
+### Diagram A: terraform apply with S3 backend and native locking (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -174,7 +174,7 @@ flowchart TB
     dellock -.-> s3
 ```
 
-### Diagram B — backend choice matrix (ASCII)
+### Diagram B: backend choice matrix (ASCII)
 
 ```text
 BACKEND               LOCKING                HISTORY        VENDOR LOCK-IN   COST DRIVER    WHEN TO USE
@@ -210,14 +210,14 @@ THE BOOKSTORE PLATFORM CHOICE: S3 + use_lockfile.
 
 The example tree ships two artifacts:
 
-- [`../examples/bookstore-platform/terraform/bootstrap-state.sh`](../examples/bookstore-platform/terraform/bootstrap-state.sh)
-  — idempotent script that creates the bucket with versioning, default
+- [`../examples/bookstore-platform/terraform/bootstrap-state.sh`](../examples/bookstore-platform/terraform/bootstrap-state.sh):
+  idempotent script that creates the bucket with versioning, default
   encryption (SSE-S3, or SSE-KMS with the customer-managed key you pass
   as its third argument), public-access-block, a bucket policy that
   denies any request not made over TLS, and a 90-day noncurrent-version
   lifecycle.
-- [`../examples/bookstore-platform/terraform/backend-s3.tf.example`](../examples/bookstore-platform/terraform/backend-s3.tf.example)
-  — the backend block to copy + edit.
+- [`../examples/bookstore-platform/terraform/backend-s3.tf.example`](../examples/bookstore-platform/terraform/backend-s3.tf.example):
+  the backend block to copy + edit.
 
 Open both files and read them end-to-end before running anything.
 Comments document the **why** of every setting; the script is
@@ -438,7 +438,7 @@ The output looks like this (illustrative):
 ```
 
 The `.tflock` object appears just before plan, disappears immediately
-after apply. If apply crashes mid-flight, the lock object stays — see
+after apply. If apply crashes mid-flight, the lock object stays. See
 the troubleshooting section.
 
 ### 7. Verify state history works
@@ -469,7 +469,7 @@ This is the point of no return. Local state files are now strictly
 out-of-date. Every plan/apply hits S3. Local copies hold the same secrets,
 so delete any others too, including editor backups and synced folders.
 
-### 9. Troubleshoot — lock stuck after a crash
+### 9. Troubleshoot: lock stuck after a crash
 
 If `terraform apply` was killed (SIGKILL, lost SSH, network drop)
 while holding the lock, the `.tflock` object remains. Subsequent
@@ -492,7 +492,7 @@ terraform force-unlock <UUID>
 ```
 
 The UUID is in the error message. Force-unlock removes the `.tflock`
-object. **Do this only after confirming no apply is in flight** —
+object. **Do this only after confirming no apply is in flight**:
 force-unlocking a live apply is the path to state corruption.
 
 ### 10. Guard against deletion
@@ -602,26 +602,26 @@ throwaway resource before you need them in anger.
 exist for splitting state; the right answer depends on what you're
 splitting:
 
-- **Terraform workspaces** (`terraform workspace new staging`) — One
+- **Terraform workspaces** (`terraform workspace new staging`): One
   root module, N state files. **Usually wrong for environment
-  separation** — the same code with a different state means a
+  separation**: the same code with a different state means a
   staging-only variable still has to gate every `count`/`for_each`,
   and the wrong workspace selected at apply-time is a production
   outage waiting to happen. **Right** for things like "one cluster,
   multiple ephemeral PR-review environments inside it".
-- **Terragrunt** — Wrapper around Terraform that DRYs up backend
+- **Terragrunt**: Wrapper around Terraform that DRYs up backend
   config, provider config, and shared variables across many similar
   root modules. **Right** when you have 5+ structurally-identical
   trees (one per environment, one per region) and the duplication
   of `backend "s3" { ... }` everywhere is real pain. **Wrong** for
   a single root module (it adds a tool to learn for zero gain).
-- **Separate root modules** — One directory per blast-radius unit;
+- **Separate root modules**: One directory per blast-radius unit;
   each has its own state. **Right** for most production teams: the
   bookstore-platform tree is one root module (one state); the
   separate `terraform-account-baseline/` tree is another root
   module (a separate state); a future per-tenant Crossplane stack
   could be a third. **Wrong** when you find yourself duplicating
-  ten root modules with one variable difference — that's Terragrunt
+  ten root modules with one variable difference: that's Terragrunt
   territory.
 
 The Bookstore Platform tree uses **one root module per blast-radius
@@ -636,7 +636,7 @@ never be able to take down the other.
 
 > **In production:** Never edit state by hand. A `terraform state pull`
 > + `jq` + `terraform state push` workflow exists, and there are
-> emergencies where it's the only path — but every such edit must be
+> emergencies where it's the only path. But every such edit must be
 > documented in an incident ticket, reviewed by a second engineer
 > before the push, and verified by a follow-up `terraform plan` that
 > shows zero diff. State edits are the equivalent of `UPDATE` against
@@ -683,7 +683,7 @@ never be able to take down the other.
 > resources, all interconnected. The problem: every `plan` reads the
 > whole state, refreshes every resource against AWS, and takes
 > minutes. The fix: split the root module along natural blast-radius
-> boundaries — the same answer as "your file is too big". 10 MB is
+> boundaries: the same answer as "your file is too big". 10 MB is
 > comfortable; 100 MB is a re-architect signal.
 
 ## Quick Reference
@@ -772,7 +772,7 @@ State-backend checklist (the migration is done when all eight are yes):
 2. **A teammate runs `terraform apply`, their laptop crashes mid-apply, and now every subsequent `terraform plan` errors with `Error acquiring the state lock`. What do you actually do?**
    <details><summary>Show answer</summary>
 
-   Confirm nothing is genuinely running (no GitHub Actions apply job in flight, the teammate's laptop is not somehow still running), then run `terraform force-unlock <UUID>` with the UUID printed in the error. The `.tflock` object in S3 is just stale metadata after a crashed apply; force-unlock deletes it. Running force-unlock while an apply is genuinely in flight is the dangerous case — it lets a second apply race the first.
+   Confirm nothing is genuinely running (no GitHub Actions apply job in flight, the teammate's laptop is not somehow still running), then run `terraform force-unlock <UUID>` with the UUID printed in the error. The `.tflock` object in S3 is just stale metadata after a crashed apply; force-unlock deletes it. Running force-unlock while an apply is genuinely in flight is the dangerous case: it lets a second apply race the first.
 
    </details>
 
@@ -789,7 +789,7 @@ State-backend checklist (the migration is done when all eight are yes):
 
    </details>
 
-4. **Hands-on extension — point the bookstore-platform tree at a brand-new S3 bucket without running `bootstrap-state.sh` first; run `terraform init`.**
+4. **Hands-on extension: point the bookstore-platform tree at a brand-new S3 bucket without running `bootstrap-state.sh` first; run `terraform init`.**
    <details><summary>What you should see</summary>
 
    `terraform init` errors with an S3 `NoSuchBucket` / `AccessDenied` because the backend can't write the state object to a bucket that doesn't yet exist. That's the chicken-and-egg this chapter resolves: the bootstrap script creates the bucket (with versioning + encryption + public-access-block + lifecycle) using the AWS CLI, and only then does `init -migrate-state` move the tree's real state in. A bucket created by hand skips these settings unless someone checks each one, so run the script.
@@ -815,7 +815,7 @@ State-backend checklist (the migration is done when all eight are yes):
 - **AWS S3 MFA Delete**
   <https://docs.aws.amazon.com/AmazonS3/latest/userguide/MultiFactorAuthenticationDelete.html>;
   who can enable it and what it blocks.
-- **AWS Well-Architected Framework — Operational Excellence pillar**
+- **AWS Well-Architected Framework: Operational Excellence pillar**
   <https://docs.aws.amazon.com/wellarchitected/latest/operational-excellence-pillar/welcome.html>;
   the design principles this chapter's "state as canonical source of
   truth" reflects.

@@ -1,4 +1,4 @@
-# 04 — ReplicaSets and Deployments
+# 04: ReplicaSets and Deployments
 
 > ReplicaSets keep N identical Pods alive via a label selector; Deployments
 > manage ReplicaSets to give you rolling updates, rollback, and revision
@@ -15,7 +15,7 @@
 ## Why this exists
 
 [01.01](01-pods.md) ended on the cliff-edge: a bare Pod is *not recreated* if
-it dies and *not rescheduled* if its node fails — there is no controller
+it dies and *not rescheduled* if its node fails: there is no controller
 watching it. [00.06](../00-foundations/06-declarative-api-model.md)
 taught the principle that fixes this: a controller that continuously reconciles
 desired vs. actual. Apply that principle to "I want N copies of this Pod
@@ -36,7 +36,7 @@ Three nested controllers, each reconciling one level:
 - **ReplicaSet** owns *Pods*. Its job: "the number of Pods matching my
   `selector` must equal `replicas`." Too few → create from the Pod template;
   too many → delete. It heals (a deleted Pod ⇒ observed<desired ⇒ make another)
-  but **cannot change** running Pods — a template change just means future
+  but **cannot change** running Pods: a template change just means future
   Pods differ from current ones.
 - **Deployment** owns *ReplicaSets*. To change the app (new image, new env) it
   doesn't mutate Pods; it **creates a new ReplicaSet** for the new template and
@@ -665,7 +665,7 @@ applies is not a Deployment that runs.
 
 ## How it works under the hood
 
-- **The ReplicaSet selector is the contract — and a footgun.**
+- **The ReplicaSet selector is the contract, and a footgun.**
   `spec.selector` is **immutable** after creation and **must** match
   `spec.template.metadata.labels`. A RS *adopts* any Pod matching its selector
   that lacks a controller owner (and *orphans*/deletes accordingly). If two
@@ -680,7 +680,7 @@ applies is not a Deployment that runs.
   ceil if %) and `maxUnavailable` (how many *below* `replicas` may be
   unavailable: floor if %). Each step waits for new Pods to become **Ready**
   (the readiness probe from [01.02](02-health-and-lifecycle.md)) before
-  proceeding — readiness is what makes the rollout safe. The surge math, with
+  proceeding: readiness is what makes the rollout safe. The surge math, with
   `replicas=R`: at any instant `total Pods ≤ R + maxSurge` and
   `available Pods ≥ R − maxUnavailable`; you cannot set *both* to 0.
 - **`Recreate` strategy** = scale old-RS to 0 (all Pods terminate), *then*
@@ -712,7 +712,7 @@ applies is not a Deployment that runs.
   against `replicas`, and the events that say why a Pod was refused.
 - **Rollout progress is tracked in `status`.** `progressDeadlineSeconds`
   bounds how long a rollout may make no progress before it is marked
-  `ProgressDeadlineExceeded` (it does **not** auto-rollback by default —
+  `ProgressDeadlineExceeded` (it does **not** auto-rollback by default:
   surfacing failure is the controller's job; reverting is a delivery-pipeline
   decision, [01.08](08-deployment-strategies.md) /
   [07.05](../07-delivery/05-progressive-delivery.md)).
@@ -731,8 +731,8 @@ applies is not a Deployment that runs.
 > broken ones "successfully". The probe is the gate; treat it as
 > release-critical.
 
-> **In production:** never `kubectl edit`/`scale` a Deployment that GitOps owns
-> — it drifts and gets reverted ([00.06](../00-foundations/06-declarative-api-model.md)).
+> **In production:** never `kubectl edit`/`scale` a Deployment that GitOps owns:
+> It drifts and gets reverted ([00.06](../00-foundations/06-declarative-api-model.md)).
 > Scaling is legitimately owned by an **HPA**
 > ([06.04](../06-production-readiness/04-autoscaling.md)); when an HPA
 > manages `replicas`, omit `replicas` from the manifest so you don't fight it.
@@ -809,14 +809,14 @@ Checklist:
 1. **A teammate proposes editing the Pod template on a ReplicaSet directly to ship a new image, "since the RS already manages the Pods". Why is this wrong, and what does the Deployment add that the ReplicaSet alone doesn't?**
    <details><summary>Show answer</summary>
 
-   A ReplicaSet's template change does *not* update running Pods — the RS only reconciles count, not template. Only by replacing the Pods (e.g., deleting them) do new templates take effect, and there's no rollout sequencing or rollback target. A Deployment creates a *new* RS for the new template, scales it up and the old down with surge/unavailable bounds, gated by readiness, and retains old RSs as rollback targets (see §Mental model and §How it works under the hood, rollout mechanics).
+   A ReplicaSet's template change does *not* update running Pods: the RS only reconciles count, not template. Only by replacing the Pods (e.g., deleting them) do new templates take effect, and there's no rollout sequencing or rollback target. A Deployment creates a *new* RS for the new template, scales it up and the old down with surge/unavailable bounds, gated by readiness, and retains old RSs as rollback targets (see §Mental model and §How it works under the hood, rollout mechanics).
 
    </details>
 
 2. **You roll out a new image. Pods become Ready and the rollout shows `successful`, but users report 500 errors. The readiness probe is `GET /healthz` returning 200 unconditionally. What went wrong, and what's the lesson?**
    <details><summary>Show answer</summary>
 
-   The probe lies: it returns 200 even when the app can't actually serve. The Deployment's rolling update gates each step on readiness — if readiness says "Ready" before the app is functional, the rollout happily replaces every good Pod with broken ones "successfully". Readiness must accurately reflect "can I serve the next request" (see §Production notes, "rollout safety IS readiness-probe quality").
+   The probe lies: it returns 200 even when the app can't actually serve. The Deployment's rolling update gates each step on readiness; if readiness says "Ready" before the app is functional, the rollout happily replaces every good Pod with broken ones "successfully". Readiness must accurately reflect "can I serve the next request" (see §Production notes, "rollout safety IS readiness-probe quality").
 
    </details>
 
@@ -859,7 +859,7 @@ Checklist:
 5. **Hands-on extension: in the `bookstore` namespace, `kubectl delete pod -n bookstore -l app=catalog --wait=false` then immediately `kubectl get pod -w`. What do you observe, and what would have happened if you'd deleted the *Deployment* instead?**
    <details><summary>What you should see</summary>
 
-   The ReplicaSet creates replacement Pods within a couple of seconds — observed<desired ⇒ create. Deleting the Deployment cascades through `ownerReferences`: ReplicaSets are deleted, and (in background/foreground GC) their Pods follow. Nothing recreates them because the desired-state object is gone. Trying `--cascade=orphan` on the Deployment delete would leave the RS+Pods running, just orphaned (see §Self-healing and §How it works under the hood, ownerReferences).
+   The ReplicaSet creates replacement Pods within a couple of seconds: observed<desired ⇒ create. Deleting the Deployment cascades through `ownerReferences`: ReplicaSets are deleted, and (in background/foreground GC) their Pods follow. Nothing recreates them because the desired-state object is gone. Trying `--cascade=orphan` on the Deployment delete would leave the RS+Pods running, just orphaned (see §Self-healing and §How it works under the hood, ownerReferences).
 
    </details>
 

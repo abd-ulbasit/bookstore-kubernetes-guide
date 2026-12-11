@@ -1,4 +1,4 @@
-# 06 — Node autoscaling, cost & multi-cloud
+# 06: Node autoscaling, cost & multi-cloud
 
 > The node tier under the Pod tier, on a real cloud, plus what it costs and
 > what is portable: **Cluster Autoscaler** (ASG/MIG-bound, scale-from-
@@ -13,11 +13,11 @@
 > **multi-cloud / hybrid portability** (what is portable: the K8s API/Helm/
 > Kustomize/GitOps; what is not: LB/IAM/CSI/CNI); and a **cloud
 > production-readiness checklist** mapping each cloud concern to its Part-10
-> chapter — applied with a Bookstore Karpenter `NodePool`/`EC2NodeClass` and
+> chapter, applied with a Bookstore Karpenter `NodePool`/`EC2NodeClass` and
 > the spot+PDB story for the stateless tiers.
 
 **Estimated time:** ~60 min read · ~120 min hands-on
-**Prerequisites:** [Part 06 ch.04](../06-production-readiness/04-autoscaling.md) — Pod-tier autoscaling the node tier serves · [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) — PDBs that gate spot interruption handling · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) — cost/requests-rightsizing framing
+**Prerequisites:** [Part 06 ch.04](../06-production-readiness/04-autoscaling.md): Pod-tier autoscaling the node tier serves · [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md): PDBs that gate spot interruption handling · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): cost/requests-rightsizing framing
 **You'll know after this:** • compare Cluster Autoscaler vs Karpenter vs GKE auto-provisioning vs AKS for a workload · • author a Karpenter NodePool/EC2NodeClass for right-sized, just-in-time nodes · • design a spot/preemptible strategy with PDBs + checkpointing + interruption handlers · • identify what is portable (K8s API, Helm, Kustomize, GitOps) and what is not (LB/IAM/CSI/CNI) · • run a cloud production-readiness check across the Part 10 concerns
 
 <!-- tags: cloud, autoscaling, karpenter, cost, finops, day-2 -->
@@ -26,11 +26,11 @@
 
 [Part 06 ch.04](../06-production-readiness/04-autoscaling.md) introduced the
 node tier as a callout: HPA/KEDA create Pods, and *"if no node has room they
-stay `Pending`"* — Cluster Autoscaler or Karpenter then add nodes;
+stay `Pending`"*: Cluster Autoscaler or Karpenter then add nodes;
 [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) added the
 FinOps loop and named spot/preemptible as the largest saving *after* requests
 are right. Both deferred the depth to "the cloud chapter". This is that
-chapter — and on a real cloud the node tier is no longer a callout, it is
+chapter; and on a real cloud the node tier is no longer a callout, it is
 **the cost centre** ([ch.01](01-managed-kubernetes-model.md): the
 control-plane fee is small; nodes are the bill).
 
@@ -40,16 +40,16 @@ The failure modes that make this its own chapter:
    ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md)) scales out
    under a sale; on kind there were "fixed nodes" so this was conceptual. On a
    cloud, with no node autoscaler, the new Pods sit `Pending` forever and the
-   sale fails — the HPA scaled, nothing caught the overflow.
+   sale fails: the HPA scaled, nothing caught the overflow.
 2. **The fleet of air.** [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md)'s
    "fleet of air": over-provisioned nodes running over-requested Pods, billed
-   24/7. A node autoscaler sized to *wrong* requests is still wasteful — and
+   24/7. A node autoscaler sized to *wrong* requests is still wasteful; and
    the wrong autoscaler (fixed groups vs right-sized JIT) leaves money on the
    table even with right requests.
 3. **The accidental lock-in (and the accidental rewrite).** Believing
    everything is portable, then discovering the LB annotations, IAM mapping,
    CSI driver, and CNI are all cloud-specific ([ch.03](03-cloud-identity.md)–
-   [ch.05](05-cloud-storage-and-data.md)) — *or* the opposite: rewriting the
+   [ch.05](05-cloud-storage-and-data.md)), *or* the opposite: rewriting the
    portable layer (the Bookstore manifests/Helm/Kustomize/GitOps) "for the
    cloud" when it never needed to change.
 
@@ -78,22 +78,22 @@ resizing *fixed groups*; Karpenter does it by provisioning *right-sized nodes
 just-in-time* and consolidating. Cost = which nodes × how many × how long ×
 the pricing model; portability = the K8s API is, the cloud plumbing isn't.**
 
-- **Cluster Autoscaler (CA)** — scales **pre-defined node groups** (ASG/MIG/
+- **Cluster Autoscaler (CA)**: scales **pre-defined node groups** (ASG/MIG/
   VMSS, [ch.02](02-provisioning-and-iac.md)). When Pods are `Pending` for
   *insufficient resources*, CA increases a group's desired count within
   min/max; when a node sits below the **scale-down utilisation threshold
   (default 0.5, that is 50% of allocatable requested, set by
   `--scale-down-utilization-threshold`)** and its Pods can move (honoring
-  **PDBs** — [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
+  **PDBs**: [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
   it removes the node. Simple, mature, but **node *shape* is fixed by the
-  group** — you pick instance types up front; CA only changes *count*.
-- **Karpenter (AWS/EKS)** — scales by **provisioning individual right-sized
+  group**: you pick instance types up front; CA only changes *count*.
+- **Karpenter (AWS/EKS)**: scales by **provisioning individual right-sized
   nodes** from a broad instance-type set, JIT, to fit the *exact* pending
   Pods' requests/constraints; then **consolidates** (replaces/removes
   under-used nodes, repacking Pods) and handles **spot** + **disruption
-  budgets**. No pre-defined groups — node *shape* is chosen per need, so less
+  budgets**. No pre-defined groups; node *shape* is chosen per need, so less
   waste and faster scale. Configured by `NodePool` + `EC2NodeClass` CRDs.
-- **GKE node auto-provisioning / Autopilot; AKS** — GKE NAP creates/sizes node
+- **GKE node auto-provisioning / Autopilot; AKS**: GKE NAP creates/sizes node
   pools automatically (CA-plus-shape); **GKE Autopilot** removes node
   management entirely (you declare Pods; Google sizes the nodes and bills
   general-purpose Pods per requested resource; the
@@ -123,7 +123,7 @@ the pricing model; portability = the K8s API is, the cloud plumbing isn't.**
   make Postgres require that pool (section 4).
 - **Cost = requests × node price × time, and the FinOps loop still rules.**
   [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): the
-  scheduler reserves *requests*, the autoscaler buys *nodes for requests* —
+  scheduler reserves *requests*, the autoscaler buys *nodes for requests*:
   so **right-sizing requests first** is the highest-leverage action; *then*
   node strategy (autoscaler + spot + committed-use discounts) multiplies it.
   Cost-allocation tags + OpenCost/cloud tooling make the Bookstore's spend
@@ -187,7 +187,7 @@ chart's ClusterRoles as they are, and do not widen them to make a NodePool work.
 
 ## Diagrams
 
-### Diagram A — the Karpenter loop: pending Pod → right-sized node → consolidate (Mermaid)
+### Diagram A, the Karpenter loop: pending Pod → right-sized node → consolidate (Mermaid)
 
 Karpenter's reconcile loop. It reacts to the scheduler's `Pending` verdict
 with a *right-sized* node, then continuously consolidates to shrink the bill.
@@ -215,7 +215,7 @@ flowchart TD
     spot -- no --> sched
 ```
 
-### Diagram B — Cluster Autoscaler vs Karpenter + cost-lever table (ASCII)
+### Diagram B: Cluster Autoscaler vs Karpenter + cost-lever table (ASCII)
 
 ```
  NODE AUTOSCALERS + THE COST LEVERS ────────────────────────────────────────
@@ -261,9 +261,9 @@ flowchart TD
 ## Hands-on with the Bookstore
 
 **Assumed working directory: the guide repo root (`full-guide/`).** This
-chapter adds **one new file** —
-[`examples/bookstore/cloud/karpenter-nodepool.yaml`](../examples/bookstore/cloud/karpenter-nodepool.yaml)
-, and edits **nothing** canonical. The file runs only on an EKS cluster with
+chapter adds **one new file**:
+[`examples/bookstore/cloud/karpenter-nodepool.yaml`](../examples/bookstore/cloud/karpenter-nodepool.yaml),
+and edits **nothing** canonical. The file runs only on an EKS cluster with
 Karpenter installed. Its client dry-run runs on kind and shows the CRD gap
 (section 6).
 
@@ -276,7 +276,7 @@ catalog HPA ([`82-hpa-catalog.yaml`](../examples/bookstore/raw-manifests/82-hpa-
 `maxReplicaCount: 10`). On a cloud cluster with no node autoscaler, a sale
 drives the HPA to 6 catalog Pods (an illustrative sale, not a measurement),
 the cluster has room for 3, and **3 Pods sit
-`Pending`** — the HPA worked, nothing caught the overflow. The node tier is
+`Pending`**; the HPA worked, nothing caught the overflow. The node tier is
 what makes the [Part 06 ch.04](../06-production-readiness/04-autoscaling.md)
 Pod autoscaling actually deliver capacity.
 
@@ -393,9 +393,9 @@ eventually, so a rapid scale-out can overrun the cap, and its docs say so
 2026-10-31, cited not run). Remove the demo with
 `kubectl delete namespace overflow-lab`.
 
-### 2. Install Karpenter (pinned Helm) — the lead path on EKS
+### 2. Install Karpenter (pinned Helm): the lead path on EKS
 
-Per the guide's hard rule — **pinned Helm, never
+Per the guide's hard rule: **pinned Helm, never
 `releases/latest/download/<PINNED-FILE>.yaml`** (the same rule Parts 06/07/08
 used for KEDA/kube-prometheus-stack/Velero):
 
@@ -516,7 +516,7 @@ it requires `--max-cpu` and `--max-memory`.
 
 ### 4. The spot + PDB story for the stateless tiers (no app change)
 
-The Bookstore is **already built for spot** — no manifest change needed:
+The Bookstore is **already built for spot**; no manifest change needed:
 
 - `storefront`/`catalog`/`orders`/`payments-worker` are **stateless** and
   fault-tolerant; a reclaimed node reschedules them.
@@ -534,7 +534,7 @@ The Bookstore is **already built for spot** — no manifest change needed:
   one node/AZ so a single spot reclamation can't take the tier.
 - Native `preStop` sleep + `terminationGracePeriodSeconds`
   ([Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md)) make the
-  ~2-min spot drain graceful — in-flight requests finish, the worker drains
+  ~2-min spot drain graceful: in-flight requests finish, the worker drains
   its RabbitMQ message ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md)).
   The stateless pool's `terminationGracePeriod` (1m in the file) must be at
   least the longest `preStop` plus grace period these tiers rely on, or the
@@ -678,7 +678,7 @@ rather than dry-running them. The two refusals are omitted above.
 > fault-tolerant tiers. It deepens those callouts. Where it narrows one, the
 > narrower statement wins: a PDB bounds voluntary disruption and does not hold
 > a spot reclaim (section 4). The Bookstore
-> manifests, `84-pdb.yaml`, and the scheduling layer are **unchanged** — spot
+> manifests, `84-pdb.yaml`, and the scheduling layer are **unchanged**; spot
 > is a Karpenter-config decision, not an app edit.
 
 ## How it works under the hood
@@ -692,7 +692,7 @@ rather than dry-running them. The two refusals are omitted above.
   **PDBs honored**, [Part 06
   ch.05](../06-production-readiness/05-reliability-and-disruptions.md)), it
   scales the group down. It reacts to the **scheduler's** verdict ([Part 04
-  ch.01](../04-scheduling/01-scheduler-and-nodes.md)) — it never re-shapes
+  ch.01](../04-scheduling/01-scheduler-and-nodes.md)); it never re-shapes
   nodes, only counts, so node *type* is a pre-commitment ([Part 06
   ch.04](../06-production-readiness/04-autoscaling.md)'s description, deepened).
 - **Karpenter: shape *and* count, from the pending Pods backward.** Karpenter
@@ -703,7 +703,7 @@ rather than dry-running them. The two refusals are omitted above.
   It then runs **consolidation**: if Pods can be repacked onto fewer/cheaper
   nodes, it cordons+drains the loser (eviction API → **PDBs + disruption
   budgets** honored) and removes/replaces it. The result is closer-to-optimal
-  bin-packing with far less pre-planning than fixed groups — the [Part 06
+  bin-packing with far less pre-planning than fixed groups; the [Part 06
   ch.04](../06-production-readiness/04-autoscaling.md) Karpenter callout,
   mechanised. `consolidationPolicy`/`budgets`/`expireAfter` (in the Bookstore
   file) bound how aggressive and how disruptive it is.
@@ -728,7 +728,7 @@ rather than dry-running them. The two refusals are omitted above.
   Σ requests** ([Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md):
   the scheduler reserves requests; the autoscaler buys nodes for requests).
   So over-requested Pods inflate the node count *regardless* of the
-  autoscaler — which is why the [Part 06
+  autoscaler, which is why the [Part 06
   ch.06](../06-production-readiness/06-capacity-and-cost.md) sequence is
   immutable: **right-size requests, then** add a node autoscaler, then spot,
   then consolidation/scale-to-zero, then committed-use discounts on the steady
@@ -737,9 +737,9 @@ rather than dry-running them. The two refusals are omitted above.
   Bookstore's requests-vs-usage gap into a per-workload dollar number an owner
   reduces. Committed-use (Reserved Instances / Savings Plans / CUDs) discounts
   the *predictable baseline* (Postgres + the HPA `minReplicas`); spot
-  discounts the *elastic, fault-tolerant* part — they are complementary, not
+  discounts the *elastic, fault-tolerant* part; they are complementary, not
   alternatives.
-- **GKE Autopilot / NAP and AKS — the boundary shifts, the SLO doesn't.** GKE
+- **GKE Autopilot / NAP and AKS: the boundary shifts, the SLO doesn't.** GKE
   **NAP** is CA that also *creates and sizes* node pools (shape + count);
   **Autopilot** removes node management and bills general-purpose Pods per
   requested resource. Pods that request specific hardware (e.g. GPUs) are
@@ -749,12 +749,12 @@ rather than dry-running them. The two refusals are omitted above.
   stay yours**. AKS offers the cluster autoscaler and NAP, which installs
   Karpenter through the AKS Karpenter provider. The Pod-tier autoscaling (HPA/KEDA/VPA, [Part 06
   ch.04](../06-production-readiness/04-autoscaling.md)) is fully portable; the
-  **node tier is provider-specific** — which is the headline of the
+  **node tier is provider-specific**, which is the headline of the
   portability section.
-- **Portability — the precise line.** What is **byte-identical across
+- **Portability: the precise line.** What is **byte-identical across
   EKS/GKE/AKS and kind**: the Kubernetes API objects (the Bookstore
   `raw-manifests/`), Helm charts, Kustomize overlays, GitOps repos ([Part
-  07](../07-delivery/01-packaging-helm.md)) — proven by the [Part 08
+  07](../07-delivery/01-packaging-helm.md)), proven by the [Part 08
   ch.01](../08-day-2-operations/01-cluster-lifecycle.md) deprecated-API audit
   (only GA APIs). What is **deliberately per-cloud**: the LB controller +
   annotations ([ch.04](04-cloud-networking-and-load-balancing.md)), the
@@ -764,18 +764,18 @@ rather than dry-running them. The two refusals are omitted above.
   autoscaler (Karpenter's AWS provider is AWS-only; AKS and GKE have their own
   provisioners). Multi-cloud/hybrid strategy = keep the
   portable layer untouched and confine the non-portable layer to overlays/
-  values/per-cluster add-ons — exactly the Kustomize/Helm structure Part 07
+  values/per-cluster add-ons: exactly the Kustomize/Helm structure Part 07
   already gave the Bookstore. "Portable Kubernetes" is true *for the workload*
   and false *for the cloud plumbing*; conflating the two causes both the
   accidental-lock-in and the accidental-rewrite failures.
 
 ## Production notes
 
-> **In production: every cluster needs a node autoscaler — HPA/KEDA without
+> **In production: every cluster needs a node autoscaler; HPA/KEDA without
 > one strands Pods.** The Bookstore catalog HPA / payments-worker KEDA ([Part
 > 06 ch.04](../06-production-readiness/04-autoscaling.md)) only deliver
 > capacity if `Pending` Pods trigger nodes. Use **Karpenter** on EKS
-> (right-sized JIT + consolidation + spot — the Bookstore file), **NAP/
+> (right-sized JIT + consolidation + spot: the Bookstore file), **NAP/
 > Autopilot** on GKE, **NAP** (or the **cluster autoscaler**) on AKS. Bound it
 > (`limits` on Karpenter, ASG max, `--max-nodes` on GKE,
 > `--max-cpu --max-memory` for NAP, namespace ResourceQuota; see [Part 06
@@ -795,7 +795,7 @@ rather than dry-running them. The two refusals are omitted above.
 > ch.02](../08-day-2-operations/02-backup-and-dr.md)). Handle interruption
 > with a node-termination handler / Karpenter's native draining.
 
-> **In production: requests first, then nodes, then spot, then commitments —
+> **In production: requests first, then nodes, then spot, then commitments,
 > in that order.** Cheap nodes running over-requested Pods are still wasted
 > ([Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md)).
 > Right-size from measured usage ([Part 06
@@ -810,17 +810,17 @@ rather than dry-running them. The two refusals are omitted above.
 > ch.06](../06-production-readiness/06-capacity-and-cost.md)) or the cloud's
 > split-cost/cost-allocation tooling so the Bookstore's spend (and its
 > efficiency = usage ÷ request) is a number a team reduces, not a surprise on
-> the invoice. Run the FinOps loop continuously — usage drifts every release.
+> the invoice. Run the FinOps loop continuously; usage drifts every release.
 
 > **In production: know exactly what is portable and isolate what is not.**
 > The Bookstore manifests/Helm/Kustomize/GitOps are byte-identical across
-> clouds ([Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md)) —
+> clouds ([Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md));
 > never rewrite them "for the cloud". The LB/IAM/CSI/CNI/node-autoscaler layer
-> *is* per-cloud ([ch.03](03-cloud-identity.md)–[ch.05](05-cloud-storage-and-data.md))
-> — confine it to overlays/values/per-cluster add-ons (the Part 07 structure).
+> *is* per-cloud ([ch.03](03-cloud-identity.md)–[ch.05](05-cloud-storage-and-data.md));
+> confine it to overlays/values/per-cluster add-ons (the Part 07 structure).
 > Multi-cloud is "one portable app, N thin cloud adapters", not "N forks".
 
-> **In production: Autopilot/serverless-nodes trade control for less toil —
+> **In production: Autopilot/serverless-nodes trade control for less toil:
 > the SLO stays yours.** GKE Autopilot / EKS Fargate remove node management
 > and shift the [ch.01](01-managed-kubernetes-model.md) boundary further to
 > the provider, but PDBs, requests, the app SLO, and the FinOps discipline are
@@ -881,7 +881,7 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
       regional/multi-AZ ([ch.01](01-managed-kubernetes-model.md))
 - [ ] Cluster from **versioned IaC**; teardown + orphan sweep; OIDC at create
       ([ch.02](02-provisioning-and-iac.md))
-- [ ] **No static cloud key** — workload identity, scoped per-SA, metadata
+- [ ] **No static cloud key**: workload identity, scoped per-SA, metadata
       endpoint blocked ([ch.03](03-cloud-identity.md))
 - [ ] Shared Ingress/Gateway (not N LBs); CNI **enforces** NetworkPolicy; VPC
       CIDRs planned ([ch.04](04-cloud-networking-and-load-balancing.md))
@@ -943,12 +943,12 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.13 — Autoscaling** (the node
+- **Rosso et al., _Production Kubernetes_, ch.13: Autoscaling** (the node
   tier in a production platform, autoscaler trade-offs, the requests-vs-usage
-  cost gap) and **ch.12 — Multitenancy** (quota/limits as the cost +
+  cost gap) and **ch.12: Multitenancy** (quota/limits as the cost +
   isolation guardrail, the basis for the spend ceiling).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.29 — Elastic Scale** (Pod and
-  cluster autoscaling as one elasticity pattern — the node tier under the Pod
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.29: Elastic Scale** (Pod and
+  cluster autoscaling as one elasticity pattern: the node tier under the Pod
   tier).
 - Official: Karpenter <https://karpenter.sh/docs/>, the Kubernetes Cluster
   Autoscaler

@@ -1,15 +1,15 @@
-# 04 — Cloud networking and load balancing
+# 04: Cloud networking and load balancing
 
 > What changes about [Part 02](../02-networking/01-networking-model.md) on a
 > real cloud: the **cloud CNI landscape** (AWS **VPC CNI** = a real VPC IP per
 > Pod, **ENI/IP density limits** and **prefix delegation**; GKE/AKS CNIs;
-> **Cilium** as a cloud CNI — the eBPF depth), Pod/Service **CIDRs and IP
+> **Cilium** as a cloud CNI: the eBPF depth), Pod/Service **CIDRs and IP
 > exhaustion**, **private clusters / egress** (NAT, private endpoints); cloud
-> **L4/L7 load balancing** — the **AWS Load Balancer Controller**
+> **L4/L7 load balancing**: the **AWS Load Balancer Controller**
 > (`Service type=LoadBalancer`→NLB, Ingress→ALB, `IngressClass`/annotations),
 > GKE **GCLB / container-native (NEG)**, AKS **LB / AGIC**;
 > `Service` annotations vs **Gateway API** on cloud; **ExternalDNS**; and
-> **which managed CNIs actually enforce NetworkPolicy** — applied by exposing
+> **which managed CNIs actually enforce NetworkPolicy**: applied by exposing
 > the Bookstore `storefront` through a cloud LB + an ExternalDNS hostname,
 > conceptually mapped onto the existing
 > [`50-ingress.yaml`](../examples/bookstore/raw-manifests/50-ingress.yaml) /
@@ -26,21 +26,21 @@
 [Part 02](../02-networking/01-networking-model.md) built the Bookstore's whole
 network on kind: a flat Pod LAN, ClusterIP Services, a Traefik controller
 behind `kind`'s port-map, NetworkPolicy enforced by kindnet. Every
-one of those pieces *changes shape* on EKS/GKE/AKS — and the changes are
+one of those pieces *changes shape* on EKS/GKE/AKS, and the changes are
 exactly where cloud networking incidents come from:
 
-1. **`type: LoadBalancer` does nothing on kind — and the wrong thing on a
+1. **`type: LoadBalancer` does nothing on kind, and the wrong thing on a
    misconfigured cloud.** [Part 02 ch.02](../02-networking/02-services.md)
    noted a `LoadBalancer` Service stays `<pending>` with no cloud. On a cloud
-   it provisions a *real, billed* load balancer — and one per Service unless
+   it provisions a *real, billed* load balancer, and one per Service unless
    you front them with an Ingress/Gateway ([Part 02 ch.04](../02-networking/04-ingress.md)).
    Getting the *type*, the *scheme* and the *source ranges* right is the
    difference between an internal NLB and an accidental public database.
 2. **Pod IPs come from the VPC now, and you can run out.** kind's Pod CIDR is
    imaginary. AWS's **VPC CNI** gives every Pod a **real routable VPC IP** out
-   of your subnets — so subnet sizing, ENI limits, and **IP exhaustion** are
+   of your subnets: so subnet sizing, ENI limits, and **IP exhaustion** are
    suddenly a hard scaling ceiling the Bookstore never hit on kind.
-3. **NetworkPolicy can be a silent no-op — again, but for cloud reasons.**
+3. **NetworkPolicy can be a silent no-op, again, but for cloud reasons.**
    [Part 02 ch.06](../02-networking/06-network-policies.md) hammered "the CNI
    must enforce policy or it does nothing". On managed clusters the *default*
    CNI may not enforce: enforcement is a separate switch, so
@@ -53,7 +53,7 @@ exactly where cloud networking incidents come from:
    in the cluster, so its exposure is the first decision, not the last.
 
 This chapter is the cloud refraction of Part 02: the same Services/Ingress/
-Gateway/NetworkPolicy objects (**unchanged** — that is the point), wired into
+Gateway/NetworkPolicy objects (**unchanged**: that is the point), wired into
 the cloud's VPC, CNI, and load balancers. The reference is *Production
 Kubernetes* (Pod Networking / Service Routing).
 
@@ -67,32 +67,32 @@ Kubernetes* (Pod Networking / Service Routing).
 
 ## Mental model
 
-**On a cloud the Kubernetes network objects don't change — they become
+**On a cloud the Kubernetes network objects don't change; they become
 *instructions to a controller that programs cloud infrastructure*. The CNI
 puts Pods in your VPC; a load-balancer controller turns Service/Ingress into a
 real cloud LB; ExternalDNS turns the LB's address into a DNS name.**
 
 - **The CNI is now a VPC integration, not an overlay.** kind's kindnet is a
   toy. On EKS the **Amazon VPC CNI** assigns each Pod a **real secondary IP on
-  an ENI** in your subnet — Pods are first-class VPC citizens (great for
+  an ENI** in your subnet. Pods are first-class VPC citizens (great for
   security-group/routing integration, but **Pod density per node is bounded by
   ENI×IP limits**, and **subnet IPs are a finite, shareable pool**). GKE/AKS
   default CNIs are VPC-native too (alias IP ranges / Azure CNI). **Cilium**
-  (eBPF) is the high-performance, policy-rich choice across all three —
+  (eBPF) is the high-performance, policy-rich choice across all three:
   kube-proxy-free, identity-aware, with FQDN policy.
 - **A Service/Ingress is a *request for cloud infrastructure*.** `Service
   type=LoadBalancer` → the cloud LB controller provisions an **L4 LB** (AWS
   **NLB**, GCP/Azure L4 LB) pointing at the Service. An **Ingress** ([Part 02
   ch.04](../02-networking/04-ingress.md)) → an **L7 LB** (AWS **ALB**, GCP
-  **GCLB**, Azure **App Gateway via AGIC**) — *or* an in-cluster controller
+  **GCLB**, Azure **App Gateway via AGIC**); *or* an in-cluster controller
   (Traefik, in this guide) fronted by an L4 LB. The object is desired state; the
-  **controller reconciles real cloud LBs** — the [Part 02
+  **controller reconciles real cloud LBs**: the [Part 02
   ch.04](../02-networking/04-ingress.md) reconcile loop, with the cloud as the
   dataplane.
 - **Annotations are the cloud-specific tuning surface (and the lock-in).**
   Internal-vs-internet, TLS cert (ACM/Google-managed/Key Vault), health-check
   path, target-type (instance vs **IP/`ip-target`** = direct-to-Pod), idle
-  timeout — all **provider-specific annotations** on the Service/Ingress. This
+  timeout: all **provider-specific annotations** on the Service/Ingress. This
   is exactly the [Part 02 ch.04](../02-networking/04-ingress.md)→[ch.05](../02-networking/05-gateway-api.md)
   portability problem; **Gateway API** ([Part 02 ch.05](../02-networking/05-gateway-api.md))
   is the typed, portable alternative, with managed implementations (GKE
@@ -100,16 +100,16 @@ real cloud LB; ExternalDNS turns the LB's address into a DNS name.**
 - **ExternalDNS closes the last gap.** A cloud LB gets a generated address
   (`a1b2…elb.amazonaws.com`). **ExternalDNS** watches Services/Ingresses and
   writes the **DNS records** (Route 53 / Cloud DNS / Azure DNS) so
-  `bookstore.your-org.com` resolves to the LB — declaratively, no manual DNS.
+  `bookstore.your-org.com` resolves to the LB; declaratively, no manual DNS.
 - **Private clusters and egress are a deliberate posture.** Production
   clusters often have **private nodes/endpoint** (no public node IPs); Pods
   reach the internet via a **NAT gateway**, and the apiserver via a **private
   endpoint**. Egress is then a designed path (NAT + tight NetworkPolicy
-  `ipBlock` — [Part 02 ch.06](../02-networking/06-network-policies.md)), not an
+  `ipBlock`: [Part 02 ch.06](../02-networking/06-network-policies.md)), not an
   open default.
 
 The trap to hold onto: **the Bookstore's `40-services.yaml`/`50-ingress.yaml`/
-`51-gateway.yaml`/`60-networkpolicy.yaml` do not change** — what changes is the
+`51-gateway.yaml`/`60-networkpolicy.yaml` do not change**; what changes is the
 *controller* that interprets them and the *cloud infra* it builds. Confusing
 "the object" with "the cloud thing the controller built from it" is the source
 of most cloud-networking confusion (and orphaned-LB bills).
@@ -129,7 +129,7 @@ workloads behind these Services is in
 
 ## Diagrams
 
-### Diagram A — internet → cloud LB → controller → Service → Pod (Mermaid)
+### Diagram A: internet → cloud LB → controller → Service → Pod (Mermaid)
 
 The north-south path on a managed cluster. The Bookstore objects are
 unchanged; the cloud LB + DNS are what the controllers add.
@@ -161,7 +161,7 @@ flowchart TB
     lb -->|"/api/books -> catalog"| scat --> pcat
 ```
 
-### Diagram B — LB type → annotation/controller table (ASCII)
+### Diagram B: LB type → annotation/controller table (ASCII)
 
 ```
  WHAT KUBERNETES OBJECT -> WHAT CLOUD LB -> VIA WHICH CONTROLLER ────────────
@@ -255,7 +255,7 @@ az aks update \
 
 ### 2. Install the cloud LB controller + ExternalDNS (Helm, pinned)
 
-Per the guide's hard rule — **add-ons via Helm with a pinned chart version,
+Per the guide's hard rule: **add-ons via Helm with a pinned chart version,
 never `kubectl apply -f .../releases/latest/download/<PINNED-FILE>.yaml`**
 (that 404s the moment a newer release ships; the same rule Part 06/07/08 used
 for KEDA, kube-prometheus-stack, Velero):
@@ -344,7 +344,7 @@ The Bookstore's edge is already
 [`50-ingress.yaml`](../examples/bookstore/raw-manifests/50-ingress.yaml) (or
 [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml)) from
 [Part 02 ch.04](../02-networking/04-ingress.md)/[ch.05](../02-networking/05-gateway-api.md).
-On cloud it needs **only added annotations + a cloud `IngressClass`** — shown
+On cloud it needs **only added annotations + a cloud `IngressClass`**: shown
 as an *illustrative overlay*, **canonical files unedited** (this is what a
 prod Kustomize overlay patch or a Helm value would inject):
 
@@ -542,7 +542,7 @@ out), and it was served once an explicit allow for that Pod was added.
 
 ### 4. Prove the Bookstore objects are unchanged (RUNNABLE on kind now)
 
-The deliverable of the whole guide — the network objects are portable; only
+The deliverable of the whole guide: the network objects are portable; only
 the cloud wiring is added. Verify the canonical files are pure GA Kubernetes
 that dry-run cleanly with no cloud:
 
@@ -578,8 +578,8 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 
 > **Lineage / honest scope.** `storefront` is exposed via the **existing**
 > [`50-ingress.yaml`](../examples/bookstore/raw-manifests/50-ingress.yaml) (or
-> the Gateway-API [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml))
-> — *no app change, no Service-type change, no edit to those files*; cloud
+> the Gateway-API [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml)):
+> *no app change, no Service-type change, no edit to those files*; cloud
 > behaviour is added via annotations in a prod overlay. The ALB/Route53
 > provisioning is cited, not run. The proof that the objects are unchanged is
 > the kind dry-run above. On a real cluster, also keep
@@ -593,40 +593,40 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   The VPC CNI attaches **Elastic Network Interfaces (ENIs)** to the node and
   assigns each Pod a **secondary private IP from your subnet**. Pods are
   routable VPC endpoints (security groups, VPC flow logs, direct routing all
-  "just work") — but **max Pods per node = (ENIs × IPs-per-ENI) − overhead**,
+  "just work"), but **max Pods per node = (ENIs × IPs-per-ENI) − overhead**,
   an instance-type-bound limit, and **every Pod consumes a real subnet IP**.
   Two scaling failures follow: a node hits its ENI/IP cap (Pods `Pending` for
   *no schedulable IP*, not no CPU) and the **subnet runs out of IPs**
   cluster-wide. **Prefix delegation** (assign /28 prefixes to ENIs instead of
   single IPs) raises per-node density dramatically and is the standard fix;
   large or secondary CIDRs address subnet exhaustion. None of this exists on
-  kind — it is a genuinely new cloud scaling dimension. GKE (alias IP ranges)
+  kind; it is a genuinely new cloud scaling dimension. GKE (alias IP ranges)
   and Azure CNI are VPC-native with analogous CIDR-planning concerns; GKE
   Dataplane V2 / Azure CNI Powered by Cilium use eBPF.
 - **Cilium as a cloud CNI (the eBPF depth).** Cilium replaces iptables-based
   Pod networking and (optionally) **kube-proxy** ([Part 02
   ch.02](../02-networking/02-services.md)) with **eBPF** programs in the
   kernel datapath: Service load-balancing, NetworkPolicy, and observability
-  (Hubble) without per-Service iptables chains — lower latency at scale and
+  (Hubble) without per-Service iptables chains: lower latency at scale and
   **identity-aware** enforcement (policy by Kubernetes identity, plus
   **L7/FQDN** policy beyond NetworkPolicy's L3/L4, the limit [Part 02
   ch.06](../02-networking/06-network-policies.md) called out). It runs on
   EKS/GKE/AKS (and is the engine under GKE Dataplane V2 / Azure CNI Powered by
   Cilium). It is the high-performance, policy-rich option when the default CNI
-  is insufficient — pinned-Helm-installed like any add-on.
+  is insufficient; pinned-Helm-installed like any add-on.
 - **The AWS Load Balancer Controller, mechanically.** It watches **Ingress**
   (and `Service type=LoadBalancer`) objects and reconciles real AWS LBs:
   Ingress (`ingressClassName: alb`) → an **ALB** (L7: host/path → target
   groups), `Service type=LoadBalancer` → an **NLB** (L4). **`target-type:
   ip`** registers **Pod IPs directly** in the target group (possible
-  *because* the VPC CNI gives Pods VPC IPs) — bypassing the node/NodePort hop,
+  *because* the VPC CNI gives Pods VPC IPs), bypassing the node/NodePort hop,
   so the LB load-balances straight to Pods (the cloud analogue of
   Traefik proxying to endpoints,
   [Part 02 ch.04](../02-networking/04-ingress.md)).
   `target-type: instance` uses NodePorts instead. Health checks, TLS (an
-  **ACM** cert ARN — no in-cluster TLS Secret needed), scheme
+  **ACM** cert ARN: no in-cluster TLS Secret needed), scheme
   (internet-facing/internal), and timeouts are all **annotations** on the
-  object — the [Part 02 ch.04](../02-networking/04-ingress.md) "annotation
+  object: the [Part 02 ch.04](../02-networking/04-ingress.md) "annotation
   string-soup, controller-specific" problem, at cloud scale, and the strongest
   argument for **Gateway API** ([Part 02 ch.05](../02-networking/05-gateway-api.md)).
 - **Security groups are the second layer.** The AWS Load Balancer Controller
@@ -652,7 +652,7 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   everywhere: a controller turns the **unchanged** Ingress object into the
   cloud's L7 LB; only the `IngressClass`/annotations differ.
 - **`Service` annotations vs Gateway API on cloud.** Every cloud LB knob is a
-  provider-specific annotation — non-portable, unvalidated strings ([Part 02
+  provider-specific annotation: non-portable, unvalidated strings ([Part 02
   ch.04](../02-networking/04-ingress.md)). **Gateway API** ([Part 02
   ch.05](../02-networking/05-gateway-api.md)) expresses the same routing as
   typed, validated, portable spec fields, with managed implementations: **GKE
@@ -660,7 +660,7 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   Envoy/Cilium/Istio Gateways. The Bookstore ships both
   [`50-ingress.yaml`](../examples/bookstore/raw-manifests/50-ingress.yaml) and
   [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml)
-  precisely so the cloud edge can be the portable one — the app-facing
+  precisely so the cloud edge can be the portable one: the app-facing
   Gateway/HTTPRoute objects don't change between clouds; only the
   `GatewayClass`/`controllerName` does.
 - **A NetworkPolicy is only as real as its enforcer.** The API accepts the
@@ -683,13 +683,13 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   carrying a hostname (the `external-dns.alpha.kubernetes.io/hostname`
   annotation, or the Ingress `host`) and reconciles **DNS records** in the
   cloud DNS provider (Route 53 / Cloud DNS / Azure DNS) to point at the LB's
-  address — the [Part 00 ch.06](../00-foundations/06-declarative-api-model.md)
+  address: the [Part 00 ch.06](../00-foundations/06-declarative-api-model.md)
   reconcile loop applied to DNS. It uses **IRSA/Workload Identity**
-  ([ch.03](03-cloud-identity.md)) for DNS-write permission — **no static
+  ([ch.03](03-cloud-identity.md)) for DNS-write permission: **no static
   cloud key**, same federation as everything else in this Part. Ownership is
   tracked via a **TXT "registry" record** keyed by **`--txt-owner-id`**: each
   managed A/CNAME gets a companion TXT record stamped with that owner id, so
-  an ExternalDNS instance only mutates/deletes records *it* created — which is
+  an ExternalDNS instance only mutates/deletes records *it* created, which is
   what makes `policy=sync` (prune stale records) safe and multi-instance /
   multi-cluster sharing a zone correct (the default owner id is `default`, so
   instances that keep it can delete each other's records).
@@ -699,16 +699,16 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
   apiserver is reached over the private endpoint or a bastion. This makes
   egress a **designed, least-privilege path**: a default-deny egress
   NetworkPolicy ([Part 02 ch.06](../02-networking/06-network-policies.md)) plus
-  tight `ipBlock` allows (and DNS egress, the Part 02 ch.06 gotcha) — and it
+  tight `ipBlock` allows (and DNS egress, the Part 02 ch.06 gotcha), and it
   is where the [ch.03](03-cloud-identity.md) "block the node metadata
   endpoint" rule and FQDN-aware Cilium policy pay off.
 
 ## Production notes
 
-> **In production: `type: LoadBalancer` is one billed cloud LB per Service —
+> **In production: `type: LoadBalancer` is one billed cloud LB per Service:
 > front many Services with one Ingress/Gateway.** A `LoadBalancer` Service per
 > microservice is N cloud LBs, N IPs, N bills, no shared TLS or hostname
-> routing — exactly why the Bookstore uses a single
+> routing, exactly why the Bookstore uses a single
 > [`50-ingress.yaml`](../examples/bookstore/raw-manifests/50-ingress.yaml)/
 > [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml)
 > edge ([Part 02 ch.04](../02-networking/04-ingress.md)). Reserve
@@ -717,7 +717,7 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 > ([ch.02](02-provisioning-and-iac.md) teardown).
 
 > **In production: plan VPC CIDRs and Pod density before you scale.** With the
-> AWS VPC CNI, **every Pod is a subnet IP** and **Pods/node is ENI-bounded** —
+> AWS VPC CNI, **every Pod is a subnet IP** and **Pods/node is ENI-bounded**.
 > subnet exhaustion and per-node IP caps are hard scaling ceilings that show
 > up as `Pending` Pods with *no IP* (not no CPU). Enable **prefix
 > delegation**, size subnets generously, and account for the Bookstore's
@@ -733,7 +733,7 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 
 > **In production: prefer direct-to-Pod LB targeting (IP target-type / NEG).**
 > `target-type: ip` (AWS) and container-native LB / **NEGs** (GKE) register
-> Pod IPs directly in the cloud LB — better health-checking, even traffic
+> Pod IPs directly in the cloud LB: better health-checking, even traffic
 > distribution, and one fewer hop than NodePort `instance` targeting. It is
 > available *because* cloud CNIs give Pods routable VPC IPs; use it for the
 > Bookstore edge, and pair with PDBs ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md))
@@ -745,7 +745,7 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 > **Gateway API** ([Part 02 ch.05](../02-networking/05-gateway-api.md)) with a
 > managed implementation (GKE Gateway, AWS Gateway API, Envoy/Cilium) makes
 > the app-facing routing portable across clouds and gates on `Programmed`/
-> `ResolvedRefs` conditions — the Bookstore already ships
+> `ResolvedRefs` conditions: the Bookstore already ships
 > [`51-gateway.yaml`](../examples/bookstore/raw-manifests/51-gateway.yaml) for
 > exactly this.
 
@@ -754,12 +754,12 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 > ch.04](../02-networking/04-ingress.md): "don't `openssl` by hand") are
 > outage generators. ExternalDNS reconciles DNS from the Ingress/Service;
 > ACM/Google-managed-cert/Key-Vault provide auto-renewing TLS at the cloud LB.
-> Both use **workload identity** ([ch.03](03-cloud-identity.md)) — no static
+> Both use **workload identity** ([ch.03](03-cloud-identity.md)); no static
 > cloud key for DNS/cert permissions.
 
 > **In production: make egress a designed path on private clusters.** Private
 > nodes + a NAT gateway + a default-deny egress NetworkPolicy with tight
-> `ipBlock`/FQDN allows (and the mandatory DNS-egress allow — [Part 02
+> `ipBlock`/FQDN allows (and the mandatory DNS-egress allow: [Part 02
 > ch.06](../02-networking/06-network-policies.md)) turns egress from an open
 > default into a least-privilege, exfiltration-resistant boundary. Combine
 > with the [ch.03](03-cloud-identity.md) metadata-endpoint block.
@@ -828,8 +828,8 @@ Checklist:
 - [ ] Edge is a **shared Ingress/Gateway**, not N `type: LoadBalancer`
       Services; the LB is **deleted before the cluster** (no orphan bill)
 - [ ] LB controller + ExternalDNS installed via **pinned Helm**, using
-      **workload identity** ([ch.03](03-cloud-identity.md)) — no static key
-- [ ] **VPC CIDRs / Pod density planned** (prefix delegation; subnet sizing) —
+      **workload identity** ([ch.03](03-cloud-identity.md)); no static key
+- [ ] **VPC CIDRs / Pod density planned** (prefix delegation; subnet sizing):
       no `Pending`-for-no-IP at scale
 - [ ] **Load balancer traffic admitted:** a `60-` overlay `ipBlock` for the LB
       subnets (on GKE, the node subnet), because LB traffic matches no
@@ -845,7 +845,7 @@ Checklist:
 - [ ] Private cluster: NAT egress + **default-deny egress + tight ipBlock/FQDN**
       + DNS-egress allow + metadata-endpoint block ([ch.03](03-cloud-identity.md))
 - [ ] Bookstore `40-/50-/51-/60-` files **unchanged** (cloud config is an
-      overlay) — verified by the kind dry-run
+      overlay), verified by the kind dry-run
 
 ## Test your understanding
 
@@ -895,11 +895,11 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.5 — Pod Networking** (the CNI,
-  IPAM, and policy enforcement in production) and **ch.6 — Service Routing**
+- **Rosso et al., _Production Kubernetes_, ch.5: Pod Networking** (the CNI,
+  IPAM, and policy enforcement in production) and **ch.6: Service Routing**
   (edge routing, cloud LB integration, ingress controllers at production
   scale).
-- **Lukša, _Kubernetes in Action_ 2e, ch.11–12** (Services and Ingress — the
+- **Lukša, _Kubernetes in Action_ 2e, ch.11–12** (Services and Ingress: the
   portable objects the cloud controllers reconcile into real LBs).
 - Official: AWS Load Balancer Controller
   <https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/>,

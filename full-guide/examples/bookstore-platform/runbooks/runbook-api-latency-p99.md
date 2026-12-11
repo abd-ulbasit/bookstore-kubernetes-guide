@@ -1,8 +1,8 @@
-# Runbook — BookstoreCatalogP99Latency (P1)
+# Runbook: BookstoreCatalogP99Latency (P1)
 
 Alert fired because catalog p99 latency exceeded 500 ms for 5 minutes
 in at least one tenant + region. This page is the **on-call's working
-memory** — execute the steps in order; do not skip.
+memory**: execute the steps in order; do not skip.
 
 ## Alert
 
@@ -15,10 +15,10 @@ memory** — execute the steps in order; do not skip.
   ```
 - **Dashboard:**
   <https://grafana.bookstore-platform.example.com/d/bookstore-overview?var-service=catalog>
-- **Labels (in the page):** `tenant`, `region` — tells you the blast
+- **Labels (in the page):** `tenant`, `region`: tells you the blast
   radius.
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 Confirm the alert is real and current, not a flapping or stale one.
 
@@ -43,7 +43,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 - Latency > 500 ms + some Pods CrashLoopBackOff → jump to Step 3 (Mitigate),
   scale-up branch.
 
-## Step 2 — Diagnose (ordered)
+## Step 2: Diagnose (ordered)
 
 Localise the cause: DB? CPU? GC? Network? Downstream?
 
@@ -104,7 +104,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 # > 100ms -> heap pressure; the workload's memory limit needs review.
 ```
 
-### 2e. Network — Istio sidecar issues
+### 2e. Network: Istio sidecar issues
 
 ```sh
 # Check sidecar restart count.
@@ -114,7 +114,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 # > 5 in the last hour -> sidecar instability; jump to runbook-istio-sidecar.md.
 ```
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
 The action that stops the bleeding. Run ONE; do not chain mitigations
 without re-checking the metric.
@@ -177,15 +177,15 @@ kubectl --context kind-bookstore-platform-${REGION} \
   "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{service=\"catalog\",tenant=\"${TENANT}\",region=\"${REGION}\"}[5m])))"
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 - **P1:** customer comm via Slack `#bookstore-platform-status` within
   1 hour. Subject: "Catalog latency elevated for tenant ${TENANT} in
-  ${REGION} — investigating."
+  ${REGION}, investigating."
 - **P0 escalation:** also email tenant primary contact; status-page
   update.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 - Open the template: `examples/bookstore-platform/runbooks/postmortem-template.md`.
 - Due within **48 hours** for a P1.
@@ -205,9 +205,9 @@ kubectl --context kind-bookstore-platform-${REGION} \
 
 ## Related runbooks
 
-- [`runbook-payments-failure-rate.md`](runbook-payments-failure-rate.md) — when the catalog calls flow into payment failures.
-- [`runbook-database-replication-lag.md`](runbook-database-replication-lag.md) — when the slow query is at the DB layer.
-- [`dr-drill-script.sh`](dr-drill-script.sh) — the regional failover script for the P0 escalation path.
+- [`runbook-payments-failure-rate.md`](runbook-payments-failure-rate.md): when the catalog calls flow into payment failures.
+- [`runbook-database-replication-lag.md`](runbook-database-replication-lag.md): when the slow query is at the DB layer.
+- [`dr-drill-script.sh`](dr-drill-script.sh): the regional failover script for the P0 escalation path.
 
 ## When this runbook last worked
 

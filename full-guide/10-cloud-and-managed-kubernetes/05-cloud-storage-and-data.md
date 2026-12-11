@@ -1,4 +1,4 @@
-# 05 — Cloud storage and data
+# 05: Cloud storage and data
 
 > What [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)'s
 > PV/PVC/StorageClass/CSI machinery becomes on a real cloud: the **cloud CSI
@@ -7,15 +7,15 @@
 > pinned Helm), **StorageClass `parameters`** (type/IOPS/throughput/
 > encryption), why **`volumeBindingMode: WaitForFirstConsumer`** is mandatory
 > for **zonal** disks, **online expansion**, **VolumeSnapshot on cloud**, the
-> **cross-AZ / regional reality** (a zonal disk *pins* a Pod's AZ — the
+> **cross-AZ / regional reality** (a zonal disk *pins* a Pod's AZ: the
 > consequence for the Bookstore Postgres StatefulSet), and how this ties to
-> the [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) backup story
-> — applied by running the Bookstore Postgres on a cloud StorageClass with a
+> the [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) backup story,
+> applied by running the Bookstore Postgres on a cloud StorageClass with a
 > cloud snapshot, **without editing** the canonical
 > [`20-postgres-statefulset.yaml`](../examples/bookstore/raw-manifests/20-postgres-statefulset.yaml).
 
 **Estimated time:** ~45 min read · ~90 min hands-on
-**Prerequisites:** [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md) — PV/PVC/StorageClass/CSI baseline this chapter specialises to cloud · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) — backup story this chapter's snapshots plug into
+**Prerequisites:** [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md): PV/PVC/StorageClass/CSI baseline this chapter specialises to cloud · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): backup story this chapter's snapshots plug into
 **You'll know after this:** • choose between EBS/GCE-PD/Azure-Disk vs EFS/Filestore/Azure-Files for RWO/RWX workloads · • configure StorageClass parameters (type, IOPS, throughput, encryption) per workload · • justify `volumeBindingMode: WaitForFirstConsumer` for zonal disks · • take a VolumeSnapshot of a cloud-backed PVC and restore from it · • plan the AZ-pinning consequences of zonal disks for a stateful workload · • encrypt a storage class with a customer-managed key and keep snapshots under the same key and owner
 
 <!-- tags: cloud, storage, stateful, ebs-csi, eks, day-2 -->
@@ -23,9 +23,9 @@
 ## Why this exists
 
 [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md) taught the
-entire storage model — PVC↔PV binding, StorageClass dynamic provisioning, CSI
+entire storage model: PVC↔PV binding, StorageClass dynamic provisioning, CSI
 architecture, `WaitForFirstConsumer`, reclaim policy, expansion,
-VolumeSnapshot — but ran it on kind's `rancher.io/local-path`, which it was
+VolumeSnapshot, but ran it on kind's `rancher.io/local-path`, which it was
 careful to flag is a **legacy node-local provisioner, not a CSI driver, not
 HA, never for prod data**. It also warned, in a production note: *"block PVs
 (EBS/PD/Azure Disk) are zonal and ReadWriteOnce; a zonal disk pins its Pod to
@@ -37,20 +37,20 @@ The failure modes that make this its own cloud chapter:
 1. **The zonal-disk AZ pin.** An EBS/PD/Azure-Disk volume lives in **one
    Availability Zone**. The PVC binds a PV in zone-a; from then on
    **`postgres-0` can only ever schedule in zone-a**. If zone-a fails, the Pod
-   cannot reschedule elsewhere — the disk (and its data) is stuck in the dead
+   cannot reschedule elsewhere; the disk (and its data) is stuck in the dead
    zone. A multi-AZ control plane ([ch.01](01-managed-kubernetes-model.md))
    and AZ-spread nodes ([ch.02](02-provisioning-and-iac.md)) do **not** save a
    single-replica StatefulSet on a zonal disk. This is the single most
    important cloud-storage fact for the Bookstore.
 2. **Wrong binding mode = stranded volume.** `Immediate` binding provisions
    the zonal disk *before* the scheduler picks a node, so the disk can land in
-   a zone with no schedulable node — deadlock, or every future Pod force-pinned
+   a zone with no schedulable node: deadlock, or every future Pod force-pinned
    to that zone. [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)
    introduced `WaitForFirstConsumer`; on cloud it is **not optional**.
 3. **A snapshot of corruption is durable corruption.** [Part 08
    ch.02](../08-day-2-operations/02-backup-and-dr.md) already drew this line:
    a CSI VolumeSnapshot is crash-consistent and protects against *losing the
-   disk*, not against a `DROP TABLE`. Cloud snapshots are real and easy — and
+   disk*, not against a `DROP TABLE`. Cloud snapshots are real and easy, and
    exactly as insufficient alone as the Part 08 ch.02 chapter said.
 
 This chapter maps Part 03 ch.04's machinery onto real cloud CSI drivers,
@@ -74,13 +74,13 @@ The reference is *Production Kubernetes* (Container Storage).
 ## Mental model
 
 **Cloud storage is Part 03 ch.04's exact model with the provisioner swapped
-for a real cloud CSI driver — and one new, dominating constraint: a block disk
+for a real cloud CSI driver, and one new, dominating constraint: a block disk
 is *zonal*, so the PVC's binding mode and the Pod's topology decide whether the
 data survives an AZ failure.**
 
 - **Two storage shapes, the [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)
   access-mode matrix made cloud-concrete.** **Block** (EBS / GCE PD / Azure
-  Disk) is **`ReadWriteOnce`** and **zonal** — one node mounts it r/w, it
+  Disk) is **`ReadWriteOnce`** and **zonal**; one node mounts it r/w, it
   lives in one AZ. This is what databases use (Bookstore Postgres). **File**
   (EFS / Filestore / Azure Files) is **`ReadWriteMany`**. Many nodes and Pods
   mount it, and it is a network filesystem (slower, different consistency; for
@@ -97,11 +97,11 @@ data survives an AZ failure.**
   `allowVolumeExpansion` mean exactly what Part 03 ch.04 taught.
 - **`WaitForFirstConsumer` is mandatory for block, not advice.** Because the
   disk is zonal, the volume **must be created in the zone the Pod scheduled
-  into** — so binding/provisioning must wait until a Pod using the PVC is
+  into**: so binding/provisioning must wait until a Pod using the PVC is
   scheduled. `Immediate` strands the disk in a possibly-wrong zone. Read the
   binding mode of the class your provider installs with
   `kubectl get storageclass` before you rely on it.
-- **A zonal disk *pins* its Pod's AZ — forever, for that PVC.** Once
+- **A zonal disk *pins* its Pod's AZ: forever, for that PVC.** Once
   `data-postgres-0` binds a PV in zone-a, the StatefulSet can only ever place
   `postgres-0` in zone-a (the scheduler must put the Pod where its disk is).
   AZ-a failure → `postgres-0` is `Pending` until the AZ returns **or** you
@@ -109,16 +109,16 @@ data survives an AZ failure.**
   ch.02](../08-day-2-operations/02-backup-and-dr.md)). HA for the data tier
   therefore needs **replication** (a multi-replica DB / an operator / a
   managed DB), not just a snapshot.
-- **VolumeSnapshot is real on cloud — and still not a backup by itself.**
+- **VolumeSnapshot is real on cloud, and still not a backup by itself.**
   Cloud CSI drivers support `VolumeSnapshot`/`VolumeSnapshotClass` (the [Part
   03 ch.04](../03-config-and-storage/04-persistent-storage.md) /
   [`18-postgres-snapshot.yaml`](../examples/bookstore/raw-manifests/18-postgres-snapshot.yaml)
   CRDs). A snapshot is crash-consistent, protects against disk loss, and is
-  the input to PVC restore/clone — but it faithfully preserves a `DROP TABLE`
+  the input to PVC restore/clone, but it faithfully preserves a `DROP TABLE`
   too. Layer logical/PITR backups on top ([Part 08
   ch.02](../08-day-2-operations/02-backup-and-dr.md)).
 
-The trap to hold onto: **the Bookstore Postgres StatefulSet does not change —
+The trap to hold onto: **the Bookstore Postgres StatefulSet does not change:
 only the StorageClass it (implicitly) uses does, and the AZ-pin is a property
 of the *disk*, not the manifest.** Confusing "I have a cloud snapshot" with "my
 DB is highly available across AZs" is the cloud-storage incident.
@@ -140,10 +140,10 @@ written yet) and the provider's own logs
 
 ## Diagrams
 
-### Diagram A — PVC → cloud CSI → cloud volume (+ snapshot, + AZ pin) (Mermaid)
+### Diagram A: PVC → cloud CSI → cloud volume (+ snapshot, + AZ pin) (Mermaid)
 
 The [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)
-provisioning flow with a real cloud driver — and the AZ pin that constrains
+provisioning flow with a real cloud driver, and the AZ pin that constrains
 the Pod forever.
 
 ```mermaid
@@ -167,7 +167,7 @@ flowchart TB
     pinned -.-> note
 ```
 
-### Diagram B — block vs file / RWX / zonal vs regional matrix (ASCII)
+### Diagram B: block vs file / RWX / zonal vs regional matrix (ASCII)
 
 ```
  CLOUD STORAGE SHAPES — pick by access mode AND failure domain ─────────────
@@ -213,8 +213,8 @@ StatefulSet is unchanged runs on kind too.
 ### 1. Install the cloud CSI driver (managed add-on / pinned Helm)
 
 A cloud CSI driver is the on-cluster component that talks the cloud disk API.
-Install it as a **managed add-on** (preferred — provider-lifecycled) or
-**pinned Helm** (the guide's rule — never
+Install it as a **managed add-on** (preferred, provider-lifecycled) or
+**pinned Helm** (the guide's rule: never
 `releases/latest/download/<PINNED-FILE>.yaml`):
 
 ```sh
@@ -254,11 +254,11 @@ so keep it unlabelled.
 
 ### 2. A cloud StorageClass for Postgres (the [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md) object, cloud `parameters`)
 
-A `StorageClass` is **built-in Kubernetes** (no CRD — it dry-runs cleanly
+A `StorageClass` is **built-in Kubernetes** (no CRD; it dry-runs cleanly
 everywhere, unlike the CSI driver behind it). This is the cloud analogue of
 the Bookstore's opt-in
 [`17-storageclass.yaml`](../examples/bookstore/raw-manifests/17-storageclass.yaml),
-shown as an *illustrative overlay* — the canonical file is **not edited**:
+shown as an *illustrative overlay*: the canonical file is **not edited**:
 
 ```yaml
 # illustrative cloud StorageClass for the Bookstore Postgres (AWS shown;
@@ -332,9 +332,9 @@ reclaimPolicy: Retain                      # keep the disk on PVC delete
 allowVolumeExpansion: true                 # grow, don't migrate
 ```
 
-The Bookstore Postgres uses it with **one line** — the StatefulSet's
+The Bookstore Postgres uses it with **one line**: the StatefulSet's
 `volumeClaimTemplates` gains `storageClassName: bookstore-cloud` (today it
-omits it and binds the default class — [Part 03
+omits it and binds the default class; [Part 03
 ch.04](../03-config-and-storage/04-persistent-storage.md)). That one line is a
 **prod overlay/Helm value**, *not* an edit to
 [`20-postgres-statefulset.yaml`](../examples/bookstore/raw-manifests/20-postgres-statefulset.yaml):
@@ -387,7 +387,7 @@ cluster, and the drill cannot show the pin.
 
 The Bookstore's existing `topologySpreadConstraints`/`podAntiAffinity` on the
 *stateless* tiers ([Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md))
-spread them across AZs and they reschedule freely. The **data tier cannot** —
+spread them across AZs and they reschedule freely. The **data tier cannot**:
 which is exactly why [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)
 and [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) push toward an
 **operator (CloudNativePG) or a managed DB** for production data: those
@@ -399,7 +399,7 @@ replicate across AZs so a zone loss is a failover, not a restore.
 already exists ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md))
 with a placeholder `driver:` and the documented CRD-intrinsic note. On a
 cloud cluster you set its `VolumeSnapshotClass` `driver:` to the cloud CSI
-driver and install the snapshot CRDs/controller — **without editing the
+driver and install the snapshot CRDs/controller: **without editing the
 canonical file** (it already documents this exact substitution):
 
 ```sh
@@ -426,13 +426,13 @@ with `kubectl get crd volumesnapshots.snapshot.storage.k8s.io`.
 
 > **Lineage / honest scope.** The Postgres StatefulSet
 > ([`20-postgres-statefulset.yaml`](../examples/bookstore/raw-manifests/20-postgres-statefulset.yaml),
-> [Part 01 ch.05](../01-core-workloads/05-statefulsets.md)) is **unchanged** —
+> [Part 01 ch.05](../01-core-workloads/05-statefulsets.md)) is **unchanged**,
 > only its `storageClassName` (a one-line overlay) differs on cloud. The
 > StorageClass is built-in and dry-runs cleanly anywhere;
 > [`18-postgres-snapshot.yaml`](../examples/bookstore/raw-manifests/18-postgres-snapshot.yaml)
 > is CRD-backed and carries the documented `no matches for kind "VolumeSnapshot"` intrinsic note
 > ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md))
-> until the snapshot CRDs are installed — schema-correct, verified by reading
+> until the snapshot CRDs are installed, schema-correct, verified by reading
 > + the API reference. **Backup orchestration (Velero + the consistency hook)
 > and the full DR runbook are [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)**;
 > the "run a DB on Kubernetes vs managed?" decision is [Part 03
@@ -577,23 +577,23 @@ of the snapshot identity.
   external-attacher `ControllerPublishVolume` → attaches it to the node's VM;
   external-snapshotter `CreateSnapshot`; external-resizer
   `ControllerExpandVolume`) and a per-node **DaemonSet** node plugin
-  (`NodeStageVolume`/`NodePublishVolume` — formats + mounts the attached disk).
+  (`NodeStageVolume`/`NodePublishVolume`: formats + mounts the attached disk).
   The difference from kind's `local-path`: it implements the **full CSI RPC
-  set** (attach, snapshot, resize, topology) against the cloud disk API — the
+  set** (attach, snapshot, resize, topology) against the cloud disk API: the
   capabilities [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)
   said `local-path` lacks. The driver authenticates to the cloud API via
   **IRSA** on EKS ([ch.03](03-cloud-identity.md)), with no static key. For
   GKE and AKS, see the provider's driver documentation for how it
   authenticates.
-- **Zonal disks and `WaitForFirstConsumer` — the mechanism.** EBS/PD/Azure
+- **Zonal disks and `WaitForFirstConsumer`: the mechanism.** EBS/PD/Azure
   Disk are created **in a single AZ**. With **`Immediate`** binding the PV is
-  provisioned the moment the PVC exists — before the scheduler knows which
-  node/zone the Pod will use — so it can land in a zone with no schedulable
+  provisioned the moment the PVC exists, before the scheduler knows which
+  node/zone the Pod will use; so it can land in a zone with no schedulable
   node (deadlock) or force every future Pod into that zone. **`WaitForFirstConsumer`**
   delays `CreateVolume` until the Pod is **scheduled**, so the CSI driver
   creates the disk **in the Pod's zone**, and the PV gets **`nodeAffinity`
   pinning it to that zone**. From then on the scheduler must place that Pod
-  where its disk is — the **AZ pin**. This is precisely the [Part 03
+  where its disk is: the **AZ pin**. This is precisely the [Part 03
   ch.04](../03-config-and-storage/04-persistent-storage.md) `volumeBindingMode`
   internal, with the cloud consequence: get it wrong and the Bookstore
   Postgres either won't schedule or is locked to a bad zone.
@@ -601,27 +601,27 @@ of the snapshot identity.
   StatefulSet's `volumeClaimTemplates` makes **one PVC per ordinal** bound to
   **one zonal PV** ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)).
   `postgres-0`'s data is on one disk in one AZ. If that AZ fails, the disk is
-  unreachable and `postgres-0` is `Pending` until the AZ recovers — the
+  unreachable and `postgres-0` is `Pending` until the AZ recovers; the
   control plane being multi-AZ ([ch.01](01-managed-kubernetes-model.md)) and
   nodes being AZ-spread ([ch.02](02-provisioning-and-iac.md)) change nothing,
   because the *data* is single-zone. AZ-HA for data requires the data to exist
   in more than one AZ: a **replicated** topology (a multi-replica DB with
   per-replica zonal disks across AZs, an **operator** like CloudNativePG that
-  manages replication + failover — [Part 03
+  manages replication + failover: [Part 03
   ch.05](../03-config-and-storage/05-stateful-data-patterns.md) / [Part 08
   ch.05](../08-day-2-operations/05-operators-and-crds.md), or a **managed DB**
   whose AZ-replication is the provider's job). Snapshots bound *RPO* (how much
-  you lose), not *availability* — the [Part 08
+  you lose), not *availability*: the [Part 08
   ch.02](../08-day-2-operations/02-backup-and-dr.md) RPO/RTO distinction,
   storage-side.
 - **StorageClass `parameters` are the cloud disk's QoS + security knobs.**
-  `type` (gp3/io2 vs pd-ssd vs Premium_LRS — IOPS/latency profile and price),
+  `type` (gp3/io2 vs pd-ssd vs Premium_LRS: IOPS/latency profile and price),
   explicit `iops`/`throughput` (provisioned performance, billed), and
-  **`encrypted: "true"`** (encryption at rest on the volume itself — pair with
+  **`encrypted: "true"`** (encryption at rest on the volume itself; pair with
   encrypted Secrets, [Part 03 ch.02](../03-config-and-storage/02-secrets.md) /
   [Part 05 ch.04](../05-security/04-secrets-and-cluster-hardening.md)). These
   are the vendor-specific `parameters` slot [Part 03
-  ch.04](../03-config-and-storage/04-persistent-storage.md) described — now
+  ch.04](../03-config-and-storage/04-persistent-storage.md) described; now
   with real cloud values. The `StorageClass` object is **built-in Kubernetes**
   (no CRD), so it dry-runs cleanly everywhere; only the CSI *driver* it names
   must exist for actual provisioning.
@@ -643,7 +643,7 @@ of the snapshot identity.
   (the [Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md) /
   [`18-postgres-snapshot.yaml`](../examples/bookstore/raw-manifests/18-postgres-snapshot.yaml)
   CRDs from the external-snapshotter) drive it. A restore provisions a **new
-  PVC `dataSource: <SNAPSHOT>`** — and on cloud that new disk **can be in
+  PVC `dataSource: <SNAPSHOT>`**; and on cloud that new disk **can be in
   another AZ**, which is *how a snapshot participates in AZ recovery* (step 3).
   But it is **crash-consistent, not PITR**: it preserves a committed `DROP
   TABLE` ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)). The
@@ -652,11 +652,11 @@ of the snapshot identity.
   seconds-RPO, an operator/managed DB with WAL/PITR ([Part 03
   ch.05](../03-config-and-storage/05-stateful-data-patterns.md)).
 - **File storage (RWX) is a network filesystem, not a DB disk.**
-  EFS/Filestore/Azure Files implement `ReadWriteMany` over NFS — multi-node,
+  EFS/Filestore/Azure Files implement `ReadWriteMany` over NFS, multi-node,
   a zonal pin only on a zonal tier ([Part 03
   ch.04](../03-config-and-storage/04-persistent-storage.md) access-mode
   matrix, cloud-concrete). Correct for *shared assets* (e.g. user-uploaded
-  book covers many `storefront`/`catalog` Pods read) — **wrong** for a
+  book covers many `storefront`/`catalog` Pods read); **wrong** for a
   Postgres data directory (NFS semantics + latency are unsuitable for a
   RDBMS). The Bookstore Postgres stays on **block RWO**; RWX is the tool only
   if a shared-file need appears.
@@ -713,13 +713,13 @@ of the snapshot identity.
 
 ## Production notes
 
-> **In production: a zonal block disk pins the Pod's AZ — design the data tier
+> **In production: a zonal block disk pins the Pod's AZ; design the data tier
 > for that.** A single-replica Bookstore Postgres on EBS/PD/Azure Disk is
 > **durable but not AZ-highly-available**: AZ loss = `Pending` until the AZ
 > returns or you restore elsewhere ([Part 08
 > ch.02](../08-day-2-operations/02-backup-and-dr.md)). For real HA use a
-> **replicated topology** (an operator like CloudNativePG, or a **managed DB**
-> — RDS/Cloud SQL/Azure Database — whose multi-AZ replication is the
+> **replicated topology** (an operator like CloudNativePG, or a **managed DB**,
+> RDS/Cloud SQL/Azure Database, whose multi-AZ replication is the
 > provider's job: [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)).
 > A multi-AZ control plane ([ch.01](01-managed-kubernetes-model.md)) does
 > nothing for single-zone data.
@@ -740,14 +740,14 @@ of the snapshot identity.
 > for the Bookstore Postgres volume, set `encrypted: "true"` in the
 > StorageClass `parameters`, and make disk deletion a runbooked operation
 > ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)). A reclaim
-> policy is not a backup — snapshots/`pg_dump` are still required.
+> policy is not a backup: snapshots/`pg_dump` are still required.
 
 > **In production: size for online expansion, not migration; monitor PV
 > usage.** Set `allowVolumeExpansion: true` and confirm the cloud CSI driver
 > resizes **online** (the GKE run in *How it works* did). Growing the
 > Bookstore Postgres volume is then a one-line PVC patch with no downtime.
 > Alert on PV capacity **before** full ([Part 06
-> ch.01](../06-production-readiness/01-observability-metrics.md)) — a full DB
+> ch.01](../06-production-readiness/01-observability-metrics.md)); a full DB
 > volume is an outage, and a migration between volumes is far worse than a
 > resize ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)).
 
@@ -758,18 +758,18 @@ of the snapshot identity.
 > Velero + a Postgres `CHECKPOINT`/`pg_dump` consistency hook and, for
 > seconds-RPO, WAL/PITR via an operator or managed DB ([Part 03
 > ch.05](../03-config-and-storage/05-stateful-data-patterns.md)). Drill the
-> restore — into another AZ — on a schedule ([Part 08
+> restore, into another AZ, on a schedule ([Part 08
 > ch.02](../08-day-2-operations/02-backup-and-dr.md)).
 
 > **In production: RWX needs file storage; never put a DB on NFS.** If a
 > shared-file need appears (uploaded assets), use EFS, Filestore or Azure
 > Files, and pick the tier for its failure domain (Diagram B shows the zonal
-> and regional tiers). Keep the Bookstore Postgres on **block RWO** —
+> and regional tiers). Keep the Bookstore Postgres on **block RWO**:
 > NFS consistency/latency is unsuitable for a RDBMS data directory ([Part 03
 > ch.04](../03-config-and-storage/04-persistent-storage.md) access-mode
 > matrix).
 
-> **In production: prefer a managed database where you can — it moves the
+> **In production: prefer a managed database where you can; it moves the
 > hardest storage problem off the cluster.** RDS/Cloud SQL/Azure Database give
 > multi-AZ replication, automated backups + PITR, and the zonal-disk problem
 > becomes the provider's ([Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)
@@ -822,7 +822,7 @@ Checklist:
 
 - [ ] Cloud CSI driver installed (**managed add-on** / pinned Helm) using
       **IRSA** on EKS ([ch.03](03-cloud-identity.md)), with no static key
-- [ ] StorageClass: `WaitForFirstConsumer` (zonal — **mandatory**), `Retain`
+- [ ] StorageClass: `WaitForFirstConsumer` (zonal, **mandatory**), `Retain`
       for the DB disk, `encrypted: "true"` with a customer-managed key,
       `allowVolumeExpansion: true`
 - [ ] The **zonal-disk AZ pin is designed for**: single-replica Postgres is
@@ -838,9 +838,9 @@ Checklist:
       with no key in a Secret
 - [ ] RWX (if needed) on **file** storage (EFS/Filestore/Files), tier chosen on
       purpose; the DB stays
-      on **block RWO** — never a DB on NFS
+      on **block RWO**: never a DB on NFS
 - [ ] `20-postgres-statefulset.yaml` **unchanged** (only `storageClassName` via
-      overlay) — verified by the kind dry-run
+      overlay), verified by the kind dry-run
 
 ## Test your understanding
 
@@ -849,14 +849,14 @@ Checklist:
 1. **Why is `volumeBindingMode: WaitForFirstConsumer` mandatory for zonal disks like EBS gp3?**
    <details><summary>Show answer</summary>
 
-   A zonal disk lives in exactly one AZ. With the default `Immediate` binding, the provisioner creates the disk before the scheduler picks a node, so the disk lands in a random AZ — and if the Pod's scheduling constraints (anti-affinity, taints) force it to a *different* AZ, the Pod is unschedulable forever. `WaitForFirstConsumer` defers provisioning until the scheduler has chosen a node, then provisions the disk in that node's AZ. Same outcome — Pod + disk in the same AZ — but reached deterministically.
+   A zonal disk lives in exactly one AZ. With the default `Immediate` binding, the provisioner creates the disk before the scheduler picks a node, so the disk lands in a random AZ; and if the Pod's scheduling constraints (anti-affinity, taints) force it to a *different* AZ, the Pod is unschedulable forever. `WaitForFirstConsumer` defers provisioning until the scheduler has chosen a node, then provisions the disk in that node's AZ. Same outcome, Pod + disk in the same AZ, but reached deterministically.
 
    </details>
 
 2. **Your Postgres StatefulSet Pod-0 was running on a node in `us-east-1a`. The node died and the Pod is now Pending with a "node affinity / volume affinity" error. What happened and what are your options?**
    <details><summary>Show answer</summary>
 
-   The Pod's PVC is bound to an EBS volume in `us-east-1a`. The Pod can only be scheduled to a node in `us-east-1a`, and right now there is no such node (the autoscaler hasn't replaced it yet, or the AZ has zero healthy nodes). Options: (a) wait — Cluster Autoscaler/Karpenter spins up a new node in `us-east-1a` and the Pod reschedules; (b) if the AZ is actually down, you must restore from a snapshot into a different AZ — the original disk is unreachable; (c) longer-term, use a regional persistent disk on GKE, or run an operator (CloudNativePG) that handles failover by promoting a replica in a healthy AZ.
+   The Pod's PVC is bound to an EBS volume in `us-east-1a`. The Pod can only be scheduled to a node in `us-east-1a`, and right now there is no such node (the autoscaler hasn't replaced it yet, or the AZ has zero healthy nodes). Options: (a) wait: Cluster Autoscaler/Karpenter spins up a new node in `us-east-1a` and the Pod reschedules; (b) if the AZ is actually down, you must restore from a snapshot into a different AZ; the original disk is unreachable; (c) longer-term, use a regional persistent disk on GKE, or run an operator (CloudNativePG) that handles failover by promoting a replica in a healthy AZ.
 
    </details>
 
@@ -889,12 +889,12 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.4 — Container Storage** (CSI in
+- **Rosso et al., _Production Kubernetes_, ch.4: Container Storage** (CSI in
   production, provisioning at scale, cloud disk operational concerns, and the
   storage side of the backup posture).
-- **Lukša, _Kubernetes in Action_ 2e, ch.8 — Persisting data in
+- **Lukša, _Kubernetes in Action_ 2e, ch.8: Persisting data in
   PersistentVolumes** (PV/PVC, StorageClasses, dynamic provisioning, access
-  modes — the model the cloud CSI driver implements).
+  modes: the model the cloud CSI driver implements).
 - Official: Amazon EBS CSI driver
   <https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html>, GKE
   [persistent volumes / PD CSI][gke-pv],

@@ -1,4 +1,4 @@
-# Part 16 — GKE in production, A to Z
+# Part 16: GKE in production, A to Z
 
 The GCP counterpart to [Part 14 (EKS)](../14-eks-in-production-a-to-z/), which
 is 17 chapters and about 109,000 words.
@@ -37,7 +37,7 @@ if the Terraform asks for that version.
 
 ## Infrastructure
 
-[`examples/gke/terraform/`](../examples/gke/terraform/) — a zonal GKE Standard
+[`examples/gke/terraform/`](../examples/gke/terraform/): a zonal GKE Standard
 cluster, spot nodes, Workload Identity on, `deletion_protection = false` so
 teardown actually works, and an optional budget alert. `make up`, `make
 status`, `make down`.

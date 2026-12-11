@@ -1,4 +1,4 @@
-# 14.12 — Supply chain security in production
+# 14.12: Supply chain security in production
 
 > [Part 05 ch.03](../05-security/03-supply-chain.md) introduced the
 > four-stage trust chain (**scan and SBOM, pin by digest, sign and
@@ -7,7 +7,7 @@
 > **ECR enhanced scanning** (billed by Amazon Inspector, not ECR),
 > **`syft`** for the SBOM-as-build-artifact discipline,
 > **cosign keyless signing in GitHub Actions** (OIDC trust → Fulcio
-> short-lived cert → Rekor transparency-log entry — no long-lived
+> short-lived cert → Rekor transparency-log entry: no long-lived
 > signing keys to rotate), and **Kyverno `ClusterPolicy.verifyImages`**
 > enforcing the signature at admission. The pipeline that signs is
 > built in [07.03](../07-delivery/03-cicd-pipeline.md); this chapter is
@@ -30,7 +30,7 @@ ECR scan settings, so ECR scanning stays off until Step 1 turns it on. The
 [`kyverno-image-signing.tf`](../examples/bookstore-platform/terraform/kyverno-image-signing.tf)
 resource installs Kyverno + a `verifyImages` ClusterPolicy when
 `var.enable_image_signing = true`. The policy ships in **Audit mode**
-deliberately — flipping to Enforce without first verifying the CI
+deliberately: flipping to Enforce without first verifying the CI
 signs every image will reject the cluster's own workloads on day
 one (the canonical anti-pattern Part 05 ch.03 named). Production
 operationalizes this as **Audit for 2-4 weeks → triage findings →
@@ -80,7 +80,7 @@ against.**
 
 The four pieces:
 
-- **Piece 1 — ECR enhanced scanning.** ECR has two scan modes:
+- **Piece 1: ECR enhanced scanning.** ECR has two scan modes:
   **Basic** (scans on push; no continuous re-scanning) and
   **Enhanced** (powered by Amazon Inspector; continuous re-scanning
   against the CVE database; findings cover OS and language
@@ -88,7 +88,7 @@ The four pieces:
   Inspector bills it. That bill buys the knowledge that a deployed
   image has become vulnerable. The alternative is learning it from
   a CVE blog or a pentest report.
-- **Piece 2 — SBOM generation with `syft`.** A **Software Bill Of
+- **Piece 2: SBOM generation with `syft`.** A **Software Bill Of
   Materials** is a structured inventory of every package in an
   image. The two canonical formats are **SPDX** (Linux Foundation)
   and **CycloneDX** (OWASP). 07.03 attests CycloneDX, and this
@@ -97,23 +97,23 @@ The four pieces:
   to the image digest with `cosign attest --type cyclonedx`. The
   attestation lives in the registry beside the image and is signed
   the same keyless way.
-- **Piece 3 — Cosign keyless signing.** Cosign is the Sigstore
+- **Piece 3: Cosign keyless signing.** Cosign is the Sigstore
   project's tool for signing OCI artifacts. **Keyless signing**
   generates a short-lived (~10 minute) signing certificate from
   **Fulcio** (Sigstore's CA), tied to an **OIDC identity** (the
   GitHub Actions workflow that's running, or a GitLab job, or an
   AWS IAM identity). The signature is stored in **Rekor**
-  (Sigstore's append-only transparency log) — anyone can audit
+  (Sigstore's append-only transparency log): anyone can audit
   the log to see "this image was signed by this workflow at this
   time". No long-lived signing keys; no key-rotation problem; the
   identity-to-signature binding is in the cert + the log.
-- **Piece 4 — Kyverno `verifyImages` policy.** A Kyverno
+- **Piece 4: Kyverno `verifyImages` policy.** A Kyverno
   `ClusterPolicy` with a `verifyImages` rule checks at admission
   time that every image in a Pod spec has a valid cosign
   signature matching the configured OIDC issuer + subject (the
   expected workflow). The bookstore tree's
   [`kyverno-image-signing.tf`](../examples/bookstore-platform/terraform/kyverno-image-signing.tf)
-  installs Kyverno + this policy in `Audit` mode by default —
+  installs Kyverno + this policy in `Audit` mode by default;
   flipping to `Enforce` is a one-line edit once CI is reliably
   signing.
 
@@ -124,7 +124,7 @@ on 2026-10-31. Rescans scale with the images you keep, so prune old
 tags and check your region's rates before you budget.
 
 **Why CI is the right place to sign.** A developer's laptop with a
-local signing key is the wrong place — the key is reusable, can be
+local signing key is the wrong place: the key is reusable, can be
 stolen, has unclear identity. CI is the right place because:
 
 - **The CI run has a verifiable identity** (the workflow's OIDC
@@ -141,7 +141,7 @@ cosign reads it, exchanges it with Fulcio for a short-lived cert,
 signs the image digest, attaches the signature to the image in the
 registry as an OCI 1.1 referrer, and records the entry in Rekor.
 
-**Multi-arch signing — sign the manifest list + every entry.** A
+**Multi-arch signing: sign the manifest list + every entry.** A
 multi-arch image (from the [Graviton chapter](./09-arm-graviton-on-eks.md))
 is a manifest list pointing at per-arch manifests. cosign signs
 **the digest you point it at**. To verify across all arches:
@@ -160,7 +160,7 @@ tool that verifies one platform entry finds one too. 07.03 builds one
 platform, so its plain `cosign sign` covers the only digest it pushes;
 the ECR build in step 3 builds two, so it signs recursively.
 
-**SLSA framework levels — what each means, what most teams reach.**
+**SLSA framework levels: what each means, what most teams reach.**
 
 | Build level | Requirement (SLSA v1.2) | Bookstore platform |
 |---|---|---|
@@ -194,7 +194,7 @@ it does NOT prove "the image is free of vulnerabilities" or "the
 build is hermetic" or "the developer didn't commit malicious code".
 A malicious commit by an authorized developer produces a
 legitimately-signed malicious image. Defense in depth requires
-**all four pieces** (scan + SBOM + sign + admit) — not just one.
+**all four pieces** (scan + SBOM + sign + admit), not just one.
 
 ## Threats and controls
 
@@ -207,7 +207,7 @@ legitimately-signed malicious image. Defense in depth requires
 
 ## Diagrams
 
-### Diagram A — CI pipeline: build, scan, SBOM, sign, push, admit (Mermaid)
+### Diagram A: CI pipeline: build, scan, SBOM, sign, push, admit (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -254,7 +254,7 @@ flowchart LR
     style admission fill:#fef4e8
 ```
 
-### Diagram B — Trust chain + SLSA level alignment (ASCII)
+### Diagram B: Trust chain + SLSA level alignment (ASCII)
 
 ```text
 TRUST CHAIN (the 4 questions, the 4 controls):
@@ -518,7 +518,7 @@ Illustrative output (not captured from a run): `Audit`
 
 ### 6. Watch the policy reports for unsigned images
 
-In Audit mode, Kyverno doesn't block Pod creation — it writes
+In Audit mode, Kyverno doesn't block Pod creation; it writes
 **PolicyReports** instead. Inspect:
 
 ```bash
@@ -536,10 +536,10 @@ kubectl get policyreport --all-namespaces \
 
 For every Pod in scope (not in the excluded namespaces: `kube-system`,
 `kube-public`, `kube-node-lease`, `kyverno`, `falco`, `velero`,
-`argocd`, `bookstore-platform-system` — all 8 listed in
+`argocd`, `bookstore-platform-system`: all 8 listed in
 `kyverno-image-signing.tf`, which is the source of truth),
 the policy verifies the image is cosign-signed by the expected
-identity. **Failures** mean unsigned images deployed in your cluster —
+identity. **Failures** mean unsigned images deployed in your cluster:
 flag them; require CI to sign before flipping to Enforce.
 
 ### 7. Flip the policy to Enforce mode
@@ -688,17 +688,17 @@ image's layers and identifies:
   (Node), `go.sum` (Go), `requirements.txt` + `Pipfile.lock`
   (Python), `pom.xml` + `gradle.lockfile` (Java), `Cargo.lock`
   (Rust), `composer.lock` (PHP), `Gemfile.lock` (Ruby).
-- **Binaries** — `syft` runs a `binary` cataloger that fingerprints
+- **Binaries**: `syft` runs a `binary` cataloger that fingerprints
   well-known binaries (Go, Node, Python interpreters embedded in
   scratch/distroless images).
-- **Files of interest** — `LICENSE`, `Dockerfile`, etc.
+- **Files of interest**: `LICENSE`, `Dockerfile`, etc.
 
 The output is a structured document (SPDX or CycloneDX) listing
 every package + version + license + relationships. Stored alongside
 the image (via `cosign attest`), it's retrievable for the lifetime
 of the image.
 
-**Cosign keyless signing — Fulcio + Rekor.** The keyless flow:
+**Cosign keyless signing: Fulcio + Rekor.** The keyless flow:
 
 1. The CI process has an **OIDC token** for its identity (GitHub
    Actions mints one when `id-token: write` is granted; GitLab CI
@@ -713,9 +713,9 @@ of the image.
    the signature + the cert + the OIDC identity into an OCI 1.1
    referrer attached to the image in the registry.
 6. cosign submits the signature + cert to **Rekor** (Sigstore's
-   transparency log) — an append-only Merkle tree of all signing
+   transparency log): an append-only Merkle tree of all signing
    events. Rekor returns a log entry index.
-7. The private key is **discarded** — it never persists.
+7. The private key is **discarded**. It never persists.
 
 Verification reverses the flow: load the signature artifact, verify
 the cert's chain to Fulcio's root, verify the cert's identity claim
@@ -748,7 +748,7 @@ log where every cosign signature is recorded. Anyone (you, a
 security auditor, a regulator) can query Rekor for "every signing
 event from this workflow" or "every signing event from this
 identity". Rekor's append-only property means signatures can't be
-silently removed — a compromised registry could remove the
+silently removed: a compromised registry could remove the
 signature OCI artifact, but the Rekor entry remains. cosign
 checks the Rekor entry by default. `--insecure-ignore-tlog` turns
 that check off, and then you trust the registry's own signature
@@ -760,7 +760,7 @@ tomorrow it could point at digest B (registry rewrites). Pulling
 by `myorg/api:v1.2.3` after a registry compromise gets you whatever
 the attacker pointed the tag at. **Pulling by digest**
 (`myorg/api:v1.2.3@sha256:abc...`) gets you exactly the bytes whose
-hash is `abc...` — content-addressed, cryptographically anchored.
+hash is `abc...`: content-addressed, cryptographically anchored.
 With Enforce, the Kyverno policy's `mutateDigest: true` rewrites tag
 references to digest references at admission time; once admitted, the
 Pod's image reference is a digest, and the kubelet pulls that exact
@@ -771,12 +771,12 @@ as written (Step 5).
 
 > **In production:** Land the Kyverno policy in Audit mode for
 > **2-4 weeks** before flipping to Enforce. The PolicyReports
-> surface every unsigned image — including the ones you didn't
+> surface every unsigned image, including the ones you didn't
 > know were running (third-party charts, legacy workloads, pre-CI-
 > signing artifacts). Triage every one: either CI starts signing
 > the image, or the image's namespace gets added to the policy's
 > `exclude` list, or the workload is replaced. Don't flip to
-> Enforce with un-triaged failures — you'll block production
+> Enforce with un-triaged failures: you'll block production
 > changes.
 
 > **In production:** Native arm64 runners for multi-arch builds.
@@ -817,7 +817,7 @@ as written (Step 5).
 
 > **In production:** Cosign verification needs **network access to
 > Fulcio + Rekor**. Air-gapped clusters require **the offline
-> verification path** — pre-pulling Fulcio root certs and Rekor
+> verification path**: pre-pulling Fulcio root certs and Rekor
 > log entries, and verifying from that offline bundle. Do not turn
 > the Rekor check off to make it work. The bookstore platform assumes
 > internet-connected clusters; air-gapped variants need the
@@ -949,7 +949,7 @@ eight are yes):
 2. **After a CI rewrite, the signing job fails with cosign unable to get an OIDC identity token. What's a likely cause?**
    <details><summary>Show answer</summary>
 
-   The CI workflow lost its OIDC token permissions — the most common cause is removing `id-token: write` from the workflow's `permissions:` block, or the workflow's job doesn't request the `id-token` permission at all. Without `id-token: write`, GitHub Actions doesn't mint a JWT, Fulcio refuses to issue a cert, cosign fails. The second cause: the Fulcio/Rekor service is briefly unavailable (network or upstream outage); cosign will fail closed. Both are diagnosable from the failed step's logs. The chapter's CI pattern is to make signing a required CI check so this never silently degrades — an unsigned image at admission is rejected by Kyverno in production, surfacing the broken-signing issue immediately.
+   The CI workflow lost its OIDC token permissions. The most common cause is removing `id-token: write` from the workflow's `permissions:` block, or the workflow's job doesn't request the `id-token` permission at all. Without `id-token: write`, GitHub Actions doesn't mint a JWT, Fulcio refuses to issue a cert, cosign fails. The second cause: the Fulcio/Rekor service is briefly unavailable (network or upstream outage); cosign will fail closed. Both are diagnosable from the failed step's logs. The chapter's CI pattern is to make signing a required CI check so this never silently degrades: an unsigned image at admission is rejected by Kyverno in production, surfacing the broken-signing issue immediately.
 
    </details>
 
@@ -971,7 +971,7 @@ eight are yes):
 
 - **Sigstore documentation**
   <https://docs.sigstore.dev/>; the canonical source for cosign,
-  Fulcio, Rekor — the entire keyless signing toolchain this
+  Fulcio, Rekor: the entire keyless signing toolchain this
   chapter relies on.
 - **Kyverno `verifyImages` rules**
   <https://kyverno.io/docs/policy-types/cluster-policy/verify-images/>;

@@ -1,13 +1,13 @@
-# 03 — DNS and service discovery
+# 03: DNS and service discovery
 
 > How a name like `postgres.bookstore.svc.cluster.local` becomes an IP:
 > CoreDNS and its Corefile, the A/AAAA/SRV records for Services and headless
 > Pods, the `pod-ip.ns.pod` form, DNSPolicy, and the `ndots:5` +
-> search-domain latency pitfall (and the FQDN / `dnsConfig` fixes) — applied by
+> search-domain latency pitfall (and the FQDN / `dnsConfig` fixes), applied by
 > wiring the Bookstore tiers to each other by DNS name.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
-**Prerequisites:** [Part 02 ch.02](02-services.md) — Services that DNS names point at
+**Prerequisites:** [Part 02 ch.02](02-services.md): Services that DNS names point at
 **You'll know after this:** • trace how `service.ns.svc.cluster.local` resolves through CoreDNS · • read a Corefile and the records served for Services and headless Pods · • set `dnsPolicy` (`ClusterFirst`, `ClusterFirstWithHostNet`, `None`) appropriately · • diagnose and fix the `ndots:5` + search-domain DNS-latency pitfall · • configure `dnsConfig` for FQDN lookups and custom resolvers · • say what a lookup reveals to any Pod, and why a resolved name grants no connection
 
 <!-- tags: networking, dns, coredns, service-discovery, dnspolicy -->
@@ -15,11 +15,11 @@
 ## Why this exists
 
 [ch.02](02-services.md) gave the Bookstore stable virtual IPs. But nothing
-should hardcode a `ClusterIP` either — it's assigned at Service creation and
+should hardcode a `ClusterIP` either; it's assigned at Service creation and
 differs per cluster/namespace. What `catalog` actually needs in its config is
 **`postgres.bookstore.svc.cluster.local`**, resolved at runtime to whatever the
-current ClusterIP is. That resolution — turning **names into IPs inside the
-cluster** — is **cluster DNS**, and it is the final piece that makes service
+current ClusterIP is. That resolution, turning **names into IPs inside the
+cluster**, is **cluster DNS**, and it is the final piece that makes service
 discovery *usable* (not just *possible*).
 
 It is also where a notorious, silent performance problem lives: the
@@ -37,13 +37,13 @@ Cluster DNS is **an in-cluster phone book that updates itself**.
 - Every Service automatically gets a **name → ClusterIP** entry the moment it
   exists. No registration code; the DNS server *watches the API* and keeps the
   records current as Services come and go.
-- The phone book is **CoreDNS** — itself just Pods + a Service
+- The phone book is **CoreDNS**: itself just Pods + a Service
   (`kube-dns` in `kube-system`). The kubelet injects its address into **every**
   Pod's `/etc/resolv.conf`, so every container resolves cluster names with zero
   app config.
 - Names are **hierarchical**: short within a namespace (`postgres`), fully
   qualified across (`postgres.bookstore.svc.cluster.local`). A **search list**
-  in `resolv.conf` auto-expands short names — convenient, but the source of the
+  in `resolv.conf` auto-expands short names: convenient, but the source of the
   `ndots` latency trap below.
 
 So "service discovery" in Kubernetes is mostly: **name your Service, then use
@@ -399,7 +399,7 @@ The Bookstore namespace and its Services stay, because later chapters use them.
 
 Cluster DNS is **CoreDNS**: a Deployment of CoreDNS Pods fronted by the
 `kube-system` Service **`kube-dns`** (the name is historical). It is a normal
-workload the control plane manages — not a core binary
+workload the control plane manages, not a core binary
 ([Part 00 ch.03](../00-foundations/03-architecture-overview.md)).
 
 CoreDNS is configured by a **Corefile** (a ConfigMap, `coredns` in
@@ -447,7 +447,7 @@ Check your own Corefile before you rely on either behaviour.
 - **Service A/AAAA:** `my-svc.my-ns.svc.cluster.local` → the Service
   **ClusterIP**.
 - **Service SRV:** `_<PORT-NAME>._<PROTO>.my-svc.my-ns.svc.cluster.local` →
-  port + target (per **named** port — another reason the Bookstore names its
+  port + target (per **named** port: another reason the Bookstore names its
   ports).
 - **Headless Service A:** `clusterIP: None` → **multiple A records**, one per
   **Ready** backing Pod IP (no VIP). The client picks/round-robins; this is the
@@ -475,7 +475,7 @@ options ndots:5
 `ndots:5` means: **if the queried name has fewer than 5 dots, try the `search`
 domains *first*** (treat it as relative) before trying it as absolute. Short
 in-cluster names (`catalog`, 0 dots) therefore resolve on the **first** search
-entry — great. But an external name like `api.github.com` (2 dots, still
+entry: great. But an external name like `api.github.com` (2 dots, still
 `< 5`) gets the search list appended **first**:
 `api.github.com.bookstore.svc.cluster.local` (NXDOMAIN) →
 `api.github.com.svc.cluster.local` (NXDOMAIN) →
@@ -486,10 +486,10 @@ more for each domain the host adds (×2 for A and AAAA). That is a real and
 
 Fixes (in order of preference):
 
-1. **Trailing dot** — `api.github.com.` is **absolute**: the resolver skips the
+1. **Trailing dot**: `api.github.com.` is **absolute**: the resolver skips the
    search list entirely. One query. (Use FQDNs-with-dot for external endpoints
    in latency-sensitive code.)
-2. **Per-Pod `dnsConfig`** — override options for that workload:
+2. **Per-Pod `dnsConfig`**: override options for that workload:
    ```yaml
    spec:
      dnsConfig:
@@ -497,20 +497,20 @@ Fixes (in order of preference):
          - { name: ndots, value: "1" }   # a name with 1+ dots is tried as written first
    ```
    Lowers wasted lookups for Pods that mostly call external/long names.
-3. **Use FQDNs internally too** (the Bookstore convention) — fewer surprises
+3. **Use FQDNs internally too** (the Bookstore convention): fewer surprises
    and namespace-independent.
 
 ### DNSPolicy
 
 `spec.dnsPolicy` controls what resolver config a Pod gets:
 
-- **`ClusterFirst`** (default) — cluster DNS first; non-cluster names forwarded
+- **`ClusterFirst`** (default): cluster DNS first; non-cluster names forwarded
   upstream by CoreDNS. What every Bookstore Pod uses.
-- **`ClusterFirstWithHostNet`** — `ClusterFirst` semantics for
+- **`ClusterFirstWithHostNet`**: `ClusterFirst` semantics for
   `hostNetwork: true` Pods (which would otherwise inherit the node's resolver
   and lose cluster DNS).
-- **`Default`** — inherit the **node's** `/etc/resolv.conf` (no cluster DNS).
-- **`None`** — use **only** what you specify in `dnsConfig` (full control).
+- **`Default`**: inherit the **node's** `/etc/resolv.conf` (no cluster DNS).
+- **`None`**: use **only** what you specify in `dnsConfig` (full control).
 
 `None` with `dnsConfig.nameservers` is the rogue-resolver threat in the table.
 Such a manifest sends that Pod's lookups to a server the manifest names. This
@@ -535,7 +535,7 @@ DNS resolving a name is not being allowed to *connect* to it
 > [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md)), a PDB
 > ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
 > and resource headroom. When CoreDNS is degraded, *everything* looks "slow or
-> flaky" with no obvious culprit — DNS is the first thing to check in a
+> flaky" with no obvious culprit: DNS is the first thing to check in a
 > cluster-wide brownout.
 
 > **In production:** the **`ndots:5` tax is real at scale.** Services doing
@@ -555,12 +555,12 @@ DNS resolving a name is not being allowed to *connect* to it
 
 > **In production:** prefer **FQDNs (and the headless name, not Pod IPs)** in
 > all config. Short names break when a workload moves namespace; Pod IPs are
-> ephemeral ([ch.01](01-networking-model.md)). The Bookstore standard —
-> `<SVC>.<NS>.svc.cluster.local` — is namespace-explicit and portable across
+> ephemeral ([ch.01](01-networking-model.md)). The Bookstore standard,
+> `<SVC>.<NS>.svc.cluster.local`, is namespace-explicit and portable across
 > overlays/Kustomize ([Part 07 ch.02](../07-delivery/02-packaging-kustomize.md)).
 
 > **In production:** scope DNS for **multi-tenancy**. Resolving a name across
-> namespaces is allowed even when *connecting* is not — enforce reachability
+> namespaces is allowed even when *connecting* is not: enforce reachability
 > with **NetworkPolicy** ([ch.06](06-network-policies.md)), and remember that a
 > default-deny egress policy **must explicitly allow DNS** or every name lookup
 > in the namespace fails (taught hands-on in ch.06).
@@ -610,7 +610,7 @@ Checklist:
 1. **Walk through why `ndots:5` in `resolv.conf` turns a lookup of `api.stripe.com` into four queries. What's the cheapest fix in application code?**
    <details><summary>Show answer</summary>
 
-   `api.stripe.com` has 2 dots — fewer than 5 — so the resolver tries it as *relative* first, appending each search domain: `.bookstore.svc.cluster.local`, `.svc.cluster.local`, `.cluster.local` (all NXDOMAIN), then finally as absolute `api.stripe.com`. That's 4 queries (8 with AAAA). Cheapest fix: write the hostname with a trailing dot (`api.stripe.com.`) — that signals "absolute", skipping the search list entirely (see §Diagrams, ndots PITFALL).
+   `api.stripe.com` has 2 dots, fewer than 5, so the resolver tries it as *relative* first, appending each search domain: `.bookstore.svc.cluster.local`, `.svc.cluster.local`, `.cluster.local` (all NXDOMAIN), then finally as absolute `api.stripe.com`. That's 4 queries (8 with AAAA). Cheapest fix: write the hostname with a trailing dot (`api.stripe.com.`): that signals "absolute", skipping the search list entirely (see §Diagrams, ndots PITFALL).
 
    </details>
 
@@ -631,7 +631,7 @@ Checklist:
 4. **You apply a default-deny egress NetworkPolicy in `bookstore` and immediately every Pod's DNS breaks. Why, and what's the missing rule?**
    <details><summary>Show answer</summary>
 
-   Default-deny egress blocks UDP/53 (and TCP/53) to CoreDNS in `kube-system`, so every name lookup fails. The policy must explicitly allow DNS egress: `to: namespaceSelector: { kubernetes.io/metadata.name: kube-system }`, `ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]`. This is the single most common gotcha when introducing default-deny — DNS is invisible until it isn't (see §Production notes, "default-deny egress explicitly allows DNS").
+   Default-deny egress blocks UDP/53 (and TCP/53) to CoreDNS in `kube-system`, so every name lookup fails. The policy must explicitly allow DNS egress: `to: namespaceSelector: { kubernetes.io/metadata.name: kube-system }`, `ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]`. This is the single most common gotcha when introducing default-deny: DNS is invisible until it isn't (see §Production notes, "default-deny egress explicitly allows DNS").
 
    </details>
 
@@ -644,9 +644,9 @@ Checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.11 — "Exposing Pods with Services"**
-  — the DNS records for Services/headless Services and how discovery works.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.13 — _Service Discovery_** —
+- **Lukša, _Kubernetes in Action_ 2e, ch.11: "Exposing Pods with Services"**:
+  (the DNS records for Services/headless Services and how discovery works).
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.13: _Service Discovery_**:
   DNS- vs. API-based discovery and when each applies.
 - Official: <https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/>
   ("DNS for Services and Pods") and the CoreDNS docs

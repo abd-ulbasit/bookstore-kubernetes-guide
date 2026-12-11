@@ -1,4 +1,4 @@
-# 05 — Notebooks and interactive ML
+# 05: Notebooks and interactive ML
 
 > Interactive ML on Kubernetes as long-lived, **PVC-backed dev environments**
 > (the dev side of the train -> serve loop); **JupyterHub on Kubernetes**
@@ -8,8 +8,8 @@
 > multi-user/RBAC management); **per-user PVC** for the notebook home (data
 > gravity: keep the dataset close); a **namespace `ResourceQuota` /
 > `LimitRange`** ([Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md)
-> / [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)
-> — deepened, not re-taught); **GPU notebooks** (request `nvidia.com/gpu`,
+> / [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md):
+> deepened, not re-taught); **GPU notebooks** (request `nvidia.com/gpu`,
 > the GPU-on-shared-Jupyter pattern from [ch.02](02-gpus-and-accelerators.md));
 > the **PSA-`restricted` notebook footgun** (stock Jupyter images run as
 > `jovyan` uid 1000 and need writable home, cache and `/tmp`; other notebook
@@ -17,7 +17,7 @@
 > the **dev -> train -> serve** workflow (notebook explores ->
 > exports a training script to Git -> CI builds the train image -> a
 > PyTorchJob/RayJob runs from [ch.04](04-distributed-training.md) -> KServe
-> serves from [ch.06](06-model-serving-and-inference.md)) — applied by
+> serves from [ch.06](06-model-serving-and-inference.md)); applied by
 > installing JupyterHub via pinned z2jh Helm into its own namespace, with
 > restricted-compliant singleuser Pods (set through KubeSpawner), a per-user
 > PVC, and a profileList that includes a "GPU notebook" choice plus the CPU
@@ -34,12 +34,12 @@
 ## Why this exists
 
 So far Part 12 has named the **batch** side of ML (training as a Job/JobSet/
-PyTorchJob/RayJob — ch.03, ch.04) and the *artifact* it produces. But before
+PyTorchJob/RayJob: ch.03, ch.04) and the *artifact* it produces. But before
 training is *a script that runs in CI*, it is **a person poking at a
-dataset** — a notebook, with a kernel, with a PVC of data they refuse to
+dataset**: a notebook, with a kernel, with a PVC of data they refuse to
 re-download every morning. Pretending that part doesn't happen leads to
 two predictable failures: (a) data scientists run notebooks on their laptops
-against production data ("just this once" — until the laptop dies), and
+against production data ("just this once": until the laptop dies), and
 (b) the notebook code that produced "the model that worked" lives only in
 the kernel's RAM and is gone the moment it shuts down. Neither is
 acceptable.
@@ -50,7 +50,7 @@ spawning, in the same cluster as the data and the training/serving stack.
 The notebook code lives in Git (committed from inside the notebook), the
 data lives on the PVC, and the **same restricted SecurityContext that
 holds for [ch.04](04-distributed-training.md)'s training Pods holds for
-the notebook Pods** — they are not exempt.
+the notebook Pods**: they are not exempt.
 
 This chapter is the **dev side of the loop**: how to run JupyterHub on
 Kubernetes the way the rest of the guide runs anything on Kubernetes
@@ -71,12 +71,12 @@ Quotas keep one user from ruining the cluster for everyone.**
   ([Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md)). Give it
   a restricted securityContext and it lives in your security world
   ([Part 05 ch.02](../05-security/02-pod-security.md)). There is no magic
-  here — the *long-lived* nature is the only thing that differs from a
+  here: the *long-lived* nature is the only thing that differs from a
   training Job.
 - **JupyterHub = hub + proxy + spawner.** Multi-user Jupyter on Kubernetes
   is **JupyterHub** (Python). Its three moving parts: the **hub** (Python
   service that authenticates users and decides when to spawn/cull a
-  notebook), a **proxy** (`configurable-http-proxy` — a small Node proxy
+  notebook), a **proxy** (`configurable-http-proxy`: a small Node proxy
   that maps each user's URL to their singleuser pod), and the per-user
   **singleuser** Pod (the actual notebook). The
   **Zero-to-JupyterHub (z2jh)** Helm chart is the canonical way to deploy
@@ -739,7 +739,7 @@ Notebooks are the *front of the loop*, not a separate thing.
 ## How it works under the hood
 
 - **JupyterHub's three Pods, precisely.** The **hub** is a Python service
-  (image `quay.io/jupyterhub/k8s-hub`) running JupyterHub itself — it
+  (image `quay.io/jupyterhub/k8s-hub`) running JupyterHub itself; it
   authenticates, decides spawn/cull, owns the database of users and active
   servers (SQLite by default; Postgres for HA). The **proxy** is
   `configurable-http-proxy` (Node), image
@@ -769,16 +769,16 @@ Notebooks are the *front of the loop*, not a separate thing.
   namespace with its quota and its RoleBinding, which Kubeflow Profiles does
   for you. Plan it before you open the hub to more than one team.
 - **Why per-user PVC matters operationally.** Without it, a user who
-  shuts down their notebook loses everything in `/home/jovyan` —
+  shuts down their notebook loses everything in `/home/jovyan`:
   uncommitted code, kernel state, a half-trained model. With it, the
   notebook is *the same kernel state* across days. The PVC outlives the
   Pod, snapshot it ([Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md)),
-  back it up — it is the user's workspace.
+  back it up; it is the user's workspace.
 - **GPU notebooks on a shared cluster.** The
   [ch.02](02-gpus-and-accelerators.md) recipe applies unchanged: the GPU
   profile adds `extra_resource_limits.nvidia.com/gpu: 1` + the GPU
   toleration + nodeAffinity. Because a GPU is *whole-device*, an idle
-  GPU notebook holds the GPU even when the user is asleep — **the culler
+  GPU notebook holds the GPU even when the user is asleep: **the culler
   is mandatory**, not optional. The culler is the only control on an idle GPU
   notebook. Kueue does not queue or preempt notebook Pods: its namespace
   selector matches only `bookstore-ml`, and notebooks run in `jupyter`. This is the
@@ -787,8 +787,8 @@ Notebooks are the *front of the loop*, not a separate thing.
   the GPU Pod gets the same context as the CPU Pod, and nothing in it asks
   for privilege.
 - **Kubeflow Notebooks, the alternative.** A `Notebook` CRD
-  (`kubeflow.org/v1`) holds the same shape — `spec.template.spec` is a
-  PodSpec — owned by a Kubeflow `Profile`. The Notebook Controller
+  (`kubeflow.org/v1`) holds the same shape; `spec.template.spec` is a
+  PodSpec, owned by a Kubeflow `Profile`. The Notebook Controller
   reconciles it into a `StatefulSet` (so the Pod can be restarted with a
   stable identity) + a Service + a Virtual Service (for Istio
   ingress / per-user URLs through Kubeflow's central dashboard). The
@@ -984,10 +984,10 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Self-Awareness* (ch.16)** and
-  ***Stateful Service* (ch.12)** — long-lived stateful Pods (which is what
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Self-Awareness* (ch.16)** and
+  ***Stateful Service* (ch.12)**: long-lived stateful Pods (which is what
   a per-user notebook is) and how data gravity drives shape decisions.
-- **Rosso et al., _Production Kubernetes_, ch.12 — "Multitenancy"** —
+- **Rosso et al., _Production Kubernetes_, ch.12: "Multitenancy"**: 
   exactly the multi-tenant ceiling story the per-user PVC + per-namespace
   quota + Hub-authenticator stack is solving.
 - Official: **Zero-to-JupyterHub on Kubernetes** docs <https://z2jh.jupyter.org/>

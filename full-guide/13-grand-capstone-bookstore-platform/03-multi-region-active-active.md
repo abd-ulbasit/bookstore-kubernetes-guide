@@ -1,10 +1,10 @@
-# 13.03 — Multi-region active-active
+# 13.03: Multi-region active-active
 
 > Three regions, ApplicationSet propagation, CloudNativePG cross-region
 > replicas, DNS failover, a real DR drill.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Prerequisites:** [Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) — fleet/ApplicationSet baseline this chapter extends · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) — DR drill framework · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md) — tenancy that multi-region inherits
+**Prerequisites:** [Part 11 ch.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md): fleet/ApplicationSet baseline this chapter extends · [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md): DR drill framework · [Part 13 ch.02](02-tenancy-and-crossplane-onboarding.md): tenancy that multi-region inherits
 **You'll know after this:** • design a three-region active-active deployment with ApplicationSet propagation · • configure CloudNativePG cross-region replicas + failover semantics · • plan DNS-based regional failover with TTLs that hit RTO/RPO targets · • execute a real DR drill across regions and read the postmortem signals · • identify the data-gravity constraints that gate active-active
 
 <!-- tags: bookstore-v2, multi-region, multi-cluster, cnpg, dr, day-2 -->
@@ -36,9 +36,9 @@ Kubernetes **does not make this easy**. The control plane is per-cluster,
 the data plane is per-cluster, the network is per-cluster, the storage is
 per-cluster. Multi-region on Kubernetes is multi-cluster + a data layer
 that reconciles consistency + an edge that routes by health and latency.
-The platform v2 takes a **specific stance** — Argo CD ApplicationSet over
+The platform v2 takes a **specific stance**: Argo CD ApplicationSet over
 the Cluster generator + CloudNativePG cross-region streaming + DNS-based
-failover — and this chapter walks it end-to-end.
+failover, and this chapter walks it end-to-end.
 
 ## Mental model
 
@@ -49,7 +49,7 @@ the primary's region; reads are local. Failover = promote a standby. Edge
 DNS routes by latency and shifts on health.**
 
 - **Three regions, one platform, one source of truth.** us-east, eu-west,
-  ap-southeast — each a separate cluster (separate cloud control plane,
+  ap-southeast: each a separate cluster (separate cloud control plane,
   separate VPC, separate kube-apiserver). The us-east cluster runs the
   **management Argo CD**; it has all three clusters registered via
   `argocd cluster add`; one ApplicationSet fans the platform stack into
@@ -73,7 +73,7 @@ DNS routes by latency and shifts on health.**
   Route53 (AWS), Cloud DNS (GCP), or Cloudflare. The DNS provider does
   latency-based routing in the happy path and health-checked failover on
   region loss. On kind locally, we simulate the cutover with an
-  `/etc/hosts` flip — the lesson is the failover path, not the DNS
+  `/etc/hosts` flip: the lesson is the failover path, not the DNS
   product.
 - **Split-brain is the failure mode to fear.** A network partition
   between regions where each side believes it is the writer is the
@@ -105,7 +105,7 @@ writes ([source](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/comm
 
 ## Diagrams
 
-### Diagram A — three regions + DNS + CNPG streaming (Mermaid)
+### Diagram A: three regions + DNS + CNPG streaming (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -162,7 +162,7 @@ flowchart TB
     us_pg -.-> note
 ```
 
-### Diagram B — workload activity matrix (ASCII)
+### Diagram B: workload activity matrix (ASCII)
 
 ```text
 WORKLOAD               US-EAST                EU-WEST                  AP-SOUTHEAST
@@ -783,8 +783,8 @@ on the lab:
 | DNS propagate | n/a | 60 - 300 s (TTL) | No |
 | Workloads re-deploy | n/a | seconds (already running) | No |
 | Payments-worker re-locate | seconds (kind) | minutes (image pull on the new writer region) | No |
-| **Total — readers** | <30 s | <5 min | No |
-| **Total — writers** | <30 s | <10 min | Yes — page; promotion is irreversible without rebuild |
+| **Total: readers** | <30 s | <5 min | No |
+| **Total: writers** | <30 s | <10 min | Yes: page; promotion is irreversible without rebuild |
 
 ### 9. Verify v1 invariants still hold
 
@@ -812,7 +812,7 @@ added with the matching label, a new Application appears within seconds;
 remove the label, the Application is pruned. No copy-paste; Git stays the
 single source of truth.
 
-**CNPG cross-region replication — physical streaming vs logical.** CNPG
+**CNPG cross-region replication: physical streaming vs logical.** CNPG
 uses **physical streaming replication** (Postgres's built-in
 `pg_basebackup` + WAL streaming). The standby keeps a byte-level copy of the
 primary's data files. Its lag is the WAL it has not yet applied, and that lag
@@ -823,9 +823,9 @@ ships row changes, not WAL bytes: a different mechanism for a different
 purpose. CNPG supports both; the replica `Cluster` above uses physical via
 `pg_basebackup`.
 
-**Split-brain — the failure mode CNPG avoids by construction.** A
+**Split-brain: the failure mode CNPG avoids by construction.** A
 multi-master Postgres setup (BDR, BiDirectional Replication) does
-multi-region writes — and pays for it with conflict resolution that is
+multi-region writes, and pays for it with conflict resolution that is
 either application-level (you write the merge) or "last write wins"
 (stale data wins ties). CNPG declines that trade: there is exactly one
 primary, and a standby becomes primary only when someone changes
@@ -835,10 +835,10 @@ and no split-brain from a partition that merely looks like an outage.
 
 **DNS-based failover latency budget.** Three things compound:
 
-1. **Detection time** — how long before the health check decides us-east
+1. **Detection time**: how long before the health check decides us-east
    is down. Route53 health checks poll every 30 seconds by default, or
    every 10 seconds with the fast interval, at higher cost.
-2. **TTL propagation** — clients only re-query when their cached TTL
+2. **TTL propagation**: clients only re-query when their cached TTL
    expires. A short TTL on the records that need fast failover cuts the
    wait, and raises query load and cost. The distribution of "client
    refresh" is spread out; budget the 99th percentile.
@@ -854,7 +854,7 @@ client, which costs more than it saves at e-commerce scale.
 ## Production notes
 
 > **In production:** **A real DR drill is monthly, not annual.** A drill
-> that has not been run in 9 months has decayed — runbooks reference
+> that has not been run in 9 months has decayed; runbooks reference
 > tools that have changed, the on-call rotation is different, the
 > failover automation has bit-rotted. The fix is to **run the drill in
 > production, with traffic, on the staging environment, every month**.
@@ -872,7 +872,7 @@ client, which costs more than it saves at e-commerce scale.
 
 > **In production:** **Don't trust last-minute writes during a regional
 > outage.** A user who pressed "buy" 200 ms before us-east lost network
-> may or may not have a row in Postgres — the WAL may have streamed to
+> may or may not have a row in Postgres; the WAL may have streamed to
 > eu-west or may have been on the wire. Reconciliation has to be
 > explicit: the **outbox pattern** ([13.06](06-payments-and-event-sourcing.md))
 > keeps the event intent in Postgres alongside the order row, in a single
@@ -885,11 +885,11 @@ client, which costs more than it saves at e-commerce scale.
 > the management cluster goes down with us-east, no new GitOps changes
 > reconcile until you rebuild. Two patterns:
 >
-> 1. **Passive-active Argo CD** — a second Argo CD in eu-west,
+> 1. **Passive-active Argo CD**: a second Argo CD in eu-west,
 >    bootstrapped from the same Git source, normally not the one issuing
 >    changes. On us-east loss, eu-west's Argo CD becomes authoritative.
 >    Cost: two Argo CDs to manage.
-> 2. **Rebuild from Git** — only one Argo CD; on management loss, you
+> 2. **Rebuild from Git**: only one Argo CD; on management loss, you
 >    re-bootstrap a new Argo CD in another region from Git in a few
 >    minutes. Cost: a few minutes of "no reconciliation" during failover.
 >
@@ -970,7 +970,7 @@ Checklist (multi-region is healthy when all six are yes):
 1. **Why is "active-active for stateless tiers, active-passive for the database" the typical multi-region shape?**
    <details><summary>Show answer</summary>
 
-   Stateless tiers (storefront, catalog) can serve identical requests from any region — replicating *code* is trivial via GitOps/ApplicationSet. The database can't trivially span regions because (a) synchronous cross-region writes add 50-200ms of WAN latency to every transaction, (b) multi-master conflict resolution is hard for relational data, and (c) CAP says you can't have consistency + availability + partition-tolerance simultaneously. So: writes go to one region (primary), reads can go local in any region (replicas), and failover is a planned operation (promote a standby). Active-active for the DB is possible (Yugabyte, CockroachDB, multi-master Postgres) but adds operational complexity many teams don't need.
+   Stateless tiers (storefront, catalog) can serve identical requests from any region; replicating *code* is trivial via GitOps/ApplicationSet. The database can't trivially span regions because (a) synchronous cross-region writes add 50-200ms of WAN latency to every transaction, (b) multi-master conflict resolution is hard for relational data, and (c) CAP says you can't have consistency + availability + partition-tolerance simultaneously. So: writes go to one region (primary), reads can go local in any region (replicas), and failover is a planned operation (promote a standby). Active-active for the DB is possible (Yugabyte, CockroachDB, multi-master Postgres) but adds operational complexity many teams don't need.
 
    </details>
 
@@ -1052,11 +1052,11 @@ CNPG detects the failed primary and promotes an in-region standby on its own,
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.15 — "Multi-cluster
-  operations"** — the multi-cluster topology + propagation patterns this
+- **Rosso et al., _Production Kubernetes_, ch.15: "Multi-cluster
+  operations"**: the multi-cluster topology + propagation patterns this
   chapter expresses as ApplicationSet + Cluster generator.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Stateful Service*
-  (ch.12)** — the StatefulSet + replication + failover patterns CNPG
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Stateful Service*
+  (ch.12)**: the StatefulSet + replication + failover patterns CNPG
   generalises to cross-region.
 - Official: **CloudNativePG cross-region replication docs**
   <https://cloudnative-pg.io/documentation/current/replica_cluster/>;
@@ -1066,7 +1066,7 @@ CNPG detects the failed primary and promotes an in-region standby on its own,
   <https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/>;
   **Argo CD CLI source for `argocd cluster add`**
   <https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/cluster.go>;
-  **Google Cloud Architecture Center — _Multi-region active-active
+  **Google Cloud Architecture Center: _Multi-region active-active
   application architecture_**
   <https://cloud.google.com/architecture/multi-region-app-architecture>;
   **AWS Route53 health-checked DNS failover**

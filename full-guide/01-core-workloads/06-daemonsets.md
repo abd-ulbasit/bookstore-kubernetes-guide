@@ -1,4 +1,4 @@
-# 06 — DaemonSets
+# 06: DaemonSets
 
 > One Pod per node (or per selected subset): the controller for **node-level
 > agents**, such as log shippers, metrics exporters, CNI, storage and security

@@ -1,4 +1,4 @@
-# `auth/` — Keycloak OIDC + Istio JWT + IRSA wiring
+# `auth/`: Keycloak OIDC + Istio JWT + IRSA wiring
 
 The two identity planes from 13.04, expressed as YAML:
 

@@ -1,11 +1,11 @@
-# 02 — Containers and images
+# 02: Containers and images
 
 > What a container actually is (Linux kernel features, not magic), how an
-> image is built, addressed, and pulled — taught by building the real
+> image is built, addressed, and pulled, taught by building the real
 > Bookstore `catalog` image.
 
 **Estimated time:** ~15 min read · ~30 min hands-on
-**Prerequisites:** [Part 00 ch.01](01-why-kubernetes.md) — why Kubernetes runs containers
+**Prerequisites:** [Part 00 ch.01](01-why-kubernetes.md): why Kubernetes runs containers
 **You'll know after this:** • explain what a Linux container actually is (namespaces + cgroups, not a VM) · • read and write a small multi-stage `Dockerfile` · • understand image references (registry/repo:tag@digest) and the image-pull flow · • build and push the Bookstore `catalog` image · • recognize the layers, OCI standard, and distroless/non-root patterns
 
 <!-- tags: foundations, containers, images, dockerfile, oci -->
@@ -15,9 +15,9 @@
 Kubernetes runs **containers**. Every Pod is one or more containers; every
 deploy ships **images**. If "container" and "image" are fuzzy, everything above
 them (Pods, probes, registries, image pull policy, supply-chain security) is
-fuzzy too. The errors you will hit most as a beginner — `ImagePullBackOff`,
+fuzzy too. The errors you will hit most as a beginner: `ImagePullBackOff`,
 `CrashLoopBackOff`, "works locally, fails in the cluster", a 900 MB image that
-takes forever to pull, "why is it running as root?" — are *all* container/image
+takes forever to pull, "why is it running as root?", are *all* container/image
 problems, not Kubernetes problems. This chapter makes the foundation concrete so
 the rest of the guide stands on rock.
 
@@ -29,12 +29,12 @@ the Bookstore `catalog` service (a real Go API you'll deploy in
 
 ## Mental model
 
-An **image** is a read-only, content-addressed *filesystem + metadata* — a
+An **image** is a read-only, content-addressed *filesystem + metadata*: a
 frozen template of "everything this program needs to run". A **container** is
 *a normal Linux process* (or a few) started from that image, then **isolated**
 (it sees its own filesystem, process tree, network, hostname) and
 **constrained** (capped CPU/memory) by the Linux kernel. There is no
-"lightweight VM" inside — same kernel as the host, just fenced off. Build once
+"lightweight VM" inside, same kernel as the host, just fenced off. Build once
 → an immutable image; run that image many times → many identical, disposable
 containers. That immutability + identicality is exactly what makes the
 "cattle" model and reproducible rollouts of
@@ -77,12 +77,12 @@ enforces a non-root user, `runAsNonRoot`, is taught in
    Size: GBs (whole OS per VM)          Size: MBs (just app + libs)
 ```
 
-A VM virtualizes *hardware* and runs a whole guest OS per instance — strong
+A VM virtualizes *hardware* and runs a whole guest OS per instance: strong
 isolation, heavy. A container virtualizes the *OS*: all containers on a host
 share that host's single kernel and are merely isolated from each other by
 kernel features. That's why a container starts in milliseconds and is
 megabytes: there's no second OS to boot or carry. The trade is a weaker
-isolation boundary (a shared kernel is a shared attack surface) — which is why
+isolation boundary (a shared kernel is a shared attack surface), which is why
 [Pod security](../05-security/02-pod-security.md) and not running as root
 matter, and why some platforms add a thin VM around containers (gVisor, Kata)
 when stronger isolation is required.
@@ -94,7 +94,7 @@ when stronger isolation is required.
 There is no single "container" object in Linux. A container is the combination
 of three kernel mechanisms applied to a process:
 
-1. **Namespaces — what the process can *see* (isolation).** Each namespace type
+1. **Namespaces: what the process can *see* (isolation).** Each namespace type
    gives the process its own private view of one kind of global resource:
 
    | Namespace | Isolates | Effect inside the container |
@@ -107,18 +107,18 @@ of three kernel mechanisms applied to a process:
    | `user` | UID/GID mapping | Can map container-root → unprivileged host UID |
    | `cgroup` | cgroup root view | Hides the host's cgroup hierarchy |
 
-   This is *why a container "feels like" its own machine* — it has its own
-   process list, network, and filesystem — while actually being host processes.
+   This is *why a container "feels like" its own machine*. It has its own
+   process list, network, and filesystem, while actually being host processes.
 
-2. **cgroups (control groups) — what the process can *use* (limits).** cgroups
+2. **cgroups (control groups): what the process can *use* (limits).** cgroups
    account for and cap CPU, memory, I/O, and PIDs for a group of processes.
    This is the kernel feature behind Kubernetes resource
    `requests`/`limits` ([resources & QoS](../01-core-workloads/03-resources-and-qos.md)):
    a memory limit is a cgroup limit; exceed it and the kernel OOM-kills the
-   process — which surfaces as a restart in Kubernetes.
+   process, which surfaces as a restart in Kubernetes.
 
 3. **A root filesystem** unpacked from the image and mounted (typically via an
-   overlay filesystem — see layers below), so the process sees the image's
+   overlay filesystem, see layers below), so the process sees the image's
    `/usr`, `/bin`, app binary, etc., not the host's.
 
 ```
@@ -147,9 +147,9 @@ single blob; it is:
 - one or more **layer** tarballs (the filesystem, in diffs).
 
 **Layers.** Each build instruction that changes the filesystem produces a
-layer — a *diff* over the layer below. At run time the layers are stacked
+layer: a *diff* over the layer below. At run time the layers are stacked
 read-only via an overlay filesystem, plus a thin writable layer on top for that
-container instance (discarded when the container is removed — this is why
+container instance (discarded when the container is removed, this is why
 in-container writes are ephemeral and why state must go to
 [volumes](../03-config-and-storage/03-volumes.md)).
 
@@ -163,13 +163,13 @@ digest).
 **Tags vs. digests.**
 
 - A **tag** (`bookstore/catalog:dev`, `nginx:1.27`) is a *mutable human label*
-  that points at a digest *today*. It can be re-pointed tomorrow — `:latest`
+  that points at a digest *today*. It can be re-pointed tomorrow: `:latest`
   especially is a moving target.
 - A **digest** (`bookstore/catalog@sha256:…`) names *exact* bytes, forever.
 
 > **In production:** pin by **digest** (or an immutable, never-reused tag) so a
 > rollout is byte-for-byte reproducible and a rollback returns to the *exact*
-> prior image. Never deploy `:latest` to production — two nodes can pull two
+> prior image. Never deploy `:latest` to production. Two nodes can pull two
 > different images under the same name, and `imagePullPolicy` interacts badly
 > with it. ([Supply chain](../05-security/03-supply-chain.md) goes deeper:
 > signing and provenance.)
@@ -178,7 +178,7 @@ digest).
 
 A **registry** (Docker Hub, GHCR, ECR/GCR/ACR, Harbor) is content-addressed
 storage for images, speaking the OCI Distribution API. When a node needs an
-image it does **not** download one big file — it fetches the manifest, then
+image it does **not** download one big file; it fetches the manifest, then
 only the layers it doesn't already have cached:
 
 ```mermaid
@@ -204,19 +204,19 @@ sequenceDiagram
 Consequences you will rely on later: layer caching makes redeploys of a changed
 top layer fast even if the base is huge; a private registry needs an
 `imagePullSecret`; `imagePullPolicy` (`IfNotPresent` / `Always` / `Never`)
-decides whether step 2 even contacts the registry — central to the local
+decides whether step 2 even contacts the registry, central to the local
 `kind load` trick in [chapter 07](07-local-cluster-setup.md).
 
 ### Building minimal images: multi-stage and distroless
 
-Two ideas make images small, fast to pull, and safe — and the `catalog`
+Two ideas make images small, fast to pull, and safe, and the `catalog`
 Dockerfile uses both:
 
 - **Multi-stage build.** Use a big toolchain image to *compile*, then `COPY`
   only the resulting artifact into a tiny final image. The compiler, source,
   and module cache never reach the shipped image.
 - **Minimal / distroless base.** `gcr.io/distroless/static` contains *no shell,
-  no package manager, no busybox* — essentially just CA certs and the
+  no package manager, no busybox*: essentially just CA certs and the
   files needed to run a static binary. Smaller (faster pulls, less storage),
   and a drastically smaller attack surface (no `sh` for an attacker to use, far
   fewer CVEs to patch). The `nonroot` variant additionally bakes in an
@@ -241,7 +241,7 @@ port from `PORT` (default `8080`) and shuts down gracefully on `SIGTERM`.
 
 This is the **actual** file at
 [`examples/bookstore/app/catalog/Dockerfile`](../examples/bookstore/app/catalog/Dockerfile)
-(read it yourself — it is intentionally short):
+(read it yourself; it is intentionally short):
 
 ```dockerfile
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
@@ -281,45 +281,45 @@ What each line does and *why it is written this way*:
   stdlib CVEs ship. The digest pins the same bytes as the tag, so a re-pushed
   tag cannot change the toolchain. CI's `go-toolchain-matches-scan` job checks
   that the tag matches the version `govulncheck` scans with.
-- **`WORKDIR /src`** — sets/creates the working directory for subsequent
+- **`WORKDIR /src`**: sets/creates the working directory for subsequent
   commands in this stage.
-- **`COPY go.mod go.sum* ./` then `RUN go mod download`** — copy *only* the
+- **`COPY go.mod go.sum* ./` then `RUN go mod download`**: copy *only* the
   dependency manifests first and download modules. This is deliberate **layer
   cache** engineering: dependencies change rarely, so as long as `go.mod`/
   `go.sum` are unchanged, Docker reuses the cached "download" layer and skips
-  re-fetching modules on every code edit. (`go.sum*` — the `*` tolerates the
+  re-fetching modules on every code edit. (`go.sum*`: the `*` tolerates the
   file being absent.)
-- **`COPY . .`** — now copy the rest of the source. This layer invalidates on
+- **`COPY . .`**: now copy the rest of the source. This layer invalidates on
   any code change, but the expensive module layer above it stays cached.
-- **`RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/catalog .`**
-  — compile. `CGO_ENABLED=0` produces a **fully static** binary (no libc
+- **`RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/catalog .`**:
+  compile. `CGO_ENABLED=0` produces a **fully static** binary (no libc
   dependency) so it can run on a base with *no* shared libraries.
   `GOOS=linux` targets the container OS. `-trimpath` strips local filesystem
   paths (reproducibility/privacy). `-ldflags="-s -w"` drops the symbol table
   and DWARF debug info (smaller binary). Output goes to `/out/catalog`.
-- **`FROM gcr.io/distroless/static:nonroot@sha256:…`** — stage 2 starts a
+- **`FROM gcr.io/distroless/static:nonroot@sha256:…`**: stage 2 starts a
   brand-new, tiny final image: distroless static (just CA certs + the minimum
   to run a static binary), `nonroot` variant (a built-in unprivileged user,
   UID 65532). The digest pins the exact base bytes, so a new push under the
   same tag cannot change what this image is built on. The tag before it names
   the variant for a reader.
-- **`WORKDIR /`** — final image working directory.
-- **`COPY --from=build /out/catalog /catalog`** — copy *only* the compiled
+- **`WORKDIR /`**: final image working directory.
+- **`COPY --from=build /out/catalog /catalog`**: copy *only* the compiled
   binary out of the `build` stage. The toolchain, source, and module cache are
   all left behind. The shipped image is essentially `{CA certs} + {one binary}`.
-- **`USER 65532:65532`** — run as the non-root `nonroot` UID/GID. The
+- **`USER 65532:65532`**: run as the non-root `nonroot` UID/GID. The
   container does not run as root even before Kubernetes adds its own
   [security context](../05-security/02-pod-security.md). The baseline's
   `runAsUser` and `runAsGroup` repeat these numbers
   ([01.01](../01-core-workloads/01-pods.md#baseline)).
-- **`EXPOSE 8080`** — documents the listening port (metadata; does not publish
+- **`EXPOSE 8080`**: documents the listening port (metadata; does not publish
   anything by itself). Matches the app's default `PORT`.
-- **`ENTRYPOINT ["/catalog"]`** — exec form: PID 1 in the container *is* the Go
+- **`ENTRYPOINT ["/catalog"]`**: exec form: PID 1 in the container *is* the Go
   binary directly (no shell wrapper), so it receives `SIGTERM` and runs its
-  graceful-shutdown path — which is exactly what Kubernetes needs for clean
+  graceful-shutdown path, which is exactly what Kubernetes needs for clean
   rollouts and Pod termination ([health & lifecycle](../01-core-workloads/02-health-and-lifecycle.md)).
 
-The result: a tiny, static, non-root, single-process image — textbook input
+The result: a tiny, static, non-root, single-process image, textbook input
 for Kubernetes.
 
 ### Build and run it locally
@@ -1573,7 +1573,7 @@ chapter relies on instead.
 > [CI/CD](../07-delivery/03-cicd-pipeline.md).
 
 > **In production:** match the image **architecture** to your nodes (e.g.
-> `arm64` vs `amd64`) or publish a multi-arch manifest list — a frequent cause
+> `arm64` vs `amd64`) or publish a multi-arch manifest list: a frequent cause
 > of `exec format error` `CrashLoopBackOff` when a laptop-built `arm64` image
 > lands on `amd64` nodes.
 
@@ -1674,7 +1674,7 @@ Image checklist before it goes near a cluster:
 3. **The `catalog` Dockerfile copies `go.mod`/`go.sum` and runs `go mod download` *before* `COPY . .`. Explain the layer-cache reasoning. What would change if these two lines were swapped?**
    <details><summary>Show answer</summary>
 
-   Docker invalidates a layer when its input changes, and every layer below the invalidation rebuilds. By copying dependency manifests first and downloading modules in a dedicated layer, that expensive layer stays cached as long as `go.mod`/`go.sum` are unchanged. Swapping the lines would invalidate `go mod download` on *any* source edit — every code change re-downloads modules from scratch (see §Hands-on: line-by-line, the `COPY go.mod` step).
+   Docker invalidates a layer when its input changes, and every layer below the invalidation rebuilds. By copying dependency manifests first and downloading modules in a dedicated layer, that expensive layer stays cached as long as `go.mod`/`go.sum` are unchanged. Swapping the lines would invalidate `go mod download` on *any* source edit: every code change re-downloads modules from scratch (see §Hands-on: line-by-line, the `COPY go.mod` step).
 
    </details>
 
@@ -1723,12 +1723,12 @@ Image checklist before it goes near a cluster:
 
 ## Further reading
 
-- **Poulton, _The Kubernetes Book_** — containers and images as the unit
+- **Poulton, _The Kubernetes Book_**: containers and images as the unit
   Kubernetes schedules; building and running them.
-- **Lukša, _Kubernetes in Action_, 2nd edition** — "Understanding containers":
+- **Lukša, _Kubernetes in Action_, 2nd edition**, "Understanding containers":
   Linux namespaces and cgroups, images and layers, the OCI model, from first
   principles.
-- **Ibryam & Huß, _Kubernetes Patterns_, 2nd edition** — the "Image Builder"
+- **Ibryam & Huß, _Kubernetes Patterns_, 2nd edition**: the "Image Builder"
   pattern: image build strategies and in-cluster builds.
 - Official: <https://kubernetes.io/docs/concepts/containers/images/> covers
   images, tags, digests, and pull policy as Kubernetes consumes them. OCI

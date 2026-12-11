@@ -1,4 +1,4 @@
-# 15.11 — Day-to-day production operations
+# 15.11: Day-to-day production operations
 
 > The weekly / monthly / quarterly cadence that turns "we ship code"
 > into "we own production." Cost reviews every Monday; capacity
@@ -61,9 +61,9 @@ intervene. That's an action item.
 
 ## Mental model
 
-**Day-to-day production ops is a cadence at four periodicities —
+**Day-to-day production ops is a cadence at four periodicities:
 weekly cost review, biweekly capacity review, weekly on-call review,
-monthly postmortem review — each owned by a named role, each
+monthly postmortem review, each owned by a named role, each
 producing a small artefact (a Slack message; a Loom; a doc), each
 feeding the platform's next-sprint planning. Scaling decisions
 happen at the cadence's intersection points; the 90-day check-in
@@ -72,24 +72,24 @@ shape?**
 
 The cadence visualized:
 
-- **Monday morning — weekly cost review (30 min).** The platform
+- **Monday morning: weekly cost review (30 min).** The platform
   lead opens the OpenCost dashboard + the AWS Budgets dashboard.
   Compares last week's spend to budget. Flags any +20 % surprise.
   Posts a Slack message in `#platform-finops` with three numbers:
   total spend, $/tenant top-5, biggest week-over-week delta.
-- **Every other Friday — biweekly capacity review (45 min).** The
+- **Every other Friday: biweekly capacity review (45 min).** The
   platform engineer-on-deck walks the Karpenter consolidation
   history + cluster CPU/memory headroom + per-NodePool utilization.
   Decides: are we sized for the next two weeks of load? Are there
   any pools running consistently below 30 % utilization (delete)
   or consistently above 80 % (resize)?
-- **Friday afternoon — weekly on-call review (30 min).** The
+- **Friday afternoon: weekly on-call review (30 min).** The
   outgoing primary + the platform lead review the week's pages.
   Pages-per-shift; time to acknowledge; MTTR (mean time to resolve);
   any pages that should have been a different severity.
   Output: a list of alert-hygiene action items + the handoff doc
   for next week.
-- **First Tuesday of each month — monthly postmortem review (60
+- **First Tuesday of each month: monthly postmortem review (60
   min).** The platform lead walks the team through last month's
   postmortems. For each: is the action-item closure rate >80 %?
   Are there recurring root causes? Output: a quarterly platform
@@ -118,7 +118,7 @@ review; the platform lead owns the monthly postmortem review.
 **Names attached to each cadence point; no name = no review = no
 discipline.**
 
-### Scaling decisions — the decision tree
+### Scaling decisions: the decision tree
 
 The capacity review can surface four signals; each maps to a scaling
 decision:
@@ -170,7 +170,7 @@ controls against them.
 
 ## Diagrams
 
-### Diagram A — the four cadence loops (Mermaid)
+### Diagram A: the four cadence loops (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -197,7 +197,7 @@ flowchart TB
     roadmap -.-> next
 ```
 
-### Diagram B — the scaling-decision tree (ASCII)
+### Diagram B: the scaling-decision tree (ASCII)
 
 ```text
 CAPACITY-REVIEW OBSERVATION                                   DECISION
@@ -214,7 +214,7 @@ THE DECISION NOT TO MAKE: enable Cluster Autoscaler alongside Karpenter.
   run both: a transition period (weeks, not months) during migration.
 ```
 
-### Diagram C — the 40/60 toil-vs-feature balance (Mermaid)
+### Diagram C: the 40/60 toil-vs-feature balance (Mermaid)
 
 ```mermaid
 pie title Platform team time allocation (mature platform)
@@ -667,7 +667,7 @@ the ratio steady or improving.
 
 ### Why we don't run Cluster Autoscaler alongside Karpenter
 
-The two systems overlap functionally — both provision nodes when
+The two systems overlap functionally: both provision nodes when
 pods are unschedulable; both consolidate when load drops. Running
 both creates several failure modes:
 
@@ -682,7 +682,7 @@ both creates several failure modes:
 - **Operational complexity.** Two configuration surfaces; two
   dashboards; two sets of alerts; two upgrade cadences.
 
-The right call is to use **one** — for the bookstore platform v2,
+The right call is to use **one**: for the bookstore platform v2,
 it's Karpenter (because of the bin-packing efficiency and the
 node-class flexibility). The transition from CA to Karpenter is a
 weeks-long migration during which both might run; past the
@@ -709,7 +709,7 @@ running "just in case"; it isn't earning its operational cost.
 > easier to run." The cadence reviews are part of the job
 > description; not a side activity. The platform-lead's calendar
 > blocks Monday morning + the first Tuesday + every Friday
-> afternoon — these slots are sacred.
+> afternoon: these slots are sacred.
 >
 > The cultural shift takes 90 days. By the end of the first
 > quarter, the team should be able to point at the cadence
@@ -800,11 +800,11 @@ running "just in case"; it isn't earning its operational cost.
 
 ## What's next
 
-Chapter 15.12 (capstone — first 90 days) is the Part 15 capstone:
+Chapter 15.12 (capstone: first 90 days) is the Part 15 capstone:
 how a team graduates from "the cluster works" to "we own the
 platform." The capstone synthesizes the 12 chapters into a
 structured 90-day onboarding plan for a team taking over a
-production EKS platform — incorporating the cadence from this
+production EKS platform, incorporating the cadence from this
 chapter as the operational rhythm the team adopts.
 
 ## Quick Reference
@@ -910,18 +910,18 @@ Day-to-day ops checklist (the cadence is healthy when all six are yes):
 2. **A team has been at 75% toil for two quarters. The platform lead says "we'll automate that later." What's the chapter's view of that response?**
    <details><summary>Show answer</summary>
 
-   "We'll automate that later" is one of the three production traps named in the chapter. 75% toil for two quarters means the toil itself is a platform feature gap — something is missing that's forcing humans to intervene repeatedly. The fix isn't more individual effort; it's scheduling a **toil-reduction sprint**: identify the top three toilsome recurring tasks (manual cert rotation, manual scale events, manual dashboard updates), invest engineering time to automate them out. The 40/60 toil-to-feature ratio (mature) or 60/40 (greenfield) is the target; >60% for two quarters triggers a toil-reduction sprint as a quarter-level deliverable. "Later" without a date is the failure mode.
+   "We'll automate that later" is one of the three production traps named in the chapter. 75% toil for two quarters means the toil itself is a platform feature gap: something is missing that's forcing humans to intervene repeatedly. The fix isn't more individual effort; it's scheduling a **toil-reduction sprint**: identify the top three toilsome recurring tasks (manual cert rotation, manual scale events, manual dashboard updates), invest engineering time to automate them out. The 40/60 toil-to-feature ratio (mature) or 60/40 (greenfield) is the target; >60% for two quarters triggers a toil-reduction sprint as a quarter-level deliverable. "Later" without a date is the failure mode.
 
    </details>
 
 3. **The capacity review surfaces a NodePool consistently at 75% utilization. The team's first instinct is to enable Cluster Autoscaler alongside Karpenter as a "safety net." What does the chapter recommend?**
    <details><summary>Show answer</summary>
 
-   Don't. Running both Karpenter and Cluster Autoscaler doubles operational complexity for no gain — Karpenter already provisions nodes directly via the EC2 API, which is what Cluster Autoscaler does but more efficiently. The right answer for 75% utilization is **bump the pool's `limits.cpu` / `limits.memory`** in the Karpenter NodePool spec — that's safe because Karpenter still consolidates when load drops. The only case where you'd run both is a transition period (weeks, not months) migrating from CA to Karpenter where legacy ASG-based pools need CA while Karpenter takes over the rest. The chapter's discipline: "almost never" enable Cluster Autoscaler with Karpenter; pick one autoscaler per cluster.
+   Don't. Running both Karpenter and Cluster Autoscaler doubles operational complexity for no gain. Karpenter already provisions nodes directly via the EC2 API, which is what Cluster Autoscaler does but more efficiently. The right answer for 75% utilization is **bump the pool's `limits.cpu` / `limits.memory`** in the Karpenter NodePool spec: that's safe because Karpenter still consolidates when load drops. The only case where you'd run both is a transition period (weeks, not months) migrating from CA to Karpenter where legacy ASG-based pools need CA while Karpenter takes over the rest. The chapter's discipline: "almost never" enable Cluster Autoscaler with Karpenter; pick one autoscaler per cluster.
 
    </details>
 
-4. **Hands-on extension — run the Monday cost-review for the bookstore platform: open OpenCost + AWS Budgets, compare last week's spend, post the three numbers (total spend, $/tenant top-5, biggest WoW delta) in the team channel.**
+4. **Hands-on extension: run the Monday cost-review for the bookstore platform: open OpenCost + AWS Budgets, compare last week's spend, post the three numbers (total spend, $/tenant top-5, biggest WoW delta) in the team channel.**
    <details><summary>What you should see</summary>
 
    The total-spend number should match within ~24h-lag of Cost Explorer's reported figure. The $/tenant top-5 surfaces who's actually consuming compute: if the top tenant is "platform" (cluster-internals like Argo CD, Prometheus, Falco) that's expected; if it's a customer tenant with 5x the typical share, that's the conversation. The biggest WoW delta catches the surprises: a new test cluster someone spun up, a Karpenter pool that drifted up, an EBS snapshot lifecycle that's accumulating. The exercise's value isn't the numbers themselves; it's that **someone looks every Monday**: surprises caught in week 1 are usually cheaper to fix than the same surprises caught in week 4, because they have had less time to spread.
@@ -944,13 +944,13 @@ Day-to-day ops checklist (the cadence is healthy when all six are yes):
 
 ## Further reading
 
-- **Google SRE Book ch.5 — Eliminating Toil**
+- **Google SRE Book ch.5: Eliminating Toil**
   <https://sre.google/sre-book/eliminating-toil/>; the foundational
   framework for toil-vs-engineering-time this chapter applies.
-- **Google SRE Book ch.32 — Evolving SRE engagement model**
+- **Google SRE Book ch.32: Evolving SRE engagement model**
   <https://sre.google/sre-book/evolving-sre-engagement-model/>; the
   organizational shape that supports a maturing platform team.
-- **Google Site Reliability Workbook ch.8 — On-Call**
+- **Google Site Reliability Workbook ch.8: On-Call**
   <https://sre.google/workbook/on-call/>; the workbook's update on
   on-call patterns; relevant to the weekly on-call review cadence.
 - **OpenCost docs**

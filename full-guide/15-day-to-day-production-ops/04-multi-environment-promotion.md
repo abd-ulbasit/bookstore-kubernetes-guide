@@ -1,4 +1,4 @@
-# 15.04 — Multi-environment promotion
+# 15.04: Multi-environment promotion
 
 > The dev → staging → prod pipeline as Git mechanics, not a CI/CD product
 > feature: one Argo CD `ApplicationSet` over a List generator, three
@@ -21,14 +21,14 @@
 The Bookstore Platform's CI ([Part 15 ch.02](02-application-cicd-pipelines.md))
 ends with a commit that pins a signed image digest in a Kustomize
 overlay's `images:` list. Argo CD ([Part 07 ch.04](../07-delivery/04-gitops-argocd.md))
-syncs that overlay. **Where** that overlay lives — `overlays/dev/`,
-`overlays/staging/`, or `overlays/prod/` — is what makes a commit a
+syncs that overlay. **Where** that overlay lives, `overlays/dev/`,
+`overlays/staging/`, or `overlays/prod/`, is what makes a commit a
 deploy to one environment versus another. That mapping from "overlay
 path" to "live cluster" is the **promotion
 path**; this chapter is its hard mechanics.
 
-The naive shape — one repo per environment, three Argo CD instances,
-three sets of overlays — has three failure modes a team learns by
+The naive shape, one repo per environment, three Argo CD instances,
+three sets of overlays, has three failure modes a team learns by
 running into them:
 
 1. **Drift between environments.** Three repos drift the moment one
@@ -55,7 +55,7 @@ environments, only which digest they pin.
 
 This chapter codifies that discipline on the Bookstore Platform's
 existing Kustomize tree (Part 13 ch.03 already shipped per-region
-overlays — this chapter adds the orthogonal per-environment dimension).
+overlays: this chapter adds the orthogonal per-environment dimension).
 
 ## Mental model
 
@@ -63,7 +63,7 @@ overlays — this chapter adds the orthogonal per-environment dimension).
 contract that makes "same code, three environments" mean the same thing.**
 
 - **Base + overlays = sameness + scoped variation.** The `base/` directory
-  is the single source of truth for every deployable object — Deployments,
+  is the single source of truth for every deployable object: Deployments,
   Services, ConfigMaps, NetworkPolicies, PDBs. Overlays add **only**
   per-environment differences: the image pin (different code, same
   shape), the secret-source (where that environment's Secret comes from,
@@ -77,7 +77,7 @@ contract that makes "same code, three environments" mean the same thing.**
   `overlays/<env>/`. Adding `pre-prod` is a one-line addition to the
   generator's list, not a new manifest. The same Cluster generator
   pattern Part 13 ch.03 used for **regions** layers cleanly with this
-  per-environment List — one ApplicationSet per (env × region) pair, all
+  per-environment List: one ApplicationSet per (env × region) pair, all
   template-driven.
 - **Promotion is a PR.** No promotion API, no CI/CD product's "promote"
   button. To move the catalog from staging to prod a developer opens a
@@ -89,7 +89,7 @@ contract that makes "same code, three environments" mean the same thing.**
   is the platform's hard rule. Staging runs the same Helm charts, the
   same NetworkPolicies, the same PSA mode, the same secret-management
   shape (Vault + ESO from [ch.05](05-production-secrets-vault-eso.md)),
-  the same observability stack — at a fraction of the replica count.
+  the same observability stack, at a fraction of the replica count.
   Dev is *staging minus seed-data*. The MOMENT staging adds an operator
   prod doesn't have, "passed in staging" loses its predictive power.
 - **A digest is the pin that promotion moves; a tag is safe only when the
@@ -106,7 +106,7 @@ The trap to keep in view: **"environment-specific" is contagious.** Once
 the prod overlay has one config the staging overlay lacks, the team
 will add another, then another, until "promote" means "manually
 reconcile two divergent trees". The discipline is **every divergence
-needs a PR comment justifying why** — and the answer is rarely
+needs a PR comment justifying why**. And the answer is rarely
 defensible. If staging needs a different rate-limit, that's the prod
 rate-limit at half scale, not a different rate-limit.
 
@@ -120,7 +120,7 @@ rate-limit at half scale, not a different rate-limit.
 
 ## Diagrams
 
-### Diagram A — Promotion flow: PR bumps one line, Argo CD reconciles (Mermaid)
+### Diagram A: Promotion flow: PR bumps one line, Argo CD reconciles (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -141,7 +141,7 @@ flowchart LR
     dev_ci --> pr1 --> dev_app --> test_dev --> pr2 --> stg_app --> test_stg --> pr3 --> prd_app
 ```
 
-### Diagram B — Overlay structure: base + three overlays, what differs and what does not (ASCII)
+### Diagram B: Overlay structure: base + three overlays, what differs and what does not (ASCII)
 
 ```
  examples/bookstore/kustomize/ ────────────────────────────────────────────
@@ -182,7 +182,7 @@ read the image pins; (2) commit a per-environment ApplicationSet; (3) walk
 the promotion flow with `git` operations only (no `kubectl apply`, which is
 what Argo CD is for); (4) run the config-diverged check.
 
-### 0. Prerequisites — Argo CD installed, three cluster-tags
+### 0. Prerequisites: Argo CD installed, three cluster-tags
 
 Argo CD installed on the management cluster
 ([Part 14 ch.10](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md)
@@ -292,7 +292,7 @@ kubectl apply -f examples/bookstore/argocd/02-applicationset-environments.yaml
 kubectl get applications -n argocd
 ```
 
-### 3. The promotion flow — three PRs, three Argo CD syncs
+### 3. The promotion flow: three PRs, three Argo CD syncs
 
 ```sh
 # The pipeline (ch.02) builds, signs and pushes. The digest it reports is the
@@ -428,12 +428,12 @@ does not measure it.
 
 **ApplicationSet List generator.** Argo CD's `ApplicationSet` controller
 runs a watch on the `ApplicationSet` CR. On every reconcile it
-**re-runs each generator** (cheap — a list is in-memory; clusters is a
+**re-runs each generator** (cheap: a list is in-memory; clusters is a
 Secret list) and **renders the template** once per generator output.
 The result is N `Application` objects, each owned by the ApplicationSet
 via `ownerReferences`. Deletion of the ApplicationSet cascades; a
 template change re-renders every Application. The ApplicationSet itself
-holds no per-environment state — the env IS the generator's output.
+holds no per-environment state. The env IS the generator's output.
 
 **The matrix generator (for env × region).** ApplicationSet supports a
 `matrix` generator that takes the Cartesian product of two child
@@ -444,7 +444,7 @@ such path yet; its region overlays sit under
 `bookstore-platform/kustomize/regions/`. Adding a region OR an
 environment is a one-line change; adding a region for ONE environment is
 a label change on a cluster Secret. The Application count is
-`|envs| × |regions|` — for three envs × three regions = nine
+`|envs| × |regions|`: for three envs × three regions = nine
 Applications, all template-driven.
 
 **Kustomize image transformer.** The `images:` field rewrites every
@@ -475,7 +475,7 @@ staging on Vault path `staging/`, prod on `prod/`. The catalog code on
 staging references a new key (`STRIPE_WEBHOOK_SECRET`); a developer
 adds it to the `staging/` Vault path and the staging ExternalSecret
 template, deploys, tests, succeeds. The PR promoting the image to prod
-**does not** add the same key in the `prod/` Vault path — because the
+**does not** add the same key in the `prod/` Vault path: because the
 `prod/` ExternalSecret patch is "the same shape", the team forgets.
 Prod deploys, catalog crashloops because `STRIPE_WEBHOOK_SECRET` is
 empty. The fix: any change that adds a key to a tenant ExternalSecret
@@ -501,7 +501,7 @@ cleanly: the PR is the policy gate, the Rollout is the runtime gate.
 > CRD) goes to `base/` so every overlay gets it on the same PR. Adding
 > a per-env *parameter* (a tunable, a connection string) goes to a
 > per-env patch in a category the platform's PR template explicitly
-> allows. Adding a per-env *feature* — staging has X, prod doesn't —
+> allows. Adding a per-env *feature*, staging has X, prod doesn't, 
 > is the moment to stop and ask whether you are about to break the
 > parity invariant.
 
@@ -585,10 +585,10 @@ satisfy):
 - [ ] Two reviewers approved (one from the owning service team, one
       from the platform team).
 - [ ] Change-record reference in the PR body (links to Jira / ITSM).
-- [ ] Rollback runbook reference in the PR body — the exact `git
+- [ ] Rollback runbook reference in the PR body: the exact `git
       revert` command + the Argo CD app to watch.
 - [ ] Argo CD `Rollout` ([ch.06](06-progressive-delivery-in-production.md))
-      `AnalysisTemplate` references the current prod SLO thresholds —
+      `AnalysisTemplate` references the current prod SLO thresholds, 
       not stale thresholds.
 
 ## Test your understanding
@@ -605,7 +605,7 @@ satisfy):
 2. **A team wants to promote a service from staging to prod, but the staging overlay has three ConfigMap edits, an extra feature flag, and a different replica count that aren't in prod. What does the chapter argue went wrong?**
    <details><summary>Show answer</summary>
 
-   The "promoted image but config diverged" footgun. The staging overlay accumulated environment-specific config — each edit defensibly justified in isolation — until promote means "manually reconcile two divergent trees." The fix isn't "carefully re-apply staging's changes to prod"; it's recognizing the original violation. The ConfigMap edits and feature flag belong in the *base* if they apply to all environments, or in dedicated per-environment patches with PR justifications if they don't. The replica count is legitimate per-overlay difference (scale-only). The chapter's "every divergence needs a PR comment justifying why" is the audit trail that catches the next staging-only patch before it becomes the next promotion mystery.
+   The "promoted image but config diverged" footgun. The staging overlay accumulated environment-specific config, each edit defensibly justified in isolation, until promote means "manually reconcile two divergent trees." The fix isn't "carefully re-apply staging's changes to prod"; it's recognizing the original violation. The ConfigMap edits and feature flag belong in the *base* if they apply to all environments, or in dedicated per-environment patches with PR justifications if they don't. The replica count is legitimate per-overlay difference (scale-only). The chapter's "every divergence needs a PR comment justifying why" is the audit trail that catches the next staging-only patch before it becomes the next promotion mystery.
 
    </details>
 
@@ -630,11 +630,11 @@ satisfy):
 
 ## Further reading
 
-- **Argo CD documentation — ApplicationSets**
+- **Argo CD documentation: ApplicationSets**
   <https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/>;
   the authoritative reference for the List, Cluster, and Matrix
   generators, generator templates, and progressive sync.
-- **Kustomize documentation — Image transformations**
+- **Kustomize documentation: Image transformations**
   <https://kubectl.docs.kubernetes.io/references/kustomize/builtins/#_images_>;
   the `images[]` field's exact semantics for `newName`, `newTag`,
   `digest`.
@@ -646,9 +646,9 @@ satisfy):
   traffic. [ch.06](06-progressive-delivery-in-production.md) does this with
   canaries, and [Part 15 ch.08](08-feature-flags-and-dark-launches.md) does it
   with feature flags and dark launches.
-- Part 13 ch.03 — the per-region overlay; this chapter is the per-env
+- Part 13 ch.03: the per-region overlay; this chapter is the per-env
   axis that composes with it.
-- Part 15 ch.06 — what runs *inside* the prod overlay when the sync
+- Part 15 ch.06: what runs *inside* the prod overlay when the sync
   completes.
-- Part 15 ch.07 — how to roll back a promotion when the canary in ch.06
+- Part 15 ch.07: how to roll back a promotion when the canary in ch.06
   doesn't catch the regression.

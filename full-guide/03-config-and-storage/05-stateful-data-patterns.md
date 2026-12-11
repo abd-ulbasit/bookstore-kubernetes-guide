@@ -1,10 +1,10 @@
-# 05 — Stateful data patterns
+# 05: Stateful data patterns
 
 > The harder questions persistent storage forces: VolumeSnapshot
 > backup/restore & clones; **should you run a database on Kubernetes at all?**
-> (managed RDS/Cloud SQL vs. an operator vs. a DIY StatefulSet — failure
+> (managed RDS/Cloud SQL vs. an operator vs. a DIY StatefulSet: failure
 > domains, backups, failover, PITR); the **operator pattern** as the real
-> answer for stateful; data gravity & migration; quorum/replicas — applied with
+> answer for stateful; data gravity & migration; quorum/replicas: applied with
 > the Bookstore's snapshot manifests, a restore Pod, a credential rotation
 > drill, and an explicit production recommendation.
 
@@ -24,7 +24,7 @@ snapshot-of-the-corruption), **failover** (one Postgres Pod is still a single
 point of failure regardless of the StatefulSet,
 [Part 01 ch.05](../01-core-workloads/05-statefulsets.md)), **point-in-time
 recovery**, safe **version upgrades**, or **replication topology**. A
-StatefulSet gives identity + storage + ordering — the *plumbing* — not the
+StatefulSet gives identity + storage + ordering: the *plumbing*, not the
 *operational behavior of a database*.
 
 A copy adds a second problem. A snapshot or a clone is another copy of the
@@ -34,8 +34,8 @@ password hashes it checked logins against that day.
 
 This chapter is the honest conclusion of Part 03: persistent storage lets you
 run stateful workloads, and the **right question is whether you should**, and
-if so **how**. The answers are a small decision space — **managed database**,
-**operator**, or **DIY StatefulSet** — plus the **operator pattern** as the
+if so **how**. The answers are a small decision space: **managed database**,
+**operator**, or **DIY StatefulSet**: plus the **operator pattern** as the
 mechanism that encodes database operations as software. This is the
 [Stateful Service](#further-reading) pattern taken to its production
 conclusion; the operator mechanism itself is
@@ -47,7 +47,7 @@ Running stateful data on Kubernetes is **a build-vs-buy decision about
 operational burden**, not a YAML problem:
 
 - **Storage durability ≠ data safety.** A PV/snapshot faithfully preserves
-  whatever you have — *including corruption and a `DROP TABLE`*. **Backups are
+  whatever you have: *including corruption and a `DROP TABLE`*. **Backups are
   a separate, logical concern** (snapshots are crash-consistent point copies;
   `pg_dump`/WAL archiving are logical/PITR) and **untested backups don't
   exist**.
@@ -56,22 +56,22 @@ operational burden**, not a YAML problem:
   It needs the same access rules as the original, and those rules live on
   different objects: `volumesnapshots`, PVC creation, and Pod creation, which
   can mount the volume directly.
-- **A StatefulSet is plumbing, not a DBA.** Identity/storage/ordering — yes;
-  failover, replication, PITR, safe upgrades — **no**. That logic has to come
+- **A StatefulSet is plumbing, not a DBA.** Identity/storage/ordering: yes;
+  failover, replication, PITR, safe upgrades: **no**. That logic has to come
   from *somewhere*: a human runbook (fragile), an **operator** (software that
   encodes it), or a **managed service** (someone else's operator + SLA).
 - **The decision space is three options:** **Managed** (RDS/Cloud SQL/Azure
-  Database — least operational burden, a cloud bill, less control);
-  **Operator** in-cluster (CloudNativePG, Zalando, Crunchy, Strimzi for Kafka —
+  Database: least operational burden, a cloud bill, less control);
+  **Operator** in-cluster (CloudNativePG, Zalando, Crunchy, Strimzi for Kafka:
   the operator runs the DBA logic; you own the cluster); **DIY StatefulSet**
-  (you are the DBA — almost never the right answer for primary data).
+  (you are the DBA: almost never the right answer for primary data).
 - **Data gravity is real.** State is the hardest thing to move; the storage
   decision constrains your cluster, cloud, and DR for years. Decide it
   deliberately, early.
 
 So: the Bookstore's teaching Postgres StatefulSet is correct *for learning the
 primitives* and explicitly **not** what you'd run in production for real
-customer data — and this chapter says exactly what you would.
+customer data: and this chapter says exactly what you would.
 
 ## Threats and controls
 
@@ -883,10 +883,10 @@ the guide uses.
 ## How it works under the hood
 
 - **Snapshots are crash-consistent point copies, not backups or PITR.** A
-  `VolumeSnapshot` triggers the CSI driver's `CreateSnapshot` — a block-level
+  `VolumeSnapshot` triggers the CSI driver's `CreateSnapshot`: a block-level
   point-in-time copy of the **PVC as it is at that instant** (like pulling the
   power and copying the disk: the filesystem/DB recovers via its journal/WAL on
-  restore). It faithfully preserves **whatever was there — including a
+  restore). It faithfully preserves **whatever was there: including a
   half-finished bad migration, a `DROP TABLE` that already ran, and the
   credential hashes**. It is **not** a logical export (`pg_dump`) and **not**
   point-in-time recovery. Real DB backup strategy = periodic logical/base
@@ -912,7 +912,7 @@ the guide uses.
   knowledge. `kind: Cluster` (CloudNativePG) declares "3-node HA Postgres,
   continuous backup to object storage, PITR window 7d"; the operator's
   reconcile loop runs the failover, base backups, WAL archiving, replica
-  bootstrap, and minor-version rolling upgrade — the human DBA runbook as
+  bootstrap, and minor-version rolling upgrade: the human DBA runbook as
   software, reconciled continuously. This is the
   [Stateful Service](#further-reading) pattern's production form; full
   mechanism (CRD + controller-runtime + reconciliation) is
@@ -921,7 +921,7 @@ the guide uses.
   failure domains** (nodes, and **zones** on cloud) and, for consensus systems
   (etcd, ZooKeeper, Patroni-managed Postgres), an **odd-sized quorum** (3/5) so
   a minority partition can't split-brain. Zonal block PVs
-  ([ch.04](04-persistent-storage.md)) pin each replica's data to one AZ — so
+  ([ch.04](04-persistent-storage.md)) pin each replica's data to one AZ: so
   topology spread/anti-affinity
   ([Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md)) is part of
   the data-safety design, not an afterthought. One Pod + one PVC (the teaching
@@ -930,7 +930,7 @@ the guide uses.
   not**. The volume's backend ties you to a cloud/cluster; moving terabytes
   between StorageClasses/regions/providers is a planned migration (snapshot +
   restore, logical dump/load, or replication cutover), not a reschedule. The
-  storage/engine decision has multi-year lock-in — which is the strongest
+  storage/engine decision has multi-year lock-in: which is the strongest
   argument for choosing **managed or operator-managed** deliberately up front
   rather than discovering the burden in an incident.
 
@@ -941,7 +941,7 @@ the guide uses.
 > provider's responsibility. The app stays a stateless Deployment pointed at it
 > (an `ExternalName` Service gives it a stable in-cluster name,
 > [Part 02 ch.02](../02-networking/02-services.md)). This is the lowest-risk
-> default for stateful — choose in-cluster only with a concrete reason.
+> default for stateful: choose in-cluster only with a concrete reason.
 
 > **In production:** **if in-cluster, use a mature operator, never a bare
 > StatefulSet.** CloudNativePG/Zalando/Crunchy (Postgres), Strimzi (Kafka),
@@ -1024,28 +1024,28 @@ Checklist:
 1. **Why is a VolumeSnapshot *not* equivalent to a backup, and what specific failure mode does this distinction protect against?**
    <details><summary>Show answer</summary>
 
-   A snapshot is a crash-consistent point copy — it faithfully preserves whatever was there at snapshot time, **including corruption and a `DROP TABLE` that already ran**. If a bad migration ran at t1 and you snapshot at t2, the snapshot has the bad state. Backups require *logical* exports (`pg_dump`) and *PITR* (continuous WAL archiving) to recover to a moment *before* the corruption. Snapshots speed up DR; they don't replace logical backups (see §How it works under the hood and §Snapshot/restore drill timeline).
+   A snapshot is a crash-consistent point copy: it faithfully preserves whatever was there at snapshot time, **including corruption and a `DROP TABLE` that already ran**. If a bad migration ran at t1 and you snapshot at t2, the snapshot has the bad state. Backups require *logical* exports (`pg_dump`) and *PITR* (continuous WAL archiving) to recover to a moment *before* the corruption. Snapshots speed up DR; they don't replace logical backups (see §How it works under the hood and §Snapshot/restore drill timeline).
 
    </details>
 
 2. **Your team runs a Postgres StatefulSet in production. It survived a Pod delete and a node crash, so they conclude it's HA. What three production-DB capabilities does a bare StatefulSet not provide?**
    <details><summary>Show answer</summary>
 
-   (1) **Automated failover** — promoting a replica when the primary dies. (2) **Replication topology and PITR** — streaming replicas, WAL archiving, recovery to any point in time. (3) **Safe rolling minor-version upgrades** that don't require manual coordination. A StatefulSet provides identity + storage + ordering — the plumbing. The DBA logic must come from an operator (CloudNativePG/Zalando/Crunchy) or a managed service. One Pod surviving a restart is not HA (see §Why a StatefulSet alone is not a database).
+   (1) **Automated failover**: promoting a replica when the primary dies. (2) **Replication topology and PITR**: streaming replicas, WAL archiving, recovery to any point in time. (3) **Safe rolling minor-version upgrades** that don't require manual coordination. A StatefulSet provides identity + storage + ordering: the plumbing. The DBA logic must come from an operator (CloudNativePG/Zalando/Crunchy) or a managed service. One Pod surviving a restart is not HA (see §Why a StatefulSet alone is not a database).
 
    </details>
 
 3. **A teammate argues for in-cluster Postgres via the operator pattern instead of RDS. What's their strongest argument, and what's the strongest counter?**
    <details><summary>Show answer</summary>
 
-   **For**: data residency, cost, no managed offering in the target region, edge/air-gapped deployments, deeper integration with cluster identity/network. **Against**: the operator is software too — you own its upgrades, etcd backups, cluster lifecycle, and operator bugs become *your* outages. The provider's SLA is real expertise at scale. Decision criteria: managed by default; operator only if you have concrete reasons + capacity to operate it (see §Mental model and §Decision diagram).
+   **For**: data residency, cost, no managed offering in the target region, edge/air-gapped deployments, deeper integration with cluster identity/network. **Against**: the operator is software too: you own its upgrades, etcd backups, cluster lifecycle, and operator bugs become *your* outages. The provider's SLA is real expertise at scale. Decision criteria: managed by default; operator only if you have concrete reasons + capacity to operate it (see §Mental model and §Decision diagram).
 
    </details>
 
 4. **Explain "data gravity" in one sentence, then describe a concrete decision that becomes effectively irreversible once you accumulate state.**
    <details><summary>Show answer</summary>
 
-   Data gravity = the cost of moving state grows with its size, making "swap providers later" practically a multi-quarter migration project rather than a redeploy. Concrete irreversible decision: the storage backend / cloud you put a multi-TB Postgres on. Migrating across StorageClasses or providers requires snapshot+restore or logical dump/load with planned downtime — not a `kubectl apply`. Choose deliberately up front (see §How it works under the hood, "Data gravity & migration").
+   Data gravity = the cost of moving state grows with its size, making "swap providers later" practically a multi-quarter migration project rather than a redeploy. Concrete irreversible decision: the storage backend / cloud you put a multi-TB Postgres on. Migrating across StorageClasses or providers requires snapshot+restore or logical dump/load with planned downtime: not a `kubectl apply`. Choose deliberately up front (see §How it works under the hood, "Data gravity & migration").
 
    </details>
 
@@ -1072,12 +1072,12 @@ Checklist:
 
 ## Further reading
 
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.12 — _Stateful Service_** — the
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.12, _Stateful Service_**: the
   full set of stateful requirements and why operators, not bare StatefulSets,
   meet them in production.
-- **Rosso et al., _Production Kubernetes_, ch.4 — "Container Storage"** (data
-  protection, snapshots) and **ch.16 — "Platform Abstractions"** (offering
-  databases as a platform capability / operators) — the production framing of
+- **Rosso et al., _Production Kubernetes_, ch.4: "Container Storage"** (data
+  protection, snapshots) and **ch.16: "Platform Abstractions"** (offering
+  databases as a platform capability / operators): the production framing of
   "should this run on Kubernetes, and how".
 - Official:
   <https://kubernetes.io/docs/concepts/storage/volume-snapshots/>,
@@ -1085,7 +1085,7 @@ Checklist:
   <https://kubernetes.io/docs/reference/access-authn-authz/rbac/> (the
   `resourceName` limit on `create`) and
   <https://kubernetes.io/docs/concepts/extend-kubernetes/operator/> (the
-  operator pattern — the production answer for stateful workloads).
+  operator pattern: the production answer for stateful workloads).
 - The snapshot machinery itself: <https://github.com/kubernetes-csi/external-snapshotter>.
 - The Postgres image's variables and `_FILE` form:
   <https://github.com/docker-library/docs/blob/master/postgres/README.md>.

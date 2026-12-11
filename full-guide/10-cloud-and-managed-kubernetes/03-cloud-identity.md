@@ -1,4 +1,4 @@
-# 03 — Cloud identity for workloads
+# 03: Cloud identity for workloads
 
 > The workload-to-cloud-IAM problem (a Pod needs to call S3, GCS or Blob
 > Storage with **no static keys**), solved by **OIDC federation**: the
@@ -13,7 +13,7 @@
 > ServiceAccount read access to a cloud bucket with **zero** stored secrets.
 
 **Estimated time:** ~45 min read · ~90 min hands-on
-**Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) — projected SA tokens this chapter exchanges for cloud creds · [Part 10 ch.01](01-managed-kubernetes-model.md) — managed-cluster OIDC issuer the federation depends on
+**Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): projected SA tokens this chapter exchanges for cloud creds · [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster OIDC issuer the federation depends on
 **You'll know after this:** • explain OIDC federation between a Kubernetes SA and a cloud IAM role · • configure EKS IRSA and EKS Pod Identity, and name the trust object each one needs · • compare IRSA, EKS Pod Identity, GKE Workload Identity and Microsoft Entra Workload ID · • debug the audience and trust-condition mismatch class of identity failures · • close the metadata-service path that lets a Pod take the node's role · • scope a workload's cloud permissions to least privilege per SA
 
 <!-- tags: cloud, security, irsa, eks, gke, aks -->
@@ -22,7 +22,7 @@
 
 [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) ended on a sentence this
 chapter cashes in: *"the projected, audience-bound SA token is exchanged for a
-cloud credential — so the bound-token mechanics are not academic, they are how
+cloud credential: so the bound-token mechanics are not academic, they are how
 Pods get cloud access without static keys."* Now the Bookstore is on a managed
 cluster ([ch.01](01-managed-kubernetes-model.md)–[ch.02](02-provisioning-and-iac.md)),
 a real cloud need appears: say `catalog` must read book-cover images from an S3/
@@ -141,7 +141,7 @@ carries are explained once, in the
 
 ## Diagrams
 
-### Diagram A — Pod → projected SA token → cloud STS → scoped creds (Mermaid)
+### Diagram A: Pod → projected SA token → cloud STS → scoped creds (Mermaid)
 
 The runtime exchange. Nothing static is stored; the token is minted per-Pod
 and traded for short-lived, role-scoped credentials.
@@ -168,7 +168,7 @@ sequenceDiagram
     Note over STS,OBJ: No static key anywhere. Scope = catalog-sa's role ONLY —<br/>orders-sa would get a DIFFERENT role.
 ```
 
-### Diagram B — IRSA vs Pod Identity vs GKE WI vs Entra WI (ASCII)
+### Diagram B: IRSA vs Pod Identity vs GKE WI vs Entra WI (ASCII)
 
 ```
  SAME FEDERATION, FOUR CONFIG SURFACES ───────────────────────────────────────
@@ -247,7 +247,7 @@ webhook.
 The objective: add bucket read for `catalog` **without** ever introducing a
 cloud key into that list.
 
-### 2a. EKS — IRSA (OIDC provider, role trust and SA annotation)
+### 2a. EKS: IRSA (OIDC provider, role trust and SA annotation)
 
 The cluster's OIDC provider has to exist before the role can trust it.
 [ch.02](02-provisioning-and-iac.md) creates it with `iam.withOIDC: true`, and
@@ -329,7 +329,7 @@ The catalog Pods also need egress to STS and S3. The Bookstore's default-deny
 egress blocks that path, so add the rule in the NetworkPolicy section below
 before you rely on the role.
 
-### 2b. EKS — Pod Identity (an association, no annotation)
+### 2b. EKS: Pod Identity (an association, no annotation)
 
 Pod Identity removes the OIDC provider and the annotation. Its role trust names
 `pods.eks.amazonaws.com` and the actions `sts:AssumeRole` and `sts:TagSession`,
@@ -368,7 +368,7 @@ which points at the agent at `http://169.254.170.23/v1/credentials`, and
 the audience `pods.eks.amazonaws.com` and a 24-hour expiry. The agent trades
 that token for credentials through the EKS Auth API (cited in Further reading).
 
-### 2c. GKE — Workload Identity (KSA bound to a Google service account)
+### 2c. GKE: Workload Identity (KSA bound to a Google service account)
 
 GKE now recommends Workload Identity Federation for GKE, which grants roles to
 the ServiceAccount principal directly and needs no Google service account. The
@@ -953,11 +953,11 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.10 — Identity** (workload
+- **Rosso et al., _Production Kubernetes_, ch.10: Identity** (workload
   identity, token mechanics, and bridging Kubernetes identity to cloud IAM in
-  production, the production framing for this whole chapter) and **ch.7 —
+  production, the production framing for this whole chapter) and **ch.7:
   Secret Management** (why a static cloud key in a Secret is the wrong model).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.26 — Access Control** (the
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, ch.26: Access Control** (the
   authentication/authorization model and least-privilege identity as a
   pattern, extended here across the cloud trust boundary).
 - Checked 2026-10-31 unless marked. Cloud behaviour cited, not run, except

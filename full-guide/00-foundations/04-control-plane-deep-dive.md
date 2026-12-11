@@ -1,4 +1,4 @@
-# 04 — Control plane deep dive
+# 04: Control plane deep dive
 
 > Inside the brain: how the API server processes a request, why etcd is the
 > single source of truth, what the scheduler and controllers actually decide,
@@ -18,13 +18,13 @@ handles requests" and "controllers reconcile" are black boxes until you see
 cluster's correctness, security, and availability are decided:
 
 - Every security control (RBAC, admission, validation) is a **stage in the API
-  server's request pipeline** — you can't reason about
+  server's request pipeline**: you can't reason about
   [Part 05](../05-security/01-authn-authz-rbac.md) without knowing that
   pipeline.
 - Every "it didn't do what I declared" bug is a **controller's reconcile loop**
-  doing exactly what it was told — debugging needs the loop's model.
+  doing exactly what it was told; debugging needs the loop's model.
 - Every production cluster's resilience is its **control-plane HA topology** and
-  **etcd quorum** — you can't operate one safely without this.
+  **etcd quorum**: you can't operate one safely without this.
 
 This chapter opens each control-plane component. Node-side internals are
 [chapter 05](05-node-components.md).
@@ -95,7 +95,7 @@ Stage by stage:
 
 1. **TLS termination.** All API traffic is TLS. Clients present credentials over
    an encrypted channel.
-2. **Authentication (authN) — *who are you?*** The request is identified via
+2. **Authentication (authN): *who are you?*** The request is identified via
    one of several authenticators: client certificates, bearer/service-account
    tokens, or OIDC. Output: a username and groups. A credential that an
    authenticator rejects gets `401`. A request with no credential is anonymous,
@@ -105,12 +105,12 @@ Stage by stage:
    ([anonymous requests](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#anonymous-requests)).
    Kubernetes has no user database. Identity is *asserted by a trusted
    authenticator*.
-3. **Authorization (authZ) — *are you allowed to do this?*** Given the
+3. **Authorization (authZ): *are you allowed to do this?*** Given the
    identity and the verb+resource (e.g. `create pods in namespace bookstore`),
    authorizers (primarily **RBAC**) say allow/deny (`403` on deny). Detailed in
    [Part 05 ch.01](../05-security/01-authn-authz-rbac.md).
 4. **Mutating admission.** Pluggable controllers and **mutating webhooks** may
-   *modify* the object before it's stored — inject defaults, add a sidecar, set
+   *modify* the object before it's stored: inject defaults, add a sidecar, set
    a default storage class, stamp labels.
 5. **Schema & object validation.** The object is decoded and validated against
    the resource's schema and built-in validation (required fields, value
@@ -122,7 +122,7 @@ Stage by stage:
    shows both outcomes.
 6. **Validating admission.** **Validating webhooks** and policy engines
    (e.g. ValidatingAdmissionPolicy/CEL, Kyverno, Gatekeeper) get a final
-   allow/deny — *no* further mutation, just enforcement (e.g. "deny privileged
+   allow/deny: *no* further mutation, just enforcement (e.g. "deny privileged
    Pods", "image must come from our registry"). Backbone of
    [Pod security](../05-security/02-pod-security.md) and
    [supply chain](../05-security/03-supply-chain.md). Treat this stage as a
@@ -143,11 +143,11 @@ also serves **watches**: long-lived streams that push object changes to
 controllers/kubelets; this is the transport that makes the whole
 reconciliation architecture work without polling.
 
-## etcd — the single source of truth
+## etcd: the single source of truth
 
 etcd is a distributed key-value store providing **strong consistency** via the
-**Raft** consensus algorithm. It holds *every* Kubernetes object — both the
-`spec` (desired) and `status` (observed) — under hierarchical keys. If the API
+**Raft** consensus algorithm. It holds *every* Kubernetes object: both the
+`spec` (desired) and `status` (observed), under hierarchical keys. If the API
 server is the door, etcd is the room everything is kept in.
 
 **Why Raft / why an odd number of members.** etcd runs as a small cluster (3 or
@@ -158,10 +158,10 @@ minority failures:
 
 | etcd members | Quorum (majority) | Failures tolerated |
 |---|---|---|
-| 1 | 1 | 0 (no HA — any loss = outage) |
+| 1 | 1 | 0 (no HA: any loss = outage) |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
-| 4 | 3 | 1 (no better than 3 — *worse* odds, more cost) |
+| 4 | 3 | 1 (no better than 3: *worse* odds, more cost) |
 
 Even numbers gain nothing (quorum still needs a majority) while increasing the
 chance that *some* member is down → **always use an odd number**, almost always
@@ -171,9 +171,9 @@ replication outweighs the marginal availability.
 Consequences you must operate around:
 
 - **etcd is the cluster.** Lose every etcd member without a backup and the
-  cluster's entire desired state is gone — Pods may keep running, but you can
+  cluster's entire desired state is gone; Pods may keep running, but you can
   never reconstruct or change anything. **Back up etcd** (snapshots) and
-  **test restore** — [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md).
+  **test restore**, [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md).
   A snapshot holds the same plain-text Secrets, so store it with the same care
   as etcd itself.
 - **Secrets are plain text in etcd by default.** The API server writes a
@@ -196,10 +196,10 @@ Consequences you must operate around:
   low-latency network between members. Slow etcd disks are a classic cause of a
   sluggish or flapping control plane.
 
-## kube-scheduler — what it decides
+## kube-scheduler: what it decides
 
 The scheduler has exactly one job: for each Pod that has no node assigned
-(`spec.nodeName` empty), choose the best node — and **only write that choice**.
+(`spec.nodeName` empty), choose the best node, and **only write that choice**.
 It does **not** start containers (that's the kubelet); it makes a *placement
 decision* and records it as a Binding.
 
@@ -216,13 +216,13 @@ Each Pod is scheduled in two phases:
 Then it issues a **Binding** (sets `pod.spec.nodeName`) via the API server. The
 kubelet on that node, watching for its Pods, takes it from there. Note this
 crucial design choice: scheduling decisions use the Pod's resource **requests**,
-not actual usage — so requests are a *scheduling contract*, which is why
+not actual usage, so requests are a *scheduling contract*, which is why
 [resources & QoS](../01-core-workloads/03-resources-and-qos.md) matters so much.
 The scheduler is also pluggable (the scheduling framework / multiple profiles);
 the full mechanics, affinity, taints, priority and preemption are
 [Part 04](../04-scheduling/01-scheduler-and-nodes.md).
 
-## kube-controller-manager — the control loops
+## kube-controller-manager: the control loops
 
 A single binary that runs **many independent controllers**, each an autonomous
 [reconciliation loop](06-declarative-api-model.md) over one slice of state.
@@ -249,41 +249,41 @@ flowchart TB
 
 Representative loops (each is "observe desired vs. actual → act → repeat"):
 
-- **ReplicaSet controller** — sees a ReplicaSet wants N Pods, counts how many
+- **ReplicaSet controller**: sees a ReplicaSet wants N Pods, counts how many
   exist, creates/deletes to converge. (This is *literally* the self-healing of
   [ch.01](01-why-kubernetes.md).)
-- **Deployment controller** — manages ReplicaSets to perform rolling updates
+- **Deployment controller**: manages ReplicaSets to perform rolling updates
   and rollbacks ([Deployments](../01-core-workloads/04-replicasets-and-deployments.md)).
-- **Node controller** — watches node heartbeats; on a node going `NotReady`,
+- **Node controller**: watches node heartbeats; on a node going `NotReady`,
   marks it and triggers eviction/rescheduling of its Pods after grace periods.
-- **Job/CronJob controllers** — drive run-to-completion and scheduled workloads
+- **Job/CronJob controllers**: drive run-to-completion and scheduled workloads
   ([Jobs](../01-core-workloads/07-jobs-and-cronjobs.md)).
-- **EndpointSlice controller** — keeps a Service's backend Pod-IP set current
+- **EndpointSlice controller**: keeps a Service's backend Pod-IP set current
   so kube-proxy can route ([Services](../02-networking/02-services.md)).
 - Plus ServiceAccount/token, PersistentVolume binder, namespace, and others.
 
 Two operational facts: controllers acquire a **leader lease** so that with
-multiple controller-manager replicas, exactly one is active (others stand by) —
+multiple controller-manager replicas, exactly one is active (others stand by);
 this is how the controller layer is HA without doing work twice. And because
 loops are level-triggered with periodic resync, a controller that crashes loses
 nothing: on restart it re-observes current state and resumes converging.
 
-## cloud-controller-manager — the cloud glue
+## cloud-controller-manager: the cloud glue
 
 Cloud-specific controllers were split out so core Kubernetes stays
 provider-agnostic. On a managed/cloud cluster the **cloud-controller-manager**
 runs the loops that touch the provider's API:
 
-- **Service controller** — provisions a real cloud load balancer for a
+- **Service controller**: provisions a real cloud load balancer for a
   `Service` of type `LoadBalancer` and keeps its targets in sync.
-- **Node controller (cloud)** — labels nodes with region/zone/instance-type and
+- **Node controller (cloud)**: labels nodes with region/zone/instance-type and
   removes Node objects when the underlying instance is deleted.
-- **Route controller** — programs the VPC/network routes for Pod traffic where
+- **Route controller**: programs the VPC/network routes for Pod traffic where
   the network model needs it.
 - Volume/attach integration via CSI for cloud disks.
 
 On a **local kind/k3d cluster there is no cloud-controller-manager** (or it's a
-stub) — which is exactly why `Service` type `LoadBalancer` stays `<pending>`
+stub), which is exactly why `Service` type `LoadBalancer` stays `<pending>`
 locally and you use port-forward/NodePort instead
 ([ch.07](07-local-cluster-setup.md),
 [Part 02](../02-networking/02-services.md)).
@@ -330,11 +330,11 @@ flowchart TB
 **leader-elected** instance is active; the API server is **active/active**
 behind a load balancer or virtual IP (it's stateless, so all replicas serve).
 
-- **Stacked etcd** — etcd runs *on* the same nodes as the API server (kubeadm
+- **Stacked etcd**: etcd runs *on* the same nodes as the API server (kubeadm
   default). Fewer machines, simpler. Downside: a node loss removes *both* an
   API server *and* an etcd member; the failure domains are coupled. Good for
   most clusters; 3 control-plane nodes tolerate 1 loss.
-- **External etcd** — etcd is its own dedicated cluster, separate from the API
+- **External etcd**: etcd is its own dedicated cluster, separate from the API
   server nodes. More machines and operational surface, but etcd and the API
   server fail independently and etcd can be sized/tuned in isolation. Preferred
   for large or high-stakes clusters.
@@ -686,7 +686,7 @@ replica count. The deep model here is what makes those later chapters
   (with periodic resyncs as a correctness backstop). Efficient *and*
   self-healing against missed events.
 - **Leader election is itself just objects.** Controller-manager/scheduler HA
-  uses a `Lease` object renewed via the API server — the same declarative
+  uses a `Lease` object renewed via the API server: the same declarative
   model, applied to the control plane's own coordination.
 
 ## Production notes
@@ -697,12 +697,12 @@ replica count. The deep model here is what makes those later chapters
 > for learning (kind is exactly that).
 
 > **In production:** **etcd is the crown jewel.** Automate periodic
-> `etcdctl snapshot`, store snapshots off-cluster, and *rehearse restore* —
+> `etcdctl snapshot`, store snapshots off-cluster, and *rehearse restore*,
 > [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md). Put etcd on
 > fast, low-latency SSDs; slow etcd disks degrade the entire cluster.
 
-> **In production (managed — EKS/GKE/AKS):** the provider runs and scales the
-> API server + etcd, handles control-plane HA, upgrades, and etcd backups —
+> **In production (managed, EKS/GKE/AKS):** the provider runs and scales the
+> API server + etcd, handles control-plane HA, upgrades, and etcd backups;
 > you usually only get an endpoint and an SLA. You still own worker nodes,
 > RBAC, admission policy, and your workloads. Know the boundary so you don't
 > assume the provider covers what it doesn't.
@@ -763,28 +763,28 @@ Control-plane checklist:
 2. **Your team proposes a 4-member etcd cluster "because more replicas means more availability". Why is this strictly worse than 3 members?**
    <details><summary>Show answer</summary>
 
-   Raft quorum needs a majority, so 4 still needs 3 to commit a write — the *same* failure tolerance as 3 (tolerates 1 loss) but with one more machine that can fail. You've increased the probability of a member being down without buying any extra failure tolerance. Always use odd member counts; 3 for most clusters, 5 for very large/critical (see §etcd — single source of truth, quorum table).
+   Raft quorum needs a majority, so 4 still needs 3 to commit a write: the *same* failure tolerance as 3 (tolerates 1 loss) but with one more machine that can fail. You've increased the probability of a member being down without buying any extra failure tolerance. Always use odd member counts; 3 for most clusters, 5 for very large/critical (see §etcd: single source of truth, quorum table).
 
    </details>
 
 3. **You observe `kubectl edit deployment catalog` rejecting your write with "the object has been modified; please apply your changes to the latest version". What's happening at the API/storage layer and what's the right response?**
    <details><summary>Show answer</summary>
 
-   Optimistic concurrency: the object's `resourceVersion` advanced between your read and write (some other client/controller wrote first), so the compare-and-swap failed with 409 Conflict. The right response is to re-read the current object and re-apply — this is the mechanism working, not a bug. Server-Side Apply with explicit field ownership avoids most of these (see §How it works under the hood, `resourceVersion`).
+   Optimistic concurrency: the object's `resourceVersion` advanced between your read and write (some other client/controller wrote first), so the compare-and-swap failed with 409 Conflict. The right response is to re-read the current object and re-apply. This is the mechanism working, not a bug. Server-Side Apply with explicit field ownership avoids most of these (see §How it works under the hood, `resourceVersion`).
 
    </details>
 
 4. **A Pod sits in `Pending` for ten minutes with no events about node binding. Walk through which control-plane component is most likely at fault and how you'd confirm.**
    <details><summary>Show answer</summary>
 
-   The scheduler couldn't find a feasible node — likely because no node satisfies the Pod's resource requests, nodeSelector, or tolerated taints. Confirm with `kubectl describe pod` (events will show `FailedScheduling` with the per-node reason from the filtering phase). The scheduler logs the rejection per filter plugin (see §kube-scheduler — what it decides, filtering phase).
+   The scheduler couldn't find a feasible node: likely because no node satisfies the Pod's resource requests, nodeSelector, or tolerated taints. Confirm with `kubectl describe pod` (events will show `FailedScheduling` with the per-node reason from the filtering phase). The scheduler logs the rejection per filter plugin (see §kube-scheduler: what it decides, filtering phase).
 
    </details>
 
 5. **Hands-on extension: on any cluster, run `kubectl -n kube-system get lease` and identify the leader controller-manager/scheduler. Kill that Pod (`kubectl delete pod`). What should you observe in the lease?**
    <details><summary>What you should see</summary>
 
-   The lease's `holderIdentity` flips to a standby replica within a few seconds (the lease duration / renewal window), and that replica resumes reconciliation. If you have only one controller-manager replica (single control-plane node like kind), the lease stays held by the new Pod the same Deployment recreates — no failover, just restart. This is leader election as plain Kubernetes objects (see §How it works under the hood, leader election).
+   The lease's `holderIdentity` flips to a standby replica within a few seconds (the lease duration / renewal window), and that replica resumes reconciliation. If you have only one controller-manager replica (single control-plane node like kind), the lease stays held by the new Pod the same Deployment recreates: no failover, just restart. This is leader election as plain Kubernetes objects (see §How it works under the hood, leader election).
 
    </details>
 
@@ -797,10 +797,10 @@ Control-plane checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.3** — the control-plane components and
+- **Lukša, _Kubernetes in Action_ 2e, ch.3**, the control-plane components and
   request flow; pair with the book's API-server / securing-the-API-server
   material for the authN/authZ/admission depth.
-- **Rosso et al., _Production Kubernetes_, ch.1** — "A Path to Production":
+- **Rosso et al., _Production Kubernetes_, ch.1**, "A Path to Production":
   control-plane architecture and HA from an operability standpoint.
 - Official: <https://kubernetes.io/docs/concepts/overview/components/#control-plane-components>,
   the API request flow

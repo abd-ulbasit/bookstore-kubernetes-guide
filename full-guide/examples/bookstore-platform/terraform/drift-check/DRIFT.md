@@ -6,7 +6,7 @@ This runbook walks through the triage. Total time when things are quiet: 5 minut
 
 ---
 
-## Step 1 — Read the diff
+## Step 1: Read the diff
 
 The drift issue lists resource **addresses** only. Plan output is never
 posted to the issue, because attribute values do not belong in a public
@@ -18,9 +18,9 @@ terraform plan -refresh-only -detailed-exitcode
 ```
 
 Exit codes:
-- `0` — no drift. (The alert is stale; close the issue.)
-- `1` — plan errored. (Provider auth, network, syntax. Different problem.)
-- `2` — drift detected. (This runbook.)
+- `0`: no drift. (The alert is stale; close the issue.)
+- `1`: plan errored. (Provider auth, network, syntax. Different problem.)
+- `2`: drift detected. (This runbook.)
 
 `-refresh-only` compares **state** with **the real cloud** and ignores the
 `.tf` files. That is what makes exit code `2` mean drift and not "someone
@@ -44,27 +44,27 @@ Two kinds of exit `2` are not a person changing something:
 Look at the **resource addresses** in the diff ("Objects have changed
 outside of Terraform"). Group them by:
 
-1. **Deleted outside Terraform** — in state, gone from AWS. A normal plan would re-create it.
-2. **Unmanaged** — exists in AWS but not in state or `.tf`. `-refresh-only` cannot see these; that is `driftctl`'s job (Part 14 ch.07).
-3. **Modified** — attribute drift on an existing resource.
+1. **Deleted outside Terraform**: in state, gone from AWS. A normal plan would re-create it.
+2. **Unmanaged**: exists in AWS but not in state or `.tf`. `-refresh-only` cannot see these; that is `driftctl`'s job (Part 14 ch.07).
+3. **Modified**: attribute drift on an existing resource.
 
 Each group has a different remediation.
 
 ---
 
-## Step 2 — Find the culprit
+## Step 2: Find the culprit
 
 The fastest signal: look at the **resource type**.
 
-- **`aws_iam_role`, `aws_iam_role_policy_attachment`** — someone hand-attached a policy in the console.
-- **`aws_security_group_rule`, `aws_security_group`** — usually a console-edit to "fix" an outage by opening a port. Investigate even if the change is technically benign.
-- **`kubectl_manifest.<name>` (StorageClass / NodePool / EC2NodeClass)** — someone `kubectl applied` against the cluster.
+- **`aws_iam_role`, `aws_iam_role_policy_attachment`**: someone hand-attached a policy in the console.
+- **`aws_security_group_rule`, `aws_security_group`**: usually a console-edit to "fix" an outage by opening a port. Investigate even if the change is technically benign.
+- **`kubectl_manifest.<name>` (StorageClass / NodePool / EC2NodeClass)**: someone `kubectl applied` against the cluster.
 - **`aws_eks_addon.<name>`**: the add-on version changed. EKS does not
   update a standalone add-on by itself
   ([EKS docs](https://docs.aws.amazon.com/eks/latest/userguide/updating-an-add-on.html)),
   so a person or a script ran an update. Check CloudTrail below.
-- **`module.eks.aws_eks_cluster.this`** — somebody changed cluster-version, logging, or endpoint config from the console.
-- **`module.vpc.*`** — usually safe (someone added a tag from a different tool).
+- **`module.eks.aws_eks_cluster.this`**: somebody changed cluster-version, logging, or endpoint config from the console.
+- **`module.vpc.*`**: usually safe (someone added a tag from a different tool).
 
 Then check the **CloudTrail event** that did it.
 
@@ -81,28 +81,28 @@ exactly the question CloudTrail answers.)
 
 ---
 
-## Step 3 — Reconcile
+## Step 3: Reconcile
 
 Four flavors, depending on what happened.
 
-### 3a — The change is good. Roll it forward into Terraform.
+### 3a: The change is good. Roll it forward into Terraform.
 
 Most common. Someone opened a port in the console because the docs were stale; now you want that change in code.
 
 1. Edit the `.tf` file to express the desired state (the way it is now in AWS).
-2. `terraform plan` — should show zero diff.
+2. `terraform plan`: should show zero diff.
 3. Commit + open a PR. CI re-runs the plan; merge when green.
 4. Record the accepted values in state: `terraform apply -refresh-only`, with the apply role. Since the code already matches, the post-merge plan has no changes and the apply job does not run, so state keeps the old values and the nightly `-refresh-only` check would keep reporting the same drift.
 
-### 3b — The change is bad. Roll it back via Terraform.
+### 3b: The change is bad. Roll it back via Terraform.
 
 Less common but more important. Someone removed a security control "because it was blocking a test".
 
-1. Do NOT immediately `terraform apply` the rollback — that might disrupt the test the person was running.
+1. Do NOT immediately `terraform apply` the rollback: that might disrupt the test the person was running.
 2. Reach out to the human (CloudTrail tells you who).
 3. Once aligned, `terraform apply`. Terraform restores the original state.
 
-### 3c — Something is being destroyed that shouldn't be.
+### 3c: Something is being destroyed that shouldn't be.
 
 You see a destroy line you don't recognize. **STOP**. Don't apply.
 
@@ -115,9 +115,9 @@ The remediation depends on the cause:
 - If a resource SHOULD be unmanaged: `terraform state rm <ADDR>`. Now Terraform forgets about it; the resource lives on in AWS.
 - If a resource was just renamed: use a `moved` block (Terraform 1.1+) to migrate the state without touching AWS.
 
-### 3d — Something is being created that already exists.
+### 3d: Something is being created that already exists.
 
-Often: someone manually created a resource (`aws_iam_role`, `aws_s3_bucket`) and added it to `.tf` later without importing. Terraform sees the resource in your code, doesn't see it in state, and proposes to create it — which will fail with "EntityAlreadyExists".
+Often: someone manually created a resource (`aws_iam_role`, `aws_s3_bucket`) and added it to `.tf` later without importing. Terraform sees the resource in your code, doesn't see it in state, and proposes to create it, which will fail with "EntityAlreadyExists".
 
 The fix: import the existing resource.
 
@@ -131,7 +131,7 @@ After the import, `terraform plan` should show zero diff (or only attribute drif
 
 ---
 
-## Step 4 — Close the loop
+## Step 4: Close the loop
 
 After remediation:
 

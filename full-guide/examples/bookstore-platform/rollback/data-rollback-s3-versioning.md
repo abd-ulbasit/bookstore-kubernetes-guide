@@ -1,11 +1,11 @@
-# Runbook — restoring an S3 object version (DATA layer)
+# Runbook: restoring an S3 object version (DATA layer)
 
 > When to reach for this: a single S3 object (or a small set) was
 > **accidentally deleted or overwritten** in the Bookstore Platform's
 > `assets` bucket (book covers, PDFs, customer uploads). The bucket
 > has **versioning enabled** (Phase 14-R Terraform sets this on
 > creation; verify with the pre-flight), so the old bytes are still
-> there — just hidden behind a delete-marker or a newer version. The
+> there: just hidden behind a delete-marker or a newer version. The
 > mitigation is **copy the older version back to the current
 > position**. Time to mitigate: **2-10 minutes** depending on object
 > count.
@@ -41,7 +41,7 @@
 - A platform engineer's observation after a bad mass-delete script
   ran.
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 BUCKET=bookstore-platform-assets-prod
@@ -72,11 +72,11 @@ aws s3api list-object-versions --bucket "$BUCKET" --prefix "$KEY" \
 # └───────────────────────────────────┴──────────────┴──────────────────────────┴──────────┘
 ```
 
-## Step 2 — Diagnose (< 5 min)
+## Step 2: Diagnose (< 5 min)
 
-If the deletion was a **manual mistake** (one object) — Step 3a's
+If the deletion was a **manual mistake** (one object): Step 3a's
 single-key restore is the right move. If the deletion was a **bad
-script** (many objects) — pivot to Step 3b's prefix-level restore.
+script** (many objects): pivot to Step 3b's prefix-level restore.
 
 ```sh
 # How many delete-markers were created in the window the script ran?
@@ -88,9 +88,9 @@ aws s3api list-object-versions --bucket "$BUCKET" --prefix "acme-books/" \
 # If 4527 - this is a bulk restore. Use Step 3b.
 ```
 
-## Step 3 — Mitigate
+## Step 3: Mitigate
 
-### 3a. Single-object restore — delete the delete-marker
+### 3a. Single-object restore: delete the delete-marker
 
 The simplest case: a delete-marker is hiding the previous version.
 **Deleting the delete-marker** exposes the previous version as
@@ -109,7 +109,7 @@ aws s3api head-object --bucket "$BUCKET" --key "$KEY"
 # 200 OK.
 ```
 
-### 3a-alt. Single-object restore — copy an older version to current
+### 3a-alt. Single-object restore: copy an older version to current
 
 For an OVERWRITE (no delete-marker; newer version replaced the good
 version), copy the old version to the current key:
@@ -125,7 +125,7 @@ aws s3api copy-object \
 # current version (forensic value).
 ```
 
-### 3b. Bulk restore — undelete a prefix
+### 3b. Bulk restore: undelete a prefix
 
 For a delete script that nuked many objects, the simplest tool is the
 AWS CLI loop (or the `s3-pit-restore` open-source tool). The shape:
@@ -174,14 +174,14 @@ curl -I "https://api.bookstore-platform.example.com/v1/covers/978-1234567890.jpg
 # content-length: 145082
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 - **P1** for a single-customer-impact restore: Slack
   `#bookstore-platform-status`.
 - **P0** for a bulk restore (many customers affected): customer comm
   within 15 min via the v2 status page + tenant primary contact.
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 S3 deletion postmortems often have a "human ran the wrong script"
 root cause. The corrective action items:
@@ -202,7 +202,7 @@ root cause. The corrective action items:
 
 - **The delete-marker is from BEFORE the bad event.** A stale delete-
   marker from a legitimate earlier delete. Re-validate by `head-
-  object` on the version you're about to expose — confirm the
+  object` on the version you're about to expose: confirm the
   `LastModified` predates the bad event.
 - **The bucket has KMS encryption + the IAM role doesn't have
   `kms:Decrypt`.** The `copy-object` will fail with `AccessDenied`.
@@ -215,11 +215,11 @@ root cause. The corrective action items:
 
 ## Related runbooks
 
-- [`data-rollback-velero.md`](data-rollback-velero.md) — if the
+- [`data-rollback-velero.md`](data-rollback-velero.md): if the
   affected data is in a PVC, not S3.
-- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md) —
+- [`data-rollback-postgres-pitr.md`](data-rollback-postgres-pitr.md):
   if the data is in Postgres.
-- [`../hotfix/breakglass-iam-policy.json`](../hotfix/breakglass-iam-policy.json) —
+- [`../hotfix/breakglass-iam-policy.json`](../hotfix/breakglass-iam-policy.json):
   if the standard IAM role lacks permissions for the restore (rare;
   invoke breakglass).
 

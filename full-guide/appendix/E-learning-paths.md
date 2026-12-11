@@ -1,7 +1,7 @@
-# Appendix E — Learning paths
+# Appendix E: Learning paths
 
 > Ordered ways through **this guide**. Every link is a real chapter in this
-> repository; the guide is standalone, so these map *its* chapters — they do not
+> repository; the guide is standalone, so these map *its* chapters; they do not
 > assume any other notes. Three paths: a one-week **Fast track**, the full
 > **Zero-to-production** arc, and a **Platform/SRE/ops** track. The security
 > route is Appendix F, Path 4. Each path lists ordered chapter links, a one-line
@@ -13,35 +13,35 @@
 > [Bookstore Platform v2 grand capstone](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)
 > after Parts 10 - 12).
 
-Reference material — no nine-section anatomy. Keep [Appendix A —
-cheatsheet](A-kubectl-cheatsheet.md) and [Appendix B — glossary](B-glossary.md)
+Reference material: no nine-section anatomy. Keep [Appendix A:
+cheatsheet](A-kubectl-cheatsheet.md) and [Appendix B: glossary](B-glossary.md)
 open while you work through any path.
 
 ---
 
-## Path 1 — Fast track (~1 week): deploy & operate an app
+## Path 1, Fast track (~1 week): deploy & operate an app
 
 The minimum coherent path to *deploy a real app and keep it running*. It
 deliberately skips internals depth, scheduling theory, the full security/
-delivery arc, and day-2 — you can deploy and debug, not yet harden or
+delivery arc, and day-2: you can deploy and debug, not yet harden or
 GitOps-deliver.
 
 | # | Chapter | Why here |
 |---|---|---|
-| 1 | [00-foundations/01 — Why Kubernetes](../00-foundations/01-why-kubernetes.md) | The problem it solves; declarative vs imperative |
-| 2 | [00-foundations/03 — Architecture overview](../00-foundations/03-architecture-overview.md) | The parts you'll talk to (skip 04/05 deep dives for now) |
-| 3 | [00-foundations/06 — The declarative API model](../00-foundations/06-declarative-api-model.md) | The one mental model everything else is a variation of |
-| 4 | [00-foundations/07 — Local cluster setup](../00-foundations/07-local-cluster-setup.md) | A real local cluster + the everyday `kubectl` verbs |
-| 5 | [01-core-workloads/01 — Pods](../01-core-workloads/01-pods.md) | The unit you actually run |
-| 6 | [01-core-workloads/02 — Health and lifecycle](../01-core-workloads/02-health-and-lifecycle.md) | Probes — without these nothing is production-real |
-| 7 | [01-core-workloads/04 — ReplicaSets and Deployments](../01-core-workloads/04-replicasets-and-deployments.md) | Self-healing, rolling updates, rollback |
-| 8 | [02-networking/02 — Services](../02-networking/02-services.md) | Stable in-cluster endpoints |
-| 9 | [02-networking/04 — Ingress](../02-networking/04-ingress.md) | Reach the app from outside |
-| 10 | [03-config-and-storage/01 — ConfigMaps](../03-config-and-storage/01-configmaps.md) | Externalize config |
-| 11 | [03-config-and-storage/02 — Secrets](../03-config-and-storage/02-secrets.md) | Credentials (and why base64 ≠ encryption) |
-| 12 | [03-config-and-storage/04 — Persistent storage](../03-config-and-storage/04-persistent-storage.md) | The app's database needs durable storage |
-| 13 | [08-day-2-operations/03 — Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | When it breaks: the method + `kubectl debug` |
-| 14 | [09-end-to-end-bookstore/01 — Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | Stand the whole thing up (skim the GitOps/DR sections) |
+| 1 | [00-foundations/01: Why Kubernetes](../00-foundations/01-why-kubernetes.md) | The problem it solves; declarative vs imperative |
+| 2 | [00-foundations/03: Architecture overview](../00-foundations/03-architecture-overview.md) | The parts you'll talk to (skip 04/05 deep dives for now) |
+| 3 | [00-foundations/06: The declarative API model](../00-foundations/06-declarative-api-model.md) | The one mental model everything else is a variation of |
+| 4 | [00-foundations/07: Local cluster setup](../00-foundations/07-local-cluster-setup.md) | A real local cluster + the everyday `kubectl` verbs |
+| 5 | [01-core-workloads/01: Pods](../01-core-workloads/01-pods.md) | The unit you actually run |
+| 6 | [01-core-workloads/02: Health and lifecycle](../01-core-workloads/02-health-and-lifecycle.md) | Probes: without these nothing is production-real |
+| 7 | [01-core-workloads/04: ReplicaSets and Deployments](../01-core-workloads/04-replicasets-and-deployments.md) | Self-healing, rolling updates, rollback |
+| 8 | [02-networking/02: Services](../02-networking/02-services.md) | Stable in-cluster endpoints |
+| 9 | [02-networking/04: Ingress](../02-networking/04-ingress.md) | Reach the app from outside |
+| 10 | [03-config-and-storage/01: ConfigMaps](../03-config-and-storage/01-configmaps.md) | Externalize config |
+| 11 | [03-config-and-storage/02: Secrets](../03-config-and-storage/02-secrets.md) | Credentials (and why base64 ≠ encryption) |
+| 12 | [03-config-and-storage/04: Persistent storage](../03-config-and-storage/04-persistent-storage.md) | The app's database needs durable storage |
+| 13 | [08-day-2-operations/03: Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | When it breaks: the method + `kubectl debug` |
+| 14 | [09-end-to-end-bookstore/01: Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | Stand the whole thing up (skim the GitOps/DR sections) |
 
 **Why this order:** model → real cluster → run a workload → expose it →
 configure it → persist data → debug it → see it whole. **Skips (be honest):**
@@ -53,7 +53,7 @@ upgrades/backup-DR/multi-tenancy/operators are skipped). Do the full arc
 
 ---
 
-## Path 2 — Zero-to-production (the full arc)
+## Path 2: Zero-to-production (the full arc)
 
 Parts 00→09 in order. This is how the guide is meant to be read: the Bookstore
 manifests are cumulative, each chapter adds one field/primitive to the *same*
@@ -73,7 +73,7 @@ local cluster.
 | **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) | 6–9 h | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators |
 | **09 Capstone** | [01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | 2–4 h | Compose every part: GitOps up, observed, autoscaled, hardened, DR-drilled |
 
-**Why this order:** it is the dependency order of the system itself — you cannot
+**Why this order:** it is the dependency order of the system itself; you cannot
 secure or deliver a workload you cannot yet run, observe, or place. **Skips:**
 nothing. This is the complete path. Total ≈ **56–85 hours** of focused,
 hands-on study, not counting [05.00](../05-security/00-the-attackers-view.md)
@@ -90,18 +90,18 @@ skip them if you're going to production).
 For engineers who already run apps and need the *operate-at-scale* skills:
 scheduling, security posture, observability, delivery automation, and day-2.
 Assumes Parts 00–03 fluency (skim them; do not skip
-[00-foundations/06](../00-foundations/06-declarative-api-model.md) — SSA/GitOps
+[00-foundations/06](../00-foundations/06-declarative-api-model.md): SSA/GitOps
 hangs off it).
 
 | # | Chapter | Why here |
 |---|---|---|
-| 1 | [00-foundations/04 — Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) | You operate these components; know them cold |
-| 2 | [00-foundations/05 — Node components](../00-foundations/05-node-components.md) | kubelet/CRI/CNI — where node incidents live |
-| 3 | [04-scheduling/01 — Scheduler and nodes](../04-scheduling/01-scheduler-and-nodes.md) | Placement is a platform lever |
-| 4 | [04-scheduling/02 — Affinity, taints, topology](../04-scheduling/02-affinity-taints-topology.md) | Spread, isolation, node pools |
-| 5 | [04-scheduling/03 — Priority and preemption](../04-scheduling/03-priority-and-preemption.md) | Capacity contention policy |
-| 6 | [05-security/01 — Authn, authz, RBAC](../05-security/01-authn-authz-rbac.md) | Least-privilege is platform table stakes |
-| 7 | [05-security/02 — Pod security](../05-security/02-pod-security.md) | PSA `restricted` as the cluster floor |
+| 1 | [00-foundations/04: Control plane deep dive](../00-foundations/04-control-plane-deep-dive.md) | You operate these components; know them cold |
+| 2 | [00-foundations/05: Node components](../00-foundations/05-node-components.md) | kubelet/CRI/CNI: where node incidents live |
+| 3 | [04-scheduling/01: Scheduler and nodes](../04-scheduling/01-scheduler-and-nodes.md) | Placement is a platform lever |
+| 4 | [04-scheduling/02: Affinity, taints, topology](../04-scheduling/02-affinity-taints-topology.md) | Spread, isolation, node pools |
+| 5 | [04-scheduling/03: Priority and preemption](../04-scheduling/03-priority-and-preemption.md) | Capacity contention policy |
+| 6 | [05-security/01: Authn, authz, RBAC](../05-security/01-authn-authz-rbac.md) | Least-privilege is platform table stakes |
+| 7 | [05-security/02: Pod security](../05-security/02-pod-security.md) | PSA `restricted` as the cluster floor |
 | 8 | [05-security/04: Secrets at rest and in use](../05-security/04-secrets-and-cluster-hardening.md) | Encryption at rest and KMS |
 | 9 | [05.06](../05-security/06-control-plane-and-node-hardening.md): Control plane and node hardening | CIS benchmarks on the nodes you run |
 | 10 | [05.07](../05-security/07-admission-control-and-policy-as-code.md): Admission control and policy as code | Policy as code, enforced for every team |
@@ -141,20 +141,20 @@ assumes you can already write a workload and focuses on running fleets of them.
  Securing workloads or delivery pipelines ...... Appendix F, Path 4 (Security)
 ```
 
-Every path finishes at the **[end-to-end Bookstore](../09-end-to-end-bookstore/01-bookstore-end-to-end.md)** —
+Every path finishes at the **[end-to-end Bookstore](../09-end-to-end-bookstore/01-bookstore-end-to-end.md)**:
 the Bookstore stood up from zero with GitOps, observed, autoscaled, hardened,
 and DR-drilled. If you can do that end-to-end and explain *why* each step is
 there, the path worked. Readers who then take **Parts 10 - 12** (cloud /
 advanced production / ML) close on the **[Bookstore Platform v2 grand
-capstone](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)** —
+capstone](../13-grand-capstone-bookstore-platform/12-day-2-runbook-on-call-dr-chaos.md)**:
 the production reality: N tenants across three regions with the day-2 runbook,
 on-call playbook, DR drill, and chaos game-day that turn the platform's
 capabilities into a working system.
 
 ---
 
-See also: [Appendix A — kubectl cheatsheet](A-kubectl-cheatsheet.md) ·
-[Appendix B — Glossary](B-glossary.md) ·
-[Appendix C — YAML & API conventions](C-yaml-and-api-conventions.md) ·
-[Appendix D — Further reading](D-further-reading.md) (the book chapters behind
+See also: [Appendix A: kubectl cheatsheet](A-kubectl-cheatsheet.md) ·
+[Appendix B: Glossary](B-glossary.md) ·
+[Appendix C: YAML & API conventions](C-yaml-and-api-conventions.md) ·
+[Appendix D: Further reading](D-further-reading.md) (the book chapters behind
 each Part, and the CNCF-landscape pointer).

@@ -1,4 +1,4 @@
-# Part 17 — Running the ML platform on GKE
+# Part 17: Running the ML platform on GKE
 
 [Part 12](../12-kubernetes-for-machine-learning/) teaches the ML platform on
 Kubernetes: the device-plugin model, Kueue and JobSet, the Kubeflow Training

@@ -1,6 +1,6 @@
 # About this guide
 
-This is *The Bookstore Guide* — a hands-on Kubernetes learning resource that
+This is *The Bookstore Guide*, a hands-on Kubernetes learning resource that
 takes a reader from container fundamentals to running multi-region
 production platforms across 17 Parts and 142 chapters, anchored on one
 evolving microservices application called *Bookstore*. Concepts compound
@@ -11,7 +11,7 @@ on GKE, are outlines until their labs have run.
 ## Author
 
 Maintained by **[abd-ulbasit](https://github.com/abd-ulbasit)**. The guide
-is the result of an unusually disciplined build pipeline — every Part went
+is the result of an unusually disciplined build pipeline: every Part went
 through a spec → plan → implement → review cycle with separate reviewers
 for spec compliance and code quality (see
 [ADR 0002](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/docs/adr/0002-multi-agent-fix-loop.md)
@@ -38,7 +38,7 @@ open to contributions.
 - **Locally reproducible, free.** Parts 00–13 run on a local **kind**
   cluster with only open-source tooling. Parts 14–15 add a
   Terraform tree that was [live-smoke-tested on AWS EKS](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/blob/main/docs/lessons-from-smoke-test.md)
-  for ~$0.20 — every cost-bearing variable defaults to off.
+  for ~$0.20: every cost-bearing variable defaults to off.
 
 ## What this guide isn't
 
@@ -50,7 +50,7 @@ open to contributions.
   who wants a comparison shop should look elsewhere.
 - A static snapshot. CI enforces hard invariants on every push: manifest
   counts, Mermaid validity, Terraform shape, leak-scan, link-check. The
-  guide rots if it isn't actively maintained — the gates are how I notice.
+  guide rots if it isn't actively maintained. The gates are how I notice.
 
 ## How to engage
 

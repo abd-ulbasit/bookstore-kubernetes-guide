@@ -1,4 +1,4 @@
-# 04 — GitOps with Argo CD
+# 04: GitOps with Argo CD
 
 > **GitOps** makes Git the single source of truth: the desired state is a
 > commit, an in-cluster agent pulls it, diffs it against live and reconciles.

@@ -1,13 +1,13 @@
-# `app/orders/` — Bookstore Platform orders service (stub)
+# `app/orders/`: Bookstore Platform orders service (stub)
 
 ## What this is
 
 A minimal Go HTTP service that represents the orders domain of the
 Bookstore Platform. It exposes three endpoints:
 
-- `GET /healthz` — liveness probe; returns `{"status":"ok"}`.
-- `GET /` — service identity; lists available endpoints.
-- `POST /orders` — accepts a JSON body and echoes it back with a stub
+- `GET /healthz`: liveness probe; returns `{"status":"ok"}`.
+- `GET /`: service identity; lists available endpoints.
+- `POST /orders`: accepts a JSON body and echoes it back with a stub
   `order_id` and `"status":"accepted"`.
 
 The binary uses only the Go standard library (`log/slog`, `net/http`,
@@ -25,8 +25,8 @@ examples).
 
 This stub exists so those cross-chapter references resolve to real,
 buildable Go code and valid Kubernetes YAML rather than placeholders.
-The chapter text focuses on traffic management and reliability — not
-order business logic — so a simple echo is sufficient for every example
+The chapter text focuses on traffic management and reliability, not
+order business logic, so a simple echo is sufficient for every example
 in the guide.
 
 ## What production would add
@@ -74,11 +74,11 @@ make image
 
 ## Cross-references
 
-- Parts 13/14/15 — chapters that reference this service in HPA, VPA,
+- Parts 13/14/15: chapters that reference this service in HPA, VPA,
   PodDisruptionBudget, NetworkPolicy, and GitOps pipeline examples.
-- `../catalog/` — the catalog stub; production orders would validate
+- `../catalog/`: the catalog stub; production orders would validate
   book IDs and prices against catalog.
-- `../payments-gateway/` — receives charge requests after orders are
+- `../payments-gateway/`: receives charge requests after orders are
   confirmed.
-- `../payments-worker/` — polls for confirmed orders and initiates
+- `../payments-worker/`: polls for confirmed orders and initiates
   payment processing.

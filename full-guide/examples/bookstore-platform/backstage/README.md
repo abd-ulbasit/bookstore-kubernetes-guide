@@ -1,4 +1,4 @@
-# `backstage/` — Phase 13c
+# `backstage/`: Phase 13c
 
 Phase 13a does not ship Backstage manifests. Phase 13c (ch.13.11) adds:
 
@@ -9,5 +9,5 @@ Phase 13a does not ship Backstage manifests. Phase 13c (ch.13.11) adds:
 - TechDocs config (the platform repo's mkdocs source).
 - `catalog-info.yaml` entries for the v1 + v2 services.
 
-Cross-ref Part 11 ch.10 (platform engineering — Backstage introduced) for the
+Cross-ref Part 11 ch.10 (platform engineering: Backstage introduced) for the
 foundations; 13.11 is the deepening + the real scaffolder template.

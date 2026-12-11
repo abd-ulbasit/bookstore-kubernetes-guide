@@ -1,4 +1,4 @@
-# 14.07 — Infrastructure CI/CD + drift detection
+# 14.07: Infrastructure CI/CD + drift detection
 
 > **Plan-on-PR, apply-on-merge** via GitHub Actions with **OIDC trust**
 > (no long-lived AWS access keys) is the production CI/CD shape every
@@ -32,8 +32,8 @@ durable failures:
    `use_lockfile = true` (Part 14 ch.01) prevents corruption but
    does not arbitrate intent.
 3. **No review.** A `terraform plan` is the most consequential
-   document a platform engineer produces — the actual list of cloud
-   changes about to occur — and a laptop apply hides it from
+   document a platform engineer produces, the actual list of cloud
+   changes about to occur, and a laptop apply hides it from
    reviewers entirely.
 4. **AWS credentials on the laptop.** Long-lived IAM access keys in
    `~/.aws/credentials` on N engineers' machines is the canonical
@@ -91,42 +91,42 @@ discipline that already governs application code to the Terraform
 tree: plan-on-PR (human review), apply-on-merge (automation), with
 OIDC for credentials (no long-lived secrets) and nightly drift
 detection (closing the console-edit loophole). The five-pattern
-landscape — laptop, Jenkins, GitHub Actions, Atlantis, Spacelift —
+landscape, laptop, Jenkins, GitHub Actions, Atlantis, Spacelift,
 maps to team size + control-plane preference.**
 
 The five-pattern landscape:
 
-- **Pattern 1 — Laptop apply.** One human, one tree, one laptop.
+- **Pattern 1: Laptop apply.** One human, one tree, one laptop.
   Fine for the learning phase; fine for the "I am the platform"
   one-person team. Fails on every dimension once two humans share
   the tree. Use only for: bootstrap (Part 14 ch.01's `bootstrap-
   state.sh`), demos, throwaway experiments.
-- **Pattern 2 — Shared Jenkins / GitLab CI.** Jenkins-server-on-EC2
+- **Pattern 2: Shared Jenkins / GitLab CI.** Jenkins-server-on-EC2
   with Terraform jobs. Was the dominant 2015-2020 pattern; still
   in many shops. Issues: Jenkins itself needs auth, scaling, and
-  upgrade — it becomes another piece of infrastructure to maintain.
+  upgrade: it becomes another piece of infrastructure to maintain.
   AWS credentials typically live as Jenkins credentials (better
   than laptops, worse than OIDC). Use for: teams already running
   Jenkins for app CI/CD where adding Terraform jobs is incremental.
-- **Pattern 3 — GitHub Actions / GitLab CI with OIDC.** Workflows
+- **Pattern 3: GitHub Actions / GitLab CI with OIDC.** Workflows
   in the same repo as the Terraform; runs on managed runners (or
   self-hosted GitHub-Actions runners on EC2 if regulatory).
   Credentials via OIDC (no static secrets). **The default
   recommendation for greenfield**; the Bookstore Platform ships
   this. Issues: GitHub Actions UI is not optimized for Terraform
   plan output (the plan-output-as-PR-comment trick mitigates).
-- **Pattern 4 — Atlantis.** Self-hosted Terraform-aware webhook
+- **Pattern 4: Atlantis.** Self-hosted Terraform-aware webhook
   server. The flow is comment-driven (`atlantis plan`, `atlantis
   apply` posted in the PR). The killer feature: per-project workflow
-  configuration — different terraform versions, different roles,
+  configuration: different terraform versions, different roles,
   different require-approval policies per subdirectory. (Approval
   policies belong in the server's repo config: the repo's
   `atlantis.yaml` is read from the PR branch, so a PR can edit it; see
   step 8.) Use for: monorepos with N Terraform projects each needing
   different governance.
-- **Pattern 5 — Spacelift / Env0 / Terraform Cloud.** Managed
+- **Pattern 5: Spacelift / Env0 / Terraform Cloud.** Managed
   Terraform-as-a-Service. Policy-as-code, drift detection, run
-  history, state management — all included. **Most polished** but
+  history, state management: all included. **Most polished** but
   also **most expensive** per user, so compare current vendor
   pricing. Use for: orgs that want to outsource Terraform
   infrastructure entirely; orgs with strict compliance that need
@@ -142,7 +142,7 @@ The selection algorithm is roughly:
 | 5-20 devs, many trees | Atlantis or Spacelift | Per-project workflow becomes the value. |
 | 20+ devs, regulated | Spacelift / Terraform Cloud | Audit + policy-as-code at scale. |
 
-**OIDC trust — the cryptographic exchange.** A workflow runs in
+**OIDC trust: the cryptographic exchange.** A workflow runs in
 GitHub Actions; GitHub Actions mints a short-lived JWT carrying
 claims `{repository: <ORG>/<REPO>, ref: refs/heads/main, ...}`.
 The workflow calls `sts:AssumeRoleWithWebIdentity` against an IAM
@@ -178,7 +178,7 @@ Repositories created after July 15, 2026 use the immutable form
 `repo:<OWNER>@<OWNER_ID>/<REPO>@<REPO_ID>:...`; older ones keep the
 old form unless they opt in. Pin whatever your token carries.
 
-**Drift detection — the three patterns:**
+**Drift detection: the three patterns:**
 
 | Pattern | Tool | When |
 |---|---|---|
@@ -220,7 +220,7 @@ workflow.
 
 ## Diagrams
 
-### Diagram A — the PR-to-apply flow with OIDC (Mermaid)
+### Diagram A: the PR-to-apply flow with OIDC (Mermaid)
 
 ```mermaid
 sequenceDiagram
@@ -255,7 +255,7 @@ sequenceDiagram
     Run->>AWS: terraform apply tfplan (write calls)
 ```
 
-### Diagram B — drift sources + detection (ASCII)
+### Diagram B: drift sources + detection (ASCII)
 
 ```text
 DRIFT SOURCE                    EXAMPLES                                   CAUGHT BY
@@ -616,7 +616,7 @@ behind your back. Re-run the workflow to plan again.
 The drift-check workflow at
 [`drift-check/nightly-drift.yml`](../examples/bookstore-platform/terraform/drift-check/nightly-drift.yml)
 is shipped under the drift-check/ subdirectory because it's a
-template — copy it to your repo's `.github/workflows/` directory:
+template; copy it to your repo's `.github/workflows/` directory:
 
 ```bash
 # In YOUR repo (not the bookstore-platform sample):
@@ -633,10 +633,10 @@ trigger logic:
 - `terraform plan -refresh-only -detailed-exitcode` (read-only plan
   role, through a `terraform-drift` environment restricted to `main`)
   returns:
-  - `0` — no drift; the workflow exits cleanly.
-  - `1` — plan errored (auth, syntax, network) — different problem;
+  - `0`: no drift; the workflow exits cleanly.
+  - `1`: plan errored (auth, syntax, network), different problem;
     workflow fails so on-call notices.
-  - `2` — refresh found a difference between state and the real
+  - `2`: refresh found a difference between state and the real
     resources; the workflow proceeds. (Both workflows set
     `write_kubeconfig = false`, so a runner-local `kubeconfig.yaml`
     never shows up as drift. See *How it works under the hood*.)
@@ -646,12 +646,12 @@ cloud credentials, uses `actions/github-script` to either:
 
 - **Open** a new GitHub issue labeled `drift-detected`, OR
 - **Append** a dated comment to an existing open issue with that
-  label (deduplication — keeps the issue list signal-to-noise high).
+  label (deduplication: keeps the issue list signal-to-noise high).
 
 The issue body lists the drifted resource **addresses** and their
 change types, the run link, and a pointer to
-[`drift-check/DRIFT.md`](../examples/bookstore-platform/terraform/drift-check/DRIFT.md)
-— the runbook for what to do next. It deliberately does **not** include
+[`drift-check/DRIFT.md`](../examples/bookstore-platform/terraform/drift-check/DRIFT.md),
+the runbook for what to do next. It deliberately does **not** include
 plan output. Plan text carries attribute values (IPs, ARNs, tags,
 policy documents), and an issue on a public repository is
 world-readable. For the same reason the workflow writes the plan to a
@@ -702,7 +702,7 @@ The bookstore-platform ships an
 (repo side) and
 [`atlantis-repos.yaml.example`](../examples/bookstore-platform/terraform/drift-check/atlantis-repos.yaml.example)
 (server side) showing the same pattern via Atlantis. The two workflows are
-mutually exclusive in practice — pick one. The reasons to add
+mutually exclusive in practice; pick one. The reasons to add
 Atlantis:
 
 - Multiple Terraform projects in one monorepo, each needing different
@@ -726,7 +726,7 @@ also that Atlantis plans PR code with the same credentials it applies
 with, which the two-role GitHub Actions setup avoids.
 
 If GitHub Actions + OIDC is meeting your needs, **don't add
-Atlantis**. The extra moving piece (you now run Atlantis itself —
+Atlantis**. The extra moving piece (you now run Atlantis itself:
 it's a webhook server on a Kubernetes Deployment, probably on the
 cluster it manages) earns its keep only at scale.
 
@@ -768,7 +768,7 @@ Slack channel covers what the nightly plan cannot see.
 
 ## How it works under the hood
 
-**OIDC — the cryptographic exchange in detail.** Three trust steps:
+**OIDC: the cryptographic exchange in detail.** Three trust steps:
 
 1. **GitHub mints a JWT**. The payload carries claims (illustrative
    values, not a real token):
@@ -798,7 +798,7 @@ Slack channel covers what the nightly plan cannot see.
    - If all checks pass, calls `AssumeRoleWithWebIdentity` internally.
 
 3. **STS returns short-lived credentials**. Default lifetime: 1 hour ([STS API reference](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html)).
-   The credentials are temporary — `AccessKeyId` + `SecretAccessKey`
+   The credentials are temporary: `AccessKeyId` + `SecretAccessKey`
    + `SessionToken`. The workflow uses them via the standard AWS
    SDK env-var mechanism (the `configure-aws-credentials` action
    sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
@@ -854,9 +854,9 @@ running the same plan locally with the read-only role.
 **`-detailed-exitcode` semantics, and why the drift check adds
 `-refresh-only`.** Three exit codes:
 
-- `0` — no changes.
-- `1` — error (auth failure, syntax error, network issue).
-- `2` — changes present.
+- `0`: no changes.
+- `1`: error (auth failure, syntax error, network issue).
+- `2`: changes present.
 
 For a *normal* plan, "changes present" is the union of two very
 different things:
@@ -883,11 +883,11 @@ scripts use). Left on, it would make the nightly check fail every night
 and give every `plan-main` a change to approve. Both workflows set
 `write_kubeconfig = false`.
 
-**Atlantis vs GitHub Actions — the architectural difference.**
-Atlantis is a **stateful** webhook server — it maintains its own
+**Atlantis vs GitHub Actions: the architectural difference.**
+Atlantis is a **stateful** webhook server; it maintains its own
 workspace per project per branch, lock-contention coordination,
 and `atlantis.yaml`-driven workflow definitions. GitHub Actions is
-**stateless** — each workflow run starts fresh, builds its working
+**stateless**; each workflow run starts fresh, builds its working
 directory from the checkout. Atlantis's stateful approach offers
 better incremental performance (cached `.terraform/` directory)
 and richer per-project workflow customization; GitHub Actions's
@@ -897,7 +897,7 @@ For teams running 1-5 Terraform projects: GitHub Actions wins on
 ops simplicity. For 20+ projects: Atlantis's per-project workflow
 customization pays for itself.
 
-**Spacelift / Terraform Cloud — the SaaS variant.** Both are
+**Spacelift / Terraform Cloud: the SaaS variant.** Both are
 "Terraform as a managed service": you push code, they run the plan,
 they offer a UI to review and approve, they apply on approval. The
 appeal: drift detection, run history, policy-as-code (Sentinel /
@@ -1099,16 +1099,16 @@ CI/CD-readiness checklist (production-shape when all seven are yes):
 
    </details>
 
-4. **Hands-on extension — manually create an S3 bucket in the AWS console outside Terraform, then run `terraform plan -refresh-only -detailed-exitcode` vs `driftctl scan`. Compare what each finds.**
+4. **Hands-on extension: manually create an S3 bucket in the AWS console outside Terraform, then run `terraform plan -refresh-only -detailed-exitcode` vs `driftctl scan`. Compare what each finds.**
    <details><summary>What you should see</summary>
 
-   `terraform plan -refresh-only -detailed-exitcode` returns 0 (no drift) — it only checks resources Terraform *manages*; an unmanaged bucket is invisible. `driftctl scan` returns a list including the unmanaged bucket because it scans the cloud for everything in scope and compares to state. This is why the chapter recommends both: plan catches attribute drift on managed resources, driftctl catches unmanaged-resource drift. Either alone leaves a class of "someone made it in the console" hidden.
+   `terraform plan -refresh-only -detailed-exitcode` returns 0 (no drift); it only checks resources Terraform *manages*; an unmanaged bucket is invisible. `driftctl scan` returns a list including the unmanaged bucket because it scans the cloud for everything in scope and compares to state. This is why the chapter recommends both: plan catches attribute drift on managed resources, driftctl catches unmanaged-resource drift. Either alone leaves a class of "someone made it in the console" hidden.
 
    </details>
 
 ## Further reading
 
-- **GitHub OIDC for AWS — official docs**
+- **GitHub OIDC for AWS: official docs**
   <https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services>;
   the canonical guide to the trust-policy pattern this chapter
   implements.
@@ -1124,14 +1124,14 @@ CI/CD-readiness checklist (production-shape when all seven are yes):
   <https://github.com/snyk/driftctl>; the unmanaged-resource scanner;
   the complement to `terraform plan -refresh-only` that catches
   drift the plan can't see. Its README says it is in maintenance mode.
-- **HashiCorp — Terraform Cloud**
+- **HashiCorp: Terraform Cloud**
   <https://developer.hashicorp.com/terraform/cloud-docs>; the SaaS
   variant of Pattern 5, including the run-history + policy-as-code
   features.
 - **Spacelift docs**
   <https://docs.spacelift.io/>; the commercial SaaS variant covering
   drift detection, OPA policy enforcement, and per-stack workflow.
-- **AWS — IAM roles for service accounts vs OIDC for CI**
+- **AWS: IAM roles for service accounts vs OIDC for CI**
   <https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_oidc.html>;
   the underlying IAM federation mechanism that OIDC builds on.
 - **Update an Amazon EKS add-on**

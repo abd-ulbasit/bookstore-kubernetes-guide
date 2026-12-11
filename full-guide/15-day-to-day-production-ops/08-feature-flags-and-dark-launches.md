@@ -1,9 +1,9 @@
-# 15.08 — Feature flags and dark launches
+# 15.08: Feature flags and dark launches
 
 > Decoupling **deploy** from **release**: a binary that ships dark
 > (the new code is in production but disabled by a flag), then a
 > targeted flag flip rolls the feature to a subset, then a wider
-> subset, then 100%. The four flag use-cases — **dark launch**,
+> subset, then 100%. The four flag use-cases: **dark launch**,
 > **canary by cohort**, **A/B experiment**, **kill switch**.
 > Provider trade-offs: **Flagsmith** (self-hosted; this chapter's default),
 > **LaunchDarkly** (SaaS; data-residency cost), **Unleash** (self-
@@ -33,7 +33,7 @@ costs:
 2. **The deploy IS the change.** You can't separate "ship the code"
    from "turn on the feature". Coordinating a launch (marketing +
    customer comm + the engineering team) requires aligning to the
-   deploy window — pressure on the deploy schedule that the team
+   deploy window: pressure on the deploy schedule that the team
    pays for in 3am pages.
 3. **The kill switch problem.** A bad feature in production needs
    to disable in **seconds**, not the **minutes** of a rollback. A
@@ -42,9 +42,9 @@ costs:
 
 **Feature flags decouple deploy from release.** The code ships dark
 (the flag is OFF; the new code is unreachable). The release is a
-**flag flip** — a configuration change, not a code change. The
+**flag flip**: a configuration change, not a code change. The
 release window is independent of the deploy window. The kill switch
-is "flag flip OFF" — < 60 seconds, no redeploy.
+is "flag flip OFF": < 60 seconds, no redeploy.
 
 This chapter is the production discipline of feature flags on the
 Bookstore Platform: the **Flagsmith** install (self-hosted, this chapter's
@@ -72,7 +72,7 @@ observable.**
 
 - **Flags vs config.** A **flag** is a runtime conditional whose
   truth value can change without a deploy. A **config** value is a
-  parameter the binary reads at startup (or on SIGHUP) — it
+  parameter the binary reads at startup (or on SIGHUP); it
   re-deploys to change. The boundary is a judgement call:
   - If you'll **flip it more than once a quarter** → flag.
   - If it has **per-tenant / per-user overrides** → flag.
@@ -106,9 +106,9 @@ observable.**
   | **OpenFeature**| SDK abstraction   | a provider must exist     | n/a |
   - This chapter's default: **Flagsmith** behind **OpenFeature**. The SDK
     abstraction means swapping providers is a config change, not a
-    code change — the team can move to LaunchDarkly later if SaaS
+    code change: the team can move to LaunchDarkly later if SaaS
     becomes the right trade-off.
-- **Targeting — per-user vs per-tenant vs per-percentage.** Flags
+- **Targeting: per-user vs per-tenant vs per-percentage.** Flags
   support three targeting strategies; the right one depends on the
   use case:
   - **Per-user**: "this individual user gets the new behaviour".
@@ -117,7 +117,7 @@ observable.**
   - **Per-tenant**: "all users in tenant X". The most common shape
     for multi-tenant platforms; lets a tenant opt-in / opt-out.
   - **Per-percentage**: "10% of all identities (deterministic hash)".
-    For statistical sampling — A/B tests; gradual rollouts that
+    For statistical sampling: A/B tests; gradual rollouts that
     don't care which 10%, just consistent which 10%.
   - **Combination**: "internal + beta-tenants + 10% of enterprise"
     is the realistic Bookstore Platform pattern.
@@ -129,7 +129,7 @@ observable.**
   incident needs one flip.
 - **Default-on-failure.** Every flag call passes a SAFE default. The
   default is what happens if the flag service is unreachable. For
-  kill switches, the default is "feature enabled" — i.e. the flag
+  kill switches, the default is "feature enabled", i.e. the flag
   service being DOWN does NOT disable every kill-switched feature
   (which would make the flag service a SPOF for the product).
 - **Flags are not authorization.** A flag chooses between code paths
@@ -175,7 +175,7 @@ expired flag becomes a tech-debt ticket the platform team chases.
 
 ## Diagrams
 
-### Diagram A — deploy vs release: the four use cases (Mermaid)
+### Diagram A: deploy vs release: the four use cases (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -199,7 +199,7 @@ flowchart TB
     end
 ```
 
-### Diagram B — when which flag use-case (ASCII)
+### Diagram B: when which flag use-case (ASCII)
 
 ```text
 USE CASE                  PURPOSE                                    LIFETIME
@@ -222,7 +222,7 @@ LIFETIME RULE:
   Kill switch      → KEEP indefinitely (re-evaluate annually)
 ```
 
-### Diagram C — flag flip vs rollback decision (Mermaid)
+### Diagram C: flag flip vs rollback decision (Mermaid)
 
 ```mermaid
 flowchart TD
@@ -257,7 +257,7 @@ OpenFeature, and exercise the four use cases. The order: (1)
 prerequisites; (2) install Flagsmith via Helm; (3) create the flags;
 (4) wire the catalog SDK; (5) exercise dark launch, kill switch, A/B.
 
-### 0. Prerequisites — Flagsmith chart, Vault secrets, the Go service
+### 0. Prerequisites: Flagsmith chart, Vault secrets, the Go service
 
 ```sh
 # The platform-base path has installed (Part 15 ch.05):
@@ -525,7 +525,7 @@ LaunchDarkly, Unleash, ConfigCat, ...) ships a Go (or Java, Python, JS, ...) mod
 that implements the OpenFeature `Provider` interface. The Bookstore
 catalog imports **OpenFeature's** client; the provider is registered
 at startup with a single call (`openfeature.SetProvider(...)`).
-Swapping providers is a one-line config + a Pod restart — no
+Swapping providers is a one-line config + a Pod restart: no
 application code change.
 
 The trade-off: the OpenFeature SDK has a smaller feature set than
@@ -624,7 +624,7 @@ polling.
 > per-region flag overrides (Flagsmith supports this via one
 > environment per region, but nine environments are not exhaustively
 > covered); flag-based blue-green (Argo Rollouts blue-green is the
-> better tool — it handles service-selector swap + Pod lifecycle);
+> better tool; it handles service-selector swap + Pod lifecycle);
 > a formal A/B-testing analysis pipeline (impressions + conversions
 > + significance testing are outside platform scope); and an
 > auto-retirement bot that opens PRs removing stale `if flags.Bool`
@@ -658,8 +658,8 @@ NetworkPolicies are in
 `examples/bookstore-platform/feature-flags/flagsmith-namespace.yaml`.
 The sample flag config is in
 `examples/bookstore-platform/feature-flags/sample-flag-config.json`.
-The four use cases — dark launch, canary by cohort, A/B, kill
-switch — are exercised in Hands-on.
+The four use cases (dark launch, canary by cohort, A/B, kill
+switch) are exercised in Hands-on.
 
 ## Test your understanding
 
@@ -668,7 +668,7 @@ switch — are exercised in Hands-on.
 1. **The chapter says feature flags "decouple deploy from release." What does that buy you that Argo Rollouts canary doesn't?**
    <details><summary>Show answer</summary>
 
-   Argo Rollouts decouples *traffic* from *deploy* — but the new behavior is on for whatever slice gets the canary. Feature flags decouple *behavior* from *deploy*: the code ships dark (flag OFF, new path unreachable for everyone), the release is a flag flip that doesn't redeploy. This buys (1) release windows independent of deploy windows — marketing/customer comm can align with a Tuesday flag-flip, not a deploy schedule; (2) sub-60-second kill switches when something goes wrong (no redeploy required); (3) per-cohort releases (internal → beta tenants → 10% → 100%) without traffic-shifting infrastructure. Argo Rollouts is the *traffic* layer; flags are the *behavior* layer; both compose.
+   Argo Rollouts decouples *traffic* from *deploy*, but the new behavior is on for whatever slice gets the canary. Feature flags decouple *behavior* from *deploy*: the code ships dark (flag OFF, new path unreachable for everyone), the release is a flag flip that doesn't redeploy. This buys (1) release windows independent of deploy windows: marketing/customer comm can align with a Tuesday flag-flip, not a deploy schedule; (2) sub-60-second kill switches when something goes wrong (no redeploy required); (3) per-cohort releases (internal → beta tenants → 10% → 100%) without traffic-shifting infrastructure. Argo Rollouts is the *traffic* layer; flags are the *behavior* layer; both compose.
 
    </details>
 
@@ -682,7 +682,7 @@ switch — are exercised in Hands-on.
 3. **Why does the chapter recommend the kill switch's default-on-failure value be "feature enabled" rather than "feature disabled"?**
    <details><summary>Show answer</summary>
 
-   If the default-on-failure is "feature disabled," then the flag service becomes a single point of failure for the product — every kill-switched feature breaks whenever Flagsmith is unreachable, including transient network blips. "Feature enabled" makes the kill switch fail open: if the flag service is down, features stay on (the normal behavior); only when the flag service is up AND the kill switch has been flipped does the feature disable. The kill switch is a *deliberate* off-button, not an *accidental* off-button. The trade-off: in the rare case where the flag service is down AND you need to kill a feature, you have to redeploy with the flag's default flipped — a slower path, but only in the corner case.
+   If the default-on-failure is "feature disabled," then the flag service becomes a single point of failure for the product: every kill-switched feature breaks whenever Flagsmith is unreachable, including transient network blips. "Feature enabled" makes the kill switch fail open: if the flag service is down, features stay on (the normal behavior); only when the flag service is up AND the kill switch has been flipped does the feature disable. The kill switch is a *deliberate* off-button, not an *accidental* off-button. The trade-off: in the rare case where the flag service is down AND you need to kill a feature, you have to redeploy with the flag's default flipped: a slower path, but only in the corner case.
 
    </details>
 
@@ -709,18 +709,18 @@ switch — are exercised in Hands-on.
 
 ## Further reading
 
-- **[OpenFeature documentation](https://openfeature.dev/)** —
+- **[OpenFeature documentation](https://openfeature.dev/)**:
   the vendor-neutral SDK abstraction. The Bookstore Platform's
   default; the right choice for any new flag adoption.
-- **[Flagsmith documentation](https://docs.flagsmith.com/)** — the
+- **[Flagsmith documentation](https://docs.flagsmith.com/)**: the
   self-hosted provider this chapter uses.
 - **[LaunchDarkly](https://launchdarkly.com/)**: the SaaS provider in
   the trade-off table above.
-- **[Unleash documentation](https://docs.getunleash.io/)** — the
+- **[Unleash documentation](https://docs.getunleash.io/)**: the
   open-source self-hosted alternative.
-- **[Martin Fowler — "Feature Toggles"](https://martinfowler.com/articles/feature-toggles.html)** —
+- **[Martin Fowler: "Feature Toggles"](https://martinfowler.com/articles/feature-toggles.html)**:
   the canonical reference on flag types (release toggles vs
   experiment toggles vs ops toggles vs permission toggles); the
   source of much of this chapter's mental model.
-- **[Google SRE Workbook ch.16 — "Canarying Releases"](https://sre.google/workbook/canarying-releases/)** —
+- **[Google SRE Workbook ch.16: "Canarying Releases"](https://sre.google/workbook/canarying-releases/)**:
   the SRE-perspective on dark launches + canary cohorts.

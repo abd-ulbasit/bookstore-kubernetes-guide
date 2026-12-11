@@ -1,6 +1,6 @@
-# 14.15 — Cilium / eBPF on EKS
+# 14.15: Cilium / eBPF on EKS
 
-> **EKS clusters come with VPC-CNI by default — AWS's CNI plugin
+> **EKS clusters come with VPC-CNI by default: AWS's CNI plugin
 > that assigns Pods real VPC IPs via ENI secondary addresses.
 > VPC-CNI is solid, AWS-native, and the right call for many
 > clusters. But it has a ceiling: NetworkPolicy is L3/L4-only
@@ -14,14 +14,14 @@
 > Kafka topics), `kube-proxy`-replacement (faster service routing
 > in-kernel), and Hubble (real-time flow visibility with Pod
 > identity). This chapter walks the trade-offs, the migration
-> reality (it's **not** a `kubectl apply` — VPC-CNI must be removed
+> reality (it's **not** a `kubectl apply`: VPC-CNI must be removed
 > before Cilium takes over), and the production cases where
 > staying on VPC-CNI is the right call.
 
 **Estimated time:** ~45 min read · ~half-day hands-on
 **Prerequisites:** [Part 14 ch.03](./03-eks-addon-management.md): vpc-cni is the addon Cilium replaces · [Part 02 ch.06](../02-networking/06-network-policies.md): NetworkPolicy fundamentals you'll extend to L7 · [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md): mesh-vs-CNI trade-off
 
-**You'll know after this:** • compare VPC-CNI and Cilium across NetworkPolicy (L3/L4 vs L7), service routing (kube-proxy vs eBPF), and observability (VPC Flow Logs vs Hubble) · • migrate from VPC-CNI to Cilium safely (it's not a `kubectl apply` — VPC-CNI must be removed first) · • author L7 NetworkPolicy that matches HTTP methods, gRPC services, or Kafka topics · • read Hubble flow data to debug a Pod-to-Pod connectivity issue · • choose when staying on VPC-CNI is the right call (small clusters, AWS-only feature parity needs)
+**You'll know after this:** • compare VPC-CNI and Cilium across NetworkPolicy (L3/L4 vs L7), service routing (kube-proxy vs eBPF), and observability (VPC Flow Logs vs Hubble) · • migrate from VPC-CNI to Cilium safely (it's not a `kubectl apply`: VPC-CNI must be removed first) · • author L7 NetworkPolicy that matches HTTP methods, gRPC services, or Kafka topics · • read Hubble flow data to debug a Pod-to-Pod connectivity issue · • choose when staying on VPC-CNI is the right call (small clusters, AWS-only feature parity needs)
 
 <!-- tags: cilium, networking, eks, observability, cloud -->
 
@@ -30,7 +30,7 @@
 The bookstore-platform tree at
 [`../examples/bookstore-platform/terraform/`](../examples/bookstore-platform/terraform/)
 ships with **VPC-CNI** as the managed addon. Phase 14-R deliberately
-kept Cilium out of the main tree — it's a major operational change
+kept Cilium out of the main tree: it's a major operational change
 that requires draining the cluster + reconfiguring the CNI, not a
 flag flip. Instead, Cilium lives in
 [`cilium-installation.tf.example`](../examples/bookstore-platform/terraform/cilium-installation.tf.example)
@@ -41,12 +41,12 @@ VPC-CNI's strengths are real and worth preserving on most clusters:
 
 - **Pods get real VPC IPs.** Every Pod has an IP from the VPC's CIDR,
   routable from anywhere in the VPC. Services external to the
-  cluster — RDS, ElastiCache, on-prem connections via TGW — can
+  cluster, RDS, ElastiCache, on-prem connections via TGW, can
   reach Pods directly with no NAT in between. Security groups can
   reference Pod IPs.
 - **AWS-native everything.** Security groups for Pods (a feature
   that gives a Pod its own SG), prefix delegation (more Pods per
-  ENI), IPv6-only mode, custom networking with secondary CIDRs —
+  ENI), IPv6-only mode, custom networking with secondary CIDRs:
   all VPC-CNI features. AWS support owns the bugs.
 - **Simple ops.** No CRDs to learn, no Helm chart to upgrade, no
   per-cluster Cilium config tuning. The vpc-cni addon updates with
@@ -56,10 +56,10 @@ VPC-CNI's strengths are real and worth preserving on most clusters:
 VPC-CNI's ceilings are also real:
 
 - **NetworkPolicy is L4-only.** `NetworkPolicy` CRDs against VPC-CNI
-  enforce L3/L4 — *which Pod can reach which Pod on which port*. That
+  enforce L3/L4: *which Pod can reach which Pod on which port*. That
   prevents lateral movement at the network level. It does **not**
   let you say *"frontend can only reach catalog's `/api/books` GET
-  endpoint"* — that's L7, and stock NetworkPolicy can't express it.
+  endpoint"*. That's L7, and stock NetworkPolicy can't express it.
   A service mesh (Istio, Linkerd) can; so can Cilium's L7
   NetworkPolicy.
 - **kube-proxy's iptables mode slows as Services grow.** Each Service
@@ -92,14 +92,14 @@ production?
 > (Pod security groups, secondary CIDR via custom networking,
 > Pod IPv6 from the VPC pool), or (b) you have AWS-side network
 > patterns (Transit Gateway routes, on-prem direct connect)
-> that assume Pod IPs are VPC-routable — Cilium's `routingMode:
+> that assume Pod IPs are VPC-routable: Cilium's `routingMode:
 > native` preserves this on EKS, but tunnel mode (`vxlan`)
 > hides Pod IPs behind node IPs.
 
 ## Mental model
 
 **Three operational axes distinguish a Cilium-on-EKS cluster from
-a VPC-CNI cluster: the *datapath* (how packets flow between Pods —
+a VPC-CNI cluster: the *datapath* (how packets flow between Pods: 
 VPC-CNI uses standard Linux routing + ENI hardware; Cilium uses
 eBPF programs attached to the network stack), the *policy
 enforcement layer* (VPC-CNI hands L4 NetworkPolicy to iptables;
@@ -109,7 +109,7 @@ stream).**
 
 The three axes:
 
-- **Axis 1 — Datapath.** Where do packets go between Pods?
+- **Axis 1: Datapath.** Where do packets go between Pods?
   - **VPC-CNI:** Pod has a VPC IP from an ENI secondary address.
     Pod-to-Pod traffic on the same node loops through the kernel
     bridge (or veth pair → loopback for ENI-attached Pods). Pod-to-
@@ -127,11 +127,11 @@ The three axes:
     VPC-CNI; the difference is the in-kernel logic.
   - **Cilium (tunnel mode, vxlan):** Pod IPs are private to the
     cluster; Pod-to-Pod across nodes is wrapped in VXLAN with the
-    node IPs as outer headers. **Avoid on EKS** — it breaks the
+    node IPs as outer headers. **Avoid on EKS**. It breaks the
     AWS-native "Pod IPs are VPC-routable" property + adds tunnel
     overhead with no benefit.
 
-- **Axis 2 — Policy enforcement.** What policies can the CNI
+- **Axis 2: Policy enforcement.** What policies can the CNI
   evaluate?
   - **VPC-CNI + NetworkPolicy:** L3/L4 only. CIDR + port + protocol.
     Enforced by the VPC CNI network policy engine
@@ -144,7 +144,7 @@ The three axes:
     Kafka topic + role filtering, DNS-based selection. L3/L4 enforced in
     eBPF. L7 rules go to a per-node Envoy proxy.
 
-- **Axis 3 — Observability.** What can you see about cluster
+- **Axis 3: Observability.** What can you see about cluster
   networking?
   - **VPC-CNI:** VPC Flow Logs (per-ENI, capture src/dst IP + port
     + protocol + action). Cluster-side: nothing structured beyond
@@ -194,20 +194,20 @@ spec:
 The kube-dns rule lets lookups through Cilium's DNS proxy, which tracks
 the answers. Egress is allowed to `api.stripe.com` only (resolved at DNS-lookup
 time; Cilium hooks DNS responses to maintain the IP allowlist).
-Stock NetworkPolicy uses CIDR-based egress only — no FQDNs.
+Stock NetworkPolicy uses CIDR-based egress only: no FQDNs.
 
 **The migration story (the part everyone underestimates).** Moving
 from VPC-CNI to Cilium on a running cluster is NOT `kubectl apply`:
 
 1. **VPC-CNI is the active CNI**, plumbing every Pod's network ns.
-   You can't just install Cilium alongside it — the kernel can't
+   You can't just install Cilium alongside it: the kernel can't
    have two CNI plugins managing the same node.
 2. **The migration sequence is drain + reconfigure:**
    - Remove `vpc-cni` from `module.eks.cluster_addons` (or set
      `preserve = false`).
    - Apply, which causes EKS to remove the vpc-cni daemonset.
      *Existing nodes still have CNI plugin files in
-     `/etc/cni/net.d/` — they don't lose network until restarted.*
+     `/etc/cni/net.d/`: they don't lose network until restarted.*
    - Install Cilium via Helm. Cilium's Agent DaemonSet schedules
      onto every node, but **only takes over Pods that restart**.
      Existing Pods keep their VPC-CNI-managed network until they
@@ -225,7 +225,7 @@ from VPC-CNI to Cilium on a running cluster is NOT `kubectl apply`:
    some Pods are VPC-CNI-shaped (old IPs, old policy enforcement)
    and some are Cilium-shaped (new IPs, Cilium-policy-enforced).
    Cross-Pod traffic between them works (both use the underlying
-   VPC routing) — but policy enforcement is **inconsistent**: a
+   VPC routing), but policy enforcement is **inconsistent**: a
    Cilium-shaped Pod evaluates CiliumNetworkPolicy, a VPC-CNI-shaped
    Pod evaluates stock NetworkPolicy. Production migrations do this
    off-hours with full smoke testing post-migration.
@@ -240,8 +240,8 @@ Cilium's Cluster Mesh feature lets two Cilium clusters share a
 service namespace: a Service in cluster A is reachable from a Pod
 in cluster B via the Service's name, with traffic going across the
 network underneath (same VPC, peered VPCs, or via TGW). This is
-**not** a service mesh — there's no sidecar, no L7 traffic
-management, no per-call mTLS by default — but it's the simplest
+**not** a service mesh: there's no sidecar, no L7 traffic
+management, no per-call mTLS by default, but it's the simplest
 way to make Pods in cluster B reach Services in cluster A. The
 trade-off vs Istio multi-cluster: Cluster Mesh is lighter (no
 sidecar tax) but offers fewer features (no canary across clusters,
@@ -272,7 +272,7 @@ staying around.
 
 ## Diagrams
 
-### Diagram A — VPC-CNI vs Cilium datapath (Mermaid)
+### Diagram A: VPC-CNI vs Cilium datapath (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -308,7 +308,7 @@ flowchart TB
     cilium -.-> note2
 ```
 
-### Diagram B — Capability matrix (ASCII)
+### Diagram B: Capability matrix (ASCII)
 
 ```text
 CAPABILITY                          VPC-CNI    VPC-CNI+         CILIUM     CILIUM + ISTIO
@@ -345,12 +345,12 @@ RECOMMENDATION FOR BOOKSTORE-PLATFORM:
 
 ### 0. Prerequisites
 
-This chapter's hands-on is **opt-in and destructive** — it migrates
+This chapter's hands-on is **opt-in and destructive**. It migrates
 the cluster from VPC-CNI to Cilium. **Do not run on a production
 cluster without a full Velero backup (ch.14.14) and an off-hours
 maintenance window.**
 
-For a learning-only run, the recommendation is **greenfield** — boot
+For a learning-only run, the recommendation is **greenfield**: boot
 a fresh cluster from `eks.tf` without the `vpc-cni` addon, then
 install Cilium from boot. The hands-on below documents both paths.
 
@@ -369,10 +369,10 @@ install Cilium from boot. The hands-on below documents both paths.
 
 The Terraform shipping the Cilium config skeleton is in
 [`../examples/bookstore-platform/terraform/cilium-installation.tf.example`](../examples/bookstore-platform/terraform/cilium-installation.tf.example).
-Read its file header — it documents the migration steps and the PSA
+Read its file header. It documents the migration steps and the PSA
 exception for Cilium's agents.
 
-### 1. Greenfield path — fresh cluster with Cilium from boot
+### 1. Greenfield path: fresh cluster with Cilium from boot
 
 In `eks.tf`, comment out (or remove) the `vpc-cni` entry from
 `cluster_addons`. In `addons.tf`, remove the `aws_eks_addon.kube_proxy`
@@ -418,7 +418,7 @@ shows:
 kubectl -n kube-system delete ds kube-proxy --ignore-not-found
 ```
 
-### 2. Migration path — running cluster
+### 2. Migration path: running cluster
 
 For an existing cluster, the sequence is:
 
@@ -490,7 +490,7 @@ For an existing cluster, the sequence is:
    Hubble:          OK
    ```
 
-4. **Drain every node** — Karpenter (or the MNG) replaces them; new
+4. **Drain every node**: Karpenter (or the MNG) replaces them; new
    nodes get Cilium-only networking:
 
    `kubectl drain` respects PodDisruptionBudgets, so a blocked drain stops
@@ -514,7 +514,7 @@ For an existing cluster, the sequence is:
 
    Expected: all tests pass. The test suite covers pod-to-pod,
    pod-to-service, pod-to-egress, NodePort, LoadBalancer, NetworkPolicy
-   enforcement — a thorough validation.
+   enforcement: a thorough validation.
 
 ### 3. Apply a CiliumNetworkPolicy (L7 HTTP)
 
@@ -664,7 +664,7 @@ kubectl -n bookstore delete pod l7-probe
 kubectl -n bookstore delete ciliumnetworkpolicy l7-probe-allow
 ```
 
-### 4. Hubble — real-time flow observability
+### 4. Hubble: real-time flow observability
 
 Port-forward Hubble UI:
 
@@ -689,7 +689,7 @@ hubble observe --namespace bookstore --protocol http -f
 hubble observe --namespace bookstore --verdict DROPPED -f
 ```
 
-The "denied flows" view is the security-incident-response tool —
+The "denied flows" view is the security-incident-response tool: 
 during an incident, this stream tells you what an attacker tried
 to reach.
 
@@ -734,7 +734,7 @@ kubectl -n kube-system exec -it ds/cilium -- cilium-dbg service list | head -20
 Output is a flat list: each ClusterIP, the Service's backends, the
 load-balancing mode. No iptables.
 
-### 6. Cluster Mesh (cross-cluster — sketch only)
+### 6. Cluster Mesh (cross-cluster: sketch only)
 
 Two Cilium clusters can share Services via Cluster Mesh. The full
 setup is out-of-scope for the hands-on (requires two clusters), but
@@ -828,8 +828,8 @@ Cilium cannot apply an HTTP rule to traffic it cannot read, such as an
 encrypted connection it does not terminate.
 
 **The kubeProxyReplacement mechanism.** Cilium implements every
-Kubernetes Service type — ClusterIP, NodePort, LoadBalancer,
-ExternalName, headless — via eBPF programs. When a Service is
+Kubernetes Service type: ClusterIP, NodePort, LoadBalancer,
+ExternalName, headless, via eBPF programs. When a Service is
 created, the Cilium agent watches the apiserver, reads the Service
 + Endpoints, and updates the BPF service hashmap with a key (the
 Service's ClusterIP + port) and a value (the list of backends +
@@ -852,7 +852,7 @@ events per node. For persistent storage, configure the `hubble.export`
 integration to ship flows to OTel or a log aggregator.
 
 **Pod identity vs IP.** Cilium decouples policy enforcement from
-IP addresses by introducing an **Identity** — a stable integer
+IP addresses by introducing an **Identity**: a stable integer
 assigned to a *set of labels*. Pods with the same labels share an
 identity; the eBPF programs evaluate policy against identity
 (integers in the hashmap), not IPs. Why this matters: when a Pod
@@ -869,7 +869,7 @@ IP over the network that joins the clusters (VPC peering or TGW).
 
 **The Operator vs Agent.** Cilium has two components:
 
-- **Cilium Agent** — DaemonSet on every node. Manages eBPF programs
+- **Cilium Agent**: DaemonSet on every node. Manages eBPF programs
   + reads from the local kernel. The chart's default render uses host
   networking, hostPath mounts, capabilities such as NET_ADMIN and
   SYS_ADMIN, and Unconfined seccomp and AppArmor profiles. It is not a
@@ -877,7 +877,7 @@ IP over the network that joins the clusters (VPC peering or TGW).
   settings, so it needs the privileged namespace level
   ([Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)).
   Lives in `kube-system`.
-- **Cilium Operator** — Deployment (typically 2 replicas). Manages
+- **Cilium Operator**: Deployment (typically 2 replicas). Manages
   cluster-wide state: identity allocation, IP address management
   (IPAM), garbage collection. It does not load eBPF programs and drops
   all capabilities, but its chart default is `hostNetwork: true`, which
@@ -923,8 +923,8 @@ its networking. The exception is registered in
 > monitor SLOs during the drain.
 
 > **In production:** **Hubble flow storage is in-memory.** The
-> default Hubble setup keeps the last N flows per node in memory
-> — a sliding window that loses old flows. For incident
+> default Hubble setup keeps the last N flows per node in memory,
+> a sliding window that loses old flows. For incident
 > investigation further back, set `hubble.export.static.enabled=true`
 > to write flows to a file on each node; `hubble.export.static.fileMaxSizeMb`
 > caps its size.
@@ -1016,8 +1016,8 @@ velero backup create pre-cilium-migration --wait
 
 Cilium-on-EKS checklist (the production setup is right when all six are yes):
 
-- [ ] `routingMode: native` — Pod IPs are VPC-routable.
-- [ ] `kubeProxyReplacement: true` — kube-proxy DaemonSet is gone;
+- [ ] `routingMode: native`: Pod IPs are VPC-routable.
+- [ ] `kubeProxyReplacement: true`: kube-proxy DaemonSet is gone;
       Service routing is in eBPF.
 - [ ] Hubble installed (`hubble.enabled = true`) + Hubble UI
       reachable + Hubble Relay aggregating flows across nodes.

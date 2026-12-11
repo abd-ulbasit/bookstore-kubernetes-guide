@@ -1,6 +1,6 @@
-# 15.01 — The PR-to-production lifecycle
+# 15.01: The PR-to-production lifecycle
 
-> The mental model of the **full ops loop** Part 15 is built around — how a
+> The mental model of the **full ops loop** Part 15 is built around: how a
 > single line of code goes from a developer's editor to live production
 > traffic and back. The loop's eight stages (commit → PR → CI →
 > review/merge → GitOps repo update → Argo CD reconcile → progressive
@@ -36,7 +36,7 @@ seeing the fix in production, and back to the next ticket?**
 This chapter is that path, drawn once, in one diagram, with one rule:
 **every change to production is a Git commit; nothing else**. Push-CD
 ("CI runs `kubectl apply`"), manual `helm upgrade` on a prod cluster, an
-emergency `kubectl edit` to mitigate an incident — Part 15's whole point
+emergency `kubectl edit` to mitigate an incident: Part 15's whole point
 is to make those rare-or-tracked, not normal. Every chapter that follows
 deepens one stage of this loop; this one names them.
 
@@ -54,7 +54,7 @@ it converges to the latest commit.**
 - **Eight stages, two repos, one trust direction.** A change passes
   through eight observable states: (1) commit, (2) PR, (3) CI runs, (4)
   review + merge, (5) GitOps repo updated, (6) Argo CD reconciles, (7)
-  progressive rollout, (8) SLO gate. The change touches *two* repos — the
+  progressive rollout, (8) SLO gate. The change touches *two* repos: the
   **app repo** (source code, owned by the dev team) and the **GitOps
   repo** (Kubernetes manifests, owned by platform/SRE). Trust flows in one
   direction: CI writes to the GitOps repo via a PR, never directly to the
@@ -70,12 +70,12 @@ it converges to the latest commit.**
 - **Stages 5–6 are about *intent*.** A separate PR (or auto-bump) updates
   a Kubernetes manifest in the GitOps repo with the new image digest.
   Merging that PR records the *intent* to run this digest in this
-  environment. Argo CD (Part 07 ch.04) reconciles — desired state in Git
+  environment. Argo CD (Part 07 ch.04) reconciles: desired state in Git
   becomes live state in the cluster.
 - **Stages 7–8 are about *evidence of safety in production*.** A new
   Deployment generation is *not* a release: a RollingUpdate moves 100% of
   traffic onto unverified code, gradually. A real release is a
-  metric-gated canary via Argo Rollouts (Part 07 ch.05) — the SLO gate
+  metric-gated canary via Argo Rollouts (Part 07 ch.05): the SLO gate
   (success rate and latency; 15.06 lists the metrics) either promotes or aborts the canary
   *automatically*, and the loop returns to stage 5 (a rollback is a new
   commit; `git revert` is the durable form).
@@ -95,10 +95,10 @@ it converges to the latest commit.**
 The trap to keep in view: the diagram is one loop, but the **load-bearing
 property is the trust direction** (CI → Git → cluster, never CI → cluster).
 The single fastest way to destroy this property is a "let's just `kubectl
-apply`" in an incident — the cluster's state drifts from Git, GitOps
+apply`" in an incident: the cluster's state drifts from Git, GitOps
 reconciles it back, the on-call person fights the reconciler, drift
 persists invisibly. The discipline: **a change to prod is a commit, even
-if you make it in an incident** (and the chapter on breakglass — 15.09 —
+if you make it in an incident** (and the chapter on breakglass, 15.09, 
 shows the disciplined exception).
 
 ## Threats and controls
@@ -115,7 +115,7 @@ shows the disciplined exception).
 ### The Bookstore PR-to-production lifecycle (Mermaid)
 
 The loop this entire Part returns to. The dashed line is the **CI/CD
-seam** — CI's last act is a PR, not a deploy; the cluster pulls from Git
+seam**: CI's last act is a PR, not a deploy; the cluster pulls from Git
 via Argo CD.
 
 ```mermaid
@@ -224,7 +224,7 @@ ls examples/bookstore-platform/argocd/               # Argo CD Applications + Ap
 The Bookstore Platform tree ships both halves in one repo for *teaching*
 (so the reader sees them side-by-side). **In production these are
 separate repos**, owned by different teams, with different branch
-protection — the app-repo PR can be merged by the service team; the
+protection: the app-repo PR can be merged by the service team; the
 GitOps-repo PR for `overlays/prod` needs platform/SRE review. The
 chapter's diagram and table assume two repos; the in-tree layout collapses
 them for readability.
@@ -336,7 +336,7 @@ A developer fixes a 5xx in `catalog`. Here is the **exact** sequence:
  IMAGE IS NEVER REBUILT. 15.04 shows that.
 ```
 
-### 3. What the loop *prevents* — three real-world anti-patterns
+### 3. What the loop *prevents*: three real-world anti-patterns
 
 This is a tour by negation. Each "what could go wrong" is what GitOps was
 built to make structurally impossible.
@@ -433,7 +433,7 @@ enforcing "rollback is a commit, not a kubectl undo".
 
 - **The loop is the same for hotfixes, rollbacks, and breakglass; only
   the *dials* change.** 15.07, 15.09 and 15.10
-  do not introduce new stages — they tune the existing ones: a hotfix
+  do not introduce new stages; they tune the existing ones: a hotfix
   has fewer reviewers and may skip the canary (manual approval gate set
   to "skip" with an audit log); a rollback is `git revert` triggering
   stages 5–8 again; breakglass is a documented *exception* in stage 4
@@ -539,7 +539,7 @@ Checklist:
 1. **Why does the chapter insist on "CI → Git → cluster" as the trust direction, and what's the canonical way teams accidentally break it?**
    <details><summary>Show answer</summary>
 
-   The trust direction makes the cluster state recoverable, auditable, and incident-resistant: the GitOps repo is the source of truth, every change is a commit, Argo CD reconciles into the cluster. The canonical break is "let's just `kubectl apply` to mitigate" — the cluster state drifts from Git, Argo CD reconciles it back, the on-call person fights the reconciler, drift persists invisibly. The discipline: a change to prod is a commit, even in an incident. The breakglass chapter (15.09) shows the disciplined exception — the bypass is followed by a commit reverse-engineering the bypassed state back into Git.
+   The trust direction makes the cluster state recoverable, auditable, and incident-resistant: the GitOps repo is the source of truth, every change is a commit, Argo CD reconciles into the cluster. The canonical break is "let's just `kubectl apply` to mitigate": the cluster state drifts from Git, Argo CD reconciles it back, the on-call person fights the reconciler, drift persists invisibly. The discipline: a change to prod is a commit, even in an incident. The breakglass chapter (15.09) shows the disciplined exception: the bypass is followed by a commit reverse-engineering the bypassed state back into Git.
 
    </details>
 
@@ -557,29 +557,29 @@ Checklist:
 
    </details>
 
-4. **Hands-on extension — open a "broken" PR (intentionally fails CI tests) and watch which stages of the loop fire and which don't.**
+4. **Hands-on extension: open a "broken" PR (intentionally fails CI tests) and watch which stages of the loop fire and which don't.**
    <details><summary>What you should see</summary>
 
-   Stages 1-2 fire (commit + PR open). Stage 3 (CI) fails at the test step; the PR shows a red X, branch protection blocks merge, stage 4 cannot complete. The loop terminates at stage 3 — nothing reaches the GitOps repo, nothing reaches the cluster, no canary, no SLO gate. The lesson: branch protection plus required-checks is what makes the loop a directed graph instead of a polite suggestion. Without it, a developer could bypass tests and reach stage 5 with broken code. The chapter's "required checks" discipline is what makes the trust direction load-bearing.
+   Stages 1-2 fire (commit + PR open). Stage 3 (CI) fails at the test step; the PR shows a red X, branch protection blocks merge, stage 4 cannot complete. The loop terminates at stage 3. Nothing reaches the GitOps repo, nothing reaches the cluster, no canary, no SLO gate. The lesson: branch protection plus required-checks is what makes the loop a directed graph instead of a polite suggestion. Without it, a developer could bypass tests and reach stage 5 with broken code. The chapter's "required checks" discipline is what makes the trust direction load-bearing.
 
    </details>
 
 ## Further reading
 
-- **Humble & Farley, _Continuous Delivery_** — the foundational text for
+- **Humble & Farley, _Continuous Delivery_**: the foundational text for
   the deploy-pipeline-as-discipline framing; the eight stages here are a
   modern, GitOps-and-canary specialisation of its ideas. The chapters on
   build pipelines, deployment pipelines, and managing infrastructure are
   the source material for the loop.
-- **Rosso et al., _Production Kubernetes_, ch.15 — Operating Kubernetes**
+- **Rosso et al., _Production Kubernetes_, ch.15: Operating Kubernetes**
   (the day-2 operational framing; Part 15 is *this* chapter at book
   length, with the loop as its skeleton).
 - **Beyer et al., _Site Reliability Engineering_ (Google)**, especially
   the chapters on release engineering and canary analysis; the SLO-gate
   stage's intellectual provenance.
-- Official / project docs: GitOps principles —
-  <https://opengitops.dev/>; Argo CD docs —
-  <https://argo-cd.readthedocs.io/en/stable/>; Argo Rollouts canary —
+- Official / project docs: GitOps principles:
+  <https://opengitops.dev/>; Argo CD docs:
+  <https://argo-cd.readthedocs.io/en/stable/>; Argo Rollouts canary:
   <https://argoproj.github.io/argo-rollouts/features/canary/>; Sigstore
   cosign: <https://docs.sigstore.dev/cosign/overview/>; GitHub protected
   branches: <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches>;

@@ -1,12 +1,12 @@
-# 01 — Pods
+# 01: Pods
 
 > The Pod is Kubernetes' atom of scheduling and the unit of co-location: one or
 > more containers that share a network, IPC, and UTS namespace plus volumes,
 > always on one node. Phases, conditions, multi-container patterns, init and
-> ephemeral containers — and why you almost never create a bare Pod yourself.
+> ephemeral containers, and why you almost never create a bare Pod yourself.
 
 **Estimated time:** ~25 min read · ~45 min hands-on
-**Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md) — the spec/status object model · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md) — a kind cluster to apply to
+**Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the spec/status object model · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster to apply to
 **You'll know after this:** • articulate why the Pod (not the container) is the unit of scheduling · • read a PodSpec and identify shared namespaces and volumes · • interpret Pod phases (Pending/Running/Succeeded/Failed/Unknown) and conditions · • choose between init, sidecar, and ephemeral containers for a real scenario · • explain why you almost never create a bare Pod in production · • write the security baseline into a Pod and name the threat each field answers
 
 <!-- tags: core-objects, pods, multi-container, init-containers, ephemeral-containers, security, pod-security -->
@@ -27,8 +27,8 @@ accepts traffic. Scheduling those independently (two containers that *might*
 land on different machines, *might* start in any order, *can't* see each other's
 filesystem or `localhost`) breaks them. Kubernetes' answer is the **Pod**: a
 group of containers guaranteed to be co-scheduled on one node, sharing selected
-Linux namespaces and storage, with a single lifecycle. The Pod — not the
-container — is therefore the smallest thing Kubernetes schedules, addresses
+Linux namespaces and storage, with a single lifecycle. The Pod, not the
+container, is therefore the smallest thing Kubernetes schedules, addresses
 (one IP), and reports status for. Every higher workload (Deployment,
 StatefulSet, Job…) ultimately produces Pods; understanding the Pod is
 understanding all of them.
@@ -38,11 +38,11 @@ understanding all of them.
 A Pod is a **shared execution context**, modeled on a single (virtual) host:
 the containers in it behave like processes on one machine. They share:
 
-- **Network namespace** — one IP, one port space. Containers reach each other
+- **Network namespace**: one IP, one port space. Containers reach each other
   over `localhost`; two containers cannot both bind `:8080`.
-- **IPC namespace** — they can use SysV IPC / POSIX shared memory between them.
-- **UTS namespace** — they share a hostname.
-- **Volumes** — any volume the Pod declares can be mounted into multiple
+- **IPC namespace**: they can use SysV IPC / POSIX shared memory between them.
+- **UTS namespace**: they share a hostname.
+- **Volumes**: any volume the Pod declares can be mounted into multiple
   containers, the basis of "sidecar writes a file, app reads it".
 
 They do **not** share a PID namespace by default (each container sees only its
@@ -50,7 +50,7 @@ own processes unless `shareProcessNamespace: true`) and do **not** share mount
 namespaces (each has its own root filesystem; only declared volumes are shared).
 The Pod itself is "the box": Kubernetes schedules, networks, and reports on the
 box; the containers are processes inside it. A Pod is normally **ephemeral and
-cattle, not a pet** — it is never moved; if its node dies it is gone and a
+cattle, not a pet**. It is never moved; if its node dies it is gone and a
 controller must create a *new* one. That single fact is why bare Pods are a
 teaching device, not a deployment unit.
 
@@ -348,10 +348,10 @@ We continue the manifest from
 ([`raw-manifests/01-catalog-pod.yaml`](../examples/bookstore/raw-manifests/01-catalog-pod.yaml)),
 now carrying the baseline, and grow it by **one idea**: add a **logging
 sidecar**. The catalog app already
-logs structured JSON to stdout (correct 12-factor behavior — `kubectl logs`
+logs structured JSON to stdout (correct 12-factor behavior: `kubectl logs`
 reads that directly), so we leave the app container *unmodified* and add a
 second, long-lived container that *owns the shared log directory and would ship
-it* — the canonical "co-located helper sharing a volume with the app" pattern.
+it*: the canonical "co-located helper sharing a volume with the app" pattern.
 Keeping the app container untouched also keeps the Pod runnable as-is (the
 Bookstore image is distroless and has no shell).
 
@@ -550,7 +550,7 @@ spec:
 
 > Why the sidecar only heartbeats here: a real log shipper (Fluent Bit, Vector)
 > would `tail -F /var/log/app/*.log` and forward it. We keep the app container
-> **unmodified** (distroless, no shell — it logs to stdout, which is correct)
+> **unmodified** (distroless, no shell; it logs to stdout, which is correct)
 > so the **shape** is what you learn: a long-lived helper container in the same
 > Pod, sharing a volume, with native-sidecar start/stop ordering. Swapping the
 > busybox loop for `fluent-bit` reading `/var/log/app` is the only change to
@@ -877,7 +877,7 @@ real defects:
 The fix, on by default since Kubernetes 1.29 and **GA since 1.33** (target
 here is **v1.37**, where the `SidecarContainers` feature gate is removed
 because the feature can no longer be turned off): declare the sidecar as an
-**init container with `restartPolicy: Always`** — a *native sidecar*. The
+**init container with `restartPolicy: Always`**: a *native sidecar*. The
 kubelet then gives it sidecar lifecycle semantics:
 
 - It **starts and becomes ready before** the regular `containers[]` start.
@@ -917,7 +917,7 @@ that waits for Postgres is a common companion).
   That is *mechanically* how containers in a Pod get one IP and a shared
   `localhost`: they are all attached to the pause container's network
   namespace. The pause container also reaps zombies if PID sharing is on. It is
-  why a Pod survives an app-container restart with the **same IP** — the
+  why a Pod survives an app-container restart with the **same IP**: the
   sandbox (and its IP) outlives individual container restarts.
 - **Pod IP comes from the CNI plugin, once, for the sandbox.** The kubelet asks
   the CNI plugin to wire the sandbox's netns and assign an IP; all containers
@@ -927,7 +927,7 @@ that waits for Postgres is a common companion).
   e.g. `CrashLoopBackOff`, `OOMKilled`) and computes `PodScheduled`,
   `Initialized`, `ContainersReady`, `Ready`. `Ready` (gated by readiness
   probes, [ch.02](02-health-and-lifecycle.md)) is what the EndpointSlice
-  controller uses to decide if a Pod receives Service traffic — the link
+  controller uses to decide if a Pod receives Service traffic: the link
   between Pod internals and the rest of the system.
 - **`restartPolicy` is Pod-wide** (`Always` default | `OnFailure` | `Never`)
   and applies to app containers. It is the field a Job flips to `OnFailure`/
@@ -936,7 +936,7 @@ that waits for Postgres is a common companion).
 - **Restarts are exponential-backoff, in place.** A crashed container is
   restarted by the kubelet *on the same node, in the same Pod, same IP*, with
   backoff capped at 5 minutes (`CrashLoopBackOff`). Rescheduling to another node
-  is **not** a Pod feature — that requires a controller making a *new* Pod.
+  is **not** a Pod feature; that requires a controller making a *new* Pod.
 
 ## Production notes
 
@@ -948,13 +948,13 @@ that waits for Postgres is a common companion).
 
 > **In production:** keep Pods **single-responsibility**. A second container is
 > justified only by shared fate+locality (logging/proxy/adapter). Do not stuff
-> an app and its database into one Pod to "keep them together" — they have
+> an app and its database into one Pod to "keep them together"; they have
 > different scaling, lifecycle, and failure domains. Co-location is a coupling,
 > not a convenience.
 
 > **In production:** adopt **native sidecars** (`initContainers` +
 > `restartPolicy: Always`) on clusters ≥1.29 for log shippers, service-mesh
-> proxies, and config reloaders — it fixes the start/stop ordering and the
+> proxies, and config reloaders: it fixes the start/stop ordering and the
 > "sidecar keeps a Job alive forever" bug that plagued the legacy pattern. EKS/
 > GKE/AKS all support it on supported (1.29+) control planes; verify the node
 > kubelet version, not just the control plane.
@@ -969,7 +969,7 @@ that waits for Postgres is a common companion).
 > grant it as carefully as `pods/exec`.
 
 > **In production:** distroless/static images (like the Bookstore services)
-> have **no shell** — `kubectl exec … -- sh` fails. Standardize on
+> have **no shell**: `kubectl exec … -- sh` fails. Standardize on
 > `kubectl debug --profile=restricted --image=<digest-pinned toolbox> …`
 > with a debug toolbox image; bake this into the
 > troubleshooting runbook ([Part 08 ch.03](../08-day-2-operations/03-troubleshooting-playbook.md)).
@@ -1060,10 +1060,10 @@ Checklist:
 
 > Try each before opening the answer drawer. The act of trying is the exercise; the answer is the check.
 
-1. **Why is the Pod — not the container — the unit Kubernetes schedules and addresses? Give one concrete pattern that doesn't work if every container were independently scheduled.**
+1. **Why is the Pod, not the container, the unit Kubernetes schedules and addresses? Give one concrete pattern that doesn't work if every container were independently scheduled.**
    <details><summary>Show answer</summary>
 
-   Pods are the unit because two containers often need shared fate, locality, network namespace, and a volume — independent scheduling could land them on different nodes, start in arbitrary order, or fail to share `localhost`. A log sidecar that tails the app's `/var/log/app/*.log` via a shared `emptyDir` only works if both containers are co-scheduled on one node and share the volume mount — exactly what a Pod guarantees (see §Mental model and §Multi-container patterns).
+   Pods are the unit because two containers often need shared fate, locality, network namespace, and a volume: independent scheduling could land them on different nodes, start in arbitrary order, or fail to share `localhost`. A log sidecar that tails the app's `/var/log/app/*.log` via a shared `emptyDir` only works if both containers are co-scheduled on one node and share the volume mount, exactly what a Pod guarantees (see §Mental model and §Multi-container patterns).
 
    </details>
 
@@ -1077,7 +1077,7 @@ Checklist:
 3. **You see a `catalog` Pod in `CrashLoopBackOff` and `kubectl get pod` shows the same IP across restarts. Why doesn't the IP change, and how does this connect to the pause container?**
    <details><summary>Show answer</summary>
 
-   The pause container holds the Pod's network namespace and the CNI plugin runs only once per Pod, at sandbox creation. App containers join the sandbox's namespaces, so when an app container crashes and is restarted in place, the sandbox (and its IP) persists. The IP only changes when the *Pod itself* is recreated (different Pod, fresh sandbox) — see §How it works under the hood.
+   The pause container holds the Pod's network namespace and the CNI plugin runs only once per Pod, at sandbox creation. App containers join the sandbox's namespaces, so when an app container crashes and is restarted in place, the sandbox (and its IP) persists. The IP only changes when the *Pod itself* is recreated (different Pod, fresh sandbox). See §How it works under the hood.
 
    </details>
 
@@ -1111,10 +1111,10 @@ Checklist:
 
 ## Further reading
 
-- **Lukša, _Kubernetes in Action_ 2e, ch.5 — "Running workloads in Pods"** —
+- **Lukša, _Kubernetes in Action_ 2e, ch.5, "Running workloads in Pods"**:
   the Pod object, multi-container Pods, init containers, lifecycle and the
   shared-namespace model.
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e** — *Init Container* (ch.15),
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e**: *Init Container* (ch.15),
   *Sidecar* (ch.16), *Adapter* (ch.17), *Ambassador* (ch.18): when and why each
   multi-container shape is the right tool.
 - Official: <https://kubernetes.io/docs/concepts/workloads/pods/> and the

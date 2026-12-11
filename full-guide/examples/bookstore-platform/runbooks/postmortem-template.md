@@ -1,4 +1,4 @@
-# Postmortem — \<INCIDENT-TITLE\>
+# Postmortem: \<INCIDENT-TITLE\>
 
 > Blameless. Action-item-driven. Published widely. **The goal is that
 > the same mistake does not happen twice.**

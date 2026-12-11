@@ -1,14 +1,14 @@
-# Runbook — BookstoreTenantBudgetBreach (P2)
+# Runbook: BookstoreTenantBudgetBreach (P2)
 
 Alert fired because a tenant's month-to-date (MTD) cost crossed 100%
 of its declared monthly budget. This is a FinOps event, not a service
-outage — but it is a **contract event**: someone owes money or the
+outage, but it is a **contract event**: someone owes money or the
 tenant is misusing the platform. Execute in order.
 
 ## Alert
 
 - **Name:** `BookstoreTenantBudgetBreach`
-- **Severity:** `page` (P2 — wakes on-call but is not customer-facing)
+- **Severity:** `page` (P2: wakes on-call but is not customer-facing)
 - **Source:** `examples/bookstore-platform/cost/budget-alerts.yaml`
 - **Query (PromQL):**
   ```promql
@@ -22,7 +22,7 @@ tenant is misusing the platform. Execute in order.
 - **Related early-warning alerts:** `BookstoreTenantBudgetWarn` (80%)
   + `BookstoreTenantBudgetForecastBreach` (projected 120% by EoM).
 
-## Step 1 — Check (< 60s)
+## Step 1: Check (< 60s)
 
 ```sh
 # Re-query the metric directly.
@@ -44,7 +44,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 - Ratio > 1.0 + budget value wrong (bad PR) → revert; the alert
   clears on next eval. Postmortem the bad PR.
 
-## Step 2 — Diagnose (ordered)
+## Step 2: Diagnose (ordered)
 
 ### 2a. Which workload-class drove the spend?
 
@@ -63,7 +63,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 
 ### 2b. Has spend trended up or jumped?
 
-Open the cost dashboard's "Cost per tenant — last 30 days" panel:
+Open the cost dashboard's "Cost per tenant – last 30 days" panel:
 - **Linear ramp** → organic growth; budget needs review.
 - **Step jump** → a new workload landed; identify it.
 - **Sustained spike** → a runaway job (training loop, recursive
@@ -91,7 +91,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
   | grep -v 'bookstore-platform.example.com/class'
 ```
 
-## Step 3 — Mitigate (in order, least to most aggressive)
+## Step 3: Mitigate (in order, least to most aggressive)
 
 ### 3a. Notify the tenant admin
 
@@ -121,7 +121,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 #   - allows deletes always
 ```
 
-**Existing workloads keep running** — this is showback, not a hard
+**Existing workloads keep running**: this is showback, not a hard
 kill. Hard-kill is a contract decision, not a default.
 
 ### 3c. Bill the tenant (chargeback) or upgrade their tier
@@ -148,7 +148,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 # Negative -> mitigation working; positive -> tenant has not scaled down.
 ```
 
-## Step 4 — Communicate
+## Step 4: Communicate
 
 - **P2 (default):** `#bookstore-platform-finops` within 4 hours;
   DM tenant admin within 1 hour.
@@ -156,11 +156,11 @@ kubectl --context kind-bookstore-platform-${REGION} \
   scale down): page FinOps lead + platform lead; freeze stays;
   no status-page update (internal billing event).
 
-## Step 5 — Postmortem
+## Step 5: Postmortem
 
 - Template: `examples/bookstore-platform/runbooks/postmortem-template.md`.
 - Due within **5 business days** for a P2 budget breach (no SLO
-  burning — planning postmortem, not fire postmortem).
+  burning: planning postmortem, not fire postmortem).
 - Action items required:
   - **Forecast:** did `BookstoreTenantBudgetForecastBreach` fire earlier? If not, why?
   - **Budget:** right-sized for tenant tier?
@@ -181,11 +181,11 @@ kubectl --context kind-bookstore-platform-${REGION} \
 
 ## Related runbooks
 
-- [`runbook-api-latency-p99.md`](runbook-api-latency-p99.md) — when
+- [`runbook-api-latency-p99.md`](runbook-api-latency-p99.md): when
   scale-down fixes the breach but spikes latency.
-- [`runbook-database-replication-lag.md`](runbook-database-replication-lag.md) —
+- [`runbook-database-replication-lag.md`](runbook-database-replication-lag.md):
   CNPG cluster size is often a top cost driver.
-- [`postmortem-template.md`](postmortem-template.md) — the planning
+- [`postmortem-template.md`](postmortem-template.md): the planning
   postmortem template for P2 budget events.
 
 ## When this runbook last worked

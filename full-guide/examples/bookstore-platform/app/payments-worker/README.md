@@ -1,4 +1,4 @@
-# `app/payments-worker/` — Bookstore Platform payments-worker (stub)
+# `app/payments-worker/`: Bookstore Platform payments-worker (stub)
 
 ## What this is
 
@@ -26,7 +26,7 @@ examples, and the transactional outbox pattern discussion in ch.13.05.
 
 This stub exists so those cross-chapter references resolve to real,
 buildable Go code and a valid Kubernetes Deployment manifest rather than
-placeholders. No `service.yaml` is needed — this worker has no
+placeholders. No `service.yaml` is needed; this worker has no
 inbound traffic.
 
 ## What production would add
@@ -67,9 +67,9 @@ make image
 
 ## Cross-references
 
-- Parts 13/14/15 — chapters that reference this worker in Kafka consumer
+- Parts 13/14/15: chapters that reference this worker in Kafka consumer
   group examples, transactional outbox pattern, and payment flow diagrams.
-- `../payments-gateway/` — the gateway this worker calls after
+- `../payments-gateway/`: the gateway this worker calls after
   dequeuing an order event.
-- `../orders/` — the service that emits `order.created` events consumed
+- `../orders/`: the service that emits `order.created` events consumed
   by this worker.

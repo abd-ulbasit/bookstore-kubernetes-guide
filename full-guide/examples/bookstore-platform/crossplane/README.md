@@ -1,4 +1,4 @@
-# `crossplane/` — tenant onboarding as a Composition
+# `crossplane/`: tenant onboarding as a Composition
 
 Three files that together turn "onboard a tenant" into a single
 `kubectl apply`. Walk-through in

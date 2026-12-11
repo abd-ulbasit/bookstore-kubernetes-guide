@@ -1,16 +1,16 @@
-# 04 — Service mesh
+# 04: Service mesh
 
 > The infrastructure layer that gives **every** service-to-service call
-> mTLS-by-default cryptographic identity (SPIFFE/SPIRE — the workload-identity
+> mTLS-by-default cryptographic identity (SPIFFE/SPIRE, the workload-identity
 > gap [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) left open), L7
 > traffic management (canary/mirror/retry/timeout/outlier-detection/circuit-
 > breaking), and golden-signal observability **without changing application
-> code** — the three data-plane models (**sidecar** vs **Istio ambient**
+> code**: the three data-plane models (**sidecar** vs **Istio ambient**
 > ztunnel+waypoint vs **Linkerd** micro-proxy), the control plane, how mesh
 > **east-west** routing differs from and complements **Gateway API**
 > north-south ([Part 02 ch.05](../02-networking/05-gateway-api.md), GAMMA), the
 > cost/complexity/**when-NOT**, and the **sidecar-injection-vs-PSA-restricted
-> footgun** — applied by meshing the Bookstore with **Istio ambient**, turning
+> footgun**: applied by meshing the Bookstore with **Istio ambient**, turning
 > on strict mTLS for `bookstore`, and running a mesh-layer `catalog` canary
 > (contrasted with the Part 07 ch.05 Argo Rollouts replica-ratio canary).
 
@@ -18,7 +18,7 @@
 **Lab tier:** A (kind), on Kubernetes 1.37. Run it only against a cluster you
 own. The Istio install is not run in the captured lab; the setup note in the
 hands-on says which steps are cited instead of captured.
-**Prerequisites:** [Part 02 ch.06](../02-networking/06-network-policies.md) — L3/L4 segmentation the mesh complements at L7 · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) — workload-identity gap mTLS fills · [Part 02 ch.05](../02-networking/05-gateway-api.md) — Gateway API the mesh interoperates with
+**Prerequisites:** [Part 02 ch.06](../02-networking/06-network-policies.md): L3/L4 segmentation the mesh complements at L7 · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): workload-identity gap mTLS fills · [Part 02 ch.05](../02-networking/05-gateway-api.md): Gateway API the mesh interoperates with
 **You'll know after this:** • compare sidecar / Istio ambient / Linkerd data-plane models · • turn on strict mTLS for a namespace and verify the cryptographic identity · • run a mesh-layer canary and contrast it with an Argo Rollouts replica-ratio canary · • avoid the sidecar-injection-vs-PSA-restricted footgun · • justify when NOT to adopt a mesh
 
 <!-- tags: networking, security, istio, platform-engineering -->
@@ -35,7 +35,7 @@ it does not cryptographically prove the *workload identity* of the caller, and
 nothing encrypts catalog→postgres on the wire.** A compromised Pod that
 acquires the right label, or anyone who can sniff the pod network inside an
 allowed edge, defeats L3/L4 alone. [Part 02 ch.06](../02-networking/06-network-policies.md)'s
-own Production note said it: *"NetworkPolicy is L3/L4 only — identity-aware/L7
+own Production note said it: *"NetworkPolicy is L3/L4 only; identity-aware/L7
 authz needs a mesh."* This chapter is that mesh.
 
 A **service mesh** is an infrastructure layer that intercepts every
@@ -44,24 +44,24 @@ adds three things the app would otherwise each have to build itself, badly,
 and inconsistently:
 
 1. **Identity + encryption by default.** Every workload gets a cryptographic
-   identity (a **SPIFFE** SVID — `spiffe://<TRUST-DOMAIN>/ns/bookstore/sa/<SA>`)
+   identity (a **SPIFFE** SVID: `spiffe://<TRUST-DOMAIN>/ns/bookstore/sa/<SA>`)
    and every call is **mutual TLS**, issued and rotated automatically. This is
    the **SPIFFE/SPIRE workload-identity** model [Part 05 ch.01](../05-security/01-authn-authz-rbac.md)
    pointed at: identity that is *proven*, not *asserted by a label*.
 2. **L7 traffic management.** Weighted canaries, request mirroring, retries,
-   timeouts, outlier detection (passive health), circuit breaking — as data,
+   timeouts, outlier detection (passive health), circuit breaking, as data,
    not as code in every service. This is the *traffic primitive* that
    [Part 07 ch.05](../07-delivery/05-progressive-delivery.md)'s progressive
    delivery actuates.
 3. **Golden-signal observability for free.** Because the proxy is on the path
    of every request, it emits consistent rate/error/latency metrics and
-   distributed-trace spans for traffic the app never instrumented — the
+   distributed-trace spans for traffic the app never instrumented: the
    data-plane half of [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)/[ch.03](../06-production-readiness/03-tracing.md).
 
-The honest counterweight — and this chapter teaches it as hard as the
+The honest counterweight, and this chapter teaches it as hard as the
 benefits: **a mesh is not free.** It adds a control plane, a data plane on the
 hot path of every call (latency + a new failure domain), operational surface,
-and — in the PSA-`restricted` `bookstore` namespace — a **specific, common
+and, in the PSA-`restricted` `bookstore` namespace, a **specific, common
 outage**: sidecar injection that produces a non-restricted-compliant Pod which
 PSA then rejects. Many systems do not need a mesh; NetworkPolicy + Gateway API
 + app-level retries cover a lot. You adopt a mesh when **mTLS-everywhere,
@@ -80,7 +80,7 @@ workloads.**
 - **Data plane vs control plane.** The **data plane** is the set of proxies
   that actually carry traffic (a per-Pod sidecar, a per-node ztunnel, or a
   micro-proxy). The **control plane** (istiod / Linkerd's controller) issues
-  certificates, distributes config (routes, policies), and watches the API —
+  certificates, distributes config (routes, policies), and watches the API; 
   it is *not* on the request path. Mesh config is declarative CRDs; the
   control plane translates them into proxy config.
 - **Three data-plane models, one job.**
@@ -92,17 +92,17 @@ workloads.**
   - **Istio ambient** (sidecar-less, GA): a per-**node** **ztunnel**
     DaemonSet does L4 + mTLS for all Pods on that node; an optional
     per-namespace/service **waypoint** Envoy does L7. **No container is
-    injected into app Pods** — the data path lives *outside* the workload, so
+    injected into app Pods**: the data path lives *outside* the workload, so
     a restricted namespace's Pods are unchanged. Lower overhead; L7 only where
     you deploy a waypoint.
   - **Linkerd**: a purpose-built **micro-proxy** (Rust `linkerd2-proxy`)
-    injected as a sidecar — far smaller/faster than Envoy, deliberately fewer
+    injected as a sidecar, far smaller/faster than Envoy, deliberately fewer
     knobs. Same sidecar PSA consideration as Istio sidecar, but a tiny,
     security-focused proxy.
 - **mTLS + SPIFFE identity.** The mesh runs its own CA. Each workload's
   ServiceAccount maps to a **SPIFFE ID**; the control plane issues a
   short-lived X.509 **SVID** for it and rotates it. A connection is
-  mutually authenticated **by identity**, not by IP or label — the missing
+  mutually authenticated **by identity**, not by IP or label: the missing
   half of [Part 05 ch.01](../05-security/01-authn-authz-rbac.md). `STRICT`
   mTLS makes plaintext to a meshed workload simply refused.
 - **East-west, not north-south.** [Part 02 ch.05](../02-networking/05-gateway-api.md)'s
@@ -143,7 +143,7 @@ so the mesh's identity and the RBAC on Pod creation must be read together.
 
 ## Diagrams
 
-### Diagram A — data path + control plane + mTLS (Istio ambient, the Bookstore's choice) (Mermaid)
+### Diagram A: data path + control plane + mTLS (Istio ambient, the Bookstore's choice) (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -181,7 +181,7 @@ flowchart TB
     zta -.-> note
 ```
 
-### Diagram B — sidecar vs ambient vs Linkerd, and mesh vs Gateway API (ASCII)
+### Diagram B: sidecar vs ambient vs Linkerd, and mesh vs Gateway API (ASCII)
 
 ```
  DATA-PLANE MODEL — pick the lowest overhead that meets the requirement ─────
@@ -218,7 +218,7 @@ flowchart TB
 chapter adds the **new** [`examples/bookstore/mesh/`](../examples/bookstore/mesh/)
 tree and meshes the running Bookstore. It does **not** modify any canonical
 manifest, Helm chart, Kustomize overlay, or other `examples/bookstore/**`
-file — the namespace enrollment is a `kubectl label` *patch* on the existing
+file: the namespace enrollment is a `kubectl label` *patch* on the existing
 `00-namespace.yaml`, never a redefinition (same additive discipline as the
 Gateway-vs-Ingress and operator precedents).
 
@@ -239,7 +239,7 @@ canary** on `catalog`, contrasted with the Part 07 ch.05 replica-ratio canary;
 > the canary split. Those steps are marked **cited, not captured**, and their
 > behaviour is taken from Istio's documentation.
 
-### 0. Prerequisites — the running Bookstore (self-bootstrapping)
+### 0. Prerequisites: the running Bookstore (self-bootstrapping)
 
 Identical self-bootstrap to the prior chapters (the four `bookstore/*:dev`
 images `kind load`ed; Istio installs into its **own** `istio-system`, never
@@ -269,22 +269,22 @@ kubectl wait --for=condition=complete job/db-migrate -n bookstore --timeout=120s
 kubectl rollout status deployment/catalog -n bookstore
 ```
 
-### 1. Install Istio ambient (pinned Helm) — and why ambient
+### 1. Install Istio ambient (pinned Helm), and why ambient
 
 **Why Istio ambient over sidecar Istio or Linkerd for *this* app:** the
 `bookstore` namespace is `pod-security.kubernetes.io/enforce: restricted`
 ([Part 05 ch.02](../05-security/02-pod-security.md)). Sidecar meshes mutate
-every Pod to add a proxy container — which **must** then be
+every Pod to add a proxy container, which **must** then be
 restricted-compliant or PSA rejects the Pod (the footgun, step 4). **Ambient
 injects nothing into app Pods**: a per-node `ztunnel` DaemonSet and an
 optional per-service `waypoint` carry the data path *outside* the workload, in
-`istio-system`/their own namespace — so enrolling a restricted namespace
+`istio-system`/their own namespace; so enrolling a restricted namespace
 leaves every Bookstore Pod byte-for-byte unchanged and PSA-clean. That is the
 decisive reason here. (Linkerd is an excellent, smaller sidecar mesh; it has
-the same restricted-namespace sidecar consideration as Istio sidecar — covered
+the same restricted-namespace sidecar consideration as Istio sidecar, covered
 in step 4. The decision is Diagram B.)
 
-Install via the **pinned Helm charts** — per this guide's rule, **never**
+Install via the **pinned Helm charts**: per this guide's rule, **never**
 `kubectl apply -f .../releases/latest/download/<PINNED-FILE>.yaml` (it 404s
 when a new release ships; same precedent as the Kyverno/KEDA/Argo CD/cert-
 manager installs):
@@ -353,7 +353,7 @@ namespace `bookstore`.
 Enroll the namespace into the ambient data plane. This is a **label patch on
 the existing canonical namespace**, *not* a re-apply of a Namespace object
 ([`mesh/00-ambient-enroll.yaml`](../examples/bookstore/mesh/00-ambient-enroll.yaml)
-documents exactly why `kubectl apply -f` it would be wrong — it would strip
+documents exactly why `kubectl apply -f` it would be wrong: it would strip
 the canonical PSA/quota labels):
 
 ```sh
@@ -397,12 +397,12 @@ can observe the pod network reads the traffic on an allowed edge. With
 `STRICT`, a Pod outside the mesh cannot send that traffic in plaintext, and
 step 3b checks the caller's identity, not its label.
 
-### 3. A mesh-layer canary on `catalog` — contrast the Part 07 ch.05 canary
+### 3. A mesh-layer canary on `catalog`: contrast the Part 07 ch.05 canary
 
 The Bookstore already learned a canary in [Part 07 ch.05](../07-delivery/05-progressive-delivery.md):
 **Argo Rollouts shifts the *replica ratio*** (a second ReplicaSet, N% of
 *Pods*). A **mesh canary shifts the *request ratio*** between two stable
-Services regardless of replica counts — 10% means 10% of *requests*, not "1
+Services regardless of replica counts: 10% means 10% of *requests*, not "1
 Pod in 10". Deploy the **additive** v2 `catalog` Deployment + `catalog-canary`
 Service ([`mesh/05-catalog-v2-deploy.yaml`](../examples/bookstore/mesh/05-catalog-v2-deploy.yaml)),
 and the canonical `10-catalog-deploy.yaml`/`40-services.yaml` are untouched. Its
@@ -449,7 +449,7 @@ alert).
 
 Use the Istio-native form
 ([`mesh/21-catalog-canary-virtualservice.yaml`](../examples/bookstore/mesh/21-catalog-canary-virtualservice.yaml))
-**instead of** `20-` (apply one, not both — same "alternative, not addition"
+**instead of** `20-` (apply one, not both; same "alternative, not addition"
 rule as `50-ingress`/`51-gateway`) when you also want mesh-native **retries,
 timeouts, and outlier detection / circuit breaking** in one place; that file's
 `DestinationRule` carries exactly those L7 resilience knobs.
@@ -540,7 +540,7 @@ admitted. Test both on your cluster; the lab did not.
 
 This is the single most important operational point in the chapter, and the
 reason the Bookstore uses ambient. [`mesh/10-sidecar-mode-podtemplate.yaml`](../examples/bookstore/mesh/10-sidecar-mode-podtemplate.yaml)
-is a teaching artifact — a Pod showing the restricted-compliant shape an
+is a teaching artifact: a Pod showing the restricted-compliant shape an
 **injected** istio-proxy sidecar *must* have:
 
 The mesh file [`mesh/10-sidecar-mode-podtemplate.yaml`](../examples/bookstore/mesh/10-sidecar-mode-podtemplate.yaml)
@@ -719,7 +719,7 @@ kind delete cluster --name bookstore
   CNI redirects the node's Pod traffic to the per-node **ztunnel** (L4 + mTLS
   over the HBONE tunnel protocol), and a **waypoint** Envoy is inserted only
   where L7 is needed. **Linkerd** injects its Rust micro-proxy as a sidecar.
-  In every model the application socket is unchanged — the proxy terminates
+  In every model the application socket is unchanged: the proxy terminates
   and re-originates the connection. `istiod`/the Linkerd controller only
   *configures* proxies and *issues certs*; it is off the request path, so a
   control-plane outage degrades config changes, not in-flight traffic
@@ -735,30 +735,30 @@ kind delete cluster --name bookstore
   certificate chained to the mesh CA, not
   asserted by a Pod label a compromised neighbour could also carry. Authorization
   policies (Istio `AuthorizationPolicy`) then allow/deny **by SPIFFE identity**
-  at L7 — identity-aware authz NetworkPolicy's L3/L4 model cannot express.
+  at L7: identity-aware authz NetworkPolicy's L3/L4 model cannot express.
 - **L7 traffic management is proxy config compiled from CRDs.** A weighted
   route, a timeout, `retryOn: 5xx`, outlier detection (eject a Pod after N
-  consecutive 5xx — passive health / circuit breaking), connection-pool caps
+  consecutive 5xx: passive health / circuit breaking), connection-pool caps
   (bound concurrency = the circuit-breaker input) are declared as
   `VirtualService`/`DestinationRule` or, portably, **Gateway API GAMMA**
   HTTPRoute. The control plane translates them to Envoy/ztunnel config and
   pushes them; the proxy enforces them per request. None of it is in the
-  application — which is exactly why a mesh canary is *request-proportional*
+  application, which is exactly why a mesh canary is *request-proportional*
   and independent of replica count, unlike the Argo Rollouts replica-ratio
-  canary ([Part 07 ch.05](../07-delivery/05-progressive-delivery.md)) — and
+  canary ([Part 07 ch.05](../07-delivery/05-progressive-delivery.md)); and
   why progressive delivery *drives* these weights rather than reimplementing
   them.
 - **East-west vs north-south, unified by GAMMA.** [Part 02 ch.05](../02-networking/05-gateway-api.md)'s
   HTTPRoute with `parentRefs` → a **Gateway** is north-south (ingress).
-  **GAMMA** is the same `HTTPRoute` kind with `parentRefs` → a **Service** —
+  **GAMMA** is the same `HTTPRoute` kind with `parentRefs` → a **Service**: 
   east-west, in-mesh. Same schema, same conditions (`Accepted`/`ResolvedRefs`),
   different attachment point: the mesh implements the Service-attached route,
-  the ingress controller the Gateway-attached one. They stack — north-south
+  the ingress controller the Gateway-attached one. They stack: north-south
   TLS terminates at the edge Gateway, then every internal hop is mesh mTLS.
 - **Observability comes from the proxy being on the path.** Because every
   request traverses a proxy, the mesh emits uniform RED metrics (request
   rate, error rate, duration histograms) and propagates/generates
-  distributed-trace spans for traffic the app never instrumented — the
+  distributed-trace spans for traffic the app never instrumented: the
   data-plane complement to [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)/[ch.03](../06-production-readiness/03-tracing.md).
   (The app must still forward trace-context headers for end-to-end traces; the
   mesh gives you the hop spans and the golden signals for free.)
@@ -769,7 +769,7 @@ kind delete cluster --name bookstore
   (mutate-before-validate, [ch.01](01-admission-webhooks.md)). In a
   `restricted` namespace, an injected container lacking `runAsNonRoot` /
   non-root UID / `drop: ["ALL"]` / `seccompProfile: RuntimeDefault`, or an
-  init container needing `NET_ADMIN`, makes PSA **reject the whole Pod** — the
+  init container needing `NET_ADMIN`, makes PSA **reject the whole Pod**: the
   app never runs. Ambient sidesteps this by not injecting anything into app
   Pods. Its node agents run in a privileged `istio-system`, and its waypoint
   runs restricted once the seccomp setting from step 1 is applied. The Istio
@@ -794,14 +794,14 @@ kind delete cluster --name bookstore
 
 ## Production notes
 
-> **In production: a mesh is a commitment, not a feature toggle — adopt it
+> **In production: a mesh is a commitment, not a feature toggle; adopt it
 > only when mTLS-everywhere + identity-aware L7 + uniform telemetry are
 > requirements you'd otherwise hand-roll.** It adds a control plane to
 > operate, a data plane on every request's hot path (latency + a new failure
 > domain), and version-skew/upgrade surface. For a handful of services,
 > NetworkPolicy ([Part 02 ch.06](../02-networking/06-network-policies.md)) +
 > Gateway API + app-level retries may be enough. When you do adopt one, prefer
-> the **lowest-overhead model that meets the requirement** — ambient or
+> the **lowest-overhead model that meets the requirement**: ambient or
 > Linkerd over classic per-Pod sidecars unless you need per-workload Envoy.
 
 > **In production: run the control plane HA and treat data-plane upgrades like
@@ -809,7 +809,7 @@ kind delete cluster --name bookstore
 > ([Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md));
 > a control-plane outage blocks config/cert issuance (and eventually traffic
 > when SVIDs expire), so monitor cert age and control-plane health. Mesh
-> upgrades have **data-plane/control-plane version skew** rules — use revisioned
+> upgrades have **data-plane/control-plane version skew** rules; use revisioned
 > installs (Istio revisions / Linkerd's staged upgrade) and roll the data
 > plane behind the control plane, canarying on the app SLOs.
 
@@ -878,7 +878,7 @@ spec:
 Checklist:
 
 - [ ] Mesh adopted because **mTLS-everywhere / identity-aware L7 / uniform
-      telemetry** is a requirement — not by default; **when-NOT** considered
+      telemetry** is a requirement, not by default; **when-NOT** considered
 - [ ] **Data-plane model** chosen deliberately: ambient/Linkerd over classic
       sidecar unless per-Pod Envoy is needed; **ambient for PSA-restricted ns**
 - [ ] System components in **`istio-system`**, labelled `privileged` and
@@ -922,14 +922,14 @@ Checklist:
 3. **Compare mesh request-ratio canary against Argo Rollouts replica-ratio canary. When is each the right tool?**
    <details><summary>Show answer</summary>
 
-   Mesh canary (VirtualService traffic weights, Istio `DestinationRule` subsets) splits *requests* — you can run 5% traffic to v2 with the same Pod count as v1. It is the right tool when traffic shaping is the variable (sticky session by header, geographic routing, header-based routing). Argo Rollouts replica-ratio splits by Pod count — 19 v1 Pods + 1 v2 Pod gives ~5% traffic on a round-robin Service. Replica-ratio is the right tool when you want concrete resource-level rollback (k8s native), simpler ops without a mesh, or when you want HPA to interact cleanly with the canary. In a mesh-using shop, the two compose: Rollouts uses VirtualService analytics templates to gate progression on SLO. See [Part 07 ch.05](../07-delivery/05-progressive-delivery.md).
+   Mesh canary (VirtualService traffic weights, Istio `DestinationRule` subsets) splits *requests*; you can run 5% traffic to v2 with the same Pod count as v1. It is the right tool when traffic shaping is the variable (sticky session by header, geographic routing, header-based routing). Argo Rollouts replica-ratio splits by Pod count: 19 v1 Pods + 1 v2 Pod gives ~5% traffic on a round-robin Service. Replica-ratio is the right tool when you want concrete resource-level rollback (k8s native), simpler ops without a mesh, or when you want HPA to interact cleanly with the canary. In a mesh-using shop, the two compose: Rollouts uses VirtualService analytics templates to gate progression on SLO. See [Part 07 ch.05](../07-delivery/05-progressive-delivery.md).
 
    </details>
 
 4. **`storefront → catalog` calls are intermittently returning 503 after meshing. `kubectl get peerauthentication` shows `STRICT` mTLS. What three failure modes do you check?**
    <details><summary>Show answer</summary>
 
-   (1) Is `catalog` actually meshed? If a Pod is unmeshed (no sidecar, no ztunnel waypoint), STRICT mTLS in the destination namespace will reject plain-text traffic from it. (2) Are there pre-existing direct connections (long-lived gRPC streams) that pre-date the policy and aren't using mTLS? Cycle the Pods. (3) Is the destination's port not declared in the Service (mesh needs the Service port to route)? Run `istioctl analyze`. The most common cause is (1) — a workload Pod in a different namespace without sidecar injection enabled.
+   (1) Is `catalog` actually meshed? If a Pod is unmeshed (no sidecar, no ztunnel waypoint), STRICT mTLS in the destination namespace will reject plain-text traffic from it. (2) Are there pre-existing direct connections (long-lived gRPC streams) that pre-date the policy and aren't using mTLS? Cycle the Pods. (3) Is the destination's port not declared in the Service (mesh needs the Service port to route)? Run `istioctl analyze`. The most common cause is (1): a workload Pod in a different namespace without sidecar injection enabled.
 
    </details>
 
@@ -942,11 +942,11 @@ Checklist:
 
 ## Further reading
 
-- **Rosso et al., _Production Kubernetes_, ch.6 — "Service Routing"** (where a
+- **Rosso et al., _Production Kubernetes_, ch.6, "Service Routing"** (where a
   mesh sits relative to ingress/Service routing and the L7 traffic-management
-  concerns) **and ch.10 — "Identity"** (workload identity, the SPIFFE/SVID
-  model and cloud-IAM bridging — the backbone of the mTLS-identity section).
-- **Ibryam & Huß, _Kubernetes Patterns_ 2e — *Service Discovery* (ch.13)**
+  concerns) **and ch.10, "Identity"** (workload identity, the SPIFFE/SVID
+  model and cloud-IAM bridging: the backbone of the mTLS-identity section).
+- **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Service Discovery* (ch.13)**
   for where mesh-mediated discovery/routing fits relative to Services and
   Gateway API as a pattern.
 - Official: Istio ambient mesh

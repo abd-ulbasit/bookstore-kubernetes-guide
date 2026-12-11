@@ -1,4 +1,4 @@
-# 09 — Securing LLM serving and the model supply chain
+# 09: Securing LLM serving and the model supply chain
 
 > Serving a language model adds four things the recommender in
 > [ch.06](06-model-serving-and-inference.md) did not have: a model file that
