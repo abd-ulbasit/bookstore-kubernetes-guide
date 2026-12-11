@@ -631,6 +631,8 @@ forwards:
   since v1.33). The same post says removal in v1.40. The docs page and the
   KEP, which agree with each other, put removal at v1.43 and the default-off
   change at v1.40, and this guide follows them.
+  [02.07](07-service-data-path.md#the-ipvs-timeline-reconciled) reconciles the
+  two dates.
 - **eBPF (CNI replacement).** Cilium (or Calico eBPF) **replaces kube-proxy
   entirely**: an eBPF program does the Service load-balancing/DNAT in the
   kernel fast path: best performance and integrates with policy/observability.
@@ -638,6 +640,8 @@ forwards:
 The data path in all cases: client → dst=ClusterIP:port → kernel matches the
 kube-proxy-programmed rule → **DNAT** to `endpointIP:targetPort` → conntrack
 records the choice → reply is un-DNATed transparently. No extra hop.
+[02.07](07-service-data-path.md) reads these rules, the conntrack entries and
+a packet capture on a node.
 
 ### port vs. targetPort vs. nodePort
 
