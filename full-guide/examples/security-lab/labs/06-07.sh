@@ -882,6 +882,8 @@ wait_for() { # wait_for SECONDS cmd...: poll once a second
   echo "timeout"; return 1
 }
 have_ratio() { [ "$(val 'slo:sli_error:ratio_rate5m{sloth_slo="availability"}')" != none ]; }
+have_burn() { [ "$(val 'count(slo:current_burn_rate:ratio)')" = 2 ]; }
+burn_high() { [ "$(val 'slo:current_burn_rate:ratio{sloth_slo="availability"} > bool 14.4')" = 1 ]; }
 
 if [ "$do_argo" = 1 ]; then
   echo '## step 16: install the Argo Rollouts controller from a chart pinned by digest, in its own namespace'
@@ -913,8 +915,11 @@ CMD
   check "the Argo Rollouts controller is running" kubectl -n p06-07-argo wait --for=condition=Available deploy/p06-07-rollouts --timeout=5s
 fi
 
-echo '## step 17: wait for the first recorded error ratio, then read the burn rate of both SLOs'
+echo '## step 17: wait for the first recorded error ratio and the burn rates, then read both SLOs'
 echo "first ratio recorded after about $(wait_for 240 have_ratio) second(s)"
+echo "both burn rates recorded after about $(wait_for 240 have_burn) second(s)"
+# Let the healthy baseline run for 3 minutes before anything fails.
+for i in $(seq 1 180); do sleep 1; done
 echo
 runl <<'CMD'
 curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=slo:current_burn_rate:ratio' | jq -r '.data.result[] | [.metric.sloth_slo, .value[1]] | @tsv' | sort
@@ -989,9 +994,22 @@ YAML
 kubectl apply -f argo-netpol.yaml
 kubectl apply -f gate.yaml
 kubectl -n p06-07-slo wait --for=jsonpath='{.status.phase}'=Successful analysisrun/gate-healthy --timeout=180s
-kubectl -n p06-07-slo get analysisrun gate-healthy -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.value}{"\n"}{end}'
+kubectl -n p06-07-slo get analysisrun gate-healthy -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.phase}{" "}{.value}{"\n"}{end}'
 CMD
   check "the gate passed while the service was healthy" test "$(kubectl -n p06-07-slo get analysisrun gate-healthy -o jsonpath='{.status.phase}')" = Successful
+fi
+
+if [ "$do_argo" = 1 ]; then
+  # A gate on a series that does not exist: the query returns nothing, and the
+  # condition len(result) > 0 turns that into a failure.
+  sed -e 's/gate-healthy/gate-nodata/' -e 's/bookstore-catalog-availability/no-such-slo/' gate.yaml >gate-nodata.yaml
+  echo '## step 18b: a deliberate failure, the gate on a series that does not exist'
+  runl <<'CMD'
+kubectl apply -f gate-nodata.yaml
+kubectl -n p06-07-slo wait --for=jsonpath='{.status.phase}'=Failed analysisrun/gate-nodata --timeout=180s
+kubectl -n p06-07-slo get analysisrun gate-nodata -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.phase}{" "}{.value}{"\n"}{end}'
+CMD
+  check "the gate failed closed on no data" test "$(kubectl -n p06-07-slo get analysisrun gate-nodata -o jsonpath='{.status.phase}')" = Failed
 fi
 
 echo '## step 19: the exporter starts failing 5 percent of its requests, a burn rate of 50'
@@ -1001,6 +1019,7 @@ CMD
 t0=$(date +%s)
 fired=$(wait_for 420 sh -c 'curl -s http://127.0.0.1:19090/api/v1/alerts | jq -e ".data.alerts[] | select(.labels.alertname==\"CatalogAvailability\" and .labels.severity==\"page\" and .state==\"firing\")"')
 echo "the page alert was firing after about $(( $(date +%s) - t0 )) second(s) ($fired polls)"
+echo "the 5-minute burn rate was above 14.4 after about $(wait_for 120 burn_high) second(s)"
 echo
 runl <<'CMD'
 curl -s http://127.0.0.1:19090/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.severity, .state] | @tsv'
@@ -1013,12 +1032,13 @@ if [ "$do_argo" = 1 ]; then
   kubectl apply -f gate-burning.yaml >/dev/null 2>&1
   runl <<'CMD'
 kubectl -n p06-07-slo wait --for=jsonpath='{.status.phase}'=Failed analysisrun/gate-burning --timeout=180s
-kubectl -n p06-07-slo get analysisrun gate-burning -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.phase}{"\n"}{end}'
+kubectl -n p06-07-slo get analysisrun gate-burning -o jsonpath='{.status.phase}{"\n"}{range .status.metricResults[0].measurements[*]}{.phase}{" "}{.value}{"\n"}{end}'
 CMD
   check "the gate failed while the budget burned" test "$(kubectl -n p06-07-slo get analysisrun gate-burning -o jsonpath='{.status.phase}')" = Failed
 fi
 
-echo '## step 21: errors stop; the short window clears the page before the long window does'
+echo '## step 21: errors stop after five and a half minutes; the short window clears the page before the long window does'
+while [ $(( $(date +%s) - t0 )) -lt 330 ]; do sleep 1; done
 runl <<'CMD'
 ctl 'error_ratio=0'
 CMD
@@ -1030,7 +1050,7 @@ echo
 runl <<'CMD'
 curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate1h{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
 curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate5m{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
-curl -s http://127.0.0.1:19090/api/v1/alerts | jq '.data.alerts | length'
+curl -s http://127.0.0.1:19090/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.severity, .state] | @tsv'
 CMD
 check "the page alert cleared after the errors stopped" test "$gone" != timeout
 
