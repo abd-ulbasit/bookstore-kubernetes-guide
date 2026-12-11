@@ -10,10 +10,11 @@ FROM nginx:1.30-alpine@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c943
 # which bring their own CVE stream. Nothing else depends on either: remove them.
 RUN apk del --no-cache curl libcurl
 
-# busybox 1.37.0-r31 in the base carries CVE-2026-140044 (HIGH), fixed in
-# r32, which the nginx image had not picked up yet. Take the fixed packages
-# from Alpine. Delete this once the base image ships r32.
-RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
+# The base carries two findings whose fixes the nginx image had not picked up:
+# busybox 1.37.0-r31 (CVE-2026-140044, HIGH, fixed in r32) and zlib 1.3.2-r1
+# (CVE-2026-4738, CRITICAL, fixed in 1.4-r0). Take the fixed packages from
+# Alpine. Delete this once the base image ships them.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client zlib
 
 # Replace the default config with our unprivileged one (listens on :8080,
 # all temp paths under /tmp so it works with readOnlyRootFilesystem in k8s).
