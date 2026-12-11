@@ -178,6 +178,36 @@ upgrade` + `helm rollback`; (5) prove restricted admission with a server
 dry-run; (6) toggle a CRD-backed extra and see the honest "needs an operator"
 behaviour.
 
+Subsections 1c to 1f are a second script, `labs/07-01-verify.sh`, which you
+can run from any directory. It needs no cluster and never calls `kubectl`.
+Its output there is from one recorded run on a GitHub Actions runner (Ubuntu,
+4 vCPU, about 16 GiB of memory, Docker 29.4.2) on 2026-12-11, in transcript
+steps 2d to 2n. The run exited 0. Its URL is:
+
+<https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48711902170>
+
+The tools are Helm v3.22.1, cosign v3.1.4, trivy 0.76.1, yq v4.54.3 and oras
+1.4.0. The script downloads each at its pinned release and accepts the file
+only when its SHA-256 matches both the pin and the release's published
+checksum. To follow by hand you need those tools at those versions, plus
+`gpg`, `jq`, `curl` and Docker. The charts and images come from quay.io and
+ghcr.io, and the tools from their release pages, all read on 2026-12-11. If a
+publisher moves a tag, the success line in 1c stops printing. No namespace is
+created or labelled, no exception is registered, and nothing is applied: the
+render goes to a file. The script writes the name `p07-01-cert-manager` into
+the render as the release namespace, and the commands here use
+`cert-manager`. No output in 1c to 1f depends on that difference.
+
+Some things did not work at first, and the script now handles them:
+
+- `cosign copy` is deprecated, so the script copies with oras.
+- `helm pull --verify` fails on a digest reference (see 1f).
+- Helm needs `--plain-http` for the local registry.
+- On a dry run on a Mac, a registry on port 5000 answered 403, so the script
+  uses 5001. The cause was not investigated.
+- A first reading of cosign alone made Argo CD look unsigned. The provenance
+  route shows it is signed (1b and 1c).
+
 ### 0. Prerequisites — Helm, a fresh cluster, the images (self-bootstrapping)
 
 `helm` is a single static binary; install it once
@@ -378,8 +408,8 @@ From now on, name the chart by that digest, as in
 moved the way a tag can, so the artifact you reviewed is the one that installs. Helm accepts the digest form in `helm show` and
 `helm template`.
 
-Check for a signature. On the day of the captured run, cosign found none for
-this digest under the publisher's GitHub Actions identity:
+Check for a cosign signature. On the day of the captured run, cosign found
+none for this digest under the publisher's GitHub Actions identity:
 
 ```sh
 cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -393,14 +423,18 @@ Error: no signatures found
 error during command execution: no signatures found
 ```
 
-A missing signature is a fact to record, not a pass. The digest pin and the
-render review are then the checks you have. The regular expression in the
-example accepts a signature from any workflow and any ref under the publisher's
-repository, so it is a first look and not a check. When a publisher does sign,
-pin the full identity with `--certificate-identity` set to the workflow path
-and the ref that the publisher's own documentation names, and keep the
-verification in your review record. This guide does not state that identity,
-because the captured run found no signature to read it from.
+A missing cosign signature is a fact to record, and it is true only of the
+cosign route. Argo CD is signed another way: the publisher signs a Helm
+provenance file, and `helm pull --verify` checks it. That route is in
+[1c](#1c-check-the-signature-by-the-route-the-publisher-uses). Call a chart
+unsigned only after both routes come back empty. Until then, the digest pin
+and the render review are the checks you have. The regular expression in the
+example accepts a signature from any workflow and any ref under the
+publisher's repository, so it is a first look and not a check. When a
+publisher does sign with cosign, pin the full identity with
+`--certificate-identity` and the workflow and ref that the publisher's own
+documentation names. This guide does not state a cosign identity for Argo CD,
+because the cosign route found none to read it from.
 
 Render the chart to a file, count its objects and scan the render. Helm
 renders with the chart's default values here; a real install uses your values.
@@ -429,6 +463,751 @@ queue, not a verdict: for each failure, fix it in values, record an exception
 with its reason and an expiry, or do not install. Hooks are rendered too, so
 search the render for `helm.sh/hook` before you install. `helm template` runs
 no workload, but `helm install` will run every hook it finds.
+
+### 1c. Check the signature by the route the publisher uses
+
+Transcript steps 2e to 2h give the outputs in this subsection, from the lab's
+recorded run. Run 1c to 1f in one empty scratch directory: each step reads
+files that an earlier one wrote, and 1e scans every file in `review`.
+
+A chart can be signed one of two ways, both, or neither. The first way is
+Helm provenance. The publisher packages the chart with `helm package --sign`,
+which writes a `.prov` file next to the archive. The file holds the chart's
+`Chart.yaml` and the SHA-256 of the archive, and an OpenPGP signature covers
+the whole file. `helm pull --verify` and `helm verify` check it. The second
+way is cosign, which signs the OCI artifact in the registry. The two routes
+are separate. A cosign search that finds nothing says nothing about the
+provenance file, and a failed provenance check says nothing about cosign.
+
+Argo CD is the chart this chapter installs, and its publisher signs the first
+way. The argo-helm README gives the fingerprint of its key. Fetch the key,
+dearmor it, and compare the key's fingerprint with the one the README prints.
+The key file is ASCII-armored. The Helm page says Helm reads armored keyrings
+from 4.3.0 on, and this guide pins Helm 3.22.1, so the key is dearmored
+first. The same fingerprint is also in each chart's `artifacthub.io/signKey`
+annotation, which is a second place to compare against.
+
+```sh
+curl -fsSL -o argo-pgp-keys.asc https://argoproj.github.io/argo-helm/pgp_keys.asc && gpg --dearmor < argo-pgp-keys.asc > argo.gpg
+got=$(gpg --show-keys --with-colons argo.gpg | awk -F: '$1=="fpr" {print $10; exit}')
+echo "key fingerprint: $got"
+[ "$got" = 2B8F22F57260EFA67BE1C5824B11F800CD9D2252 ] && echo "matches the fingerprint in the argo-helm README" || echo "DOES NOT MATCH the README"
+```
+
+<!-- gate: output -->
+```text
+key fingerprint: 2B8F22F57260EFA67BE1C5824B11F800CD9D2252
+matches the fingerprint in the argo-helm README
+```
+
+Now pull the chart with verification. The digest in the output is the one
+1b printed. The `sed` cuts the signer's e-mail address out of Helm's "Signed
+by" line.
+
+```sh
+mkdir argo && helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.11.6 --verify --keyring argo.gpg -d argo | sed 's/ <[^>]*>//'
+```
+
+<!-- gate: output -->
+```text
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+Signed by: Argo Helm maintainers
+Using Key With Fingerprint: 2B8F22F57260EFA67BE1C5824B11F800CD9D2252
+Chart Hash Verified: sha256:d8f096d87513b41ff754053a7f9604c943bf29c15436a79226fd51595ea67d05
+```
+
+A pass means that the publisher's key signed the provenance file, and that
+file vouches for this chart's `Chart.yaml` and the hash of this archive. It
+does not mean the chart is safe. The templates still run with your cluster
+rights, and the images are separate artifacts. The fingerprint comparison
+guards against a swapped key file. The key file and the README both come from
+the publisher, so it does not show that the publisher is who you think it is.
+
+Grafana's chart is the foil. Its publisher signs nothing, by either route.
+Pull it with the same flags, then ask cosign:
+
+```sh
+mkdir grafana && helm pull oci://ghcr.io/grafana/helm-charts/grafana --version 10.5.15 --verify --keyring argo.gpg -d grafana
+cosign tree ghcr.io/grafana/helm-charts/grafana:10.5.15
+```
+
+<!-- gate: output -->
+```text
+Pulled: ghcr.io/grafana/helm-charts/grafana:10.5.15
+Digest: sha256:3d75dc3173c3fb07eaa8853283f38558c7c27259f7ed00cf8c096173667426a1
+Error: failed to fetch provenance "oci://ghcr.io/grafana/helm-charts/grafana:10.5.15.prov"
+```
+
+<!-- gate: output -->
+```text
+📦 Supply Chain Security Related artifacts for an image: ghcr.io/grafana/helm-charts/grafana:10.5.15
+No Supply Chain Security Related Artifacts found for image ghcr.io/grafana/helm-charts/grafana:10.5.15,
+ start creating one with simply running$ cosign sign <img>
+```
+
+On 2026-12-11 this chart is unsigned by both routes. It has no provenance
+file, and cosign finds no signature, attestation or SBOM. For this chart the
+digest pin and the render review are the only checks. Write that in the
+review record in those words, so the next reader knows no signature was
+checked and did not exist.
+
+cert-manager is the chart that signs, and it is the worked example for the
+rest of this section. It publishes its keyring on the code-signing page, and
+the file name carries the fingerprint of that key. The publisher publishes no
+hash for the keyring or for its cosign key, so the lab records the SHA-256 it
+saw at first fetch and checks against that. Fetch both files, check their
+hashes, and compare the keyring's fingerprint with the one in the file name:
+
+```sh
+curl -fsSL -o cm.gpg https://cert-manager.io/public-keys/cert-manager-keyring-2021-09-20-1020CF3C033D4F35BAE1C19E1226061C665DF13E.gpg && curl -fsSL -o cm.pem https://cert-manager.io/public-keys/cert-manager-pubkey-2021-09-20.pem
+echo "3c150100c94f127dc92acbc5d71dc6417cd87b726fc542ea5e15e8f98653284c  cm.gpg" | sha256sum -c -
+echo "62151ffda7bb5350367480750ff1cb75d53f0f83baca524044e5274aa83b63a6  cm.pem" | sha256sum -c -
+got=$(gpg --show-keys --with-colons cm.gpg | awk -F: '$1=="fpr" {print $10; exit}')
+[ "$got" = 1020CF3C033D4F35BAE1C19E1226061C665DF13E ] && echo "keyring fingerprint $got matches the one in the file name on the code-signing page"
+```
+
+<!-- gate: output -->
+```text
+cm.gpg: OK
+cm.pem: OK
+keyring fingerprint 1020CF3C033D4F35BAE1C19E1226061C665DF13E matches the one in the file name on the code-signing page
+```
+
+Now pull the chart with verification, against the keyring:
+
+```sh
+mkdir cm && helm pull oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 --verify --keyring cm.gpg -d cm | sed 's/ <[^>]*>//'
+ls cm
+```
+
+<!-- gate: output -->
+```text
+Pulled: quay.io/jetstack/charts/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Pulled: quay.io/jetstack/charts/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+cert-manager-v1.21.3.tgz
+cert-manager-v1.21.3.tgz.prov
+```
+
+The line `Chart Hash Verified` is the hash of the archive that the key
+signed. It has to match the content the registry serves, and a tag can be
+moved. So the next commands ask two questions: does the tag still serve the
+digest this review recorded, and does the file on disk verify on its own?
+
+```sh
+verified=$(helm pull oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 --verify --keyring cm.gpg -d cm 2>&1 | awk '/^Chart Hash Verified/ {print $4}')
+tag_digest=$(helm pull oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 -d cm 2>&1 | awk '/^Digest:/ {print $2; exit}')
+echo "hash the signature covers: $verified"
+echo "digest the tag serves now: $tag_digest"
+[ "$tag_digest" = sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 ] && echo "the tag still serves the digest this review recorded"
+helm verify --keyring cm.gpg cm/cert-manager-v1.21.3.tgz | sed 's/ <[^>]*>//'
+```
+
+<!-- gate: output -->
+```text
+hash the signature covers: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+digest the tag serves now: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+the tag still serves the digest this review recorded
+```
+
+<!-- gate: output -->
+```text
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+```
+
+`helm verify` checks a local archive against its `.prov` file. `helm pull
+--verify` does the same check after the download. Either one passes here.
+
+The next step is deliberate. Change one value in a copy of the chart, repack
+it, and check the copy against the original provenance file. The check should
+fail. The failure shows that the signature is tied to the exact archive, and
+that the check is not an empty ritual.
+
+```sh
+mkdir -p tamper/src tamper/out && tar -xzf cm/cert-manager-v1.21.3.tgz -C tamper/src
+sed 's#^imageRegistry: .*#imageRegistry: registry.invalid#' tamper/src/cert-manager/values.yaml > tamper/values.new && mv tamper/values.new tamper/src/cert-manager/values.yaml
+helm package tamper/src/cert-manager -d tamper/out | sed 's#saved it to: .*/#saved it to: <tmp>/#'
+cp cm/cert-manager-v1.21.3.tgz.prov tamper/out/
+helm verify --keyring cm.gpg tamper/out/cert-manager-v1.21.3.tgz
+```
+
+<!-- gate: output -->
+```text
+Successfully packaged chart and saved it to: <tmp>/cert-manager-v1.21.3.tgz
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:835ae6b80a48a01fa41f89c2567169db7a526f7ab3f243f532ba32e0b3e358ea"
+```
+
+The provenance route is one way. cert-manager's code-signing page also
+documents cosign, for the images. The chart artifact carries a cosign
+signature from the same key, which the recorded run verified. That is an
+observation from the run, not a promise in the publisher's documentation, so
+treat it as a check that may change. The command takes the publisher's key
+rather than a workflow identity:
+
+```sh
+echo "chart  $(cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --key cm.pem quay.io/jetstack/charts/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 2>/dev/null | jq -r '.[0].critical.image."docker-manifest-digest"')"
+: > image-digests.txt
+for img in cert-manager-controller cert-manager-webhook cert-manager-cainjector cert-manager-acmesolver cert-manager-startupapicheck; do
+  d=$(cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --key cm.pem quay.io/jetstack/$img:v1.21.3 2>/dev/null | jq -r '.[0].critical.image."docker-manifest-digest"')
+  echo "$img $d" | tee -a image-digests.txt
+done
+```
+
+<!-- gate: output -->
+```text
+chart  sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+cert-manager-controller sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+cert-manager-webhook sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+cert-manager-cainjector sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+cert-manager-acmesolver sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+cert-manager-startupapicheck sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1
+```
+
+The keyless form from 1b fails on this chart. It asks for a certificate on
+the signature, and this signature is key-based and carries none. So the
+identity to pin here is the key, not a workflow:
+
+```sh
+cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp 'https://github.com/cert-manager/.*' quay.io/jetstack/charts/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+```
+
+<!-- gate: output -->
+```text
+Flag --signature-digest-algorithm has been deprecated, please use --bundle, which already includes the digest algorithm
+WARNING: Skipping tlog verification is an insecure practice that lacks transparency and auditability verification for the signature.
+Error: no matching signatures: no certificate found on signature
+error during command execution: no matching signatures: no certificate found on signature
+```
+
+Two flags in those commands need a word. `--signature-digest-algorithm sha512`
+is what the publisher's page gives, and cosign 3.1.4 marks it deprecated in
+favour of `--bundle`. Following the page as written prints that warning.
+`--insecure-ignore-tlog` is the publisher's own instruction too. It skips the
+transparency-log check, so the signature has no log entry to check against
+and the key is the only evidence. The five image digests from the cosign
+loop are the ones a verified signature covers. 1f pins its values file to
+them.
+
+What a chart signature does not cover: the images, which are separate
+artifacts with their own signatures; the values you pass; and what the
+templates do once rendered. The render in 1d reads the templates. The scan in
+1e is a second look at the same render.
+
+### 1d. Read what the render creates, before the scan does
+
+Transcript step 2i gives the outputs in this subsection, from the render of
+the chart's default values with `crds.enabled=true`.
+
+The 1b render only counted objects. Here the render is written to a file,
+turned into JSON with `yq`, and read with `jq`. Each command answers one
+question. The first counts kinds.
+
+```sh
+mkdir -p review
+helm template cert-manager cm/cert-manager-v1.21.3.tgz -n cert-manager --set crds.enabled=true > review/cert-manager.yaml
+yq -o=json -I=0 '.' review/cert-manager.yaml > cert-manager.json
+jq -r 'select(.kind) | .kind' cert-manager.json | sort | uniq -c | sort -rn
+```
+
+<!-- gate: output -->
+```text
+     13 ClusterRole
+     10 ClusterRoleBinding
+      6 CustomResourceDefinition
+      4 ServiceAccount
+      4 RoleBinding
+      4 Role
+      3 Service
+      3 Deployment
+      1 ValidatingWebhookConfiguration
+      1 MutatingWebhookConfiguration
+      1 Job
+```
+
+Thirty-one of the 50 objects are cluster-scoped: 13 ClusterRoles, 10
+ClusterRoleBindings, 6 CustomResourceDefinitions and 2 webhook configurations.
+The other 19 are namespaced. Here "namespaced" means the template set
+`metadata.namespace`. That is a reading of this chart, not an API discovery,
+because no cluster was used.
+
+```sh
+jq -r 'select(.kind) | if .metadata.namespace then "namespaced" else "cluster-scoped" end' cert-manager.json | sort | uniq -c
+jq -r 'select(.kind and (.metadata.namespace | not)) | .kind' cert-manager.json | sort -u | paste -sd' ' -
+```
+
+<!-- gate: output -->
+```text
+     31 cluster-scoped
+     19 namespaced
+```
+
+<!-- gate: output -->
+```text
+ClusterRole ClusterRoleBinding CustomResourceDefinition MutatingWebhookConfiguration ValidatingWebhookConfiguration
+```
+
+The next command lists every object that the template put in a namespace
+other than the release's.
+
+```sh
+jq -r --arg ns cert-manager 'select(.metadata.namespace != null and .metadata.namespace != $ns) | .kind + " " + .metadata.name + " in " + .metadata.namespace' cert-manager.json
+```
+
+<!-- gate: output -->
+```text
+Role cert-manager-cainjector:leaderelection in kube-system
+Role cert-manager:leaderelection in kube-system
+RoleBinding cert-manager-cainjector:leaderelection in kube-system
+RoleBinding cert-manager:leaderelection in kube-system
+```
+
+Two Roles and two RoleBindings land in `kube-system` whatever `-n` says. A
+restricted label on the release namespace does not reach them, so check
+them as their own objects.
+
+Next, RBAC. This lists the ClusterRoles that reach Secrets, with their verbs,
+and then counts the rules that use a wildcard.
+
+```sh
+jq -r 'select(.kind == "ClusterRole") | select(any(.rules[]; (.resources // []) | index("secrets"))) | .metadata.name + ": " + ([.rules[] | select((.resources // []) | index("secrets")) | .verbs | join(",")] | join(" | "))' cert-manager.json
+jq -s '[.[] | select(.kind == "Role" or .kind == "ClusterRole") | .rules[] | select(((.verbs // []) | index("*")) or ((.resources // []) | index("*")))] | length' cert-manager.json
+```
+
+<!-- gate: output -->
+```text
+cert-manager-cainjector: get,list,watch
+cert-manager-controller-issuers: get,list,watch,create,update,delete
+cert-manager-controller-clusterissuers: get,list,watch,create,update,delete
+cert-manager-controller-certificates: get,list,watch,create,update,delete,patch
+cert-manager-controller-orders: get,list,watch
+cert-manager-controller-challenges: get,list,watch | get,list,watch
+0
+```
+
+Six ClusterRoles reach Secrets across the whole cluster. None uses a `*` verb
+or a `*` resource, and the wildcard count is 0. That is a narrower result
+than "no Secret access", and the verbs are the thing to read.
+
+Two webhook configurations come next, and then the hook.
+
+```sh
+jq -r 'select(.kind | test("WebhookConfiguration")) | [.kind, .metadata.name, (.webhooks | length | tostring) + " webhook(s)", "failurePolicy=" + .webhooks[0].failurePolicy] | join(" ")' cert-manager.json
+jq -r 'select(.metadata.annotations["helm.sh/hook"]) | [.kind, .metadata.name, .metadata.annotations["helm.sh/hook"]] | join(" ")' cert-manager.json
+```
+
+<!-- gate: output -->
+```text
+MutatingWebhookConfiguration cert-manager-webhook 1 webhook(s) failurePolicy=Fail
+ValidatingWebhookConfiguration cert-manager-webhook 1 webhook(s) failurePolicy=Fail
+```
+
+<!-- gate: output -->
+```text
+ServiceAccount cert-manager-startupapicheck post-install
+Role cert-manager-startupapicheck:create-cert post-install
+RoleBinding cert-manager-startupapicheck:create-cert post-install
+Job cert-manager-startupapicheck post-install
+```
+
+Both webhook configurations use `failurePolicy=Fail`. While the webhook is
+down, creating the objects it matches fails. That is an availability decision
+for the team that runs the cluster, not a vulnerability. The hook is a Job,
+with its own ServiceAccount, Role and RoleBinding. `helm install` runs it.
+`helm template` only renders it, which is why 1b searched for hooks.
+
+Last, the images. The `grep` pattern matches `quay.io` references wherever
+they appear, not only after `image:`.
+
+```sh
+grep -oE 'quay\.io/[^" ]+' review/cert-manager.yaml | sort | uniq -c
+grep -c '@sha256:' review/cert-manager.yaml
+```
+
+<!-- gate: output -->
+```text
+      1 quay.io/jetstack/cert-manager-acmesolver:v1.21.3
+      1 quay.io/jetstack/cert-manager-cainjector:v1.21.3
+      1 quay.io/jetstack/cert-manager-controller:v1.21.3
+      1 quay.io/jetstack/cert-manager-startupapicheck:v1.21.3
+      1 quay.io/jetstack/cert-manager-webhook:v1.21.3
+0
+```
+
+Five image references, all by tag, none by digest. The `acmesolver` image
+appears only in a container argument, so a `grep image:` would miss it. This
+pattern does not.
+
+The last check is the baseline from section 1 of
+[01.01](../01-core-workloads/01-pods.md), against the three Deployments:
+
+```sh
+jq -r 'select(.kind == "Deployment") | .metadata.name as $n | .spec.template.spec as $p | $p.containers[] | [$n, "runAsNonRoot=" + ($p.securityContext.runAsNonRoot | tostring), "seccomp=" + ($p.securityContext.seccompProfile.type // "none"), "allowPrivilegeEscalation=" + (.securityContext.allowPrivilegeEscalation | tostring), "readOnlyRootFilesystem=" + (.securityContext.readOnlyRootFilesystem | tostring), "drop=" + ((.securityContext.capabilities.drop // []) | join(",")), "resources=" + (if (.resources // {}) == {} then "none" else "set" end)] | join(" ")' cert-manager.json
+```
+
+<!-- gate: output -->
+```text
+cert-manager-cainjector runAsNonRoot=true seccomp=RuntimeDefault allowPrivilegeEscalation=false readOnlyRootFilesystem=true drop=ALL resources=none
+cert-manager runAsNonRoot=true seccomp=RuntimeDefault allowPrivilegeEscalation=false readOnlyRootFilesystem=true drop=ALL resources=none
+cert-manager-webhook runAsNonRoot=true seccomp=RuntimeDefault allowPrivilegeEscalation=false readOnlyRootFilesystem=true drop=ALL resources=none
+```
+
+| Baseline field | Chart (all three Deployments) |
+| --- | --- |
+| `runAsNonRoot: true` | Set |
+| `seccompProfile: RuntimeDefault` | Set |
+| `allowPrivilegeEscalation: false` | Set |
+| `readOnlyRootFilesystem: true` | Set |
+| `capabilities: drop: ["ALL"]` | Set |
+| `resources` (requests and a memory limit) | Not set (`resources=none`) |
+
+The chart meets most of the baseline out of the box. It sets no resources, so
+the values file has to add them. Set them from the workload's measured use,
+as [01.03](../01-core-workloads/03-resources-and-qos.md) explains, and not
+from numbers copied out of a chart. This check did not cover
+`automountServiceAccountToken` or the `/tmp` mount. Check both in the values
+before you install.
+
+### 1e. Scan the render, and read the findings
+
+Transcript step 2j gives the outputs in this subsection. The scan uses the
+same tool as 1b, `trivy config`, on the render from 1d.
+
+```sh
+trivy config --quiet --severity HIGH,CRITICAL review | grep -E "Tests:|Failures:"
+trivy config --quiet --severity HIGH,CRITICAL --format json review | jq -r '.Results[]?.Misconfigurations[]? | .ID + " " + .Severity + " " + .Title' | sort | uniq -c
+trivy config --quiet --include-non-failures --format json review | jq -r '[.Results[]?.Misconfigurations[]? | select(.ID | IN("KSV-0012","KSV-0014","KSV-0001","KSV-0003","KSV-0030"))] | group_by(.ID) | map(.[0].ID + " " + (map(.Status) | group_by(.) | map(.[0] + "=" + (length | tostring)) | join(" "))) | .[]'
+```
+
+<!-- gate: output -->
+```text
+Tests: 44 (SUCCESSES: 34, FAILURES: 10)
+Failures: 10 (HIGH: 2, CRITICAL: 8)
+```
+
+<!-- gate: output -->
+```text
+      7 KSV-0041 CRITICAL Manage secrets
+      2 KSV-0056 HIGH Manage Kubernetes networking
+      1 KSV-0114 CRITICAL Manage webhookconfigurations
+```
+
+<!-- gate: output -->
+```text
+KSV-0001 PASS=1
+KSV-0003 PASS=1
+KSV-0012 PASS=1
+KSV-0014 PASS=1
+KSV-0030 PASS=1
+```
+
+The summary says 44 checks ran and 10 failed: 2 at HIGH and 8 at CRITICAL.
+The second command counts the IDs behind the failures. Seven are KSV-0041
+(manage secrets), two are KSV-0056 (networking) and one is KSV-0114 (webhook
+configurations). All ten are RBAC or webhook findings. The third command
+reads the five core checks that the guide relies on, and each one passes.
+
+Read the findings by what produced them. The workload hardening is the
+publisher's, and it passes. The findings sit in RBAC and in webhook
+configurations, and they follow from what a certificate controller does: it
+has to read and write Secrets, and it has to register webhooks. The run did
+not try any values to remove them, so test your own values before you count
+on that. Expect to decide on these findings and not to fix them in a values
+file.
+
+The decision has three options. Accept a finding with a reason and an
+expiry, recorded in the guide's `.trivyignore.yaml` registry. Scope the access
+down by other means. Or do not install. This subsection records no
+exception, because nothing is installed. The RBAC side is covered in
+[05.01](../05-security/01-authn-authz-rbac.md). Compare the Argo CD scan in
+1b, which failed 12 checks (7 HIGH, 5 CRITICAL): the numbers differ and the
+procedure is the same.
+
+### 1f. Mirror the chart and pin everything by digest
+
+Transcript steps 2k to 2n give the outputs in this subsection. Nothing here
+touches a cluster. The only container is one local registry.
+
+Start the registry in a container, bound to loopback. The lab pins
+`registry:3` by the digest that lab 05.03 uses. It runs read-only, with all
+capabilities dropped, no privilege gain, and a non-root user. Port 5000
+answered 403 on a dry run, so the lab uses 5001, as lab 05.03 does. The cause
+was not investigated.
+
+```sh
+docker rm -f p07-01-registry >/dev/null 2>&1
+docker pull -q 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null
+docker run -d --name p07-01-registry --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --tmpfs /var/lib/registry:rw,uid=65532,gid=65532,size=256m -p 127.0.0.1:5001:5000 'registry:3@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3' >/dev/null && echo "registry started"
+curl -sS -o /dev/null -w 'registry answers /v2/ with HTTP %{http_code}\n' http://localhost:5001/v2/
+```
+
+<!-- gate: output -->
+```text
+registry started
+```
+
+<!-- gate: output -->
+```text
+registry answers /v2/ with HTTP 200
+```
+
+This is a lab registry: plain HTTP on loopback. It has no TLS, no
+authentication, no retention policy and no garbage collection. A team mirror
+needs all four, and this section does not show them.
+
+Now copy the chart by digest, and copy its `.sig` tag too. The legacy cosign
+signature is stored under a tag next to the image, so a copy without that tag
+has the chart and not its cosign signature. `cosign copy` is deprecated in
+cosign 3.1.4, which names `oras copy` as the replacement, so the lab uses
+oras.
+
+```sh
+oras cp --no-tty --to-plain-http quay.io/jetstack/charts/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 localhost:5001/mirror/cert-manager:v1.21.3 | tail -n 1
+oras cp --no-tty --to-plain-http quay.io/jetstack/charts/cert-manager:sha256-e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240.sig localhost:5001/mirror/cert-manager:sha256-e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240.sig | tail -n 1
+```
+
+<!-- gate: output -->
+```text
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Digest: sha256:18900685597037ed7cebf912a9bdc9f49bfdd663bcce7408af36310d8f599131
+```
+
+Check that the mirror tag serves the upstream digest, and that the copied
+signature tag is there:
+
+```sh
+echo "mirror tag v1.21.3 serves $(oras resolve --plain-http localhost:5001/mirror/cert-manager:v1.21.3)"
+[ "$(oras resolve --plain-http localhost:5001/mirror/cert-manager:v1.21.3)" = sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 ] && echo "same digest as upstream"
+oras repo tags --plain-http localhost:5001/mirror/cert-manager
+```
+
+<!-- gate: output -->
+```text
+mirror tag v1.21.3 serves sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+same digest as upstream
+sha256-e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240.sig
+v1.21.3
+```
+
+The signatures travel with the copy. Verify the mirror digest with the
+publisher's key, and verify the mirror tag with the keyring:
+
+```sh
+cosign verify --signature-digest-algorithm sha512 --insecure-ignore-tlog --key cm.pem localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 2>/dev/null | jq -r '.[0].critical.image."docker-manifest-digest"'
+mkdir mirror-pull && helm pull oci://localhost:5001/mirror/cert-manager --version v1.21.3 --plain-http --verify --keyring cm.gpg -d mirror-pull | sed 's/ <[^>]*>//'
+```
+
+<!-- gate: output -->
+```text
+sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+```
+
+<!-- gate: output -->
+```text
+Pulled: localhost:5001/mirror/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Pulled: localhost:5001/mirror/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Signed by: cert-manager Maintainers
+Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E
+Chart Hash Verified: sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+```
+
+There is another way to fill a mirror. `helm push` uploads the archive again,
+and it builds a new manifest. The digest is then not upstream's, so a cosign
+signature made for the upstream digest does not apply to the new one. The
+`.prov` layer is kept, so `helm pull --verify` still works. Choose one way per
+mirror, and record which digest your lock file means.
+
+```sh
+helm push --plain-http cm/cert-manager-v1.21.3.tgz oci://localhost:5001/pushed
+```
+
+<!-- gate: output -->
+```text
+Pushed: localhost:5001/pushed/cert-manager:v1.21.3
+Digest: sha256:1dbf8df767e66e96e744bd5a2b2865b806ca8a8384b2aa59abc109abecdded05
+```
+
+Now pin. The values file below holds the five image digests from the cosign
+loop in 1c. It is a values fragment, not a manifest, so it has no `kind:`
+line. Write it as shown:
+
+```yaml
+image:
+  digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+webhook:
+  image:
+    digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+cainjector:
+  image:
+    digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+acmesolver:
+  image:
+    digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+startupapicheck:
+  image:
+    digest: sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1
+```
+
+Render from the mirror digest, with that file:
+
+```sh
+helm template cert-manager oci://localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 --plain-http -n cert-manager --set crds.enabled=true -f values-pinned.yaml > review/pinned.yaml
+grep -c '^kind:' review/pinned.yaml
+grep -oE 'quay\.io/[^" ]+' review/pinned.yaml | sort | uniq -c | sed -E 's/(@sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
+grep -c '@sha256:' review/pinned.yaml
+```
+
+<!-- gate: output -->
+```text
+Pulled: localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+50
+      1 quay.io/jetstack/cert-manager-acmesolver@sha256:c8c1225bb2fe...
+      1 quay.io/jetstack/cert-manager-cainjector@sha256:083d0e906f8e...
+      1 quay.io/jetstack/cert-manager-controller@sha256:9f4f96a33c77...
+      1 quay.io/jetstack/cert-manager-startupapicheck@sha256:1c519d4afca1...
+      1 quay.io/jetstack/cert-manager-webhook@sha256:055ac8e9de6a...
+5
+```
+
+The render has 50 objects, the same as the first render. Each of the five
+images now reads `repo:v1.21.3@sha256:...`. The chart renders the tag and the
+digest together, and only the digest is used to pull. Compare the two renders
+to see what pinning changed:
+
+```sh
+echo "lines that differ from the first render: $(diff review/cert-manager.yaml review/pinned.yaml | grep -c '^>')"
+echo "of those, not about an image: $(diff review/cert-manager.yaml review/pinned.yaml | grep '^>' | grep -vc 'image')"
+```
+
+<!-- gate: output -->
+```text
+lines that differ from the first render: 5
+of those, not about an image: 0
+```
+
+Pinning changed five lines, all of them image lines, and nothing else.
+
+One limit must be stated plainly. `helm pull --verify` does not work on a
+digest reference. Helm names the downloaded file after the reference, and the
+provenance file records `cert-manager-v1.21.3.tgz`, so the lookup fails. The
+`sed` in this command cuts the file name out of the error, because the name
+contains an `@` that reads like an e-mail address.
+
+```sh
+mkdir by-digest && helm pull oci://localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 --plain-http --verify --keyring cm.gpg -d by-digest 2>&1 | grep '^Error' | sed -E 's/(named ").*(")/\1<file named after the digest reference>\2/'
+```
+
+<!-- gate: output -->
+```text
+Error: provenance does not contain a SHA for a file named "<file named after the digest reference>"
+```
+
+The way round it is to verify by tag once, record the digest, and from then
+on use the digest only. Then check that the file pulled by digest has the
+SHA-256 that the verified signature covers, and that the manifest's content
+layer carries the same value:
+
+```sh
+helm pull oci://localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 --plain-http -d by-digest >/dev/null 2>&1
+echo "sha256 of the file pulled by digest: $(sha256sum by-digest/*.tgz | cut -d' ' -f1)"
+echo "hash the verified signature covers:  9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17"
+oras manifest fetch --plain-http localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 | jq -r '.layers[] | .mediaType + " " + .digest'
+```
+
+<!-- gate: output -->
+```text
+sha256 of the file pulled by digest: 9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+hash the verified signature covers:  9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+application/vnd.cncf.helm.chart.provenance.v1.prov sha256:92c767331c38926678a4951a9444da3f04c8e4845aa74504072846ba1984e89c
+application/vnd.cncf.helm.chart.content.v1.tar+gzip sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+```
+
+The file's SHA-256 and the content layer both match the hash that the
+tag-level check verified. The digest pull has the same bytes that the
+signature covers.
+
+Last, the deliberate action. Someone with push rights overwrites the mirror's
+tag with the repacked chart from 1c. Do this only in a lab registry.
+
+```sh
+# deliberate action: push the repacked chart from 1c over the tag the mirror serves
+helm push --plain-http tamper/out/cert-manager-v1.21.3.tgz oci://localhost:5001/mirror
+echo "the tag now serves $(oras resolve --plain-http localhost:5001/mirror/cert-manager:v1.21.3)"
+echo "images in a render from the tag:    $(helm template cert-manager oci://localhost:5001/mirror/cert-manager --version v1.21.3 --plain-http -n cert-manager --set crds.enabled=true 2>/dev/null | grep -c 'registry.invalid')  point at registry.invalid"
+echo "images in a render from the digest: $(helm template cert-manager oci://localhost:5001/mirror/cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240 --plain-http -n cert-manager --set crds.enabled=true 2>/dev/null | grep -c 'registry.invalid')  point at registry.invalid"
+mkdir retag-pull && helm pull oci://localhost:5001/mirror/cert-manager --version v1.21.3 --plain-http --verify --keyring cm.gpg -d retag-pull 2>&1 | grep '^Error'
+```
+
+<!-- gate: output -->
+```text
+Pushed: localhost:5001/mirror/cert-manager:v1.21.3
+Digest: sha256:20c9303fb26798fd923c368c72443878e8497cfd5bb76b576a7cdecc7b52686b
+the tag now serves sha256:20c9303fb26798fd923c368c72443878e8497cfd5bb76b576a7cdecc7b52686b
+```
+
+<!-- gate: output -->
+```text
+images in a render from the tag:    5  point at registry.invalid
+images in a render from the digest: 0  point at registry.invalid
+```
+
+<!-- gate: output -->
+```text
+Error: sha256 sum does not match for cert-manager-v1.21.3.tgz: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17" != "sha256:835ae6b80a48a01fa41f89c2567169db7a526f7ab3f243f532ba32e0b3e358ea"
+```
+
+The tag now serves a new digest. A render from the tag points all five images
+at `registry.invalid`, and a render from the digest points none. A pull by tag
+with `--verify` fails on the hash check, so it does not return the wrong chart
+silently. A tag in a registry you can write to is a pointer that someone can
+move. The digest is the review record. A digest pin also does not pick up
+security updates, so repeat the review for each bump. The mirror is not a
+substitute for that review.
+
+Clean up the registry:
+
+```sh
+docker rm -f p07-01-registry
+```
+
+<!-- gate: output -->
+```text
+p07-01-registry
+```
+
+The lab's script also removes its scratch directory on exit. Your review
+directory is yours to keep.
+
+What this does not show. The mirror does not make the chart safe. The images
+were not mirrored: they stay pinned by digest at quay.io. And nothing was
+installed, so no cluster runs this chart.
+
+**Cited, not run.** The lab did not execute the items below. Each one names
+the source that this subsection relies on instead.
+
+- **Signing a chart of your own with `helm package --sign`.** The lab checks
+  other publishers' signatures only. See Helm, Provenance and Integrity:
+  <https://helm.sh/docs/topics/provenance/>.
+- **A mirror with TLS and authentication.** The lab registry is plain HTTP on
+  loopback. See the Distribution page on deploying a registry:
+  <https://distribution.github.io/distribution/about/deploying/>.
+- **Copying the five images into the mirror.** Their signatures were checked
+  at quay.io in 1c, and the values file pins them there. See cert-manager,
+  Signature Verification:
+  <https://cert-manager.io/docs/installation/code-signing/>.
+- **Installing the chart.** No cluster was used. See cert-manager's Helm
+  install page: <https://cert-manager.io/docs/installation/helm/>.
 
 ### 2. Create the namespace, then install the release
 
@@ -1270,7 +2049,9 @@ and `helm-diff` (preview an upgrade's three-way diff before applying).
 > then `helm push bookstore-0.1.1.tgz oci://<REGISTRY>/charts` (Helm 3 OCI
 > support is GA); install with `helm install … oci://…/bookstore --version 0.1.1`.
 > Sign with `helm package --sign` (a provenance `.prov` file) and
-> verify with `helm verify`/`--verify`, or use Cosign on the OCI artifact
+> verify with `helm verify`/`--verify` (check which route the publisher uses,
+> see [1c](#1c-check-the-signature-by-the-route-the-publisher-uses)), or use
+> Cosign on the OCI artifact
 > (Part 05 ch.03's supply-chain story applies to charts, not just images). A
 > classic HTTP `index.yaml` repo (GitHub Pages + `chart-releaser`) still
 > works; OCI is the modern default.
@@ -1342,6 +2123,16 @@ helm uninstall bookstore -n bookstore
 # Package / publish (OCI)
 helm package examples/bookstore/helm/bookstore --version 0.1.1
 helm push bookstore-0.1.1.tgz oci://<REGISTRY>/charts
+
+# Verify, read, mirror and pin a chart you did not write (no cluster needed).
+# --verify does not work with a digest reference: verify by tag, pin by digest.
+helm pull oci://<REGISTRY>/<CHART> --version <V> --verify --keyring <KEY>.gpg
+cosign verify --key <KEY>.pem <REGISTRY>/<IMAGE>@sha256:<DIGEST>
+helm template <NAME> <CHART>-<V>.tgz -n <NS> > review/<CHART>.yaml
+trivy config --quiet --severity HIGH,CRITICAL review
+oras cp <REGISTRY>/<CHART>@sha256:<DIGEST> <MIRROR>/<CHART>:<V>
+helm template <NAME> oci://<MIRROR>/<CHART>@sha256:<DIGEST> \
+  -f values-pinned.yaml
 ```
 
 Minimal `values.yaml` skeleton (the shape; full documented set in the chart):
@@ -1382,8 +2173,10 @@ Checklist:
 - [ ] `helm upgrade --install --atomic --wait`; rollback path tested
 - [ ] `values.schema.json` fixes the baseline fields of every `securityProfiles`
       entry; `--set` of a weaker value fails the render
-- [ ] Third-party charts are pinned by digest, checked for a signature,
-      rendered and scanned before install; hooks read in the render
+- [ ] Third-party charts are pinned by digest, checked for a signature by the
+      route the publisher uses (provenance, cosign, or both), rendered and
+      scanned before install; hooks read in the render; a chart with no
+      signature on either route is recorded as unsigned
 - [ ] Secrets stay out of values and out of the release record in prod, and
       `helm get values --all` is treated as secret-bearing output
 
@@ -1446,6 +2239,42 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
 
    </details>
 
+8. **`cosign verify` finds no signature on a chart your team wants. Is it
+   unsigned?**
+   <details><summary>Show answer</summary>
+
+   Not yet known. cosign checks only the cosign route. Check the provenance
+   route with `helm pull --verify`, as Argo CD's chart shows in 1c. Only when
+   both routes come back empty, as Grafana's did, is the chart unsigned. Then
+   the digest pin and the render review are the checks you have.
+
+   </details>
+
+9. **`helm pull --verify` passes for a chart. Name two things it does not
+   tell you.**
+   <details><summary>Show answer</summary>
+
+   It does not tell you that the images the chart names are the publisher's.
+   Each image has its own signature, which 1c checks with cosign. It also does
+   not tell you that the templates are safe. Reading the render (1d) and
+   scanning it (1e) are the checks for that. A pass also rests on the key. A
+   fingerprint printed in a second place guards against a swapped key file,
+   but both places belong to the publisher.
+
+   </details>
+
+10. **Someone with push rights overwrites the tag in your mirror. Which of
+    your three references still gives the reviewed chart: the tag, the
+    digest, or the tag with `--verify`?**
+    <details><summary>Show answer</summary>
+
+    The digest, pulled without `--verify`, since `--verify` does not work on a
+    digest reference (see 1f). The tag now returns the wrong chart. The tag
+    with `--verify` fails with a hash mismatch rather than returning it. You
+    can see this in the last step of 1f.
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.11 — Building Platform
@@ -1462,3 +2291,17 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
   <https://helm.sh/docs/chart_best_practices/values/>), and the Kubernetes
   reference on the objects this chart renders:
   <https://kubernetes.io/docs/concepts/workloads/>.
+- Helm, Provenance and Integrity: <https://helm.sh/docs/topics/provenance/>
+  (the page is not yet updated for Helm 4; the guide pins Helm 3.22.1).
+- Helm, Registries (OCI, digests, and pushing the `.prov` layer):
+  <https://helm.sh/docs/topics/registries/>.
+- cert-manager, Signature Verification:
+  <https://cert-manager.io/docs/installation/code-signing/>.
+- argo-helm README, section "Verifying Chart Provenance":
+  <https://github.com/argoproj/argo-helm/blob/main/README.md>.
+- cosign `verify` reference (v3.1.4):
+  <https://github.com/sigstore/cosign/blob/v3.1.4/doc/cosign_verify.md>.
+- ORAS, for copying artifacts between registries:
+  <https://github.com/oras-project/oras>.
+- Trivy, misconfiguration scanning:
+  <https://trivy.dev/latest/docs/scanner/misconfiguration/>.
