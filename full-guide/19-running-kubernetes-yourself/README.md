@@ -74,11 +74,10 @@ chapters are numbered in reading order. A chapter that has not landed is
 named in plain text with a marker, and the marker turns into a link in the
 pull request that adds the chapter.
 
-- **19.01 Kubelet configuration, eviction and node resource managers**
+- **[19.01 Kubelet configuration, eviction and node resource managers][ch1901]**
   (`01-kubelet-configuration-and-eviction.md`). The KubeletConfiguration and
   its drop-in directory, Capacity against Allocatable, eviction signals and
   victim order, and exclusive CPUs for a Guaranteed Pod.
-  <!-- link-later: 19.01 -->
 - **[19.02 cgroups v2, CPU throttling and pressure stall
   information](02-cgroups-throttling-and-pressure.md).** The cgroup path from
   a Pod to its files, CFS throttling under a CPU limit with the latency
@@ -131,3 +130,4 @@ on purpose, and every one of them does it to a throwaway kind cluster.
 [ch0005]: ../00-foundations/05-node-components.md
 [ch0007]: ../00-foundations/07-local-cluster-setup.md
 [kind-config]: ../examples/security-lab/kind/cluster-restricted-default.yaml
+[ch1901]: 01-kubelet-configuration-and-eviction.md
