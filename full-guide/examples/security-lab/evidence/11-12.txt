@@ -1,0 +1,645 @@
+# Runner recording for 11-advanced-production-patterns/12-pki-and-workload-identity.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48676379256 (attempt 1)
+# Commit: a1909dda9feb3bd5b8b5c2cabd1ec2de0beff129
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-12.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 0: tools, pinned and checked
+$ kubectl config current-context | sed 's/^\(kind-\).*/\1<name>/'
+kind-<name>
+
+$ get_tool istioctl "https://github.com/istio/istio/releases/download/$ISTIO_VERSION/istioctl-$ISTIO_VERSION-$ISTIOCTL_ARCH.tar.gz" "$ISTIOCTL_SHA" istioctl && istioctl version --remote=false
+istioctl-1.32.1-linux-amd64.tar.gz: OK
+client version: 1.32.1
+
+$ get_tool cmctl "https://github.com/cert-manager/cmctl/releases/download/$CMCTL_VERSION/cmctl_$CMCTL_ARCH.tar.gz" "$CMCTL_SHA" cmctl && cmctl version --client --short 2>&1 | head -1
+cmctl_linux_amd64.tar.gz: OK
+Client Version: v2.6.2
+
+## step 0b: the cluster must not already hold cert-manager, SPIRE or Istio
+cluster-wide CRDs from these components: 0; namespaces from an earlier run or from Istio: 0
+
+## part 1: a CA hierarchy, built with openssl
+## step 1: the offline root signs two intermediates, then goes offline
+$ openssl x509 -in root.crt -noout -subject -issuer -ext basicConstraints
+subject=O=p11-12 lab, CN=p11-12 offline root
+issuer=O=p11-12 lab, CN=p11-12 offline root
+X509v3 Basic Constraints: critical
+    CA:TRUE, pathlen:1
+
+$ openssl x509 -in int-workload.crt -noout -subject -issuer -ext basicConstraints,nameConstraints
+subject=O=p11-12 lab, CN=p11-12 workload intermediate
+issuer=O=p11-12 lab, CN=p11-12 offline root
+X509v3 Basic Constraints: critical
+    CA:TRUE, pathlen:0
+X509v3 Name Constraints: critical
+    Permitted:
+      DNS:p11-12.test
+      URI:lab.example.com
+
+$ openssl x509 -in int-mesh.crt -noout -subject -issuer -ext basicConstraints
+subject=O=p11-12 lab, CN=p11-12 mesh intermediate
+issuer=O=p11-12 lab, CN=p11-12 offline root
+X509v3 Basic Constraints: critical
+    CA:TRUE, pathlen:0
+
+## step 2: leaves from the workload intermediate, and the verifier checking the constraints
+$ openssl x509 -in catalog.crt -noout -subject -issuer -dates -ext subjectAltName
+subject=CN=catalog
+issuer=O=p11-12 lab, CN=p11-12 workload intermediate
+notBefore=Dec 10 23:52:59 2026 GMT
+notAfter=Dec 11 00:52:59 2026 GMT
+X509v3 Subject Alternative Name: 
+    DNS:catalog.p11-12.test
+
+## step 2a: a leaf inside the permitted names verifies against the root alone
+$ openssl verify -CAfile root.crt -untrusted int-workload.crt catalog.crt
+catalog.crt: OK
+
+## step 2b: deliberate: the intermediate signed a name outside its constraint, and the verifier refuses it
+$ openssl x509 -in outsider.crt -noout -subject -ext subjectAltName
+subject=CN=outsider
+X509v3 Subject Alternative Name: 
+    DNS:login.bank.example
+
+$ openssl verify -CAfile root.crt -untrusted int-workload.crt outsider.crt
+CN=outsider
+error 47 at 0 depth lookup: permitted subtree violation
+error outsider.crt: verification failed
+
+## step 3: revocation needs a CRL that every verifier fetches; expiry needs nothing
+$ openssl ca -config int-ca.cnf -revoke catalog.crt -crl_reason keyCompromise 2>&1 | tail -1
+Database updated
+
+$ openssl ca -config int-ca.cnf -gencrl -crldays 1 -out int-workload.crl 2>&1 | tail -1
+Using configuration from int-ca.cnf
+
+$ openssl crl -in int-workload.crl -noout -issuer -nextupdate
+issuer=O=p11-12 lab, CN=p11-12 workload intermediate
+nextUpdate=Dec 11 23:52:59 2026 GMT
+
+$ openssl verify -crl_check -CRLfile int-workload.crl -CAfile root.crt -untrusted int-workload.crt catalog.crt
+CN=catalog
+error 23 at 0 depth lookup: certificate revoked
+error catalog.crt: verification failed
+
+$ openssl verify -CAfile root.crt -untrusted int-workload.crt shortlived.crt
+shortlived.crt: OK
+
+$ openssl verify -attime $(( $(date +%s) + 7200 )) -CAfile root.crt -untrusted int-workload.crt shortlived.crt
+CN=shortlived
+error 10 at 0 depth lookup: certificate has expired
+error shortlived.crt: verification failed
+
+## part 2: cert-manager on the workload intermediate
+## step 1: namespaces, labelled before anything runs in them
+$ kubectl apply -f namespaces.yaml
+namespace/p11-12-cert-manager created
+namespace/p11-12-pki created
+namespace/p11-12-mesh created
+namespace/p11-12-spire-server created
+namespace/p11-12-spire-system created
+namespace/istio-system created
+
+$ kubectl get ns -l 'pod-security.kubernetes.io/enforce' -L pod-security.kubernetes.io/enforce --no-headers | grep -E 'p11-12|istio-system' | awk '{print $1, $NF}'
+istio-system privileged
+p11-12-cert-manager restricted
+p11-12-mesh restricted
+p11-12-pki restricted
+p11-12-spire-server restricted
+p11-12-spire-system privileged
+
+## step 2: install cert-manager from the pinned chart, every image pinned by digest
+$ pull_oci oci://quay.io/jetstack/charts/cert-manager "$CM_CHART_VERSION" "$CM_CHART_DIGEST"
+Pulled: quay.io/jetstack/charts/cert-manager:v1.21.3
+Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
+digest matches the pinned value
+
+$ helm install cert-manager "charts/cert-manager-$CM_CHART_VERSION.tgz" -n "$NS_CM" -f cm-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS|NAMESPACE|REVISION):|has been deployed'
+NAME: cert-manager
+NAMESPACE: p11-12-cert-manager
+STATUS: deployed
+REVISION: 1
+cert-manager v1.21.3 has been deployed successfully!
+
+$ kubectl get pods -n "$NS_CM" --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-[bcdfghjklmnpqrstvwxz2456789]{8,10}-[bcdfghjklmnpqrstvwxz2456789]{5} / /'
+cert-manager 1/1 Running
+cert-manager-cainjector 1/1 Running
+cert-manager-webhook 1/1 Running
+
+$ cmctl check api --wait=2m
+The cert-manager API is ready
+
+## step 3: the intermediate becomes a CA ClusterIssuer; the root never enters the cluster
+$ kubectl create secret tls p11-12-workload-ca -n "$NS_CM" --cert=int-workload.crt --key=int-workload.key
+
+$ kubectl apply -f issuer.yaml
+clusterissuer.cert-manager.io/p11-12-workload-ca created
+
+$ kubectl wait --for=condition=Ready clusterissuer/p11-12-workload-ca --timeout=60s
+clusterissuer.cert-manager.io/p11-12-workload-ca condition met
+
+## step 4: a Certificate, one hour long, renewed 50 minutes before it ends
+$ kubectl apply -f catalog-cert.yaml
+certificate.cert-manager.io/catalog created
+
+$ kubectl wait --for=condition=Ready certificate/catalog -n "$NS_PKI" --timeout=120s
+certificate.cert-manager.io/catalog condition met
+
+$ kubectl get certificate catalog -n "$NS_PKI" -o jsonpath='revision={.status.revision} notAfter={.status.notAfter} renewalTime={.status.renewalTime}{"\n"}'
+revision=1 notAfter=2026-12-11T00:53:20Z renewalTime=2026-12-11T00:03:20Z
+
+$ cmctl status certificate catalog -n "$NS_PKI" 2>&1 | sed -n '1,14p'
+Name: catalog
+Namespace: p11-12-pki
+Created at: 2026-12-10T23:53:20Z
+Conditions:
+  Ready: True, Reason: Ready, Message: Certificate is up to date and has not expired
+DNS Names:
+- catalog.p11-12.test
+Events:
+  Type    Reason     Age   From                                       Message
+  ----    ------     ----  ----                                       -------
+  Normal  Issuing    0s    cert-manager-certificates-trigger          Issuing certificate as Secret does not exist
+  Normal  Generated  0s    cert-manager-certificates-key-manager      Stored new private key in temporary Secret resource "catalog-pnrrb"
+  Normal  Requested  0s    cert-manager-certificates-request-manager  Created new CertificateRequest resource "catalog-1"
+  Normal  Issuing    0s    cert-manager-certificates-issuing          The certificate has been successfully issued
+
+$ openssl x509 -in catalog-issued-1.pem -noout -serial -issuer -dates -ext subjectAltName
+serial=6FB5803BA9A2C2BE45F2605E6A5B6BB28B3CC092
+issuer=O=p11-12 lab, CN=p11-12 workload intermediate
+notBefore=Dec 10 23:53:20 2026 GMT
+notAfter=Dec 11 00:53:20 2026 GMT
+X509v3 Subject Alternative Name: critical
+    DNS:catalog.p11-12.test
+
+$ openssl verify -CAfile root.crt -untrusted int-workload.crt catalog-issued-1.pem
+catalog-issued-1.pem: OK
+
+## step 5: force a renewal, and watch the revision, the serial and the key change
+$ cmctl renew catalog -n "$NS_PKI"
+Manually triggered issuance of Certificate p11-12-pki/catalog
+
+$ kubectl get certificate catalog -n "$NS_PKI" -o jsonpath='revision={.status.revision} notAfter={.status.notAfter}{"\n"}'
+revision=2 notAfter=2026-12-11T00:53:20Z
+
+$ for f in catalog-issued-1.pem catalog-issued-2.pem; do openssl x509 -in $f -noout -serial; done
+serial=6FB5803BA9A2C2BE45F2605E6A5B6BB28B3CC092
+serial=73AEA8C9C8DD24F1114649665851DCDE7EB11031
+
+$ for f in catalog-issued-1.pem catalog-issued-2.pem; do openssl x509 -in $f -noout -pubkey | openssl sha256 | cut -c1-30; done
+SHA2-256(stdin)= 5174a5752a49a
+SHA2-256(stdin)= 5fc542c6b7e1e
+
+## step 6: the metrics an expiry alert reads
+$ kubectl get --raw "/api/v1/namespaces/$NS_CM/services/cert-manager:9402/proxy/metrics" | grep -E '^certmanager_certificate_(ready_status|expiration_timestamp_seconds|renewal_timestamp_seconds)\{.*name="catalog"' | sed -E 's/issuer_group="[^"]*",//; s/issuer_kind="[^"]*",//'
+certmanager_certificate_expiration_timestamp_seconds{issuer_name="p11-12-workload-ca",name="catalog",namespace="p11-12-pki"} 1.7969504e+09
+certmanager_certificate_ready_status{condition="False",issuer_name="p11-12-workload-ca",name="catalog",namespace="p11-12-pki"} 0
+certmanager_certificate_ready_status{condition="True",issuer_name="p11-12-workload-ca",name="catalog",namespace="p11-12-pki"} 1
+certmanager_certificate_ready_status{condition="Unknown",issuer_name="p11-12-workload-ca",name="catalog",namespace="p11-12-pki"} 0
+certmanager_certificate_renewal_timestamp_seconds{issuer_name="p11-12-workload-ca",name="catalog",namespace="p11-12-pki"} 1.7969474e+09
+
+$ kubectl get --raw "/api/v1/namespaces/$NS_CM/services/cert-manager:9402/proxy/metrics" | awk -v now="$(date +%s)" '/^certmanager_certificate_expiration_timestamp_seconds\{.*name="catalog"/ {printf "catalog expires in %d minutes\n", ($NF - now) / 60}'
+catalog expires in 59 minutes
+
+## step 7: deliberate: a Certificate whose issuer does not exist, debugged from the object chain
+$ kubectl apply -f broken-cert.yaml
+certificate.cert-manager.io/broken created
+
+$ kubectl get certificate broken -n "$NS_PKI"
+NAME     READY   SECRET       AGE
+broken   False   broken-tls   4s
+
+$ kubectl get certificaterequest -n "$NS_PKI" | awk 'NR == 1 || /broken/ {print $1, $2, $3, $4, $5}'
+NAME APPROVED DENIED READY ISSUER
+broken-1 True False p11-12-missing system:serviceaccount:p11-12-cert-manager:cert-manager
+
+$ kubectl get certificaterequest -n "$NS_PKI" -o jsonpath='{range .items[?(@.spec.issuerRef.name=="p11-12-missing")]}{.status.conditions[?(@.type=="Ready")].message}{"\n"}{end}'
+Referenced "ClusterIssuer" not found: clusterissuer.cert-manager.io "p11-12-missing" not found
+
+## step 7b: the fix is to point the Certificate at the issuer that exists
+$ kubectl patch certificate broken -n "$NS_PKI" --type=merge -p '{"spec":{"issuerRef":{"name":"p11-12-workload-ca"}}}'
+certificate.cert-manager.io/broken patched
+
+$ kubectl wait --for=condition=Ready certificate/broken -n "$NS_PKI" --timeout=90s
+certificate.cert-manager.io/broken condition met
+
+## step 8: deliberate: a name outside the intermediates constraint. cert-manager issues it, the verifier refuses it
+$ kubectl apply -f outsider-cert.yaml
+certificate.cert-manager.io/outsider created
+
+$ kubectl wait --for=condition=Ready certificate/outsider -n "$NS_PKI" --timeout=90s
+certificate.cert-manager.io/outsider condition met
+
+$ openssl verify -CAfile root.crt -untrusted int-workload.crt outsider-issued.pem
+
+error 47 at 0 depth lookup: permitted subtree violation
+error outsider-issued.pem: verification failed
+
+## part 3: trust-manager distributes the root to labelled namespaces only
+## step 1: install trust-manager from the pinned chart
+$ pull_oci oci://quay.io/jetstack/charts/trust-manager "$TM_CHART_VERSION" "$TM_CHART_DIGEST"
+Pulled: quay.io/jetstack/charts/trust-manager:v0.26.0
+Digest: sha256:946c6e52f0a6e251c81102de83ffc6e0b11446193bed8670d4cdbfd3cecbc2e8
+digest matches the pinned value
+
+$ helm install trust-manager "charts/trust-manager-$TM_CHART_VERSION.tgz" -n "$NS_CM" -f tm-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS|REVISION):|deployed successfully'
+NAME: trust-manager
+STATUS: deployed
+REVISION: 1
+trust-manager v0.26.0 has been deployed successfully!
+
+## step 2: a Bundle whose source is a ConfigMap holding the root
+$ kubectl create configmap p11-12-root -n "$NS_CM" --from-file=root.pem=root.crt
+
+$ kubectl apply -f bundle.yaml
+bundle.trust.cert-manager.io/p11-12-roots created
+
+$ kubectl get bundle p11-12-roots
+NAME           CONFIGMAP TARGET   SECRET TARGET   SYNCED   REASON   AGE
+p11-12-roots   ca-bundle.pem                      True     Synced   0s
+
+$ kubectl get configmap p11-12-roots -n "$NS_PKI" -o jsonpath='{.data.ca-bundle\.pem}' | grep -c 'BEGIN CERTIFICATE'
+1
+
+## step 3: the namespace without the label gets nothing
+$ kubectl get configmap p11-12-roots -n "$NS_MESH"
+Error from server (NotFound): configmaps "p11-12-roots" not found
+
+## step 4: a second root joins the source, as in a root rotation, and the target follows
+$ kubectl create configmap p11-12-root -n "$NS_CM" --from-file=root.pem=root.crt --from-file=next-root.pem=root2.crt --dry-run=client -o yaml | kubectl replace -f -
+configmap/p11-12-root replaced
+
+$ kubectl apply -f bundle2.yaml
+
+$ kubectl get configmap p11-12-roots -n "$NS_PKI" -o jsonpath='{.data.ca-bundle\.pem}' | grep -c 'BEGIN CERTIFICATE'
+2
+
+## step 5: the default public CA package, and how old the package is
+$ kubectl apply -f bundle-public.yaml
+
+$ kubectl get configmap p11-12-public-roots -n "$NS_PKI" -o jsonpath='{.data.ca-bundle\.pem}' | grep -c 'BEGIN CERTIFICATE'
+148
+
+$ kubectl get pods -n "$NS_CM" -l app.kubernetes.io/name=trust-manager -o jsonpath='{.items[0].spec.initContainers[0].image}{"\n"}' | sed -E 's/@sha256:[0-9a-f]+//'
+quay.io/jetstack/trust-pkg-debian-trixie
+
+## part 4: ACME with HTTP-01, against Pebble inside the cluster
+## step 1: Pebble, the Let's Encrypt test server, as a restricted Deployment
+$ kubectl create secret tls pebble-tls -n "$NS_PKI" --cert=pebble.crt --key=pebble.key
+
+$ kubectl apply -f pebble.yaml
+serviceaccount/pebble created
+configmap/pebble-config created
+deployment.apps/pebble created
+service/pebble created
+
+$ kubectl rollout status deployment/pebble -n "$NS_PKI" --timeout=120s
+Waiting for deployment "pebble" rollout to finish: 0 of 1 updated replicas are available...
+deployment "pebble" successfully rolled out
+
+## step 2: an ACME ClusterIssuer that solves HTTP-01 challenges
+$ kubectl apply -f acme-issuer.yaml
+clusterissuer.cert-manager.io/p11-12-pebble created
+
+$ kubectl wait --for=condition=Ready clusterissuer/p11-12-pebble --timeout=90s
+clusterissuer.cert-manager.io/p11-12-pebble condition met
+
+$ kubectl get clusterissuer p11-12-pebble -o jsonpath='{.status.acme.uri}{"\n"}' | sed 's#/[0-9a-f-]*$#/<account>#'
+https://pebble.p11-12-pki.svc:14000/my-account/<account>
+
+## step 3: a Certificate for a name that Pebble can reach and validate
+$ kubectl apply -f shop.yaml
+service/shop created
+certificate.cert-manager.io/shop created
+
+## step 4: while the challenge is open, the objects cert-manager made for it
+$ kubectl get challenge -n "$NS_PKI" | sed -E 's/shop-[0-9]+-[0-9]+/shop-<n>-<n>/'
+NAME                           STATE     DOMAIN                              AGE
+shop-<n>-<n>-3567253989   pending   shop.p11-12-pki.svc.cluster.local   1s
+
+$ kubectl get pods,svc,ingress -n "$NS_PKI" -l acme.cert-manager.io/http01-solver=true --no-headers 2>&1 | awk '{print $1}' | sed -E 's/cm-acme-http-solver-[a-z0-9]+/cm-acme-http-solver-<id>/'
+pod/cm-acme-http-solver-<id>
+service/cm-acme-http-solver-<id>
+ingress.networking.k8s.io/cm-acme-http-solver-<id>
+
+## step 5: the Order, the challenge types Pebble offered, and the certificate
+$ kubectl get order -n "$NS_PKI" | sed -E 's/shop-[0-9]+-[0-9]+/shop-<n>-<n>/' | awk '{print $1, $2}'
+NAME STATE
+shop-<n>-<n> valid
+
+$ kubectl get order -n "$NS_PKI" -o json | jq -c '.items[0].status | {state, offered: [.authorizations[].challenges[].type]}'
+{"state":"valid","offered":["dns-persist-01","http-01","dns-01","dns-account-01","tls-alpn-01"]}
+
+$ kubectl wait --for=condition=Ready certificate/shop -n "$NS_PKI" --timeout=10s
+certificate.cert-manager.io/shop condition met
+
+$ openssl x509 -in shop-issued.pem -noout -issuer -ext subjectAltName | sed -E 's/(Pebble Intermediate CA) [0-9a-f]+/\1 <id>/'
+issuer=CN=Pebble Intermediate CA <id>
+X509v3 Subject Alternative Name: critical
+    DNS:shop.p11-12-pki.svc.cluster.local
+
+$ openssl x509 -in shop-issued.pem -noout -startdate -enddate
+notBefore=Dec 10 23:54:09 2026 GMT
+notAfter=Mar 10 23:54:08 2027 GMT
+
+## part 5: a signer for PodCertificateRequest with a policy and its own RBAC
+## step 1: the signer is a ServiceAccount that may sign for one signer name and nothing else
+$ kubectl apply -f signer-rbac.yaml
+serviceaccount/pcr-signer created
+serviceaccount/payments created
+serviceaccount/intruder created
+clusterrole.rbac.authorization.k8s.io/p11-12-pcr-signer created
+clusterrolebinding.rbac.authorization.k8s.io/p11-12-pcr-signer created
+role.rbac.authorization.k8s.io/pcr-signer-policy created
+rolebinding.rbac.authorization.k8s.io/pcr-signer-policy created
+configmap/pcr-signer-policy created
+
+$ sar lab.example.com/p11-12 sign signers
+true
+
+## step 1b: deliberate: the same ServiceAccount asks to sign for another signer name
+$ sar lab.example.com/other sign signers
+false
+
+## step 2: a trust bundle linked to the signer, and two Pods that ask for a certificate
+$ kubectl apply -f ctb.yaml
+clustertrustbundle.certificates.k8s.io/lab.example.com:p11-12:root created
+
+$ kubectl apply -f pcr-pods.yaml
+pod/payments created
+pod/intruder created
+
+## step 3: the signer answered both; one request was issued and one denied
+$ kubectl get podcertificaterequests -n "$NS_PKI" -o json | jq -r '.items[] | [.spec.podName, .spec.serviceAccountName, ((.status.conditions // []) | map(.type + "/" + .reason) | join(","))] | @tsv'
+payments    payments    Issued/Issued
+intruder    intruder    Denied/NotInPolicy
+
+$ kubectl get pods payments intruder -n "$NS_PKI" --no-headers | awk '{print $1, $2, $3}'
+payments 1/1 Running
+intruder 0/1 ContainerCreating
+
+$ grep -c 'BEGIN CERTIFICATE' payments-chain.pem
+2
+
+$ openssl x509 -in payments-chain.pem -noout -issuer -dates -ext subjectAltName,extendedKeyUsage
+issuer=O=p11-12 lab, CN=p11-12 workload intermediate
+notBefore=Dec 10 23:54:11 2026 GMT
+notAfter=Dec 11 00:54:11 2026 GMT
+X509v3 Subject Alternative Name: 
+    URI:spiffe://lab.example.com/ns/p11-12-pki/sa/payments
+X509v3 Extended Key Usage: 
+    TLS Web Server Authentication, TLS Web Client Authentication
+
+$ openssl verify -CAfile payments-ca.pem -untrusted payments-chain.pem payments-chain.pem
+payments-chain.pem: OK
+
+## step 4: the kubelet files a second request when beginRefreshAt passes, and the file in the Pod changes
+$ kubectl get podcertificaterequests -n "$NS_PKI" -o json | jq -r '.items[] | select(.spec.podName=="payments") | [.metadata.name, .status.conditions[0].type, .status.notBefore, .status.beginRefreshAt] | @tsv' | sed -E 's/payments-[a-z0-9]+/payments-<id>/'
+req-7mqxt   Issued  2026-12-10T23:54:11Z    2026-12-11T00:05:11Z
+req-8h7s5   Issued  2026-12-11T00:10:06Z    2026-12-11T00:21:06Z
+
+serial changed inside the running Pod: yes
+
+## part 6: SPIRE, from the project's hardened chart
+## step 1: the charts, checked against the digests in the repository index
+$ pull_repo spire-crds "$SPIRE_CRDS_VERSION" "$SPIRE_CRDS_SHA256"
+spire-crds-0.6.1.tgz: OK
+
+$ pull_repo spire "$SPIRE_CHART_VERSION" "$SPIRE_CHART_SHA256"
+spire-0.31.1.tgz: OK
+
+## step 2: install the CRDs, then SPIRE
+$ helm install spire-crds "charts/spire-crds-$SPIRE_CRDS_VERSION.tgz" -n "$NS_SPS" 2>&1 | grep -E '^(NAME|STATUS|REVISION):'
+NAME: spire-crds
+STATUS: deployed
+REVISION: 1
+
+$ helm install spire "charts/spire-$SPIRE_CHART_VERSION.tgz" -n "$NS_SPS" -f spire-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION):|would violate' | sed -E 's/^I[0-9]+ [0-9:.]+ +[0-9]+ warnings.go:[0-9]+\] "Warning: /Warning: /; s/\\"/"/g' | cut -c1-230
+Warning: would violate PodSecurity "restricted:v1.37": privileged (container "spiffe-csi-driver" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "spiffe-csi-driver" must set securityCont
+Warning: would violate PodSecurity "restricted:v1.37": host namespaces (hostNetwork=true, hostPID=true), allowPrivilegeEscalation != false (containers "ensure-alternate-names", "fsgroupfix", "spire-agent" must set securityContext.
+NAME: spire
+STATUS: deployed
+REVISION: 1
+
+$ kubectl get pods -n "$NS_SPS" --no-headers | awk '{print $1, $2, $3}'
+spire-server-0 2/2 Running
+
+$ kubectl get pods -n "$NS_SPY" --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-[a-z0-9]{5}$/-<id>/'
+spire-agent-x6dtw 0/1 Running
+spire-spiffe-csi-driver-z95lw 2/2 Running
+
+$ kubectl get ns "$NS_SPS" "$NS_SPY" -L pod-security.kubernetes.io/enforce --no-headers | awk '{print $1, $NF}'
+p11-12-spire-server restricted
+p11-12-spire-system privileged
+
+## step 3: the server attested the node: one agent, with a SPIFFE ID of its own
+$ kubectl exec -n "$NS_SPS" spire-server-0 -c spire-server -- /opt/spire/bin/spire-server agent list -socketPath /tmp/spire-server/private/api.sock | sed -E 's#(k8s_psat/lab/)[0-9a-f-]+#\1<node-uid>#; s/^Serial number.*//; /^$/d'
+Found 1 attested agent:
+SPIFFE ID         : spiffe://lab.example.org/spire/agent/k8s_psat/lab/<node-uid>
+Attestation type  : k8s_psat
+Expiration time   : 2026-12-11 04:10:46 +0000 UTC
+Can re-attest     : true
+Agent version     : 1.16.0
+
+## step 4: a ClusterSPIFFEID selects the workload; the controller manager writes the registration entry
+$ kubectl apply -f spire-id.yaml
+clusterspiffeid.spire.spiffe.io/p11-12-payments created
+
+$ kubectl apply -f spire-workload.yaml
+serviceaccount/spire-payments created
+pod/spire-payments created
+
+$ kubectl exec -n "$NS_SPS" spire-server-0 -c spire-server -- /opt/spire/bin/spire-server entry show -socketPath /tmp/spire-server/private/api.sock -spiffeID "spiffe://$TD/ns/$NS_PKI/sa/spire-payments" | sed -E 's/^(Entry ID +:).*/\1 <id>/; s#(k8s_psat/lab/)[0-9a-f-]+#\1<node-uid>#; s/(k8s:pod-uid:).*/\1<uid>/; s/(k8s:pod-name:).*/\1<pod>/; s/(k8s:node-name:).*/\1<node>/; /^Revision|^Hint|^Admin|^Downstream|^Expiration/d'
+Found 1 entry
+Entry ID                : <id>
+SPIFFE ID               : spiffe://lab.example.org/ns/p11-12-pki/sa/spire-payments
+Parent ID               : spiffe://lab.example.org/spire/agent/k8s_psat/lab/<node-uid>
+X509-SVID TTL           : 600
+JWT-SVID TTL            : 300
+Selector                : k8s:pod-uid:<uid>
+
+
+## step 5: the workload fetches its X509-SVID from the Workload API and the lab reads it
+$ kubectl exec -n "$NS_PKI" spire-payments -c cli -- /opt/spire/bin/spire-agent api fetch x509 -socketPath /spiffe-workload-api/spire-agent.sock -write /svid | sed -E 's/^(Received) [0-9]+ .*/\1 <n> svid after <t>/'
+Received <n> svid after <t>
+
+SPIFFE ID:      spiffe://lab.example.org/ns/p11-12-pki/sa/spire-payments
+SVID Valid After:   2026-12-11 00:10:41 +0000 UTC
+SVID Valid Until:   2026-12-11 00:20:51 +0000 UTC
+CA #1 Valid After:  2026-12-11 00:10:13 +0000 UTC
+CA #1 Valid Until:  2026-12-12 00:10:23 +0000 UTC
+
+Writing SVID #0 to file /svid/svid.0.pem.
+Writing key #0 to file /svid/svid.0.key.
+Writing bundle #0 to file /svid/bundle.0.pem.
+
+$ openssl x509 -in spire-svid.pem -noout -issuer -dates -ext subjectAltName,keyUsage,extendedKeyUsage
+issuer=C=XX, O=p11-12 lab, CN=lab.example.org, serialNumber=337162611596122002673693994134540710579
+notBefore=Dec 11 00:10:41 2026 GMT
+notAfter=Dec 11 00:20:51 2026 GMT
+X509v3 Key Usage: critical
+    Digital Signature, Key Encipherment, Key Agreement
+X509v3 Extended Key Usage: 
+    TLS Web Server Authentication, TLS Web Client Authentication
+X509v3 Subject Alternative Name: 
+    URI:spiffe://lab.example.org/ns/p11-12-pki/sa/spire-payments
+
+$ openssl verify -CAfile spire-bundle.pem spire-svid.pem
+spire-svid.pem: OK
+
+## step 6: the same workload asks for a JWT-SVID; the lab reads the claims and validates the token
+$ b64url_decode "$(echo "$JWT" | cut -d. -f1)" | jq -c '{alg, typ}'
+{"alg":"RS256","typ":"JWT"}
+
+$ b64url_decode "$(echo "$JWT" | cut -d. -f2)" | jq -c '{sub, aud, lifetime_seconds: (.exp - .iat)}'
+{"sub":"spiffe://lab.example.org/ns/p11-12-pki/sa/spire-payments","aud":["p11-12-demo"],"lifetime_seconds":300}
+
+$ kubectl exec -n "$NS_PKI" spire-payments -c cli -- /opt/spire/bin/spire-agent api validate jwt -audience p11-12-demo -svid "$JWT" -socketPath /spiffe-workload-api/spire-agent.sock | head -1
+SVID is valid.
+
+## step 6b: deliberate: the same token presented to a service that expects another audience
+$ kubectl exec -n "$NS_PKI" spire-payments -c cli -- /opt/spire/bin/spire-agent api validate jwt -audience p11-12-other -svid "$JWT" -socketPath /spiffe-workload-api/spire-agent.sock 2>&1 | sed -E 's/(token|svid)[^ ]*eyJ[^ ]*/\1 <redacted>/' | head -2
+SVID is not valid: expected audience in ["p11-12-other"] (audience=["p11-12-demo"])
+command terminated with exit code 1
+
+## part 7: an SVID inside an Istio ambient mesh whose CA is cert-manager
+## step 1: the mesh intermediate becomes an Issuer in istio-system, and istio-csr gets the root
+$ kubectl create secret tls istio-ca -n "$NS_ISTIO" --cert=int-mesh.crt --key=int-mesh.key
+
+$ kubectl create secret generic istio-root-ca -n "$NS_CM" --from-file=ca.pem=root.crt
+
+$ kubectl apply -f istio-issuer.yaml
+issuer.cert-manager.io/istio-ca created
+
+$ pull_oci oci://quay.io/jetstack/charts/cert-manager-istio-csr "$CSR_CHART_VERSION" "$CSR_CHART_DIGEST"
+Pulled: quay.io/jetstack/charts/cert-manager-istio-csr:v0.20.0
+Digest: sha256:d9017fc3ae72f6a036bd42cc55593394a1d7a8f1cee3426b481a97f24ae588a6
+digest matches the pinned value
+
+$ helm install cert-manager-istio-csr "charts/cert-manager-istio-csr-$CSR_CHART_VERSION.tgz" -n "$NS_CM" -f istio-csr-values.yaml --wait --timeout 5m 2>&1 | grep -E '^(NAME|STATUS|REVISION):'
+NAME: cert-manager-istio-csr
+STATUS: deployed
+REVISION: 1
+
+$ kubectl get certificate -n "$NS_ISTIO" --no-headers | awk '{print $1, $2}'
+istiod True
+
+## step 2: install Istio ambient with istioctl; istiod stops being a CA, and both istiod and ztunnel ask istio-csr
+$ istioctl install -y -f istio-op.yaml --readiness-timeout 6m 2>&1 | sed 's/[^[:print:]]//g' | sed -E 's/^ *//' | grep -E 'installed|Installation complete|Error|error' | head -12
+✔ Istio core installed ⛵️
+✔ Istiod installed 🧠
+✔ CNI installed 🪢
+✔ Ztunnel installed 🔒
+✔ Installation completeThe ambient profile has been installed successfully, enjoy Istio without sidecars!
+
+$ kubectl get pods -n "$NS_ISTIO" --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-[a-z0-9]{8,10}-[a-z0-9]{5}$/-<id>/; s/-[a-z0-9]{5}$/-<id>/'
+istio-cni-node-xtm8r 1/1 Running
+istiod-6f8b59658d-xsk49 1/1 Running
+ztunnel-94qw2 1/1 Running
+
+## step 3: two Pods in the enrolled namespace, strict mTLS, and an outsider
+$ kubectl apply -f mesh-workloads.yaml
+serviceaccount/echo created
+pod/echo created
+serviceaccount/client created
+pod/client created
+serviceaccount/outsider created
+pod/outsider created
+service/echo created
+peerauthentication.security.istio.io/strict created
+
+$ kubectl exec -n "$NS_MESH" client -- wget -q -O- -T 10 http://echo.p11-12-mesh.svc:8080/
+ok
+
+## step 3b: deliberate: a Pod outside the mesh sends plaintext to the same Service
+$ kubectl exec -n "$NS_PKI" outsider -- wget -q -O- -T 8 http://echo.p11-12-mesh.svc:8080/ 2>&1 | head -2; echo "exit=${PIPESTATUS[0]}"
+wget: error getting response: Connection reset by peer
+command terminated with exit code 1
+exit=1
+
+## step 4: the SVIDs the node proxy holds, listed by istioctl and read from its admin endpoint
+$ istioctl ztunnel-config certificates "$ZT.istio-system" 2>&1 | grep -E 'CERTIFICATE|sa/client'
+CERTIFICATE NAME                                    TYPE             STATUS        VALID CERT     SERIAL NUMBER                                NOT AFTER                NOT BEFORE
+spiffe://cluster.local/ns/p11-12-mesh/sa/client     Leaf             Available     true           55247110c3c3814ee30701efa746e73707dcf078     2026-12-11T01:11:27Z     2026-12-11T00:11:27Z
+spiffe://cluster.local/ns/p11-12-mesh/sa/client     Intermediate     Available     true           4eabafc14f5e76cd2ece90328fa299d2a993b16f     2027-12-10T23:52:59Z     2026-12-10T23:52:59Z
+spiffe://cluster.local/ns/p11-12-mesh/sa/client     Root             Available     true           50419363e7fb726649e2e739f1fe70343215a3ec     2036-12-07T23:52:59Z     2026-12-10T23:52:59Z
+
+$ jq -c '.certificates[] | select(.identity | test("sa/client$")) | {identity, state, chain_length: (.certChain | length), leaf_valid_seconds: ((.certChain[0].expirationTime | fromdate) - (.certChain[0].validFrom | fromdate))}' ztunnel-dump.json
+{"identity":"spiffe://cluster.local/ns/p11-12-mesh/sa/client","state":"Available","chain_length":2,"leaf_valid_seconds":3600}
+
+$ echo "ztunnel serial: $ZSERIAL_HEX"; openssl x509 -in mesh-svid.pem -noout -serial | sed 's/^serial=/cert-manager serial: /'
+ztunnel serial: 55247110C3C3814EE30701EFA746E73707DCF078
+cert-manager serial: 55247110C3C3814EE30701EFA746E73707DCF078
+
+$ openssl x509 -in mesh-svid.pem -noout -issuer -dates -ext subjectAltName,extendedKeyUsage
+issuer=O=p11-12 lab, CN=p11-12 mesh intermediate
+notBefore=Dec 11 00:11:27 2026 GMT
+notAfter=Dec 11 01:11:27 2026 GMT
+X509v3 Extended Key Usage: 
+    TLS Web Client Authentication, TLS Web Server Authentication
+X509v3 Subject Alternative Name: critical
+    URI:spiffe://cluster.local/ns/p11-12-mesh/sa/client
+
+$ openssl verify -CAfile root.crt -untrusted mesh-svid.pem mesh-svid.pem
+mesh-svid.pem: OK
+
+## step 5: the identities ztunnel logged for the successful request
+$ kubectl logs -n "$NS_ISTIO" "$ZT" --tail=-1 | grep -E 'src.identity|dst.identity' | grep -oE 'src\.identity="[^"]+"|dst\.identity="[^"]+"' | grep 'p11-12-mesh' | sort -u
+dst.identity="spiffe://cluster.local/ns/p11-12-mesh/sa/echo"
+src.identity="spiffe://cluster.local/ns/p11-12-mesh/sa/client"
+
+## part 8: an inventory of the non-human identities this lab created
+## step 1: ServiceAccounts per namespace, and the legacy token Secrets that should not exist
+$ kubectl get serviceaccounts -A -o json | jq -r '.items[] | select(.metadata.namespace | test("^p11-12-|^istio-system$")) | .metadata.namespace' | sort | uniq -c
+      5 istio-system
+      6 p11-12-cert-manager
+      3 p11-12-mesh
+      7 p11-12-pki
+      2 p11-12-spire-server
+      3 p11-12-spire-system
+
+$ kubectl get secrets -A -o json | jq '[.items[] | select(.type == "kubernetes.io/service-account-token")] | length'
+0
+
+## step 2: ServiceAccounts bound cluster-wide to a role that reads Secrets or uses a wildcard verb
+$ jq -r --slurpfile cr cr.json -f inventory.jq crb.json | sort -u
+istio-system/istio-reader-service-account   istio-reader-clusterrole-istio-system   reads-secrets
+istio-system/istiod istiod-clusterrole-istio-system reads-secrets,wildcard-verb
+p11-12-cert-manager/cert-manager    cert-manager-controller-certificates    reads-secrets
+p11-12-cert-manager/cert-manager    cert-manager-controller-challenges  reads-secrets
+p11-12-cert-manager/cert-manager    cert-manager-controller-clusterissuers  reads-secrets
+p11-12-cert-manager/cert-manager    cert-manager-controller-issuers reads-secrets
+p11-12-cert-manager/cert-manager    cert-manager-controller-orders  reads-secrets
+p11-12-cert-manager/cert-manager-cainjector cert-manager-cainjector reads-secrets
+
+## step 3: projected ServiceAccount tokens in the lab namespaces, by audience
+$ kubectl get pods -A -o json | jq -r '.items[] | select(.metadata.namespace | test("^p11-12-|^istio-system$")) | .metadata.namespace as $ns | .spec.volumes[]? | .projected.sources[]? | select(.serviceAccountToken) | [$ns, .serviceAccountToken.audience // "api-server default", (.serviceAccountToken.expirationSeconds | tostring)] | @tsv' | sort | uniq -c
+      3 istio-system    api-server default  3607
+      2 istio-system    istio-ca    43200
+      5 p11-12-cert-manager api-server default  3607
+      1 p11-12-spire-server api-server default  3607
+      1 p11-12-spire-system api-server default  3607
+      1 p11-12-spire-system spire-server    7200
+
+## step 4: ServiceAccounts no Pod uses, and a count by who made them
+$ kubectl get pods -A -o json | jq -r '.items[] | select(.metadata.namespace | test("^p11-12-|^istio-system$")) | "\(.metadata.namespace)/\(.spec.serviceAccountName)"' | sort -u > used-sa.txt; kubectl get serviceaccounts -A -o json | jq -r '.items[] | select(.metadata.namespace | test("^p11-12-|^istio-system$")) | select(.metadata.name != "default") | "\(.metadata.namespace)/\(.metadata.name)"' | sort -u > all-sa.txt; comm -13 used-sa.txt all-sa.txt
+istio-system/istio-reader-service-account
+p11-12-pki/pcr-signer
+
+$ for k in clusterspiffeid podcertificaterequests; do echo "$k $(kubectl get $k -A --no-headers 2>/dev/null | wc -l | tr -d ' ')"; done
+clusterspiffeid 3
+podcertificaterequests 3
+
+## done: cleanup runs on exit
+## cleanup: remove what this run installed
+requested; namespace removal finishes in the background
