@@ -163,11 +163,11 @@ CMD
 CP=$CLUSTER-control-plane
 
 echo '## step 11d: the two namespaces, and why the one for NPD is not restricted'
-cat >namespaces.yaml <<YAML
+cat >namespaces.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NS
+  name: p08-03-nodes
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
@@ -179,7 +179,7 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NPDNS
+  name: p08-03-npd
   labels:
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/enforce-version: latest
@@ -193,10 +193,12 @@ kubectl apply -f namespaces.yaml
 kubectl get ns "$NS" "$NPDNS" -L pod-security.kubernetes.io/enforce -L pod-security.kubernetes.io/warn
 CMD
 
-# The NPD manifest. NPD reads the kernel log through the device file /dev/kmsg
+# The NPD manifests. NPD reads the kernel log through the device file /dev/kmsg
 # on the node, which is a hostPath volume, and talks to the API server with its
-# own ServiceAccount to write the node's conditions and events.
-cat >npd.yaml <<YAML
+# own ServiceAccount to write the node's conditions and events. The image
+# carries its monitor configuration in /config, and its default entry point
+# starts the kernel monitor and the read-only filesystem monitor.
+cat >npd-rbac.yaml <<YAML
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -204,6 +206,20 @@ metadata:
   namespace: $NPDNS
 automountServiceAccountToken: true
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: p08-03-npd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:node-problem-detector
+subjects:
+  - kind: ServiceAccount
+    name: node-problem-detector
+    namespace: $NPDNS
+YAML
+cat >npd.yaml <<YAML
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -262,28 +278,15 @@ spec:
             path: /dev/kmsg
             type: CharDevice
 YAML
-cat >npd-rbac.yaml <<YAML
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: p08-03-npd
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: system:node-problem-detector
-subjects:
-  - kind: ServiceAccount
-    name: node-problem-detector
-    namespace: $NPDNS
-YAML
 
 echo '## step 11e: deliberate: the NPD DaemonSet checked against a restricted namespace, to see what it needs'
 run <<'CMD'
 sed "s/namespace: $NPDNS/namespace: $NS/" npd.yaml | kubectl apply --dry-run=server -f - 2>&1 | head -n 5
 CMD
 
-echo '## step 11f: probe: which of three narrower grants can open /dev/kmsg'
-probe() { # probe NAME NODE SECURITYCONTEXT-YAML(indented)
+# Three probe Pods, the same image and the same volume, that differ only in the
+# container's securityContext. Each runs only the read-only filesystem monitor.
+probe() { # probe NAME SECURITYCONTEXT-YAML(indented)
   cat >"probe-$1.yaml" <<YAML
 apiVersion: v1
 kind: Pod
@@ -292,7 +295,7 @@ metadata:
   namespace: $NPDNS
 spec:
   serviceAccountName: node-problem-detector
-  nodeName: $2
+  nodeName: $CLUSTER-worker
   restartPolicy: Never
   containers:
     - name: npd
@@ -304,7 +307,7 @@ spec:
             fieldRef:
               fieldPath: spec.nodeName
       securityContext:
-$3
+$2
       volumeMounts:
         - name: kmsg
           mountPath: /dev/kmsg
@@ -315,54 +318,66 @@ $3
         path: /dev/kmsg
         type: CharDevice
 YAML
-  kubectl apply -f "probe-$1.yaml" 2>&1 | grep -v Warning
 }
-kubectl apply -f npd-rbac.yaml >/dev/null
-awk '/^---$/{n++} n==0' npd.yaml | kubectl apply -f - >/dev/null
-W1=$CLUSTER-worker
-echo "uname: $(docker exec "$W1" uname -r)  dmesg_restrict: $(docker exec "$W1" cat /proc/sys/kernel/dmesg_restrict)  kmsg: $(docker exec "$W1" ls -l /dev/kmsg)"
-probe a "$W1" '        privileged: false
+probe a '        privileged: false
         allowPrivilegeEscalation: false
         runAsUser: 0
         capabilities:
           drop: ["ALL"]
           add: ["SYSLOG"]'
-probe b "$W1" '        privileged: true
+probe b '        privileged: true
         runAsNonRoot: true
         runAsUser: 65534
         runAsGroup: 65534'
-probe c "$W1" '        privileged: true'
-sleep 60
-for p in a b c; do
-  echo "--- probe $p"
-  kubectl get pod "probe-$p" -n "$NPDNS" -o jsonpath='{.status.phase} {.status.containerStatuses[0].state}{"\n"}' 2>&1
-  kubectl logs "probe-$p" -n "$NPDNS" 2>&1 | tail -n 4 | cut -c1-220
+probe c '        privileged: true'
+
+echo '## step 11f: deliberate: what the node allows a Pod to read of its kernel log'
+run <<'CMD'
+W1=$CLUSTER-worker
+echo "dmesg_restrict on the node: $(docker exec "$W1" cat /proc/sys/kernel/dmesg_restrict)"
+docker exec "$W1" ls -l /dev/kmsg | cut -c1-24
+CMD
+run <<'CMD'
+kubectl apply -f npd-rbac.yaml
+for p in a b c; do kubectl apply -f probe-$p.yaml 2>&1 | grep -v '^Warning'; done
+CMD
+for _ in $(seq 1 30); do
+  [ "$(kubectl get pods -n "$NPDNS" -l '!app' --no-headers 2>/dev/null | grep -cE 'Running|Error')" -ge 3 ] && break; sleep 2
 done
-kubectl delete pod probe-a probe-b probe-c -n "$NPDNS" --wait=false >/dev/null 2>&1
-echo
+sleep 5
+run <<'CMD'
+for p in a b c; do
+  echo "probe-$p: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.spec.containers[0].securityContext}')"
+  echo "  phase: $(kubectl get pod probe-$p -n "$NPDNS" -o jsonpath='{.status.phase}')"
+  kubectl logs probe-$p -n "$NPDNS" | grep -m1 'Failed to start problem daemon' | rev | cut -c1-110 | rev | sed 's/^/  /'
+  kubectl logs probe-$p -n "$NPDNS" | tail -n 1 | sed -E 's/^[IEWF][0-9]+ [0-9:.]+ +[0-9]+ /  /' | cut -c1-110
+done
+CMD
+kubectl delete pod probe-a probe-b probe-c -n "$NPDNS" --wait=true >/dev/null 2>&1
 
 echo '## step 11g: install NPD'
 run <<'CMD'
-kubectl apply -f npd-rbac.yaml
 kubectl apply -f npd.yaml
 kubectl rollout status daemonset/node-problem-detector -n "$NPDNS" --timeout=180s
 kubectl get pods -n "$NPDNS" -o wide
 CMD
+for _ in $(seq 1 30); do [ "$(kubectl get nodes -o jsonpath='{.items[*].status.conditions[?(@.type=="ReadonlyFilesystem")].status}' 2>/dev/null)" = "False False False" ] && break; sleep 2; done
 run <<'CMD'
-kubectl logs daemonset/node-problem-detector -n "$NPDNS" | head -n 12 | cut -c1-200
+kubectl logs daemonset/node-problem-detector -n "$NPDNS" 2>/dev/null | grep -E 'Start log monitor|Problem detector started' | sed -E 's/^[IEWF][0-9]+ [0-9:.]+ +[0-9]+ //'
 CMD
 run <<'CMD'
 kubectl get nodes -o custom-columns='NODE:.metadata.name,READONLY:.status.conditions[?(@.type=="ReadonlyFilesystem")].status,DEADLOCK:.status.conditions[?(@.type=="KernelDeadlock")].status'
 CMD
+run <<'CMD'
+kubectl exec daemonset/node-problem-detector -n "$NPDNS" -- sed -n '/"rules"/,$p' /config/readonly-monitor.json 2>/dev/null
+CMD
 
-sleep 20
-for p in $(kubectl get pods -n "$NPDNS" -o name); do echo "--- debug $p"; kubectl logs "$p" -n "$NPDNS" --tail=10 2>&1 | cut -c1-200; done
 echo '## step 11h: write a kernel log line on one node and read the event NPD raises'
 run <<'CMD'
 W1=$CLUSTER-worker
 docker exec "$W1" sh -c "echo 'kernel: BUG: unable to handle kernel NULL pointer dereference at TESTING' > /dev/kmsg"
 CMD
-for _ in $(seq 1 30); do [ "$(kubectl get events -A --field-selector reason=KernelOops --no-headers 2>/dev/null | wc -l)" -ge 3 ] && break; sleep 3; done
+for _ in $(seq 1 30); do [ "$(kubectl get events -A --field-selector reason=KernelOops --no-headers 2>/dev/null | wc -l)" -ge 3 ] && break; sleep 2; done
 run <<'CMD'
 kubectl get events -A --field-selector reason=KernelOops
 CMD
@@ -564,6 +579,7 @@ run <<'CMD'
 kubectl get node "$T" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason}: {.status.conditions[?(@.type=="Ready")].message}{"\n"}'
 kubectl get node "$T" -o jsonpath='{range .spec.taints[*]}{.key}:{.effect}{" added "}{.timeAdded}{"\n"}{end}'
 kubectl get lease "$T" -n kube-node-lease -o jsonpath='lease renewed at {.spec.renewTime}{"\n"}'
+kubectl get nodes
 CMD
 echo '# kubectl get pods -n "$NS" -o wide, sampled every 3 s until the Pod of probe-app on the target node is gone from its Deployment'
 last=""
@@ -574,14 +590,13 @@ for _ in $(seq 1 60); do
   sleep 3
 done
 echo
+OLD=$(kubectl get pods -n "$NS" -l app=probe-app --field-selector spec.nodeName="$T" -o jsonpath='{.items[0].metadata.name}')
 run <<'CMD'
 kubectl get pods -n "$NS" -o wide
 CMD
 run <<'CMD'
 kubectl get events -n "$NS" --field-selector reason=TaintManagerEviction
-CMD
-run <<'CMD'
-kubectl get events -A --field-selector involvedObject.name="$T"
+kubectl get events -A --field-selector involvedObject.name="$T",reason=NodeNotReady
 CMD
 run <<'CMD'
 docker exec "$T" crictl ps --name app
@@ -593,17 +608,11 @@ docker exec "$T" systemctl start kubelet
 docker exec "$T" systemctl is-active kubelet
 CMD
 T0=$SECONDS
-follow_node "$T" 'Ready=True taints=[]' 150 || {
-  echo '--- debug: the node did not recover'
-  kubectl get node "$T" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' | cut -c1-300
-  docker exec "$T" systemctl status kubelet --no-pager 2>&1 | head -n 12 | cut -c1-200
-  docker exec "$T" journalctl -u kubelet -n 30 --no-pager 2>&1 | cut -c1-260
-  docker exec "$T" crictl ps -a 2>&1 | head -n 20 | cut -c1-200
-}
-for _ in $(seq 1 40); do
-  [ "$(kubectl get pods -n "$NS" --no-headers | grep -c Terminating)" = 0 ] && break
-  sleep 3
-done
+follow_node "$T" 'Ready=True taints=[]' 150
+echo
+run <<'CMD'
+kubectl wait --for=delete pod/"$OLD" -n "$NS" --timeout=90s
+CMD
 run <<'CMD'
 kubectl get nodes
 kubectl get pods -n "$NS" -o wide
