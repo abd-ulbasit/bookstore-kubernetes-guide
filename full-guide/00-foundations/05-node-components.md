@@ -258,7 +258,7 @@ component that makes that virtual IP actually route:
   v1.43 (dates from the
   [Virtual IPs page][virtual-ips] and KEP-5495; the
   [2026-11-16 blog post][ipvs-blog] says removal in v1.40, which the docs page
-  does not), or it's *replaced
+  does not, see [02.07][ipvs-timeline]), or it's *replaced
   entirely* by a CNI's own dataplane (e.g. Cilium's eBPF kube-proxy
   replacement).
 
@@ -631,3 +631,4 @@ Node checklist:
 
 [virtual-ips]: https://kubernetes.io/docs/reference/networking/virtual-ips/
 [ipvs-blog]: https://kubernetes.io/blog/2026/11/16/ipvs-removal/
+[ipvs-timeline]: ../02-networking/07-service-data-path.md#the-ipvs-timeline-reconciled

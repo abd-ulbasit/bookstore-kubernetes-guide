@@ -490,6 +490,8 @@ Two more facts from the model turn into threats:
 > reduce the usable payload; if Pod MTU isn't lowered to match, you get
 > intermittent failures on large packets (TLS handshakes, big responses) that
 > "ping works but curl hangs": a classic, baffling overlay misconfiguration.
+> [02.07](07-service-data-path.md#step-10-an-mtu-black-hole-on-one-node-found-and-fixed)
+> makes that failure on a node and fixes it three ways.
 
 > **In production:** `kube-proxy`'s mode (or its **eBPF replacement**) is part
 > of this decision. It is how Service VIPs work over this Pod network
