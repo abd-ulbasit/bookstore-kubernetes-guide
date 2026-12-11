@@ -163,8 +163,9 @@ restarts on its own. The kubelet does not need the API server to start one.
 The directory comes from `staticPodPath` in the kubelet's config file. The
 kubelet scans that directory again and again, and `fileCheckFrequency`
 sets how often. Its default is 20 seconds, per the
-[kubelet configuration reference][kubelet-config] and the
-[static Pod task][static-pod]. A file added to the directory starts a Pod
+[kubelet configuration reference][kubelet-config]. The
+[static Pod task][static-pod] says the kubelet scans the directory
+periodically. A file added to the directory starts a Pod
 within that window, and a file removed from it stops one.
 
 kind nodes are kubeadm nodes, and they follow the same pattern: a kind
@@ -357,13 +358,26 @@ passed without a renewal, another copy may take the Lease over. Faults 2a and
 2b read `renewTime` before and after a component stops, so the claim is
 checked there.
 
+How fast a replacement takes over depends on how the old holder stopped. The
+kube-scheduler releases its Lease when it is stopped cleanly: it empties
+`holderIdentity` and stamps `renewTime` at that moment, so a waiting copy does
+not have to wait out the lease duration. The source sets `ReleaseOnCancel: true`
+for the scheduler's election ([`options.go`][sched-opts]), and
+[KEP-5366][kep-5366] notes that the scheduler already behaves this way. The
+kube-controller-manager does not do this in 1.37. Its gate,
+`ControllerManagerReleaseLeaderElectionLockOnExit`, is Alpha and off by
+default ([feature gates][gates]). A holder that crashed, and a stopped
+controller manager, leave a Lease that a fresh process must see unrenewed for
+the whole 15 second lease duration before it takes over. Faults 2a and 2b show
+both cases.
+
 The scheduler's defaults are a lease duration of 15 seconds, a renew deadline
 of 10 seconds and a retry period of 2 seconds. The
 [kube-scheduler reference][scheduler] gives them, and step 6 of the lab prints
 the values from the scheduler's own `/flagz`, shown in the z-pages section
 below. If `renewTime` stays put for longer than the 15 second lease
-duration, the holder has probably stopped renewing. The next copy can take
-the Lease only after it has expired.
+duration, the holder has probably stopped renewing. Unless the old holder
+released the Lease, the next copy can take it only after it has expired.
 
 A stopped holder does not mean the component is gone. The copy may be up but
 blocked, or its process may have died. The Lease tells you who should be
@@ -472,6 +486,10 @@ The lab sends the token with `curl` from inside the control-plane container.
 docker exec "$CP" curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:10259/statusz
 ```
 
+The `-k` skips verification of the scheduler's self-signed serving
+certificate. It is acceptable only on the node's loopback. Never send a token
+this way across a network.
+
 <!-- gate: output -->
 ```
 kube-scheduler statusz
@@ -578,7 +596,8 @@ transcript has a heading for each of the lab's 19 steps, and this chapter
 names a step by that number. To run the lab, start at the root of a checkout
 and run `bash full-guide/examples/security-lab/labs/19-05.sh`. It needs
 openssl, curl and a local Docker engine, not a remote Docker context, because
-its kind config bind-mounts a host path. It downloads kind and kubectl into a
+its kind config bind-mounts a host path. The script refuses to run when
+`DOCKER_HOST` is set or the Docker context points at a remote engine. It downloads kind and kubectl into a
 temporary directory, and it deletes its cluster and that directory when it
 exits.
 
@@ -1234,10 +1253,12 @@ renewTime:  2026-12-11T23:13:44.826747Z
 ```
 
 The last `renewTime`, 23:13:44, came less than a second after the previous
-reading, and it is 21 seconds behind the clock. Its 23:13:44.8 is off the 2
-second rhythm of the two readings before the fault, so it is probably a last
-write as the scheduler stopped. The lab did not read the Lease's holder to
-confirm that. The kube-scheduler and kube-controller-manager use Leases to
+reading, and it is about 20 seconds behind the clock. Its 23:13:44.8 is off
+the 2 second rhythm of the two readings before the fault. This off-rhythm
+write is the scheduler's release on a clean stop; the lab did not read
+`holderIdentity` to confirm it. An empty holder is the stronger sign, so read
+it too: `kubectl -n kube-system get lease kube-scheduler -o
+jsonpath='{.spec.holderIdentity}'`. The kube-scheduler and kube-controller-manager use Leases to
 elect one active instance, as the [Leases page][leases] explains, and the
 [kube-scheduler reference][scheduler] gives the default lease duration as 15 s
 (`--leader-elect-lease-duration`). A `renewTime` that has not moved for longer
@@ -1279,13 +1300,14 @@ Events:
 ```
 
 The Pod was Running 1 second after the fix in this run. The four earlier runs
-gave 19, 38, 26 and 20 seconds. In those runs the scheduler's Lease had not
-been renewed since before fault 1 when the lab read it, and this run waited
-for the Lease to move first. The lab did not test whether that explains the
-difference. Two delays can add up in a slow case. The kubelet has to notice
-the file again, and it rescans every 20 s by default. The new scheduler also
-has to win the Lease, and the lease duration is 15 s by default. Use the Pod's
-state, not a stopwatch, to decide when the component is back.
+gave 19, 38, 26 and 20 seconds. Two delays can add up. The kubelet has to
+notice the file again, and it rescans every 20 s by default. The new scheduler
+then has to take the Lease. The old scheduler released it when it was stopped
+cleanly, so the new one can take it at once. If the old holder had crashed
+instead, the new one would have to see the Lease unrenewed for the full 15 s
+lease duration first. The lab did not read the holder in the earlier runs, so
+it did not measure which delay made them slow. Use the Pod's state, not a
+stopwatch, to decide when the component is back.
 
 The contrast comes next. Once the scheduler is back, a Pod that no node fits
 gets a different signal. `stuck-demo.yaml` is the same Pod as `pending-demo`,
@@ -1446,7 +1468,12 @@ renewTime:  2026-12-11T23:14:14.045484Z
 
 The `renewTime` is the one from the second reading before the fault, 27
 seconds behind the clock. Unlike the scheduler's, it did not move once more as
-the component stopped. The only Pod listed is `pending-demo` from fault 2a. It
+the component stopped, because the controller manager does not release its
+Lease on exit in 1.37 (the gate is Alpha and off). That is also why the
+Deployment took 18 seconds to come back after the fix, where the scheduler's Pod
+took 1: the new process had to see the Lease unrenewed for the lease duration
+first. The lab did not read the holder, so this is the documented behavior, not
+a measurement. The only Pod listed is `pending-demo` from fault 2a. It
 was already running, and running Pods do not need the controller manager.
 
 Fault 2b, the fix: put the manifest back, then wait for the Deployment.
@@ -1540,6 +1567,14 @@ The lab fills the quota with its own updates, so each symptom shows in order.
 etcd's default storage limit is 2 GiB, and its default maximum request size is
 1.5 MiB ([etcd limits][etcd-limits]). The lab sets the quota to 32 MiB, so the
 fault takes seconds. Do not copy that value into a real cluster.
+
+The API server compacts the keyspace every 5 minutes by default
+(`--etcd-compaction-interval`), so the lab's fill, which takes about 5 seconds,
+outruns compaction on purpose. A real cluster usually reaches NOSPACE through
+large live data, or through compaction that is not running. Compaction frees
+space only logically. The database file keeps its size, so DB SIZE can stay
+above IN USE until a defrag, which is why the table below shows both.
+[11.08][c1108] section 5 explains compaction, defrag and the alarm.
 
 The lab runs etcdctl through a helper named `ectl`, defined in
 [the lab script][lab-script]. It runs `docker exec` into the kind
@@ -1762,17 +1797,20 @@ error: failed to create configmap: etcdserver: mvcc: database space exceeded
 ```
 
 Compaction and defrag free the space, and etcd keeps refusing writes until the
-alarm is disarmed, which is easy to miss. The `alarm list` after the disarm
-prints nothing, so the list is empty:
+alarm is disarmed, which is easy to miss. The disarm prints the alarm it
+cleared. The `alarm list` that follows prints nothing, so no alarm is set:
 
 ```bash
 ectl alarm disarm
-ectl alarm list
 ```
 
 <!-- gate: output -->
 ```text
 memberID:2583549131277751082 alarm:NOSPACE
+```
+
+```bash
+ectl alarm list
 ```
 
 The write then succeeds, and the lab records the time since the disarm and
@@ -2056,7 +2094,7 @@ lab steps that drilled the row.
 | Symptom | First command | Likely component | Fix | Lab steps |
 |---|---|---|---|---|
 | `kubectl` refuses or times out | On the node: `curl -sk https://127.0.0.1:6443/livez` and `crictl ps -a --name kube-apiserver` | The API server: its static Pod manifest, its flags, its certificates, and etcd behind it | Read `crictl logs` for the exited container, then fix what it names in the manifest. A bad serving certificate or a failed etcd behind the API server was not drilled | 7 to 9 |
-| Pending with no events | `kubectl -n kube-system get pods -l component=kube-scheduler`, then the Lease twice, a few seconds apart: `kubectl -n kube-system get lease kube-scheduler -o jsonpath='{.spec.renewTime}'` | The scheduler | Put the scheduler manifest back in the manifests directory | 10 and 11 |
+| Pending with no events | `kubectl -n kube-system get pods -l component=kube-scheduler`, then the Lease twice, a few seconds apart: `kubectl -n kube-system get lease kube-scheduler -o jsonpath='{.spec.renewTime}'`, and `{.spec.holderIdentity}` (empty means a clean stop). Also `kubectl -n NS get pod POD -o jsonpath='{.spec.schedulerName}'`: a name other than `default-scheduler` that no scheduler serves leaves a Pod Pending with no events and no control-plane fault | The scheduler | Put the scheduler manifest back in the manifests directory | 10 and 11 |
 | A Deployment with no ReplicaSet, or a frozen status | The same two reads for `kube-controller-manager`, and on the node `crictl ps` | The controller manager | Put the controller manager manifest back in the manifests directory | 12 and 13 |
 | Writes fail with `mvcc: database space exceeded`, reads work | `kubectl -n kube-system exec etcd-NODE -- etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key alarm list`, with NODE the control-plane node's name | etcd: the NOSPACE alarm on the space quota | Compact, defrag, then `alarm disarm`, each with the same etcdctl flags | 14 to 16 |
 | One identity gets `Unauthorized` (401), the others work | `openssl x509 -in <client certificate> -noout -enddate` | That identity's client certificate, not the control plane | Send a new CSR for the same key, approve it, and write a new kubeconfig | 17 and 18 |
@@ -2092,10 +2130,18 @@ holder and records the last renewal. Read `renewTime` twice, a few seconds
 apart, because one reading cannot show that a holder stopped. A `renewTime`
 that keeps moving means the holder is alive. One that stopped moving means the
 holder has stopped renewing, and once the lease duration passes with no
-renewal, another instance can take the Lease. Both components default to a 15
+renewal, another instance can take the Lease, unless the holder released it
+on a clean stop, as the scheduler does (`holderIdentity` is then empty) and
+the controller manager does not in 1.37. Both components default to a 15
 s lease duration. The lab read both Leases moving, and then not moving after
 the manifest was moved, in steps 10 and 12. The Lease is the evidence, and the
 component's log is the explanation.
+
+**Pending with no events and `schedulerName`.** A Pod whose `spec.schedulerName`
+names a scheduler that does not exist stays Pending with an empty event list,
+because no scheduler ever looks at it. That is a common cause and needs no
+control-plane fault. The lab did not rule it out, since its Pod used the
+default scheduler.
 
 **Reading the etcd row.** The `alarm list` command prints the alarm and the
 member that raised it. The API server must answer for the `kubectl exec` form,
@@ -2145,8 +2191,10 @@ holds a Lease in `kube-system` and renews it, and `renewTime` is the last time
 it did, which is why the runbook compares it with now. The scheduler's defaults
 are a 15 s lease duration, a 10 s renew deadline and a 2 s retry period
 ([kube-scheduler reference][scheduler]). The controller manager's lease
-duration defaults to 15 s ([kube-controller-manager reference][kcm]). A standby
-takes over only after the lease has gone unrenewed for the lease duration. The
+duration defaults to 15 s ([kube-controller-manager reference][kcm]). Unless the
+old holder released the Lease, a standby takes over only after the lease has
+gone unrenewed for the lease duration. The scheduler releases its Lease on a
+clean stop, and the controller manager does not in 1.37. The
 [Leases page][leases] describes both uses of Leases.
 
 **Defrag in this drill.** After compact, defrag and disarm, the first write
@@ -2184,11 +2232,11 @@ for a production control plane are in [11.08][c1108].
 > [11.08][c1108] section 2 names the database size as the number to alert on.
 > The lab read both values by hand and set no alert.
 
-> **In production:** when the API server is down, node access is SSH, a
-> console or a bastion, and nothing else, because `kubectl debug node`
-> creates a Pod through the API server. Use it only while the API still
-> answers, as in the scheduler and controller manager faults. Chapter 19.03
-> <!-- link-later: 19.03 --> covers both. The lab used `docker exec` because a
+> **In production:** when the API server is down, `kubectl debug node` cannot
+> help, because it creates a Pod through the API server. Use it only while the
+> API still answers, as in the scheduler and controller manager faults. Chapter
+> 19.03 <!-- link-later: 19.03 --> covers `kubectl debug node` and the node
+> toolkit. The lab used `docker exec` because a
 > kind node is a container.
 
 ## Cited, not run
@@ -2206,8 +2254,8 @@ steps ran in the final run.
 - **A stopped worker kubelet.** Not repeated. [08.03][c0803-notready] has the
   NotReady runbook.
 - **A multi-member etcd NOSPACE, and the defrag order across members.**
-  [11.08][c1108] narrates it, and chapter 19.06 <!-- link-later: 19.06 -->
-  will cover it. The etcd [maintenance page][etcd-maint] is the source.
+  [11.08][c1108] narrates it, and its section 5 owns the order across
+  members. The etcd [maintenance page][etcd-maint] is the source.
 - **Expiry of the API server's own serving certificate or etcd's, and
   `kubeadm certs renew`.** The lab ran only `kubeadm certs check-expiration`,
   which showed 364d. The [kubeadm certificates][kubeadm-certs] page documents
@@ -2221,9 +2269,9 @@ steps ran in the final run.
   [reference page][kcm], and were not tested.
 - **A full filesystem, as opposed to the etcd quota.** The etcd
   [limits page][etcd-limits] is the source for the default storage limit.
-- **`kubectl debug node` and SSH through a bastion as production node
-  access.** `kubectl debug node` needs a working API server. Chapter 19.03
-  <!-- link-later: 19.03 --> owns them.
+- **`kubectl debug node` as production node access.** `kubectl debug node`
+  needs a working API server. Chapter 19.03 <!-- link-later: 19.03 --> covers
+  it and the node toolkit.
 - **Managed control planes (EKS, GKE, AKS).** Cited only. The lab used no
   cloud.
 - **The kubelet's default for the node log query.** The system logs page and
@@ -2361,7 +2409,7 @@ spec:
    event to show. In the lab the scheduler's mirror Pod had gone (`No
    resources found in kube-system namespace.`). Its Lease `renewTime` moved
    with the clock between two readings 6 seconds apart before the fault, and it
-   was 21 seconds behind the clock after it. The control plane is the
+   was about 20 seconds behind the clock after it. The control plane is the
    place to look.
 
    `FailedScheduling` means the scheduler ran and no node fit. The message
@@ -2501,6 +2549,8 @@ spec:
 [etcd-maint]: https://etcd.io/docs/v3.7/op-guide/maintenance/
 [gates]: https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/
 [health]: https://kubernetes.io/docs/reference/using-api/health-checks/
+[sched-opts]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/cmd/kube-scheduler/app/options/options.go#L381
+[kep-5366]: https://github.com/kubernetes/enhancements/tree/master/keps/sig-api-machinery/5366-graceful-leader-transition
 [kcm]: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/
 [kep]: https://www.kubernetes.dev/resources/keps/4828/
 [kep-4827]: https://www.kubernetes.dev/resources/keps/4827/
