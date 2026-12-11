@@ -148,7 +148,8 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   startup probe, and the final run reached Ready ([the
   Bookstore](#the-bookstore-under-restricted), below). The user namespace Pod
   never started ([User namespaces](#user-namespaces), below). The second
-  recording took three runs on the runner. The first failed its own check. It
+  runner recording of the later steps 12a to 12p took three runs. The first
+  failed its own check. It
   expected a warning from `kubectl apply --dry-run=server` of files that were
   already applied, and `kubectl apply` sends no request for an unchanged
   object, so admission never ran. Step 12d now patches the Pod template and
@@ -156,7 +157,7 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   registry gate flagged `p05-02-oldver`, which then carried `privileged` for
   audit and warn. That namespace now carries `restricted` at `v1.18` in all
   three modes, and `p05-02-legacy` has its `baseline` entry in the registry.
-  The third run is the one recorded.
+  The third run was recorded, and the local recording below replaced it.
 - **Audit is labelled, not shown.** `p05-02-restricted` carries an `audit`
   label, but the lab captures no audit output. The API server's command line
   has no audit flag, so no audit policy is set on this cluster, and the
@@ -166,19 +167,24 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   and [A cluster-wide default and an exemption](#a-cluster-wide-default-and-an-exemption),
   were recorded later by running
   [`labs/05-02-migrate.sh`](../examples/security-lab/labs/05-02-migrate.sh) on
-  a GitHub Actions runner with 4 vCPU
-  ([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716636178)),
-  from the `lab-on-runner.yml` workflow with `cluster=kind`. Part one, steps
-  12a to 12i, ran in the runner's kind cluster, on Kubernetes v1.37.0 with
+  the lab host, a 4-core Linux laptop with about 7 GiB of memory, with a local
+  harness that mirrors the `cluster=kind` job of `lab-on-runner.yml`. No
+  runner and no cloud was involved. Part one, steps 12a to 12i, ran in a kind
+  cluster built from the restricted-default config, on Kubernetes v1.37.0 with
   kubectl v1.37.2. Part two, steps 12j to 12p, ran in a second kind cluster,
   `p05-02-psa`, which the script creates with kind v0.33.0. The script checks
   the kind binary against the SHA-256 that the release publishes. It creates
   four namespaces, `p05-02-legacy`, `p05-02-oldver`, `p05-02-plain` and
   `p05-02-exempt`, and one RuntimeClass, `p05-02-exempt-rc`. It refuses a
-  kubectl context that is not `kind-*`, and it deletes everything it created.
-  This recording has not been run on macOS. The first transcript section
-  names its steps, and the cleanup is the twelfth, so these steps continue as
-  12a.
+  kubectl context that is not `kind-*`, and it refuses to start if one of
+  those names already exists. After step 12k it stops with exit 2 unless
+  kubectl points at `kind-p05-02-psa`, so no root Pod can land in another
+  cluster, and its exit trap deletes all of those names. It deletes everything
+  it created. The first local attempt never reached the script: the host was
+  running two other labs, and the kind control plane did not come up in time.
+  The second ran clean, with no failed check. This recording has not been run
+  on macOS. The first transcript section names its steps, and the cleanup is
+  the twelfth, so these steps continue as 12a.
 - **Cluster-scoped objects.** The script applies the Bookstore's
   PriorityClasses, which the postgres StatefulSet needs. On a cluster that
   already has them, that apply can reconfigure them to match the file. The
@@ -1132,7 +1138,7 @@ namespace "p05-02-unlabelled" deleted
 ### Migrating a namespace to restricted
 
 The two subsections that follow were recorded later than the lab above, in a
-separate run on a GitHub Actions runner, with their own namespaces and their
+separate run on the lab host, with their own namespaces and their
 own kind cluster. They share no state with the five namespaces above. The
 transcript numbers their steps 12a to 12p, after the cleanup step above, which
 is the twelfth. Step 12a only downloads and checks the kind binary, and step
@@ -1309,15 +1315,13 @@ deployment.apps/legacy-ok created
 # ...
 Waiting for deployment "legacy-web" rollout to finish: 0 of 1 updated replicas are available...
 deployment "legacy-web" successfully rolled out
-Waiting for deployment "legacy-api" rollout to finish: 0 of 1 updated replicas are available...
 deployment "legacy-api" successfully rolled out
-Waiting for deployment "legacy-ok" rollout to finish: 0 of 1 updated replicas are available...
 deployment "legacy-ok" successfully rolled out
 # ...
 NAME                          READY   UID
-legacy-api-568858cdbf-skhwz   true    65532
-legacy-ok-fd785589b-l7f6z     true    65532
-legacy-web-dcbb9ffdd-t554l    true    <none>
+legacy-api-568858cdbf-lthm9   true    65532
+legacy-ok-fd785589b-2m2vg     true    65532
+legacy-web-dcbb9ffdd-66pfg    true    <none>
 ```
 
 All four are admitted, and `baseline` draws no warning. `legacy-web` sets no
@@ -1339,8 +1343,8 @@ kubectl get ns p05-02-legacy --show-labels | tr ',' '\n' | grep -c 'enforce=rest
 
 ```
 Warning: existing pods in namespace "p05-02-legacy" violate the new PodSecurity enforce level "restricted:latest"
-Warning: legacy-api-568858cdbf-skhwz: allowPrivilegeEscalation != false, unrestricted capabilities
-Warning: legacy-web-dcbb9ffdd-t554l: allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true, seccompProfile
+Warning: legacy-api-568858cdbf-lthm9: allowPrivilegeEscalation != false, unrestricted capabilities
+Warning: legacy-web-dcbb9ffdd-66pfg: allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true, seccompProfile
 namespace/p05-02-legacy labeled (server dry run)
 # ...
 0
@@ -1388,9 +1392,9 @@ Warning: would violate PodSecurity "restricted:latest": allowPrivilegeEscalation
 cronjob.batch/legacy-nightly patched
 # ...
 NAME                          PHASE
-legacy-api-568858cdbf-skhwz   Running
-legacy-ok-fd785589b-l7f6z     Running
-legacy-web-dcbb9ffdd-t554l    Running
+legacy-api-568858cdbf-lthm9   Running
+legacy-ok-fd785589b-2m2vg     Running
+legacy-web-dcbb9ffdd-66pfg    Running
 ```
 
 The result is narrower than the labels suggest. Applying files that are
@@ -1492,9 +1496,9 @@ Waiting for deployment "legacy-api" rollout to finish: 1 old replicas are pendin
 deployment "legacy-api" successfully rolled out
 # ...
 NAME                         READY   UID
-legacy-api-84c746774-xdzj8   true    65532
-legacy-ok-fd785589b-l7f6z    true    65532
-legacy-web-75876978d-rn2w5   true    65532
+legacy-api-84c746774-nz98c   true    65532
+legacy-ok-fd785589b-2m2vg    true    65532
+legacy-web-75876978d-jd86g   true    65532
 ```
 
 All three Deployments run as UID 65532. `legacy-ok` is not in `fixed.yaml`, so
@@ -1601,7 +1605,7 @@ deployment.apps/late-comer created
 NAME         READY   UP-TO-DATE   AVAILABLE   AGE
 late-comer   0/1     0            0           0s
 # ...
-pods "late-comer-799976f7fb-xvqgw" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+pods "late-comer-799976f7fb-b4zzw" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 ```
 
 The warning at create time comes from the warn label, which follows `latest`.
@@ -1629,7 +1633,7 @@ says so, which is why the list is worth reading.
 
 The lab needs its own cluster. The API server takes the file through the
 `--admission-control-config-file` flag, so a new file means a new API server
-process. The runner job gave part one a kind cluster built from 00.07's
+process. The harness gave part one a kind cluster built from 00.07's
 config, and the script then created a second cluster, `p05-02-psa`, beside it
 and deleted it at the end (step 12p, not quoted).
 
@@ -1712,9 +1716,10 @@ the directory that holds `psa/`, because the `hostPath` is relative. The
 checked against the SHA-256 that the release publishes; any kind v0.33.0 you
 already trust does the same. `--quiet` makes the create command print nothing.
 It also switches kubectl's current context to the new cluster, so every
-command from here runs against `p05-02-psa`. The last command reads the flag
-back from the API server's own command line, so the check does not rest on
-the config file.
+command from here runs against `p05-02-psa`. The script checks that before it
+goes on, and stops with exit 2 if the context is anything else. The last
+command reads the flag back from the API server's own command line, so the
+check does not rest on the config file.
 
 ```sh
 bin/kind create cluster --name p05-02-psa --config psa/kind.yaml --wait 180s --quiet
@@ -1730,7 +1735,7 @@ kubectl -n kube-system get pod -l component=kube-apiserver -o jsonpath='{.items[
 kind-p05-02-psa
 # ...
 NAME                       STATUS   ROLES           AGE   VERSION
-p05-02-psa-control-plane   Ready    control-plane   21s   v1.37.0
+p05-02-psa-control-plane   Ready    control-plane   41s   v1.37.0
 # ...
 pod/kube-apiserver-p05-02-psa-control-plane condition met
 # ...
@@ -1765,8 +1770,8 @@ namespace/p05-02-exempt created
 namespace/p05-02-exempt labeled
 # ...
 NAME            STATUS   AGE   LABELS
-p05-02-plain    Active   0s    kubernetes.io/metadata.name=p05-02-plain
-p05-02-exempt   Active   0s    kubernetes.io/metadata.name=p05-02-exempt,pod-security.kubernetes.io/enforce-version=v1.37,pod-security.kubernetes.io/enforce=restricted
+p05-02-plain    Active   1s    kubernetes.io/metadata.name=p05-02-plain
+p05-02-exempt   Active   1s    kubernetes.io/metadata.name=p05-02-exempt,pod-security.kubernetes.io/enforce-version=v1.37,pod-security.kubernetes.io/enforce=restricted
 # ...
 Error from server (Forbidden): pods "root-default" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "root-default" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "root-default" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "root-default" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "root-default" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 # ...
@@ -1816,9 +1821,9 @@ Error from server (Forbidden): pods "root-other" is forbidden: violates PodSecur
 deployment.apps/root-deploy created
 # ...
 NAME          READY   UP-TO-DATE   AVAILABLE   AGE
-root-deploy   0/1     0            0           0s
+root-deploy   0/1     0            0           3s
 # ...
-pods "root-deploy-7b795465c7-btctn" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+pods "root-deploy-7b795465c7-lnzz7" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "busybox" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "busybox" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "busybox" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "busybox" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 ```
 
 The exempt user creates a root Pod directly, and the other user is refused.
@@ -1888,14 +1893,14 @@ kubectl get --raw /metrics | grep -F 'pod_security_exemptions_total{request_oper
 <!-- gate: output -->
 
 ```
-pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 14
+pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 13
 # ...
 pod/root-metric created
 # ...
-pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 15
+pod_security_exemptions_total{request_operation="create",resource="pod",subresource=""} 14
 ```
 
-The counter rose from 14 to 15. This is how to see that an exemption is in
+The counter rose from 13 to 14. This is how to see that an exemption is in
 use, because the namespace labels never show it.
 
 **Rules from this lab.**
