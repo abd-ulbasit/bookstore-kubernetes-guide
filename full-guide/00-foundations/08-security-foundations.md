@@ -90,7 +90,7 @@ method is in
 | Threat | CIA | Control taught here | Goes deeper |
 |---|---|---|---|
 | A threat model written once and never updated describes a cluster that no longer exists. | I | The model is a file in the repository. A change to a workload changes the model in the same pull request. | `examples/bookstore/THREAT-MODEL.md`, and [05.00](../05-security/00-the-attackers-view.md) |
-| An insecure example copied into a real namespace. | C, I, A | Insecure blocks appear only in Part 05 labs and the capstone overlay. The gates fail any other placement, in both directions. | [05.00](../05-security/00-the-attackers-view.md) |
+| An insecure example copied into a real namespace. | C, I, A | Insecure blocks appear only in Part 05 and Part 18 labs and the capstone overlay. The gates fail any other placement, in both directions. | [05.00](../05-security/00-the-attackers-view.md) |
 | A control listed in the model that nothing enforces. | I | Each row states a status: `baseline`, `review`, `cluster` or `open`. A `baseline` field is one that admission or the static gate tests. A `review` field is one that only a reader checks. The table under "The baseline answers specific threats" names the enforcer of each field. | Section "The baseline answers specific threats" |
 | An exception with no reason and no expiry lives forever. | I | One registry. Each entry records a reason, the chapter that explains it, and an expiry within 12 months. | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
 
@@ -275,8 +275,8 @@ the block shows, and ends with `Lab cluster only.`
 
 Three placement rules apply:
 
-- Insecure blocks appear only in the Part 05 chapters and the capstone
-  overlay.
+- Insecure blocks appear only in the Part 05 and Part 18 chapters and the
+  capstone overlay.
 - The lab creates and labels its own namespace for the privilege it needs.
 - Never in the `bookstore` namespace or in `default`.
 
@@ -562,11 +562,11 @@ Setup checklist:
    that stops failing?**
    <details><summary>Show answer</summary>
 
-   It fails. Insecure blocks are allowed only in the Part 05 labs and the
-   capstone overlay, so a marked block elsewhere is misplaced. The check runs
-   both ways because a marker that outlives its example would let a harmless
-   block look dangerous, and a reader would stop trusting the labels. A stale
-   marker is as misleading as a missing one.
+   It fails. Insecure blocks are allowed only in the Part 05 and Part 18 labs
+   and the capstone overlay, so a marked block elsewhere is misplaced. The
+   check runs both ways because a marker that outlives its example would let
+   a harmless block look dangerous, and a reader would stop trusting the
+   labels. A stale marker is as misleading as a missing one.
 
    </details>
 

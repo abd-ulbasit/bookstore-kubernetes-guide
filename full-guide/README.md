@@ -328,6 +328,8 @@ Markdown source is authoritative.
 - [04 — Cloud networking and load balancing](10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md) — cloud CNIs (VPC-CNI / GKE CNI / Azure CNI / Cilium), CIDR planning, cloud LBs and AWS LBC.
 - [05 — Cloud storage and data](10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md) — cloud CSI drivers (EBS / PD / Azure Disk; EFS / Filestore / Azure Files), snapshots, cloud-managed databases.
 - [06 — Node autoscaling, cost & multi-cloud](10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) — **Cluster Autoscaler vs Karpenter** (NodePool, EC2NodeClass, consolidation), spot/preemptible, multi-AZ/region, OpenCost.
+- [07: IaC scanning and cloud IAM guardrails](10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md): two free scanners read one weak Terraform fixture, a plan-time test and a guardrail over the plan JSON catch what they miss, and the order in which AWS evaluates IAM policy.
+- [08: Self-managed and bare metal](10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md): what a cloud does that a rack does not: a **MetalLB** address for a Service of type LoadBalancer, replicated storage, and a node OS that someone patches, with Talos Linux run as containers.
 
 ### Part 11 — Advanced Production Patterns
 
@@ -347,6 +349,7 @@ Markdown source is authoritative.
 - [08 — HA control plane and etcd](11-advanced-production-patterns/08-ha-control-plane-and-etcd.md) — stacked vs external etcd, raft quorum, defrag, backup/restore depth.
 - [09 — Performance and scalability](11-advanced-production-patterns/09-performance-and-scalability.md) — control-plane latency budgets, watch cache, kube-proxy modes, eBPF dataplane (Cilium), Pod-startup latency.
 - [10 — Platform engineering](11-advanced-production-patterns/10-platform-engineering.md) — Internal Developer Platforms, **Crossplane** (XRD/Composition/claim), **Backstage**, golden paths.
+- [11: Secret delivery patterns](11-advanced-production-patterns/11-secret-delivery-patterns.md): four ways one Bookstore secret reaches a Pod, **SOPS**, **Sealed Secrets**, the **CSI** driver and **Transit**, and what each one leaves behind on the way.
 - [12 — PKI and workload identity](11-advanced-production-patterns/12-pki-and-workload-identity.md) — a CA hierarchy, **cert-manager** and trust-manager, ACME against Pebble, a `PodCertificateRequest` signer, **SPIFFE/SPIRE**, an **istio-csr** SVID in Istio ambient, and a non-human identity inventory.
 
 ### Part 12 — Kubernetes for Machine Learning
@@ -367,6 +370,7 @@ Markdown source is authoritative.
 - [06 — Model serving and inference](12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) — **KServe** (`InferenceService` / `ServingRuntime`, serverless via Knative or `RawDeployment`), Seldon Core, **Triton**, model canary / A-B / shadow.
 - [07 — ML pipelines and workflows](12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md) — **Argo Workflows** (`Workflow` / `WorkflowTemplate` / `CronWorkflow`), **Argo Events**, Kubeflow Pipelines, Katib (HPO).
 - [08 — ML platform, cost, and MLOps capstone](12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) — the MLOps maturity ladder (L0–L3), per-tenant cost with OpenCost, MLflow tracking/registry, drift detection, the full assembled stack.
+- [09: Securing LLM serving and the model supply chain](12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md): a model file treated as code until shown otherwise, a runtime whose API key does not cover every route, a per-tenant cost a request cap does not bound, and the outbound path of a model's callers.
 - [10: Securing agents and MCP servers](12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md): an agent as its own identity: audience-bound tokens, a per-tool allow list, a credential broker, **Cilium** egress by name, a **gVisor** Pod per task, human approval, a description pin and an audit join, tested by a CI injection suite.
 
 ### Part 13 — Grand Capstone: Bookstore Platform v2
@@ -468,12 +472,22 @@ is written before its lab has run against a real cluster.
 > and metrics, vulnerability management, dependency and pipeline attacks,
 > application and API security, runners and repository governance, secrets
 > practice, posture as code, and detection engineering. Labs run on kind and
-> on GitHub Actions runners, with nothing on a cloud account. Chapters arrive
-> batch by batch, and each lab runs before its chapter is written.
+> on GitHub Actions runners, with nothing on a cloud account, and each lab
+> runs before its chapter is written.
 
-- [Part 18: DevSecOps in practice](18-devsecops-practice/README.md): the
-  plan for twelve chapters, how the Part relates to Part 05 and 07.03, and
-  the rule that insecure-on-purpose labs run only in a lab-owned namespace.
+- [Part 18 overview](18-devsecops-practice/README.md): how the Part relates to Part 05 and 07.03, and the rule that insecure-on-purpose labs run only in a lab-owned namespace.
+- [01: Threat modelling as a method](18-devsecops-practice/01-threat-modelling-as-a-method.md): data flow diagrams, STRIDE, attack trees and risk scoring, then a model of a new service built from a blank page and kept current as code.
+- [02: The DevSecOps lifecycle and operating model](18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md): which control sits at each stage, defence in depth on one threat, guardrail versus gate, champions, and exceptions with an approver.
+- [03: Maturity, drivers and metrics](18-devsecops-practice/03-maturity-drivers-and-metrics.md): a maturity scorecard of the Bookstore platform, why regulation is asking now, and the few metrics worth tracking.
+- [04: Vulnerability management at scale](18-devsecops-practice/04-vulnerability-management-at-scale.md): ranking findings by exploit likelihood and exposure, remediation windows enforced in a pipeline, and a rescan of what is already published.
+- [05: Dependency attacks and update automation](18-devsecops-practice/05-dependency-attacks-and-update-automation.md): typosquatting, dependency confusion and install-script malware, then automated updates with a policy for what merges unattended.
+- [06: Application security for platform engineers](18-devsecops-practice/06-application-security-for-platform-engineers.md): vulnerability classes reproduced, fixed and rescanned, SSRF as a path to the kube-API, and a static analysis gate that blocks only new findings.
+- [07: API security and DAST beyond the baseline](18-devsecops-practice/07-api-security-and-dast.md): broken object-level authorisation and token flaws attacked and fixed on a lab-only service, plus authenticated scans and fuzzing in CI.
+- [08: The pipeline as a target](18-devsecops-practice/08-the-pipeline-as-a-target.md): the CI/CD risk list mapped to the controls already in place, poisoned pipeline execution exploited and fixed, and runner egress blocked.
+- [09: Runners and repository governance on Kubernetes](18-devsecops-practice/09-runners-and-repository-governance.md): ephemeral runners on a cluster, why a Docker socket breaks isolation, and organisation and repository policy kept as code.
+- [10: Secrets practice: the developer side and leak response](18-devsecops-practice/10-secrets-practice-and-leak-response.md): push protection and history sweeps, a leak runbook that revokes first, and build-time secrets that stay out of image layers.
+- [11: Posture and compliance as code](18-devsecops-practice/11-posture-and-compliance-as-code.md): benchmark scans as a CI gate, policy reports kept as evidence, and a recurring evidence bundle mapped to a control framework.
+- [12: Detection engineering and response drills](18-devsecops-practice/12-detection-engineering-and-response-drills.md): a runtime rule written from scratch and unit tested, detections mapped to attacker techniques, and a timed game day that measures detection and response.
 
 ### Example app & manifests
 - [`examples/bookstore/app/`](examples/bookstore/app/README.md) — service source + Dockerfiles
