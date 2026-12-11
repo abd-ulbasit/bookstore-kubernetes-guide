@@ -119,7 +119,7 @@ gateway never forgets series pushed to it, and it removes the automatic `up`
 signal. The rule-testing row follows the [promtool unit test format][promtool].
 
 Ranking the findings the metrics surface, so that the time goes to the right
-one first, is covered in 18.04. <!-- link-later: 18.04 -->
+one first, is covered in [18.04](04-vulnerability-management-at-scale.md).
 
 ## Diagrams
 
@@ -475,7 +475,7 @@ own judgement.
   teach a decision per finding and a window per class of service, but 05.09
   sets no table of day counts, because a window depends on how exposed the
   service is. The guide has the method, not a policy for your platform.
-  18.04 <!-- link-later: 18.04 --> plans windows enforced in a pipeline.
+  [18.04](04-vulnerability-management-at-scale.md) plans windows enforced in a pipeline.
 - Alerting (level 2). The lab runs Prometheus rules and reads their states,
   but Alertmanager is off, so no alert is routed to a person. Alertmanager
   handles grouping, silencing and routing to receivers.
@@ -488,8 +488,9 @@ own judgement.
 chapter plans the work, it is named in the plain-text plan of Part 18:
 
 - Each team has a security champion: [18.02](02-devsecops-lifecycle-and-operating-model.md).
-- Exploit likelihood estimation and SLA per criticality: 18.04
-  <!-- link-later: 18.04 -->, which ranks findings and enforces windows.
+- Exploit likelihood estimation and SLA per criticality:
+  [18.04](04-vulnerability-management-at-scale.md), which ranks findings and
+  enforces windows.
 - Block pushes containing secrets:
   [18.10](10-secrets-practice-and-leak-response.md), which covers push
   protection.
@@ -561,7 +562,7 @@ planned and not yet written.
 | PW.8 | Test Executable Code to Identify Vulnerabilities and Verify Compliance with Security Requirements | ZAP baseline against the running service, on a throwaway cluster, in the `dast` stage | [07.03](../07-delivery/03-cicd-pipeline.md) |
 | PW.9 | Configure Software to Have Secure Settings by Default | The `restricted` Pod Security label on each namespace, and the baseline's secure defaults | [01.01](../01-core-workloads/01-pods.md#baseline-namespace), [05.02](../05-security/02-pod-security.md) |
 | RV.1 | Identify and Confirm Vulnerabilities on an Ongoing Basis | Trivy and Grype scan the image and its SBOM in the pipeline | [05.03](../05-security/03-supply-chain.md), [07.03](../07-delivery/03-cicd-pipeline.md) |
-| RV.2 | Assess, Prioritize, and Remediate Vulnerabilities | A triage decision per finding, windows per class of service, and VEX where it applies. Pipeline-enforced windows are planned in 18.04 | [05.09](../05-security/09-running-security-on-a-platform-team.md), 18.04 <!-- link-later: 18.04 --> |
+| RV.2 | Assess, Prioritize, and Remediate Vulnerabilities | A triage decision per finding, windows per class of service, and VEX where it applies. Pipeline-enforced windows are planned in 18.04 | [05.09](../05-security/09-running-security-on-a-platform-team.md), [18.04](04-vulnerability-management-at-scale.md) |
 | RV.3 | Analyze Vulnerabilities to Identify Their Root Causes | Gap. The guide has no root-cause step. The [18.02](02-devsecops-lifecycle-and-operating-model.md) chapter does not add one to this assessment | None |
 
 Four rows are partial or gaps: PO.2, PW.2, PW.6 and RV.3. The others have a
