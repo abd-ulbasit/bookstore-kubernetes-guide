@@ -76,7 +76,7 @@ where the topic goes deeper.
 
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
-| Someone reads etcd, or an etcd backup, and every Secret is readable | `EncryptionConfiguration`: the apiserver encrypts a Secret before it reaches etcd | What the managed providers encrypt by default: [10.01](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md). Keeping the values out of the cluster: [11.05](../11-advanced-production-patterns/05-secrets-at-scale.md), [15.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md) |
+| Someone reads etcd, or an etcd backup, and every Secret is readable | `EncryptionConfiguration`: the apiserver encrypts a Secret before it reaches etcd | What the managed providers encrypt by default: [10.01](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md). Keeping the values out of the cluster: [11.05](../11-advanced-production-patterns/05-secrets-at-scale.md), [15.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md). Delivery patterns (SOPS, Sealed Secrets, CSI, Vault Transit): [11.11](../11-advanced-production-patterns/11-secret-delivery-patterns.md) |
 | The key sits on the control plane next to the data it protects | KMS v2: the key-encryption key stays in an external KMS. Cited, not run here; the wiring is under What the lab did not show | [10.01](../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md) for the managed providers |
 | A key that never changes outlives everyone who ever held it | Rotation in two phases: the new key is added second, then made first, every Secret is rewritten, then the old key is dropped | KMS rotation by `key_id`: under What the lab did not show. Rotating the values in an external store: [11.05](../11-advanced-production-patterns/05-secrets-at-scale.md) |
 | An environment variable is copied into every process the container starts and is fixed until the Pod restarts | A mounted file, read-only, with `defaultMode: 0440` and `fsGroup` | [03.02](../03-config-and-storage/02-secrets.md) |
@@ -107,6 +107,43 @@ flowchart LR
     enc -.->|decrypt| api
     api -->|Secret for a Pod| kubelet --> pod
 ```
+
+### Envelope encryption of a Secret (Mermaid)
+
+The diagram follows KMS v2, the wiring used below. The apiserver encrypts each
+Secret with a data encryption key (DEK). A key encryption key (KEK), held in
+the external KMS, protects a seed. The apiserver derives a new DEK for each
+encryption from that seed and random data. The KEK never leaves the KMS. The
+KMS provider page
+(<https://kubernetes.io/docs/tasks/administer-cluster/kms-provider/>)
+describes this as envelope encryption. A cached DEK needs no call to the KMS.
+The page does not say where the protected seed is stored, so the diagram
+leaves that out.
+
+```mermaid
+flowchart LR
+    subgraph kms["External KMS"]
+        kek["KEK<br/>key encryption key"]
+    end
+    subgraph api["kube-apiserver, per encryption"]
+        seed["seed<br/>protected by the KEK"]
+        dek["DEK<br/>derived for each encryption"]
+        secret["Secret value<br/>(plaintext)"]
+        ct["ciphertext"]
+    end
+    subgraph store["etcd"]
+        rec[("stored record:<br/>ciphertext")]
+    end
+
+    kek -.->|protects the seed, KMS call only when uncached| seed
+    seed -->|derives| dek
+    dek -->|encrypts| secret --> ct
+    ct --> rec
+```
+
+The lab's `secretbox` key has no second key. It sits in the config file on the
+node, so the diagram has no KMS box for it. That is the gap a KMS provider
+closes.
 
 ## The lab: one Secret, from plaintext to rotated key
 
@@ -808,6 +845,18 @@ section is cited to the upstream
 [KMS provider page](https://kubernetes.io/docs/tasks/administer-cluster/kms-provider/),
 read for Kubernetes 1.37, and no command in it was executed for this chapter.
 
+**KMS v1 and v2 status.** The KMS provider page
+(<https://kubernetes.io/docs/tasks/administer-cluster/kms-provider/>)
+says KMS v1 is deprecated since Kubernetes v1.28 and disabled by default since
+v1.29, and that you should use KMS v2 if feasible. The v1.29 release
+announcement (<https://kubernetes.io/blog/2023/12/13/kubernetes-v1-29-release/>)
+says KMS v2 became stable in v1.29 and that the KMS v1 feature gate is disabled
+by default. The feature gates reference
+(<https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/>)
+lists `KMSv1` as deprecated, default `true` in 1.28 and `false` from 1.29. A
+cluster on 1.29 or later needs `--feature-gates=KMSv1=true` to run v1 at all.
+The wiring below is v2.
+
 ### KMS v2: the wiring, the rotation and the failure mode (cited, not run)
 
 The provider entry replaces the `secretbox` entry. It names a plugin and the
@@ -1056,3 +1105,10 @@ Checklist:
   (resourceNames with list and watch), and
   <https://etcd.io/docs/v3.6/op-guide/maintenance/> (compaction, defragmentation
   and the space they free).
+- Kubernetes v1.29 release announcement, for the KMS v2 stable graduation and
+  the KMS v1 feature gate default:
+  <https://kubernetes.io/blog/2023/12/13/kubernetes-v1-29-release/>.
+  Feature gate defaults:
+  <https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/>.
+- Part 11 delivery patterns, SOPS, Sealed Secrets, CSI and Vault Transit:
+  [11.11](../11-advanced-production-patterns/11-secret-delivery-patterns.md).
