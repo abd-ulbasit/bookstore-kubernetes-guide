@@ -384,7 +384,7 @@ YAML
 # per line, go to stdout.
 fa_replay() { # fa_replay RULES-FILE EVENTS-FILE
   cp "$1" "$FA/rules.yaml"; cp "$2" "$FA/events.jsonl"; fa_config /w/events.jsonl
-  docker run --rm --entrypoint falco -e HOST_ROOT=/ -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml 2>"$FA/stderr.txt" | grep '^{'
+  timeout 90 docker run --rm --entrypoint falco -e HOST_ROOT=/ -v "$FA:/w:ro" "$FALCO_IMG" -c /w/falco.yaml --disable-source syscall 2>"$FA/stderr.txt" | grep '^{'
 }
 
 echo '## step 5: falco -V checks the rules file against the plugin it will run with'
