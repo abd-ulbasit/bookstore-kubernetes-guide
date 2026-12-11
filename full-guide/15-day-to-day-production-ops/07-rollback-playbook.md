@@ -573,7 +573,19 @@ right layer is the rollback.
 migration ships in the **expand-contract** shape (see Diagram C). The
 review standard requires:
 
-- Migrations may add columns, tables, indexes (always safe).
+- Migrations may add nullable columns (or columns with a constant default),
+  tables, and indexes, with care. Old code ignores new columns and
+  tables, which is the compatibility the rule protects. The care is in
+  how the change runs, per the PostgreSQL 16 docs:
+  - A column with no default, or a non-volatile default, is a metadata
+    change. A volatile default (for example `clock_timestamp()`) rewrites
+    the whole table, and `ALTER TABLE` takes an `ACCESS EXCLUSIVE` lock
+    unless the docs say otherwise.
+  - A plain `CREATE INDEX` blocks inserts, updates and deletes on the
+    table until the build finishes. Use `CREATE INDEX CONCURRENTLY`. It
+    cannot run inside a transaction block, so the migration tool must run
+    it outside its transaction. A failed build leaves an `INVALID`
+    index, which you drop and build again.
 - Migrations may add NOT NULL constraints **only** if the column has
   a default.
 - Migrations may NOT drop columns, drop tables, rename columns,

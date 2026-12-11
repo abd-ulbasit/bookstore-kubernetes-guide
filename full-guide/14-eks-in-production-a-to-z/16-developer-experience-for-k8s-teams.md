@@ -1034,7 +1034,12 @@ process:
 
 1. **Build phase**: for each artifact, run the configured builder
    (Docker, Kaniko, Buildpacks, custom shell command). Resulting
-   image tagged with a content hash.
+   image tagged with a content hash. Kaniko's upstream repository is
+   archived (last push 2025-06-03). The maintained fork is
+   [chainguard-forks/kaniko](https://github.com/chainguard-forks/kaniko).
+   For an in-cluster build, Buildah and [rootless
+   BuildKit](https://github.com/moby/buildkit/blob/master/docs/rootless.md)
+   are alternatives.
 2. **Push phase**: push to the configured registry (or use local
    daemon for kind / minikube).
 3. **Deploy phase**: run the configured deployer (Helm, Kustomize,

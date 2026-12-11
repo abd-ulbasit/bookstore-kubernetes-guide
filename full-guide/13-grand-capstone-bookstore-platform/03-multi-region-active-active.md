@@ -77,11 +77,12 @@ DNS routes by latency and shifts on health.**
   product.
 - **Split-brain is the failure mode to fear.** A network partition
   between regions where each side believes it is the writer is the
-  worst-case for any distributed data layer. CNPG's design avoids it:
-  a replica cluster becomes primary only when someone changes its
+  worst-case for any distributed data layer. CNPG narrows it: a replica
+  cluster becomes primary only when someone changes its
   `spec.replica.primary`, so a partitioned region cannot promote itself.
   The trade-off: failover needs explicit intent, not automatic election.
-  Worth it.
+  CNPG does not remove the risk. Fencing the old writer is still your job
+  (see the split-brain paragraph below).
 
 The trap to keep in view: **"active-active" sounds like "writes go
 anywhere"**. They don't. Writes go to one region's primary; reads go
@@ -823,15 +824,38 @@ ships row changes, not WAL bytes: a different mechanism for a different
 purpose. CNPG supports both; the replica `Cluster` above uses physical via
 `pg_basebackup`.
 
-**Split-brain: the failure mode CNPG avoids by construction.** A
+**Split-brain: what CNPG guarantees, and what it leaves to you.** A
 multi-master Postgres setup (BDR, BiDirectional Replication) does
 multi-region writes, and pays for it with conflict resolution that is
 either application-level (you write the merge) or "last write wins"
-(stale data wins ties). CNPG declines that trade: there is exactly one
-primary, and a standby becomes primary only when someone changes
+(stale data wins ties). CNPG declines that trade: there is one writable
+cluster, and a replica cluster becomes primary only when someone changes
 `spec.replica.primary`. A network partition where eu-west cannot see us-east
-cannot promote itself unilaterally. The trade: more human intent on failover,
-and no split-brain from a partition that merely looks like an outage.
+does not promote eu-west on its own. The trade: more human intent on
+failover. Three limits apply.
+
+- Inside one cluster, CNPG backs promotion with a Kubernetes `Lease` and a
+  primary isolation check. The CNPG docs say the Lease alone cannot prevent
+  split-brain when the old primary loses the API server but keeps running,
+  and that the isolation check narrows the write window rather than closing
+  it: the restart is a smart shutdown that lets open sessions keep
+  committing for `smartShutdownTimeout` (180 seconds by default). Coroot's
+  2026-07-29 test of CNPG 1.30.0 on defaults, with the primary cut off from
+  the API server and its replicas, measured 177 seconds with two primaries
+  able to accept writes. With `smartShutdownTimeout: 0` and
+  `failoverDelay: 30` the overlap was gone in their run.
+- Across regions, the field is a declaration. If you promote eu-west while
+  us-east is partitioned but still writing, both accept writes. Fence or
+  demote us-east first, or accept that it must be re-cloned afterwards.
+- A promotion without the `promotionToken` is a failover, and the former
+  primary has to be rebuilt.
+
+Sources: CNPG 1.30 docs on [failover and the primary
+lease](https://cloudnative-pg.io/docs/1.30/failover#safe-primary-election),
+[primary isolation](https://cloudnative-pg.io/docs/1.30/instance_manager),
+and [replica clusters](https://cloudnative-pg.io/docs/1.30/replica_cluster);
+[Coroot's
+write-up](https://coroot.com/blog/reproducing-split-brain-on-cloudnativepg/).
 
 **DNS-based failover latency budget.** Three things compound:
 

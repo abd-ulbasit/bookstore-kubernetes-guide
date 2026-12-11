@@ -5,6 +5,13 @@ postmortem-closed. Runs against the **staging** cluster (never
 production at v2's maturity level). Five experiments + observation
 windows + postmortems.
 
+> **Status: this game day has not been run yet.** The Chaos Mesh
+> controller and daemon were not installed in the lab run for chapter
+> 13.12, so no experiment has produced a result. Every "Expected:" line
+> below is what the design predicts, not something observed. The trend
+> table and the "Last game-day" entry are example rows that show the
+> format. Replace "Expected" with measured results after a real run.
+
 ## Schedule
 
 - **Frequency:** quarterly (every ~12 weeks).
@@ -63,7 +70,7 @@ Workflow). Each has:
 - **Inject:** Chaos Mesh `PodChaos` with `action: pod-kill, mode: one,
   duration: 60s`.
 - **Stop:** 5xx rate > 5 % for 30 s (manual).
-- **Observed:** storefront stays up; the replica count holds.
+- **Expected:** storefront stays up; the replica count holds.
 - **Why it matters:** rolling restarts + node failures look like this.
 
 ### Experiment 2: network-delay (catalog → orders)
@@ -74,7 +81,7 @@ Workflow). Each has:
 - **Inject:** Chaos Mesh `NetworkChaos` with `action: delay,
   latency: 200ms, duration: 5m`.
 - **Stop:** p99 > 2 s for 1 min (manual).
-- **Observed:** retries fire; p99 stays bounded; no 5xx spike.
+- **Expected:** retries fire; p99 stays bounded; no 5xx spike.
 - **Why it matters:** cross-region calls + noisy neighbours look like
   this.
 
@@ -86,7 +93,7 @@ Workflow). Each has:
 - **Inject:** Chaos Mesh `IOChaos` with `action: latency, delay: 100ms,
   percent: 50, duration: 2m` on the primary's data volume.
 - **Stop:** CNPG replication lag > 60 s (manual).
-- **Observed:** I/O degraded; replication slows but doesn't break;
+- **Expected:** I/O degraded; replication slows but doesn't break;
   read replicas serve some traffic.
 - **Why it matters:** disk saturation in cloud-managed disks is
   common; this is the resilience drill.
@@ -97,7 +104,9 @@ Workflow). Each has:
   Mesh `DNSChaos` returns a DNS error for
   `*.bookstore-platform.example.com`), the saga compensates and the
   DR runbook completes in < 30 minutes; eu-west becomes primary;
-  checkout works against eu-west.
+  checkout works against eu-west. The saga part cannot be tested yet:
+  the example has no saga compensation consumer (chapter 13.06 says
+  the example stops at the `payments.failed` topic).
 - **Inject (primary):** Chaos Mesh `DNSChaos` with `action: error,
   mode: one, patterns: ["*.bookstore-platform.example.com"]`, in one
   tenant namespace, on pods labeled `app.kubernetes.io/part-of:
@@ -109,22 +118,24 @@ Workflow). Each has:
   to be exercised together.
 - **Stop:** runbook driver cannot recover in 60 minutes; the lead
   calls stop and restores (manual).
-- **Observed:** the runbook driver follows
+- **Expected:** the runbook driver follows
   `dr-drill-script.sh`; RTO is measured; RPO is measured.
 - **Why it matters:** the actual disaster scenario.
 
 ### Experiment 5: payments-gateway-failure (Stripe 500)
 
 - **Hypothesis:** When the webhook receiver answers 500 to every
-  callback for three minutes, the saga compensation in payments-worker fires; failed
-  orders are rolled back; no order is left in `payment_pending` for
-  more than 5 minutes.
+  callback for three minutes, the saga compensation in payments-worker
+  fires; failed orders are rolled back; no order is left in
+  `payment_pending` for more than 5 minutes. The example has no saga
+  compensation consumer (chapter 13.06), so this cannot pass as written.
 - **Inject:** HTTPChaos on `payments-webhook-receiver` (in
   `chaos-experiments.yaml`): `replace.code: 500` on `POST /stripe/webhook`
   for three minutes.
 - **Stop:** payments-worker queue depth > 1000 (a backlog explosion; manual).
-- **Observed:** the saga's compensation transactions appear in the
-  outbox; the failed orders are correctly rolled back.
+- **Expected:** failure events appear on `payments.failed`. Once a
+  compensation consumer exists, its compensation transactions appear in
+  the outbox and the failed orders are rolled back.
 - **Why it matters:** the payment failure mode the v1 toy could not
   reproduce; v2 must survive it.
 
@@ -173,7 +184,8 @@ file per experiment; file at
 ## Trend tracking
 
 Each quarterly game-day produces a row in the team's resilience
-dashboard:
+dashboard. The Q1 and Q2 rows below are example values that show the
+format. No game day has been run.
 
 | Quarter | Pass count | Fail count | Action items | Action-item closure rate |
 |---------|------------|------------|--------------|--------------------------|
@@ -200,6 +212,8 @@ Each rung is a discrete promotion; the team must hit > 90 %
 action-item-closure on the previous rung first.
 
 ## Last game-day
+
+Example entry that shows the format. No game day has been run yet.
 
 - **Date:** 2026-04-15.
 - **Result:** 4/5 pass (experiment 4 timed out; runbook needs work).

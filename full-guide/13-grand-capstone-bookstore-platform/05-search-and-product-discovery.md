@@ -248,8 +248,18 @@ the operator from starting.
 **Why baseline.** The operator and the Kafka pods meet `restricted`. The
 KafkaConnect build does not. Strimzi builds the Connect image with the
 Kaniko executor, and that image declares no user and sets `USER=root`, so
-the build runs as root. A namespace has one level, so `kafka-system` takes
-`baseline`, the strictest level that admits the build. The exception is
+the build runs as root. Kaniko's upstream repository
+([GoogleContainerTools/kaniko](https://github.com/GoogleContainerTools/kaniko))
+is archived, last pushed 2025-06-03. A maintained fork is
+[chainguard-forks/kaniko](https://github.com/chainguard-forks/kaniko). Strimzi
+0.40.0, the version pinned here, still builds with Kaniko. Strimzi has since
+moved the Connect build to Buildah (beta and on by default in 1.0.0, GA in
+1.3.0, per its changelog). Its proposal 114, in
+[strimzi/proposals](https://github.com/strimzi/proposals), says the Buildah
+build can run rootless but needs capabilities that `restricted` drops, so on
+a newer operator check the namespace level again. A namespace has one level,
+so `kafka-system` takes `baseline`, the strictest level that admits the
+build. The exception is
 registered in `security/namespace-exceptions.yaml` with its reason and an
 expiry. `examples/bookstore-platform/kafka/networkpolicy.yaml` gives
 `kafka-system` a default deny, then allows the TLS listener's clients and
