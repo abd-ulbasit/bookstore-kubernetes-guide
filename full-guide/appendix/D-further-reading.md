@@ -538,6 +538,45 @@ Standout articles:
 
 ---
 
+## Part 18 — DevSecOps in Practice
+
+Threat modelling, the lifecycle and operating model, maturity and metrics,
+vulnerability management, dependency and pipeline attacks, application and API
+security, runners and repository governance, secrets practice, posture as code,
+and detection engineering. Part 18 leans on standards, specifications and
+tool documentation more than on the library, so its primary sources are those,
+and the books it cites are named in the table. Each chapter ends with its own
+full list.
+
+| Guide chapter | Primary | Secondary |
+|---|---|---|
+| [01: Threat modelling as a method](../18-devsecops-practice/01-threat-modelling-as-a-method.md) | Threat Modeling Manifesto; OWASP Threat Modeling Cheat Sheet (below) | Shostack, *Threat Modeling: Designing for Security*; Schneier, "Attack Trees"; FIRST CVSS v4.0 specification |
+| [02: The DevSecOps lifecycle and operating model](../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md) | NIST SP 800-207; NIST NCCoE DevSecOps reference model (below) | Skelton and Pais, *Team Topologies*; Google SRE Book ch.15; OWASP Security Champions |
+| [03: Maturity, drivers and metrics](../18-devsecops-practice/03-maturity-drivers-and-metrics.md) | DSOMM; OWASP SAMM 2.0; NIST SP 800-218 (below) | DORA metrics guide; EU Cyber Resilience Act reporting |
+| [04: Vulnerability management at scale](../18-devsecops-practice/04-vulnerability-management-at-scale.md) | FIRST EPSS; CISA KEV catalog (below) | CISA BOD 26-04; OSV schema; Dependency-Track and DefectDojo docs; Hughes and Robinson, *Effective Vulnerability Management* |
+| [05: Dependency attacks and update automation](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md) | R ch.15 (Software Supply Chain); Go modules reference (below) | Renovate and Dependabot docs; OpenSSF Scorecard; Spracklen et al., "We Have a Package for You!" |
+| [06: Application security for platform engineers](../18-devsecops-practice/06-application-security-for-platform-engineers.md) | OWASP Top 10:2025; Semgrep docs (below) | OWASP cheat sheets for SQL injection and SSRF; SARIF 2.1.0 |
+| [07: API security and DAST beyond the baseline](../18-devsecops-practice/07-api-security-and-dast.md) | OWASP API Security Top 10 2023; RFC 8725 (below) | ZAP Automation Framework; Nuclei and Schemathesis docs |
+| [08: The pipeline as a target](../18-devsecops-practice/08-the-pipeline-as-a-target.md) | OWASP Top 10 CI/CD Security Risks; GitHub secure-use guidance (below) | GitHub Security Lab, "Preventing pwn requests"; zizmor and actionlint docs |
+| [09: Runners and repository governance on Kubernetes](../18-devsecops-practice/09-runners-and-repository-governance.md) | GitHub docs on ARC runner scale sets (below) | GitHub REST API for Actions permissions and repository rules; Docker engine security |
+| [10: Secrets practice: the developer side and leak response](../18-devsecops-practice/10-secrets-practice-and-leak-response.md) | R ch.7 (Secret Management); GitHub push protection docs (below) | KP ch.25 (Secure Configuration); gitleaks and git-filter-repo docs; CWE-798 |
+| [11: Posture and compliance as code](../18-devsecops-practice/11-posture-and-compliance-as-code.md) | kube-bench docs; NIST SP 800-218 (below) | Kubescape, Trivy and Prowler Kubernetes docs; AICPA Trust Services Criteria |
+| [12: Detection engineering and response drills](../18-devsecops-practice/12-detection-engineering-and-response-drills.md) | Falco docs; MITRE ATT&CK for Containers (below) | Falco Talon and Tetragon docs; Stratus Red Team; NIST SP 800-61 Rev. 3 |
+
+Official docs and standards:
+- Threat modelling: Threat Modeling Manifesto <https://www.threatmodelingmanifesto.org/> · OWASP Threat Modeling Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html> · pytm <https://github.com/OWASP/pytm>
+- Operating model: NIST SP 800-207, Zero Trust Architecture <https://csrc.nist.gov/pubs/sp/800/207/final> · NIST NCCoE DevSecOps notional reference model <https://pages.nist.gov/nccoe-devsecops/example-implementation-1-2/notational-reference-model.html> · OWASP Security Champions <https://owasp.github.io/www-project-security-culture/stable/4-Security_Champions>
+- Maturity and frameworks: DSOMM <https://github.com/devsecopsmaturitymodel/DevSecOps-MaturityModel> · OWASP SAMM 2.0 <https://owaspsamm.org/model/> · NIST SP 800-218, SSDF <https://csrc.nist.gov/pubs/sp/800/218/final> · DORA metrics <https://dora.dev/guides/dora-metrics/>
+- Vulnerability ranking: FIRST EPSS <https://www.first.org/epss/> · FIRST CVSS v4.0 <https://www.first.org/cvss/v4-0/specification-document> · CISA Known Exploited Vulnerabilities <https://www.cisa.gov/known-exploited-vulnerabilities> · OSV schema <https://ossf.github.io/osv-schema/>
+- Dependencies: Go modules reference <https://go.dev/ref/mod> · pip secure installs <https://pip.pypa.io/en/stable/topics/secure-installs/> · Renovate <https://docs.renovatebot.com/configuration-options/> · OpenSSF Scorecard <https://github.com/ossf/scorecard>
+- Application and API security: OWASP Top 10:2025 <https://top10.owasp.org/2025> · OWASP API Security Top 10 2023 <https://api-security.owasp.org/editions/2023/en/0x11-t10> · RFC 8725, JWT best current practices <https://www.rfc-editor.org/rfc/rfc8725.html> · ZAP Automation Framework <https://www.zaproxy.org/docs/automate/automation-framework/> · Semgrep <https://docs.semgrep.dev/cli-reference>
+- Pipelines and runners: OWASP Top 10 CI/CD Security Risks <https://owasp.org/www-project-top-10-ci-cd-security-risks/> · Secure use of GitHub Actions <https://docs.github.com/en/actions/reference/security/secure-use> · ARC runner scale sets <https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/deploy-runner-scale-sets> · zizmor <https://docs.zizmor.sh/audits/>
+- Secrets: GitHub push protection <https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection> · Docker build secrets <https://docs.docker.com/build/building/secrets/> · git-filter-repo <https://github.com/newren/git-filter-repo/blob/v2.47.0/Documentation/git-filter-repo.txt>
+- Posture: kube-bench <https://github.com/aquasecurity/kube-bench/blob/main/docs/running.md> · Kubescape <https://kubescape.io/docs/scanning/> · Trivy Kubernetes target <https://trivy.dev/docs/latest/target/kubernetes/>
+- Detection: Falco <https://falco.org/docs/> · Falco Talon <https://falco-talon.github.io/docs/> · Tetragon <https://tetragon.io/docs/> · MITRE ATT&CK, Containers <https://attack.mitre.org/matrices/enterprise/containers/> · NIST SP 800-61 Rev. 3 <https://csrc.nist.gov/pubs/sp/800/61/r3/final>
+
+---
+
 ## How to go deeper (a path through the library)
 
 1. **Get the model first.** Read **Lukša 2e ch.1–9** alongside Parts 00–03 of
