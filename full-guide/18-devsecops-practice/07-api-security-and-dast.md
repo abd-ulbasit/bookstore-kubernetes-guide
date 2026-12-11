@@ -1469,9 +1469,9 @@ alerts: 0
 
 Most requests got a 401, which is the right answer. The service answers
 `/healthz` and `/openapi.json` without a token, and that is where the 28
-responses with a 200 come from. ZAP raised no alerts. These counts differ by
-one or two between runs of the lab, so this chapter quotes the recorded run
-only.
+responses with a 200 come from. ZAP raised no alerts. These counts move by a
+few requests between runs of the lab, and by more than a dozen for the 401s,
+so this chapter quotes the recorded run only.
 
 Step 36 is deliberate: the same active scan, with alice's token on every
 request. The counts come from the pod's request log as before, and the alerts
