@@ -584,8 +584,11 @@ CMD
 run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
+# A fresh compliant Pod, so the rule has a request to admit; "allowed" exists.
+pod_yaml allowed-cel "$NS" "$PAUSE" 65535 > allowed-cel.yaml
 run <<'CMD'
 kubectl apply -f allowed.yaml
+kubectl apply -f allowed-cel.yaml
 CMD
 run <<'CMD'
 kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}'
