@@ -1895,14 +1895,16 @@ configmap/pcr-signer-policy created
 ```
 
 Ask the API server whether the signer may sign for its own signer name. The
-`sar` helper in the lab runs a SubjectAccessReview for the signer's
-ServiceAccount. `$SIGNER_AS` is `system:serviceaccount:p11-12-pki:pcr-signer`:
+`sar` helper in the lab writes a SubjectAccessReview for the signer's
+ServiceAccount to `sar.yaml` and sends it with `kubectl create -f sar.yaml -o
+jsonpath='{.status.allowed}'`. A review is a question, not a stored object, so
+it is created and never applied. `$SIGNER_AS` is
+`system:serviceaccount:p11-12-pki:pcr-signer`. The helper takes the signer name
+as `$1`, the verb as `$2` and the resource as `$3`:
 
-```bash
-sar() { # signer-name verb resource
-  cat > sar.yaml <<YAML
-apiVersion: authorization.k8s.io/v1
-kind: SubjectAccessReview
+```text
+# sar.yaml: apiVersion authorization.k8s.io/v1, kind SubjectAccessReview.
+# A fragment: the spec of the object, without its two type lines.
 spec:
   user: $SIGNER_AS
   resourceAttributes:
@@ -1910,9 +1912,6 @@ spec:
     resource: $3
     verb: $2
     name: $1
-YAML
-  kubectl create -f sar.yaml -o jsonpath='{.status.allowed}{"\n"}'
-}
 ```
 
 The first call asks about the signer name the role names:
@@ -1955,9 +1954,9 @@ script builds the file with `printf` and appends the root, indented four
 spaces. The block below is the result, with a placeholder where the PEM text
 goes.
 
-```yaml
-apiVersion: certificates.k8s.io/v1
-kind: ClusterTrustBundle
+```text
+# ctb.yaml: apiVersion certificates.k8s.io/v1, kind ClusterTrustBundle.
+# A fragment: the metadata and spec of the object, without its two type lines.
 metadata:
   name: lab.example.com:p11-12:root
 spec:
