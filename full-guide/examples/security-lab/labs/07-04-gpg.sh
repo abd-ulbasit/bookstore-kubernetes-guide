@@ -99,6 +99,14 @@ chmod 700 "$GNUPGHOME"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 crds_ours=0
 
+# The baseline fields of every running container in a namespace, as the API
+# server holds them: pod-level fields count when the container sets none.
+baseline_table() {
+  { echo "POD CONTAINER NONROOT ROOTFS-RO ALLOW-PRIVESC DROP SECCOMP SA-TOKEN MEM-LIMIT"
+    kubectl -n "$1" get pods -o json | jq -r '.items[] | select(.status.phase == "Running") | .spec as $s | (.metadata.name | sub("-[a-z0-9]+-[a-z0-9]{5}$"; "")) as $n | $s.containers[] | [$n, .name, ((.securityContext.runAsNonRoot // $s.securityContext.runAsNonRoot) | tostring), (.securityContext.readOnlyRootFilesystem | tostring), (.securityContext.allowPrivilegeEscalation | tostring), ((.securityContext.capabilities.drop // []) | join(",")), ((.securityContext.seccompProfile.type // $s.securityContext.seccompProfile.type) | tostring), ($s.automountServiceAccountToken | tostring), (.resources.limits.memory // "none")] | join(" ")'
+  } | column -t
+}
+
 wait_gone() {
   local i n
   for i in $(seq 1 60); do
@@ -398,7 +406,8 @@ CMD
 grep -q "Digest: $ARGO_CHART_DIGEST" "$work/pull.out" && echo ok > "$work/.digest-ok"
 check 'the chart digest is the pinned one, and the repo-server and controller are Ready' '[ -e "$work/.digest-ok" ] && kubectl -n $NS_ARGO get pods --no-headers | grep -q "argocd-repo-server.*1/1 *Running" && kubectl -n $NS_ARGO get pods --no-headers | grep -q "argocd-application-controller.*1/1 *Running"'
 run <<'CMD'
-kubectl -n p07-04-gpg-argocd get pod -l app.kubernetes.io/name=argocd-repo-server -o json | jq -c '.items[0].spec | {automount: .automountServiceAccountToken, containers: [.containers[] | {name, runAsNonRoot: .securityContext.runAsNonRoot, readOnlyRootFilesystem: .securityContext.readOnlyRootFilesystem, allowPrivilegeEscalation: .securityContext.allowPrivilegeEscalation, drop: .securityContext.capabilities.drop, seccomp: .securityContext.seccompProfile.type, memoryLimit: .resources.limits.memory}]}'
+baseline_table p07-04-gpg-argocd
+baseline_table p07-04-gpg-git
 CMD
 tick
 
@@ -484,7 +493,7 @@ for i in $(seq 1 40); do
   sleep 3
 done
 run <<'CMD'
-kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- sh -c 'GNUPGHOME=/app/config/gpg/keys gpg --list-keys --keyid-format long 2>/dev/null' | grep -E '^(pub|uid)'
+kubectl -n p07-04-gpg-argocd exec deploy/argocd-repo-server -c repo-server -- sh -c "GNUPGHOME=/app/config/gpg/keys gpg --list-keys --keyid-format long $SIGNER $OTHER 2>/dev/null" | grep -E '^(pub|uid)'
 CMD
 check 'the repo-server keyring holds both keys' '[ "$n" = 2 ]'
 tick
@@ -528,13 +537,14 @@ spec:
 EOF
 APP='kubectl -n p07-04-gpg-argocd get application release -o json'
 # Ask Argo CD to compare the repository again and wait until it has done so for
-# the given commit, whether the comparison passed or was refused.  look COMMIT
+# the given commit (the full id), whether the comparison passed or was refused.
+#   look COMMIT
 look() {
   local i t0
   t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   kubectl -n $NS_ARGO annotate application release argocd.argoproj.io/refresh=hard --overwrite >/dev/null
   for i in $(seq 1 40); do
-    if $APP | jq -e --arg c "$1" --arg t "$t0" '((.status.sync.revision // "") == $c) or (((.status.reconciledAt // "") >= $t) and ((.status.conditions // []) | map(select(.type == "ComparisonError")) | length > 0))' >/dev/null 2>&1; then
+    if $APP | jq -e --arg c "$1" --arg t "$t0" '((.status.reconciledAt // "") >= $t) and ((.status.sync.revision // "") == $c or ((.status.conditions // []) | map((.message // "") | contains($c)) | any))' >/dev/null 2>&1; then
       echo "compared after about $((i * 3)) s"; return 0
     fi
     sleep 3
