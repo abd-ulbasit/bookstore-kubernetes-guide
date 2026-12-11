@@ -362,18 +362,17 @@ openssl req -new -key "$WORK/$CERT_USER.key" -out "$WORK/$CERT_USER.csr" -subj "
 openssl req -in "$WORK/$CERT_USER.csr" -noout -subject
 CMD
 CSR_B64=$(base64 < "$WORK/$CERT_USER.csr" | tr -d '\n')
-cat > "$WORK/csr.yaml" <<YAML
-apiVersion: certificates.k8s.io/v1
-kind: CertificateSigningRequest
-metadata:
-  name: $CERT_USER
-spec:
-  request: $CSR_B64
-  signerName: kubernetes.io/kube-apiserver-client
-  expirationSeconds: 600
-  usages:
-    - client auth
-YAML
+jq -n --arg name "$CERT_USER" --arg req "$CSR_B64" '{
+  apiVersion: "certificates.k8s.io/v1",
+  kind: "CertificateSigningRequest",
+  metadata: {name: $name},
+  spec: {
+    request: $req,
+    signerName: "kubernetes.io/kube-apiserver-client",
+    expirationSeconds: 600,
+    usages: ["client auth"]
+  }
+}' > "$WORK/csr.json"
 cat > "$WORK/binding-group.yaml" <<YAML
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -396,7 +395,7 @@ subjects:
     apiGroup: rbac.authorization.k8s.io
 YAML
 run <<'CMD'
-kubectl apply -f "$WORK/csr.yaml"
+kubectl apply -f "$WORK/csr.json"
 kubectl get csr "$CERT_USER" -o jsonpath='{.spec.signerName} {.spec.expirationSeconds}{"\n"}'
 kubectl certificate approve "$CERT_USER"
 CMD

@@ -1085,27 +1085,26 @@ signs client certificates the API server honours, asks for
 signer's requests by itself
 ([CSR reference](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)).
 The CSR is cluster-scoped. Its `request` field holds the base64 of the
-`.csr` file on one line, which only the shell can fill in, so the file is
-written with a heredoc, as the script does.
+`.csr` file on one line, which only the shell can fill in, so `jq` builds the
+object and writes it as JSON, which `kubectl apply` reads like YAML.
 
 ```sh
 CSR_B64=$(base64 < "$WORK/$CERT_USER.csr" | tr -d '\n')
-cat > "$WORK/csr.yaml" <<YAML
-apiVersion: certificates.k8s.io/v1
-kind: CertificateSigningRequest
-metadata:
-  name: $CERT_USER
-spec:
-  request: $CSR_B64
-  signerName: kubernetes.io/kube-apiserver-client
-  expirationSeconds: 600
-  usages:
-    - client auth
-YAML
+jq -n --arg name "$CERT_USER" --arg req "$CSR_B64" '{
+  apiVersion: "certificates.k8s.io/v1",
+  kind: "CertificateSigningRequest",
+  metadata: {name: $name},
+  spec: {
+    request: $req,
+    signerName: "kubernetes.io/kube-apiserver-client",
+    expirationSeconds: 600,
+    usages: ["client auth"]
+  }
+}' > "$WORK/csr.json"
 ```
 
 ```sh
-kubectl apply -f "$WORK/csr.yaml"
+kubectl apply -f "$WORK/csr.json"
 kubectl get csr "$CERT_USER" \
   -o jsonpath='{.spec.signerName} {.spec.expirationSeconds}{"\n"}'
 kubectl certificate approve "$CERT_USER"
