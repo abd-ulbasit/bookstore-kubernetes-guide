@@ -166,8 +166,8 @@ tree and operates it. It does not change the Kustomize tree: Argo CD consumes
 > checks ran against it. Where a step below says **not run**, the lab did not
 > reach it, and the claim rests on the cited upstream documentation.
 >
-> Step 6a is a second recording, appended to the same transcript as steps 10a
-> to 10l. The script
+> Section 6a is a second recording, appended to the same transcript as
+> transcript steps 10a to 10l. The script
 > [`07-04-gpg.sh`](../examples/security-lab/labs/07-04-gpg.sh) ran on a
 > GitHub Actions runner ([run][gpg-run]), on a kind cluster with its own
 > Argo CD and Git server, and it exited 0 with all 13 of its checks passed.
@@ -588,7 +588,6 @@ The step 6a recording served a repository with no credential at all, so it
 does not test one either. Step 6a adds the other control on the Git side: a
 check on what the controller accepts from the repository.
 
-
 ### 6a. Refuse commits the project does not trust: GnuPG signatures
 
 A commit is the production control plane. Whatever is on the tracked branch
@@ -613,6 +612,8 @@ ran on another host. The script is
 [`07-04-gpg.sh`](../examples/security-lab/labs/07-04-gpg.sh), the
 [run][gpg-run] is linked in the lab header above, and its steps are numbered
 10a to 10l in the [transcript](../examples/security-lab/evidence/07-04.txt).
+In this chapter, a number with a letter, such as 10h, is always a transcript
+step. A plain number is a section.
 Run the script only against a kind cluster you own. It refuses any other
 context, installs Argo CD, and removes the Argo CD definitions at the end.
 
@@ -629,21 +630,24 @@ wrong without the others noticing.
 - **The project allow list.** The AppProject names the key IDs it accepts, as
   `signatureKeys: [{keyID: <KEYID>}]`. A key in the keyring but not in the
   project is refused. The keyring and the project are two gates.
-- **The check.** The repo-server runs `git verify-commit` (or `verify-tag`
-  for an annotated tag) against a GnuPG keyring at `/app/config/gpg/keys`.
-  In head mode it checks only the commit the target revision points to, and
-  commits below it are not read ([GnuPG page][si-gpg]).
+- **The check.** The repo-server asks Git for the signature status of each
+  commit the policy covers (`%G?` and `%GK` from `git rev-list`), against a
+  GnuPG keyring at `/app/config/gpg/keys`. For an annotated tag it also runs
+  `git verify-tag --raw`. It then compares the key ID with the project's
+  list. In head mode it covers only the commit the target revision points
+  to, and commits below it are not read ([GnuPG page][si-gpg], and
+  [`client.go`][git-client] for the calls).
 - **What it cannot read.** The method is GnuPG only. Git can also sign with
-  SSH keys (`gpg.format=ssh`, verified against a
-  `gpg.ssh.allowedSignersFile`) or with X.509 certificates
-  ([git-config][git-config]). [gitsign][gitsign] is the X.509 signer: it sets
-  `gpg.x509.program gitsign` and `gpg.format x509`, and gets its certificates
-  from Sigstore. Argo CD 3.5.6 documents GnuPG as the only method, and it has
-  no setting for an SSH allowed-signers file or an X.509 trust root. So an
-  SSH-signed or gitsign-signed commit cannot satisfy the policy. That last
-  step is an inference from the GnuPG-only method, because the docs do not
-  say it in those words. Step 10h tests the SSH case. gitsign is cited and
-  not run, because it needs a Sigstore identity.
+  SSH keys (`gpg.format=ssh`, verified against a `gpg.ssh.allowedSignersFile`)
+  or with X.509 certificates ([git-config][git-config]). [gitsign][gitsign] is
+  the X.509 signer: it sets `gpg.x509.program gitsign` and `gpg.format x509`,
+  and gets its certificates from Sigstore. Argo CD 3.5.6 documents GnuPG as
+  the only method, and it has no setting for an SSH allowed-signers file or an
+  X.509 trust root. So an SSH-signed or gitsign-signed commit cannot satisfy
+  the policy. That last step is an inference from the GnuPG-only method,
+  because the docs do not say it in those words. Transcript step 10h tests the
+  SSH case. gitsign is cited and not run, because it needs a Sigstore
+  identity.
 
 Three more limits come from the same docs, and each is cited, not run:
 verification covers Git sources only, not Helm or OCI sources; with source
@@ -723,8 +727,8 @@ cd "$work"
 The `%G?` letter is Git's own verdict: `G` is a good signature and `N` is no
 signature. Git cannot read the SSH signature without an allowed-signers
 file, and says so. With the file, Git reports `G` for the same commit. The
-SSH signature is valid. Argo CD has no way to check it, as step 10h shows
-below.
+SSH signature is valid. Argo CD has no way to check it, as transcript step
+10h shows below.
 
 <!-- gate: output -->
 
@@ -1008,6 +1012,7 @@ the file you pulled:
 ```sh
 ARGO_CHART=10.11.6
 helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGO_CHART" -d charts 2>&1 | tee pull.out | tail -2
+grep -q "Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6" pull.out || exit 1
 helm install argocd charts/argo-cd-10.11.6.tgz -n p07-04-gpg-argocd -f argo-values.yaml --wait --timeout 8m
 ```
 
@@ -1017,6 +1022,10 @@ helm install argocd charts/argo-cd-10.11.6.tgz -n p07-04-gpg-argocd -f argo-valu
 Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
 Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 ```
+
+The `grep` line stops the step before the install if the digest differs.
+The lab script compares the digest after the install, as the recorded run
+did, so the output above is the same either way.
 
 Two images run in the install, both pinned by digest, and the
 default-deny setting creates five NetworkPolicies in the Argo namespace:
@@ -1064,7 +1073,7 @@ gitd  gitd       true     true       false          ALL   RuntimeDefault  false 
 Next, check the allow rule from both sides. The repo-server reads the
 repository over `git://`, which the rule permits. A probe Pod in the third
 namespace runs the same `git ls-remote` under `timeout 10`, and the
-default-deny policy drops it:
+default-deny policy should drop it:
 
 ```sh
 GIT_URL="git://gitd.p07-04-gpg-git.svc.cluster.local/bookstore.git"
@@ -1145,8 +1154,11 @@ Failed exit=124
 ```
 
 The `logs` command printed nothing, so the probe ended by the timeout and not
-with an error from the server. That is what the policy is for: one reader,
-the repo-server, and no other Pod.
+with an error from the server. That is consistent with the policy dropping
+it: one reader, the repo-server, and no other Pod. The run had no control
+probe from an allowed Pod in the same namespace, so another cause of the
+timeout, such as DNS, is not ruled out. The repo-server reads the same URL
+from its own namespace, which is the other half of the check.
 
 #### Add the key, name it in the project, and sync a signed commit
 
@@ -1482,8 +1494,8 @@ appproject.argoproj.io/p07-04-gpg patched
 
 Argo CD refuses the signed head because of the history. The message lists the
 three bad ancestors, one `GIT/GPG:` line each, in one long JSON string, and
-the ConfigMap stays at `v5`. The docs say at most the ten most recent
-problem commits are reported, so a long bad history does not list in full:
+the ConfigMap stays at `v5`. The 3.5.6 [source code][si-src] reports at
+most 10 problem commits, so a long bad history does not list in full:
 
 <!-- gate: output -->
 
@@ -1500,23 +1512,29 @@ The forms compare as follows. The `signatureKeys` row is head mode and is
 deprecated. The two `sourceIntegrity` rows are the supported form. The head
 row for `sourceIntegrity` was not run:
 
-| Form | Mode | What it checks | Seen in |
+| Form | Mode | What it checks | Transcript step |
 |---|---|---|---|
-| `signatureKeys` | head (deprecated) | the commit the branch points to | steps 10f to 10j |
+| `signatureKeys` | head (deprecated) | the branch head commit | 10f to 10j |
 | `sourceIntegrity` | head | the same single commit | not run |
-| `sourceIntegrity` | strict | the target and every ancestor | step 10k |
+| `sourceIntegrity` | strict | the target and every ancestor | 10k |
 
 An old unsigned history does not have to be rewritten. The way out is a
-signed seal commit, made with `git commit --signoff --gpg-sign
---trailer="Argocd-gpg-seal: <justification>"`. It states that a person reviewed everything below it. Verification in
+signed seal commit, made like this:
+
+```sh
+git commit --signoff --gpg-sign --trailer="Argocd-gpg-seal: <justification>"
+```
+
+The seal states that a person reviewed everything below it. Verification in
 `strict` mode stops at the most recent seal on each branch, so the history
 below it is not read ([GnuPG page][si-gpg]). Chapter 18.09 runs a seal
 commit in its own lab. This section does not repeat it.
 
-The lab's last step (10l) removes everything it made, in the order of
-step 9 and with the same reason for it: the chart keeps its custom resource
-definitions when you uninstall it. A lab helper, `wait_gone`, polls until no
-namespace named `p07-04-gpg-*` is left. Then the lab counts what remains:
+The lab's last step (transcript step 10l) removes everything it made, in the
+order of step 9 and with the same reason for it: the chart keeps its custom
+resource definitions when you uninstall it. A lab helper, `wait_gone`, polls
+until no namespace named `p07-04-gpg-*` is left. Then the lab counts what
+remains:
 
 ```sh
 kubectl -n p07-04-gpg-argocd delete application release --wait=false
@@ -1668,12 +1686,14 @@ on its own objects only, and then the deletes finished.
   when its rollout completes.
 - **Signature verification.** The repo-server holds a GnuPG keyring at
   `/app/config/gpg/keys`, which Argo CD rebuilds from `argocd-gpg-keys-cm`
-  on each restart. When a project requires signatures, the repo-server runs
-  `git verify-commit` (`verify-tag` for an annotated tag) on the commits the
-  policy covers. A refused revision is not applied, and the refusal lands on
-  the Application as a `ComparisonError` condition that names the commit and
-  the reason. A key patched into the ConfigMap reached the keyring about 50
-  seconds later in step 10e, and the docs say it may take a while.
+  on each restart. When a project requires signatures, the repo-server reads
+  the signature status of each covered commit from Git (`git rev-list` with
+  `%G?` and `%GK`, and `verify-tag --raw` for an annotated tag) and compares
+  the key ID with the policy ([`client.go`][git-client]). A refused revision
+  is not applied, and the refusal lands on the Application as a
+  `ComparisonError` condition that names the commit and the reason. A key
+  patched into the ConfigMap reached the keyring about 50 seconds later in
+  transcript step 10e, and the docs say it may take a while.
 
 ## Production notes
 
@@ -1822,11 +1842,11 @@ Checklist:
    <details><summary>Show answer</summary>
 
    It refuses the commit and reports `unsigned (key_id=)` on the Application,
-   as step 10h did, and a sync of it ends in phase `Error`. Argo CD verifies
-   only GnuPG signatures against its keyring. The 3.5.6 docs list GnuPG as
-   the only method, and there is no setting for an SSH allowed-signers file,
-   so the SSH signature does not count, however valid it is. Git itself
-   verifies it once it has that file, as the lab showed.
+   as transcript step 10h did, and a sync of it ends in phase `Error`. Argo CD
+   verifies only GnuPG signatures against its keyring. The 3.5.6 docs list
+   GnuPG as the only method, and there is no setting for an SSH
+   allowed-signers file, so the SSH signature does not count, however valid it
+   is. Git itself verifies it once it has that file, as the lab showed.
 
    </details>
 
@@ -1835,11 +1855,12 @@ Checklist:
    fixes the history without rewriting it?**
    <details><summary>Show answer</summary>
 
-   `signatureKeys` is head mode, so it syncs the head and the unsigned
-   content goes live, as step 10j showed. `strict` mode refuses it and names
-   the three bad ancestors, as step 10k showed. A signed seal commit with an
-   `Argocd-gpg-seal` trailer fixes the history without a rewrite, because
-   verification stops at the most recent seal. Chapter 18.09 runs one.
+   `signatureKeys` is head mode, so it syncs the head and the unsigned content
+   goes live, as transcript step 10j showed. `strict` mode refuses it and
+   names the three bad ancestors, as transcript step 10k showed. A signed seal
+   commit with an `Argocd-gpg-seal` trailer fixes the history without a
+   rewrite, because verification stops at the most recent seal. Chapter 18.09
+   runs one.
 
    </details>
 
@@ -1872,6 +1893,8 @@ Checklist:
 [si]: https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity/
 [si-gpg]: https://argo-cd.readthedocs.io/en/stable/user-guide/source-integrity-git-gpg/
 [git-config]: https://git-scm.com/docs/git-config
+[git-client]: https://github.com/argoproj/argo-cd/blob/v3.5.6/util/git/client.go
+[si-src]: https://github.com/argoproj/argo-cd/blob/v3.5.6/util/sourceintegrity/source_integrity.go
 [git-daemon]: https://git-scm.com/docs/git-daemon
 [gitsign]: https://github.com/sigstore/gitsign
 [cli-gpg-add]: https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_gpg_add/
