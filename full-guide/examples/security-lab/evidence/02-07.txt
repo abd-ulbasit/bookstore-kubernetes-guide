@@ -1,0 +1,770 @@
+# Runner recording for 02-networking/07-service-data-path.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48888202256 (attempt 1)
+# Commit: 43091d1852d1213f47119984fd06bf4826cf63c3
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/02-07.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+cilium chart 1.20.5: sha256 0c7592eb75179ecf... matches the pin and the digest in the repository index
+
+$ kind version; helm version --short; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+v3.22.1+gd6c1a0e
+Client Version: v1.37.2
+
+## part A: iptables mode on a control plane and a worker
+## step 2: cluster p02-07-i, kube-proxy in iptables mode
+$ kind create cluster --config kind-p02-07-i.yaml
+Creating cluster "p02-07-i" ...
+Set kubectl context to "kind-p02-07-i"
+kubectl context: kind-p02-07-i
+  node/p02-07-i-control-plane condition met
+  node/p02-07-i-worker condition met
+
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,INTERNAL-IP:.status.addresses[0].address
+NAME                     VERSION   INTERNAL-IP
+p02-07-i-control-plane   v1.37.0   172.18.0.2
+p02-07-i-worker          v1.37.0   172.18.0.3
+
+$ kubectl -n kube-system get configmap kube-proxy -o jsonpath='{.data.config\.conf}' | awk '/^conntrack:/{p=1} /^[a-zA-Z]/ && !/^conntrack:/{p=0} p || /^mode:|^metricsBindAddress:/'
+conntrack:
+  maxPerCore: 0
+  min: null
+  tcpBeLiberal: false
+  tcpCloseWaitTimeout: null
+  tcpEstablishedTimeout: null
+  udpStreamTimeout: 0s
+  udpTimeout: 0s
+metricsBindAddress: ""
+mode: iptables
+
+$ docker exec $WK curl -s localhost:10249/proxyMode; echo
+iptables
+
+$ kubectl -n kube-system logs -l k8s-app=kube-proxy --tail=-1 | grep -m2 -E 'Using iptables|iptables'  | sed -E 's/^[IWE][0-9]{4} [0-9:.]+ +[0-9]+ //'
+server_linux.go:144] "Using iptables Proxier"
+proxier.go:231] "Setting route_localnet=1 to allow node-ports on localhost; to change this either disable iptables.localhostNodePorts (--iptables-localhost-nodeports) or set nodePortAddresses (--nodeport-addresses) to filter loopback addresses" ipFamily="IPv4"
+
+## step 3: the namespace, the backends, the clients and five Services
+$ kubectl apply -f app.yaml | sed 's/ \(created\|configured\)$//' | sort | tr '\n' ' '; echo
+deployment.apps/probe-cp deployment.apps/probe-wk deployment.apps/web namespace/p02-07-app networkpolicy.networking.k8s.io/allow-web networkpolicy.networking.k8s.io/default-deny-ingress service/web service/web-lb service/web-local service/web-np service/web-udp serviceaccount/probe serviceaccount/web 
+
+$ kubectl -n p02-07-app get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,NODE:.spec.nodeName,IP:.status.podIP
+NAME                        READY   NODE                     IP
+probe-cp-5ff4b6dc5f-kl5f7   true    p02-07-i-control-plane   10.244.0.5
+probe-wk-754457f65b-srhhl   true    p02-07-i-worker          10.244.1.5
+web-56cbdc45ff-2wrvg        true    p02-07-i-worker          10.244.1.2
+web-56cbdc45ff-7fqqw        true    p02-07-i-worker          10.244.1.4
+web-56cbdc45ff-ttwgd        true    p02-07-i-worker          10.244.1.3
+
+$ kubectl -n p02-07-app patch svc web-lb --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"192.0.2.10"}]}}}'
+service/web-lb patched
+
+$ kubectl -n p02-07-app get svc -o custom-columns=NAME:.metadata.name,TYPE:.spec.type,CLUSTER-IP:.spec.clusterIP,PORT:.spec.ports[0].port,NODEPORT:.spec.ports[0].nodePort,EXTERNAL:.status.loadBalancer.ingress[0].ip,EXT-POLICY:.spec.externalTrafficPolicy,INT-POLICY:.spec.internalTrafficPolicy
+NAME        TYPE           CLUSTER-IP      PORT   NODEPORT   EXTERNAL     EXT-POLICY   INT-POLICY
+web         ClusterIP      10.96.209.246   80     <none>     <none>       <none>       Cluster
+web-lb      LoadBalancer   10.96.7.242     80     30081      192.0.2.10   Local        Cluster
+web-local   ClusterIP      10.96.54.224    80     <none>     <none>       <none>       Local
+web-np      NodePort       10.96.38.151    80     30080      <none>       Cluster      Cluster
+web-udp     ClusterIP      10.96.153.212   8081   <none>     <none>       <none>       Cluster
+
+## step 4: a ClusterIP followed through the nat table: KUBE-SERVICES, KUBE-SVC, KUBE-SEP
+$ docker exec $WK iptables-save -t nat | grep -E '^-A (PREROUTING|OUTPUT|POSTROUTING) .*-j KUBE-'
+-A PREROUTING -m comment --comment "kubernetes service portals" -j KUBE-SERVICES
+-A OUTPUT -m comment --comment "kubernetes service portals" -j KUBE-SERVICES
+-A POSTROUTING -m comment --comment "kubernetes postrouting rules" -j KUBE-POSTROUTING
+
+$ LINE=$(docker exec $WK iptables-save -t nat | grep -E '^-A KUBE-SERVICES .*p02-07-app/web:http cluster IP'); echo "$LINE"
+SVC=${LINE##* }
+-A KUBE-SERVICES -d 10.96.209.246/32 -p tcp -m comment --comment "p02-07-app/web:http cluster IP" -m tcp --dport 80 -j KUBE-SVC-WE75AUHRZ3H2V2OB
+
+$ docker exec $WK iptables-save -t nat | grep -E "^-A $SVC " | sed 's/ -m comment --comment "[^"]*"//'
+-A KUBE-SVC-WE75AUHRZ3H2V2OB ! -s 10.244.0.0/16 -d 10.96.209.246/32 -p tcp -m tcp --dport 80 -j KUBE-MARK-MASQ
+-A KUBE-SVC-WE75AUHRZ3H2V2OB -m statistic --mode random --probability 0.33333333349 -j KUBE-SEP-EL6HIUYTUELB53FV
+-A KUBE-SVC-WE75AUHRZ3H2V2OB -m statistic --mode random --probability 0.50000000000 -j KUBE-SEP-KLICUOV2KW3LCIKW
+-A KUBE-SVC-WE75AUHRZ3H2V2OB -j KUBE-SEP-2D4YO4SHQJDMERBU
+
+$ for sep in $(docker exec $WK iptables-save -t nat | grep -E "^-A $SVC " | grep -o 'KUBE-SEP-[A-Z0-9]*'); do docker exec $WK iptables-save -t nat | grep -E "^-A $sep " | sed 's/ -m comment --comment "[^"]*"//'; done
+-A KUBE-SEP-EL6HIUYTUELB53FV -s 10.244.1.2/32 -j KUBE-MARK-MASQ
+-A KUBE-SEP-EL6HIUYTUELB53FV -p tcp -m tcp -j DNAT --to-destination 10.244.1.2:8080
+-A KUBE-SEP-KLICUOV2KW3LCIKW -s 10.244.1.3/32 -j KUBE-MARK-MASQ
+-A KUBE-SEP-KLICUOV2KW3LCIKW -p tcp -m tcp -j DNAT --to-destination 10.244.1.3:8080
+-A KUBE-SEP-2D4YO4SHQJDMERBU -s 10.244.1.4/32 -j KUBE-MARK-MASQ
+-A KUBE-SEP-2D4YO4SHQJDMERBU -p tcp -m tcp -j DNAT --to-destination 10.244.1.4:8080
+
+$ kubectl -n p02-07-app exec deploy/probe-wk -- sh -c 'for i in $(seq 1 30); do curl -s -m 3 http://web/hostname; echo; done' | sort | uniq -c
+      9 web-56cbdc45ff-2wrvg
+      9 web-56cbdc45ff-7fqqw
+     12 web-56cbdc45ff-ttwgd
+
+## step 5: a NodePort and a LoadBalancer Service in the same table
+$ docker exec $WK iptables-save -t nat | grep -E '^-A KUBE-NODEPORTS .*web-np'
+EXT=$(docker exec $WK iptables-save -t nat | grep -E '^-A KUBE-NODEPORTS .*web-np' | grep -o 'KUBE-EXT-[A-Z0-9]*' | head -1)
+-A KUBE-NODEPORTS -d 127.0.0.0/8 -p tcp -m comment --comment "p02-07-app/web-np:http" -m tcp --dport 30080 -m nfacct --nfacct-name  localhost_nps_accepted_pkts -j KUBE-EXT-ZERVG2ARB2YTQFUU
+-A KUBE-NODEPORTS -p tcp -m comment --comment "p02-07-app/web-np:http" -m tcp --dport 30080 -j KUBE-EXT-ZERVG2ARB2YTQFUU
+
+$ docker exec $WK iptables-save -t nat | grep -E "^-A $EXT " | sed 's/ -m comment --comment "[^"]*"//'
+-A KUBE-EXT-ZERVG2ARB2YTQFUU -j KUBE-MARK-MASQ
+-A KUBE-EXT-ZERVG2ARB2YTQFUU -j KUBE-SVC-ZERVG2ARB2YTQFUU
+
+$ LINE=$(docker exec $WK iptables-save -t nat | grep -E '^-A KUBE-SERVICES .*web-lb:http loadbalancer IP'); echo "$LINE"
+LB=${LINE##* }
+-A KUBE-SERVICES -d 192.0.2.10/32 -p tcp -m comment --comment "p02-07-app/web-lb:http loadbalancer IP" -m tcp --dport 80 -j KUBE-EXT-XKZU43Y7RLP4MC5G
+
+$ docker exec $WK iptables-save -t nat | grep -E "^-A $LB " | sed 's/ -m comment --comment "[^"]*"//'
+docker exec $WK iptables-save -t nat | grep -E '^-A KUBE-SVL-' | sed 's/ -m comment --comment "[^"]*"//' | head -3
+-A KUBE-EXT-XKZU43Y7RLP4MC5G -s 10.244.0.0/16 -j KUBE-SVC-XKZU43Y7RLP4MC5G
+-A KUBE-EXT-XKZU43Y7RLP4MC5G -m addrtype --src-type LOCAL -j KUBE-MARK-MASQ
+-A KUBE-EXT-XKZU43Y7RLP4MC5G -m addrtype --src-type LOCAL -j KUBE-SVC-XKZU43Y7RLP4MC5G
+-A KUBE-EXT-XKZU43Y7RLP4MC5G -j KUBE-SVL-XKZU43Y7RLP4MC5G
+-A KUBE-SVL-XKZU43Y7RLP4MC5G -m statistic --mode random --probability 0.33333333349 -j KUBE-SEP-LYQ5O6P4XPWJAX57
+-A KUBE-SVL-XKZU43Y7RLP4MC5G -m statistic --mode random --probability 0.50000000000 -j KUBE-SEP-5PDEB65PS6JSMSPT
+-A KUBE-SVL-XKZU43Y7RLP4MC5G -j KUBE-SEP-F5KNWUGOM4EIPZOV
+
+$ kubectl -n p02-07-app exec deploy/probe-wk -- curl -s -m 3 http://192.0.2.10/hostname; echo
+web-56cbdc45ff-7fqqw
+
+$ docker run --rm --net container:$WK $NETSHOOT curl -s -m 3 http://127.0.0.1:30080/hostname; echo " exit=$?"
+web-56cbdc45ff-2wrvg exit=0
+
+## step 6: EndpointSlices, their conditions, and what kube-proxy programs from them
+$ kubectl -n p02-07-app get endpointslice -l kubernetes.io/service-name=web -o 'custom-columns=NAME:.metadata.name,MANAGED-BY:.metadata.labels.endpointslice\.kubernetes\.io/managed-by,TYPE:.addressType,PORT:.ports[0].port,READY:.endpoints[*].conditions.ready,SERVING:.endpoints[*].conditions.serving,TERMINATING:.endpoints[*].conditions.terminating'
+NAME        MANAGED-BY                        TYPE   PORT   READY            SERVING          TERMINATING
+web-jzdkx   endpointslice-controller.k8s.io   IPv4   8080   true,true,true   true,true,true   false,false,false
+
+## step 6a: a Pod that is not ready is in the slice, and not in the rules
+$ kubectl apply -f web-broken.yaml; sleep 12
+kubectl -n p02-07-app get endpointslice -l kubernetes.io/service-name=web -o 'custom-columns=ENDPOINTS:.endpoints[*].addresses[0],READY:.endpoints[*].conditions.ready,SERVING:.endpoints[*].conditions.serving,TERMINATING:.endpoints[*].conditions.terminating'
+echo "backends in the KUBE-SVC chain: $(docker exec $WK iptables-save -t nat | grep -cE "^-A $SVC .*-j KUBE-SEP")"
+deployment.apps/web-broken created
+ENDPOINTS                                     READY                  SERVING                TERMINATING
+10.244.1.2,10.244.1.3,10.244.1.4,10.244.1.6   true,true,true,false   true,true,true,false   false,false,false,false
+backends in the KUBE-SVC chain: 3
+
+## step 6b: scale down by one: the Pod keeps serving while it terminates, and kube-proxy stops sending to it
+$ kubectl -n p02-07-app scale deploy/web --replicas=2; sleep 3
+kubectl -n p02-07-app get endpointslice -l kubernetes.io/service-name=web -o 'custom-columns=READY:.endpoints[*].conditions.ready,SERVING:.endpoints[*].conditions.serving,TERMINATING:.endpoints[*].conditions.terminating'
+docker exec $WK iptables-save -t nat | grep -E "^-A $SVC " | grep -v 'MARK-MASQ' | sed 's/ -m comment --comment "[^"]*"//'
+deployment.apps/web scaled
+READY                   SERVING                TERMINATING
+false,true,true,false   true,true,true,false   true,false,false,false
+-A KUBE-SVC-WE75AUHRZ3H2V2OB -m statistic --mode random --probability 0.50000000000 -j KUBE-SEP-KLICUOV2KW3LCIKW
+-A KUBE-SVC-WE75AUHRZ3H2V2OB -j KUBE-SEP-2D4YO4SHQJDMERBU
+
+$ sleep 20
+kubectl -n p02-07-app get endpointslice -l kubernetes.io/service-name=web -o 'custom-columns=READY:.endpoints[*].conditions.ready,SERVING:.endpoints[*].conditions.serving,TERMINATING:.endpoints[*].conditions.terminating'
+READY             SERVING           TERMINATING
+true,true,false   true,true,false   false,false,false
+
+## step 6c: a rolling restart, sampled every 2 seconds
+$ kubectl -n p02-07-app scale deploy/web --replicas=3 >/dev/null
+kubectl -n p02-07-app rollout status deploy/web --timeout=120s >/dev/null
+kubectl -n p02-07-app delete deploy/web-broken >/dev/null
+kubectl -n p02-07-app wait --for=delete pod -l track=broken --timeout=90s >/dev/null
+kubectl -n p02-07-app rollout restart deploy/web >/dev/null
+for i in $(seq 1 12); do
+  printf 't=%02ds ' $((i*2))
+  kubectl -n p02-07-app get endpointslice -l kubernetes.io/service-name=web -o jsonpath='{range .items[*].endpoints[*]}{.conditions.ready}/{.conditions.serving}/{.conditions.terminating}{"\n"}{end}' | sort | uniq -c | awk '{printf "%s x ready/serving/terminating=%s   ", $1, $2}'
+  echo
+  sleep 2
+done
+kubectl -n p02-07-app rollout status deploy/web --timeout=120s
+t=02s 3 x ready/serving/terminating=true/true/false   
+t=04s 1 x ready/serving/terminating=false/false/false   1 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=06s 1 x ready/serving/terminating=false/false/false   2 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=08s 3 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=10s 3 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=12s 3 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=14s 3 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=16s 3 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=18s 2 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=20s 2 x ready/serving/terminating=false/true/true   3 x ready/serving/terminating=true/true/false   
+t=22s 3 x ready/serving/terminating=true/true/false   
+t=24s 3 x ready/serving/terminating=true/true/false   
+deployment "web" successfully rolled out
+
+## step 6d: how often kube-proxy has programmed the rules, from its metrics port
+$ docker exec $WK curl -s localhost:10249/metrics | grep -E '^kubeproxy_sync[a-z_]*_(sum|count)[ {]|^kubeproxy_sync_proxy_rules_endpoint_changes_total ' | cut -c1-110
+kubeproxy_sync_full_proxy_rules_duration_seconds_sum{ip_family="IPv4"} 0.077282366
+kubeproxy_sync_full_proxy_rules_duration_seconds_count{ip_family="IPv4"} 1
+kubeproxy_sync_full_proxy_rules_duration_seconds_sum{ip_family="IPv6"} 0.068344643
+kubeproxy_sync_full_proxy_rules_duration_seconds_count{ip_family="IPv6"} 1
+kubeproxy_sync_partial_proxy_rules_duration_seconds_sum{ip_family="IPv4"} 0.8425557829999999
+kubeproxy_sync_partial_proxy_rules_duration_seconds_count{ip_family="IPv4"} 29
+kubeproxy_sync_proxy_rules_duration_seconds_sum{ip_family="IPv4"} 0.9197289630000003
+kubeproxy_sync_proxy_rules_duration_seconds_count{ip_family="IPv4"} 30
+kubeproxy_sync_proxy_rules_duration_seconds_sum{ip_family="IPv6"} 0.068339245
+kubeproxy_sync_proxy_rules_duration_seconds_count{ip_family="IPv6"} 1
+kubeproxy_sync_proxy_rules_endpoint_changes_total 136
+
+## step 7: traffic policies, and the source IP the backend sees
+$ docker run --rm --network kind $NETSHOOT curl -s -m 5 http://$WKIP:30080/clientip; echo
+docker run --rm --network kind $NETSHOOT curl -s -m 5 http://$CPIP:30080/clientip; echo
+10.244.1.1:16181
+172.18.0.2:62395
+
+$ kubectl -n p02-07-app patch svc web-np -p '{"spec":{"externalTrafficPolicy":"Local"}}'; sleep 3
+docker run --rm --network kind $NETSHOOT curl -s -m 5 http://$WKIP:30080/clientip; echo
+docker exec $WK iptables-save -t nat | grep -E "^-A $EXT " | sed 's/ -m comment --comment "[^"]*"//'
+service/web-np patched
+172.18.0.4:46016
+-A KUBE-EXT-ZERVG2ARB2YTQFUU -s 10.244.0.0/16 -j KUBE-SVC-ZERVG2ARB2YTQFUU
+-A KUBE-EXT-ZERVG2ARB2YTQFUU -m addrtype --src-type LOCAL -j KUBE-MARK-MASQ
+-A KUBE-EXT-ZERVG2ARB2YTQFUU -m addrtype --src-type LOCAL -j KUBE-SVC-ZERVG2ARB2YTQFUU
+-A KUBE-EXT-ZERVG2ARB2YTQFUU -j KUBE-SVL-ZERVG2ARB2YTQFUU
+
+## step 7a (deliberate): a Local NodePort on the node that has no endpoint drops the request
+$ docker run --rm --network kind $NETSHOOT curl -s -m 5 http://$CPIP:30080/clientip; echo "exit=$?"
+exit=28
+
+$ docker run --rm --network kind $NETSHOOT curl -s -m 5 -w ' HTTP %{http_code}\n' http://$WKIP:30082/healthz
+docker run --rm --network kind $NETSHOOT curl -s -m 5 -w ' HTTP %{http_code}\n' http://$CPIP:30082/healthz
+{
+    "service": {
+        "namespace": "p02-07-app",
+        "name": "web-lb"
+    },
+    "localEndpoints": 3,
+    "serviceProxyHealthy": true
+} HTTP 200
+{
+    "service": {
+        "namespace": "p02-07-app",
+        "name": "web-lb"
+    },
+    "localEndpoints": 0,
+    "serviceProxyHealthy": true
+} HTTP 503
+
+## step 7b: internalTrafficPolicy: Local, from a Pod on the node with endpoints and from one on the node without
+$ kubectl -n p02-07-app exec deploy/probe-wk -- curl -s -m 5 http://web-local/hostname; echo
+web-55758f8598-s8v4c
+
+## step 7c (deliberate): the same Service from the control-plane node, which has no endpoint
+$ kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 http://web-local/hostname; echo "exit=$?"
+command terminated with exit code 28
+exit=28
+
+## step 8: conntrack entries for a TCP flow and a UDP flow
+$ kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://web/hostname
+docker exec $CP conntrack -L -p tcp -d $CIP 2>&1 | head -3
+200
+conntrack v1.4.8 (conntrack-tools): 1 flow entries have been shown.
+tcp      6 119 TIME_WAIT src=10.244.0.5 dst=10.96.209.246 sport=58782 dport=80 src=10.244.1.8 dst=10.244.0.5 sport=8080 dport=58782 [ASSURED] mark=0 use=1
+
+$ VICTIM=$(kubectl -n p02-07-app exec deploy/probe-cp -- sh -c 'echo hostname | nc -u -w1 -p 40000 web-udp 8081')
+echo "answered by: $VICTIM"
+docker exec $CP conntrack -L -p udp -d $UIP 2>&1 | head -3
+answered by: web-55758f8598-v5tdn
+conntrack v1.4.8 (conntrack-tools): 1 flow entries have been shown.
+udp      17 28 src=10.244.0.5 dst=10.96.153.212 sport=40000 dport=8081 src=10.244.1.10 dst=10.244.0.5 sport=8081 dport=40000 mark=0 use=1
+
+$ kubectl -n p02-07-app delete pod $VICTIM --wait=false; sleep 8
+docker exec $CP conntrack -L -p udp -d $UIP 2>&1 | head -3
+pod "web-55758f8598-v5tdn" deleted from p02-07-app namespace
+conntrack v1.4.8 (conntrack-tools): 1 flow entries have been shown.
+udp      17 20 src=10.244.0.5 dst=10.96.153.212 sport=40000 dport=8081 src=10.244.1.10 dst=10.244.0.5 sport=8081 dport=40000 mark=0 use=1
+
+$ kubectl -n p02-07-app wait --for=delete pod/$VICTIM --timeout=60s; sleep 2
+docker exec $CP conntrack -L -p udp -d $UIP 2>&1 | head -3
+kubectl -n p02-07-app exec deploy/probe-cp -- sh -c 'echo hostname | nc -u -w1 -p 40000 web-udp 8081'; echo
+docker exec $CP conntrack -L -p udp -d $UIP 2>&1 | head -3
+pod/web-55758f8598-v5tdn condition met
+conntrack v1.4.8 (conntrack-tools): 0 flow entries have been shown.
+web-55758f8598-s8v4c
+conntrack v1.4.8 (conntrack-tools): 1 flow entries have been shown.
+udp      17 28 src=10.244.0.5 dst=10.96.153.212 sport=40000 dport=8081 src=10.244.1.8 dst=10.244.0.5 sport=8081 dport=40000 mark=0 use=1
+
+$ docker exec $CP sh -c 'echo "entries in this netns: $(cat /proc/sys/net/netfilter/nf_conntrack_count)   table limit: $(cat /proc/sys/net/netfilter/nf_conntrack_max)"; conntrack -C'
+entries in this netns: 349   table limit: 262144
+349
+
+$ docker exec $CP conntrack -S | head -2
+cpu=0       found=0 invalid=0 insert=0 insert_failed=0 drop=0 early_drop=0 error=0 search_restart=0 clash_resolve=1 chaintoolong=0 
+cpu=1       found=0 invalid=0 insert=0 insert_failed=0 drop=0 early_drop=0 error=0 search_restart=0 clash_resolve=2 chaintoolong=0 
+
+## step 9: a restricted Pod cannot hold NET_RAW, so the capture runs beside the Pod
+## step 9a (deliberate): an ephemeral debug container with network capabilities is refused
+$ kubectl -n p02-07-app debug $PROBE --image=$NETSHOOT --profile=netadmin --target=probe -- sleep 60 2>&1 | cut -c1-420
+Targeting container "probe". If you don't see processes from this container it may be because the container runtime doesn't support this feature.
+Defaulting debug container name to debugger-flcz2.
+Warning: Non-root user is configured for the entire target Pod, and some capabilities granted by debug profile may not work. Please consider using "--custom" with a custom profile that specifies "securityContext.runAsUser: 0".
+Error from server (Forbidden): pods "probe-cp-5ff4b6dc5f-kl5f7" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "debugger-flcz2" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "debugger-flcz2" must set securityContext.capabilities.drop=["ALL"]; container "debugger-flcz2" must not include "NET_ADMIN", "NET_RAW" in secu
+
+## step 9b: find the Pod's network namespace and its veth on the node
+$ echo "pid of the Pod's sandbox on the node: $PPID_"
+kubectl -n p02-07-app exec deploy/probe-cp -- sh -c 'echo "eth0 in the Pod: index $(cat /sys/class/net/eth0/ifindex), peer index $(cat /sys/class/net/eth0/iflink), mtu $(cat /sys/class/net/eth0/mtu)"'
+echo "the peer on the node: $VETH"
+pid of the Pod's sandbox on the node: 1644
+eth0 in the Pod: index 2, peer index 6, mtu 1500
+the peer on the node: veth1ce13955
+
+## step 9c: one request to a ClusterIP, seen inside the Pod's network namespace
+$ docker run --rm --privileged --pid container:$CP --net container:$CP $NETSHOOT nsenter -t $PPID_ -n tcpdump -Z root -nn -l -i eth0 -c 6 'tcp port 80' > cap-ns.txt 2>&1 &
+for i in $(seq 1 40); do grep -q listening cap-ns.txt && break; sleep 0.5; done
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null http://web/hostname
+wait
+grep -v -E 'listening|packets? (captured|received|dropped)|dropped by kernel|dropped privs|romiscuous' cap-ns.txt | sed -E 's/^[0-9:.]+ //' | cut -c1-110
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+IP 10.244.0.5.35374 > 10.96.209.246.80: Flags [S], seq 992271802, win 64240, options [mss 1460,sackOK,TS val 3
+IP 10.96.209.246.80 > 10.244.0.5.35374: Flags [S.], seq 838125152, ack 992271803, win 65160, options [mss 1460
+IP 10.244.0.5.35374 > 10.96.209.246.80: Flags [.], ack 1, win 63, options [nop,nop,TS val 3493871756 ecr 16543
+IP 10.244.0.5.35374 > 10.96.209.246.80: Flags [P.], seq 1:76, ack 1, win 63, options [nop,nop,TS val 349387175
+IP 10.96.209.246.80 > 10.244.0.5.35374: Flags [.], ack 76, win 64, options [nop,nop,TS val 165430121 ecr 34938
+IP 10.96.209.246.80 > 10.244.0.5.35374: Flags [P.], seq 1:138, ack 76, win 64, options [nop,nop,TS val 1654301
+
+## step 9d: the same request on the Pod's veth, still addressed to the ClusterIP
+$ docker run --rm --net container:$CP --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID $NETSHOOT tcpdump -Z root -nn -l -i $VETH -c 6 'tcp port 80' > cap-veth.txt 2>&1 &
+for i in $(seq 1 40); do grep -q listening cap-veth.txt && break; sleep 0.5; done
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null http://web/hostname
+wait
+grep -v -E 'listening|packets? (captured|received|dropped)|dropped by kernel|dropped privs|romiscuous' cap-veth.txt | sed -E 's/^[0-9:.]+ //' | cut -c1-110
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+IP 10.244.0.5.36596 > 10.96.209.246.80: Flags [S], seq 2303811901, win 64240, options [mss 1460,sackOK,TS val 
+IP 10.96.209.246.80 > 10.244.0.5.36596: Flags [S.], seq 2077652731, ack 2303811902, win 65160, options [mss 14
+IP 10.244.0.5.36596 > 10.96.209.246.80: Flags [.], ack 1, win 63, options [nop,nop,TS val 2275577068 ecr 32587
+IP 10.244.0.5.36596 > 10.96.209.246.80: Flags [P.], seq 1:76, ack 1, win 63, options [nop,nop,TS val 227557706
+IP 10.96.209.246.80 > 10.244.0.5.36596: Flags [.], ack 76, win 64, options [nop,nop,TS val 3258750142 ecr 2275
+IP 10.96.209.246.80 > 10.244.0.5.36596: Flags [P.], seq 1:138, ack 76, win 64, options [nop,nop,TS val 3258750
+
+## step 9e: the same request on the node's eth0, after the DNAT: the backend Pod IP and port 8080
+$ docker run --rm --net container:$CP --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID $NETSHOOT tcpdump -Z root -nn -l -i eth0 -c 6 'tcp port 8080' > cap-eth0.txt 2>&1 &
+for i in $(seq 1 40); do grep -q listening cap-eth0.txt && break; sleep 0.5; done
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null http://web/hostname
+wait
+grep -v -E 'listening|packets? (captured|received|dropped)|dropped by kernel|dropped privs|romiscuous' cap-eth0.txt | sed -E 's/^[0-9:.]+ //' | cut -c1-110
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+IP 10.244.0.5.36600 > 10.244.1.8.8080: Flags [S], seq 2284825891, win 64240, options [mss 1460,sackOK,TS val 1
+IP 10.244.1.8.8080 > 10.244.0.5.36600: Flags [S.], seq 1609487282, ack 2284825892, win 65160, options [mss 146
+IP 10.244.0.5.36600 > 10.244.1.8.8080: Flags [.], ack 1, win 63, options [nop,nop,TS val 1293478090 ecr 328669
+IP 10.244.0.5.36600 > 10.244.1.8.8080: Flags [P.], seq 1:76, ack 1, win 63, options [nop,nop,TS val 1293478090
+IP 10.244.1.8.8080 > 10.244.0.5.36600: Flags [.], ack 76, win 64, options [nop,nop,TS val 3286698192 ecr 12934
+IP 10.244.1.8.8080 > 10.244.0.5.36600: Flags [P.], seq 1:138, ack 76, win 64, options [nop,nop,TS val 32866981
+
+## step 10: an MTU black hole on the worker node, found and fixed
+$ kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'small %{http_code}, %{size_download} bytes\n' http://web/hostname
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"
+small 200, 20 bytes
+large 200, 6000 bytes
+
+## step 10a (deliberate): the worker's eth0 gets a lower MTU and the node drops the ICMP that would say so
+$ docker exec $WK ip link set dev eth0 mtu 1400
+docker exec $WK iptables -A OUTPUT -p icmp --icmp-type fragmentation-needed -j DROP
+docker exec $WK ip -br link show eth0 | awk '{print $1, $2}'; docker exec $WK cat /sys/class/net/eth0/mtu
+eth0@if7 UP
+1400
+
+## step 10b: small requests work and large ones hang
+$ kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'small %{http_code}, %{size_download} bytes\n' http://web/hostname
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"; echo "exit=$?"
+small 200, 20 bytes
+large 000, 0 bytes
+command terminated with exit code 28
+exit=28
+
+## step 10c: find the size that fits, with DF set, by pinging the control-plane node from a Pod on the worker
+$ for s in 1472 1400 1372 1373; do printf 'payload %s: ' $s; kubectl -n p02-07-app exec deploy/probe-wk -- ping -M do -c 1 -W 2 -s $s $CPIP 2>&1 | grep -E 'received|bytes from' | tr '\n' ' '; echo; done
+payload 1472: 1 packets transmitted, 0 received, 100% packet loss, time 0ms 
+payload 1400: 1 packets transmitted, 0 received, 100% packet loss, time 0ms 
+payload 1372: 1380 bytes from 172.18.0.2: icmp_seq=1 ttl=63 time=0.378 ms 1 packets transmitted, 1 received, 0% packet loss, time 0ms 
+payload 1373: 1 packets transmitted, 0 received, 100% packet loss, time 0ms 
+
+## step 10d: the large segments leave the Pod and never reach the wire
+$ docker run --rm --net container:$WK --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID $NETSHOOT tcpdump -Z root -nn -l -i any -c 4 "tcp src port 8080 and greater 1400" > cap-mtu.txt 2>&1 &
+for i in $(seq 1 40); do grep -q listening cap-mtu.txt && break; sleep 0.5; done
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 4 -o /dev/null "http://web/echo?msg=$BIG"
+wait
+grep -v -E 'listening|packets? (captured|received|dropped)|dropped by kernel|dropped privs|romiscuous' cap-mtu.txt | sed -E 's/^[0-9:.]+ //' | cut -c1-120
+command terminated with exit code 28
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+vetha227e118 In  IP 10.244.1.9.8080 > 10.244.0.5.50922: Flags [P.], seq 2217404436:2217408532, ack 2288306493, win 75, o
+vetha227e118 In  IP 10.244.1.9.8080 > 10.244.0.5.50922: Flags [P.], seq 4096:6138, ack 1, win 75, options [nop,nop,TS va
+vetha227e118 In  IP 10.244.1.9.8080 > 10.244.0.5.50922: Flags [.], seq 0:1448, ack 1, win 75, options [nop,nop,TS val 16
+vetha227e118 In  IP 10.244.1.9.8080 > 10.244.0.5.50922: Flags [.], seq 0:1448, ack 1, win 75, options [nop,nop,TS val 16
+
+## step 10e: fix 1, clamp the MSS of the SYN so the server never sends a segment above 1360 bytes
+$ docker exec $WK iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1360
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"
+docker exec $WK iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1360
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 4 -o /dev/null -w 'large, clamp removed %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"
+large 200, 6000 bytes
+large, clamp removed 000, 0 bytes
+command terminated with exit code 28
+
+## step 10f: fix 2, let the ICMP through: the server learns the path MTU and resends smaller segments
+$ docker exec $WK iptables -D OUTPUT -p icmp --icmp-type fragmentation-needed -j DROP
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 8 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"
+large 200, 6000 bytes
+
+## step 10g: fix 3, the real one: make the MTU the same on both ends
+$ docker exec $WK ip link set dev eth0 mtu 1500
+docker exec $WK cat /sys/class/net/eth0/mtu
+kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"
+1500
+large 200, 6000 bytes
+
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p02-07-')
+NAME                     MEM USAGE / LIMIT
+p02-07-i-control-plane   658.7MiB / 15.61GiB
+p02-07-i-worker          233.6MiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=180
+full avg10=0.00 avg60=0.00 avg300=0.00 total=110
+
+## step 11: delete cluster p02-07-i before the next one starts
+$ kind delete cluster --name p02-07-i 2>&1 | grep -E 'Deleted|Deleting'
+Deleting cluster "p02-07-i" ...
+Deleted nodes: ["p02-07-i-control-plane" "p02-07-i-worker"]
+
+## part A, again: nftables mode
+## step 12: cluster p02-07-n, kube-proxy in nftables mode
+$ kind create cluster --config kind-p02-07-n.yaml
+Creating cluster "p02-07-n" ...
+Set kubectl context to "kind-p02-07-n"
+kubectl context: kind-p02-07-n
+  node/p02-07-n-control-plane condition met
+  node/p02-07-n-worker condition met
+
+$ docker exec $WK curl -s localhost:10249/proxyMode; echo
+nftables
+
+## step 13: the same namespace and Services
+$ kubectl apply -f app.yaml | sed 's/ \(created\|configured\)$//' | sort | tr '\n' ' '; echo
+deployment.apps/probe-cp deployment.apps/probe-wk deployment.apps/web namespace/p02-07-app networkpolicy.networking.k8s.io/allow-web networkpolicy.networking.k8s.io/default-deny-ingress service/web service/web-lb service/web-local service/web-np service/web-udp serviceaccount/probe serviceaccount/web 
+
+$ kubectl -n p02-07-app get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,NODE:.spec.nodeName,IP:.status.podIP
+NAME                        READY   NODE                     IP
+probe-cp-5ff4b6dc5f-h7m9z   true    p02-07-n-control-plane   10.244.0.5
+probe-wk-754457f65b-td98g   true    p02-07-n-worker          10.244.1.5
+web-56cbdc45ff-7j7zp        true    p02-07-n-worker          10.244.1.4
+web-56cbdc45ff-tfdb6        true    p02-07-n-worker          10.244.1.3
+web-56cbdc45ff-x2lt8        true    p02-07-n-worker          10.244.1.2
+
+$ kubectl -n p02-07-app patch svc web-lb --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"192.0.2.10"}]}}}'
+service/web-lb patched
+
+## step 14: iptables sees none of it; the rules are in one nftables table
+$ echo "KUBE-SVC chains in iptables-save: $(docker exec $WK iptables-save | grep -c KUBE-SVC)"
+docker exec $WK nft list tables
+echo "lines in nft list table ip kube-proxy: $(docker exec $WK nft list table ip kube-proxy | wc -l)"
+KUBE-SVC chains in iptables-save: 0
+table ip nat
+table ip6 mangle
+table ip mangle
+table ip filter
+table ip6 nat
+table ip6 filter
+table ip kube-proxy
+table ip6 kube-proxy
+table inet kindnet-network-policies
+lines in nft list table ip kube-proxy: 193
+
+$ docker exec $WK nft list table ip kube-proxy | grep -E '^\s+(chain|map|set) ' | sed -E 's/(service|endpoint)-[0-9A-Z]{8}-/\1-<hash>-/' | sort | uniq -c | sort -rn
+      1     set nodeport-ips {
+      1     set hairpin-connections {
+      1     set cluster-ips {
+      1     map service-nodeports {
+      1     map service-ips {
+      1     map no-endpoint-services {
+      1     map no-endpoint-nodeports {
+      1     map firewall-ips {
+      1     chain services {
+      1     chain service-endpoints-check {
+      1     chain service-<hash>-p02-07-app/web/tcp/http {
+      1     chain service-<hash>-p02-07-app/web-udp/udp/udp {
+      1     chain service-<hash>-p02-07-app/web-np/tcp/http {
+      1     chain service-<hash>-p02-07-app/web-lb/tcp/http {
+      1     chain service-<hash>-kube-system/kube-dns/udp/dns {
+      1     chain service-<hash>-kube-system/kube-dns/tcp/metrics {
+      1     chain service-<hash>-kube-system/kube-dns/tcp/dns-tcp {
+      1     chain service-<hash>-default/kubernetes/tcp/https {
+      1     chain reject-chain {
+      1     chain nodeport-endpoints-check {
+      1     chain nat-prerouting {
+      1     chain nat-postrouting {
+      1     chain nat-output {
+      1     chain masquerading {
+      1     chain local-PMKPLEMO-p02-07-app/web-local/tcp/http {
+      1     chain local-API6TZJY-p02-07-app/web-lb/tcp/http {
+      1     chain firewall-check {
+      1     chain filter-prerouting-pre-dnat {
+      1     chain filter-output-pre-dnat {
+      1     chain filter-output {
+      1     chain filter-input {
+      1     chain filter-forward {
+      1     chain external-SE53YIO6-p02-07-app/web-np/tcp/http {
+      1     chain external-API6TZJY-p02-07-app/web-lb/tcp/http {
+      1     chain cluster-ips-check {
+
+## step 15: a ClusterIP in nftables: one map lookup picks the Service, one vmap picks the endpoint
+$ docker exec $WK nft list chain ip kube-proxy services
+table ip kube-proxy {
+    chain services {
+        ip daddr @cluster-ips ip saddr != 10.244.0.0/16 meta mark set meta mark | 0x00004000 comment "masquerade clusterIP traffic from outside cluster"
+        ip daddr . meta l4proto . th dport vmap @service-ips
+        ip daddr @nodeport-ips meta l4proto . th dport vmap @service-nodeports
+    }
+}
+
+$ docker exec $WK nft list map ip kube-proxy service-ips | grep -E 'type|comment|web/tcp|web-np/tcp'
+SVC=$(docker exec $WK nft list table ip kube-proxy | grep -o 'service-[0-9A-Z]*-p02-07-app/web/tcp/http' | head -1)
+echo "chain: $SVC"
+        type ipv4_addr . inet_proto . inet_service : verdict
+        comment "ClusterIP, ExternalIP and LoadBalancer IP traffic"
+                 10.96.120.92 . tcp . 80 : goto service-E7XP4ERO-p02-07-app/web/tcp/http,
+                 10.96.73.205 . tcp . 80 : goto service-SE53YIO6-p02-07-app/web-np/tcp/http,
+chain: service-E7XP4ERO-p02-07-app/web/tcp/http
+
+$ docker exec $WK nft list chain ip kube-proxy $SVC
+table ip kube-proxy {
+    chain service-E7XP4ERO-p02-07-app/web/tcp/http {
+        meta l4proto tcp dnat ip to numgen random mod 3 map { 0 : 10.244.1.2 . 8080, 1 : 10.244.1.3 . 8080, 2 : 10.244.1.4 . 8080 }
+    }
+}
+
+$ kubectl -n p02-07-app scale deploy/web --replicas=2 >/dev/null; sleep 4
+docker exec $WK nft list chain ip kube-proxy $SVC
+kubectl -n p02-07-app scale deploy/web --replicas=3 >/dev/null; kubectl -n p02-07-app rollout status deploy/web --timeout=120s >/dev/null; sleep 4
+docker exec $WK nft list chain ip kube-proxy $SVC
+table ip kube-proxy {
+    chain service-E7XP4ERO-p02-07-app/web/tcp/http {
+        meta l4proto tcp dnat ip to numgen random mod 2 map { 0 : 10.244.1.3 . 8080, 1 : 10.244.1.4 . 8080 }
+    }
+}
+table ip kube-proxy {
+    chain service-E7XP4ERO-p02-07-app/web/tcp/http {
+        meta l4proto tcp dnat ip to numgen random mod 3 map { 0 : 10.244.1.3 . 8080, 1 : 10.244.1.4 . 8080, 2 : 10.244.1.6 . 8080 }
+    }
+}
+
+$ kubectl -n p02-07-app exec deploy/probe-wk -- sh -c 'for i in $(seq 1 30); do curl -s -m 3 http://web/hostname; echo; done' | sort | uniq -c
+      8 web-56cbdc45ff-7j7zp
+     11 web-56cbdc45ff-p4tc5
+     11 web-56cbdc45ff-tfdb6
+
+## step 16: NodePort and LoadBalancer in nftables
+$ docker exec $WK nft list map ip kube-proxy service-nodeports
+table ip kube-proxy {
+    map service-nodeports {
+        type inet_proto . inet_service : verdict
+        comment "NodePort traffic"
+        elements = { tcp . 30080 : goto external-SE53YIO6-p02-07-app/web-np/tcp/http,
+                 tcp . 30081 : goto external-API6TZJY-p02-07-app/web-lb/tcp/http }
+    }
+}
+
+$ docker exec $WK nft list map ip kube-proxy service-ips | grep -E '192.0.2.10'
+kubectl -n p02-07-app exec deploy/probe-wk -- curl -s -m 3 http://192.0.2.10/hostname; echo
+                 192.0.2.10 . tcp . 80 : goto external-API6TZJY-p02-07-app/web-lb/tcp/http,
+web-56cbdc45ff-p4tc5
+
+## step 16a (deliberate): in nftables mode a NodePort is not open on the loopback address
+$ docker run --rm --net container:$WK $NETSHOOT curl -s -m 3 http://127.0.0.1:30080/hostname; echo "exit=$?"
+docker run --rm --network kind $NETSHOOT curl -s -m 3 http://$(docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' $WK):30080/hostname; echo
+exit=7
+web-56cbdc45ff-p4tc5
+
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p02-07-')
+NAME                     MEM USAGE / LIMIT
+p02-07-n-worker          239.5MiB / 15.61GiB
+p02-07-n-control-plane   598.2MiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1156
+full avg10=0.00 avg60=0.00 avg300=0.00 total=911
+
+## step 17: delete cluster p02-07-n before the next one starts
+$ kind delete cluster --name p02-07-n 2>&1 | grep -E 'Deleted|Deleting'
+Deleting cluster "p02-07-n" ...
+Deleted nodes: ["p02-07-n-worker" "p02-07-n-control-plane"]
+
+## part B: no kube-proxy, Cilium on a one-node cluster
+## step 18: what the host has before the cluster exists
+$ echo "Cilium socket programs attached to a cgroup on the host: $(sudo -n bpftool cgroup tree 2>/dev/null | grep -c 'cil_')"
+echo "Cilium network devices on the host: $(ip -br link | grep -cE 'cilium|lxc')"
+Cilium socket programs attached to a cgroup on the host: 0
+Cilium network devices on the host: 0
+
+## step 19: cluster p02-07-c, no default CNI, kube-proxy off, one node
+$ kind create cluster --config kind-p02-07-c.yaml
+Creating cluster "p02-07-c" ...
+Set kubectl context to "kind-p02-07-c"
+kubectl context: kind-p02-07-c
+
+$ kubectl get nodes
+echo "kube-proxy Pods: $(kubectl -n kube-system get pods -l k8s-app=kube-proxy --no-headers 2>/dev/null | wc -l)"
+NAME                     STATUS     ROLES           AGE   VERSION
+p02-07-c-control-plane   NotReady   control-plane   3s    v1.37.0
+kube-proxy Pods: 0
+
+$ helm template cilium cilium.tgz --namespace kube-system --set kubeProxyReplacement=true --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 --set k8sServiceHost=$CP --set k8sServicePort=6443 --set ipam.mode=kubernetes | grep -o 'image: "[^"]*"' | sed 's/@sha256:\([0-9a-f]\{12\}\)[0-9a-f]*/@sha256:\1.../' | sort -u
+image: "quay.io/cilium/cilium:v1.20.5@sha256:aa72499f075a..."
+image: "quay.io/cilium/operator-generic:v1.20.5@sha256:c6e7de6665aa..."
+
+$ helm install cilium cilium.tgz --namespace kube-system --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost=$CP --set k8sServicePort=6443 --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 2>&1 | head -3
+NAME: cilium
+LAST DEPLOYED: Fri Dec 11 22:27:16 2026
+NAMESPACE: kube-system
+
+$ kubectl -n kube-system rollout status daemonset/cilium --timeout=300s
+kubectl -n kube-system rollout status deployment/cilium-operator --timeout=300s
+kubectl wait --for=condition=Ready nodes --all --timeout=300s
+kubectl -n kube-system rollout status deployment/coredns --timeout=300s
+kubectl -n kube-system get pods --no-headers | awk '{print $1, $2, $3}' 
+Waiting for daemon set spec update to be observed...
+Waiting for daemon set "cilium" rollout to finish: 0 out of 1 new pods have been updated...
+Waiting for daemon set "cilium" rollout to finish: 0 of 1 updated pods are available...
+daemon set "cilium" successfully rolled out
+deployment "cilium-operator" successfully rolled out
+node/p02-07-c-control-plane condition met
+Waiting for deployment "coredns" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "coredns" rollout to finish: 1 of 2 updated replicas are available...
+deployment "coredns" successfully rolled out
+cilium-kzn76 1/1 Running
+cilium-operator-5fd6558c7b-5zjq7 1/1 Running
+coredns-559f6c778d-mpnlt 1/1 Running
+coredns-559f6c778d-q22wt 1/1 Running
+etcd-p02-07-c-control-plane 1/1 Running
+kube-apiserver-p02-07-c-control-plane 1/1 Running
+kube-controller-manager-p02-07-c-control-plane 1/1 Running
+kube-scheduler-p02-07-c-control-plane 1/1 Running
+
+## step 20: the agent runs in kube-proxy replacement mode
+$ kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --brief
+kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status | grep -E 'KubeProxyReplacement|Hubble|Cilium:'
+OK
+KubeProxyReplacement:    True   [eth0    172.18.0.2 fc00:f853:ccd:e793::2 fe80::4cc2:84ff:fe77:c2f1 (Direct Routing)]
+Cilium:                  Ok   1.20.5 (v1.20.5-15012141)
+Hubble:                  Disabled        Metrics: Disabled
+
+$ echo "host cgroup namespace:  $(readlink /proc/self/ns/cgroup)"
+echo "node cgroup namespace:  $(docker exec $CP readlink /proc/self/ns/cgroup)"
+host cgroup namespace:  cgroup:[4026531835]
+node cgroup namespace:  cgroup:[4026532315]
+
+## step 21: the same Services, now served from BPF maps
+$ kubectl apply -f app.yaml | sed 's/ \(created\|configured\)$//' | sort | tr '\n' ' '; echo
+deployment.apps/probe-cp deployment.apps/probe-wk deployment.apps/web namespace/p02-07-app networkpolicy.networking.k8s.io/allow-web networkpolicy.networking.k8s.io/default-deny-ingress service/web service/web-lb service/web-local service/web-np service/web-udp serviceaccount/probe serviceaccount/web 
+
+$ kubectl -n p02-07-app get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,NODE:.spec.nodeName,IP:.status.podIP
+NAME                        READY   NODE                     IP
+probe-cp-5ff4b6dc5f-t7966   true    p02-07-c-control-plane   10.244.0.252
+probe-wk-754457f65b-kcts7   true    p02-07-c-control-plane   10.244.0.21
+web-56cbdc45ff-4n4g6        true    p02-07-c-control-plane   10.244.0.22
+web-56cbdc45ff-dvt92        true    p02-07-c-control-plane   10.244.0.30
+web-56cbdc45ff-mwpmg        true    p02-07-c-control-plane   10.244.0.213
+
+$ kubectl -n p02-07-app patch svc web-lb --subresource=status --type=merge -p '{"status":{"loadBalancer":{"ingress":[{"ip":"192.0.2.10"}]}}}'
+service/web-lb patched
+
+$ kubectl -n p02-07-app exec deploy/probe-wk -- sh -c 'for i in $(seq 1 30); do curl -s -m 3 http://web/hostname; echo; done' | sort | uniq -c
+      8 web-56cbdc45ff-4n4g6
+     13 web-56cbdc45ff-dvt92
+      9 web-56cbdc45ff-mwpmg
+
+$ kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list | grep -A2 " $CIP:80/TCP"
+5    10.96.51.240:80/TCP      ClusterIP      1 => 10.244.0.22:8080/TCP (active)    
+                                             2 => 10.244.0.30:8080/TCP (active)    
+                                             3 => 10.244.0.213:8080/TCP (active)   
+
+$ kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg bpf lb list | grep -E "^SERVICE ADDRESS|$CIP:80/TCP" | head -6
+SERVICE ADDRESS              BACKEND ADDRESS (REVNAT_ID) (SLOT)
+10.96.51.240:80/TCP (2)      10.244.0.30:8080/TCP (5) (2)                                      
+10.96.51.240:80/TCP (0)      0.0.0.0:0 (5) (0) [ClusterIP, non-routable]                       
+10.96.51.240:80/TCP (1)      10.244.0.22:8080/TCP (5) (1)                                      
+10.96.51.240:80/TCP (3)      10.244.0.213:8080/TCP (5) (3)                                     
+
+$ kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg bpf lb list | grep -E "30080|30081|192.0.2.10" | sort | head -8
+0.0.0.0:30080/TCP (0)        0.0.0.0:0 (7) (0) [NodePort, non-routable]                        
+0.0.0.0:30080/TCP (1)        10.244.0.22:8080/TCP (7) (1)                                      
+0.0.0.0:30080/TCP (2)        10.244.0.30:8080/TCP (7) (2)                                      
+0.0.0.0:30080/TCP (3)        10.244.0.213:8080/TCP (7) (3)                                     
+0.0.0.0:30081/TCP (0)        0.0.0.0:0 (10) (0) [NodePort, Local, two-scopes, non-routable]    
+0.0.0.0:30081/TCP (1)        10.244.0.22:8080/TCP (10) (1)                                     
+0.0.0.0:30081/TCP (2)        10.244.0.30:8080/TCP (10) (2)                                     
+0.0.0.0:30081/TCP (3)        10.244.0.213:8080/TCP (10) (3)                                    
+
+$ kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg bpf lb list --backends | head -5
+ID   BACKEND ADDRESS (REVNAT_ID) (SLOT)
+10   TCP://10.244.0.22    
+3    TCP://10.244.0.216   
+11   UDP://10.244.0.22    
+5    UDP://10.244.0.216   
+
+## step 21b: with socket load balancing the Pod already connects to the backend: no packet is addressed to the ClusterIP
+$ docker run --rm --net container:$CP --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID $NETSHOOT tcpdump -Z root -nn -l -i any -c 3 "tcp port 8080 or host $CIP" > cap-cilium.txt 2>&1 &
+for i in $(seq 1 40); do grep -q listening cap-cilium.txt && break; sleep 0.5; done
+kubectl -n p02-07-app exec deploy/probe-wk -- curl -s -m 5 -o /dev/null http://web/hostname
+wait
+grep -v -E 'listening|packets? (captured|received|dropped)|dropped by kernel|dropped privs|romiscuous' cap-cilium.txt | sed -E 's/^[0-9:.]+ //' | cut -c1-120
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+lxc9312e6d90fff In  IP 10.244.0.21.56316 > 10.244.0.22.8080: Flags [S], seq 2454273077, win 64860, options [mss 1410,sac
+lxc3bb33ea3e461 Out IP 10.244.0.21.56316 > 10.244.0.22.8080: Flags [S], seq 2454273077, win 64860, options [mss 1410,sac
+lxc3bb33ea3e461 In  IP 10.244.0.22.8080 > 10.244.0.21.56316: Flags [S.], seq 313063971, ack 2454273078, win 64308, optio
+
+## step 22: no kube-proxy rules on the node
+$ echo "KUBE-SVC chains in iptables-save: $(docker exec $CP iptables-save | grep -c KUBE-SVC)"
+echo "kube-proxy table in nft:          $(docker exec $CP nft list tables | grep -c kube-proxy)"
+docker exec $CP crictl ps -q --name kube-proxy | wc -l
+KUBE-SVC chains in iptables-save: 0
+kube-proxy table in nft:          0
+0
+
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p02-07-')
+NAME                     MEM USAGE / LIMIT
+p02-07-c-control-plane   1.024GiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1158
+full avg10=0.00 avg60=0.00 avg300=0.00 total=913
+
+$ docker exec $CP crictl stats --output table 2>/dev/null | awk 'NR==1 || /cilium|etcd|apiserver|coredns/' | cut -c1-110
+CONTAINER           NAME                      CPU %               MEM                 DISK             
+365ce0644b5b9       cilium-agent              1.52                246.2MB             167.9kB             41  
+3dc56134509dd       cilium-operator           0.35                47.53MB             90.11kB             25  
+43ecca15c7b2b       kube-apiserver            2.43                315.7MB             61.44kB             17  
+6ab9cc6cd65c1       etcd                      1.63                45.34MB             28.67kB             10  
+aeab0517b0340       coredns                   0.09                11.9MB              45.06kB             13  
+d60e80f7dfbe2       coredns                   0.10                11.82MB             45.06kB             13  
+
+## step 23: the node cgroup carries Cilium programs while the cluster exists
+$ sudo -n bpftool cgroup tree 2>/dev/null | grep -A8 "docker-$CID" | grep -E 'cil_' | awk '{print $2, $NF}' | sort | uniq -c
+      1 cgroup_inet4_connect cil_sock4_connect
+      1 cgroup_inet4_getpeername cil_sock4_getpeername
+      1 cgroup_inet4_post_bind cil_sock4_post_bind
+      1 cgroup_inet6_connect cil_sock6_connect
+      1 cgroup_inet6_getpeername cil_sock6_getpeername
+      1 cgroup_inet6_post_bind cil_sock6_post_bind
+      1 cgroup_inet_sock_release cil_sock_release
+      1 cgroup_udp4_sendmsg cil_sock4_sendmsg
+
+## step 24: delete cluster p02-07-c, then check the host for what it left behind
+$ kind delete cluster --name p02-07-c 2>&1 | grep -E 'Deleted|Deleting'
+Deleting cluster "p02-07-c" ...
+Deleted nodes: ["p02-07-c-control-plane"]
+
+$ echo "programs under the old node's cgroup:                 $(sudo -n bpftool cgroup tree 2>/dev/null | grep -c "docker-$CID")"
+echo "Cilium socket programs attached on the host:          $(sudo -n bpftool cgroup tree 2>/dev/null | grep -c 'cil_')"
+echo "Cilium network devices on the host:                   $(ip -br link | grep -cE 'cilium|lxc')"
+echo "node containers left:                                 $(docker ps -a --format '{{.Names}}' | grep -c '^p02-07-')"
+programs under the old node's cgroup:                 0
+Cilium socket programs attached on the host:          0
+Cilium network devices on the host:                   0
+node containers left:                                 0
+
+$ for c in p02-07-i p02-07-n p02-07-c; do kind get clusters 2>/dev/null | grep -x $c; done; echo "clusters of this lab left: $(kind get clusters 2>/dev/null | grep -c '^p02-07-')"
+clusters of this lab left: 0
+
