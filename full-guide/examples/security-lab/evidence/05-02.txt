@@ -301,7 +301,9 @@ namespace "p05-02-unlabelled" deleted
 # by the script and checked against the SHA-256 the release publishes. Its node
 # image is pinned by digest in the script. The lines that start "check ok" are
 # the script's own assertions on the output above them. The harness redacts the
-# checkout and temporary paths. The script exited 0, with no failed check.
+# checkout and temporary paths. The last step lists every kind cluster on the
+# host, so it also shows this run's own cluster and another job's. The script
+# exited 0, with no failed check.
 ## step 12a: the tools this run used
 $ curl -fsSL -o bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-$KIND_OS-$KIND_ARCH"
 $ echo "$KIND_SHA  bin/kind" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; }

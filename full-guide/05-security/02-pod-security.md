@@ -149,22 +149,23 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   Bookstore](#the-bookstore-under-restricted), below). The user namespace Pod
   never started ([User namespaces](#user-namespaces), below). The second
   runner recording of the later steps 12a to 12p took three runs. The first
-  failed its own check. It
-  expected a warning from `kubectl apply --dry-run=server` of files that were
-  already applied, and `kubectl apply` sends no request for an unchanged
-  object, so admission never ran. Step 12d now patches the Pod template and
-  the chapter says what that showed. The second run passed its checks, but the
-  registry gate flagged `p05-02-oldver`, which then carried `privileged` for
-  audit and warn. That namespace now carries `restricted` at `v1.18` in all
-  three modes, and `p05-02-legacy` has its `baseline` entry in the registry.
-  The third run was recorded, and the local recording below replaced it.
+  failed its own check. It expected a warning from
+  `kubectl apply --dry-run=server` of files that were already applied, and
+  `kubectl apply` sends no request for an unchanged object, so admission
+  never ran. Step 12d now patches the Pod template and the chapter says what
+  that showed. The second run passed its checks, but the registry gate
+  flagged `p05-02-oldver`, which then carried `privileged` for audit and
+  warn. That namespace now carries `restricted` at `v1.18` in all three
+  modes, and `p05-02-legacy` has its `baseline` entry in the registry. The
+  third run was recorded, and the local recording below replaced it.
 - **Audit is labelled, not shown.** `p05-02-restricted` carries an `audit`
   label, but the lab captures no audit output. The API server's command line
   has no audit flag, so no audit policy is set on this cluster, and the
   script's first check counts that as `0`.
 - **Second recording.** Steps 12a to 12p, in
   [Migrating a namespace to restricted](#migrating-a-namespace-to-restricted)
-  and [A cluster-wide default and an exemption](#a-cluster-wide-default-and-an-exemption),
+  and
+  [A cluster-wide default and an exemption](#a-cluster-wide-default-and-an-exemption),
   were recorded later by running
   [`labs/05-02-migrate.sh`](../examples/security-lab/labs/05-02-migrate.sh) on
   the lab host, a 4-core Linux laptop with about 7 GiB of memory, with a local
@@ -180,11 +181,11 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   those names already exists. After step 12k it stops with exit 2 unless
   kubectl points at `kind-p05-02-psa`, so no root Pod can land in another
   cluster, and its exit trap deletes all of those names. It deletes everything
-  it created. The first local attempt never reached the script: the host was
-  running two other labs, and the kind control plane did not come up in time.
-  The second ran clean, with no failed check. This recording has not been run
-  on macOS. The first transcript section names its steps, and the cleanup is
-  the twelfth, so these steps continue as 12a.
+  it created. The first local attempt never reached the script: the kind
+  control plane did not come up in time on the shared lab host, and kubeadm
+  gave up waiting for it. The second ran clean, with no failed check. This
+  recording has not been run on macOS. The first transcript section names its
+  steps, and the cleanup is the twelfth, so these steps continue as 12a.
 - **Cluster-scoped objects.** The script applies the Bookstore's
   PriorityClasses, which the postgres StatefulSet needs. On a cluster that
   already has them, that apply can reconfigure them to match the file. The
