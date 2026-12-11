@@ -353,6 +353,31 @@ def ensure_runtime_classes(kubectl: str, names: set[str]) -> None:
             raise ControlError(f"cannot create RuntimeClass {name}: {out.strip()[:300]}")
 
 
+def defined_runtime_classes(docs: list[dict]) -> set[str]:
+    """Names of the RuntimeClasses a block defines itself."""
+    names: set[str] = set()
+    for doc in docs:
+        meta = doc.get("metadata")
+        name = meta.get("name") if isinstance(meta, dict) else None
+        if doc.get("kind") == "RuntimeClass" and isinstance(name, str):
+            names.add(name)
+    return names
+
+
+def drop_runtime_class_stubs(kubectl: str, names: set[str]) -> None:
+    """Delete the stub RuntimeClass of a name a block defines for real.
+
+    A RuntimeClass handler is immutable, so a block that defines `gvisor` with
+    handler runsc would be refused against the runc stub an earlier chapter's
+    Pod caused. The dry run then judges the block as written. A Pod that names
+    the class gets the stub back from ensure_runtime_classes.
+    """
+    for name in sorted(names):
+        rc, out = kubectl_run(kubectl, ["delete", "runtimeclass", name, "--ignore-not-found"])
+        if rc != 0:
+            raise ControlError(f"cannot remove RuntimeClass {name}: {out.strip()[:300]}")
+
+
 def ensure_service_accounts(kubectl: str, names: set[str], namespace: str = NAMESPACE) -> None:
     """Create named ServiceAccounts in a gate namespace.
 
@@ -376,6 +401,7 @@ def dry_run(kubectl: str, body: str, cluster: Cluster, level: str = RESTRICTED) 
     docs = [d for d in yaml.safe_load_all(body) if isinstance(d, dict)]
     namespace = ensure_namespace(kubectl, cluster, level)
     ensure_service_accounts(kubectl, referenced_service_accounts(docs), namespace)
+    drop_runtime_class_stubs(kubectl, defined_runtime_classes(docs))
     ensure_runtime_classes(kubectl, referenced_runtime_classes(docs))
     payload = yaml.safe_dump_all(retarget(docs, namespace, cluster.scoped), sort_keys=False)
     rc, out = kubectl_run(

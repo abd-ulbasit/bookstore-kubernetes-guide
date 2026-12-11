@@ -1135,6 +1135,21 @@ class ReferencedRuntimeClassTests(unittest.TestCase):
         self.assertEqual(self._names("kind: Foo\nspec: 3"), set())
 
 
+class DefinedRuntimeClassTests(unittest.TestCase):
+    """A block that defines a RuntimeClass must not meet the stub an earlier Pod caused."""
+
+    def test_names_come_from_runtimeclass_documents_only(self):
+        body = (
+            "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: gvisor}\nhandler: runsc\n"
+            "---\nkind: Pod\nmetadata: {name: gvisor}\nspec: {runtimeClassName: kata}\n"
+        )
+        docs = [d for d in yaml.safe_load_all(body) if isinstance(d, dict)]
+        self.assertEqual(ag.defined_runtime_classes(docs), {"gvisor"})
+
+    def test_missing_name_is_ignored(self):
+        self.assertEqual(ag.defined_runtime_classes([{"kind": "RuntimeClass"}]), set())
+
+
 class AdmissionCliTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

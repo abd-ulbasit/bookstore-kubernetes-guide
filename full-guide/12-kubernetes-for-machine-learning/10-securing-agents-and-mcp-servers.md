@@ -652,17 +652,16 @@ metadata:
     pod-security.kubernetes.io/warn-version: v1.37
 ```
 
-The script writes all five namespaces into `namespaces.yaml` with one loop,
-which repeats the manifest above with each name in turn:
+The script saves the manifest above as `namespace.yaml`, then writes all five
+namespaces into `namespaces.yaml` with one loop that swaps in each name with
+`sed`:
 
 ```bash
-: >namespaces.yaml
-for n in agent tools sandbox approvals ci; do
-cat >>namespaces.yaml <<YAML
+cat >namespace.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: p12-10-$n
+  name: p12-10-agent
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: v1.37
@@ -672,6 +671,9 @@ metadata:
     pod-security.kubernetes.io/warn-version: v1.37
 ---
 YAML
+: >namespaces.yaml
+for n in agent tools sandbox approvals ci; do
+sed "s/p12-10-agent/p12-10-$n/" namespace.yaml >>namespaces.yaml
 done
 ```
 
