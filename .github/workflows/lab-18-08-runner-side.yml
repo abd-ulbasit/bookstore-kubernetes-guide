@@ -32,14 +32,15 @@ jobs:
     steps:
       - name: Probe the token
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          AUTH: "Authorization: Bearer ${{ github.token }}"
           PROBE: token-none
         run: |
+          set +e
           run() { local c; c=$(cat); printf '$ %s\n' "$c"; eval "$c" 2>&1; echo; }
           echo '## runner side, step 1: permissions: {}'
           run <<'CMD'
           ref="refs/heads/lab-18-08-probe-$PROBE"
-          curl -sS -o body.json -D headers.txt -w 'POST git/refs: HTTP %{http_code}\n' -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs" -d "{\"ref\":\"$ref\",\"sha\":\"$GITHUB_SHA\"}"
+          curl -sS -o body.json -D headers.txt -w 'POST git/refs: HTTP %{http_code}\n' -X POST -H "$AUTH" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs" -d "{\"ref\":\"$ref\",\"sha\":\"$GITHUB_SHA\"}"
           jq -r .message body.json
           grep -i '^x-accepted-github-permissions' headers.txt | tr -d '\r'
           CMD
@@ -51,14 +52,15 @@ jobs:
     steps:
       - name: Probe the token
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          AUTH: "Authorization: Bearer ${{ github.token }}"
           PROBE: token-read
         run: |
+          set +e
           run() { local c; c=$(cat); printf '$ %s\n' "$c"; eval "$c" 2>&1; echo; }
           echo '## runner side, step 2: permissions: contents: read'
           run <<'CMD'
           ref="refs/heads/lab-18-08-probe-$PROBE"
-          curl -sS -o body.json -D headers.txt -w 'POST git/refs: HTTP %{http_code}\n' -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs" -d "{\"ref\":\"$ref\",\"sha\":\"$GITHUB_SHA\"}"
+          curl -sS -o body.json -D headers.txt -w 'POST git/refs: HTTP %{http_code}\n' -X POST -H "$AUTH" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs" -d "{\"ref\":\"$ref\",\"sha\":\"$GITHUB_SHA\"}"
           jq -r .message body.json
           grep -i '^x-accepted-github-permissions' headers.txt | tr -d '\r'
           CMD
@@ -70,19 +72,20 @@ jobs:
     steps:
       - name: Probe the token
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          AUTH: "Authorization: Bearer ${{ github.token }}"
           PROBE: token-write
         run: |
+          set +e
           run() { local c; c=$(cat); printf '$ %s\n' "$c"; eval "$c" 2>&1; echo; }
           echo '## runner side, step 3: permissions: contents: write (deliberate: the grant this chapter argues against)'
           run <<'CMD'
           ref="refs/heads/lab-18-08-probe-$PROBE"
-          curl -sS -o body.json -D headers.txt -w 'POST git/refs: HTTP %{http_code}\n' -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs" -d "{\"ref\":\"$ref\",\"sha\":\"$GITHUB_SHA\"}"
+          curl -sS -o body.json -D headers.txt -w 'POST git/refs: HTTP %{http_code}\n' -X POST -H "$AUTH" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs" -d "{\"ref\":\"$ref\",\"sha\":\"$GITHUB_SHA\"}"
           jq -r '.ref' body.json
           CMD
           echo '## runner side, step 4: the same job removes the ref it made'
           run <<'CMD'
-          curl -sS -o /dev/null -w 'DELETE git/refs: HTTP %{http_code}\n' -X DELETE -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs/heads/lab-18-08-probe-$PROBE"
+          curl -sS -o /dev/null -w 'DELETE git/refs: HTTP %{http_code}\n' -X DELETE -H "$AUTH" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/git/refs/heads/lab-18-08-probe-$PROBE"
           CMD
 
   egress-audit:
@@ -94,6 +97,7 @@ jobs:
           egress-policy: audit
       - name: Send a request to a host the workflow never listed
         run: |
+          set +e
           run() { local c; c=$(cat); printf '$ %s\n' "$c"; eval "$c" 2>&1; echo; }
           echo '## runner side, step 5: Harden-Runner in audit mode (deliberate: a stand-in for exfiltration)'
           run <<'CMD'
@@ -111,6 +115,7 @@ jobs:
             api.github.com:443
       - name: Call an allowed endpoint
         run: |
+          set +e
           run() { local c; c=$(cat); printf '$ %s\n' "$c"; eval "$c" 2>&1; echo; }
           echo '## runner side, step 6: Harden-Runner in block mode, an endpoint on the list'
           run <<'CMD'
@@ -118,6 +123,7 @@ jobs:
           CMD
       - name: Send a request to a host the workflow never listed
         run: |
+          set +e
           run() { local c; c=$(cat); printf '$ %s\n' "$c"; eval "$c" 2>&1; echo; }
           echo '## runner side, step 7: the same request as step 5, now in block mode (deliberate)'
           run <<'CMD'
