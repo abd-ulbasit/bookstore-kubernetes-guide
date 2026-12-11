@@ -94,7 +94,7 @@ quietly stops being useful.
 | A control is asserted, unchecked | Gates and review check it | [05.07][ch0507], [05.09][ch0509] |
 | A rating nobody can redo | Likelihood x impact, CVSS | Lab part 4 |
 | One asset, many controls | Attack tree gives an order | Lab part 3 |
-| The pipeline is not modelled | Model it | 18.08 <!-- link-later: 18.08 --> |
+| The pipeline is not modelled | Model it | [18.08](08-the-pipeline-as-a-target.md) |
 
 The third row needs care. In the lab, seven control flags took the findings
 from 171 to 146, and the model cannot say whether any control exists. What
@@ -1394,10 +1394,11 @@ library against FIRST's examples first, then scores the flaw.
 > three ways, and none is the risk.
 
 > **In production:** The pipeline that deploys the cluster belongs in the
-> model too. It is covered in 18.08 <!-- link-later: 18.08 -->. How scoring
-> joins vulnerability ranking is covered in 18.04 <!-- link-later: 18.04 -->,
-> and the numbers a team reads each month in [18.03](03-maturity-drivers-and-metrics.md).
-> Until those chapters exist, read each as a plain-text pointer.
+> model too. It is covered in [18.08](08-the-pipeline-as-a-target.md). How
+> scoring joins vulnerability ranking is covered in 18.04
+> <!-- link-later: 18.04 -->, and the numbers a team reads each month in
+> [18.03](03-maturity-drivers-and-metrics.md). Until 18.04 exists, read it as a
+> plain-text pointer.
 
 ## Quick Reference
 
