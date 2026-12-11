@@ -41,7 +41,6 @@
 # recorded request is a fresh call.
 set +e
 
-K="${KUBECTL:-kubectl}"
 NS_WEB=p02-06-web
 NS_CLIENT=p02-06-client
 NS_OTHER=p02-06-other
@@ -50,18 +49,18 @@ CRD=clusternetworkpolicies.policy.networking.k8s.io
 # Read a command from stdin, print it exactly as it runs, then run it.
 run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
 
-ctx=$("$K" config current-context 2>/dev/null)
+ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in
   kind-*) ;;
   *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
 esac
-if "$K" get crd "$CRD" >/dev/null 2>&1; then
+if kubectl get crd "$CRD" >/dev/null 2>&1; then
   echo "refusing to run: the ClusterNetworkPolicy CRD is already installed" >&2
   exit 2
 fi
 
 if [ -n "$LAB_WORK" ]; then work="$LAB_WORK"; mkdir -p "$work"; else work=$(mktemp -d); fi
-export work K
+export work
 : > "$work/table"
 cleaned=0
 
@@ -98,7 +97,7 @@ CMD
 settle() {
   local want=$1 from=$2 url=$3 rc i ok=0
   for i in $(seq 1 30); do
-    "$K" exec -n "$from" client -- curl -s -o /dev/null --max-time 3 "$url" >/dev/null 2>&1
+    kubectl exec -n "$from" client -- curl -s -o /dev/null --max-time 3 "$url" >/dev/null 2>&1
     rc=$?
     if { [ "$want" = allowed ] && [ "$rc" = 0 ]; } || { [ "$want" = denied ] && [ "$rc" = 28 ]; }; then
       ok=$((ok + 1))
