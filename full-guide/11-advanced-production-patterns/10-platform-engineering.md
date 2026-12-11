@@ -24,14 +24,20 @@
 > labels): the paved-road primitive for a Bookstore tenant, plus the
 > conceptual Backstage software-template flow, in the new
 > [`examples/bookstore/platform/`](../examples/bookstore/platform/) tree.
+>
+> A closing section, [Measuring the road with the DORA
+> metrics](#measuring-the-road-with-the-dora-metrics), computes the four DORA
+> delivery metrics from Git history and from an Argo CD Application's revision
+> history and health.
 
 **Estimated time:** ~60 min read · half-day hands-on
 **Prerequisites:** [Part 11 ch.02](02-operator-development.md): operator pattern Crossplane composes with · [Part 11 ch.06](06-multi-cluster-and-fleet.md): ApplicationSet delivery for the paved road · [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md): Kyverno guardrails inside the paved road
-**You'll know after this:** • articulate the "platform as a product" thesis and the golden-path mental model · • author a Crossplane XRD + Composition + Claim that provisions a guarded namespace · • compare Crossplane / Backstage / Score and where each fits the IDP stack · • measure platform success via DORA / adoption / cognitive-load metrics · • decide build-vs-buy between Backstage and commercial IDPs
+**You'll know after this:** • articulate the "platform as a product" thesis and the golden-path mental model · • author a Crossplane XRD + Composition + Claim that provisions a guarded namespace · • compare Crossplane / Backstage / Score and where each fits the IDP stack · • measure platform success via DORA / adoption / cognitive-load metrics · • decide build-vs-buy between Backstage and commercial IDPs · • compute the four DORA metrics from Git, and from an Argo CD Application's history and health
 
 **Tier A (kind).** The hands-on runs on a disposable kind cluster that you
 own. Step 1 installs cluster-scoped controllers, so do not run it on a shared
-cluster.
+cluster. The closing DORA section installs Argo CD, with its own
+cluster-scoped CRDs and roles, so the same rule holds there.
 
 <!-- tags: platform-engineering, crossplane, backstage, gitops, multi-tenancy -->
 
@@ -146,8 +152,9 @@ gate they negotiate.**
   is *integration and productisation discipline*, not new Kubernetes.
 - **A platform is a product: measure it, and don't build what nobody asked
   for.** Success is **adoption** (are teams using the road?), **DORA**
-  (deploy frequency, lead time, change-fail rate, MTTR: does the road make
-  delivery better?), and **cognitive load** (Team Topologies: does it *reduce*
+  (deployment frequency, change lead time, change fail rate, failed deployment
+  recovery time: does the road make delivery better?), and **cognitive load**
+  (Team Topologies: does it *reduce*
   what a product team must know?). The dominant failure is a platform built on
   unvalidated assumptions: build-vs-buy is real (Backstage and commercial IDPs
   are heavy), and the right amount of platform is often **less** than a
@@ -182,6 +189,7 @@ gap is named here, not hidden.
 | Threat | Control in this chapter | Deeper |
 |---|---|---|
 | E10: the provider's ServiceAccount holds more rights than the recipe needs, so a compromised provider, or a bad change to the recipe, reaches objects in every namespace | RBAC named to the kinds the recipe writes, the `bind` verb on the built-in `view` ClusterRole and nothing else, no `cluster-admin` binding, and Crossplane's RBAC manager turned off. By default the manager binds the provider to whatever its package asks for, which for provider-kubernetes includes Secrets in every namespace. A requester Role limited to the request namespace | Step 4 checks the boundary; [05.01](../05-security/01-authn-authz-rbac.md) for RBAC; [05.07](../05-security/07-admission-control-and-policy-as-code.md) for the admission policy that pins names and label changes |
+| The Git server in the DORA lab has no authentication, so anyone who reaches its port reads the repository, and a writer could change what Argo CD deploys | `git daemon` serves reads only: its receive-pack service is off by default, so nothing pushes over the network. A default-deny NetworkPolicy and one allow from the repository server limit who connects, and an AppProject limits the Application to that source, one namespace and two kinds. The recording exercised the allow paths (Argo CD reached the Git Pod, DNS and the API server with default-deny in force) and not the deny paths. The server is a stand-in, and a real Git host authenticates | The DORA section; [07.04](../07-delivery/04-gitops-argocd.md) for the GitOps trust boundary |
 | A request names a tenant that is another tenant's namespace | The XRD's CEL rule requires `spec.tenant` to equal the request's name. All requests share one namespace, so names are unique there. Not exercised in this revision: the rule is in the schema the API server checks on create | Step 2 shows the rule; the residual is under the table |
 
 RBAC cannot restrict `create` or `update` to a name pattern, and namespaces are
@@ -281,9 +289,10 @@ flowchart TB
      XRD / Composition / Claim(=v2 XR)        cloud identity for cloud infra)
 
   MEASURE IT (it's a PRODUCT, not a project):
-   adoption (teams ON the road?) · DORA (deploy freq / lead time / CFR /
-   MTTR) · cognitive load (Team Topologies — did it REDUCE what a product
-   team must know?).  Build-vs-buy is real; a platform nobody asked for = 0.
+   adoption (teams ON the road?) · DORA (deploy freq / change lead time /
+   change fail rate / failed deployment recovery time) · cognitive load
+   (Team Topologies: did it REDUCE what a product team must know?).
+   Build-vs-buy is real; a platform nobody asked for = 0.
 ```
 
 ## Hands-on with the Bookstore
@@ -314,6 +323,31 @@ ClusterRole and a binding. Do not run them against a shared cluster.
 > NetworkPolicy are described from the Composition, and are not shown running.
 > The Backstage portal is illustrative and was not run. The output came from a
 > lab cluster with a different name from the one these commands use.
+
+> **About the DORA section.** "Measuring the road with the DORA metrics" was
+> recorded later and separately from steps 0 to 7, and only its steps 7a to 7l
+> come from that run. The script
+> `full-guide/examples/security-lab/labs/11-10-dora.sh` ran on the lab host,
+> through the local harness that mirrors the generic job of
+> `lab-on-runner.yml`. It used a kind cluster of one node that the harness
+> built, Kubernetes v1.37.0, kubectl v1.37.2, Helm v3.22.1 and Argo CD v3.5.6 from
+> chart 10.11.6. The earlier steps ran with Helm v4.1.4. The script exited 0
+> and every check in it passed. The section needs no Crossplane. It is tier A,
+> so run it only against a cluster you own. The transcript is
+> `full-guide/examples/security-lab/evidence/11-10.txt`. Dates and times in
+> steps 7a and 7b are fixed. In steps 7e to 7k, hashes and times differ on
+> every run, and the numbers in 7i to 7k are this run's.
+>
+> Six earlier runs led up to it, five on the lab host and one on a runner. Two
+> attempts failed before the script started, because kind could not create the
+> cluster (`kubeadm init` failed). The next run passed, the one after it failed
+> a check, and the fifth passed. The failed check led to a change of the
+> failure rule, which 7i tells. A review then changed the script, which now
+> refuses to install the chart unless its digest matches the pin, and the
+> recording was made again. A second review found that the program stopped with
+> an error when a failed deployment never recovered, so the script now prints
+> `not recovered` in that case, the median lead time prints with two decimals,
+> and the recording was made once more, on the lab host.
 
 ### 0. Prerequisites: a cluster (the golden path provisions INTO it)
 
@@ -866,6 +900,1127 @@ kubectl get crd -o name | grep 'crossplane.io' | xargs kubectl delete
 kind delete cluster --name bookstore        # also removes everything above
 ```
 
+## Measuring the road with the DORA metrics
+
+The mental model says a platform is a product, and a product is measured. The
+delivery half of that measurement is the DORA metrics, and a platform that
+runs Git and Argo CD already holds the data for four of them: commit dates and
+tags in Git, and the deployment history and health of an Argo CD Application.
+This section computes the four numbers from those records with `git`,
+`kubectl`, `jq` and `awk`, and nothing else.
+
+The section stands alone. It makes its own namespaces, `p11-10-git`,
+`p11-10-argocd` and `p11-10-app`, all at `restricted`, and it cleans up after
+itself. It does not need Crossplane, which step 7 above has already removed.
+The recorded script labels its steps 7a to 7l, because it extends the
+chapter's step 7, and the headings below carry those labels so that the table
+in 7j can point at them.
+
+**Tier A (kind).** Argo CD installs cluster-scoped CRDs, ClusterRoles and
+ClusterRoleBindings. Run this only against a disposable kind cluster that you
+own. Step 7 ended by deleting the `bookstore` cluster, so create one first.
+The recording used a cluster built as in
+[00.07](../00-foundations/07-local-cluster-setup.md), from
+`examples/security-lab/kind/cluster-restricted-default.yaml`, whose default
+CNI enforces NetworkPolicy. The script makes its own working directory, so
+you can start it from any directory; the recording started it from the
+repository root. From `full-guide/`:
+
+```sh
+bash examples/security-lab/labs/11-10-dora.sh
+```
+
+The script needs `kubectl`, `helm`, `git`, `jq` and `awk`. It works in a
+temporary directory, refuses to start unless the kubectl context starts with
+`kind-`, and refuses to start when the cluster already has Argo CD CRDs or a
+namespace that starts with `p11-10`, so remove the Argo CD of
+[07.04](../07-delivery/04-gitops-argocd.md) first. The blocks below are its
+steps in order, with the files it writes. The only network traffic is the pull
+of the pinned chart and images.
+
+### What the four metrics are, and what the platform already holds
+
+The four definitions below are quoted from the metrics guide at
+<https://dora.dev/guides/dora-metrics/>, and the change fail rate wording also
+appears on <https://dora.dev/guides/dora-metrics-four-keys/>. Each one is
+followed by the record that feeds it in this lab.
+
+- **Change lead time**: "The amount of time it takes for a change to go from
+  committed to version control to deployed in production." Git gives the
+  commit time. Argo CD gives the deployment time, as `deployedAt` in
+  `status.history`.
+- **Deployment frequency**: "The number of deployments over a given period or
+  the time between deployments." Git gives it through deployment tags. Argo CD
+  gives it through one history entry per deployment.
+- **Failed deployment recovery time**: "The time it takes to recover from a
+  deployment that fails and requires immediate intervention." It needs the
+  health of the service over time, so the lab samples the health itself.
+- **Change fail rate**: "The ratio of deployments that require immediate
+  intervention following a deployment", likely resulting in a rollback or a
+  hotfix. It needs the health after each deployment, counted against all
+  deployments.
+
+The names have changed over the years, so a number quoted from an older report
+may mean something else. The history page at
+<https://dora.dev/insights/dora-metrics-history/> gives this sequence:
+
+- 2014: three metrics. Change fail rate was measured too, but did not
+  correlate with the other three, so the definition left it out.
+- 2015: four metrics in two groups. Throughput was deployment frequency and
+  lead time. Stability was MTTR and change fail rate.
+- 2023: "time to restore service", the long form of MTTR, was renamed and
+  redefined as failed deployment recovery time. It covers only failures that a
+  change to production caused, not external failures such as a data center
+  outage.
+- 2024: deployment rework rate was added. The metrics guide defines it as "the
+  ratio of deployments that are unplanned but happen as a result of an
+  incident in production". The model became five metrics in two factors,
+  throughput (change lead time, deployment frequency, failed deployment
+  recovery time) and instability (change fail rate, deployment rework rate).
+
+The history page uses "change fail rate" in its 2024 list and "change failure
+rate" in its prose, and it does not date a rename between them, so this
+chapter does not either. It does not call the older "lead time for changes" a
+rename of "change lead time" either. The URL of the four keys page keeps the
+old name, but the page describes the five-metric model too. This chapter uses
+the names from the metrics guide.
+
+The lab computes the four metrics that its records can feed. It does not
+compute deployment rework rate, which needs a record of which deployments were
+unplanned. Security measures such as time to detect and time to fix a
+vulnerability are a separate set, and they do not replace these four.
+[18.03](../18-devsecops-practice/03-maturity-drivers-and-metrics.md#mttd-and-mttr-next-to-the-dora-metrics)
+puts them next to the DORA metrics, and the lab does not compute them.
+
+### Lab steps 7a and 7b: lead time and frequency from Git alone
+
+Git stores two dates on every commit, an author date and a committer date.
+`GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE` set them, in the forms `@<unix>
+<tz>`, RFC 2822 or ISO 8601 (<https://git-scm.com/docs/git-commit>). The lab
+uses that to build a small history with fixed dates, so steps 7a and 7b give
+the same numbers on every run. An annotated tag records its own date, the
+tagger date, and the lab uses one tag for each deployment. After the last
+commit the script runs the log below and returns to its working directory:
+
+```sh
+mkdir hist && cd hist || exit 1
+git init -q -b main .
+git config user.name lab && git config user.email lab@example.invalid
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+commit_at() { # commit_at 'DATE' MESSAGE
+  echo "$2" >> changes.txt
+  git add changes.txt
+  GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git commit -q -m "$2"
+}
+deploy_at() { GIT_COMMITTER_DATE="$1" git tag -a "$2" -m "deploy $2"; }
+commit_at '2026-11-02 09:00:00 +0000' 'catalog: add ISBN lookup'
+commit_at '2026-11-02 15:30:00 +0000' 'catalog: validate ISBN length'
+commit_at '2026-11-03 11:00:00 +0000' 'orders: reject empty carts'
+deploy_at '2026-11-04 10:00:00 +0000' deploy-1
+commit_at '2026-11-05 09:30:00 +0000' 'orders: add order total'
+commit_at '2026-11-06 14:00:00 +0000' 'catalog: cache author list'
+deploy_at '2026-11-06 16:00:00 +0000' deploy-2
+commit_at '2026-11-09 10:15:00 +0000' 'orders: send confirmation'
+commit_at '2026-11-09 13:45:00 +0000' 'catalog: paginate search'
+commit_at '2026-11-10 09:00:00 +0000' 'orders: fix rounding'
+deploy_at '2026-11-10 15:00:00 +0000' deploy-3
+commit_at '2026-11-12 11:00:00 +0000' 'catalog: fix author sort'
+deploy_at '2026-11-13 09:30:00 +0000' deploy-4
+commit_at '2026-11-15 10:00:00 +0000' 'orders: add gift wrap'
+commit_at '2026-11-15 16:00:00 +0000' 'catalog: add cover images'
+```
+
+The history has 11 commits and four tags. The log shows the committer date of
+each commit, with the tags decorated:
+
+```sh
+git log --format='%h %cd%d  %s' --date=format:'%m-%d %H:%M' --decorate-refs='refs/tags/*'
+```
+
+<!-- gate: output -->
+```text
+750ef3d 11-15 16:00  catalog: add cover images
+40931e2 11-15 10:00  orders: add gift wrap
+d296c2d 11-12 11:00 (tag: deploy-4)  catalog: fix author sort
+a314f4f 11-10 09:00 (tag: deploy-3)  orders: fix rounding
+390e955 11-09 13:45  catalog: paginate search
+c915588 11-09 10:15  orders: send confirmation
+ebeafe8 11-06 14:00 (tag: deploy-2)  catalog: cache author list
+1302414 11-05 09:30  orders: add order total
+c0c0465 11-03 11:00 (tag: deploy-1)  orders: reject empty carts
+08270d0 11-02 15:30  catalog: validate ISBN length
+ab21e7d 11-02 09:00  catalog: add ISBN lookup
+```
+
+The script `leadtime.sh` walks the `deploy-*` tags in date order. For each tag
+it takes the commits since the previous tag, and prints the seconds from each
+commit's committer date to the tag's date. It then prints the median and the
+mean of those lead times, and the deployment frequency over the span of the
+history. `creatordate` is the tagger date for an annotated tag and the
+committer date for a lightweight one, which makes it safe on a mix of both
+(<https://git-scm.com/docs/git-for-each-ref>). Save it as `leadtime.sh` beside
+the `hist` directory. The script runs it with the history as its working
+directory:
+
+```sh
+prev=""
+git for-each-ref --sort=creatordate --format='%(refname:short) %(creatordate:unix)' 'refs/tags/deploy-*' |
+while read -r tag t; do
+  range=$tag; [ -n "$prev" ] && range="$prev..$tag"
+  git log --format='%h %ct' "$range" | awk -v tag="$tag" -v t="$t" '{ print tag, $1, t - $2 }'
+  prev=$tag
+done > "$1"
+sort -k3 -n "$1" | awk '{ a[NR] = $3; s += $3 }
+  END { m = (NR % 2) ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2
+        printf "commits shipped: %d\nchange lead time, median: %.2f h\nchange lead time, mean:   %.2f h\n", NR, m / 3600, s / NR / 3600 }'
+first=$(git log --reverse --format=%ct | head -1); last=$(git log -1 --format=%ct)
+days=$(( (last - first + 86399) / 86400 ))
+git for-each-ref 'refs/tags/deploy-*' --format='%(refname:short)' | awk -v days="$days" '
+  { n++ } END { printf "deployment frequency: %d deployments in %d days (%.1f a week)\n", n, days, n / days * 7 }'
+```
+
+```sh
+(cd hist && sh ../leadtime.sh ../leads.txt | tee ../git-metrics.txt)
+```
+
+<!-- gate: output -->
+```text
+commits shipped: 9
+change lead time, median: 25.25 h
+change lead time, mean:   25.50 h
+deployment frequency: 4 deployments in 14 days (2.0 a week)
+```
+
+Nine of the 11 commits shipped. The two after `deploy-4` are in no deployment
+yet, so they have no lead time. The median is the middle of the nine values in
+`leads.txt`, one line for each shipped commit, with the tag, the commit and
+the seconds between them:
+
+```sh
+cat leads.txt
+```
+
+<!-- gate: output -->
+```text
+deploy-1 c0c0465 82800
+deploy-1 08270d0 153000
+deploy-1 ab21e7d 176400
+deploy-2 ebeafe8 7200
+deploy-2 1302414 109800
+deploy-3 a314f4f 21600
+deploy-3 390e955 90900
+deploy-3 c915588 103500
+deploy-4 d296c2d 81000
+```
+
+Deployment frequency is the number of tags over the span from the first commit
+to the last, rounded up to whole days: four deployments in 14 days, which is
+2.0 a week. The median lead time is 25.25 hours: the fifth of the nine sorted values
+in `leads.txt`, 90900 seconds.
+
+Two cautions come with these numbers. The lead time starts at the committer
+date, and a rebase gives the rebased commits a new committer date, the current
+time, unless `--committer-date-is-author-date` is used
+(<https://git-scm.com/docs/git-rebase>). A team that rebases before it merges
+will read a shorter lead time than it has. And a tag is only as true as the
+process that makes it: a tag marks that someone, or a script, said "deployed".
+It does not show that production took the change.
+
+Git also cannot see what happened after the deployment. It does not record
+whether the service stayed healthy, whether anyone rolled back, or how long
+recovery took. The next steps read those from the cluster.
+
+### Lab steps 7c and 7d: a Git server and Argo CD inside the cluster
+
+Argo CD needs a Git repository to read. The lab serves one from inside the
+cluster with `git daemon`, so no Git host or registry account is involved. The
+daemon speaks the `git://` protocol. Its upload-pack service, which sends the
+repository to a reader, is enabled by default. Its receive-pack service, which
+accepts a push, is disabled by default, because the protocol has no
+authentication (<https://git-scm.com/docs/git-daemon>). The lab keeps that
+default, so nothing can push over the network. The commits are made by
+`kubectl exec` into the Pod, which pushes to the repository on its own disk.
+The daemon is a stand-in for a Git host. A real host authenticates its users.
+
+First the namespaces, each labelled `restricted` before anything runs in it:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-10-git
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-10-argocd
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-10-app
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+The Git server is a Pod of the Argo CD image, which already carries `git`, so
+no further image is pulled. It carries the
+[baseline](../01-core-workloads/01-pods.md#baseline): no ServiceAccount token,
+a non-root user, the default seccomp profile, no privilege escalation, a
+read-only root filesystem and no capabilities. Git needs somewhere to write,
+so `HOME` is `/tmp`, and `/tmp` and the repository directory `/srv/git` are
+`emptyDir` volumes. The repository therefore lives only as long as the Pod.
+The file also holds three NetworkPolicies. In `p11-10-git`, one denies all
+ingress and egress and one allows port 9418 from the Argo CD repository
+server. In `p11-10-app`, one denies all traffic, because the Deployment there
+needs none. Save this as `git.yaml`:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: git
+  namespace: p11-10-git
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: git
+  namespace: p11-10-git
+  labels:
+    app: git
+spec:
+  serviceAccountName: git
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: git
+      image: quay.io/argoproj/argocd:v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335
+      command: ["sh", "-c"]
+      args:
+        - |
+          git init -q --bare -b main /srv/git/app.git
+          exec git daemon --reuseaddr --export-all --base-path=/srv/git --listen=0.0.0.0 --port=9418
+      env:
+        - name: HOME
+          value: /tmp
+      ports:
+        - containerPort: 9418
+      readinessProbe:
+        tcpSocket:
+          port: 9418
+        periodSeconds: 2
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 128Mi}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        - {name: repos, mountPath: /srv/git}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    - {name: repos, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: git
+  namespace: p11-10-git
+spec:
+  selector:
+    app: git
+  ports:
+    - port: 9418
+      targetPort: 9418
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p11-10-git
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-repo-server
+  namespace: p11-10-git
+spec:
+  podSelector:
+    matchLabels:
+      app: git
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p11-10-argocd
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-repo-server
+      ports:
+        - port: 9418
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p11-10-app
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+```
+
+```sh
+kubectl apply -f ns.yaml
+kubectl apply -f git.yaml
+kubectl -n p11-10-git wait --for=condition=Ready pod/git --timeout=180s
+kubectl -n p11-10-git exec git -- git --version
+```
+
+<!-- gate: output -->
+```text
+namespace/p11-10-git created
+namespace/p11-10-argocd created
+namespace/p11-10-app created
+serviceaccount/git created
+pod/git created
+service/git created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-repo-server created
+networkpolicy.networking.k8s.io/default-deny created
+pod/git condition met
+git version 2.53.0
+```
+
+Argo CD comes from the same pinned Helm chart as
+[07.04](../07-delivery/04-gitops-argocd.md), version 10.11.6, whose
+application version is v3.5.6. The pin is deliberate and not the newest: the
+latest Argo CD release on 2026-12-11 was v3.6.6, and this lab, like 07.04,
+stays on v3.5.6. The script pulls the chart by version and refuses to
+install it unless the pulled chart has the pinned digest:
+
+```sh
+ARGO_CHART=10.11.6
+ARGO_CHART_DIGEST=sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGO_CHART" -d charts 2>&1 | tee pull.out | tail -2
+grep -q "Digest: $ARGO_CHART_DIGEST" pull.out && echo "chart digest matches the pin" || { echo "chart digest differs from the pin, so nothing is installed"; exit 1; }
+```
+
+<!-- gate: output -->
+```text
+Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
+Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+chart digest matches the pin
+```
+
+To keep Argo CD small, the lab installs only what a sync needs. Argo CD Core
+is the headless install: it has no API server, no OIDC and no notification
+controller, and it keeps the application controller and Redis, because the
+controller uses Redis as a cache
+(<https://argo-cd.readthedocs.io/en/stable/operator-manual/core/>). The lab's
+values give the same shape on the pinned chart. They turn off the API server,
+Dex, notifications and the ApplicationSet controller, which leaves the
+application controller, the repository server and Redis, each with a memory
+limit. The images are pinned by digest, with the tag in the value. Save the
+values as `argo-values.yaml`:
+
+```yaml
+global:
+  image:
+    tag: "v3.5.6@sha256:8e5cc5bb008df8a09dba439462e58c94c55b7735888d3ebde0c25fc05e4e5335"
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+server:
+  replicas: 0
+controller:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+repoServer:
+  automountServiceAccountToken: false
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 256Mi}
+redis:
+  automountServiceAccountToken: false
+  image:
+    repository: docker.io/library/redis
+    tag: "8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763"
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+```
+
+The namespace gets the same default-deny as the Git namespace, and two allows.
+Pods in the namespace may talk to each other. The namespace may reach DNS in
+`kube-system`, the Git Pod on port 9418 and the API server on port 6443. On
+kind the API server is not a Pod that a selector can match, so its rule is an
+`ipBlock`, and the script reads the address from the cluster's `kubernetes`
+endpoint slice in the `default` namespace (`$APISERVER_IP` below), and stops
+if it finds none. The first two policies are:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p11-10-argocd
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: same-namespace
+  namespace: p11-10-argocd
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+```
+
+and this is the third, `allow-dns-git-apiserver`, which has the same
+`apiVersion`, `kind` and `metadata` shape in the same namespace, written as a
+fragment because its last address is the one the script fills in:
+
+```yaml
+# allow-dns-git-apiserver, in namespace p11-10-argocd (a fragment)
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: p11-10-git
+          podSelector:
+            matchLabels:
+              app: git
+      ports:
+        - {port: 9418, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: $APISERVER_IP/32
+      ports:
+        - {port: 6443, protocol: TCP}
+```
+
+Apply the policies, install the chart, and read the Pods:
+
+```sh
+kubectl apply -f argo-policy.yaml
+helm install argocd "charts/argo-cd-$ARGO_CHART.tgz" -n p11-10-argocd -f argo-values.yaml --wait --timeout 8m | head -3
+kubectl -n p11-10-argocd get pods
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/same-namespace created
+networkpolicy.networking.k8s.io/allow-dns-git-apiserver created
+NAME: argocd
+LAST DEPLOYED: Sat Dec 12 04:00:44 2026
+NAMESPACE: p11-10-argocd
+NAME                                  READY   STATUS      RESTARTS   AGE
+argocd-application-controller-0       1/1     Running     0          23s
+argocd-redis-dc95ddbf8-zph88          1/1     Running     0          24s
+argocd-redis-secret-init-j52t9        0/1     Completed   0          29s
+argocd-repo-server-7b77ccfd55-6bfw5   1/1     Running     0          24s
+```
+
+Three Argo CD Pods run: the application controller, Redis and the repository
+server. The fourth Pod is the job that creates Redis's secret, and it has
+completed. [07.04](../07-delivery/04-gitops-argocd.md) explains the GitOps
+model, so this section does not.
+
+### Lab steps 7e to 7h: two good revisions, a bad one and a rollback
+
+Argo CD reads the repository through an Application. An AppProject limits that
+Application to the `git://` source, one destination namespace and two kinds of
+object, a ServiceAccount and a Deployment, and no cluster-scoped kinds. The
+Application has automated sync with pruning. Save this as `argo-app.yaml`:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: p11-10
+  namespace: p11-10-argocd
+spec:
+  description: DORA lab project
+  sourceRepos:
+    - "git://git.p11-10-git.svc.cluster.local/*"
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: p11-10-app
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: catalog
+  namespace: p11-10-argocd
+spec:
+  project: p11-10
+  source:
+    repoURL: git://git.p11-10-git.svc.cluster.local/app.git
+    targetRevision: main
+    path: app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: p11-10-app
+  syncPolicy:
+    automated:
+      prune: true
+```
+
+The Deployment that the repository carries is the Bookstore catalog's
+stand-in, at the baseline. The script writes three versions of it. Version 1
+and version 2 differ only in the `VERSION` variable. Version 3 sets `VERSION`
+too, and it is the deliberate failure: its command is only `exec sleep 3600`,
+so it never creates the file that the readiness probe reads, and its Pod never
+becomes ready. `progressDeadlineSeconds` is 20, so the stall is reported after
+20 seconds and not after the default 600. The script's `manifest` function
+writes version 1 like this:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: catalog
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 20
+  selector:
+    matchLabels:
+      app: catalog
+  template:
+    metadata:
+      labels:
+        app: catalog
+    spec:
+      serviceAccountName: catalog
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
+          command: ["sh", "-c", "touch /tmp/ready; exec sleep 3600"]
+          env:
+            - name: VERSION
+              value: "v1"
+          readinessProbe:
+            exec:
+              command: ["cat", "/tmp/ready"]
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+```
+
+The script commits each version by `kubectl exec` into the Git Pod, which
+clones the bare repository, writes `app/catalog.yaml`, commits and pushes
+back to the repository's path. Two helpers do the waiting and the recording.
+`settle` asks Argo CD to compare again, with the hard refresh annotation
+`argocd.argoproj.io/refresh: hard`, so the lab does not wait for the poll.
+Argo CD polls every 120 seconds with up to 60 seconds of jitter, a worst case
+of three minutes
+(<https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/>). It then
+waits until `status.history` ends at the commit and the health is the one
+expected, and prints one line of JSON. The health log is a background loop
+that stands in for a monitoring system. It writes the Application's health,
+once every two seconds, with the time in epoch seconds. `$work` is the
+script's temporary directory:
+
+```sh
+NS_GIT=p11-10-git NS_ARGO=p11-10-argocd NS_APP=p11-10-app
+APP="kubectl -n $NS_ARGO get application catalog -o json"
+# settle COMMIT EXPECTED: ask Argo CD to compare again (a hard refresh, so the lab
+# does not wait for the 3 minute poll), wait until status.history ends at COMMIT,
+# then until the health is the one expected. A rollout that should succeed is
+# also waited for in the Deployment itself, so a stale Healthy cannot pass.
+settle() {
+  local i
+  kubectl -n "$NS_ARGO" annotate application catalog argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+  for i in $(seq 1 60); do
+    $APP | jq -e --arg c "$1" '(.status.history // [])[-1].revision == $c' >/dev/null 2>&1 && break
+    sleep 2
+  done
+  [ "$2" = Healthy ] && kubectl -n "$NS_APP" rollout status deploy/catalog --timeout=90s >/dev/null 2>&1
+  for i in $(seq 1 60); do
+    [ "$($APP | jq -r '.status.health.status')" = "$2" ] && break
+    sleep 2
+  done
+  $APP | jq -c --arg c "$1" '{revision: .status.history[-1].revision[0:7], deployedAt: .status.history[-1].deployedAt, sync: .status.sync.status, health: .status.health.status, history_entries: (.status.history | length)}'
+}
+# A health log, the way a monitoring system would keep one: the Application's
+# health, sampled every 2 seconds with the time in epoch seconds.
+( while :; do
+    echo "$(date -u +%s) $(kubectl -n "$NS_ARGO" get application catalog -o jsonpath='{.status.health.status}' 2>/dev/null)"
+    sleep 2
+  done ) > "$work/health.log" 2>/dev/null &
+HEALTH_PID=$!
+```
+
+Revision 1 is the first sync. The lab applies the project and the Application,
+reads back the source and the sync policy, and waits for Healthy:
+
+```sh
+kubectl apply -f argo-app.yaml
+kubectl -n p11-10-argocd get application catalog -o jsonpath='{.spec.source.repoURL}{"\n"}{.spec.syncPolicy}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+appproject.argoproj.io/p11-10 created
+application.argoproj.io/catalog created
+git://git.p11-10-git.svc.cluster.local/app.git
+{"automated":{"prune":true}}
+```
+
+```sh
+settle "$C1" Healthy
+```
+
+<!-- gate: output -->
+```text
+{"revision":"dc8807e","deployedAt":"2026-12-11T23:01:20Z","sync":"Synced","health":"Healthy","history_entries":1}
+```
+
+Revision 2 is a good change, and it also becomes Healthy:
+
+```sh
+settle "$C2" Healthy
+```
+
+<!-- gate: output -->
+```text
+{"revision":"3766ee7","deployedAt":"2026-12-11T23:01:24Z","sync":"Synced","health":"Healthy","history_entries":2}
+```
+
+Revision 3 is a **deliberate failure**. Its Pod never becomes ready, so the
+Deployment stalls and Argo CD reports the health as Degraded:
+
+```sh
+settle "$C3" Degraded
+```
+
+<!-- gate: output -->
+```text
+{"revision":"b1b29c1","deployedAt":"2026-12-11T23:01:27Z","sync":"Synced","health":"Degraded","history_entries":3}
+```
+
+The lab then waits two more seconds, so that the health log is sure to hold a
+Degraded sample before the revert in the next step is pushed.
+
+Then the lab reads the Deployment, its `Progressing` condition, and the sync
+status and health of the Application:
+
+```sh
+kubectl -n p11-10-app get deploy,pods
+kubectl -n p11-10-app get deploy catalog -o json | jq -c '.status.conditions[] | select(.type == "Progressing") | {type, status, reason}'
+kubectl -n p11-10-argocd get application catalog -o json | jq -c '{sync: .status.sync.status, health: .status.health.status, message: .status.health.message}'
+```
+
+<!-- gate: output -->
+```text
+NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/catalog   1/1     1            1           30s
+
+NAME                           READY   STATUS        RESTARTS   AGE
+pod/catalog-58c585b7cb-7bwcc   1/1     Running       0          26s
+pod/catalog-597d6697c7-t5q7p   1/1     Terminating   0          30s
+pod/catalog-6d6c6f66f5-kzg5k   0/1     Running       0          23s
+{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}
+{"sync":"Synced","health":"Degraded","message":null}
+```
+
+The Application is `Synced`: Git and the cluster agree on revision 3. Only the
+health is wrong. The `message` is `null` because `status.health.message` is
+deprecated in Argo CD v3.5.6 ("this field is not used"), so the reason is not
+there. It is on the Deployment's `Progressing` condition, printed on the line
+above. The Pod of revision 2 is still `Running` and ready, the Pod
+of revision 1 is terminating, and the Pod of revision 3 is `0/1`. The
+Deployment's `Progressing` condition is `False` with the reason
+`ProgressDeadlineExceeded`. By default `.spec.progressDeadlineSeconds` is 600
+seconds, and the lab sets 20. Kubernetes "takes no action on a stalled
+Deployment other than to report a status condition", so something above the
+Deployment has to decide what happens next
+(<https://kubernetes.io/docs/concepts/workloads/controllers/deployment/>).
+
+The rollback is a commit. The Application has automated sync on, and Argo CD
+does not roll back such an Application with its own command
+(<https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/>). Reverting
+revision 3 in Git keeps Git the only write path, and it leaves the bad release
+and its undoing side by side in one history. It also makes the rollback a
+deployment of its own, which the metrics have to count. The script reverts the
+latest commit inside the Git Pod, in the clone it used for the commits, and
+pushes it back to the bare repository:
+
+```sh
+kubectl -n p11-10-git exec git -- sh -ec '
+  cd /tmp/w && git pull -q origin main 2>/dev/null
+  git revert --no-edit HEAD >/dev/null
+  git push -q origin HEAD:main 2>&1
+  git rev-parse HEAD'
+```
+
+The history on the Git server now shows the bad release and its revert:
+
+```sh
+kubectl -n p11-10-git exec git -- git --git-dir=/srv/git/app.git log --format='%h %s'
+```
+
+<!-- gate: output -->
+```text
+56c4dbb Revert "release v3"
+b1b29c1 release v3
+3766ee7 release v2
+dc8807e release v1
+```
+
+Argo CD syncs the revert, and the Application is Healthy at revision
+`56c4dbb`:
+
+```sh
+settle "$C4" Healthy
+```
+
+<!-- gate: output -->
+```text
+{"revision":"56c4dbb","deployedAt":"2026-12-11T23:01:52Z","sync":"Synced","health":"Healthy","history_entries":4}
+```
+
+### Lab steps 7i and 7j: the numbers, with kubectl and jq
+
+The Application's `status.history` has one entry for each of these four syncs.
+An entry holds an `id`, the `revision`, `deployStartedAt`, the time the sync
+started, and `deployedAt`, the time the sync completed. The script saves the
+Application as `app.json` and reads the entries with jq:
+
+```sh
+jq -r '.status.history[] | [.id, .revision[0:7], .deployStartedAt, .deployedAt] | @tsv' app.json
+```
+
+<!-- gate: output -->
+```text
+0   dc8807e 2026-12-11T23:01:20Z    2026-12-11T23:01:20Z
+1   3766ee7 2026-12-11T23:01:23Z    2026-12-11T23:01:24Z
+2   b1b29c1 2026-12-11T23:01:26Z    2026-12-11T23:01:27Z
+3   56c4dbb 2026-12-11T23:01:52Z    2026-12-11T23:01:52Z
+```
+
+The status has a `health.lastTransitionTime` field, but it holds only the time
+of the latest health change. Argo CD sets it to the current time whenever the
+health status differs from the one before (`persistAppStatus` in the v3.5.6
+`controller/appcontroller.go`) and keeps no earlier value. After the rollback
+it shows when the Application turned Healthy, and the time that it turned
+Degraded is gone. So the lab samples the health itself and keeps a log. Read
+while the Application is still Degraded, the field gives the start of the
+failure, and a platform that polls it often enough can log each change. The
+`jq` program `dora.jq` joins three inputs: the history, the health log, and a
+file of commit times that the script reads from the Git server with `git log
+--format='%H %ct'`:
+
+```sh
+cat dora.jq
+```
+
+<!-- gate: output -->
+```text
+def hms: if . == null then "n/a" else floor as $s | if $s < 60 then "\($s) s" else "\($s / 60 | floor) min \($s % 60) s" end end;
+def median: sort | if length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
+($health | split("\n") | map(select(length > 0) | split(" ") | {t: (.[0] | tonumber), s: .[1]})) as $samples
+| ($commits | split("\n") | map(select(length > 0) | split(" ") | {(.[0]): (.[1] | tonumber)}) | add) as $ct
+| [.status.history[] | {id, revision, rev: .revision[0:7], deployedAt, at: (.deployedAt | fromdateiso8601)}] as $d
+| [range(1; $samples | length) as $k
+   | select($samples[$k].s == "Degraded" and $samples[$k - 1].s != "Degraded")
+   | $samples[$k].t] as $turned
+| [range(0; $d | length) as $i
+   | $d[$i] as $x
+   | (if $i + 1 < ($d | length) then $d[$i + 1].at else 9999999999 end) as $end
+   | ([$turned[] | select(. >= $x.at and . < $end)][0]) as $dg
+   | $x + {lead: (if $ct[$x.revision] then $x.at - $ct[$x.revision] else null end),
+           degraded: ($dg != null),
+           recovery: (if $dg then (([$samples[] | select(.t > $dg and .s == "Healthy")][0].t) as $r | if $r then $r - $x.at else null end) else null end)}
+   | . + {failed: .degraded}] as $rows
+| ($rows | map(select(.failed))) as $bad
+| {rows: $rows,
+   deployments: ($rows | length),
+   span: ($rows[-1].at - $rows[0].at),
+   failed: ($bad | map(.rev)),
+   change_fail_rate: (($bad | length) * 100 / ($rows | length)),
+   recovery: ($bad | map(.recovery)),
+   lead_median: ($rows | map(.lead | select(. != null)) | median)}
+| . + {summary: [
+    "deployments:                 \(.deployments) in \(.span | hms)",
+    "failed deployments:          \(.failed | length) (\(.failed | join(", ")))",
+    "change fail rate:            \(.failed | length) / \(.deployments) = \(.change_fail_rate)%",
+    "failed deployment recovery:  \(.recovery | map(if . == null then "not recovered" else hms end) | join(", "))",
+    "change lead time, median:    \(.lead_median | hms)"]}
+```
+
+The program holds the rules, and they are choices, so they are worth stating:
+
+- A deployment is **failed** when the health turns Degraded in the window that
+  runs from its `deployedAt` to the next deployment's. A Degraded state
+  carried over from an earlier deployment is not a turn.
+- **Recovery time** runs from the failed deployment's `deployedAt` to the
+  first Healthy sample after the turn.
+- **Lead time** runs from the commit time on the Git server to `deployedAt`.
+- **Change fail rate** is the failed deployments over all deployments,
+  including the rollback.
+
+Run it on the three inputs, then print one row for each deployment and the
+summary:
+
+```sh
+jq --rawfile health health.log --rawfile commits commits.txt -f dora.jq app.json > dora.json
+jq -r '.rows[] | [.id, .rev, .deployedAt, (if .degraded then "turned Degraded" else "never Degraded" end), (if .lead == null then "no commit time" else "\(.lead) s" end)] | @tsv' dora.json
+jq -r '.summary[]' dora.json
+```
+
+<!-- gate: output -->
+```text
+0   dc8807e 2026-12-11T23:01:20Z    never Degraded  3 s
+1   3766ee7 2026-12-11T23:01:24Z    never Degraded  1 s
+2   b1b29c1 2026-12-11T23:01:27Z    turned Degraded 1 s
+3   56c4dbb 2026-12-11T23:01:52Z    never Degraded  2 s
+deployments:                 4 in 32 s
+failed deployments:          1 (b1b29c1)
+change fail rate:            1 / 4 = 25%
+failed deployment recovery:  26 s
+change lead time, median:    1 s
+```
+
+Four deployments, one failure, so the change fail rate is 1 / 4 = 25%. The
+failed deployment was `b1b29c1`, revision 3, and the service was back 26
+seconds after its `deployedAt`. A failed deployment that has not recovered by
+the end of the health log has no later Healthy sample. The program then gives
+that deployment a `null` recovery and prints `not recovered`, and a commit with
+no commit time gets a `null` lead time that the median leaves out, so a
+revert that fails too does not stop the program.
+
+**What did not work first.** The first rule was different: a deployment
+counted as failed when the last health sample inside its window was not
+Healthy. One run of the lab passed with it, and the next run failed its check,
+because the commits came within seconds of each other and the good revision 2
+was still `Progressing` when revision 3 arrived. It counted two failures and a
+50% fail rate. A good deployment was counted as failed because the next change
+arrived before its health had settled. The rule above looks for the moment the
+health turns Degraded instead, and that fixed it. The earlier runs are not in
+the committed transcript.
+
+The health log is sampled every two seconds, so the recovery time is only as
+exact as that interval. A real platform keeps health as a time series in its
+monitoring system, and reads the same turns from it.
+
+The script then prints the four numbers in one table, with the Git-only
+figures from 7b beside the figures from Argo CD. It takes the Git figures from
+`git-metrics.txt` and the Argo CD figures from `dora.json`:
+
+```sh
+gl=$(sed -n 's/^change lead time, median: *//p' git-metrics.txt)
+gf=$(sed -n 's/^deployment frequency: //p' git-metrics.txt)
+al=$(jq -r '.lead_median | if . == null then "n/a" else "\(floor) s" end' dora.json)
+af=$(jq -r '"\(.deployments) in \(.span) s"' dora.json)
+cf=$(jq -r '"\(.failed | length) / \(.deployments) = \(.change_fail_rate)%"' dora.json)
+rc=$(jq -r '.recovery | map(if . == null then "not recovered" else "\(.) s" end) | join(", ")' dora.json)
+{
+  printf '%-34s %-38s %s\n' 'metric' 'Git alone (step 7b)' 'Argo CD history and health (step 7i)'
+  printf '%-34s %-38s %s\n' 'deployment frequency' "$gf" "$af"
+  printf '%-34s %-38s %s\n' 'change lead time (median)' "$gl" "$al"
+  printf '%-34s %-38s %s\n' 'change fail rate' 'not in Git' "$cf"
+  printf '%-34s %-38s %s\n' 'failed deployment recovery time' 'not in Git' "$rc"
+}
+```
+
+It prints:
+
+<!-- gate: output -->
+```text
+metric                             Git alone (step 7b)                    Argo CD history and health (step 7i)
+deployment frequency               4 deployments in 14 days (2.0 a week)  4 in 32 s
+change lead time (median)          25.25 h                                1 s
+change fail rate                   not in Git                             1 / 4 = 25%
+failed deployment recovery time    not in Git                             26 s
+
+(the lab commits and syncs within seconds, so its lead time on the right is pipeline latency, not review and waiting time)
+(the fifth DORA metric, deployment rework rate, and the security measures of 18.03 are not computed here)
+```
+
+The right-hand lead time is 1 s because the lab commits and syncs within
+seconds. That is pipeline latency, and it says nothing about review and
+waiting time, which is where the 25.25 hours of the Git-only column come from.
+The frequency and recovery figures come from a 32-second run, so they show the
+arithmetic and not how a team performs.
+
+What the numbers do and do not measure. A Degraded health is a stand-in for
+"requires immediate intervention", and it is not the same thing. A hotfix that
+never turns the health Degraded would not count as a failure here. The revert
+is a deployment and enters the history and the count. The lab does not
+compute deployment rework rate. The history is also not a record of every
+attempt. In Argo CD v3.5.6, `controller/sync.go` calls `persistRevisionHistory`
+only when the operation is not a dry run, syncs the whole Application (no
+`syncOp.Resources`) and ended in a successful phase. So `status.history` holds
+only syncs that succeeded. A sync that fails, such as a rejected manifest or a
+failed hook, leaves no entry, and the failure rule above cannot see it. The
+change fail rate read from the history counts only deployments that succeeded
+and then turned the health Degraded. A real platform also reads
+`status.operationState`, which holds the operation, its phase and its
+message (the errors, typically), and a platform should export it.
+
+### Lab steps 7k and 7l: what it costs, and clean up
+
+Argo CD's memory is the cost of this measurement. The script reads each
+running container's `memory.current` from its cgroup, then the limits from the
+Pod specs:
+
+```sh
+for p in $(kubectl -n p11-10-argocd get pods --field-selector=status.phase=Running -o name); do
+  b=$(kubectl -n p11-10-argocd exec "$p" -- cat /sys/fs/cgroup/memory.current)
+  echo "$p $((b / 1048576)) MiB"
+done
+kubectl -n p11-10-argocd get pods --field-selector=status.phase=Running -o json |
+  jq -r '.items[] | .metadata.name as $n | .spec.containers[] | "\($n) limit \(.resources.limits.memory)"'
+```
+
+<!-- gate: output -->
+```text
+pod/argocd-application-controller-0 202 MiB
+pod/argocd-redis-dc95ddbf8-zph88 6 MiB
+Defaulted container "repo-server" out of: repo-server, copyutil (init)
+pod/argocd-repo-server-7b77ccfd55-6bfw5 42 MiB
+argocd-application-controller-0 limit 384Mi
+argocd-redis-dc95ddbf8-zph88 limit 64Mi
+argocd-repo-server-7b77ccfd55-6bfw5 limit 256Mi
+```
+
+This is one reading, taken with one Application. The controller used 202 MiB
+of its 384Mi limit, Redis 6 MiB of 64Mi and the repository server 42 MiB of
+256Mi. The script took each figure once, so use them as a starting point for
+sizing, not as a result.
+
+Clean up deletes the Application, the release, the namespaces and the CRDs.
+Helm keeps the three CRDs when it uninstalls a chart, because of their
+resource policy, so the script deletes them itself:
+
+```sh
+kubectl -n p11-10-argocd delete application catalog --wait=false
+helm uninstall argocd -n p11-10-argocd --wait --timeout 3m
+kubectl delete ns p11-10-git p11-10-argocd p11-10-app --wait=true --timeout=3m
+kubectl get crd -o name | grep 'argoproj\.io' | xargs kubectl delete --wait=true --timeout=2m
+```
+
+<!-- gate: output -->
+```text
+application.argoproj.io "catalog" deleted from p11-10-argocd namespace
+These resources were kept due to the resource policy:
+[CustomResourceDefinition] applications.argoproj.io
+[CustomResourceDefinition] applicationsets.argoproj.io
+[CustomResourceDefinition] appprojects.argoproj.io
+
+release "argocd" uninstalled
+namespace "p11-10-git" deleted
+namespace "p11-10-argocd" deleted
+namespace "p11-10-app" deleted
+customresourcedefinition.apiextensions.k8s.io "applications.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "applicationsets.argoproj.io" deleted
+customresourcedefinition.apiextensions.k8s.io "appprojects.argoproj.io" deleted
+```
+
+Then it counts what is left:
+
+```sh
+echo "p11-10 namespaces left: $(kubectl get ns -o name | grep -c p11-10)"
+echo "argoproj.io CRDs left: $(kubectl get crd -o name | grep -c 'argoproj\.io')"
+echo "ClusterRoles left from the chart: $(kubectl get clusterrole -o name | grep -c argocd)"
+```
+
+<!-- gate: output -->
+```text
+p11-10 namespaces left: 0
+argoproj.io CRDs left: 0
+ClusterRoles left from the chart: 0
+```
+
+All three counts are zero. The script exits 0 only when every check in it
+passed, and it did.
+
+What this section does not cover: deployment rework rate, which is named and
+not measured; reading the same numbers from Prometheus or from Argo CD's own
+metrics; a hotfix that does not degrade health; failed sync
+operations, which `status.history` does not record (see above) and which this
+lab does not provoke; and Argo CD v3.6.x, since the lab pins v3.5.6.
 
 ## How it works under the hood
 
@@ -937,15 +2092,19 @@ kind delete cluster --name bookstore        # also removes everything above
   product to **stream-aligned** (product) teams; the product's job is to
   **reduce their cognitive load**. The measurable signals are **adoption** (a
   golden path nobody walks is dead weight), **DORA** (does the road improve
-  deploy frequency / lead time / change-fail rate / MTTR?), and explicitly
-  **cognitive load** (did the abstraction *remove* Kubernetes detail, or *add*
-  Crossplane+Backstage detail on top?). The dominant anti-pattern, an elaborate
-  IDP built on unvalidated assumptions, is why build-vs-buy is real (Backstage
-  and commercial IDPs are months of work to operate) and why the right answer
-  is frequently *less platform*, bought or kept simple, validated against real
-  team demand: the [ch.02](02-operator-development.md) "build only your own
-  domain, run it like a product, don't build what nobody asked for" rule, scaled
-  to the entire developer interface.
+  deployment frequency, change lead time, change fail rate, or failed
+  deployment recovery time? The last was called MTTR until 2023, and a fifth
+  metric, deployment rework rate, was added in 2024; the [DORA
+  section](#measuring-the-road-with-the-dora-metrics) has the sources), and
+  explicitly **cognitive load** (did the abstraction *remove* Kubernetes
+  detail, or *add* Crossplane+Backstage detail on top?). The dominant
+  anti-pattern, an elaborate IDP built on unvalidated assumptions, is why
+  build-vs-buy is real (Backstage and commercial IDPs are months of work to
+  operate) and why the right answer is frequently *less platform*, bought or
+  kept simple, validated against real team demand: the
+  [ch.02](02-operator-development.md) "build only your own domain, run it like
+  a product, don't build what nobody asked for" rule, scaled to the entire
+  developer interface.
 
 ## Production notes
 
@@ -987,13 +2146,32 @@ kind delete cluster --name bookstore        # also removes everything above
 
 > **In production: it is a product; measure adoption/DORA/cognitive load, and
 > don't build what nobody asked for.** Track **adoption** (teams actually on
-> the golden path), **DORA** (deploy frequency, lead time, change-fail rate,
-> MTTR: does the road *improve* delivery?), and **cognitive load** (did the
+> the golden path), **DORA** (deployment frequency, change lead time, change
+> fail rate, failed deployment recovery time: does the road *improve*
+> delivery?), and **cognitive load** (did the
 > abstraction remove Kubernetes detail or add platform detail?). Start with the
 > **narrowest** path real teams requested; **buy** (a commercial IDP) or
 > **stay simple** (GitOps + a couple of golden-path templates, *no* full
 > Backstage) when that beats building; a Backstage portal is months to operate.
 > A platform with no users is the most expensive way to add cognitive load.
+
+> **In production: keep the delivery numbers outside the controller, and read
+> lead time from Git.** `status.history` keeps only as many revisions as
+> `revisionHistoryLimit` allows. An Application with no `revisionHistoryLimit`
+> keeps its last 10 entries (`RevisionHistoryLimit = 10` in
+> `pkg/apis/application/v1alpha1/application_defaults.go` at v3.5.6, and the
+> list is cut with `Trunc` on every append), and zero stores no history. A
+> team that deploys more than 10 times between two reads loses records without
+> a warning, so read the history at least as often as ten deployments take.
+> The history holds only syncs that succeeded (`controller/sync.go`), so a
+> change fail rate taken from it misses a sync that failed outright; read
+> `status.operationState` too. Argo CD keeps no health transitions to read:
+> `status.health.lastTransitionTime` holds only the latest one, and the start
+> of a failure is overwritten once the Application is Healthy again. So export
+> the history and a sampled health log to the monitoring system you own, on a
+> schedule, and take lead time from Git commit dates, not from the sync time.
+> The history is also what a rollback reads, so keep the limit above the
+> number of rollbacks you may need.
 
 > **In production (managed, EKS/GKE/AKS):** providers ship platform building
 > blocks: **EKS Blueprints / GKE (Config Controller is hosted
@@ -1048,6 +2226,21 @@ kubectl auth can-i bind clusterrole/cluster-admin --as="$PROVIDER"   # no
 kubectl auth can-i get secrets -A --as="$PROVIDER"                  # no
 
 # Backstage: the Template is the lesson; the portal is not installed here
+
+# DORA from data the platform already has (the section "Measuring the road")
+# Lead time and frequency from Git: one annotated tag for each deployment
+git for-each-ref --sort=creatordate --format='%(refname:short) %(creatordate:unix)' 'refs/tags/deploy-*'
+# Deployment times from the Argo CD Application
+kubectl -n p11-10-argocd get application catalog -o json |
+  jq -r '.status.history[] | [.id, .revision[0:7], .deployedAt] | @tsv'
+# Compare again now instead of waiting for the poll
+kubectl -n p11-10-argocd annotate application catalog argocd.argoproj.io/refresh=hard --overwrite
+# Roll back an automated-sync Application with a commit, not a command
+git revert --no-edit <bad-commit> && git push
+# Sample the health for recovery time; lastTransitionTime keeps only the last
+echo "$(date -u +%s) $(kubectl -n p11-10-argocd get application catalog -o jsonpath='{.status.health.status}')"   # repeat every few seconds
+# A sync that failed is not in status.history; its phase is in status.operationState
+kubectl -n p11-10-argocd get application catalog -o jsonpath='{.status.operationState.phase}'
 ```
 
 Minimal skeletons are not repeated here. The full manifests are in the steps
@@ -1079,6 +2272,9 @@ Checklist:
       ([ch.02](02-operator-development.md) discipline)
 - [ ] It is a **product**: measure **adoption / DORA / cognitive load**; build
       the **narrowest** path real teams asked for
+- [ ] The four DORA numbers come from Git dates, deployment records and a
+      health log that you can reproduce, under the current names. The fifth
+      metric, deployment rework rate, is named and not measured
 - [ ] Every Crossplane CR carries the documented **CRD-intrinsic dry-run**
       note; the Backstage `Template` is a YAML-valid **non-k8s carrier**
 
@@ -1103,7 +2299,15 @@ Checklist:
 3. **The "platform as a product" framing means measuring adoption. What three metrics would you track?**
    <details><summary>Show answer</summary>
 
-   (1) **Adoption**: number of teams/services using the golden path vs going around it (e.g. `kubectl apply -f` vs Backstage scaffolder; `BookstoreTenant` count). (2) **DORA**: deployment frequency, lead time, change-failure rate, MTTR: does the platform make these better than self-managed teams? (3) **Cognitive load**: developer survey + support-ticket volume per service-team: is the platform reducing the burden of running Kubernetes, or has it just moved the burden? A platform that nobody adopts is failing regardless of how clever the architecture is.
+   (1) **Adoption**: number of teams/services using the golden path vs going
+   around it (e.g. `kubectl apply -f` vs Backstage scaffolder;
+   `BookstoreTenant` count). (2) **DORA**: deployment frequency, change lead
+   time, change fail rate, and failed deployment recovery time (formerly MTTR,
+   renamed in 2023). Does the platform make these better than self-managed
+   teams? (3) **Cognitive load**: developer survey + support-ticket volume per
+   service-team: is the platform reducing the burden of running Kubernetes, or
+   has it just moved the burden? A platform that nobody adopts is failing
+   regardless of how clever the architecture is.
 
    </details>
 
@@ -1132,6 +2336,37 @@ Checklist:
    A ValidatingAdmissionPolicy that matches requests from that ServiceAccount and
    allows only names with the prefix closes it. It belongs with policy as code,
    in [05.07](../05-security/07-admission-control-and-policy-as-code.md).
+
+   </details>
+
+7. **Argo CD shows the Application `Healthy` and `Synced` after a bad release
+   was reverted. What does the revert change in the four numbers, and which
+   number did the Degraded period feed?**
+   <details><summary>Show answer</summary>
+
+   The revert is a deployment of its own. It adds an entry to
+   `status.history`, so it counts in deployment frequency and in the
+   denominator of the change fail rate, and its lead time runs from the revert
+   commit to its own `deployedAt`. The bad release is the failure, so it is
+   the numerator: in the lab, 1 failed of 4 deployments is 25%, and without
+   the revert it would be 1 of 3. The Degraded period feeds failed deployment
+   recovery time, which runs from the bad release's `deployedAt` to the first
+   Healthy sample, 26 seconds in the lab. A revert that itself failed would be
+   another failed deployment.
+
+   </details>
+
+8. **Why can failed deployment recovery time not be read from
+   `status.health.lastTransitionTime`, and what does the lab do instead?**
+   <details><summary>Show answer</summary>
+
+   The field holds only the time of the latest health change. After the
+   rollback it shows when the Application turned Healthy, and the time that
+   it turned Degraded has been overwritten. The lab samples the Application's
+   health every two seconds, writes one line for each sample, and finds the
+   sample where the health turned Degraded and the first Healthy one after
+   it. The recovery time is only as exact as the sampling interval. A real
+   platform would keep the health as a time series in its monitoring system.
 
    </details>
 
@@ -1166,3 +2401,20 @@ Checklist:
 - Kubernetes RBAC: escalation prevention, the `bind` verb, and why
   `create` cannot be limited by resource name:
   <https://kubernetes.io/docs/reference/access-authn-authz/rbac/>.
+- dora.dev, the metrics guide: <https://dora.dev/guides/dora-metrics/>. The
+  five metrics, their definitions and their two factors. The four keys page,
+  <https://dora.dev/guides/dora-metrics-four-keys/>, keeps the old name in its
+  URL and describes the same five, and the history page,
+  <https://dora.dev/insights/dora-metrics-history/>, gives the changes from
+  2014 to 2024 that the DORA section lists.
+- Argo CD: Core, the headless install the lab's values follow,
+  <https://argo-cd.readthedocs.io/en/stable/operator-manual/core/>; and
+  automated sync, with its polling interval and why a rollback command is
+  refused, <https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/>.
+- Kubernetes, Deployments: the progress deadline and the
+  `ProgressDeadlineExceeded` condition,
+  <https://kubernetes.io/docs/concepts/workloads/controllers/deployment/>.
+- In this guide: the security measures that sit beside the DORA metrics are in
+  [18.03](../18-devsecops-practice/03-maturity-drivers-and-metrics.md#mttd-and-mttr-next-to-the-dora-metrics),
+  and the GitOps model the lab uses is in
+  [07.04](../07-delivery/04-gitops-argocd.md).
