@@ -205,7 +205,8 @@ class TreeScanTests(unittest.TestCase):
         self.assertEqual((scan.unattached, {u.namespace for u in scan.uses}), ([], {"bookstore"}))
 
     def test_part_18_is_read(self):
-        write(self.root, "18-devsecops-practice/x.md", fenced(f"kubectl label ns shown {self.key}/enforce=privileged\n", "bash"))
+        cmd = f"kubectl label ns shown {self.key}/enforce=privileged\n"
+        write(self.root, "18-devsecops-practice/x.md", fenced(cmd, "bash"))
         write(self.root, "examples/ns.yaml", namespace_doc("bookstore", enforce="restricted"))
         self.assertIn("shown", {u.namespace for u in self.scan().uses})
 
