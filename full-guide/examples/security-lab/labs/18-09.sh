@@ -1210,10 +1210,6 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: p18-09-app
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1238,25 +1234,34 @@ spec:
 EOF
 
 APP='kubectl -n p18-09-argocd get application p18-09-app -o json'
-# Ask Argo CD to look at the repository again, then wait for either a sync at
-# the given commit or a comparison error that is newer than the request.
+# Ask Argo CD to compare the repository again and wait until it has, whatever the
+# outcome, for the given commit.
 #   look COMMIT
 look() {
   local t0 i
   t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   kubectl -n p18-09-argocd annotate application p18-09-app argocd.argoproj.io/refresh=hard --overwrite >/dev/null
   for i in $(seq 1 30); do
-    if $APP | jq -e --arg c "$1" --arg t "$t0" '(.status.sync.status == "Synced" and .status.sync.revision == $c) or (((.status.conditions // []) | length) > 0 and (.status.reconciledAt // "") > $t)' >/dev/null 2>&1; then
-      echo "settled after about $((i * 3)) s"; return 0
+    if $APP | jq -e --arg c "$1" --arg t "$t0" '(.status.reconciledAt // "") > $t and (.status.sync.revision // "") == $c' >/dev/null 2>&1; then
+      echo "compared after about $((i * 3)) s"; return 0
     fi
-    # Argo CD clears the request once it has looked, and a comparison that
-    # clears an error does not start a sync until the next one, so ask again.
-    [ $((i % 5)) = 0 ] && kubectl -n p18-09-argocd annotate application p18-09-app argocd.argoproj.io/refresh=hard --overwrite >/dev/null
     sleep 3
   done
-  echo "not settled in 90 s"
-  $APP | jq -c '.status.operationState | {phase, message}'
+  echo "not compared in 90 s"
   return 1
+}
+# Start a sync the way `argocd app sync` does, by setting the operation, and wait
+# for it to finish.
+sync_now() {
+  local t0 i ph
+  t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  kubectl -n p18-09-argocd patch application p18-09-app --type merge -p '{"operation":{"sync":{}}}' >/dev/null
+  for i in $(seq 1 30); do
+    ph=$($APP | jq -r --arg t "$t0" 'if (.status.operationState.startedAt // "") >= $t then .status.operationState.phase else "" end')
+    case "$ph" in Succeeded|Failed|Error) break ;; esac
+    sleep 3
+  done
+  $APP | jq -c '.status.operationState | {phase, message}'
 }
 show() {
   $APP | jq -c '{sync: .status.sync.status, health: .status.health.status, revision: (.status.sync.revision // "none")[0:7], conditions: [.status.conditions[]? | {type, message}]}'
@@ -1267,30 +1272,36 @@ run <<'CMD'
 kubectl apply -f argo-app.yaml
 CMD
 
-echo '## step 25: the first commit is signed by the trusted key, so it syncs'
+echo '## step 25: the first commit is signed by the trusted key, so the sync is allowed'
 run <<'CMD'
 look "$C1"
+show
+sync_now
 show
 CMD
 check 'the commit signed by the trusted key synced and the ConfigMap says v1' '[ "$(kubectl -n p18-09-app get cm release -o jsonpath="{.data.version}")" = v1 ]'
 
-echo '## step 26: the second commit is unsigned. Argo CD refuses it, and the cluster stays at v1'
+echo '## step 26: deliberate, the second commit is unsigned. Argo CD refuses to compare it and the sync fails'
 (cd repo && git push -q ../srv/repo.git "$C2":refs/heads/main 2>&1 | tail -1)
 run <<'CMD'
 look "$C2"
 show
+sync_now
+show
 CMD
 check 'the unsigned commit did not sync and the ConfigMap still says v1' '[ "$(kubectl -n p18-09-app get cm release -o jsonpath="{.data.version}")" = v1 ] && $APP | jq -e "(.status.conditions // []) | length > 0"'
 
-echo '## step 27: the third commit is signed, by a key that is in the keyring but not in the project policy'
+echo '## step 27: deliberate, the third commit is signed by a key that is in the keyring but not in the project policy'
 (cd repo && git push -q ../srv/repo.git "$C3":refs/heads/main 2>&1 | tail -1)
 run <<'CMD'
 look "$C3"
 show
+sync_now
+show
 CMD
 check 'the commit signed by the other key did not sync' '[ "$(kubectl -n p18-09-app get cm release -o jsonpath="{.data.version}")" = v1 ]'
 
-echo '## step 28: a fourth commit, signed by the trusted key, syncs even on top of the two bad ones, in head mode'
+echo '## step 28: a fourth commit, signed by the trusted key, syncs in head mode even on top of the two bad ones'
 cd repo || exit 1
 sed -i 's/"v3"/"v4"/' app/configmap.yaml
 git commit -q -a -S -m 'release v4' && C4=$(git rev-parse HEAD)
@@ -1298,6 +1309,8 @@ git push -q ../srv/repo.git main 2>&1 | tail -1
 cd "$work"
 run <<'CMD'
 look "$C4"
+show
+sync_now
 show
 CMD
 check 'the signed head syncs in head mode and the ConfigMap says v4' '[ "$(kubectl -n p18-09-app get cm release -o jsonpath="{.data.version}")" = v4 ]'
@@ -1312,6 +1325,8 @@ run <<'CMD'
 kubectl -n p18-09-argocd patch appproject p18-09 --type merge -p '{"spec":{"sourceIntegrity":{"git":{"policies":[{"repos":[{"url":"http://git.p18-09-git.svc.cluster.local:8000/*"}],"gpg":{"mode":"strict","keys":["'"$SIGNER"'"]}}]}}}}'
 look "$C5"
 show
+sync_now
+show
 CMD
 check 'strict mode refused the signed head, the ConfigMap still says v4' '[ "$(kubectl -n p18-09-app get cm release -o jsonpath="{.data.version}")" = v4 ]'
 
@@ -1323,6 +1338,8 @@ git log --format='%h %G? %s' -3
 cd "$work"
 run <<'CMD'
 look "$C6"
+show
+sync_now
 show
 CMD
 check 'after the seal commit strict mode syncs and the ConfigMap says v5' '[ "$(kubectl -n p18-09-app get cm release -o jsonpath="{.data.version}")" = v5 ]'
