@@ -25,7 +25,7 @@ and the recording is
 [`evidence/15-09.txt`](../examples/security-lab/evidence/15-09.txt). It ran on
 a GitHub Actions runner (4 vCPU) with kind v0.33.0 and kubectl v1.37.2, in
 about 14 minutes: [run
-48716081298](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48716081298).
+48720636411](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48720636411).
 The script needs docker, kind, kubectl, jq, openssl and GNU `date`. It stops
 at the start if `date -d` does not work, as on macOS, where you install
 coreutils and put `gdate` first. It refuses to start if the cluster
@@ -34,9 +34,9 @@ deletes both. It waits ten minutes for the credentials to expire, because
 ten minutes is the shortest lifetime the API allows. Run 1 failed one check:
 the token was still accepted shortly after its `exp`, because the API server
 allows one minute of leeway. The script was changed to probe the token
-twice, and run 2 passed. Run 3, the recording, added the default-deny
-NetworkPolicy of step 8a and the `date` check, and passed with 13 checks and
-0 failed.
+twice, and run 2 passed. Run 3 added the default-deny NetworkPolicy of
+step 8a and the `date` check. Run 4, the recording, builds the CSR of step
+8e with `jq`. Runs 3 and 4 passed with 13 checks and 0 failed.
 
 **You'll know after this:** • configure a CI fast-path that keeps `scan` but skips the slow integration suite for P0 mitigation in 5-15 minutes · • design a breakglass IAM role with broad admin, a 1-hour session, and an audit trail it cannot switch off · • execute the post-incident cleanup checklist (rotate credentials, drift-check Terraform, review CloudTrail) within 24 hours · • write the hotfix postmortem within 48 hours and surface the root cause that needed the hotfix · • measure the "hotfix became normal" anti-pattern via quarterly hotfix-PR-by-author review · • grant a Kubernetes break-glass identity whose binding and credential both end, and show the use in the audit log
 
@@ -610,7 +610,7 @@ first:
   `--duration=1m` (8d), and `expirationSeconds` has a minimum of 600 (8e).
 - A certificate asked for 600 seconds ran for 900, because the signer
   backdates the start (8e). It stops working the moment its end passes (8h).
-- A token was still accepted 5 seconds after its `exp` and refused at 75
+- A token was still accepted 6 seconds after its `exp` and refused at 76
   seconds. The API server allows a minute of leeway (8h). Expiry is not an
   instant, so the binding is the control that acts at once (8g).
 - An expired credential leaves no name in the audit log: the entry is a 401
@@ -999,7 +999,7 @@ kubectl --kubeconfig "$SA_KC" logs deploy/search --tail=1
 <!-- gate: output -->
 ```text
 NAME                      READY   STATUS    RESTARTS   AGE
-search-6c79f47468-r7j5g   1/1     Running   0          2s
+search-6c79f47468-85fll   1/1     Running   0          2s
 deployment.apps/search scaled
 deployment.apps/search restarted
 Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have been updated...
@@ -1009,7 +1009,7 @@ Waiting for deployment "search" rollout to finish: 1 out of 2 new replicas have 
 Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "search" rollout to finish: 1 old replicas are pending termination...
 deployment "search" successfully rolled out
-Found 4 pods, using pod/search-6c79f47468-r7j5g
+Found 4 pods, using pod/search-6c79f47468-85fll
 search up
 ```
 
@@ -1025,7 +1025,7 @@ kubectl --kubeconfig "$SA_KC" -n kube-system get pods
 <!-- gate: output -->
 ```text
 Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
-error: unable to upgrade connection: pods "search-7bbf79669f-9wc2t" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
+error: unable to upgrade connection: pods "search-75cdb448bc-7k54n" is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot create resource "pods/exec" in API group "" in the namespace "p15-09-app"
 Error from server (Forbidden): pods is forbidden: User "system:serviceaccount:p15-09-app:breakglass" cannot list resource "pods" in API group "" in the namespace "kube-system"
 ```
 
@@ -1227,10 +1227,10 @@ kubectl --kubeconfig "$CERT_KC" get secrets
 ```text
 rolebinding.rbac.authorization.k8s.io/breakglass-group created
 NAME                      READY   STATUS        RESTARTS   AGE
-search-6c79f47468-8h758   1/1     Terminating   0          2s
-search-6c79f47468-r7j5g   1/1     Terminating   0          4s
-search-7bbf79669f-9wc2t   1/1     Running       0          1s
-search-7bbf79669f-x5mlb   1/1     Running       0          1s
+search-6c79f47468-85fll   1/1     Terminating   0          5s
+search-6c79f47468-xjk8p   1/1     Terminating   0          3s
+search-75cdb448bc-7k54n   1/1     Running       0          2s
+search-75cdb448bc-8jhmn   1/1     Running       0          2s
 deployment.apps/search scaled
 Error from server (Forbidden): secrets is forbidden: User "p15-09-alice" cannot list resource "secrets" in API group "" in the namespace "p15-09-app"
 ```
@@ -1304,12 +1304,12 @@ get deployments search 200 allow
 watch deployments search 200 allow
 get deployments search 200 allow
 list pods - 200 allow
-get pods/log search-6c79f47468-r7j5g 200 allow
+get pods/log search-6c79f47468-85fll 200 allow
 list secrets - 403 forbid
 get deployments search 200 allow
 list pods - 200 allow
-get pods/exec search-7bbf79669f-9wc2t 403 forbid
-create pods/exec search-7bbf79669f-9wc2t 403 forbid
+get pods/exec search-75cdb448bc-7k54n 403 forbid
+create pods/exec search-75cdb448bc-7k54n 403 forbid
 list pods - 403 forbid
 create clusterrolebindings - 403 forbid
 create selfsubjectaccessreviews - 201 allow
@@ -1464,10 +1464,10 @@ Error from server (Forbidden): pods is forbidden: User "p15-09-alice" cannot lis
 no
 Certificate will not expire
 NAME                      READY   STATUS        RESTARTS   AGE
-search-6c79f47468-8h758   1/1     Terminating   0          3s
-search-6c79f47468-r7j5g   1/1     Terminating   0          5s
-search-7bbf79669f-9wc2t   1/1     Running       0          2s
-search-7bbf79669f-x5mlb   1/1     Terminating   0          2s
+search-6c79f47468-85fll   1/1     Terminating   0          6s
+search-6c79f47468-xjk8p   1/1     Terminating   0          4s
+search-75cdb448bc-7k54n   1/1     Running       0          3s
+search-75cdb448bc-8jhmn   1/1     Terminating   0          3s
 ```
 
 <!-- gate: output -->
@@ -1525,21 +1525,21 @@ kubectl --kubeconfig "$SA_KC" auth can-i patch deployments
 
 <!-- gate: output -->
 ```text
-the certificate expired 3 seconds ago, the token's exp passed 5 seconds ago
+the certificate expired 3 seconds ago, the token's exp passed 6 seconds ago
 error: You must be logged in to the server (Unauthorized)
 Certificate will expire
 yes
 ```
 
 The certificate is refused 3 seconds after its end, though nothing was
-removed. The token, 5 seconds past its `exp`, still answers `yes`.
+removed. The token, 6 seconds past its `exp`, still answers `yes`.
 
 <!-- gate: output -->
 ```text
 check ok: the expired certificate is refused although its binding existed
 ```
 
-The second probe waits until the token is 75 seconds past its `exp`:
+The second probe waits until the token is 76 seconds past its `exp`:
 
 ```sh
 echo "the token's exp passed $(( $(date +%s) - SA_EXP )) seconds ago"
@@ -1551,7 +1551,7 @@ kubectl -n "$NS" get rolebindings \
 
 <!-- gate: output -->
 ```text
-the token's exp passed 75 seconds ago
+the token's exp passed 76 seconds ago
 error: You must be logged in to the server (Unauthorized)
 error: You must be logged in to the server (Unauthorized)
 rolebinding.rbac.authorization.k8s.io/breakglass-sa
@@ -1612,9 +1612,9 @@ jq -r 'select(.responseStatus.code == 403
 ```text
       2 p15-09-alice list /api/v1/namespaces/p15-09-app/pods forbid
       1 p15-09-alice list /api/v1/namespaces/p15-09-app/secrets forbid
-      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-7bbf79669f-9wc2t/exec forbid
+      2 system:serviceaccount:p15-09-app:breakglass create /api/v1/namespaces/p15-09-app/pods/search-75cdb448bc-7k54n/exec forbid
       1 system:serviceaccount:p15-09-app:breakglass create /apis/rbac.authorization.k8s.io/v1/clusterrolebindings forbid
-      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-7bbf79669f-9wc2t/exec forbid
+      2 system:serviceaccount:p15-09-app:breakglass get /api/v1/namespaces/p15-09-app/pods/search-75cdb448bc-7k54n/exec forbid
       1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/kube-system/pods forbid
       1 system:serviceaccount:p15-09-app:breakglass list /api/v1/namespaces/p15-09-app/secrets forbid
 ```
