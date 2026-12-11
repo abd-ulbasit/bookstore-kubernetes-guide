@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lab 05.07, Kyverno steps 17a to 17g: a registry allow-list, a mutate rule, a
+# Lab 05.07, Kyverno steps 17a to 17h: a registry allow-list, a mutate rule, a
 # generate rule, and the break-glass path for an engine that is down. Tier A
 # (kind).
 #
@@ -9,7 +9,7 @@
 # not kind-*, and refuses a cluster that already has a kyverno namespace, so it
 # never removes an engine it did not install. LAB_CONTEXT, when set, must equal
 # the current context. Its output is appended to the chapter's transcript as
-# steps 17a to 17g.
+# steps 17a to 17h.
 #
 # What it shows, on one Kyverno install (chart 3.9.2, the pin the chapter's
 # own full mode uses, with the background controller switched on because a
@@ -24,7 +24,9 @@
 #        then the documented recovery: delete the two resource webhook
 #        configurations, fix the cause, and read that Kyverno recreated them
 #   17f  a scale to zero, which Kyverno answers by removing its own webhooks
-#   17g  Kyverno removed, with nothing of it left
+#   17g  the allow-list again as a ValidatingPolicy, the CEL type that
+#        replaces ClusterPolicy (deprecated in 1.19, removed in 1.20)
+#   17h  Kyverno removed, with nothing of it left
 #
 # It creates the namespaces kyverno, p05-07-policy and p05-07-generated, three
 # ClusterPolicies, and Pods that run the pause image. Every
@@ -93,7 +95,7 @@ cleanup() {
       kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p '{"spec":{"template":{"spec":{"nodeSelector":null}}}}' >/dev/null 2>&1
       kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=1 >/dev/null 2>&1
       kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno | xargs kubectl delete --ignore-not-found >/dev/null 2>&1
-      kubectl delete clusterpolicy --all --ignore-not-found >/dev/null 2>&1
+      kubectl delete clusterpolicy,validatingpolicy --all --ignore-not-found >/dev/null 2>&1
       kubectl -n "$NS" delete pods --all --force --grace-period=0 --ignore-not-found >/dev/null 2>&1
       kubectl delete namespace "$NS" "$GEN" --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
       helm uninstall kyverno --namespace kyverno --no-hooks --wait --timeout 3m >/dev/null 2>&1
@@ -465,9 +467,12 @@ kubectl -n p05-07-policy delete pod refused allowed-down --force --grace-period=
 CMD
 echo '# Fix the cause: the node selector, and the strategy the chart had.'
 echo
-kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p "{\"spec\":{\"strategy\":$STRATEGY,\"template\":{\"spec\":{\"nodeSelector\":null}}}}" >/dev/null 2>&1
-echo '$ kubectl -n kyverno patch deploy kyverno-admission-controller: the node selector removed, the chart'"'"'s strategy back'
-kubectl -n kyverno wait --for=condition=Available deploy/kyverno-admission-controller --timeout=180s 2>&1
+run <<CMD
+kubectl -n kyverno patch deploy kyverno-admission-controller --type merge -p '{"spec":{"strategy":$STRATEGY,"template":{"spec":{"nodeSelector":null}}}}'
+CMD
+run <<'CMD'
+kubectl -n kyverno wait --for=condition=Available deploy/kyverno-admission-controller --timeout=180s
+CMD
 echo
 for i in $(seq 1 60); do
   kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg >/dev/null 2>&1 && kubectl get mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg >/dev/null 2>&1 && break
@@ -520,9 +525,57 @@ run <<'CMD'
 kubectl apply -f refused.yaml; echo "apply exit=$?"
 CMD
 
-echo '## step 17g: remove Kyverno, its CRDs, its webhook configurations and the lab objects'
+echo '## step 17g: the same allow-list as a ValidatingPolicy, the CEL type that replaces ClusterPolicy'
+cat > vpol-allowed-registries.yaml <<'YAML'
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: p05-07-allowed-registries-cel
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: p05-07-policy
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])"
+  validations:
+    - expression: "variables.containers.all(c, c.image.startsWith('registry.k8s.io/') || c.image.startsWith('ghcr.io/abd-ulbasit/'))"
+      message: "BK-POL-011: images must come from registry.k8s.io or ghcr.io/abd-ulbasit"
+YAML
 run <<'CMD'
-kubectl delete clusterpolicy p05-07-allowed-registries p05-07-default-data-class p05-07-default-deny
+cat vpol-allowed-registries.yaml
+CMD
+run <<'CMD'
+kubectl delete clusterpolicy p05-07-allowed-registries
+CMD
+run <<'CMD'
+kubectl apply -f vpol-allowed-registries.yaml
+CMD
+for i in $(seq 1 40); do kubectl apply --dry-run=server -f refused.yaml 2>&1 | grep -q 'BK-POL-011' && break; sleep 3; done
+run <<'CMD'
+kubectl get validatingpolicies
+CMD
+run <<'CMD'
+kubectl apply -f refused.yaml; echo "apply exit=$?"
+CMD
+run <<'CMD'
+kubectl apply -f allowed.yaml
+CMD
+run <<'CMD'
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep kyverno | sort
+CMD
+
+echo '## step 17h: remove Kyverno, its CRDs, its webhook configurations and the lab objects'
+run <<'CMD'
+kubectl delete clusterpolicy p05-07-default-data-class p05-07-default-deny
+kubectl delete validatingpolicy p05-07-allowed-registries-cel
 kubectl delete namespace p05-07-policy p05-07-generated --wait=true
 helm uninstall kyverno --namespace kyverno --no-hooks --wait --timeout 3m
 kubectl delete namespace kyverno --wait=true
