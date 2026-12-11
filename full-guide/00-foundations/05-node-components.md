@@ -252,9 +252,10 @@ component that makes that virtual IP actually route:
   controller from [ch.04](04-control-plane-deep-dive.md)).
 - It programs the node's packet path so traffic to a Service's ClusterIP:port
   is DNAT-load-balanced across those ready Pod IPs, via **iptables** (the
-  default in 1.37), **nftables** (the mode upstream names as the future
-  default), or **IPVS**, which is deprecated since v1.35 and scheduled for
-  removal in v1.43, or it's *replaced
+  default in 1.37), **nftables** (GA since v1.33, the mode upstream recommends
+  moving IPVS clusters to, and names as the future default), or **IPVS**,
+  which is deprecated since v1.35, off by default from v1.40 and removed in
+  v1.43, or it's *replaced
   entirely* by a CNI's own dataplane (e.g. Cilium's eBPF kube-proxy
   replacement).
 
@@ -505,9 +506,11 @@ the pause container's job, described above, but this output does not show it.
 > The default in 1.37 is **iptables**, and upstream says a future version will
 > change the default to **nftables**. Upstream advises an explicit mode, so an
 > upgrade does not change the backend without warning. **IPVS** is deprecated
-> since v1.35 and scheduled for removal in v1.43, so do not pick it for a new
-> cluster. An **eBPF** dataplane (Cilium) can replace kube-proxy for
-> performance and richer policy. This is a cluster-build decision
+> since v1.35, goes off by default in v1.40 and is removed in v1.43, so do not
+> pick it for a new cluster. Clusters on v1.36 or later with kernel 5.13 or
+> later should move IPVS to **nftables**. An **eBPF** dataplane (Cilium) can
+> replace kube-proxy for performance and richer policy. This is a
+> cluster-build decision
 > ([Part 02 ch.01](../02-networking/01-networking-model.md)).
 
 > **In production:** the **pause container image** must be reachable (it has
