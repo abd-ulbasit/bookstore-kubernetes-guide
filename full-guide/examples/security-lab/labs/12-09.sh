@@ -120,9 +120,10 @@ USER 65532:65532
 WORKDIR /tmp
 DOCKER
 run <<'CMD'
-grep -c -- '--hash=sha256:' tools/requirements.txt; docker build --progress=plain -q -t p12-09-tools:lab tools >/dev/null && echo built p12-09-tools:lab
+grep -c -- '--hash=sha256:' tools/requirements.txt; docker build -q -t p12-09-tools:lab tools >/dev/null && echo built p12-09-tools:lab
 CMD
 expect 'built p12-09-tools:lab' 'the tools image built from hash-locked requirements'
+docker image inspect p12-09-tools:lab >/dev/null 2>&1 || { echo 'the tools image did not build; stopping' >&2; exit 2; }
 run <<'CMD'
 docker run --rm p12-09-tools:lab pip list --format=freeze | grep -iE '^(modelscan|picklescan|model-signing|safetensors|numpy|cyclonedx-python-lib)=='
 CMD
@@ -602,6 +603,7 @@ kubectl apply -f llm.yaml -f llm-svc.yaml
 CMD
 for i in $(seq 1 90); do
   kubectl get pod llm -n $LLM -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null | grep -q true && break
+  kubectl get pod llm -n $LLM -o json 2>/dev/null | grep -qE '"(ImagePullBackOff|ErrImagePull|CrashLoopBackOff|Error)"' && break
   sleep 10
 done
 run <<'CMD'
