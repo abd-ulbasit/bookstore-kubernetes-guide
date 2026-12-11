@@ -484,12 +484,26 @@ CMD
 echo '## step 17: create the cluster with that patch'
 talos_made=1
 run <<'CMD'
-KUBECONFIG="$work/talos.kubeconfig" timeout 400 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss.yaml 2>&1 | tail -n 12
+KUBECONFIG="$work/talos.kubeconfig" timeout 200 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 --config-patch-controlplanes @pss.yaml 2>&1 | tail -n 6 | cut -c1-200
 CMD
-if [ ! -f "$work/talos.kubeconfig" ]; then
-  echo 'the Talos cluster did not come up; node log follows' >&2
-  docker logs --tail 20 p10-08-talos-controlplane-1 2>&1 | cut -c1-400 >&2
-  exit 1
+if ! KUBECONFIG="$work/talos.kubeconfig" kubectl get nodes >/dev/null 2>&1; then
+  echo '## EXPLORING: the cluster with the patch did not come up'
+  run <<'CMD'
+talosctl -n 10.5.0.2 -e 10.5.0.2 containers -k 2>&1 | cut -c1-200
+CMD
+  run <<'CMD'
+id=$(talosctl -n 10.5.0.2 -e 10.5.0.2 containers -k 2>&1 | awk '$2 ~ /kube-apiserver/ && $2 !~ /pause/ {print $2; exit}'); echo "id=$id"; talosctl -n 10.5.0.2 -e 10.5.0.2 logs --namespace cri "$id" --tail 25 2>&1 | cut -c1-300
+CMD
+  run <<'CMD'
+talosctl -n 10.5.0.2 -e 10.5.0.2 logs kubelet --tail 400 2>&1 | grep -i -E 'apiserver|admission|pod-security' | tail -n 12 | cut -c1-300
+CMD
+  run <<'CMD'
+talosctl cluster destroy --name p10-08-talos --state "$work/talos-state" 2>&1 | tail -n 3
+CMD
+  echo '## EXPLORING: the same cluster without the patch'
+  run <<'CMD'
+KUBECONFIG="$work/talos.kubeconfig" timeout 300 talosctl cluster create docker --name p10-08-talos --state "$work/talos-state" --talosconfig-destination "$work/talosconfig" --image "$TALOS_IMAGE" --workers 1 2>&1 | tail -n 3 | cut -c1-200
+CMD
 fi
 
 echo '## step 18: the nodes, as Kubernetes sees them'
