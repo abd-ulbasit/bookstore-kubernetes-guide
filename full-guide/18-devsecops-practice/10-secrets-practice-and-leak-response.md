@@ -129,7 +129,7 @@ sections that follow. The last column says where the topic goes deeper.
 | Build secret in an image layer | `RUN --mount=type=secret`, never a build argument or an `ENV` | Steps 22-25 | [00.02](../00-foundations/02-containers-and-images.md), [Docker build secrets](https://docs.docker.com/build/building/secrets/) |
 | Value in `describe` or logs | Reference Secrets with `secretKeyRef`, and scan kubectl output | Steps 40-43 | [05.04](../05-security/04-secrets-and-cluster-hardening.md) |
 | Rotated Secret not read | Volume updates arrive eventually, env vars need a restart, and Reloader rolls Deployments | Steps 37-38, 47-48 | [15.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md) |
-| CI masking not guaranteed | Treat log redaction as best effort, and keep values out of output at the source | Not shown in the lab | 18.08 <!-- link-later: 18.08 --> |
+| CI masking not guaranteed | Treat log redaction as best effort, and keep values out of output at the source | Not shown in the lab | [18.08](08-the-pipeline-as-a-target.md) |
 
 The rest of the chapter takes these rows in order. Each section shows its
 control working, or the failure the control prevents. A step that shows a
@@ -2583,7 +2583,7 @@ finding in its own right.
 | Database credential | A Vault-issued Secret ([15.05](../15-day-to-day-production-ops/05-production-secrets-vault-eso.md)). In the lab, `db-credentials` | A file mount, so the app re-reads it (15.05). The lab's `safe` pod uses an environment variable | Dynamic credentials change on every refresh (15.05) | `safe` in the lab | decide |
 | Signing key | The identity provider holds the private key, and services verify with the public JWKS ([13.04](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md)) | Not in the lab | decide | decide | decide |
 | TLS certificate | decide | decide | decide | decide | decide |
-| CI credential | decide. Chapter 18.08 <!-- link-later: 18.08 --> covers the pipeline side | decide | decide | decide | decide |
+| CI credential | decide. Chapter [18.08](08-the-pipeline-as-a-target.md) covers the pipeline side | decide | decide | decide | decide |
 | ServiceAccount token | A legacy token is a Secret. In the lab, `deploy-bot-token-2`. A TokenRequest token is projected and short-lived ([05.01](../05-security/01-authn-authz-rbac.md)) | A TokenRequest token is mounted by the kubelet. No Pod reads `deploy-bot-token-2` | A legacy token lasts until its Secret is deleted (Part 7). A TokenRequest token expires | No Pod in the lab | decide |
 | Image pull secret | decide | decide | decide | decide | decide |
 | A secret that Reloader watches | A Secret. In the lab, `rotate-demo` | An environment variable | A new value, then Reloader or a restart (Part 9) | `plain`, `reloaded` | decide |
@@ -2594,7 +2594,8 @@ v1.22 the recommended approach is the short-lived, rotating TokenRequest
 token, according to the [Secret documentation][k8s-sa-token-secrets]. Part
 10's query showed `deploy-bot-token-2` with no reader, and a legacy token
 nobody reads is still a credential that works. The CI credential row points at
-chapter 18.08 <!-- link-later: 18.08 -->, which covers the pipeline side.
+chapter [18.08](08-the-pipeline-as-a-target.md), which covers the pipeline
+side.
 
 For the delivery patterns that put a secret into a cluster without keeping
 it in Git, such as SOPS, Sealed Secrets, the CSI driver, Vault Transit and
@@ -2622,7 +2623,7 @@ says why.
   secrets in workflow logs, but the redaction "is not guaranteed". See the
   [secure use reference][the-secure-use-reference]. The pipeline side,
   including `pull_request_target`, is in chapter
-  18.08 <!-- link-later: 18.08 -->.
+  [18.08](08-the-pipeline-as-a-target.md).
 - **Traces and LLM prompts.** Not run. The lab did not run a collector or a
   model. Chapter [13.09][13-09] has the collector's redaction. This chapter
   read it and did not rerun it. The upstream citation for prompts is [OWASP
