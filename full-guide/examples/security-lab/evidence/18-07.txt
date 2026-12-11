@@ -541,5 +541,6 @@ namespace "p18-07-api" deleted
 
 # Verified again on 2026-12-12: examples/security-lab/labs/18-07.sh at
 # commit dd64d5f ran end to end on the lab host (a 4-core laptop) with the
-# local harness; every step gave the same result as the recording above,
-# which is unchanged. Exit code 0.
+# local harness; every step gave the same findings as the recording above,
+# which is unchanged. Only pod names and ages, token timestamps and ZAP
+# request counts differed. Exit code 0.
