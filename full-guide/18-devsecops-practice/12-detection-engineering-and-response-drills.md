@@ -8,7 +8,13 @@
 
 **Estimated time:** ~40 min read · ~15 min hands-on (the lab is scripted and
 took about 7 minutes on a runner)
-**Lab tier:** A, a kind cluster. Run it only against a cluster you own.
+**Lab tier:** A, a kind cluster. Run it only against a cluster you own. The
+lab needs a Linux host or runner with a kernel that has BTF, because Falco and
+Tetragon load eBPF programs and a kind node shares the host's kernel. A Mac or
+Docker Desktop VM is not the tested setup, and the lab ran on a runner. The
+script refuses to start if a `p18-12-*` namespace or the cluster-wide Tetragon
+CRD `tracingpolicies.cilium.io` is already there, because its cleanup deletes
+both.
 **Prerequisites:**
 [Part 05 ch.08][p-05-08]: audit logs, Falco and the incident runbook this
 chapter drills · [Part 15 ch.10][p-15-10]: paging and on-call ·
@@ -33,8 +39,9 @@ exception registry the two agent namespaces use ·
   defeats isolation, and what an isolation on a false positive costs
 - say what Tetragon's Sigkill does that Falco cannot, and what it does not
   guarantee
-- run a timed drill and report MTTD and MTTR from one measured sample, with
-  the evidence hashed before the Pod is deleted
+- run a timed drill and report MTTD, the time to containment and the time to
+  a responder-verified quarantine from one measured sample, with the evidence
+  hashed before the Pod is deleted
 
 <!-- tags: security, devsecops, detection-engineering, falco, falco-talon, tetragon, stratus-red-team, mitre-attack, incident-response, game-day -->
 
@@ -94,9 +101,12 @@ leaves a record, and each one can fail without the others noticing:
   Talon as well.
 - **Action.** Something that changes the cluster or the process. Falco Talon
   acts in the cluster, after the alert. Tetragon acts in the kernel.
-- **Measurement.** Two numbers from the drill's own timestamps. MTTD is the
-  time from attack start to alert. MTTR is the time from alert to contained.
-  Write them down from the run, not from memory.
+- **Measurement.** Numbers from the drill's own timestamps. MTTD is the time
+  from attack start to alert. MTTR is the time from alert to contained, and
+  you must say what counts as contained: the first control that cut the
+  attacker off, or the moment a responder confirmed it. The lab's drill has
+  both, 0.22 s apart from 20.49 s (see Part 8). Write them down from the run,
+  not from memory.
 
 The three tools differ in when they act, and that difference matters more than
 any other in this chapter:
@@ -139,7 +149,7 @@ replayed" was written and compiled, and the run never fired it.
 | [T1611 Escape to Host](https://attack.mitre.org/techniques/T1611/) | A container that reaches the node's own processes, files or namespaces | Pod Security `restricted` refuses the fields that allow it. The same audit rule carries the tag (not replayed) | [Part 05 ch.02](../05-security/02-pod-security.md) |
 | [T1552.001 Credentials In Files](https://attack.mitre.org/techniques/T1552/001/) | A credential read from a file inside a Pod | A Falco rule on a decoy file, and a Tetragon policy that kills the reader | [Part 05 ch.08][p-05-08] |
 | [T1552.007 Container API](https://attack.mitre.org/techniques/T1552/007/) | A ServiceAccount token or a Secret read through the API | A Falco rule on the token file, run. Two audit rules on Secret reads (not replayed). RBAC limiting who may read | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
-| [T1496.001 Compute Hijacking](https://attack.mitre.org/techniques/T1496/001/) | A process that uses a node's CPU for work the owner did not start | Falco rules on the process name and on the pool connection, and a Talon rule that cuts egress. A memory limit on the Pod is the second line | [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md) |
+| [T1496.001 Compute Hijacking](https://attack.mitre.org/techniques/T1496/001/) | A process that uses a node's CPU for work the owner did not start | Falco rules on the process name and on the pool connection, and a Talon rule that cuts egress. A CPU limit or quota ([Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md)) caps what a miner can take. The baseline's memory limit does not, and the baseline sets no CPU limit | [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md) |
 | [T1098.006 Additional Container Cluster Roles](https://attack.mitre.org/techniques/T1098/006/) | A binding or role added to widen what a ServiceAccount can do | An audit rule on cluster-admin and wildcard grants (not replayed) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | [T1059.004 Unix Shell](https://attack.mitre.org/techniques/T1059/004/) | A shell started inside a container | A Falco rule on the shell spawn, and a Talon rule that isolates the Pod | [Part 14 ch.13][p-14-13] |
 
@@ -308,9 +318,7 @@ technique ID. The
 the pattern in `falco_rules.yaml`, for example `mitre_credential_access,
 T1555`. The lab follows it and adds `p18-12`, so a search finds its own rules.
 The audit rules set `source: k8s_audit`, which selects the k8saudit plugin's
-events. The syscall rules leave `source` out. Neither file uses `evt.dir`. The
-lab's earlier `falco -V` run reported it as deprecated: "due to the drop of
-enter events, 'evt.dir = <' always evaluates to true".
+events. The syscall rules leave `source` out. Neither file uses `evt.dir`.
 
 ### The audit rules
 
@@ -566,8 +574,8 @@ Syscall rules (step 15):
   shell.
 - [T1552.007](https://attack.mitre.org/techniques/T1552/007/) Container API,
   Credential Access. The token rule sees the token file opened inside the Pod.
-  The tag is a judgment. Its allowlist, `p1812_token_readers`, is the negative
-  test.
+  The tag is a judgment. Its allowlist, `p1812_token_readers`, is an exception
+  mechanism and not a negative test, because no program on it runs in the lab.
 - [T1552.001](https://attack.mitre.org/techniques/T1552/001/) Credentials In
   Files, Credential Access. The canary rule.
 - [T1496.001](https://attack.mitre.org/techniques/T1496/001/) Compute
@@ -590,8 +598,9 @@ Coverage is more than a tag. Before a rule counts as covered it needs four
 things: an owner who answers for its false positives, a technique tag, a route
 that gets the alert to someone, and a negative test. The lab's rules carry the
 tag. The route is set outside the rule: step 18 of the transcript sends Falco
-alerts through Falcosidekick to a pager stand-in and to Talon. The owner and
-the negative test live in your review record.
+alerts through Falcosidekick to a pager stand-in and to Talon. The owner
+lives in your review record. The negative test is a gap: the lab ran none for
+the syscall rules, so write one before you count a rule as covered.
 
 Lists follow the same rule. `p1812_secret_readers` belongs to the workload's
 team, and a change to it is a reviewed pull request, as is a change to a rule.
@@ -846,7 +855,11 @@ ServiceAccount is dedicated and mounts a token on purpose, because Part 4
 reads that token. A default-deny ingress NetworkPolicy sits in the namespace.
 The other lab Pods (`victim`, `legit`, the pager and the pool) have the same
 shape. They are in `labs/18-12.sh`. The image is BusyBox 1.36 pinned by
-digest.
+digest. The excerpt below is the app namespace and the `web` Pod only.
+The script's `lab.yaml` holds 28 objects, among them `victim`, `legit`, the
+pager, the pool, their Services and the NetworkPolicies of the response
+namespace. Run the script, and do not hand-apply the excerpt, because the
+later parts need the objects it leaves out.
 
 ```yaml
 apiVersion: v1
@@ -934,15 +947,25 @@ the top of [Writing a detection](#lists-macros-priority-and-tags). Here are
 its six rules. Each has the five required fields ([rule fields][falco-fields])
 and a tag that names the ATT&CK technique. Read them for three choices:
 
-- Every rule but the hunt rule is scoped by `p1812_in_app`, so a process in
-  `kube-system` or on the node never matches. The scope is a list of
+- Every rule is scoped by `p1812_in_app`, the hunt rule included, so a
+  process in `kube-system` or on the node never matches. The scope is a list of
   namespaces, and a new application namespace has to be added to it.
 - The canary rule has no allowlist, because nothing legitimate reads a decoy.
   The token rule has one, `p1812_token_readers`, which names a program that
-  never runs in the lab. That list is the rule's negative test.
+  never runs in the lab. That list is an exception mechanism, not a test:
+  nothing in the lab exercises it. No negative test ran for any syscall rule.
+  One would be a read of the token by a program on the allowlist, which must
+  stay silent.
 - The cryptominer rule matches a process name or a command line. A renamed
-  binary with no pool URL passes it. The pool-connection rule is the second
-  chance, on the port.
+  binary with no pool URL passes it. The pool-connection rule is a second
+  line, on the port, and it has a gap: its `p1812_outbound` macro tests
+  `evt.rawres>=0` only. Falco's default [`outbound` macro][macros] also accepts
+  `evt.res = EINPROGRESS`, which a non-blocking connect returns, and it skips
+  loopback and 0.0.0.0. Many real clients, and probably most miners, connect
+  with non-blocking sockets, so this rule can miss them. It fired in the lab
+  because BusyBox `nc` connects with a blocking socket. The lab did not test a
+  non-blocking connect. To close the gap, add `or evt.res=EINPROGRESS` to the
+  macro and replay the action.
 
 <!-- gate: output -->
 ```
@@ -1125,8 +1148,8 @@ config:
 
 `Cut egress` is a `kubernetes:networkpolicy` action. It replaces the Pod's
 egress with one NetworkPolicy that allows loopback. Its `allow_cidr` defaults
-to `0.0.0.0/0`, which allows all egress, so a rule with no parameters cuts
-nothing. The upstream sample writes `allow:` where the code reads
+to `0.0.0.0/0`, which allows all IPv4 egress, so a rule with no parameters
+cuts nothing for IPv4. The upstream sample writes `allow:` where the code reads
 `allow_cidr`, so copying the sample sets nothing ([actionner
 code][talon-code]). The policy is named after the Pod's owner and selects by
 the owner's labels, and an owner with several replicas is isolated as a whole.
@@ -1218,10 +1241,23 @@ customRules:
 Helm prints PodSecurity warnings for the Falco pods. They name an Unconfined
 AppArmor annotation, the capabilities BPF, PERFMON, SYS_PTRACE and
 SYS_RESOURCE, and hostPath volumes for the container engine sockets and
-`/proc`. The Pod Security Standards forbid hostPath volumes and added
-capabilities at the baseline level ([Pod Security Standards][pss]), so the
-namespace is `privileged`. The lab did not try a lower level, and it keeps the
-namespace's audit and warn labels at `restricted`.
+`/proc`. The Pod Security Standards forbid hostPath volumes at the baseline level, and
+they allow only a short list of added capabilities, which does not include
+BPF, PERFMON, SYS_PTRACE or SYS_RESOURCE ([Pod Security Standards][pss]), so
+the namespace is `privileged`. The lab did not try a lower level, and it keeps
+the namespace's audit and warn labels at `restricted`.
+
+Those warnings also name two components that need none of that privilege and
+still run without the baseline. The Falcosidekick Pod sets no
+`allowPrivilegeEscalation: false`, no dropped capabilities, no `runAsNonRoot`
+and no seccomp profile. The `falcoctl-artifact-install` init container sets no
+`allowPrivilegeEscalation: false` and drops no capabilities. The Falco chart
+has values for both (Falcosidekick's `podSecurityContext` and
+`securityContext`, and the `falcoctl` container's `securityContext`), and the
+lab did not set them. **The lab runs these two unhardened inside a privileged
+namespace, so "only the agent needs privilege" is not what the run shows.**
+In your cluster, set those values and re-run before you rely on the
+namespace's boundary.
 
 ```bash
 helm install falco "<tmp>/p1812.m1hpX8/charts/falco-9.2.2.tgz" --namespace p18-12-falco -f "<tmp>/p1812.m1hpX8/falco-values.yaml" 2>&1 | head -12
@@ -1283,10 +1319,21 @@ I1211 00:27:32.153404   26532 warnings.go:107] "Warning: would violate PodSecuri
 tetragon ready on 1 of 1 nodes (after 25 seconds)
 ```
 
+The second warning is not for the agent. The `tetragon-operator` sets no
+seccomp profile, and the operator needs no privilege. The chart's
+`tetragonOperator.podSecurityContext` and
+`tetragonOperator.containerSecurityContext` values set one ([Tetragon
+values][tetragon-values]), and the lab did not use them, so the operator runs
+unhardened too. The lab's values file pins images and sets nothing else, so
+"changes nothing else" means no hardening was added anywhere.
+
 The namespace is `privileged` for those reasons. The chart's values say
 `hostNetwork` is required for process visibility. The Pod Security Standards
-forbid host namespaces and hostPath volumes below `privileged` ([Pod Security
-Standards][pss]). The lab keeps the chart defaults and did not test a lower
+forbid host namespaces and hostPath volumes below `privileged`, and they
+forbid a privileged init container and the capabilities BPF, PERFMON,
+SYS_PTRACE, SYS_RESOURCE, SYS_ADMIN and SYSLOG ([Pod Security
+Standards][pss]). DAC_OVERRIDE, which the agent also adds, is on the baseline's
+allowed list, so it is not one of the reasons. The lab keeps the chart defaults and did not test a lower
 level. The agent's power is the reason it gets its own namespace and a
 registry entry, and why no workload shares it.
 
@@ -1561,7 +1608,9 @@ check ok: P1812 Cryptominer process started detects its atomic action
 ```
 
 A matrix lists what was tested, not what is safe. A DETECTED row says that one
-action fired one rule in one run. It says nothing about the variants of that
+action fired one rule in one run. The mining pool row, for one, used a
+blocking connect, so it says nothing about the non-blocking connects that the
+macro caveat in Part 3 describes. It says nothing about the variants of that
 technique the lab did not run. A row that reads MISSED because nothing ran is
 a work item, and it is not a verdict on the rule.
 
@@ -1893,7 +1942,7 @@ networkpolicy.networking.k8s.io "web" deleted from p18-12-app namespace
 
 **Why `allow_cidr` matters.** The one setting that decides what stays
 reachable is `allow_cidr` on the `kubernetes:networkpolicy` action. Its
-default is `0.0.0.0/0`, which allows all egress. A rule that leaves
+default is `0.0.0.0/0`, which allows all IPv4 egress. A rule that leaves
 `allow_cidr` unset therefore cuts nothing. The lab's policy allows only
 `127.0.0.1/32`, so the cut is total, except that traffic to and from the node
 where a Pod runs is always allowed under NetworkPolicy ([Kubernetes
@@ -2053,6 +2102,13 @@ Read the table row by row:
   because Falco's `priority` floor is `notice`, so the chart's Falco does not
   load it. That is the drop, and it happens before any alert exists.
 
+To tie the routes to the severity matrix in [15.10][p-15-10], treat this as a
+starting map, not something the lab ran. A page opens triage, and a Critical
+runtime alert in an application namespace starts at P1 (tenant isolation
+suspected), which the on-call raises or lowers. The log route fits P3, with no
+page, until a hunt joins it to other events. A dropped rule has no severity,
+because it raises no alert.
+
 The rule the table applies is short: **page what a person must act on now, log
 what a hunt needs, drop the rest.** A route that follows priority is only as
 good as the priority labels.
@@ -2190,7 +2246,13 @@ kubectl label pod web -n p18-12-app quarantine=true
 pod/web labeled
 ```
 
-The check that follows confirms the quarantine:
+The check that follows reports the Pod cannot reach the pool. It does not
+confirm the quarantine. Talon's egress policy for `web` was already in place,
+and it allows egress to loopback only, so the lookup of the pool's service
+name fails on DNS before the quarantine matters. The check would pass with no
+quarantine applied. It shows that `web` was cut off, not which policy cut it.
+A check that isolates the quarantine would delete Talon's policy first, or
+test ingress.
 
 <!-- gate: output -->
 ```
@@ -2258,7 +2320,7 @@ The `e3b0c44298fc1c14...` prefix is the SHA-256 of an empty file, so
 expected, because the Pod only runs `sleep`. An empty `debug.txt` is a failure
 of the capture: **this run did not capture the process list or the open
 connections from the debug container.** The transcript gives no reason. The
-timeline below puts the quarantine check at 20.75 s and the evidence hash at
+timeline below puts the responder's check at 20.75 s and the evidence hash at
 21.20 s, and 0.45 s is too short for an ephemeral container to start, which
 fits a debug step that produced nothing. That is an inference. The hashes
 verify an empty file as faithfully as a full one, so a hash proves that
@@ -2368,14 +2430,23 @@ one sample from a scripted responder; a person adds time to read the page and de
 ```
 
 Read the three figures with their labels. MTTD is the time from the attack to
-the Critical alert, 0.26 s. MTTR is the time from the alert to containment,
-20.49 s, labelled "this drill" in the transcript. The last figure, 54.56 s,
-runs from the alert to the replacement Pod serving the pool again. The Falco
-alert, the page and the Talon cut all came within 0.5 s of the attack.
+the Critical alert, 0.26 s. The transcript labels 20.49 s "MTTR (alert to
+contained)", but it is the time from the alert to the responder's own check
+that the Pod cannot reach the pool. Call it alert to responder-verified
+containment. By the chapter's own definition of MTTR, alert to contained, the
+drill contained the Pod sooner: Talon cut the egress at 0.48 s, 0.22 s after
+the alert (0.48 minus 0.26). That is the automated containment time. The
+20.49 s covers the scripted responder's steps, and as the note after the
+quarantine says, its check could not tell the quarantine from Talon's policy.
+The last figure, 54.56 s, runs from the alert to the replacement Pod serving
+the pool again. The Falco alert, the page and the Talon cut all came within
+0.5 s of the attack.
 
 These numbers come from one sample, from a scripted responder. A person adds
 time to read the page and decide what to do, so for a human responder the
-20.49 s figure is a lower bound, not an estimate. The Falco, pager and Talon
+20.49 s figure is a lower bound, not an estimate. The 0.22 s of automated
+containment holds only while Talon's rule is right, and a false positive turns
+it into an outage. The Falco, pager and Talon
 times do not depend on the responder. One sample has no spread, and a drill
 like this one needs repeating, with people in the loop, before the figures
 mean anything about a team. The transcript's last check is that the drill
@@ -2498,6 +2569,24 @@ upstream source and the reason it did not run.
   Sources: the [Secret
   docs](https://kubernetes.io/docs/concepts/configuration/secret/) and the
   Stratus [create-admin-clusterrole page][stratus-cac].
+- **Baseline values for Falcosidekick, the falcoctl init container and the
+  Tetragon operator.** The three need no privilege, and their charts expose
+  security values for them. The lab did not set them and did not re-run with
+  them, so those components ran without `allowPrivilegeEscalation: false`, a
+  dropped capability set, `runAsNonRoot` or (for the operator) a seccomp
+  profile, inside two privileged namespaces. The Tetragon operator values are
+  `tetragonOperator.podSecurityContext` and
+  `tetragonOperator.containerSecurityContext` ([Tetragon
+  values][tetragon-values]). Treat this as an exception in the registry, not
+  as a pass.
+- **A non-blocking connect against the mining pool rule, and a test for the
+  syscall rules' allowlist.** The pool rule's macro omits `EINPROGRESS`, and
+  no negative test ran for any syscall rule. Part 3 gives the details.
+- **A quarantine test that stands alone.** The Part 8 check cannot tell the
+  quarantine from Talon's egress cut. A run that deletes Talon's policy
+  first, or tests ingress, was not made.
+- **The `kubectl debug` capture.** The command in the Quick Reference wrote an
+  empty file, and no later run produced output.
 - **Cordoning the node and checkpointing the container during response.** The
   game day skips the cordon, because the cluster has one node. Container
   checkpointing needs the `ContainerCheckpoint` feature gate, which is Beta
@@ -2585,11 +2674,12 @@ not resolve its service name until the policy was deleted (Part 6).
 > chart's defaults grant delete on namespaces, secrets, roles, clusterroles
 > and configmaps. The lab sets those to `null` in its values. Keep the rights
 > the networkpolicy actionner needs, in the namespaces where its rules apply.
-> Leader election uses leases, and the chart cannot turn it off, so leases
-> stay in the grant.
+> The chart's default install uses leases for leader election, so leases stay
+> in the grant. The lab's post-renderer sets `leader_election` to `false`, so
+> in the lab's own install the lease rights are unused and could be dropped.
 
 > **In production:** Treat `allow_cidr` and DNS as one decision. The default
-> `allow_cidr` is `0.0.0.0/0`, which allows all egress, so a rule with no
+> `allow_cidr` is `0.0.0.0/0`, which allows all IPv4 egress, so a rule with no
 > parameters isolates nothing. A narrow list that leaves out the cluster DNS
 > service breaks name lookups inside the Pod, and the lab showed exactly that:
 > after the cut, the Pod could not resolve its service name. Decide whether
@@ -2616,7 +2706,9 @@ not resolve its service name until the policy was deleted (Part 6).
 > adds SYS_ADMIN, SYS_PTRACE, SYS_RESOURCE, DAC_OVERRIDE and SYSLOG, and sets
 > the AppArmor profile to Unconfined. Falco asks for BPF, PERFMON, SYS_PTRACE
 > and SYS_RESOURCE and mounts host paths. The Pod Security Standards forbid
-> those below `privileged`. Label each namespace at the lowest level that
+> those below `privileged`: hostPath, host networking, and capabilities
+> outside the baseline's allowed list, such as BPF, PERFMON, SYS_PTRACE,
+> SYS_RESOURCE, SYS_ADMIN and SYSLOG. Label each namespace at the lowest level that
 > works, and put the exception in the one registry with its reason and an
 > expiry within 12 months. The lab's two entries expire on 2027-06-30. The
 > chart's default Tetragon export deny list also drops `kube-system` events,
@@ -2638,9 +2730,10 @@ not resolve its service name until the policy was deleted (Part 6).
 
 > **In production:** Hash evidence at capture time, and check that each file
 > holds something. The lab's hash list verified an empty `debug.txt` without
-> complaint. Measure MTTD and MTTR from drills, not from guesses. The lab's
-> timeline gives an MTTD of 0.26 s and an MTTR of 20.49 s for one drill, from
-> a scripted responder. Use the figures to show the pipeline works. They are
+> complaint. Measure MTTD and MTTR from drills, not from guesses, and say what
+> counts as contained. The lab's timeline gives an MTTD of 0.26 s, automated
+> containment 0.22 s after the alert, and 20.49 s from the alert to the
+> responder's verified containment, for one drill, from a scripted responder. Use the figures to show the pipeline works. They are
 > not a service target.
 
 ## Quick Reference
@@ -2672,10 +2765,14 @@ kubectl get networkpolicy -n p18-12-app --no-headers | awk '{print $1}'
 ```
 
 Debug a Pod with the `restricted` profile, sharing a container's process
-namespace. The lab's Pod is `web`, and the container is `app`:
+namespace. The lab's Pod is `web`, and the container is `app`. **This exact
+command wrote an empty file in the lab run, and the cause is unknown, so
+treat it as unproven.** It was not re-run. Run it, then confirm the output
+file is not empty with `test -s` before you trust it, and try `-t` if it is
+empty:
 
 ```bash
-timeout 120 kubectl debug web -n p18-12-app -i -q --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1
+timeout 120 kubectl debug web -n p18-12-app -i -q --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1; test -s "<tmp>/p1812.m1hpX8/evidence/debug.txt" || echo "debug.txt is empty: the capture failed"
 ```
 
 Hash an evidence folder, and check that no file is empty before you trust the
@@ -2744,7 +2841,7 @@ nothing?**
 <summary>Answer</summary>
 
 The default `allow_cidr` is `0.0.0.0/0`. That range covers every IPv4 address,
-so the egress policy allows all outbound traffic. The Pod keeps its egress and
+so the egress policy allows all outbound IPv4 traffic. The Pod keeps its egress and
 the cut does nothing. This is a security gap as much as a bug: the control
 looks active in the log while the Pod stays open. Give `allow_cidr` a narrow
 list, decide whether the resolver stays reachable, and test in dry run.

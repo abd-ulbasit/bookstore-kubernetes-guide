@@ -444,7 +444,9 @@ exceptions:
       lab under the lab's prefix. The Falco DaemonSet mounts host paths, which
       restricted and baseline both forbid, so only privileged admits it. The
       chart runs the modern eBPF probe with the least-privileged setting.
-      Audit and warn stay at restricted. The script deletes the namespace at
+      Falcosidekick and the falcoctl init container need no privilege and
+      run in the lab without the baseline's security values, which the chart
+      exposes. Audit and warn stay at restricted. The script deletes the namespace at
       the end.
     upstream: https://falco.org/docs/concepts/event-sources/kernel/
     chapter: 18-devsecops-practice/12-detection-engineering-and-response-drills.md
@@ -455,10 +457,12 @@ exceptions:
     reason: >-
       The Tetragon agent runs on the host network and mounts host paths so
       that it can see every process on the node, and baseline forbids both.
-      The chart drops privileged and adds the capabilities the agent needs,
-      but the host network and the host mounts still need the privileged
-      level. The operator shares the namespace. Audit and warn stay at
-      restricted. The 18.12 lab script deletes the namespace at the end.
+      The agent container is unprivileged and adds capabilities, but the
+      chart's mount-bpf-fs init container is privileged, and the host network,
+      the host mounts and the added capabilities (SYS_ADMIN, SYS_PTRACE,
+      SYS_RESOURCE, SYSLOG) also need the privileged level. The operator
+      shares the namespace and runs without a seccomp profile, which the
+      chart's values could set. Audit and warn stay at restricted. The 18.12 lab script deletes the namespace at the end.
     upstream: https://tetragon.io/docs/getting-started/install-k8s/
     chapter: 18-devsecops-practice/12-detection-engineering-and-response-drills.md
     expires: 2027-06-30
