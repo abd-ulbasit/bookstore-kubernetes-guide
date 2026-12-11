@@ -114,7 +114,7 @@ deeper.
 | Stolen intermediate key | Root stays offline. Both intermediates have pathlength 0, and the workload intermediate has name constraints, so a verifier accepts its signatures only for the permitted names | [05.01](../05-security/01-authn-authz-rbac.md) |
 | Mis-issued name | The verifier enforces the constraints the signer does not. cert-manager issued the outsider, and openssl refused it | [11.04](04-service-mesh.md) |
 | Leaked leaf key | One-hour leaves, renewed by cert-manager, so a copied key is useful for a short window | [11.04](04-service-mesh.md) |
-| Expiry outage | `renewBefore` renews early, and metrics alert before a Certificate lapses | [18](../18-devsecops-practice/README.md) |
+| Expiry outage | `renewBefore` renews early, and the metrics let an alert see a Certificate near its end | [18](../18-devsecops-practice/README.md) |
 | Poisoned trust store | Bundles reach only labelled namespaces. A new root is added before the old one is removed | [11.04](04-service-mesh.md) |
 | Stolen bearer JWT | A JWT-SVID has a short life and an audience. A service rejects a token meant for another audience | [11.04](04-service-mesh.md) |
 | Identity issued to anything on the node | The PodCertificateRequest signer may sign for one signer name. It denies a request from an intruder | [05.01](../05-security/01-authn-authz-rbac.md) |
@@ -240,6 +240,11 @@ one. Steps that show a failure on purpose say so in their first line.
   `security/namespace-exceptions.yaml`, expiring 2027-06-30. `istio-system` is
   `privileged` under its existing entry. The SPIRE server runs `restricted` in
   `p11-12-spire-server`.
+- **No NetworkPolicy.** The `p11-12-*` namespaces carry no default-deny
+  NetworkPolicy, and the lab wrote no allow rules for the ACME solver, SPIRE
+  or istio-csr paths. The baseline in [02.06](../02-networking/06-network-policies.md)
+  asks for one in production. This lab teaches identity and issuance and does
+  not test network isolation.
 - **Quiet checks.** The script also runs checks that write to the job summary
   and not to the transcript. It exits 1 if any fails, and the job exited 0.
   This chapter quotes none of them and claims only that.
@@ -247,8 +252,8 @@ one. Steps that show a failure on purpose say so in their first line.
   webhooks it installed, and the `istio-system` namespace it created.
   Deletions are requested, not awaited.
 
-**What did not work the first time.** Four runs were needed, and each failure
-changed the script.
+**What did not work the first time.** Three runs failed and the fourth
+passed. The failures led to five changes to the script.
 
 1. The PodCertificateRequest signer first issued nothing. The API server
    rejected the status with `status.beginRefreshAt: Invalid value: ... must be
@@ -490,7 +495,8 @@ error outsider.crt: verification failed
 
 **Step 3: revocation needs a CRL that every verifier fetches. Expiry needs
 nothing.** The lab revokes the catalog leaf as `keyCompromise` and issues a
-CRL that lasts one day.
+CRL that lasts one day. This is a deliberate action: the last two verifies
+fail on purpose, one for the revoked leaf and one for an expired leaf.
 
 ```bash
 openssl ca -config int-ca.cnf -revoke catalog.crt -crl_reason keyCompromise 2>&1 | tail -1
@@ -692,8 +698,10 @@ Digest: sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
 digest matches the pinned value
 ```
 
-The chart values pin every cert-manager image by digest and keep CRDs with the
-release:
+The chart values pin every cert-manager image by digest. `crds.enabled`
+installs the CRDs with the release, and `crds.keep: false` lets `helm
+uninstall` remove them, which suits a lab that cleans up. In production leave
+`keep: true`, because removing the CRDs deletes every Certificate:
 
 ```yaml
 crds:
@@ -1015,6 +1023,9 @@ kubectl get certificaterequest -n "$NS_PKI" | awk 'NR == 1 || /broken/ {print $1
 NAME APPROVED DENIED READY ISSUER
 broken-1 True False p11-12-missing system:serviceaccount:p11-12-cert-manager:cert-manager
 ```
+
+READY is empty for this request, so the next two values are the issuer and the
+requester, shifted one column left.
 
 ```bash
 kubectl get certificaterequest -n "$NS_PKI" -o jsonpath='{range .items[?(@.spec.issuerRef.name=="p11-12-missing")]}{.status.conditions[?(@.type=="Ready")].message}{"\n"}{end}'
@@ -1941,10 +1952,12 @@ A ClusterTrustBundle carries the signer's root to workloads. Its name is the
 signer name with the slash turned into a colon, then a name of our choosing.
 The `trustBundle` field holds the lab root, the contents of `root.crt`. The
 script builds the file with `printf` and appends the root, indented four
-spaces, so the block below is a fragment of the result. Its `apiVersion` is
-`certificates.k8s.io/v1` and its `kind` is `ClusterTrustBundle`.
+spaces. The block below is the result, with a placeholder where the PEM text
+goes.
 
 ```yaml
+apiVersion: certificates.k8s.io/v1
+kind: ClusterTrustBundle
 metadata:
   name: lab.example.com:p11-12:root
 spec:
@@ -2090,6 +2103,9 @@ pod/intruder created
 
 **Step 3: the signer answered both; one request was issued and one denied**
 
+This is a deliberate action: the signer denies the intruder's request, and
+the intruder's Pod stays in `ContainerCreating`.
+
 The signer runs from the runner shell, not as a Pod. Every call it makes uses
 impersonation, with `--as=system:serviceaccount:p11-12-pki:pcr-signer`, so the
 API server applies the RBAC from step 1 to it and nothing else. The runner's
@@ -2107,6 +2123,17 @@ missing from the policy gets a Denied condition with the reason `NotInPolicy`.
 The kube-apiserver has already checked the signature on the request, and the
 signer relies on that ([signing
 requests](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)).
+The signer needs two small helpers from the script. `ts_after` prints the time
+a given number of seconds from now in a given `date` format, and `iso_of`
+turns an openssl date into ISO 8601:
+
+```bash
+ts_after() { local f="${2#+}"; date -u -d "@$(( $(date +%s) + $1 ))" +"$f" 2>/dev/null || date -u -r "$(( $(date +%s) + $1 ))" +"$f"; }
+iso_of() { # an openssl date such as "Dec 10 23:01:41 2026 GMT" to ISO 8601
+  date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -j -f "%b %e %T %Y %Z" "$1" +%Y-%m-%dT%H:%M:%SZ
+}
+```
+
 The signer is this:
 
 ```bash
@@ -2218,7 +2245,10 @@ The signer sets `beginRefreshAt` in the status, 11 minutes after issue
 a suggested time to begin refreshing. When it passes, the kubelet files a
 second request, and the signer answers it. The kube-apiserver rejects a status
 whose `beginRefreshAt` is less than 10 minutes after `notBefore`, which is why
-the signer asks for 11. The script waits for the new certificate for up to
+the signer asks for 11. It also requires `beginRefreshAt` to be at least 10
+minutes before `notAfter`, so a one-hour certificate leaves a refresh window of
+10 to 50 minutes (kubernetes v1.37.0,
+`pkg/apis/certificates/validation/validation.go`). The script waits for the new certificate for up to
 about 17 minutes. The list below shows both requests.
 
 ```bash
@@ -2231,7 +2261,9 @@ req-7mqxt   Issued  2026-12-10T23:54:11Z    2026-12-11T00:05:11Z
 req-8h7s5   Issued  2026-12-11T00:10:06Z    2026-12-11T00:21:06Z
 ```
 
-The first `beginRefreshAt` sits 11 minutes after the first `notBefore`. The
+The `sed` in that command matches nothing, because the request names are
+`req-` followed by five characters, so the names are shown as they are. The
+first `beginRefreshAt` sits 11 minutes after the first `notBefore`. The
 second request appeared about 5 minutes after that `beginRefreshAt`, so
 `beginRefreshAt` is a hint about the kubelet's schedule, not a contract. The
 second certificate arrived about 16 minutes after the first. The script's wait
@@ -2289,7 +2321,9 @@ domain and the cluster name that the node attestor uses, turns on the chart's
 recommended production settings, and pins every image by digest. It keeps the
 server's data on an `emptyDir`, which the chart marks as for testing only. It
 switches off the chart's default ClusterSPIFFEID and the OIDC discovery
-provider, so the only identity rule in the lab is the one step 4 writes:
+provider workload. The chart still creates two other ClusterSPIFFEID objects,
+`oidc-discovery-provider` and `test-keys`, that select no Pod this lab runs,
+which is why Part 8 counts three:
 
 ```yaml
 global:
@@ -3219,7 +3253,9 @@ identity on each side of the connection.
 ### Part 8: an inventory of the non-human identities
 
 Every ServiceAccount in this lab is a non-human identity. Each one can hold a
-token, a role binding, or both. The OWASP Non-Human Identities Top 10 names
+token, a role binding, or both. This part covers ServiceAccounts, their tokens
+and the objects that issue identity. It does not cover cloud roles or CI
+identities (see Cited, not run). The OWASP Non-Human Identities Top 10 names
 the risks this part checks: NHI1 Improper Offboarding, NHI5 Overprivileged NHI
 and NHI7 Long-Lived Secrets. The list is at
 https://owasp.github.io/www-project-non-human-identities-top-10/2025/top-10-2025
@@ -3357,8 +3393,9 @@ podcertificaterequests 3
 ```
 
 The lab then counts the two kinds of object that issue identity. There are
-three ClusterSPIFFEIDs. One is the lab's own `p11-12-payments`, and the other
-two came with the SPIRE chart, which the transcript does not name. There are
+three ClusterSPIFFEIDs. One is the lab's own `p11-12-payments`. The other two
+came with the SPIRE chart (`oidc-discovery-provider` and `test-keys`), and the
+transcript does not name them. They select no Pod this lab runs. There are
 three PodCertificateRequests: two for `payments`, the first and its refresh,
 and one for `intruder`. Counting these covers the issuing side as well as the
 ServiceAccounts.
@@ -3392,6 +3429,15 @@ its source, so you can check it yourself.
   endorse community webhooks. The lab used HTTP-01 against Pebble instead.
   Source: [cert-manager DNS-01][dns01] and [Let's Encrypt challenge
   types][chal].
+
+### Non-human identity outside the cluster
+
+- **Not run.** Cloud roles and CI identities (workload identity federation, CI
+  OIDC tokens) were not inventoried, because the lab runs on kind with no
+  cloud account. Part 8 covers in-cluster ServiceAccounts, tokens and issuing
+  objects only.
+  Source: [OWASP Non-Human Identities Top 10 2025][16] and the cloud identity
+  chapter [10.03][17].
 
 ### Private CAs and key storage
 
@@ -3663,8 +3709,10 @@ several things a production system needs, and the callouts below name them.
 > public CA package is a file that goes stale. Its chart v0.26.0 installs
 > trixie 20250419-deb13u1.1 by default, and charts v0.25.0 and earlier install
 > a package affected by an emergency distrust [[5]]. Read the age of the
-> package on a schedule. Part 3, step 5 shows how to find which package image
-> a Pod used, and the comment beside the pinned digest names its tag.
+> package on a schedule. Part 3, step 5 shows the package image a Pod used by
+> name only, because the chart pins it by digest and the Pod carries no tag.
+> The tag comes from the comment beside the pinned digest in the values, or
+> from listing the tags of the image on its registry and matching the digest.
 
 > **In production: run the trust path highly available.** cert-manager,
 > trust-manager, istio-csr and the SPIRE datastore each sit on the path of
@@ -3786,8 +3834,11 @@ istioctl ztunnel-config certificates "$ZT.istio-system" 2>&1 | grep -E 'CERTIFIC
 
 A Certificate is a request, not a workload, so the baseline from
 [01.01](../01-core-workloads/01-pods.md#baseline) applies to the Pod that
-mounts its Secret. The three manifests below are the lab's own, and each is
-complete as it stands.
+mounts its Secret. The three manifests below are the lab's own. The
+Certificate and the signer's ClusterRole with its binding are complete as they
+stand. The ClusterSPIFFEID is a fragment: it lacks its two type lines, which
+the comment above it gives, because its `{{ }}` template text cannot pass the
+guide's manifest checker.
 
 A Certificate with a one-hour life that renews 50 minutes before it ends:
 
