@@ -13,6 +13,22 @@
 # (tab stops every 4 columns, as the evidence gate reads a chapter's code
 # blocks). Nothing else is edited.
 #
+# Verification, 2026-12-12: the script changed after this recording (commit
+# 004fa53: a chart or release asset that fails its SHA-256 now stops the run
+# with exit 2, step 3 refuses a cluster that already has the CRDs or the
+# CSIDriver of these charts, and the cleanup deletes the cluster-scoped objects
+# only when step 3 found none). The script was run again on a GitHub Actions
+# runner (run 48892790374, kind v0.33.0, Kubernetes v1.37.0, exit 0) and every
+# check line matches this transcript. The new lines print only on a refusal or
+# a mismatch, so a clean cluster shows none of them. The runs differ only
+# where a run must differ: the age public key and the encrypted values, the
+# Sealed Secrets key names, Pod name suffixes, release times, the token times,
+# and the three rotation timings, which were 8, 45 and 86 seconds below and 4
+# (ESO Secret), 91 (ESO file in the Pod) and 66 seconds (CSI file) in the rerun.
+# The rerun also printed no "Waiting for daemon set" line for the CSI driver.
+# The chapter quotes the timings of this recording and says other runs may
+# differ. The recording below is kept.
+#
 ## part 0: tools and charts, each checked against its published SHA-256
 ## step 1: download the tools at pinned releases
 sha256 ok  e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b  sops
