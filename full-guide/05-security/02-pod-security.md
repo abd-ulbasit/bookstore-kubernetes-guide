@@ -142,20 +142,21 @@ Pod, as [01.01](../01-core-workloads/01-pods.md#debug-containers) does.
   ServiceAccount for a moment, and the API server refuses Pods in it until the
   controller creates one. The first run failed that way, so the script now
   waits for each namespace's ServiceAccount before it creates a Pod. Earlier
-  runs also timed out on rabbitmq. Its broker raised a memory alarm during boot
-  under the 512Mi limit the manifest first had, and port 5672 stayed closed past
-  the rollout wait. The manifest now sets a 1Gi limit and a startup probe, and
-  the final run reached Ready ([the Bookstore](#the-bookstore-under-restricted),
-  below). The user namespace Pod never started
-  ([User namespaces](#user-namespaces), below). The second recording took
-  three runs on the runner. The first failed its own check. It expected a
-  warning from `kubectl apply --dry-run=server` of files that were already
-  applied, and an unchanged object draws none, so step 12d now patches the Pod
-  template and the chapter says what that showed. The second run passed its
-  checks, but the registry gate flagged `p05-02-oldver`, which then carried
-  `privileged` for audit and warn. That namespace now carries `restricted` at
-  `v1.18` in all three modes, and `p05-02-legacy` has its `baseline` entry in
-  the registry. The third run is the one recorded.
+  runs also timed out on rabbitmq. Its broker raised a memory alarm during
+  boot under the 512Mi limit the manifest first had, and port 5672 stayed
+  closed past the rollout wait. The manifest now sets a 1Gi limit and a
+  startup probe, and the final run reached Ready ([the
+  Bookstore](#the-bookstore-under-restricted), below). The user namespace Pod
+  never started ([User namespaces](#user-namespaces), below). The second
+  recording took three runs on the runner. The first failed its own check. It
+  expected a warning from `kubectl apply --dry-run=server` of files that were
+  already applied, and `kubectl apply` sends no request for an unchanged
+  object, so admission never ran. Step 12d now patches the Pod template and
+  the chapter says what that showed. The second run passed its checks, but the
+  registry gate flagged `p05-02-oldver`, which then carried `privileged` for
+  audit and warn. That namespace now carries `restricted` at `v1.18` in all
+  three modes, and `p05-02-legacy` has its `baseline` entry in the registry.
+  The third run is the one recorded.
 - **Audit is labelled, not shown.** `p05-02-restricted` carries an `audit`
   label, but the lab captures no audit output. The API server's command line
   has no audit flag, so no audit policy is set on this cluster, and the
@@ -1392,14 +1393,17 @@ legacy-ok-fd785589b-l7f6z     Running
 legacy-web-dcbb9ffdd-t554l    Running
 ```
 
-The result is narrower than the labels suggest. Warn and audit judge an object
-when it is created or when its Pod template changes. Applying the files that
-are already applied changes nothing, so the dry run apply prints only
-`unchanged` lines and no warning. The annotation patch changes the Pod
-template, and that draws the `restricted` warning, for the Deployment and for
-the CronJob, though no Pod of the CronJob exists. In practice a routine image
-bump changes the template, so it brings the warning. The last command shows
-that no running Pod was touched.
+The result is narrower than the labels suggest. Applying files that are
+already applied prints only `unchanged` lines and no warning, but the reason
+is in kubectl, not in Pod Security. `kubectl apply` computes the difference
+between the file and the live object, and when it is empty it sends no request
+at all, so no admission check runs. The annotation patch is a real write that
+changes the Pod template. It reaches admission, and the workload's Pod
+template is judged on that write. That draws the `restricted` warning, for the
+Deployment and for the CronJob, though no Pod of the CronJob exists. The lab
+does not test an update that leaves the template alone, so it shows nothing
+about one. In practice a routine image bump changes the template, so it brings
+the warning. The last command shows that no running Pod was touched.
 
 Audit does the same judging but writes an annotation to the audit log
 instead of a warning to the client
@@ -1407,98 +1411,14 @@ instead of a warning to the client
 This cluster records no audit log, as the
 [lab header](#lab-header) says, so the transcript shows warn only.
 
-**3. Fix the workloads (12e).** Bring each workload to the baseline. The
-Deployments are `legacy-ok.yaml` under two more names, and the CronJob carries
-the same Pod spec one level deeper, under `jobTemplate.spec.template`, with
-`restartPolicy: OnFailure` beside it. `fixed.yaml` holds the three:
+**3. Fix the workloads (12e).** Bring each workload to the baseline.
+`fixed.yaml` holds three. The two Deployments, `legacy-web` and `legacy-api`,
+are `legacy-ok.yaml` above with the name, the `app` label and the selector
+changed, and they are not printed again. The CronJob carries the same Pod spec
+one level deeper, under `jobTemplate.spec.template`, with
+`restartPolicy: OnFailure` beside it:
 
 ```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: legacy-web
-  namespace: p05-02-legacy
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: legacy-web
-  template:
-    metadata:
-      labels:
-        app: legacy-web
-    spec:
-      serviceAccountName: legacy-sa
-      automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 1
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: app
-          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
-          command: ["sleep", "3600"]
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          resources:
-            requests: {cpu: 10m, memory: 8Mi}
-            limits: {memory: 16Mi}
-          volumeMounts:
-            - name: tmp
-              mountPath: /tmp
-      volumes:
-        - name: tmp
-          emptyDir: {}
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: legacy-api
-  namespace: p05-02-legacy
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: legacy-api
-  template:
-    metadata:
-      labels:
-        app: legacy-api
-    spec:
-      serviceAccountName: legacy-sa
-      automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 1
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: app
-          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
-          command: ["sleep", "3600"]
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          resources:
-            requests: {cpu: 10m, memory: 8Mi}
-            limits: {memory: 16Mi}
-          volumeMounts:
-            - name: tmp
-              mountPath: /tmp
-      volumes:
-        - name: tmp
-          emptyDir: {}
----
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -1870,11 +1790,13 @@ entry like any other exception, as the rules under
 
 **The username exemption (12m).** A username exemption applies to requests
 from that authenticated or impersonated user. The lab impersonates two users
-with `--as`. The impersonating user needs RBAC for that
+with `--as`. The caller needs the right to impersonate
 ([user impersonation](https://kubernetes.io/docs/reference/access-authn-authz/user-impersonation/)),
-which `--as-group=system:masters` supplies here, and the exemption keys on the
-username alone. Only `p05-02-breakglass` is listed. The third command creates
-a Deployment as the exempt user.
+which the kind admin kubeconfig already has. `--as-group=system:masters` gives
+the impersonated user enough RBAC to create Pods and Deployments, so that only
+Pod Security can refuse the request. The exemption keys on the username
+alone. Only `p05-02-breakglass` is listed. The third command creates a
+Deployment as the exempt user.
 
 ```sh
 kubectl run root-breakglass --image=busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 --restart=Never -n p05-02-plain --as=p05-02-breakglass --as-group=system:masters -- sleep 3600
@@ -2270,8 +2192,8 @@ Checklist:
    runs. The migration page names CronJobs among the workloads such a dry run
    can miss. When the CronJob fires, the Job asks for a Pod, and enforce
    judges that Pod at admission. Warn and audit judge the CronJob's Pod
-   template when it is created or changed, so they show the problem before the
-   first run. Step 12d shows the warning on the CronJob. The lab did not fire
+   template when it is written, so they show the problem before the first
+   run. Step 12d shows the warning on the CronJob. The lab did not fire
    the CronJob.
 
    </details>
