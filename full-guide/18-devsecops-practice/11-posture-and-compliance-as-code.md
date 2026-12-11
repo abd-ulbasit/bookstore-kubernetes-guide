@@ -198,6 +198,24 @@ the transcript of one lab run.
   values. The Trivy Operator chart 0.38.1 and the Kyverno chart 3.9.2, which
   the lab checks against the digest their repository index publishes. The
   Prowler 5.54.0 image, pinned by manifest-list digest.
+- **How to run it.** Use the Part 18 default, the `lab-on-runner` workflow,
+  which builds a kind cluster on an Actions runner and runs the script there:
+  `gh workflow run lab-on-runner.yml -f script=18-11 -f chapter=18-devsecops-practice/11-posture-and-compliance-as-code.md -f cluster=kind`.
+  To run the script yourself, you need a linux/amd64 host. The script
+  downloads `linux_amd64` and `Linux-64bit` release files and calls
+  `sha256sum`. It also needs Docker on the same host as the kind node,
+  because it runs `docker exec` and `docker cp` against the node and starts
+  Prowler with `--network host`. A macOS host, or Docker Desktop on any host,
+  is not supported. The fifteen minutes of hands-on time assume the runner.
+- **A clean cluster.** The cluster must not already run Kyverno or the Trivy
+  Operator, for example from
+  [05.07](../05-security/07-admission-control-and-policy-as-code.md) or
+  [05.08](../05-security/08-audit-detection-and-incident-response.md). The
+  script's preflight looks for their custom resource definitions, webhook
+  configurations and cluster roles, and exits 2 before it creates anything if
+  it finds one. The cleanup removes the custom resource definitions of both
+  charts, and with them every policy and report of that kind, so it must never
+  run over an install you want to keep.
 - **Script and transcript.**
   [`labs/18-11.sh`](../examples/security-lab/labs/18-11.sh) runs every step
   below, and
@@ -211,7 +229,16 @@ the transcript of one lab run.
   four ClusterPolicies, one ClusterRole and its binding, a registry container
   named `p18-11-registry`, and files under `/opt/kb` on the kind node. It
   deletes all of it and waits for the namespaces to go. The transcript ends
-  with 0 custom resource definitions, 0 namespaces and 0 containers left.
+  with 0 custom resource definitions, 0 namespaces and 0 containers left. The
+  script pulls each chart with `helm pull CHART --repo URL --version V`, so it
+  does not add anything to your Helm repository list.
+- **Lab variables.** The script sets the shell variables the blocks below
+  use: `work` (a scratch directory made with `mktemp -d`), `ctx` (the kubectl
+  context), `NODE` (the kind node's container), `KB_NODE_DIR` (`/opt/kb`),
+  `MANIFEST` (the API server's pod specification file), `ORIG_MODE`, `REG`
+  (`localhost:5000`), `PROWLER_IMAGE` and, later, `D` (the bundle digest) and
+  `PW_CSV`. A block pasted on its own shell has none of them. Run the script,
+  or set them first.
 - **A deliberate change to a node.** Step 7 makes a file on the kind node
   world-writable, and step 8 restores it. Do not run it against a cluster you
   care about.
@@ -547,10 +574,13 @@ is an automated check: the policy checks need a person or another tool. The
 five PASS lines are marked `(Manual)` as well. The transcript does not say why
 kube-bench reports a manual check as PASS, and this chapter did not look into
 it, so do not rely on those five without a look of your own. [05.10][x6]
-recorded 63 pass, 12 fail and 56 warn for its own run of the same benchmark.
-The failures match and the pass and warn counts differ by five, which is a
-second reason to store each run and compare, not to quote one. The later parts
-of this chapter read section 5 with scanners that read policy from the API.
+recorded 63 pass, 12 fail and 56 warn for its own run of the same benchmark,
+and its section 5 was 0 PASS and 34 WARN. That run was an in-cluster Job, and
+this one is the binary on the node. The failures match, and the whole
+difference of five is section 5: the five `(Manual)` checks above are PASS
+here and WARN there. That is a reason to store each run with its run mode and
+compare runs, not to quote one. The later parts of this chapter read section 5
+with scanners that read policy from the API.
 
 #### The gate
 
@@ -564,6 +594,13 @@ start with `#` are comments. The gate applies three rules:
 - An accepted entry for a check that no longer fails is stale. The gate
   reports it and does not fail.
 
+The gate has one more rule, and it matters most: it fails closed. A results
+file that is not JSON, is empty, is missing, or lists no checks makes the
+gate print `gate: results unreadable or empty` and exit 2. Without that rule,
+a crashed kube-bench or a failed `docker cp` leaves nothing to compare, and
+the gate reports no failures and passes, which is a scanner that shows green
+because it never looked. An unreadable accepted list exits 2 as well.
+
 The whole gate is a short shell script, and the lab writes it to `kb-gate.sh`.
 The comparison `[[ "$exp" < "$today" ]]` works on dates because an ISO date
 sorts as text in date order.
@@ -573,6 +610,9 @@ sorts as text in date order.
 # usage: kb-gate.sh RESULTS.json ACCEPTED.txt
 # ACCEPTED.txt holds one line per accepted failure: ID EXPIRES-YYYY-MM-DD REASON
 res=$1 acc=$2 today=$(date -u +%F) rc=0
+# Fail closed: an unreadable or empty result is not a clean one.
+jq -e '[.Controls[].tests[].results[]]|length>0' "$res" >/dev/null 2>&1 || { echo "gate: results unreadable or empty"; exit 2; }
+[ -r "$acc" ] || { echo "gate: accepted list unreadable"; exit 2; }
 jq -r '[.Controls[].tests[].results[]|select(.status=="FAIL")|.test_number]|unique[]' "$res" | sort > gate-failing.txt
 grep -v '^#' "$acc" | awk 'NF {print $1, $2}' | sort > gate-accepted.txt
 while read -r id exp; do
@@ -749,8 +789,8 @@ gate is clean again.
 
 #### An accepted failure that lapsed
 
-Step 9 is deliberate as well. It runs the gate on the first result with a
-second accepted list, `accepted-lapsed.txt`. The lab makes that list from the
+Step 9 is deliberate as well. It has two parts, and this is the first. It runs
+the gate on the first result with a second accepted list, `accepted-lapsed.txt`. The lab makes that list from the
 first by changing the date on the 1.2.15 line to 30 days ago.
 
 ```bash
@@ -770,6 +810,49 @@ the time. The run is dated 2026-12-10 UTC, which is after 2026-11-10. When an
 accepted failure expires, you have two choices: fix the check, or write a new
 entry with a fresh reason and a new date. Either one leaves a record that a
 reviewer can read.
+
+#### A gate that cannot read its input
+
+The second part of step 9 feeds the gate a results file that is empty, and
+then one that does not exist. These stand for a kube-bench run that crashed
+and a `docker cp` that failed. The gate must not pass either of them.
+
+```bash
+printf '' > kb-empty.json
+```
+
+```bash
+./kb-gate.sh kb-empty.json accepted.txt; echo "gate exit=$?"
+```
+
+<!-- gate: output -->
+```
+gate: results unreadable or empty
+gate exit=2
+```
+
+```bash
+./kb-gate.sh kb-missing.json accepted.txt; echo "gate exit=$?"
+```
+
+<!-- gate: output -->
+```
+gate: results unreadable or empty
+gate exit=2
+```
+
+Exit 2 is a third outcome next to pass and fail: the gate did not look. Treat
+it as a failed job. A file with the right shape but no checks in it, such as
+`{"Controls":[]}`, gets the same answer, because the gate requires at least
+one result. Without the check, jq's error goes to stderr, the failing list is
+empty, every accepted entry is reported as stale and the gate exits 0.
+
+The gate only reads a file. The job around it should also fail on
+kube-bench's own exit code. With `--exit-code 10`, kube-bench exits 10 when a
+check fails, as steps 2 and 7 show, and 0 when none does. Treat any other
+code as kube-bench not having finished, and fail the job on it. The lab's `kb_run` prints the exit
+code but does not act on it, because the transcript has to continue past the
+deliberate failures.
 
 #### A schedule
 
@@ -861,10 +944,12 @@ release lists more frameworks than that.
 
 Step 11 scans the cluster against the NSA and CIS 1.12 frameworks in one
 run. The compliance threshold is set to 95 on purpose, so that the run
-fails and the gate can be seen to fire. The scanning docs describe
+fails and the gate can be seen to fire. The help text of the v4.0.21 binary
+(`kubescape scan --help`, which the lab transcript does not capture) describes
 `--compliance-threshold` as "the percent below which the command fails and
-returns exit code 1". See
-[the Kubescape scanning docs](https://kubescape.io/docs/scanning/).
+returns exit code 1". The
+[Kubescape scanning docs](https://kubescape.io/docs/scanning/) word it as
+"exit code 1 if the compliance score is below the given percent".
 
 ```bash
 kubescape scan framework nsa,cis-v1.12.0 --use-artifacts-from art --keep-local --kube-context "$ctx" --format json --format-version v2 --output ks-cis.json --compliance-threshold 95 >ks.out 2>ks.err; echo "kubescape exit=$?"
@@ -951,8 +1036,9 @@ control plane's pod spec files, such as CIS 1.1.1 (C-0092). The list also
 has kubelet checks, such as C-0069 and C-0070. None of these is a passed
 control. The file checks read the node's disk and the kubelet checks read
 its configuration, and an API-only scan cannot read either. The scanning
-docs list a `--host-scan` flag for the host side. The lab did not run it,
-so this section does not show what it reports. Until a host scan or an
+help text of v4.0.21 lists a `--host-scan` flag for the host side, and the
+scanning docs point to the Kubescape Operator for host data. The lab ran
+neither, so this section does not show what they report. Until a host scan or an
 operator covers these controls, they stay skipped, and the score cannot
 count them as met.
 
@@ -1237,7 +1323,7 @@ namespace/p18-11-trivy created
 ```
 
 ```bash
-chart_fetch aqua https://aquasecurity.github.io/helm-charts/ trivy-operator 0.38.1 9c1de16f159bb9e1fca820b43cd7c5b1475fa869c2ce90541db0e747e8a4c674
+chart_fetch https://aquasecurity.github.io/helm-charts/ trivy-operator 0.38.1 9c1de16f159bb9e1fca820b43cd7c5b1475fa869c2ce90541db0e747e8a4c674
 ```
 
 <!-- gate: output -->
@@ -1268,8 +1354,8 @@ NAME                   READY   UP-TO-DATE   AVAILABLE   AGE
 trivy-trivy-operator   1/1     1            1           14s
 ```
 
-The chart's default values also turn the compliance scanner on, so 05.08 sets
-it off on purpose. The [ClusterComplianceReport reference][r2] describes the
+The chart's default values also turn the compliance scanner on, so 05.08
+turns it off. The [ClusterComplianceReport reference][r2] describes the
 resource and its status fields.
 
 The operator reads every workload to build its reports, so its ServiceAccount
@@ -1436,15 +1522,6 @@ pass. It only says that the operator did not check, and the report does not
 say so. Treat any node-file control in this report as not evaluated until a
 tool that reads the node has run it.
 
-```bash
-echo "kube-bench 4.1.1: $(kb_status 4.1.1), prowler 4.1.1: $(pw_status 4.1.1)"
-```
-
-<!-- gate: output -->
-```text
-kube-bench 4.1.1: FAIL, prowler 4.1.1: MANUAL
-```
-
 #### Prowler's Kubernetes provider
 
 Prowler is another reader of the API. Its Kubernetes provider reads the API
@@ -1555,18 +1632,30 @@ The scan runs the CIS framework for version 1.12. The image is
 `sha256:33862a34842c21148baf27eb8c011df5af1c2c905417548c386cf5d3a3d25256`.
 Before the scan, the lab asks the API server for a token for the `prowler`
 ServiceAccount that lasts 20 minutes, and writes a kubeconfig that holds only
-that token and the cluster's CA. It does not print any of this.
+that token and the cluster's CA. It does not print any of this. The block
+uses two variables that the script sets near its top: `work`, the scratch
+directory that the script made and changed into, and `PROWLER_IMAGE`, the
+digest-pinned image above. The block is the script's own, as it runs.
 
 ```bash
+work=$(mktemp -d) && cd "$work"
+PROWLER_IMAGE='docker.io/prowlercloud/prowler@sha256:33862a34842c21148baf27eb8c011df5af1c2c905417548c386cf5d3a3d25256'
+mkdir -p pw pw-out && chmod 777 pw-out
 TOKEN=$(kubectl -n p18-11-prowler create token prowler --duration=20m)
 kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > pw/ca.crt
 SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-KUBECONFIG="$work/pw/kubeconfig" kubectl config set-cluster kind --server="$SERVER" --certificate-authority=pw/ca.crt --embed-certs=true
-KUBECONFIG="$work/pw/kubeconfig" kubectl config set-credentials prowler --token="$TOKEN"
-KUBECONFIG="$work/pw/kubeconfig" kubectl config set-context kind --cluster=kind --user=prowler
-KUBECONFIG="$work/pw/kubeconfig" kubectl config use-context kind
+PW_KUBECONFIG="$work/pw/kubeconfig"
+KUBECONFIG="$PW_KUBECONFIG" kubectl config set-cluster kind --server="$SERVER" --certificate-authority=pw/ca.crt --embed-certs=true >/dev/null
+KUBECONFIG="$PW_KUBECONFIG" kubectl config set-credentials prowler --token="$TOKEN" >/dev/null
+KUBECONFIG="$PW_KUBECONFIG" kubectl config set-context kind --cluster=kind --user=prowler >/dev/null
+KUBECONFIG="$PW_KUBECONFIG" kubectl config use-context kind >/dev/null
+chmod 644 pw/kubeconfig
 unset TOKEN
 ```
+
+The first line is for a reader who pastes the block alone. The script itself
+sets `work` once, at the start, and every other block of the lab runs in that
+directory.
 
 The container runs on the host network, which the lab uses to reach the kind
 cluster's API server. It drops every capability, has a read-only root
@@ -1690,7 +1779,22 @@ FAIL and 62 MANUAL. The CSV labels the framework's posture as covering
 Kubernetes v1.32 to v1.34, and the cluster ran v1.37.0, so check that range
 against the version of the cluster you run.
 
-#### The same control in four tools
+The node-file check 4.1.1, which the operator's report showed as
+`totalFail=0`, is the case to read here. `kb_status` and `pw_status` are lab
+functions that read one check's status from kube-bench's JSON and from
+Prowler's reduced CSV. kube-bench FAILs the check because it reads the file on
+the node. Prowler cannot read it and marks it manual.
+
+```bash
+echo "kube-bench 4.1.1: $(kb_status 4.1.1), prowler 4.1.1: $(pw_status 4.1.1)"
+```
+
+<!-- gate: output -->
+```text
+kube-bench 4.1.1: FAIL, prowler 4.1.1: MANUAL
+```
+
+#### The same control across the scanners
 
 Each tool answers a different question. kube-bench runs on the node and reads
 its files and process flags. In this lab only kube-bench reads the node's
@@ -1708,9 +1812,8 @@ the config audit check with a pattern that accepts both `KSV017` and
 `KSV-0017`. Prowler's check FAILs on the same control, and this output does
 not show the object it names. kube-bench prints WARN and names no Pod.
 
-The transcript runs these as separate commands. `kb_status` and `pw_status`
-are lab functions that read one check's status from kube-bench's JSON and from
-Prowler's reduced CSV.
+The transcript runs these as separate commands, with the same `kb_status` and
+`pw_status` functions as above.
 
 ```bash
 echo "kube-bench 5.2.2: $(kb_status 5.2.2), prowler 5.2.2: $(pw_status 5.2.2)"
@@ -1884,7 +1987,9 @@ v1.19.2. The chart's repository index publishes a digest for each chart
 ([index.yaml](https://kyverno.github.io/kyverno/index.yaml)), and the lab
 checks the downloaded tarball against that digest and against one pinned in
 the script before it installs. `chart_fetch` is the script's helper for that.
-It prints `OK` once for each check. Like the other third-party installs in
+It takes the repository URL, chart name, version and pinned hash, and pulls
+with `helm pull CHART --repo URL`, so no repository is added to your Helm
+configuration. It prints `OK` once for each check. Like the other third-party installs in
 this chapter, Kyverno gets a namespace of its own, labelled `restricted`
 first.
 
@@ -1953,7 +2058,7 @@ namespace/p18-11-kyverno created
 ```
 
 ```bash
-chart_fetch kyverno https://kyverno.github.io/kyverno/ kyverno 3.9.2 f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+chart_fetch https://kyverno.github.io/kyverno/ kyverno 3.9.2 f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
 ```
 
 <!-- gate: output -->
@@ -2507,6 +2612,12 @@ the auditor can ask whether the database was fresh when the scan ran.
 
 #### The control map with SOC 2 and SSDF columns
 
+[05.09](../05-security/09-running-security-on-a-platform-team.md) says that
+nothing in its pipeline links a gate result to a control number. The map below
+is what links them here: each of its rows names a CIS ID, a source and a
+status taken from a result this run produced. It is a new 12-row map for the
+lab's checks. It does not extend 05.09's own CIS table.
+
 The map ties each control the lab checks to two outside references. The first
 is the AICPA's
 [2017 Trust Services Criteria, with the 2022 revised points of focus][tsc].
@@ -3059,11 +3170,12 @@ needs and where it is cited.
 - **Kubescape host scan and the Trivy node collector.** These are the two
   ways the lab's API readers could have judged the node file checks, and the
   lab left both off, so those checks stayed skipped or unevaluated.
-  Kubescape documents a `--host-scan` flag
-  ([scanning docs][kubescape-scan]). Trivy runs a node-collector job on each
-  node unless `--disable-node-collector` is set, and marks it experimental
-  ([Trivy Kubernetes target][trivy-k8s]). Running either would show what the
-  scanners report for the node files. This chapter does not.
+  The v4.0.21 help text (`kubescape scan --help`) lists a `--host-scan` flag
+  that auto-detects node-agent CRDs, and the [scanning docs][kubescape-scan]
+  point to the Kubescape Operator for host data. Trivy runs a node-collector
+  job on each node unless `--disable-node-collector` is set, and marks it
+  experimental ([Trivy Kubernetes target][trivy-k8s]). Running either would
+  show what the scanners report for the node files. This chapter does not.
 - **The scheduled gate run.** The lab ran the kube-bench gate once, on demand.
   A `schedule` trigger uses five-field cron in UTC. The shortest interval is
   once every 5 minutes, runs can be delayed under load, and scheduled
@@ -3078,6 +3190,11 @@ needs and where it is cited.
   PID namespace and host mounts, and a Job needs host PID, so the Job runs in a
   namespace below `restricted` and belongs on a lab cluster only.
   [05.06][ch05-06] covers the lab's own kube-bench run.
+- **Extending 05.09's CIS table.** This chapter builds its own 12-row map with
+  SOC 2 and SSDF columns. It did not add those columns to the CIS table in
+  [05.09](../05-security/09-running-security-on-a-platform-team.md), and that
+  chapter's sentence that nothing links a gate result to a control number is
+  still as written there.
 - **CIS Controls v8.1.** The lab runs none of them, because they are not
   scanner checks. CIS Controls v8.1 lists 18 Controls and 153 Safeguards in
   three Implementation Groups: IG1, which CIS calls "essential cyber
@@ -3138,9 +3255,9 @@ ran. CIS node file checks such as 1.1.1 need a host scan, so a scan without one
 skips them.
 
 `--compliance-threshold` sets the percent below which the command fails and
-returns exit code 1. It applies to `scan framework`, `scan control` and
-`scan workload` [kubescape-scan]. On the release binary, a privileged Pod
-scored 55 under the NSA framework and returned exit code 1 at threshold 80.
+returns exit code 1, in the words of the v4.0.21 help text. The
+[scanning docs][kubescape-scan] show it with `scan framework`, `scan control`
+and the resource and control views. The lab ran it only with `scan framework`.
 
 The lab's combined NSA and CIS run gave 63 failed, 38 passed and 55 skipped. A
 skipped control is not a pass. Do not add the skipped count to the passed
@@ -3212,11 +3329,22 @@ record exists to prevent.
 
 > **In production:** each scanner's privilege is a decision with an owner. The
 > Trivy Operator's chart ClusterRole grants `get`, `create` and `update` on
-> `secrets`. In the lab, the operator's ServiceAccount can `get` secrets in
+> `secrets` when `operator.accessGlobalSecretsAndServiceAccount` is true, which
+> is its default (`templates/rbac/clusterrole.yaml` and `values.yaml` in chart
+> 0.38.1, read from the packaged chart and not run in the lab). The lab's
+> step 18 checks only `get` and `list`. In the lab, the operator's ServiceAccount can `get` secrets in
 > every namespace but cannot `list` them. Prowler's upstream Job mounts host
 > directories read-only, and the lab runs Prowler outside the cluster instead.
 > Name the approver for each ClusterRole. Refuse write verbs on secrets unless
 > the scanner needs them and the approver says so.
+
+> **In production:** pin the inputs that the lab leaves floating, or record
+> them. The Trivy Operator pulls its policy bundle, `trivy-checks`, by the
+> tag `1` (`values.yaml` in chart 0.38.1), and `kubescape download artifacts`
+> fetches the framework files that are current on the day. The bundle records
+> the Trivy database version and date, and does not record a version or date
+> for the Kubescape files, so a later reader cannot tell which framework
+> revision a Kubescape result was judged against. Add that to your own index.
 
 > **In production:** a scan costs load and time. The Trivy node collector runs a
 > job on every node unless you pass `--disable-node-collector`, and the feature
@@ -3236,7 +3364,8 @@ record exists to prevent.
 ### Gate commands
 
 Re-run the kube-bench gate on a results file and an accepted-failures file.
-Read the gate's exit code.
+Read the gate's exit code: 0 is a pass, 1 is a new or expired failure, and 2
+means the gate could not read its input, which is also a failed job.
 
 ```bash
 ./kb-gate.sh kb-results.json accepted.txt; echo "gate exit=$?"
@@ -3279,13 +3408,15 @@ Check that the downloaded evidence matches its checksums.
 (cd results && sha256sum -c SHA256SUMS)
 ```
 
-Verify a signed digest with the public key. This form expects the signature
-to be in a transparency log, so it was not run in the lab, whose signature is
-in none. Keyless signing replaces the key with an identity check, as the
-cited section says.
+Verify a signed digest with the public key. This is the lab form, the one
+that ran in step 41. It passes `--insecure-ignore-tlog` because the lab's
+signature, made with an empty signing config, has no transparency log entry.
+That makes it right for the lab only. For production, use keyless signing and
+verify against an identity and the log, as the production note on signing
+describes.
 
 ```bash
-cosign verify --key cosign.pub \
+cosign verify --key cosign.pub --insecure-ignore-tlog \
   "$REG/evidence/bookstore@$D" >verify.json 2>verify.err; echo "cosign verify exit=$?"
 ```
 
