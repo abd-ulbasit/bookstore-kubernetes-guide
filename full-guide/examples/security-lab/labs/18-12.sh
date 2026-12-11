@@ -28,7 +28,9 @@
 # It creates p18-12-* namespaces on the cluster, all labelled restricted except
 # p18-12-falco and p18-12-tetragon, which hold node agents and carry a
 # privileged label and a registry entry. It creates one more kind cluster,
-# p18-12-audit. It deletes everything it created. The third-party tools are
+# p18-12-audit. It refuses to start if a p18-12-* namespace or the Tetragon
+# CRD tracingpolicies.cilium.io is already on the cluster, because the cleanup
+# deletes both. It deletes everything it created. The third-party tools are
 # pinned: Stratus Red Team by release and SHA-256, container images by digest,
 # Helm charts by the digest in the repository index.
 #
@@ -182,6 +184,11 @@ fi
 left=$(kubectl get namespace $LAB_NS --ignore-not-found --no-headers 2>/dev/null | wc -l | tr -d ' ')
 if [ "$left" != 0 ]; then
   echo "refusing to run: $left p18-12-* namespaces from an earlier run are still there" >&2; have_cluster=0; exit 2
+fi
+# The cleanup deletes the Tetragon CRDs, which are cluster-wide. Refuse if they
+# are already there, because then they belong to someone else's Tetragon.
+if kubectl get crd tracingpolicies.cilium.io >/dev/null 2>&1; then
+  echo "refusing to run: the Tetragon CRD tracingpolicies.cilium.io already exists, and the cleanup would delete it" >&2; have_cluster=0; exit 2
 fi
 run <<'CMD'
 kubectl version --client | head -1; helm version --short; kind version; jq --version; docker version --format 'docker {{.Server.Version}}'
