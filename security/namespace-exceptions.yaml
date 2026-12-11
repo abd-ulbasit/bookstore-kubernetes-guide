@@ -407,7 +407,6 @@ exceptions:
     chapter: 05-security/07-admission-control-and-policy-as-code.md
     expires: 2027-10-31
 
-<<<<<<< HEAD
   - namespace: p11-12-spire-system
     level: privileged
     reason: >-
@@ -423,7 +422,7 @@ exceptions:
     upstream: https://github.com/spiffe/helm-charts-hardened/blob/spire-0.31.1/charts/spire-lib/templates/_spire-system-namespace.yaml
     chapter: 11-advanced-production-patterns/12-pki-and-workload-identity.md
     expires: 2027-06-30
-=======
+
   - namespace: p10-08-metallb
     level: privileged
     reason: >-
@@ -437,4 +436,3 @@ exceptions:
     upstream: https://metallb.universe.tf/installation/
     chapter: 10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
     expires: 2027-10-31
->>>>>>> 8f7044b (lab 10-08: MetalLB layer 2 on kind and Talos in Docker)
