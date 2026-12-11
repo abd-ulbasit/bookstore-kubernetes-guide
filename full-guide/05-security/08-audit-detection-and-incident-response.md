@@ -69,14 +69,21 @@ story.
 Every threat here is one that the earlier chapters of this Part create or leave
 open. The controls are the four layers above.
 
-| Threat | Control this chapter teaches | Where it goes deeper |
-|---|---|---|
-| An attacker uses a stolen identity and leaves no record | An audit policy that records Pod changes, `exec` and RBAC changes with their request body | [Kubernetes audit](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) |
-| The audit log itself leaks a Secret | `Metadata` level for Secrets and ConfigMaps, and for token requests | the same page, on levels |
-| A running container reads host files or starts unexpected programs | A runtime detector on the kernel's events | [Falco](https://falco.org/docs/setup/container/) |
-| A Pod with privilege sits in the cluster unnoticed | A scanner that re-reads running specs on a schedule | [Trivy Operator](https://github.com/aquasecurity/trivy-operator) |
-| A compromised Pod keeps its access after it is found | Isolate, capture, cordon, then revoke and rotate | [15.10](../15-day-to-day-production-ops/10-incident-response-and-on-call.md) for the operating side |
-| Evidence is lost when the Pod is deleted | Capture before deletion, and keep the copies off the cluster | this chapter's runbook |
+The ATT&CK IDs are the nearest fit for each row, not exact matches. The
+Containers pages for [T1611](https://attack.mitre.org/techniques/T1611/) and
+[T1070](https://attack.mitre.org/techniques/T1070/) name host escape and
+deleted artifacts, but not every case in a row. Where a page does not name the
+case, the mapping is by analogy, as [18.12][p-18-12] says for the shell row.
+
+| Threat | ATT&CK (Containers) | Control this chapter teaches | Where it goes deeper |
+|---|---|---|---|
+| An attacker uses a stolen identity and leaves no record | [T1550.001](https://attack.mitre.org/techniques/T1550/001/) Application Access Token | An audit policy that records Pod changes, `exec` and RBAC changes with their request body | [Kubernetes audit](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) |
+| The audit log itself leaks a Secret | | `Metadata` level for Secrets and ConfigMaps, and for token requests | the same page, on levels |
+| A running container reads host files or starts unexpected programs | [T1611](https://attack.mitre.org/techniques/T1611/) Escape to Host | A runtime detector on the kernel's events | [Falco](https://falco.org/docs/setup/container/); writing rules and running drills in [18.12](../18-devsecops-practice/12-detection-engineering-and-response-drills.md) |
+| A Pod with privilege sits in the cluster unnoticed | [T1610](https://attack.mitre.org/techniques/T1610/) Deploy Container | A scanner that re-reads running specs on a schedule | [Trivy Operator](https://github.com/aquasecurity/trivy-operator) |
+| A compromised Pod keeps its access after it is found | [T1078](https://attack.mitre.org/techniques/T1078/) Valid Accounts | Isolate, capture, cordon, then revoke and rotate | [15.10](../15-day-to-day-production-ops/10-incident-response-and-on-call.md) for the operating side |
+| A leaked credential is used from outside the cluster | [T1552.001](https://attack.mitre.org/techniques/T1552/001/) Credentials In Files | Revoke at the source, check the provider's audit logs, then rotate | [18.10](../18-devsecops-practice/10-secrets-practice-and-leak-response.md), the leak response in order |
+| Evidence is lost when the Pod is deleted | [T1070](https://attack.mitre.org/techniques/T1070/) Indicator Removal | Capture before deletion, and keep the copies off the cluster | this chapter's runbook |
 
 Tetragon also enforces policy in the kernel, by blocking or killing an action
 rather than only reporting it. The lab does not run it. Its project describes
@@ -1633,6 +1640,12 @@ kubectl delete serviceaccount SA -n NAMESPACE && kubectl apply -f SA.yaml
   <https://falco.org/docs/setup/container/>, and Falcosidekick,
   <https://github.com/falcosecurity/falcosidekick>.
 - Trivy Operator, <https://github.com/aquasecurity/trivy-operator>.
+- MITRE ATT&CK for Containers, the source of the technique IDs in the threat
+  table, <https://attack.mitre.org/matrices/enterprise/containers/> (v20.1).
+- Part 18 practice: the leak response in order,
+  [18.10](../18-devsecops-practice/10-secrets-practice-and-leak-response.md),
+  and writing detections and running response drills,
+  [18.12][p-18-12].
 - Helm, CRDs in charts,
   <https://helm.sh/docs/chart_best_practices/custom_resource_definitions/>.
 - Tetragon, <https://tetragon.io/docs/>, for in-kernel enforcement. Not run
@@ -1641,3 +1654,6 @@ kubectl delete serviceaccount SA -n NAMESPACE && kubectl apply -f SA.yaml
   [14.13](../14-eks-in-production-a-to-z/13-runtime-defense-and-container-security.md)
   and
   [15.10](../15-day-to-day-production-ops/10-incident-response-and-on-call.md).
+
+[p-18-12]:
+  ../18-devsecops-practice/12-detection-engineering-and-response-drills.md
