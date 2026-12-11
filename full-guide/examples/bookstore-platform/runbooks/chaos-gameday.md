@@ -133,9 +133,13 @@ Workflow). Each has:
   `chaos-experiments.yaml`): `replace.code: 500` on `POST /stripe/webhook`
   for three minutes.
 - **Stop:** payments-worker queue depth > 1000 (a backlog explosion; manual).
-- **Expected:** failure events appear on `payments.failed`. Once a
-  compensation consumer exists, its compensation transactions appear in
-  the outbox and the failed orders are rolled back.
+- **Expected:** the sender's webhook callbacks get a 500 and are retried.
+  Nothing compensates, because the example has no compensation consumer
+  (chapter 13.06), so the hypothesis cannot be tested as written. To
+  exercise `payments.failed`, inject a 4xx on the gateway `/charge` call
+  instead; chapter 13.06 has payments-worker publish there only on a 4xx.
+  Once a compensation consumer exists, its compensation transactions
+  should appear in the outbox and the failed orders be rolled back.
 - **Why it matters:** the payment failure mode the v1 toy could not
   reproduce; v2 must survive it.
 
@@ -197,11 +201,11 @@ format. No game day has been run.
 
 ## Maturity path
 
-The maturity ladder for chaos in production (v2's current rung is
-**rung 2**):
+The maturity ladder for chaos in production (v2's target rung is
+**rung 2**; no game day has run yet, so v2 is at rung 0):
 
 1. **rung 1**: chaos in kind / dev.
-2. **rung 2**: chaos in staging during business hours. (v2 today)
+2. **rung 2**: chaos in staging during business hours. (v2 target)
 3. **rung 3**: chaos in staging off-hours.
 4. **rung 4**: chaos in production during business hours, one
    experiment per quarter, customer-impact-review-required.

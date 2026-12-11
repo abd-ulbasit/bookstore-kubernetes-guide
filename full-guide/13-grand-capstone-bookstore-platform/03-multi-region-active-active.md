@@ -841,9 +841,12 @@ failover. Three limits apply.
   it: the restart is a smart shutdown that lets open sessions keep
   committing for `smartShutdownTimeout` (180 seconds by default). Coroot's
   2026-07-29 test of CNPG 1.30.0 on defaults, with the primary cut off from
-  the API server and its replicas, measured 177 seconds with two primaries
-  able to accept writes. With `smartShutdownTimeout: 0` and
-  `failoverDelay: 30` the overlap was gone in their run.
+  the API server and its replicas, saw the old primary keep accepting
+  writes for 177 seconds after the new one was promoted (99 seconds of
+  actual overlapping writes in their run). With `smartShutdownTimeout: 0` and
+  `failoverDelay: 30` the overlap was gone in their run, although the old
+  primary still acknowledged about 34 seconds of writes its replicas never
+  received.
 - Across regions, the field is a declaration. If you promote eu-west while
   us-east is partitioned but still writing, both accept writes. Fence or
   demote us-east first, or accept that it must be re-cloned afterwards.

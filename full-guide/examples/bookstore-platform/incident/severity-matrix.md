@@ -140,7 +140,7 @@ quarterly during alert-hygiene review.
 | `BookstoreSearchUnavailable`                  | P1          | feature broken cluster-wide; checkout still works |
 | `BookstorePaymentsWebhookLag`                 | P1          | payments succeed; webhook delivery delayed (tenants notice) |
 | `BookstoreCatalogP99Latency`                  | P1          | feature degradation; user-visible |
-| `BookstoreDatabaseReplicationLag`             | P1          | precursor to data-loss; CNPG sync replication issue |
+| `BookstoreDatabaseReplicationLag`             | P1          | precursor to data-loss; CNPG streaming replication lag |
 | `BookstoreTenantBudgetExceeded`               | P2          | single tenant; workaround = budget bump |
 | `BookstoreNodeMemoryPressure`                 | P2          | Karpenter should self-heal; alert is the safety net |
 | `BookstoreCertExpiringSoon`                   | P3          | cert-manager should auto-renew; reminder only |

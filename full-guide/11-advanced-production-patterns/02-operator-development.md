@@ -1070,13 +1070,18 @@ kind delete cluster --name bookstore
   controller writes: picking it deliberately (and migrating it carefully) is
   the same discipline as a built-in API graduating
   alpha→beta→GA ([Part 08 ch.01](../08-day-2-operations/01-cluster-lifecycle.md)).
-- **Leader election makes the controller HA without doing work twice.** The
-  manager acquires a `coordination.k8s.io` `Lease`; with `--leader-elect` and
-  ≥2 replicas exactly one is active, the rest stand by and take over on lease
-  loss: the *same* mechanism the built-in controller-manager uses ([Part 00
+- **Leader election makes the controller HA, and normally only one replica
+  works at a time.** The manager acquires a `coordination.k8s.io` `Lease`;
+  with `--leader-elect` and ≥2 replicas normally one is active, the rest stand
+  by and take over on lease loss: the *same* mechanism the built-in
+  controller-manager uses ([Part 00
   ch.04](../00-foundations/04-control-plane-deep-dive.md)), now for your
-  controller. Reconcile must therefore tolerate being interrupted and resumed
-  (level-triggered + idempotent makes that free).
+  controller. The Lease does not fence a paused holder, so two replicas can
+  briefly both act ([Part 11
+  ch.08](08-ha-control-plane-and-etcd.md), section 6). Reconcile must
+  therefore be idempotent, tolerate being interrupted and resumed, and make
+  its writes conditional on `resourceVersion` (level-triggered + idempotent
+  makes most of that free).
 
 ## Production notes
 
