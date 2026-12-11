@@ -40,8 +40,8 @@ directory, and nothing else.
 - treat an artifact from an unprivileged run as untrusted data
 - map the ten CICD-SEC risks to the controls this guide has, and name the gap
   in each
-- walk the six STRIDE categories across four flows, and point each row at a
-  lab step or a source
+- walk five STRIDE categories across four flows, name the cells left open,
+  and point each row at a lab step or a source
 - release a reusable workflow as a version, call it pinned by commit SHA, and
   say what a caller may not switch off
 - read what a job's `GITHUB_TOKEN` can do under each `permissions` block, and
@@ -162,9 +162,11 @@ The method is [18.01][r05], and it is not re-taught here. The six categories
 are the ones the [Microsoft Threat Modeling Tool][stride] uses. Every row ends
 in a run (the lab step) or a citation.
 
-Denial of service has no row. This chapter neither runs nor cites a control
-for runner-minute or queue abuse, so that gap is left open rather than
-filled with an unsourced claim.
+Six of the 24 cells have no row, and they are left open rather than filled
+with an unsourced claim. Denial of service has no row in any of the four
+flows, because this chapter neither runs nor cites a control for runner-minute
+or queue abuse. Repudiation has no row for Git to CI or for Registry to GitOps
+to cluster.
 
 | Flow | Category | Threat | Control | Evidence |
 |---|---|---|---|---|
@@ -252,8 +254,9 @@ the fork's code hands that code the secrets. A `workflow_run` workflow is
 privileged too, and the artifact it reads came from the untrusted run.
 
 The lab builds this tree in one temporary directory, `<tmp>`, and removes it
-at the end. Everything under it runs under act, in host mode. Part 5 is not in
-the tree: it runs on GitHub, in a separate workflow.
+at the end. Parts 1 and 2 run under act, in host mode, and Parts 3 and 4 read
+the tree with the linters and plain shell. Part 5 is not in the tree: it runs
+on GitHub, in a separate workflow.
 
 ```text
 <tmp>/
@@ -288,8 +291,9 @@ them. Each vulnerable one is named as vulnerable where it first appears, and
 only the commands that exploit it carry the label "deliberate". Nothing here
 runs against a cluster.
 
-Where a result comes from matters. Parts 1 to 4 ran under act, on the machine
-that ran the lab, and act is not GitHub. Only Part 5 ran on GitHub.
+Where a result comes from matters. Parts 1 to 4 ran inside the lab script on
+the runner. Only Parts 1 and 2 used act, and Parts 3 and 4 used the linters and
+plain shell over files. act is not GitHub. Only Part 5 ran on GitHub.
 
 ### Lab header
 
@@ -332,7 +336,9 @@ one now.
 ### Part 0: the tools
 
 Step 1 downloads the three tools, checks each digest, and unpacks them into
-`bin/`. The lab script sets the variables, such as `ACT_ASSET` and `ACT_SHA`.
+`bin/`. The lab script sets the variables, such as `ACT_ASSET` and `ACT_SHA`, and
+defines `verify` as a shell function in `labs/18-08.sh`, so the command below
+does nothing outside the script.
 The tools are pinned by version and digest because they run on your machine.
 
 ```bash
@@ -743,6 +749,9 @@ act pull_request -W .github/workflows/triage-fixed.yml -e event-branch.json -s D
 The branch prints whole, with its quote, `${IFS}` and redirect as text. Last,
 the lab counts the files in `$PWN`.
 
+On macOS, BSD `wc` pads the count with leading spaces, so a macOS reader sees
+`       0` where the transcript, from a Linux runner, shows `0`.
+
 ```bash
 ls "$PWN" | wc -l
 ```
@@ -825,6 +834,7 @@ what `actions/checkout` does with `ref: github.event.pull_request.head.sha`,
 so the lab needs no network.
 
 ```yaml
+# INSECURE ON PURPOSE: pull_request_target runs fork code with secrets. Lab only.
 name: pr-build
 on:
   pull_request_target:
@@ -1146,6 +1156,7 @@ value into a step output and then expands that output with `${{ }}` inside a
 `run:` step.
 
 ```yaml
+# INSECURE ON PURPOSE: an artifact's content inside a ${{ }} expression. Lab only.
 name: report-naive
 on:
   workflow_run:
@@ -1425,7 +1436,9 @@ it reads a called workflow only when that file is in the same repository, in
 the `./path` form. The [actionlint checks reference][actionlint-checks]
 describes the reusable workflow check. The lab therefore places the v2.0.0
 file in the caller's tree at `.github/workflows/pipeline.yml`, which is the
-path the message below names, and lints the caller against it.
+path the message below names, and lints the caller against it. A real caller
+pinned to `owner/repo/.github/workflows/pipeline.yml@<sha>` gets no such check
+on its own: without the placed file, actionlint does not see the removed input.
 
 Step 17 is a deliberate failure. The caller still passes the removed input.
 
@@ -1466,7 +1479,8 @@ CHECK ok: without the override the bump lints clean
 ```
 
 A release changes two things in a caller: the pin, and any input the release
-removed. The lint checks both before the pull request merges. Until the bump
+removed. The lint checks both before the pull request merges, but only when
+the called file is placed in the tree the way step 17 does it. Until the bump
 merges, a caller that still pins v1.0.0 keeps running v1.0.0, so the failure
 in step 17 stays on the pull request and does not reach a running pipeline.
 
@@ -1648,7 +1662,13 @@ internal repositories are not affected. The policy settings are covered in
 18.09 <!-- link-later: 18.09 -->.
 
 The check reads the text of each file for a key at the start of a line. It
-does not resolve reusable workflows or follow a trigger into another file. The
+does not resolve reusable workflows or follow a trigger into another file. It
+also matches only the block form of `on:`. A single-line `on: pull_request_target`,
+a list such as `on: [push, workflow_run]` or a flow map is not seen. Every
+file in this repository uses the block form, so the result here holds, but
+pair the check with zizmor's `dangerous-triggers` audit, which parses the YAML.
+A grep for `^on:[[:space:]]*[^[:space:]]` finds the files that use another
+form. The
 list includes this lab's own runner-side workflow, which runs on a push to the
 lab branch and by hand.
 
@@ -1739,6 +1759,7 @@ stores two cloud keys in secrets, checks out with a personal access token,
 leaves every action unpinned, and passes every secret to a called workflow.
 
 ```yaml
+# INSECURE ON PURPOSE: stored cloud keys, a PAT checkout, unpinned actions and secrets: inherit. Lab only.
 name: deploy
 on:
   push:
@@ -1821,7 +1842,8 @@ The fixed file moves the same job to OIDC. It runs in a GitHub environment,
 requests `id-token: write` for this job only, checks out with
 `persist-credentials: false`, pins both actions by commit SHA with the release
 in a comment, and reads the role from a repository variable, not from a
-secret:
+secret. `persist-credentials: false` stops checkout from leaving the job token
+in `.git/config`, where a later step or an uploaded artifact could read it:
 
 ```yaml
 name: deploy
@@ -2320,8 +2342,12 @@ off the list did not connect. The failure message varied between runs.
 > **In production:** bump a pinned template by pull request, and lint the
 > bump. In the lab the bump changed the SHA and the comment together, and
 > `actionlint` refused it while the caller still passed an input the new
-> release had removed. Run both linters on the caller in the bump's pull
-> request.
+> release had removed. `actionlint` reads only same-repository workflows, so a
+> bump pull request for a remote pin needs a CI step that fetches the new
+> release's workflow file at the new SHA into `.github/workflows/` and rewrites
+> `uses:` to the `./` path (the lab's step 17 trick) before linting. Otherwise
+> `actionlint` will not see a removed input. Run both linters on the caller in
+> the bump's pull request.
 
 > **In production:** protect release tags, and consider immutable releases.
 > A moved tag changes what every caller on a tag runs. Protect the tags of any
@@ -2371,13 +2397,16 @@ saves its result:
 name: ci
 on:
   pull_request:
-permissions:
-  contents: read
+permissions: {}
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Test the change
         run: make test
       - name: Record the pull request number
@@ -2443,6 +2472,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 ```
 
 The pinned caller. The version goes in the comment, and the SHA is the pin.
@@ -2478,7 +2509,8 @@ actionlint -shellcheck= -pyflakes= .github/workflows/triage-fixed.yml; echo "act
 ```
 
 The inventory one-liners. The first lists each workflow's triggers, and the
-second finds the three risky events:
+second finds the three risky events. Both match only the block form of `on:`,
+so pair them with zizmor's `dangerous-triggers` audit, which parses the YAML:
 
 ```bash
 for f in .github/workflows/*.yml; do printf '%s: ' "$(basename "$f")"; awk '/^on:/{o=1;next} o&&/^[a-z]/{exit} o&&/^  [a-z_]+:/{gsub(/[:{} ]/,"");printf "%s ",$0}' "$f"; echo; done
