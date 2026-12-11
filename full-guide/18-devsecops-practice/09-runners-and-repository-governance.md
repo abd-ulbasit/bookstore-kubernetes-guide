@@ -22,8 +22,8 @@ against clusters and repositories you own.
   trust anchor, and the manual production sync.
 - [18.02](02-devsecops-lifecycle-and-operating-model.md): guardrail versus
   gate.
-- 18.08, the pipeline as a target. The `GITHUB_TOKEN` settings audit is shared
-  with it. <!-- link-later: 18.08 -->
+- [18.08](08-the-pipeline-as-a-target.md), the pipeline as a target. The `GITHUB_TOKEN` settings audit is shared
+  with it.
 
 **You'll know after this:**
 
@@ -1959,8 +1959,7 @@ date. [Part 05
 ch.09](../05-security/09-running-security-on-a-platform-team.md) covers how
 that record is kept and how its expiry is enforced.
 
-The pipeline is a separate target. Part 18 ch.08
-<!-- link-later: 18.08 --> covers the pipeline as a target. This section
+The pipeline is a separate target. Part 18 [ch.08](08-the-pipeline-as-a-target.md) covers the pipeline as a target. This section
 does not repeat the token settings audit. It checks only the runner: what the
 stand-in can read, what it can reach, and what the fork set can do.
 
@@ -3557,8 +3556,7 @@ in the one exceptions registry. Each entry needs a reason, its chapter and an
 expiry within 12 months. [05.09][ch-05-09] covers how the expiry is enforced.
 
 **The pipeline as the target.** The gates in this chapter are meant to run on
-every change, in the pipeline that chapter 18.08 describes
-<!-- link-later: 18.08 -->. Until that chapter exists, treat the CI wiring
+every change, in the pipeline that [chapter 18.08](08-the-pipeline-as-a-target.md) describes. Treat the CI wiring
 above as the target shape, not a finished pipeline.
 
 **Legacy GPG verification is going away.** Argo CD's legacy GPG verification
@@ -3830,7 +3828,7 @@ is the one Argo CD's application docs give.
 - [Part 05 ch.09: running security on a platform team][ch05-09]
 - [Part 07 ch.03: CI/CD pipeline][ch07-03]
 - [Part 07 ch.04: GitOps with Argo CD][ch07-04]
-- Part 18 ch.08 <!-- link-later: 18.08 -->
+- [Part 18 ch.08](08-the-pipeline-as-a-target.md)
 
 [arc-auth]: https://docs.github.com/en/actions/tutorials/use-actions-runner-controller/authenticate-to-the-api
 [arc-concepts]: https://docs.github.com/en/actions/concepts/runners/actions-runner-controller

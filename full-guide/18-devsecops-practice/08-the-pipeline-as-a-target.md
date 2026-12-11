@@ -144,7 +144,7 @@ publication date. Each risk links to its own page.
 | [CICD-SEC-2](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-02-Inadequate-Identity-And-Access-Management) Inadequate Identity and Access Management | The difficulty of managing the many human and programmatic identities across CI/CD systems. | Per-job `permissions`. The workflows carry four `id-token: write` grants, and the lab checks that the OIDC job leaves no stored key behind (steps 21 and 23). | This chapter maps the grants in one repository. It does not inventory people or service accounts across other CI/CD systems. |
 | [CICD-SEC-3](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-03-Dependency-Chain-Abuse) Dependency Chain Abuse | An attacker's ability to abuse how workstations and build environments fetch code dependencies. | Actions are pinned to a full commit SHA ([07.03](../07-delivery/03-cicd-pipeline.md)). zizmor flags a reusable-workflow call pinned to `@main` or `@v1` (step 15). | The workflow lockfile does not cover reusable-workflow calls, so those pins are made by hand. Dependency attacks and update automation are taught in [18.05](05-dependency-attacks-and-update-automation.md). |
 | [CICD-SEC-4](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-04-Poisoned-Pipeline-Execution) Poisoned Pipeline Execution | Direct, indirect and public PPE: the attacker changes the CI configuration file, changes a file that the configuration references, or outside contributors' pull requests run unreviewed code in a public repository. | The guide's workflows use no `pull_request_target`, `workflow_run` or `issue_comment` (step 20). The lab runs the exploit (step 9) and then the split that stops it (steps 10 to 13). | The checkout v7 guard covers fork pull request refs only. It does not cover `git fetch`, `gh pr checkout` or downloaded artifacts. zizmor's `dangerous-triggers` audit flags the trigger (steps 2 and 8), so a later edit that adds it can be caught. |
-| [CICD-SEC-5](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-05-Insufficient-PBAC) Insufficient PBAC | Pipeline execution nodes reach many resources, so malicious code in a pipeline can move laterally. | Secrets are scoped to the publish environment and its two jobs (read in [15.02](../15-day-to-day-production-ops/02-application-cicd-pipelines.md)). The lab's legacy job with stored cloud keys (step 22) is replaced by an OIDC job (step 23). | Node sharing, node reset and network segmentation are not tested here. Harden-Runner has only run in audit mode in the guide's pipeline ([07.03](../07-delivery/03-cicd-pipeline.md)). Runner governance is taught in 18.09 <!-- link-later: 18.09 -->. |
+| [CICD-SEC-5](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-05-Insufficient-PBAC) Insufficient PBAC | Pipeline execution nodes reach many resources, so malicious code in a pipeline can move laterally. | Secrets are scoped to the publish environment and its two jobs (read in [15.02](../15-day-to-day-production-ops/02-application-cicd-pipelines.md)). The lab's legacy job with stored cloud keys (step 22) is replaced by an OIDC job (step 23). | Node sharing, node reset and network segmentation are not tested here. Harden-Runner has only run in audit mode in the guide's pipeline ([07.03](../07-delivery/03-cicd-pipeline.md)). Runner governance is taught in [18.09](09-runners-and-repository-governance.md). |
 | [CICD-SEC-6](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-06-Insufficient-Credential-Hygiene) Insufficient Credential Hygiene | An attacker's ability to obtain and use secrets and tokens spread through the pipeline. | Keyless signing gives a certificate that lives minutes, not a key to steal. The registry push uses the run's own token, not a stored password. Gitleaks and TruffleHog read every commit ([07.03](../07-delivery/03-cicd-pipeline.md)). Runner-side step 1 got HTTP 403 for a ref write under `permissions: {}`. | The GitOps token is a PAT or a GitHub App token held by the publish environment ([15.02](../15-day-to-day-production-ops/02-application-cicd-pipelines.md)), and a PAT is a stored credential. The lab's inventory reads workflow text only (step 21). GitHub says automatic redaction is not guaranteed. Secret practice, including leak response, is taught in [18.10](10-secrets-practice-and-leak-response.md). |
 | [CICD-SEC-7](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-07-Insecure-System-Configuration) Insecure System Configuration | Flaws in the settings and hardening of CI/CD systems. | zizmor and actionlint fail the build ([07.03](../07-delivery/03-cicd-pipeline.md), step 10). Harden-Runner is the first step of every job. Scorecard is a job that reports. | Harden-Runner runs in audit mode, and Scorecard stops nothing. Block mode is not on in the guide's pipeline. A separate workflow ran it (runner-side steps 6 and 7). |
 | [CICD-SEC-8](https://owasp.github.io/www-project-top-10-ci-cd-security-risks/CICD-SEC-08-Ungoverned-Usage-of-3rd-Party-Services) Ungoverned Usage of 3rd Party Services | Third parties are given access to CI/CD resources too easily. | Third-party actions are pinned by SHA. The runner-side section shows an endpoint allow list in block mode, and a call that the list blocks (runner-side steps 6 and 7). | Nothing here vets a third-party action before it is pinned, and nothing reviews the pins on a schedule. |
@@ -170,7 +170,7 @@ to cluster.
 
 | Flow | Category | Threat | Control | Evidence |
 |---|---|---|---|---|
-| Developer to Git | Spoofing | A commit or pull request claims an author it does not have | Signed commits and identity rules, taught in 18.09 <!-- link-later: 18.09 --> | Cited: OWASP CICD-SEC-9 recommends signed commits |
+| Developer to Git | Spoofing | A commit or pull request claims an author it does not have | Signed commits and identity rules, taught in [18.09](09-runners-and-repository-governance.md) | Cited: OWASP CICD-SEC-9 recommends signed commits |
 | Developer to Git | Tampering | A PR title or branch name becomes shell | Read the value through `env:`, never inline in `${{ }}` | Run, steps 4 to 6 |
 | Developer to Git | Repudiation | History on `main` is rewritten or deleted | Ruleset blocks deletion and non-fast-forward pushes | Cited: [07.03](../07-delivery/03-cicd-pipeline.md) |
 | Developer to Git | Information Disclosure | A secret is printed into a log | Keep secrets out of logs; redaction is not guaranteed ([GitHub docs](https://docs.github.com/en/actions/reference/security/secure-use)) | Cited: GitHub secure use |
@@ -775,8 +775,7 @@ fork, GitHub does not pass secrets to the runner. The same file is dangerous
 wherever its job does receive a secret, and the next part of the lab uses the
 trigger that does.
 
-The approval setting for workflows from forks is covered in 18.09
-<!-- link-later: 18.09 -->.
+The approval setting for workflows from forks is covered in [18.09](09-runners-and-repository-governance.md).
 
 ### Part 2: poisoned pipeline execution with pull_request_target, then the split
 
@@ -1659,7 +1658,7 @@ guide][securely-prt] set out the details.
 GitHub's default policy also blocks `pull_request_target` for public
 repositories from 2026-12-02, unless an event policy allows it. Private and
 internal repositories are not affected. The policy settings are covered in
-18.09 <!-- link-later: 18.09 -->.
+[18.09](09-runners-and-repository-governance.md).
 
 The check reads the text of each file for a key at the start of a line. It
 does not resolve reusable workflows or follow a trigger into another file. It
@@ -1745,8 +1744,7 @@ The inventory has a clear limit. It reads the workflow text only, and it
 counts `secrets.NAME` references, so a `github.token` reference, as in the
 runner-side workflow of Part 5, is not in its count. Repository and
 organization secrets are not in that text, and a stale personal access token
-is not visible from a file. Those need the API with admin rights, which 18.09
-<!-- link-later: 18.09 --> and
+is not visible from a file. Those need the API with admin rights, which [18.09](09-runners-and-repository-governance.md) and
 [18.10](10-secrets-practice-and-leak-response.md) cover. OWASP
 asks for the full map in CICD-SEC-2 and CICD-SEC-6, and this inventory is a
 part of it.
@@ -2062,7 +2060,7 @@ the job that writes, and only for the time it writes.
 The reusable workflow ceiling and the `startup_failure` run status are covered
 in [chapter 07.03][r01]. Whether a fork pull request can receive a write token,
 and who must approve its runs, is a repository and organization setting.
-Chapter 18.09 <!-- link-later: 18.09 --> covers those settings.
+Chapter [18.09](09-runners-and-repository-governance.md) covers those settings.
 
 #### Harden-Runner in block mode: runner-side steps 5 to 7
 
@@ -2229,7 +2227,7 @@ Each has its source, and the chapter shows no output for it.
   and rulesets.** Approval of workflow runs from forks is configurable at
   repository, organization and enterprise level, per
   [GitHub's documentation][fork-approval]. This chapter did not read the
-  setting names, and 18.09 <!-- link-later: 18.09 --> owns them.
+  setting names, and [18.09](09-runners-and-repository-governance.md) owns them.
 
 ## How it works under the hood
 
@@ -2324,8 +2322,7 @@ off the list did not connect. The failure message varied between runs.
 > 2026-12-02. The change was first planned for 2026-11-02, and brownouts
 > ran on 2026-11-09 and 2026-11-16. Private and internal repositories are
 > not affected. If a workflow still needs the event, allow it with a
-> policy scoped to that workflow file. The setting names are owned by 18.09
-> <!-- link-later: 18.09 -->.
+> policy scoped to that workflow file. The setting names are owned by [18.09](09-runners-and-repository-governance.md).
 
 > **In production:** put every workflow file under CODEOWNERS. A change to
 > `.github/workflows/` decides what every later run can do. Require a
@@ -2367,8 +2364,7 @@ off the list did not connect. The failure message varied between runs.
 > **In production:** a `workflow_run` workflow gets secrets. Give it
 > `permissions: {}` at the top and one grant per job. Read its artifact as
 > data: check the shape, and never run a binary from it in the privileged
-> context. Self-hosted and ephemeral runners are covered in 18.09
-> <!-- link-later: 18.09 -->.
+> context. Self-hosted and ephemeral runners are covered in [18.09](09-runners-and-repository-governance.md).
 
 ## Quick Reference
 
