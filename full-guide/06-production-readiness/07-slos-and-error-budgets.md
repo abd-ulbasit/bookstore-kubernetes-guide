@@ -104,7 +104,7 @@ reviewed.
 | Blip pages, leak does not | Two windows, ticket tier | Steps 6, 12 | Here |
 | Policy nobody enforces | Rules, owner, date | Step 9 | [05.09][c0509] |
 | Rules edited out of band | SLO as reviewed code | Steps 10-12 | Here |
-| Metrics open to anything | Default-deny, allows | Stated | [06.01][c0601] |
+| Metrics open to anything | Default-deny, named allows (see 06.01) | Not here | [06.01][c0601] |
 
 The first row is the one that bites most often. A query that returns an
 empty vector gives an empty list, and a check that only looks for failure has
@@ -121,7 +121,9 @@ trigger reads. Steps 10 to 12 validate the spec, generate the rules from it
 and test the generated output, so every rule traces back to a spec a
 reviewer can read.
 
-The last row is a stated control, not a demonstrated one. In the lab the
+The last row is a pointer, not a taught control: this chapter does not show
+it working, and the default-deny claim rests on the
+[Kubernetes NetworkPolicy documentation][k8s-netpol]. In the lab the
 exporter and Prometheus sit under a default-deny NetworkPolicy with three
 explicit allows, and the Argo controller's namespace has its own default-deny
 with an egress allow. The scrape and the gate's query work through those
@@ -206,7 +208,7 @@ three SLIs use those. The third needs a metric the catalog does not export.
 
 | SLI | Valid event | Good event |
 |---|---|---|
-| Availability | Any request except `handler="metrics"` | Not a 5xx |
+| Availability | Any request except the metrics scrape and probes | Not a 5xx |
 | Latency | Any request in the duration histogram | At or under 250 ms |
 | Freshness | Each minute of the window | Data under 300 s old |
 
@@ -225,6 +227,16 @@ sum(rate(http_requests_total{handler!="metrics",code=~"5.."}[5m]))
 ```
 
 That is the error ratio over five minutes. The SLI is one minus it.
+
+The filter needs a caution. The real catalog does not instrument `/metrics`:
+it registers `promhttp.Handler()` outside the instrumented handlers
+([`main.go`](../examples/bookstore/app/catalog/main.go#L97-L100)), so
+`handler="metrics"` never exists and `handler!="metrics"` excludes nothing.
+The catalog does instrument `healthz` and `readyz`. Those are kubelet probes,
+not user traffic, and a 503 from `readyz` during a drain would count as a bad
+event. On the real catalog select `handler="books"`, as the latency SLI does,
+or use `handler!~"metrics|healthz|readyz"`. The lab's `!="metrics"` is a guard
+that its synthetic exporter, which has only `handler="books"`, never trips.
 
 ### Latency
 
@@ -301,7 +313,7 @@ tests:
         eval_time: 1439m
         exp_samples:
           - value: 0.0004
-      # Window-based: the share of one-minute windows whose error ratio is under 1 percent.
+      # Window-based: each minute, judged on its trailing 2-minute error ratio, the share of minutes under 1 percent.
       - expr: round(avg_over_time((sum(rate(http_requests_total{code=~"5.."}[2m])) / sum(rate(http_requests_total[2m])) < bool 0.01)[1d:1m]), 0.01)
         eval_time: 1439m
         exp_samples:
@@ -321,7 +333,7 @@ climbs by 10 a minute.
 On that day the request-based error ratio is 0.0004, which is 0.04 percent
 of requests. Against a 99.9 percent target the budget is 0.001, so the
 request-based SLI passes with room to spare. The window-based share of good
-one-minute windows is 0.96. That is 4 percent of the minutes not good, so a
+minutes, each judged on its trailing 2-minute error ratio, is 0.96. That is 4 percent of the minutes not good, so a
 window-based target above 96 percent fails on that day, whatever the request
 ratio says. The data is the same, and only the unit changed.
 
@@ -852,7 +864,8 @@ PromQL, a 30 day window, and no alerting ([Sloth OpenSLO][sloth-openslo]).
 
 This is the lab's file. It describes the availability SLO of the spec above.
 It is an OpenSLO document, not a Kubernetes manifest, so nothing applies it
-to a cluster.
+to a cluster. The fence is labelled `markdown` on purpose: the block is an
+OpenSLO document with `{{.window}}` placeholders, not a Kubernetes manifest.
 
 ```markdown
 apiVersion: openslo/v1alpha
@@ -1028,6 +1041,9 @@ cluster, after Part 3. Run it only against a cluster you own.
 
 ### Lab header
 
+- **Platforms and tools.** The script supports linux-amd64, linux-arm64 and
+  darwin-arm64 and exits 2 on anything else, such as an Intel Mac. Part 4 also
+  needs kubectl, Helm, `jq` and `curl`.
 - **Tier A.** Parts 1 to 3 need no cluster and start no Pod. Part 4 needs a
   kind cluster, and the script refuses to start it unless the kubectl context
   begins with `kind-`. The script is
@@ -1223,10 +1239,12 @@ Processing test file: hand.test.yaml
 
 **Step 7, a deliberate failure.** The next command runs the same test with a
 wrong expectation: the page alert should still be firing 30 minutes after
-recovery. promtool must fail it. The `sed` keeps the first three lines, and
-`PIPESTATUS` keeps promtool's exit code instead of the exit code of `sed`.
+recovery. promtool must fail it. The first `sed` builds the wrong file from
+`hand.test.yaml`. The second `sed` keeps the first three lines of the output,
+and `PIPESTATUS` keeps promtool's exit code instead of the exit code of `sed`.
 
 ```bash
+sed 's/exp_alerts: \[\]/exp_alerts: [{exp_labels: {severity: page, service: catalog}}]/' hand.test.yaml > hand-wrong.test.yaml
 promtool test rules hand-wrong.test.yaml 2>&1 | sed -n '1,3p'; echo "exit=${PIPESTATUS[0]}"
 ```
 
@@ -1286,7 +1304,10 @@ should say, and that is a decision a team writes down ahead of time.
 Part 3 writes the same objectives as a spec and lets Sloth generate the
 rules. The script writes the spec `slo.yaml` and the OpenSLO file
 `openslo.yaml`, the two files printed above. The generated `sloth.rules.yaml`
-is too long to print, so the steps cite it by name.
+is too long to print, so the steps cite it by name. The test file
+`sloth.test.yaml` that step 12 runs is not printed either. The script builds it
+from the hand-written test with `awk` and `sed` edits, so run the script
+instead of retyping it.
 
 **Step 10, validate the spec and generate the rules.** The script adds an
 `echo` after each Sloth command so that its exit code shows.
@@ -1492,8 +1513,8 @@ metadata:
     pod-security.kubernetes.io/warn-version: v1.37
 ```
 
-**The exporter.** `exporter.py` is a short Python program, in the lab
-script, that keeps counters for `http_requests_total{handler="books"}` with
+**The exporter.** `exporter.py` is a short Python program, written only by
+the lab script and not printed, that keeps counters for `http_requests_total{handler="books"}` with
 `code` 200 and 500, a duration histogram with `le` bounds 0.1, 0.25, 0.5 and
 `+Inf`, and the freshness gauge. A thread adds 20 requests a second to the
 counters. It serves `/metrics` on port 8080. A second port, 8081, is bound to
@@ -2081,8 +2102,8 @@ stopped it was blank.
 **Step 19 is a deliberate action: burn the budget.** The `ctl` helper makes
 the exporter fail 5 percent of its requests. The SLO allows 0.1 percent, so 5
 percent is a burn rate of 50. The script polls the alerts once a second and
-reports the time the page alert is firing. It also times the 5 minute burn
-rate crossing 14.4.
+reports the time the page alert is firing. Once the page is firing, it then
+times how long the 5 minute burn rate takes to cross 14.4.
 
 ```bash
 ctl 'error_ratio=0.05'
@@ -2096,9 +2117,14 @@ the page alert was firing after about 57 second(s) (57 polls)
 the 5-minute burn rate was above 14.4 after about 38 second(s)
 ```
 
-The burn rate crossed 14.4 after about 38 seconds, and the page alert was
-firing after about 57. The alert read its two windows and waited for both.
-The ticket alert, which reads the longer windows, is firing beside it.
+The page alert was firing 57 seconds after the errors began. The 5 minute
+burn rate was above 14.4 about 38 seconds after that, roughly 95 seconds in,
+because the script starts the second timer only when the first poll ends. The
+two numbers are not measured from the same start. The page therefore fired
+through the second row, 6 times the budget rate over 30 minutes and 6 hours,
+because the lab's 30 minute and 6 hour windows hold only minutes of data. The
+first row, 14.4 over 1 hour and 5 minutes, was still false when the page
+fired. The ticket alert, which reads the longer windows, is firing beside it.
 
 ```bash
 curl -s http://127.0.0.1:19090/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.severity, .state] | @tsv'
@@ -2308,8 +2334,9 @@ burn-rate rule in different groups: the ratios in
 another group cannot count on the current cycle's value.
 
 Step 17 shows the effect. The first ratio was recorded after about 12
-seconds, and both burn rates, which are computed from the ratio, after about
-20. A gate that reads the burn rate in the first seconds of a new rule set
+seconds, and both burn rates, which are computed from the ratio, about 20
+seconds after that (the script counts them in turn, so they were recorded
+about 32 seconds in). A gate that reads the burn rate in the first seconds of a new rule set
 reads a series that does not exist yet. That is what failed run 1: the query
 returned `[]` and the gate failed closed, correctly. The script now waits for
 the series before it runs the first gate.
@@ -2324,7 +2351,7 @@ and why a long window is a real measure only once the data for it exists.
 ### Sloth writes the windows for you
 
 Each Sloth recording rule carries a `sloth_window` label with the window it
-covers. The five ratio series that a page row compares therefore have
+covers. The two ratio series that a page row compares therefore have
 different label sets, and `and` in PromQL matches on all labels, so two
 series that differ in `sloth_window` would never match. That is why every
 side of the generated expression is wrapped in
@@ -2638,5 +2665,6 @@ policy alert into a pipeline. That is a step you take on your own cluster.
 [alertmanager]: https://prometheus.io/docs/alerting/latest/alertmanager/
 [prom-unit]: https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/
 [prom-rec]: https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/
+[k8s-netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
 [prom-storage]: https://prometheus.io/docs/prometheus/latest/storage/
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48681318701
