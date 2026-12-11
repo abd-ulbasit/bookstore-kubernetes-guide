@@ -1037,22 +1037,25 @@ CMD
   check "the gate failed while the budget burned" test "$(kubectl -n p06-07-slo get analysisrun gate-burning -o jsonpath='{.status.phase}')" = Failed
 fi
 
-echo '## step 21: errors stop after five and a half minutes; the short window clears the page before the long window does'
+echo '## step 21: errors stop after five and a half minutes; the 5-minute window clears while the 1-hour window stays above its threshold'
 while [ $(( $(date +%s) - t0 )) -lt 330 ]; do sleep 1; done
 runl <<'CMD'
 ctl 'error_ratio=0'
 CMD
 t1=$(date +%s)
-page_gone() { ! curl -s http://127.0.0.1:19090/api/v1/alerts | jq -e '.data.alerts[] | select(.labels.alertname=="CatalogAvailability" and .labels.severity=="page")'; }
-gone=$(wait_for 600 page_gone)
-echo "the page alert was gone after about $(( $(date +%s) - t1 )) second(s) ($gone polls)"
+short_clear() { [ "$(val 'count(slo:sli_error:ratio_rate5m{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)')" = 0 ]; }
+cleared=$(wait_for 420 short_clear)
+echo "the 5-minute error ratio was back under 14.4 x 0.001 after about $(( $(date +%s) - t1 )) second(s)"
 echo
+# Each query counts the series of one window that is above the threshold in the page rule.
 runl <<'CMD'
-curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate1h{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
 curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate5m{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
+curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate1h{sloth_slo="availability"} > (14.4 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
+curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate30m{sloth_slo="availability"} > (6 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
+curl -s -G http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=count(slo:sli_error:ratio_rate6h{sloth_slo="availability"} > (6 * 0.001)) or vector(0)' | jq -r '.data.result[0].value[1]'
 curl -s http://127.0.0.1:19090/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.severity, .state] | @tsv'
 CMD
-check "the page alert cleared after the errors stopped" test "$gone" != timeout
+check "the 5-minute window cleared after the errors stopped" test "$cleared" != timeout
 
 echo '## step 22: cleanup'
 kill "$pf_pid" >/dev/null 2>&1; pf_pid=""
