@@ -405,7 +405,7 @@ CMD
 if grep -q "Digest: $ARGO_CHART_DIGEST" "$work/pull.out"; then
   echo ok > "$work/.digest-ok"
 else
-  echo "refusing to install: the pulled chart digest is not the pinned $ARGO_CHART_DIGEST" >&2
+  echo "refusing to install: the chart pull did not report the pinned digest $ARGO_CHART_DIGEST" >&2
   exit 2
 fi
 run <<'CMD'
