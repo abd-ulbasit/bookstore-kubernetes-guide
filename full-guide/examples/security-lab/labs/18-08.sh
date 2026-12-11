@@ -194,7 +194,7 @@ run <<'CMD'
 actionlint -shellcheck= -pyflakes= .github/workflows/triage.yml 2>&1 | grep -E '^\.github'
 CMD
 run <<'CMD'
-zizmor --offline --no-progress --format plain .github/workflows/triage.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
+zizmor --offline --no-progress --color never --format plain .github/workflows/triage.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
 CMD
 
 echo '## step 3: an honest title and branch'
@@ -225,7 +225,7 @@ diff -u .github/workflows/triage.yml .github/workflows/triage-fixed.yml | tail -
 CMD
 run <<'CMD'
 actionlint -shellcheck= -pyflakes= .github/workflows/triage-fixed.yml; echo "actionlint exit=$?"
-zizmor --offline --no-progress --format plain .github/workflows/triage-fixed.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
+zizmor --offline --no-progress --color never --format plain .github/workflows/triage-fixed.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
 CMD
 run <<'CMD'
 act pull_request -W .github/workflows/triage-fixed.yml -e event-title.json -s DEPLOY_TOKEN=lab-fake-deploy-token -P ubuntu-latest=-self-hosted --no-cache-server 2>&1 | grep -v -E '^(time=|level=)|^$'
@@ -233,7 +233,7 @@ act pull_request -W .github/workflows/triage-fixed.yml -e event-branch.json -s D
 ls "$PWN" | wc -l
 CMD
 expect 'with env: the same two events write nothing' test -z "$(ls "$PWN")"
-expect 'zizmor reports nothing on the fixed workflow' sh -c 'zizmor --offline --no-progress --format plain .github/workflows/triage-fixed.yml 2>&1 | grep -q "No findings"'
+expect 'zizmor reports nothing on the fixed workflow' sh -c 'zizmor --offline --no-progress --color never --format plain .github/workflows/triage-fixed.yml 2>&1 | grep -q "No findings"'
 
 # --------------------------------------------------------------------------
 echo
@@ -374,7 +374,7 @@ git -C "$work/fork" diff main typo-fix | tail -n +5
 CMD
 echo '## step 8: what the two linters say about the pull_request_target workflow'
 run <<'CMD'
-zizmor --offline --no-progress --format plain .github/workflows/pr-build.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
+zizmor --offline --no-progress --color never --format plain .github/workflows/pr-build.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
 CMD
 echo '## step 9: the pull request runs with the secret (deliberate: the exploit)'
 run <<'CMD'
@@ -413,7 +413,7 @@ CMD
 expect 'the validating workflow rejected the poisoned artifact and wrote nothing' test -z "$(ls "$PWN")"
 echo '## step 13: the same artifact read by the naive workflow (deliberate: the exploit)'
 run <<'CMD'
-zizmor --offline --no-progress --format plain .github/workflows/report-naive.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
+zizmor --offline --no-progress --color never --format plain .github/workflows/report-naive.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
 act workflow_run -W .github/workflows/report-naive.yml -e event-wr.json -s DEPLOY_TOKEN=lab-fake-deploy-token -P ubuntu-latest=-self-hosted --no-cache-server 2>&1 | grep -v -E '^(time=|level=)|^$'
 cat "$PWN/artifact.txt"
 CMD
@@ -422,7 +422,7 @@ rm -f "$PWN"/*.txt
 echo '## step 14: both halves of the split, through the two linters'
 run <<'CMD'
 actionlint -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/report.yml; echo "actionlint exit=$?"
-zizmor --offline --no-progress --format plain .github/workflows/ci.yml .github/workflows/report.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
+zizmor --offline --no-progress --color never --format plain .github/workflows/ci.yml .github/workflows/report.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
 CMD
 cd "$work" || exit 1
 unset ARTIFACT_DIR
@@ -431,7 +431,8 @@ unset ARTIFACT_DIR
 echo
 echo '## part 3: a reusable workflow released as a version'
 # The platform team's template repository, with two releases. v1.0.0 lets a
-# caller skip the secret scan. v2.0.0 removes that input.
+# caller skip the secret scan. v2.0.0 removes that input. The tag v1 is the
+# moving major tag that points at v1.0.0.
 mkdir -p templates/.github/workflows consumer/.github/workflows
 cd templates || exit 1
 git init -q -b main . >/dev/null 2>&1
@@ -466,7 +467,7 @@ jobs:
     steps:
       - run: echo "scan for secrets"
 YAML
-git add -A && git commit -q -m 'pipeline v1.0.0' && git tag v1.0.0
+git add -A && git commit -q -m 'pipeline v1.0.0' && git tag v1.0.0 && git tag v1
 cat > .github/workflows/pipeline.yml <<'YAML'
 name: pipeline
 on:
@@ -515,12 +516,12 @@ jobs:
 YAML
 }
 caller main > .github/workflows/by-branch.yml
-caller v1.0.0 > .github/workflows/by-tag.yml
+caller v1 > .github/workflows/by-tag.yml
 caller "$SHA1 # v1.0.0" > .github/workflows/by-sha.yml
 
 echo '## step 15: the same call by branch, by tag and by commit SHA'
 run <<'CMD'
-for f in by-branch by-tag by-sha; do grep -h uses: .github/workflows/$f.yml | sed 's/^ *//'; zizmor --offline --no-progress --format plain .github/workflows/$f.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'; done
+for f in by-branch by-tag by-sha; do grep -h uses: .github/workflows/$f.yml | sed 's/^ *//'; zizmor --offline --no-progress --color never --format plain .github/workflows/$f.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'; done
 CMD
 
 echo '## step 16: the next release, and the pull request that bumps the pinned caller'
@@ -555,6 +556,7 @@ cd "$REPO" || exit 1
 run <<'CMD'
 awk '/^    inputs:/{f=1;next} /^    outputs:/{f=0} f && /^      [a-z-]+:/{gsub(/[: ]/,""); print}' .github/workflows/bookstore-pipeline.yml | tr '\n' ' '; echo
 awk '/^  [a-z-]+:$/ {job=$1} /^    if: .*inputs\./ {sub(/^ +/,""); print job, $0}' .github/workflows/bookstore-pipeline.yml
+grep -n 'contains(fromJSON' .github/workflows/bookstore-pipeline.yml
 grep -n -E '^      (publish|dast|repo-wide):' .github/workflows/bookstore-pipeline-check.yml .github/workflows/bookstore-release.yml
 awk '/^      workflow-files:/ {print FILENAME ": " NF - 1 " workflow files passed to zizmor"}' .github/workflows/bookstore-pipeline-check.yml .github/workflows/bookstore-release.yml
 CMD
@@ -630,7 +632,7 @@ jobs:
 YAML
 run <<'CMD'
 ./inventory.sh legacy/.github/workflows
-zizmor --offline --no-progress --format plain legacy/.github/workflows/deploy.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
+zizmor --offline --no-progress --color never --format plain legacy/.github/workflows/deploy.yml 2>&1 | grep -E '^(error|warning|info)\[|findings|No findings'
 CMD
 expect 'the inventory lists the stored keys and the inherit' sh -c './inventory.sh legacy/.github/workflows | grep -c LONG-LIVED | grep -q "^4$"'
 
