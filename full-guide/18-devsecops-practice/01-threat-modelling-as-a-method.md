@@ -1395,10 +1395,9 @@ library against FIRST's examples first, then scores the flaw.
 
 > **In production:** The pipeline that deploys the cluster belongs in the
 > model too. It is covered in [18.08](08-the-pipeline-as-a-target.md). How
-> scoring joins vulnerability ranking is covered in 18.04
-> <!-- link-later: 18.04 -->, and the numbers a team reads each month in
-> [18.03](03-maturity-drivers-and-metrics.md). Until 18.04 exists, read it as a
-> plain-text pointer.
+> scoring joins vulnerability ranking is covered in
+> [18.04](04-vulnerability-management-at-scale.md), and the numbers a team
+> reads each month in [18.03](03-maturity-drivers-and-metrics.md).
 
 ## Quick Reference
 
