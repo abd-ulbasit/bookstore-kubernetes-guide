@@ -6,7 +6,7 @@
 > control by control, and signs a bundle that an auditor can verify by
 > digest.
 
-**Estimated time:** ~35 min read · ~15 min hands-on (the lab ran 162 s)
+**Estimated time:** ~35 min read · ~15 min hands-on (the lab ran 208 s)
 **Tier:** A, on a kind cluster that a GitHub Actions runner creates. Run
 the lab only against a cluster you own.
 
@@ -220,8 +220,8 @@ the transcript of one lab run.
   [`labs/18-11.sh`](../examples/security-lab/labs/18-11.sh) runs every step
   below, and
   [`evidence/18-11.txt`](../examples/security-lab/evidence/18-11.txt) is its
-  recorded output. The recording is run 4 of 4 of the lab workflow, and the
-  script's own timer read 162 s at the end: [Actions run 48672331897][x2]. The
+  recorded output. The recording is run 5 of 5 of the lab workflow, and the
+  script's own timer read 208 s at the end: [Actions run 48683175123][x2]. The
   script refuses to run unless the kubectl context starts with `kind-`.
 - **Cleanup.** The script creates four namespaces, all labelled `restricted`:
   `p18-11-app`, `p18-11-kyverno`, `p18-11-trivy` and `p18-11-prowler`. It also
@@ -682,7 +682,7 @@ cp kb-results.json "results/$stamp-kube-bench-cis-1.12.json"
 
 <!-- gate: output -->
 ```
-<sha256>  ./20261210T232750Z-kube-bench-cis-1.12.json
+<sha256>  ./20261211T003908Z-kube-bench-cis-1.12.json
 ```
 
 The `sed` replaces the hash in what the command prints, so the output shows
@@ -695,7 +695,7 @@ The next command checks the file against it.
 
 <!-- gate: output -->
 ```
-./20261210T232750Z-kube-bench-cis-1.12.json: OK
+./20261211T003908Z-kube-bench-cis-1.12.json: OK
 ```
 
 #### Drift, caught
@@ -799,14 +799,14 @@ first by changing the date on the 1.2.15 line to 30 days ago.
 
 <!-- gate: output -->
 ```
-EXPIRED: 1.2.15 was accepted until 2026-11-10
+EXPIRED: 1.2.15 was accepted until 2026-11-11
 gate: 12 failing, 12 accepted, exit 1
 gate exit=1
 ```
 
 The check still fails, and its acceptance no longer counts once the date has
 passed. The gate therefore exits 1, even though the failure was accepted at
-the time. The run is dated 2026-12-10 UTC, which is after 2026-11-10. When an
+the time. The run is dated 2026-12-11 UTC, which is after 2026-11-11. When an
 accepted failure expires, you have two choices: fix the check, or write a new
 entry with a fresh reason and a new date. Either one leaves a record that a
 reviewer can read.
@@ -913,8 +913,8 @@ kubescape download artifacts --output art 2>&1 | tail -2
 
 <!-- gate: output -->
 ```text
-{"level":"info","ts":"2026-12-10T23:28:11Z","msg":"Downloaded","artifact":"framework","name":"ClusterScan","path":"art/clusterscan.json"}
-{"level":"info","ts":"2026-12-10T23:28:11Z","msg":"Downloaded","attack tracks":"attack-tracks","path":"art/attack-tracks.json"}
+{"level":"info","ts":"2026-12-11T00:39:33Z","msg":"Downloaded","artifact":"framework","name":"ClusterScan","path":"art/clusterscan.json"}
+{"level":"info","ts":"2026-12-11T00:39:33Z","msg":"Downloaded","attack tracks":"attack-tracks","path":"art/attack-tracks.json"}
 ```
 
 ```bash
@@ -1414,10 +1414,10 @@ kubectl get clustercompliancereport
 <!-- gate: output -->
 ```text
 NAME                     AGE
-k8s-cis-1.23             27s
-k8s-nsa-1.0              27s
-k8s-pss-baseline-0.1     27s
-k8s-pss-restricted-0.1   27s
+k8s-cis-1.23             59s
+k8s-nsa-1.0              59s
+k8s-pss-baseline-0.1     59s
+k8s-pss-restricted-0.1   59s
 ```
 
 Four reports, one per spec: the CIS benchmark spec `k8s-cis-1.23`, the NSA
@@ -1694,8 +1694,8 @@ tail -n 30 prowler.out
 * You only see here those services that contains resources.
 
 Detailed results are in:
- - JSON-OCSF: /out/prowler-output-kind-20261210232905.ocsf.json
- - CSV: /out/prowler-output-kind-20261210232905.csv
+ - JSON-OCSF: /out/prowler-output-kind-20261211004104.ocsf.json
+ - CSV: /out/prowler-output-kind-20261211004104.csv
 
 Compliance Status of CIS_1.12_KUBERNETES Framework:
 ╭──────────────────┬───────────────────┬────────────────╮
@@ -1717,7 +1717,7 @@ Framework CIS_1.12_KUBERNETES Results:
 * Only sections containing results appear.
 
 Detailed results of CIS_1.12_KUBERNETES are in:
- - CSV: /out/compliance/prowler-output-kind-20261210232905_cis_1.12_kubernetes.csv
+ - CSV: /out/compliance/prowler-output-kind-20261211004104_cis_1.12_kubernetes.csv
 ```
 
 The exit code is 3, which Prowler uses when one or more checks fail. The `-z`
@@ -2470,8 +2470,8 @@ kubectl get policyreport -n p18-11-app -o custom-columns='SCOPE:.scope.name,PASS
 <!-- gate: output -->
 ```
 SCOPE     PASS   FAIL   WARN   ERROR
-offlist   3      1      0      0
 ok        4      0      0      0
+offlist   3      1      0      0
 ```
 
 `ok` passes all four results. `offlist` passes three and fails one, the
@@ -2794,15 +2794,15 @@ as 2555 days from the run date.
 ```bash
 oras push --plain-http localhost:5000/evidence/bookstore:$(date -u +%Y-%m-%d) \
   --artifact-type application/vnd.example.evidence.bundle.v1+json \
-  --annotation "security.example/retain-until=2033-12-08" \
+  --annotation "security.example/retain-until=2033-12-09" \
   --annotation "security.example/cluster=kind-bookstore" \
   evidence.tar.gz:application/gzip 2>&1 | grep -E 'Pushed|Digest'
 ```
 
 <!-- gate: output -->
 ```
-Pushed [registry] localhost:5000/evidence/bookstore:2026-12-10
-Digest: sha256:ece1f2c5354c283f1a3a9ce1a682facc40649486216fc4247e66fb7c1099a18d
+Pushed [registry] localhost:5000/evidence/bookstore:2026-12-11
+Digest: sha256:a9e7f90547f71cf7354cfe641473f10b390e8e7b550b0f855ae0f8792f3463b3
 ```
 
 The tag is only a label. The digest is what the lab records, because a
@@ -2820,7 +2820,7 @@ echo "bundle digest recorded: ${D:0:19}..."
 
 <!-- gate: output -->
 ```
-bundle digest recorded: sha256:ece1f2c5354c...
+bundle digest recorded: sha256:a9e7f90547f7...
 ```
 
 The manifest carries the annotations. Fetching it by digest shows them:
@@ -2831,11 +2831,11 @@ oras manifest fetch --plain-http "$REG/evidence/bookstore@$D" | jq -c '{artifact
 
 <!-- gate: output -->
 ```
-{"artifactType":"application/vnd.example.evidence.bundle.v1+json","annotations":{"org.opencontainers.image.created":"2026-12-10T23:30:14Z","security.example/cluster":"kind-bookstore","security.example/retain-until":"2033-12-08"},"layers":[{"mediaType":"application/gzip","size":217508}]}
+{"artifactType":"application/vnd.example.evidence.bundle.v1+json","annotations":{"org.opencontainers.image.created":"2026-12-11T00:42:14Z","security.example/cluster":"kind-bookstore","security.example/retain-until":"2033-12-09"},"layers":[{"mediaType":"application/gzip","size":217578}]}
 ```
 
 The `security.example/retain-until` annotation is the date the bundle must be
-kept until. The value in the lab, 2033-12-08, is seven years on (2555 days).
+kept until. The value in the lab, 2033-12-09, is seven years on (2555 days).
 That is an example chosen for this run, not a standard. The compliance owner
 chooses the real period.
 [14.05](../14-eks-in-production-a-to-z/05-logging-and-metrics-cost.md) says to
@@ -2905,18 +2905,18 @@ oras discover --plain-http "$REG/evidence/bookstore@$D" | sed 's/sha256:\([0-9a-
 
 <!-- gate: output -->
 ```
-localhost:5000/evidence/bookstore@sha256:ece1f2c5354c...
+localhost:5000/evidence/bookstore@sha256:a9e7f90547f7...
 └── application/vnd.dev.sigstore.bundle.v0.3+json
-    ├── sha256:5a34cd08d02d...
+    ├── sha256:548117b5d760...
     │   └── [annotations]
+    │       ├── org.opencontainers.image.created: "2026-12-11T00:42:15Z"
     │       ├── dev.sigstore.bundle.content: dsse-envelope
-    │       ├── dev.sigstore.bundle.predicateType: https://sigstore.dev/cosign/sign/v1
-    │       └── org.opencontainers.image.created: "2026-12-10T23:30:15Z"
-    └── sha256:f528b9a83ec6...
+    │       └── dev.sigstore.bundle.predicateType: https://sigstore.dev/cosign/sign/v1
+    └── sha256:f2d08be7bd34...
         └── [annotations]
+            ├── dev.sigstore.bundle.content: dsse-envelope
             ├── dev.sigstore.bundle.predicateType: https://security.example/evidence-index/v1
-            ├── org.opencontainers.image.created: "2026-12-10T23:30:15Z"
-            └── dev.sigstore.bundle.content: dsse-envelope
+            └── org.opencontainers.image.created: "2026-12-11T00:42:15Z"
 ```
 
 Two referrers hang off the digest, both of type
@@ -2966,8 +2966,8 @@ for removal, and it does not show a delete:
 <!-- gate: output -->
 ```
 tag          digest               retain-until state
-2019-01-01   sha256:6c61667b382e... 2019-02-01   past retention, candidate for removal
-2026-12-10   sha256:ece1f2c5354c... 2033-12-08   hold
+2019-01-01   sha256:2cdd9563d2f3... 2019-02-01   past retention, candidate for removal
+2026-12-11   sha256:a9e7f90547f7... 2033-12-09   hold
 ```
 
 A bundle past its date is a candidate, not a deletion. Someone with the
@@ -2984,7 +2984,7 @@ oras pull --plain-http -o audit "$REG/evidence/bookstore@$D" | tail -1
 
 <!-- gate: output -->
 ```
-Digest: sha256:ece1f2c5354c283f1a3a9ce1a682facc40649486216fc4247e66fb7c1099a18d
+Digest: sha256:a9e7f90547f71cf7354cfe641473f10b390e8e7b550b0f855ae0f8792f3463b3
 ```
 
 The auditor then verifies the signature against the public key. The exit
@@ -3007,7 +3007,7 @@ jq -r '.[0].critical.image."docker-manifest-digest"|.[0:19]' verify.json
 
 <!-- gate: output -->
 ```
-sha256:ece1f2c5354c
+sha256:a9e7f90547f7
 ```
 
 The attestation is checked the same way, for its predicate type:
@@ -3072,7 +3072,7 @@ jq -r '"bundle generated \(.generated), vulnerability database updated \(.trivyD
 
 <!-- gate: output -->
 ```
-bundle generated 2026-12-10T23:30:04Z, vulnerability database updated 2026-12-10T19:09:16.908625157Z
+bundle generated 2026-12-11T00:42:09Z, vulnerability database updated 2026-12-10T19:09:16.908625157Z
 ```
 
 Next, the gap. The auditor lists the rows with no evidence:
