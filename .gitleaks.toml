@@ -166,3 +166,19 @@ regexes = [
   '''(?m)^CM_KEY_SHA=3c150100c94f127dc92acbc5d71dc6417cd87b726fc542ea5e15e8f98653284c$''',
   '''(?m)^Using Key With Fingerprint: 1020CF3C033D4F35BAE1C19E1226061C665DF13E$''',
 ]
+
+[[allowlists]]
+description = """11.11 prints the SealedSecret the lab produced, whose \
+POSTGRES_PASSWORD field holds kubeseal ciphertext (it begins with the Sealed \
+Secrets "Ag" prefix). Ciphertext can be decrypted only by the controller's \
+private key, which the lab generated for one kind cluster and deleted with it. \
+The chapter prints it to show what is safe to commit. Pinned to the rule, the \
+chapter and its transcript, and the exact value."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/11-advanced-production-patterns/11-secret-delivery-patterns\.md$''',
+  '''^full-guide/examples/security-lab/evidence/11-11\.txt$''',
+]
+regexTarget = "line"
+regexes = ['''POSTGRES_PASSWORD: AgC4I2Lv3yG/uJ1zbfCnpu0fX/vtTEWR7zUe1yn43Ds0P8Lin''']
