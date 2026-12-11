@@ -775,3 +775,562 @@ pod/probe labeled
 $ kubectl delete pod probe -n p02-finish-np
 pod "probe" deleted from p02-finish-np namespace
 
+
+
+# Step 6a to 6h, recorded later by running examples/security-lab/labs/02-06-admin.sh
+# on the lab host (a 4-core laptop), not on a GitHub Actions runner, with a
+# local harness that mirrors lab-on-runner.yml. Commit
+# 9f184d4684eeae0ce8360981d0d8a21d29fbbc7d. Tier A: a kind cluster of one
+# node, kind v0.33.0, Kubernetes v1.37.0 (node image pinned by digest in
+# examples/security-lab/kind), etcd with --unsafe-no-fsync because the host
+# disk is slow, kubectl v1.37.2, Helm v3.22.1, node runtime containerd 2.3.4.
+# The script installs the ClusterNetworkPolicy CRD (network-policy-api v0.2.1,
+# policy.networking.k8s.io/v1alpha2) and kube-network-policies v1.1.3 (the
+# npa-v1alpha2 flavour) itself, and removes both at the end. It exited 0.
+## step 6a: install the CRD and the agent, both pinned and checked
+$ curl -fsSL -o "$work/cnp-crd.yaml" https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/2383f0113b952c1573e8f168a5caa073d26c83fc/config/crd/experimental/policy.networking.k8s.io_clusternetworkpolicies.yaml
+echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -)
+kubectl apply -f "$work/cnp-crd.yaml"
+kubectl wait --for=condition=Established crd/clusternetworkpolicies.policy.networking.k8s.io --timeout=60s
+cnp-crd.yaml: OK
+customresourcedefinition.apiextensions.k8s.io/clusternetworkpolicies.policy.networking.k8s.io created
+customresourcedefinition.apiextensions.k8s.io/clusternetworkpolicies.policy.networking.k8s.io condition met
+
+$ kubectl get crd clusternetworkpolicies.policy.networking.k8s.io -o jsonpath='bundle {.metadata.annotations.policy\.networking\.k8s\.io/bundle-version}, channel {.metadata.annotations.policy\.networking\.k8s\.io/channel}{"\n"}{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
+bundle v0.2.1, channel experimental
+v1alpha2 served=true storage=true
+
+$ curl -fsSL -o "$work/install-cnp.yaml" https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/d3fc697c1acaa0c8872c262ff3e04d8299eac6b3/install-cnp.yaml
+echo "2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e  install-cnp.yaml" | (cd "$work" && sha256sum -c -)
+sed -i 's#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#' "$work/install-cnp.yaml"
+grep 'image:' "$work/install-cnp.yaml"
+kubectl apply -f "$work/install-cnp.yaml"
+kubectl -n kube-system rollout status daemonset/kube-network-policies --timeout=180s
+install-cnp.yaml: OK
+        image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604
+clusterrole.rbac.authorization.k8s.io/kube-network-policies created
+clusterrolebinding.rbac.authorization.k8s.io/kube-network-policies created
+serviceaccount/kube-network-policies created
+daemonset.apps/kube-network-policies created
+Waiting for daemon set "kube-network-policies" rollout to finish: 0 of 1 updated pods are available...
+daemon set "kube-network-policies" successfully rolled out
+
+$ kubectl -n kube-system get daemonset kindnet kube-network-policies
+kubectl get clusternetworkpolicy
+NAME                    DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
+kindnet                 1         1         1       1            1           kubernetes.io/os=linux   41s
+kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   4s
+No resources found
+
+## step 6b: an Admin Deny that a NetworkPolicy allow cannot lift
+$ kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p02-06-web
+  labels:
+    lab: p02-06-admin
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p02-06-client
+  labels:
+    lab: p02-06-admin
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p02-06-other
+  labels:
+    lab: p02-06-admin
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: web-sa, namespace: p02-06-web }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: client-sa, namespace: p02-06-client }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: client-sa, namespace: p02-06-other }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+  namespace: p02-06-web
+  labels: { app: web }
+spec:
+  serviceAccountName: web-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534                # nobody, a UID the image declares
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec  # busybox:1.37
+      command: ["sh", "-c", "echo web > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+      ports: [{ containerPort: 8080 }]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: legacy
+  namespace: p02-06-web
+  labels: { app: legacy }
+spec:
+  serviceAccountName: web-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec  # busybox:1.37
+      command: ["sh", "-c", "echo legacy > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+      ports: [{ containerPort: 8080 }]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: web, namespace: p02-06-web }
+spec:
+  selector: { app: web }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: legacy, namespace: p02-06-web }
+spec:
+  selector: { app: legacy }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: p02-06-client
+spec:
+  serviceAccountName: client-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100                  # curl_user, the UID the image declares
+    runAsGroup: 101                 # curl_group
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: curlimages/curl@sha256:8addc281f0ea517409209f76832b6ddc2cabc3264feb1ebbec2a2521ffad24e4  # curlimages/curl:8.9.1
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: p02-06-other
+spec:
+  serviceAccountName: client-sa
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: curlimages/curl@sha256:8addc281f0ea517409209f76832b6ddc2cabc3264feb1ebbec2a2521ffad24e4  # curlimages/curl:8.9.1
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+EOF
+kubectl wait --for=condition=Ready pod/web pod/legacy -n p02-06-web --timeout=120s
+kubectl wait --for=condition=Ready pod/client -n p02-06-client --timeout=120s
+kubectl wait --for=condition=Ready pod/client -n p02-06-other --timeout=120s
+namespace/p02-06-web created
+namespace/p02-06-client created
+namespace/p02-06-other created
+serviceaccount/web-sa created
+serviceaccount/client-sa created
+serviceaccount/client-sa created
+pod/web created
+pod/legacy created
+service/web created
+service/legacy created
+pod/client created
+pod/client created
+pod/web condition met
+pod/legacy condition met
+pod/client condition met
+pod/client condition met
+
+$ kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lab-clients
+  namespace: p02-06-web
+spec:
+  podSelector:
+    matchLabels: { app: web }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { lab: p02-06-admin }
+      ports:
+        - { protocol: TCP, port: 8080 }
+EOF
+networkpolicy.networking.k8s.io/allow-lab-clients created
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 200
+
+$ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 200
+
+$ kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: deny-client-to-web
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: deny-client-namespace
+      action: Deny
+      from:
+        - namespaces:
+            matchLabels: { kubernetes.io/metadata.name: p02-06-client }
+      protocols:
+        - tcp:
+            destinationPort: { number: 8080 }
+EOF
+kubectl get clusternetworkpolicy
+kubectl get networkpolicy -n p02-06-web
+clusternetworkpolicy.policy.networking.k8s.io/deny-client-to-web created
+NAME                 TIER    PRIORITY   AGE
+deny-client-to-web   Admin   10         0s
+NAME                POD-SELECTOR   AGE
+allow-lab-clients   app=web        6s
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 000
+command terminated with exit code 28
+
+$ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 200
+
+$ kubectl delete clusternetworkpolicy deny-client-to-web
+clusternetworkpolicy.policy.networking.k8s.io "deny-client-to-web" deleted
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 200
+
+## step 6c: an Admin Pass that hands the decision to the namespace owner
+$ kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: pass-client-to-web
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: delegate-client-namespace
+      action: Pass
+      from:
+        - namespaces:
+            matchLabels: { kubernetes.io/metadata.name: p02-06-client }
+---
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: deny-lab-to-web
+spec:
+  tier: Admin
+  priority: 20
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: deny-every-lab-namespace
+      action: Deny
+      from:
+        - namespaces:
+            matchLabels: { lab: p02-06-admin }
+EOF
+kubectl get clusternetworkpolicy
+clusternetworkpolicy.policy.networking.k8s.io/pass-client-to-web created
+clusternetworkpolicy.policy.networking.k8s.io/deny-lab-to-web created
+NAME                 TIER    PRIORITY   AGE
+deny-lab-to-web      Admin   20         0s
+pass-client-to-web   Admin   10         0s
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 200
+
+$ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 000
+command terminated with exit code 28
+
+$ kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lab-clients
+  namespace: p02-06-web
+spec:
+  podSelector:
+    matchLabels: { app: web }
+  policyTypes: ["Ingress"]
+  ingress: []
+EOF
+networkpolicy.networking.k8s.io/allow-lab-clients configured
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 000
+command terminated with exit code 28
+
+## step 6d: a Baseline default-deny that a NetworkPolicy can override
+$ kubectl delete clusternetworkpolicy pass-client-to-web deny-lab-to-web
+kubectl delete networkpolicy allow-lab-clients -n p02-06-web
+clusternetworkpolicy.policy.networking.k8s.io "pass-client-to-web" deleted
+clusternetworkpolicy.policy.networking.k8s.io "deny-lab-to-web" deleted
+networkpolicy.networking.k8s.io "allow-lab-clients" deleted from p02-06-web namespace
+
+$ kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: baseline-deny-lab-ingress
+spec:
+  tier: Baseline
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { lab: p02-06-admin }
+  ingress:
+    - name: deny-lab-namespaces
+      action: Deny
+      from:
+        - namespaces:
+            matchLabels: { lab: p02-06-admin }
+EOF
+kubectl get clusternetworkpolicy
+kubectl get networkpolicy -n p02-06-web
+clusternetworkpolicy.policy.networking.k8s.io/baseline-deny-lab-ingress created
+NAME                        TIER       PRIORITY   AGE
+baseline-deny-lab-ingress   Baseline   10         0s
+No resources found in p02-06-web namespace.
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 000
+command terminated with exit code 28
+
+$ kubectl apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-client-to-web
+  namespace: p02-06-web
+spec:
+  podSelector:
+    matchLabels: { app: web }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: p02-06-client }
+      ports:
+        - { protocol: TCP, port: 8080 }
+EOF
+networkpolicy.networking.k8s.io/allow-client-to-web created
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 200
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://legacy.p02-06-web.svc:8080/
+HTTP 000
+command terminated with exit code 28
+
+$ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 000
+command terminated with exit code 28
+
+## step 6e: an Admin Accept ends the evaluation, with a limit on this cluster
+$ kubectl apply -f - <<'EOF'
+apiVersion: policy.networking.k8s.io/v1alpha2
+kind: ClusterNetworkPolicy
+metadata:
+  name: accept-lab-to-web
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    namespaces:
+      matchLabels: { kubernetes.io/metadata.name: p02-06-web }
+  ingress:
+    - name: accept-lab-namespaces
+      action: Accept
+      from:
+        - namespaces:
+            matchLabels: { lab: p02-06-admin }
+EOF
+kubectl get clusternetworkpolicy
+clusternetworkpolicy.policy.networking.k8s.io/accept-lab-to-web created
+NAME                        TIER       PRIORITY   AGE
+accept-lab-to-web           Admin      10         0s
+baseline-deny-lab-ingress   Baseline   10         38s
+
+$ kubectl exec -n p02-06-client client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://legacy.p02-06-web.svc:8080/
+HTTP 200
+
+$ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 000
+command terminated with exit code 28
+
+$ kubectl delete networkpolicy allow-client-to-web -n p02-06-web
+networkpolicy.networking.k8s.io "allow-client-to-web" deleted from p02-06-web namespace
+
+$ kubectl exec -n p02-06-other client -- curl -s -o /dev/null --max-time 3 -w 'HTTP %{http_code}\n' http://web.p02-06-web.svc:8080/
+HTTP 200
+
+## step 6f: the order the requests followed, one row per recorded request
+$ awk -F'|' 'BEGIN { printf "%-56s %-13s %s\n", "request", "decided by", "result" } { printf "%-56s %-13s %s\n", $1, $2, $3 }' "$work/table"
+request                                                  decided by    result
+6b client to web: NetworkPolicy allows, no CNP           NetworkPolicy allowed
+6b other to web: NetworkPolicy allows, no CNP            NetworkPolicy allowed
+6b client to web: NetworkPolicy allows, Admin Deny       Admin tier    denied
+6b other to web: NetworkPolicy allows, Deny names client NetworkPolicy allowed
+6b client to web: Admin Deny deleted                     NetworkPolicy allowed
+6c client to web: Pass at 10, Deny at 20, NP allows      NetworkPolicy allowed
+6c other to web: Deny at 20, NP allows                   Admin tier    denied
+6c client to web: Pass at 10, NP now allows nobody       NetworkPolicy denied
+6d client to web: no NP, Baseline Deny                   Baseline tier denied
+6d client to web: NP allows, Baseline Deny               NetworkPolicy allowed
+6d client to legacy: no NP selects it, Baseline Deny     Baseline tier denied
+6d other to web: NP selects web, allows only client      NetworkPolicy denied
+6e client to legacy: Admin Accept, Baseline Deny         Admin tier    allowed
+6e other to web: Admin Accept, NP drops it               NetworkPolicy denied
+6e other to web: Admin Accept, NP deleted                Admin tier    allowed
+
+## step 6g: the agent logs the packets it denied, with the evaluator that decided
+$ kubectl -n kube-system logs daemonset/kube-network-policies | grep 'verdict="deny"' | sed 's/.*srcPod=/srcPod=/' | awk '{ last[$NF] = $0 } END { for (e in last) print last[e] }' | sort
+srcPod="p02-06-client/client" dstPod="p02-06-web/legacy" direction="ingress" evaluator="ClusterNetworkPolicyBaseline"
+srcPod="p02-06-other/client" dstPod="p02-06-web/web" direction="ingress" evaluator="ClusterNetworkPolicyAdmin"
+
+## step 6h: remove what the lab created
+$ kubectl delete clusternetworkpolicy --all --wait=true
+kubectl delete namespace p02-06-web p02-06-client p02-06-other --wait=true
+clusternetworkpolicy.policy.networking.k8s.io "accept-lab-to-web" deleted
+clusternetworkpolicy.policy.networking.k8s.io "baseline-deny-lab-ingress" deleted
+namespace "p02-06-web" deleted
+namespace "p02-06-client" deleted
+namespace "p02-06-other" deleted
+
+$ kubectl delete -f "$work/install-cnp.yaml" --wait=true
+kubectl delete -f "$work/cnp-crd.yaml" --wait=true
+clusterrole.rbac.authorization.k8s.io "kube-network-policies" deleted
+clusterrolebinding.rbac.authorization.k8s.io "kube-network-policies" deleted
+serviceaccount "kube-network-policies" deleted from kube-system namespace
+daemonset.apps "kube-network-policies" deleted from kube-system namespace
+customresourcedefinition.apiextensions.k8s.io "clusternetworkpolicies.policy.networking.k8s.io" deleted
+
+$ kubectl get namespace -o name | grep p02-06 || echo 'no p02-06 namespaces'
+kubectl get crd -o name | grep policy.networking.k8s.io || echo 'no policy.networking.k8s.io CRDs'
+no p02-06 namespaces
+no policy.networking.k8s.io CRDs
+
+## done
