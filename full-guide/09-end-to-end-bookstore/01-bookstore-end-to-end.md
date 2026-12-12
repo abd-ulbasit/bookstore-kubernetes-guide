@@ -1123,8 +1123,8 @@ the Pods metric `http_requests_per_second`, which only an adapter serving
 so this metric is unserved here.
 [06.04 step 5](../06-production-readiness/04-autoscaling.md#5-serve-a-prometheus-query-to-the-hpa)
 installs prometheus-adapter and records an HPA with the same Pods metric
-going from `ScalingActive` False to True. This run was not repeated with an adapter, so
-the output below shows the unserved case:
+going from `ScalingActive` False to True. This run was not repeated with an
+adapter, so the output below shows the unserved case:
 
 ```sh
 kubectl get hpa catalog -n bookstore
@@ -1245,10 +1245,11 @@ NAME              READY   UP-TO-DATE   AVAILABLE   AGE
 payments-worker   0/0     0            0           3m42s
 ```
 
-The fix belongs in `60-networkpolicy.yaml` and in the 06.04 steps, which do not
-mention this policy yet. The lesson for a composed system is the check: read
-the status of every custom resource after the apply, and do not stop at the
-Pods.
+The catalog HPA still shows `<unknown>` for the Pods metric, for the reason
+given in (g). The fix belongs in `60-networkpolicy.yaml` and in the 06.04
+steps, which do not mention this policy yet. The lesson for a composed system
+is the check: read the status of every custom resource after the apply, and
+do not stop at the Pods.
 
 ### (h) Verify security posture
 

@@ -7,7 +7,7 @@
 # request rate. (6) KEDA's Prometheus scaler beside the RabbitMQ one: `or
 # vector(0)`, activationThreshold and fallback. (7) HPA behaviour on 1.37: the
 # tolerance field, the stabilization window, and native scale to zero on an
-# external metric. (8) In-place Pod resize: the resize subresource, resizePolicy,
+# Object metric. (8) In-place Pod resize: the resize subresource, resizePolicy,
 # the restart count, the Deferred and Infeasible outcomes, and pod-level
 # resources. (9) VPA in InPlaceOrRecreate mode applying a recommendation to
 # running Pods, once its admission controller is running: the updater skips its
@@ -31,12 +31,11 @@
 # 1.37 the HPAScaleToZero gate is on by default, so no gate is set here.
 #
 # Tools. kind, kubectl and Helm are downloaded at a pinned release and checked
-# against the SHA-256 published beside it. kind is used from the machine when
-# it reports the pinned version (the lab host wraps the same release), and the
-# download is used otherwise. Helm's repositories and cache live in the work
-# directory, not in your Helm configuration. Third-party images are pinned by
-# digest. docker, jq, curl and openssl are taken from the machine. Run it from any directory;
-# it needs docker on this machine to build the catalog image.
+# against the SHA-256 published beside it, and the verified download is always
+# the one used. Helm's repositories and cache live in the work directory, not
+# in your Helm configuration. Third-party images are pinned by digest. docker,
+# jq and curl are taken from the machine. Run it from any directory; it needs
+# a local Docker engine to build the catalog image.
 #
 # The steps that induce a failure are labelled "deliberate".
 set +e
@@ -65,7 +64,7 @@ PSA="$GUIDE/examples/security-lab/kind/pod-security-admission.yaml"
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
-for t in jq curl openssl; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
+for t in jq curl; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 
 work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin policies
@@ -114,9 +113,6 @@ H="https://get.helm.sh/helm-$HELM_V-$os-$arch.tar.gz"
 get "helm $HELM_V" "$H" "$HELM_SHA" "$H.sha256sum" helm.tgz || exit 2
 tar -xzf helm.tgz -C bin --strip-components=1 "$os-$arch/helm" && rm helm.tgz
 chmod +x bin/kind bin/kubectl bin/helm
-# The lab host's kind is a wrapper around this same release; keep it when it reports the pinned version.
-outer_path=${PATH#"$work/bin:"}
-if PATH=$outer_path kind version 2>/dev/null | grep -q " $KIND_V "; then rm bin/kind; fi
 echo
 run <<'CMD'
 kind version; kubectl version --client | head -1; helm version --short

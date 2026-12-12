@@ -1835,12 +1835,12 @@ bookstore-worker2         Ready    <none>          27m   v1.37.0
 
 
 # Step 5a to 9e, recorded later by running examples/security-lab/labs/06-04-metrics.sh
-# (git blob f469db0465c9182bf94f522a1ddae13d1017cf53) on a GitHub Actions
+# (git blob 7e06451d95dfa8993b2d5f5da58f1353843a8ba0) on a GitHub Actions
 # runner, through the local harness that mirrors lab-on-runner.yml with
 # cluster=none: the script makes its own kind cluster, p06-04-metrics. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48932940813 (attempt 1).
-# Commit: the harness runs the worktree on a temporary branch, 675049e7a9c738cf
-# on top of the parent of the commit that adds this block; the script is
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48936709008 (attempt 1).
+# Commit: the harness runs the worktree on a temporary branch, 88c9af92b3aef6d9
+# on top of the branch head before the commit that adds this block; the script is
 # byte-identical to the blob above. Host: Ubuntu 26.04.1 LTS, 4 vCPU, about 16
 # GiB of memory, Docker 29.4.2. Tier A: one kind cluster node, Kubernetes
 # v1.37.0 (kindest/node pinned by digest), kind v0.33.0, kubectl v1.37.2, Helm
@@ -1852,23 +1852,23 @@ bookstore-worker2         Ready    <none>          27m   v1.37.0
 # config; the cluster is disposable). A runner has no registry caches, so
 # images came straight from their registries; every third-party image is
 # pinned by digest, so the digests were checked as usual. The script exited 0
-# after 18 minutes, with no failed check. Paths of the runner's checkout and
+# after 16 minutes, with no failed check. Paths of the runner's checkout and
 # temporary directory are written as <repo> and <tmp>, a Pod's IP address is
 # written as <pod-ip>, terminal colour codes are removed and tabs become
 # spaces. Nothing else is edited. The harness header's line "a kind cluster of
 # 0 nodes" reflects cluster=none, not the cluster the script made.
 #
-# What did not work the first time. This is the fourth recording of the
-# script, made after a review changed it: its cleanup now also removes the
-# catalog image the lab built, and Helm's repositories and cache are kept in
-# the lab's work directory. Two earlier full recordings of the script, the
-# later of the blob e286d76, also exited 0 with no failed check, and this
-# one replaces the later one. The diagnostic runs made while the script was
-# written were not recorded. This run needed no retry. It differs from the
-# earlier recording in timings, Pod names and two counts: two kubelet serving
-# requests, both from the node, were approved instead of one, and the KEDA
-# consumer was fully ready (2/2, then 4/4 under the fallback) where the
-# earlier recording caught it at 1/2 and 1/4.
+# What did not work the first time. This is the fifth recording of the
+# script, made after a second review changed it: kind is always the verified
+# download (the script no longer uses a kind found on the machine), and the
+# unused openssl check is gone. The steps and their commands did not change.
+# Three earlier full recordings of the script, the latest of the blob
+# f469db0, also exited 0 with no failed check, and this one replaces that one. The diagnostic runs made while the
+# script was written were not recorded. This run needed no retry. It differs
+# from the fourth recording in timings, Pod names and the readings that depend
+# on timing: the KEDA consumer was fully ready under the first scaler (2/2) but
+# caught at 1/4 under the fallback, where the fourth recording showed 4/4, and
+# the request rate read 15.6 per second where the fourth read 13.3.
 ## step 5a: the tools, each at a pinned release and checked against a published SHA-256
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
 kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
@@ -1886,7 +1886,7 @@ Set kubectl context to "kind-p06-04-metrics"
 
 kubectl context: kind-p06-04-metrics
 
-the cluster was ready after 45 seconds
+the cluster was ready after 41 seconds
 
 $ kubectl get nodes
 NAME                           STATUS   ROLES           AGE   VERSION
@@ -1896,16 +1896,16 @@ $ for c in $(kubectl get csr --field-selector spec.signerName=kubernetes.io/kube
   u=$(kubectl get "$c" -o jsonpath='{.spec.username}')
   echo "${c#*/} $u"
 done
-csr-4l4m4 system:node:p06-04-metrics-control-plane
-csr-8lcg4 system:node:p06-04-metrics-control-plane
+csr-9x4qb system:node:p06-04-metrics-control-plane
+csr-zw5vd system:node:p06-04-metrics-control-plane
 
 $ kubectl certificate approve $(kubectl get csr --field-selector spec.signerName=kubernetes.io/kubelet-serving -o name)
-certificatesigningrequest.certificates.k8s.io/csr-4l4m4 approved
-certificatesigningrequest.certificates.k8s.io/csr-8lcg4 approved
+certificatesigningrequest.certificates.k8s.io/csr-9x4qb approved
+certificatesigningrequest.certificates.k8s.io/csr-zw5vd approved
 
 $ kubectl get namespaces -l pod-security.kubernetes.io/enforce=restricted
 NAME                    STATUS   AGE
-p06-04-app              Active   0s
+p06-04-app              Active   1s
 p06-04-keda             Active   0s
 p06-04-metrics-server   Active   0s
 p06-04-monitoring       Active   0s
@@ -1919,7 +1919,7 @@ STATUS: deployed
 
 $ kubectl top nodes
 NAME                           CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)   
-p06-04-metrics-control-plane   343m         8%       550Mi           3%          
+p06-04-metrics-control-plane   301m         7%       551Mi           3%          
 
 ## step 5d: the catalog image is built here, loaded, and run with its stand-ins
 $ docker build -q -t bookstore/catalog:p06-04-lab examples/bookstore/app/catalog >/dev/null && docker image inspect bookstore/catalog:p06-04-lab --format '{{.Config.User}} {{.Os}}/{{.Architecture}}'
@@ -1930,9 +1930,9 @@ $ kind load docker-image bookstore/catalog:p06-04-lab --name p06-04-metrics 2>&1
 
 $ kubectl -n p06-04-app get pods
 NAME                      READY   STATUS    RESTARTS   AGE
-backlog-d5b4d4f78-h2cw9   1/1     Running   0          6s
-catalog-94c874478-fdzdp   1/1     Running   0          6s
-catalog-94c874478-qk7jm   1/1     Running   0          6s
+backlog-d5b4d4f78-gpf89   1/1     Running   0          2s
+catalog-94c874478-fmw5n   1/1     Running   0          2s
+catalog-94c874478-lhnl2   1/1     Running   0          2s
 
 ## step 5e (deliberate): an HPA on a Pods metric, before any adapter serves it
 $ kubectl get apiservice v1beta1.custom.metrics.k8s.io
@@ -1960,7 +1960,7 @@ horizontalpodautoscaler.autoscaling/catalog created
 
 $ kubectl -n p06-04-app get hpa catalog
 NAME      REFERENCE            TARGETS                     MINPODS   MAXPODS   REPLICAS   AGE
-catalog   Deployment/catalog   cpu: 1%/70%, <unknown>/10   2         4         2          31s
+catalog   Deployment/catalog   cpu: 2%/70%, <unknown>/10   2         4         2          31s
 
 $ kubectl -n p06-04-app describe hpa catalog | sed -n '/^Conditions:/,/^Events:/p'
 Conditions:
@@ -1975,16 +1975,16 @@ $ kubectl apply -f prometheus.yaml | grep -c created
 9
 
 $ kubectl get --raw /api/v1/namespaces/p06-04-monitoring/services/prometheus:9090/proxy/api/v1/targets | jq -r '.data.activeTargets[] | .labels.job + " " + .labels.pod + " " + .health'
-backlog backlog-d5b4d4f78-h2cw9 up
-catalog catalog-94c874478-fdzdp up
-catalog catalog-94c874478-qk7jm up
+backlog backlog-d5b4d4f78-gpf89 up
+catalog catalog-94c874478-fmw5n up
+catalog catalog-94c874478-lhnl2 up
 
 $ prom 'sum(rate(http_requests_total{namespace="p06-04-app",app="catalog"}[1m])) by (pod)'
-{"pod":"catalog-94c874478-fdzdp"} 0.09022333333333334
-{"pod":"catalog-94c874478-qk7jm"} 0.08141333333333334
+{"pod":"catalog-94c874478-lhnl2"} 0.07766999999999999
+{"pod":"catalog-94c874478-fmw5n"} 0.07720666666666666
 
 $ prom 'lab_backlog'
-{"__name__":"lab_backlog","instance":"<pod-ip>:8080","job":"backlog","namespace":"p06-04-app","pod":"backlog-d5b4d4f78-h2cw9","queue":"jobs","service":"backlog"} 0
+{"__name__":"lab_backlog","instance":"<pod-ip>:8080","job":"backlog","namespace":"p06-04-app","pod":"backlog-d5b4d4f78-gpf89","queue":"jobs","service":"backlog"} 0
 
 ## step 5g: prometheus-adapter serves the query on custom.metrics.k8s.io
 $ cat > adapter-values.yaml <<'YAML'
@@ -2020,7 +2020,7 @@ STATUS: deployed
 
 $ kubectl get apiservice v1beta1.custom.metrics.k8s.io
 NAME                            SERVICE                                AVAILABLE   AGE
-v1beta1.custom.metrics.k8s.io   p06-04-monitoring/prometheus-adapter   True        39s
+v1beta1.custom.metrics.k8s.io   p06-04-monitoring/prometheus-adapter   True        40s
 
 $ kubectl get --raw /apis/custom.metrics.k8s.io/v1beta1 | jq -r '.resources[].name'
 namespaces/http_requests_per_second
@@ -2029,8 +2029,8 @@ namespaces/lab_backlog
 services/lab_backlog
 
 $ kubectl get --raw "/apis/custom.metrics.k8s.io/v1beta1/namespaces/p06-04-app/pods/*/http_requests_per_second" | jq -r '.items[] | .describedObject.name + " " + .metricName + " " + .value'
-catalog-94c874478-fdzdp http_requests_per_second 199m
-catalog-94c874478-qk7jm http_requests_per_second 199m
+catalog-94c874478-fmw5n http_requests_per_second 199m
+catalog-94c874478-lhnl2 http_requests_per_second 199m
 
 $ kubectl -n p06-04-app get hpa catalog
 NAME      REFERENCE            TARGETS                MINPODS   MAXPODS   REPLICAS   AGE
@@ -2053,20 +2053,20 @@ $ every 30s for 90s: kubectl -n p06-04-app get hpa catalog --no-headers
 t=+0s
 catalog   Deployment/catalog   cpu: 1%/70%, 199m/10   2     4     2     106s
 t=+30s
-catalog   Deployment/catalog   cpu: 8%/70%, 11766m/10   2     4     2     2m16s
+catalog   Deployment/catalog   cpu: 7%/70%, 15307m/10   2     4     2     2m16s
 t=+60s
-catalog   Deployment/catalog   cpu: 9%/70%, 12568m/10   2     4     4     2m46s
+catalog   Deployment/catalog   cpu: 5%/70%, 15498m/10   2     4     4     2m46s
 t=+90s
-catalog   Deployment/catalog   cpu: 7%/70%, 13261m/10   2     4     4     3m16s
+catalog   Deployment/catalog   cpu: 6%/70%, 15619m/10   2     4     4     3m16s
 
 $ kubectl -n p06-04-app get hpa catalog
 NAME      REFERENCE            TARGETS                  MINPODS   MAXPODS   REPLICAS   AGE
-catalog   Deployment/catalog   cpu: 7%/70%, 13261m/10   2         4         4          3m16s
+catalog   Deployment/catalog   cpu: 6%/70%, 15619m/10   2         4         4          3m16s
 
 $ kubectl -n p06-04-app describe hpa catalog | sed -n '/^Metrics:/,/^Min replicas/p'
 Metrics:                                               ( current / target )
-  resource cpu on pods  (as a percentage of request):  7% (7m) / 70%
-  "http_requests_per_second" on pods:                  13261m / 10
+  resource cpu on pods  (as a percentage of request):  6% (6m) / 70%
+  "http_requests_per_second" on pods:                  15619m / 10
 Min replicas:                                          2
 
 $ kubectl -n p06-04-app scale deploy/load --replicas=0
@@ -2129,16 +2129,16 @@ kubectl -n p06-04-app get deploy consumer-keda
 NAME            SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
 consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    False    False      False    prometheus                     27s
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-consumer-keda   0/0     0            0           28s
+consumer-keda   0/0     0            0           27s
 
 $ backlog 12
 
 $ kubectl -n p06-04-app get scaledobject consumer-keda
 kubectl -n p06-04-app get deploy consumer-keda
 NAME            SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     False      False    prometheus                     36s
+consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     False      False    prometheus                     50s
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-consumer-keda   2/2     2            2           36s
+consumer-keda   2/2     2            2           50s
 
 ## step 6e (deliberate): the queue exporter dies; "or vector(0)" reads that as an empty queue
 $ kubectl -n p06-04-app scale deploy/backlog --replicas=0
@@ -2153,9 +2153,9 @@ $ prom 'sum(lab_backlog{queue="jobs"}) or vector(0)'
 $ kubectl -n p06-04-app get scaledobject consumer-keda
 kubectl -n p06-04-app get deploy consumer-keda
 NAME            SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    False    False      False    prometheus                     92s
+consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    False    False      False    prometheus                     106s
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-consumer-keda   0/0     0            0           92s
+consumer-keda   0/0     0            0           106s
 
 ## step 6f (deliberate): without "or vector(0)" and with ignoreNullValues false, the same outage is an error, and the fallback holds 4 replicas
 $ kubectl -n p06-04-app patch scaledobject consumer-keda --type merge -p '{"spec":{"triggers":[{"type":"prometheus","metadata":{"serverAddress":"http://prometheus.p06-04-monitoring.svc:9090","query":"sum(lab_backlog{queue=\"jobs\"})","threshold":"10","activationThreshold":"5","ignoreNullValues":"false"}}]}}'
@@ -2164,9 +2164,9 @@ scaledobject.keda.sh/consumer-keda patched
 $ kubectl -n p06-04-app get scaledobject consumer-keda
 kubectl -n p06-04-app get deploy consumer-keda
 NAME            SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     True       False    prometheus                     111s
+consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     True       False    prometheus                     2m4s
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-consumer-keda   4/4     4            4           111s
+consumer-keda   1/4     4            1           2m4s
 
 $ kubectl -n p06-04-app get scaledobject consumer-keda -o jsonpath='{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'
 Ready True ScaledObjectReady
@@ -2227,7 +2227,7 @@ horizontalpodautoscaler.autoscaling/consumer patched
 
 $ kubectl -n p06-04-app get hpa consumer
 NAME       REFERENCE             TARGETS      MINPODS   MAXPODS   REPLICAS   AGE
-consumer   Deployment/consumer   8/10 (avg)   0         5         3          92s
+consumer   Deployment/consumer   8/10 (avg)   0         5         3          91s
 
 ## step 7c: the queue empties; the stabilization window holds the count, then it goes to zero
 $ backlog 0
@@ -2240,17 +2240,17 @@ consumer   Deployment/consumer   0/10 (avg)   0     5     3     107s
 t=+30s
 consumer   Deployment/consumer   0/10 (avg)   0     5     3     2m2s
 t=+45s
-consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m18s
-t=+61s
-consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m33s
-t=+76s
-consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m48s
-t=+91s
-consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     3m3s
+consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m17s
+t=+60s
+consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m32s
+t=+75s
+consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m47s
+t=+90s
+consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     3m2s
 
 $ kubectl -n p06-04-app get hpa consumer
 NAME       REFERENCE             TARGETS                          MINPODS   MAXPODS   REPLICAS   AGE
-consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0         5         0          4m3s
+consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0         5         0          4m2s
 
 $ kubectl -n p06-04-app get hpa consumer -o jsonpath='{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'
 AbleToScale True ReadyForNewScale
@@ -2263,7 +2263,7 @@ $ backlog 25
 
 $ kubectl -n p06-04-app get hpa consumer
 NAME       REFERENCE             TARGETS          MINPODS   MAXPODS   REPLICAS   AGE
-consumer   Deployment/consumer   8334m/10 (avg)   0         5         3          4m32s
+consumer   Deployment/consumer   8334m/10 (avg)   0         5         3          4m31s
 
 $ kubectl -n p06-04-app get hpa consumer -o jsonpath='{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'
 AbleToScale True ReadyForNewScale
@@ -2290,7 +2290,7 @@ deployment.apps/prometheus scaled
 
 $ kubectl -n p06-04-app get hpa consumer
 NAME       REFERENCE             TARGETS          MINPODS   MAXPODS   REPLICAS   AGE
-consumer   Deployment/consumer   8334m/10 (avg)   0         5         3          5m35s
+consumer   Deployment/consumer   8334m/10 (avg)   0         5         3          5m25s
 
 $ kubectl -n p06-04-app delete hpa consumer
 horizontalpodautoscaler.autoscaling "consumer" deleted from p06-04-app namespace
@@ -2420,8 +2420,8 @@ STATUS: deployed
 
 $ kubectl -n p06-04-vpa get pods
 NAME                               READY   STATUS    RESTARTS   AGE
-vpa-recommender-75bbdff875-6lhjk   1/1     Running   0          2s
-vpa-updater-5957c84699-956bv       1/1     Running   0          2s
+vpa-recommender-75bbdff875-qk5zw   1/1     Running   0          3s
+vpa-updater-5957c84699-rzxrv       1/1     Running   0          3s
 
 ## step 9b (deliberate): a VerticalPodAutoscaler in InPlaceOrRecreate mode; the updater does nothing without the admission controller
 $ kubectl apply -f - <<'YAML'
@@ -2441,15 +2441,15 @@ verticalpodautoscaler.autoscaling.k8s.io/vpa-demo created
 
 $ kubectl -n p06-04-app get pods -l app=vpa-demo -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount,CPU_REQUEST:.spec.containers[0].resources.requests.cpu,CPU_LIMIT:.spec.containers[0].resources.limits.cpu
 NAME                        RESTARTS   CPU_REQUEST   CPU_LIMIT
-vpa-demo-6b4d8cb549-8k4l5   0          5m            100m
-vpa-demo-6b4d8cb549-dr76z   0          5m            100m
+vpa-demo-6b4d8cb549-j8r4d   0          5m            100m
+vpa-demo-6b4d8cb549-phb4g   0          5m            100m
 
 $ kubectl -n p06-04-app get vpa vpa-demo -o jsonpath='{range .status.recommendation.containerRecommendations[*]}{.containerName}{" lowerBound="}{.lowerBound}{" target="}{.target}{" uncappedTarget="}{.uncappedTarget}{"\n"}{end}'
 app lowerBound={"cpu":"15m"} target={"cpu":"126m"} uncappedTarget={"cpu":"126m"}
 
 $ kubectl -n p06-04-vpa logs deploy/vpa-updater | grep -v reflector | tail -2
-I1212 05:04:43.416203       1 api.go:108] "Initial VPA synced successfully"
-E1212 05:05:43.435865       1 updater.go:164] "Error getting Admission Controller status. Skipping update loop" err="leases.coordination.k8s.io \"vpa-admission-controller\" not found"
+I1212 05:45:55.726604       1 api.go:108] "Initial VPA synced successfully"
+E1212 05:46:55.743290       1 updater.go:164] "Error getting Admission Controller status. Skipping update loop" err="leases.coordination.k8s.io \"vpa-admission-controller\" not found"
 
 ## step 9c: the admission controller joins, and the updater resizes the Pods in place
 $ cat > vpa-values2.yaml <<'YAML'
@@ -2485,52 +2485,52 @@ STATUS: deployed
 
 $ kubectl -n p06-04-vpa get pods
 NAME                                        READY   STATUS    RESTARTS   AGE
-vpa-admission-controller-7454f59c4b-gwbbt   1/1     Running   0          6s
-vpa-recommender-75bbdff875-6lhjk            1/1     Running   0          116s
-vpa-updater-5957c84699-956bv                1/1     Running   0          116s
+vpa-admission-controller-7454f59c4b-265h2   1/1     Running   0          6s
+vpa-recommender-75bbdff875-qk5zw            1/1     Running   0          117s
+vpa-updater-5957c84699-rzxrv                1/1     Running   0          117s
 
 $ kubectl -n p06-04-app get pods -l app=vpa-demo -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount,CPU_REQUEST:.spec.containers[0].resources.requests.cpu,CPU_LIMIT:.spec.containers[0].resources.limits.cpu,APPLIED:.status.containerStatuses[0].resources.requests.cpu
 NAME                        RESTARTS   CPU_REQUEST   CPU_LIMIT   APPLIED
-vpa-demo-6b4d8cb549-8k4l5   0          100m          100m        100m
-vpa-demo-6b4d8cb549-dr76z   0          100m          100m        100m
+vpa-demo-6b4d8cb549-j8r4d   0          100m          100m        100m
+vpa-demo-6b4d8cb549-phb4g   0          100m          100m        100m
 
 $ kubectl -n p06-04-app get pods -l app=vpa-demo
 NAME                        READY   STATUS    RESTARTS   AGE
-vpa-demo-6b4d8cb549-8k4l5   1/1     Running   0          4m
-vpa-demo-6b4d8cb549-dr76z   1/1     Running   0          4m
+vpa-demo-6b4d8cb549-j8r4d   1/1     Running   0          3m
+vpa-demo-6b4d8cb549-phb4g   1/1     Running   0          3m
 
 $ kubectl -n p06-04-app get events --field-selector reason=InPlaceResizedByVPA -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message
 REASON                OBJECT                      MESSAGE
-InPlaceResizedByVPA   vpa-demo-6b4d8cb549-8k4l5   Pod was resized in place by VPA Updater.
-InPlaceResizedByVPA   vpa-demo-6b4d8cb549-dr76z   Pod was resized in place by VPA Updater.
+InPlaceResizedByVPA   vpa-demo-6b4d8cb549-j8r4d   Pod was resized in place by VPA Updater.
+InPlaceResizedByVPA   vpa-demo-6b4d8cb549-phb4g   Pod was resized in place by VPA Updater.
 
 ## step 9d: the footprint
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} cpu {{.CPUPerc}}' p06-04-metrics-control-plane
-p06-04-metrics-control-plane 1.084GiB / 15.61GiB cpu 38.26%
+p06-04-metrics-control-plane 1.101GiB / 15.61GiB cpu 36.43%
 
 $ kubectl top pods -A --sort-by=memory | head -12
 NAMESPACE               NAME                                                   CPU(cores)   MEMORY(bytes)   
-kube-system             kube-apiserver-p06-04-metrics-control-plane            35m          326Mi           
-kube-system             kube-controller-manager-p06-04-metrics-control-plane   11m          68Mi            
-kube-system             etcd-p06-04-metrics-control-plane                      19m          56Mi            
-p06-04-monitoring       prometheus-6bd9f74f7f-jbb5q                            4m           34Mi            
-p06-04-keda             keda-operator-metrics-apiserver-766874f759-mqnqd       4m           30Mi            
-p06-04-keda             keda-operator-7c967788cb-4s6n8                         2m           28Mi            
-p06-04-monitoring       prometheus-adapter-5b98cc554d-lz2bw                    2m           25Mi            
-kube-system             kube-scheduler-p06-04-metrics-control-plane            6m           23Mi            
-p06-04-metrics-server   metrics-server-86b8d9b795-8bltp                        3m           19Mi            
-kube-system             coredns-559f6c778d-f559k                               2m           13Mi            
-kube-system             coredns-559f6c778d-2hvft                               2m           13Mi            
+kube-system             kube-apiserver-p06-04-metrics-control-plane            28m          329Mi           
+kube-system             kube-controller-manager-p06-04-metrics-control-plane   9m           65Mi            
+kube-system             etcd-p06-04-metrics-control-plane                      17m          55Mi            
+p06-04-monitoring       prometheus-6bd9f74f7f-pvflt                            3m           38Mi            
+p06-04-keda             keda-operator-metrics-apiserver-766874f759-d4qgf       3m           29Mi            
+p06-04-keda             keda-operator-7c967788cb-tpkp2                         2m           28Mi            
+p06-04-monitoring       prometheus-adapter-5b98cc554d-rmr9j                    3m           24Mi            
+kube-system             kube-scheduler-p06-04-metrics-control-plane            5m           23Mi            
+p06-04-metrics-server   metrics-server-86b8d9b795-8rj2g                        2m           19Mi            
+kube-system             coredns-559f6c778d-2qj5b                               2m           13Mi            
+kube-system             kube-proxy-2q2hh                                       1m           13Mi            
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=888
-full avg10=0.00 avg60=0.00 avg300=0.00 total=349
+some avg10=0.00 avg60=0.00 avg300=0.00 total=208
+full avg10=0.00 avg60=0.00 avg300=0.00 total=92
 
 check: the custom metrics API is served: ok
 check: resize-demo restarted once, for the memory change only: ok
 check: the VPA resized both Pods and neither restarted: ok
 checks failed: 0
-the lab ran for 18 minutes
+the lab ran for 16 minutes
 
 ## step 9e: cleanup
 $ kind delete cluster --name p06-04-metrics
