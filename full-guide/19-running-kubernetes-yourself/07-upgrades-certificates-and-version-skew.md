@@ -58,7 +58,7 @@ lockout on purpose. The upgrade renews most of these certificates, which
 makes it the natural time to look at them.
 
 The API clock. A beta API version is deprecated no more than nine months or
-three minor releases after it is introduced. It is no longer served nine
+three minor releases after it is introduced (whichever is longer). It is no longer served nine
 months or three minor releases after deprecation, whichever is longer
 ([deprecation policy][dep]). A manifest written against an old beta can
 stop applying after the upgrade. Finding those objects before the upgrade
@@ -207,8 +207,16 @@ apiserver by up to three minors, so the cluster is legal in it.
   scheduler.conf                  renewed by kubeadm upgrade
 /var/lib/kubelet/pki
   kubelet client pair             rotated by the kubelet, not by kubeadm
+  sa.key, sa.pub                  no expiry, not rotated
 external CA (if you use one)      not managed by kubeadm
 ```
+
+A joining control plane node receives the shared CAs and `sa.key` and
+`sa.pub` from the `kubeadm-certs` Secret (step 25) and generates its own leaf
+certificates. With stacked etcd, kubeadm runs etcd on each control plane node
+and handles its certificates. With external etcd, you supply `etcd-ca` and the
+`apiserver-etcd-client` certificate, and kubeadm does not renew them:
+`check-expiration` marks them EXTERNALLY MANAGED.
 
 Two rows need care. The kubelet's client pair is not in the upgrade's renewed
 list, and the kubelet rotates it itself (step 19). kubeadm cannot manage a
@@ -241,6 +249,11 @@ line from the same run.
   transcript header says "a kind cluster of 0 nodes". That count does not
   describe this run: [the script][lab-script] makes its own cluster, and the
   harness made none. The run was not made on the lab host.
+- **Run it.** From the repository root: `bash
+  full-guide/examples/security-lab/labs/19-07.sh`. The host needs a local
+  Docker engine, curl, openssl, jq and about 1 GiB of free memory (the peak
+  measured below was 762 MiB). The script checks for docker, openssl, curl
+  and jq and exits with a message if one is missing.
 - **Files.** [labs/19-07.sh][lab-script] runs the lab.
   [evidence/19-07.txt][lab-evidence] is the transcript. The script refuses a
   remote Docker engine, because it works on the node containers with `docker
@@ -253,8 +266,7 @@ line from the same run.
   kubent 0.7.3; containerd 2.3.4 in the node, the runtime [08.01][c0801]
   names. The recording is linux/amd64 only.
 - **Memory.** The two node containers peaked at 762 MiB over 28 samples, on a
-  16 GiB runner. The plan estimated about 2 GiB; the measured figure replaces
-  it.
+  16 GiB runner. A first estimate of about 2 GiB was too high.
 - **etcd.** etcd runs with `unsafe-no-fsync` here, in this disposable cluster
   and nowhere else. The setting lets etcd acknowledge writes before they reach
   disk. The script deletes the cluster when it ends.
@@ -1498,8 +1510,11 @@ restart can take up to 5m0s. After the components, kubeadm writes the kubelet
 configuration and the bootstrap RBAC, then applies the CoreDNS and kube-proxy
 addons. The recorded run exited with 0 after 185 seconds.
 
-Since v1.28, kubeadm waits until every control plane instance is upgraded
-before it upgrades the addons. With one control plane node that wait is empty.
+Since v1.28, kubeadm checks whether all control plane instances are upgraded
+before it upgrades the addons. With one control plane node the check is
+trivially true, so `apply` upgrades them. On an HA cluster the first `apply`
+skips CoreDNS and kube-proxy, and whichever control plane node finishes last
+applies them.
 The lab does not touch the CNI (kindnet). The kubeadm docs say the CNI is
 upgraded by hand, under its own instructions.
 
@@ -2333,8 +2348,7 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=67
 ```
 
 The two containers' memory, summed and sampled every 10 seconds, peaked at
-762 MiB over 28 samples. That is a figure from a 16 GiB runner, and the plan's
-estimate of about 2 GiB was too high.
+762 MiB over 28 samples. That is a figure from a 16 GiB runner.
 
 The timings from the same run: the cluster was ready after 48 seconds (step
 6), the control plane image pull took 11 seconds (step 15), and
@@ -2364,7 +2378,7 @@ marked as one.
 | 1.37 | kubeadm removed the v1beta3 config API | Clusters with v1beta3 kubeadm configuration | Convert it with kubeadm config migrate from a v1.35 binary | [1.37 changelog][cl137] |
 | 1.37 | Served v1beta1 of ServiceCIDR, IPAddress and VolumeAttributesClass is gone | Manifests and tools that name networking.k8s.io/v1beta1 or storage.k8s.io/v1beta1 | Read the lifecycle functions. Pluto did not flag VolumeAttributesClass v1beta1 as removed at 1.37 in this lab (step 3) | [lifecycle functions][api-lifecycle] |
 | 1.36 | kube-controller-manager metric volume_operation_total_errors renamed to volume_operation_errors_total | Alerts and dashboards on the old name | Search alert rules and dashboards for the old name. Also check scheduler PreBind plugins | [1.36 changelog][cl136] |
-| 1.35 | kubelet --pod-infra-container-image removed; kubeadm preflight errors on cgroups v1 | Nodes that set the flag: non-kubeadm kubelets, and kubeadm clusters that pass it in kubelet extraArgs; nodes still on cgroups v1 | Drop the flag before the kubelet upgrade: remove it from kubelet `extraArgs` and from `/var/lib/kubelet/kubeadm-flags.env` before the kubelet moves. For a kubeadm cluster, the changelog's way to keep cgroups v1 is failCgroupV1: false in the kubelet-config ConfigMap | [1.35 changelog][cl135] |
+| 1.35 | kubelet --pod-infra-container-image removed; kubeadm preflight errors on cgroups v1 | Nodes that set the flag: non-kubeadm kubelets, and kubeadm clusters that pass it in kubelet extraArgs; nodes still on cgroups v1 | Drop the flag before the kubelet upgrade: remove it from kubelet `extraArgs` before the kubelet moves. Kubeadm tries to drop it from `/var/lib/kubelet/kubeadm-flags.env` during the upgrade, so check that file afterwards. For a kubeadm cluster, the changelog's way to keep cgroups v1 is failCgroupV1: false in the kubelet-config ConfigMap | [1.35 changelog][cl135] |
 | 1.34 | apiserver metric label changes; kubelet --cloud-config removed; static Pods that reference API objects are denied | Dashboards on resource_prefix, type or kind labels; nodes with --cloud-config; static Pod manifests that reference API objects | Change the dashboards to the group and resource labels. Drop --cloud-config. List the static Pod manifests that reference API objects | [1.34 changelog][cl134] |
 | 1.33 | nftables kube-proxy kernel check needs a non-empty value to skip; CSI drivers must not treat IsLikelyNotMountPoint false as a mount point | kube-proxy in nftables mode; CSI driver authors | Read the kube-proxy environment on nftables nodes. Read the CSI driver's mount check | [1.33 changelog][cl133] |
 | lab | SystemVerification preflight fails on kind nodes: it cannot load the kernel config module "configs" | Anyone who runs kubeadm upgrade on kind nodes | Pass --ignore-preflight-errors=SystemVerification, as step 18 does. The check becomes a warning | Lab step 18. Not upstream |
@@ -2470,10 +2484,11 @@ it, and the compatibility page lists what it changes before you set it.
 ## Production notes
 
 > **In production:** upgrade one control plane node at a time. Kubeadm
-> upgrades the addons only after every control plane instance is done. The
-> last node to finish is the one that starts the addons. Since v1.28,
-> kubeadm waits for all control plane instances before it upgrades CoreDNS
-> and kube-proxy ([kubeadm upgrade][kubeadm-how]).
+> upgrades the addons only after every control plane instance is done. On an
+> HA cluster the addons are applied by whichever control plane node finishes
+> last (`apply` or `upgrade node`), not by the first one. Since v1.28, kubeadm
+> checks whether all control plane instances are upgraded before it upgrades
+> CoreDNS and kube-proxy ([kubeadm upgrade][kubeadm-how]).
 
 > **In production:** take an etcd snapshot before the first node, and keep
 > it off the node. The lab's step 10 takes one before any change. Chapter
@@ -2565,6 +2580,10 @@ described from its source, not from a run.
   [high availability page][ha-kubeadm], and the topology and quorum work is
   [11.08][c1108]. The PKI read-through in step 25 is the part the lab covers.
   The JoinConfiguration patch for a kind node is in [09.01][c0901].
+- **Renewal by hand and the opt-out.** `kubeadm certs renew all` and the
+  static Pod restart that follows it, `--certificate-renewal=false`, and
+  `kubeadm kubeconfig user`. Source: [automatic renewal][kubeadm-certs-auto],
+  [upgrade reference][kubeadm-upgrade-ref], [kubeconfig users][kc-user].
 - **A rollback.** The lab listed the `kubeadm-backup-etcd-*` and
   `kubeadm-backup-manifests-*` directories under `/etc/kubernetes/tmp` after
   the apply, and never restored from them or forced a failed apply. Source:
@@ -2610,8 +2629,8 @@ described from its source, not from a run.
   only. The cosign check is in [08.01][c0801] step 6, also not run there.
 - **A run on the lab host.** The harness sent the lab to a GitHub-hosted
   runner, so the memory peak of 762 MiB comes from a 16 GiB runner.
-- **kinder.** Not needed: the `docker cp` path worked, so the fallback in the
-  plan stayed unused.
+- **kinder.** Not needed: the `docker cp` path worked, so there was no reason
+  to fall back to it.
 
 ## Quick Reference
 
@@ -2625,8 +2644,8 @@ Run these on a control plane node, with `admin.conf` kept there.
 1. `kubectl version` against the cluster and `kubeadm version` on the node.
    kubectl must stay within one minor of kube-apiserver.
 2. `kubeadm certs check-expiration`. It covers `/etc/kubernetes/pki` and the
-   certificates inside `admin.conf`, `controller-manager.conf` and
-   `scheduler.conf`. It does not list `kubelet.conf`, because the kubelet
+   certificates inside `admin.conf`, `super-admin.conf`,
+   `controller-manager.conf` and `scheduler.conf`. It does not list `kubelet.conf`, because the kubelet
    rotates its client certificate under `/var/lib/kubelet/pki`.
 3. An etcd snapshot before the first apply, as in [19.06][c1906], kept off the
    node.
@@ -2637,7 +2656,9 @@ Run these on a control plane node, with `admin.conf` kept there.
    `apiserver_request_total` for live traffic, and the audit annotation
    `k8s.io/removed-release` to find the client.
 5. `pluto detect-files` against the folder of manifests. Exit codes: 2
-   deprecated, 3 removed, 4 deprecated with no available replacement.
+   deprecated, 3 removed, 4 a replacement is unavailable in the target
+   version (set by pluto's data, even for removed APIs). Read the rows, not
+   just the code.
 6. `kubent -e -f` against the same folder. Without `-e`, kubent exits 0 even
    when it finds removed APIs. Without `-f`, kubent reads the cluster and Helm
    v3 release Secrets and ConfigMaps. Use `-t` to set a target version it
@@ -2659,9 +2680,11 @@ Run these on a control plane node, with `admin.conf` kept there.
 1. First control plane node: `kubeadm upgrade plan`.
 2. `kubeadm upgrade diff`, to read each static Pod manifest change first.
 3. `kubeadm upgrade apply v1.37.4`. It checks the cluster is upgradeable,
-   enforces skew, upgrades or rolls back, applies CoreDNS and kube-proxy, and
-   renews kubeadm-managed certificates.
-4. Each other control plane node: `kubeadm upgrade node`.
+   enforces skew, upgrades or rolls back, applies CoreDNS and kube-proxy when
+   it is the last control plane node to upgrade (on HA, the last node applies
+   them, not the first), and renews kubeadm-managed certificates.
+4. Each other control plane node: `kubeadm upgrade node`. The last one to
+   finish applies the addons.
 5. On each control plane node, after `apply` or `upgrade node`: drain it,
    upgrade and restart the kubelet, then `kubectl uncordon <node>`.
 6. Each worker, one at a time: drain with `kubectl drain <node>` (flags in
@@ -2809,8 +2832,9 @@ above itself, and skipping a minor is unsupported.
    `apply` and `node` renew kubeadm-managed certificates, unless you pass
    `--certificate-renewal=false`, which renews none. The kubelet client
    certificate under `/var/lib/kubelet/pki` is not renewed by kubeadm, because
-   the kubelet rotates it itself. The lab saw it unchanged, which is why
-   `check-expiration` does not list `kubelet.conf`. Certificates signed by an
+   the kubelet rotates it itself. The lab saw its serial unchanged after the
+   apply. `check-expiration` does not list `kubelet.conf` because the kubelet
+   rotates that certificate itself. Certificates signed by an
    external CA are not renewed either, since kubeadm cannot manage them. Run
    `kubeadm certs check-expiration` after every upgrade and check the rest
    yourself.

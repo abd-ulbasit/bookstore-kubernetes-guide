@@ -42,7 +42,7 @@
 # Tools. kind, kubectl, kubectl-convert, kubeadm, kubelet and pluto are downloaded
 # here at a pinned release and checked against the SHA-256 the project publishes
 # beside it. kubent publishes no checksum, so its pin is this script's own, and
-# the output says so. openssl, curl and docker are taken from the machine.
+# the output says so. openssl, curl, jq and docker are taken from the machine.
 #
 # The steps that fail on purpose are labelled "deliberate".
 set +e
@@ -72,7 +72,7 @@ PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
-command -v openssl >/dev/null 2>&1 || { echo "openssl is not installed" >&2; exit 2; }
+for t in openssl curl jq; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 
 work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin policies legacy
