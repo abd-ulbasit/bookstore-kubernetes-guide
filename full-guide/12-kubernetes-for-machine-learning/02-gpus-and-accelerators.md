@@ -258,8 +258,10 @@ and changes nothing in the existing Bookstore.
 > the kind node container for the CDI check in step 6a (without it, that check
 > is skipped and says so). It pins the chart and the images by digest, and it
 > does not pin the three tools: step 6a prints their versions. It refuses to
-> run unless the kubectl context starts with `kind-` and neither of its
-> namespaces exists, and it deletes everything it made at the end.
+> run unless the kubectl context starts with `kind-`, the server is 1.37 or
+> later, neither of its namespaces exists, and neither of the two
+> `DeviceClass` names it uses exists, and it deletes everything it made at the
+> end. When one of its waits times out, it prints a line that says so.
 > What did not work the first time: in the first run, `helm install` hit its
 > 240 second timeout while the driver's Pod was still in `ContainerCreating`,
 > and the script printed no events, so the cause was not captured. The later
@@ -268,7 +270,12 @@ and changes nothing in the existing Bookstore.
 > and a fourth run was dropped because the registry gate could not read a shell
 > variable in the label command. A fifth run was replaced after a review, once
 > the script printed the Helm and `jq` versions and skipped the CDI check when
-> no `docker` CLI reaches the node. The recording is the sixth run.
+> no `docker` CLI reaches the node. A sixth run was replaced after a second
+> review, once the script also used up every device, gave the Pods their own
+> ServiceAccount and a default-deny `NetworkPolicy`, and added the early
+> refusals. The recording is the seventh run. The script ends with an
+> unconditional `exit 0`, so the transcript's content is the evidence, not the
+> script's exit status.
 
 ### 1. Install the GPU Operator in its own namespace (not run here)
 
@@ -710,9 +717,24 @@ test:   busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e56
 
 The server serves `resource.k8s.io/v1` and no other version of the group, and
 it prefers v1. Four of the five kinds are objects this chapter uses.
-`DeviceTaintRule` is the fifth, and this chapter does not use it. The DRA page
-says the feature was first available in 1.30 and has been stable since 1.35.
-The task page asks for a server at 1.34 or later, and the lab runs 1.37.0.
+`DeviceTaintRule` is the fifth, and this chapter does not use it. The DRA API
+page says that "All of these API kinds are included in the `resource.k8s.io/v1`
+API group", so v1 is the generally available API, and this cluster serves
+nothing else. Manifests written for `v1beta1` or `v1beta2`, which older posts
+and older drivers still show, are not served here (the `served:` line above
+lists `v1` alone). They need `apiVersion: resource.k8s.io/v1`, and each request
+needs checking against the shape used below, where the class name and the
+selectors sit under `exactly`.
+
+The version numbers look inconsistent until you separate the API from the
+feature gate. The v1 API arrived with Kubernetes 1.34, when the project's
+release post, ["Kubernetes v1.34: DRA has graduated to
+GA"](https://kubernetes.io/blog/2025/09/01/kubernetes-v1-34-dra-updates/),
+announced that many of the group's APIs had graduated to GA. The task page asks
+for a server at 1.34 or later. The DRA page says the
+`DynamicResourceAllocation` feature was first available in 1.30 and has been
+stable since 1.35, when its feature gate was locked on. The lab runs 1.37.0,
+past both dates.
 
 The node runs containerd 2.3.4 with `enableCDI` set to true and the default
 CDI spec directories. Containerd's configuration reference lists `/etc/cdi`
@@ -818,7 +840,7 @@ release dra-example-driver chart dra-example-driver-0.5.0 app v0.5.0 status depl
 <!-- gate: output -->
 ```
 daemonset.apps/dra-example-driver-kubeletplugin 1 1 1
-pod/dra-example-driver-kubeletplugin-mj7bc 1/1 Running 0
+pod/dra-example-driver-kubeletplugin-snbmf 1/1 Running 0
 ```
 
 <!-- gate: output -->
@@ -841,6 +863,13 @@ kubelet's plugin registry directory, the kubelet's plugins directory, and
 The workloads need none of that. A workload asks for a device with a claim
 reference, and the driver's CDI spec gives the container the device and its
 environment at start. No workload needs a host path or privilege.
+
+The chart exposes the plugin container's security context as
+`kubeletPlugin.containers.plugin.securityContext`, and its default in this
+release is `privileged: true`. The lab did not test the plugin with
+`privileged: false`, so it cannot say whether the container needs the flag or
+only inherits the chart's default. The namespace needs the `privileged` label
+either way, because the baseline level also forbids the `hostPath` volumes.
 
 The namespace is a registered exception in
 `security/namespace-exceptions.yaml`, the same file that holds the GPU
@@ -866,7 +895,7 @@ kubectl get deviceclass "$DRIVER" -o jsonpath='{.spec.selectors[0].cel.expressio
 <!-- gate: output -->
 ```
 NAME                                                      NODE                          DRIVER            POOL                          AGE
-00000-gpu.example.com-lab-12-02-dra-control-plane-7rn5g   lab-12-02-dra-control-plane   gpu.example.com   lab-12-02-dra-control-plane   2s
+00000-gpu.example.com-lab-12-02-dra-control-plane-h8dxt   lab-12-02-dra-control-plane   gpu.example.com   lab-12-02-dra-control-plane   1s
 ```
 
 <!-- gate: output -->
@@ -919,7 +948,7 @@ gpu-7   LATEST-GPU-MODEL    1.0.0   80Gi
 <!-- gate: output -->
 ```
 NAME              AGE
-gpu.example.com   9s
+gpu.example.com   8s
 ```
 
 <!-- gate: output -->
@@ -980,6 +1009,33 @@ The refusal's first line, which the block above leaves out, ends with
 the line that names the mistake, and the two lines above show where it is. A
 typo in a selector never reaches the scheduler.
 
+The workload namespace gets two objects before any Pod does: a
+ServiceAccount of its own, `dra-lab`, with no token mounted, and a default-deny
+`NetworkPolicy`. The Pods use no network, so the policy costs them nothing.
+The driver's namespace has no `NetworkPolicy`. The kubelet plugin talks to the
+API server, it would need explicit allow rules, and the lab did not test it
+under a deny. Save the two as `workload-ns.yaml`:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dra-lab
+  namespace: p12-02-dra
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p12-02-dra
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+```
+
 The claim template asks for one device of the class. Save it as
 `template.yaml`. The `spec.spec` nesting is deliberate: the outer `spec` is the
 template's, and the inner one is the `ResourceClaim` it creates for each Pod:
@@ -1002,10 +1058,8 @@ spec:
 The Pod carries the baseline in full. Two fields are new. `spec.resourceClaims`
 declares a claim for the Pod and says where it comes from, here the template.
 `resources.claims` in the container lists which of the Pod's claims that
-container gets. The Pod sets its own UID, 65532, as step 2 does. It names no
-ServiceAccount, so it runs as the namespace's `default` with no token mounted.
-The baseline says nothing uses `default`, so this is a gap in the lab's Pod. A
-production workload names its own. Save the Pod as `pod.yaml`:
+container gets. The Pod sets its own UID, 65532, as step 2 does, and runs as
+the `dra-lab` ServiceAccount, not as `default`. Save the Pod as `pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1014,6 +1068,7 @@ metadata:
   name: gpu-pod
   namespace: p12-02-dra
 spec:
+  serviceAccountName: dra-lab
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -1053,6 +1108,7 @@ Apply the three objects, then wait for the Pod and read the claim:
 
 ```sh
 kubectl apply -f class.yaml
+kubectl apply -f workload-ns.yaml
 kubectl apply -f template.yaml
 kubectl apply -f pod.yaml
 kubectl wait pod/gpu-pod -n "$NS" --for=condition=Ready --timeout=120s
@@ -1066,6 +1122,12 @@ kubectl logs gpu-pod -n "$NS" -c app
 <!-- gate: output -->
 ```
 deviceclass.resource.k8s.io/p12-02-large-gpu created
+```
+
+<!-- gate: output -->
+```
+serviceaccount/dra-lab created
+networkpolicy.networking.k8s.io/default-deny created
 ```
 
 <!-- gate: output -->
@@ -1088,13 +1150,13 @@ gpu-pod   1/1     Running   0          2s
 <!-- gate: output -->
 ```
 NAME                STATE                AGE
-gpu-pod-gpu-l2cdn   allocated,reserved   2s
+gpu-pod-gpu-ft9th   allocated,reserved   2s
 ```
 
 <!-- gate: output -->
 ```
 {
-  "name": "gpu-pod-gpu-l2cdn",
+  "name": "gpu-pod-gpu-ft9th",
   "ownedBy": "Pod/gpu-pod",
   "reservedFor": [
     "pods/gpu-pod"
@@ -1112,7 +1174,7 @@ gpu-pod-gpu-l2cdn   allocated,reserved   2s
 
 <!-- gate: output -->
 ```
-[{"name":"gpu","resourceClaimName":"gpu-pod-gpu-l2cdn"}]
+[{"name":"gpu","resourceClaimName":"gpu-pod-gpu-ft9th"}]
 ```
 
 <!-- gate: output -->
@@ -1122,7 +1184,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_0=gpu-0
 GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=760ab962-ef4b-4ce4-93d1-3cd7037f0283
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=fce53320-1df4-43c8-af0f-54f4befc63d3
 KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
 ```
 
@@ -1144,7 +1206,9 @@ are its stand-in.
 
 A second Pod, `shared-pod`, has two containers, `first` and `second`. Both
 list the same claim, `gpu`, in `resources.claims`, and the Pod declares that
-claim once in `spec.resourceClaims`. Save it as `shared.yaml`:
+claim once in `spec.resourceClaims`. It differs from `gpu-pod` in two places:
+the second container, and the second `resources.claims` entry that names the
+same claim. Save it as `shared.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1153,6 +1217,7 @@ metadata:
   name: shared-pod
   namespace: p12-02-dra
 spec:
+  serviceAccountName: dra-lab
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -1225,8 +1290,8 @@ pod/shared-pod condition met
 
 <!-- gate: output -->
 ```
-gpu-pod-gpu-l2cdn  pod gpu-pod  device gpu-0  consumers 1
-shared-pod-gpu-p7d2k  pod shared-pod  device gpu-1  consumers 1
+gpu-pod-gpu-ft9th  pod gpu-pod  device gpu-0  consumers 1
+shared-pod-gpu-mmq6z  pod shared-pod  device gpu-1  consumers 1
 ```
 
 <!-- gate: output -->
@@ -1237,7 +1302,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_1=gpu-1
 GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_1_RESOURCE_CLAIM=5b93de01-32df-4fd1-8832-9c5d1af30092
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=f68ad488-6d14-492d-a131-f24eccff9859
 KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
 -- container second
 DRA_ADMIN_ACCESS=false
@@ -1245,7 +1310,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_1=gpu-1
 GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_1_RESOURCE_CLAIM=5b93de01-32df-4fd1-8832-9c5d1af30092
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=f68ad488-6d14-492d-a131-f24eccff9859
 KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
 ```
 
@@ -1266,11 +1331,14 @@ docs say the opposite for their resources: "Devices cannot be shared between
 containers" ([device
 plugins](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/)).
 
-#### 6f. A claim nothing can satisfy stays pending
+#### 6f. A claim that cannot be allocated stays pending
 
-The next template asks for a device with at least 100Gi of memory, on top of
-the class's own clauses. The slices in step 6c show 80Gi on every device, so
-no device can match. Save the template as `impossible.yaml`:
+A claim can stay unallocated for two different reasons, and the scheduler
+words both the same way. This step runs both. In the first, no device matches
+the claim's selectors. The next template asks for a device with at least 100Gi
+of memory, on top of the class's own clauses. The slices in step 6c show 80Gi
+on every device, so no device can match. Save the template as
+`impossible.yaml`:
 
 ```yaml
 apiVersion: resource.k8s.io/v1
@@ -1291,7 +1359,8 @@ spec:
 ```
 
 The Pod that asks for it, `huge-pod`, is the Pod of step 6d with another name
-and another template. Save it as `huge.yaml`:
+and another template. It differs from `gpu-pod` only in `metadata.name` and in
+`resourceClaimTemplateName`. Save it as `huge.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1300,6 +1369,7 @@ metadata:
   name: huge-pod
   namespace: p12-02-dra
 spec:
+  serviceAccountName: dra-lab
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -1359,15 +1429,15 @@ pod/huge-pod created
 ```
 pod/huge-pod condition met
 NAME       READY   STATUS    RESTARTS   AGE
-huge-pod   0/1     Pending   0          0s
+huge-pod   0/1     Pending   0          1s
 ```
 
 <!-- gate: output -->
 ```
 NAME                   STATE                AGE
-gpu-pod-gpu-l2cdn      allocated,reserved   6s
-huge-pod-gpu-svxrg     pending              0s
-shared-pod-gpu-p7d2k   allocated,reserved   3s
+gpu-pod-gpu-ft9th      allocated,reserved   5s
+huge-pod-gpu-25l9w     pending              1s
+shared-pod-gpu-mmq6z   allocated,reserved   3s
 ```
 
 <!-- gate: output -->
@@ -1378,7 +1448,7 @@ FailedScheduling   0/1 nodes are available: 1 cannot allocate all claims. preemp
 
 <!-- gate: output -->
 ```
-claim huge-pod-gpu-svxrg: allocation none
+claim huge-pod-gpu-25l9w: allocation none
 ```
 
 <!-- gate: output -->
@@ -1388,30 +1458,180 @@ pod "huge-pod" deleted from p12-02-dra namespace
 
 <!-- gate: output -->
 ```
-gpu-pod-gpu-l2cdn allocated,reserved
-shared-pod-gpu-p7d2k allocated,reserved
+gpu-pod-gpu-ft9th allocated,reserved
+shared-pod-gpu-mmq6z allocated,reserved
 ```
 
 The Pod is `Pending` with `0/1`. The event names no selector. It says `1
 cannot allocate all claims`, and the claim has `pending` as its state with no
-allocation. To find the cause, read the four places in this order:
+allocation. That message is not specific to a selector mismatch. The scheduler's
+DRA plugin in v1.37.0 returns it whenever its allocator returns fewer
+results than there are claims to allocate
+([`dynamicresources.go`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/scheduler/framework/plugins/dynamicresources/dynamicresources.go)).
+That happens when no device matches, and it also happens when matching devices
+exist and other claims hold all of them. The second case is the one to expect
+on a busy cluster, and the next part of this step shows it. Deleting `huge-pod`
+released its claim and removed it, as the last block above shows.
+
+##### Every device matches, and none is free
+
+The lab now uses up the node's devices. Two claims hold `gpu-0` and `gpu-1`.
+Two small helpers read the state. `held` lists the device each claim in the
+namespace holds, and `free` lists the devices in the slices that no claim in any
+namespace holds. The transcript prints the two function names, as it does for
+the variables of 6a, so define them first:
+
+```sh
+held() { kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | .metadata.name as $c | .status.allocation.devices.results[]? | "\(.device) held by \($c)"' | sort; }
+free() { comm -23 <(kubectl get resourceslices -o json | jq -r '.items[].spec.devices[].name' | sort) <(kubectl get resourceclaim -A -o json | jq -r '.items[].status.allocation.devices.results[]?.device' | sort); }
+held
+echo "free:" $(free)
+```
+
+<!-- gate: output -->
+```
+gpu-0 held by gpu-pod-gpu-ft9th
+gpu-1 held by shared-pod-gpu-mmq6z
+free: gpu-2 gpu-3 gpu-4 gpu-5 gpu-6 gpu-7
+```
+
+Six devices are free. A template that asks for all six, with the class's own
+selector and no other clause, takes them. Save it as `exhaust.yaml`. The Pod
+that uses it, `hog-pod`, is `gpu-pod` again with the claim named `gpus` and
+the template `rest-of-the-gpus`, and the lab saved it as `hog.yaml`. It has the
+same fields as `huge.yaml`, so this chapter does not print it a third time:
+
+```yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: rest-of-the-gpus
+  namespace: p12-02-dra
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpus
+          exactly:
+            deviceClassName: p12-02-large-gpu
+            count: 6
+```
+
+```sh
+kubectl apply -f exhaust.yaml -f hog.yaml
+kubectl wait pod/hog-pod -n "$NS" --for=condition=Ready --timeout=120s
+held
+echo "free:" $(free)
+```
+
+<!-- gate: output -->
+```
+resourceclaimtemplate.resource.k8s.io/rest-of-the-gpus created
+pod/hog-pod created
+pod/hog-pod condition met
+```
+
+<!-- gate: output -->
+```
+gpu-0 held by gpu-pod-gpu-ft9th
+gpu-1 held by shared-pod-gpu-mmq6z
+gpu-2 held by hog-pod-gpus-8d54x
+gpu-3 held by hog-pod-gpus-8d54x
+gpu-4 held by hog-pod-gpus-8d54x
+gpu-5 held by hog-pod-gpus-8d54x
+gpu-6 held by hog-pod-gpus-8d54x
+gpu-7 held by hog-pod-gpus-8d54x
+free:
+```
+
+All eight devices are held, and `hog-pod` got six of them through the same
+class that the first Pod used, so the class's selector matches them. Now ask
+for one more device with the template of step 6d. The lab saved this Pod as
+`late.yaml`. It is `gpu-pod` with another name, and it uses `one-gpu`:
+
+```sh
+kubectl apply -f late.yaml
+kubectl wait pod/late-pod -n "$NS" --for=condition=PodScheduled=False --timeout=120s
+kubectl get pod late-pod -n "$NS"
+kubectl get events -n "$NS" --field-selector involvedObject.name=late-pod,reason=FailedScheduling -o custom-columns='REASON:.reason,MESSAGE:.message'
+kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.ownerReferences[0].name == "late-pod") | "claim \(.metadata.name): allocation \(.status.allocation // "none")"'
+```
+
+<!-- gate: output -->
+```
+pod/late-pod created
+pod/late-pod condition met
+NAME       READY   STATUS    RESTARTS   AGE
+late-pod   0/1     Pending   0          1s
+```
+
+<!-- gate: output -->
+```
+REASON             MESSAGE
+FailedScheduling   0/1 nodes are available: 1 cannot allocate all claims. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+claim late-pod-gpu-jsftn: allocation none
+```
+
+The event is the same as the one for `huge-pod`, word for word, and the claim
+is `pending` with no allocation again. Nothing in the event tells the two
+causes apart. The difference shows only when you read the claim against the
+slices and against the other claims. Here the selectors are the class's own,
+the slices list eight devices, and the `held` output above accounts for all of
+them. The fix is to free a device. Delete `hog-pod` and the scheduler allocates
+the waiting claim:
+
+```sh
+kubectl delete pod hog-pod -n "$NS" --wait=true
+kubectl wait pod/late-pod -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.ownerReferences[0].name == "late-pod") | "claim \(.metadata.name): device \(.status.allocation.devices.results[0].device)"'
+kubectl delete pod late-pod -n "$NS" --wait=true
+kubectl get resourceclaim -n "$NS" --no-headers | awk '{print $1, $2}'
+```
+
+<!-- gate: output -->
+```
+pod "hog-pod" deleted from p12-02-dra namespace
+pod/late-pod condition met
+claim late-pod-gpu-jsftn: device gpu-2
+```
+
+<!-- gate: output -->
+```
+pod "late-pod" deleted from p12-02-dra namespace
+gpu-pod-gpu-ft9th allocated,reserved
+shared-pod-gpu-mmq6z allocated,reserved
+```
+
+The waiting Pod took `gpu-2`, one of the six devices that `hog-pod` released.
+That is the test that separates the two causes: a claim that never matched
+stays `pending` after devices are freed, and a claim that only lacked a free
+device gets one.
+
+To find the cause of a `pending` claim, read these in order:
 
 1. The Pod's event. It says that a claim could not be allocated, and it does
-   not say which clause failed.
-2. The claim's state. `pending` with an empty allocation means no device
-   matched its selectors.
-3. The claim's selectors, read against the slices. `kubectl get resourceslices
-   -o json` gives each device's capacity, and this claim wants 100Gi where
-   every device has 80Gi.
-4. The driver's Pod and the `DeviceClass` selector. If the driver Pod is not
+   not say why.
+2. The claim's state. `pending` with an empty allocation means that no free
+   device matched. It does not say whether a device matched and was taken, or
+   whether none matched at all.
+3. The devices other claims hold, against the slices. List each claim's
+   `.status.allocation.devices.results` with `kubectl get resourceclaim -A -o
+   json | jq`, as `held` and `free` do above. If every device in the slices is
+   held, the claim is waiting for a free device, and the fix is to release one
+   or to add capacity.
+4. The claim's selectors, read against the slices. `kubectl get resourceslices
+   -o json` gives each device's capacity and attributes, and the first claim of
+   this step wanted 100Gi where every device has 80Gi. If a free device exists
+   and nothing matches, the selector is the cause.
+5. The driver's Pod and the `DeviceClass` selector. If the driver Pod is not
    running, it cannot publish slices. A class selector that is too strict
    matches nothing.
 
 The DRA page also says the scheduler does not preempt DRA users. A
 higher-priority Pod that needs a device "will remain in a pending state until
 the device becomes available". The lab's preemption message agrees:
-`Preemption is not helpful for scheduling`. Deleting the Pod releases its
-claim, and the claim is removed with it.
+`Preemption is not helpful for scheduling`. The high-priority case was not run
+here, and the quote is the page's.
 
 #### 6g. The same device through an extended resource name
 
@@ -1438,6 +1658,7 @@ metadata:
   name: extended-pod
   namespace: p12-02-dra
 spec:
+  serviceAccountName: dra-lab
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -1490,7 +1711,7 @@ claim for extended-pod: class gpu.example.com count 1 device gpu-2
 
 <!-- gate: output -->
 ```
-{"requestMappings":[{"containerName":"app","requestName":"container-0-request-1","resourceName":"example.com/gpu"}],"resourceClaimName":"extended-pod-extended-resources-9q4qm"}
+{"requestMappings":[{"containerName":"app","requestName":"container-0-request-1","resourceName":"example.com/gpu"}],"resourceClaimName":"extended-pod-extended-resources-4rgcg"}
 ```
 
 <!-- gate: output -->
@@ -1500,14 +1721,17 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_2=gpu-2
 GPU_DEVICE_2_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_2_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_2_RESOURCE_CLAIM=7c3ae287-1673-4cec-a6ba-3208bb967e63
+GPU_DEVICE_GPU_2_RESOURCE_CLAIM=e238929a-6817-4355-91f9-0823df5fd16e
 ```
 
-The scheduler turned the limit into a claim that the Pod did not declare. The
-Pod's `extendedResourceClaimStatus` names that generated claim, and maps the
-container's request to `example.com/gpu`. The claim asks for one device of
-class `gpu.example.com`, and the scheduler gave it `gpu-2`. The container gets
-the same driver variables as the claim-based Pod in 6d.
+The Pod declared no claim, and a claim exists anyway. The DRA API page says
+only that the scheduler "will then select the devices matching the class for
+the extended resource requests", and it does not say which component creates
+the claim. The lab shows the result. The Pod's `extendedResourceClaimStatus`
+names a generated claim and maps the container's request to `example.com/gpu`.
+The claim asks for one device of class `gpu.example.com`, and the device it got
+is `gpu-2`. The container gets the same driver variables as the claim-based
+Pod in 6d.
 
 The link is the `extendedResourceName` on the `DeviceClass`, which step 6b set
 on the chart. The Pod keeps a plain limit. The same mechanism could serve an
@@ -1686,9 +1910,13 @@ for the sharing rule. The device-plugin stable date is from the device-plugin
 page.
 
 **Time-slicing.** In the device plugin, time-slicing is a node-wide config.
-The NVIDIA plugin's `sharing.timeSlicing.resources` setting "creates 10
-references to each GPU and indiscriminately hands them out", and "nothing
-special is done to isolate workloads" ([NVIDIA k8s-device-plugin
+The NVIDIA plugin's `sharing.timeSlicing.resources` setting takes a
+`replicas` count. In the README's examples, with `replicas: 10`, "the plugin
+simply creates 10 references to each GPU and indiscriminately hands them out to
+anyone that asks for them", and "nothing special is done to isolate workloads".
+The README states the isolation fact more sharply: the workloads share the
+GPU's memory and "the same fault-domain", so "if one workload crashes, they all
+do" ([NVIDIA k8s-device-plugin
 README](https://github.com/NVIDIA/k8s-device-plugin/blob/main/README.md)). The
 GPU Operator's sharing page adds that, unlike MIG, there is no memory or fault
 isolation between the replicas ([GPU
@@ -1712,6 +1940,15 @@ gate. Dynamic MIG, where the driver creates the slices on demand, needs the
 allocation](https://dra-driver-nvidia-gpu.sigs.k8s.io/docs/concepts/gpu-allocation/)).
 The isolation comes from MIG itself, in hardware. DRA changes how a Pod asks
 for a slice, and it does not change the isolation.
+
+**A migration path.** The DRA API page says that "the same extended resource
+can be provided by device plugin on some nodes, and DRA on other nodes in the
+same cluster". A platform team can therefore move one node pool at a time to a
+DRA driver that sets `extendedResourceName` on its class, and leave the
+`nvidia.com/gpu` limits in the Pods as they are. The lab ran one node and one
+driver, so it did not test a mixed cluster, and the page's sentence is the
+only evidence ([DRA API
+objects](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/dra-api/)).
 
 **Where DRA does not replace the plugin yet.** The NVIDIA DRA driver's install
 page says that GPU allocation is on only when `gpuResourcesEnabledOverride` is
@@ -1849,10 +2086,13 @@ kubectl get resourceslices
 kubectl get deviceclass
 kubectl get resourceclaim -n "$NS" -o json | jq '.items[0] | {name: .metadata.name, ownedBy: (.metadata.ownerReferences[0] | .kind + "/" + .name), reservedFor: [.status.reservedFor[] | .resource + "/" + .name], allocated: [.status.allocation.devices.results[] | {request, driver, pool, device}]}'
 
-# A Pending DRA Pod: the three commands, in order
+# A Pending DRA Pod: the three commands, in order, then the two causes
 kubectl get pod huge-pod -n "$NS"
 kubectl get events -n "$NS" --field-selector involvedObject.name=huge-pod,reason=FailedScheduling -o custom-columns='REASON:.reason,MESSAGE:.message'
 kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.ownerReferences[0].name == "huge-pod") | "claim \(.metadata.name): allocation \(.status.allocation // "none")"'
+# Cause 1: nothing matches (selectors against the slices). Cause 2: nothing is free.
+kubectl get resourceslices -o json | jq -r '.items[].spec.devices[] | [.name, .capacity.memory.value] | @tsv'
+kubectl get resourceclaim -A -o json | jq -r '.items[] | .metadata.name as $c | .status.allocation.devices.results[]? | "\(.device) held by \($c)"' | sort
 ```
 
 Checklist:
@@ -1867,7 +2107,8 @@ Checklist:
       trust each other; time-slicing only for trusted dev work
 - [ ] A DRA driver's namespace is `privileged` and registered, and the Pods
       that claim a device stay `restricted`; a Pending claim is read against
-      the slices' attributes and capacity
+      the slices' attributes and capacity and against the devices other
+      claims already hold
 - [ ] DCGM → Prometheus; alert on allocated-but-idle GPUs (the cost lever)
 - [ ] GPU-needing steps honestly marked; a CPU path exists (the recommender)
 
@@ -1914,16 +2155,22 @@ Checklist:
    cannot allocate all claims`. What do you check, and in what order?**
    <details><summary>Show answer</summary>
 
-   Start with the event, but do not expect it to name the selector. It says
-   that a claim could not be allocated, and it does not say which CEL
-   clause failed. Next read the claim. `pending` with an empty allocation
-   means no device matched its selectors. Then read the claim's selectors
-   against the slices, with `kubectl get resourceslices -o json`, which
-   lists each device's attributes and capacity. Step 6f's claim wanted
-   100Gi, and every device had 80Gi. After that, check the `DeviceClass`
-   selector, and then the driver Pod's health. Do not expect the scheduler
-   to preempt a DRA user to make room, because the DRA page says such a Pod
-   "will remain in a pending state until the device becomes available".
+   Start with the event, but do not expect it to name the cause. It says that
+   a claim could not be allocated, and the scheduler words every such failure
+   the same way. Step 6f shows two causes with the identical event. Next read
+   the claim. `pending` with an empty allocation means that no free device
+   matched, which covers both. Then list the devices that other claims hold,
+   with `kubectl get resourceclaim -A -o json | jq` over
+   `.status.allocation.devices.results`, and compare them with the slices. If
+   every device is held, the claim waits for a free one, as `late-pod` did
+   until `hog-pod` was deleted. If a free device exists, read the claim's
+   selectors against the slices, with `kubectl get resourceslices -o json`,
+   which lists each device's attributes and capacity. Step 6f's first claim
+   wanted 100Gi, and every device had 80Gi. After that, check the
+   `DeviceClass` selector, and then the driver Pod's health. Do not expect the
+   scheduler to preempt a DRA user to make room, because the DRA page says
+   such a Pod "will remain in a pending state until the device becomes
+   available".
 
    </details>
 
@@ -1948,9 +2195,11 @@ Checklist:
 
    The `DeviceClass` sets `extendedResourceName`. In step 6b that is
    `example.com/gpu`, from the chart's `deviceClass.extendedResourceName`
-   value. The scheduler then creates a claim that the Pod did not declare,
-   and records it in the Pod's `extendedResourceClaimStatus`, as step 6g
-   shows. On the node, the allocatable list does not carry the device: step
+   value. The scheduler then selects devices of that class for the request,
+   and a claim that the Pod did not declare appears in the Pod's
+   `extendedResourceClaimStatus`, as step 6g shows. The DRA API page says the
+   same resource name can be served by the device plugin on some nodes and by
+   DRA on others, so a pool can move without any edit to the Pods. On the node, the allocatable list does not carry the device: step
    6g's keys have no `example.com/gpu`. The device reaches the container
    through the claim and the driver, not through the device plugin. The
    DRAExtendedResource feature is stable in 1.37 and on by default, and it
