@@ -534,3 +534,18 @@ exceptions:
     upstream: https://github.com/kubereboot/kured/releases/download/1.23.0/kured-1.23.0-combined.yaml
     chapter: 19-running-kubernetes-yourself/04-node-maintenance-and-failure.md
     expires: 2027-06-30
+
+  - namespace: p03-06-csi
+    level: privileged
+    reason: >-
+      The csi-driver-host-path Pod runs the driver container privileged, with
+      hostPath volumes for the kubelet's Pod and plugin directories mounted with
+      bidirectional propagation, so that it can mount volumes into other Pods.
+      Restricted and baseline both forbid privileged containers and hostPath.
+      The five sidecars in the same Pod drop every capability and run
+      unprivileged. The namespace holds only that Pod and keeps audit and warn at
+      restricted. The lab script first applies the driver under restricted to show
+      the refusal, then relabels the namespace, and deletes the cluster at the end.
+    upstream: https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.19.0/deploy/kubernetes-1.35/hostpath/csi-hostpath-plugin.yaml
+    chapter: 03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+    expires: 2027-11-30

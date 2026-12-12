@@ -746,9 +746,10 @@ of the snapshot identity.
 > usage.** Set `allowVolumeExpansion: true` and confirm the cloud CSI driver
 > resizes **online** (the GKE run in *How it works* did). Growing the
 > Bookstore Postgres volume is then a one-line PVC patch with no downtime.
-> Alert on PV capacity **before** full ([Part 06
-> ch.01](../06-production-readiness/01-observability-metrics.md)); a full DB
-> volume is an outage, and a migration between volumes is far worse than a
+> Alert on PV capacity **before** full (the kubelet metrics and the ratio are
+> in [Part 03 ch.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md),
+> step 16; the rule set is in Part 06 ch.08 <!-- link-later: 06.08 -->); a full
+> DB volume is an outage, and a migration between volumes is far worse than a
 > resize ([Part 03 ch.04](../03-config-and-storage/04-persistent-storage.md)).
 
 > **In production: snapshots bound RPO; layer logical/PITR backups for
@@ -828,7 +829,8 @@ Checklist:
 - [ ] The **zonal-disk AZ pin is designed for**: single-replica Postgres is
       durable, **not AZ-HA** → operator/managed DB for real HA ([Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md))
 - [ ] Online expansion confirmed on the driver; PV capacity alerted before
-      full ([Part 06 ch.01](../06-production-readiness/01-observability-metrics.md))
+      full ([Part 03 ch.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md),
+      step 16; rule set in Part 06 ch.08 <!-- link-later: 06.08 -->)
 - [ ] Cloud `VolumeSnapshot` works; restore drilled **into another AZ**;
       Velero + consistency hook + PITR layered ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md))
 - [ ] Snapshots use the volume's key, are shared to named accounts only (with
