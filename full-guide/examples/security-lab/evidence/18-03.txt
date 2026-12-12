@@ -1,17 +1,23 @@
-# Runner recording for 18-devsecops-practice/03-maturity-drivers-and-metrics.md.
-# It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48642417199 (attempt 1)
-# Commit: ef261a01288eabd6a69a93f2b00f685083da3cc6
-# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
-# node image pinned by digest in examples/security-lab/kind), kubectl
-# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
-# memory, Docker 29.4.2. Recorded by running
-# examples/security-lab/labs/18-03.sh from the workflow lab-on-runner.yml.
-# Paths of the runner's checkout and temporary directory are written as
-# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
-# (tab stops every 4 columns, as the evidence gate reads a chapter's code
-# blocks). Nothing else is edited.
+# Local recording for 18-devsecops-practice/03-maturity-drivers-and-metrics.md.
+# It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
+# with a local harness that mirrors the generic job of lab-on-runner.yml.
+# Commit: 7f771cb502a10bfff2534cf1d01d2fe8ec8983ec (the worktree had uncommitted changes)
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind
+# v0.33.0, node image pinned by digest in
+# examples/security-lab/kind, etcd with --unsafe-no-fsync because the host
+# disk is slow), kubectl v1.37.2, Helm v3.22.1.
+# Node runtime: containerd://2.3.4.
+# Every kind cluster on the lab host (this one and any the script makes)
+# keeps node images on an SSD and pulls docker.io, registry.k8s.io, quay.io
+# and ghcr.io images through local pull-through caches; digests are
+# checked as usual.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, 4 vCPU, about
+# 7 GiB of memory, Docker 29.8.2.
+# Recorded by running examples/security-lab/labs/18-03.sh from the
+# repository root. Paths of the checkout and temporary directory are written
+# as <repo> and <tmp>. Terminal colour codes are removed, and tabs become
+# spaces (tab stops every 4 columns, as the evidence gate reads a chapter's
+# code blocks). Nothing else is edited.
 #
 ## part 1: no cluster needed
 ## step 1: the tools, by pinned release and published SHA-256
@@ -128,17 +134,17 @@ yq '.exceptions[].level' security/namespace-exceptions.yaml | sort | uniq -c
 yq '.misconfigurations | length' .trivyignore.yaml
 yq '[.misconfigurations[].id] | unique | length' .trivyignore.yaml
 cd "$work"
-31
-     12 baseline
-     19 privileged
-20
-13
+38
+     13 baseline
+     25 privileged
+24
+15
 
 ## step 3b: one sample per entry
 $ grep -c '^registry_exception' registry.prom
-grep '^registry_exception' registry.prom | sed -n '1p;32p'
+grep '^registry_exception' registry.prom | awk '/registry="namespace"/ && !a++ {print} /registry="scanner"/ && !b++ {print}'
 echo "soonest expiry in the registry: $(fmt_date "$(awk '/^registry_exception/ {print $NF}' registry.prom | sort -n | head -1)")"
-51
+62
 registry_exception_expires_timestamp_seconds{registry="namespace",id="falco",entry="0",level="privileged"} 1814313600
 registry_exception_expires_timestamp_seconds{registry="scanner",id="KSV-0041",entry="0",level=""} 1814313600
 soonest expiry in the registry: 2027-04-30
@@ -234,7 +240,7 @@ NAMESPACE: p18-03-monitoring
 STATUS: deployed
 REVISION: 1
 
-# install took 40 seconds
+# install took 317 seconds
 
 $ kubectl -n p18-03-monitoring get pods -o json | jq -r '.items[] | .metadata.ownerReferences[0] as $o | "\(if $o.kind == "ReplicaSet" then ($o.name | sub("-[0-9a-z]{9,10}$"; "")) else $o.name end) \(.status.phase)"' | sort
 kubectl get events -A --field-selector reason=FailedCreate --no-headers | wc -l | tr -d ' '
@@ -298,7 +304,6 @@ networkpolicy.networking.k8s.io/default-deny created
 deployment.apps/orders created
 Waiting for deployment "catalog" rollout to finish: 0 of 1 updated replicas are available...
 deployment "catalog" successfully rolled out
-Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
 deployment "orders" successfully rolled out
 
 ## step 6b: the PolicyReports, summed by namespace
@@ -322,19 +327,19 @@ $ pq 'security:exceptions_open:count'
 pq 'security:exceptions_expired:count'
 pq 'floor(security:exceptions_days_to_expiry:min)'
 rule_states | grep -E 'SecurityException'
-registry=namespace 31
-registry=scanner 20
+registry=namespace 38
+registry=scanner 24
 registry=namespace 0
 registry=scanner 0
-registry=namespace 140
-registry=scanner 140
+registry=namespace 138
+registry=scanner 138
 SecurityExceptionExpired inactive
 SecurityExceptionExpiresSoon inactive
 
 ## step 7b: a copy of the namespace registry with one entry past its date (deliberate)
 $ yq '.exceptions[0] | .namespace + " expires " + .expires' ns-lapsed.yaml
 push registry-lapsed.prom registry_exceptions
-falco expires 2026-11-30
+falco expires 2026-12-02
 200
 
 $ pq 'security:exceptions_expired:count'
@@ -378,11 +383,11 @@ deployment "orders" successfully rolled out
 
 $ kubectl get policyreports -A -o json | jq -r '[.items[] | {ns: .metadata.namespace, pass: (.summary.pass // 0), fail: (.summary.fail // 0)}] | group_by(.ns)[] | "\(.[0].ns) pass=\(map(.pass) | add) fail=\(map(.fail) | add)"'
 pq 'security:policy_violations:count'
-curl -fsS -G "http://127.0.0.1:19090/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=1796933746" --data-urlencode "end=1796935546" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as $v ([]; if length > 0 and .[-1] == $v then . else . + [$v] end) | map(tostring) | join(" then ")'
+curl -fsS -G "http://127.0.0.1:19090/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=1797048104" --data-urlencode "end=1797049904" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as $v ([]; if length > 0 and .[-1] == $v then . else . + [$v] end) | map(tostring) | join(" then ")'
 p18-03-catalog pass=1 fail=0
 p18-03-orders pass=1 fail=0
 - 0
-0 then 1
+0 then 1 then 0
 
 ## step 9: time to fix, MTTD, MTTR and the false-block rate, from made-up ledgers
 $ head -3 ledger.csv
@@ -438,13 +443,13 @@ $ jq -r '.panels[] | [.title, .targets[0].expr] | @tsv' dashboard.json | while I
   echo "  $(gq "$expr")"
 done
 Open exceptions
-  [[{},51]]
+  [[{},62]]
 Expired exceptions
   [[{},0]]
 Pods in namespaces labelled restricted
   [[{"__name__":"security:workloads_restricted:ratio"},1]]
 Days to the soonest expiry
-  [[{},140]]
+  [[{},138]]
 Failing policy results
   [[{"__name__":"security:policy_violations:count"},0]]
 Median days to fix, by severity

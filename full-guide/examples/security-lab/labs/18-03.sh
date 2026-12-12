@@ -340,7 +340,7 @@ registry_metrics "$NSREG" "$TRIVYREG" > registry.prom
 echo '## step 3b: one sample per entry'
 run <<'CMD'
 grep -c '^registry_exception' registry.prom
-grep '^registry_exception' registry.prom | sed -n '1p;32p'
+grep '^registry_exception' registry.prom | awk '/registry="namespace"/ && !a++ {print} /registry="scanner"/ && !b++ {print}'
 echo "soonest expiry in the registry: $(fmt_date "$(awk '/^registry_exception/ {print $NF}' registry.prom | sort -n | head -1)")"
 CMD
 
@@ -1289,13 +1289,21 @@ fixed() { kubectl get policyreports -A -o json | jq -e '[.items[] | (.summary.fa
 wait_until 60 5 fixed
 violations_zero() { [ "$(curl -fsS -G "$PROM/api/v1/query" --data-urlencode 'query=security:policy_violations:count' | jq -r '.data.result[0].value[1]')" = 0 ]; }
 wait_until 60 5 violations_zero
-now=$(date +%s)
+# The trend below must end at the fix. An earlier recording printed a trend that
+# ended at 1 while the instant read was 0, so take "now" only once a range
+# query that ends at "now" itself ends at 0 (the rules run once a minute).
+range_ends_zero() {
+  [ "$(curl -fsS -G "$PROM/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=$((now - 1800))" --data-urlencode "end=$now" --data-urlencode 'step=15' | jq -r '.data.result[0].values[-1][1]')" = 0 ]
+}
+trend_ends_zero() { now=$(date +%s); range_ends_zero; }
+wait_until 40 5 trend_ends_zero
 run <<CMD
 kubectl get policyreports -A -o json | jq -r '[.items[] | {ns: .metadata.namespace, pass: (.summary.pass // 0), fail: (.summary.fail // 0)}] | group_by(.ns)[] | "\(.[0].ns) pass=\(map(.pass) | add) fail=\(map(.fail) | add)"'
 pq 'security:policy_violations:count'
 curl -fsS -G "$PROM/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=$((now - 1800))" --data-urlencode "end=$now" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as \$v ([]; if length > 0 and .[-1] == \$v then . else . + [\$v] end) | map(tostring) | join(" then ")'
 CMD
 check "the failing count is back to zero after the fix" violations_zero
+check "the trend ends at zero, at the time the command shows" range_ends_zero
 
 # ----------------------------------------------------------------------------
 echo '## step 9: time to fix, MTTD, MTTR and the false-block rate, from made-up ledgers'

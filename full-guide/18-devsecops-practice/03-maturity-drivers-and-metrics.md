@@ -7,7 +7,7 @@
 > builds a PrometheusRule and a Grafana dashboard on kind.
 
 **Estimated time:** ~40 min read · ~25 min hands-on (the lab is scripted and
-takes about 7 min on a CI runner)
+takes about 18 min on a 4-core laptop)
 **Lab tier:** A, on a kind cluster you own. Part 1 of the lab needs no
 cluster, and nothing in it reaches a cloud account.
 **Prerequisites:**
@@ -44,10 +44,10 @@ answers those three questions with records a reviewer can read and checks a
 machine can run.
 
 A score without evidence is an opinion, and a registry entry without a clock
-is a promise. The guide's own registry holds 51 entries: 31 namespace
-exceptions and 20 scanner ignores. The soonest expiry is 2027-04-30, and the
-lab read it as 140 days away on its run date, 2026-12-10. The run was at
-20:45 UTC, so the soonest expiry was 140.1 days away, and 140 is that figure
+is a promise. The guide's own registry holds 62 entries: 38 namespace
+exceptions and 24 scanner ignores. The soonest expiry is 2027-04-30, and the
+lab read it as 138 days away on its run date, 2026-12-12. The run was at
+04:31 UTC, so the soonest expiry was 138.8 days away, and 138 is that figure
 rounded down. Each of those
 entries stops counting on its date, and the lab shows what that looks like in
 Prometheus.
@@ -77,7 +77,7 @@ Three loops, and each one writes a record a reviewer can read.
   lookup checks every row against the pinned model file. A row with a
   misspelt activity or an absent evidence string is refused. The lab steps
   are 2, 2a and 2b, in the evidence at
-  [18-03.txt](../examples/security-lab/evidence/18-03.txt), lines 55 to 123.
+  [18-03.txt](../examples/security-lab/evidence/18-03.txt), lines 61 to 129.
 
 - **Drive.** The SSDF practices and the dated rules. SSDF Version 1.1 groups
   its practices into Prepare the Organization, Protect the Software, Produce
@@ -107,12 +107,12 @@ each claim.
 
 | Threat | Control this section teaches | Deeper reading |
 |---|---|---|
-| The maturity score cannot be verified | An evidence string on each met row, and a lookup against the pinned model. Steps 2a and 2b, transcript lines 73 to 123 | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
-| An exception outlives its date | A pushed expiry gauge and the `SecurityExceptionExpired` alert, so a lapsed entry shows. Step 7, transcript lines 316 to 354 | [05.09](../05-security/09-running-security-on-a-platform-team.md), [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
+| The maturity score cannot be verified | An evidence string on each met row, and a lookup against the pinned model. Steps 2a and 2b, transcript lines 79 to 129 | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
+| An exception outlives its date | A pushed expiry gauge and the `SecurityExceptionExpired` alert, so a lapsed entry shows. Step 7, transcript lines 321 to 359 | [05.09](../05-security/09-running-security-on-a-platform-team.md), [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
 | A metric or rule is stale or wrong | Pushgateway never forgets a series, so a pushed value stays until it is deleted. Rules are checked with `promtool` and unit tests, including deliberate breaks. Steps 4, 4b and 4c | [06.01](../06-production-readiness/01-observability-metrics.md) |
-| Posture drift is hidden by an aggregate | Two ratios, one with and one without the exempt namespaces, so the gap shows. Step 8, transcript lines 355 to 370 | [06.01](../06-production-readiness/01-observability-metrics.md) |
+| Posture drift is hidden by an aggregate | Two ratios, one with and one without the exempt namespaces, so the gap shows. Step 8, transcript lines 360 to 375 | [06.01](../06-production-readiness/01-observability-metrics.md) |
 | The measuring tools are a supply chain | Pinned releases, a published SHA-256 check, chart index digests, and a tampered copy that is refused. Steps 1, 1b and 5c | [07.03](../07-delivery/03-cicd-pipeline.md) |
-| The dashboard discloses data | Grafana answers HTTP 401 to the dashboard without credentials. Step 10, transcript lines 430 to 458 | [06.01](../06-production-readiness/01-observability-metrics.md) |
+| The dashboard discloses data | Grafana answers HTTP 401 to the dashboard without credentials. Step 10, transcript lines 435 to 463 | [06.01](../06-production-readiness/01-observability-metrics.md) |
 
 The pushed-metric row follows the [Pushgateway guidance][pushing]: the
 gateway never forgets series pushed to it, and it removes the automatic `up`
@@ -895,8 +895,8 @@ needs a kind cluster you own. The script refuses to run Part 2 unless the
 current kubectl context starts with `kind-`. It also refuses if the cluster
 already has Kyverno or Prometheus Operator CRDs, webhook configurations or
 ClusterRoles, because the lab deletes both charts' CRDs when it ends. Use a
-fresh kind cluster. This refusal was added after the recorded run and has not
-been run on a runner. Nothing in the lab reaches a
+fresh kind cluster. The recorded run passed this check on a fresh cluster. The
+refusal itself was not triggered. Nothing in the lab reaches a
 cloud account. The script pins Linux amd64 and macOS arm64 builds of the
 three tools and stops on any other platform.
 
@@ -915,22 +915,27 @@ of any team.
   Kyverno app v1.19.2.
 - **Pushgateway.** v1.11.4, pinned by digest:
   `sha256:91a56b89b97dd8a5e1e4fa8b5bbbd86dd57a87a2a3cee3a3ce3368b40ef158ef`.
-- **Run.** [Run 3 of 3][run3], on a GitHub Actions runner with 4 vCPU. All 25
-  checks passed, and the lab step took 6 min 39 s.
+- **Run.** Recorded on 2026-12-12 on a 4-core laptop with 7 GiB of memory,
+  not on a CI runner. All 26 checks passed, and the lab took about 18
+  minutes, 317 seconds of it for the kube-prometheus-stack install. On a
+  busier laptop an earlier attempt took 809 seconds for that install and the
+  Kyverno install also timed out, so two checks failed and the 50-minute
+  limit stopped the run. That attempt is not the recording.
 - **Cleanup.** The script creates four namespaces, `p18-03-kyverno`,
   `p18-03-monitoring`, `p18-03-catalog` and `p18-03-orders`, all labelled
   `restricted`, and one ClusterPolicy. It removes them, and the two charts'
   CRDs, webhook configurations and ClusterRoles, at the end and from its exit
   trap if it stops early.
 - **What did not work the first time.** Two things failed before the first
-  runner run. The first promtool test failed because the expected series
-  labels must name the metric, as in
-  `security:exceptions_expired:count{registry="namespace"}`. Reading the DSOMM
-  model file as one YAML document also failed, because the file holds two: a
-  meta block, then the model. Run 1 on the runner passed every check. Run 2
-  failed one of the lab's own checks: it expected four rule groups after a
-  fifth had been added, and it waited five minutes before it reported the
-  failure. Run 3 fixed that and passed.
+  run on a CI runner, which was the earlier recording of this lab. The first
+  promtool test failed because the expected series labels must name the
+  metric, as in `security:exceptions_expired:count{registry="namespace"}`.
+  Reading the DSOMM model file as one YAML document also failed, because the
+  file holds two: a meta block, then the model. Run 1 on the runner passed
+  every check. Run 2 failed one of the lab's own checks: it expected four rule
+  groups after a fifth had been added, and it waited five minutes before it
+  reported the failure. Run 3 fixed that and passed. The recording here was
+  made later, on the laptop, so the numbers in this chapter are from that run.
 - **Made-up inputs.** The findings, incidents and blocks ledgers are
   fixtures. No real finding or incident is in them.
 
@@ -1043,16 +1048,16 @@ cd "$work"
 
 <!-- gate: output -->
 ```
-31
-     12 baseline
-     19 privileged
-20
-13
+38
+     13 baseline
+     25 privileged
+24
+15
 ```
 
-The namespace registry holds 31 entries: 12 at `baseline` and 19 at
-`privileged`. The scanner registry holds 20 entries over 13 distinct check
-IDs. That makes 51 entries in all. The soonest expiry is 2027-04-30.
+The namespace registry holds 38 entries: 13 at `baseline` and 25 at
+`privileged`. The scanner registry holds 24 entries over 15 distinct check
+IDs. That makes 62 entries in all. The soonest expiry is 2027-04-30.
 
 **Step 3b: one sample per entry.** The lab turns each entry into one
 Prometheus sample. The value is the expiry date as Unix time, and every
@@ -1062,21 +1067,21 @@ Prometheus.
 
 ```bash
 grep -c '^registry_exception' registry.prom
-grep '^registry_exception' registry.prom | sed -n '1p;32p'
+grep '^registry_exception' registry.prom | awk '/registry="namespace"/ && !a++ {print} /registry="scanner"/ && !b++ {print}'
 echo "soonest expiry in the registry: $(fmt_date "$(awk '/^registry_exception/ {print $NF}' registry.prom | sort -n | head -1)")"
 ```
 
 <!-- gate: output -->
 ```
-51
+62
 registry_exception_expires_timestamp_seconds{registry="namespace",id="falco",entry="0",level="privileged"} 1814313600
 registry_exception_expires_timestamp_seconds{registry="scanner",id="KSV-0041",entry="0",level=""} 1814313600
 soonest expiry in the registry: 2027-04-30
 ```
 
-The `sed -n '1p;32p'` shows line 1, the first namespace entry, and line 32,
-the first scanner entry. The 51 samples match the 31 and 20 entries counted
-in step 3.
+The `awk` command shows the first namespace entry and the first scanner
+entry, whatever the size of the two registries. The 62 samples match the 38
+and 24 entries counted in step 3.
 
 **Step 4: the rules, checked and unit tested before they run.** The rules
 live in one PrometheusRule resource. The lab takes its `spec` into a
@@ -2104,7 +2109,6 @@ networkpolicy.networking.k8s.io/default-deny created
 deployment.apps/orders created
 Waiting for deployment "catalog" rollout to finish: 0 of 1 updated replicas are available...
 deployment "catalog" successfully rolled out
-Waiting for deployment "orders" rollout to finish: 0 of 1 updated replicas are available...
 deployment "orders" successfully rolled out
 ```
 
@@ -2148,12 +2152,12 @@ namespace=p18-03-orders,result=pass 0
 ### Part 4: the registry and its alert (step 7)
 
 The exceptions registry is data, not a document. Two files hold it:
-`security/namespace-exceptions.yaml`, with 31 entries, and
-`.trivyignore.yaml`, with 20 scanner entries. Together they make 51 entries.
-The soonest expiry is 2027-04-30. The run was on 2026-12-10, a date read from
-the epoch times in the transcript's range query, and it measured 140 days to
-the soonest expiry, rounded down. The run was at 20:45 UTC on 2026-12-10, so
-the soonest expiry was 140.1 days away.
+`security/namespace-exceptions.yaml`, with 38 entries, and
+`.trivyignore.yaml`, with 24 scanner entries. Together they make 62 entries.
+The soonest expiry is 2027-04-30. The run was on 2026-12-12, a date read from
+the epoch times in the transcript's range query, and it measured 138 days to
+the soonest expiry, rounded down. The run was at 04:31 UTC on 2026-12-12, so
+the soonest expiry was 138.8 days away.
 
 The lab pushes the registry to a Pushgateway, and Prometheus reads it from
 there. A Pushgateway never forgets a series pushed to it. The [Prometheus
@@ -2187,22 +2191,22 @@ rule_states | grep -E 'SecurityException'
 
 <!-- gate: output -->
 ```
-registry=namespace 31
-registry=scanner 20
+registry=namespace 38
+registry=scanner 24
 registry=namespace 0
 registry=scanner 0
-registry=namespace 140
-registry=scanner 140
+registry=namespace 138
+registry=scanner 138
 SecurityExceptionExpired inactive
 SecurityExceptionExpiresSoon inactive
 ```
 
-Nothing has expired, and the soonest expiry is 140 days away (140.1, rounded
+Nothing has expired, and the soonest expiry is 138 days away (138.8, rounded
 down). Both alerts are inactive.
 
 **Step 7b: a lapsed entry (deliberate).** This step breaks the registry on
 purpose so you can see the alert fire. It copies the namespace registry,
-sets the first entry, `falco`, to expire ten days before the run, 2026-11-30,
+sets the first entry, `falco`, to expire ten days before the run, 2026-12-02,
 and pushes the copy. That date had already passed. The copy is a temporary
 file. The repository's registry is not touched.
 
@@ -2213,7 +2217,7 @@ push registry-lapsed.prom registry_exceptions
 
 <!-- gate: output -->
 ```
-falco expires 2026-11-30
+falco expires 2026-12-02
 200
 ```
 
@@ -2325,7 +2329,7 @@ Read the reports again, then the violation count:
 ```bash
 kubectl get policyreports -A -o json | jq -r '[.items[] | {ns: .metadata.namespace, pass: (.summary.pass // 0), fail: (.summary.fail // 0)}] | group_by(.ns)[] | "\(.[0].ns) pass=\(map(.pass) | add) fail=\(map(.fail) | add)"'
 pq 'security:policy_violations:count'
-curl -fsS -G "http://127.0.0.1:19090/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=1796933746" --data-urlencode "end=1796935546" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as $v ([]; if length > 0 and .[-1] == $v then . else . + [$v] end) | map(tostring) | join(" then ")'
+curl -fsS -G "http://127.0.0.1:19090/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=1797048104" --data-urlencode "end=1797049904" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as $v ([]; if length > 0 and .[-1] == $v then . else . + [$v] end) | map(tostring) | join(" then ")'
 ```
 
 <!-- gate: output -->
@@ -2337,23 +2341,29 @@ p18-03-orders pass=1 fail=0
 <!-- gate: output -->
 ```
 - 0
-0 then 1
+0 then 1 then 0
 ```
 
 Both namespaces now pass, and the instant query reads 0. The last command is
 a range query over the 30 minutes up to the moment `now`, with one sample
-every 15 seconds. It collapses runs of equal values. The script took `now`
-after it had polled the instant query down to 0, and before the instant read
-shown above. The two timestamps in the command differ by exactly 1800
-seconds, which is 120 steps of 15 seconds.
+every 15 seconds. It collapses runs of equal values. The script takes `now`
+only once a range query that ends at `now` itself ends at 0, and it retries
+until that holds, so the trend cannot stop short of the fix. The two
+timestamps in the command differ by exactly 1800 seconds, which is 120 steps
+of 15 seconds.
 
-The result is `0 then 1`. It shows the count rising from 0 to 1 when the
-`orders` Pod was reported, and it does not end in a second 0. The cause was
-not established. The transcript does not show whether the range query's last
-sample predates the fix, or why it differs from the instant read. The
-instant `- 0` is the only evidence in the transcript that the count returned
-to 0. The transcript does not show a full 0, 1, 0 trend, so this chapter does
-not claim one.
+The result is `0 then 1 then 0`. The count was 0 before the `orders` Pod was
+reported, rose to 1 when it was, and fell back to 0 after the fix. The rules
+run once a minute, so each change in the trend is one rule evaluation and not
+the moment the Pod changed.
+
+The shape of this trend has not been the same on every run. An earlier
+recording of this lab, made before the retry above, ended at `0 then 1` while
+the instant read was 0. A repeat run of the script with the retry printed
+`0 then 1 then 0 then 1 then 0`, so the count went back to 1 once before the
+fix. The cause of either was not established, and the transcript here shows
+neither. This chapter claims only that the trend ends at 0 after the fix,
+which the script now checks.
 
 ### Part 6: time to fix, MTTD, MTTR and false blocks (steps 9 and 9b)
 
@@ -2497,13 +2507,13 @@ done
 <!-- gate: output -->
 ```
 Open exceptions
-  [[{},51]]
+  [[{},62]]
 Expired exceptions
   [[{},0]]
 Pods in namespaces labelled restricted
   [[{"__name__":"security:workloads_restricted:ratio"},1]]
 Days to the soonest expiry
-  [[{},140]]
+  [[{},138]]
 Failing policy results
   [[{"__name__":"security:policy_violations:count"},0]]
 Median days to fix, by severity
@@ -2516,7 +2526,7 @@ False-block rate
   [[{"__name__":"security:false_block:ratio"},0.25]]
 ```
 
-The open count is 51: the 31 namespace and 20 scanner entries from Part 4.
+The open count is 62: the 38 namespace and 24 scanner entries from Part 4.
 Every panel returned a value, so none of the nine queries is broken.
 
 ### Cleanup (step 11)
@@ -2588,8 +2598,9 @@ named here so you know where the evidence stops.
   `WorkloadsBelowRestricted` were shown inactive, and `PolicyViolationsRising`
   was not shown. The promtool tests are the only evidence for those three.
 - **The existing-cluster refusal.** The check that stops the lab on a cluster
-  that already has Kyverno or Prometheus Operator objects was added after the
-  recorded run. It has had a syntax check only.
+  that already has Kyverno or Prometheus Operator objects let the recorded run
+  through on a fresh cluster. No run started on a cluster that already had
+  those objects, so the refusal itself was not triggered.
 - **FAIR quantification.** The run puts no money or loss magnitude against any
   risk, and the half page above builds no calculation. See the [Open Group
   blog][open-fair].
@@ -2910,7 +2921,6 @@ pq 'security:false_block:ratio'
 [promtool]: https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/
 [pushing]: https://prometheus.io/docs/practices/pushing/
 [prules]: https://prometheus.io/docs/practices/rules/
-[run3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48642417199
 [helm-sum]: https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz.sha256sum
 [yq-sum]: https://github.com/mikefarah/yq/releases/download/v4.54.3/checksums
 [prom-sum]: https://github.com/prometheus/prometheus/releases/download/v3.16.0/sha256sums.txt
