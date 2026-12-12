@@ -207,7 +207,15 @@ and the load Job were checked with server-side dry runs only, so neither ran.
 > Pending on a worker, and the script now runs them on the control-plane node.
 > In the fourth, one check failed: both placeholders were not Ready again. In
 > the fifth, the kubectl download failed with "No route to host". The sixth
-> run passed with `checks failed: 0`, and this chapter quotes its transcript.
+> run passed with `checks failed: 0`, but a review found that its step 19f ran
+> while the image pulls were still going and was scheduled after 75 seconds,
+> and that its step 19k showed no preemption. The script now waits for the
+> pulls, prints the `Preempted` events and checks both. In the seventh run,
+> the Pods placed on the fake node in step 19i never became Ready, and the
+> script had no check for it. It does now, and the kwok controller's
+> `enablePodsOnNodeSyncStreamWatch` is back at the release's default, `true`.
+> The eighth run passed with `checks failed: 0`, and this chapter quotes its
+> transcript.
 
 ### 0. Prerequisites (self-bootstrapping)
 
@@ -1202,8 +1210,9 @@ opencost-opencost   app.kubernetes.io/name=opencost   11m
 #### Why
 
 A new node takes minutes to become ready on a cloud. The Cluster Autoscaler
-FAQ gives the GCE figure: "on GCE it usually takes 3 to 4 minutes from CA
-request to when pods can be scheduled on newly created nodes". The EKS best
+FAQ gives the GCE figure: "In our experience, on GCE it usually takes 3 to 4
+minutes from CA request to when pods can be scheduled on newly created
+nodes". That is the FAQ authors' experience, not a measurement. The EKS best
 practices say that nodes "can take multiple minutes to become available,
 which can increase pod scheduling latency by an order of magnitude". The
 autoscaler acts only once a Pod is Pending, so a burst that lands on a full
@@ -1211,8 +1220,9 @@ cluster waits for the whole node boot.
 
 Headroom is idle capacity bought in advance. A placeholder Pod at low
 priority holds CPU on a worker. When real work needs that CPU, the scheduler
-preempts the placeholder and the real Pod starts at once. The placeholder
-then waits as Pending, and that is the signal that adds the next node.
+preempts the placeholder, and the real Pod is scheduled in seconds, without
+waiting for a node. The placeholder then waits as Pending, and that is the
+signal that adds the next node.
 [ch.04](04-autoscaling.md) covers the HPA side of the same burst.
 
 #### Reserve it
@@ -1237,7 +1247,10 @@ This section saves and applies `workloads.yaml`, `scaler.yaml` and
 (`kind.yaml`, `namespaces.yaml`, `orders.yaml`, `checkout.yaml`,
 `packed.yaml`, `kwok-cluster.yaml`, `kwok-controller.yaml` and
 `autoscaler.yaml`), so read them there. Every workload in them carries the
-baseline, and every image is pinned by digest.
+baseline, and every image is pinned by digest. The lab leaves out the
+baseline's NetworkPolicy. A default-deny with an allow for the API server needs
+that server's address, which differs on every cluster, and nothing here serves
+traffic. On a real cluster, add both to the three namespaces.
 
 Step 19b built the cluster. Its etcd runs with fsync off. That is safe only
 for a disposable lab cluster, and this one is disposable.
@@ -1254,9 +1267,9 @@ Creating cluster "p06-06-headroom" ...
 Set kubectl context to "kind-p06-06-headroom"
 # ...
 NAME                            STATUS   ROLES           AGE   VERSION
-p06-06-headroom-control-plane   Ready    control-plane   81s   v1.37.0
-p06-06-headroom-worker          Ready    <none>          67s   v1.37.0
-p06-06-headroom-worker2         Ready    <none>          67s   v1.37.0
+p06-06-headroom-control-plane   Ready    control-plane   51s   v1.37.0
+p06-06-headroom-worker          Ready    <none>          39s   v1.37.0
+p06-06-headroom-worker2         Ready    <none>          39s   v1.37.0
 # ...
 "--unsafe-no-fsync=true"]
 ```
@@ -1289,9 +1302,9 @@ namespace/p06-06-headroom created
 namespace/p06-06-autoscaler created
 namespace/p06-06-kwok created
 NAME                STATUS   AGE   ENFORCE
-p06-06-headroom     Active   1s    restricted
-p06-06-autoscaler   Active   1s    restricted
-p06-06-kwok         Active   1s    restricted
+p06-06-headroom     Active   0s    restricted
+p06-06-autoscaler   Active   0s    restricted
+p06-06-kwok         Active   0s    restricted
 # ...
 p06-06-headroom-worker allocatable=4000m requested=100m free=3900m
 p06-06-headroom-worker2 allocatable=4000m requested=100m free=3900m
@@ -1387,8 +1400,8 @@ kubectl -n "$NS" rollout status deploy/overprovisioner deploy/orders deploy/chec
 ```text
 deployment.apps/orders created
 deployment.apps/checkout created
-Waiting for deployment "checkout" rollout to finish: 0 of 2 updated replicas are available...
-Waiting for deployment "checkout" rollout to finish: 1 of 2 updated replicas are available...
+Waiting for deployment "orders" rollout to finish: 1 of 2 updated replicas are available...
+deployment "orders" successfully rolled out
 deployment "checkout" successfully rolled out
 ```
 
@@ -1407,12 +1420,12 @@ NAME                   VALUE   PREEMPTION
 headroom-placeholder   -10     Never
 # ...
 NAME                              PRIORITY   NODE                      PHASE
-checkout-5fcb645f67-bq9lm         0          p06-06-headroom-worker2   Running
-checkout-5fcb645f67-sfv54         0          p06-06-headroom-worker    Running
-orders-75cc8c67c6-9hfxs           0          p06-06-headroom-worker    Running
-orders-75cc8c67c6-c6lss           0          p06-06-headroom-worker2   Running
-overprovisioner-b5fbbbf9b-r9f7q   -10        p06-06-headroom-worker2   Running
-overprovisioner-b5fbbbf9b-wzlc6   -10        p06-06-headroom-worker    Running
+checkout-5fcb645f67-2j7qk         0          p06-06-headroom-worker    Running
+checkout-5fcb645f67-4hkn9         0          p06-06-headroom-worker2   Running
+orders-75cc8c67c6-9fnqh           0          p06-06-headroom-worker2   Running
+orders-75cc8c67c6-j6xld           0          p06-06-headroom-worker    Running
+overprovisioner-b5fbbbf9b-gj657   -10        p06-06-headroom-worker    Running
+overprovisioner-b5fbbbf9b-r8n8v   -10        p06-06-headroom-worker2   Running
 # ...
   Resource           Requests   Limits
   cpu                4 (100%)   0 (0%)
@@ -1431,15 +1444,32 @@ So a placeholder at -1000 would not trigger a scale-up at the default
 setting. That is an inference from those two sources. The lab did not test
 -1000.
 
-The placeholders also set `preemptionPolicy: Never`. A Pod with that policy
-is queued ahead of lower-priority Pods but cannot preempt other Pods. A
-placeholder must never evict anything, so when the workers are full it waits
-as Pending, and the autoscaler sees it.
+The placeholders also set `preemptionPolicy: Never`, which [Part 04
+covers](../04-scheduling/03-priority-and-preemption.md). Here it keeps a
+placeholder from evicting anything: when the workers are full it waits as
+Pending, and the autoscaler sees it.
 
 #### Spend it
 
-Step 19f scaled checkout to `$BURST` replicas, which was 8 in this run. The
-lab's poll saw 8 Ready checkout Pods 103 seconds after the scale command.
+Step 19f first waits for the three image pulls that step 19b started in the
+background. A first recording of this lab scaled checkout while those pulls
+were still running. Its Pods were scheduled after 75 seconds, not after
+seconds. Pulls that share the host's slow disk and network are the likely
+cause. This recording waits for them first.
+
+```sh
+wait; cat pull-*.log | cut -c1-120
+```
+
+<!-- gate: output -->
+```text
+Image is up to date for sha256:2ea1d0cf7765025c19515eea6e39f2e7579590ac152afee7e0f0ba02deede53d
+Image is up to date for sha256:8b980198bbeeb7351c22f0a8ea4d4acd615911d101793c10355b8aafeaa29a13
+Image is up to date for sha256:7551dbeefe0d9a88a7134dd903f97727315e9fd150b4aefa6da5dcf3a4757f2a
+```
+
+Then step 19f scaled checkout to `$BURST` replicas, which was 8 in this run.
+The lab's poll saw 8 Ready checkout Pods 23 seconds after the scale command.
 
 ```sh
 kubectl -n "$NS" scale deploy/checkout --replicas=$BURST
@@ -1460,20 +1490,22 @@ kubectl -n "$NS" get pods -l 'app in (checkout,overprovisioner)' -o custom-colum
 <!-- gate: output -->
 ```text
 NAME                              PRIORITY   NODE                      PHASE
-overprovisioner-b5fbbbf9b-9lldl   -10        <none>                    Pending
-overprovisioner-b5fbbbf9b-b6dvv   -10        <none>                    Pending
-checkout-5fcb645f67-78g59         0          p06-06-headroom-worker    Running
-checkout-5fcb645f67-bq9lm         0          p06-06-headroom-worker2   Running
-checkout-5fcb645f67-cwxwp         0          p06-06-headroom-worker    Running
-checkout-5fcb645f67-df2tv         0          p06-06-headroom-worker    Running
-checkout-5fcb645f67-gml6x         0          p06-06-headroom-worker2   Running
-checkout-5fcb645f67-hmj85         0          p06-06-headroom-worker2   Running
-checkout-5fcb645f67-lr2w5         0          p06-06-headroom-worker2   Running
-checkout-5fcb645f67-sfv54         0          p06-06-headroom-worker    Running
+overprovisioner-b5fbbbf9b-jfb62   -10        <none>                    Pending
+overprovisioner-b5fbbbf9b-vx429   -10        <none>                    Pending
+checkout-5fcb645f67-2j7qk         0          p06-06-headroom-worker    Running
+checkout-5fcb645f67-4hkn9         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-cmgq4         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-fv4tb         0          p06-06-headroom-worker    Running
+checkout-5fcb645f67-ltq2x         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-p6rb4         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-p8qvz         0          p06-06-headroom-worker    Running
+checkout-5fcb645f67-tr8gf         0          p06-06-headroom-worker    Running
 ```
 
 The Pods were scheduled by preemption. The events show four `Preempted`
-events, two for each placeholder.
+events: one for the first placeholder and three for the second. They name the
+two placeholders from step 19e (`gj657` and `r8n8v`). The ReplicaSet made the
+two Pending placeholders above to replace them.
 
 ```sh
 kubectl -n "$NS" get events --field-selector reason=Preempted -o custom-columns=REASON:.reason,POD:.involvedObject.name,MESSAGE:.message
@@ -1482,10 +1514,10 @@ kubectl -n "$NS" get events --field-selector reason=Preempted -o custom-columns=
 <!-- gate: output -->
 ```text
 REASON      POD                               MESSAGE
-Preempted   overprovisioner-b5fbbbf9b-r9f7q   Preempted by pod d90b628d-8e79-415b-811d-93f9e1a542e4 on node p06-06-headroom-worker2
-Preempted   overprovisioner-b5fbbbf9b-r9f7q   Preempted by pod f6a0d5c9-11a4-489d-94b8-ee93bd12a2a0 on node p06-06-headroom-worker2
-Preempted   overprovisioner-b5fbbbf9b-wzlc6   Preempted by pod f36cf358-4316-4902-83ff-6b3831aa2399 on node p06-06-headroom-worker
-Preempted   overprovisioner-b5fbbbf9b-wzlc6   Preempted by pod f2e9fbca-8a77-41f6-9bf3-a6aee61dce0b on node p06-06-headroom-worker
+Preempted   overprovisioner-b5fbbbf9b-gj657   Preempted by pod 1c4dbb76-1f8f-4d09-85ae-a148dcd4e2df on node p06-06-headroom-worker
+Preempted   overprovisioner-b5fbbbf9b-r8n8v   Preempted by pod 35522caa-6328-4441-83e9-ceb12e7ba222 on node p06-06-headroom-worker2
+Preempted   overprovisioner-b5fbbbf9b-r8n8v   Preempted by pod cdc70c9d-a2cb-4776-b6a1-1a25065fbd13 on node p06-06-headroom-worker2
+Preempted   overprovisioner-b5fbbbf9b-r8n8v   Preempted by pod 094f5d93-31c2-4242-aada-870374bb25b3 on node p06-06-headroom-worker2
 ```
 
 The two placeholders are now Pending, and the scheduler records why:
@@ -1496,8 +1528,8 @@ kubectl -n "$NS" get pods -l app=overprovisioner -o json | jq -r '.items[] | .me
 
 <!-- gate: output -->
 ```text
-overprovisioner-b5fbbbf9b-9lldl False Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: not eligible due to preemptionPolicy=Never.
-overprovisioner-b5fbbbf9b-b6dvv False Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: not eligible due to preemptionPolicy=Never.
+overprovisioner-b5fbbbf9b-jfb62 False Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: not eligible due to preemptionPolicy=Never.
+overprovisioner-b5fbbbf9b-vx429 False Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: not eligible due to preemptionPolicy=Never.
 ```
 
 Step 19g ended the burst. Checkout went to 0, and the placeholders came back
@@ -1518,8 +1550,8 @@ Waiting for deployment "overprovisioner" rollout to finish: 0 of 2 updated repli
 Waiting for deployment "overprovisioner" rollout to finish: 1 of 2 updated replicas are available...
 deployment "overprovisioner" successfully rolled out
 NAME                              NODE                      PHASE
-overprovisioner-b5fbbbf9b-9lldl   p06-06-headroom-worker    Running
-overprovisioner-b5fbbbf9b-b6dvv   p06-06-headroom-worker2   Running
+overprovisioner-b5fbbbf9b-jfb62   p06-06-headroom-worker2   Running
+overprovisioner-b5fbbbf9b-vx429   p06-06-headroom-worker    Running
 # ...
 deployment.apps/checkout scaled
 Waiting for deployment "checkout" rollout to finish: 0 of 2 updated replicas are available...
@@ -1561,13 +1593,13 @@ lat app=checkout "$T0"
 
 <!-- gate: output -->
 ```text
-checkout-5fcb645f67-78g59  scheduled after 75s  Ready after 95s  on p06-06-headroom-worker
-checkout-5fcb645f67-cwxwp  scheduled after 75s  Ready after 95s  on p06-06-headroom-worker
-checkout-5fcb645f67-df2tv  scheduled after 75s  Ready after 95s  on p06-06-headroom-worker
-checkout-5fcb645f67-gml6x  scheduled after 75s  Ready after 90s  on p06-06-headroom-worker2
-checkout-5fcb645f67-hmj85  scheduled after 75s  Ready after 87s  on p06-06-headroom-worker2
-checkout-5fcb645f67-lr2w5  scheduled after 75s  Ready after 91s  on p06-06-headroom-worker2
-6 Pods; slowest scheduled after 75s, slowest Ready after 95s; 0 not Ready
+checkout-5fcb645f67-cmgq4  scheduled after 5s  Ready after 22s  on p06-06-headroom-worker2
+checkout-5fcb645f67-fv4tb  scheduled after 6s  Ready after 20s  on p06-06-headroom-worker
+checkout-5fcb645f67-ltq2x  scheduled after 5s  Ready after 22s  on p06-06-headroom-worker2
+checkout-5fcb645f67-p6rb4  scheduled after 5s  Ready after 21s  on p06-06-headroom-worker2
+checkout-5fcb645f67-p8qvz  scheduled after 6s  Ready after 20s  on p06-06-headroom-worker
+checkout-5fcb645f67-tr8gf  scheduled after 6s  Ready after 21s  on p06-06-headroom-worker
+6 Pods; slowest scheduled after 6s, slowest Ready after 22s; 0 not Ready
 ```
 
 The function counts only Pods created after the scale command. The two
@@ -1579,20 +1611,25 @@ The three cases side by side, from the transcript's `lat` output:
 
 | Step | Case | Pods | Scheduled after | Ready after |
 |---|---|---|---|---|
-| 19i | No headroom, fake node added by the autoscaler | 6 | 11 s | 11 s |
-| 19k | Headroom and the autoscaler together | 6 | 3 s | 12 to 13 s |
-| 19f | Headroom, no autoscaler, preempted | 6 | 75 s | 87 to 95 s |
+| 19f | Headroom, burst preempts placeholders | 6 | 5 to 6 s | 20 to 22 s |
+| 19k | Same burst again, autoscaler running | 6 | 1 s | 8 s |
+| 19i | No headroom, autoscaler adds a fake node | 6 | 10 s | 10 s |
 
-Step 19f's 75 seconds is an outlier, and it is not the measurement to use.
-The image pulls that step 19b started in the background ran until step 19h
-waited for them, so they may explain it. The cause was not isolated. Step 19k
-is the measurement.
+Preemption scheduled the burst in 1 to 6 seconds, and the no-headroom case
+took 10. That gap is small, and the reason is the fake node. It boots at once
+and starts no containers, so 10 seconds is the autoscaler's decision time and
+the scheduling, with no machine start-up in it. On a cloud, the same
+no-headroom case also waits for the node to boot, which the CA FAQ puts at 3 to
+4 minutes on GCE, and the lab did not measure that. The Ready column does not
+compare across the rows either. The Pods on the fake node are Ready the moment
+they are scheduled, while the Pods on the workers had to start a real
+container on a slow host, so the Ready times are not a benchmark. Scheduled
+latency is the number to read, and only for the preemption path.
 
-Fake nodes boot at once. In step 19i, the 11 seconds is the autoscaler's
-decision time and the scheduling, not a machine starting. On a cloud, the
-same no-headroom case is the node boot time, which the CA FAQ puts at 3 to 4
-minutes on GCE. Ready times include work on the slow lab host, so they are
-not a benchmark. Scheduled latency is the headline metric.
+The first recording of step 19f, which ran while the image pulls were still
+going, was scheduled after 75 seconds. The pulls are the likely cause, and the
+lab did not rerun that case to prove it. The step now waits for the pulls and
+checks that the slowest Pod was scheduled within 10 seconds.
 
 #### The full loop with the Cluster Autoscaler
 
@@ -1628,8 +1665,8 @@ kubectl -n "$KW" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.ph
 
 <!-- gate: output -->
 ```text
-registry.k8s.io/autoscaling/cluster-autoscaler 2ea1d0cf77650
 docker.io/curlimages/curl 7551dbeefe0d9
+registry.k8s.io/autoscaling/cluster-autoscaler 2ea1d0cf77650
 registry.k8s.io/kwok/kwok 8b980198bbeeb
 # ...
 objects applied: 14
@@ -1649,19 +1686,19 @@ deployment.apps/cluster-autoscaler created
 Waiting for deployment "cluster-autoscaler" rollout to finish: 0 of 1 updated replicas are available...
 deployment "cluster-autoscaler" successfully rolled out
 # ...
-I1212 04:11:17.221584       1 cloud_provider_builder.go:30] Building kwok cloud provider.
-I1212 04:11:17.221958       1 kwok_config.go:64] env variable 'KWOK_PROVIDER_CONFIGMAP' is empty (defaulting to 'kwok-provider-config')
-I1212 04:11:17.221970       1 kwok_config.go:56] got current pod namespace 'p06-06-autoscaler'
-W1212 04:11:17.224420       1 kwok_config.go:135] nodes.gpuConfig is empty or undefined
-I1212 04:11:17.224440       1 kwok_config.go:56] got current pod namespace 'p06-06-autoscaler'
-I1212 04:11:17.286312       1 node_instances_cache.go:156] Start refreshing cloud provider node instances cache
-I1212 04:11:17.286354       1 node_instances_cache.go:168] Refresh cloud provider node instances cache finished, refresh took 19.023µs
-I1212 04:11:27.287373       1 kwok_provider.go:68] ignoring node 'p06-06-headroom-control-plane' because it is not managed by kwok
+I1212 05:21:50.268439       1 cloud_provider_builder.go:30] Building kwok cloud provider.
+I1212 05:21:50.268890       1 kwok_config.go:64] env variable 'KWOK_PROVIDER_CONFIGMAP' is empty (defaulting to 'kwok-provider-config')
+I1212 05:21:50.268904       1 kwok_config.go:56] got current pod namespace 'p06-06-autoscaler'
+W1212 05:21:50.271237       1 kwok_config.go:135] nodes.gpuConfig is empty or undefined
+I1212 05:21:50.271255       1 kwok_config.go:56] got current pod namespace 'p06-06-autoscaler'
+I1212 05:21:50.360873       1 node_instances_cache.go:156] Start refreshing cloud provider node instances cache
+I1212 05:21:50.360900       1 node_instances_cache.go:168] Refresh cloud provider node instances cache finished, refresh took 16.332µs
+I1212 05:22:00.362036       1 kwok_provider.go:68] ignoring node 'p06-06-headroom-worker2' because it is not managed by kwok
 # ...
 NAME                                  PHASE     NODE
-cluster-autoscaler-69cdc65bb4-8prbf   Running   p06-06-headroom-control-plane
+cluster-autoscaler-69cdc65bb4-2gxj4   Running   p06-06-headroom-control-plane
 NAME                               PHASE     NODE
-kwok-controller-5fcc9b4678-9jp6x   Running   p06-06-headroom-control-plane
+kwok-controller-5fcc9b4678-bf5qq   Running   p06-06-headroom-control-plane
 ```
 
 The autoscaler log shows the kwok provider loaded, and both pods run. The lab
@@ -1696,45 +1733,46 @@ Waiting for deployment "packed" rollout to finish: 1 of 2 updated replicas are a
 deployment "packed" successfully rolled out
 # ...
 NAME                        PRIORITY   NODE                      PHASE
-checkout-5fcb645f67-dvgw7   0          p06-06-headroom-worker2   Running
-checkout-5fcb645f67-jlfdp   0          p06-06-headroom-worker    Running
-orders-75cc8c67c6-9hfxs     0          p06-06-headroom-worker    Running
-orders-75cc8c67c6-c6lss     0          p06-06-headroom-worker2   Running
-packed-86898fd8d7-5qvnr     0          p06-06-headroom-worker    Running
-packed-86898fd8d7-7hql9     0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-qwpms   0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-v9qmw   0          p06-06-headroom-worker    Running
+orders-75cc8c67c6-9fnqh     0          p06-06-headroom-worker2   Running
+orders-75cc8c67c6-j6xld     0          p06-06-headroom-worker    Running
+packed-86898fd8d7-l8mbq     0          p06-06-headroom-worker    Running
+packed-86898fd8d7-wvf8l     0          p06-06-headroom-worker2   Running
 # ...
 deployment.apps/checkout scaled
 # ...
-checkout-5fcb645f67-88mmm   <none>                    Pending
-checkout-5fcb645f67-bf888   <none>                    Pending
-checkout-5fcb645f67-j25d6   <none>                    Pending
-checkout-5fcb645f67-jmk79   <none>                    Pending
-checkout-5fcb645f67-kzxsq   <none>                    Pending
-checkout-5fcb645f67-lzlz2   <none>                    Pending
-Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: 0/3 nodes are available: 1 Preemption is not helpful for 
+checkout-5fcb645f67-57k7h   <none>                    Pending
+checkout-5fcb645f67-84978   <none>                    Pending
+checkout-5fcb645f67-8bngk   <none>                    Pending
+checkout-5fcb645f67-8mqkb   <none>                    Pending
+checkout-5fcb645f67-sg2l4   <none>                    Pending
+checkout-5fcb645f67-t8kn8   <none>                    Pending
+Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: 0/3 nodes are available: 1 Preemption is not helpful for
 # ...
 NAME                            STATUS   ROLES           AGE     VERSION
-headroom-7wf5n                  Ready    <none>          1s      fake
-p06-06-headroom-control-plane   Ready    control-plane   5m13s   v1.37.0
-p06-06-headroom-worker          Ready    <none>          4m59s   v1.37.0
-p06-06-headroom-worker2         Ready    <none>          4m59s   v1.37.0
+headroom-wjk4c                  Ready    <none>          1s      fake
+p06-06-headroom-control-plane   Ready    control-plane   9m7s    v1.37.0
+p06-06-headroom-worker          Ready    <none>          8m55s   v1.37.0
+p06-06-headroom-worker2         Ready    <none>          8m55s   v1.37.0
 # ...
-checkout-5fcb645f67-88mmm  scheduled after 11s  Ready after 11s  on headroom-7wf5n
-checkout-5fcb645f67-bf888  scheduled after 11s  Ready after 11s  on headroom-7wf5n
-checkout-5fcb645f67-j25d6  scheduled after 11s  Ready after 11s  on headroom-7wf5n
-checkout-5fcb645f67-jmk79  scheduled after 11s  Ready after 11s  on headroom-7wf5n
-checkout-5fcb645f67-kzxsq  scheduled after 11s  Ready after 11s  on headroom-7wf5n
-checkout-5fcb645f67-lzlz2  scheduled after 11s  Ready after 11s  on headroom-7wf5n
-6 Pods; slowest scheduled after 11s, slowest Ready after 11s; 0 not Ready
+checkout-5fcb645f67-57k7h  scheduled after 10s  Ready after 10s  on headroom-wjk4c
+checkout-5fcb645f67-84978  scheduled after 10s  Ready after 10s  on headroom-wjk4c
+checkout-5fcb645f67-8bngk  scheduled after 10s  Ready after 10s  on headroom-wjk4c
+checkout-5fcb645f67-8mqkb  scheduled after 10s  Ready after 10s  on headroom-wjk4c
+checkout-5fcb645f67-sg2l4  scheduled after 10s  Ready after 10s  on headroom-wjk4c
+checkout-5fcb645f67-t8kn8  scheduled after 10s  Ready after 10s  on headroom-wjk4c
+6 Pods; slowest scheduled after 10s, slowest Ready after 10s; 0 not Ready
 # ...
-I1212 04:11:47.895726       1 waste.go:56] Expanding Node Group headroom would waste 41.50% CPU, 97.66% Memory, 69.58% Blended
-I1212 04:11:47.895842       1 orchestrator.go:177] Final scale-up plan: [{headroom 0->1 (max: 2)}]
-I1212 04:11:47.895893       1 executor.go:166] Scale-up: setting group headroom size to 1
+I1212 05:22:17.239816       1 waste.go:56] Expanding Node Group headroom would waste 41.50% CPU, 97.66% Memory, 69.58% Blended
+I1212 05:22:17.239869       1 orchestrator.go:177] Final scale-up plan: [{headroom 0->1 (max: 2)}]
+I1212 05:22:17.239896       1 executor.go:166] Scale-up: setting group headroom size to 1
 ```
 
 The autoscaler's plan is `headroom 0->1 (max: 2)`, and the new node is named
-`headroom-7wf5n` and reports the version `fake`. By the lab's poll, checkout
-was Ready 11 seconds after the scale command.
+`headroom-wjk4c` and reports the version `fake`. By the lab's poll, checkout
+was Ready 10 seconds after the scale command. Its Pods ran on the fake node,
+which starts no container, so they are Ready the moment they are scheduled.
 
 Step 19j deleted the burst and watched the node go. The lab's autoscaler
 runs with a 30 second unneeded time. The default is 10 minutes.
@@ -1751,27 +1789,34 @@ deployment.apps "checkout" deleted from p06-06-headroom namespace
 deployment.apps "packed" deleted from p06-06-headroom namespace
 # ...
 NAME                            STATUS   ROLES           AGE     VERSION
-p06-06-headroom-control-plane   Ready    control-plane   5m59s   v1.37.0
-p06-06-headroom-worker          Ready    <none>          5m45s   v1.37.0
-p06-06-headroom-worker2         Ready    <none>          5m45s   v1.37.0
+p06-06-headroom-control-plane   Ready    control-plane   9m53s   v1.37.0
+p06-06-headroom-worker          Ready    <none>          9m41s   v1.37.0
+p06-06-headroom-worker2         Ready    <none>          9m41s   v1.37.0
 # ...
-I1212 04:12:28.562455       1 actuator.go:176] Scale-down: removing empty node "headroom-7wf5n"
-I1212 04:12:28.562993       1 actuator.go:296] Scale-down: waiting 5s before trying to delete nodes
-I1212 04:12:28.580574       1 trigger.go:142] Autoscaler loop triggered immediately after a scale down
-I1212 04:12:28.590717       1 trigger.go:142] Autoscaler loop triggered immediately after a scale down
+I1212 05:22:57.895936       1 actuator.go:176] Scale-down: removing empty node "headroom-wjk4c"
+I1212 05:22:57.897431       1 actuator.go:296] Scale-down: waiting 5s before trying to delete nodes
+I1212 05:22:57.907069       1 trigger.go:142] Autoscaler loop triggered immediately after a scale down
+I1212 05:22:57.922344       1 trigger.go:142] Autoscaler loop triggered immediately after a scale down
 ```
 
-The fake node was gone 45 seconds after the Deployments were deleted.
+The fake node was gone 46 seconds after the Deployments were deleted.
 
-Step 19k ran the full loop. The placeholders came back, the autoscaler
-added a node for them, and then checkout scaled up on the headroom.
+Step 19k ran the full loop. The workers were full again: step 19j had left no
+fake node, and the placeholders came back first. The step printed where every
+Pod sat and the CPU requests on the first worker, which are at 100%, so the
+burst could only fit by preempting the placeholders. Then checkout scaled up
+again, and the autoscaler added a node for the placeholders that the burst
+displaced.
 
 ```sh
 kubectl -n "$NS" scale deploy/overprovisioner --replicas=2
 kubectl apply -f checkout.yaml
 kubectl -n "$NS" rollout status deploy/overprovisioner deploy/checkout --timeout=180s
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priority,NODE:.spec.nodeName,PHASE:.status.phase --sort-by=.metadata.name
+kubectl describe node "$CLUSTER-worker" | grep -A5 'Allocated resources' | grep -E 'Resource|cpu'
 kubectl -n "$NS" scale deploy/checkout --replicas=$BURST
 lat app=checkout "$T3"
+kubectl -n "$NS" get events --field-selector reason=Preempted -o json | jq -r --arg since "$T3" '.items[] | select(.metadata.creationTimestamp >= $since) | "\(.reason)  \(.involvedObject.name)  \(.message)"'
 kubectl -n "$NS" get pods -l app=overprovisioner -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
 kubectl get nodes --no-headers | wc -l | sed 's/^/nodes: /'
 lat app=overprovisioner "$T3"
@@ -1781,6 +1826,7 @@ kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -E 'Scale-up|scale-up|Exp
 <!-- gate: output -->
 ```text
 deployment.apps/overprovisioner scaled
+# ...
 deployment.apps/checkout created
 Waiting for deployment "overprovisioner" rollout to finish: 0 of 2 updated replicas are available...
 Waiting for deployment "overprovisioner" rollout to finish: 1 of 2 updated replicas are available...
@@ -1788,39 +1834,56 @@ deployment "overprovisioner" successfully rolled out
 Waiting for deployment "checkout" rollout to finish: 1 of 2 updated replicas are available...
 deployment "checkout" successfully rolled out
 # ...
+NAME                              PRIORITY   NODE                      PHASE
+checkout-5fcb645f67-ggqlr         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-jlzt6         0          p06-06-headroom-worker    Running
+orders-75cc8c67c6-9fnqh           0          p06-06-headroom-worker2   Running
+orders-75cc8c67c6-j6xld           0          p06-06-headroom-worker    Running
+overprovisioner-b5fbbbf9b-mrmp4   -10        p06-06-headroom-worker2   Running
+overprovisioner-b5fbbbf9b-z78jh   -10        p06-06-headroom-worker    Running
+  Resource           Requests   Limits
+  cpu                4 (100%)   0 (0%)
+# ...
 deployment.apps/checkout scaled
 # ...
-checkout-5fcb645f67-4st7f  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker2
-checkout-5fcb645f67-6rzhz  scheduled after 3s  Ready after 12s  on p06-06-headroom-worker2
-checkout-5fcb645f67-kw5lt  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker
-checkout-5fcb645f67-rs6hm  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker2
-checkout-5fcb645f67-t8mx4  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker
-checkout-5fcb645f67-vq7mp  scheduled after 3s  Ready after 12s  on p06-06-headroom-worker
-6 Pods; slowest scheduled after 3s, slowest Ready after 13s; 0 not Ready
+checkout-5fcb645f67-2x86w  scheduled after 1s  Ready after 8s  on p06-06-headroom-worker
+checkout-5fcb645f67-hqh8s  scheduled after 1s  Ready after 8s  on p06-06-headroom-worker2
+checkout-5fcb645f67-stx65  scheduled after 1s  Ready after 8s  on p06-06-headroom-worker
+checkout-5fcb645f67-t8ccg  scheduled after 1s  Ready after 8s  on p06-06-headroom-worker2
+checkout-5fcb645f67-tm2tn  scheduled after 1s  Ready after 8s  on p06-06-headroom-worker
+checkout-5fcb645f67-xxrt7  scheduled after 1s  Ready after 8s  on p06-06-headroom-worker2
+6 Pods; slowest scheduled after 1s, slowest Ready after 8s; 0 not Ready
 # ...
-NAME                              NODE             PHASE
-overprovisioner-b5fbbbf9b-btwb7   headroom-f68qb   Running
-overprovisioner-b5fbbbf9b-dr8tl   headroom-f68qb   Running
-nodes: 4
+Preempted  overprovisioner-b5fbbbf9b-mrmp4  Preempted by pod db7c2e49-17ce-43c9-84b6-e874859155d8 on node p06-06-headroom-worker2
+Preempted  overprovisioner-b5fbbbf9b-mrmp4  Preempted by pod 39544d68-bf7e-475e-87a0-fcfcf1d4ece4 on node p06-06-headroom-worker2
+Preempted  overprovisioner-b5fbbbf9b-mrmp4  Preempted by pod 587528b5-9f94-431f-9d82-bcbd73800a21 on node p06-06-headroom-worker2
+Preempted  overprovisioner-b5fbbbf9b-z78jh  Preempted by pod 21f813cd-5b97-455e-a1bf-ddd0eaf6a792 on node p06-06-headroom-worker
+Preempted  overprovisioner-b5fbbbf9b-z78jh  Preempted by pod 7a9c3eed-8978-4ca1-bcd3-3d7116767910 on node p06-06-headroom-worker
+Preempted  overprovisioner-b5fbbbf9b-z78jh  Preempted by pod 3ff5079b-c17b-4f84-bb64-751bf67acb69 on node p06-06-headroom-worker
 # ...
-overprovisioner-b5fbbbf9b-btwb7  scheduled after 3s  Ready after 3s  on headroom-f68qb
-overprovisioner-b5fbbbf9b-dr8tl  scheduled after 3s  Ready after 3s  on headroom-f68qb
-2 Pods; slowest scheduled after 3s, slowest Ready after 3s; 0 not Ready
+NAME                              NODE     PHASE
+overprovisioner-b5fbbbf9b-gwqmq   <none>   Pending
+overprovisioner-b5fbbbf9b-jxxcf   <none>   Pending
+nodes: 3
 # ...
-I1212 04:11:47.895893       1 executor.go:166] Scale-up: setting group headroom size to 1
-I1212 04:12:45.622894       1 waste.go:56] Expanding Node Group headroom would waste 31.75% CPU, 99.22% Memory, 65.48% Blended
-I1212 04:12:45.623179       1 orchestrator.go:177] Final scale-up plan: [{headroom 0->1 (max: 2)}]
-I1212 04:12:45.623278       1 executor.go:166] Scale-up: setting group headroom size to 1
+overprovisioner-b5fbbbf9b-gwqmq  scheduled after 11s  Ready after 11s  on headroom-5gk2j
+overprovisioner-b5fbbbf9b-jxxcf  scheduled after 11s  Ready after 11s  on headroom-5gk2j
+2 Pods; slowest scheduled after 11s, slowest Ready after 11s; 0 not Ready
+# ...
+I1212 05:22:17.239896       1 executor.go:166] Scale-up: setting group headroom size to 1
+I1212 05:23:24.675905       1 waste.go:56] Expanding Node Group headroom would waste 31.75% CPU, 99.22% Memory, 65.48% Blended
+I1212 05:23:24.675962       1 orchestrator.go:177] Final scale-up plan: [{headroom 0->1 (max: 2)}]
+I1212 05:23:24.676004       1 executor.go:166] Scale-up: setting group headroom size to 1
 ```
 
-This is the measurement from the table above. Checkout Pods were scheduled 3
-seconds after they were created and were Ready in 12 to 13 seconds. The
-autoscaler added the node `headroom-f68qb` for the placeholders, and both
-placeholders were Running on it. At that point the cluster had four nodes. The
-six new checkout Pods all landed on the two workers. The transcript shows no
-`Preempted` events for this step, so it does not show a second round of
-preemption. Step 19f is the preemption. Step 19k shows the loop closing: the
-placeholders that headroom keeps in the cluster ask the autoscaler for a node.
+The six new checkout Pods were scheduled 1 second after they were created and
+were Ready after 8 seconds. Six `Preempted` events, three for each placeholder,
+were recorded after the scale command. They show that the burst took the
+placeholders' room. Right after the burst, both replacement placeholders were
+Pending and the cluster had three nodes. The autoscaler then added the fake
+node `headroom-5gk2j`, and both placeholders were scheduled onto it 11 seconds
+after they were created. Step 19k shows the loop closing: the headroom that
+the burst used is rebuilt on a new node, and the burst did not wait for it.
 
 #### Raise it before the peak
 
@@ -2009,7 +2072,7 @@ kubectl -n "$NS" get deploy overprovisioner -o custom-columns=NAME:.metadata.nam
 <!-- gate: output -->
 ```text
 NAME                            SUCCEEDED   OWNER
-headroom-before-peak-29950813   1           headroom-before-peak
+headroom-before-peak-29950884   1           headroom-before-peak
 scale to 3: HTTP 200
 NAME              REPLICAS
 overprovisioner   3
@@ -2043,10 +2106,12 @@ set `desiredReplicas` to 0.
 
 #### Traps
 
-- Karpenter treats preferred affinities as required. A placeholder
-  Deployment that spreads its replicas across nodes therefore sets a minimum
-  node count, not a preference. The Kubernetes task page notes this, and the
-  Karpenter scheduling docs describe it.
+- Karpenter may treat preferred affinities as required. The Kubernetes task
+  page warns that a placeholder Deployment with preferred anti-affinity then
+  sets a minimum node count. The Karpenter scheduling docs say it starts by
+  treating preferences as required and relaxes them one at a time when
+  they cannot be met, so test your own placeholders. The lab's have no
+  affinity.
 - Spread constraints and PodDisruptionBudgets on the real workload change
   where its Pods land, and so where the headroom is needed.
 - Headroom costs its full size all day. A flat placeholder bought for the
@@ -2068,7 +2133,7 @@ kind get clusters 2>&1 | grep -c "^$CLUSTER$" | sed 's/^/clusters named like thi
 <!-- gate: output -->
 ```text
 Deleting cluster "p06-06-headroom" ...
-Deleted nodes: ["p06-06-headroom-worker2" "p06-06-headroom-worker" "p06-06-headroom-control-plane"]
+Deleted nodes: ["p06-06-headroom-control-plane" "p06-06-headroom-worker" "p06-06-headroom-worker2"]
 clusters named like this one: 0
 ```
 
@@ -2084,10 +2149,11 @@ relies on instead.
 - **The KEDA cron scaler.** The CronJob above does the same job in the lab.
   The trigger fields and the cooldown behaviour come from the
   [KEDA cron scaler page][keda-cron].
-- **Karpenter.** The lab ran the Cluster Autoscaler only. The rule that
-  Karpenter treats preferred affinities as required is from the
-  [Karpenter scheduling docs][karpenter-sched] and the Kubernetes
-  [overprovisioning task][k8s-overprov].
+- **Karpenter.** The lab ran the Cluster Autoscaler only. The warning that
+  Karpenter treats preferred affinities as required is from the Kubernetes
+  [overprovisioning task][k8s-overprov]. The [Karpenter scheduling
+  docs][karpenter-sched] add that it relaxes preferences one at a time when
+  it cannot meet them. Neither was tested here.
 - **A real cloud node.** The lab used no cloud account. The node boot times in
   the first part of this section come from the Cluster Autoscaler FAQ and the
   EKS best practices, and the lab did not measure them. See the
@@ -2147,16 +2213,11 @@ relies on instead.
   label by the resource it reserved, turning the abstract requests-vs-usage
   gap into a currency number a team owns. The model is provider-neutral; only
   the price source differs by cloud.
-- **Preemption and the queue.** A Pending Pod with a higher priority than a
-  running Pod can evict it. The scheduler looks for a node where removing
-  lower-priority Pods would let the new Pod fit, and sets the Pod's
-  `status.nominatedNodeName` to that node. The victims get their graceful
-  termination period, so the new Pod waits for them to exit. Priority also
-  orders the scheduling queue. A Pod with `preemptionPolicy: Never` is queued
-  ahead of lower-priority Pods but never evicts another Pod. In section 6, the
-  Pods at priority 0 preempted the placeholders at -10, and the events carry
-  the reason `Preempted`. The page to read is [Pod priority and
-  preemption][pod-priority].
+- **Preemption and the queue.** Part 04 covers how the scheduler picks
+  victims and orders the queue, in [Priority and
+  preemption](../04-scheduling/03-priority-and-preemption.md). This section
+  adds only a negative value, -10, which the autoscaler counts as a reason to
+  add a node.
 
 ## Production notes
 
@@ -2370,12 +2431,12 @@ Checklist:
 
    </details>
 
-8. **The no-headroom scale-up in this lab took 11 seconds. A cloud node takes
+8. **The no-headroom scale-up in this lab took 10 seconds. A cloud node takes
    minutes. Why is the lab number so small?**
    <details><summary>Show answer</summary>
 
    The nodes were kwok fake nodes. kwok creates each one as a Node object, and
-   no machine boots. The 11 seconds covers the autoscaler's decision and the
+   no machine boots. The 10 seconds covers the autoscaler's decision and the
    scheduling. On a cloud, the same Pods wait for a real node to boot, which
    the CA FAQ puts at 3 to 4 minutes on GCE.
 

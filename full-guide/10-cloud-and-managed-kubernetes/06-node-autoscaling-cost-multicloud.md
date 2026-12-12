@@ -603,16 +603,20 @@ real on the managed cluster.
 Karpenter and the Cluster Autoscaler both start a node only after a Pod is
 Pending, and a managed node takes minutes to become available. The EKS best
 practices say that nodes "can take multiple minutes to become available". The
-Cluster Autoscaler FAQ gives the GCE figure: "usually takes 3 to 4 minutes
-from CA request to when pods can be scheduled on newly created nodes". No
-Karpenter figure is given here, because no primary source gave one.
+Cluster Autoscaler FAQ gives the GCE figure, from its authors' experience:
+"on GCE it usually takes 3 to 4 minutes from CA request to when pods can be
+scheduled on newly created nodes". No Karpenter figure is given here, because no primary source gave one.
 
 The pause-pod overprovisioner from
 [Part 06 ch.06 section 6][headroom-lab]
 applies to both, and only the Cluster Autoscaler case was run. There, its
-placeholders use priority -10, the lowest priority that triggers a scale-up.
-On Karpenter, preferred affinities are treated as required, so the
-placeholder count becomes a minimum node count.
+placeholders use priority -10, which is the Cluster Autoscaler's rule: its
+FAQ calls that the lowest priority that triggers a scale-up. The Kubernetes
+task page warns that Karpenter treats preferred affinities as required. If
+the placeholder Deployment uses preferred anti-affinity, its replica count
+can then act as a minimum node count. The Karpenter docs say it relaxes
+preferences one at a time when it must, so test it before you rely on it.
+The lab's placeholders have no affinity, so it did not meet this.
 
 That lab used kwok fake nodes, so it measured the scheduling path and not a
 cloud's node boot time. Its numbers are not a cloud benchmark. Karpenter, KEDA
