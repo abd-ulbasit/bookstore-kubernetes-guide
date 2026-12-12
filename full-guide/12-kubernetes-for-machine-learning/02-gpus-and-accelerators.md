@@ -26,15 +26,15 @@
 
 **Estimated time:** ~50 min read · ~110 min hands-on
 **Prerequisites:** [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md): CPU/memory resources GPUs structurally differ from · [Part 04 ch.02](../04-scheduling/02-affinity-taints-topology.md): taints/tolerations that gate GPU node pools · [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md): Prometheus pipeline DCGM exporter feeds
-**You'll know after this:** • explain the device-plugin model and why GPUs are
-non-overcommittable · • install the NVIDIA GPU Operator and verify driver +
-DCGM + device plugin · • request a GPU in a Pod and gate scheduling via taints
-+ nodeAffinity · • compare time-slicing vs MPS vs MIG for GPU sharing · •
-avoid the PSA-restricted CUDA-image root-user footgun · • say which GPU
-components need host access, and why they get the exception · • run DRA on
-kind with fake GPUs and read the claim, the slice and the device a container
-sees · • say where DRA replaces the device plugin, time-slicing and MIG, and
-where it does not yet
+**You'll know after this:** • explain the device-plugin model and why GPUs
+are non-overcommittable · • install the NVIDIA GPU Operator and verify
+driver + DCGM + device plugin · • request a GPU in a Pod and gate
+scheduling via taints + nodeAffinity · • compare time-slicing vs MPS vs MIG
+for GPU sharing · • avoid the PSA-restricted CUDA-image root-user footgun
+· • say which GPU components need host access, and why they get the
+exception · • run DRA on kind with fake GPUs and read the claim, the slice
+and the device a container sees · • say where DRA replaces the device
+plugin, time-slicing and MIG, and where it does not yet
 
 <!-- tags: ml, gpu, mig, scheduling, observability, cost, dra -->
 
@@ -254,16 +254,21 @@ and changes nothing in the existing Bookstore.
 > runner. The versions were kind v0.33.0, Kubernetes v1.37.0, kubectl v1.37.2
 > and Helm v3.22.1, and the harness set etcd's `--unsafe-no-fsync` because the
 > host disk was slow, which you do not need on a normal disk. The script needs
-> `kubectl`, `helm` and `jq` on your PATH. It refuses to run unless the kubectl
-> context starts with `kind-` and neither of its namespaces exists, and it
-> deletes everything it made at the end.
+> `kubectl`, `helm` and `jq` on your PATH, and a `docker` CLI that can reach
+> the kind node container for the CDI check in step 6a (without it, that check
+> is skipped and says so). It pins the chart and the images by digest, and it
+> does not pin the three tools: step 6a prints their versions. It refuses to
+> run unless the kubectl context starts with `kind-` and neither of its
+> namespaces exists, and it deletes everything it made at the end.
 > What did not work the first time: in the first run, `helm install` hit its
 > 240 second timeout while the driver's Pod was still in `ContainerCreating`,
 > and the script printed no events, so the cause was not captured. The later
 > runs pulled the same image in about five seconds. Two script mistakes were
 > fixed, a `jq` expression that read the wrong object and a doubled heredoc,
 > and a fourth run was dropped because the registry gate could not read a shell
-> variable in the label command. The recording is the fifth run.
+> variable in the label command. A fifth run was replaced after a review, once
+> the script printed the Helm and `jq` versions and skipped the CDI check when
+> no `docker` CLI reaches the node. The recording is the sixth run.
 
 ### 1. Install the GPU Operator in its own namespace (not run here)
 
@@ -652,6 +657,8 @@ Check the versions and the API group, the node runtime, and the pins:
 
 ```sh
 kubectl version | grep -E 'Client Version|Server Version'
+helm version --short
+jq --version
 kubectl get --raw /apis/resource.k8s.io | jq -r '"preferred: " + .preferredVersion.groupVersion, "served: " + ([.versions[].version] | join(" "))'
 kubectl api-resources --api-group=resource.k8s.io --no-headers | awk '{print $1, $(NF-2), $NF}'
 docker exec "$node" crictl info | jq -c '{enableCDI: .config.enableCDI, cdiSpecDirs: .config.cdiSpecDirs}'
@@ -665,6 +672,8 @@ echo "test:   $BUSYBOX"
 ```
 Client Version: v1.37.2
 Server Version: v1.37.0
+v3.22.1+gd6c1a0e
+jq-1.8.1
 ```
 
 <!-- gate: output -->
@@ -723,8 +732,8 @@ images. A tag can move, and a digest cannot.
 The workload namespace is labelled `restricted` for all three modes. The
 driver namespace is labelled `privileged` for enforce, because the driver's
 kubelet plugin needs host access. Its audit and warn modes stay at
-`restricted`, so every privileged Pod still shows up as a restricted violation
-in the logs.
+`restricted`, so every privileged Pod still shows up as a restricted violation,
+as a warning to the client and as an annotation in the audit log.
 
 ```sh
 kubectl create namespace "$NS" && kubectl label namespace "$NS" \
@@ -809,7 +818,7 @@ release dra-example-driver chart dra-example-driver-0.5.0 app v0.5.0 status depl
 <!-- gate: output -->
 ```
 daemonset.apps/dra-example-driver-kubeletplugin 1 1 1
-pod/dra-example-driver-kubeletplugin-htw2d 1/1 Running 0
+pod/dra-example-driver-kubeletplugin-mj7bc 1/1 Running 0
 ```
 
 <!-- gate: output -->
@@ -857,7 +866,7 @@ kubectl get deviceclass "$DRIVER" -o jsonpath='{.spec.selectors[0].cel.expressio
 <!-- gate: output -->
 ```
 NAME                                                      NODE                          DRIVER            POOL                          AGE
-00000-gpu.example.com-lab-12-02-dra-control-plane-pvtbk   lab-12-02-dra-control-plane   gpu.example.com   lab-12-02-dra-control-plane   1s
+00000-gpu.example.com-lab-12-02-dra-control-plane-7rn5g   lab-12-02-dra-control-plane   gpu.example.com   lab-12-02-dra-control-plane   2s
 ```
 
 <!-- gate: output -->
@@ -1079,13 +1088,13 @@ gpu-pod   1/1     Running   0          2s
 <!-- gate: output -->
 ```
 NAME                STATE                AGE
-gpu-pod-gpu-g4hpw   allocated,reserved   2s
+gpu-pod-gpu-l2cdn   allocated,reserved   2s
 ```
 
 <!-- gate: output -->
 ```
 {
-  "name": "gpu-pod-gpu-g4hpw",
+  "name": "gpu-pod-gpu-l2cdn",
   "ownedBy": "Pod/gpu-pod",
   "reservedFor": [
     "pods/gpu-pod"
@@ -1103,7 +1112,7 @@ gpu-pod-gpu-g4hpw   allocated,reserved   2s
 
 <!-- gate: output -->
 ```
-[{"name":"gpu","resourceClaimName":"gpu-pod-gpu-g4hpw"}]
+[{"name":"gpu","resourceClaimName":"gpu-pod-gpu-l2cdn"}]
 ```
 
 <!-- gate: output -->
@@ -1113,7 +1122,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_0=gpu-0
 GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=06569f04-e1c8-42dc-9e41-3457ad1f5747
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=760ab962-ef4b-4ce4-93d1-3cd7037f0283
 KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
 ```
 
@@ -1216,8 +1225,8 @@ pod/shared-pod condition met
 
 <!-- gate: output -->
 ```
-gpu-pod-gpu-g4hpw  pod gpu-pod  device gpu-0  consumers 1
-shared-pod-gpu-z6r7g  pod shared-pod  device gpu-1  consumers 1
+gpu-pod-gpu-l2cdn  pod gpu-pod  device gpu-0  consumers 1
+shared-pod-gpu-p7d2k  pod shared-pod  device gpu-1  consumers 1
 ```
 
 <!-- gate: output -->
@@ -1228,7 +1237,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_1=gpu-1
 GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_1_RESOURCE_CLAIM=f7fa6e08-847e-4416-854e-53c97bbaf045
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=5b93de01-32df-4fd1-8832-9c5d1af30092
 KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
 -- container second
 DRA_ADMIN_ACCESS=false
@@ -1236,7 +1245,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_1=gpu-1
 GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_1_RESOURCE_CLAIM=f7fa6e08-847e-4416-854e-53c97bbaf045
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=5b93de01-32df-4fd1-8832-9c5d1af30092
 KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
 ```
 
@@ -1356,9 +1365,9 @@ huge-pod   0/1     Pending   0          0s
 <!-- gate: output -->
 ```
 NAME                   STATE                AGE
-gpu-pod-gpu-g4hpw      allocated,reserved   5s
-huge-pod-gpu-fd47p     pending              0s
-shared-pod-gpu-z6r7g   allocated,reserved   2s
+gpu-pod-gpu-l2cdn      allocated,reserved   6s
+huge-pod-gpu-svxrg     pending              0s
+shared-pod-gpu-p7d2k   allocated,reserved   3s
 ```
 
 <!-- gate: output -->
@@ -1369,7 +1378,7 @@ FailedScheduling   0/1 nodes are available: 1 cannot allocate all claims. preemp
 
 <!-- gate: output -->
 ```
-claim huge-pod-gpu-fd47p: allocation none
+claim huge-pod-gpu-svxrg: allocation none
 ```
 
 <!-- gate: output -->
@@ -1379,8 +1388,8 @@ pod "huge-pod" deleted from p12-02-dra namespace
 
 <!-- gate: output -->
 ```
-gpu-pod-gpu-g4hpw allocated,reserved
-shared-pod-gpu-z6r7g allocated,reserved
+gpu-pod-gpu-l2cdn allocated,reserved
+shared-pod-gpu-p7d2k allocated,reserved
 ```
 
 The Pod is `Pending` with `0/1`. The event names no selector. It says `1
@@ -1481,7 +1490,7 @@ claim for extended-pod: class gpu.example.com count 1 device gpu-2
 
 <!-- gate: output -->
 ```
-{"requestMappings":[{"containerName":"app","requestName":"container-0-request-1","resourceName":"example.com/gpu"}],"resourceClaimName":"extended-pod-extended-resources-whc8h"}
+{"requestMappings":[{"containerName":"app","requestName":"container-0-request-1","resourceName":"example.com/gpu"}],"resourceClaimName":"extended-pod-extended-resources-9q4qm"}
 ```
 
 <!-- gate: output -->
@@ -1491,7 +1500,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_2=gpu-2
 GPU_DEVICE_2_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_2_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_2_RESOURCE_CLAIM=e7916828-f8d8-40ef-9e2d-781c78fb06e5
+GPU_DEVICE_GPU_2_RESOURCE_CLAIM=7c3ae287-1673-4cec-a6ba-3208bb967e63
 ```
 
 The scheduler turned the limit into a claim that the Pod did not declare. The
@@ -1644,14 +1653,14 @@ advertises a resource name, such as `nvidia.com/gpu`. The kubelet counts the
 healthy devices and puts the count in `node.status.allocatable`. When the Pod
 is bound, the kubelet calls the plugin's `Allocate`, which returns the
 environment and mounts for the device the kubelet picked. The device plugin
-documentation says that "Extended resources are only supported as integer
-resources and cannot be overcommitted. Devices cannot be shared between
-containers" ([device
+documentation says, in two separate points, that "Extended resources are only
+supported as integer resources and cannot be overcommitted" and that "Devices
+cannot be shared between containers" ([device
 plugins](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/)).
 The scheduler sees a count, not a device.
 
-With DRA, the driver publishes `ResourceSlice` objects, one entry per pool,
-listing each device with typed attributes and capacity. A Pod asks through a
+With DRA, the driver publishes one or more `ResourceSlice` objects per pool,
+each listing devices with typed attributes and capacity. A Pod asks through a
 `ResourceClaim`, which names a `DeviceClass` and can carry CEL selectors over
 those attributes. The scheduler allocates a device and records it in the
 claim, as step 6d shows with `gpu-0`. The driver then prepares that device on
@@ -1709,12 +1718,18 @@ page says that GPU allocation is on only when `gpuResourcesEnabledOverride` is
 set to true at install time, and the value is false by default. It also tells
 users with the GPU Operator to follow the operator's install guide instead
 ([install](https://dra-driver-nvidia-gpu.sigs.k8s.io/docs/install/)). The
-older README in the NVIDIA DRA repository said that GPU allocation was "not
-yet officially supported". The current driver's docs and the release notes are
-newer, and the most recent release read for this section is v0.5.1, dated
-2026-10-12. The GPU Operator in step 1 still installs the device plugin. Read
-the driver's current docs before moving a production pool, because the support
-statements have changed between releases.
+driver's README, on the main branch and at v0.5.1, the most recent release
+read for this section (dated 2026-10-12), says that "some GPU allocation
+features can be tried out, they are not yet officially supported" and that the
+GPU kubelet plugin is disabled by default in the Helm chart
+([README](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/v0.5.1/README.md)).
+The README marks ComputeDomains, the multi-node NVLink part, as officially
+supported. The docs site documents the GPU features and the install flag, and
+its install page does not say "supported" or "experimental". So the two
+sources say different things today, and the README is the stricter one. The
+GPU Operator in step 1 still installs the device plugin. Do not move a
+production pool until the README drops that sentence, and read the driver's
+current docs and release notes first.
 
 **Security.** A DRA driver's kubelet plugin needs the same kind of host access
 as a device plugin. The example driver's plugin is privileged and mounts three
