@@ -26,7 +26,7 @@
 
 **Estimated time:** ~60 min read · half-day hands-on
 **Prerequisites:** [Part 12 ch.03](03-batch-and-gang-scheduling.md): gang scheduling that admits these workloads · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): PVC patterns checkpointing uses · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): cloud identity for S3/GCS data loading
-**You'll know after this:** • author a Kubeflow PyTorchJob with master + workers + `cleanPodPolicy` + Kueue suspend · • compare PyTorchJob vs RayJob vs raw JobSet for distributed training · • design checkpointing against a PVC or object store for resumable runs · • configure elastic + fault-tolerant training under spot preemption · • load training data via RWX PVC or cloud object store + workload identity · • restrict rank-to-rank traffic with a NetworkPolicy and read the operators' RBAC before you install them
+**You'll know after this:** • author a Kubeflow PyTorchJob with master + workers + `cleanPodPolicy` + Kueue suspend · • compare PyTorchJob vs RayJob vs raw JobSet for distributed training · • design checkpointing against a PVC or object store for resumable runs · • configure elastic + fault-tolerant training under spot preemption · • load training data via RWX PVC or cloud object store + workload identity · • restrict rank-to-rank traffic with a NetworkPolicy and read the operators' RBAC before you install them · • map Slurm terms (partition, `sbatch`, QOS, fair share) onto Kubernetes, Kueue and JobSet
 
 <!-- tags: ml, batch, gpu, stateful, kueue -->
 
@@ -84,7 +84,8 @@ the whole shape via `suspend`.**
   [under the hood](#how-it-works-under-the-hood)).
 - **Two ecosystems, different jobs.** **Kubeflow Training Operator** is the
   *per-framework* path: `PyTorchJob` for PyTorch (`torchrun`), `TFJob` for
-  TensorFlow's `ClusterSpec`, `MPIJob` for Horovod/MPI all-reduce,
+  TensorFlow's `ClusterSpec`, `MPIJob` for Horovod/MPI all-reduce (one of
+  three MPI paths: see [MPI jobs: three paths](#mpi-jobs-three-paths)),
   `PaddleJob` for PaddlePaddle. **Ray / KubeRay** is the *runtime* path:
   bring up a `RayCluster` (head + workers, optionally autoscaling), submit
   `RayJob`s against it (or attach via the Ray client), and let Ray Train /
@@ -137,6 +138,8 @@ Everything else about a training Pod is the
 | The operator's own Pod runs as root, and restricted would refuse it | The namespace is labelled at the lowest level that admits the Pod, and the exception is recorded | [05.02](../05-security/02-pod-security.md) |
 | The operator injects a root init container into each worker, and restricted refuses the worker | The operator is configured with a digest-pinned, non-root init image and a hardened template ([step 1](#1-read-what-the-operators-can-do-then-install-them)) | [05.02](../05-security/02-pod-security.md) |
 | A run with no deadline holds GPUs or CPU for days | `activeDeadlineSeconds` on the run (the PyTorchJob's `runPolicy` and the RayJob's spec), and a quota per team | [01.03](../01-core-workloads/03-resources-and-qos.md); [ch.03](03-batch-and-gang-scheduling.md) |
+| A Slurm-on-Kubernetes install runs privileged Pods | Not installed here. Its slurmd container is privileged with five added capabilities, so it needs its own namespace and dedicated nodes, never the restricted ML namespace | [05.02](../05-security/02-pod-security.md); [Slurm literacy](#slurm-literacy-an-hpc-scheduler-in-kubernetes-terms) |
+| The SSH key that an MPI run generates is read by another Pod | The key sits in a per-run Secret, so limit who can read Secrets in the namespace, and admit only the training group on the network | [05.01](../05-security/01-authn-authz-rbac.md); [step 3](#3-only-the-training-group-talks-to-itself) |
 
 ## Diagrams
 
@@ -216,7 +219,8 @@ the train -> joblib loop end-to-end on kind. The serving side comes in
 > the worker Pod that the operator builds from its template, not a run under a
 > live operator. The training image build did not finish on the shared lab
 > machine, so no training Pod ran. Each captured block is real output from a
-> command the lab ran. Sample output is labelled illustrative.
+> command the lab ran. Sample output is labelled illustrative. The Slurm
+> section is text only: nothing in it was run, and each claim cites its source.
 
 > **The recommender is tiny and CPU-only by design.** The real artifact
 > ([`train.py`](../examples/bookstore/ml/train/train.py)) is item-kNN /
@@ -1097,14 +1101,211 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   [`rendezvous-check.yaml`](../examples/bookstore/ml/train/rendezvous-check.yaml)
   is the one place in the tree that runs a server.
 
+## Slurm literacy: an HPC scheduler in Kubernetes terms
+
+Text only. Nothing in this section was run in this guide's lab, and each
+claim cites its source. The Slinky README sets the two systems side by side:
+
+> Kubernetes "can scale its resource pool infinitely to meet demand"; Slurm
+> "excels at quickly scheduling workloads that run for a finite amount of
+> time ... but its resource pool is known."
+> ([README](https://github.com/SlinkyProject/slurm-operator))
+
+Slurm has three jobs: it allocates nodes for some time, runs and monitors
+work on them, and arbitrates a queue of pending work
+([Quick Start](https://slurm.schedmd.com/quickstart.html)). It does all three
+as one system. Kubernetes spreads the same work across layers: Kueue decides
+when a job waits or starts, and kube-scheduler places its Pods
+([Kueue overview](https://kueue.sigs.k8s.io/docs/overview/)). The layers are
+the ones
+[ch.03](03-batch-and-gang-scheduling.md#how-it-works-under-the-hood)
+describes.
+
+### Slurm terms and the Kubernetes objects that replace them
+
+The Slurm side comes from the [sbatch](https://slurm.schedmd.com/sbatch.html),
+[srun](https://slurm.schedmd.com/srun.html),
+[salloc](https://slurm.schedmd.com/salloc.html),
+[scancel](https://slurm.schedmd.com/scancel.html) and
+[sinfo](https://slurm.schedmd.com/sinfo.html) pages.
+
+| Slurm | Kubernetes, Kueue, JobSet | What does not carry over |
+|---|---|---|
+| partition | A ClusterQueue for the queue, and a ResourceFlavor whose `nodeLabels` select the nodes ([ch.03](03-batch-and-gang-scheduling.md)) | A partition joins queue, node group and limits in one object. Kubernetes splits them, and a Slurm node can sit in several overlapping partitions. |
+| job | A `Job` or `JobSet`, with a Kueue `Workload` as the unit that gets admitted | The Workload is the object to read when a gang is waiting. |
+| job step, `srun` in an allocation | No object. The Pods of the Job, or for MPI the launcher's `mpirun` | Slurm records and cancels a step by id, as `scancel <jobid>.<stepid>`. Kubernetes has no step object to cancel. |
+| `sbatch` | `kubectl apply` of a Job with the `kueue.x-k8s.io/queue-name` label; Kueue keeps it suspended until admitted ([Kueue MPIJob page](https://kueue.sigs.k8s.io/docs/tasks/run/kubeflow/mpijobs/) shows the same pattern) | The `#SBATCH` lines have no equivalent. The manifest is the script. |
+| `--array=0-15%4` | An Indexed Job with `completions: 16` and `parallelism: 4`; each Pod reads its index from `batch.kubernetes.io/job-completion-index` ([Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)) | Slurm caps the index with `MaxArraySize`. The Job docs show no matching setting. |
+| `salloc`, login node | An interactive Pod or notebook ([12.05](05-notebooks-and-interactive.md)); under Slinky, a `LoginSet` | `salloc` holds nodes for a shell. A Pod holds a container, and the scheduler picks the node. |
+| `--time` | `activeDeadlineSeconds` on the Job ([Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)) | Slurm also uses the limit to plan backfill. The Job deadline ends the run, and the sources read show no backfill from it. |
+| `--dependency` | `dependsOn` between the `replicatedJobs` of one JobSet, which the JobSet API names as the replacement for the deprecated `startupPolicy` ([JobSet types](https://github.com/kubernetes-sigs/jobset/blob/v0.11.1/api/jobset/v1alpha2/jobset_types.go)); across objects, a workflow engine ([12.07](07-ml-pipelines-and-workflows.md)) | A plain Job has no dependency field. |
+| `--requeue` | The Job failure policy ([01.07](../01-core-workloads/07-jobs-and-cronjobs.md)); a preempted Workload gets an `Evicted` condition with reason `Preempted` ([preemption](https://kueue.sigs.k8s.io/docs/concepts/preemption/)) | Only that much. The sources read do not show how Kueue requeues after eviction. |
+| `--gres=gpu:8` | `nvidia.com/gpu: 8` in the container limits ([12.02](02-gpus-and-accelerators.md)) | GRES is requested per node. Kubernetes counts devices per container. |
+| `-N 4` and gang start | The Pods of one JobSet, admitted as one gang ([ch.03](03-batch-and-gang-scheduling.md)) | Kueue checks the gang against quota, not free nodes, so placement can be partial. |
+| `scancel` | `kubectl delete job`, or `spec.suspend: true` to pause | Suspend keeps the object, and delete removes it. |
+| `squeue`, `sinfo` | `kubectl get workloads.kueue.x-k8s.io` and the `kueue_pending_workloads` metric ([metrics](https://kueue.sigs.k8s.io/docs/reference/metrics/)) | `sinfo` reports nodes. The Workload view reports queues and quota. |
+| account, association | LocalQueue in a namespace, then ClusterQueue, then Cohort; cohorts can nest ([Cohort](https://kueue.sigs.k8s.io/docs/concepts/cohort/)) | A Slurm association also names the cluster and the partition ([accounting](https://slurm.schedmd.com/accounting.html)). |
+| QOS | `WorkloadPriorityClass`, the ClusterQueue preemption policy, and a ResourceQuota ([ch.03 step 4](03-batch-and-gang-scheduling.md#4-multi-tenant-gpu-quota-the-fair-share-fence)) | A [QOS](https://slurm.schedmd.com/qos.html) bundles priority, preemption and limits in one named object. Kubernetes uses three objects. |
+| fair share | Admission Fair Sharing orders LocalQueues by decayed past usage ([docs](https://kueue.sigs.k8s.io/docs/concepts/admission_fair_sharing/)); see 12.16 <!-- link-later: 12.16 --> | Slurm weighs [fair share](https://slurm.schedmd.com/priority_multifactor.html) inside one priority sum. Kueue's version is a separate feature. |
+| preemption | Preemption-based fair sharing by ClusterQueue weight ([docs](https://kueue.sigs.k8s.io/docs/concepts/preemption/)); see 12.16 <!-- link-later: 12.16 --> | Neither turns preemption on by default. Slurm's `PreemptType` is "Unset by default" ([slurm.conf](https://slurm.schedmd.com/slurm.conf.html)), and Kueue's `withinClusterQueue` is `Never` ([ClusterQueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/#preemption)). |
+| `sacct`, `sshare`, `sreport` | The Workload object and Prometheus metrics such as `kueue_cluster_queue_resource_usage` | The sources read show no accounting database and no chargeback report. |
+| `topology/tree`, `topology/block` | Topology Aware Scheduling, with `kueue.x-k8s.io/podset-required-topology` or `kueue.x-k8s.io/podset-preferred-topology` on the PodTemplate ([docs](https://kueue.sigs.k8s.io/docs/concepts/topology_aware_scheduling/)) | Slurm reads the switch tree itself. Kueue reads the node labels you set. |
+| `slurmctld`, `slurmd`, `slurmdbd` | kube-scheduler with Kueue, and the kubelet on each node | Several components, and no job database among them. |
+| `srun --mpi`, `mpirun` | An MPIJob, or a Trainer MPI runtime (see [MPI jobs](#mpi-jobs-three-paths)) | The launch and wire-up differ by path. |
+
+Multi-cluster dispatch (MultiKueue) is left to 12.16
+<!-- link-later: 12.16 -->.
+
+### Pending and admitted states
+
+The Slurm states PENDING and RUNNING have Kubernetes equivalents, and
+[step 3 of ch.03](03-batch-and-gang-scheduling.md#3-the-gang-scheduled-2-worker-training-jobset-cpu-on-kind)
+shows both as captured output. With the ClusterQueue's CPU `nominalQuota` at
+0, the gang's Workload had empty `RESERVED IN` and `ADMITTED` columns, and the
+Pod query printed `No resources found in p12-finish-ml namespace.`
+(evidence/12-03.txt:198-206). In the run before the quota was lowered, the
+same Workload row read `ADMITTED True` and `FINISHED True`
+(evidence/12-03.txt:185-186). The first state is the `squeue` view of a
+waiting job, and `kueue_pending_workloads` counts it.
+
+### What Slurm does that Kueue does not, and the reverse
+
+- **Accounting.** slurmdbd keeps a record for every job and job step
+  ([accounting](https://slurm.schedmd.com/accounting.html)). Kueue keeps the
+  Workload object and metrics, so `sacct`-style reports are built from metrics
+  and cost tooling ([12.08](08-ml-platform-cost-and-mlops.md)).
+- **Time limits.** Slurm's backfill plans around each job's time limit
+  ([slurm.conf](https://slurm.schedmd.com/slurm.conf.html)). Kueue's queueing
+  strategies are `StrictFIFO` and `BestEffortFIFO`
+  ([overview](https://kueue.sigs.k8s.io/docs/overview/)); the sources read show
+  no time-based backfill.
+- **Topology.** Slurm picks "the lowest level switch in the hierarchy that can
+  satisfy a job's request" ([topology](https://slurm.schedmd.com/topology.html)).
+  Kueue works from the node labels you set
+  ([Topology Aware Scheduling](https://kueue.sigs.k8s.io/docs/concepts/topology_aware_scheduling/)).
+- **The reverse.** Kubernetes grows its pool with autoscaling, and serving and
+  training share one control plane, as [ch.01](01-why-ml-on-kubernetes.md)
+  argues. Slurm's pool is "known", in the README's words.
+
+### Slurm as Pods: Slinky and Soperator
+
+[Slinky](https://github.com/SlinkyProject/slurm-operator) is SchedMD's
+Apache-2.0 project. Its operator runs the Slurm daemons as Pods through
+`slinky.slurm.net/v1beta1` kinds such as `NodeSet` ("a set of homogeneous
+Slurm workers"), and drains nodes before a scale-in or an upgrade. The 1.2 and
+1.3 releases support Kubernetes 1.35 to 1.37, and all 1.x releases need Slurm
+25.11 or newer. This section gives no install command, since nothing was
+installed. [slurm-bridge](https://github.com/SlinkyProject/slurm-bridge) runs
+the other way, scheduling Kubernetes workloads with Slurm. Its README limits
+it: "Bridge jobs use exclusive, whole-node allocations by default", and a
+physical node "must not run native Slurm user workloads and
+Slurm-bridge-managed Kubernetes user workloads simultaneously."
+
+[Soperator](https://github.com/nebius/soperator), from Nebius, is at 5.0.0
+(2026-12-07). One `SlurmCluster` resource builds the cluster, and login and
+worker nodes share one root filesystem, which the project calls the jail. It
+needs GPUs and the NVIDIA GPU Operator. Its
+[limitations file](https://github.com/nebius/soperator/blob/main/docs/limitations.md)
+says splitting a cluster into partitions "isn't supported now", which matters
+for the partition row above. This section did not check whether that file is
+current for 5.0.0.
+
+The security cost is the one to settle first. The slurmd container in a
+NodeSet is built as `Privileged: true`, with BPF, NET_ADMIN, SYS_ADMIN,
+SYS_RESOURCE and SYS_NICE
+([worker_app.go](https://github.com/SlinkyProject/slurm-operator/blob/v1.3.0/internal/builder/workerbuilder/worker_app.go#L265-L275)).
+A privileged Pod fails the `restricted` level, so the workers need their own
+namespace, labelled at the lowest level that admits them, with the exception
+recorded ([05.02](../05-security/02-pod-security.md)). Add dedicated nodes by
+label and taint, as Slinky's
+[workload isolation](https://github.com/SlinkyProject/slurm-operator/blob/v1.3.0/docs/usage/workload-isolation.md)
+page shows, and a default-deny NetworkPolicy
+([02.06](../02-networking/06-network-policies.md)). This guide does not install
+Slinky, so it adds no exception.
+
+Vendor statements, not measurements. NVIDIA reports production clusters of
+"over 1,000 GPU worker nodes and 8,000+ GPUs", and notes the operator
+"currently assumes one worker pod per node"
+([NVIDIA](https://developer.nvidia.com/blog/running-large-scale-gpu-workloads-on-kubernetes-with-slurm/)).
+Crusoe runs managed Slurm on Slinky, where "Slurm keeps scheduling multi-node
+GPU training jobs, while Kubernetes handles provisioning and recovery"
+([Crusoe](https://crusoe.ai/blog/slurm-on-crusoe-managed-kubernetes-how-we-built-managed-gpu-training-infrastructure)).
+
+### MPI jobs: three paths
+
+Three objects give MPI on Kubernetes, and the chapter's pin ships one of them.
+
+- **Training Operator v1.9.4** ships the `MPIJob` CRD in `kubeflow.org/v1`
+  ([source at the tag](https://github.com/kubeflow/trainer/tree/v1.9.4)).
+- **MPI Operator v2beta1**, standalone at v0.8.2, has `Launcher` and `Worker`
+  groups, and the launcher runs `mpirun`
+  ([repository](https://github.com/kubeflow/mpi-operator)). Kueue lists v0.8.0
+  as its minimum, and the Kubeflow docs file it under Legacy. Trainer's MPIJob
+  option must be off when both run
+  ([Kueue MPIJob page](https://kueue.sigs.k8s.io/docs/tasks/run/kubeflow/mpijobs/)).
+- **Kubeflow Trainer v2.4.0** makes MPI a runtime, not a kind per framework.
+  An MPI runtime is a `ClusterTrainingRuntime` with a `launcher` and `node`
+  replicas, joined by SSH, with OpenMPI 4 and 5 supported
+  ([MPI guide](https://trainer.kubeflow.org/en/latest/user-guides/mpi.html)).
+
+Until its operator is installed, the kind does not exist. The lab's PyTorchJob
+dry run returned `no matches for kind "PyTorchJob"`
+(evidence/12-04.txt:204-212), and an MPIJob manifest fails the same way before
+its operator is installed. Trainer generates an SSH key pair per TrainJob in a
+Secret named `<trainjob-name>-mpi-ssh-auth`, and its built-in
+`deepspeed-distributed` and `mlx-distributed` runtimes run as `mpiuser`, UID
+1000 (same guide). Limit who can read that Secret, and admit only the training
+group ([step 3](#3-only-the-training-group-talks-to-itself)). JobSet's README
+gives its aim as "a unified API for deploying HPC (e.g., MPI) and AI/ML
+training workloads" ([JobSet](https://github.com/kubernetes-sigs/jobset)).
+
+### Which workloads go where
+
+This is my judgment from the sources above, not a rule from any of them.
+
+- **Slurm** suits existing HPC codes and batch scripts, accounting that already
+  runs on `sacct`, and multi-node GPU training placed by switch topology on a
+  fixed, known pool.
+- **Kueue and JobSet** suit training that shares a cluster with serving and
+  notebooks, pools that must grow and shrink, and teams already running their
+  pipelines on Kubernetes.
+- **Slinky or Soperator** suit one GPU pool that must serve both, where users
+  will not give up `sbatch`. The costs are a second scheduler, privileged
+  workers and a database for accounting.
+- **Do not run two schedulers over one set of nodes by accident.** Slurm-bridge
+  keeps a node to one or the other, and
+  [ch.03](03-batch-and-gang-scheduling.md#production-notes) says: "Document
+  which one is the cluster's batch system."
+- Inference rarely touches Slurm. The serving path is in
+  [12.06](06-model-serving-and-inference.md).
+
+### Cited, not run
+
+Nothing here was run. These items are cited from upstream sources only: a Slurm
+cluster, Slinky, Soperator, the MPI Operator, the Trainer MPI runtime, and
+Kueue's fair sharing and Topology Aware Scheduling. Each needs its own install
+before this guide can show it, and no MPIJob server dry run was done. Four
+checks were not made, so nothing here claims them:
+
+- Soperator's Pod security context, and whether its limitations file is
+  current for release 5.0.0.
+- That Kueue has no time-based backfill and no accounting store. The pages read
+  do not mention either, and the text says only that.
+- Kueue's page for TrainJob, which was not read.
+- The Further reading link to the Kubeflow Trainer docs, whose page was read
+  only for its redirect.
+
+Until then, read the linked docs for your release.
+
 ## Production notes
 
 > **In production:** distributed training is a **PyTorchJob / TFJob /
 > MPIJob / PaddleJob** (the per-framework Training Operator CRD) or a
 > **RayJob** (the Python-runtime path): never a bare `Job` with hand-rolled
 > rendezvous. Pick by *what the script needs*: torchrun -> PyTorchJob;
-> Horovod / mpi -> MPIJob; broader Python pipeline / Ray Train / Ray Tune ->
-> RayJob. Document the choice; do not run two ecosystems on day one.
+> Horovod / mpi -> MPIJob (one of three MPI paths: see
+> [MPI jobs: three paths](#mpi-jobs-three-paths)); broader Python pipeline /
+> Ray Train / Ray Tune -> RayJob. Document the choice; do not run two ecosystems on day one.
 
 > **In production:** **install Training Operator + KubeRay via pinned**
 > manifests / Helm charts in their **own namespaces**, treat upgrades like
@@ -1236,6 +1437,9 @@ Checklist:
 - [ ] Only one Pod mounts the model PVC read-write; serving mounts it read-only
 - [ ] Training data is read through workload identity, with no static key
 - [ ] **Kueue admission** via `runPolicy.suspend` / `spec.suspend` (gang)
+- [ ] If HPC users share the estate, the Slurm terms table is agreed, and a
+      Slurm-on-Kubernetes install has its own namespace and dedicated nodes
+- [ ] MPI jobs use one of the three paths, chosen on purpose
 - [ ] **Checkpoints** on durable RWX-capable storage (or object store via cloud identity)
 - [ ] **Elastic** training mode if spot/preempt is in play
 - [ ] The kind-runnable artifact path is a plain `batch/v1 Job` (no operator)
@@ -1293,6 +1497,33 @@ Checklist:
 
    </details>
 
+8. **An HPC team asks for `sbatch --array=0-99%10`, `--time=24:00:00` and `sacct` on your Kubernetes cluster. Which objects and fields do you give them, and which of the three has no direct answer?**
+   <details><summary>Show answer</summary>
+
+   An Indexed Job with `completions: 100` and `parallelism: 10`. Indexes 0 to 99
+   are 100 tasks, and `parallelism` caps the Pods that run at once
+   ([Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)).
+   For the time limit, `activeDeadlineSeconds` (24 hours is 86400 seconds) ends
+   the run. It does not feed backfill, which Slurm does use the limit for
+   ([slurm.conf](https://slurm.schedmd.com/slurm.conf.html)). `sacct` has no
+   direct answer. The closest records are the Workload objects and the Kueue
+   metrics, and the sources read show no accounting database.
+
+   </details>
+
+9. **A vendor offers Slinky for your GPU cluster. What does its worker container ask for, and where do you put it?**
+   <details><summary>Show answer</summary>
+
+   The slurmd container is privileged, with BPF, NET_ADMIN, SYS_ADMIN,
+   SYS_RESOURCE and SYS_NICE added. A privileged Pod fails the `restricted`
+   level, so it cannot share the restricted ML namespace. Give it its own
+   namespace, labelled at the lowest level that admits it, with the exception
+   recorded. Put its workers on dedicated nodes by label and taint, and apply a
+   default-deny NetworkPolicy. Say what you did not check: Soperator's Pod
+   security context was not checked, and this chapter makes no claim about it.
+
+   </details>
+
 ## Further reading
 
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e: *Batch Job* (ch.7)**: the
@@ -1301,9 +1532,10 @@ Checklist:
 - **Rosso et al., _Production Kubernetes_, ch.12: "Multitenancy"** and
   **ch.13: "Autoscaling"**: the production context for shared GPU
   clusters running multi-tenant training under Kueue.
-- Official: **Kubeflow Training Operator** docs
-  <https://www.kubeflow.org/docs/components/training/> (PyTorchJob /
-  TFJob / MPIJob / PaddleJob; elastic; rendezvous);
+- Official: **Kubeflow Trainer docs** <https://www.kubeflow.org/docs/components/training/>
+  (the link lands on the Trainer v2 docs; the v1 Training Operator pages sit
+  under Legacy, at <https://trainer.kubeflow.org/en/latest/legacy-v1/>:
+  PyTorchJob / TFJob / MPIJob / PaddleJob; elastic; rendezvous);
   **KubeRay** docs <https://docs.ray.io/en/latest/cluster/kubernetes/index.html>
   (`RayCluster` / `RayJob` / `RayService`; Ray Train; autoscaling); the
   **Kueue PyTorchJob and RayJob integrations**
@@ -1315,3 +1547,24 @@ Checklist:
   authentication note.
 - **Kubernetes, Pod Security Standards** <https://kubernetes.io/docs/concepts/security/pod-security-standards/>
   define the baseline and restricted profiles that the operator labels use.
+- **Slurm**: Quick Start <https://slurm.schedmd.com/quickstart.html>;
+  accounting <https://slurm.schedmd.com/accounting.html>; multifactor priority
+  <https://slurm.schedmd.com/priority_multifactor.html>; QOS
+  <https://slurm.schedmd.com/qos.html>; topology
+  <https://slurm.schedmd.com/topology.html>; preemption
+  <https://slurm.schedmd.com/preempt.html>.
+- **Slinky**: <https://github.com/SlinkyProject/slurm-operator> and
+  <https://github.com/SlinkyProject/slurm-bridge>. **Soperator**:
+  <https://github.com/nebius/soperator>.
+- **Kueue**: preemption <https://kueue.sigs.k8s.io/docs/concepts/preemption/>;
+  Admission Fair Sharing
+  <https://kueue.sigs.k8s.io/docs/concepts/admission_fair_sharing/>; Topology
+  Aware Scheduling
+  <https://kueue.sigs.k8s.io/docs/concepts/topology_aware_scheduling/>; MPIJob
+  <https://kueue.sigs.k8s.io/docs/tasks/run/kubeflow/mpijobs/>.
+- **MPI**: MPI Operator <https://github.com/kubeflow/mpi-operator>; Trainer MPI
+  user guide <https://trainer.kubeflow.org/en/latest/user-guides/mpi.html>.
+- **Vendor accounts, labelled as vendor statements**: the NVIDIA blog post
+  <https://developer.nvidia.com/blog/running-large-scale-gpu-workloads-on-kubernetes-with-slurm/>
+  and the Crusoe blog post
+  <https://crusoe.ai/blog/slurm-on-crusoe-managed-kubernetes-how-we-built-managed-gpu-training-infrastructure>.
