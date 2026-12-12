@@ -531,21 +531,19 @@ covers what each of the sidecars does.
 
 Every namespace is labelled before anything runs in it, at the lowest level
 its workload passes. The lab's `ns` helper applies a Namespace with the
-enforce level it is given, and keeps audit and warn at `restricted`:
+enforce level it is given, and keeps audit and warn at `restricted`. It
+applies a manifest of this shape, here with the snapshot controller's
+namespace at `restricted`:
 
-```bash
-ns() {
-  kubectl apply -f - >/dev/null <<YAML
+```yaml
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $1
+  name: p08-06-snapshots
   labels:
-    pod-security.kubernetes.io/enforce: $2
+    pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
-YAML
-}
 ```
 
 The snapshot controller can meet `restricted`, so its namespace is
