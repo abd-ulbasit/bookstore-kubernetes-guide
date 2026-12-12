@@ -1,0 +1,176 @@
+# A stub of NVIDIA's dcgm-exporter, for clusters with no GPU. It serves a fixed
+# set of DCGM-style series on port 9400 at /metrics, for two GPUs per node, on
+# every node that carries the label nvidia.com/gpu.present=true. The names are
+# those of dcgm-exporter 4.9.0 and later (the default counters file of 4.10.0,
+# plus the four opt-in ECC counters). The values are made up. It measures
+# nothing; use it to wire scrapes, rules, dashboards and cost queries.
+#
+# Apply it into a namespace you have labelled at Pod Security restricted:
+#   kubectl -n NAMESPACE apply -f dcgm-exporter-stub.yaml
+# It names no namespace, so it applies unchanged wherever you put it. To test
+# a fault, edit the ConfigMap (for example set DCGM_FI_DEV_XID_ERROR to 79 on
+# gpu 1); the server rereads the file on every scrape and the kubelet refreshes
+# the mounted ConfigMap within about a minute.
+#
+# Ingress to the Pods is limited to port 9400 from Pods in the same namespace
+# labelled app.kubernetes.io/component=metrics-scraper. Put that label on your
+# Prometheus (or the Pod you scrape with) to reach it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dcgm-exporter-stub
+  labels:
+    app.kubernetes.io/name: dcgm-exporter-stub
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dcgm-exporter-stub
+  labels:
+    app.kubernetes.io/name: dcgm-exporter-stub
+data:
+  serve.py: |
+    import http.server, os
+    NODE = os.environ["NODE_NAME"]
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/metrics":
+                self.send_error(404)
+                return
+            body = open("/etc/stub/metrics.txt").read().replace("@@NODE@@", NODE).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *args):
+            pass
+    http.server.ThreadingHTTPServer(("", 9400), Handler).serve_forever()
+  metrics.txt: |
+    # HELP DCGM_FI_DEV_GPU_TEMP_CELSIUS GPU temperature (in C).
+    # TYPE DCGM_FI_DEV_GPU_TEMP_CELSIUS gauge
+    DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 54
+    DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 61
+    # HELP DCGM_FI_DEV_BOARD_POWER_WATTS Power draw (in W).
+    # TYPE DCGM_FI_DEV_BOARD_POWER_WATTS gauge
+    DCGM_FI_DEV_BOARD_POWER_WATTS{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 212.5
+    DCGM_FI_DEV_BOARD_POWER_WATTS{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 187.25
+    # HELP DCGM_FI_DEV_GPU_UTIL_RATIO GPU utilization as a ratio.
+    # TYPE DCGM_FI_DEV_GPU_UTIL_RATIO gauge
+    DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 0.92
+    DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 0.35
+    # HELP DCGM_FI_DEV_FB_USED_BYTES Used framebuffer memory in bytes.
+    # TYPE DCGM_FI_DEV_FB_USED_BYTES gauge
+    DCGM_FI_DEV_FB_USED_BYTES{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 3.4359738368e+10
+    DCGM_FI_DEV_FB_USED_BYTES{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 1.073741824e+10
+    # HELP DCGM_FI_DEV_FB_FREE_BYTES Free framebuffer memory in bytes.
+    # TYPE DCGM_FI_DEV_FB_FREE_BYTES gauge
+    DCGM_FI_DEV_FB_FREE_BYTES{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 4.5902462976e+10
+    DCGM_FI_DEV_FB_FREE_BYTES{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 6.9578470195e+10
+    # HELP DCGM_FI_DEV_XID_ERROR Value of the last XID error encountered.
+    # TYPE DCGM_FI_DEV_XID_ERROR gauge
+    DCGM_FI_DEV_XID_ERROR{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 0
+    DCGM_FI_DEV_XID_ERROR{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 0
+    # HELP DCGM_FI_DEV_ECC_SBE_VOL_TOTAL Total number of single-bit volatile ECC errors.
+    # TYPE DCGM_FI_DEV_ECC_SBE_VOL_TOTAL counter
+    DCGM_FI_DEV_ECC_SBE_VOL_TOTAL{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 0
+    DCGM_FI_DEV_ECC_SBE_VOL_TOTAL{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 0
+    # HELP DCGM_FI_DEV_ECC_DBE_VOL_TOTAL Total number of double-bit volatile ECC errors.
+    # TYPE DCGM_FI_DEV_ECC_DBE_VOL_TOTAL counter
+    DCGM_FI_DEV_ECC_DBE_VOL_TOTAL{gpu="0",UUID="GPU-00000000-0000-4000-8000-000000000000",pci_bus_id="00000000:3B:00.0",device="nvidia0",modelName="Stub GPU",hostname="@@NODE@@"} 0
+    DCGM_FI_DEV_ECC_DBE_VOL_TOTAL{gpu="1",UUID="GPU-00000000-0000-4000-8000-000000000001",pci_bus_id="00000000:86:00.0",device="nvidia1",modelName="Stub GPU",hostname="@@NODE@@"} 0
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: dcgm-exporter-stub
+  labels:
+    app.kubernetes.io/name: dcgm-exporter-stub
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dcgm-exporter-stub
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dcgm-exporter-stub
+    spec:
+      serviceAccountName: dcgm-exporter-stub
+      automountServiceAccountToken: false
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          # docker.io/library/python 3.12-slim (Python 3.12.16), pinned by digest
+          image: python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          command: ["python", "-B", "/etc/stub/serve.py"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: metrics
+              containerPort: 9400
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: stub
+              mountPath: /etc/stub
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: stub
+          configMap:
+            name: dcgm-exporter-stub
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dcgm-exporter
+  labels:
+    app.kubernetes.io/name: dcgm-exporter-stub
+spec:
+  selector:
+    app.kubernetes.io/name: dcgm-exporter-stub
+  ports:
+    - name: metrics
+      port: 9400
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dcgm-exporter-stub
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: dcgm-exporter-stub
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: metrics-scraper
+      ports:
+        - port: 9400
+          protocol: TCP

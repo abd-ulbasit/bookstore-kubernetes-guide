@@ -1,0 +1,118 @@
+# promtool test rules gpu-alerts.test.yaml
+rule_files:
+  - gpu-alerts.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: a fatal Xid on one GPU fires once it has held for a minute
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",hostname="gpu-a"}'
+        values: '0x10'
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="1",hostname="gpu-a"}'
+        values: '0x3 79x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: GPUXidFatal
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: GPUXidFatal
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              gpu: "1"
+              hostname: gpu-a
+            exp_annotations:
+              summary: GPU 1 on gpu-a raised Xid 79.
+              runbook: Cordon the node, drain it and open a ticket; Xid 79 means the GPU fell off the bus.
+  - name: Xid 13, 31 and 43 are application faults and do not page
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",hostname="gpu-a"}'
+        values: '0x2 13x5 31x5 43x5'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: GPUXidFatal
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: GPUXidFatal
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: GPUXidFatal
+        exp_alerts: []
+  - name: one double-bit ECC error fires, and resolves after the window
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_ECC_DBE_VOL_TOTAL{gpu="0",hostname="gpu-a"}'
+        values: '0x4 1x30'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: GPUDoubleBitECC
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              gpu: "0"
+              hostname: gpu-a
+            exp_annotations:
+              summary: GPU 0 on gpu-a counted an uncorrectable (double-bit) ECC error.
+              runbook: Reset the GPU or replace the node; do not wait for a second one.
+      - eval_time: 30m
+        alertname: GPUDoubleBitECC
+        exp_alerts: []
+  - name: a GPU above 85 C fires only after ten minutes
+    interval: 1m
+    input_series:
+      - series: 'DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="0",hostname="gpu-a"}'
+        values: '70x4 90x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: GPUTemperatureHigh
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: GPUTemperatureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              gpu: "0"
+              hostname: gpu-a
+            exp_annotations:
+              summary: GPU 0 on gpu-a has been above 85 C for 10 minutes.
+              runbook: Check airflow and the node's fans; a throttled GPU trains slower, then faults.
+  - name: a GPU that drops out of the exporter's series is reported against the node
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_capacity{node="gpu-a",resource="nvidia_com_gpu",unit="integer"}'
+        values: '2x20'
+      - series: 'DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="0",hostname="gpu-a"}'
+        values: '60x20'
+      - series: 'DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="1",hostname="gpu-a"}'
+        values: '60x5 _x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GPUMissingFromExporter
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GPUMissingFromExporter
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: gpu-a
+            exp_annotations:
+              summary: Node gpu-a advertises more GPUs than the exporter reports series for.
+              runbook: A GPU that fell off the bus disappears from the exporter; compare nvidia-smi -L with the kubelet's count.
+  - name: no series at all on nodes that advertise GPUs is its own alert
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_capacity{node="gpu-a",resource="nvidia_com_gpu",unit="integer"}'
+        values: '2x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: GPUExporterAbsent
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: GPUExporterAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Nodes advertise GPUs and no DCGM series arrives at all.
+              runbook: The exporter DaemonSet or the scrape is down; every other GPU alert is blind until it is back.
