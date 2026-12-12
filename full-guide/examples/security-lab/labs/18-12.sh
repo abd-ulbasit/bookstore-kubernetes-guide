@@ -17,13 +17,14 @@
 #           rules: exec, secret reads and RBAC changes.
 #   part 3  On the kind cluster you pass in: Falco with Falcosidekick, Falco
 #           Talon and Tetragon, each in its own namespace.
-#   part 4  Atomic actions inside Pods, one per ATT&CK technique, and the
-#           detection coverage matrix they produce.
+#   part 4  Atomic actions inside Pods, one per ATT&CK technique, negative
+#           tests, a non-blocking connect, and the detection coverage matrix
+#           they produce.
 #   part 5  Tetragon's Sigkill policy against Falco, on the same action.
 #   part 6  Falco Talon isolating a Pod, and the false-positive drill.
 #   part 7  The security alert map: what pages, what is logged, what is dropped.
-#   part 8  A game day: an attack, the responder's runbook, evidence capture, a
-#           timeline with MTTD and MTTR.
+#   part 8  The quarantine policy on its own, then a game day: an attack, the
+#           responder's runbook, evidence capture, a timeline with MTTD and MTTR.
 #
 # It creates p18-12-* namespaces on the cluster, all labelled restricted except
 # p18-12-falco and p18-12-tetragon, which hold node agents and carry a
@@ -40,13 +41,13 @@
 # and part 8 runs a process named like a miner. The Pod is refused and the
 # "miner" is a copy of busybox. No payload runs anywhere.
 #
-# Recorded run status (run 6 of 6 on a runner, evidence/18-12.txt): the replay
-# of audit events through the k8saudit rules (steps 6, 7 and 12) did not run.
-# The replay helper put a Falco option before the image name, which Docker
-# rejected ("unknown flag: --disable-source"), so the eight checks that read the
-# replay failed. The helper below passes the options in the right places, but
-# that correction was never run, because the run limit was reached. Everything
-# else in the transcript passed, and the chapter cites only that.
+# What the recording covers: steps 22a and 22b run negative tests for the
+# syscall rules, an allowlisted token reader and a non-blocking connect against
+# the pool rule before and after its EINPROGRESS fix. Step 28a tests the
+# quarantine policy alone, with no other policy on the Pod. The evidence capture
+# in step 29 tries the attached `kubectl debug` once and records its output
+# size, then reads the debug container's log, and checks the file is not empty.
+# The summary line counts every check.
 set +e
 
 # Read a command from stdin, print it exactly as it runs, then run it.
@@ -65,6 +66,8 @@ TETRAGON_TAG="v1.8.0@sha256:5ed9088a1582131d71b06c98e0d549a37a71ae63ab13aabefc7a
 TETRAGON_OP_TAG="v1.8.0@sha256:af2b6f0a8609d66190f1d5bbdea38a160d5460f2ea416beea42a615aadd8b35a"
 EXPORT_TAG="v1.1.1@sha256:cf701f96d1c8de30231792e35733e1ab07451e11751ef4f676f482836759da06"
 BUSYBOX="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+# curl connects with a non-blocking socket, which BusyBox nc and wget do not.
+CURL_IMAGE="docker.io/curlimages/curl:8.18.0@sha256:d94d07ba9e7d6de898b6d96c1a072f6f8266c687af78a74f380087a0addf5d17"
 NODE_IMAGE="kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
 FALCO_IMG="docker.io/falcosecurity/falco:$FALCO_TAG"
 FALCOCTL_IMG="docker.io/falcosecurity/falcoctl:$FALCOCTL_TAG"
@@ -851,6 +854,13 @@ automountServiceAccountToken: true # a dedicated identity; the atomic action rea
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  name: nbclient
+  namespace: p18-12-app
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
   name: victim
   namespace: p18-12-guarded
 automountServiceAccountToken: false
@@ -906,6 +916,45 @@ spec:
     - name: canary
       configMap:
         name: canary
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nbclient
+  namespace: p18-12-app
+  labels:
+    app: nbclient
+spec:
+  serviceAccountName: nbclient
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 102
+    fsGroup: 102
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: curl
+      image: CURL_IMAGE
+      command: ["sleep", "7200"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 64Mi
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
 ---
 apiVersion: v1
 kind: Pod
@@ -1234,13 +1283,13 @@ spec:
   podSelector: {}
   policyTypes: ["Ingress"]
 YAML
-sed -i "s#BUSYBOX_IMAGE#$BUSYBOX#" "$WORK/lab.yaml"
+sed -i -e "s#BUSYBOX_IMAGE#$BUSYBOX#" -e "s#CURL_IMAGE#$CURL_IMAGE#" "$WORK/lab.yaml"
 run <<CMD
 kubectl apply -f "$WORK/lab.yaml" 2>&1 | grep -c created
 kubectl get namespaces -l 'pod-security.kubernetes.io/enforce' --no-headers -o 'custom-columns=NAME:.metadata.name,ENFORCE:.metadata.labels.pod-security\.kubernetes\.io/enforce' | grep p18-12 | sort
 CMD
 run <<CMD
-kubectl wait --for=condition=Ready pod/web -n p18-12-app --timeout=240s; kubectl wait --for=condition=Ready pod/victim -n p18-12-guarded --timeout=240s; kubectl wait --for=condition=Ready pod/legit -n p18-12-naive --timeout=240s; kubectl wait --for=condition=Ready pod/pager pod/pool -n p18-12-response --timeout=240s
+kubectl wait --for=condition=Ready pod/web pod/nbclient -n p18-12-app --timeout=240s; kubectl wait --for=condition=Ready pod/victim -n p18-12-guarded --timeout=240s; kubectl wait --for=condition=Ready pod/legit -n p18-12-naive --timeout=240s; kubectl wait --for=condition=Ready pod/pager pod/pool -n p18-12-response --timeout=240s
 CMD
 
 echo '## step 15: the runtime rules, written from scratch'
@@ -1270,8 +1319,15 @@ cat > "$WORK/syscall-rules.yaml" <<'YAML'
 - macro: p1812_open_read
   condition: (evt.type in (open, openat, openat2) and evt.is_open_read=true and fd.typechar='f' and fd.num>=0)
 
-- macro: p1812_outbound
+# The first version of this macro tested evt.rawres>=0 only, which a blocking
+# connect satisfies and a non-blocking one does not: its connect returns
+# EINPROGRESS (a negative result) while the handshake finishes. Falco's default
+# outbound macro accepts both, and so does this one now.
+- macro: p1812_outbound_blocking_only
   condition: (evt.type=connect and (fd.typechar=4 or fd.typechar=6) and evt.rawres>=0)
+
+- macro: p1812_outbound
+  condition: (evt.type=connect and (fd.typechar=4 or fd.typechar=6) and (evt.rawres>=0 or evt.res=EINPROGRESS))
 
 - macro: p1812_in_app
   condition: (container.id != host and k8s.ns.name in (p1812_app_namespaces))
@@ -1324,6 +1380,17 @@ cat > "$WORK/syscall-rules.yaml" <<'YAML'
     k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
   priority: CRITICAL
   tags: [p18-12, container, mitre_impact, T1496.001]
+
+# A control, kept so the lab can show what the first version of the macro missed.
+# It is not a detection to keep: delete it once the fix is verified.
+- rule: P1812 Mining pool connection, blocking connect only
+  desc: The pool rule as first written, with a macro that misses a non-blocking connect.
+  condition: p1812_outbound_blocking_only and p1812_in_app and fd.sport in (p1812_pool_ports)
+  output: >-
+    P1812 Mining pool connection, blocking connect only (cmd=%proc.cmdline dest=%fd.sip:%fd.sport
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
+  priority: NOTICE
+  tags: [p18-12, container, mitre_impact, T1496.001, control]
 
 - rule: P1812 Process started in app container
   desc: Every process start in an application namespace. Useful for a hunt, far too noisy to keep.
@@ -1666,13 +1733,30 @@ atomic() {
   echo
   t1=$(wait_alert "$rule" "$pod" "$t0")
   if [ -n "$t1" ]; then
-    RES["$tech|$rule"]=DETECTED; LAT["$tech|$rule"]=$(delta "$t0" "$t1")
+    RES["$tech|$rule|$pod"]=DETECTED; LAT["$tech|$rule|$pod"]=$(delta "$t0" "$t1")
     echo "-> $rule fired for $pod, $(delta "$t0" "$t1") s after the command started"
   else
-    RES["$tech|$rule"]=MISSED; LAT["$tech|$rule"]=-
+    RES["$tech|$rule|$pod"]=MISSED; LAT["$tech|$rule|$pod"]=-
     echo "-> $rule did NOT fire for $pod within 40 s"
   fi
   echo
+}
+
+# How many alerts RULE raised for POD at or after T0 (epoch seconds, no slack).
+# An optional fourth argument is a regex the alert's command line must match,
+# and an optional fifth is an upper bound on the time.
+count_alerts() { # count_alerts RULE POD T0 [CMD-REGEX [T1]]
+  jq -r --arg r "$1" --arg p "$2" --argjson t0 "$3" --arg c "${4:-}" --argjson t1 "${5:-9999999999}" '
+    select(.rule == $r and .output_fields["k8s.pod.name"] == $p
+           and ($c == "" or ((.output_fields["proc.cmdline"] // "") | test($c))))
+    | ((.time | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + ((.time | capture("\\.(?<f>[0-9]+)Z$").f | "0." + . | tonumber)))
+    | select(. >= $t0 and . < $t1)' "$WORK/falco-all.jsonl" | wc -l | tr -d ' '
+}
+# One line per negative test: the count must be 0.
+declare -A NEG
+neg_report() { # neg_report KEY LABEL COUNT
+  NEG[$1]=$3
+  if [ "$3" = 0 ]; then echo "silent: $2 (0 alerts)"; else echo "FIRED:  $2 ($3 alerts)"; fi
 }
 
 if [ "$falco_ok" = 1 ]; then
@@ -1686,6 +1770,7 @@ NOISE_BEFORE=$(wc -l < "$WORK/falco-all.jsonl" | tr -d ' ')
 echo "alerts before any action in an application namespace: $NOISE_BEFORE"
 
 echo '## step 21: one atomic action per technique'
+st21=$(now)
 W="kubectl exec -n p18-12-app web --"
 atomic "a shell in the container" T1059.004 "P1812 Shell spawned in app container" web <<CMD
 $W sh -c 'id -u'
@@ -1735,6 +1820,77 @@ run <<'CMD'
 kubectl delete networkpolicy web -n p18-12-app --ignore-not-found
 CMD
 
+echo '## step 22a: negative tests, each aimed at one rule, and the allowlisted token reader'
+echo '# Nothing below may fire the rule it is aimed at. A control read runs last: Falco judges events in order, so once the control alerts, everything before it has been judged.'
+kubectl delete networkpolicy web -n p18-12-app --ignore-not-found >/dev/null 2>&1
+echo '# the allowlist: app-client is on p1812_token_readers, app-other is not, and both read the token the same way'
+tn0=$(now)
+run <<'CMD'
+kubectl exec -n p18-12-app web -- sh -c 'printf "#!/bin/sh\nread -r t < /var/run/secrets/kubernetes.io/serviceaccount/token\necho \"read \${#t} characters\"\n" > /tmp/app-client; cp /tmp/app-client /tmp/app-other; chmod 755 /tmp/app-client /tmp/app-other; /tmp/app-client; /tmp/app-other'
+CMD
+echo '# a command that is not a shell, an ordinary file read and a directory listing, all in web'
+tn1=$(now)
+run <<'CMD'
+kubectl exec -n p18-12-app web -- id -u
+kubectl exec -n p18-12-app web -- cat /etc/hostname > /dev/null; echo exit=$?
+kubectl exec -n p18-12-app web -- ls /opt/canary
+CMD
+echo '# a shell in a namespace that is not an application namespace'
+run <<'CMD'
+kubectl exec -n p18-12-response pager -- sh -c 'echo outside the application namespaces'
+CMD
+echo '# a connection to a port that is not a pool port (the pager listens on 8080)'
+run <<'CMD'
+kubectl exec -n p18-12-app web -- wget -q -T 3 -O /dev/null http://pager.p18-12-response.svc.cluster.local:8080/; echo exit=$?
+CMD
+echo '# a command line that mentions a miner and starts none'
+run <<'CMD'
+kubectl exec -n p18-12-app nbclient -- sh -c 'echo xmrig-docs stratum'
+CMD
+echo '# the control, last: a real read of the decoy file'
+tc0=$(now)
+run <<'CMD'
+kubectl exec -n p18-12-app web -- cat /opt/canary/canary-credentials
+CMD
+t_ctl=$(wait_alert "P1812 Canary credentials read" web "$tc0")
+if [ -n "$t_ctl" ]; then echo "control: the canary rule fired $(delta "$tc0" "$t_ctl") s after the read"; else echo "control: the canary rule did NOT fire"; fi
+sleep 3; falco_pull
+neg_report TOKEN_ALLOWED "the token read by app-client, which is on the allowlist" "$(count_alerts 'P1812 Service account token read' web "$tn0" 'app-client' "$tc0")"
+n_other=$(count_alerts 'P1812 Service account token read' web "$tn0" 'app-other' "$tc0")
+echo "fired:  the token read by app-other, which is not on the allowlist ($n_other alerts, expected)"
+neg_report SHELL_WEB "the shell rule, for commands in web that are not a shell" "$(count_alerts 'P1812 Shell spawned in app container' web "$tn1" '' "$tc0")"
+neg_report SHELL_PAGER "the shell rule, for a shell in p18-12-response" "$(count_alerts 'P1812 Shell spawned in app container' pager "$tn1" '' "$tc0")"
+neg_report CANARY "the canary rule, for an ordinary file read and a directory listing" "$(count_alerts 'P1812 Canary credentials read' web "$tn1" '' "$tc0")"
+neg_report POOL "the pool rule, for a connection to port 8080" "$(count_alerts 'P1812 Mining pool connection' web "$tn1" '' "$tc0")"
+neg_report MINER "the miner rule, for a command line that only mentions one" "$(count_alerts 'P1812 Cryptominer process started' nbclient "$tn1" '' "$tc0")"
+check "the control read was detected, so the silent results are not a late alert" test -n "$t_ctl"
+check "the allowlisted reader app-client does not fire the token rule" test "${NEG[TOKEN_ALLOWED]}" = 0
+check "a reader off the allowlist, app-other, fires the token rule" test "${n_other:-0}" -ge 1
+check "a command that is not a shell does not fire the shell rule" test "${NEG[SHELL_WEB]}" = 0
+check "a shell outside the application namespaces does not fire the shell rule" test "${NEG[SHELL_PAGER]}" = 0
+check "an ordinary file read does not fire the canary rule" test "${NEG[CANARY]}" = 0
+check "a connection to a non-pool port does not fire the pool rule" test "${NEG[POOL]}" = 0
+check "a command line that only mentions a miner does not fire the miner rule" test "${NEG[MINER]}" = 0
+
+echo '## step 22b: a non-blocking connect, against the pool rule as fixed and as first written'
+echo '# BusyBox nc and wget connect with a blocking socket. curl uses a non-blocking one, so its connect returns EINPROGRESS.'
+nb0=$(now)
+atomic "a non-blocking connect to a mining pool port (curl)" T1496.001 "P1812 Mining pool connection" nbclient <<'CMD'
+kubectl exec -n p18-12-app nbclient -- sh -c 'curl -s -m 3 telnet://pool.p18-12-response.svc.cluster.local:3333 </dev/null; echo exit=$?'
+CMD
+sleep 2; falco_pull
+CTRL_RULE="P1812 Mining pool connection, blocking connect only"
+NB_OLD=MISSED;          [ -n "$(falco_first "$CTRL_RULE" nbclient "$nb0")" ] && NB_OLD=DETECTED
+NB_OLD_BLOCKING=MISSED; [ -n "$(falco_first "$CTRL_RULE" web "$st21")" ] && NB_OLD_BLOCKING=DETECTED
+echo "the pool rule as fixed, curl (non-blocking): ${RES[T1496.001|P1812 Mining pool connection|nbclient]:-NOT RUN}"
+echo "the pool rule as first written, curl (non-blocking): $NB_OLD"
+echo "the pool rule as first written, nc (blocking): $NB_OLD_BLOCKING"
+secs=$(np_wait p18-12-app nbclient 40)
+check "Falco Talon cut the egress of the Pod that made the non-blocking connect" test -n "$secs"
+run <<'CMD'
+kubectl delete networkpolicy nbclient -n p18-12-app --ignore-not-found
+CMD
+
 echo '## step 23: the detection coverage matrix'
 falco_pull
 printf '%-10s %-9s %-42s %-9s %s\n' technique source rule result seconds
@@ -1745,12 +1901,19 @@ mrow T1552.007  k8s_audit "P1812 Secrets listed across all namespaces (Stratus)"
 mrow T1098.006  k8s_audit "P1812 RBAC grants cluster-admin (kubectl)"       "$AUD_T1098" "-"
 mrow T1098.006  k8s_audit "P1812 RBAC grants a wildcard (Stratus)"          "$AUD_STRATUS_RBAC" "-"
 mrow T1610      k8s_audit "P1812 Privileged pod requested (refused)"        "$AUD_T1610" "-"
-for key in "T1059.004|P1812 Shell spawned in app container" "T1552.007|P1812 Service account token read" \
-           "T1552.001|P1812 Canary credentials read" "T1496.001|P1812 Mining pool connection" \
-           "T1496.001|P1812 Cryptominer process started"; do
-  mrow "${key%%|*}" syscall "${key#*|}" "${RES[$key]:-NOT RUN}" "${LAT[$key]:--}"
-  check "${key#*|} detects its atomic action" test "${RES[$key]}" = DETECTED
+for key in "T1059.004|P1812 Shell spawned in app container|web" "T1552.007|P1812 Service account token read|web" \
+           "T1552.001|P1812 Canary credentials read|web" "T1496.001|P1812 Mining pool connection|web" \
+           "T1496.001|P1812 Cryptominer process started|web"; do
+  rule=${key#*|}; rule=${rule%|*}
+  mrow "${key%%|*}" syscall "$rule" "${RES[$key]:-NOT RUN}" "${LAT[$key]:--}"
+  check "$rule detects its atomic action" test "${RES[$key]}" = DETECTED
 done
+echo '# a non-blocking connect (curl), against the rule as fixed and as first written'
+mrow T1496.001  syscall "P1812 Mining pool connection (curl)"   "${RES[T1496.001|P1812 Mining pool connection|nbclient]:-NOT RUN}" "${LAT[T1496.001|P1812 Mining pool connection|nbclient]:--}"
+mrow T1496.001  syscall "P1812 Mining pool connection, blocking connect only (curl)" "${NB_OLD:-NOT RUN}" "-"
+check "the fixed pool rule detects a non-blocking connect" test "${RES[T1496.001|P1812 Mining pool connection|nbclient]}" = DETECTED
+check "the pool rule as first written misses the non-blocking connect" test "$NB_OLD" = MISSED
+check "the pool rule as first written still sees the blocking connect" test "$NB_OLD_BLOCKING" = DETECTED
 
 echo '## step 24: the host kernel, which decides what Tetragon can enforce here'
 run <<'CMD'
@@ -1917,6 +2080,66 @@ check "the Informational rule was dropped before any alert" test "${AMAP_ROUTE[P
 echo "alerts at the start, before any action: $NOISE_BEFORE; total now: $(wc -l < "$WORK/falco-all.jsonl" | tr -d ' ')"
 
 echo '## part 8: the game day'
+echo '## step 28a: the quarantine policy on its own, with no other policy on the Pod'
+echo '# The drill below runs after Falco Talon has cut the same Pod'"'"'s egress, so its check cannot tell the two policies apart. Here Talon'"'"'s policy is gone first.'
+cat > "$WORK/quarantine.yaml" <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: p18-12-quarantine
+  namespace: p18-12-app
+spec:
+  podSelector:
+    matchLabels:
+      quarantine: "true"
+  policyTypes: ["Ingress", "Egress"]
+YAML
+q_probe() { kubectl exec -n p18-12-app web -- nc -w 2 pool.p18-12-response.svc.cluster.local 3333 </dev/null >/dev/null 2>&1; echo $?; }
+# A listener in web on PORT, then a connection to it from legit, in another namespace.
+q_in_probe() { # q_in_probe PORT: prints the exit status of the connecting side
+  local lp rc
+  kubectl exec -n p18-12-app web -- timeout 8 nc -l -p "$1" >/dev/null 2>&1 &
+  lp=$!
+  sleep 2
+  kubectl exec -n p18-12-naive legit -- nc -w 2 "$WEBIP" "$1" </dev/null >/dev/null 2>&1; rc=$?
+  kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
+  echo "$rc"
+}
+WEBIP=$(kubectl get pod web -n p18-12-app -o jsonpath='{.status.podIP}')
+run <<'CMD'
+kubectl delete networkpolicy --all -n p18-12-app; kubectl get networkpolicy -n p18-12-app
+CMD
+q_e0=$(q_probe); q_i0=$(q_in_probe 9101)
+echo "no policy: egress to the pool exit=$q_e0; a connection into web from another namespace exit=$q_i0"
+run <<CMD
+kubectl apply -f "$WORK/quarantine.yaml"
+CMD
+q_e1=$(q_probe)
+echo "policy applied, Pod not labelled: egress exit=$q_e1"
+run <<'CMD'
+kubectl label pod web -n p18-12-app quarantine=true
+CMD
+q_e2=0
+for i in $(seq 1 15); do q_e2=$(q_probe); [ "$q_e2" != 0 ] && break; sleep 1; done
+q_i2=$(q_in_probe 9102)
+echo "Pod labelled: egress exit=$q_e2; a connection into web from another namespace exit=$q_i2"
+echo '# the only policy in the namespace is the quarantine policy'
+run <<'CMD'
+kubectl get networkpolicy -n p18-12-app --no-headers | awk '{print $1}'
+CMD
+run <<'CMD'
+kubectl label pod web -n p18-12-app quarantine-
+CMD
+q_e3=1
+for i in $(seq 1 15); do q_e3=$(q_probe); [ "$q_e3" = 0 ] && break; sleep 1; done
+q_i3=$(q_in_probe 9103)
+echo "label removed: egress exit=$q_e3; a connection into web from another namespace exit=$q_i3"
+check "with no policy on it, web reaches the pool and accepts a connection" test "$q_e0" = 0 -a "$q_i0" = 0
+check "the quarantine policy changes nothing until the Pod carries the label" test "$q_e1" = 0
+check "the label alone cuts web's egress, with no other policy on the Pod" test "$q_e2" != 0
+check "the label alone cuts web's ingress, with no other policy on the Pod" test "$q_i2" != 0
+check "removing the label restores both directions" test "$q_e3" = 0 -a "$q_i3" = 0
+
 echo '## step 29: the drill, with the responder following the 05.08 runbook'
 declare -A MARK
 mark() { MARK[$1]=$(now); }
@@ -1947,18 +2170,6 @@ mark ack
 run <<'CMD'
 kubectl get networkpolicy -n p18-12-app --no-headers | awk '{print $1}'
 CMD
-cat > "$WORK/quarantine.yaml" <<'YAML'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: p18-12-quarantine
-  namespace: p18-12-app
-spec:
-  podSelector:
-    matchLabels:
-      quarantine: "true"
-  policyTypes: ["Ingress", "Egress"]
-YAML
 run <<CMD
 kubectl apply -f "$WORK/quarantine.yaml"
 CMD
@@ -1980,9 +2191,24 @@ JSON
 run <<CMD
 kubectl get pod web -n p18-12-app -o yaml > "$EV/pod.yaml"; kubectl logs web -n p18-12-app > "$EV/container.log" 2>&1; kubectl get events -n p18-12-app --sort-by=.lastTimestamp > "$EV/events.txt" 2>&1
 CMD
+# Attempt 1 is the command as the Quick Reference first gave it: attached with -i, standard output to a file.
 run <<CMD
-timeout 120 kubectl debug web -n p18-12-app -i -q --image="$BUSYBOX" --target=app --profile=restricted --custom="$WORK/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "$EV/debug.txt" 2>&1
+timeout 90 kubectl debug web -n p18-12-app -i -q -c forensics-attach --image="$BUSYBOX" --target=app --profile=restricted --custom="$WORK/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "$EV/debug-attached.txt" 2> "$EV/debug-attached.err"; echo "exit=\$? stdout=\$(wc -c < "$EV/debug-attached.txt" | tr -d ' ') bytes stderr=\$(wc -c < "$EV/debug-attached.err" | tr -d ' ') bytes"
 CMD
+# Attempt 2 does not attach. The container runs to the end and its log is read afterwards.
+run <<CMD
+kubectl debug web -n p18-12-app -q -c forensics --image="$BUSYBOX" --target=app --profile=restricted --custom="$WORK/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
+CMD
+d_state=
+for i in $(seq 1 30); do
+  d_state=$(kubectl get pod web -n p18-12-app -o jsonpath='{.status.ephemeralContainerStatuses[?(@.name=="forensics")].state.terminated.reason}' 2>/dev/null)
+  [ -n "$d_state" ] && break; sleep 2
+done
+echo "debug container state: ${d_state:-not terminated} (after $((i * 2)) s)"
+run <<CMD
+kubectl logs web -n p18-12-app -c forensics > "$EV/debug.txt" 2>&1; wc -c < "$EV/debug.txt" | awk '{print \$1, "bytes"}'
+CMD
+check "the debug capture is not empty" test -s "$EV/debug.txt"
 run <<CMD
 cut -c1-120 "$EV/debug.txt" | head -24
 CMD
