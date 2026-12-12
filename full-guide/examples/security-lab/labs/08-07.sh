@@ -4,7 +4,8 @@
 # The script makes and deletes one one-node kind cluster, p08-07-lab, and one
 # object store container, p08-07-garage, on the kind network. It uses a private
 # KUBECONFIG that holds only that cluster, checks the context after creation,
-# and reaches no cloud. It needs Linux x86_64 and a local Docker engine. Lab
+# and reaches no cloud. It needs Linux x86_64, a local Docker engine, and
+# kind, kubectl, jq, openssl, curl, sha256sum and tar on PATH. Lab
 # clusters are disposable and the lab host's disk is slow, so the kubeadm patch
 # sets etcd's unsafe-no-fsync: do not copy that flag to a cluster you care
 # about. The cluster keeps the PodSecurity admission config of
@@ -112,6 +113,7 @@ kind: Pod
 metadata: {name: $1, namespace: $NS}
 spec:
   restartPolicy: Never
+  serviceAccountName: lab-client
   automountServiceAccountToken: false
   securityContext: {runAsNonRoot: true, runAsUser: 26, runAsGroup: 26, seccompProfile: {type: RuntimeDefault}}
   containers:
@@ -140,6 +142,7 @@ kind: Pod
 metadata: {name: $2, namespace: $1}
 spec:
   restartPolicy: Never
+  serviceAccountName: lab-client
   automountServiceAccountToken: false
   securityContext: {runAsNonRoot: true, runAsUser: 26, runAsGroup: 26, seccompProfile: {type: RuntimeDefault}}
   containers:
@@ -153,6 +156,9 @@ YAML
   kubectl -n "$1" logs "$2"
 }
 
+for t in docker kind kubectl jq openssl curl sha256sum tar; do
+  command -v "$t" >/dev/null 2>&1 || { echo "refusing to run: $t is not on PATH" >&2; exit 2; }
+done
 [ "$(uname -sm)" = "Linux x86_64" ] || { echo "refusing to run: needs Linux x86_64" >&2; exit 2; }
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
@@ -371,6 +377,19 @@ CMD
 
 echo '## step 7: the database namespace, credentials, object store and a default-deny NetworkPolicy'
 ns "$NS"; ns "$OTHER"
+# Client Pods use a ServiceAccount of their own that mounts no token, never the namespace's "default".
+cat >lab-client.yaml <<YAML
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: lab-client, namespace: $NS}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: lab-client, namespace: $OTHER}
+automountServiceAccountToken: false
+YAML
+kubectl apply -f lab-client.yaml >/dev/null
 kubectl -n "$NS" create secret generic garage-credentials --from-literal=ACCESS_KEY_ID="$GKEY" --from-literal=ACCESS_SECRET_KEY="$GSECRET" >/dev/null
 kubectl -n "$NS" create secret generic db-app-credentials --type=kubernetes.io/basic-auth --from-literal=username=app --from-literal=password="$(openssl rand -hex 16)" >/dev/null
 cat >netpol.yaml <<YAML
@@ -430,6 +449,9 @@ spec:
   instances: 2
   imageName: $PG16
   enableSuperuserAccess: false
+  seccompProfile: {type: RuntimeDefault}
+  podSecurityContext: {runAsNonRoot: true, runAsUser: 26, runAsGroup: 26, fsGroup: 26, seccompProfile: {type: RuntimeDefault}}
+  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: ["ALL"]}, seccompProfile: {type: RuntimeDefault}}
   bootstrap:
     initdb: {database: app, owner: app, secret: {name: db-app-credentials}}
   storage: {size: 1Gi}
@@ -459,6 +481,7 @@ run <<'CMD'
 kubectl -n "$NS" get cluster db
 kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,CONTAINERS:.spec.containers[*].name
 kubectl -n "$NS" get pod db-1 -o jsonpath='automount={.spec.automountServiceAccountToken} nonroot={.spec.securityContext.runAsNonRoot} readonly={.spec.containers[0].securityContext.readOnlyRootFilesystem} escalate={.spec.containers[0].securityContext.allowPrivilegeEscalation}{"\n"}'
+kubectl -n "$NS" get pod db-1 -o jsonpath='seccomp={.spec.securityContext.seccompProfile.type} drop={.spec.containers[0].securityContext.capabilities.drop[0]} initContainers={.spec.initContainers[*].name}{"\n"}'
 kubectl -n "$NS" get cluster db -o jsonpath='smartShutdownTimeout={.spec.smartShutdownTimeout} timeline={.status.timelineID}{"\n"}'
 kubectl cnpg status db -n "$NS" | sed -n '/^Cluster Summary/,/^Continuous Backup/p' | grep -E '^(Primary instance|Status|Instances|Ready instances|Current Write LSN|Continuous)' | cut -c1-100
 CMD
@@ -521,6 +544,7 @@ run <<'CMD'
 kubectl -n "$NS" get scheduledbackup nightly -o custom-columns=NAME:.metadata.name,LAST:.status.lastScheduleTime,NEXT:.status.nextScheduleTime
 kubectl -n "$NS" get backup -o custom-columns=NAME:.metadata.name,METHOD:.spec.method,PHASE:.status.phase
 kubectl cnpg status db -n "$NS" | sed -n '/^Continuous Backup/,/^$/p'
+kubectl -n "$NS" get cluster db -o jsonpath='firstRecoverabilityPoint={.status.firstRecoverabilityPoint} lastSuccessfulBackup={.status.lastSuccessfulBackup}{"\n"}'
 CMD
 
 echo '## step 10: a bad DELETE, and the point in time just before it'
@@ -549,6 +573,9 @@ spec:
   instances: 1
   imageName: $PG16
   enableSuperuserAccess: false
+  seccompProfile: {type: RuntimeDefault}
+  podSecurityContext: {runAsNonRoot: true, runAsUser: 26, runAsGroup: 26, fsGroup: 26, seccompProfile: {type: RuntimeDefault}}
+  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: ["ALL"]}, seccompProfile: {type: RuntimeDefault}}
   storage: {size: 1Gi}
   postgresql:
     parameters: {shared_buffers: 64MB, max_connections: "50"}
@@ -651,8 +678,10 @@ spec:
     parameters: {max_client_conn: "200", default_pool_size: "5", query_wait_timeout: "300"}
   template:
     spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 998, runAsGroup: 996, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: pgbouncer
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: ["ALL"]}}
           resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 96Mi}}
 YAML
 run <<'CMD'
@@ -663,7 +692,7 @@ wait_for 'kubectl -n "$NS" get deploy db-pooler-rw' 24 2
 run <<'CMD'
 kubectl -n "$NS" rollout status deploy/db-pooler-rw --timeout=240s
 kubectl -n "$NS" get pooler,svc -o name
-kubectl -n "$NS" get pod -l cnpg.io/poolerName=db-pooler-rw -o jsonpath='{.items[0].spec.securityContext.runAsNonRoot} {.items[0].spec.containers[0].securityContext.readOnlyRootFilesystem} {.items[0].spec.automountServiceAccountToken}{"\n"}'
+kubectl -n "$NS" get pod -l cnpg.io/poolerName=db-pooler-rw -o jsonpath='{.items[0].spec.securityContext.runAsNonRoot} {.items[0].spec.containers[0].securityContext.readOnlyRootFilesystem} {.items[0].spec.automountServiceAccountToken} {.items[0].spec.securityContext.seccompProfile.type} {.items[0].spec.containers[0].securityContext.capabilities.drop[0]}{"\n"}'
 CMD
 client w-pool db-pooler-rw writer.sh pooled
 client s-direct db-rw session.sh sess-direct

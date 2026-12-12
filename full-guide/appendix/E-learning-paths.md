@@ -70,7 +70,7 @@ local cluster.
 | **05 Security** | [05.00](../05-security/00-the-attackers-view.md) · [01](../05-security/01-authn-authz-rbac.md) · [02](../05-security/02-pod-security.md) · [03](../05-security/03-supply-chain.md) · [04](../05-security/04-secrets-and-cluster-hardening.md) · [05.05](../05-security/05-kernel-isolation.md) · [05.06](../05-security/06-control-plane-and-node-hardening.md) · [05.07](../05-security/07-admission-control-and-policy-as-code.md) · [05.08](../05-security/08-audit-detection-and-incident-response.md) · [05.09](../05-security/09-running-security-on-a-platform-team.md) · [05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md) | 6–9 h (01–04) | Attacker view → identity/RBAC → pod hardening (PSA) → supply chain → secrets → runtime isolation → cluster hardening → admission → detection → vulnerability management → capstone |
 | **06 Production Readiness** | [01](../06-production-readiness/01-observability-metrics.md) · [02](../06-production-readiness/02-logging.md) · [03](../06-production-readiness/03-tracing.md) · [04](../06-production-readiness/04-autoscaling.md) · [05](../06-production-readiness/05-reliability-and-disruptions.md) · [06](../06-production-readiness/06-capacity-and-cost.md) | 7–10 h | See it (metrics/logs/traces) → scale it → keep it reliable → afford it |
 | **07 Delivery** | [01](../07-delivery/01-packaging-helm.md) · [02](../07-delivery/02-packaging-kustomize.md) · [03](../07-delivery/03-cicd-pipeline.md) · [04](../07-delivery/04-gitops-argocd.md) · [05](../07-delivery/05-progressive-delivery.md) | 7–10 h | Package (Helm/Kustomize) → CI/CD → GitOps → progressive delivery |
-| **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) · [06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) | 6–9 h | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators |
+| **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) · [06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) · [07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) | 6–9 h | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators |
 | **09 Capstone** | [01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | 2–4 h | Compose every part: GitOps up, observed, autoscaled, hardened, DR-drilled |
 
 **Why this order:** it is the dependency order of the system itself; you cannot
@@ -81,7 +81,8 @@ and [05.05](../05-security/05-kernel-isolation.md) to
 [05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md),
 [02.07](../02-networking/07-service-data-path.md),
 [03.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) and
-[08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md),
+[08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) and
+[08.07](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md),
 which are not timed yet (less if you skip the under-the-hood and
 `In production:` sections; those are the production-relevant parts, so don't
 skip them if you're going to production).
