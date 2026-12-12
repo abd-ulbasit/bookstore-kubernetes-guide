@@ -92,9 +92,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   throttling and pressure stall information. 19.03 the Pod start path, the
   container runtime and node debugging. 19.04 node maintenance, failure and
   replacement. 19.05 control-plane failure drills. 19.06 etcd and
-  control-plane state: keyspace, backup, restore and rebuild. 19.07 and 19.08
-  are planned and stay link-later markers. `19-running-kubernetes-yourself/`
-  is on `.github/security-gates-enforced.txt` (PR 99).
+  control-plane state: keyspace, backup, restore and rebuild. 19.07 follows in
+  the round 3 entry below, and 19.08 is planned and stays a link-later marker.
+  `19-running-kubernetes-yourself/` is on
+  `.github/security-gates-enforced.txt` (PR 99).
 - Three chapters in existing Parts, each written after its lab ran on a
   runner: 02.07 the Service data path: kube-proxy, nftables, conntrack and
   packets (PR 103), 03.06 CSI in practice: snapshots, clones, expansion and
@@ -167,6 +168,78 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     deduplicating receiver (steps 8a to 8i, PR 96).
   - 15.09 a break-glass grant inside Kubernetes that expires (steps 8a to 8k,
     PR 71).
+- Round 3: five chapters, two extensions and what they corrected (PRs 120,
+  121 and 123 to 127), each written after its lab ran. The guide now has 156 chapters in 18
+  Parts that hold chapters, 137 of them in Parts 00 to 15.
+  - 02.08 gRPC, streaming and a retry storm at the gateway (PR 125): a gRPC
+    client pinned to one Pod by a ClusterIP Service and three fixes, server-sent
+    event streams through Envoy Gateway v1.10.1 (the route timeout, idle
+    timeouts and heartbeats, a buffering hop, a deleted backend Pod and a
+    deleted gateway Pod), a retry storm counted at the backend (4.00 times the
+    client load with three retries, 1.21 times with a retry budget), outlier
+    detection, a circuit breaker limit, and ingress2gateway on 02.04's Ingress.
+  - 04.04 configuring the scheduler and testing scale with fake nodes (PR
+    124): a spread profile and a packing profile in one scheduler, reading a
+    placement from the scheduler's log, 3000 fake Pods on 200 KWOK nodes,
+    preemption, GPU capacity on fake nodes, the descheduler as a Job, and
+    Karpenter's KWOK provider with a NodePool, a limit, consolidation and a
+    disruption budget.
+  - 06.08 platform alerting and Prometheus at scale (PR 126): the
+    kubernetes-mixin and etcd mixin rendered without an operator (65
+    Kubernetes alerts, 13 of them able to page), a Watchdog with a dead man's
+    switch, platform SLOs for the control plane with promtool unit tests, a
+    series explosion contained by a relabel drop and `sample_limit`, blackbox
+    probes, and four firing drills: the scheduler stopped, a crash loop, a
+    volume that fills and the dead man's switch.
+  - 08.07 database recovery with CloudNativePG (PR 127): a checksum-verified
+    install of cert-manager, CloudNativePG 1.31.0 and the Barman Cloud plugin
+    0.16.0, a two-instance Cluster archiving WAL to an S3-compatible store,
+    base and scheduled backups, a bad `DELETE` undone by a point-in-time
+    restore into a new Cluster, a switchover and a failover with what a writer
+    saw, a PgBouncer Pooler with a pause around a restart and around a
+    switchover, backup alerts proved with promtool, archiving broken on
+    purpose, and an offline major upgrade from PostgreSQL 16 to 18.
+  - 19.07 upgrades you run: kubeadm, certificates, skew and removed APIs (PR
+    121): a one-minor kubeadm upgrade of a two-node kind cluster from v1.36.4
+    to v1.37.4, which certificates the upgrade renews and which it does not,
+    the version skew policy as an upgrade order, removed-API detection with
+    pluto, kubent and the apiserver metric, and a dated trap table for 1.33 to
+    1.37.
+  - Extensions, each with a transcript step range. 00.04 list and watch on the
+    wire: bookmarks, streaming lists, continue tokens and the three kinds of
+    410 Gone, and the relist an informer does (steps 6b to 6i, PR 120). 06.06
+    load testing: open and closed k6 models, coordinated omission, the knee of
+    a rate sweep, N+1 and zone-loss arithmetic, and a `predict_linear` alert
+    on a filling volume (steps 19p to 19y, PR 123).
+  - Corrections in other chapters. PR 120 changed 00.03 and 00.06, which said
+    a resync recovers a missed event: a resync replays the local cache and
+    sends no request, and a relist repairs a dropped or expired watch. PR 121
+    changed 08.01, which said a kind node has no `kubeadm upgrade`, to say it
+    runs one once its binaries are swapped and to link 19.07, and turned two
+    link-later markers in 19.06 into links. PR 117 had corrected Appendices A,
+    B and C to say an HPA's write to `spec.replicas` is recorded only once the
+    HPA owns the field. PR 119 added section 5a to 10.06, headroom on managed
+    clouds. PRs 123, 125, 126 and 127 add cross-references: 00.03, 01.08 and
+    15.11 point to 06.06's load section (with a note in
+    `docs/security-first-authoring.md` that its steps 19p to 19y keep their
+    manifests in the lab script), 11.04 points to 02.08, and 03.06 and 10.05
+    link 06.08 where they had markers, as do 08.05 and 08.06 for 08.07.
+  - Lab reruns. 19.07 was recorded again after the second review added a `jq`
+    check to the script, 04.04 after its first review, 08.07 after the second
+    review changed the script (every changed number and block was updated), and
+    00.04 after the second review and again after the admission gate refused
+    `name: $NS` in a Namespace heredoc. 02.08 was recorded again after its
+    stream reader was changed from `readline()`, which hid `IncompleteRead`, to
+    reading one byte at a time, and the chapter was rewritten around the new
+    run. 06.08's final recording followed the first review's script change.
+    06.06's load lab was not run again after its second review, which changed
+    the chapter text and the script's file mode only. 19.07 and 04.04 were
+    recorded on a GitHub runner and the others on the lab host.
+  - Gates and exceptions. The gitleaks configuration allows the two line
+    shapes 19.07 prints (the tail of a certificate serial and a container image
+    digest). 06.08 registers the namespace `p06-08-nodes` as `privileged` for
+    the node-exporter DaemonSet's `hostNetwork`, with a matching Trivy ignore,
+    both expiring 2027-11-30.
 - Integration pass for the Part 19 chapters and the extensions. The guide
   contents lists 02.07 and says six Part 19 chapters are written. 00.05,
   01.03, 08.03 and 10.08 point down to Part 19, and Appendices A, D and E
@@ -178,6 +251,23 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   F, 15.12 and the Part 17 outline are 151 chapters, 133 in Parts 00 to 15,
   and 118,235 words in Part 12's ten chapters, counted as 7cfc8abb counted
   them.
+- Integration pass for round 3. The guide contents lists 02.08, 04.04 and
+  06.08 and says seven of Part 19's eight chapters are written. The counts in
+  the README, the about page, Appendix B, Appendix F and 15.12 are 156
+  chapters, 137 of them in Parts 00 to 15. Appendix B has 22 more terms, each
+  beside its neighbours, and its Version skew row gives the table 19.07 builds
+  from the skew policy. Appendix F's tag index has 123 tags that span two or
+  more chapters (119 before) and 317 single-chapter tags. Appendix D lists the
+  14 chapters it lacked and gives Part 19 a table, and Appendix E places 02.07,
+  02.08, 03.06, 04.04, 06.07, 06.08, 08.06, 08.07 and 19.01 to 19.07 in the
+  Platform/SRE/ops track and 02.08, 04.04, 06.07 and 06.08 in the full arc.
+  10.06 no longer says Karpenter runs only on AWS: the core project is
+  multi-cloud, AKS node auto-provisioning runs its Azure provider, and the
+  core repository holds the `kwok` provider that 04.04 runs. 13.10 says the
+  `region` variable belongs to 13.09's dashboard and the cost dashboard has
+  only `tenant`, and the cost dashboard's titles use parentheses where they had
+  an escaped em dash. The Part 19 overview's three bullets are one bullet
+  each again, and 08.01 points to 19.08.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
