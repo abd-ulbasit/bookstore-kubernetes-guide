@@ -534,3 +534,33 @@ exceptions:
     upstream: https://github.com/kubereboot/kured/releases/download/1.23.0/kured-1.23.0-combined.yaml
     chapter: 19-running-kubernetes-yourself/04-node-maintenance-and-failure.md
     expires: 2027-06-30
+
+  - namespace: p08-06-csi
+    level: privileged
+    reason: >-
+      The 08.06 lab runs csi-driver-host-path, a CSI driver whose plugin Pod
+      mounts hostPath volumes (the kubelet's plugin and Pod directories and the
+      driver's data directory) and runs its driver and sidecar containers
+      privileged so that they can share a socket and mount volumes for other
+      Pods. Restricted and baseline both forbid hostPath and privileged
+      containers. The namespace holds only the driver and keeps audit and warn at
+      restricted. The lab runs on its own kind clusters and they are deleted at
+      the end.
+    upstream: https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.19.0/deploy/kubernetes-1.35/hostpath/csi-hostpath-plugin.yaml
+    chapter: 08-day-2-operations/06-restore-drills-and-cluster-migration.md
+    expires: 2027-06-30
+
+  - namespace: p08-06-velero
+    level: baseline
+    reason: >-
+      Velero's CSI snapshot data mover runs as root. Upstream says the data mover
+      pods need to run as root because the built-in mover restores volume data and
+      metadata, and it does not allow a read-only root filesystem on them. The
+      restricted level forbids root, and baseline allows it. The lab runs the node
+      agent without host paths (nodeAgent.disableHostPath), so baseline is enough
+      and the file-system-backup exception in the velero namespace is not needed.
+      The namespace keeps audit and warn at restricted and the Velero server runs
+      as a non-root user with every capability dropped.
+    upstream: https://velero.io/docs/v1.19/csi-snapshot-data-movement/
+    chapter: 08-day-2-operations/06-restore-drills-and-cluster-migration.md
+    expires: 2027-06-30
