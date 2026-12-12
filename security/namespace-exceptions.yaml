@@ -549,3 +549,19 @@ exceptions:
     upstream: https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.19.0/deploy/kubernetes-1.35/hostpath/csi-hostpath-plugin.yaml
     chapter: 03-config-and-storage/06-csi-snapshots-and-storage-failures.md
     expires: 2027-11-30
+
+  - namespace: p12-02-dra-driver
+    level: privileged
+    reason: >-
+      The 12.02 DRA lab installs the Kubernetes example DRA driver, whose
+      kubelet plugin runs one privileged container and mounts three hostPath
+      volumes: the kubelet's plugin registry directory, its plugins directory
+      and /var/run/cdi, where the driver writes CDI specs for the container
+      runtime. Baseline forbids privileged containers and hostPath volumes, so
+      only privileged admits it. The namespace holds only that DaemonSet, audit
+      and warn stay at restricted, and the workloads that ask for a device run
+      in a separate restricted namespace. The lab runs on a kind cluster and
+      deletes the namespace at the end.
+    upstream: https://github.com/kubernetes-sigs/dra-example-driver/blob/v0.5.0/deployments/helm/dra-example-driver/values.yaml
+    chapter: 12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md
+    expires: 2027-06-30
