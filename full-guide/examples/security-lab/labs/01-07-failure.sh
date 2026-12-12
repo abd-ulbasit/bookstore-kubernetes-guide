@@ -33,6 +33,13 @@ esac
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 
+command -v jq >/dev/null 2>&1 || { echo "jq is not installed" >&2; exit 2; }
+command -v docker >/dev/null 2>&1 || { echo "docker is not installed" >&2; exit 2; }
+# The drain takes the first node, so on a cluster with workers it would drain
+# the control plane and evict nothing.
+[ "$(kubectl get nodes --no-headers | wc -l)" -eq 1 ] || { echo "refusing to run: the lab needs a one-node kind cluster" >&2; exit 2; }
+kubectl get namespace "$NS" >/dev/null 2>&1 && { echo "refusing to run: namespace $NS exists; delete the old lab first" >&2; exit 2; }
+
 work=$(mktemp -d) || exit 1
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 export NODE work

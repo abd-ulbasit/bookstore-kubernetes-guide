@@ -191,14 +191,14 @@ Error from server (NotFound): namespaces "p01-07-bookstore" not found
 # Step 4a to 4k, recorded later by running examples/security-lab/labs/01-07-failure.sh
 # from full-guide/ on a GitHub Actions runner, through the generic job of
 # lab-on-runner.yml. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942257279
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48944607784
 # (attempt 1). The tool versions are those of that run: a kind cluster of one
 # node with Kubernetes v1.37.0 (kind v0.33.0, node image pinned by digest in
 # examples/security-lab/kind, containerd 2.3.4) and kubectl v1.37.2. The
 # runner job sets neither the etcd unsafe-no-fsync option nor a registry cache
 # (the lab host uses both). The commit is the harness's temporary commit
-# d08c28bd0454d382ea30b7406af2cd8ad33eb72, which holds the script on top of
-# f95e0f8e06b3c2b544cbf0b81290d46db9583f0a.
+# bbf91c329ed42a0b12a84b9f18f14562a36590a8, which holds the script on top of
+# 96887ed58562ab760201fb48e6b132dfd6df6978.
 # The Jobs use busybox:1.36 pinned by digest. The script exited 0.
 ## step 4a: a namespace, a ServiceAccount, and the Pod template every Job here shares
 $ kubectl create namespace "$NS"
@@ -273,7 +273,7 @@ kubectl get job exit42-failjob -n "$NS" -o jsonpath='{.status.conditions[?(@.typ
 job.batch/exit42-failjob created
 job.batch/exit42-failjob condition met
 {"job":"exit42-failjob","failed":1,"terminating":0,"conditions":["FailureTarget/PodFailurePolicy","Failed/PodFailurePolicy"]}
-Container main for pod p01-07-failure/exit42-failjob-gmhs4 failed with exit code 42 matching FailJob rule at index 0
+Container main for pod p01-07-failure/exit42-failjob-jwpc5 failed with exit code 42 matching FailJob rule at index 0
 
 ## step 4d: a drain does not use up the retry budget under an Ignore rule
 $ mkjob drain-ignore 'sleep 25' 20 drain <<'SPEC' | kubectl apply -n "$NS" -f -
@@ -289,8 +289,8 @@ SPEC
 kubectl wait --for=condition=Ready pod -l lab=drain -n "$NS" --timeout=90s
 job.batch/drain-ignore created
 job.batch/drain-count created
-pod/drain-count-f2kkq condition met
-pod/drain-ignore-mtlsk condition met
+pod/drain-count-ggzlf condition met
+pod/drain-ignore-dmq7h condition met
 
 $ kubectl drain "$NODE" --pod-selector=lab=drain --delete-emptydir-data --timeout=120s >"$work/drain.txt" 2>&1 &
 sleep 4
@@ -300,10 +300,10 @@ cat "$work/drain.txt"
 drain-count Running deleting=true DisruptionTarget/EvictionByEvictionAPI/True
 drain-ignore Running deleting=true DisruptionTarget/EvictionByEvictionAPI/True
 node/bookstore-control-plane cordoned
-evicting pod p01-07-failure/drain-ignore-mtlsk
-evicting pod p01-07-failure/drain-count-f2kkq
-pod/drain-count-f2kkq evicted
-pod/drain-ignore-mtlsk evicted
+evicting pod p01-07-failure/drain-ignore-dmq7h
+evicting pod p01-07-failure/drain-count-ggzlf
+pod/drain-count-ggzlf evicted
+pod/drain-ignore-dmq7h evicted
 node/bookstore-control-plane drained
 
 $ kubectl uncordon "$NODE"
@@ -351,8 +351,8 @@ kubectl get pods -n "$NS" -l lab=max-failed --no-headers -o custom-columns=NAME:
 job.batch/max-failed created
 job.batch/max-failed condition met
 {"job":"max-failed","failed":6,"terminating":0,"failedIndexes":"0,1","conditions":["FailureTarget/MaxFailedIndexesExceeded","Failed/MaxFailedIndexesExceeded"]}
-max-failed-0-7ms5f   Failed
-max-failed-1-fbn79   Failed
+max-failed-0-mhdr2   Failed
+max-failed-1-lqvmn   Failed
 
 ## step 4g: a success policy ends the Job before every index has finished
 $ mkjob early-success 'case $JOB_COMPLETION_INDEX in 0|1) exit 0;; *) sleep 300;; esac' <<'SPEC' | kubectl apply -n "$NS" -f -
@@ -372,8 +372,8 @@ job.batch/early-success condition met
 {"job":"early-success","succeeded":2,"terminating":0,"completedIndexes":"0,1","conditions":["SuccessCriteriaMet/SuccessPolicy","Complete/SuccessPolicy"]}
 {"type":"SuccessCriteriaMet","reason":"SuccessPolicy","message":"Matched rules at index 0"}
 {"type":"Complete","reason":"SuccessPolicy","message":"Matched rules at index 0"}
-early-success-0-mg7q6   Succeeded
-early-success-1-nqmzn   Succeeded
+early-success-0-nvlmv   Succeeded
+early-success-1-sk2tp   Succeeded
 
 ## step 4h: podReplacementPolicy Failed waits for the old Pod to finish terminating
 $ mkjob repl-default 'sleep 300' 20 <<'SPEC' | kubectl apply -n "$NS" -f -
@@ -394,19 +394,20 @@ done
 kubectl delete job repl-default repl-failed -n "$NS" --wait=false
 job.batch/repl-default created
 job.batch/repl-failed created
-pod/repl-default-vtf6f condition met
-pod/repl-failed-5z8qh condition met
-pod "repl-default-vtf6f" deleted from p01-07-failure namespace
-pod "repl-failed-5z8qh" deleted from p01-07-failure namespace
+pod/repl-default-nh26v condition met
+pod/repl-failed-2h9xc condition met
+pod "repl-default-nh26v" deleted from p01-07-failure namespace
+pod "repl-failed-2h9xc" deleted from p01-07-failure namespace
 about 7 s after the delete: Pods that exist (any phase): default=1 Failed-policy=1
 {"job":"repl-default","failed":1,"terminating":1,"conditions":[]}
 {"job":"repl-failed","terminating":1,"conditions":[]}
 about 14 s after the delete: Pods that exist (any phase): default=2 Failed-policy=1
 {"job":"repl-default","active":1,"failed":1,"terminating":1,"conditions":[]}
 {"job":"repl-failed","terminating":1,"conditions":[]}
-about 21 s after the delete: Pods that exist (any phase): default=2 Failed-policy=1
-{"job":"repl-default","active":1,"failed":1,"terminating":1,"conditions":[]}
-{"job":"repl-failed","terminating":1,"conditions":[]}
+No resources found in p01-07-failure namespace.
+about 21 s after the delete: Pods that exist (any phase): default=1 Failed-policy=0
+{"job":"repl-default","active":1,"failed":1,"terminating":0,"conditions":[]}
+{"job":"repl-failed","failed":1,"terminating":0,"conditions":[]}
 No resources found in p01-07-failure namespace.
 about 28 s after the delete: Pods that exist (any phase): default=1 Failed-policy=0
 {"job":"repl-default","active":1,"failed":1,"terminating":0,"conditions":[]}
@@ -445,15 +446,15 @@ The Job "bad-replacement" is invalid: spec.podReplacementPolicy: Unsupported val
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "${ctx#kind-}-control-plane"
 cat /proc/pressure/memory
 NAME                      CPU %     MEM USAGE / LIMIT
-bookstore-control-plane   5.91%     610.4MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=369
-full avg10=0.00 avg60=0.00 avg300=0.00 total=39
+bookstore-control-plane   8.38%     612.8MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=21
+full avg10=0.00 avg60=0.00 avg300=0.00 total=21
 
 ## step 4k: tear down what the lab created
 $ kubectl delete namespace "$NS" --wait=true --timeout=120s
 kubectl get nodes
 namespace "p01-07-failure" deleted
 NAME                      STATUS   ROLES           AGE     VERSION
-bookstore-control-plane   Ready    control-plane   3m18s   v1.37.0
+bookstore-control-plane   Ready    control-plane   3m20s   v1.37.0
 
 ## done

@@ -136,21 +136,22 @@ only a one-node kind cluster such as the one
 [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md) builds. They do
 not need the Bookstore or Postgres. Run the script from `full-guide/` with
 `bash examples/security-lab/labs/01-07-failure.sh`. It needs `kubectl`, `jq`
-and a local Docker engine. It refuses any context that is not a kind cluster
-and any remote engine. It works in its own namespace, `p01-07-failure`, and
-deletes it at the end.
+and a local Docker engine. It refuses any context that is not a kind cluster,
+a cluster of more than one node, any remote engine, and a namespace
+`p01-07-failure` that already exists. It works in that namespace and deletes
+it at the end.
 
 The recorded run is a second recording, appended to this chapter's
 transcript, `examples/security-lab/evidence/01-07.txt`, from the line that
 starts "Step 4a to 4k". It ran on a GitHub Actions runner with 16 GiB of
 memory, on a kind cluster with Kubernetes v1.37.0 and kubectl v1.37.2. The
 run URL is in the transcript header:
-<https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942257279>.
-The script exited 0. The cluster was 3 minutes 18 seconds old when the script
+<https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48944607784>.
+The script exited 0. The cluster was 3 minutes 20 seconds old when the script
 ended, so the script took less than that. The longest waits are the 20 second
 termination grace periods and the retry back-off. The drain in step 4d cordons
 the node while the evicted Pods stop, and the script uncordons it. Step 4j
-measured the node container on the runner at 610.4 MiB, with memory pressure
+measured the node container on the runner at 612.8 MiB, with memory pressure
 (PSI) at 0.00. Those are runner figures, not figures for a small host.
 
 Check that Postgres is up before you apply a Job that needs it:
@@ -752,7 +753,7 @@ kubectl get job exit42-failjob -n "$NS" -o jsonpath='{.status.conditions[?(@.typ
 job.batch/exit42-failjob created
 job.batch/exit42-failjob condition met
 {"job":"exit42-failjob","failed":1,"terminating":0,"conditions":["FailureTarget/PodFailurePolicy","Failed/PodFailurePolicy"]}
-Container main for pod p01-07-failure/exit42-failjob-gmhs4 failed with exit code 42 matching FailJob rule at index 0
+Container main for pod p01-07-failure/exit42-failjob-jwpc5 failed with exit code 42 matching FailJob rule at index 0
 ```
 
 The conditions list shows `FailureTarget` first and `Failed` second. Since
@@ -788,8 +789,8 @@ kubectl wait --for=condition=Ready pod -l lab=drain -n "$NS" --timeout=90s
 ```text
 job.batch/drain-ignore created
 job.batch/drain-count created
-pod/drain-count-f2kkq condition met
-pod/drain-ignore-mtlsk condition met
+pod/drain-count-ggzlf condition met
+pod/drain-ignore-dmq7h condition met
 ```
 
 The drain runs in the background, so the script can look at the Pods while the
@@ -808,10 +809,10 @@ cat "$work/drain.txt"
 drain-count Running deleting=true DisruptionTarget/EvictionByEvictionAPI/True
 drain-ignore Running deleting=true DisruptionTarget/EvictionByEvictionAPI/True
 node/bookstore-control-plane cordoned
-evicting pod p01-07-failure/drain-ignore-mtlsk
-evicting pod p01-07-failure/drain-count-f2kkq
-pod/drain-count-f2kkq evicted
-pod/drain-ignore-mtlsk evicted
+evicting pod p01-07-failure/drain-ignore-dmq7h
+evicting pod p01-07-failure/drain-count-ggzlf
+pod/drain-count-ggzlf evicted
+pod/drain-ignore-dmq7h evicted
 node/bookstore-control-plane drained
 ```
 
@@ -866,6 +867,11 @@ A Pod killed for exceeding its container's memory limit gets no
 failure, and a retry would repeat it. An OOM kill therefore still counts
 against `backoffLimit`, even with the `Ignore` rule. This lab does not run an
 OOM case.
+
+An ignored eviction is not counted, so `backoffLimit` does not bound it. A
+Job whose Pods keep being preempted or evicted can retry without end, and only
+`activeDeadlineSeconds` stops it. Keep `activeDeadlineSeconds` on any Job with
+an `Ignore` rule.
 
 ### 4e. A budget per index, and FailIndex
 
@@ -932,8 +938,8 @@ kubectl get pods -n "$NS" -l lab=max-failed --no-headers -o custom-columns=NAME:
 job.batch/max-failed created
 job.batch/max-failed condition met
 {"job":"max-failed","failed":6,"terminating":0,"failedIndexes":"0,1","conditions":["FailureTarget/MaxFailedIndexesExceeded","Failed/MaxFailedIndexesExceeded"]}
-max-failed-0-7ms5f   Failed
-max-failed-1-fbn79   Failed
+max-failed-0-mhdr2   Failed
+max-failed-1-lqvmn   Failed
 ```
 
 Two failed indexes are more than the limit of one. The Job docs say the
@@ -970,8 +976,8 @@ job.batch/early-success condition met
 {"job":"early-success","succeeded":2,"terminating":0,"completedIndexes":"0,1","conditions":["SuccessCriteriaMet/SuccessPolicy","Complete/SuccessPolicy"]}
 {"type":"SuccessCriteriaMet","reason":"SuccessPolicy","message":"Matched rules at index 0"}
 {"type":"Complete","reason":"SuccessPolicy","message":"Matched rules at index 0"}
-early-success-0-mg7q6   Succeeded
-early-success-1-nqmzn   Succeeded
+early-success-0-nvlmv   Succeeded
+early-success-1-sk2tp   Succeeded
 ```
 
 The Job first gets `SuccessCriteriaMet`, and then `Complete`. Both carry the
@@ -980,10 +986,8 @@ the reason `CompletionsReached`, because every completion succeeded. The
 reason says which rule ended the Job. The Pods for indexes 2 to 4 are no
 longer listed. The Job docs say that a `backoffLimit` or `podFailurePolicy`
 that ends the Job first wins over the success policy. The lab does not run
-that case. JobSet and the Kubeflow PyTorchJob have a `successPolicy` field
-of their own, on their own objects. See
-[12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md)
-and [12.04](../12-kubernetes-for-machine-learning/04-distributed-training.md).
+that case. JobSet has a `successPolicy` of its own, on its own object. See
+[12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md).
 
 ### 4h. podReplacementPolicy: Failed waits for the old Pod
 
@@ -1021,9 +1025,10 @@ about 7 s after the delete: Pods that exist (any phase): default=1 Failed-policy
 about 14 s after the delete: Pods that exist (any phase): default=2 Failed-policy=1
 {"job":"repl-default","active":1,"failed":1,"terminating":1,"conditions":[]}
 {"job":"repl-failed","terminating":1,"conditions":[]}
-about 21 s after the delete: Pods that exist (any phase): default=2 Failed-policy=1
-{"job":"repl-default","active":1,"failed":1,"terminating":1,"conditions":[]}
-{"job":"repl-failed","terminating":1,"conditions":[]}
+No resources found in p01-07-failure namespace.
+about 21 s after the delete: Pods that exist (any phase): default=1 Failed-policy=0
+{"job":"repl-default","active":1,"failed":1,"terminating":0,"conditions":[]}
+{"job":"repl-failed","failed":1,"terminating":0,"conditions":[]}
 No resources found in p01-07-failure namespace.
 about 28 s after the delete: Pods that exist (any phase): default=1 Failed-policy=0
 {"job":"repl-default","active":1,"failed":1,"terminating":0,"conditions":[]}
@@ -1038,16 +1043,17 @@ The default policy counts the terminating Pod as failed at once. At about 14
 seconds the replacement already exists while the old Pod still terminates:
 `active: 1` and `terminating: 1`, two Pods in all, which is above the Job's
 `parallelism` of 1. With `podReplacementPolicy: Failed`, the old Pod stays
-`terminating` with no replacement until it is `Failed`. The message "No
-resources found" comes from `kubectl get pods` for the `Failed` Job at the 28
-second sample, when the old Pod was gone and the replacement did not exist
-yet. The replacement appears between the 28 and 35 second samples.
+`terminating` with no replacement until it is `Failed`. At the 7 and 14 second
+samples the `Failed` Job showed `terminating: 1` and one Pod. The message "No
+resources found" comes from `kubectl get pods` for the `Failed` Job at the 21
+and 28 second samples, when the old Pod was gone and the replacement did not
+exist yet. The replacement appears between the 28 and 35 second samples.
 
 These timings are approximate. The retry back-off also holds the first
 replacement in both Jobs, and the first retry waits 10 seconds (see step 4b).
-So the gap between the two Jobs is not the policy alone. A Job with a
-`podFailurePolicy` behaves like the `Failed` Job here, and only `Failed` is
-accepted for it, as step 4i shows.
+So the gap between the two Jobs is not the policy alone. Neither Job had a
+`podFailurePolicy`. The API makes `Failed` the policy of a Job that has one,
+and accepts no other value, as step 4i shows.
 
 ### 4i. What the API refuses
 
@@ -1088,11 +1094,6 @@ Each refusal names the rule that was broken. A `podFailurePolicy` needs
 `restartPolicy: Never`. A `successPolicy` needs an Indexed Job. A
 `podFailurePolicy` accepts only `podReplacementPolicy: Failed`.
 
-When a Job ends, read the conditions in this order. `FailureTarget` means the
-Job is failing and its Pods are being stopped. `SuccessCriteriaMet` means its
-success rule is met and its Pods are being stopped. The terminal `Failed` or
-`Complete` comes last, once every Pod has ended.
-
 The script ends with step 4j, the footprint figures in the Lab header above,
 and step 4k, which deletes the namespace.
 
@@ -1115,8 +1116,8 @@ from a run.
   Job fails with the reason `DeadlineExceeded`. See
   [Job termination and cleanup](https://kubernetes.io/docs/concepts/workloads/controllers/job/#job-termination-and-cleanup).
 - **Rules and actions that no step ran.** The `Count` action, the order of
-  several rules, the terminal conditions arriving only after every Pod has
-  ended, and a terminating policy winning over a success policy come from the
+  several rules, and a terminating policy winning over a success policy come
+  from the
   [Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
   The lab ran `FailJob`, `Ignore` and `FailIndex` once each.
 - **The `emptyDir` check in `kubectl drain`.** The
@@ -1125,11 +1126,9 @@ from a run.
   the flag stopped at that error. That run is not in the transcript.
 - **The OOM kill case** in step 4d comes from the Pod disruption docs linked
   there.
-- **Stable versions.** `podFailurePolicy` is stable in v1.31,
-  `backoffLimitPerIndex` and `successPolicy` in v1.33, and
-  `podReplacementPolicy` in v1.34. The versions come from the Kubernetes
-  feature-gate pages. The v1.34 release post was not fetched, and the lab
-  ran on v1.37, so it shows only that the fields work there.
+- **Stable versions.** See the fields table. The v1.34 release post was not
+  fetched, and the lab ran on v1.37, so it shows only that the fields work
+  there.
 
 ## Job and CronJob fields that matter
 
@@ -1231,7 +1230,8 @@ Checklist:
 - [ ] The full baseline on the Pod and on the container
 - [ ] `backoffLimit` and `activeDeadlineSeconds` bound retries and runtime
 - [ ] A `podFailurePolicy` with `Ignore` on `DisruptionTarget` for Jobs on
-  spot or drained nodes, and `FailJob` for exit codes that retrying cannot fix
+  spot or drained nodes, and `FailJob` for exit codes that retrying cannot fix.
+  An ignored failure is not counted, so keep `activeDeadlineSeconds`
 - [ ] `ttlSecondsAfterFinished` on Jobs, and history limits on CronJobs
 - [ ] `concurrencyPolicy`, `startingDeadlineSeconds` and `timeZone` on CronJobs
 - [ ] Steps are idempotent, and migrations run as a Job before the rollout
@@ -1311,7 +1311,7 @@ Checklist:
 9. **Why does a Job with a `podFailurePolicy` accept only `podReplacementPolicy: Failed`? What does the Job do while the old Pod sits in its grace period?**
    <details><summary>Show answer</summary>
 
-   The Job docs say that with a pod failure policy the controller counts a Pod only once it is terminal, so that a rule can read the Pod's final result, and that no other value is permitted. The API refused `TerminatingOrFailed` in step 4i with `supported values: "Failed"`. While the old Pod sits in its grace period, the Job reports it under `terminating` and creates no replacement. The `repl-failed` Job in step 4h showed `terminating: 1` and no `active` Pod at the 7, 14 and 21 second samples, and it never had more than one Pod.
+   The API defaults `podReplacementPolicy` to `Failed` for such a Job and accepts no other value. It refused `TerminatingOrFailed` in step 4i with `supported values: "Failed"`. With `Failed`, the Job creates a replacement only once the old Pod has failed. While the old Pod sits in its grace period, the Job reports it under `terminating` and creates no replacement. The `repl-failed` Job in step 4h set `podReplacementPolicy: Failed` explicitly and had no `podFailurePolicy`, so its timings show the `Failed` policy, not a `podFailurePolicy` Job. It showed `terminating: 1` and no `active` Pod at the 7 and 14 second samples, and it never had more than one Pod.
 
    </details>
 
