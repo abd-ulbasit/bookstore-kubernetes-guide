@@ -144,15 +144,19 @@ in your cluster they are `bookstore` and `traefik`.
 
 Steps 6a to 6h, after step 6, are a separate series about cluster-scoped
 policy. [`02-06-admin.sh`](../examples/security-lab/labs/02-06-admin.sh) runs
-them on tier A, a kind cluster that you own, and they need an alpha CRD. The
-Bookstore steps 0 to 6 do not need it. The
-[transcript](../examples/security-lab/evidence/02-06.txt) holds a second
-recording at its end. It was made later, on a lab host with a local harness
-that mirrors the `lab-on-runner.yml` workflow, not on a runner. It used kind
-v0.33.0, Kubernetes v1.37.0 and kubectl v1.37.2. Three earlier attempts on
-that host failed while kind started, because the API server or the controller
-manager did not come up while the host was busy with other labs. The fourth
-attempt exited 0.
+them on tier A, a kind cluster that you own, and they need an out-of-tree
+CRD, at the alpha version `v1alpha2`. The Bookstore steps 0 to 6 do not need
+it. The [transcript](../examples/security-lab/evidence/02-06.txt) holds a
+second recording at its end. It was made later, on a lab host with a local
+harness that mirrors the `lab-on-runner.yml` workflow, not on a runner. It
+used kind v0.33.0, Kubernetes v1.37.0 and kubectl v1.37.2.
+
+The recording is the seventh run. The first three runs failed while kind
+started, because the API server or the controller manager did not come up
+while the host was busy with other labs. The fourth and fifth exited 0 but ran
+earlier versions of the script. The sixth came after the script added the
+Accept control in step 6e, and the seventh after a last change that sends
+every command through `kubectl`. The seventh run exited 0.
 
 ### 0. Check that the cluster's CNI enforces policy
 
@@ -722,8 +726,8 @@ kubectl get clusternetworkpolicy
 <!-- gate: output -->
 ```text
 NAME                    DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
-kindnet                 1         1         1       1            1           kubernetes.io/os=linux   41s
-kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   4s
+kindnet                 1         1         1       1            1           kubernetes.io/os=linux   40s
+kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   3s
 No resources found
 ```
 
@@ -740,6 +744,10 @@ namespace enforces `restricted`, and each Pod carries the baseline. `web` and
 `legacy` are two busybox web servers in `p02-06-web`. Later steps select `web`
 and leave `legacy` unselected. One `client` Pod runs in each of the other two
 namespaces.
+
+These namespaces depart from the guide's baseline on one point. They have no
+default-deny NetworkPolicy, on purpose: step 6d needs a Pod that no
+NetworkPolicy selects, so that the Baseline tier shows.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -1074,10 +1082,10 @@ Deleting the CNP restores the flow. The NetworkPolicy was never changed.
 
 #### 6c. An Admin Pass hands the decision to the namespace owner
 
-This step adds two Admin rules. The Pass at priority 10 matches the client
-namespace. The Deny at priority 20 matches every lab namespace. Each rule has
-its own priority, because two rules with the same priority have no defined
-order.
+This step adds two Admin policies. The Pass at priority 10 matches the client
+namespace. The Deny at priority 20 matches every lab namespace. Each policy has
+its own priority, because two policies in the same tier with the same priority,
+where both could match, have no defined order.
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -1566,9 +1574,10 @@ admin cannot use it to drop a flow in every namespace. ClusterNetworkPolicy
 (CNP) adds a cluster-scoped layer: an Admin tier that runs before
 NetworkPolicy, and a Baseline tier that runs after it. Steps 6a to 6h run it.
 
-The API is alpha and out of tree. The CRDs come from the
-kubernetes-sigs/network-policy-api project, and the cluster admin installs
-them. Alpha resources can be removed or changed in incompatible ways
+The lab pins `v1alpha2`, which is alpha. Upstream's newest version,
+`v1beta1` (v0.3.0), is beta. Either way the API is out of tree: the CRDs come
+from the kubernetes-sigs/network-policy-api project, and the cluster admin
+installs them. Alpha resources can be removed or changed in incompatible ways
 ([upstream versioning rules](https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/v0.2.1/site-src/versioning.md)).
 The state on 2026-12-12, from the project's
 [releases](https://github.com/kubernetes-sigs/network-policy-api/releases):
@@ -1577,7 +1586,7 @@ The state on 2026-12-12, from the project's
 |---|---|---|
 | `AdminNetworkPolicy` and `BaselineAdminNetworkPolicy`, `v1alpha1` | no longer actively developed (upstream) | v0.1.0, 2023-05-23 |
 | `ClusterNetworkPolicy`, `v1alpha2` | one resource; the `tier` field (Admin or Baseline) replaces the two kinds | v0.2.0, 2026-04-21 |
-| `ClusterNetworkPolicy`, `v1beta1` | storage version; `v1alpha2` is still served | v0.3.0, 2026-11-06 |
+| `ClusterNetworkPolicy`, `v1beta1` | beta; the storage version, and `v1alpha2` is still served | v0.3.0, 2026-11-06 |
 | Lab pin: `v1alpha2`, bundle v0.2.1, experimental channel | a patch release of `v1alpha2` | v0.2.1, 2026-10-30 |
 | Lab pin: kube-network-policies v1.1.3, flavor `npa-v1alpha2` | its `go.mod` builds against v0.2.1 | v1.1.3, 2026-11-02 |
 
@@ -1600,7 +1609,7 @@ A packet is checked in this order (upstream API overview):
 |---|---|---|---|---|---|---|
 | 1 | CNP, tier Admin (lowest `priority` first) | cluster admin | drops; nothing after it runs | Accept: allows; nothing after it runs | skips the rest of the Admin tier | no |
 | 2 | NetworkPolicy | namespace owner | no deny action; unmatched traffic to a selected Pod is dropped | an allow rule matches | not applicable | not applicable: it is the owner's layer |
-| 3 | CNP, tier Baseline | cluster admin | drops, if no NetworkPolicy allowed the flow | Accept: allows; nothing after it runs | skips the rest of the Baseline tier | yes, with a NetworkPolicy allow |
+| 3 | CNP, tier Baseline | cluster admin | drops, if no NetworkPolicy selects the Pod (a selecting NetworkPolicy decides first) | Accept: allows; nothing after it runs | skips the rest of the Baseline tier | yes, with a NetworkPolicy allow |
 | 4 | cluster default | not applicable | not applicable | allow | not applicable | not applicable |
 
 The actions work like this:
@@ -1612,9 +1621,10 @@ The actions work like this:
 - **Pass** skips the rest of the current tier. It does not allow anything.
   At the Admin tier, the NetworkPolicy decides next.
 
-Inside a tier, each rule has a priority from 0 to 1000. A lower value wins.
-Two rules with the same priority have no defined order, so give each rule its
-own value.
+Inside a tier, each policy has a priority from 0 to 1000, set in
+`spec.priority`. A lower value wins. Two policies in the same tier with the
+same priority, where both could match a flow, have no defined order, so give
+each policy its own value.
 
 A CNP has no implicit isolation. A CNP that selects a Pod does not make that
 Pod default-deny, unlike a NetworkPolicy. Traffic from a Pod to its own IP is
@@ -1650,10 +1660,12 @@ relies on instead.
   Calico Open Source 3.33 has no `domains` field in its NetworkPolicy resource
   (checked 2026-12-12). No egress or domain rule ran in the lab.
 - **An Admin Accept on a cluster where one agent enforces every tier.** The
-  implementations page lists Calico (standard support in v3.32) and Kube-OVN
-  (experimental) for ClusterNetworkPolicy
-  ([implementations](https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/v0.2.1/site-src/implementations.md)).
-  The lab ran neither, so step 6e could not show an Accept lifting a
+  main-branch implementations page (updated 3 December 2026, read on
+  2026-12-12) lists Calico (standard support in v3.32), Kube-OVN
+  (experimental) and Cilium (supported starting with Cilium v1.20) for
+  ClusterNetworkPolicy
+  ([implementations](https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/main/site-src/implementations.md)).
+  The lab ran none of them, so step 6e could not show an Accept lifting a
   NetworkPolicy drop.
 - **`v1beta1` and the `v1alpha1` kinds.** The lab ran `v1alpha2` only. It
   did not run `AdminNetworkPolicy`, `BaselineAdminNetworkPolicy` or
@@ -1713,7 +1725,8 @@ Checklist:
 - [ ] External egress via a tight `ipBlock` with an `except` for the metadata
       address, never blanket `0.0.0.0/0`
 
-Cluster-scoped policy (alpha, out of tree; needs the CRD and an agent):
+Cluster-scoped policy (the lab's `v1alpha2` is alpha, upstream's `v1beta1` is
+beta; out of tree, needs the CRD and an agent):
 
 ```sh
 kubectl get clusternetworkpolicy                 # TIER and PRIORITY columns

@@ -780,13 +780,17 @@ pod "probe" deleted from p02-finish-np namespace
 # Step 6a to 6h, recorded later by running examples/security-lab/labs/02-06-admin.sh
 # on the lab host (a 4-core laptop), not on a GitHub Actions runner, with a
 # local harness that mirrors lab-on-runner.yml. Commit
-# 9f184d4684eeae0ce8360981d0d8a21d29fbbc7d. Tier A: a kind cluster of one
+# 4876cc0aeac8eff502a197a678d2eaf6a5516d51. Tier A: a kind cluster of one
 # node, kind v0.33.0, Kubernetes v1.37.0 (node image pinned by digest in
 # examples/security-lab/kind), etcd with --unsafe-no-fsync because the host
 # disk is slow, kubectl v1.37.2, Helm v3.22.1, node runtime containerd 2.3.4.
 # The script installs the ClusterNetworkPolicy CRD (network-policy-api v0.2.1,
 # policy.networking.k8s.io/v1alpha2) and kube-network-policies v1.1.3 (the
 # npa-v1alpha2 flavour) itself, and removes both at the end. It exited 0.
+# This is the seventh run. Runs 1 to 3 failed while kind started. Runs 4 and 5
+# exited 0 but ran earlier versions of the script. Run 6 added the Accept
+# control of step 6e. This run followed one more script change, which sends
+# every command through kubectl and drops the KUBECTL override.
 ## step 6a: install the CRD and the agent, both pinned and checked
 $ curl -fsSL -o "$work/cnp-crd.yaml" https://raw.githubusercontent.com/kubernetes-sigs/network-policy-api/2383f0113b952c1573e8f168a5caa073d26c83fc/config/crd/experimental/policy.networking.k8s.io_clusternetworkpolicies.yaml
 echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -)
@@ -818,8 +822,8 @@ daemon set "kube-network-policies" successfully rolled out
 $ kubectl -n kube-system get daemonset kindnet kube-network-policies
 kubectl get clusternetworkpolicy
 NAME                    DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
-kindnet                 1         1         1       1            1           kubernetes.io/os=linux   41s
-kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   4s
+kindnet                 1         1         1       1            1           kubernetes.io/os=linux   40s
+kube-network-policies   1         1         1       1            1           kubernetes.io/os=linux   3s
 No resources found
 
 ## step 6b: an Admin Deny that a NetworkPolicy allow cannot lift
