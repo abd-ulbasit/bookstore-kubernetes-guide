@@ -3082,11 +3082,13 @@ states both, with the date of each.
   removed in v1.43.
 
 The post is the newer statement, and it comes from the people who plan the
-removal. This chapter follows it, and treats the docs page as not yet updated
-on 2026-12-12. Earlier text in the guide, in 02.02 and 00.05, followed the
-page. Those chapters now give the same reconciled sentence and link here.
-Check the [virtual IPs page][virtual-ips-ipvs] again before you plan a date,
-because the page may change.
+removal. The docs page and the KEP agree with each other, and
+[02.02](02-services.md) and [00.05](../00-foundations/05-node-components.md)
+follow them: default off from v1.40, removed in v1.43. This chapter gives both
+dates and plans around the earlier one, because both sources agree that ipvs
+stops being usable by default in v1.40. The page was not updated for the
+post's date on 2026-12-12. Check the [virtual IPs page][virtual-ips-ipvs]
+again before you plan a date, because the page may change.
 
 ### Migrating off ipvs
 
