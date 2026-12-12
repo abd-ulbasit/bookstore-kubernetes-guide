@@ -1,0 +1,439 @@
+# Runner recording for 04-scheduling/04-scheduler-configuration-and-scale-testing.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48950758389 (attempt 1)
+# Commit: 75fd9bf95ce8041684994e5e63bd6c7f3284aaad
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/04-04.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+## part A: the scheduler configuration, fake nodes and the descheduler
+## step 2: a kind cluster of its own whose kube-scheduler reads a two-profile configuration
+$ cat scheduler-config.yaml
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+clientConnection:
+  kubeconfig: /etc/kubernetes/scheduler.conf
+leaderElection:
+  leaderElect: true
+profiles:
+  - schedulerName: default-scheduler
+  - schedulerName: binpack-scheduler
+    pluginConfig:
+      - name: NodeResourcesFit
+        args:
+          scoringStrategy:
+            type: MostAllocated
+            resources:
+              - {name: cpu, weight: 1}
+              - {name: memory, weight: 1}
+              - {name: nvidia.com/gpu, weight: 3}
+
+Creating cluster "p04-04-sched" ...
+Set kubectl context to "kind-p04-04-sched"
+kubectl context: kind-p04-04-sched
+the cluster was ready after 33 seconds
+
+$ kubectl get nodes
+NAME                         STATUS   ROLES           AGE   VERSION
+p04-04-sched-control-plane   Ready    control-plane   16s   v1.37.0
+
+$ kubectl -n kube-system get pod -l component=kube-scheduler -o jsonpath='{.items[0].spec.containers[0].command}{"\n"}' | tr ',' '\n' | grep -E 'config|--v='
+"--authentication-kubeconfig=/etc/kubernetes/scheduler.conf"
+"--authorization-kubeconfig=/etc/kubernetes/scheduler.conf"
+"--kubeconfig=/etc/kubernetes/scheduler.conf"
+"--config=/etc/kubernetes/scheduler-config.yaml"
+"--v=2"]
+
+## step 3: KWOK v0.8.0 in its own restricted namespace, from the pinned block
+kwok.yaml v0.8.0: sha256 a4c16e6431e382dc... matches the pin only
+stage-fast.yaml v0.8.0: sha256 2f28d95564ec4305... matches the pin only
+namespace/p04-04-kwok created
+deployment.apps/kwok-controller created
+Waiting for deployment "kwok-controller" rollout to finish: 0 of 1 updated replicas are available...
+deployment "kwok-controller" successfully rolled out
+
+$ kubectl -n p04-04-kwok get deploy,pod -o wide | cut -c1-110
+NAME                              READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS        IMAGES             
+deployment.apps/kwok-controller   1/1     1            1           20s   kwok-controller   registry.k8s.io/kwo
+
+NAME                                   READY   STATUS    RESTARTS   AGE   IP           NODE                   
+pod/kwok-controller-5b97cbbb87-t9q65   1/1     Running   0          20s   10.244.0.5   p04-04-sched-control-pl
+
+$ kubectl -n p04-04-kwok get pod -o jsonpath='{.items[0].spec.containers[0].securityContext}{"\n"}'
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}
+
+$ kubectl get stages.kwok.x-k8s.io
+NAME                        AGE
+node-heartbeat-with-lease   18s
+node-initialize             18s
+pod-complete                18s
+pod-delete                  18s
+pod-ready                   18s
+
+## step 4: the same 12 Pods through each profile, counted per fake node
+$ kubectl get nodes -l group=pack
+NAME       STATUS   ROLES    AGE   VERSION
+kwok-a-1   Ready    <none>   1s    fake-v1.37.0
+kwok-a-2   Ready    <none>   1s    fake-v1.37.0
+kwok-a-3   Ready    <none>   1s    fake-v1.37.0
+kwok-a-4   Ready    <none>   1s    fake-v1.37.0
+kwok-a-5   Ready    <none>   1s    fake-v1.37.0
+kwok-a-6   Ready    <none>   1s    fake-v1.37.0
+
+## step 4a: schedulerName default-scheduler spreads them (LeastAllocated plus the default spread)
+$ kubectl -n p04-04-pack get pods   # profile default-scheduler: Pods per node
+2 kwok-a-1
+2 kwok-a-2
+2 kwok-a-3
+2 kwok-a-4
+2 kwok-a-5
+2 kwok-a-6
+
+check: the default profile spreads 12 Pods 2 to a node: ok
+## step 4b: binpack-scheduler with only MostAllocated set: the other score plugins still pull
+$ kubectl -n p04-04-pack get pods   # profile binpack-scheduler: Pods per node
+2 kwok-a-1
+2 kwok-a-2
+2 kwok-a-3
+2 kwok-a-4
+2 kwok-a-5
+2 kwok-a-6
+
+## step 4c: the second profile with PodTopologySpread and NodeResourcesBalancedAllocation off in score
+$ kubectl -n p04-04-pack get pods   # profile binpack-scheduler: Pods per node
+7 kwok-a-1
+5 kwok-a-2
+
+check: the packing profile fills one node first (the most any node holds is 7: 3.5 CPU, with kindnet's 100m, of 4): ok
+## step 5: explaining a placement from the scheduler log at -v=10, on the state above
+$ by_node p04-04-pack
+7 kwok-a-1
+6 kwok-a-2
+1 kwok-a-3
+
+$ kubectl -n p04-04-pack get pods probe-default probe-binpack -o custom-columns=POD:.metadata.name,SCHEDULER:.spec.schedulerName,NODE:.spec.nodeName
+POD             SCHEDULER           NODE
+probe-default   default-scheduler   kwok-a-3
+probe-binpack   binpack-scheduler   kwok-a-2
+
+$ kubectl -n kube-system logs kube-scheduler-p04-04-sched-control-plane | grep 'probe-default'   # final scores, then NodeResourcesFit
+Calculated node's final score kwok-a-2 score=429
+Calculated node's final score kwok-a-3 score=461
+Calculated node's final score kwok-a-4 score=461
+Calculated node's final score kwok-a-5 score=461
+Calculated node's final score kwok-a-6 score=461
+Plugin scored node plugin="NodeResourcesFit" kwok-a-2 score=57
+Plugin scored node plugin="NodeResourcesFit" kwok-a-3 score=89
+Plugin scored node plugin="NodeResourcesFit" kwok-a-4 score=89
+Plugin scored node plugin="NodeResourcesFit" kwok-a-5 score=89
+Plugin scored node plugin="NodeResourcesFit" kwok-a-6 score=89
+
+$ kubectl -n kube-system logs kube-scheduler-p04-04-sched-control-plane | grep 'probe-binpack'   # final scores, then NodeResourcesFit
+Calculated node's final score kwok-a-2 score=342
+Calculated node's final score kwok-a-3 score=316
+Calculated node's final score kwok-a-4 score=310
+Calculated node's final score kwok-a-5 score=310
+Calculated node's final score kwok-a-6 score=310
+Plugin scored node plugin="NodeResourcesFit" kwok-a-2 score=42
+Plugin scored node plugin="NodeResourcesFit" kwok-a-3 score=16
+Plugin scored node plugin="NodeResourcesFit" kwok-a-4 score=10
+Plugin scored node plugin="NodeResourcesFit" kwok-a-5 score=10
+Plugin scored node plugin="NodeResourcesFit" kwok-a-6 score=10
+
+## step 6 (deliberate): a Pod that fits no node, the event text, and a QueueingHint requeue
+$ kubectl -n p04-04-pack get pod too-big
+NAME      READY   STATUS    RESTARTS   AGE
+too-big   0/1     Pending   0          0s
+
+$ kubectl -n p04-04-pack get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
+0/7 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 6 Insufficient cpu. preemption: 0/7 nodes are available: 7 Preemption is not helpful for scheduling.
+
+$ smetrics | grep -E '^scheduler_(pending_pods|unschedulable_pods)\{'
+scheduler_pending_pods{queue="active"} 0
+scheduler_pending_pods{queue="backoff"} 0
+scheduler_pending_pods{queue="gated"} 0
+scheduler_pending_pods{queue="incomplete"} 0
+scheduler_pending_pods{queue="pending"} 0
+scheduler_pending_pods{queue="unschedulable"} 1
+scheduler_unschedulable_pods{plugin="NodeAffinity",profile="default-scheduler"} 1
+scheduler_unschedulable_pods{plugin="NodeResourcesFit",profile="default-scheduler"} 1
+
+A new 8 CPU fake node arrives; the NodeResourcesFit hint for the Node add event requeues the Pod at once.
+the Pod was Running 2 second(s) after the node was applied
+
+$ kubectl -n p04-04-pack get pod too-big -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+POD       NODE         PHASE
+too-big   kwok-big-1   Running
+
+$ smetrics | grep -E '^scheduler_queueing_hint_execution_duration_seconds_count\{.*NodeResourcesFit' | head -3
+
+## step 7: preemption on a 3 CPU fake node (a 2 CPU Pod fills it), and the metrics it leaves
+$ kubectl -n p04-04-pack get pods low high
+NAME   READY   STATUS    RESTARTS   AGE
+high   1/1     Running   0          1s
+Error from server (NotFound): pods "low" not found
+
+$ kubectl -n p04-04-pack get events --sort-by=.lastTimestamp -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message | grep -E 'Preempt|low|high' | cut -c1-200
+Scheduled           high                           Successfully assigned p04-04-pack/high to kwok-pre-1
+Scheduled           low                            Successfully assigned p04-04-pack/low to kwok-pre-1
+Preempted           low                            Preempted by pod 80f828e9-15c3-4267-b20c-69d9d26096c8 on node kwok-pre-1
+FailedScheduling    too-big                        0/7 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 6 Insufficient cpu. preemption: 0/7 nodes are available: 7 Preemption i
+FailedScheduling    too-big                        0/8 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s), 6 Insufficient cpu. preemption: 0/8
+FailedScheduling    high                           0/9 nodes are available: 1 Insufficient cpu, 8 node(s) didn't match Pod's node affinity/selector. preemption: found a potential placement for pod on 
+
+$ smetrics | grep -E '^scheduler_(preemption_attempts_total|preemption_victims_(sum|count)|preemption_goroutines_execution_total)'
+scheduler_preemption_attempts_total 3
+scheduler_preemption_goroutines_execution_total{result="success"} 1
+scheduler_preemption_victims_sum 1
+scheduler_preemption_victims_count 1
+
+## step 8: GPU capacity on fake nodes: four nodes of 8 GPUs, ten Pods of 2 GPUs, then a Pod that wants a whole node
+$ kubectl get nodes -l group=gpu -o custom-columns=NAME:.metadata.name,GPU:.status.allocatable.nvidia\\.com/gpu,CPU:.status.allocatable.cpu
+NAME       GPU   CPU
+kwok-g-1   8     16
+kwok-g-2   8     16
+kwok-g-3   8     16
+kwok-g-4   8     16
+
+$ kubectl -n p04-04-pack get pods -l app=gpu-default   # default-scheduler: Pods of 2 GPUs per node
+2 kwok-g-1
+3 kwok-g-2
+3 kwok-g-3
+2 kwok-g-4
+
+$ kubectl -n p04-04-pack get pod big   # 8 GPUs, default-scheduler
+big   0/1   Pending   0     10s
+0/13 nodes are available: 4 Insufficient nvidia.com/gpu, 9 node(s) didn't match Pod's node affinity/selector. preemption: 0/13 nodes are available: 4 No preemption victims found for incoming pod, 9 Pr
+
+check: spread over the GPU nodes, the 8-GPU Pod stays Pending: ok
+$ kubectl -n p04-04-pack get pods -l app=gpu-pack   # binpack-scheduler: Pods of 2 GPUs per node
+4 kwok-g-2
+2 kwok-g-3
+4 kwok-g-4
+
+$ kubectl -n p04-04-pack get pod big   # 8 GPUs, binpack-scheduler
+big   1/1   Running   0     10s
+0/13 nodes are available: 4 Insufficient nvidia.com/gpu, 9 node(s) didn't match Pod's node affinity/selector. preemption: 0/13 nodes are available: 4 No preemption victims found for incoming pod, 9 Pr
+
+check: packed, a node is free and the 8-GPU Pod runs: ok
+## step 8: 3000 Pods on 200 fake nodes, with the scheduler's default client rate limit, then with a higher one
+200 fake nodes were applied and Ready after 6 seconds
+
+$ sched_summary
+scheduler_pending_pods{queue="active"} 0
+scheduler_pending_pods{queue="backoff"} 0
+scheduler_pending_pods{queue="gated"} 0
+scheduler_pending_pods{queue="incomplete"} 0
+scheduler_pending_pods{queue="pending"} 0
+scheduler_pending_pods{queue="unschedulable"} 0
+scheduler_schedule_attempts_total{profile="default-scheduler",result="scheduled"} 413
+scheduler_schedule_attempts_total{profile="default-scheduler",result="unschedulable"} 4
+scheduler_scheduling_attempt_duration_seconds_sum{profile="default-scheduler",result="scheduled"} 37.146843997
+scheduler_scheduling_attempt_duration_seconds_count{profile="default-scheduler",result="scheduled"} 413
+
+$ scale_to "$PODS"
+3000 Pods Running after 61 seconds
+
+
+$ sched_summary
+scheduler_pending_pods{queue="active"} 0
+scheduler_pending_pods{queue="backoff"} 0
+scheduler_pending_pods{queue="gated"} 0
+scheduler_pending_pods{queue="incomplete"} 0
+scheduler_pending_pods{queue="pending"} 0
+scheduler_pending_pods{queue="unschedulable"} 0
+scheduler_schedule_attempts_total{profile="default-scheduler",result="scheduled"} 3425
+scheduler_schedule_attempts_total{profile="default-scheduler",result="unschedulable"} 4
+scheduler_scheduling_attempt_duration_seconds_sum{profile="default-scheduler",result="scheduled"} 50279.05477932203
+scheduler_scheduling_attempt_duration_seconds_count{profile="default-scheduler",result="scheduled"} 3425
+
+$ mean_attempt
+mean scheduling attempt: 14.68 s over 3425 Pods
+
+$ by_node p04-04-scale | awk '{n++; s+=$1; if(!min||$1<min)min=$1; if($1>max)max=$1} END{print n " nodes hold Pods; per node: min " min ", max " max ", mean " s/n}'
+200 nodes hold Pods; per node: min 14, max 16, mean 15
+
+check: all 3000 fake Pods are Running: ok
+The scheduler's client-go limit (clientConnection qps 50, burst 100 by default) caps its bind calls. Raise it, restart, and run it again.
+0 Pods Running after 30 seconds
+
+$ docker exec "$CP" grep -A2 clientConnection /etc/kubernetes/scheduler-config.yaml
+clientConnection:
+  kubeconfig: /etc/kubernetes/scheduler.conf
+  qps: 300
+
+$ scale_to "$PODS"
+3000 Pods Running after 30 seconds
+
+
+$ mean_attempt
+mean scheduling attempt: 0.02 s over 3000 Pods
+
+the control plane while it holds 3000 fake Pods on 200 fake nodes
+$ kubectl get --raw /metrics | grep -E '^(apiserver_storage_objects|etcd_db_total_size_in_bytes)' | grep -E 'pods|nodes|etcd_db'
+
+$ docker exec "$CP" sh -c 'for d in /proc/[0-9]*; do c=$(cat $d/comm 2>/dev/null); case $c in kube-apiserver|etcd|kube-scheduler|kube-controller|kubelet) echo "$c $(grep VmRSS $d/status | tr -s " " | cut -d" " -f2) kB";; esac; done'
+kube-scheduler 123876 kB
+kube-apiserver 1010544 kB
+kube-controller 186164 kB
+etcd 208992 kB
+kubelet 94676 kB
+
+$ footprint "$CP"
+p04-04-sched-control-plane: 1.489GiB / 15.61GiB
+PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+
+## step 9: duplicates the scheduler never revisits, and the descheduler Job
+$ kubectl -n p04-04-dup get pods   # 20 seconds after the other three nodes opened: Pods per node
+8 kwok-d-1
+
+## step 9a: the descheduler with its default evictor: the baseline's emptyDir /tmp counts as local storage
+$ dlog default 5
+reflector.go:434] "Stopping reflector" type="*v1.Pod" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+reflector.go:434] "Stopping reflector" type="*v1.Node" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+reflector.go:434] "Stopping reflector" type="*v1.PersistentVolumeClaim" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+tlsconfig.go:258] "Shutting down DynamicServingCertificateController"
+secure_serving.go:262] Stopped listening on [::]:10258
+
+$ by_node p04-04-dup
+8 kwok-d-1
+
+## step 9b: the same policy with PodsWithLocalStorage switched off for the evictor (RemoveDuplicates stays on p04-04-dup only)
+$ dlog evict-emptydir 8
+profile.go:417] "Total number of evictions/requests" extension point="Balance" evictedPods=6 evictionRequests=0
+descheduler.go:252] "Number of evictions/requests" totalEvicted=6 evictionRequests=0
+event_broadcaster.go:279] "Unable to write event (may retry after sleeping)" err="Post \"https://10.96.0.1:443/apis/events.k8s.io/v1/namespaces/p04-04-dup/events\": context canceled"
+reflector.go:434] "Stopping reflector" type="*v1.Pod" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+reflector.go:434] "Stopping reflector" type="*v1.PersistentVolumeClaim" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+reflector.go:434] "Stopping reflector" type="*v1.Node" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+tlsconfig.go:258] "Shutting down DynamicServingCertificateController"
+secure_serving.go:262] Stopped listening on [::]:10258
+
+$ by_node p04-04-dup
+2 kwok-d-1
+2 kwok-d-2
+2 kwok-d-3
+2 kwok-d-4
+
+check: no node holds more than 2 of the 8 duplicates after the run: ok
+## part A footprint
+$ footprint "$CP"
+p04-04-sched-control-plane: 1.667GiB / 15.61GiB
+PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+
+$ echo "peak of the node container since it started: $(( $(docker exec "$CP" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0) / 1048576 )) MiB"
+peak of the node container since it started: 2913 MiB
+
+## part B: Karpenter v1.15.2 with its KWOK provider, built from a pinned clone
+## step 10: a second, fresh cluster; nothing of Karpenter may exist in it
+Creating cluster "p04-04-karp" ...
+Set kubectl context to "kind-p04-04-karp"
+kubectl context: kind-p04-04-karp
+the cluster was ready after 28 seconds
+
+$ kubectl api-resources --api-group=karpenter.sh --no-headers | wc -l
+0
+
+$ kubectl get deploy -A --no-headers | grep -ci karpenter
+0
+
+$ kubectl taint nodes "$CP" CriticalAddonsOnly:NoSchedule
+node/p04-04-karp-control-plane tainted
+
+## step 11: the clone at the pinned tag, and the toolchain it asks for
+Turn off this advice by setting config variable advice.detachedHead to false
+
+$ git -C karpenter-src rev-parse HEAD
+8987374bebec3ebe5812b4f7e7c5081f244eeb4d
+
+$ grep -E '^go ' karpenter-src/go.mod
+go 1.26.11
+
+$ ls karpenter-src/kwok
+README.md
+apis
+charts
+cloudprovider
+examples
+main.go
+options
+tools
+utils
+
+check: the clone is the pinned commit: ok
+check: the golang image is the version go.mod asks for: ok
+kubectl v1.37.2 (linux): sha256 c04487523e7aa7d1... matches the pin and the published file
+ko v0.19.1: sha256 635ac6ea3fd376c9... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+
+## step 12: make install-kwok, then make apply (build with ko into the kind node, install the chart)
+$ make install-kwok
+exit=0
+stage.kwok.x-k8s.io/pod-delete configured
+stage.kwok.x-k8s.io/pod-unhealthy created
+container memory peak: 57 MiB
+
+$ make -o verify KARPENTER_NAMESPACE=p04-04-karpenter IMG_DIGEST= apply   # -o skips code generation and linters; IMG_DIGEST= because ko prints no digest for kind
+exit=0
+2026/12/12 08:19:26 Loading kind.local/kwok:693c6c76fd470473551466205139a67590ad20351cda69ccd2fcae87329712e5
+2026/12/12 08:19:29 Loaded kind.local/kwok:693c6c76fd470473551466205139a67590ad20351cda69ccd2fcae87329712e5
+    --set controller.image.repository=kind.local/kwok \
+Release "karpenter" does not exist. Installing it now.
+STATUS: deployed
+make apply took 128 seconds
+container memory peak: 3162 MiB
+
+error: timed out waiting for the condition
+deployment "kwok-controller-a" successfully rolled out
+$ kubectl -n p04-04-karpenter get deploy,pod -o wide | cut -c1-120
+NAME                        READY   UP-TO-DATE   AVAILABLE   AGE    CONTAINERS   IMAGES                                 
+deployment.apps/karpenter   0/1     1            0           3m3s   controller   kind.local/kwok:693c6c76fd4704735514662
+
+NAME                            READY   STATUS             RESTARTS     AGE    IP           NODE                        
+pod/karpenter-fbf59b55c-6fv9m   0/1     CrashLoopBackOff   5 (5s ago)   3m3s   10.244.0.6   p04-04-karp-control-plane   
+
+$ kubectl -n kube-system get deploy | grep -E 'kwok|NAME'
+NAME                READY   UP-TO-DATE   AVAILABLE   AGE
+kwok-controller-a   1/1     1            1           5m12s
+
+$ kubectl get crd | grep -E 'karpenter|NAME' | cut -c1-80
+NAME                                   SCOPE        VERSIONS            CREATED 
+kwoknodeclasses.karpenter.kwok.sh      Cluster      v1alpha1(storage)   2026-12-
+nodeclaims.karpenter.sh                Cluster      v1(storage)         2026-12-
+nodeoverlays.karpenter.sh              Cluster      v1alpha1(storage)   2026-12-
+nodepools.karpenter.sh                 Cluster      v1(storage)         2026-12-
+
+check: the Karpenter controller is Ready: FAILED
+check: the KWOK controller of the recipe is Ready: ok
+Karpenter did not become Ready: its last log lines and the Pod's state
+panic: parsing feature gates, invalid value of StaticCapacity: , err: strconv.ParseBool: parsing "": invalid syntax
+
+goroutine 1 [running]:
+github.com/samber/lo.init.func1({0x1920900, 0x19b8def66460}, {0x0, 0x0, 0x0})
+    github.com/samber/lo@v1.53.0/errors.go:55 +0x1ff
+github.com/samber/lo.Must0(...)
+    github.com/samber/lo@v1.53.0/errors.go:73
+sigs.k8s.io/karpenter/pkg/operator/injection.WithOptionsOrDie({0x1d453d0, 0x2d80d80}, {0x19b8def977c0, 0x2, 0x19b8deb9b400?})
+    sigs.k8s.io/karpenter/pkg/operator/injection/injection.go:53 +0x133
+sigs.k8s.io/karpenter/pkg/operator.NewOperator({0x0?, 0x1d2ae50?, 0x1d81c92?})
+    sigs.k8s.io/karpenter/pkg/operator/operator.go:145 +0x6a
+main.main()
+    sigs.k8s.io/karpenter/kwok/main.go:32 +0x29
+{"terminated":{"containerID":"containerd://189f15b9ccfa6099b385fd8523277214ff6c8c1234ccc02de774c0719bb0904d","exitCode":2,"finishedAt":"2026-12-12T08:22:28Z","reason":"Error","startedAt":"2026-12-12T08:22:28Z"}}
+part B stopped early
+
+result: 1 check(s) FAILED
