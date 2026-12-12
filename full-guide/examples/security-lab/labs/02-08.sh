@@ -15,7 +15,8 @@
 #
 # What it creates. It runs only against a fresh kind cluster that it owns or was
 # given: the kubectl context must start with kind-, and the cluster must hold no
-# Gateway API CRD, no envoy-gateway-system and no p02-08-app (a preflight exits 2). It installs Envoy Gateway
+# Gateway API CRD, no envoy-gateway-system and no p02-08-app (a preflight exits
+# 2). It installs Envoy Gateway
 # v1.10.1 (namespace envoy-gateway-system, labelled restricted first, plus its
 # CRDs and the Gateway API v1.6.1 CRDs that the release bundles) and creates
 # one namespace, p02-08-app, labelled restricted, with a default-deny ingress
@@ -213,13 +214,20 @@ def chan(target, rr=False):
 def who(ch): return ch.unary_unary("/demo.Whoami/Who")(b"", timeout=10, wait_for_ready=True).decode()
 def get(host, path, port=8080, timeout=30):
     c = http.client.HTTPConnection(host, port, timeout=timeout); c.request("GET", path); r = c.getresponse(); b = r.read(); c.close(); return r.status, b
+def line(r):  # one line read byte by byte: read() raises IncompleteRead on a cut chunked body, readline() hides it
+    b = bytearray()
+    while True:
+        c = r.read(1)
+        if not c: return bytes(b)
+        b += c
+        if c == b"\n": return bytes(b)
 def sse(url):
     u = urllib.parse.urlparse(url); t0 = time.time(); ev = []; bye = done = False; end = "clean"
     try:
         c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=90); c.request("GET", u.path + "?" + u.query); r = c.getresponse()
         if r.status != 200: return print("status=%d" % r.status)
         while True:
-            raw = r.readline()
+            raw = line(r)
             if not raw: break
             l = raw.decode().strip()
             if "token" in l: ev.append(round(time.time() - t0, 1))
@@ -228,6 +236,10 @@ def sse(url):
     except Exception as e: end = "cut (%s)" % type(e).__name__
     arr = "arrivals=%s " % ev if len(ev) <= 8 else ""
     print("events=%d %sfirst=%.1fs last=%.1fs done_event=%s bye_event=%s http_end=%s after=%.1fs" % (len(ev), arr, ev[0] if ev else 0, ev[-1] if ev else 0, done, bye, end, time.time() - t0))
+def probe(url):
+    u = urllib.parse.urlparse(url)
+    try: print("reached: HTTP %d" % get(u.hostname, u.path, u.port or 80, timeout=3)[0])
+    except Exception as e: print("no answer in 3 s: %s" % type(e).__name__)
 def load(hostport, path, n, conc, ips):
     host, port = hostport.split(":"); st = collections.Counter(); lock = threading.Lock(); todo = [n]
     for ip in ips: get(ip, "/reset")
@@ -254,6 +266,7 @@ elif a[0] == "grpc-age":
     while time.time() - t0 < int(a[2]): win[int((time.time() - t0) // 5)][who(c)] += 1; time.sleep(0.1)
     for w in sorted(win): print("%3d-%3ds  %s" % (w * 5, w * 5 + 5, fmt(win[w])))
 elif a[0] == "sse": sse(a[1])
+elif a[0] == "probe": probe(a[1])
 elif a[0] == "load": load(a[1], a[2], int(a[3]), int(a[4]), a[5:])
 PY
 cat >code/nginx.conf <<'CONF'
@@ -412,6 +425,12 @@ run <<'CMD'
 k get pods -o wide --no-headers | awk '{print $1, $2, $3}'
 CMD
 check 'every workload is Ready' k wait --for=condition=Available deploy --all --timeout=5s
+echo '# deliberate: lg is on the allow list, sse-bye is not; both call a shop-good Pod'
+run <<'CMD'
+SG=$(k get pod -l app=shop-good -o jsonpath='{.items[0].status.podIP}'); lg probe http://$SG:8080/count
+SG=$(k get pod -l app=shop-good -o jsonpath='{.items[0].status.podIP}'); k exec deploy/sse-bye -c app -- python /code/lg.py probe http://$SG:8080/count
+CMD
+check 'the allowed client reaches the server and the one outside the allow list gets no answer' bash -c "sed -n 1p '$work/last.txt' | grep -q '^reached: HTTP 200' && sed -n 2p '$work/last.txt' | grep -q '^no answer'"
 
 echo '## step 4: the gateway: an EnvoyProxy with a short drain, a GatewayClass and a Gateway'
 cat <<YAML | kubectl apply -f - >/dev/null
@@ -450,6 +469,8 @@ run <<'CMD'
 k get gateway gw
 kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=gw -o jsonpath='{range .items[0].spec.containers[*]}{.name}{"  "}{.image}{"\n"}{end}'
 echo "the gateway Service: $GWSVC, a ClusterIP Service on port 80"
+kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=gw -o jsonpath='{range .items[0].spec.containers[*]}{.name}{" "}{.securityContext}{"\n"}{end}'
+kubectl -n envoy-gateway-system get deploy -l gateway.envoyproxy.io/owning-gateway-name=gw -o jsonpath='terminationGracePeriodSeconds={.items[0].spec.template.spec.terminationGracePeriodSeconds}{"\n"}'
 CMD
 
 echo '## part A: a gRPC client and a ClusterIP'
@@ -489,6 +510,8 @@ check 'the gateway spreads one channel over three Pods' bash -c "[ \$(tail -n1 '
 echo '## step 8: fix three, MaxConnectionAge 5 s on the servers: GOAWAY, then a new connection'
 k set env deploy/grpc MAX_AGE_MS=5000 >/dev/null
 k rollout status deploy/grpc --timeout=240s >/dev/null 2>&1
+# an old Pod can still be in the Service just after the rollout reports done, and it ignores SIGTERM for its 30 s grace period: wait until only the three new Pods are left
+wait_until 90 bash -c "[ \$(kubectl -n $NS get pod -l tier=grpc -o name | wc -l) -eq 3 ]"
 run <<'CMD'
 k get deploy grpc -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MAX_AGE_MS")].value}{"\n"}'
 lg grpc-age grpc:50051 40
