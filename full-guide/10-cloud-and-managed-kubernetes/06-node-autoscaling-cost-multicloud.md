@@ -967,7 +967,16 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
 4. **What is portable across EKS/GKE/AKS, and what is not?**
    <details><summary>Show answer</summary>
 
-   Portable: the Kubernetes API itself (Deployments, Services, StatefulSets, PVCs by abstract StorageClass), Helm/Kustomize/GitOps tooling, RBAC, NetworkPolicy resources, Prometheus metrics names, Istio/Linkerd manifests, application code. Not portable: load-balancer Service annotations (ALB/NLB/GCLB/AGIC), CSI driver names (`ebs.csi.aws.com` vs `pd.csi.storage.gke.io`), CNI specifics (VPC CNI vs Calico vs Cilium), cloud IAM bindings (IRSA vs Workload Identity vs Federated Credential), node autoscaler (the Karpenter AWS provider is AWS-only; AKS runs Karpenter's Azure provider, and GKE has its own). The discipline: keep the portable layer in `base/`, isolate non-portable in `overlays/aws/` and `overlays/gcp/`.
+   Portable: the Kubernetes API itself (Deployments, Services, StatefulSets,
+   PVCs by abstract StorageClass), Helm/Kustomize/GitOps tooling, RBAC,
+   NetworkPolicy resources, Prometheus metrics names, Istio/Linkerd manifests,
+   application code. Not portable: load-balancer Service annotations
+   (ALB/NLB/GCLB/AGIC), CSI driver names (`ebs.csi.aws.com` vs
+   `pd.csi.storage.gke.io`), CNI specifics (VPC CNI vs Calico vs Cilium), cloud
+   IAM bindings (IRSA vs Workload Identity vs Federated Credential), node
+   autoscaler (the Karpenter AWS provider is AWS-only; AKS runs Karpenter's
+   Azure provider, and GKE has its own). The discipline: keep the portable layer
+   in `base/`, isolate non-portable in `overlays/aws/` and `overlays/gcp/`.
 
    </details>
 

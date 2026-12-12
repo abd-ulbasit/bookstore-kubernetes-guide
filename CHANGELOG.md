@@ -169,8 +169,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - 15.09 a break-glass grant inside Kubernetes that expires (steps 8a to 8k,
     PR 71).
 - Round 3: five chapters, two extensions and what they corrected (PRs 120,
-  121 and 123 to 127), each written after its lab ran. The guide now has 156 chapters in 18
-  Parts that hold chapters, 137 of them in Parts 00 to 15.
+  121 and 123 to 127), each written after its lab ran. The guide now has 156
+  chapters in 18 Parts that hold chapters, 137 of them in Parts 00 to 15.
   - 02.08 gRPC, streaming and a retry storm at the gateway (PR 125): a gRPC
     client pinned to one Pod by a ClusterIP Service and three fixes, server-sent
     event streams through Envoy Gateway v1.10.1 (the route timeout, idle
