@@ -146,7 +146,7 @@ below are the ways that happens here.
 | A kubeadm certificate expires | Check expiry, renew, upgrade within a year | Steps 11, 12 and 19; [19.05][c1905] |
 | The CA private keys sit in a Secret after a join | Delete the `kubeadm-certs` Secret when the joins finish | Step 25; [11.08][c1108] |
 | A copied `admin.conf` or `super-admin.conf` | Per-user kubeconfigs from `kubeadm kubeconfig user` | Step 12b; [kubeconfig users][kc-user] |
-| A truncated or swapped binary | Check each download against the published SHA-256 | Steps 1 and 14 |
+| A truncated or swapped binary | Check the SHA-256 against a pin you hold, and verify the release signature as in [08.01][c0801] step 6 | Steps 1 and 14; [05.06][c0506] |
 | A kubelet outside the skew window | Read the skew table before each node | Step 8; [skew policy][skew] |
 | A removed API breaks a manifest or a client | Scan files, and read the apiserver metric | Steps 2 to 5, 13 and 18b |
 | A hand edit to a static Pod manifest is lost | Run `kubeadm upgrade diff` first | Step 17c |
@@ -377,7 +377,11 @@ exit=4
 Pluto exits 4, not 3, although it found removed APIs. Exit 4 means a
 replacement is unavailable in the target version, and it outranks 3. The
 HPA and FlowSchema rows show `false` under REPL AVAIL, which is what sets it.
-The v5.24.7 [`GetReturnCode`][pluto-exit] counts a row's removal, deprecation
+That `false` is a gap in pluto's data (no `REPL AVAIL IN`), not a missing
+replacement: the REPLACEMENT column names `autoscaling/v2` and
+`flowcontrol.apiserver.k8s.io/v1`, and both exist. Pluto raises exit 4
+anyway, so read the rows, not just the code. The v5.24.7
+[`GetReturnCode`][pluto-exit] counts a row's removal, deprecation
 and missing replacement separately, then lets the highest code win. In a
 pipeline, read the rows and do not treat exit 3 as the only failing code.
 
@@ -408,6 +412,12 @@ KIND         NAMESPACE     NAME            API_VERSION                          
 FlowSchema   <undefined>   batch-tenants   flowcontrol.apiserver.k8s.io/v1beta3   flowcontrol.apiserver.k8s.io/v1 (1.32.0)
 exit=0
 ```
+
+Note the `exit=0` after three removed APIs. kubent exits 0 even when it finds
+removed resources, unless you pass `-e` (`--exit-error`), per the
+[kubent README][kubent-gh]. This lab did not run that flag. A pipeline that
+runs plain `kubent -f` is a gate that never fails, so add `-e` when the exit
+code has to stop the build.
 
 kubectl-convert rewrites what its scheme still knows. The CronJob becomes
 `batch/v1`, and the FlowSchema becomes `flowcontrol.apiserver.k8s.io/v1`.
@@ -602,9 +612,8 @@ itself. Step 16b shows that refusal for v1.38.0: kubeadm reports the target
 as at least one minor higher than its own (38 > 37) and says the upgrade is
 not supported.
 
-A kubectl two minors behind the server is outside the one-minor window. An
-earlier audit of a lab machine found that pairing. This lab did not run it, so
-that limit is stated from the policy only.
+A kubectl two minors behind the server is outside the one-minor window, per the
+skew policy. This lab did not run it.
 
 ### Step 9: A workload to disturb
 
@@ -1066,9 +1075,18 @@ kubectl get --raw /metrics | grep '^apiserver_requested_deprecated_apis{' | sed 
 
 ServiceCIDR and VolumeAttributesClass say `removed_release="1.37"`, so the
 version stops being served at 1.37. The Endpoints row has an empty
-`removed_release`, so the metric names no removal for it. Alert on any series
-with a non-empty `removed_release`. The alert fires while the client can still
-be fixed, before the upgrade.
+`removed_release`, so the metric names no removal for it. A series with a
+non-empty `removed_release` is a warning that some client still calls a version
+the next release stops serving.
+
+Read the metric with two limits in mind. The apiserver only ever sets the gauge
+to 1 for a series, so it stays at 1 until the apiserver restarts, and an alert
+on it cannot show that you fixed a client. For live traffic, watch the rate of
+`apiserver_request_total` for that group, version and resource. The metric also
+names no client. The same code path adds the audit annotations
+`k8s.io/deprecated` and `k8s.io/removed-release` to each request, so the audit
+log tells you which user and client sent it. [08.01][c0801] covers the audit
+annotation in its deprecation-policy bullet.
 
 [08.01][c0801] covers the deprecation metric and the checks you run before an
 upgrade. [Appendix C][appendix-c] covers the API conventions.
@@ -1291,8 +1309,9 @@ upgrade. The lab does not change that setting.
 The kind config's `runtimeConfig` key reaches kubeadm as an
 `apiServer.extraArgs` entry in the ClusterConfiguration stored in the
 `kubeadm-config` ConfigMap. This cluster turns on two beta groups with it.
-v1.37.4 stops serving them (step 18b), so the entry has to go before the
-upgrade. Find it first:
+v1.37.4 stops serving them (step 18b). The entry should go before the
+upgrade, so the regenerated manifest does not carry a flag for a version the
+new server no longer serves. Find it first:
 
 ```bash
 kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' >cc.yaml; grep -n -A1 'name: runtime-config' cc.yaml
@@ -1873,8 +1892,14 @@ not capped. Before you sign off the diff, run the join again without the
 `head`.
 
 `SELinuxMount` is the row to read first. The CHANGELOG-1.37 note says the GA
-gate may break workloads on SELinux nodes. kind nodes have no SELinux, so the
-lab cannot show the change, and this step stops at the upstream write-up:
+gate may break workloads on SELinux nodes, and tells you to find the problem
+workloads on the v1.36 cluster before the upgrade, then fix them or opt out.
+Do that check on the v1.36 cluster, before the control plane moves. Read the
+SELinux warning events, and read the controller metric
+`selinux_warning_controller_selinux_volume_conflict`. Fix each conflicting Pod,
+or set `securityContext.seLinuxChangePolicy` on it as the blog describes. kind
+nodes have no SELinux, so the lab did not run any of this and cannot show the
+change. The write-up is upstream:
 [Breaking changes in SELinux volume labeling][selinux-blog]. The 1.37 list of
 things to check by hand, with the EKS upgrade steps, is in the "Hunt for
 deprecated APIs" step of [14.02][c1402]. It is not repeated here.
@@ -2080,12 +2105,15 @@ FailedScheduling   0/2 nodes are available: 1 node(s) had untolerated taint(s), 
 ```
 
 A PodDisruptionBudget limits how many Pods a drain may evict. It cannot make a
-node appear. A budget with one worker does nothing for the Pod, because no
-node is left to take it. The budget side of a drain is in [08.01][c0801], in
-its drain step, and in the planned-maintenance section of [19.04][c1904].
-Capacity is the other half of the plan. Run a second worker, or schedule the
-drain for a window the app can spend unavailable, and write that window into
-the plan. The [safe drain page][safe-drain] covers the same rules.
+node appear. This lab set no budget, so the eviction went through. With one
+replica and `minAvailable: 1`, the eviction API refuses the eviction instead,
+and the drain retries until its `--timeout` and then fails, with the Pod still
+Running. The budget protects the Pod and blocks the upgrade, so it trades
+downtime for a blocked upgrade. Fix the capacity, not the budget. The budget
+side of a drain is in [08.01][c0801], in its drain step, and in the
+planned-maintenance section of [19.04][c1904]. Run a second worker, or
+schedule the drain for a window the app can spend unavailable, and write that
+window into the plan. The [safe drain page][safe-drain] covers the same rules.
 
 Finish the worker: swap the kubelet, restart it, check the version, uncordon,
 and wait for the web Pod.
@@ -2328,7 +2356,7 @@ marked as one.
 
 | Minor | Change | Who it hits | Check before | Source |
 |---|---|---|---|---|
-| 1.37 | SELinuxMount graduated to GA and is on by default | Workloads with volumes on SELinux nodes | Mount a volume workload on a staging node with SELinux before the minor reaches production | [1.37 changelog][cl137], [SELinux blog][selinux-blog] |
+| 1.37 | SELinuxMount graduated to GA and is on by default | Workloads with volumes on SELinux nodes | On the v1.36 cluster, read the SELinux warning events and the `selinux_warning_controller_selinux_volume_conflict` metric. Fix conflicting Pods, or set `seLinuxChangePolicy`, before the control plane moves. Not run on kind | [1.37 changelog][cl137], [SELinux blog][selinux-blog] |
 | 1.37 | scheduling.k8s.io v1alpha2 dropped; promoted to v1alpha3 | Clusters holding v1alpha2 objects | "Remove all v1alpha2 objects from the kube-apiserver before performing the cluster update." | [1.37 changelog][cl137] |
 | 1.37 | kubelet cAdvisor flags removed; only --housekeeping-interval stays | Nodes whose kubelet still sets a removed flag | The kubelet fails to start if any removed flag is set. Read the kubelet flags | [1.37 changelog][cl137] |
 | 1.37 | kubelet eventRecordQPS of 0 now means unlimited | Kubelets whose config sets eventRecordQPS to 0 | Read eventRecordQPS in the kubelet config before the kubelet moves | [1.37 changelog][cl137] |
@@ -2336,7 +2364,7 @@ marked as one.
 | 1.37 | kubeadm removed the v1beta3 config API | Clusters with v1beta3 kubeadm configuration | Convert it with kubeadm config migrate from a v1.35 binary | [1.37 changelog][cl137] |
 | 1.37 | Served v1beta1 of ServiceCIDR, IPAddress and VolumeAttributesClass is gone | Manifests and tools that name networking.k8s.io/v1beta1 or storage.k8s.io/v1beta1 | Read the lifecycle functions. Pluto did not flag VolumeAttributesClass v1beta1 as removed at 1.37 in this lab (step 3) | [lifecycle functions][api-lifecycle] |
 | 1.36 | kube-controller-manager metric volume_operation_total_errors renamed to volume_operation_errors_total | Alerts and dashboards on the old name | Search alert rules and dashboards for the old name. Also check scheduler PreBind plugins | [1.36 changelog][cl136] |
-| 1.35 | kubelet --pod-infra-container-image removed; kubeadm preflight errors on cgroups v1 | Non-kubeadm nodes that set the flag; nodes still on cgroups v1 | Drop the flag before the kubelet upgrade. For a kubeadm cluster, the changelog's way to keep cgroups v1 is failCgroupV1: false in the kubelet-config ConfigMap | [1.35 changelog][cl135] |
+| 1.35 | kubelet --pod-infra-container-image removed; kubeadm preflight errors on cgroups v1 | Nodes that set the flag: non-kubeadm kubelets, and kubeadm clusters that pass it in kubelet extraArgs; nodes still on cgroups v1 | Drop the flag before the kubelet upgrade: remove it from kubelet `extraArgs` and from `/var/lib/kubelet/kubeadm-flags.env` before the kubelet moves. For a kubeadm cluster, the changelog's way to keep cgroups v1 is failCgroupV1: false in the kubelet-config ConfigMap | [1.35 changelog][cl135] |
 | 1.34 | apiserver metric label changes; kubelet --cloud-config removed; static Pods that reference API objects are denied | Dashboards on resource_prefix, type or kind labels; nodes with --cloud-config; static Pod manifests that reference API objects | Change the dashboards to the group and resource labels. Drop --cloud-config. List the static Pod manifests that reference API objects | [1.34 changelog][cl134] |
 | 1.33 | nftables kube-proxy kernel check needs a non-empty value to skip; CSI drivers must not treat IsLikelyNotMountPoint false as a mount point | kube-proxy in nftables mode; CSI driver authors | Read the kube-proxy environment on nftables nodes. Read the CSI driver's mount check | [1.33 changelog][cl133] |
 | lab | SystemVerification preflight fails on kind nodes: it cannot load the kernel config module "configs" | Anyone who runs kubeadm upgrade on kind nodes | Pass --ignore-preflight-errors=SystemVerification, as step 18 does. The check becomes a warning | Lab step 18. Not upstream |
@@ -2454,10 +2482,11 @@ it, and the compatibility page lists what it changes before you set it.
 
 > **In production:** get to the latest patch of your current minor before
 > you start the minor upgrade. The kubeadm page recommends moving to the
-> latest patch promptly. It does not spell out a patch-then-minor order in
-> those words, so this is the practice, not a quote. The lab's plan offered
-> v1.36.8 beside v1.37.4 (step 16). Take the patch as its own change, so a
-> failure has one cause.
+> latest patch promptly, and the skew policy sets the order: the most recent
+> patch of the current minor first, then the most recent patch of the target
+> minor ([upgrade order][skew-order]). The lab starts from v1.36.4 on purpose,
+> although v1.36.8 existed, and its plan offered both beside v1.37.4 (step 16).
+> Take the patch as its own change, so a failure has one cause.
 
 > **In production:** never let kubelets sit three minors behind. A cluster
 > whose kubelets are three minors behind must upgrade them before the
@@ -2479,13 +2508,20 @@ it, and the compatibility page lists what it changes before you set it.
 > last one year. The apply renews them, so an upgrade cadence shorter than a
 > year keeps the control plane certificates from reaching calendar expiry. A
 > cluster that waits past that date has to renew by hand, with the drills in
-> chapter [19.05](05-control-plane-failure-drills.md).
+> chapter [19.05](05-control-plane-failure-drills.md). Upgrade often enough to
+> stay inside the supported minors, which ship about every four months and
+> cannot be skipped, and treat the certificate renewal as a side effect, not
+> the schedule.
 
 > **In production:** alert on `apiserver_requested_deprecated_apis`. It is a
 > gauge, set to 1 when a request reaches a deprecated API, with the labels
 > group, version, resource, subresource and removed_release
 > ([metrics][metrics]). A series with a removed_release of the next minor
-> means a client still calls an API that the upgrade drops. Diff
+> means a client still calls an API that the upgrade drops. The gauge stays
+> at 1 until the apiserver restarts, so it cannot show that a client was
+> fixed: use `apiserver_request_total` rates for live traffic, and the audit
+> annotation `k8s.io/removed-release` to name the user and client
+> ([08.01][c0801]). Diff
 > `kubernetes_feature_enabled` between staging and production before you
 > promote a minor, so a gate change shows up in staging first.
 
@@ -2567,6 +2603,11 @@ described from its source, not from a run.
   is linux/amd64 only.
 - **A kubectl two minors behind the server.** Stated from the [skew
   policy][skew], not run (step 8).
+- **`kubent -e`.** The lab ran kubent without the flag and recorded exit 0.
+  That `-e` (`--exit-error`) makes it exit non-zero when it finds removed APIs
+  comes from the [kubent README][kubent-gh], not from a run.
+- **Release signature verification.** The lab checked SHA-256 sums and pins
+  only. The cosign check is in [08.01][c0801] step 6, also not run there.
 - **A run on the lab host.** The harness sent the lab to a GitHub-hosted
   runner, so the memory peak of 762 MiB comes from a 16 GiB runner.
 - **kinder.** Not needed: the `docker cp` path worked, so the fallback in the
@@ -2591,27 +2632,39 @@ Run these on a control plane node, with `admin.conf` kept there.
    node.
 4. Read the `removed_release` label on the
    `apiserver_requested_deprecated_apis` metric (a STABLE gauge) from
-   kube-apiserver. It reflects requests this cluster actually served.
+   kube-apiserver. It reflects requests this cluster actually served. The
+   gauge stays at 1 until the apiserver restarts, so use the rate of
+   `apiserver_request_total` for live traffic, and the audit annotation
+   `k8s.io/removed-release` to find the client.
 5. `pluto detect-files` against the folder of manifests. Exit codes: 2
    deprecated, 3 removed, 4 deprecated with no available replacement.
-6. `kubent -f` against the same folder. Without `-f`, kubent reads the cluster
-   and Helm v3 release Secrets and ConfigMaps. Use `-t` to set a target
-   version it detects wrongly.
+6. `kubent -e -f` against the same folder. Without `-e`, kubent exits 0 even
+   when it finds removed APIs. Without `-f`, kubent reads the cluster and Helm
+   v3 release Secrets and ConfigMaps. Use `-t` to set a target version it
+   detects wrongly.
 7. Back up application data. kubeadm does not touch workloads.
 8. Read the target's Urgent Upgrade Notes. For 1.37 that includes SELinuxMount
-   going GA, which can break workloads on SELinux nodes.
+   going GA, which can break workloads on SELinux nodes. Find those workloads
+   on the current cluster, before the control plane moves.
 9. Check each downloaded kubeadm, kubelet and kubectl against the `.sha256`
-   published beside it, with `sha256sum` on Linux or `shasum -a 256` on macOS.
+   published beside it, with `sha256sum` on Linux or `shasum -a 256` on macOS,
+   and against a pin you hold. A checksum from the same host proves the
+   transfer, not the origin: verify the release signature as in [08.01][c0801]
+   step 6.
 
 **Upgrade sequence:**
 
+0. On each node, install the target kubeadm first, checked against its
+   `.sha256`. An old kubeadm cannot plan the next minor.
 1. First control plane node: `kubeadm upgrade plan`.
 2. `kubeadm upgrade diff`, to read each static Pod manifest change first.
 3. `kubeadm upgrade apply v1.37.4`. It checks the cluster is upgradeable,
    enforces skew, upgrades or rolls back, applies CoreDNS and kube-proxy, and
    renews kubeadm-managed certificates.
 4. Each other control plane node: `kubeadm upgrade node`.
-5. Each worker, one at a time: drain with `kubectl drain <node>` (flags in
+5. On each control plane node, after `apply` or `upgrade node`: drain it,
+   upgrade and restart the kubelet, then `kubectl uncordon <node>`.
+6. Each worker, one at a time: drain with `kubectl drain <node>` (flags in
    [safely drain a node][safe-drain]), `kubeadm upgrade node`, upgrade and
    restart the kubelet, then `kubectl uncordon <node>`.
 
@@ -2655,11 +2708,12 @@ above itself, and skipping a minor is unsupported.
 - [ ] The target is one minor above the current version, never two.
 - [ ] `kubeadm certs check-expiration` shows no certificate near expiry.
 - [ ] An etcd snapshot exists, stored off the node.
-- [ ] The metric, `pluto detect-files` and `kubent -f` report no removed API
-      in use.
+- [ ] The metric, `pluto detect-files` and `kubent -e -f` report no removed
+      API in use.
 - [ ] Application data is backed up.
 - [ ] The target's Urgent Upgrade Notes are read.
-- [ ] Every binary matched its published SHA-256 before install.
+- [ ] Every binary matched its published SHA-256 and your pin before install,
+      and its release signature was verified.
 - [ ] `kubeadm upgrade diff` shows only the changes you expect.
 - [ ] Every node reports the new kubelet version, and none is left cordoned.
 - [ ] The `kubeadm-certs` Secret is gone, and no copy of `admin.conf` or
@@ -2702,9 +2756,14 @@ above itself, and skipping a minor is unsupported.
    <details><summary>Show answer</summary>
 
    The `.sha256` beside kubeadm, kubelet and kubectl is the project's statement
-   of what the file should be. A mirror, a proxy or a cut-short download fails
-   the comparison. This guide's own kubectl-convert download was truncated, and
-   the published checksum caught it. kubent publishes no checksum file and the
+   of what the file should be. A cut-short download fails the comparison. This
+   guide's own kubectl-convert download was truncated, and the published
+   checksum caught it. A checksum fetched from the same host as the file proves
+   the transfer was intact, not where the file came from: a mirror or proxy
+   that serves both the file and its checksum passes. The pin the script
+   carries catches a later change. Origin is the job of the release signature
+   ([08.01][c0801] step 6, [05.06][c0506]). kubent publishes no checksum file
+   and the
    GitHub API reports no asset digest. The pin in the lab script is a digest
    this guide computed from one download. It proves the bytes have not changed
    since then, not that the first download was upstream. For kubent, check the
@@ -2837,6 +2896,7 @@ above itself, and skipping a minor is unsupported.
 [c0103]: ../01-core-workloads/03-resources-and-qos.md
 [c0501]: ../05-security/01-authn-authz-rbac.md
 [c0502]: ../05-security/02-pod-security.md
+[c0506]: ../05-security/06-control-plane-and-node-hardening.md
 [c0801]: ../08-day-2-operations/01-cluster-lifecycle.md
 [c0901]: ../09-end-to-end-bookstore/01-bookstore-end-to-end.md
 [c1108]: ../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md
