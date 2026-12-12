@@ -85,8 +85,119 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   contents lists them and the four chapters in Parts 10 to 12 that it had
   missed, Appendix B has 29 Part 18 terms, and Appendix D has a Part 18
   section with each chapter's primary sources.
+- Part 19, Running Kubernetes yourself: the layer under the API, worked on
+  kind nodes, with six chapters each written after its lab ran (PR 82 for the
+  Part, PRs 99 to 102, 104 and 113 for the chapters). 19.01 kubelet
+  configuration, eviction and node resource managers. 19.02 cgroups v2, CPU
+  throttling and pressure stall information. 19.03 the Pod start path, the
+  container runtime and node debugging. 19.04 node maintenance, failure and
+  replacement. 19.05 control-plane failure drills. 19.06 etcd and
+  control-plane state: keyspace, backup, restore and rebuild. 19.07 and 19.08
+  are planned and stay link-later markers. `19-running-kubernetes-yourself/`
+  is on `.github/security-gates-enforced.txt` (PR 99).
+- Three chapters in existing Parts, each written after its lab ran on a
+  runner: 02.07 the Service data path: kube-proxy, nftables, conntrack and
+  packets (PR 103), 03.06 CSI in practice: snapshots, clones, expansion and
+  storage failures (PR 108), and 08.06 restore drills: Velero, data movement
+  and cluster migration (PR 115). The guide now has 151 chapters in 18 Parts
+  that hold chapters, 133 of them in Parts 00 to 15.
+- Extensions to 19 existing chapters, each with a lab that ran and a
+  transcript step range (PRs 70 to 77, 92, 94 to 97, 106, 107 and 109 to 112):
+  - 00.02 image hygiene: `.dockerignore`, `COPY` against `ADD`, a deleted file
+    recovered from a layer, a naive image against the hardened one, glibc
+    against musl, and a base image policy with a digest drift check (steps 1a
+    to 7a, PR 73).
+  - 02.03 operating CoreDNS: a stub zone, cache counters, the loop plugin, the
+    cluster-proportional autoscaler, NodeLocal DNSCache and the conntrack race
+    (steps 6a to 6i, PR 97). The same PR corrects the IPVS and nftables text
+    in 00.05 and 02.02.
+  - 02.06 cluster-scoped policy above and below NetworkPolicy, with
+    ClusterNetworkPolicy tiers on the `v1alpha2` API (steps 6a to 6h, PR 107).
+  - 05.02 migrating a namespace to `restricted` in order, and a cluster-wide
+    default with exemptions through the AdmissionConfiguration (steps 12a to
+    12p, PR 75).
+  - 05.06 human login to the API server through an identity provider: Dex, and
+    a `jwt` authenticator in the AuthenticationConfiguration (steps 6a to 6i,
+    PR 76).
+  - 05.07 a Kyverno registry allow-list in two forms, mutate and generate
+    rules, break-glass for a down engine, and a table for choosing between
+    ValidatingAdmissionPolicy, Kyverno and Gatekeeper (steps 17a to 17h, PR
+    72).
+  - 06.03 continuous profiling as a fourth signal, from `pprof` to a stored
+    profile in Pyroscope (steps 8a to 8g, PR 111).
+  - 06.04 a Prometheus query served to the HPA, KEDA's Prometheus scaler, 1.37
+    HPA behaviour, in-place Pod resize and VPA in place (steps 5 to 9, PR
+    112). 09.01 now says the HPA's Pods metric was unserved and points at
+    06.04.
+  - 06.05 rollouts, drains and edge status codes measured through a Traefik
+    ingress, and a roll with no spare accelerator (sections 6 to 11, PR 106).
+  - 07.01 verifying a third-party chart by the route its publisher signs,
+    reading its render, scanning, mirroring and pinning it (sections 1c to 1f,
+    PR 70).
+  - 07.04 refusing commits the project does not trust, by GnuPG signature
+    verification in Argo CD 3.5.6 (section 6a, steps 10a to 10l, PR 74).
+  - 08.03 node-problem-detector, a NotReady-node runbook and managed
+    auto-repair (steps 11a to 11m, PR 77).
+  - 11.04 one real SVID read from Istio ambient, and the mTLS between two
+    workloads (section 2b, steps 9a to 9h, PR 95).
+  - 11.08 quorum, member and restore drills on three etcd containers (sections
+    7 to 9, steps 7a to 9d, PR 92).
+  - 11.10 the four DORA metrics from Git history and Argo CD history and
+    health (steps 7a to 7l, PR 94).
+  - 12.02 Dynamic Resource Allocation on kind with the example driver's fake
+    GPUs, and DRA against the device plugin, time-slicing and MIG (steps 6a to
+    6h, PR 109).
+  - 12.06 routing to a pool of model servers with the Gateway API Inference
+    Extension, and read-only diagnosis with K8sGPT (steps 12a to 12m, PR 110).
+  - 13.09 highly available Prometheus without the operator, with a
+    deduplicating receiver (steps 8a to 8i, PR 96).
+  - 15.09 a break-glass grant inside Kubernetes that expires (steps 8a to 8k,
+    PR 71).
+- Integration pass for the Part 19 chapters and the extensions. The guide
+  contents lists 02.07 and says six Part 19 chapters are written. 00.05,
+  01.03, 08.03 and 10.08 point down to Part 19, and Appendices A, D and E
+  mention it. Appendix B has 33 more terms, in the section beside their
+  neighbours and in a new Part 19 section, and its two IPVS lines now give the
+  dates 02.02 and 00.05 give. Appendix F's tag index is rebuilt from the
+  chapters' tags comments: 119 tags that span two or more chapters, against 85
+  rows before. The counts in the README, the about page, Appendix B, Appendix
+  F, 15.12 and the Part 17 outline are 151 chapters, 133 in Parts 00 to 15,
+  and 118,235 words in Part 12's ten chapters, counted as 7cfc8abb counted
+  them.
 
 ### Changed
+- Seven claims the role-fit review found unsupported are corrected (PR 98): a
+  Lease makes two active leaders unlikely and does not fence a paused one
+  (11.08, 11.02, 00.04, Appendix B), CloudNativePG does not avoid split-brain
+  by construction (13.03), the RPO target is a measured replication lag and
+  not a synchronous guarantee (13.12), the chaos game-day runbook says
+  Expected where it said Observed, an index is not an always-safe change,
+  because plain `CREATE INDEX` blocks writes (15.07), the concept map's 10.02
+  cell lists what 10.02 teaches, and upstream Kaniko is archived (13.05,
+  14.16, Appendix B). This pass finishes two loose ends: 01.06 says normally
+  only one leader acts, and 13.12 no longer claims a 3 minute RTO gain from
+  multi-master Postgres, which nothing in the guide measures.
+- Lab follow-ups and reruns, each recorded in its chapter's transcript (PRs 83
+  to 91, 93, 105 and 114): 18.02, 18.07, 18.04 and 18.03 rerun after script
+  edits, with 18.04 now reading stored dates from a full history and 18.03's
+  step 8b range query waiting until it ends at zero; 05.02, 05.06, 07.01 and
+  07.04 gain guards (a cluster context check, a kind version check, a port
+  check, a chart digest check before install); 11.11 rerun on a runner with
+  its recording kept and 12.10 rerun with its transcript replaced; 00.02 and
+  08.03 lab headers corrected and 18.05's runtime header confirmed; and the
+  six open items of 18.12 are done (a rerun with the preflight, the audit
+  replay, a mining-pool macro fix, negative tests, a standalone quarantine
+  test and a `kubectl debug` capture). PR 79 rescores SSDF PO.2 and RV.3 in
+  18.03, and PR 69 holds small review fixes to 18.09, 18.02, 07.03 and 15.10.
+- Style: the em dashes in the guide's prose are gone. 5,651 outside code
+  before, 0 after, 4,808 lines changed in 176 files (PR 80), then 208 sites of
+  damaged punctuation repaired across 90 files (PR 81). Em dashes inside code
+  and output blocks stay, because outputs must match their transcripts.
+- The cost dashboard's per-tenant panel is titled "Cost per tenant (last 30
+  days)" in the dashboard JSON and the tenant budget runbook, which had an em
+  dash and an en dash. 13.10 listed panels the dashboard does not have; its
+  list now follows the JSON. 13.05 says a newer Strimzi release exists (1.3.1
+  was the latest on 2026-12-12) and keeps the 0.40.0 pin.
 - The static gate and the registry gate no longer skip Part 18. Both skips
   dated from the first gate commit, when the planned Part 18 was another
   subject. `extract_blocks.py` and `registry_gate.py` read the Part,
@@ -314,6 +425,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Heavy labs in Parts 05 and 06 (05.05, 05.07, 05.08, 06.01, 06.04) run for real on a three-node kind cluster, with captured output in place of the not-run labels, and the catalog, storefront and payments-worker spreads honour node taints (`nodeTaintsPolicy: Honor`).
 
 ### Fixed
+- `secret-scan.yml` parses again (PR 78). An unquoted `: ` in a step name made
+  the workflow invalid from PR 52 on, so pull requests had no gitleaks check;
+  with it back, two narrow allowlist entries cover the 16 flagged lines, all
+  false positives in chapters merged while it was down.
+- The gate unit tests no longer fail when a run crosses 00:00 UTC.
+  `test_scanner_registry.py` pins the date the static gate sees to the test's
+  own date, and `test_registry.py` passes `--today`. With the test's date one
+  day behind the gate's, the old test failed and the new one passes.
 - CI (PR 52): Go 1.26.12, patched `golang.org/x/net` and compress modules, and
   gitleaks scoped to `HEAD`, so a false positive on another open branch no
   longer fails every pull request.
