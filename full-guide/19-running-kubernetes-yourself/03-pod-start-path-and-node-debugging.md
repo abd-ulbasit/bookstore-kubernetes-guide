@@ -39,9 +39,11 @@ nsenter, tcpdump, strace, registry-mirror, hosts-toml, kubectl-debug -->
 [08.03](../08-day-2-operations/03-troubleshooting-playbook.md) finds the
 failing Pod with `describe` and the event text. That covers most triage, but
 the events stop at the kubelet's summary. The reason `FailedCreatePodSandBox`
-says that a sandbox could not be made. It does not say whether the CNI plugin
-was missing, whether it refused the request, or whether containerd failed
-before it got that far. Answering that takes the node.
+says that a sandbox could not be made, and the text sometimes names the plugin
+(step 15 shows one that does). It does not say which CNI file containerd
+chose, what is in `/etc/cni/net.d` and `/opt/cni/bin`, or whether containerd
+failed before it called a plugin at all. A `FailedMount` or a pull error says
+nothing about the runtime's own state either. Answering that takes the node.
 
 This chapter opens the node. The lab runs on a kind worker, which is a
 container you can enter. Its image is `kindest/node` v1.37.0, with crictl
@@ -88,9 +90,13 @@ Five owners do the work:
   limits and seccomp, and it runs the binary. When the kernel refuses the
   binary, runc reports the refusal.
 
-Two orderings matter when you read a failure. The sandbox comes before the
-containers. The kubelet asks for it first, the network is wired into it and
-the containers join it afterwards. The image comes before the container, and
+Three orderings matter when you read a failure. The volumes come before the
+sandbox. In `SyncPod` in [`pkg/kubelet/kubelet.go`][kl-syncpod] the kubelet
+calls `volumeManager.WaitForAttachAndMount` first and only then calls the
+runtime's `SyncPod`, which creates the sandbox, so a Pod stuck on
+`FailedMount` has no sandbox yet. [00.05][p00-05] draws the same order. The
+sandbox comes before the containers: the network is wired into the sandbox
+and the containers join it afterwards. The image comes before the container, and
 the config is built before `CreateContainer` is called. That is why
 `CreateContainerConfigError` can show up while the runtime has not created
 anything yet: the kubelet failed to build the config, so the runtime was never
@@ -104,10 +110,13 @@ source][ev-src]). A status such as `ContainerCreating` says that the start is
 not finished. It does not say which step is stuck. The event does.
 
 The conditions give the order of progress. `PodScheduled` is set when a node
-is bound. `PodReadyToStartContainers` becomes True once the sandbox exists,
-the network is configured and the volumes are mounted. `Initialized`,
-`ContainersReady` and `Ready` follow. The [Pod lifecycle page][pod-lifecycle]
-lists them, and marks `PodReadyToStartContainers` stable for v1.37.
+is bound. For a Pod with no init containers, the kubelet also sets
+`Initialized` at that point, before it creates the sandbox (step 5 shows both
+at the same second). `PodReadyToStartContainers` follows once the volumes are
+mounted, the sandbox exists and the network is configured. `ContainersReady`
+and `Ready` come last. A Pod with init containers sets `Initialized` only
+when they finish. The [Pod lifecycle page][pod-lifecycle] lists the
+conditions, and marks `PodReadyToStartContainers` stable for v1.37.
 
 ## Threats and controls
 
@@ -143,10 +152,10 @@ edge names the event reason or the status a reader will see.
 ```mermaid
 flowchart TD
     s1["1. Bind the Pod to a node<br/>owner: kube-scheduler<br/>condition: PodScheduled"]
-    s2["2. Create the Pod sandbox<br/>owner: containerd, through CRI"]
-    s3["3. Wire the sandbox network<br/>owner: CNI plugin"]
-    s4["4. Mount the volumes<br/>owner: kubelet<br/>condition: PodReadyToStartContainers"]
-    s5["5. Init steps finish<br/>owner: kubelet<br/>condition: Initialized"]
+    s2["2. Mount the volumes<br/>owner: kubelet"]
+    s3["3. Create the Pod sandbox<br/>owner: containerd, through CRI"]
+    s4["4. Wire the sandbox network<br/>owner: CNI plugin<br/>condition: PodReadyToStartContainers"]
+    s5["5. Init containers finish (only if the Pod has any)<br/>owner: kubelet<br/>condition: Initialized"]
     s6["6. Pull each image<br/>owner: containerd, through CRI"]
     s7["7. Build the container config<br/>owner: kubelet"]
     s8["8. Create and start the process<br/>owner: runc"]
@@ -156,12 +165,12 @@ flowchart TD
     s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8 --> s9 --> s10
 
     s1 -.-> f1["no node fits: PodScheduled False"]
-    s2 -.-> f2["FailedCreatePodSandBox: runtime error"]
-    s3 -.-> f3["FailedCreatePodSandBox: CNI plugin missing or refused"]
-    s4 -.-> f4["FailedMount: ConfigMap or Secret missing"]
+    s2 -.-> f2["FailedMount: ConfigMap or Secret missing, no sandbox yet"]
+    s3 -.-> f3["FailedCreatePodSandBox: runtime error"]
+    s4 -.-> f4["FailedCreatePodSandBox: CNI plugin missing or refused"]
     s6 -.-> f6["ErrImagePull, ImagePullBackOff"]
     s7 -.-> f7["CreateContainerConfigError: key missing"]
-    s8 -.-> f8["Failed: exec format error when runc starts the binary"]
+    s8 -.-> f8["container exits 255; the log says exec format error"]
     s9 -.-> f9["process exits: BackOff, CrashLoopBackOff"]
     s10 -.-> f10["readiness probe fails: Ready False"]
 ```
@@ -171,6 +180,8 @@ has passed every owner. A Pod that stops at any box has a failure owned by
 that box, and the owner is the only place to look first. The sandbox and CNI
 steps are separate boxes on purpose: both produce `FailedCreatePodSandBox`,
 and the event text is what tells the runtime's failure from the plugin's.
+The volumes come first because the kubelet mounts them before it asks for a
+sandbox. Box 5 is a no-op for a Pod without init containers.
 
 ### Which step a status points at (ASCII)
 
@@ -183,11 +194,11 @@ the failures.
 Status or event                     Box   Owner            Where to read
 ----------------------------------  ----  ---------------  ----------------
 Pending, PodScheduled False         1     kube-scheduler   steps 8 and 9
-event FailedCreatePodSandBox        2, 3  containerd, CNI  steps 15, 15b
-ContainerCreating, FailedMount      4     kubelet          steps 10, 14b
+ContainerCreating, FailedMount      2     kubelet          steps 10, 14b
+event FailedCreatePodSandBox        3, 4  containerd, CNI  steps 15, 15b
 ErrImagePull, ImagePullBackOff      6     containerd       08.03 failure A
 CreateContainerConfigError          7     kubelet          steps 12, 12b
-event Failed, exec format error     8     runc, kernel     step 13, 00.02
+exit 255, log: exec format error    8     runc, kernel     step 13, 00.02
 BackOff, CrashLoopBackOff           9     the process      08.03 failure B
 Running, Ready False                10    kubelet          08.03 failure C
 ```
@@ -272,7 +283,8 @@ sampled with a 4 second pause between samples. At the end, the control plane
 used 710 MiB, the worker 276.3 MiB, and the mirror 91.66 MiB of its 256 MiB
 limit (step 25). The host's `/proc/pressure/memory` counts every process on
 the machine, other labs included, so the container figures are the ones to
-read. The two runner recordings of the same script peaked at 852 and 848 MiB.
+read. The two runner recordings of the same script ([run 2][run2] and
+[run 3][run3]) peaked at 852 and 848 MiB.
 The recording took about 19 minutes on the lab host. A runner recording took
 about 10.5.
 
@@ -336,9 +348,11 @@ The other problems the runs showed:
    passed `-l`, which makes its output line-buffered (step 19).
 5. A crash-looping Pod alternates between `Error` and `CrashLoopBackOff`, so
    waiting for one state timed out. The script waits for three restarts.
-6. A removed static Pod manifest was still running 15 seconds later. The
-   kubelet's `fileCheckFrequency` defaults to 20 seconds, so the script polls
-   (step 17c).
+6. A removed static Pod manifest was still running 15 seconds later, so the
+   script polls (step 17c). The lab did not time the removal, so it does not
+   show why. The likely cause is that the Pod was still terminating: its PID 1
+   is `sleep`, which ignores `SIGTERM`, and the default
+   `terminationGracePeriodSeconds` is 30 seconds ([01.02][p01-02]).
 7. The first `dmesg` filter cut each line before the Pod's UID (step 20).
 
 ### The cluster and what the node image ships (steps 1 to 4)
@@ -646,9 +660,11 @@ kubectl -n $NS get pod ok -o json | jq -r '.status.conditions[] | [.lastTransiti
 2026-12-12T04:42:23Z Ready True
 ```
 
-`PodReadyToStartContainers` became true at 04:41:25. By then the sandbox
-existed, networking was set up and the volumes were mounted. `Ready` came at
-04:42:23, after the pull and the start.
+`Initialized` is True at the same second as `PodScheduled`, because this Pod
+has no init containers. `PodReadyToStartContainers` became true at 04:41:25,
+five seconds later. By then the volumes were mounted, the sandbox existed and
+networking was set up. `Ready` came at 04:42:23, after the pull and the
+start.
 
 Step 6 reads the same start from the runtime. The journal filter keeps the
 four CRI calls that matter. The `sed` and `cut` trim the log prefix and the
@@ -671,7 +687,7 @@ docker exec $W journalctl -u containerd --no-pager -o cat | grep -E "$SB|$CID|Pu
 
 The sandbox comes first, then the pull, then the container is created inside
 the sandbox and started. The order matches the kubelet events above and the
-arrows of the diagram: `RunPodSandbox` is box 2, and the CNI plugin of box 3
+arrows of the diagram: `RunPodSandbox` is box 3, and the CNI plugin of box 4
 runs inside it. `PullImage` is box 6. `CreateContainer` and `StartContainer`
 are box 8, and box 7 is the kubelet's own work before it calls
 `CreateContainer`. Now ask crictl, which talks to containerd directly. First
@@ -771,7 +787,7 @@ Read the two outputs side by side:
   Burstable, because its requests are below its limits.
 - The runtime hides 16 paths (`maskedPaths`) and makes 5 read-only
   (`readonlyPaths`). Those counts are one host's: the runner recordings of the
-  same script printed 12 masked paths.
+  same script ([run 2][run2] and [run 3][run3]) printed 12 masked paths.
 
 The mounts show what the container sees. `/tmp` is the emptyDir from the
 Pod spec. The rest come from the runtime. There is no mount under
@@ -965,8 +981,13 @@ Warning | FailedMount | kubelet | MountVolume.SetUp failed for volume "cfgvol" :
 ```
 
 The writer is `kubelet`. The condition `PodReadyToStartContainers` is not True
-yet, because the volume step has not finished. Create the ConfigMap the volume
-names:
+yet, because the volume step has not finished. `Initialized` is already True
+in the status above, because the Pod has no init containers. This is box 2, the
+volumes: the kubelet mounts them before it asks containerd for a sandbox
+(`SyncPod` in `kubelet.go`, and [00.05][p00-05]), so this Pod has no sandbox
+yet. The lab does not run `crictl pods` for `f-mount`, so that last point
+comes from the source and not from a recording here. Create the ConfigMap the
+volume names:
 
 ```bash
 kubectl -n $NS create configmap p19-03-missing --from-literal=a=1
@@ -1132,10 +1153,12 @@ induces it.
 
 ```yaml
       image: busybox@sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05 # busybox:1.36, linux/arm64
+      command: ["/bin/sleep", "3600"]
 ```
 
-The lab picks this digest on an amd64 host. On an arm64 host it uses the amd64
-digest instead, and the Pod fails the same way.
+The command is `/bin/sleep` with a full path, so the log line below names
+`/bin/sleep`. The lab picks this digest on an amd64 host. On an arm64 host it
+uses the amd64 digest instead, and the Pod fails the same way.
 
 ```bash
 st f-arch
@@ -1363,7 +1386,7 @@ Warning | FailedCreatePodSandBox | kubelet | Failed to create pod sandbox: rpc e
 Each retry has a new sandbox ID, because the runtime builds a new sandbox each
 time. The writer is `kubelet`, and the message names the plugin and the
 directory it searched. `PodReadyToStartContainers` is not True, so the Pod
-never got past box 3 of the diagram. The failed sandboxes do not stay
+never got past box 4 of the diagram. The failed sandboxes do not stay
 behind: `crictl pods` finds no sandbox for the Pod at all, so there is nothing
 on the runtime side to read and the event text is the only record:
 
@@ -1392,9 +1415,14 @@ ContainerdHasNoDeprecationWarnings  true
 ```
 
 The CNI specification does not say which file a runtime picks when several
-exist. In this run containerd 2.3.4 used the lexically first file, so the
-broken `05-` file won over `10-kindnet.conflist`. That is observed behaviour,
-not a rule of the [CNI specification][cni-spec].
+exist. containerd decides, and its setting is `max_conf_num`, which the
+[CRI configuration reference][cd-cri-config] documents with a default of 1:
+only one config file is loaded from the directory. The step 21 output below
+shows `"maxConfNum":1` for this node. The file that won here was the first in
+name order, so the broken `05-` file shadowed `10-kindnet.conflist`. That is
+why one stray file in `/etc/cni/net.d` breaks every new Pod on the node. The
+file order is what this run showed, and the [CNI specification][cni-spec]
+does not define it.
 
 To fix it, remove the file. The kubelet retries, and the Pod starts:
 
@@ -1504,8 +1532,8 @@ chapter, and the lab step is in brackets.
 | You see | Event or field | Box and owner | Next command |
 |---|---|---|---|
 | Pending, no node | `FailedScheduling` from `default-scheduler` | 1, kube-scheduler (step 9) | `kubectl -n $NS describe pod NAME`, then `kubectl get nodes` |
-| `ContainerCreating` | `FailedMount` from `kubelet` | 4, kubelet volumes (steps 10, 14b) | `kubectl -n $NS describe pod NAME` |
-| `ContainerCreating`, sandbox retried | `FailedCreatePodSandBox` | 2 and 3, containerd and the CNI plugin (steps 15, 15b) | `docker exec $W ls /etc/cni/net.d /opt/cni/bin` |
+| `ContainerCreating` | `FailedMount` from `kubelet` | 2, kubelet volumes, no sandbox yet (steps 10, 14b) | `kubectl -n $NS describe pod NAME` |
+| `ContainerCreating`, sandbox retried | `FailedCreatePodSandBox` | 3 and 4, containerd and the CNI plugin (steps 15, 15b) | `docker exec $W ls /etc/cni/net.d /opt/cni/bin` |
 | `ErrImagePull`, then `ImagePullBackOff` | `Failed` from `kubelet`, with the runtime's text | 6, containerd (step 11) | `docker exec $W crictl pull IMAGE` |
 | `CreateContainerConfigError` | `Failed`, "couldn't find key" | 7, kubelet config (step 12) | `docker exec $W crictl ps -a --label io.kubernetes.pod.name=NAME` (empty) |
 | `Error`, exit 255 | only `kubectl logs`: "exec format error" | 8, runc and the kernel (step 13) | `kubectl -n $NS logs NAME` |
@@ -1688,11 +1716,15 @@ container id: unchanged
 
 The mirror is a new object with a new UID, and the container it reports is
 the one that was already running. Removing the manifest is the way to stop a
-static Pod. The kubelet checks its directory on a fixed interval, which is
-`fileCheckFrequency`, and its default is 20s
-([kubelet config types][kubelet-types]). A first version of the script checked
-15 seconds after the removal and still found the Pod, so the script now polls
-every 3 seconds for up to 90 seconds. The commands below are the removal and
+static Pod. The kubelet watches the directory for file events and also rescans
+it every `fileCheckFrequency`, which defaults to 20s ([kubelet config
+types][kubelet-types]; the watch is in [`file_linux.go`][kl-file]). A first
+version of the script checked 15 seconds after the removal and still found the
+Pod, so the script now polls every 3 seconds for up to 90 seconds. The lab did
+not time the removal or isolate the cause. The likely contributor is
+termination: the Pod's PID 1 is `sleep`, which ignores `SIGTERM` as PID 1, and
+the default `terminationGracePeriodSeconds` of 30 seconds has to pass before
+the kubelet kills it ([01.02][p01-02]). The commands below are the removal and
 the final check:
 
 ```bash
@@ -1731,7 +1763,10 @@ pinned by digest, and `$NETSHOOT` holds its reference.
 
 `kubectl debug node` creates a Pod on the node. The Pod shares the node's
 host namespaces and mounts the node's root filesystem. That is a lot of
-access, so the namespace decides whether the Pod is allowed. The first
+access, so the namespace decides whether the Pod is allowed.
+[08.03][p08-03-nl] shows the same refusal from the API side. It is repeated
+here because step 19 depends on it and because the registered namespace is
+this chapter's control for the threat table. The first
 attempt is in the restricted namespace, where it should be refused. This is
 a deliberate action:
 
@@ -1983,9 +2018,10 @@ did not look into why, so the trace shows the child that serves each request
 and not the parent's accept.
 
 `strace` needs the `CAP_SYS_PTRACE` capability to attach to a process it did
-not start. On the lab host, Yama `ptrace_scope` is 1, which limits tracing to
-a process's own descendants unless the tracer has that capability
-([Yama][yama]). The debug Pod is privileged, so it has the capability, and a
+not start when the kernel's Yama `ptrace_scope` is 1 or higher, which limits
+tracing to a process's own descendants unless the tracer has that capability
+([Yama][yama]). The lab did not read the host's value. The debug Pod is
+privileged, so it has the capability, and a
 workload Pod that follows the baseline does not. That is the same
 root-equivalent access as before. A packet capture holds whatever crossed the
 wire, so treat a capture as a Secret. The manual page [strace(1)][strace]
@@ -2151,10 +2187,10 @@ docker exec $W containerd config dump 2>/dev/null | grep -nE "^version|config_pa
 264:    config_path = ''
 ```
 
-The dump says `version = 4`, but the file on the node is version 2.
-containerd migrates the old file when it loads it, and the dump shows the
-result. It also prints a warning ("Configuration migrated from version 2"),
-which the command drops with `2>/dev/null`. The registry settings sit in the
+The dump says `version = 4`. containerd reports the migrated form of its
+configuration, which can differ from the file on disk, and it may print a
+migration warning on stderr, which the command drops with `2>/dev/null`. The
+lab did not record that warning. The registry settings sit in the
 `config_path` lines.
 
 Read the lines that matter for the pull path:
@@ -2195,7 +2231,9 @@ docker exec $W crictl info | jq -c '.config.cni'
 ```
 
 `binDirs` is where containerd looks for CNI plugin binaries, and `confDir`
-is where it looks for network configuration files. When a Pod sandbox fails
+is where it looks for network configuration files. `maxConfNum` of 1 is the
+default that makes containerd load a single file from `confDir`, which is why
+the `05-` file in step 15b hid the real one. When a Pod sandbox fails
 on networking, these are the two paths to check first.
 
 Last, look at the containerd directory on the node:
@@ -2471,10 +2509,13 @@ The first number on each line is how long the pull took. The second, after
 "including waiting", adds the time the pull spent queued behind the others.
 The first Pod waits for nothing. Each later Pod waits behind the ones before
 it, so the second number grows (1m5.82s, then 2m9.541s) although the pulls
-themselves took 27.463s, 38.645s and 1m4.012s. The wait is the figure to
-read. The kubelet never pulls images in parallel on behalf of one Pod, so a
-Pod with several images is not helped by the setting below ([images
-page][images]).
+themselves took 27.463s, 38.645s and 1m4.012s. These pulls go through the
+mirror of step 22, because its `hosts.toml` is still in place, and the mirror
+was restarted at the end of step 23, which empties its tmpfs cache. So each
+time includes the mirror fetching from Docker Hub, not Docker Hub alone. The
+wait is the figure to read. The kubelet never pulls images in parallel on
+behalf of one Pod, so a Pod with several images is not helped by the setting
+below ([images page][images]).
 
 Now try to raise the limit while serialization is still on. This is a
 deliberate action: the kubelet refuses to start. The setting goes in a
@@ -2557,10 +2598,11 @@ pull-nx | in 25.786s (25.786s including waiting).
 
 The three pulls run at once. Each line shows no wait: the second number equals
 the first. The lines also come out in a different order, which follows when
-each pull finished. The absolute times depend on the network. A recording on a
-CI runner showed 3.4, 5.0 and 6.9 seconds including waiting. Compare the wait
-column, not the seconds. The node was Ready again about 15 seconds after the
-restart.
+each pull finished. The absolute times depend on the network. On a CI runner
+the serial pulls showed 3.4, 5.0 and 6.9 seconds including waiting, and the
+parallel pulls 2.5 to 2.7 seconds with none ([run 3][run3]). Compare the
+wait column, not the seconds. The node was Ready again about 15 seconds after
+the restart.
 
 Parallel pulls remove the queue, not the cost. The [images page][images] says
 to make sure the container runtime's image service can handle parallel pulls,
@@ -2631,8 +2673,8 @@ p19-03-mirror                    91.66MiB / 256MiB     0.02%
 The two node containers peaked at 1010.7 MiB together over the run, and the
 mirror stayed well under its 256 MiB limit. The host's memory pressure file
 also shows totals, but those cover every lab on the host, so the chapter
-reports the container figures. The runner recordings peaked at 852 and
-848 MiB.
+reports the container figures. The runner recordings ([run 2][run2] and
+[run 3][run3]) peaked at 852 and 848 MiB.
 
 The script has no teardown step of its own. Its `EXIT` trap removes the
 `p19-03-mirror` container and deletes the kind cluster, which takes the debug
@@ -2698,21 +2740,22 @@ to confuse.
   as `ImagePullBackOff` ([images page][images]).
 
 The kubelet also has two periods of its own. `syncFrequency` defaults to `1m`.
-`fileCheckFrequency` defaults to `20s` and is the time between checks of
-config files, which covers the static Pod directory ([kubelet configuration
+`fileCheckFrequency` defaults to `20s` and is the time between periodic
+rescans of config files, which covers the static Pod directory. The kubelet
+also watches that directory for file events ([kubelet configuration
 types][kubelet-types]).
 
 ### Static Pod sources and the config.source annotation
 
-A static Pod does not come from the API. The kubelet scans `staticPodPath` on
-its own schedule and runs the Pod each file describes. It creates a Pod when a
-file appears and removes it when the file goes. It ignores names that start
-with a dot and processes every other file, whatever the extension ([static Pod
-task][static-pod]). `staticPodPath` is empty by default, and `staticPodURL`
-makes the kubelet fetch a manifest from a URL on a schedule instead of, or as
-well as, a directory ([kubelet configuration types][kubelet-types]). The
-`kubernetes.io/config.source` annotation records which source a Pod came from,
-and step 17 printed `file`.
+A static Pod does not come from the API. The kubelet watches `staticPodPath`,
+rescans it on its own schedule and runs the Pod each file describes. It
+creates a Pod when a file appears and removes it when the file goes. It
+ignores names that start with a dot and processes every other file, whatever
+the extension ([static Pod task][static-pod]). `staticPodPath` is empty by
+default, and `staticPodURL` makes the kubelet fetch a manifest from a URL on a
+schedule instead of, or as well as, a directory ([kubelet configuration
+types][kubelet-types]). The `kubernetes.io/config.source` annotation records
+which source a Pod came from, and step 17 printed `file`.
 
 For each static Pod the kubelet creates a mirror Pod on the API server, so
 `kubectl get pods` can show it. A static Pod cannot refer to a ServiceAccount,
@@ -2835,7 +2878,14 @@ makes no claim about how they behave on the lab node.
 
 Secure forms only. Set the runtime endpoint of `crictl` in `/etc/crictl.yaml`
 first, because the default endpoints are deprecated ([crictl
-reference][crictl-ref]). Placeholders are in capitals.
+reference][crictl-ref]). For containerd on a node that has no `crictl`
+configuration, the file is two lines:
+
+```text
+runtime-endpoint: unix:///run/containerd/containerd.sock
+```
+
+Placeholders in the commands below are in capitals.
 
 The node's view of a Pod:
 
@@ -2940,8 +2990,11 @@ Checklist before you debug a node:
    The kubelet owns the Pod and the manifest file defines it. The mirror is a
    reflection on the API server, owned by the Node, and the kubelet recreates
    it (new UID, same container id). Remove the file from `staticPodPath` on
-   the node, and the kubelet removes the Pod and its mirror on its next scan,
-   which is `fileCheckFrequency`, 20 seconds by default (step 17).
+   the node, and the kubelet removes the Pod and its mirror. It sees the file
+   go through its directory watch or its periodic rescan (`fileCheckFrequency`,
+   20 seconds by default), and the Pod then terminates, which takes up to its
+   grace period. The lab polled until the Pod was gone and did not time it
+   (step 17).
 
    </details>
 
@@ -3038,6 +3091,10 @@ Checklist before you debug a node:
 [cd-hosts]: https://raw.githubusercontent.com/containerd/containerd/main/docs/hosts.md
 [k8s-cred]: https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/
 [harbor-cache]: https://goharbor.io/docs/main/administration/configure-proxy-cache/
+[kl-syncpod]: https://github.com/kubernetes/kubernetes/blob/master/pkg/kubelet/kubelet.go
+[run2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48929023957
+[run3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48930375704
+[kl-file]: https://github.com/kubernetes/kubernetes/blob/master/pkg/kubelet/config/file_linux.go
 [ev-src]: https://raw.githubusercontent.com/kubernetes/kubernetes/master/pkg/kubelet/events/event.go
 [oci-spec]: https://raw.githubusercontent.com/opencontainers/runtime-spec/main/config.md
 [pod-lifecycle]: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
