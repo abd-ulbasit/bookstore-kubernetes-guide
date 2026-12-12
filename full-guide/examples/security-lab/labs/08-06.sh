@@ -53,7 +53,7 @@ BUCKET=velero
 NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 # dxflrs/garage:v2.6.0 (index digest).
 GARAGE_IMAGE=dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
-# postgres:16, the Bookstore's image.
+# postgres:16 as pinned by the Bookstore.
 PG=postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
 VELERO_VER=v1.19.0
 VELERO_SHA=048d6965f152e9fe3e39e290caa3e8297009eaaa071946ff414417de20281ffe
@@ -204,6 +204,41 @@ egress() {
     for a in "$@"; do printf '    - to: [{ipBlock: {cidr: %s/32}}]\n      ports: [{port: %s, protocol: TCP}]\n' "${a%%:*}" "${a##*:}"; done
   } | kubectl apply -f - >/dev/null
 }
+# probe NAME HOST PORT...: a short-lived Pod in the Velero namespace (restricted-
+# compliant; the Bookstore's Postgres image supplies bash) opens a TCP
+# connection to HOST on each port and says what happened: a dropped packet
+# times out, a closed port is refused. Prints the Pod's log, then deletes it.
+probe() {
+  local name=$1 host=$2 p; shift 2
+  kubectl -n "$VNS" delete pod "$name" --ignore-not-found >/dev/null
+  {
+    sed "s|@NAME@|$name|; s|@HOST@|$host|; s|@IMAGE@|$PG|" <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: "@NAME@", namespace: p08-06-velero}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: "@IMAGE@"
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+      command: [bash, -c]
+      args:
+        - |
+          for p in "$@"; do
+            timeout 5 bash -c "exec 3<>/dev/tcp/@HOST@/$p" 2>/dev/null
+            case $? in 0) echo "port $p: connected" ;; 124) echo "port $p: timed out" ;; *) echo "port $p: refused" ;; esac
+          done
+        - probe
+YAML
+    for p in "$@"; do printf '        - "%s"\n' "$p"; done
+  } | kubectl apply -f - >/dev/null
+  wait_for "[ \"\$(kubectl -n $VNS get pod $name -o jsonpath={.status.phase})\" = Succeeded ]" 60
+  kubectl -n "$VNS" logs "$name"
+  kubectl -n "$VNS" delete pod "$name" --wait=false >/dev/null
+}
 
 # new_cluster NAME: create, wait for the node, check the context.
 new_cluster() {
@@ -324,6 +359,7 @@ csi/driverinfo.yaml $HPD/csi-hostpath-driverinfo.yaml 464307265464b77189bd4b3397
 csi/plugin.yaml $HPD/csi-hostpath-plugin.yaml c3d075ee1dd17fa2b93d0ea216cd94d47b57f1f825210d0ca101607c58f9fdfa
 EOF
 cat crd-classes.yaml crd-contents.yaml crd-snapshots.yaml >crds.yaml
+touch fetched.ok
 SH
 export VELERO_VER VELERO_SHA VELERO_CHART VELERO_CHART_SHA PVM_VER PVM_SHA BIN DL ES HPD
 run <<'CMD'
@@ -331,6 +367,10 @@ bash fetch.sh
 velero version --client-only
 pv-migrate --version
 CMD
+# fetch.sh stops at the first failed check, but this script (set +e) would go on
+# and use the file that failed: stop here unless every download passed.
+[ -f "$DL/fetched.ok" ] || { echo 'refusing to continue: a pinned download failed its checksum' >&2; exit 2; }
+[ -x "$BIN/velero" ] && [ -x "$BIN/pv-migrate" ] || { echo 'refusing to continue: a pinned tool is missing' >&2; exit 2; }
 # Kustomizations: move the manifests out of "default" and kube-system, pin the
 # images by digest, give the snapshot controller the baseline fields.
 cat >dl/csi/kustomization.yaml <<YAML
@@ -440,6 +480,15 @@ kubectl -n "$VNS" get pods -o custom-columns=NAME:.metadata.name,UID:.spec.secur
 velero version
 CMD
 
+echo '## step 5d: what the default-deny policy blocks'
+run <<'CMD'
+kubectl -n "$VNS" get networkpolicy -o custom-columns=NAME:.metadata.name,TYPES:.spec.policyTypes
+DNSIP=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
+probe to-store "$GIP" 3900 3901
+probe to-coredns "$DNSIP" 53 9153
+docker exec "$NODE" bash -c "timeout 5 bash -c 'exec 3<>/dev/tcp/$GIP/3901' && echo 'port 3901 from the node: connected'"
+CMD
+
 echo '## step 6: the workload: a Postgres StatefulSet with a marker row'
 POSTGRES_PASSWORD=$(openssl rand -hex 16)
 ns "$NS" restricted
@@ -500,7 +549,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: postgres
-          image: $PG  # postgres:16
+          image: $PG  # postgres:16 as pinned by the Bookstore
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -676,6 +725,7 @@ kubectl -n "$NS" rollout status sts/postgres --timeout=300s
 wait_for 'kubectl -n "$NS" exec postgres-0 -- pg_isready -U app -d app' 24
 kubectl -n "$NS" get pvc data-postgres-0 -o custom-columns=NAME:.metadata.name,CLASS:.spec.storageClassName,VOLUME:.spec.volumeName
 kubectl -n "$NS" get sts postgres -o jsonpath='the StatefulSet template names class {.spec.volumeClaimTemplates[0].spec.storageClassName}{"\n"}'
+kubectl -n "$NS" patch sts postgres --dry-run=server --type=json -p '[{"op":"replace","path":"/spec/volumeClaimTemplates/0/spec/storageClassName","value":"p08-06-archive"}]' 2>&1 | sed -E 's/Invalid value: \[.*\]:/Invalid value: [the claim template]:/'
 echo "expected: $MARK"
 marker
 CMD
@@ -736,7 +786,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   containers:
     - name: postgres
-      image: $PG  # postgres:16
+      image: $PG  # postgres:16 as pinned by the Bookstore
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
