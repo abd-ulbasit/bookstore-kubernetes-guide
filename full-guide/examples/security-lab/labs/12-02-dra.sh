@@ -103,7 +103,7 @@ kubectl create namespace "$NS" && kubectl label namespace "$NS" \
   pod-security.kubernetes.io/warn=restricted --overwrite
 CMD
 run <<'CMD'
-kubectl create namespace "$NS_DRIVER" && kubectl label namespace "$NS_DRIVER" \
+kubectl create namespace p12-02-dra-driver && kubectl label namespace p12-02-dra-driver \
   pod-security.kubernetes.io/enforce=privileged \
   pod-security.kubernetes.io/audit=restricted \
   pod-security.kubernetes.io/warn=restricted --overwrite
