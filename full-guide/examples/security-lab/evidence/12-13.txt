@@ -1,0 +1,507 @@
+# Local recording for 12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md.
+# It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
+# with a local harness that mirrors the generic job of lab-on-runner.yml.
+# Commit: d1564d7ea2d0f72c7b0b5df181c866427a5b1053 (the worktree had uncommitted changes)
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind
+# v0.33.0, node image pinned by digest in
+# examples/security-lab/kind, etcd with --unsafe-no-fsync because the host
+# disk is slow), kubectl v1.37.2, Helm v3.22.1.
+# Node runtime: containerd://2.3.4.
+# Every kind cluster on the lab host (this one and any the script makes)
+# keeps node images on an SSD and pulls docker.io, registry.k8s.io, quay.io
+# and ghcr.io images through local pull-through caches; digests are
+# checked as usual.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, 4 vCPU, about
+# 7 GiB of memory, Docker 29.8.2.
+# Recorded by running examples/security-lab/labs/12-13.sh from the
+# repository root. Paths of the checkout and temporary directory are written
+# as <repo> and <tmp>. Terminal colour codes are removed, and tabs become
+# spaces (tab stops every 4 columns, as the evidence gate reads a chapter's
+# code blocks). Nothing else is edited.
+#
+## step 1: the cluster is a kind cluster, and one restricted namespace with default-deny
+kubectl context: kind-lab-12-13
+
+$ kubectl apply -f namespace.yaml
+kubectl get ns "$NS" -L pod-security.kubernetes.io/enforce
+kubectl -n "$NS" get networkpolicy
+namespace/p12-13-infer created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/clients-to-engines created
+networkpolicy.networking.k8s.io/engines-from-clients created
+NAME           STATUS   AGE   ENFORCE
+p12-13-infer   Active   0s    restricted
+NAME                   POD-SELECTOR       AGE
+allow-dns              <none>             0s
+clients-to-engines     app in (k6,prom)   0s
+default-deny           <none>             0s
+engines-from-clients   app=sim            0s
+
+## step 2: two simulated engines with a low max-num-seqs, and one Prometheus
+$ cat rules.yml
+groups:
+  - name: llm-sli
+    rules:
+      - record: llm:ttft_bad:ratio_rate1m
+        expr: |
+          1 - sum by (job) (rate(vllm:time_to_first_token_seconds_bucket{le="0.5"}[1m]))
+              / sum by (job) (rate(vllm:time_to_first_token_seconds_count[1m]))
+      - record: llm:ttft_bad:ratio_rate5s
+        expr: |
+          1 - sum by (job) (rate(vllm:time_to_first_token_seconds_bucket{le="0.5"}[5s]))
+              / sum by (job) (rate(vllm:time_to_first_token_seconds_count[5s]))
+      - record: llm:ttft:p95_30s
+        expr: |
+          histogram_quantile(0.95, sum by (job, le) (rate(vllm:time_to_first_token_seconds_bucket[30s])))
+      - record: llm:itl:mean_30s
+        expr: |
+          sum by (job) (rate(vllm:inter_token_latency_seconds_sum[30s]))
+          / sum by (job) (rate(vllm:inter_token_latency_seconds_count[30s]))
+      - record: llm:tokens_per_second:rate30s
+        expr: sum by (job) (rate(vllm:generation_tokens_total[30s]))
+      - record: llm:prefix_cache_hit:ratio_rate30s
+        expr: |
+          sum by (job) (rate(vllm:prefix_cache_hits_total[30s]))
+          / sum by (job) (rate(vllm:prefix_cache_queries_total[30s]))
+  - name: llm-alerts
+    rules:
+      - alert: LLMTTFTBudgetBurnPage
+        expr: |
+          llm:ttft_bad:ratio_rate1m > (14.4 * 0.05)
+          and llm:ttft_bad:ratio_rate5s > (14.4 * 0.05)
+        labels: {severity: page}
+
+$ kubectl -n "$NS" create configmap prom-config --from-file=prometheus.yml --from-file=rules.yml
+NAME=sim-a ITL=25ms envsubst '$NAME $ITL $SIM_IMAGE' <sim.yaml | kubectl apply -f - | grep -E 'deployment|service/'
+NAME=sim-b ITL=45ms envsubst '$NAME $ITL $SIM_IMAGE' <sim.yaml | kubectl apply -f - | grep -E 'deployment|service/'
+envsubst '$PROM_IMAGE' <prom.yaml | kubectl apply -f - | grep -E 'deployment|service/'
+kubectl -n "$NS" rollout status deploy/sim-a --timeout=240s
+kubectl -n "$NS" rollout status deploy/sim-b --timeout=240s
+kubectl -n "$NS" rollout status deploy/prom --timeout=240s
+configmap/prom-config created
+deployment.apps/sim-a created
+service/sim-a created
+deployment.apps/sim-b created
+service/sim-b created
+deployment.apps/prom created
+Waiting for deployment "sim-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "sim-a" successfully rolled out
+deployment "sim-b" successfully rolled out
+Waiting for deployment "prom" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prom" successfully rolled out
+
+check: the engines and Prometheus are ready: ok
+$ kubectl -n "$NS" get deploy sim-a -o jsonpath='{.spec.template.spec.containers[0].args}' | jq -c .
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,SIM:.metadata.labels.sim,READY:.status.containerStatuses[0].ready,PHASE:.status.phase
+["--model=chat-sim","--port=8000","--max-num-seqs=4","--max-model-len=1024","--latency-calculator=per-token","--prefill-overhead=30ms","--prefill-time-per-token=2ms","--inter-token-latency=25ms","--time-factor-under-load=1.5","--enable-kvcache","--kv-cache-size=64","--block-size=16"]
+NAME                     SIM      READY   PHASE
+prom-575489447d-bq6z5    <none>   true    Running
+sim-a-8546dbc96f-6f9mk   sim-a    true    Running
+sim-b-5b8ddc46b8-zwjng   sim-b    true    Running
+
+## step 3: one request, and the metric names the engine serves
+$ kubectl -n "$NS" exec deploy/prom -- wget -qO- --header 'Content-Type: application/json' \
+  --post-data '{"model":"chat-sim","max_tokens":8,"min_tokens":8,"messages":[{"role":"user","content":"What does a KV cache hold?"}]}' \
+  http://sim-a:8000/v1/chat/completions | jq -c '{model, usage: .usage, finish: .choices[0].finish_reason}'
+{"model":"chat-sim","usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20,"prompt_tokens_details":{"cached_tokens":0}},"finish":"length"}
+
+$ engine sim-a /metrics | grep -E '^# TYPE vllm:' | sed 's/^# TYPE //' | sort | head -40
+vllm:cache_config_info gauge
+vllm:e2e_request_latency_seconds histogram
+vllm:generation_tokens_total counter
+vllm:inter_token_latency_seconds histogram
+vllm:kv_cache_usage_perc gauge
+vllm:num_preemptions_total counter
+vllm:num_requests_running gauge
+vllm:num_requests_waiting gauge
+vllm:prefix_cache_hits_total counter
+vllm:prefix_cache_queries_total counter
+vllm:prompt_tokens_by_source_total counter
+vllm:prompt_tokens_cached_total counter
+vllm:prompt_tokens_total counter
+vllm:request_decode_time_seconds histogram
+vllm:request_generation_tokens histogram
+vllm:request_inference_time_seconds histogram
+vllm:request_max_num_generation_tokens histogram
+vllm:request_params_max_tokens histogram
+vllm:request_prefill_time_seconds histogram
+vllm:request_prompt_tokens histogram
+vllm:request_queue_time_seconds histogram
+vllm:request_success_total counter
+vllm:request_time_per_output_token_seconds histogram
+vllm:time_per_output_token_seconds histogram
+vllm:time_to_first_token_seconds histogram
+
+check: the engine serves the current metric names: ok
+$ echo "gpu_cache_usage_perc series on the engine: $(grep -c gpu_cache_usage_perc metrics0.txt)"
+echo "num_requests_waiting_by_reason series on the engine: $(grep -c num_requests_waiting_by_reason metrics0.txt)"
+gpu_cache_usage_perc series on the engine: 0
+num_requests_waiting_by_reason series on the engine: 0
+
+$ cat load.js
+import http from 'k6/http';
+
+const target = __ENV.TARGET;
+const mode = __ENV.MODE;
+const secs = parseInt(__ENV.DURATION || '20', 10);
+const tail = Array.from({ length: parseInt(__ENV.WORDS || '40', 10) }, (_, i) => 'term' + i).join(' ');
+const longA = Array.from({ length: 200 }, (_, i) => 'alpha' + i).join(' ');
+const longB = Array.from({ length: 200 }, (_, i) => 'bravo' + i).join(' ');
+const params = { headers: { 'Content-Type': 'application/json' } };
+
+function ask(prompt) {
+  const body = JSON.stringify({ model: 'chat-sim', max_tokens: 24, min_tokens: 24,
+    messages: [{ role: 'user', content: prompt }] });
+  return http.post(`http://${target}:8000/v1/chat/completions`, body, params);
+}
+
+const scenarios = {};
+if (mode === 'closed') {
+  scenarios.closed = { executor: 'constant-vus', vus: parseInt(__ENV.VUS, 10), duration: `${secs}s`, exec: 'closed' };
+}
+if (mode === 'prefix') {
+  scenarios.prefix = { executor: 'per-vu-iterations', vus: 1, iterations: 6, exec: 'prefix' };
+}
+const thresholds = { http_req_failed: ['rate<0.01'] };
+if (__ENV.GATE_P95) thresholds.http_req_duration = [`p(95)<${__ENV.GATE_P95}`];
+if (__ENV.GATE_RPS) thresholds.iterations = [`rate>=${__ENV.GATE_RPS}`];
+
+export const options = { scenarios, thresholds, summaryTrendStats: ['avg', 'med', 'p(95)', 'p(99)', 'max'] };
+
+// A unique first token changes every block hash after it, so these prompts miss the prefix cache.
+export function closed() { ask(`u${__VU}x${__ITER} ${tail}`); }
+export function prefix() {
+  const res = ask(__ITER < 5 ? longA : longB);
+  console.log(`PREFIX n=${__ITER + 1} prompt=${__ITER < 5 ? 'A' : 'B'} ms=${res.timings.duration.toFixed(0)}`);
+}
+
+export function handleSummary(data) {
+  if (mode !== 'closed') return {};
+  const v = data.metrics.http_req_duration.values;
+  const it = data.metrics.iterations.values;
+  const failed = data.metrics.http_req_failed.values.passes;
+  return { stdout: `LOAD vus=${__ENV.VUS} thr_per_s=${it.rate.toFixed(2)} requests=${it.count}` +
+    ` avg_ms=${v.avg.toFixed(0)} p50_ms=${v.med.toFixed(0)} p95_ms=${v['p(95)'].toFixed(0)}` +
+    ` p99_ms=${v['p(99)'].toFixed(0)} max_ms=${v.max.toFixed(0)} failed=${failed}\n` };
+}
+
+## step 4: a closed-model concurrency sweep, 1 to 16 virtual users against max-num-seqs 4
+$ for c in 1 2 4 8 16; do sweep_point $c sim-a "sw$c"; done
+c=1: LOAD vus=1 thr_per_s=1.42 requests=29 avg_ms=705 p50_ms=705 p95_ms=706 p99_ms=707 max_ms=707 failed=0
+c=2: LOAD vus=2 thr_per_s=2.43 requests=50 avg_ms=819 p50_ms=825 p95_ms=831 p99_ms=836 max_ms=838 failed=0
+c=4: LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1059 p50_ms=1060 p95_ms=1063 p99_ms=1067 max_ms=1067 failed=0
+c=8: LOAD vus=8 thr_per_s=3.78 requests=80 avg_ms=2062 p50_ms=2118 p95_ms=2123 p99_ms=2128 max_ms=2128 failed=0
+c=16: LOAD vus=16 thr_per_s=3.77 requests=88 avg_ms=3946 p50_ms=4238 p95_ms=4256 p99_ms=4264 max_ms=4268 failed=0
+
+## step 5: the sweep as a table, the queue and the cache under it
+$ awk -F'\t' 'BEGIN{printf "%4s %9s %8s %8s %8s %8s %7s %12s %11s\n","vus","thr/s","avg_ms","p95_ms","running","waiting","kv","ttft_p95_ms","tokens/s"}
+  {printf "%4d %9.2f %8d %8d %8.2f %8.2f %7.3f %12.0f %11.1f\n",$1,$2,$3,$4,$5,$6,$7,$8*1000,$10}' sweep.tsv
+ vus     thr/s   avg_ms   p95_ms  running  waiting      kv  ttft_p95_ms    tokens/s
+   1      1.42      705      706     1.00     0.00   0.031          242        28.3
+   2      2.43      819      831     2.00     0.00   0.062          242        40.0
+   4      3.77     1059     1063     4.00     0.00   0.125          242        79.3
+   8      3.78     2062     2123     4.00     4.00   0.125         2425        73.0
+  16      3.77     3946     4256     4.00    12.00   0.125         4855        78.2
+
+check: no queue at or below max-num-seqs: ok
+check: a queue of several requests at 8 and 16 users: ok
+check: running requests stop at max-num-seqs: ok
+## step 5b: the same four users with 200-word prompts instead of 40-word prompts
+$ WORDS=200 sweep_point 4 sim-a long long.tsv; unset WORDS
+echo "4 users, 40-word prompts (step 5):  $(awk -F'\t' '$1==4 {printf "kv_cache_usage_perc %.3f, TTFT p95 %.0f ms, %.2f requests per second", $7, $8*1000, $2}' sweep.tsv)"
+echo "4 users, 200-word prompts:           $(awk -F'\t' '{printf "kv_cache_usage_perc %.3f, TTFT p95 %.0f ms, %.2f requests per second", $7, $8*1000, $2}' long.tsv)"
+c=4: LOAD vus=4 thr_per_s=2.57 requests=55 avg_ms=1527 p50_ms=1540 p95_ms=1545 p99_ms=1547 max_ms=1547 failed=0
+4 users, 40-word prompts (step 5):  kv_cache_usage_perc 0.125, TTFT p95 242 ms, 3.77 requests per second
+4 users, 200-word prompts:           kv_cache_usage_perc 0.750, TTFT p95 738 ms, 2.57 requests per second
+
+check: longer prompts hold more of the KV cache: ok
+## step 6: the knee, and Little's law as a check on the numbers
+$ awk -F'\t' '{thr[$1]=$2; avg[$1]=$3; p95[$1]=$4; run[$1]=$5; wait[$1]=$6; e2e[$1]=$9}
+  END{
+    knee=""; n=split("1 2 4 8",cs," ");
+    for(i=1;i<=n;i++){c=cs[i]; if(thr[2*c] < 1.10*thr[c]){knee=c; break}}
+    printf "knee: the smallest concurrency whose doubling adds under 10%% throughput: %s\n", knee
+    printf "floor: p95 %d ms at 1 user; at the knee p95 is %d ms (%.1f times the floor)\n", p95[1], p95[knee], p95[knee]/p95[1]
+    for(i=1;i<=5;i++){c=(i==1?1:(i==2?2:(i==3?4:(i==4?8:16))));
+      printf "Little: vus=%2d  thr x avg latency (k6) = %5.2f   running+waiting (engine) = %5.2f   thr x e2e (engine) = %5.2f\n", c, thr[c]*avg[c]/1000, run[c]+wait[c], thr[c]*e2e[c]}
+  }' sweep.tsv
+knee: the smallest concurrency whose doubling adds under 10% throughput: 4
+floor: p95 706 ms at 1 user; at the knee p95 is 1063 ms (1.5 times the floor)
+Little: vus= 1  thr x avg latency (k6) =  1.00   running+waiting (engine) =  1.00   thr x e2e (engine) =  1.00
+Little: vus= 2  thr x avg latency (k6) =  1.99   running+waiting (engine) =  2.00   thr x e2e (engine) =  1.99
+Little: vus= 4  thr x avg latency (k6) =  3.99   running+waiting (engine) =  4.00   thr x e2e (engine) =  3.99
+Little: vus= 8  thr x avg latency (k6) =  7.79   running+waiting (engine) =  8.00   thr x e2e (engine) =  8.00
+Little: vus=16  thr x avg latency (k6) = 14.88   running+waiting (engine) = 16.00   thr x e2e (engine) = 14.87
+
+check: the knee is at max-num-seqs (4): ok
+check: Little's law holds on the k6 numbers within 10 percent: ok
+check: Little's law holds on the engine's numbers within 15 percent: ok
+## step 7: the engine's own /metrics during load, 12 users against 4 slots
+$ k6start raw closed 12 20s sim-a
+sleep 9
+engine sim-a /metrics | grep -E '^vllm:(num_requests_running|num_requests_waiting|kv_cache_usage_perc|prefix_cache_hits_total|prefix_cache_queries_total)\{'
+k6finish raw
+grep '^LOAD' raw.log
+vllm:kv_cache_usage_perc{model_name="chat-sim"} 0.125
+vllm:num_requests_running{model_name="chat-sim"} 4
+vllm:num_requests_waiting{model_name="chat-sim"} 8
+vllm:prefix_cache_hits_total{model_name="chat-sim"} 128
+vllm:prefix_cache_queries_total{model_name="chat-sim"} 27856
+LOAD vus=12 thr_per_s=3.78 requests=84 avg_ms=3021 p50_ms=3176 p95_ms=3190 p99_ms=3199 max_ms=3210 failed=0
+
+## step 8: prefix caching, the same 200-word prompt five times, then another
+$ H0=$(engine sim-a /metrics | sed -n 's/^vllm:prefix_cache_hits_total{[^}]*} //p')
+Q0=$(engine sim-a /metrics | sed -n 's/^vllm:prefix_cache_queries_total{[^}]*} //p')
+k6start prefix prefix 1 20s sim-a
+k6finish prefix
+sed -n 's/.*msg="\(PREFIX [^"]*\)".*/\1/p' prefix.log
+H1=$(engine sim-a /metrics | sed -n 's/^vllm:prefix_cache_hits_total{[^}]*} //p')
+Q1=$(engine sim-a /metrics | sed -n 's/^vllm:prefix_cache_queries_total{[^}]*} //p')
+echo "prefix cache over the run: hits +$((H1 - H0)) tokens of +$((Q1 - Q0)) queried"
+PREFIX n=1 prompt=A ms=1037
+PREFIX n=2 prompt=A ms=638
+PREFIX n=3 prompt=A ms=638
+PREFIX n=4 prompt=A ms=638
+PREFIX n=5 prompt=A ms=639
+PREFIX n=6 prompt=B ms=1024
+prefix cache over the run: hits +768 tokens of +1230 queried
+
+check: the repeats are faster than the first request: ok
+check: a new prompt misses again: ok
+## step 9: a baseline gate for CI, and a deliberately slower engine (deliberate)
+$ cat baseline.json
+echo "gate: p(95) < $GP95 ms and iterations rate >= $GRPS per second, at 4 users for 20 s"
+k6start gatea closed 4 20s sim-a "$GP95" "$GRPS"
+k6finish gatea
+grep '^LOAD' gatea.log
+echo "gate on sim-a (the baseline configuration): k6 exit code $EXIT"
+{
+  "users": 4,
+  "p95_ms": 1063,
+  "throughput_per_s": 3.77
+}
+gate: p(95) < 1329 ms and iterations rate >= 3.02 per second, at 4 users for 20 s
+LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1058 p50_ms=1059 p95_ms=1064 p99_ms=1068 max_ms=1079 failed=0
+gate on sim-a (the baseline configuration): k6 exit code 0
+
+$ echo "deliberate: sim-b decodes at 45 ms per token instead of 25 ms; the same gate on it must fail"
+k6start gateb closed 4 20s sim-b "$GP95" "$GRPS"
+k6finish gateb
+grep '^LOAD' gateb.log
+grep -o 'thresholds on metrics.*' gateb.log
+echo "gate on sim-b (the slower configuration): k6 exit code $EXIT"
+deliberate: sim-b decodes at 45 ms per token instead of 25 ms; the same gate on it must fail
+LOAD vus=4 thr_per_s=2.28 requests=48 avg_ms=1750 p50_ms=1750 p95_ms=1753 p99_ms=1763 max_ms=1765 failed=0
+thresholds on metrics 'http_req_duration, iterations' have been crossed"
+gate on sim-b (the slower configuration): k6 exit code 99
+
+check: the gate passes on the baseline configuration: ok
+check: the gate fails on the slower configuration with k6's threshold exit code 99: ok
+## step 10: the time-to-first-token burn-rate alert, 16 users for 80 s, then the load stops
+$ kubectl -n "$NS" exec deploy/prom -- wget -qO- http://localhost:9090/api/v1/rules | jq -r '.data.groups[] | select(.name=="llm-alerts") | .rules[] | "\(.name) state=\(.state) health=\(.health)"'
+LLMTTFTBudgetBurnPage state=inactive health=ok
+
+$ (every 10 s) ttft_bad is the share of first tokens later than 0.5 s over 1 m and over 5 s, then the alert
+t= 10s load=running ttft_bad_1m=0.31  ttft_bad_5s=1.00  ttft_p95_30s=4.79   alert=no
+t= 21s load=running ttft_bad_1m=0.69  ttft_bad_5s=1.00  ttft_p95_30s=4.84   alert=firing
+t= 33s load=running ttft_bad_1m=0.97  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 44s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 57s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 68s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 80s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 90s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=4.88   alert=no
+t=101s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=4.88   alert=no
+t=112s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=123s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=134s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+alert first firing at t=21s, gone at t=90s; the 80 s of load had ended by t=90s
+
+check: the burn-rate alert fired under overload: ok
+check: the alert cleared after the load ended: ok
+check: the alert did not fire for the idle engine: ok
+## step 11: the other SLI recording rules, read 40 s into the overload
+$ cat sli.txt
+llm:itl:mean_30s{job="sim-a"} = 0.03749833798685955
+llm:tokens_per_second:rate30s{job="sim-a"} = 91.86206896551724
+llm:prefix_cache_hit:ratio_rate30s{job="sim-a"} = 0
+
+## step 12: the footprint, with every workload of the lab still running
+$ kubectl -n "$NS" get pods --field-selector=status.phase=Running -o custom-columns=NAME:.metadata.name,CPU_REQ:.spec.containers[0].resources.requests.cpu,MEM_REQ:.spec.containers[0].resources.requests.memory,MEM_LIMIT:.spec.containers[0].resources.limits.memory
+echo "node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): $(tr '\n' ' ' <alert-stats.txt)"
+docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
+cat /proc/pressure/memory
+NAME                     CPU_REQ   MEM_REQ   MEM_LIMIT
+prom-575489447d-bq6z5    100m      128Mi     256Mi
+sim-a-8546dbc96f-6f9mk   100m      64Mi      128Mi
+sim-b-5b8ddc46b8-zwjng   100m      64Mi      128Mi
+node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): 811.7MiB / 7.134GiB 827MiB / 7.134GiB 824.9MiB / 7.134GiB 
+NAME                      CPU %     MEM USAGE / LIMIT
+lab-12-13-control-plane   15.03%    809.4MiB / 7.134GiB
+some avg10=0.00 avg60=0.11 avg300=1.08 total=1422352074
+full avg10=0.00 avg60=0.07 avg300=0.81 total=976664213
+
+## step 13: tear down
+$ kubectl delete ns "$NS" --wait=true --timeout=180s
+kubectl get ns "$NS" 2>&1 | head -2
+namespace "p12-13-infer" deleted
+Error from server (NotFound): namespaces "p12-13-infer" not found
+
+checks failed: 0
+## done
+
+# Steps 1 to 10 of the runner part, recorded by running
+# examples/security-lab/labs/12-13-vllm.sh on a GitHub Actions runner, through
+# the local harness that mirrors lab-on-runner.yml with cluster=kind. Runner,
+# not reproducible on the lab laptop: the vLLM server requests 2 CPU and 3Gi
+# with a 6Gi limit and the lab needs about 6 GiB of free disk. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49009895839 (attempt 1).
+# Commit: the harness runs the worktree on a temporary branch,
+# 3c8f14113cb15b7b9a6a4a7332128bb887f2a1d1. Host: Ubuntu 26.04.1 LTS, kernel
+# 7.0.0-1020-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. Tier A: one
+# kind cluster node, Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2, Helm
+# v3.22.1, node runtime containerd 2.3.4. The script exited 0.
+#
+# What did not work the first time:
+# - Two earlier runner runs (actions/runs/49004755054 and 49006778266) never
+#   got a ready server: the vLLM container restarted until the rollout gave up
+#   (the first run at the Deployment's progress deadline, the second at the
+#   script's 1500 s limit). The last lines of its log were a traceback ending in
+#   "Engine core initialization failed". The Service is named vllm, so the
+#   kubelet injects VLLM_PORT=tcp://... into the container, and vLLM's own
+#   VLLM_PORT setting refuses a URI (vllm/envs.py, get_vllm_port). The Pod now
+#   sets enableServiceLinks: false, and the next run started. The first two
+#   runs' logs did not keep the line that names the cause, so this is the
+#   explanation that fits the code and the fix, not a captured message. The
+#   script now also prints diagnostics when the server is not ready.
+#
+## step 1: the cluster is a kind cluster, and one restricted namespace with default-deny
+kubectl context: kind-bookstore
+
+$ kubectl apply -f namespace.yaml
+kubectl get ns "$NS" -L pod-security.kubernetes.io/enforce
+namespace/p12-13-vllm created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/clients-to-vllm created
+networkpolicy.networking.k8s.io/vllm-from-clients created
+NAME          STATUS   AGE   ENFORCE
+p12-13-vllm   Active   0s    restricted
+
+## step 2: the model, at commit 12fd25f77366fa6b3b4b768ec3050bf629380bac, every file checked against its SHA-256
+$ for f in $(awk '{print $2}' model.sha256); do curl -fsSL --retry 3 -o model/$f "https://huggingface.co/$REPO/resolve/$REV/$f" || echo "download failed: $f"; done; (cd model && sha256sum -c ../model.sha256)
+du -sh model | cut -f1
+config.json: OK
+generation_config.json: OK
+merges.txt: OK
+model.safetensors: OK
+special_tokens_map.json: OK
+tokenizer.json: OK
+tokenizer_config.json: OK
+vocab.json: OK
+260M
+
+check: every model file matches its pinned SHA-256: ok
+## step 3: a volume for the model, a loader Pod, and the model copied in
+$ envsubst '$PY_IMAGE' <loader.yaml | kubectl apply -f - | grep -E 'pod|persistentvolumeclaim'
+kubectl -n "$NS" wait --for=condition=Ready pod/loader --timeout=300s
+kubectl -n "$NS" exec loader -- mkdir -p /models/smollm2 && tar -C model -cf - . | kubectl -n "$NS" exec -i loader -- tar -xf - -C /models/smollm2 --no-same-owner
+kubectl -n "$NS" exec loader -- du -sh /models/smollm2
+kubectl -n "$NS" delete pod loader --wait=true >/dev/null && echo "loader removed; the volume stays"
+persistentvolumeclaim/models created
+pod/loader created
+pod/loader condition met
+260M    /models/smollm2
+loader removed; the volume stays
+
+## step 4: vLLM with --max-num-seqs 4, and Prometheus
+$ kubectl -n "$NS" create configmap prom-config --from-file=prometheus.yml
+envsubst '$PROM_IMAGE' <prom.yaml | kubectl apply -f - | grep -E 'deployment'
+envsubst '$VLLM_IMAGE' <vllm.yaml | kubectl apply -f - | grep -E 'deployment|service/'
+kubectl -n "$NS" rollout status deploy/prom --timeout=240s
+kubectl -n "$NS" rollout status deploy/vllm --timeout=900s
+configmap/prom-config created
+deployment.apps/prom created
+deployment.apps/vllm created
+service/vllm created
+Waiting for deployment "prom" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prom" successfully rolled out
+Waiting for deployment "vllm" rollout to finish: 0 of 1 updated replicas are available...
+deployment "vllm" successfully rolled out
+
+check: vLLM is ready: ok
+## step 5: the KV cache size vLLM logged, against the formula
+$ kubectl -n "$NS" logs deploy/vllm | grep -E 'GPU KV cache size|Maximum concurrency|KV cache|block_size' | sed 's/^.*) //' | head -8
+jq -c '{layers: .num_hidden_layers, heads: .num_attention_heads, kv_heads: .num_key_value_heads, hidden: .hidden_size}' model/config.json
+awk 'BEGIN{b=2*30*3*64*4; printf "KV bytes per token = 2 x 30 x 3 x 64 x 4 = %d\n", b; printf "VLLM_CPU_KVCACHE_SPACE=1 (GiB) holds 1073741824 / %d = %.0f tokens\n", b, 1073741824/b}'
+INFO 12-12 18:29:33 [utils.py:428] Using LBHNC KV cache layout.
+GiB for KV cache on node 0.
+INFO 12-12 18:30:48 [kv_cache_utils.py:1218] CPU KV cache size: 23,296 tokens, Maximum concurrency for 512 tokens per request: 45.50x
+{"layers":30,"heads":9,"kv_heads":3,"hidden":576}
+KV bytes per token = 2 x 30 x 3 x 64 x 4 = 46080
+VLLM_CPU_KVCACHE_SPACE=1 (GiB) holds 1073741824 / 46080 = 23302 tokens
+
+## step 6: a closed-model concurrency sweep against vLLM
+$ kubectl -n "$NS" exec deploy/prom -- wget -qO- --header 'Content-Type: application/json' --post-data '{"model":"smollm2","prompt":"warm up","max_tokens":4}' http://vllm:8000/v1/completions | jq -c '{model, usage}'
+for c in 1 2 4 8 16; do sweep_point $c; done
+{"model":"smollm2","usage":{"prompt_tokens":2,"total_tokens":6,"completion_tokens":4,"completion_tokens_details":null}}
+c=1: LOAD vus=1 thr_per_s=0.61 requests=19 avg_ms=1646 p50_ms=1638 p95_ms=1677 max_ms=1730 failed=0
+c=2: LOAD vus=2 thr_per_s=1.02 requests=32 avg_ms=1968 p50_ms=1964 p95_ms=2026 max_ms=2054 failed=0
+c=4: LOAD vus=4 thr_per_s=1.49 requests=48 avg_ms=2602 p50_ms=2592 p95_ms=2648 max_ms=2655 failed=0
+c=8: LOAD vus=8 thr_per_s=1.56 requests=52 avg_ms=4939 p50_ms=5115 p95_ms=5291 max_ms=5368 failed=0
+c=16: LOAD vus=16 thr_per_s=1.57 requests=60 avg_ms=9219 p50_ms=10200 p95_ms=10397 max_ms=10398 failed=0
+
+## step 7: the sweep as a table, and Little's law
+$ awk -F'\t' 'BEGIN{printf "%4s %8s %8s %8s %8s %8s %7s %9s %8s %9s\n","vus","thr/s","avg_ms","p95_ms","running","waiting","kv","ttft_ms","itl_ms","tokens/s"}
+  {printf "%4d %8.2f %8d %8d %8.2f %8.2f %7.4f %9.0f %8.1f %9.1f\n",$1,$2,$3,$4,$5,$6,$7,$8*1000,$9*1000,$10}' sweep.tsv
+awk -F'\t' '{printf "Little: vus=%2d  thr x avg latency (k6) = %5.2f\n", $1, $2*$3/1000}' sweep.tsv
+ vus    thr/s   avg_ms   p95_ms  running  waiting      kv   ttft_ms   itl_ms  tokens/s
+   1     0.61     1646     1677     0.80     0.00  0.0110       227     45.7      17.1
+   2     1.02     1968     2026     1.70     0.30  0.0221       355     51.9      29.3
+   4     1.49     2602     2648     3.00     0.70  0.0442       726     60.4      43.9
+   8     1.56     4939     5291     3.30     4.00  0.0442      2996     64.2      46.2
+  16     1.57     9219    10397     3.40    12.00  0.0442      7673     64.4      47.7
+Little: vus= 1  thr x avg latency (k6) =  1.00
+Little: vus= 2  thr x avg latency (k6) =  2.01
+Little: vus= 4  thr x avg latency (k6) =  3.88
+Little: vus= 8  thr x avg latency (k6) =  7.70
+Little: vus=16  thr x avg latency (k6) = 14.47
+
+check: a queue forms past max-num-seqs: ok
+check: no queue at 1 and 2 users: ok
+check: Little's law holds on the k6 numbers within 15 percent: ok
+## step 8: prefix caching, the same 150-word prompt four times
+$ H0=$(prom_q 'sum(vllm:prefix_cache_hits_total{job="vllm"})'); Q0=$(prom_q 'sum(vllm:prefix_cache_queries_total{job="vllm"})')
+k6start prefix prefix 1 30s
+k6finish prefix
+sed -n 's/.*msg="\(PREFIX [^"]*\)".*/\1/p' prefix.log
+sleep 3
+H1=$(prom_q 'sum(vllm:prefix_cache_hits_total{job="vllm"})'); Q1=$(prom_q 'sum(vllm:prefix_cache_queries_total{job="vllm"})')
+echo "prefix cache over the run: hits +$(awk -v a="$H1" -v b="$H0" 'BEGIN{printf "%.0f", a-b}') tokens of +$(awk -v a="$Q1" -v b="$Q0" 'BEGIN{printf "%.0f", a-b}') queried"
+PREFIX n=1 ms=1963
+PREFIX n=2 ms=1252
+PREFIX n=3 ms=1254
+PREFIX n=4 ms=1262
+prefix cache over the run: hits +1152 tokens of +1960 queried
+
+## step 9: the footprint, with every workload still running
+$ kubectl -n "$NS" get pods --field-selector=status.phase=Running -o custom-columns=NAME:.metadata.name,CPU_REQ:.spec.containers[0].resources.requests.cpu,MEM_REQ:.spec.containers[0].resources.requests.memory,MEM_LIMIT:.spec.containers[0].resources.limits.memory
+docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
+nproc
+df -h / | tail -1 | awk '{print "disk: " $2 " total, " $4 " free"}'
+NAME                    CPU_REQ   MEM_REQ   MEM_LIMIT
+prom-575489447d-wz6dd   100m      128Mi     256Mi
+vllm-7877dccdd4-8t5jl   2         3Gi       6Gi
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   10.49%    5.27GiB / 15.61GiB
+4
+disk: 145G total, 78G free
+
+## step 10: tear down
+$ kubectl delete ns "$NS" --wait=true --timeout=300s
+kubectl get ns "$NS" 2>&1 | head -2
+namespace "p12-13-vllm" deleted
+Error from server (NotFound): namespaces "p12-13-vllm" not found
+
+checks failed: 0
+## done
