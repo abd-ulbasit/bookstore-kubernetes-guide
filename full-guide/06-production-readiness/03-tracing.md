@@ -990,8 +990,9 @@ are `p06-03-profiling` and `p06-03-prof-probe`. The output below was recorded
 with those names, and the commands use them too, so each line can be checked
 against the text.
 
-The lab applies three manifests. Each one carries the
-[baseline](../01-core-workloads/01-pods.md#baseline) in full.
+This step applies three manifests. The two workload manifests, here and in
+8d and 8f, carry the [baseline](../01-core-workloads/01-pods.md#baseline) in
+full.
 
 `namespaces.yaml` labels both namespaces `restricted`:
 
@@ -1296,6 +1297,7 @@ N seconds ([pkg.go.dev/net/http/pprof](https://pkg.go.dev/net/http/pprof)).
 This step omits it for the heap, so the heap profile is not a delta.
 
 ```bash
+work=$(mktemp -d) && mkdir "$work/gocache" && cd "$work"
 pids=""
 for i in 1 2 3 4; do
   ( end=$((SECONDS + 14)); while [ $SECONDS -lt $end ]; do curl -s -H 'Accept-Encoding: gzip' -o /dev/null "localhost:4040/metrics"; done ) &
@@ -1331,12 +1333,12 @@ builds the pprof tool there and runs it from there. An earlier run of this
 lab failed with "permission denied" until `/tmp` allowed exec. With Go
 installed on your machine, skip the function and run the bare commands.
 
-`$work` is the scratch directory that holds `cpu.pb.gz` and `heap.pb.gz`. Run
-the commands from that directory.
+`$work` is the scratch directory that holds `cpu.pb.gz` and `heap.pb.gz`. The
+first command in step 8b creates it and changes into it. Run the commands from
+that directory.
 
 ```bash
 GO_IMG=golang@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 # golang:1.27.5-alpine
-mkdir -p "$work/gocache"
 go() {
   docker run --rm --network none --read-only --tmpfs /tmp:exec --cap-drop ALL \
     --security-opt no-new-privileges -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/gocache \
@@ -1635,7 +1637,9 @@ total: 800000000 ns of CPU
 
 In the recorded run the first stored profile answered 156 seconds after the
 first poll, about two and a half minutes. The scrape interval explains about
-15 seconds of that, and the run did not trace where the rest went. The loop
+15 seconds of that, and the run did not trace where the rest went. It could come from Alloy,
+from how Pyroscope v2 flushes segments, or from the lab host, so measure the
+lag on your own deployment before you rely on it. The loop
 waits up to five minutes. The merged query then found 455 names
 in the flame graph and 800000000 ns of CPU, which is 0.80 seconds of CPU
 across the stored scrapes. The poll loop needs `jq`, and so does the check
@@ -1882,8 +1886,10 @@ The reasoning here is the guide's, not an upstream claim. pprof is an admin
 interface. It shows the code paths of the program, and a heap profile shows
 where allocations happen. Only the scraper should reach it over the network. A
 human reaches it through `kubectl port-forward`, which Kubernetes RBAC
-controls through the `pods/portforward` permission. So the policy admits the
-scraper, and the rest of the cluster is refused. The probe was refused,
+controls through the `pods/portforward` permission. The port-forward stream
+runs through the API server and the kubelet, not from another Pod, so the
+NetworkPolicy does not block it, and RBAC is the control for people. So the
+policy admits the scraper, and the rest of the cluster is refused. The probe was refused,
 admitted by the one policy, and refused again after that policy was removed.
 
 
@@ -2048,6 +2054,7 @@ section describes.
 > tooling; **GKE**: Cloud Trace via the OTel Collector; **AKS**: Azure
 > Monitor / Application Insights via OTLP. All ingest OTLP; instrument once
 > with OTel, point the Collector at the cloud exporter.
+
 > **In production:** profiling has a cost, and it is bounded by how you use
 > it. The Go diagnostics guide says the CPU profile adds overhead, and that
 > one profile should run at a time
@@ -2068,11 +2075,16 @@ section describes.
 > The 2.0 release notes add the `-architecture.storage` flag. Its default is
 > `v1-v2-dual`, which this lab used ([2.0 release
 > notes](https://grafana.com/docs/pyroscope/latest/release-notes/v2-0/)). The
-> lab is for learning, not for production.
+> release notes call `v1-v2-dual` the value to leave in place during the
+> transition from v1 storage to v2 and do not define it further, so the lab
+> does not say which store served its reads. The lab is for learning, not for
+> production.
 
 > **In production:** keep pprof off public paths. Serve it on an internal
 > port, admit only the scraper through a NetworkPolicy, and never put a
-> profile endpoint behind a public Ingress. Step 8f shows the policy and the
+> profile endpoint behind a public Ingress. The Go diagnostics guide has an
+> example that registers a `net/http/pprof` handler on its own mux and port
+> ([go.dev/doc/diagnostics](https://go.dev/doc/diagnostics)). Step 8f shows the policy and the
 > test that proves it.
 
 ## Quick Reference

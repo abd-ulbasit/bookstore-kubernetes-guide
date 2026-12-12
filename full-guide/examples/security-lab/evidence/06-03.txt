@@ -428,16 +428,17 @@ $ kubectl -n p06-03-tracing port-forward svc/tempo 3200:3200 >/dev/null 2>&1 & P
 
 # Step 8a to 8g, recorded later by running examples/security-lab/labs/06-03-profiling.sh
 # on the lab host (a 4-core laptop), not on a GitHub Actions runner, with a local harness
-# that mirrors lab-on-runner.yml. Commit: c3370352a8f44ef5b7ebfb3221c3da41340116ed, with
-# the script and the chapter changed in the worktree and not yet committed.
+# that mirrors lab-on-runner.yml. Commit: 576a41451e574e1a9f74e2defd533517d3879888, whose
+# script and chapter content this recording ran (the golang image ran in a container
+# on the host).
 # Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node image pinned
 # by digest in examples/security-lab/kind, etcd with --unsafe-no-fsync because the host
 # disk is slow), kubectl v1.37.2. Node runtime: containerd://2.3.4. Host: Ubuntu 26.04.1
 # LTS, kernel 7.0.0-38-generic, 4 vCPU, about 7 GiB of memory, Docker 29.8.2.
 # Images, each pinned by digest in the script: grafana/pyroscope 2.5.1, grafana/alloy
 # v1.22.1 (distroless), curlimages/curl 8.10.1 (the step 4 probe image) and golang
-# 1.27.5-alpine (go version go1.27.5 linux/amd64, run on the host for go tool pprof, with
-# no network). profilecli 2.5.1 was downloaded from the Pyroscope release and checked
+# 1.27.5-alpine (go version go1.27.5 linux/amd64, run in a golang container on the host
+# for go tool pprof, with no network). profilecli 2.5.1 was downloaded from the Pyroscope release and checked
 # against its SHA-256. kubectl port-forward and curl ran on the host. The namespaces ran
 # as p06-03-profiling and p06-03-prof-probe. The script exited 0.
 # Pyroscope plays two roles: it is the Go service that serves /debug/pprof and the store.
