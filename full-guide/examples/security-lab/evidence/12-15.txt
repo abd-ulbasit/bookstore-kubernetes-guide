@@ -1,0 +1,634 @@
+# Runner recording for 12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49010893843 (attempt 1)
+# Commit: 3095d1d28c7051a28d75ad78452b002433f8a275
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-15.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## step 2: cluster A, one node, restricted by default
+$ kind create cluster --config p12-15-route.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p12-15-route" ...
+Set kubectl context to "kind-p12-15-route"
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
+NAME                         VERSION   RUNTIME
+p12-15-route-control-plane   v1.37.0   containerd://2.3.4
+
+## step 3: the CRDs and Istio, each downloaded at a pinned release and checked against its SHA-256
+$ curl -fsSL --retry 5 --retry-all-errors -o gateway-api-v1.7.0-standard-install.yaml https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+$ curl -fsSL --retry 5 --retry-all-errors -o gie-v1.6.2-v1-manifests.yaml https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/v1-manifests.yaml
+$ curl -fsSL --retry 5 --retry-all-errors -o llm-d-router-v1.1.0-manifests.yaml https://github.com/llm-d/llm-d-router/releases/download/v1.1.0/manifests.yaml
+$ curl -fsSL --retry 5 --retry-all-errors -o base-1.32.1.tgz https://blob.istio.io/istio-release/charts/base-1.32.1.tgz
+$ curl -fsSL --retry 5 --retry-all-errors -o istiod-1.32.1.tgz https://blob.istio.io/istio-release/charts/istiod-1.32.1.tgz
+$ sha256sum -c - <<'SUMS' || { echo 'checksum mismatch, nothing was applied' >&2; exit 1; }
+4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1  gateway-api-v1.7.0-standard-install.yaml
+f410dfca474608c02903087b47f1ac081706dfb6dfe7f83d00a7cc7e00c4ad0d  gie-v1.6.2-v1-manifests.yaml
+e0959091420547a6cce7b883eff3480346ae58599c8f04eda48c1273c97e766e  llm-d-router-v1.1.0-manifests.yaml
+0e0086f92ce212d2ec0268eaefbc79ffab0b794efe2b52fb649f4ec915814ff7  base-1.32.1.tgz
+2ce2c49f69991fb6aa613fb3d1fafe573ef73ee48793d2cba1878c97c3c28ee9  istiod-1.32.1.tgz
+SUMS
+gateway-api-v1.7.0-standard-install.yaml: OK
+gie-v1.6.2-v1-manifests.yaml: OK
+llm-d-router-v1.1.0-manifests.yaml: OK
+base-1.32.1.tgz: OK
+istiod-1.32.1.tgz: OK
+
+$ kubectl apply --server-side -f gateway-api-v1.7.0-standard-install.yaml | wc -l
+12
+$ kubectl apply --server-side -f gie-v1.6.2-v1-manifests.yaml | wc -l
+1
+$ kubectl apply --server-side -f llm-d-router-v1.1.0-manifests.yaml | wc -l
+2
+$ kubectl get crd inferencepools.inference.networking.k8s.io inferenceobjectives.llm-d.ai -o jsonpath='{range .items[*]}{.metadata.name}{": "}{range .spec.versions[*]}{.name}{" served="}{.served}{" storage="}{.storage}{"; "}{end}{"\n"}{end}'
+inferencepools.inference.networking.k8s.io: v1 served=true storage=true; 
+inferenceobjectives.llm-d.ai: v1 served=true storage=false; v1alpha2 served=true storage=true; 
+
+namespace p12-15-istio: restricted
+$ helm install istio-base base-1.32.1.tgz -n p12-15-istio --set defaultRevision=default --set global.istioNamespace=p12-15-istio -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+istio-base deployed base-1.32.1
+$ helm install istiod istiod-1.32.1.tgz -n p12-15-istio --wait --timeout 5m \
+  --set global.istioNamespace=p12-15-istio \
+  --set global.proxy.image=docker.io/istio/proxyv2@sha256:1fff279f1949f8739496a194dd7ea73745303f6d20d0abff5d7fdb7ce5411384 \
+  --set image=docker.io/istio/pilot@sha256:7ab71cdb23ece0dfb2af6a517e370f1d78499c28325248131e72dbd009cc636f \
+  --set autoscaleEnabled=false \
+  --set seccompProfile.type=RuntimeDefault \
+  --set resources.requests.cpu=100m --set resources.requests.memory=256Mi \
+  --set global.proxy.resources.requests.cpu=50m --set global.proxy.resources.requests.memory=64Mi \
+  --set global.proxy.resources.limits.memory=256Mi \
+  --set gateways.seccompProfile.type=RuntimeDefault \
+  --set meshConfig.rootNamespace=p12-15-istio \
+  --set meshConfig.accessLogFile=/dev/stdout \
+  --set env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true \
+  --set env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+istiod deployed istiod-1.32.1
+$ kubectl wait --for=condition=Accepted gatewayclass/istio --timeout=120s
+gatewayclass.gateway.networking.k8s.io/istio condition met
+
+## step 4: three simulated model servers with the prefix cache on, under the baseline, behind a default-deny
+namespace p12-15-igw: restricted
+namespace p12-15-pool: restricted
+namespace p12-15-client: restricted
+$ kubectl apply -f vllm-sim.yaml
+serviceaccount/vllm-sim created
+deployment.apps/vllm-sim created
+
+$ kubectl apply -f pool-network-policy.yaml
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-gateway-and-epp-to-model-servers created
+networkpolicy.networking.k8s.io/allow-gateway-to-epp created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+
+$ kubectl rollout status deployment/vllm-sim -n p12-15-pool --timeout=240s
+Waiting for deployment "vllm-sim" rollout to finish: 0 of 3 updated replicas are available...
+Waiting for deployment "vllm-sim" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "vllm-sim" rollout to finish: 2 of 3 updated replicas are available...
+deployment "vllm-sim" successfully rolled out
+
+## step 5: the endpoint picker with the chart's default scorers, an InferencePool and two objectives
+$ helm pull oci://ghcr.io/llm-d/charts/llm-d-router-gateway --version v1.1.0 2>&1 | tee helm-pull.txt
+Pulled: ghcr.io/llm-d/charts/llm-d-router-gateway:v1.1.0
+Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6
+$ grep -q 'Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6' helm-pull.txt || { echo 'chart digest mismatch, nothing was installed' >&2; exit 1; }
+$ echo "chart digest matches the pin"
+chart digest matches the pin
+
+$ epp_install 3 1 ""   # helm upgrade --install vllm-sim ... with the three scorers at 2, 2 and 3
+vllm-sim deployed llm-d-router-gateway-v1.1.0 revision 1
+
+$ kubectl apply -f inference-objectives.yaml
+inferenceobjective.llm-d.ai/interactive created
+inferenceobjective.llm-d.ai/batch created
+
+$ kubectl get pods -n p12-15-pool -l llm-d-router-gateway=vllm-sim-epp
+NAME                            READY   STATUS    RESTARTS   AGE
+vllm-sim-epp-68ff79c4f7-j2twt   1/1     Running   0          8s
+$ kubectl get inferenceobjective -n p12-15-pool
+NAME          INFERENCE POOLS   PRIORITY   AGE
+batch         vllm-sim          -1         0s
+interactive   vllm-sim          10         0s
+$ kubectl get inferencepool vllm-sim -n p12-15-pool -o jsonpath='{.spec.endpointPickerRef}{"\n"}'
+{"failureMode":"FailOpen","group":"","kind":"Service","name":"vllm-sim-epp","port":{"number":9002}}
+$ kubectl get deployment vllm-sim-epp -n p12-15-pool -o jsonpath='{.spec.template.spec.containers[0].ports}{"\n"}'
+[{"containerPort":9002,"name":"grpc","protocol":"TCP"},{"containerPort":9003,"name":"grpc-health","protocol":"TCP"},{"containerPort":9090,"name":"metrics","protocol":"TCP"}]
+
+## step 6: the Gateway, the route, and the port-forwards the lab reads through
+$ kubectl apply -f gateway.yaml
+gateway.gateway.networking.k8s.io/gateway created
+httproute.gateway.networking.k8s.io/inference created
+
+$ kubectl wait --for=create deployment/gateway-istio -n p12-15-igw --timeout=120s
+deployment.apps/gateway-istio condition met
+$ kubectl rollout status deployment/gateway-istio -n p12-15-igw --timeout=240s
+Waiting for deployment "gateway-istio" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway-istio" successfully rolled out
+$ kubectl get gateway gateway -n p12-15-igw -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Accepted=True Accepted
+Programmed=False AddressNotAssigned
+ResolvedRefs=True ResolvedRefs
+$ kubectl get inferencepool vllm-sim -n p12-15-pool -o jsonpath='{range .status.parents[0].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Accepted=True Accepted
+ResolvedRefs=True ResolvedRefs
+
+$ kubectl create serviceaccount epp-metrics-reader -n p12-15-pool
+serviceaccount/epp-metrics-reader created
+$ kubectl create clusterrole p12-15-epp-metrics-reader --verb=get --non-resource-url=/metrics
+clusterrole.rbac.authorization.k8s.io/p12-15-epp-metrics-reader created
+$ kubectl create clusterrolebinding p12-15-epp-metrics-reader --clusterrole=p12-15-epp-metrics-reader --serviceaccount=p12-15-pool:epp-metrics-reader
+clusterrolebinding.rbac.authorization.k8s.io/p12-15-epp-metrics-reader created
+
+$ curl -s localhost:18080/v1/models | jq -c '{object, models: [.data[].id]}'
+{"object":"list","models":["bookstore-sim"]}
+$ for h in interactive batch; do curl -s -o /dev/null -w "$h %{http_code}\n" localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -H "x-llm-d-inference-objective: $h" -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}'; done
+interactive 200
+batch 200
+
+## step 7: saturation: every replica gets a queue, then batch and interactive requests arrive
+$ LONG=$(printf 'hold %.0s' $(seq 1 100))
+$ for port in 18101 18102 18103; do for n in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -s -o /dev/null -m 120 localhost:$port/v1/chat/completions -H 'Content-Type: application/json' -d "{\"model\":\"bookstore-sim\",\"max_tokens\":100,\"messages\":[{\"role\":\"user\",\"content\":\"$LONG\"}]}" & done; done
+$ sleep 4
+$ echo "waiting per replica: $(for p in 18101 18102 18103; do curl -s localhost:$p/metrics | grep '^vllm:num_requests_waiting' | awk '{printf "%s ", $NF}'; done)"
+waiting per replica: 10 10 10 
+$ echo "batch, 10 requests:"
+batch, 10 requests:
+$ for i in $(seq 1 10); do curl -s -o /dev/null -w '%{http_code} ' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -H 'x-llm-d-inference-objective: batch' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}'; done; echo
+429 429 429 429 429 429 429 429 429 429 
+$ curl -si localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -H 'x-llm-d-inference-objective: batch' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}' | head -n 12
+HTTP/1.1 429 Too Many Requests
+content-type: application/json
+x-llm-d-request-dropped-reason: rejected-saturated
+content-length: 104
+date: Sat, 12 Dec 2026 18:37:34 GMT
+server: istio-envoy
+
+{"error":{"message":"system saturated, sheddable request dropped","type":"rate_limit_error","code":429}}$ for i in $(seq 1 10); do curl -s -o /dev/null -m 100 -w '%{http_code} %{time_total}\n' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -H 'x-llm-d-inference-objective: interactive' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}' & done > interactive.codes
+$ wait
+$ echo "interactive, 10 requests, status codes and the slowest answer:"
+interactive, 10 requests, status codes and the slowest answer:
+$ awk '{c[$1]++; if ($2 > m) m = $2} END {for (k in c) print c[k], "x", k; print "slowest", m "s"}' interactive.codes
+10 x 200
+slowest 27.623357s
+
+$ epp-metrics "llm_d_epp_request_(total|error_total)"   # the picker, by priority
+llm_d_epp_request_error_total{error_code="ResourceExhausted",priority="-1"} 11
+llm_d_epp_request_total{priority="-1"} 1
+llm_d_epp_request_total{priority="10"} 11
+
+$ for i in 1 2 3; do curl -s -o /dev/null -w '%{http_code} ' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -H 'x-llm-d-inference-objective: batch' -d '{"model":"bookstore-sim","max_tokens":5,"messages":[{"role":"user","content":"Recommend a book."}]}'; done; echo
+200 200 200 
+
+## step 8: prefix-cache hits per replica, through the pool with the prefix scorer
+$ cat send-prompts.sh
+# TAG names a set of three system prompts, URL the endpoint. Each prompt (40
+# rules, about 580 tokens, 36 cache blocks) is sent 12 times with a different
+# question. A replica's cache (60 blocks) holds one prompt, not two.
+n=1
+while [ $n -le 12 ]; do
+  for p in 1 2 3; do
+    sys=""; i=1
+    while [ $i -le 40 ]; do sys="$sys rule $TAG-$p-$i: answer in one line and cite the catalog."; i=$((i+1)); done
+    curl -s -o /dev/null -w '%{http_code} ' "$URL/v1/chat/completions" -H 'Content-Type: application/json' \
+      -d "{\"model\":\"bookstore-sim\",\"max_tokens\":4,\"messages\":[{\"role\":\"system\",\"content\":\"$sys\"},{\"role\":\"user\",\"content\":\"question $n\"}]}"
+  done
+  n=$((n+1))
+done
+echo
+
+$ snap   # the three replicas prefix-cache counters, before
+
+$ TAG=a URL=localhost:18080 sh send-prompts.sh
+200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 
+
+$ delta  # hits and queries per replica since the snapshot
+replica-1  hits 7040  queries 7824
+replica-2  hits 7040  queries 7824
+replica-3  hits 7040  queries 7824
+total      hits 21120  queries 23472  (90%)
+
+$ kubectl logs deployment/vllm-sim-epp -n p12-15-pool | jq -r 'select(.body == "Calculated score") | [.plugin, (.endpoint.name | sub("-rank-0$"; "")), .score] | @tsv' | tail -n 9
+queue-scorer/queue-scorer   vllm-sim-7c5b557ffb-4h6cx   1
+queue-scorer/queue-scorer   vllm-sim-7c5b557ffb-4mtnk   1
+queue-scorer/queue-scorer   vllm-sim-7c5b557ffb-26jzx   1
+kv-cache-utilization-scorer/kv-cache-utilization-scorer vllm-sim-7c5b557ffb-26jzx   1
+kv-cache-utilization-scorer/kv-cache-utilization-scorer vllm-sim-7c5b557ffb-4h6cx   0.33333333333333337
+kv-cache-utilization-scorer/kv-cache-utilization-scorer vllm-sim-7c5b557ffb-4mtnk   1
+prefix-cache-scorer/prefix-cache-scorer vllm-sim-7c5b557ffb-4h6cx   0
+prefix-cache-scorer/prefix-cache-scorer vllm-sim-7c5b557ffb-4mtnk   0.8888888888888888
+prefix-cache-scorer/prefix-cache-scorer vllm-sim-7c5b557ffb-26jzx   0
+
+## step 9: the same prompts with the prefix scorer left out of the profile
+$ epp_install "" 1 ""   # the profile keeps queue-scorer and kv-cache-utilization-scorer only
+vllm-sim deployed llm-d-router-gateway-v1.1.0 revision 2
+
+$ snap
+
+$ TAG=b URL=localhost:18080 sh send-prompts.sh
+200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 
+
+$ delta
+replica-1  hits 2880  queries 9780
+replica-2  hits 1920  queries 3912
+replica-3  hits 3520  queries 9780
+total      hits 8320  queries 23472  (35%)
+
+## step 10: the same prompts through a plain Service
+serviceaccount client created
+$ kubectl apply -f direct-service.yaml
+service/vllm-sim-direct created
+networkpolicy.networking.k8s.io/allow-client-to-model-servers created
+networkpolicy.networking.k8s.io/client-egress created
+pod/client created
+
+$ kubectl wait --for=condition=Ready pod/client -n p12-15-client --timeout=120s
+pod/client condition met
+
+$ snap
+
+$ kubectl exec -i -n p12-15-client client -- env TAG=c URL=http://vllm-sim-direct.p12-15-pool:8000 sh -s < send-prompts.sh
+200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 200 
+
+$ delta
+replica-1  hits 4480  queries 7172
+replica-2  hits 2240  queries 6520
+replica-3  hits 3520  queries 9780
+total      hits 10240  queries 23472  (44%)
+
+## step 11: the picker scaled to zero, under FailOpen and then FailClose (deliberate)
+$ epp_install 3 1 ""   # the three scorers again
+vllm-sim deployed llm-d-router-gateway-v1.1.0 revision 3
+
+$ kubectl get inferencepool vllm-sim -n p12-15-pool -o jsonpath='{.spec.endpointPickerRef}{"\n"}'
+{"failureMode":"FailOpen","group":"","kind":"Service","name":"vllm-sim-epp","port":{"number":9002}}
+$ kubectl scale deployment/vllm-sim-epp -n p12-15-pool --replicas=0
+deployment.apps/vllm-sim-epp scaled
+$ kubectl wait --for=delete pod -l llm-d-router-gateway=vllm-sim-epp -n p12-15-pool --timeout=120s
+pod/vllm-sim-epp-68ff79c4f7-lkkww condition met
+$ sleep 5
+$ echo "failureMode FailOpen, the picker down, 6 requests:"
+failureMode FailOpen, the picker down, 6 requests:
+$ for i in $(seq 1 6); do ask; done
+200 in 0.255338s
+200 in 0.255274s
+200 in 0.255630s
+200 in 0.254877s
+200 in 0.254228s
+200 in 0.254737s
+
+$ failure-mode   # the label on the pool service, and failure_mode_allow in the gateway
+FailOpen
+[{"failure_mode_allow":true,"grpc":"outbound|9002||vllm-sim-epp.p12-15-pool.svc.cluster.local"}]
+
+$ kubectl patch inferencepool vllm-sim -n p12-15-pool --type merge -p '{"spec":{"endpointPickerRef":{"failureMode":"FailClose"}}}'
+inferencepool.inference.networking.k8s.io/vllm-sim patched
+$ sleep 10
+$ echo "failureMode FailClose, the picker down, 6 requests:"
+failureMode FailClose, the picker down, 6 requests:
+$ for i in $(seq 1 6); do ask; done
+200 in 0.255342s
+200 in 0.254903s
+200 in 0.254364s
+200 in 0.254854s
+200 in 0.254793s
+200 in 0.254602s
+
+$ failure-mode
+FailClose
+[{"failure_mode_allow":true,"grpc":"outbound|9002||vllm-sim-epp.p12-15-pool.svc.cluster.local"}]
+
+$ kubectl rollout restart deployment/istiod -n p12-15-istio
+deployment.apps/istiod restarted
+$ kubectl rollout status deployment/istiod -n p12-15-istio --timeout=240s
+Waiting for deployment "istiod" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "istiod" rollout to finish: 1 old replicas are pending termination...
+deployment "istiod" successfully rolled out
+$ sleep 15
+
+$ failure-mode   # after istiod restarted
+FailClose
+[{"failure_mode_allow":false,"grpc":"outbound|9002||vllm-sim-epp.p12-15-pool.svc.cluster.local"}]
+
+$ echo "failureMode FailClose, the picker down, istiod restarted, 6 requests:"
+failureMode FailClose, the picker down, istiod restarted, 6 requests:
+$ for i in $(seq 1 6); do ask; done
+500 in 0.008548s
+500 in 0.004572s
+500 in 0.002615s
+500 in 0.002506s
+500 in 0.003069s
+500 in 0.002596s
+$ kubectl scale deployment/vllm-sim-epp -n p12-15-pool --replicas=1
+deployment.apps/vllm-sim-epp scaled
+$ kubectl rollout status deployment/vllm-sim-epp -n p12-15-pool --timeout=120s
+Waiting for deployment "vllm-sim-epp" rollout to finish: 0 of 1 updated replicas are available...
+deployment "vllm-sim-epp" successfully rolled out
+$ sleep 5
+$ echo "FailClose, the picker back:"
+FailClose, the picker back:
+$ for i in 1 2 3; do ask; done
+200 in 0.267171s
+200 in 0.257285s
+200 in 0.259161s
+
+$ epp_install 3 1 "" FailOpen   # back to the default, the picker back
+vllm-sim deployed llm-d-router-gateway-v1.1.0 revision 4
+
+## step 12: two picker replicas and a PodDisruptionBudget, leader-elected (the default)
+$ epp_install 3 2 ""   # replicas 2, minAvailable 1, haMode left to the chart
+vllm-sim deployed llm-d-router-gateway-v1.1.0 revision 5
+
+$ epp-pods
+vllm-sim-epp-6b84f84f59-68wp4  ready=true
+vllm-sim-epp-6b84f84f59-hqrvq  ready=false
+
+$ kubectl get pdb -n p12-15-pool
+NAME           MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+vllm-sim-epp   1               N/A               0                     8s
+$ kubectl get lease -n p12-15-pool
+NAME                                HOLDER                                                               AGE
+epp-p12-15-pool-vllm-sim.llm-d.ai   vllm-sim-epp-6b84f84f59-68wp4_d89fb0f6-1670-4965-8188-3b66d7af8cd0   8s
+
+$ evict "$(epp_leader)"   # deliberate: evict the leader while the standby is not Ready
+Error from server (TooManyRequests): Cannot evict pod as it would violate the pod's disruption budget.
+
+$ traffic_start leader-kill.codes 20
+
+$ failover   # deliberate: the leader deleted at once, under traffic
+the leader was deleted; another pod held the Lease after 4 seconds
+
+$ traffic_stop leader-kill.codes
+123 requests, slowest 0.507011s
+78 x 200
+45 x 500
+
+## step 13: the same, all-active
+$ epp_install 3 2 all-active
+vllm-sim deployed llm-d-router-gateway-v1.1.0 revision 6
+
+$ epp-pods
+vllm-sim-epp-dd496494b-2dsgb  ready=true
+vllm-sim-epp-dd496494b-v9fwz  ready=true
+
+$ kubectl get pdb -n p12-15-pool
+NAME           MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+vllm-sim-epp   1               N/A               1                     39s
+
+$ evict "$(epp_pods | head -n 1 | cut -d" " -f1)"   # one of two Ready pods
+{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Success","code":201}
+
+$ traffic_start all-active.codes 20
+
+$ kubectl delete pod ... --grace-period=0 --force   # deliberate: one of two pickers deleted at once, under traffic
+pod "vllm-sim-epp-dd496494b-r6mt4" force deleted from p12-15-pool namespace
+$ traffic_stop all-active.codes
+168 requests, slowest 0.293649s
+168 x 200
+
+## step 14: a rolling update of the model servers under traffic
+$ traffic_start restart.codes 60   # about 3 seconds per request
+
+$ sleep 4
+$ kubectl rollout restart deployment/vllm-sim -n p12-15-pool
+deployment.apps/vllm-sim restarted
+$ kubectl rollout status deployment/vllm-sim -n p12-15-pool --timeout=240s | tail -n 1
+deployment "vllm-sim" successfully rolled out
+$ sleep 4
+
+$ traffic_stop restart.codes   # default surge and unavailable, no preStop hook
+83 requests, slowest 0.528076s
+83 x 200
+
+## step 15: one model server deleted at once under traffic (deliberate)
+$ traffic_start delete.codes 60
+
+$ sleep 6
+$ kubectl delete -n p12-15-pool "$(kubectl get pods -n p12-15-pool -l app=vllm-sim -o name | head -n 1)" --grace-period=0 --force 2>&1 | tail -n 1
+pod "vllm-sim-776f96d6b8-mczhz" force deleted from p12-15-pool namespace
+$ sleep 20
+$ kubectl rollout status deployment/vllm-sim -n p12-15-pool --timeout=120s | tail -n 1
+deployment "vllm-sim" successfully rolled out
+$ sleep 4
+
+$ traffic_stop delete.codes
+194 requests, slowest 0.517034s
+194 x 200
+
+$ kubectl get inferencepool vllm-sim -n p12-15-pool -o jsonpath='{range .status.parents[0].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Accepted=True Accepted
+ResolvedRefs=True ResolvedRefs
+
+## step 16: what cluster A held, measured
+$ footprint   # docker stats of the node, and the host memory pressure
+NAME                         MEM USAGE / LIMIT     CPU %
+p12-15-route-control-plane   1.157GiB / 15.61GiB   29.93%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=40
+full avg10=0.00 avg60=0.00 avg300=0.00 total=32
+
+$ kubectl get pods -A --no-headers | wc -l
+17
+$ kubectl describe node | grep -A7 'Allocated resources'
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests     Limits
+  --------           --------     ------
+  cpu                1370m (34%)  2 (50%)
+  memory             1234Mi (7%)  2068Mi (12%)
+  ephemeral-storage  0 (0%)       0 (0%)
+  hugepages-1Gi      0 (0%)       0 (0%)
+
+## step 17: cluster A deleted
+$ kind delete cluster --name p12-15-route
+Deleting cluster "p12-15-route" ...
+Deleted nodes: ["p12-15-route-control-plane"]
+
+## step 18: cluster B, one control plane and two workers, and LeaderWorkerSet v1.1.0 from its chart
+$ kind create cluster --config p12-15-multihost.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p12-15-multihost" ...
+Set kubectl context to "kind-p12-15-multihost"
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,ROLES:.metadata.labels.node-role\\.kubernetes\\.io/control-plane,TAINTS:.spec.taints[*].key
+NAME                             ROLES    TAINTS
+p12-15-multihost-control-plane            node-role.kubernetes.io/control-plane
+p12-15-multihost-worker          <none>   node.kubernetes.io/not-ready
+p12-15-multihost-worker2         <none>   node.kubernetes.io/not-ready
+
+namespace lws-system: restricted
+namespace p12-15-lws: restricted
+$ curl -fsSL --retry 5 --retry-all-errors -o lws-chart-v1.1.0.tgz https://github.com/kubernetes-sigs/lws/releases/download/v1.1.0/lws-chart-v1.1.0.tgz
+$ echo '27a93c618abc3ef97d025156e2a55d6553bb37551bce1704a27157052c488887  lws-chart-v1.1.0.tgz' | sha256sum -c - || { echo 'checksum mismatch, nothing was installed' >&2; exit 1; }
+lws-chart-v1.1.0.tgz: OK
+$ helm install lws lws-chart-v1.1.0.tgz -n lws-system --wait --timeout 5m \
+  --set replicaCount=1 --set pdb.enabled=false \
+  --set image.manager.digest=sha256:b16852b549d4aecb2fdb51489def4f2e7fdd8228c75d637f854bdb172bb767ee \
+  --set resources.requests.cpu=100m --set resources.requests.memory=128Mi -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+lws deployed lws-v1.1.0
+$ kubectl get pods -n lws-system
+NAME                                      READY   STATUS    RESTARTS   AGE
+lws-controller-manager-7b57f95656-7ptrz   1/1     Running   0          18s
+$ kubectl get crd leaderworkersets.leaderworkerset.x-k8s.io -o jsonpath='{range .spec.versions[*]}{.name}{" served="}{.served}{" storage="}{.storage}{"\n"}{end}'
+v1 served=true storage=true
+
+## step 19: a group of three Pods is one replica; two replicas, exclusive placement per node
+$ kubectl apply -f lws-stub.yaml
+serviceaccount/stub created
+networkpolicy.networking.k8s.io/default-deny-all created
+leaderworkerset.leaderworkerset.x-k8s.io/stub created
+
+$ lws-pods   # six Pods, three per group, each group on its own node
+NAME       GROUP   WORKER   NODE                       READY
+stub-0     0       0        p12-15-multihost-worker2   true
+stub-0-1   0       1        p12-15-multihost-worker2   true
+stub-0-2   0       2        p12-15-multihost-worker2   true
+stub-1     1       0        p12-15-multihost-worker    true
+stub-1-1   1       1        p12-15-multihost-worker    true
+stub-1-2   1       2        p12-15-multihost-worker    true
+
+$ kubectl get leaderworkerset stub -n p12-15-lws
+NAME   READY   DESIRED   UP-TO-DATE   AGE
+stub   2       2         2            19s
+$ kubectl get statefulset,svc -n p12-15-lws
+NAME                      READY   AGE
+statefulset.apps/stub     2/2     19s
+statefulset.apps/stub-0   2/2     19s
+statefulset.apps/stub-1   2/2     18s
+
+NAME           TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)   AGE
+service/stub   ClusterIP   None         <none>        <none>    19s
+$ kubectl get pod stub-0-1 -n p12-15-lws -o jsonpath='{range .spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}'
+LWS_LEADER_ADDRESS=stub-0.stub.p12-15-lws
+LWS_GROUP_SIZE=3
+LWS_WORKER_INDEX=1
+MODEL_REV=v1
+$ kubectl get pod stub-0 -n p12-15-lws -o jsonpath='{.metadata.labels}{"\n"}' | jq -c 'with_entries(select(.key | startswith("leaderworkerset")))'
+{"leaderworkerset.sigs.k8s.io/group-index":"0","leaderworkerset.sigs.k8s.io/group-key":"1031666798fed65ea25af8fa33ca4176f3cf7346","leaderworkerset.sigs.k8s.io/name":"stub","leaderworkerset.sigs.k8s.io/template-revision-hash":"78767d54db","leaderworkerset.sigs.k8s.io/worker-index":"0"}
+
+## step 20: scaling by group, and the third group has no node to itself (deliberate)
+$ kubectl scale leaderworkerset stub -n p12-15-lws --replicas=3
+leaderworkerset.leaderworkerset.x-k8s.io/stub scaled
+$ sleep 15
+$ kubectl get pods -n p12-15-lws -l leaderworkerset.sigs.k8s.io/name=stub --sort-by=.metadata.name
+NAME       READY   STATUS    RESTARTS   AGE
+stub-0     1/1     Running   0          34s
+stub-0-1   1/1     Running   0          33s
+stub-0-2   1/1     Running   0          33s
+stub-1     1/1     Running   0          34s
+stub-1-1   1/1     Running   0          33s
+stub-1-2   1/1     Running   0          33s
+stub-2     0/1     Pending   0          15s
+$ kubectl get events -n p12-15-lws --field-selector reason=FailedScheduling -o jsonpath='{.items[0].involvedObject.name}: {.items[0].message}{"\n"}'
+stub-2: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 node(s) didn't match pod anti-affinity rules. preemption: 0/3 nodes are available: 1 Preemption is not helpful for scheduling, 2 No preemption victims found for incoming pod.
+
+$ kubectl scale leaderworkerset stub -n p12-15-lws --replicas=2
+leaderworkerset.leaderworkerset.x-k8s.io/stub scaled
+$ sleep 10
+$ kubectl get leaderworkerset stub -n p12-15-lws
+NAME   READY   DESIRED   UP-TO-DATE   AGE
+stub   2       2         2            44s
+$ kubectl get pods -n p12-15-lws -l leaderworkerset.sigs.k8s.io/name=stub --no-headers | wc -l
+6
+
+## step 21: one member killed, and the whole group is recreated (deliberate)
+$ lws-uids   # before: the first eight characters of each Pod UID
+NAME       UID                                    AGE
+stub-0     401b021c   2026-12-12T18:44:23Z
+stub-0-1   d57c0342   2026-12-12T18:44:24Z
+stub-0-2   aca748ea   2026-12-12T18:44:24Z
+stub-1     dcae4f1d   2026-12-12T18:44:23Z
+stub-1-1   38c63ddf   2026-12-12T18:44:24Z
+stub-1-2   3525d9bd   2026-12-12T18:44:24Z
+
+$ kubectl delete pod stub-0-2 -n p12-15-lws --wait=false
+pod "stub-0-2" deleted from p12-15-lws namespace
+$ sleep 3
+$ kubectl get events -n p12-15-lws -o json | jq -r '.items[] | select((.reportingComponent // .source.component // "") | test("kubelet|scheduler|statefulset-controller") | not) | "\(.reason)  \(.involvedObject.name)  \(.message)"' | sort -u | head -n 8
+AllGroupsReady  stub  All replicas are ready, with 2 groups ready of total 2 groups
+CreatingRevision  stub  Creating revision with key 78767d54db for a newly created LeaderWorkerSet
+GroupReplacementAdmitted  stub  Leader pod stub-0 admitted for scheduling
+GroupReplacementAdmitted  stub  Leader pod stub-1 admitted for scheduling
+GroupReplacementAdmitted  stub  Leader pod stub-2 admitted for scheduling
+GroupUnschedulable  stub  1 replica(s) cannot be scheduled, with 2 groups ready of total 3 groups
+GroupsProgressing  stub  Created leader statefulset stub
+GroupsProgressing  stub  Created worker statefulset for leader pod stub-0
+
+$ lws-uids   # after: group 0 has new UIDs, group 1 has the old ones
+NAME       UID                                    AGE
+stub-0     ea11150f   2026-12-12T18:45:10Z
+stub-0-1   fc9185c3   2026-12-12T18:45:10Z
+stub-0-2   e045774a   2026-12-12T18:45:10Z
+stub-1     dcae4f1d   2026-12-12T18:44:23Z
+stub-1-1   38c63ddf   2026-12-12T18:44:24Z
+stub-1-2   3525d9bd   2026-12-12T18:44:24Z
+
+## step 22: a rolling update by group
+$ kubectl get leaderworkerset stub -n p12-15-lws -o jsonpath='{.spec.rolloutStrategy}{"\n"}'
+{"rollingUpdateConfiguration":{"maxSurge":0,"maxUnavailable":1,"partition":0},"type":"RollingUpdate"}
+$ kubectl get pods -n p12-15-lws -l leaderworkerset.sigs.k8s.io/name=stub,leaderworkerset.sigs.k8s.io/worker-index=0 -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.leaderworkerset\.sigs\.k8s\.io/template-revision-hash}{"\n"}{end}'
+stub-0 78767d54db
+stub-1 78767d54db
+
+$ kubectl patch leaderworkerset stub -n p12-15-lws --type json -p '[{"op":"replace","path":"/spec/leaderWorkerTemplate/workerTemplate/spec/containers/0/env/0/value","value":"v2"}]'
+leaderworkerset.leaderworkerset.x-k8s.io/stub patched
+$ for i in $(seq 1 40); do
+  printf '%s  ' "$(date +%T)"
+  kubectl get pods -n p12-15-lws -l leaderworkerset.sigs.k8s.io/name=stub,leaderworkerset.sigs.k8s.io/worker-index=0 --sort-by=.metadata.name -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.labels.leaderworkerset\.sigs\.k8s\.io/template-revision-hash}/{.status.containerStatuses[0].ready}{"  "}{end}'
+  echo "  pods: $(kubectl get pods -n p12-15-lws -l leaderworkerset.sigs.k8s.io/name=stub --no-headers | wc -l)"
+  [ "$(kubectl get leaderworkerset stub -n p12-15-lws -o jsonpath='{.status.updatedReplicas}/{.status.readyReplicas}')" = "2/2" ] && break
+  sleep 3
+done
+18:45:26  stub-0=78767d54db/true  stub-1=78767d54db/true    pods: 6
+18:45:29  stub-0=78767d54db/true  stub-1=748788bbdf/    pods: 6
+18:45:32  stub-0=78767d54db/true  stub-1=748788bbdf/false    pods: 6
+18:45:35  stub-0=78767d54db/true  stub-1=748788bbdf/false    pods: 6
+18:45:38  stub-0=78767d54db/true  stub-1=748788bbdf/false    pods: 6
+18:45:41  stub-0=78767d54db/true  stub-1=748788bbdf/false    pods: 6
+18:45:45  stub-0=78767d54db/true  stub-1=748788bbdf/true    pods: 6
+18:45:48  stub-0=748788bbdf/  stub-1=748788bbdf/true    pods: 6
+18:45:51  stub-0=748788bbdf/false  stub-1=748788bbdf/true    pods: 6
+18:45:54  stub-0=748788bbdf/false  stub-1=748788bbdf/true    pods: 6
+18:45:57  stub-0=748788bbdf/false  stub-1=748788bbdf/true    pods: 6
+18:46:00  stub-0=748788bbdf/false  stub-1=748788bbdf/true    pods: 6
+18:46:04  stub-0=748788bbdf/true  stub-1=748788bbdf/true    pods: 6
+$ kubectl get leaderworkerset stub -n p12-15-lws
+NAME   READY   DESIRED   UP-TO-DATE   AGE
+stub   2       2         2            101s
+$ kubectl get pod stub-0-1 stub-1-1 -n p12-15-lws -o jsonpath='{range .items[*]}{.metadata.name}{" MODEL_REV="}{.spec.containers[0].env[?(@.name=="MODEL_REV")].value}{"\n"}{end}'
+stub-0-1 MODEL_REV=v2
+stub-1-1 MODEL_REV=v2
+
+$ lws-pods   # after the update: still one group per node
+NAME       GROUP   WORKER   NODE                       READY
+stub-0     0       0        p12-15-multihost-worker2   true
+stub-0-1   0       1        p12-15-multihost-worker2   true
+stub-0-2   0       2        p12-15-multihost-worker2   true
+stub-1     1       0        p12-15-multihost-worker    true
+stub-1-1   1       1        p12-15-multihost-worker    true
+stub-1-2   1       2        p12-15-multihost-worker    true
+
+## step 23: what cluster B held, measured, and cleanup
+$ footprint
+NAME                             MEM USAGE / LIMIT     CPU %
+p12-15-multihost-control-plane   761.9MiB / 15.61GiB   6.98%
+p12-15-multihost-worker          190.5MiB / 15.61GiB   15.28%
+p12-15-multihost-worker2         146.2MiB / 15.61GiB   1.71%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=86
+full avg10=0.00 avg60=0.00 avg300=0.00 total=78
+
+$ kind delete cluster --name p12-15-multihost
+Deleting cluster "p12-15-multihost" ...
+Deleted nodes: ["p12-15-multihost-worker" "p12-15-multihost-worker2" "p12-15-multihost-control-plane"]
+
+the lab ran for 10 minutes
