@@ -1364,6 +1364,9 @@ kind delete cluster --name bookstore
   canary ([Part 07 ch.05](../07-delivery/05-progressive-delivery.md)); and
   why progressive delivery *drives* these weights rather than reimplementing
   them.
+  [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md)
+  runs the retry, retry-budget and outlier-detection controls at a gateway and
+  counts the requests that reach the backend.
 - **East-west vs north-south, unified by GAMMA.** [Part 02 ch.05](../02-networking/05-gateway-api.md)'s
   HTTPRoute with `parentRefs` → a **Gateway** is north-south (ingress).
   **GAMMA** is the same `HTTPRoute` kind with `parentRefs` → a **Service**: 
