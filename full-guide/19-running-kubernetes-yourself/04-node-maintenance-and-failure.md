@@ -678,7 +678,11 @@ shutdown settings.
   marked heavy, so the harness sends it to a runner and not to the lab host.
   The cluster is named `p19-04-nodes`, and no cloud account is used. The
   script ran four times. Runs 1 and 2 changed it, run 3 was clean, and run 4
-  re-recorded run 3's script under the file name this chapter has.
+  re-recorded run 3's script under the file name this chapter has. The script
+  was edited once after run 4, only to write the two namespace names
+  `p19-04-csi` and `p19-04-kured` literally and to split the `csi.yaml`
+  heredoc in two. Nothing that runs changed, but the committed script is not
+  byte-identical to the one recorded.
 - **Memory.** The node containers used about 0.9 GiB. Two samples were taken:
   568, 190 and 145 MiB at step 9 (903 MiB in all), and 609, 165 and 157 MiB at
   step 28 (931 MiB in all). These are two samples, not a continuous peak. The
@@ -686,7 +690,7 @@ shutdown settings.
   containers ran at once, because the lost worker is removed before its
   replacement starts. The figure covers the node containers only, so check what
   your host has free for Docker as well.
-- **Script and transcript.** [labs/19-04.sh][script] (756 lines) and
+- **Script and transcript.** [labs/19-04.sh][script] (758 lines) and
   [evidence/19-04.txt][transcript] (453 lines).
 - **Touches.** One kind cluster and one extra node container. Namespaces
   `p19-04-evict`, `p19-04-db` and `p19-04-replace` run at `restricted`, with a
@@ -1121,10 +1125,30 @@ Pods need `hostPath` volumes and a privileged container.
 **Step 7: install the plugin into its own namespace.** The lab cordons the
 second worker for the install, so the plugin lands on the first, and uncordons
 it afterwards. The plugin is applied from `csi.yaml`, which the script writes.
-It is a long manifest, and a privileged one, so this chapter does not copy it.
-It has the namespace labelled `privileged`, the driver's RBAC, the CSIDriver,
-a StorageClass, and one StatefulSet that holds the plugin and the attacher,
-provisioner and registrar sidecars. Two lines of it matter to this chapter.
+It is a long manifest, and a privileged one, so this chapter does not copy all
+of it. It has the namespace labelled `privileged`, the driver's RBAC, the
+CSIDriver, a StorageClass, and one StatefulSet that holds the plugin and the
+attacher, provisioner and registrar sidecars. The first object matters most,
+because a third-party install labels its namespace before anything runs in it.
+The plugin bind-mounts under `/var/lib/kubelet` with `Bidirectional`
+propagation, which needs a privileged container, so only `enforce` is lowered:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p19-04-csi
+  labels:
+    # Privileged, for exactly this: the plugin bind-mounts under
+    # /var/lib/kubelet with Bidirectional propagation. The exception is in
+    # security/namespace-exceptions.yaml.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: latest
+```
+
+The namespace sets no `audit` or `warn` label, so both come from the cluster
+default of `restricted`, and the apply prints what `restricted` would refuse.
+Two more lines of the manifest matter to this chapter.
 The plugin starts with `--enable-attach`, so that the attacher puts a finalizer
 on each VolumeAttachment, and the provisioner starts with
 `--feature-gates=Topology=true`, so that each volume gets a node affinity.
@@ -1615,6 +1639,8 @@ prints placeholders for the token and the hash, because a join token is a
 credential. Do not print a real one into a document or a log.
 
 ```bash
+# Abbreviated echo of what the script ran; the runnable commands are in
+# labs/19-04.sh, step 17.
 docker run -d --privileged --name p19-04-nodes-worker3 --hostname p19-04-nodes-worker3 --network kind --label io.x-k8s.kind.cluster=p19-04-nodes ... kindest/node:v1.37.0@sha256:a1ed56cf...
 docker exec p19-04-nodes-worker3 kubeadm join <control-plane>:6443 --token <redacted> --discovery-token-ca-cert-hash <hash> --ignore-preflight-errors=all
 ```
@@ -1713,8 +1739,22 @@ can watch each step without restarting a node.
 kured needs the host's PID namespace, a privileged container and a `hostPath`
 mount. The `restricted` level refuses all three, so its namespace is labelled
 `privileged` for enforce. Nothing else in the cluster is lowered, and the
-namespace keeps the cluster default of `restricted` for audit and warn. The
-first apply therefore prints what `restricted` would refuse:
+namespace keeps the cluster default of `restricted` for audit and warn:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p19-04-kured
+  labels:
+    # Privileged, for exactly this: privileged: true and hostPID: true, to run
+    # the reboot command in the host mount namespace, and a hostPath for the
+    # sentinel. The exception is in security/namespace-exceptions.yaml.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: latest
+```
+
+The first apply therefore prints what `restricted` would refuse:
 
 <!-- gate: output -->
 ```
@@ -1736,8 +1776,31 @@ record of what the exception costs.
 The script writes `kured.yaml` from the kured 1.23.0 release manifest, changed
 as described in the kured section above. The ClusterRole has four rules, and
 a node affinity keeps the DaemonSet off the control plane, so the privileged
-Pod runs only on the two workers. The one part you change to make a harmless
-test is the container's command:
+Pod runs only on the two workers. The parts of the DaemonSet that set it apart
+from a restricted Pod are the host PID namespace, the container's
+`securityContext`, the node affinity and the `hostPath` volume. The rest of
+`kured.yaml` is in `labs/19-04.sh`, from the line `cat >kured.yaml` to the
+`YAML` line that closes it, and this chapter does not reproduce it:
+
+```yaml
+# Fragment of kured.yaml: the DaemonSet's Pod spec, privilege and placement.
+# Not a manifest.
+hostPID: true
+securityContext: {seccompProfile: {type: RuntimeDefault}}
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+volumes: [{name: sentinel, hostPath: {path: /var/run, type: Directory}}]
+containers:
+  - name: kured
+    securityContext: {privileged: true, readOnlyRootFilesystem: true}
+```
+
+The one part you change to make a harmless test is the container's command:
 
 ```yaml
 # Fragment of kured.yaml: the kured container's command. Not a manifest.
