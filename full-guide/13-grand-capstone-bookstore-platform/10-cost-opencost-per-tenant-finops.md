@@ -156,7 +156,7 @@ flowchart LR
     end
 
     subgraph ui["UI + alerts"]
-      gr["Grafana<br/>cost dashboards<br/>tenant + region variables"]
+      gr["Grafana<br/>cost dashboards<br/>tenant variable"]
       am["Alertmanager<br/>budget breach<br/>page at 100% / warn at 80%"]
     end
 
@@ -421,14 +421,15 @@ lands there. The target is under 1 % of cluster spend, which the
 ```sh
 kubectl -n prometheus-system port-forward svc/kube-prometheus-stack-grafana 3000:80 &
 
-# Open http://localhost:3000 -> Dashboards -> "Bookstore Platform Cost"
-# Variables: tenant + workload-class
+# Open http://localhost:3000 -> Dashboards, and open the dashboard whose uid is
+# bookstore-platform-cost (the ConfigMap of the same name carries it)
+# Variable: tenant
 # Panels:
-#   - Cost per tenant (table, last 7 days)
+#   - Total cost, last 30 days (stat, USD)
+#   - Cost per tenant (last 30 days) (table)
 #   - Cost per workload-class (pie)
-#   - GPU vs CPU spend (the ML watchlist)
-#   - Top 5 most expensive Pods (rightsizing candidates)
-#   - Budget burn-rate per tenant (used / budgeted, gauge)
+#   - GPU vs CPU spend per tenant (USD/hour) (time series, the ML watchlist)
+#   - Unallocated cost % (gauge, should be under 1%)
 ```
 
 ### 6. Trigger a budget alert

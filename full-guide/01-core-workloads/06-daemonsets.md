@@ -570,9 +570,11 @@ toleration, a DaemonSet on the same cluster would show 1.
   the real gate.
 - **Singleton and leader election are different.** A DaemonSet gives one Pod per
   node, not one Pod per cluster. For a single active controller, run replicas
-  that perform **leader election**, so only one acts
-  ([08.05](../08-day-2-operations/05-operators-and-crds.md)). Do not treat
-  "runs on every node" as "exactly one in the cluster".
+  that perform **leader election**, so normally only one acts
+  ([08.05](../08-day-2-operations/05-operators-and-crds.md)). A Lease does not
+  fence a paused leader, which can still act after another replica takes over
+  ([11.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md)).
+  Do not treat "runs on every node" as "exactly one in the cluster".
 
 ## Production notes
 
