@@ -96,7 +96,7 @@ them.
 
 Each new label value on a metric adds series, and the memory follows the
 series. In the lab, one release that added a `user_id` label raised the head
-series from 52,209 to 56,518. About 3,990 of the 4,309 are the counter's new
+series from 52,209 to 56,518. About 4,000 of the 4,309 are the counter's new
 series, and the rest came with the rollout. The release was small, and the
 cost was not.
 The threats and the diagram below cover that case.
@@ -275,7 +275,11 @@ The inhibit rule matches on more than the alertname on purpose. With
 `equal: [alertname]` alone, one critical KubePersistentVolumeFillingUp for one
 claim would mute the warning ticket for every other claim, because only the
 alertname has to match. Name the labels that identify the object, as the
-kube-prometheus defaults do with the namespace.
+kube-prometheus defaults do with the namespace. A label that is missing on
+both alerts counts as equal, so for alerts without namespace or claim labels
+(the certificate-expiry alerts, for example) add the label that identifies the
+object, such as `instance` or `node`, or scope the rule with `source_matchers`
+on the alertname.
 
 The 13 critical alerts, read from the mixin's
 [alert sources at the pinned tag][mixin-alerts], are:
@@ -462,6 +466,9 @@ size the server from what it holds.
 
 ### What a series costs
 
+[06.01](01-observability-metrics.md) introduces the label-cardinality rule.
+This section measures it.
+
 The newest samples of every series sit in memory, in the head block. Each
 sample is also written to a write-ahead log (WAL) first, so a restart can
 replay what was not yet compacted. Local storage is not clustered or
@@ -552,9 +559,9 @@ to watch are these:
   limit is compared with the second.
 - `prometheus_target_scrapes_exceeded_sample_limit_total`, a counter that
   rises each time a scrape hits the limit.
-- The platform alert `ScrapeSampleLimitHit`, built on that counter. Because
-  `increase()` needs two points to show a change, it takes two failed scrapes
-  to fire. In the lab it routes to a ticket, not a page (step 11a).
+- The platform alert `ScrapeSampleLimitHit`, built on that counter. `increase()`
+  needs two samples of the counter in its window, with a rise between them.
+  In the lab it routes to a ticket, not a page (step 11a).
 
 The two controls differ in what they cost. The relabel drop loses one
 metric's per-user series, and the job keeps its other series. The sample
@@ -573,7 +580,9 @@ reading before the release, so it does not show how much of the 279 MiB the
 extra 4,300 series cost:
 
 - The head held 52,209 series before the release and 56,518 after it, about
-  4,300 more, of which about 3,990 are the counter's new series. The head
+  4,300 more, of which about 4,000 are the counter's new series. The 8 old
+  series were already in the 52,209 and stay in the head until it is garbage
+  collected. The head
   count at the end of the run was 52,689, but the two Prometheus restarts in
   steps 10 and 11 had emptied the data directory, so that is a young head.
 - Prometheus resident memory was 279 MiB right after the release and 252 MiB
@@ -666,8 +675,10 @@ duration histogram. The [cache plugin](https://coredns.io/plugins/cache/) adds
 the cache entry and hit counters. Its misses counter is deprecated, so derive
 misses from hits and requests.
 
-Step 12b reads CoreDNS over ten minutes: 94 NOERROR answers, 169 NXDOMAIN and
-0 SERVFAIL, and a p99 request duration of 0.0009 seconds.
+Step 12b reads CoreDNS through a `[10m]` window, but Prometheus had restarted
+about three minutes earlier, so the window holds only that data: 94 NOERROR
+answers, 169 NXDOMAIN and 0 SERVFAIL in that time, and a p99 request duration
+of 0.0009 seconds over the same short span.
 A high NXDOMAIN count is not by itself a fault. A Pod that resolves a short
 name tries each search domain in turn, and every miss is an NXDOMAIN. The
 [DNS chapter](../02-networking/03-dns-and-discovery.md) explains the `ndots`
@@ -796,8 +807,8 @@ did not work the first time, each fixed in the script:
 4. A wait that matched the text `null` let the volume fill run before the
    kubelet had published volume stats. The wait now needs a number.
 5. The sample-limit ticket did not fire in one run, because the release was
-   rolled back before two scrapes had failed and `increase()` needs two
-   samples. The script now waits for the alert before the rollback.
+   rolled back before the alert had fired. The lab did not trace the exact
+   cause, so the script now waits for the alert before the rollback.
 6. Run 4 on the lab host stopped at cluster creation with no kind context.
    The output was filtered, so the cause was not captured. The script now keeps
    kind's log and prints its tail on failure. Run 6, on the same host, passed.
@@ -881,8 +892,8 @@ wc -l render/*.yml
 ```
 
 **Step 2a.** What each group covers. The severity decides the route: a
-critical alert pages, a warning opens a ticket, and an info alert only
-informs. The table in "What each group covers" above is this output.
+critical alert pages, and warning and info alerts open a ticket in this
+lab. The table in "What each group covers" above is this output.
 
 ```bash
 jq -r '.groups[] | [.name, (.rules|length), ([.rules[]|select(.labels.severity=="critical")]|length), ([.rules[]|select(.labels.severity=="warning")]|length), ([.rules[]|select(.labels.severity=="info")]|length)] | @tsv' render/kubernetes-alerts.json | column -t
@@ -2465,8 +2476,9 @@ p06-08-alerts-control-plane 1.122GiB / 7.134GiB
 ```
 
 One scrape now brings in 4003 samples, up from 11. The head block grew by
-4,309 series to 56,518. About 3,990 of them are the counter's new series
-(4,000 minus the 8 it had before), and the rest came with the rollout, such
+4,309 series to 56,518. About 4,000 of them are the counter's new series
+(the 8 old ones were already in the 52,209 and stay in the head until it is
+garbage collected), and the rest came with the rollout, such
 as the new Pod's own cAdvisor and kube-state series. Prometheus holds 279 MiB
 resident. The `docker stats` line is the kind node container, which runs the
 control plane and every Pod in the cluster. Its 1.122 GiB is one reading, not
@@ -2632,8 +2644,9 @@ The limit held. The job is down, `up` is 0, and the scrape kept none of its
 
 **Step 11a.** The platform rule that watches for this opens a ticket. The rule
 is `ScrapeSampleLimitHit`, and it is a warning that goes to the ticket route,
-not the pager. The rule uses `increase()`, which needs two failed scrapes
-before it sees a change, so the alert comes a little after the first failure.
+not the pager. The rule uses `increase()`, which needs two samples of the
+counter in its window with a rise between them, so the alert comes a little
+after the first failure.
 
 ```bash
 rlog 'alert=ScrapeSampleLimitHit'
@@ -2811,12 +2824,15 @@ SERVFAIL    0
 0.0055
 ```
 
-The DNS probe succeeds, and the lookup took 0.0038 seconds. Over the last 10
-minutes, CoreDNS answered 94 queries with NOERROR, 169 with NXDOMAIN, and
-none with SERVFAIL. The lab does not break down which names drew the NXDOMAIN
+The DNS probe succeeds, and the lookup took 0.0038 seconds. The queries
+use a 10-minute window, but Prometheus had restarted about three minutes
+earlier (step 11), so the window holds only that data. In that time CoreDNS
+answered 94 queries with NOERROR, 169 with NXDOMAIN, and none with SERVFAIL. The lab does not break down which names drew the NXDOMAIN
 answers, so do not read more into that split than the numbers show. The
-request rate is 0.44 per second, and the 99th percentile of request duration
-is 0.0009 seconds. Both figures come from this one run on a single kind node.
+0.44 in the output is a lower bound on the request rate, because `rate()`
+divides by the full 10 minutes even though the data covers about three. The
+99th percentile of request duration, 0.0009 seconds, is likewise computed over
+that short span. Both figures come from this one run on a single kind node.
 Treat them as measurements from this lab, not as targets. The conntrack table
 holds 717 entries, 0.0055 of its limit.
 
@@ -2965,11 +2981,11 @@ shows both cases side by side: a scheduler series that goes stale fires the
 alert, and a controller manager with `up` at 0 does not.
 
 **`increase()` needs two samples.** `increase()` measures how a counter moved
-over a window. With one sample there is nothing to measure. That is why
-`ScrapeSampleLimitHit` needs two failed scrapes before it fires (step 11a),
-and why the fifth item in the list of what did not work first time happened:
-a rollback that came before two scrapes had failed left the alert nothing to
-see.
+over a window. With one sample in the window, or two samples with no rise
+between them, there is nothing to measure. `ScrapeSampleLimitHit` is built on
+it (step 11a). In the run where the ticket did not fire, the rollback came
+before the alert had fired. The lab did not trace the exact cause, so the
+script now waits for the alert before it rolls back.
 
 **`sample_limit` counts after metric relabeling.** Prometheus compares the
 limit with the samples left after `metric_relabel_configs`. Above the limit
@@ -3023,8 +3039,9 @@ real cluster differs.
 
 > **In production:** the lab scrapes the scheduler, controller manager and
 > etcd of a kind node it owns. On a managed cluster the provider decides what
-> the control plane exposes, so check what your platform gives you, in Part 14
-> for EKS and Part 16 for GKE, before you rely on rules that need those
+> the control plane exposes, so check what your platform gives you, in [Part 14
+> for EKS](../14-eks-in-production-a-to-z/) and [Part 16 for
+> GKE](../16-gke-in-production-a-to-z/README.md), before you rely on rules that need those
 > targets. Otherwise `KubeSchedulerDown` and its siblings fire for a target you
 > never had.
 
