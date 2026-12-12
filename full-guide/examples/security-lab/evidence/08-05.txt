@@ -226,3 +226,269 @@ Unable to connect to the server: EOF
 Unable to connect to the server: EOF
 
 lab 08.05 finished
+
+# Step 12a to 12n, recorded later by running examples/security-lab/labs/08-05-deletion.sh
+# on a GitHub Actions runner (Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU,
+# about 16 GiB of memory, Docker 29.4.2), through the generic job of lab-on-runner.yml:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942036953
+# (attempt 1). The harness sent the lab to a runner, the overflow the owner approved
+# for a full lab host.
+# Commit: 73efedad (the script as committed). The runner built a temporary commit
+# of the lab inputs on top of it, which was deleted after the run.
+# Tier A: a kind cluster of one node, Kubernetes v1.37.0 (kind v0.33.0, node image
+# pinned by digest in examples/security-lab/kind), kubectl v1.37.2, Helm v3.22.1,
+# containerd 2.3.4, jq from the runner image. The script exited 0 and every check
+# line says ok. The cluster here is the workflow's own, built from
+# cluster-restricted-default.yaml: the lab host's etcd --unsafe-no-fsync patch and
+# its local registry caches do not apply on a runner, and this lab runs no
+# workload and pulls no image. The steps read and change API objects only. The
+# lab's namespace is deleted in step 12n; the run's cluster was deleted by the
+# workflow. The FailedDiscoveryCheck message ends differently from run to run
+# (connection refused or a cancelled request); the reason does not.
+## step 12a: five namespaces labelled restricted, and a parent with two children
+$ for n in gc stuck victim agg force; do
+  kubectl create namespace p08-05-$n
+  kubectl label namespace p08-05-$n pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+done
+namespace/p08-05-gc created
+namespace/p08-05-gc labeled
+namespace/p08-05-stuck created
+namespace/p08-05-stuck labeled
+namespace/p08-05-victim created
+namespace/p08-05-victim labeled
+namespace/p08-05-agg created
+namespace/p08-05-agg labeled
+namespace/p08-05-force created
+namespace/p08-05-force labeled
+
+$ declare -f mk
+mk () 
+{ 
+    kubectl -n p08-05-gc create configmap "$1" > /dev/null || return;
+    local uid;
+    uid=$(kubectl -n p08-05-gc get configmap "$1" -o jsonpath='{.metadata.uid}');
+    for pair in blocker:true bystander:false;
+    do
+        kubectl -n p08-05-gc apply -f - > /dev/null <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: $1-${pair%%:*}
+  labels: {lab: p08-05}
+  finalizers: ["example.com/lab-hold"]
+  ownerReferences:
+  - {apiVersion: v1, kind: ConfigMap, name: $1, uid: $uid, blockOwnerDeletion: ${pair##*:}}
+EOF
+
+    done
+}
+
+$ mk bg
+show
+NAME           DELETING   OWNER   BLOCKS   FINALIZERS
+bg-blocker     <none>     bg      true     [example.com/lab-hold]
+bg-bystander   <none>     bg      false    [example.com/lab-hold]
+
+## step 12b: background deletion, the default: the owner goes at once, the children are deleted behind it
+$ kubectl -n p08-05-gc delete configmap bg --wait=false
+configmap "bg" deleted from p08-05-gc namespace
+
+$ show
+NAME           DELETING               OWNER   BLOCKS   FINALIZERS
+bg-blocker     2026-12-12T06:33:05Z   bg      true     [example.com/lab-hold]
+bg-bystander   2026-12-12T06:33:05Z   bg      false    [example.com/lab-hold]
+
+check: background: the owner is gone and both children are deleting: ok
+## step 12c: foreground deletion: the owner waits for the children that block it
+$ mk fg
+kubectl -n p08-05-gc delete configmap fg --cascade=foreground --wait=false -v=8 2>&1 | grep -A1 '"Request Body"' | tail -n 1 | sed 's/^[[:space:]]*//'
+{"propagationPolicy":"Foreground"}
+
+$ kubectl -n p08-05-gc get configmap fg -o jsonpath='{.metadata.deletionTimestamp}{"\n"}{.metadata.finalizers}{"\n"}'
+show
+2026-12-12T06:33:05Z
+["foregroundDeletion"]
+NAME           DELETING               OWNER   BLOCKS   FINALIZERS
+fg-blocker     2026-12-12T06:33:05Z   fg      true     [example.com/lab-hold]
+fg-bystander   2026-12-12T06:33:05Z   fg      false    [example.com/lab-hold]
+
+check: foreground: the owner is still there with the foregroundDeletion finalizer: ok
+# Release only the child that blocks. The owner goes; the bystander stays.
+$ kubectl -n p08-05-gc patch configmap fg-blocker --type=merge -p '{"metadata":{"finalizers":null}}'
+configmap/fg-blocker patched
+
+$ show
+NAME           DELETING               OWNER   BLOCKS   FINALIZERS
+fg-bystander   2026-12-12T06:33:05Z   fg      false    [example.com/lab-hold]
+
+check: foreground: the owner is gone, the bystander is still deleting: ok
+## step 12d: orphan deletion: the children stay and lose their owner reference
+$ mk orph
+kubectl -n p08-05-gc delete configmap orph --cascade=orphan --wait=true
+show
+configmap "orph" deleted from p08-05-gc namespace
+NAME             DELETING   OWNER    BLOCKS   FINALIZERS
+orph-blocker     <none>     <none>   <none>   [example.com/lab-hold]
+orph-bystander   <none>     <none>   <none>   [example.com/lab-hold]
+
+check: orphan: both children remain, not deleting, with no owner: ok
+## step 12e: a finalizer whose controller is gone holds the namespace (deliberate: the delete times out)
+$ kubectl -n p08-05-stuck create configmap plain
+kubectl -n p08-05-stuck create configmap held
+kubectl -n p08-05-stuck patch configmap held --type=merge -p '{"metadata":{"finalizers":["example.com/lab-cleanup"]}}'
+configmap/plain created
+configmap/held created
+configmap/held patched
+
+$ kubectl delete namespace p08-05-stuck --timeout=15s
+namespace "p08-05-stuck" deleted
+error: timed out waiting for the condition on namespaces/p08-05-stuck
+
+$ kubectl get namespace p08-05-stuck -o json | jq -r '.status.phase, (.status.conditions[] | "\(.type) \(.status) \(.reason): \(.message)")'
+Terminating
+NamespaceDeletionDiscoveryFailure False ResourcesDiscovered: All resources successfully discovered
+NamespaceDeletionGroupVersionParsingFailure False ParsedGroupVersions: All legacy kube types successfully parsed
+NamespaceDeletionContentFailure False ContentDeleted: All content successfully deleted, may be waiting on finalization
+NamespaceContentRemaining True SomeResourcesRemain: Some resources are remaining: configmaps. has 1 resource instances
+NamespaceFinalizersRemaining True SomeFinalizersRemain: Some content in the namespace has finalizers remaining: example.com/lab-cleanup in 1 resource instances
+
+check: stuck: the namespace is Terminating and names the finalizer: ok
+## step 12f: list what remains, then read the finalizer on it
+$ kubectl api-resources --verbs=list --namespaced -o name | xargs -n1 kubectl get --show-kind --ignore-not-found -o name -n p08-05-stuck
+configmap/held
+Warning: v1 Endpoints is deprecated in v1.33+; use discovery.k8s.io/v1 EndpointSlice
+
+$ kubectl -n p08-05-stuck get configmap held -o jsonpath='{.metadata.finalizers}{"\n"}'
+["example.com/lab-cleanup"]
+
+## step 12g: no controller will remove it, so remove it from that one object
+$ kubectl -n p08-05-stuck patch configmap held --type=merge -p '{"metadata":{"finalizers":null}}'
+kubectl wait --for=delete namespace/p08-05-stuck --timeout=120s
+configmap/held patched
+namespace/p08-05-stuck condition met
+
+# the namespace was gone 1 seconds after the patch
+check: stuck: the namespace is gone: ok
+## step 12h: an APIService that points at a Service which is not there
+$ kubectl apply -f - <<EOF
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.ghost.example.com
+spec:
+  group: ghost.example.com
+  version: v1alpha1
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  insecureSkipTLSVerify: true # lab only: a real one carries caBundle
+  service: {namespace: p08-05-agg, name: ghost-api, port: 443}
+EOF
+apiservice.apiregistration.k8s.io/v1alpha1.ghost.example.com created
+
+$ kubectl get apiservice v1alpha1.ghost.example.com
+kubectl get apiservice v1alpha1.ghost.example.com -o json | jq -r '.status.conditions[] | "\(.type) \(.status) \(.reason): \(.message)"'
+kubectl get --raw /apis/ghost.example.com/v1alpha1
+kubectl api-resources --api-group=ghost.example.com
+NAME                         SERVICE                AVAILABLE                 AGE
+v1alpha1.ghost.example.com   p08-05-agg/ghost-api   False (ServiceNotFound)   0s
+Available False ServiceNotFound: service/ghost-api in "p08-05-agg" is not present
+Error from server (ServiceUnavailable): the server is currently unable to handle the request
+NAME   SHORTNAMES   APIVERSION   NAMESPACED   KIND
+
+## step 12i: the Service exists and has an address, but nothing answers: FailedDiscoveryCheck
+$ kubectl -n p08-05-agg apply -f - <<EOF
+apiVersion: v1
+kind: Service
+metadata: {name: ghost-api}
+spec:
+  ports: [{port: 443, targetPort: 443}]
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: ghost-api-manual
+  labels: {kubernetes.io/service-name: ghost-api}
+addressType: FQDN
+ports: [{port: 443}]
+endpoints:
+- addresses: ["ghost.invalid"] # .invalid never resolves, and kube-proxy routes no FQDN endpoint
+  conditions: {ready: true}
+EOF
+service/ghost-api created
+Warning: spec.addressType: FQDN endpoints are deprecated
+endpointslice.discovery.k8s.io/ghost-api-manual created
+
+$ kubectl get apiservice v1alpha1.ghost.example.com -o json | jq -r '.status.conditions[] | "\(.type) \(.status) \(.reason): \(.message | gsub("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"; "<ip>"))"' | cut -c1-230
+Available False FailedDiscoveryCheck: failing or missing response from https://<ip>:443/apis/ghost.example.com/v1alpha1: Get "https://<ip>:443/apis/ghost.example.com/v1alpha1": dial tcp <ip>:443: connect: connection refused
+
+check: agg: the reason is FailedDiscoveryCheck: ok
+## step 12j: a namespace holding one ConfigMap does not finish deleting (deliberate)
+$ kubectl -n p08-05-victim create configmap plain
+kubectl delete namespace p08-05-victim --wait=false
+configmap/plain created
+namespace "p08-05-victim" deleted
+
+$ kubectl get namespace p08-05-victim -o json | jq -r '.status.phase, (.status.conditions[] | select(.status == "True") | "\(.type) \(.reason): \(.message)")' | cut -c1-230
+Terminating
+NamespaceDeletionDiscoveryFailure DiscoveryFailed: Discovery failed for some groups, 1 failing: unable to retrieve the complete list of server APIs: ghost.example.com/v1alpha1: stale GroupVersion discovery: ghost.example.com/v1alp
+
+$ kubectl api-resources --verbs=list --namespaced -o name 2>/dev/null | xargs -n1 kubectl get --show-kind --ignore-not-found -o name -n p08-05-victim
+Warning: v1 Endpoints is deprecated in v1.33+; use discovery.k8s.io/v1 EndpointSlice
+
+$ kubectl -n kube-system logs -l component=kube-controller-manager --tail=-1 | grep -m1 'failed to discover some groups' | sed -E 's/^[IWE][0-9]{4} [0-9:.]+ +[0-9]+ //'
+garbagecollector.go:803] "failed to discover some groups" groups="map[\"ghost.example.com/v1alpha1\":\"stale GroupVersion discovery: ghost.example.com/v1alpha1\"]"
+
+check: victim: the namespace is held by a discovery failure: ok
+## step 12k: fix the cause, not the namespace: remove the registration
+$ kubectl delete apiservice v1alpha1.ghost.example.com
+kubectl wait --for=delete namespace/p08-05-victim --timeout=180s
+apiservice.apiregistration.k8s.io "v1alpha1.ghost.example.com" deleted
+namespace/p08-05-victim condition met
+
+# the namespace was gone 0 seconds after the APIService was deleted
+check: victim: the namespace is gone after the APIService is: ok
+## step 12l: the last resort: the finalize subresource, and what it leaves behind
+$ kubectl -n p08-05-force create configmap held
+kubectl -n p08-05-force patch configmap held --type=merge -p '{"metadata":{"finalizers":["example.com/lab-cleanup"]}}'
+kubectl delete namespace p08-05-force --wait=false
+configmap/held created
+configmap/held patched
+namespace "p08-05-force" deleted
+
+$ kubectl get namespace p08-05-force -o json | jq '.spec.finalizers = []' | kubectl replace --raw /api/v1/namespaces/p08-05-force/finalize -f - | jq -r '.status.phase'
+Terminating
+
+$ kubectl get namespace p08-05-force
+kubectl create namespace p08-05-force
+kubectl label namespace p08-05-force pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl -n p08-05-force get configmap held -o jsonpath='{.metadata.name}{" "}{.metadata.finalizers}{"\n"}'
+Error from server (NotFound): namespaces "p08-05-force" not found
+namespace/p08-05-force created
+namespace/p08-05-force labeled
+held ["example.com/lab-cleanup"]
+
+check: force: the ConfigMap came back with its finalizer in the recreated namespace: ok
+$ kubectl -n p08-05-force patch configmap held --type=merge -p '{"metadata":{"finalizers":null}}'
+kubectl delete namespace p08-05-force --wait=true --timeout=180s
+configmap/held patched
+namespace "p08-05-force" deleted
+
+check: force: the namespace is gone: ok
+## step 12m: the footprint
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} cpu {{.CPUPerc}}' "${ctx#kind-}-control-plane"
+bookstore-control-plane 563.3MiB / 15.61GiB cpu 10.63%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+
+## step 12n: delete the last two namespaces and look for anything left
+$ kubectl delete namespace p08-05-gc p08-05-agg --wait=true --timeout=180s
+kubectl get namespace -o name | grep p08-05- ; kubectl get apiservice -o name | grep ghost
+echo "leftovers: $(( $(kubectl get namespace -o name | grep -c p08-05-) + $(kubectl get apiservice -o name | grep -c ghost) ))"
+namespace "p08-05-gc" deleted
+namespace "p08-05-agg" deleted
+leftovers: 0
+
+checks failed: 0
+the lab ran for 1 minutes
