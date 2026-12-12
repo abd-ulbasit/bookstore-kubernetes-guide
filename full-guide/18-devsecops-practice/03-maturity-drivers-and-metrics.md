@@ -44,13 +44,14 @@ answers those three questions with records a reviewer can read and checks a
 machine can run.
 
 A score without evidence is an opinion, and a registry entry without a clock
-is a promise. The guide's own registry holds 64 entries: 40 namespace
-exceptions and 24 scanner ignores. The soonest expiry is 2027-04-30, and the
-lab read it as 138 days away on its run date, 2026-12-12. The run was at
-05:53 UTC, so the soonest expiry was 138.8 days away, and 138 is that figure
-rounded down. Each of those
-entries stops counting on its date, and the lab shows what that looks like in
-Prometheus.
+is a promise. At commit `4d50ccc`, the one the lab recorded, the guide's own
+registry held 64 entries: 40 namespace exceptions and 24 scanner ignores.
+The registries grow as exceptions are added, so the counts in this chapter
+are those of that commit, not of the current branch. The soonest
+expiry is 2027-04-30, and the lab read it as 138 days away on its run date,
+2026-12-12. The run was at 05:53 UTC, so the soonest expiry was 138.8 days
+away, and 138 is that figure rounded down. Each of those entries stops
+counting on its date, and the lab shows what that looks like in Prometheus.
 
 Several published models measure this work. The [DSOMM data][dsomm] used
 here is version 5.0.2, read from the v5.1.0 tag's generated model file.
@@ -77,7 +78,8 @@ Three loops, and each one writes a record a reviewer can read.
   lookup checks every row against the pinned model file. A row with a
   misspelt activity or an absent evidence string is refused. The lab steps
   are 2, 2a and 2b, in the evidence at
-  [18-03.txt](../examples/security-lab/evidence/18-03.txt), lines 61 to 129.
+  [18-03.txt](../examples/security-lab/evidence/18-03.txt), from the line that starts
+  `## step 2:` to the line before `## step 3:`.
 
 - **Drive.** The SSDF practices and the dated rules. SSDF Version 1.1 groups
   its practices into Prepare the Organization, Protect the Software, Produce
@@ -107,12 +109,12 @@ each claim.
 
 | Threat | Control this section teaches | Deeper reading |
 |---|---|---|
-| The maturity score cannot be verified | An evidence string on each met row, and a lookup against the pinned model. Steps 2a and 2b, transcript lines 79 to 129 | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
-| An exception outlives its date | A pushed expiry gauge and the `SecurityExceptionExpired` alert, so a lapsed entry shows. Step 7, transcript lines 321 to 359 | [05.09](../05-security/09-running-security-on-a-platform-team.md), [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
+| The maturity score cannot be verified | An evidence string on each met row, and a lookup against the pinned model. Steps 2a and 2b, in the transcript from `## step 2a` to the line before `## step 3` | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
+| An exception outlives its date | A pushed expiry gauge and the `SecurityExceptionExpired` alert, so a lapsed entry shows. Step 7, in the transcript from `## step 7` to the line before `## step 8` | [05.09](../05-security/09-running-security-on-a-platform-team.md), [05.07](../05-security/07-admission-control-and-policy-as-code.md) |
 | A metric or rule is stale or wrong | Pushgateway never forgets a series, so a pushed value stays until it is deleted. Rules are checked with `promtool` and unit tests, including deliberate breaks. Steps 4, 4b and 4c | [06.01](../06-production-readiness/01-observability-metrics.md) |
-| Posture drift is hidden by an aggregate | Two ratios, one with and one without the exempt namespaces, so the gap shows. Step 8, transcript lines 360 to 375 | [06.01](../06-production-readiness/01-observability-metrics.md) |
+| Posture drift is hidden by an aggregate | Two ratios, one with and one without the exempt namespaces, so the gap shows. Step 8, in the transcript from `## step 8` to the line before `## step 8b` | [06.01](../06-production-readiness/01-observability-metrics.md) |
 | The measuring tools are a supply chain | Pinned releases, a published SHA-256 check, chart index digests, and a tampered copy that is refused. Steps 1, 1b and 5c | [07.03](../07-delivery/03-cicd-pipeline.md) |
-| The dashboard discloses data | Grafana answers HTTP 401 to the dashboard without credentials. Step 10, transcript lines 435 to 463 | [06.01](../06-production-readiness/01-observability-metrics.md) |
+| The dashboard discloses data | Grafana answers HTTP 401 to the dashboard without credentials. Step 10, in the transcript from `## step 10` to the line before `## step 11` | [06.01](../06-production-readiness/01-observability-metrics.md) |
 
 The pushed-metric row follows the [Pushgateway guidance][pushing]: the
 gateway never forgets series pushed to it, and it removes the automatic `up`
@@ -917,7 +919,7 @@ of any team.
   `sha256:91a56b89b97dd8a5e1e4fa8b5bbbd86dd57a87a2a3cee3a3ce3368b40ef158ef`.
 - **Run.** Recorded on 2026-12-12 on a 4-core laptop with 7 GiB of memory,
   not on a CI runner. All 26 checks passed, and the lab took about 17
-  minutes, from the start of the kind cluster to the end of the script,
+  minutes, from the start of the harness to the end of the script,
   274 seconds of it for the kube-prometheus-stack install. On a
   busier laptop an earlier attempt took 809 seconds for that install and the
   Kyverno install also timed out, so two checks failed and the 50-minute
@@ -2155,6 +2157,7 @@ namespace=p18-03-orders,result=pass 0
 The exceptions registry is data, not a document. Two files hold it:
 `security/namespace-exceptions.yaml`, with 40 entries, and
 `.trivyignore.yaml`, with 24 scanner entries. Together they make 64 entries.
+These are the counts at commit `4d50ccc`, the one the lab recorded.
 The soonest expiry is 2027-04-30. The run was on 2026-12-12, a date read from
 the epoch times in the transcript's range query, and it measured 138 days to
 the soonest expiry, rounded down. The run was at 05:53 UTC on 2026-12-12, so
@@ -2349,7 +2352,9 @@ Both namespaces now pass, and the instant query reads 0. The last command is
 a range query over the 30 minutes up to the moment `now`, with one sample
 every 15 seconds. It collapses runs of equal values. The script takes `now`
 only once a range query that ends at `now` itself ends at 0, and it retries
-until that holds, so the trend cannot stop short of the fix. The two
+for up to about 200 seconds, so the trend cannot stop short of the fix unless
+that time runs out. The check "the trend ends at zero, at the time the
+command shows" reports that case. The two
 timestamps in the command differ by exactly 1800 seconds, which is 120 steps
 of 15 seconds.
 
