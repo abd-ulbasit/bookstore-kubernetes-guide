@@ -125,7 +125,7 @@ the topic goes deeper.
 | A pinned name changes | Digests, SHA-256 for downloads | [05.03][c0503] |
 | A bad Cluster spec | The webhook refuses it | [05.07][c0507] |
 
-The alert rules also feed chapter 06.08 <!-- link-later: 06.08 -->.
+The alert rules also feed chapter [06.08][c0608].
 
 The first row is the one most people meet first. A `DELETE` without a `WHERE`
 clause, run against the primary, is copied to the replicas as it happens. A
@@ -2772,7 +2772,7 @@ the evidence is.
   covers all four rules. No Prometheus scraped the lab, no
   alert fired on real data, and Alertmanager routing was not tried. The
   metrics were read from the instance's port 9187 with a shell helper. The
-  alerts feed chapter 06.08 <!-- link-later: 06.08 -->.
+  alerts feed chapter [06.08][c0608].
 - **Synchronous replication.** Every failover and switchover here was
   asynchronous, as the webhook warning at step 7 says. The lab did not turn
   synchronous replication on, so it measured no trade-off. The fragment in
@@ -3018,7 +3018,7 @@ Cluster's `.status.firstRecoverabilityPoint` and `.lastSuccessfulBackup`
 stayed empty with the plugin (step 9 reads both), and `kubectl cnpg status`
 printed a Continuous Backup block instead. Read the backup state from that
 output or from the metrics. The monitoring details are on [the monitoring
-page][mon], and they feed chapter 06.08 <!-- link-later: 06.08 -->.
+page][mon], and they feed chapter [06.08][c0608].
 
 ## Quick Reference
 
@@ -3218,8 +3218,7 @@ after the target. An RFC 3339 timestamp with an offset leaves no doubt.
 - [06.01 Observability metrics][c0601], the metrics pipeline.
 - [06.07 SLOs and error budgets][c0607], objectives for backup age and
   recovery time.
-- 06.08, alerting on backup and archive health <!-- link-later: 06.08 -->.
-  Not written yet.
+- [06.08 Platform alerting and Prometheus at scale][c0608], the alert path and its cost.
 
 [rel-notes]: https://cloudnative-pg.io/docs/1.31/release_notes/v1.31/
 [plugin]: https://github.com/cloudnative-pg/plugin-barman-cloud
@@ -3258,6 +3257,7 @@ after the target. An RFC 3339 timestamp with an offset leaves no doubt.
 [mon]: https://cloudnative-pg.io/docs/1.31/monitoring/
 [c0601]: ../06-production-readiness/01-observability-metrics.md
 [c0607]: ../06-production-readiness/07-slos-and-error-budgets.md
+[c0608]: ../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md
 [cmman]: https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
 [cnpgman]: https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml
 [pman]: https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
