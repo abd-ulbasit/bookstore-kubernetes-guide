@@ -230,11 +230,15 @@ lab 08.05 finished
 # Step 12a to 12n, recorded later by running examples/security-lab/labs/08-05-deletion.sh
 # on a GitHub Actions runner (Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU,
 # about 16 GiB of memory, Docker 29.4.2), through the generic job of lab-on-runner.yml:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942036953
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48945261923
 # (attempt 1). The harness sent the lab to a runner, the overflow the owner approved
-# for a full lab host.
-# Commit: 73efedad (the script as committed). The runner built a temporary commit
-# of the lab inputs on top of it, which was deleted after the run.
+# for a full lab host. This recording replaces the first one (run 48942036953): the
+# script now prints the kubectl and server versions and refuses any other minor
+# version, shows the release helper and its calls, and checks that the garbage
+# collector still deletes a dependent while the APIService is unavailable.
+# Commit: the script as it stands in the commit that records this transcript. The
+# runner built a temporary commit of the lab inputs on top of a0b21162, which was
+# deleted after the run.
 # Tier A: a kind cluster of one node, Kubernetes v1.37.0 (kind v0.33.0, node image
 # pinned by digest in examples/security-lab/kind), kubectl v1.37.2, Helm v3.22.1,
 # containerd 2.3.4, jq from the runner image. The script exited 0 and every check
@@ -245,7 +249,12 @@ lab 08.05 finished
 # lab's namespace is deleted in step 12n; the run's cluster was deleted by the
 # workflow. The FailedDiscoveryCheck message ends differently from run to run
 # (connection refused or a cancelled request); the reason does not.
-## step 12a: five namespaces labelled restricted, and a parent with two children
+## step 12a: the versions, five namespaces labelled restricted, and a parent with two children
+$ kubectl version
+Client Version: v1.37.2
+Kustomize Version: v5.8.1
+Server Version: v1.37.0
+
 $ for n in gc stuck victim agg force; do
   kubectl create namespace p08-05-$n
   kubectl label namespace p08-05-$n pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
@@ -261,7 +270,7 @@ namespace/p08-05-agg labeled
 namespace/p08-05-force created
 namespace/p08-05-force labeled
 
-$ declare -f mk
+$ declare -f mk release
 mk () 
 { 
     kubectl -n p08-05-gc create configmap "$1" > /dev/null || return;
@@ -282,6 +291,13 @@ EOF
 
     done
 }
+release () 
+{ 
+    for c in blocker bystander;
+    do
+        kubectl -n p08-05-gc patch configmap "$1-$c" --type=merge -p '{"metadata":{"finalizers":null}}' 2> /dev/null;
+    done
+}
 
 $ mk bg
 show
@@ -295,10 +311,14 @@ configmap "bg" deleted from p08-05-gc namespace
 
 $ show
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-bg-blocker     2026-12-12T06:33:05Z   bg      true     [example.com/lab-hold]
-bg-bystander   2026-12-12T06:33:05Z   bg      false    [example.com/lab-hold]
+bg-blocker     2026-12-12T07:09:01Z   bg      true     [example.com/lab-hold]
+bg-bystander   2026-12-12T07:09:01Z   bg      false    [example.com/lab-hold]
 
 check: background: the owner is gone and both children are deleting: ok
+$ release bg
+configmap/bg-blocker patched
+configmap/bg-bystander patched
+
 ## step 12c: foreground deletion: the owner waits for the children that block it
 $ mk fg
 kubectl -n p08-05-gc delete configmap fg --cascade=foreground --wait=false -v=8 2>&1 | grep -A1 '"Request Body"' | tail -n 1 | sed 's/^[[:space:]]*//'
@@ -306,11 +326,11 @@ kubectl -n p08-05-gc delete configmap fg --cascade=foreground --wait=false -v=8 
 
 $ kubectl -n p08-05-gc get configmap fg -o jsonpath='{.metadata.deletionTimestamp}{"\n"}{.metadata.finalizers}{"\n"}'
 show
-2026-12-12T06:33:05Z
+2026-12-12T07:09:02Z
 ["foregroundDeletion"]
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-blocker     2026-12-12T06:33:05Z   fg      true     [example.com/lab-hold]
-fg-bystander   2026-12-12T06:33:05Z   fg      false    [example.com/lab-hold]
+fg-blocker     2026-12-12T07:09:02Z   fg      true     [example.com/lab-hold]
+fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
 
 check: foreground: the owner is still there with the foregroundDeletion finalizer: ok
 # Release only the child that blocks. The owner goes; the bystander stays.
@@ -319,9 +339,12 @@ configmap/fg-blocker patched
 
 $ show
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-bystander   2026-12-12T06:33:05Z   fg      false    [example.com/lab-hold]
+fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
 
 check: foreground: the owner is gone, the bystander is still deleting: ok
+$ release fg
+configmap/fg-bystander patched
+
 ## step 12d: orphan deletion: the children stay and lose their owner reference
 $ mk orph
 kubectl -n p08-05-gc delete configmap orph --cascade=orphan --wait=true
@@ -332,6 +355,10 @@ orph-blocker     <none>     <none>   <none>   [example.com/lab-hold]
 orph-bystander   <none>     <none>   <none>   [example.com/lab-hold]
 
 check: orphan: both children remain, not deleting, with no owner: ok
+$ release orph
+configmap/orph-blocker patched
+configmap/orph-bystander patched
+
 ## step 12e: a finalizer whose controller is gone holds the namespace (deliberate: the delete times out)
 $ kubectl -n p08-05-stuck create configmap plain
 kubectl -n p08-05-stuck create configmap held
@@ -438,14 +465,37 @@ Warning: v1 Endpoints is deprecated in v1.33+; use discovery.k8s.io/v1 EndpointS
 $ kubectl -n kube-system logs -l component=kube-controller-manager --tail=-1 | grep -m1 'failed to discover some groups' | sed -E 's/^[IWE][0-9]{4} [0-9:.]+ +[0-9]+ //'
 garbagecollector.go:803] "failed to discover some groups" groups="map[\"ghost.example.com/v1alpha1\":\"stale GroupVersion discovery: ghost.example.com/v1alpha1\"]"
 
+# The collector still works while the APIService is unavailable: delete an owner in the background and wait for its child.
+$ kubectl -n p08-05-gc create configmap gcprobe
+uid=$(kubectl -n p08-05-gc get configmap gcprobe -o jsonpath='{.metadata.uid}')
+kubectl -n p08-05-gc apply -f - <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gcprobe-child
+  ownerReferences:
+  - {apiVersion: v1, kind: ConfigMap, name: gcprobe, uid: $uid}
+EOF
+kubectl -n p08-05-gc delete configmap gcprobe
+kubectl -n p08-05-gc wait --for=delete configmap/gcprobe-child --timeout=60s
+kubectl -n p08-05-gc get configmap gcprobe-child
+kubectl get apiservice v1alpha1.ghost.example.com
+configmap/gcprobe created
+configmap/gcprobe-child created
+configmap "gcprobe" deleted from p08-05-gc namespace
+Error from server (NotFound): configmaps "gcprobe-child" not found
+NAME                         SERVICE                AVAILABLE                      AGE
+v1alpha1.ghost.example.com   p08-05-agg/ghost-api   False (FailedDiscoveryCheck)   10s
+
 check: victim: the namespace is held by a discovery failure: ok
+check: gc: the child was deleted while the APIService was unavailable: ok
 ## step 12k: fix the cause, not the namespace: remove the registration
 $ kubectl delete apiservice v1alpha1.ghost.example.com
 kubectl wait --for=delete namespace/p08-05-victim --timeout=180s
 apiservice.apiregistration.k8s.io "v1alpha1.ghost.example.com" deleted
 namespace/p08-05-victim condition met
 
-# the namespace was gone 0 seconds after the APIService was deleted
+# the namespace was gone 1 seconds after the APIService was deleted
 check: victim: the namespace is gone after the APIService is: ok
 ## step 12l: the last resort: the finalize subresource, and what it leaves behind
 $ kubectl -n p08-05-force create configmap held
@@ -476,11 +526,11 @@ namespace "p08-05-force" deleted
 check: force: the namespace is gone: ok
 ## step 12m: the footprint
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} cpu {{.CPUPerc}}' "${ctx#kind-}-control-plane"
-bookstore-control-plane 563.3MiB / 15.61GiB cpu 10.63%
+bookstore-control-plane 558.1MiB / 15.61GiB cpu 12.34%
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=2
-full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 
 ## step 12n: delete the last two namespaces and look for anything left
 $ kubectl delete namespace p08-05-gc p08-05-agg --wait=true --timeout=180s
