@@ -1,0 +1,62 @@
+# GPU health alerts in the terms of dcgm-exporter 4.9.0 and later (metric names
+# of its 4.10.0 default counters file, plus the opt-in ECC counters). Checked with
+# `promtool check rules` and unit-tested in gpu-alerts.test.yaml. Routing,
+# inhibition and the rule tests' place in CI belong to the platform alerting
+# chapter (06.08); these rules only name severities.
+#
+# Two things about the inputs. DCGM_FI_DEV_XID_ERROR holds the value of the LAST
+# Xid the GPU raised, so it stays set after the fault until the driver reloads
+# or another Xid replaces it; the alert says "had", and the remediation loop
+# acts once. The GPU-missing rule joins the exporter's series to
+# kube-state-metrics' count of GPUs the node advertises
+# (kube_node_status_capacity{resource="nvidia_com_gpu"}), and the exporter's
+# `hostname` label must equal the node name (the stub's does).
+groups:
+  - name: gpu-health
+    rules:
+      - alert: GPUXidFatal
+        # 13 and 31 are usually an application fault and 43 leaves the GPU
+        # healthy (NVIDIA's Xid catalog), so they do not page.
+        expr: (DCGM_FI_DEV_XID_ERROR > 0) != 13 != 31 != 43
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: GPU {{ $labels.gpu }} on {{ $labels.hostname }} raised Xid {{ $value }}.
+          runbook: Cordon the node, drain it and open a ticket; Xid 79 means the GPU fell off the bus.
+      - alert: GPUDoubleBitECC
+        expr: increase(DCGM_FI_DEV_ECC_DBE_VOL_TOTAL[15m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: GPU {{ $labels.gpu }} on {{ $labels.hostname }} counted an uncorrectable (double-bit) ECC error.
+          runbook: Reset the GPU or replace the node; do not wait for a second one.
+      - alert: GPUTemperatureHigh
+        # 85 C is this example's threshold. The GPU's own slowdown temperature
+        # (nvidia-smi -q -d TEMPERATURE) is the number to use.
+        expr: DCGM_FI_DEV_GPU_TEMP_CELSIUS > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: GPU {{ $labels.gpu }} on {{ $labels.hostname }} has been above 85 C for 10 minutes.
+          runbook: Check airflow and the node's fans; a throttled GPU trains slower, then faults.
+      - alert: GPUMissingFromExporter
+        expr: |
+          max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"})
+            > on (node)
+          count by (node) (label_replace(DCGM_FI_DEV_GPU_TEMP_CELSIUS, "node", "$1", "hostname", "(.*)"))
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Node {{ $labels.node }} advertises more GPUs than the exporter reports series for.
+          runbook: A GPU that fell off the bus disappears from the exporter; compare nvidia-smi -L with the kubelet's count.
+      - alert: GPUExporterAbsent
+        expr: count(kube_node_status_capacity{resource="nvidia_com_gpu"} > 0) > 0 and absent(DCGM_FI_DEV_GPU_TEMP_CELSIUS)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Nodes advertise GPUs and no DCGM series arrives at all.
+          runbook: The exporter DaemonSet or the scrape is down; every other GPU alert is blind until it is back.
