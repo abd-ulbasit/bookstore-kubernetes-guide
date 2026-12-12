@@ -363,7 +363,7 @@ Error from server (NotFound): the server could not find the requested resource
 The two answers differ for a reason. `Forbidden` is RBAC refusing the request.
 `NotFound` is RBAC allowing it and the API server having no such resource.
 
-### 3. The snapshot and the restore claim: not runnable on kind
+### 3. The snapshot and the restore claim: refused on a stock kind cluster
 
 A `VolumeSnapshot` needs more than RBAC. The upstream volume snapshot
 documentation says that "`VolumeSnapshot` support is only available for CSI
@@ -372,8 +372,12 @@ of the Kubernetes distribution"
 ([volume snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/)).
 kind's default `local-path` provisioner is not a CSI snapshot driver, and this
 cluster has no snapshot CRDs. So the snapshot itself cannot be created here.
-The manifests are still worth reading, and applying them shows the refusal the
-cluster gives:
+A kind cluster can run snapshots once it has the CRDs, the snapshot controller
+and a CSI driver that supports them.
+[03.06](06-csi-snapshots-and-storage-failures.md) installs the three and runs
+snapshot, restore and clone with the `csi-driver-host-path` driver. The
+manifests below are still worth reading, and
+applying them shows the refusal that a stock kind cluster gives:
 
 ```sh
 kubectl apply -f - < examples/bookstore/raw-manifests/18-postgres-snapshot.yaml
@@ -434,12 +438,15 @@ Not run here, and cited instead:
 
 - **Snapshot readiness and the restored data.** `status.readyToUse` and the
   rows read back after a restore need a snapshot-capable driver. The upstream
-  page is the reference for the fields.
+  page is the reference for the fields, and
+  [03.06](06-csi-snapshots-and-storage-failures.md) runs a snapshot to
+  `readyToUse` on kind.
 - **Clones.** A PVC whose `dataSource` is a PVC copies the claim, and the
   source must be in the same namespace
   ([PVC data sources](https://kubernetes.io/docs/concepts/storage/volume-pvc-datasource/)).
   It needs a CSI driver with cloning support, which kind's provisioner does not
-  have.
+  have. [03.06](06-csi-snapshots-and-storage-failures.md) runs a clone with a
+  driver that does.
 - **Volume encryption.** Whether a volume is encrypted is a property of the
   StorageClass and the disk behind it. [03.04](04-persistent-storage.md)
   covers the StorageClass. kind does not encrypt its local volumes, so there is
@@ -672,10 +679,10 @@ empty, so the Pod creates `pgdata/` at this path itself.
 ### 5. Rotate the password after a restore
 
 This step is a stand-in for the restore case. A real restore brings back the
-database as its snapshot held it, password included. kind cannot produce that
-case, because the snapshot CRDs are not installed, so the volume here is a
-fresh, empty PVC. The restore Pod ran `initdb` on its first start, with the
-value its scratch Secret held then. The official image reads
+database as its snapshot held it, password included. This cluster cannot
+produce that case, because the snapshot CRDs are not installed, so the volume
+here is a fresh, empty PVC. The restore Pod ran `initdb` on its first start,
+with the value its scratch Secret held then. The official image reads
 `POSTGRES_PASSWORD` only at that point. The steps below change the Secret
 afterwards and show the same rule: the database keeps the value it was created
 with. The snapshot case itself was not run.
@@ -1066,7 +1073,7 @@ Checklist:
 7. **Security: after a restore, the Secret holds the new password and the database still accepts the old one. A colleague says the Secret rotation worked because the Secret changed. What does the database do, and why does the Secret change not reach it?**
    <details><summary>Show answer</summary>
 
-   The official image reads `POSTGRES_PASSWORD` only when it initialises an empty data directory. Once the data directory exists, a Secret change is never applied, so the database keeps the password it was initialised with ([docker-library postgres](https://github.com/docker-library/docs/blob/master/postgres/README.md)). The Secret change reached the file, but not the database. A restored snapshot works the same way and keeps the password the snapshot carried. The hands-on shows the rule on a fresh volume, because kind cannot restore a snapshot. The fix is `ALTER ROLE` inside the database, then a check that the old password is refused, then a rollout of the apps that read the Secret (see §5 of the hands-on).
+   The official image reads `POSTGRES_PASSWORD` only when it initialises an empty data directory. Once the data directory exists, a Secret change is never applied, so the database keeps the password it was initialised with ([docker-library postgres](https://github.com/docker-library/docs/blob/master/postgres/README.md)). The Secret change reached the file, but not the database. A restored snapshot works the same way and keeps the password the snapshot carried. The hands-on shows the rule on a fresh volume, because this cluster has no snapshot CRDs and cannot restore a snapshot. The fix is `ALTER ROLE` inside the database, then a check that the old password is refused, then a rollout of the apps that read the Secret (see §5 of the hands-on).
 
    </details>
 
