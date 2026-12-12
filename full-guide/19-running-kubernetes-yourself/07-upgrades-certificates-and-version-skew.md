@@ -6,8 +6,8 @@
 > allows, and reads what each step changed.
 
 **Estimated time:** a read, then the scripted lab. In the recorded run the
-cluster was ready after 48 seconds and the one `kubeadm upgrade apply` took
-185 seconds.
+cluster was ready after 45 seconds and the one `kubeadm upgrade apply` took
+201 seconds.
 
 **Prerequisites:**
 
@@ -252,7 +252,7 @@ line from the same run.
 - **Run it.** From the repository root: `bash
   full-guide/examples/security-lab/labs/19-07.sh`. The host needs a local
   Docker engine, curl, openssl, jq and about 1 GiB of free memory (the peak
-  measured below was 762 MiB). The script checks for docker, openssl, curl
+  measured below was 731 MiB). The script checks for docker, openssl, curl
   and jq and exits with a message if one is missing.
 - **Files.** [labs/19-07.sh][lab-script] runs the lab.
   [evidence/19-07.txt][lab-evidence] is the transcript. The script refuses a
@@ -265,7 +265,7 @@ line from the same run.
   1.37 patch on 2026-12-12 ([stable-1.37.txt][stable-txt]); pluto 5.24.7;
   kubent 0.7.3; containerd 2.3.4 in the node, the runtime [08.01][c0801]
   names. The recording is linux/amd64 only.
-- **Memory.** The two node containers peaked at 762 MiB over 28 samples, on a
+- **Memory.** The two node containers peaked at 731 MiB over 29 samples, on a
   16 GiB runner. A first estimate of about 2 GiB was too high.
 - **etcd.** etcd runs with `unsafe-no-fsync` here, in this disposable cluster
   and nowhere else. The setting lets etcd acknowledge writes before they reach
@@ -504,7 +504,7 @@ from 1.37, so the lab can show them before the upgrade and gone after it
 (steps 13 and 18b). The same config patches kubeadm to point the apiserver at
 a PodSecurity admission file, the kind of file [00.07][c0007] sets up, and sets
 etcd's `unsafe-no-fsync`. The config's text is in [the script][lab-script].
-The cluster was ready 48 seconds after the create command started.
+The cluster was ready 45 seconds after the create command started.
 
 ```bash
 kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
@@ -575,15 +575,15 @@ kubectl -n kube-system get pods -o custom-columns=NAME:.metadata.name,IMAGE:.spe
 <!-- gate: output -->
 ```text
 NAME                                                   IMAGE
-coredns-589f44dc88-kp2cn                               registry.k8s.io/coredns/coredns:v1.14.2
-coredns-589f44dc88-tjbhk                               registry.k8s.io/coredns/coredns:v1.14.2
+coredns-589f44dc88-7lx8g                               registry.k8s.io/coredns/coredns:v1.14.2
+coredns-589f44dc88-fscc4                               registry.k8s.io/coredns/coredns:v1.14.2
 etcd-p19-07-upgrade-control-plane                      registry.k8s.io/etcd:3.6.8-0
-kindnet-5jwb8                                          docker.io/kindest/kindnetd:v20260820-69b56db7
-kindnet-s6ztw                                          docker.io/kindest/kindnetd:v20260820-69b56db7
+kindnet-slsn5                                          docker.io/kindest/kindnetd:v20260820-69b56db7
+kindnet-tjmpr                                          docker.io/kindest/kindnetd:v20260820-69b56db7
 kube-apiserver-p19-07-upgrade-control-plane            registry.k8s.io/kube-apiserver:v1.36.4
 kube-controller-manager-p19-07-upgrade-control-plane   registry.k8s.io/kube-controller-manager:v1.36.4
-kube-proxy-k6qwr                                       registry.k8s.io/kube-proxy:v1.36.4
-kube-proxy-qm4nm                                       registry.k8s.io/kube-proxy:v1.36.4
+kube-proxy-975hb                                       registry.k8s.io/kube-proxy:v1.36.4
+kube-proxy-gczjs                                       registry.k8s.io/kube-proxy:v1.36.4
 kube-scheduler-p19-07-upgrade-control-plane            registry.k8s.io/kube-scheduler:v1.36.4
 ```
 
@@ -742,7 +742,7 @@ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeN
 <!-- gate: output -->
 ```text
 NAME                  NODE                    PHASE
-web-9797ff4bb-7zppk   p19-07-upgrade-worker   Running
+web-9797ff4bb-drfv5   p19-07-upgrade-worker   Running
 ```
 
 
@@ -776,14 +776,14 @@ kubectl -n kube-system exec "$ETCD" -- etcdutl snapshot status /var/lib/etcd/pre
 
 <!-- gate: output -->
 ```text
-+--------+----------+------------+------------+---------+
-|  HASH  | REVISION | TOTAL KEYS | TOTAL SIZE | VERSION |
-+--------+----------+------------+------------+---------+
-| 36d759 |      560 |        383 |     1.4 MB |   3.6.0 |
-+--------+----------+------------+------------+---------+
++----------+----------+------------+------------+---------+
+|   HASH   | REVISION | TOTAL KEYS | TOTAL SIZE | VERSION |
++----------+----------+------------+------------+---------+
+| 718b1fc8 |      599 |        402 |     1.4 MB |   3.6.0 |
++----------+----------+------------+------------+---------+
 ```
 
-The lab's snapshot holds 383 keys at revision 560. Your numbers will differ.
+The lab's snapshot holds 402 keys at revision 599. Your numbers will differ.
 
 Copy the snapshot off the node. The command prints the size of the local copy:
 
@@ -793,7 +793,7 @@ docker cp "$CP:/var/lib/etcd/pre-upgrade.db" "$work/pre-upgrade.db" && ls -l "$w
 
 <!-- gate: output -->
 ```text
-copied off the node: 1355808 bytes
+copied off the node: 1396768 bytes
 ```
 
 The restore procedure and the recovery kit are in [19.06][c1906]. Read that
@@ -814,22 +814,22 @@ docker exec "$CP" kubeadm certs check-expiration
 [check-expiration] Use 'kubeadm init phase upload-config kubeadm --config your-config-file' to re-upload it.
 
 CERTIFICATE                EXPIRES                  RESIDUAL TIME   CERTIFICATE AUTHORITY   EXTERNALLY MANAGED
-admin.conf                 Dec 12, 2027 07:04 UTC   364d            ca                      no      
-apiserver                  Dec 12, 2027 07:04 UTC   364d            ca                      no      
-apiserver-etcd-client      Dec 12, 2027 07:04 UTC   364d            etcd-ca                 no      
-apiserver-kubelet-client   Dec 12, 2027 07:04 UTC   364d            ca                      no      
-controller-manager.conf    Dec 12, 2027 07:04 UTC   364d            ca                      no      
-etcd-healthcheck-client    Dec 12, 2027 07:04 UTC   364d            etcd-ca                 no      
-etcd-peer                  Dec 12, 2027 07:04 UTC   364d            etcd-ca                 no      
-etcd-server                Dec 12, 2027 07:04 UTC   364d            etcd-ca                 no      
-front-proxy-client         Dec 12, 2027 07:04 UTC   364d            front-proxy-ca          no      
-scheduler.conf             Dec 12, 2027 07:04 UTC   364d            ca                      no      
-super-admin.conf           Dec 12, 2027 07:04 UTC   364d            ca                      no      
+admin.conf                 Dec 12, 2027 08:25 UTC   364d            ca                      no      
+apiserver                  Dec 12, 2027 08:25 UTC   364d            ca                      no      
+apiserver-etcd-client      Dec 12, 2027 08:25 UTC   364d            etcd-ca                 no      
+apiserver-kubelet-client   Dec 12, 2027 08:25 UTC   364d            ca                      no      
+controller-manager.conf    Dec 12, 2027 08:25 UTC   364d            ca                      no      
+etcd-healthcheck-client    Dec 12, 2027 08:25 UTC   364d            etcd-ca                 no      
+etcd-peer                  Dec 12, 2027 08:25 UTC   364d            etcd-ca                 no      
+etcd-server                Dec 12, 2027 08:25 UTC   364d            etcd-ca                 no      
+front-proxy-client         Dec 12, 2027 08:25 UTC   364d            front-proxy-ca          no      
+scheduler.conf             Dec 12, 2027 08:25 UTC   364d            ca                      no      
+super-admin.conf           Dec 12, 2027 08:25 UTC   364d            ca                      no      
 
 CERTIFICATE AUTHORITY   EXPIRES                  RESIDUAL TIME   EXTERNALLY MANAGED
-ca                      Dec 09, 2036 07:04 UTC   9y              no      
-etcd-ca                 Dec 09, 2036 07:04 UTC   9y              no      
-front-proxy-ca          Dec 09, 2036 07:04 UTC   9y              no      
+ca                      Dec 09, 2036 08:25 UTC   9y              no      
+etcd-ca                 Dec 09, 2036 08:25 UTC   9y              no      
+front-proxy-ca          Dec 09, 2036 08:25 UTC   9y              no      
 ```
 
 The leaf certificates show `364d`, the one-year default. The three certificate
@@ -873,15 +873,15 @@ cert_table
 
 <!-- gate: output -->
 ```text
-apiserver                  serial=...10E7A65A notAfter=Dec 12 07:04:28 2027 GMT 
-apiserver-kubelet-client   serial=...83F83F11 notAfter=Dec 12 07:04:28 2027 GMT 
-etcd/server                serial=...E4681C52 notAfter=Dec 12 07:04:28 2027 GMT 
-front-proxy-client         serial=...22922FC8 notAfter=Dec 12 07:04:28 2027 GMT 
-admin.conf                 serial=...AA429899 notAfter=Dec 12 07:04:28 2027 GMT 
-super-admin.conf           serial=...EAE2BE7C notAfter=Dec 12 07:04:28 2027 GMT 
-controller-manager.conf    serial=...18419FC1 notAfter=Dec 12 07:04:28 2027 GMT 
-scheduler.conf             serial=...D8CC7921 notAfter=Dec 12 07:04:28 2027 GMT 
-kubelet client (rotates)   serial=...F1304F48 notAfter=Dec 12 07:04:28 2027 GMT 
+apiserver                  serial=...06BBB8F4 notAfter=Dec 12 08:25:16 2027 GMT 
+apiserver-kubelet-client   serial=...608A2C60 notAfter=Dec 12 08:25:16 2027 GMT 
+etcd/server                serial=...4843F6A9 notAfter=Dec 12 08:25:16 2027 GMT 
+front-proxy-client         serial=...1E68ADD8 notAfter=Dec 12 08:25:16 2027 GMT 
+admin.conf                 serial=...698D5120 notAfter=Dec 12 08:25:16 2027 GMT 
+super-admin.conf           serial=...68793230 notAfter=Dec 12 08:25:16 2027 GMT 
+controller-manager.conf    serial=...9F94C219 notAfter=Dec 12 08:25:16 2027 GMT 
+scheduler.conf             serial=...0DA26773 notAfter=Dec 12 08:25:16 2027 GMT 
+kubelet client (rotates)   serial=...9FE3E554 notAfter=Dec 12 08:25:16 2027 GMT 
 ```
 
 Now renew the three:
@@ -902,10 +902,10 @@ certificate for serving etcd renewed
 ```
 
 Then the same table again. Only three serials change. The apiserver serial
-moves from `...10E7A65A` to `...DB8AE589`, etcd/server from `...E4681C52` to
-`...61F7223F`, and admin.conf from `...AA429899` to `...E19D612E`. Every other
+moves from `...06BBB8F4` to `...9CE8CEA8`, etcd/server from `...4843F6A9` to
+`...9861F7E3`, and admin.conf from `...698D5120` to `...19C7EE4D`. Every other
 row keeps its serial. A renewal restarts the one-year clock from the moment of
-renewal: the three new expiries read 07:04:58, 30 seconds after the rest.
+renewal: the three new expiries read 08:25:45, 29 seconds after the rest.
 
 ```bash
 cert_table
@@ -913,15 +913,15 @@ cert_table
 
 <!-- gate: output -->
 ```text
-apiserver                  serial=...DB8AE589 notAfter=Dec 12 07:04:58 2027 GMT 
-apiserver-kubelet-client   serial=...83F83F11 notAfter=Dec 12 07:04:28 2027 GMT 
-etcd/server                serial=...61F7223F notAfter=Dec 12 07:04:58 2027 GMT 
-front-proxy-client         serial=...22922FC8 notAfter=Dec 12 07:04:28 2027 GMT 
-admin.conf                 serial=...E19D612E notAfter=Dec 12 07:04:58 2027 GMT 
-super-admin.conf           serial=...EAE2BE7C notAfter=Dec 12 07:04:28 2027 GMT 
-controller-manager.conf    serial=...18419FC1 notAfter=Dec 12 07:04:28 2027 GMT 
-scheduler.conf             serial=...D8CC7921 notAfter=Dec 12 07:04:28 2027 GMT 
-kubelet client (rotates)   serial=...F1304F48 notAfter=Dec 12 07:04:28 2027 GMT 
+apiserver                  serial=...9CE8CEA8 notAfter=Dec 12 08:25:45 2027 GMT 
+apiserver-kubelet-client   serial=...608A2C60 notAfter=Dec 12 08:25:16 2027 GMT 
+etcd/server                serial=...9861F7E3 notAfter=Dec 12 08:25:45 2027 GMT 
+front-proxy-client         serial=...1E68ADD8 notAfter=Dec 12 08:25:16 2027 GMT 
+admin.conf                 serial=...19C7EE4D notAfter=Dec 12 08:25:45 2027 GMT 
+super-admin.conf           serial=...68793230 notAfter=Dec 12 08:25:16 2027 GMT 
+controller-manager.conf    serial=...9F94C219 notAfter=Dec 12 08:25:16 2027 GMT 
+scheduler.conf             serial=...0DA26773 notAfter=Dec 12 08:25:16 2027 GMT 
+kubelet client (rotates)   serial=...9FE3E554 notAfter=Dec 12 08:25:16 2027 GMT 
 ```
 
 The next two commands print the serial each server presents on the wire:
@@ -933,9 +933,9 @@ echo "etcd presents:           $(etcd_served)"
 
 <!-- gate: output -->
 ```text
-the API server presents: serial=...DB8AE589
+the API server presents: serial=...9CE8CEA8
 # ...
-etcd presents:           serial=...61F7223F
+etcd presents:           serial=...9861F7E3
 ```
 
 Both helpers read the serial with `openssl s_client`. The API server and etcd
@@ -967,9 +967,9 @@ kubectl --kubeconfig "$work/admin-renewed.conf" auth whoami | head -n 3
 
 <!-- gate: output -->
 ```text
-kubeconfig kind wrote:  serial=...AA429899
+kubeconfig kind wrote:  serial=...698D5120
 # ...
-admin.conf on the node: serial=...E19D612E
+admin.conf on the node: serial=...19C7EE4D
 # ...
 ATTRIBUTE                                           VALUE
 Username                                            kubernetes-admin
@@ -1056,7 +1056,7 @@ kubectl get servicecidrs.v1beta1.networking.k8s.io
 ```text
 Warning: networking.k8s.io/v1beta1 ServiceCIDR is deprecated in v1.34+, unavailable in v1.37+
 NAME         CIDRS          AGE
-kubernetes   10.96.0.0/16   28s
+kubernetes   10.96.0.0/16   26s
 ```
 
 ```bash
@@ -1289,8 +1289,8 @@ docker exec "$CP" kubeadm upgrade apply v1.38.0 --dry-run --yes --ignore-preflig
 [upgrade] Reading configuration from the "kubeadm-config" ConfigMap in namespace "kube-system"...
 [upgrade] Use 'kubeadm init phase upload-config kubeadm --config your-config-file' to re-upload it.
 [upgrade/preflight] Running preflight checks
-[preflight] The system verification failed. Printing the output from the verification:
     [WARNING SystemVerification]: failed to parse kernel config: unable to load kernel module: "configs", output: "modprobe: FATAL: Module configs not found in directory /lib/modules/7.0.0-1020-azure\n", err: exit status 1
+[preflight] The system verification failed. Printing the output from the verification:
 [upgrade] Running cluster health checks
 [upgrade/preflight] You have chosen to upgrade the cluster version to "v1.38.0"
 [upgrade/versions] Cluster version: v1.36.4
@@ -1435,12 +1435,12 @@ docker exec "$CP" kubeadm upgrade apply v1.37.4 --yes --ignore-preflight-errors=
 [upgrade] Reading configuration from the "kubeadm-config" ConfigMap in namespace "kube-system"...
 [upgrade] Use 'kubeadm init phase upload-config kubeadm --config your-config-file' to re-upload it.
 [upgrade/preflight] Running preflight checks
+    [WARNING SystemVerification]: failed to parse kernel config: unable to load kernel module: "configs", output: "modprobe: FATAL: Module configs not found in directory /lib/modules/7.0.0-1020-azure\n", err: exit status 1
 [preflight] The system verification failed. Printing the output from the verification:
 KERNEL_VERSION: 7.0.0-1020-azure
 OS: Linux
 # ...
 CGROUPS_IO: enabled
-    [WARNING SystemVerification]: failed to parse kernel config: unable to load kernel module: "configs", output: "modprobe: FATAL: Module configs not found in directory /lib/modules/7.0.0-1020-azure\n", err: exit status 1
 [upgrade] Running cluster health checks
 [upgrade/preflight] You have chosen to upgrade the cluster version to "v1.37.4"
 [upgrade/versions] Cluster version: v1.36.4
@@ -1449,12 +1449,12 @@ CGROUPS_IO: enabled
 [upgrade/preflight] This might take a minute or two, depending on the speed of your internet connection
 [upgrade/preflight] You can also perform this action beforehand using 'kubeadm config images pull'
 [upgrade/control-plane] Upgrading your static Pod-hosted control plane to version "v1.37.4" (timeout: 5m0s)...
-[upgrade/staticpods] Writing new Static Pod manifests to "/etc/kubernetes/tmp/kubeadm-upgraded-manifests1969843692"
+[upgrade/staticpods] Writing new Static Pod manifests to "/etc/kubernetes/tmp/kubeadm-upgraded-manifests257837550"
 [upgrade/staticpods] Preparing for "etcd" upgrade
 [upgrade/staticpods] Renewing etcd-server certificate
 [upgrade/staticpods] Renewing etcd-peer certificate
 [upgrade/staticpods] Renewing etcd-healthcheck-client certificate
-[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/etcd.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-07-06-36/etcd.yaml"
+[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/etcd.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-08-27-38/etcd.yaml"
 [upgrade/staticpods] Waiting for the kubelet to restart the component
 [upgrade/staticpods] This can take up to 5m0s
 [apiclient] Found 1 Pods for label selector component=etcd
@@ -1465,25 +1465,25 @@ CGROUPS_IO: enabled
 [upgrade/staticpods] Renewing apiserver-kubelet-client certificate
 [upgrade/staticpods] Renewing front-proxy-client certificate
 [upgrade/staticpods] Renewing apiserver-etcd-client certificate
-[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/kube-apiserver.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-07-06-36/kube-apiserver.yaml"
+[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/kube-apiserver.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-08-27-38/kube-apiserver.yaml"
 # ...
 [upgrade/staticpods] Component "kube-apiserver" upgraded successfully!
 [upgrade/staticpods] Preparing for "kube-controller-manager" upgrade
 [upgrade/staticpods] Renewing controller-manager.conf certificate
-[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/kube-controller-manager.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-07-06-36/kube-controller-manager.yaml"
+[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/kube-controller-manager.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-08-27-38/kube-controller-manager.yaml"
 # ...
 [upgrade/staticpods] Component "kube-controller-manager" upgraded successfully!
 [upgrade/staticpods] Preparing for "kube-scheduler" upgrade
 [upgrade/staticpods] Renewing scheduler.conf certificate
-[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/kube-scheduler.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-07-06-36/kube-scheduler.yaml"
+[upgrade/staticpods] Moving new manifest to "/etc/kubernetes/manifests/kube-scheduler.yaml" and backing up old manifest to "/etc/kubernetes/tmp/kubeadm-backup-manifests-2026-12-12-08-27-38/kube-scheduler.yaml"
 # ...
 [upgrade/staticpods] Component "kube-scheduler" upgraded successfully!
 [upgrade/control-plane] The control plane instance for this node was successfully upgraded!
 [upload-config] Storing the configuration used in ConfigMap "kubeadm-config" in the "kube-system" Namespace
 [kubelet] Creating a ConfigMap "kubelet-config" in namespace kube-system with the configuration for the kubelets in the cluster
-W1212 07:09:02.965944    4064 postupgrade.go:105] Using temporary directory /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-07-09-02 for kubelet config. To override it set the environment variable KUBEADM_UPGRADE_DRYRUN_DIR
 [upgrade/kubeconfig] The kubeconfig files for this node were successfully upgraded!
-[upgrade] Backing up kubelet config file to /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-07-09-02/config.yaml
+W1212 08:30:07.582953    4276 postupgrade.go:105] Using temporary directory /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-08-30-07 for kubelet config. To override it set the environment variable KUBEADM_UPGRADE_DRYRUN_DIR
+[upgrade] Backing up kubelet config file to /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-08-30-07/config.yaml
 [patches] Applied patch of type "application/strategic-merge-patch+json" to target "kubeletconfiguration"
 [kubelet-start] Writing kubelet configuration to file "/var/lib/kubelet/config.yaml"
 [upgrade/kubelet-config] The kubelet configuration for this node was successfully upgraded!
@@ -1500,7 +1500,7 @@ W1212 07:09:02.965944    4064 postupgrade.go:105] Using temporary directory /etc
 
 [upgrade] Now please proceed with upgrading the rest of the nodes by following the right order.
 exit=0
-kubeadm upgrade apply took 185 seconds
+kubeadm upgrade apply took 201 seconds
 ```
 
 kubeadm moves etcd first, then the API server, the controller manager and the
@@ -1508,7 +1508,7 @@ scheduler. Each static Pod gets a new manifest, and the kubelet restarts it.
 Every component renews its certificates on the way. The output says each
 restart can take up to 5m0s. After the components, kubeadm writes the kubelet
 configuration and the bootstrap RBAC, then applies the CoreDNS and kube-proxy
-addons. The recorded run exited with 0 after 185 seconds.
+addons. The recorded run exited with 0 after 201 seconds.
 
 Since v1.28, kubeadm checks whether all control plane instances are upgraded
 before it upgrades the addons. With one control plane node the check is
@@ -1557,10 +1557,10 @@ docker exec "$CP" ls /etc/kubernetes/tmp
 
 <!-- gate: output -->
 ```text
-kubeadm-backup-etcd-2026-12-12-07-06-36
-kubeadm-backup-manifests-2026-12-12-07-06-36
-kubeadm-kubelet-config-2026-12-12-07-09-02
-kubeadm-upgrade-apply-dryrun1834870954
+kubeadm-backup-etcd-2026-12-12-08-27-38
+kubeadm-backup-manifests-2026-12-12-08-27-38
+kubeadm-kubelet-config-2026-12-12-08-30-07
+kubeadm-upgrade-apply-dryrun2507236723
 ```
 
 kubeadm leaves these directories behind, and it does not clear them. The
@@ -1617,7 +1617,7 @@ kubectl get servicecidrs
 <!-- gate: output -->
 ```text
 NAME         CIDRS          AGE
-kubernetes   10.96.0.0/16   4m36s
+kubernetes   10.96.0.0/16   4m52s
 ```
 
 The API server manifest no longer has the stale flags. The count is zero for
@@ -1655,23 +1655,23 @@ diff "$work/certs-before.txt" "$work/certs-after.txt"
 <!-- gate: output -->
 ```text
 1,8c1,8
-< apiserver                  serial=...DB8AE589 notAfter=Dec 12 07:04:58 2027 GMT 
-< apiserver-kubelet-client   serial=...83F83F11 notAfter=Dec 12 07:04:28 2027 GMT 
-< etcd/server                serial=...61F7223F notAfter=Dec 12 07:04:58 2027 GMT 
-< front-proxy-client         serial=...22922FC8 notAfter=Dec 12 07:04:28 2027 GMT 
-< admin.conf                 serial=...E19D612E notAfter=Dec 12 07:04:58 2027 GMT 
-< super-admin.conf           serial=...EAE2BE7C notAfter=Dec 12 07:04:28 2027 GMT 
-< controller-manager.conf    serial=...18419FC1 notAfter=Dec 12 07:04:28 2027 GMT 
-< scheduler.conf             serial=...D8CC7921 notAfter=Dec 12 07:04:28 2027 GMT 
+< apiserver                  serial=...9CE8CEA8 notAfter=Dec 12 08:25:45 2027 GMT 
+< apiserver-kubelet-client   serial=...608A2C60 notAfter=Dec 12 08:25:16 2027 GMT 
+< etcd/server                serial=...9861F7E3 notAfter=Dec 12 08:25:45 2027 GMT 
+< front-proxy-client         serial=...1E68ADD8 notAfter=Dec 12 08:25:16 2027 GMT 
+< admin.conf                 serial=...19C7EE4D notAfter=Dec 12 08:25:45 2027 GMT 
+< super-admin.conf           serial=...68793230 notAfter=Dec 12 08:25:16 2027 GMT 
+< controller-manager.conf    serial=...9F94C219 notAfter=Dec 12 08:25:16 2027 GMT 
+< scheduler.conf             serial=...0DA26773 notAfter=Dec 12 08:25:16 2027 GMT 
 ---
-> apiserver                  serial=...3B74A190 notAfter=Dec 12 07:06:02 2027 GMT 
-> apiserver-kubelet-client   serial=...4BB2E445 notAfter=Dec 12 07:06:02 2027 GMT 
-> etcd/server                serial=...5E26A537 notAfter=Dec 12 07:06:02 2027 GMT 
-> front-proxy-client         serial=...C58905A3 notAfter=Dec 12 07:06:02 2027 GMT 
-> admin.conf                 serial=...42CF74FD notAfter=Dec 12 07:06:02 2027 GMT 
-> super-admin.conf           serial=...739E0178 notAfter=Dec 12 07:06:02 2027 GMT 
-> controller-manager.conf    serial=...42F76C5B notAfter=Dec 12 07:06:02 2027 GMT 
-> scheduler.conf             serial=...57628BD7 notAfter=Dec 12 07:06:02 2027 GMT 
+> apiserver                  serial=...9159E042 notAfter=Dec 12 08:26:51 2027 GMT 
+> apiserver-kubelet-client   serial=...A5D7EE07 notAfter=Dec 12 08:26:51 2027 GMT 
+> etcd/server                serial=...B5F7E66D notAfter=Dec 12 08:26:51 2027 GMT 
+> front-proxy-client         serial=...AF9A6139 notAfter=Dec 12 08:26:51 2027 GMT 
+> admin.conf                 serial=...4C87857D notAfter=Dec 12 08:26:51 2027 GMT 
+> super-admin.conf           serial=...7B8C5D7A notAfter=Dec 12 08:26:51 2027 GMT 
+> controller-manager.conf    serial=...DE9B327F notAfter=Dec 12 08:26:51 2027 GMT 
+> scheduler.conf             serial=...CF88656C notAfter=Dec 12 08:26:51 2027 GMT 
 ```
 
 The apply log shows three more renewals that the table does not list: the
@@ -1691,8 +1691,8 @@ grep -h 'kubelet client' "$work/certs-before.txt" "$work/certs-after.txt"
 
 <!-- gate: output -->
 ```text
-kubelet client (rotates)   serial=...F1304F48 notAfter=Dec 12 07:04:28 2027 GMT 
-kubelet client (rotates)   serial=...F1304F48 notAfter=Dec 12 07:04:28 2027 GMT 
+kubelet client (rotates)   serial=...9FE3E554 notAfter=Dec 12 08:25:16 2027 GMT 
+kubelet client (rotates)   serial=...9FE3E554 notAfter=Dec 12 08:25:16 2027 GMT 
 ```
 
 Next, kubeadm's own expiry view. `head -n 12` keeps the first lines.
@@ -1707,14 +1707,14 @@ docker exec "$CP" kubeadm certs check-expiration | head -n 12
 [check-expiration] Use 'kubeadm init phase upload-config kubeadm --config your-config-file' to re-upload it.
 
 CERTIFICATE                EXPIRES                  RESIDUAL TIME   CERTIFICATE AUTHORITY   EXTERNALLY MANAGED
-admin.conf                 Dec 12, 2027 07:06 UTC   364d            ca                      no      
-apiserver                  Dec 12, 2027 07:06 UTC   364d            ca                      no      
-apiserver-etcd-client      Dec 12, 2027 07:06 UTC   364d            etcd-ca                 no      
-apiserver-kubelet-client   Dec 12, 2027 07:06 UTC   364d            ca                      no      
-controller-manager.conf    Dec 12, 2027 07:06 UTC   364d            ca                      no      
-etcd-healthcheck-client    Dec 12, 2027 07:06 UTC   364d            etcd-ca                 no      
-etcd-peer                  Dec 12, 2027 07:06 UTC   364d            etcd-ca                 no      
-etcd-server                Dec 12, 2027 07:06 UTC   364d            etcd-ca                 no      
+admin.conf                 Dec 12, 2027 08:26 UTC   364d            ca                      no      
+apiserver                  Dec 12, 2027 08:26 UTC   364d            ca                      no      
+apiserver-etcd-client      Dec 12, 2027 08:26 UTC   364d            etcd-ca                 no      
+apiserver-kubelet-client   Dec 12, 2027 08:26 UTC   364d            ca                      no      
+controller-manager.conf    Dec 12, 2027 08:26 UTC   364d            ca                      no      
+etcd-healthcheck-client    Dec 12, 2027 08:26 UTC   364d            etcd-ca                 no      
+etcd-peer                  Dec 12, 2027 08:26 UTC   364d            etcd-ca                 no      
+etcd-server                Dec 12, 2027 08:26 UTC   364d            etcd-ca                 no      
 ```
 
 The kubelet's own certificates sit under `/var/lib/kubelet/pki`:
@@ -1725,7 +1725,7 @@ docker exec "$CP" ls /var/lib/kubelet/pki
 
 <!-- gate: output -->
 ```text
-kubelet-client-2026-12-12-07-04-29.pem
+kubelet-client-2026-12-12-08-25-18.pem
 kubelet-client-current.pem
 kubelet.crt
 kubelet.key
@@ -1741,7 +1741,7 @@ docker exec "$CP" crictl ps --name etcd
 <!-- gate: output -->
 ```text
 CONTAINER           IMAGE               CREATED              STATE               NAME                ATTEMPT             POD ID              POD                                 NAMESPACE
-92440f9fe08fd       270fbeb697171       About a minute ago   Running             etcd                0                   93d1cfcf326a5       etcd-p19-07-upgrade-control-plane   kube-system
+77ddeb57c13b7       270fbeb697171       About a minute ago   Running             etcd                0                   e93ac908d72c2       etcd-p19-07-upgrade-control-plane   kube-system
 ```
 
 Compare the serial on disk with the one etcd presents on its port:
@@ -1752,9 +1752,9 @@ docker exec "$CP" cat /etc/kubernetes/pki/etcd/server.crt | openssl x509 -noout 
 
 <!-- gate: output -->
 ```text
-serial=6EB275E15E26A537
-notBefore=Dec 12 07:01:02 2026 GMT
-notAfter=Dec 12 07:06:02 2027 GMT
+serial=027D0DAAB5F7E66D
+notBefore=Dec 12 08:21:51 2026 GMT
+notAfter=Dec 12 08:26:51 2027 GMT
 ```
 
 ```bash
@@ -1763,7 +1763,7 @@ docker exec "$CP" sh -c 'echo | openssl s_client -connect 127.0.0.1:2379 2>/dev/
 
 <!-- gate: output -->
 ```text
-serial=6EB275E15E26A537
+serial=027D0DAAB5F7E66D
 ```
 
 The serials match, so the running etcd serves the renewed certificate.
@@ -1947,7 +1947,7 @@ kubectl -n "$NS" get pods
 <!-- gate: output -->
 ```text
 NAME                  READY   STATUS    RESTARTS   AGE
-web-9797ff4bb-7zppk   1/1     Running   0          4m13s
+web-9797ff4bb-drfv5   1/1     Running   0          4m31s
 ```
 
 Start with the control plane node (step 22). Drain it first, so that its Pods
@@ -1964,18 +1964,20 @@ kubectl drain "$CP" --ignore-daemonsets --delete-emptydir-data --timeout=180s
 <!-- gate: output -->
 ```text
 node/p19-07-upgrade-control-plane cordoned
-Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-s6ztw, kube-system/kube-proxy-vz8kh
-evicting pod local-path-storage/local-path-provisioner-56c4685b7c-tvqr8
-evicting pod kube-system/coredns-589f44dc88-kp2cn
-evicting pod kube-system/coredns-589f44dc88-tjbhk
-pod/local-path-provisioner-56c4685b7c-tvqr8 evicted
-pod/coredns-589f44dc88-kp2cn evicted
-pod/coredns-589f44dc88-tjbhk evicted
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-tjmpr
+evicting pod local-path-storage/local-path-provisioner-56c4685b7c-c45tb
+evicting pod kube-system/coredns-589f44dc88-7lx8g
+evicting pod kube-system/coredns-589f44dc88-fscc4
+pod/local-path-provisioner-56c4685b7c-c45tb evicted
+pod/coredns-589f44dc88-7lx8g evicted
+pod/coredns-589f44dc88-fscc4 evicted
 node/p19-07-upgrade-control-plane drained
 ```
 
-CoreDNS and local-path-provisioner left the control plane, and the worker was
-the only node still open to them. Next, swap the kubelet binary, restart the
+The warning names only kindnet here. A drain lists the DaemonSet Pods present
+on the node at that moment, and the cause of the difference was not traced;
+the worker's drain below names both. CoreDNS and local-path-provisioner
+left the control plane, and the worker was the only node still open to them. Next, swap the kubelet binary, restart the
 kubelet unit inside the node container, and check the version. `put_bin` is
 the script's helper that copies a binary into a node:
 
@@ -2003,8 +2005,8 @@ kubectl get nodes
 <!-- gate: output -->
 ```text
 NAME                           STATUS                     ROLES           AGE     VERSION
-p19-07-upgrade-control-plane   Ready,SchedulingDisabled   control-plane   4m48s   v1.37.4
-p19-07-upgrade-worker          Ready                      <none>          4m39s   v1.36.4
+p19-07-upgrade-control-plane   Ready,SchedulingDisabled   control-plane   5m3s    v1.37.4
+p19-07-upgrade-worker          Ready                      <none>          4m53s   v1.36.4
 ```
 
 The control plane node reports v1.37.4 and is Ready. It stays
@@ -2056,8 +2058,8 @@ OS: Linux
 [upgrade/preflight] Skipping prepull. Not a control plane node.
 [upgrade/control-plane] Skipping phase. Not a control plane node.
 [upgrade/kubeconfig] Skipping phase. Not a control plane node.
-W1212 07:09:20.754515    2246 postupgrade.go:105] Using temporary directory /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-07-09-20 for kubelet config. To override it set the environment variable KUBEADM_UPGRADE_DRYRUN_DIR
-[upgrade] Backing up kubelet config file to /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-07-09-20/config.yaml
+W1212 08:30:24.038933    1248 postupgrade.go:105] Using temporary directory /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-08-30-24 for kubelet config. To override it set the environment variable KUBEADM_UPGRADE_DRYRUN_DIR
+[upgrade] Backing up kubelet config file to /etc/kubernetes/tmp/kubeadm-kubelet-config-2026-12-12-08-30-24/config.yaml
 [patches] Applied patch of type "application/strategic-merge-patch+json" to target "kubeletconfiguration"
 [kubelet-start] Writing kubelet configuration to file "/var/lib/kubelet/config.yaml"
 [upgrade/kubelet-config] The kubelet configuration for this node was successfully upgraded!
@@ -2080,15 +2082,9 @@ kubectl drain "$WK" --ignore-daemonsets --delete-emptydir-data --timeout=180s
 <!-- gate: output -->
 ```text
 node/p19-07-upgrade-worker cordoned
-Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-5jwb8, kube-system/kube-proxy-2q6wr
-evicting pod p19-07-app/web-9797ff4bb-7zppk
-evicting pod kube-system/coredns-559f6c778d-hmt4n
-evicting pod kube-system/coredns-559f6c778d-8rdgn
-evicting pod local-path-storage/local-path-provisioner-56c4685b7c-6p2nt
-pod/local-path-provisioner-56c4685b7c-6p2nt evicted
-pod/coredns-559f6c778d-8rdgn evicted
-pod/coredns-559f6c778d-hmt4n evicted
-pod/web-9797ff4bb-7zppk evicted
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-slsn5, kube-system/kube-proxy-gczjs
+evicting pod p19-07-app/web-9797ff4bb-drfv5
+pod/web-9797ff4bb-drfv5 evicted
 node/p19-07-upgrade-worker drained
 ```
 
@@ -2106,7 +2102,7 @@ kubectl -n "$NS" get pods
 <!-- gate: output -->
 ```text
 NAME                  READY   STATUS    RESTARTS   AGE
-web-9797ff4bb-2kpxv   0/1     Pending   0          44s
+web-9797ff4bb-m6n88   0/1     Pending   0          31s
 ```
 
 ```bash
@@ -2165,11 +2161,11 @@ kubectl -n "$NS" wait --for=condition=Ready pod -l app=web --timeout=180s
 
 <!-- gate: output -->
 ```text
-pod/web-9797ff4bb-2kpxv condition met
+pod/web-9797ff4bb-m6n88 condition met
 ```
 
 The script then printed its own measurement: the web Pod was away for about
-69 seconds of the worker's upgrade. That figure is one run on one runner. The
+55 seconds of the worker's upgrade. That figure is one run on one runner. The
 Pod was Pending from the eviction until the kubelet came back and the node was
 uncordoned, so the time depends on how long each step took.
 
@@ -2196,15 +2192,15 @@ kubectl -n kube-system get pods -o custom-columns=NAME:.metadata.name,IMAGE:.spe
 <!-- gate: output -->
 ```text
 NAME                                                   IMAGE
-coredns-559f6c778d-fcvwz                               registry.k8s.io/coredns/coredns:v1.14.6
-coredns-559f6c778d-mh9lt                               registry.k8s.io/coredns/coredns:v1.14.6
+coredns-559f6c778d-qsvfb                               registry.k8s.io/coredns/coredns:v1.14.6
+coredns-559f6c778d-xzgxf                               registry.k8s.io/coredns/coredns:v1.14.6
 etcd-p19-07-upgrade-control-plane                      registry.k8s.io/etcd:3.7.0-0
-kindnet-5jwb8                                          docker.io/kindest/kindnetd:v20260820-69b56db7
-kindnet-s6ztw                                          docker.io/kindest/kindnetd:v20260820-69b56db7
+kindnet-slsn5                                          docker.io/kindest/kindnetd:v20260820-69b56db7
+kindnet-tjmpr                                          docker.io/kindest/kindnetd:v20260820-69b56db7
 kube-apiserver-p19-07-upgrade-control-plane            registry.k8s.io/kube-apiserver:v1.37.4
 kube-controller-manager-p19-07-upgrade-control-plane   registry.k8s.io/kube-controller-manager:v1.37.4
-kube-proxy-2q6wr                                       registry.k8s.io/kube-proxy:v1.37.4
-kube-proxy-vz8kh                                       registry.k8s.io/kube-proxy:v1.37.4
+kube-proxy-cs7sp                                       registry.k8s.io/kube-proxy:v1.37.4
+kube-proxy-xrxlt                                       registry.k8s.io/kube-proxy:v1.37.4
 kube-scheduler-p19-07-upgrade-control-plane            registry.k8s.io/kube-scheduler:v1.37.4
 ```
 
@@ -2220,7 +2216,7 @@ kubectl -n "$NS" get pods
 <!-- gate: output -->
 ```text
 NAME                  READY   STATUS    RESTARTS   AGE
-web-9797ff4bb-2kpxv   1/1     Running   0          48s
+web-9797ff4bb-m6n88   1/1     Running   0          34s
 ```
 
 The script ends with three checks and prints their result:
@@ -2292,8 +2288,8 @@ echo "the token that owns it expires: $(kubectl -n kube-system get secret "$OWNE
 
 <!-- gate: output -->
 ```text
-the token that owns it expires: 2026-12-12T09:10:30Z
-now:                           2026-12-12T07:10:30Z
+the token that owns it expires: 2026-12-12T10:31:18Z
+now:                           2026-12-12T08:31:18Z
 ```
 
 The expiry in the lab was two hours after the Secret was made. The
@@ -2330,8 +2326,8 @@ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}'
 <!-- gate: output -->
 ```text
 NAME                           MEM USAGE / LIMIT     CPU %
-p19-07-upgrade-control-plane   576.7MiB / 15.61GiB   8.60%
-p19-07-upgrade-worker          141.6MiB / 15.61GiB   1.23%
+p19-07-upgrade-control-plane   597.7MiB / 15.61GiB   6.32%
+p19-07-upgrade-worker          127.2MiB / 15.61GiB   1.00%
 ```
 
 The kernel's pressure stall information (PSI) for memory, read once at the end
@@ -2343,16 +2339,16 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=410
-full avg10=0.00 avg60=0.00 avg300=0.00 total=67
+some avg10=0.00 avg60=0.00 avg300=0.00 total=243
+full avg10=0.00 avg60=0.00 avg300=0.00 total=185
 ```
 
 The two containers' memory, summed and sampled every 10 seconds, peaked at
-762 MiB over 28 samples. That is a figure from a 16 GiB runner.
+731 MiB over 29 samples. That is a figure from a 16 GiB runner.
 
-The timings from the same run: the cluster was ready after 48 seconds (step
+The timings from the same run: the cluster was ready after 45 seconds (step
 6), the control plane image pull took 11 seconds (step 15), and
-`kubeadm upgrade apply` took 185 seconds (step 18).
+`kubeadm upgrade apply` took 201 seconds (step 18).
 
 ### Clean up
 
@@ -2628,7 +2624,7 @@ described from its source, not from a run.
 - **Release signature verification.** The lab checked SHA-256 sums and pins
   only. The cosign check is in [08.01][c0801] step 6, also not run there.
 - **A run on the lab host.** The harness sent the lab to a GitHub-hosted
-  runner, so the memory peak of 762 MiB comes from a 16 GiB runner.
+  runner, so the memory peak of 731 MiB comes from a 16 GiB runner.
 - **kinder.** Not needed: the `docker cp` path worked, so there was no reason
   to fall back to it.
 
@@ -2863,13 +2859,13 @@ above itself, and skipping a minor is unsupported.
 
    Drain evicts a node's Pods, and with one worker there is nowhere else for
    them to go. In the lab the web Pod sat in `Pending` from the drain until the
-   kubelet was swapped and restarted and the node was uncordoned, about 69
+   kubelet was swapped and restarted and the node was uncordoned, about 55
    seconds. A second worker lets you drain the first and move its replicas, so
    a replicated workload keeps serving. The control plane follows the same
    logic: with one control plane node, `apply` restarts etcd, the apiserver,
    the controller manager and the scheduler on that node, so the API can be
    unavailable while each restarts. The lab did not probe the API during the
-   apply, which took 185 seconds, so that gap is not measured.
+   apply, which took 201 seconds, so that gap is not measured.
 
    </details>
 
@@ -2964,7 +2960,7 @@ above itself, and skipping a minor is unsupported.
 [kubent-gh]: https://github.com/doitintl/kube-no-trouble
 [kubent-rel]: https://github.com/doitintl/kube-no-trouble/releases/tag/0.7.3
 [lab-evidence]: ../examples/security-lab/evidence/19-07.txt
-[lab-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48944907911
+[lab-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48952070775
 [lab-script]: ../examples/security-lab/labs/19-07.sh
 [metrics]: https://kubernetes.io/docs/reference/instrumentation/metrics/
 [pluto]: https://pluto.docs.fairwinds.com/
