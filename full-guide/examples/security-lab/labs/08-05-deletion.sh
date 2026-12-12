@@ -11,7 +11,8 @@
 # (12h to 12k) A namespace stuck because an APIService is unavailable: the two
 # reasons the aggregator gives for a missing Service and for a Service nothing
 # answers behind (ServiceNotFound, FailedDiscoveryCheck), the namespace
-# condition, the line the garbage collector logs, and the fix. (12l) The
+# condition, the line the garbage collector logs, a background delete that
+# the collector still completes meanwhile, and the fix. (12l) The
 # finalize subresource as the last resort, and what it leaves behind. (12m) The
 # footprint. (12n) The last cleanup.
 #
@@ -25,8 +26,16 @@
 # Nothing here reaches a cloud account. Run it from any directory, on a kind
 # cluster built from examples/security-lab/kind/cluster-restricted-default.yaml.
 #
-# Tools. kubectl (1.37) and jq are taken from the machine; docker is used for
-# the footprint step only and must be a local engine.
+# Tools. kubectl and jq are taken from the machine. This lab pins no tool by
+# digest: the workflow that runs it installs the tools at a pinned release. The
+# script refuses to run unless the kubectl client and the cluster's API server
+# are both 1.37, and step 12a prints their versions. Docker is used for the
+# footprint step only and must be a local engine.
+#
+# Polling. Where a step reads state that a controller sets a moment later (the
+# namespace conditions in 12e, 12h, 12i and 12j, and the children's removal
+# after each cascade mode), the script waits for it first with wait_until, and
+# the wait is not printed. Run by hand, a read can come back empty: repeat it.
 #
 # The steps that induce a failure are labelled "deliberate". The APIService in
 # 12i sets insecureSkipTLSVerify so that the API server accepts it without a
@@ -52,6 +61,15 @@ esac
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 command -v jq >/dev/null 2>&1 || { echo "jq is not installed" >&2; exit 2; }
+# The output depends on 1.37 (the Endpoints warning, the -v=8 body, the FQDN
+# warning), so refuse any other minor version, client or server.
+for who in clientVersion serverVersion; do
+  v=$(kubectl version -o json 2>/dev/null | jq -r ".$who.gitVersion // empty")
+  case "$v" in
+    v1.37.*) ;;
+    *) echo "refusing to run: $who is '${v:-unknown}', and this lab needs 1.37" >&2; exit 2 ;;
+  esac
+done
 for n in gc stuck victim agg force; do
   if kubectl get namespace "p08-05-$n" >/dev/null 2>&1; then
     echo "refusing to run: namespace p08-05-$n already exists" >&2; exit 2
@@ -78,10 +96,11 @@ metadata:
 EOF
   done
 }
-# release PARENT: remove the finalizer from both children.
+# release PARENT: remove the finalizer from both children, so that they can go.
+# A child that is already gone is skipped quietly.
 release() {
   for c in blocker bystander; do
-    kubectl -n p08-05-gc patch configmap "$1-$c" --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null 2>&1
+    kubectl -n p08-05-gc patch configmap "$1-$c" --type=merge -p '{"metadata":{"finalizers":null}}' 2>/dev/null
   done
 }
 show() {
@@ -101,7 +120,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo '## step 12a: five namespaces labelled restricted, and a parent with two children'
+echo '## step 12a: the versions, five namespaces labelled restricted, and a parent with two children'
+run <<'CMD'
+kubectl version
+CMD
 run <<'CMD'
 for n in gc stuck victim agg force; do
   kubectl create namespace p08-05-$n
@@ -109,7 +131,7 @@ for n in gc stuck victim agg force; do
 done
 CMD
 run <<'CMD'
-declare -f mk
+declare -f mk release
 CMD
 run <<'CMD'
 mk bg
@@ -125,7 +147,9 @@ run <<'CMD'
 show
 CMD
 check 'background: the owner is gone and both children are deleting' sh -c 'kubectl -n p08-05-gc get configmap bg >/dev/null 2>&1 && exit 1; kubectl -n p08-05-gc get configmap bg-blocker bg-bystander -o jsonpath="{.items[*].metadata.deletionTimestamp}" | wc -w | grep -qx 2'
+run <<'CMD'
 release bg
+CMD
 wait_until 30 none_left
 
 echo '## step 12c: foreground deletion: the owner waits for the children that block it'
@@ -148,7 +172,9 @@ run <<'CMD'
 show
 CMD
 check 'foreground: the owner is gone, the bystander is still deleting' sh -c 'kubectl -n p08-05-gc get configmap fg >/dev/null 2>&1 && exit 1; kubectl -n p08-05-gc get configmap fg-bystander -o jsonpath="{.metadata.deletionTimestamp}" | grep -q .'
+run <<'CMD'
 release fg
+CMD
 wait_until 30 none_left
 
 echo '## step 12d: orphan deletion: the children stay and lose their owner reference'
@@ -158,7 +184,9 @@ kubectl -n p08-05-gc delete configmap orph --cascade=orphan --wait=true
 show
 CMD
 check 'orphan: both children remain, not deleting, with no owner' sh -c '[ "$(kubectl -n p08-05-gc get configmap orph-blocker orph-bystander -o json | jq "[.items[] | select(.metadata.deletionTimestamp == null and .metadata.ownerReferences == null)] | length")" = 2 ]'
+run <<'CMD'
 release orph
+CMD
 wait_until 30 none_left
 
 echo '## step 12e: a finalizer whose controller is gone holds the namespace (deliberate: the delete times out)'
@@ -261,7 +289,24 @@ wait_until 90 gc_logged
 run <<'CMD'
 kubectl -n kube-system logs -l component=kube-controller-manager --tail=-1 | grep -m1 'failed to discover some groups' | sed -E 's/^[IWE][0-9]{4} [0-9:.]+ +[0-9]+ //'
 CMD
+echo '# The collector still works while the APIService is unavailable: delete an owner in the background and wait for its child.'
+run <<'CMD'
+kubectl -n p08-05-gc create configmap gcprobe
+uid=$(kubectl -n p08-05-gc get configmap gcprobe -o jsonpath='{.metadata.uid}')
+kubectl -n p08-05-gc apply -f - <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gcprobe-child
+  ownerReferences:
+  - {apiVersion: v1, kind: ConfigMap, name: gcprobe, uid: $uid}
+EOF
+kubectl -n p08-05-gc delete configmap gcprobe
+kubectl -n p08-05-gc wait --for=delete configmap/gcprobe-child --timeout=60s
+kubectl get apiservice v1alpha1.ghost.example.com
+CMD
 check 'victim: the namespace is held by a discovery failure' cond_true p08-05-victim NamespaceDeletionDiscoveryFailure
+check 'gc: the child was deleted while the APIService was unavailable' gone -n p08-05-gc configmap gcprobe-child
 
 echo '## step 12k: fix the cause, not the namespace: remove the registration'
 t12k=$SECONDS
