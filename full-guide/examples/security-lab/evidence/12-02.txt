@@ -85,3 +85,427 @@ $ kubectl delete namespace p12-02-gpu
 namespace "p12-02-gpu" deleted
 $ kubectl get namespace p12-02-gpu
 Error from server (NotFound): namespaces "p12-02-gpu" not found
+
+
+# Step 6a to 6h, recorded later by running examples/security-lab/labs/12-02-dra.sh
+# on the lab host (a 4-core laptop), not on a GitHub Actions runner, with a local
+# harness that mirrors lab-on-runner.yml. The script exited 0.
+# Commit: 9e935a12a0c5ee4fd7e785172e5a8ed788502b4b
+# Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node image
+# pinned by digest in examples/security-lab/kind, etcd with --unsafe-no-fsync
+# because the host disk is slow), kubectl v1.37.2, Helm v3.22.1. Node runtime:
+# containerd://2.3.4, with CDI on (step 6a prints the setting).
+# The lab host keeps kind node images on an SSD and pulls registry.k8s.io and
+# docker.io images through local pull-through caches; digests are checked as
+# usual. The driver is chart 0.5.0 and image v0.5.0 of
+# kubernetes-sigs/dra-example-driver, by digest. No GPU exists: the driver
+# publishes eight fake GPUs and sets environment variables.
+# The cluster's one node has a different name from the examples in the chapter.
+# The captured lines keep the name the lab printed.
+# What did not work the first time: in the first run the driver's Pod was still
+# in ContainerCreating when helm install hit its 240 second timeout, and the
+# script printed no events, so the cause was not captured. The next runs pulled
+# the same image in about five seconds. Two script mistakes were fixed along
+# the way, a jq expression that read the wrong object and a doubled heredoc.
+# A fourth run was dropped because the registry gate reads a namespace name from
+# the label command and could not read a shell variable there, so the script now
+# writes p12-02-dra-driver in that command. This section is the fifth run.
+## step 6a: the API version, the node runtime and the pins
+$ kubectl version | grep -E 'Client Version|Server Version'
+Client Version: v1.37.2
+Server Version: v1.37.0
+
+$ kubectl get --raw /apis/resource.k8s.io | jq -r '"preferred: " + .preferredVersion.groupVersion, "served: " + ([.versions[].version] | join(" "))'
+preferred: resource.k8s.io/v1
+served: v1
+
+$ kubectl api-resources --api-group=resource.k8s.io --no-headers | awk '{print $1, $(NF-2), $NF}'
+deviceclasses resource.k8s.io/v1 DeviceClass
+devicetaintrules resource.k8s.io/v1 DeviceTaintRule
+resourceclaims resource.k8s.io/v1 ResourceClaim
+resourceclaimtemplates resource.k8s.io/v1 ResourceClaimTemplate
+resourceslices resource.k8s.io/v1 ResourceSlice
+
+$ docker exec "$node" crictl info | jq -c '{enableCDI: .config.enableCDI, cdiSpecDirs: .config.cdiSpecDirs}'
+docker exec "$node" containerd --version
+{"enableCDI":true,"cdiSpecDirs":["/etc/cdi","/var/run/cdi"]}
+containerd github.com/containerd/containerd/v2 v2.3.4 db8809540e1a7a9da5d518876894933ff55692ab
+
+$ echo "chart:  $CHART@$CHART_DIGEST"
+echo "driver: registry.k8s.io/dra-example-driver/dra-example-driver:$DRIVER_IMAGE_TAG"
+echo "test:   $BUSYBOX"
+chart:  oci://registry.k8s.io/dra-example-driver/charts/dra-example-driver@sha256:5f91e55ba97d985b12567c5cba90b15da8f23f507ac11f2ae20f75cd90d7f417
+driver: registry.k8s.io/dra-example-driver/dra-example-driver:v0.5.0@sha256:c1488eb51e086bd6b885a667c7d059382844e54e5917a71bcf734c04edfbb62f
+test:   busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+## step 6b: the driver needs privileged, the workloads do not
+$ kubectl create namespace "$NS" && kubectl label namespace "$NS" \
+  pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted --overwrite
+namespace/p12-02-dra created
+namespace/p12-02-dra labeled
+
+$ kubectl create namespace p12-02-dra-driver && kubectl label namespace p12-02-dra-driver \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted --overwrite
+namespace/p12-02-dra-driver created
+namespace/p12-02-dra-driver labeled
+
+$ helm template dra-example-driver "$CHART@$CHART_DIGEST" -n "$NS" \
+  --set image.tag="$DRIVER_IMAGE_TAG" --show-only templates/kubeletplugin.yaml |
+  kubectl apply --dry-run=server -n "$NS" -f -
+Pulled: registry.k8s.io/dra-example-driver/charts/dra-example-driver@sha256:5f91e55ba97d985b12567c5cba90b15da8f23f507ac11f2ae20f75cd90d7f417
+Digest: sha256:5f91e55ba97d985b12567c5cba90b15da8f23f507ac11f2ae20f75cd90d7f417
+Warning: would violate PodSecurity "restricted:latest": privileged (container "plugin" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "plugin" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "plugin" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volumes "plugins-registry", "plugins", "cdi" use restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "plugin" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+daemonset.apps/dra-example-driver-kubeletplugin created (server dry run)
+
+$ helm install dra-example-driver "$CHART@$CHART_DIGEST" -n "$NS_DRIVER" \
+  --set image.tag="$DRIVER_IMAGE_TAG" \
+  --set deviceClass.extendedResourceName=example.com/gpu \
+  --wait --timeout 240s 2>&1 | grep -E '^(Digest|NAME|NAMESPACE|STATUS|REVISION)'
+Digest: sha256:5f91e55ba97d985b12567c5cba90b15da8f23f507ac11f2ae20f75cd90d7f417
+NAME: dra-example-driver
+NAMESPACE: p12-02-dra-driver
+STATUS: deployed
+REVISION: 1
+
+$ helm list -n "$NS_DRIVER" -o json | jq -r '.[] | "release \(.name) chart \(.chart) app \(.app_version) status \(.status)"'
+release dra-example-driver chart dra-example-driver-0.5.0 app v0.5.0 status deployed
+
+$ kubectl get daemonset,pods -n "$NS_DRIVER" -o wide --no-headers | awk '{print $1, $2, $3, $4}'
+daemonset.apps/dra-example-driver-kubeletplugin 1 1 1
+pod/dra-example-driver-kubeletplugin-htw2d 1/1 Running 0
+
+$ kubectl get pods -n "$NS_DRIVER" -o jsonpath='{range .items[*].status.containerStatuses[*]}{.image}{"\n"}{.imageID}{"\n"}{end}'
+sha256:0281ac865b2499c970b813a22aa3eb173610e31c3a17603d47ed17ab1d3ed9bf
+registry.k8s.io/dra-example-driver/dra-example-driver@sha256:c1488eb51e086bd6b885a667c7d059382844e54e5917a71bcf734c04edfbb62f
+
+$ kubectl get daemonset dra-example-driver-kubeletplugin -n "$NS_DRIVER" -o json |
+  jq -r '.spec.template.spec | "privileged: \(.containers[0].securityContext.privileged)", "hostPath volumes: \([.volumes[].hostPath.path] | join(" "))"'
+privileged: true
+hostPath volumes: /var/lib/kubelet/plugins_registry /var/lib/kubelet/plugins /var/run/cdi
+
+## step 6c: the ResourceSlices the driver publishes
+$ kubectl get resourceslices
+NAME                                                      NODE                          DRIVER            POOL                          AGE
+00000-gpu.example.com-lab-12-02-dra-control-plane-pvtbk   lab-12-02-dra-control-plane   gpu.example.com   lab-12-02-dra-control-plane   1s
+
+$ kubectl get resourceslices -o json | jq -r '.items[] | "driver \(.spec.driver) node \(.spec.nodeName) pool \(.spec.pool.name) devices \(.spec.devices | length)"'
+driver gpu.example.com node lab-12-02-dra-control-plane pool lab-12-02-dra-control-plane devices 8
+
+$ kubectl get resourceslices -o json | jq '.items[0].spec.devices[0]'
+{
+  "allowMultipleAllocations": false,
+  "attributes": {
+    "driverVersion": {
+      "version": "1.0.0"
+    },
+    "index": {
+      "int": 0
+    },
+    "model": {
+      "string": "LATEST-GPU-MODEL"
+    },
+    "uuid": {
+      "string": "gpu-8e7c29cc-5664-05c1-94e5-992ac12379fe"
+    }
+  },
+  "capacity": {
+    "compute": {
+      "value": "100"
+    },
+    "memory": {
+      "value": "80Gi"
+    }
+  },
+  "name": "gpu-0"
+}
+
+$ kubectl get resourceslices -o json | jq -r '.items[].spec.devices[] | [.name, .attributes.model.string, .attributes.driverVersion.version, .capacity.memory.value] | @tsv'
+gpu-0   LATEST-GPU-MODEL    1.0.0   80Gi
+gpu-1   LATEST-GPU-MODEL    1.0.0   80Gi
+gpu-2   LATEST-GPU-MODEL    1.0.0   80Gi
+gpu-3   LATEST-GPU-MODEL    1.0.0   80Gi
+gpu-4   LATEST-GPU-MODEL    1.0.0   80Gi
+gpu-5   LATEST-GPU-MODEL    1.0.0   80Gi
+gpu-6   LATEST-GPU-MODEL    1.0.0   80Gi
+gpu-7   LATEST-GPU-MODEL    1.0.0   80Gi
+
+$ kubectl get deviceclass
+NAME              AGE
+gpu.example.com   9s
+
+$ kubectl get deviceclass "$DRIVER" -o jsonpath='{.spec.selectors[0].cel.expression}{"\n"}{.spec.extendedResourceName}{"\n"}'
+device.driver == 'gpu.example.com'
+example.com/gpu
+
+## step 6d: a DeviceClass with a CEL selector, a claim template and one device
+$ kubectl apply --dry-run=server -f class-bad.yaml
+The DeviceClass "p12-02-large-gpu" is invalid: spec.selectors[0].cel.expression: Invalid value: "device.drivr == 'gpu.example.com' &&\ndevice.attributes['gpu.example.com'].model == 'LATEST-GPU-MODEL' &&\ndevice.capacity['gpu.example.com'].memory.compareTo(quantity('64Gi')) >= 0": compilation failed: ERROR: <input>:1:7: undefined field 'drivr'
+ | device.drivr == 'gpu.example.com' &&
+ | ......^
+
+$ cat class.yaml
+kubectl apply -f class.yaml
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata:
+  name: p12-02-large-gpu
+spec:
+  selectors:
+    - cel:
+        expression: |-
+          device.driver == 'gpu.example.com' &&
+          device.attributes['gpu.example.com'].model == 'LATEST-GPU-MODEL' &&
+          device.capacity['gpu.example.com'].memory.compareTo(quantity('64Gi')) >= 0
+deviceclass.resource.k8s.io/p12-02-large-gpu created
+
+$ cat template.yaml
+kubectl apply -f template.yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: one-gpu
+  namespace: p12-02-dra
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: p12-02-large-gpu
+resourceclaimtemplate.resource.k8s.io/one-gpu created
+
+$ cat pod.yaml
+kubectl apply -f pod.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-pod
+  namespace: p12-02-dra
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # busybox 1.36
+      command: ["sh", "-c", "env | grep -E '^(GPU_|DRA_|KUBERNETES_NODE)' | sort; trap 'exit 0' TERM; sleep 3600 & wait"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+        claims:
+          - name: gpu
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: one-gpu
+pod/gpu-pod created
+
+$ kubectl wait pod/gpu-pod -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get pod gpu-pod -n "$NS"
+pod/gpu-pod condition met
+NAME      READY   STATUS    RESTARTS   AGE
+gpu-pod   1/1     Running   0          2s
+
+$ kubectl get resourceclaim -n "$NS"
+NAME                STATE                AGE
+gpu-pod-gpu-g4hpw   allocated,reserved   2s
+
+$ kubectl get resourceclaim -n "$NS" -o json | jq '.items[0] | {name: .metadata.name, ownedBy: (.metadata.ownerReferences[0] | .kind + "/" + .name), reservedFor: [.status.reservedFor[] | .resource + "/" + .name], allocated: [.status.allocation.devices.results[] | {request, driver, pool, device}]}'
+{
+  "name": "gpu-pod-gpu-g4hpw",
+  "ownedBy": "Pod/gpu-pod",
+  "reservedFor": [
+    "pods/gpu-pod"
+  ],
+  "allocated": [
+    {
+      "request": "gpu",
+      "driver": "gpu.example.com",
+      "pool": "lab-12-02-dra-control-plane",
+      "device": "gpu-0"
+    }
+  ]
+}
+
+$ kubectl get pod gpu-pod -n "$NS" -o jsonpath='{.status.resourceClaimStatuses}{"\n"}'
+[{"name":"gpu","resourceClaimName":"gpu-pod-gpu-g4hpw"}]
+
+$ kubectl logs gpu-pod -n "$NS" -c app
+DRA_ADMIN_ACCESS=false
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_0=gpu-0
+GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=06569f04-e1c8-42dc-9e41-3457ad1f5747
+KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
+
+## step 6e: two containers share one claim
+$ kubectl apply -f shared.yaml
+kubectl wait pod/shared-pod -n "$NS" --for=condition=Ready --timeout=120s
+pod/shared-pod created
+pod/shared-pod condition met
+
+$ kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | "\(.metadata.name)  pod \(.metadata.ownerReferences[0].name)  device \(.status.allocation.devices.results[0].device)  consumers \(.status.reservedFor | length)"'
+gpu-pod-gpu-g4hpw  pod gpu-pod  device gpu-0  consumers 1
+shared-pod-gpu-z6r7g  pod shared-pod  device gpu-1  consumers 1
+
+$ for c in first second; do echo "-- container $c"; kubectl logs shared-pod -n "$NS" -c "$c"; done
+-- container first
+DRA_ADMIN_ACCESS=false
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_1=gpu-1
+GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=f7fa6e08-847e-4416-854e-53c97bbaf045
+KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
+-- container second
+DRA_ADMIN_ACCESS=false
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_1=gpu-1
+GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=f7fa6e08-847e-4416-854e-53c97bbaf045
+KUBERNETES_NODE_NAME=lab-12-02-dra-control-plane
+
+$ diff <(kubectl logs shared-pod -n "$NS" -c first) <(kubectl logs shared-pod -n "$NS" -c second) && echo "both containers see the same device"
+both containers see the same device
+
+## step 6f: a claim nothing can satisfy stays pending
+$ cat impossible.yaml
+kubectl apply -f impossible.yaml -f huge.yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: huge-gpu
+  namespace: p12-02-dra
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: p12-02-large-gpu
+            selectors:
+              - cel:
+                  expression: device.capacity['gpu.example.com'].memory.compareTo(quantity('100Gi')) >= 0
+resourceclaimtemplate.resource.k8s.io/huge-gpu created
+pod/huge-pod created
+
+$ kubectl wait pod/huge-pod -n "$NS" --for=condition=PodScheduled=False --timeout=120s
+kubectl get pod huge-pod -n "$NS"
+pod/huge-pod condition met
+NAME       READY   STATUS    RESTARTS   AGE
+huge-pod   0/1     Pending   0          0s
+
+$ kubectl get resourceclaim -n "$NS"
+NAME                   STATE                AGE
+gpu-pod-gpu-g4hpw      allocated,reserved   5s
+huge-pod-gpu-fd47p     pending              0s
+shared-pod-gpu-z6r7g   allocated,reserved   2s
+
+$ kubectl get events -n "$NS" --field-selector involvedObject.name=huge-pod,reason=FailedScheduling -o custom-columns='REASON:.reason,MESSAGE:.message'
+REASON             MESSAGE
+FailedScheduling   0/1 nodes are available: 1 cannot allocate all claims. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+
+$ kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.ownerReferences[0].name == "huge-pod") | "claim \(.metadata.name): allocation \(.status.allocation // "none")"'
+claim huge-pod-gpu-fd47p: allocation none
+
+$ kubectl delete pod huge-pod -n "$NS" --wait=true
+kubectl get resourceclaim -n "$NS" --no-headers | awk '{print $1, $2}'
+pod "huge-pod" deleted from p12-02-dra namespace
+gpu-pod-gpu-g4hpw allocated,reserved
+shared-pod-gpu-z6r7g allocated,reserved
+
+## step 6g: the same device through an extended resource name
+$ kubectl get nodes -o json | jq -c '.items[0].status.allocatable | keys'
+["cpu","ephemeral-storage","hugepages-1Gi","hugepages-2Mi","memory","pods"]
+
+$ cat extended.yaml
+kubectl apply -f extended.yaml
+kubectl wait pod/extended-pod -n "$NS" --for=condition=Ready --timeout=120s
+apiVersion: v1
+kind: Pod
+metadata:
+  name: extended-pod
+  namespace: p12-02-dra
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # busybox 1.36
+      command: ["sh", "-c", "env | grep -E '^(GPU_|DRA_)' | sort; trap 'exit 0' TERM; sleep 3600 & wait"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+          example.com/gpu: "1"
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+pod/extended-pod created
+pod/extended-pod condition met
+
+$ kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.ownerReferences[0].name == "extended-pod") | "claim for extended-pod: class \(.spec.devices.requests[0].exactly.deviceClassName) count \(.spec.devices.requests[0].exactly.count) device \(.status.allocation.devices.results[0].device)"'
+claim for extended-pod: class gpu.example.com count 1 device gpu-2
+
+$ kubectl get pod extended-pod -n "$NS" -o json | jq -c '.status.extendedResourceClaimStatus'
+{"requestMappings":[{"containerName":"app","requestName":"container-0-request-1","resourceName":"example.com/gpu"}],"resourceClaimName":"extended-pod-extended-resources-whc8h"}
+
+$ kubectl logs extended-pod -n "$NS"
+DRA_ADMIN_ACCESS=false
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_2=gpu-2
+GPU_DEVICE_2_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_2_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_2_RESOURCE_CLAIM=e7916828-f8d8-40ef-9e2d-781c78fb06e5
+
+## step 6h: tear down what the lab created
+$ kubectl delete namespace "$NS" --wait=true
+namespace "p12-02-dra" deleted
+
+$ helm uninstall dra-example-driver -n "$NS_DRIVER" --wait
+kubectl delete namespace "$NS_DRIVER" --wait=true
+kubectl delete deviceclass "$CLASS"
+release "dra-example-driver" uninstalled
+namespace "p12-02-dra-driver" deleted
+deviceclass.resource.k8s.io "p12-02-large-gpu" deleted
+
+$ kubectl get resourceslices,deviceclass,resourceclaims -A
+No resources found
