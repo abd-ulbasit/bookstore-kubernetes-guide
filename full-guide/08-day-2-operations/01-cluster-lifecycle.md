@@ -685,12 +685,13 @@ namespace "p08-01-drain" deleted
   quorum kept. On a managed cluster the provider runs etcd, and you cannot
   take an
   `etcdctl` snapshot of it ([ch.02](02-backup-and-dr.md)).
-- **kind has no kubeadm upgrade, because a node is an image.** A kind node is a
-  container built from a pinned `kindest/node` image. The kind release notes say
-  to use the digest, so you get the image built for that release. A new version
-  means a new cluster from a newer image. kind is a faithful runtime for this
-  work, not a faithful lifecycle, which is why this chapter narrates the real
-  kubeadm flow and marks the kind recreation as not run.
+- **kind has no upgrade command of its own, because a node is an image.** A
+  kind node is a container built from a pinned `kindest/node` image. The kind
+  release notes say to use the digest, so you get the image built for that
+  release. A new version is normally a new cluster from a newer image. A node
+  does carry kubeadm, and with its binaries swapped it runs `kubeadm upgrade`
+  ([19.07][c1907] does that). This chapter narrates the real kubeadm flow and
+  marks the kind recreation as not run.
 - **Cluster API: clusters as objects.** A management cluster runs controllers
   that reconcile `Cluster`, `MachineDeployment` and `KubeadmControlPlane`
   objects
