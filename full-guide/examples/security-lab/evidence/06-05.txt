@@ -249,7 +249,8 @@ $ kubectl get ns | grep -c 'p06-finish-pdb'
 # Runner recording: it ran on a GitHub Actions runner, not on the lab host. Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48925516715 (attempt 1)
 # Commit: d0c2685a141224e33714dd128e4f66dd7d0d833e (the harness's temporary commit
-# of this worktree, which held the script as committed with this transcript).
+# of this worktree, which held the script as committed with this transcript;
+# three comments were rewrapped afterwards, and no command changed).
 # Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. The script made its own kind cluster, p06-05-zd (one
 # control plane and two workers), and no cluster of the harness's was used; the

@@ -161,8 +161,9 @@ and one on the lab's.
 The measured part, steps 6 to 11, comes from a second script,
 `examples/security-lab/labs/06-05-zero-downtime.sh`. Its recording is steps
 `5a` to `5x` in the same transcript. It is tier A: a kind cluster of its own,
-`p06-05-zd`, with one control plane and two workers. Run it from the
-repository root with `bash examples/security-lab/labs/06-05-zero-downtime.sh`.
+`p06-05-zd`, with one control plane and two workers. From
+`full-guide/` (the working directory this chapter assumes), run
+`bash examples/security-lab/labs/06-05-zero-downtime.sh`.
 The script refuses to run if a cluster of that name exists, and it refuses a
 remote Docker engine (`DOCKER_HOST` set, or a Docker context that is not a
 local socket). Run it only against a machine you own.
@@ -611,7 +612,7 @@ waits with it. Watch `kubectl get pods -o wide` during your drain.
 A PDB keeps *enough Pods Ready*; it does not stop the *evicted* Pod from
 dropping its in-flight requests. That is the Part 01 ch.02 contract, still in
 force on every Bookstore workload. When a Pod is deleted, the control plane
-starts removing it from the Service endpoints at once, in parallel with the
+starts marking it not ready in the Service endpoints at once, in parallel with the
 kubelet running the native `preStop.sleep: 5`. The sleep holds SIGTERM back
 until the proxies have stopped sending. Then the Go process does a graceful
 `srv.Shutdown(...)` within `terminationGracePeriodSeconds: 30`, and that is
@@ -639,8 +640,10 @@ constants.
 The lab builds a kind cluster of its own, `p06-05-zd`, with one control plane
 and two workers on Kubernetes v1.37.0. The edge is Traefik chart 42.2.0
 (Traefik v3.7.16), which serves Ingress and Gateway API. Both namespaces carry
-the `restricted` Pod Security label, every workload carries the baseline of
-[Part 01 ch.01](../01-core-workloads/01-pods.md), and a default-deny ingress
+the `restricted` Pod Security label, every workload we wrote carries the
+baseline of [Part 01 ch.01](../01-core-workloads/01-pods.md) (Traefik, from the
+chart, carries all of it except that it mounts its ServiceAccount token, which
+it needs to watch what it routes), and a default-deny ingress
 NetworkPolicy has explicit allows (step 5c). Traefik's API is switched on
 without authentication so that the watcher can read its backend list, and only
 the app namespace can reach it. That is for a lab cluster and nothing else.
@@ -783,6 +786,10 @@ stream may keep running after SIGTERM. The streams are what it is for: 6
 failed in 5f and 4 in 5g, and the count is not zero. The 24 and the 8 fast
 failures are both small, and the middle rows moved between runs (see the end
 of this section), so do not read 24 to 8 as an effect of the grace period.
+The residual failures in 5g are requests sent to a Pod that has already closed
+its listener (the propagation race); the preStop sleep in 5h removes them. The
+cut-stream effect of the grace period shows in 5v and 5w (section 11), where 2
+s cuts both 20 s generations and 30 s does not.
 
 <!-- gate: output -->
 ```text
@@ -873,17 +880,21 @@ that in three earlier runs of earlier versions of the script the rows with
 some of the fixes moved a lot from run to run (from 0 to 2.4 percent of the
 fast requests failed), that the rows with every fix stayed at zero, and that
 the first roll with no fix failed 4.1 to 9.0 percent of the fast requests
-every time. Only those two statements hold across runs: no fix fails a lot,
-and every fix together fails none.
+every time. Only those two statements hold across runs: partial fixes failed up to 2.4
+percent of the fast requests, and all the fixes together failed none.
 
 ### 8. Endpoint propagation, timed
 
 Step 5j deletes three Pods, one after another, and logs when each deletion
-reaches the EndpointSlice and Traefik. Endpoint removal does not wait for the
-Pod to stop. When a Pod gets its deletion timestamp, the kubelet runs the
-preStop hook and, at the same time, the control plane evaluates removing the
-Pod from the EndpointSlices. Only then, after the hook, does the Pod get
-SIGTERM ([Pod termination][k8s-termination]). The loop, and the conditions of
+reaches the EndpointSlice and Traefik. The endpoint is marked not ready at
+once (`ready=false`, `terminating=true`), but it stays in the EndpointSlice
+until the Pod is gone, so the removal times below are bounded by the sleep and
+the shutdown, not by propagation. The numbers to size the sleep against are
+the `ready=false` and fence times. When a Pod gets its deletion timestamp, the
+kubelet runs the preStop hook and, at the same time, the control plane marks
+the Pod's endpoint not ready. Only after the hook does the Pod get SIGTERM
+([Pod termination][k8s-termination]). The times are measured from the moment
+the watcher sees the deletion timestamp. The loop, and the conditions of
 the EndpointSlice one second after the first delete:
 
 ```bash
@@ -1066,8 +1077,8 @@ from steps 5m to 5s, and the last column is what to read first:
 | Fault | Status | Access log: OriginStatus / router | Read first |
 |---|---|---|---|
 | Host header that no router matches | 404 `404 page not found` | 0 / none | the Ingress HOSTS column |
-| Service selector typo, no ready endpoint | 503 `no available server` | 0 / a router | EndpointSlice `endpoints=null`; `describe ingress` shows `empty:80 ()` |
-| backend closes the connection (`/reset`) | 502 `Bad Gateway` | 502 / a router | the app, not the route |
+| Service selector typo, no ready endpoint | 503 `no available server` | 0 / a router | EndpointSlice `endpoints=null`, or endpoints all `ready=false` (readiness failing: `kubectl get pods`, then describe the Pod); `describe ingress` shows `empty:80 ()` |
+| backend resets the connection (`/reset`) | 502 `Bad Gateway` | 502 / a router | the app, not the route |
 | Service points at a port nothing listens on | 502 `Bad Gateway` | 502 / a router | EndpointSlice `port=8081`, container port 8080 |
 | backend slower than the proxy's header timeout | 504 `Gateway Timeout` after 2.0 s | 504 / a router | the proxy's timeout (2 s here) |
 | HTTPRoute with a missing Service | 500, empty body | 0 / a router | `ResolvedRefs=False (BackendNotFound)` |
@@ -1109,6 +1120,13 @@ edge "$HOST" '/slow?s=5'
 504 Gateway Timeout (2.0 s)
 ```
 
+This 503 depends on `allowEmptyServices=true`, which the chart sets
+(`traefik/values.yaml` lines 321 and 344 in chart 42.2.0, rendered as
+`--providers.kubernetesingress.allowEmptyServices=true`) and Traefik itself
+does not (default `false`, [docs][traefik-ingress-prov]). Without it a Service
+with no endpoints has no router and answers 404, so a 404 also means check the
+EndpointSlice.
+
 The 503 case has a Service whose selector reads `app=wbe`, so no Pod matches.
 The Ingress shows the backend `empty:80 ()` and no events, and the
 EndpointSlice shows `endpoints=null` (step 5n). The 504 is the lab's choice:
@@ -1137,7 +1155,7 @@ kubectl -n "$EDGE" logs deploy/traefik --since-time="$TRI" | jq -cR 'fromjson? |
 
 A 502 that the app sends itself is logged the same way as one Traefik
 computed, so the access log alone cannot tell them apart. In step 5o the
-backend closes the connection, which Traefik reports as 502. When the route
+backend resets the connection, which Traefik reports as 502. When the route
 and the Service look right, read the app's own log next.
 
 The last two rows come from Gateway API. The Gateway is accepted and
@@ -1173,8 +1191,9 @@ reference with no ReferenceGrant gives `RefNotPermitted`, which
 [Part 02 ch.05](../02-networking/05-gateway-api.md) covers and this lab did
 not run.
 
-The status codes are Traefik's. An error that is an EOF or a refused
-connection gives 502, a network timeout gives 504, no server to pick gives
+The status codes are Traefik's. An EOF, or any other network error
+that is not a timeout (a refused connection, a reset), gives 502, a network
+timeout gives 504, no server to pick gives
 503, and any other error gives 500 ([Traefik source][traefik-proxy-src],
 [Traefik source][traefik-wrr-src]). Another controller can choose differently,
 and nothing is claimed for one here.
@@ -1378,9 +1397,14 @@ relies on instead.
 - **A Gateway API `RefNotPermitted`**, a cross-namespace reference with no
   ReferenceGrant. [Part 02 ch.05](../02-networking/05-gateway-api.md) covers
   it. See the [ReferenceGrant page][gwapi-refgrant].
-- **The status-code choices of ingress-nginx, Envoy and other controllers.**
-  Only Traefik v3.7.16 ran. The [Traefik access log page][traefik-logs]
-  describes what was run, and nothing is claimed for another controller.
+- **The status-code choices of other controllers.** Only Traefik v3.7.16 ran,
+  and nothing is claimed for another controller. An Envoy-based gateway
+  reports response flags such as `UH`, `UF` and `NR` in its access log, and
+  its status for a refused connection can differ from Traefik's 502: Envoy
+  documents `UF` (upstream connection failure) with a 503 response code
+  ([Envoy response flags][envoy-flags]). ingress-nginx is retired (see
+  [02.04](../02-networking/04-ingress.md)), so it is not a choice to learn
+  from here.
 - **The Gateway API 503 for a `backendRef` to a Service with no ready
   endpoints.** The spec says implementations SHOULD return it
   ([HTTPRoute spec][gwapi-src]). The lab ran the same fault through an
@@ -1580,7 +1604,7 @@ Checklist:
 7. **A request returns 503. The access log shows `OriginStatus` 0 and a router name. Which layer answered, and what do you read next?**
    <details><summary>Show answer</summary>
 
-   Traefik answered itself. A router matched, so routing is not the problem, and `OriginStatus` 0 means the request never reached a backend. Step 5n shows the case: `503 no available server` and the router `p06-05-app-empty-empty-example-test@kubernetes`. Read the Service's EndpointSlice (`endpoints=null` there) and compare the Service selector with the Pod labels (`selector={"app":"wbe"}` matches no Pod). A 404 with `OriginStatus` 0 and no router is a routing fault instead, and a 502 or 504 with a nonzero `OriginStatus` means the proxy tried a backend.
+   Traefik answered itself. A router matched, so routing is not the problem, and `OriginStatus` 0 means the request never reached a backend. Step 5n shows the case: `503 no available server` and the router `p06-05-app-empty-empty-example-test@kubernetes`. Read the Service's EndpointSlice (`endpoints=null` there, or endpoints all `ready=false` when readiness is failing) and compare the Service selector with the Pod labels (`selector={"app":"wbe"}` matches no Pod). This 503 depends on `allowEmptyServices=true`, which the chart sets and Traefik itself does not (default `false`); without it a Service with no endpoints has no router and answers 404, so a 404 also means check the EndpointSlice. A 404 with `OriginStatus` 0 and no router is a routing fault instead, and a 502 or 504 with a nonzero `OriginStatus` means the proxy tried a backend.
 
    </details>
 
@@ -1610,6 +1634,8 @@ Checklist:
 - Kubernetes, extended resources on a node:
   [advertise extended resources][k8s-extended]
 - Traefik, access logs: [access logs][traefik-logs]
+- Traefik, Kubernetes Ingress provider options (`allowEmptyServices`): [provider reference][traefik-ingress-prov]
+- Envoy, response flags (`UH`, `UF`, `NR`): [substitution formatter][envoy-flags]
 - Traefik, the Kubernetes Gateway provider: [Gateway provider][traefik-gw]
 - Gateway API, the HTTPRoute spec: [HTTPRoute spec][gwapi-spec]
 - fortio, flags and output: [fortio README][fortio-readme]
@@ -1637,6 +1663,8 @@ Checklist:
 [gwapi-spec]: https://gateway-api.sigs.k8s.io/reference/api-spec/1.6/spec/
 [gwapi-src]: https://github.com/kubernetes-sigs/gateway-api/blob/v1.6.3/apis/v1/httproute_types.go#L208-L290
 [traefik-logs]: https://doc.traefik.io/traefik/observe/logs-and-access-logs/
+[traefik-ingress-prov]: https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-ingress/
+[envoy-flags]: https://www.envoyproxy.io/docs/envoy/latest/configuration/advanced/substitution_formatter
 [traefik-gw]: https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-gateway/
 [traefik-options]: https://doc.traefik.io/traefik/reference/install-configuration/configuration-options/
 [traefik-proxy-src]: https://github.com/traefik/traefik/blob/v3.7.16/pkg/proxy/httputil/proxy.go#L230-L248

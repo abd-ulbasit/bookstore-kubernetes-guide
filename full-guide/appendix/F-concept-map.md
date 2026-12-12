@@ -514,6 +514,8 @@ future tooling but don't help indexing.
 
 **`incident-response`** (3) - [05.08 - Audit logs, runtime detection and incident response](../05-security/08-audit-detection-and-incident-response.md) · [15.09 - Hotfix workflow and breakglass](../15-day-to-day-production-ops/09-hotfix-workflow-and-breakglass.md) · [15.10 - Incident response & on-call](../15-day-to-day-production-ops/10-incident-response-and-on-call.md)
 
+**`ingress`** (2): [02.04: Ingress](../02-networking/04-ingress.md) · [06.05: Reliability and disruptions](../06-production-readiness/05-reliability-and-disruptions.md)
+
 **`irsa`** (3): [10.03: Cloud identity for workloads](../10-cloud-and-managed-kubernetes/03-cloud-identity.md) · [13.04, Real auth: Keycloak OIDC + IRSA + Istio JWT](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) · [14.03: EKS add-on management discipline](../14-eks-in-production-a-to-z/03-eks-addon-management.md)
 
 **`istio`** (3): [11.04: Service mesh](../11-advanced-production-patterns/04-service-mesh.md) · [13.04, Real auth: Keycloak OIDC + IRSA + Istio JWT](../13-grand-capstone-bookstore-platform/04-real-auth-keycloak-irsa-istio-jwt.md) · [13.07, Edge: Istio Gateway + Coraza WAF + per-tenant rate limiting](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md)
