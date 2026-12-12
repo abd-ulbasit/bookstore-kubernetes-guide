@@ -7,13 +7,14 @@
 # preStop, a 2 s grace period) and then four fixes added one at a time. The
 # result of each configuration is the count of failed requests, for short
 # requests and for long streams, over two rolling restarts. (The API server
-# refuses a preStop sleep longer than the grace period; one step shows that.) (2) The time from deleting a Pod to its
-# removal from the EndpointSlice and from the controller's backend list, read
-# by a small watcher Pod on one clock. (3) A node drain under the same
-# traffic, with the fixes and without. (4) The status code each fault at the
-# edge produces (404, 503, 502, 504) and the HTTPRoute conditions that name the
-# same faults. (5) A rolling update when the cluster has no spare accelerator:
-# a fake extended resource with one unit per worker, maxSurge 1 against 0.
+# refuses a preStop sleep longer than the grace period; one step shows that.)
+# (2) The time from deleting a Pod to its removal from the EndpointSlice and
+# from the controller's backend list, read by a small watcher Pod on one
+# clock. (3) A node drain under the same traffic, with the fixes and without.
+# (4) The status code each fault at the edge produces (404, 503, 502, 504) and
+# the HTTPRoute conditions that name the same faults. (5) A rolling update when
+# the cluster has no spare accelerator: a fake extended resource with one unit
+# per worker, maxSurge 1 against 0.
 #
 # What it creates. Its own kind cluster, p06-05-zd (one control plane, two
 # workers), in its own kubeconfig file, so no cluster of yours is touched. It
@@ -292,7 +293,8 @@ srv.serve_forever()
 done.wait()
 PY
 cat > get.py <<'PY'
-# One GET with a Host header: prints the status, the first line of the body and the time taken.
+# One GET with a Host header: prints the status, the first line of the body
+# and the time taken.
 import sys, time, urllib.error as e, urllib.request as u
 t = time.time()
 try:
@@ -760,8 +762,8 @@ kubectl -n "$NS" get events --field-selector reason=FailedScheduling -o jsonpath
 kubectl -n "$NS" rollout status deploy/infer --timeout=20s
 CMD
 
-# generation WHAT: two 20 s streams through the ingress, then WHAT happens to the
-# Deployment while they run. The Pods' own logs, with the container runtime's
+# generation WHAT: two 20 s streams through the ingress, then WHAT happens to
+# the Deployment while they run. The Pods' own logs, with the container runtime's
 # timestamps, show the streams and the SIGTERM.
 generation() {
   each <<'CMD'

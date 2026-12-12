@@ -161,8 +161,11 @@ and one on the lab's.
 The measured part, steps 6 to 11, comes from a second script,
 `examples/security-lab/labs/06-05-zero-downtime.sh`. Its recording is steps
 `5a` to `5x` in the same transcript. It is tier A: a kind cluster of its own,
-`p06-05-zd`, with one control plane and two workers. The script refuses to
-run if a cluster of that name exists. Run it only against a machine you own.
+`p06-05-zd`, with one control plane and two workers. Run it from the
+repository root with `bash examples/security-lab/labs/06-05-zero-downtime.sh`.
+The script refuses to run if a cluster of that name exists, and it refuses a
+remote Docker engine (`DOCKER_HOST` set, or a Docker context that is not a
+local socket). Run it only against a machine you own.
 It needs Docker, `curl`, `jq` and about 1.3 GiB of memory for the node
 containers (measured: 900, 204 and 203 MiB), and it ran for 21 minutes. It
 downloads kind, kubectl and helm at pinned releases and checks each against a
@@ -667,9 +670,10 @@ gatewayclass.gateway.networking.k8s.io/traefik   traefik.io/gateway-controller  
 
 The app is four Pods behind a Service and an Ingress. It is a small Python
 program that starts listening 4 s after its container starts, as a service
-that loads something does, and that drains on SIGTERM. `edge` is the lab's
-helper: it sends one request through the ingress and prints the status, the
-body and the time:
+that loads something does, and that drains on SIGTERM. `edge` and `workers`
+are shell functions of the lab script, not commands you have. `workers`
+lists the worker node names. `edge` sends one request through the ingress and
+prints the status, the body and the time:
 
 ```bash
 edge "$HOST" /
@@ -793,7 +797,8 @@ Code 502 : 2 (2.0 %)
 **5h, fix 3: a preStop sleep of 5 s.** The API server refuses a sleep that is
 longer than the grace period, so the grace period has to be raised first. This
 step is a deliberate failure. With the 2 s grace period of the earlier rows,
-the Deployment with the sleep is refused:
+the Deployment with the sleep is refused. `refused.yaml` is the script's
+Deployment template with those two numbers:
 
 ```bash
 kubectl apply -f refused.yaml
@@ -836,8 +841,29 @@ fewest ready endpoints during the rolls: 4
 slowest Traefik fence: 2105 ms; Pods left the EndpointSlice after 5393 to 8387 ms
 ```
 
-> **In production:** the grace period is at least the preStop sleep, plus the
-> time the app needs to drain, plus the longest request. The sleep is at least
+The Deployment the rows end with, reduced to the lines these steps changed.
+The rest is the baseline of
+[Part 01 ch.01](../01-core-workloads/01-pods.md):
+
+```yaml
+spec:
+  replicas: 4
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 1
+          lifecycle:
+            preStop: {sleep: {seconds: 5}}
+```
+
+> **In production:** the grace period is at least the preStop sleep plus the
+> longest request the app must finish. The sleep is at least
 > the slowest reaction of your own proxy during a roll, which you measure the
 > way section 8 does. The sizing rule is in
 > [Part 01 ch.02](../01-core-workloads/02-health-and-lifecycle.md).
@@ -944,12 +970,10 @@ spec:
       app: web
 ```
 
-`maxUnavailable: 1` is a number, so it keeps meaning one Pod when `replicas`
-changes. `unhealthyPodEvictionPolicy: AlwaysAllow` is stable from Kubernetes
-1.31, and the [safely drain a node][k8s-drain] page recommends it, so an
-unhealthy Pod does not hold up the drain. A `minAvailable` equal to the
-replica count blocks every drain, which [step 3](#3-notice-a-refused-patch)
-shows and this section does not repeat.
+`maxUnavailable: 1` keeps meaning one Pod when `replicas` changes. The
+`AlwaysAllow` policy and a budget that blocks every drain are covered in
+[step 1](#1-add-poddisruptionbudgets) and
+[step 3](#3-notice-a-refused-patch).
 
 The recipe, shown with the output of step 5k:
 
@@ -957,11 +981,9 @@ The recipe, shown with the output of step 5k:
    `ALLOWED DISRUPTIONS` is not 0.
 2. Cordon the node: `kubectl cordon "$NODE"`.
 3. Drain it with a timeout: `kubectl drain "$NODE" --ignore-daemonsets
-   --delete-emptydir-data --timeout=150s`. The timeout gives the drain an end.
-   Its default is zero, which means infinite, so a drain behind a budget that
-   stays at zero would retry for as long as the budget stays there.
-4. Watch the retries. The eviction API answers 429 while the budget refuses,
-   and `kubectl drain` retries after 5 s.
+   --delete-emptydir-data --timeout=150s`. The flags are explained in
+   [step 4](#4-drain-a-node-and-watch-the-budget-pace-it).
+4. Watch the refusals and the retries, which step 4 also shows.
 5. When the maintenance is done, run `kubectl uncordon "$NODE"`. Drain one
    node at a time.
 
@@ -982,21 +1004,19 @@ kubectl drain "$NODE" --ignore-daemonsets --delete-emptydir-data --timeout=150s
 <!-- gate: output -->
 ```text
 node/p06-05-zd-worker2 already cordoned
-Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-xf4fp, kube-system/kube-proxy-l54nb
+# ...
 evicting pod p06-05-app/web-6889485d8-qz2bs
 evicting pod p06-05-app/web-6889485d8-mdm4c
-error when evicting pods/"web-6889485d8-mdm4c" -n "p06-05-app" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
-evicting pod p06-05-app/web-6889485d8-mdm4c
-error when evicting pods/"web-6889485d8-mdm4c" -n "p06-05-app" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+# ...
 pod/web-6889485d8-qz2bs evicted
-evicting pod p06-05-app/web-6889485d8-mdm4c
+# ...
 pod/web-6889485d8-mdm4c evicted
 node/p06-05-zd-worker2 drained
 ```
 
-The first eviction fitted the budget. The second was refused twice, and went
-through after the first Pod's replacement was Ready. The budget paced the
-drain to one Pod at a time.
+The first eviction fitted the budget. The second was refused twice, with the
+429 retries of step 4 elided here, and went through after the first Pod's
+replacement was Ready. The budget paced the drain to one Pod at a time.
 
 Do not reach for `--disable-eviction` to get past a refusal. The flag makes
 `kubectl drain` delete the Pods instead of evicting them, and its help text
@@ -1060,7 +1080,8 @@ of 0 means the request was never proxied: no router matched, or Traefik
 answered itself ([Traefik access logs][traefik-logs]). So 0 with no router is
 routing, a 404. 0 with a router is either nothing to send to (503) or a route
 that is itself an error (500). A nonzero value means Traefik talked to a
-backend, or tried to: 502 and 504.
+backend, or tried to: 502 and 504. A 404 or 503 with a nonzero `OriginStatus`
+came from the backend, so read the app's log.
 
 Each fault is one request through `edge`. The status line of the first five:
 
@@ -1164,7 +1185,8 @@ through a watch of its own, and its whole configuration build returns early
 when it cannot read it ([Traefik source][traefik-gw-src]). The controller's
 namespace therefore has to be in the provider's watch list. Without it, the
 GatewayClass stayed `Unknown`, no Gateway or route got a status, and every
-host answered 404. The values file of this lab lists both namespaces for
+host served by a Gateway API route answered 404 (the Ingress hosts kept
+working). The values file of this lab lists both namespaces for
 `kubernetesGateway`.
 
 ### 11. Rolling out when there is no spare accelerator
@@ -1233,7 +1255,8 @@ and `maxUnavailable` is in
 
 Step 5v uses `maxSurge: 0` and `maxUnavailable: 1`. The old Pod goes first,
 its unit goes to the new Pod, and the roll is serial. The Deployment has a 30 s
-grace period and a 5 s sleep. Two 20 s generations were started before the
+grace period and a 5 s sleep, and `infer.yaml` is the script's Deployment
+template with those numbers. Two 20 s generations were started before the
 roll, each a request that lasts 20 s:
 
 ```bash
@@ -1317,8 +1340,11 @@ Sizing for scarcity, tied to these numbers:
   the other way out, and it costs an accelerator that idles.
 - The grace period has to cover the longest generation. The 20 s generations
   of step 5v fit in 30 s. A generation of 60 s would not.
-- A PDB with `maxUnavailable: 1` allows one eviction at a time, so a drain of
-  a node that holds a unit paces the same way as the roll.
+- A drain of a node that holds a unit evicts its Pod, and the replacement
+  stays Pending because every other unit is in use. Capacity is N - 1 until
+  the node is uncordoned, and a PDB with `maxUnavailable: 1` then allows no
+  further eviction. This was not run here, see
+  [Cited, not run](#cited-not-run).
 - `maxUnavailable: 0` needs a spare unit. Without one, the surge Pod of
   step 5u waits forever.
 
@@ -1327,6 +1353,10 @@ Sizing for scarcity, tied to these numbers:
 The lab did not run the items below. Each one names the source the chapter
 relies on instead.
 
+- **A drain of a node that holds a scarce unit.** Steps 5t to 5w have no PDB
+  and no drain, so the drain bullet of section 11 is reasoning from the
+  scheduling arithmetic. The [safely drain a node][k8s-drain] page describes
+  the eviction and the budget.
 - **Real GPU scheduling, device plugins and a real accelerator.** The resource
   is a stand-in patched into node status. See the [extended resource
   task][k8s-extended] and the [GPU scheduling page][k8s-gpus].
@@ -1351,6 +1381,10 @@ relies on instead.
 - **The status-code choices of ingress-nginx, Envoy and other controllers.**
   Only Traefik v3.7.16 ran. The [Traefik access log page][traefik-logs]
   describes what was run, and nothing is claimed for another controller.
+- **The Gateway API 503 for a `backendRef` to a Service with no ready
+  endpoints.** The spec says implementations SHOULD return it
+  ([HTTPRoute spec][gwapi-src]). The lab ran the same fault through an
+  Ingress only (step 5n).
 - **A NetworkPolicy that blocks the port.** A silent drop, which shows up as a
   499 or as a hang, was seen while debugging an earlier run. It is not in the
   committed transcript, so nothing here quotes it. See the
@@ -1488,13 +1522,14 @@ Checklist:
 - [ ] Graceful shutdown + readiness gating cover dropped connections (Part 01 ch.02)
 - [ ] No PDB on bare Pods / scale-to-zero workloads (drain trap)
 - [ ] An SLO + error budget sizes the budget and gates risky change
-- [ ] Grace period >= preStop sleep + drain time + longest request (the API
-  server refuses a sleep longer than the grace period)
+- [ ] Grace period >= preStop sleep + the longest request the app must finish
+  (the API server refuses a sleep longer than the grace period)
 - [ ] A readiness probe on anything that starts slowly
 - [ ] The preStop sleep is longer than the slowest reaction of your proxy,
   measured during a roll
-- [ ] `maxUnavailable: 0` or a spare unit before a rollout of a scarce
-  resource
+- [ ] A rollout of a scarce resource either has a spare unit for the surge
+  Pod, or uses `maxSurge: 0` with `maxUnavailable: 1` and a grace period that
+  covers the longest generation
 
 ## Test your understanding
 
@@ -1600,7 +1635,7 @@ Checklist:
 [vllm-docs]: https://docs.vllm.ai/en/latest/
 [gwapi-refgrant]: https://gateway-api.sigs.k8s.io/reference/api-types/referencegrant/
 [gwapi-spec]: https://gateway-api.sigs.k8s.io/reference/api-spec/1.6/spec/
-[gwapi-src]: https://github.com/kubernetes-sigs/gateway-api/blob/v1.6.3/apis/v1/httproute_types.go#L268-L290
+[gwapi-src]: https://github.com/kubernetes-sigs/gateway-api/blob/v1.6.3/apis/v1/httproute_types.go#L208-L290
 [traefik-logs]: https://doc.traefik.io/traefik/observe/logs-and-access-logs/
 [traefik-gw]: https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-gateway/
 [traefik-options]: https://doc.traefik.io/traefik/reference/install-configuration/configuration-options/
