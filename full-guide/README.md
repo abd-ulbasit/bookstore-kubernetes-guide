@@ -263,6 +263,7 @@ Markdown source is authoritative.
 - [05: Gateway API](02-networking/05-gateway-api.md)
 - [06: Network policies](02-networking/06-network-policies.md)
 - [07: The Service data path: kube-proxy, nftables, conntrack and packets](02-networking/07-service-data-path.md)
+- [08: gRPC, streaming and a retry storm at the gateway](02-networking/08-grpc-streaming-and-gateway-resilience.md)
 
 ### Part 03: Config and Storage
 - [01: ConfigMaps](03-config-and-storage/01-configmaps.md)
@@ -276,6 +277,7 @@ Markdown source is authoritative.
 - [01: The scheduler and nodes](04-scheduling/01-scheduler-and-nodes.md)
 - [02: Affinity, taints, and topology](04-scheduling/02-affinity-taints-topology.md)
 - [03: Priority and preemption](04-scheduling/03-priority-and-preemption.md)
+- [04: Configuring the scheduler and testing scale with fake nodes](04-scheduling/04-scheduler-configuration-and-scale-testing.md)
 
 ### Part 05: Security
 - [00 - The attacker's view](05-security/00-the-attackers-view.md)
@@ -298,6 +300,7 @@ Markdown source is authoritative.
 - [05: Reliability and disruptions](06-production-readiness/05-reliability-and-disruptions.md)
 - [06: Capacity and cost](06-production-readiness/06-capacity-and-cost.md)
 - [07: SLOs and error budgets](06-production-readiness/07-slos-and-error-budgets.md)
+- [08: Platform alerting and Prometheus at scale](06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md)
 
 ### Part 07: Delivery
 - [01: Packaging with Helm](07-delivery/01-packaging-helm.md)
@@ -498,10 +501,10 @@ is written before its lab has run against a real cluster.
 > *The layer under the API.* The kubelet and its configuration, cgroups,
 > containerd, static Pods, etcd and kubeadm, each worked on a node of a kind
 > cluster the lab creates and deletes. Read it after Part 08: the number only
-> says it was added last. Six of its eight chapters are written, and each runs
+> says it was added last. Seven of its eight chapters are written, and each runs
 > its lab before it is written.
 
-- [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight chapters in reading order, two of them not yet written.
+- [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight chapters in reading order, one of them not yet written.
 - [19.01: Kubelet configuration, eviction and node resource managers](19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
 - [19.02: cgroups v2, CPU throttling and pressure stall information](19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
 - [19.03: The Pod start path, the container runtime and node debugging](19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md)
