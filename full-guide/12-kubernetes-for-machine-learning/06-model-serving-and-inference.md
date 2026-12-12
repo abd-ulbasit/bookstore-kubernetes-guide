@@ -209,8 +209,8 @@ need the restricted `bookstore-ml` namespace from [ch.01](01-why-ml-on-kubernete
 > cluster will differ. Output in blocks marked captured is verbatim from the
 > recorded transcript. Any other output is illustrative.
 
-> **Steps 12a to 12m ran later, on the lab host.** Sections 7 and 8 quote steps
-> 12a to 12m of the same transcript.
+> **Steps 12a to 12m ran later, on the lab host.** Sections 7 and 8 quote
+> steps 12a to 12m of the same transcript.
 > [`12-06-inference-gw.sh`](../examples/security-lab/labs/12-06-inference-gw.sh)
 > recorded them on a one-node kind cluster (tier A) on the lab host, a 4-core
 > laptop, not on a GitHub runner, with a local harness that mirrors the runner
@@ -218,36 +218,37 @@ need the restricted `bookstore-ml` namespace from [ch.01](01-why-ml-on-kubernete
 > fsync turned off because the host disk is slow. The tools were kubectl
 > v1.37.2, Helm v3.22.1, Istio 1.32.1 and k8sgpt 0.4.41. The script, from a
 > fresh cluster to its exit, took about five minutes in the recorded run, and
-> up to about eight in earlier ones. It used five namespaces,
-> `p12-06-istio`, `p12-06-igw`, `p12-06-pool`, `p12-06-broken` and
-> `p12-06-k8sgpt`, and step 12m deletes them with every CRD it installed, so it
-> refuses to start on a cluster that already has any of them or any of those
-> CRDs. A checksum or digest that does not match stops it with status 1. Apart
-> from that stop, its exit status says only that it reached its end, so read
-> each step's output to see how it went. The node in these steps is
-> `lab-12-06-inference-gw-control-plane`, not the `sf-pilot-control-plane` node
-> above, so node names differ from the earlier steps. The transcript is from the
-> seventh run of the script, and the lines for steps 12g to 12i come from that run
-> only. Pod names are as captured, and your cluster will name its Pods
-> differently.
+> up to about eight in earlier ones. It used five namespaces, `p12-06-istio`,
+> `p12-06-igw`, `p12-06-pool`, `p12-06-broken` and `p12-06-k8sgpt`, and step
+> 12m deletes them with every CRD it installed, so it refuses to start on a
+> cluster that already has any of them or any of those CRDs. A checksum or
+> digest that does not match stops it with status 1. Apart from that stop, its
+> exit status says only that it reached its end, so read each step's output to
+> see how it went. The node in these steps is
+> `lab-12-06-inference-gw-control-plane`, not the `sf-pilot-control-plane`
+> node above, so node names differ from the earlier steps. The transcript is
+> from the seventh run of the script, and the lines for steps 12g to 12i come
+> from that run only. Pod names are as captured, and your cluster will name
+> its Pods differently.
 >
 > **To run it.** Make a kind cluster for this and nothing else, point
 > `kubectl` at it, and from the repository root run `bash
 > full-guide/examples/security-lab/labs/12-06-inference-gw.sh`. The script
 > refuses to run when the current context is not a kind cluster. It needs
-> `kubectl`, `helm`, `curl`, `jq`, `openssl` and `sha256sum` on the PATH, and it
-> stops with a message when one is missing. On macOS, `sha256sum` comes from GNU
-> coreutils (`brew install coreutils`). Allow five to eight minutes, which
-> includes the downloads. The YAML files in sections 7 and 8 (`vllm-sim.yaml`,
-> `pool-network-policy.yaml`, `epp-values.yaml`, `inference-objective.yaml`,
-> `gateway.yaml`, `broken.yaml` and `k8sgpt-rbac.yaml`) are the same text as the
-> script's here-documents. To follow by hand instead, save each block under the
-> file name in its first comment, in one directory, and run each command shown
-> from that directory. The picker's plugin list, `lab-plugins.yaml`, is inside
-> `epp-values.yaml`. The kubeconfig for the read-only identity is built by
-> commands that the transcript shows in section 8. If the script stops after step
-> 12b, it has left the CRDs and namespaces in the cluster. Delete the kind
-> cluster and start again, as [Clean up](#clean-up) says.
+> `kubectl`, `helm`, `curl`, `jq`, `openssl` and `sha256sum` on the PATH, and
+> it stops with a message when one is missing. On macOS, `sha256sum` comes
+> from GNU coreutils (`brew install coreutils`). Allow five to eight minutes,
+> which includes the downloads. The YAML files in sections 7 and 8
+> (`vllm-sim.yaml`, `pool-network-policy.yaml`, `epp-values.yaml`,
+> `inference-objective.yaml`, `gateway.yaml`, `broken.yaml` and
+> `k8sgpt-rbac.yaml`) are the same text as the script's here-documents. To
+> follow by hand instead, save each block under the file name in its first
+> comment, in one directory, and run each command shown from that directory.
+> The picker's plugin list, `lab-plugins.yaml`, is inside `epp-values.yaml`.
+> The kubeconfig for the read-only identity is built by commands that the
+> transcript shows in section 8. If the script stops after step 12b, it has
+> left the CRDs and namespaces in the cluster. Delete the kind cluster and
+> start again, as [Clean up](#clean-up) says.
 >
 > Three things did not work the first time. The chart's default picker asks
 > for 8 CPUs and 8 GiB, which a 4-core host cannot give, so the lab replaces
@@ -892,15 +893,16 @@ and how these steps ran.
 
 A Service balances connections across its ready Pods. kube-proxy's iptables
 and nftables modes choose a Pod at random, and only its IPVS mode offers
-round-robin. A Service does not look at a Pod's queue, or at the LoRA adapters the Pod has loaded,
-and a long-lived keep-alive connection stays on the Pod it first reached. (A LoRA
-adapter is a small set of fine-tuned weights that a model server loads on top
-of its base model.) A replica with a long queue gets the same share of new
-connections as an idle one, and LLM requests differ widely in how long they hold
-a replica. The Gateway API Inference Extension (GIE) adds a step to the
-request path. The gateway asks an endpoint picker which replica should take
-each request, using Envoy's external processing filter (ext-proc), and the
-picker decides from signals that the model servers export.
+round-robin. A Service does not look at a Pod's queue, or at the LoRA adapters
+the Pod has loaded, and a long-lived keep-alive connection stays on the Pod it
+first reached. (A LoRA adapter is a small set of fine-tuned weights that a
+model server loads on top of its base model.) A replica with a long queue gets
+the same share of new connections as an idle one, and LLM requests differ
+widely in how long they hold a replica. The Gateway API Inference Extension
+(GIE) adds a step to the request path. The gateway asks an endpoint picker
+which replica should take each request, using Envoy's external processing
+filter (ext-proc), and the picker decides from signals that the model servers
+export.
 
 #### The three objects and who owns them
 
@@ -955,11 +957,11 @@ for Istio, and it ran none of the others.
 The lab downloads each CRD bundle and chart at a pinned release and checks its
 SHA-256 sum before it applies anything. The sums for the three CRD bundles are
 the digests that GitHub publishes with each release asset. The sums for the
-two Istio charts are in the chart repository's index. The check ends with
-`|| { ...; exit 1; }`, so a sum that does not match stops the script before
+two Istio charts are in the chart repository's index. The check ends with `||
+{ ...; exit 1; }`, so a sum that does not match stops the script before
 anything is applied. (A Mac has no `sha256sum` by default. With GNU coreutils
-installed it is the same command, and `shasum -a 256 -c` reads the same list.) All five checks print OK, and the CRDs are applied
-server-side:
+installed it is the same command, and `shasum -a 256 -c` reads the same list.)
+All five checks print OK, and the CRDs are applied server-side:
 
 <!-- gate: output -->
 ```text
@@ -1648,10 +1650,11 @@ replica whose capacity is unknown (the next subsection says more).
 #### A LoRA adapter keeps its requests on one replica
 
 The last check uses the adapter. One slow request for `sql-adapter` went
-through the gateway. No replica had the adapter active, and none had reported its
-adapter capacity, so by the scorer's rule all three scored 0.8 for it, and the choice among them fell to replica 3,
-the replica on port 18103. While that request ran, replica 3 reported the
-adapter as running. Six quick requests for the adapter followed:
+through the gateway. No replica had the adapter active, and none had reported
+its adapter capacity, so by the scorer's rule all three scored 0.8 for it, and
+the choice among them fell to replica 3, the replica on port 18103. While that
+request ran, replica 3 reported the adapter as running. Six quick requests for
+the adapter followed:
 
 <!-- gate: output -->
 ```text
@@ -1697,16 +1700,16 @@ the adapter is not active and either the replica has fewer adapters running or
 waiting than its limit (`max_lora`) or it has not reported that limit yet. It
 gives 0.6 when a request for the adapter is waiting and the 0.8 check fails,
 and 0.0 otherwise. In this run the 0.8 came from the second case. The
-simulator publishes the metric only after its first LoRA request, so replicas 1
-and 2 never reported a limit, and in the step before none of the three had. The
-run reached the 1.0 and 0.8 tiers only, so the 0.6 and 0.0 cases were not
-shown, and the 0.8 here is not evidence that a replica had a free adapter slot.
-Against real vLLM the 0.6 tier cannot be reached: vLLM lists a waiting adapter
-as running too, so it already scores 1.0, and the tier works only with the
-simulator and other backends. A reader who moves this setup to vLLM should
-expect three tiers. The simulator reports adapters in its metrics without loading
-any weights, so this shows how the picker reads the signal and nothing about
-the cost of a real load.
+simulator publishes the metric only after its first LoRA request, so replicas
+1 and 2 never reported a limit, and in the step before none of the three had.
+The run reached the 1.0 and 0.8 tiers only, so the 0.6 and 0.0 cases were not
+shown, and the 0.8 here is not evidence that a replica had a free adapter
+slot. Against real vLLM the 0.6 tier cannot be reached: vLLM lists a waiting
+adapter as running too, so it already scores 1.0, and the tier works only with
+the simulator and other backends. A reader who moves this setup to vLLM should
+expect three tiers. The simulator reports adapters in its metrics without
+loading any weights, so this shows how the picker reads the signal and nothing
+about the cost of a real load.
 
 #### What the lab did not show
 
