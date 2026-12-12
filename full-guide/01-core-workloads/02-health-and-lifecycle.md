@@ -654,12 +654,19 @@ drain. Every container in the Pod shares this one budget, sidecars included.
 > slow DB) need a larger grace period; otherwise every rollout
 > ([ch.04](04-replicasets-and-deployments.md)) and node drain
 > ([Part 08](../08-day-2-operations/01-cluster-lifecycle.md)) drops them.
+> The API server rejects a `sleep` that is longer than the grace period, so
+> raise the grace period first. Section 7 of
+> [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)
+> shows the refusal and the failed-request counts.
 
 > **In production:** the **`preStop` sleep is load-bearing**, not cargo-cult.
-> Without it, the window between "Pod terminating" and "every node's kube-proxy
-> stopped routing to it" causes a burst of connection-refused errors on every
-> deploy. Measure how long endpoint removal takes on your dataplane, and size
-> the sleep to cover it.
+> Without it, the window between "Pod terminating" and "every proxy stopped
+> sending to it" can cause a burst of connection-refused errors on a deploy
+> whenever the proxy reacts late. Measure how long endpoint removal takes on
+> your dataplane, and size the sleep to cover it. Section 8 of
+> [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)
+> measured it for one ingress controller: it stopped choosing a deleted Pod
+> after about 0.1 s when idle and after up to about 2 s during a roll.
 
 > **In production:** a cloud load balancer runs **its own health checks**, with
 > its own path and timing. A Pod can be Kubernetes-Ready while the cloud LB still considers the
@@ -723,7 +730,7 @@ Checklist:
 2. **A teammate observes ~1 second of `connection refused` errors on every rollout. The app handles SIGTERM correctly. What's the most likely cause and what one-line manifest change fixes it?**
    <details><summary>Show answer</summary>
 
-   The endpoint-removal propagation race: the Pod gets `deletionTimestamp` and SIGTERM concurrently, but kube-proxy on every node hasn't yet flushed its rules; new traffic still arrives at a closing socket. Fix with `lifecycle.preStop.sleep.seconds: 5` (native sleep handler) so endpoint removal propagates before the app stops accepting (see §Lifecycle hooks and §Production notes, "preStop sleep is load-bearing").
+   The endpoint-removal propagation race: the Pod gets `deletionTimestamp`, and without a sleep SIGTERM follows at once, but the proxies (kube-proxy on every node, or an ingress controller) have not yet stopped routing to it; new traffic still arrives at a closing socket. The lag depends on the data path, and [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md) times it for an ingress controller. Fix with `lifecycle.preStop.sleep.seconds: 5` (native sleep handler) so endpoint removal propagates before the app stops accepting (see §Lifecycle hooks and §Production notes, "preStop sleep is load-bearing").
 
    </details>
 

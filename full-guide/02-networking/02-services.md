@@ -470,7 +470,9 @@ kubectl exec -n bookstore client -- curl -s http://catalog.bookstore.svc.cluster
 All 60 calls answered `200` while every catalog Pod was replaced. The
 Deployment's `maxUnavailable: 0` keeps the old Pods until the new ones are
 Ready, and the `preStop` sleep gives the endpoint controller time to drop a
-terminating Pod before it stops answering.
+terminating Pod before it stops answering. The same roll through an ingress,
+with failed-request counts for each fix, is in section 7 of
+[Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md).
 
 <!-- gate: output -->
 ```text

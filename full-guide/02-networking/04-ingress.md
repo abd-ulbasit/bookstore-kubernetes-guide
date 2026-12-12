@@ -696,8 +696,11 @@ kubectl delete -f probe-classless.yaml -f probe-nginx-class.yaml
 ```
 
 Neither probe was adopted. The 404 is Traefik's own, not the storefront's
-page, so no router matched the request. The Bookstore Ingress, which names
-`traefik`, is adopted, and the requests below reach its backends:
+page, so no router matched the request. Section 10 of
+[Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)
+reads 404, 502, 503 and 504 by the layer that answered. The Bookstore
+Ingress, which names `traefik`, is adopted, and the requests below reach its
+backends:
 
 ```sh
 curl -s --cacert tls.crt --resolve bookstore.localdev.me:8443:127.0.0.1 -w "\n%{http_code}\n" https://bookstore.localdev.me:8443/healthz

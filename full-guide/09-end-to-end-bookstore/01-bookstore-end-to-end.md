@@ -1112,7 +1112,9 @@ catalog available through a node drain
 ([06.05](../06-production-readiness/05-reliability-and-disruptions.md)). The
 prod overlay sets the HPA to 4 to 12 replicas. The runner checked the first
 two and read the third's objects. It did not drain a node, so the drain stays
-**cited, not run** here.
+**cited, not run** here. Section 9 of
+[06.05](../06-production-readiness/05-reliability-and-disruptions.md) runs a
+drain under load and gives the recipe.
 
 **The HPA reads CPU through metrics-server, and one metric it cannot read.**
 The `TARGETS` column has two entries. The CPU metric is read. The second is
