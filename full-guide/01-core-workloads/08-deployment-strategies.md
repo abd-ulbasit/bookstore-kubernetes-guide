@@ -858,7 +858,9 @@ Deployment, where you look first.
 | **Canary** | 2 (small canary) | small → ramped | ~canary size | scale canary to 0 (tiny blast) | risky change; have metrics + traffic split |
 
 Decision shortcut: **rolling** by default; **blue-green** when you need an
-instant, atomic cut with instant rollback and can afford double; **canary**
+instant, atomic cut with instant rollback and can afford double (the
+[headroom arithmetic](../06-production-readiness/06-capacity-and-cost.md#n1-and-zone-loss-as-arithmetic)
+shows what spare capacity costs); **canary**
 when the change is risky enough that you want real-traffic validation at <100%
 before committing; **recreate** only when two versions truly cannot run
 together (then pair with an expand/contract migration,

@@ -527,7 +527,8 @@ Architecture checklist:
 - [ ] etcd backed up *and* restore tested; etcd encrypted at rest
 - [ ] API server access locked down (authn, RBAC, admission)
 - [ ] Control-plane ↔ kubelet versions within the supported skew
-- [ ] Worker capacity has headroom for node loss + rescheduling
+- [ ] Worker capacity has headroom for node loss + rescheduling (the
+  arithmetic is in [06.06, section 7](../06-production-readiness/06-capacity-and-cost.md#7-load-the-knee-and-the-headroom-arithmetic))
 - [ ] You know which parts are cloud-managed vs. yours (on EKS/GKE/AKS)
 
 ## Test your understanding
