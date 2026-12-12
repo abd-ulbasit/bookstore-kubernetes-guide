@@ -112,11 +112,11 @@ echo "## step 12b: the CRDs, each downloaded at a pinned release and checked aga
 # The three CRD bundles are release assets whose digests GitHub publishes with
 # the release. The Istio charts' digests are in the chart repository index.
 run <<'CMD'
-curl -fsSLo gateway-api-v1.7.0-standard-install.yaml https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
-curl -fsSLo gie-v1.6.2-v1-manifests.yaml https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/v1-manifests.yaml
-curl -fsSLo llm-d-router-v1.1.0-manifests.yaml https://github.com/llm-d/llm-d-router/releases/download/v1.1.0/manifests.yaml
-curl -fsSLo base-1.32.1.tgz https://blob.istio.io/istio-release/charts/base-1.32.1.tgz
-curl -fsSLo istiod-1.32.1.tgz https://blob.istio.io/istio-release/charts/istiod-1.32.1.tgz
+curl -fsSL --retry 5 --retry-all-errors -o gateway-api-v1.7.0-standard-install.yaml https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+curl -fsSL --retry 5 --retry-all-errors -o gie-v1.6.2-v1-manifests.yaml https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/v1-manifests.yaml
+curl -fsSL --retry 5 --retry-all-errors -o llm-d-router-v1.1.0-manifests.yaml https://github.com/llm-d/llm-d-router/releases/download/v1.1.0/manifests.yaml
+curl -fsSL --retry 5 --retry-all-errors -o base-1.32.1.tgz https://blob.istio.io/istio-release/charts/base-1.32.1.tgz
+curl -fsSL --retry 5 --retry-all-errors -o istiod-1.32.1.tgz https://blob.istio.io/istio-release/charts/istiod-1.32.1.tgz
 sha256sum -c - <<'SUMS'
 4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1  gateway-api-v1.7.0-standard-install.yaml
 f410dfca474608c02903087b47f1ac081706dfb6dfe7f83d00a7cc7e00c4ad0d  gie-v1.6.2-v1-manifests.yaml
@@ -499,7 +499,6 @@ CMD
 note 'sim-counts   # the same counters after the 12 requests' sim_counts
 run <<'CMD'
 kubectl get pods -n p12-06-pool -l app=vllm-sim -o custom-columns=NAME:.metadata.name,IP:.status.podIP
-kubectl logs deployment/gateway-istio -n p12-06-igw | grep 'POST /v1/chat/completions' | grep -o '"10\.[0-9.]*:8000"' | sort | uniq -c
 CMD
 run <<'CMD'
 kubectl logs deployment/vllm-sim-epp -n p12-06-pool | jq -r 'select(.body == "Request handled") | "\(.targetModel) -> \(.endpoint)"' | sort | uniq -c
@@ -816,8 +815,8 @@ else
 # k8sgpt keeps a config file and a cache. Both go to the work directory.
 export XDG_CONFIG_HOME="$DIR/xdg" XDG_CACHE_HOME="$DIR/cache" XDG_DATA_HOME="$DIR/data"
 run <<'CMD'
-curl -fsSLo k8sgpt.tar.gz https://github.com/k8sgpt-ai/k8sgpt/releases/download/v0.4.41/k8sgpt_Linux_x86_64.tar.gz
-curl -fsSLo k8sgpt-checksums.txt https://github.com/k8sgpt-ai/k8sgpt/releases/download/v0.4.41/checksums.txt
+curl -fsSL --retry 5 --retry-all-errors -o k8sgpt.tar.gz https://github.com/k8sgpt-ai/k8sgpt/releases/download/v0.4.41/k8sgpt_Linux_x86_64.tar.gz
+curl -fsSL --retry 5 --retry-all-errors -o k8sgpt-checksums.txt https://github.com/k8sgpt-ai/k8sgpt/releases/download/v0.4.41/checksums.txt
 grep ' k8sgpt_Linux_x86_64.tar.gz$' k8sgpt-checksums.txt
 echo "e56b5cbe826dbf1e314075453105426acca2ad4410e64073d665c697c97208ed  k8sgpt.tar.gz" | sha256sum -c -
 tar -xzf k8sgpt.tar.gz k8sgpt
