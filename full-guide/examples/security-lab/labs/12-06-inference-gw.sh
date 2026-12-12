@@ -4,8 +4,8 @@
 # Run this ONLY against a kind cluster you own, from any directory. Its output
 # is appended to the chapter's transcript as steps 12a to 12m. It needs no GPU
 # and no image from this repository. It needs kubectl, helm, curl, jq, openssl
-# and sha256sum on the PATH (on macOS, sha256sum comes from GNU coreutils), and
-# takes about seven minutes after the downloads.
+# and sha256sum on the PATH (on macOS, sha256sum comes from GNU coreutils). A run
+# took five to eight minutes, downloads included.
 #
 # Part A (12a to 12i) routes OpenAI-style requests through the Gateway API
 # Inference Extension. Three replicas of the vLLM simulator
