@@ -208,8 +208,8 @@ reversibly, never by editing `10-`, `14-` or `16-`.
 > Captured are the renders, the dry runs and the step 2 error. The install
 > itself, and steps 5 to 9, are reader steps with no captured output: check
 > their results on your own cluster. Steps 10 to 12 are captured too. The
-> transcript labels them 12a to 12n. They come from a second recording,
-> appended to the same transcript, of the lab script
+> transcript labels them 12a to 12n, not the older step 12 cleanup. They come
+> from a recording, appended to the same transcript, of the lab script
 > [`08-05-deletion.sh`](../examples/security-lab/labs/08-05-deletion.sh). It
 > ran on a GitHub Actions runner, on a one-node kind cluster, through the
 > guide's generic lab workflow. The script makes no workload and needs no
@@ -834,8 +834,9 @@ fresh kind cluster is enough, including the one from step 0.
 The output below depends on version 1.37: the `Endpoints` deprecation warning,
 the `-v=8` request body and the FQDN warning are all 1.37 output. The lab
 script refuses to run unless the `kubectl` client and the API server are both
-1.37. It pins no tool by digest, because the workflow that runs it installs
-the tools at a pinned release. Its first command prints the versions:
+1.37. It pins no tool by digest and downloads nothing. The workflow installs
+`kubectl` at v1.37.2, and `jq` comes from the runner image and is not pinned.
+Its first command prints the versions:
 
 ```bash
 kubectl version
@@ -878,11 +879,11 @@ writes it into the children. The children also carry the finalizer
 `example.com/lab-hold`. No controller removes it, so a child stays in the list
 while it is deleting, and you can watch the collector's work. The lab removes
 a hold only where a step says so, and after each mode with the `release`
-helper that this step shows. The Deployment and StatefulSet cases of the
-same three modes are in
-[01.04](../01-core-workloads/04-replicasets-and-deployments.md) and
-[01.05](../01-core-workloads/05-statefulsets.md). The steps below use
-ConfigMaps to keep the output short.
+helper that this step shows.
+[01.04](../01-core-workloads/04-replicasets-and-deployments.md) describes the
+Deployment cascade and [01.05](../01-core-workloads/05-statefulsets.md) has a
+StatefulSet `--cascade=orphan` exercise. Neither runs foreground or
+background. The steps below use ConfigMaps to keep the output short.
 
 The lab reads state that controllers set a moment after a command returns.
 Before such a read it polls until the state is there: until the children carry
@@ -997,8 +998,8 @@ show
 <!-- gate: output -->
 ```
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-bg-blocker     2026-12-12T07:09:01Z   bg      true     [example.com/lab-hold]
-bg-bystander   2026-12-12T07:09:01Z   bg      false    [example.com/lab-hold]
+bg-blocker     2026-12-12T07:28:16Z   bg      true     [example.com/lab-hold]
+bg-bystander   2026-12-12T07:28:16Z   bg      false    [example.com/lab-hold]
 ```
 
 The owner is gone, and both children carry a `deletionTimestamp`. The OWNER
@@ -1044,11 +1045,11 @@ show
 
 <!-- gate: output -->
 ```
-2026-12-12T07:09:02Z
+2026-12-12T07:28:17Z
 ["foregroundDeletion"]
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-blocker     2026-12-12T07:09:02Z   fg      true     [example.com/lab-hold]
-fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
+fg-blocker     2026-12-12T07:28:17Z   fg      true     [example.com/lab-hold]
+fg-bystander   2026-12-12T07:28:17Z   fg      false    [example.com/lab-hold]
 ```
 
 Release only the child that blocks. The owner goes, and the bystander stays:
@@ -1069,7 +1070,7 @@ show
 <!-- gate: output -->
 ```
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
+fg-bystander   2026-12-12T07:28:17Z   fg      false    [example.com/lab-hold]
 ```
 
 The bystander never held the owner, and it is still deleting. Release it. The
@@ -1102,9 +1103,10 @@ orph-bystander   <none>     <none>   <none>   [example.com/lab-hold]
 ```
 
 Both children remain, with no owner and no `deletionTimestamp`. The finalizer
-is still on them, so nothing removed them. The three modes differ only in what
-they leave behind: background and foreground remove the children, and orphan
-keeps them. Release the orphans too:
+is still on them, so nothing removed them. The modes differ in order and in
+what they leave: background and foreground remove the children, foreground
+keeps the owner until the blocking children are gone, and orphan keeps the
+children. Release the orphans too:
 
 ```bash
 release orph
@@ -1264,9 +1266,10 @@ configmap/held patched
 namespace/p08-05-stuck condition met
 ```
 
-The namespace was gone one second after the patch in the recorded run. The
-controller retries after an estimate of 15 seconds while finalizers remain, so
-do not promise a time.
+The namespace was gone two seconds after the patch in the recorded run. While
+finalizers remain, the namespace controller requeues after about 8 seconds
+(half of its 15 second estimate, plus one), so do not promise a time. The
+source is [namespace_controller.go][nsctl-src] at v1.37.0.
 
 **Rung 5, the last resort: the `finalize` subresource.** It removes the
 namespace object without running any cleanup. It leaves in storage whatever the
@@ -1356,8 +1359,9 @@ kube-apiserver process and proxies `/apis/<group>/<version>` to the Service
 that the APIService names. Discovery requests to that server must come back
 within five seconds. The `Available` condition reports the state, and its
 reason says what is wrong. In the availability controller, the reasons for
-`Available: False` are `ServiceNotFound`, `ServicePortError`,
-`EndpointsNotFound`, `MissingEndpoints` and `FailedDiscoveryCheck`. `Passed`
+`Available: False` are `ServiceNotFound`, `FailedDiscoveryCheck` and, for a
+ClusterIP Service only, `ServicePortError`, `EndpointsNotFound` and
+`MissingEndpoints`. `Passed`
 is the True reason, and `ServiceAccessError` and `EndpointsAccessError` set
 Unknown when the controller cannot read the Service or its endpoints. The lab
 runs only `ServiceNotFound` and `FailedDiscoveryCheck`. The source is in
@@ -1549,7 +1553,7 @@ configmap/gcprobe-child created
 configmap "gcprobe" deleted from p08-05-gc namespace
 Error from server (NotFound): configmaps "gcprobe-child" not found
 NAME                         SERVICE                AVAILABLE                      AGE
-v1alpha1.ghost.example.com   p08-05-agg/ghost-api   False (FailedDiscoveryCheck)   10s
+v1alpha1.ghost.example.com   p08-05-agg/ghost-api   False (FailedDiscoveryCheck)   11s
 ```
 
 The `wait` prints nothing, because the child was already gone when it ran, and
@@ -1574,10 +1578,12 @@ apiservice.apiregistration.k8s.io "v1alpha1.ghost.example.com" deleted
 namespace/p08-05-victim condition met
 ```
 
-The transcript records the namespace gone 1 second after the APIService
-was deleted. The controller retries after an estimate of 15 seconds, so do not
-promise a time. A metrics-server APIService moving from `MissingEndpoints` to
-`Available` is covered in [06.04][ch0604].
+The transcript records the namespace gone 1 second after the APIService was
+deleted. A discovery failure is an ordinary error, so the controller requeues
+it with rate-limited backoff, and it retries as soon as discovery works. Do
+not promise a time ([namespace_controller.go][nsctl-src] at v1.37.0). A
+metrics-server APIService moving from `MissingEndpoints` to `Available` is
+covered in [06.04][ch0604].
 
 The footprint of the recorded run was small. The lab runs no workload and
 pulls no image, so it reads and changes API objects only. The command's
@@ -1591,21 +1597,21 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```
-bookstore-control-plane 558.1MiB / 15.61GiB cpu 12.34%
+bookstore-control-plane 557.9MiB / 15.61GiB cpu 7.25%
 ```
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4
+some avg10=0.00 avg60=0.00 avg300=0.00 total=10
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
 ```
 
-The node container used 558.1MiB of 15.61GiB on a 16 GiB runner, and the
-memory pressure totals were 4. The last step deletes the two namespaces that
-remain and counts what is left behind, which is the lab's namespaces and its
-APIService. `p08-05-gc` goes at once because step 10 released every hold. If
-you skipped a `release`, this command waits on that child's finalizer until the
-timeout, and the leftover count is not 0:
+The node container used 557.9MiB of 15.61GiB on a 16 GiB runner, and the
+memory pressure totals were 10 and 7. The last step deletes the two namespaces
+that remain and counts what is left behind, which is the lab's namespaces and
+its APIService. `p08-05-gc` goes at once because step 10 released every hold.
+If you skipped a `release`, this command waits on that child's finalizer until
+the timeout, and the leftover count is not 0:
 
 ```bash
 kubectl delete namespace p08-05-gc p08-05-agg --wait=true --timeout=180s
@@ -1632,7 +1638,8 @@ relies on instead.
   `curl`.** The lab ran `kubectl -v=8`, which shows the same body,
   `{"propagationPolicy":"Foreground"}`. The documented raw call is on the
   [cascading deletion task page][cascade-doc].
-- **Deployment, ReplicaSet and Pod orphan runs.** 01.04 and 01.05 own them.
+- **Deployment, ReplicaSet and Pod orphan runs.** 01.04 describes the
+  Deployment case and 01.05 exercises the StatefulSet orphan case.
   The task page above describes them.
 - **An extension API server behind an APIService, and CRD versus aggregated
   API.** The lab built none, so every APIService here points at a Service
@@ -1677,7 +1684,8 @@ relies on instead.
 [ns-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/namespace/deletion/namespaced_resources_deleter.go
 [crd-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiextensions-apiserver/pkg/controller/finalizer/crd_finalizer.go
 [agg-metrics-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/controllers/status/metrics/metrics.go
-[ksm-doc]: https://github.com/kubernetes/kube-state-metrics/blob/main/docs/metrics/cluster/namespace-metrics.md
+[ksm-doc]: https://github.com/kubernetes/kube-state-metrics/blob/v2.21.0/docs/metrics/cluster/namespace-metrics.md
+[nsctl-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/namespace/namespace_controller.go
 [ch1102]: ../11-advanced-production-patterns/02-operator-development.md
 [ch1302]: ../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md
 [ch0604]: ../06-production-readiness/04-autoscaling.md
@@ -1819,7 +1827,7 @@ relies on instead.
 > ([metrics.go][agg-metrics-src]). kube-state-metrics has
 > `kube_namespace_status_phase` with `phase="Terminating"` and
 > `kube_namespace_status_condition`, labelled `namespace`, `condition` and
-> `status`. Its documentation marks the first STABLE and the second
+> `status`. Its documentation at v2.21.0 marks the first STABLE and the second
 > EXPERIMENTAL, and lists three condition values: discovery, content and
 > group-version parsing failures, not the remaining-finalizers condition
 > ([namespace metrics][ksm-doc]). The lab scraped none of these. Never set

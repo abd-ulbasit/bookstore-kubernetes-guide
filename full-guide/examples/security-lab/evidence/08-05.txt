@@ -230,19 +230,21 @@ lab 08.05 finished
 # Step 12a to 12n, recorded later by running examples/security-lab/labs/08-05-deletion.sh
 # on a GitHub Actions runner (Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU,
 # about 16 GiB of memory, Docker 29.4.2), through the generic job of lab-on-runner.yml:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48945261923
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48946945697
 # (attempt 1). The harness sent the lab to a runner, the overflow the owner approved
-# for a full lab host. This recording replaces the first one (run 48942036953): the
-# script now prints the kubectl and server versions and refuses any other minor
+# for a full lab host. This recording replaces the earlier two (runs 48942036953
+# and 48945261923): the script now exits 1 when a check fails, where it exited 0
+# whatever the checks said. The steps are those of the second recording: the
+# script prints the kubectl and server versions and refuses any other minor
 # version, shows the release helper and its calls, and checks that the garbage
 # collector still deletes a dependent while the APIService is unavailable.
 # Commit: the script as it stands in the commit that records this transcript. The
-# runner built a temporary commit of the lab inputs on top of a0b21162, which was
+# runner built a temporary commit of the lab inputs on top of 16983911, which was
 # deleted after the run.
 # Tier A: a kind cluster of one node, Kubernetes v1.37.0 (kind v0.33.0, node image
 # pinned by digest in examples/security-lab/kind), kubectl v1.37.2, Helm v3.22.1,
-# containerd 2.3.4, jq from the runner image. The script exited 0 and every check
-# line says ok. The cluster here is the workflow's own, built from
+# containerd 2.3.4, jq from the runner image. The script exited 0, which now means
+# every check passed, and every check line says ok. The cluster here is the workflow's own, built from
 # cluster-restricted-default.yaml: the lab host's etcd --unsafe-no-fsync patch and
 # its local registry caches do not apply on a runner, and this lab runs no
 # workload and pulls no image. The steps read and change API objects only. The
@@ -311,8 +313,8 @@ configmap "bg" deleted from p08-05-gc namespace
 
 $ show
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-bg-blocker     2026-12-12T07:09:01Z   bg      true     [example.com/lab-hold]
-bg-bystander   2026-12-12T07:09:01Z   bg      false    [example.com/lab-hold]
+bg-blocker     2026-12-12T07:28:16Z   bg      true     [example.com/lab-hold]
+bg-bystander   2026-12-12T07:28:16Z   bg      false    [example.com/lab-hold]
 
 check: background: the owner is gone and both children are deleting: ok
 $ release bg
@@ -326,11 +328,11 @@ kubectl -n p08-05-gc delete configmap fg --cascade=foreground --wait=false -v=8 
 
 $ kubectl -n p08-05-gc get configmap fg -o jsonpath='{.metadata.deletionTimestamp}{"\n"}{.metadata.finalizers}{"\n"}'
 show
-2026-12-12T07:09:02Z
+2026-12-12T07:28:17Z
 ["foregroundDeletion"]
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-blocker     2026-12-12T07:09:02Z   fg      true     [example.com/lab-hold]
-fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
+fg-blocker     2026-12-12T07:28:17Z   fg      true     [example.com/lab-hold]
+fg-bystander   2026-12-12T07:28:17Z   fg      false    [example.com/lab-hold]
 
 check: foreground: the owner is still there with the foregroundDeletion finalizer: ok
 # Release only the child that blocks. The owner goes; the bystander stays.
@@ -339,7 +341,7 @@ configmap/fg-blocker patched
 
 $ show
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
+fg-bystander   2026-12-12T07:28:17Z   fg      false    [example.com/lab-hold]
 
 check: foreground: the owner is gone, the bystander is still deleting: ok
 $ release fg
@@ -394,7 +396,7 @@ kubectl wait --for=delete namespace/p08-05-stuck --timeout=120s
 configmap/held patched
 namespace/p08-05-stuck condition met
 
-# the namespace was gone 1 seconds after the patch
+# the namespace was gone 2 seconds after the patch
 check: stuck: the namespace is gone: ok
 ## step 12h: an APIService that points at a Service which is not there
 $ kubectl apply -f - <<EOF
@@ -485,7 +487,7 @@ configmap/gcprobe-child created
 configmap "gcprobe" deleted from p08-05-gc namespace
 Error from server (NotFound): configmaps "gcprobe-child" not found
 NAME                         SERVICE                AVAILABLE                      AGE
-v1alpha1.ghost.example.com   p08-05-agg/ghost-api   False (FailedDiscoveryCheck)   10s
+v1alpha1.ghost.example.com   p08-05-agg/ghost-api   False (FailedDiscoveryCheck)   11s
 
 check: victim: the namespace is held by a discovery failure: ok
 check: gc: the child was deleted while the APIService was unavailable: ok
@@ -526,11 +528,11 @@ namespace "p08-05-force" deleted
 check: force: the namespace is gone: ok
 ## step 12m: the footprint
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} cpu {{.CPUPerc}}' "${ctx#kind-}-control-plane"
-bookstore-control-plane 558.1MiB / 15.61GiB cpu 12.34%
+bookstore-control-plane 557.9MiB / 15.61GiB cpu 7.25%
 
 $ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4
+some avg10=0.00 avg60=0.00 avg300=0.00 total=10
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
 
 ## step 12n: delete the last two namespaces and look for anything left
 $ kubectl delete namespace p08-05-gc p08-05-agg --wait=true --timeout=180s
