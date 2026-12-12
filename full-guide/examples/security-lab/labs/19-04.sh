@@ -300,12 +300,14 @@ cat >csi.yaml <<YAML
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NSC
+  name: p19-04-csi
   labels:
     # Privileged, for exactly this: the plugin bind-mounts under /var/lib/kubelet with
     # Bidirectional propagation, which needs a privileged container.
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/enforce-version: latest
+YAML
+cat >>csi.yaml <<YAML
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -606,7 +608,7 @@ cat >kured.yaml <<YAML
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NSK
+  name: p19-04-kured
   labels:
     # Privileged, for exactly this: privileged: true and hostPID: true, to run the reboot
     # command in the host mount namespace, and a hostPath for the sentinel.

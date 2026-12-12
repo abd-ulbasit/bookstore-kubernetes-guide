@@ -87,10 +87,10 @@ pull request that adds the chapter.
   start, each failure induced and read from the status, the event and
   `crictl`, then the tools for a node you can reach.
   <!-- link-later: 19.03 -->
-- **19.04 Node maintenance, failure and replacement**
+- **[19.04 Node maintenance, failure and replacement][ch1904]**
   (`04-node-maintenance-and-failure.md`). The eviction API called directly, a
   stateful Pod stuck on a dead node, an automatic reboot with a lock, and a
-  node replaced with a fresh identity. <!-- link-later: 19.04 -->
+  node replaced with a fresh identity.
 - **[19.05 Control-plane failure drills][ch1905]**
   (`05-control-plane-failure-drills.md`). Triage when `kubectl` does not
   answer, then four faults injected, diagnosed and reverted: a broken API
@@ -123,6 +123,7 @@ Run these labs only on clusters you own. Several of them break a control plane
 on purpose, and every one of them does it to a throwaway kind cluster.
 
 [part08]: ../08-day-2-operations/01-cluster-lifecycle.md
+[ch1904]: 04-node-maintenance-and-failure.md
 [ch1905]: 05-control-plane-failure-drills.md
 [ch0803]: ../08-day-2-operations/03-troubleshooting-playbook.md
 [ch1008]: ../10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
