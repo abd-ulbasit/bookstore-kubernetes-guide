@@ -579,6 +579,7 @@ exceptions:
       deletes it at the end.
     upstream: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
     chapter: 19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md
+    expires: 2027-06-30
   - namespace: p08-06-csi
     level: privileged
     reason: >-
@@ -593,7 +594,6 @@ exceptions:
     upstream: https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.19.0/deploy/kubernetes-1.35/hostpath/csi-hostpath-plugin.yaml
     chapter: 08-day-2-operations/06-restore-drills-and-cluster-migration.md
     expires: 2027-06-30
-
   - namespace: p08-06-velero
     level: baseline
     reason: >-
