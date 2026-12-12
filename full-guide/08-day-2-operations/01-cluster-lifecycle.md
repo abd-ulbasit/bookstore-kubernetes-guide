@@ -694,13 +694,14 @@ namespace "p08-01-drain" deleted
   marks the kind recreation as not run.
 - **Cluster API: clusters as objects.** A management cluster runs controllers
   that reconcile `Cluster`, `MachineDeployment` and `KubeadmControlPlane`
-  objects
-  into workload clusters on an infrastructure provider. A version upgrade is a
-  field change on those objects. The controllers then perform the rolling
-  control-plane-then-nodes replacement, the same sequence as this chapter,
-  expressed declaratively
+  objects into workload clusters on an infrastructure provider. A version
+  upgrade is a field change on those objects. The controllers then perform the
+  rolling control-plane-then-nodes replacement, the same sequence as this
+  chapter, expressed declaratively
   ([Part 00 ch.06](../00-foundations/06-declarative-api-model.md)
-  and the controller pattern in [ch.05](05-operators-and-crds.md)).
+  and the controller pattern in [ch.05](05-operators-and-crds.md)). Chapter
+  19.08 <!-- link-later: 19.08 --> creates a workload cluster this way and
+  replaces a failed machine through the objects.
 
 ## Production notes
 

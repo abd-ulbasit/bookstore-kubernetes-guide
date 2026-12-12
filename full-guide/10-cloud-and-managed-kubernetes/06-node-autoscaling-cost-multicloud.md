@@ -87,12 +87,20 @@ the pricing model; portability = the K8s API is, the cloud plumbing isn't.**
   **PDBs**: [Part 06 ch.05](../06-production-readiness/05-reliability-and-disruptions.md)),
   it removes the node. Simple, mature, but **node *shape* is fixed by the
   group**: you pick instance types up front; CA only changes *count*.
-- **Karpenter (AWS/EKS)**: scales by **provisioning individual right-sized
+- **Karpenter**: scales by **provisioning individual right-sized
   nodes** from a broad instance-type set, JIT, to fit the *exact* pending
   Pods' requests/constraints; then **consolidates** (replaces/removes
   under-used nodes, repacking Pods) and handles **spot** + **disruption
   budgets**. No pre-defined groups; node *shape* is chosen per need, so less
-  waste and faster scale. Configured by `NodePool` + `EC2NodeClass` CRDs.
+  waste and faster scale. Configured by a `NodePool` plus a node class that
+  belongs to the cloud's provider: `EC2NodeClass` on AWS. Karpenter is not
+  AWS-only. The core, [kubernetes-sigs/karpenter][karp-core], is a
+  multi-cloud project and each cloud supplies a provider. This chapter
+  installs the AWS provider on EKS. The Azure provider is what AKS node
+  auto-provisioning runs (the AKS bullet below), and the core repository also
+  holds a `kwok` provider that creates fake nodes, which
+  [04.04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md)
+  runs.
 - **GKE node auto-provisioning / Autopilot; AKS**: GKE NAP creates/sizes node
   pools automatically (CA-plus-shape); **GKE Autopilot** removes node
   management entirely (you declare Pods; Google sizes the nodes and bills
@@ -137,9 +145,10 @@ the pricing model; portability = the K8s API is, the cloud plumbing isn't.**
   ([ch.04](04-cloud-networking-and-load-balancing.md)), IAM mapping
   ([ch.03](03-cloud-identity.md)), CSI driver/StorageClass
   ([ch.05](05-cloud-storage-and-data.md)), CNI specifics, and the node
-  autoscaler (Karpenter's AWS provider is AWS-only; AKS and GKE ship their
-  own). Multi-cloud = keep the portable layer
-  pristine and isolate the non-portable layer in overlays/values.
+  autoscaler (`EC2NodeClass` and the rest of Karpenter's AWS provider are
+  AWS-only, AKS node auto-provisioning runs the Azure provider with an
+  `AKSNodeClass`, and GKE ships its own). Multi-cloud = keep the portable
+  layer pristine and isolate the non-portable layer in overlays/values.
 
 The trap to hold onto: **a node autoscaler does not fix bad requests, and
 spot does not fix the data tier.** Sequence: right-size requests ([Part 06
@@ -469,7 +478,7 @@ spec:
 ```sh
 # Set <RELEASE> in the file to the AL2023 release you reviewed first; the file
 # header explains why.
-kubectl apply -f examples/bookstore/cloud/karpenter-nodepool.yaml   # Karpenter-EKS only
+kubectl apply -f examples/bookstore/cloud/karpenter-nodepool.yaml   # AWS provider (EC2NodeClass)
 kubectl get nodepool,ec2nodeclass
 # Now drive the catalog HPA (the Part 06 ch.04 load test) so Pods go Pending;
 # watch Karpenter provision a RIGHT-SIZED node JIT, place them, then
@@ -795,13 +804,14 @@ rather than dry-running them. The two refusals are omitted above.
   identity mapping ([ch.03](03-cloud-identity.md)), the CSI driver +
   StorageClass `parameters` ([ch.05](05-cloud-storage-and-data.md)), the CNI
   specifics ([ch.04](04-cloud-networking-and-load-balancing.md)), and the node
-  autoscaler (Karpenter's AWS provider is AWS-only; AKS and GKE have their own
-  provisioners). Multi-cloud/hybrid strategy = keep the
-  portable layer untouched and confine the non-portable layer to overlays/
-  values/per-cluster add-ons: exactly the Kustomize/Helm structure Part 07
-  already gave the Bookstore. "Portable Kubernetes" is true *for the workload*
-  and false *for the cloud plumbing*; conflating the two causes both the
-  accidental-lock-in and the accidental-rewrite failures.
+  autoscaler (`EC2NodeClass` and the rest of Karpenter's AWS provider are
+  AWS-only, AKS node auto-provisioning runs the Azure provider with an
+  `AKSNodeClass`, and GKE has its own provisioner). Multi-cloud/hybrid
+  strategy = keep the portable layer untouched and confine the non-portable
+  layer to overlays/values/per-cluster add-ons: exactly the Kustomize/Helm
+  structure Part 07 already gave the Bookstore. "Portable Kubernetes" is
+  true *for the workload* and false *for the cloud plumbing*; conflating the
+  two causes both the accidental-lock-in and the accidental-rewrite failures.
 
 ## Production notes
 
@@ -872,7 +882,7 @@ helm upgrade --install karpenter-crd oci://public.ecr.aws/karpenter/karpenter-cr
 helm upgrade --install karpenter oci://public.ecr.aws/karpenter/karpenter \
   --version 1.15.1 -n karpenter \
   --set settings.clusterName=$CLUSTER_NAME ...           # IRSA SA (ch.03), no key
-kubectl apply -f examples/bookstore/cloud/karpenter-nodepool.yaml   # EKS only; set <RELEASE> first
+kubectl apply -f examples/bookstore/cloud/karpenter-nodepool.yaml   # AWS provider; set <RELEASE> first
 
 # Watch the node tier react to the Part 06 ch.04 HPA/KEDA Pod growth
 kubectl get nodeclaims -w                                  # Karpenter add/remove
@@ -957,7 +967,7 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
 4. **What is portable across EKS/GKE/AKS, and what is not?**
    <details><summary>Show answer</summary>
 
-   Portable: the Kubernetes API itself (Deployments, Services, StatefulSets, PVCs by abstract StorageClass), Helm/Kustomize/GitOps tooling, RBAC, NetworkPolicy resources, Prometheus metrics names, Istio/Linkerd manifests, application code. Not portable: load-balancer Service annotations (ALB/NLB/GCLB/AGIC), CSI driver names (`ebs.csi.aws.com` vs `pd.csi.storage.gke.io`), CNI specifics (VPC CNI vs Calico vs Cilium), cloud IAM bindings (IRSA vs Workload Identity vs Federated Credential), node autoscaler (the Karpenter AWS provider is AWS-only; AKS and GKE have their own). The discipline: keep the portable layer in `base/`, isolate non-portable in `overlays/aws/` and `overlays/gcp/`.
+   Portable: the Kubernetes API itself (Deployments, Services, StatefulSets, PVCs by abstract StorageClass), Helm/Kustomize/GitOps tooling, RBAC, NetworkPolicy resources, Prometheus metrics names, Istio/Linkerd manifests, application code. Not portable: load-balancer Service annotations (ALB/NLB/GCLB/AGIC), CSI driver names (`ebs.csi.aws.com` vs `pd.csi.storage.gke.io`), CNI specifics (VPC CNI vs Calico vs Cilium), cloud IAM bindings (IRSA vs Workload Identity vs Federated Credential), node autoscaler (the Karpenter AWS provider is AWS-only; AKS runs Karpenter's Azure provider, and GKE has its own). The discipline: keep the portable layer in `base/`, isolate non-portable in `overlays/aws/` and `overlays/gcp/`.
 
    </details>
 
@@ -1018,6 +1028,13 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
   Karpenter scheduling <https://karpenter.sh/docs/concepts/scheduling/>, and
   Karpenter capacity buffers
   <https://karpenter.sh/docs/concepts/capacitybuffers/>.
+- Checked 2026-12-12, for the providers: the Karpenter core repository and
+  its list of provider implementations
+  <https://github.com/kubernetes-sigs/karpenter>, its `kwok` provider
+  <https://github.com/kubernetes-sigs/karpenter/tree/main/kwok>, the Azure
+  provider <https://github.com/Azure/karpenter-provider-azure>, and the AKS
+  page that says NAP deploys and manages Karpenter
+  <https://learn.microsoft.com/en-us/azure/aks/node-auto-provisioning>.
 - Cited, not run (checked 2026-11-04): Google Cloud Spot VMs
   <https://docs.cloud.google.com/compute/docs/instances/spot>, GKE Spot VMs
   <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/spot-vms>,
@@ -1026,3 +1043,4 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
   <https://docs.cloud.google.com/kubernetes-engine/docs/how-to/cluster-autoscaler>.
 
 [headroom-lab]: ../06-production-readiness/06-capacity-and-cost.md#6-headroom-for-fast-scale-up
+[karp-core]: https://github.com/kubernetes-sigs/karpenter

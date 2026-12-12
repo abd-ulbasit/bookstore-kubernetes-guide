@@ -425,11 +425,11 @@ kubectl -n prometheus-system port-forward svc/kube-prometheus-stack-grafana 3000
 # bookstore-platform-cost (the ConfigMap of the same name carries it)
 # Variable: tenant
 # Panels:
-#   - Total cost, last 30 days (stat, USD)
+#   - Total cost (last 30 days, USD) (stat)
 #   - Cost per tenant (last 30 days) (table)
 #   - Cost per workload-class (pie)
 #   - GPU vs CPU spend per tenant (USD/hour) (time series, the ML watchlist)
-#   - Unallocated cost % (gauge, should be under 1%)
+#   - Unallocated cost % (should be < 1%) (gauge)
 ```
 
 ### 6. Trigger a budget alert
@@ -466,8 +466,12 @@ done
 
 Production: a federation of per-region OpenCost instances writes to a
 central Prometheus (Mimir / Thanos), and the dashboard queries the
-federated view. The platform-overview dashboard's `region` variable
-filters across them.
+federated view. The cost dashboard has one variable, `tenant`, and no
+`region` variable. The `region` variable belongs to the platform-overview
+dashboard of [13.09](09-observability-otel-tempo-loki-prometheus-grafana.md),
+where it filters the request-rate, error and latency panels, and it does not
+filter cost. To read cost by region today, query each cluster's OpenCost as
+above.
 
 ## How it works under the hood
 
