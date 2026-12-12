@@ -222,3 +222,21 @@ regexTarget = "line"
 regexes = [
   '''(?m)^(\$ )?kubectl -n p18-07-api wait --for=condition=Available deployment --all --timeout=240s$''',
 ]
+
+[[allowlists]]
+description = """19.07 prints the tail of the serial number of the certificate the \
+API server presents (the last 8 hex digits of a public certificate's serial), \
+and the image digest of the running kube-apiserver container. generic-api-key \
+reads the words before them as a key. Neither is a secret. Pinned to the rule, \
+the lab transcript and the chapter, and the two exact line shapes."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/examples/security-lab/evidence/19-07\.txt$''',
+  '''^full-guide/19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^the API server presents: serial=\.\.\.[0-9A-F]{8}$''',
+  '''(?m)^kube-apiserver sha256:[0-9a-f]{64} CONTAINER_RUNNING$''',
+]
