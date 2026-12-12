@@ -63,7 +63,7 @@ kubectl --context kind-bookstore-platform-${REGION} \
 
 ### 2b. Has spend trended up or jumped?
 
-Open the cost dashboard's "Cost per tenant – last 30 days" panel:
+Open the cost dashboard's "Cost per tenant (last 30 days)" panel:
 - **Linear ramp** → organic growth; budget needs review.
 - **Step jump** → a new workload landed; identify it.
 - **Sustained spike** → a runaway job (training loop, recursive

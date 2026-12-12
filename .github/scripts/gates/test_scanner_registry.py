@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import scanner_registry as sr
 from test_also_trees import HAVE_HELM, VIOLATING_TEMPLATE, make_chart
@@ -23,6 +24,21 @@ from test_gates import HARDENED, HAVE_TRIVY, StaticRunner, fixture, write
 import static_gate as sg
 
 TODAY = date.today()
+
+
+class PinnedDate(date):
+    """A date whose today() is TODAY, for the gate under test.
+
+    The static gate asks date.today() when it loads the registry, and it has no
+    flag to pin the day. A test that built its dates from TODAY at import would
+    disagree with the gate if the run crossed 00:00 UTC in between, and an entry
+    one day past the 12-month limit would then be honoured. Patching the gate's
+    date gives the test and the gate one day.
+    """
+
+    @classmethod
+    def today(cls):
+        return TODAY
 
 
 def entry(id_="KSV-0012", paths=("a/b.yaml",), statement="checked by hand", expired_at=None, section="misconfigurations"):
@@ -189,6 +205,9 @@ class RegistryHonouredTests(StaticRunner, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
+        pin = mock.patch.object(sg, "date", PinnedDate)
+        pin.start()
+        self.addCleanup(pin.stop)
         self.tree = self.tmp / "examples"
         write(self.tree, "bad.yaml", fixture("violating-deployment.yaml"))
         self.base = self.manifest([("a.md", HARDENED)])

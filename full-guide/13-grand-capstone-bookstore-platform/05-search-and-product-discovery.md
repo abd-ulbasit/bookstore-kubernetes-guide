@@ -252,15 +252,17 @@ the build runs as root. Kaniko's upstream repository
 ([GoogleContainerTools/kaniko](https://github.com/GoogleContainerTools/kaniko))
 is archived, last pushed 2025-06-03. A maintained fork is
 [chainguard-forks/kaniko](https://github.com/chainguard-forks/kaniko). Strimzi
-0.40.0, the version pinned here, still builds with Kaniko. Strimzi has since
-moved the Connect build to Buildah (beta and on by default in 1.0.0, GA in
-1.3.0, per its changelog). Its proposal 114, in
-[strimzi/proposals](https://github.com/strimzi/proposals), says the Buildah
-build can run rootless but needs capabilities that `restricted` drops, so on
-a newer operator check the namespace level again. A namespace has one level,
-so `kafka-system` takes `baseline`, the strictest level that admits the
-build. The exception is
-registered in `security/namespace-exceptions.yaml` with its reason and an
+0.40.0, the version pinned here, still builds with Kaniko. A newer release
+exists: on 2026-12-12 the latest stable release on Strimzi's [releases
+page][strimzi-releases] was 1.3.1, published 2026-11-04. The chapter was not
+rerun on it, so the pin stays. Strimzi has moved the Connect build to Buildah
+(beta and on by default in 1.0.0, GA in 1.3.0, per its changelog). Its
+proposal 114, in [strimzi/proposals](https://github.com/strimzi/proposals),
+says the Buildah build can run rootless but needs capabilities that
+`restricted` drops, so on a newer operator check the namespace level again. A
+namespace has one level, so `kafka-system` takes `baseline`, the strictest
+level that admits the build. The exception is registered in
+`security/namespace-exceptions.yaml` with its reason and an
 expiry. `examples/bookstore-platform/kafka/networkpolicy.yaml` gives
 `kafka-system` a default deny, then allows the TLS listener's clients and
 Strimzi's own traffic. Step 2 applies it. Its allows were written from the
@@ -849,3 +851,5 @@ Checklist (search wired correctly when all six are yes):
   <https://strimzi.io/docs/operators/0.40.0/configuring.html> and the
   deploying guide (external configuration, the cluster and clients CAs)
   <https://strimzi.io/docs/operators/0.40.0/deploying.html>.
+
+[strimzi-releases]: https://github.com/strimzi/strimzi-kafka-operator/releases

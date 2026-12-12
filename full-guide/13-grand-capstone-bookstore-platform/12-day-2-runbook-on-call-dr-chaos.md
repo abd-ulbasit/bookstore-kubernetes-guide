@@ -927,7 +927,22 @@ Closing checklist (the Day-2 story closed when all seven are yes):
 6. **The "what we did NOT build" list: pick three things the v2 platform deliberately does not include, and justify each.**
    <details><summary>Show answer</summary>
 
-   Open-ended; honest answers: (1) **No service mesh enforced everywhere**: we ambient-mesh the bookstore namespace but don't enforce mesh on platform-system; the cost/complexity vs benefit isn't there for the small platform. (2) **No automated production model promotion**: drift triggers a retrain, but production rollout is human-gated. We don't trust the eval gate to be safe enough for "deploy without a human." (3) **No multi-master Postgres**: active-passive with manual failover is the chosen RTO/RPO. Multi-master adds operational complexity that outweighs the ~3 min RTO improvement at our scale. (4) **No comprehensive cost showback yet**: OpenCost reports but we don't bill tenants per-cluster-hour. Other reasonable picks: no compliance-as-code (SOC2 evidence collection), no zero-trust micro-segmentation, no fully automated chaos in prod (we keep it staging-only). The discipline is: every "did not build" is a deliberate trade with a written reason, not an oversight.
+   Open-ended; honest answers: (1) **No service mesh enforced everywhere**: we
+   ambient-mesh the bookstore namespace but don't enforce mesh on
+   platform-system; the cost/complexity vs benefit isn't there for the small
+   platform. (2) **No automated production model promotion**: drift triggers a
+   retrain, but production rollout is human-gated. We don't trust the eval gate
+   to be safe enough for "deploy without a human." (3) **No multi-master
+   Postgres**: active-passive with manual failover is the chosen RTO/RPO.
+   Multi-master adds operational complexity that outweighs the recovery-time
+   gain at our scale, and the guide measures no such gain: the writer failover
+   figure in [13.03](03-multi-region-active-active.md) is a design target, under
+   10 minutes. (4) **No comprehensive cost showback yet**: OpenCost reports but
+   we don't bill tenants per-cluster-hour. Other reasonable picks: no
+   compliance-as-code (SOC2 evidence collection), no zero-trust
+   micro-segmentation, no fully automated chaos in prod (we keep it
+   staging-only). The discipline is: every "did not build" is a deliberate trade
+   with a written reason, not an oversight.
 
    </details>
 

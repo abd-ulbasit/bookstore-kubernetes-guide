@@ -393,7 +393,10 @@ class RegistryGateCliTests(unittest.TestCase):
         self.scanner_file.write_text("# nothing excepted\n", encoding="utf-8")
 
     def run_gate(self, *args, namespaces=True, scanner=True):
-        argv = ["--root", str(self.root), "--scan", str(self.tmp), "--trivy", "no-such-trivy-binary"]
+        # Pin the day to TODAY, so a run that crosses 00:00 UTC cannot make the
+        # gate and the dates the tests built from TODAY disagree. A test's own
+        # --today comes later in argv and wins.
+        argv = ["--root", str(self.root), "--scan", str(self.tmp), "--trivy", "no-such-trivy-binary", "--today", TODAY.isoformat()]
         if namespaces:
             argv += ["--namespace-registry", str(self.ns_file)]
         if scanner:

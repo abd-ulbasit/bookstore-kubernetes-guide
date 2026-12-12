@@ -75,7 +75,7 @@ data:
         {
           "id": 2,
           "type": "table",
-          "title": "Cost per tenant \u2014 last 30 days",
+          "title": "Cost per tenant (last 30 days)",
           "datasource": "Prometheus",
           "gridPos": {
             "h": 12,
