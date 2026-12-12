@@ -12,8 +12,8 @@
 > loss, and an alert before a volume fills.
 
 **Estimated time:** ~15 min read · ~60 min hands-on, plus ~20 min for the
-headroom lab in section 6 and the load lab in sections 7 and 8, which the
-transcript did not time **Prerequisites:** [Part
+headroom lab in section 6, and about the same again for the load lab in
+sections 7 and 8 (not timed in the transcript) **Prerequisites:** [Part
 01 ch.03](../01-core-workloads/03-resources-and-qos.md): requests reserve,
 limits cap, QoS decides eviction · [Part 06
 ch.01](01-observability-metrics.md): usage data drives right-sizing · [Part 06
@@ -26,8 +26,8 @@ with OpenCost and keep its billing credential out of values files · • run the
 FinOps loop on the Bookstore: measure → right-size → save → re-measure · •
 reserve headroom with a negative-priority placeholder Deployment, and raise it
 before a known peak with a narrowly scoped CronJob · • find the knee of a
-service with an open-model k6 run, and say why a closed run cannot · • size
-nodes for N+1 and for a zone loss from the planning rate · • write a
+service with an open-model k6 run, and say why a closed run cannot find it ·
+• size nodes for N+1 and for a zone loss from the planning rate · • write a
 `predict_linear` alert on a gauge, and say when it beats a static one
 
 <!-- tags: cost, finops, autoscaling, quotas, headroom, day-2, load-testing, capacity-planning -->
@@ -219,8 +219,8 @@ and the load Job were checked with server-side dry runs only, so neither ran.
 > Pods on the fake node become Ready, and applies the NetworkPolicies. The
 > run-by-run history, with the failures, is in the header of the transcript.
 
-> **About sections 7 and 8.** The load lab was recorded after the rest of
-> this chapter, in the same transcript, as steps 19p to 19y. The script
+> **About sections 7 and 8.** The load lab was recorded after the rest of this
+> chapter, in the same transcript, as steps 19p to 19y. The script
 > `full-guide/examples/security-lab/labs/06-06-load.sh` ran them on the lab
 > host, a four-core laptop, and not on a GitHub Actions runner, with a local
 > harness that mirrors `lab-on-runner.yml`. The transcript is
@@ -228,28 +228,30 @@ and the load Job were checked with server-side dry runs only, so neither ran.
 > "Step 19p to 19y" on. The lab is tier A (kind), on a one-node kind cluster
 > that the harness provided. Run it only against a cluster you own. The script
 > refuses to start unless the kubectl context is a kind cluster and a local
-> Docker engine answers. Only steps 19t and 19x use Docker, for a memory
-> sample. The script creates the namespace `p06-06-load`, labelled
-> `restricted` for enforce, audit and warn, with six NetworkPolicies: a
-> default-deny, an allow for DNS, and an egress and an ingress allow for each
-> of the two paths (k6 to the service, Prometheus to the exporter). It runs
-> four workloads, each with the baseline and a memory limit: the
-> service under test, k6 (a Job for each run), Prometheus and a volume
-> exporter. It deletes the namespace at the end. The script holds the
+> Docker engine answers. Run it with a one-node kind cluster as the current
+> context: `bash full-guide/examples/security-lab/labs/06-06-load.sh`. It
+> needs kubectl, jq, envsubst and a local Docker engine. Only steps 19t and
+> 19x use Docker, for a memory sample. The script creates the namespace
+> `p06-06-load`, labelled `restricted` for enforce, audit and warn, with six
+> NetworkPolicies: a default-deny, an allow for DNS, and an egress and an
+> ingress allow for each of the two paths (k6 to the service, Prometheus to
+> the exporter). It runs four workloads, each with the baseline and a memory
+> limit: the service under test, k6 (a Job for each run), Prometheus and a
+> volume exporter. It deletes the namespace at the end. The script holds the
 > manifests (`namespace.yaml`, `sut.yaml`, `k6-job.yaml` and `mon.yaml`), and
 > sections 7 and 8 show output and excerpts, not the files. k6 v2.4.0,
-> Prometheus v3.17.0 and Python 3.13-slim are pinned by digest, and the
-> script downloads no tool. The run exited 0 with `checks failed: 0`. Step 19s
-> is a deliberate failure: k6 exits with code 99 when a threshold fails. The
-> rates are whole numbers taken from the capacity that step 19r measures, so
-> another host prints other numbers.
+> Prometheus v3.17.0 and Python 3.13-slim are pinned by digest, and the script
+> downloads no tool. The run exited 0 with `checks failed: 0`. Step 19s is a
+> deliberate failure: k6 exits with code 99 when a threshold fails. The rates
+> are whole numbers taken from the capacity that step 19r measures, so another
+> host prints other numbers.
 >
-> Two things failed first. k6 gave no result for two runs that used decimal
-> arrival rates; the log was not kept, so the cause is not confirmed.
-> Prometheus 3 did not scrape the volume exporter until it sent a
-> Content-Type header. The footprint is lower than the estimate made before
-> the run, about 1.3 GiB. The node container used 691.2 MiB 100 s into the
-> sweep, and 1011 MiB at the end with every workload still running. Pod
+> Two things failed first. k6 gave no result for
+> two runs that used decimal arrival rates; the log was not kept, so the cause
+> is not confirmed. Prometheus 3 did not scrape the volume exporter until it
+> sent a Content-Type header. The footprint is lower than the estimate made
+> before the run, about 1.3 GiB. The node container used 691.2 MiB 100 s into
+> the sweep, and 1011 MiB at the end with every workload still running. Pod
 > requests were 128Mi for k6, 128Mi for Prometheus, 64Mi for the service and
 > 64Mi for the exporter.
 
@@ -272,7 +274,8 @@ three minutes. `backoffLimit: 0` stops retries, so a broken load test cannot
 multiply, and `ttlSecondsAfterFinished` removes the finished Job after ten
 minutes. The Job produces usage for right-sizing. It is not a capacity test: a
 fixed number of parallel requests waits for each answer before it sends the
-next, so it cannot show where the service starts to saturate. See [section
+next, so its latency is set by the number of requests in flight and does not
+show where the service starts to saturate. See [section
 7](#7-load-the-knee-and-the-headroom-arithmetic).
 
 The catalog's network policy from
@@ -2733,7 +2736,13 @@ if (mode === 'over') {           // open model above the capacity
 The script's `handleSummary` function prints one `LOAD` line for each
 scenario. It gives the offered rate, the completed requests per second, the
 request count, the p50, p95, p99 and maximum in milliseconds, and the
-dropped iterations. The script also defines `k6run RUN MODE RATES GATE`, a
+dropped iterations. `done_per_s` is the request count divided by the scenario
+length. Requests still queued when the scenario ends finish afterwards, so in
+overload it can exceed the capacity (54.9 against 47.5 in step 19s). Read it
+as a count, not a service rate. The same effect makes the capacity from the
+closed run a little high, good to about 2 to 3 percent: the 20 requests still
+queued at the end need about 0.4 s more, so 951 requests took about 20.4 s,
+which is 46.6 per second. The script also defines `k6run RUN MODE RATES GATE`, a
 shell function. It fills in `k6-job.yaml`, applies the Job, waits for it and
 saves its log. A reader following by hand needs the same Job, and cannot run
 `k6run` without the script.
@@ -2768,10 +2777,13 @@ echo "capacity C = $CAP requests per second; the 20 users keep 20 requests in th
 capacity C = 47.5 requests per second; the 20 users keep 20 requests in the queue, so every request waits for the 19 ahead of it: 20 / C = 421 ms
 ```
 
-So the closed model reports a latency set by the user count and the
-capacity, about 0.4 s here, whatever rate the service must absorb. The number
-is not wrong. It answers "how long does a user wait with 20 users", and it
-cannot size anything.
+This is Little's law, N = X x R: N requests in the system, at a throughput X,
+each spend R in it. With N = 20 and X = C, R is 20 / C. So the closed run's
+throughput gives the capacity, and the other scenarios use it. Its latency is
+set by the user count (20 / C, about 0.4 s here) and says nothing about
+latency at a given arrival rate, so it cannot find the knee or size node
+counts. The number is not wrong. It answers "how long does a user wait with 20
+users".
 
 Step 19s offers an open load at 1.3 times the capacity, 62 requests per second
 for 15 s. The gate is `p(95)<250`. The step is labelled deliberate, because it
@@ -2803,6 +2815,21 @@ A note on `dropped_iterations`: in k6 it counts iterations that were not
 started because no VU was free (the arrival-rate executors). Here it is 108.
 So k6 could not keep the schedule it was asked for, and the load the service
 got was not the load the script named. Read that count before the percentiles.
+
+The limit that matters at the knee is `preAllocatedVUs`, not `maxVUs`. The
+[arrival-rate VU allocation][k6-alloc] page says that the number of
+pre-allocated VUs determines how many iterations k6 can start. The lab sets
+`preAllocatedVUs: 20` and `maxVUs: 100`. At 48 per second the largest latency
+is 791 ms, so at most about 48 x 0.79 = 38 requests were in flight, well under
+100, yet 16 iterations were dropped. By Little's law the mean number in flight
+is the rate times the mean latency. Taking the median of 463 ms for the mean
+gives 48 x 0.46 s = 22, above the 20 that were ready. The same holds in the
+open stall run below, where 3 s of stall at 14 per second puts 42 requests in
+flight. Size `preAllocatedVUs` to at least the rate times the worst latency
+you expect (here 52 x 1 s, about 52) and keep `maxVUs` above it. The sweep
+rows from 43 to 52 per second and the 12 drops in the stall run carry this
+caveat: the generator's own limit shaped them. This is an inference from the
+arithmetic. The lab was not re-run with a larger `preAllocatedVUs`.
 
 #### The knee
 
@@ -2861,7 +2888,7 @@ needs longer steps and repeated runs.
 Step 19u runs a 3 s stall under two generators at the same time. The stall is
 one request that blocks the service's only worker, and it starts at t = 8 s.
 The closed generator has 2 users with a 100 ms pause. The open generator
-sends 14 requests per second whatever the service does.
+sends 14 requests per second, the scheduled rate less any dropped iterations.
 
 ```sh
 echo "the service stalls for 3 s at t=8 s; the open arrivals are $STALLRATE per second and the closed model has 2 users with a 100 ms pause"
@@ -2889,7 +2916,10 @@ The stall lasts 3 s and 14 requests arrive each second, so 14 x 3 = 42
 requests should have arrived during it. The closed generator sent only two,
 one per user, and each user waited. So the closed run records one slow answer
 per user and no more. Its p95 and p99 do not show the stall. Its maximum of
-3.1 s does. The open run puts the stall at p95 (2.4 s) and p99 (3.0 s).
+3.1 s does. The open run puts the stall at p95 (2.4 s) and p99 (3.0 s). The
+open run dropped 12 of its 280 iterations (the VU limit described under
+`dropped_iterations`), so only 268 were sent, and its p95 and p99 are still a
+lower bound.
 
 This is coordinated omission. The client waits for each answer before it sends
 the next request, so the requests that should have gone out during a stall
@@ -2944,15 +2974,37 @@ runs 24 Pods on 6 nodes. N+1 costs 25 percent more than the 4 nodes. The zone
 rule costs 50 percent more. Before rounding up, the total grows by
 zones / (zones - 1), which is 1.5 for three zones.
 
+The 25 and 50 percent figures are not like for like. The N+1 line says that 16
+Pods "still fit" on the 4 nodes that are left. That is a statement about room,
+not about Pods that are running. When a node dies, up to 4 of its Pods die
+with it, and the service runs 12 Pods, which is 456 requests per second at
+the planning rate of 38, against a peak of 600. The gap lasts until the
+controller has recreated the Pods and the scheduler has placed them. The
+`node.kubernetes.io/not-ready` taint tolerates a failing node for 300 s by
+default ([04.02](../04-scheduling/02-affinity-taints-topology.md)), so the
+wait is minutes, not seconds. This is the usual N+1 mistake. The zone rule
+differs in kind: it keeps 24 Pods running, so after a zone loss 16 are still
+serving and the load shifts at once.
+
+To survive a node loss at peak with no rescheduling gap, run
+ceil(16 x 5/4) = 20 Pods, 4 on each of the 5 nodes. A node loss then leaves
+16 Pods at 37.5 requests per second each, and the node count does not change.
+Otherwise the plan relies on rescheduling and on that toleration.
+
 The load per Pod is 25.0 with every zone up, since 600 / 24 = 25. After a
 zone is lost it is 37.5, since 600 / 16 = 37.5. That is below the 38 per
 second planning rate, so the plan holds.
 
-The arithmetic assumes that the Pods spread evenly over the zones. Nothing in
-this lab enforces that. The lab has one node, so it shows the arithmetic and
-not a zone failing. Holding the spare capacity is the placeholder pattern in
-[section 6](#6-headroom-for-fast-scale-up), and raising it before a known peak
-is under [Raise it before the peak](#raise-it-before-the-peak).
+The arithmetic assumes that the Pods spread evenly over the zones.
+`topologySpreadConstraints` on `topology.kubernetes.io/zone` with `maxSkew: 1`
+and `whenUnsatisfiable: DoNotSchedule` enforces it. See
+[04.02](../04-scheduling/02-affinity-taints-topology.md). A
+PodDisruptionBudget ([05](05-reliability-and-disruptions.md)) does not: it
+limits voluntary evictions and does not place Pods. The lab has one node, so
+it shows the arithmetic and not a zone failing. Holding the spare capacity is
+the placeholder pattern in [section 6](#6-headroom-for-fast-scale-up), and
+raising it before a known peak is under [Raise it before the
+peak](#raise-it-before-the-peak).
 
 ### 8. Alert before a volume fills
 
@@ -2964,18 +3016,20 @@ the samples in the range and returns the value that line reaches `t` seconds
 ahead. Prometheus says it "should only be used with gauges" (the
 [`predict_linear`][prom-fn] entry).
 
-Production values are cited here and not run. The kubernetes-mixin warning
-rule for a filling persistent volume uses a 6 hour range and a 4 day horizon.
-It fires when under 15 percent is free, and it waits `for: 1h`. Its critical
-rule is static, at under 3 percent, with `for: 1m` and no prediction. The
-[storage alerts][mixin-storage] show both.
+The production rule is `KubePersistentVolumeFillingUp` in the
+[kubernetes-mixin][mixin-storage]. [03.06 step
+16](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) already
+runs the real kubelet metric and gives its values. This section adds only the
+comparison of a predictive rule and a static one on a slope.
 
 #### The stand-in volume
 
 The kubelet exposes `kubelet_volume_stats_available_bytes` for volumes with a
-PersistentVolumeClaim, and the metric is at ALPHA stability. The lab used no
-PVC. Its volumes on kind share the node's disk, and the lab could not fill
-them, so the lab exports a stand-in.
+PersistentVolumeClaim, and the metric is at ALPHA stability. This lab used no
+PVC. The default kind StorageClass shares the node's disk, so the lab exports
+a stand-in. A tmpfs-backed local PV can be filled on kind, and the real
+kubelet metric read, as in [03.06 step
+16](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md).
 
 The exporter fills a 100 MiB memory-backed `emptyDir` at about 1 MiB per
 second. It exposes two gauges, `lab_volume_available_bytes` and
@@ -3085,10 +3139,12 @@ The lab did not run the items below. Each one names the source it relies on.
   a plain Job. See the [k6 operator][k6-operator] repository.
 - **Distributed load generation.** Each scenario ran in one k6 Pod. More than
   one generator at a time was not tested.
-- **A real PersistentVolumeClaim.** The kubelet metric
-  `kubelet_volume_stats_available_bytes` carries the labels `namespace` and
-  `persistentvolumeclaim` ([metrics reference][k8s-metrics]). kind volumes
-  share the node disk and cannot be filled, so the lab used a stand-in
+- **The `predict_linear` rule on the real kubelet metric.** The kubelet
+  metric `kubelet_volume_stats_available_bytes` carries the labels `namespace`
+  and `persistentvolumeclaim` ([metrics reference][k8s-metrics]). The real
+  claim and the real metric are run in [03.06 step
+  16](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md), on a
+  tmpfs-backed local PV. This lab ran the predictive rule only on a stand-in
   exporter on a memory-backed `emptyDir`. The `KubePersistentVolumeFillingUp`
   rule in the [mixin][mixin-storage] is the production shape.
 - **Alertmanager routing and paging.** Prometheus evaluated the alert and the
@@ -3200,7 +3256,7 @@ kubectl describe resourcequota -n <NS>                     # Used vs Hard (Part 
 kubectl describe limitrange   -n <NS>                      # min/max/defaults guardrails
 kubectl describe vpa <W> -n <NS>                           # Recommendation -> Target
 kubectl apply --dry-run=server -f <FILE>                   # admission check, no Pod starts
-kubectl -n <NS> logs job/<K6JOB> | grep '^LOAD'            # one line per scenario (section 7)
+kubectl -n <NS> logs job/<K6JOB> | grep '^LOAD'  # LOAD lines are the lab's own
 kubectl -n <NS> patch deployment <D> --type=json \
   -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources","value":{...}}]'
 ```
@@ -3398,9 +3454,10 @@ Checklist:
    during the 3 s stall. The closed run had two users, each stuck on one
    request, so it sent two and recorded one slow answer per user. The requests
    that should have arrived were never sent and never counted. That is
-   coordinated omission. A closed run also cannot size a service. Its latency
-   at 20 users is about 20 / C, 421 ms at 47.5 per second, which is set by the
-   user count and the capacity, whatever rate the service must absorb. See
+   coordinated omission. A closed run also cannot find the knee. Its
+   throughput gives the capacity, but its latency at 20 users is about 20 / C,
+   421 ms at 47.5 per second, set by the user count. It says nothing about
+   latency at a given arrival rate. See
    [coordinated omission](#coordinated-omission) and [the knee](#the-knee).
 
    </details>
@@ -3462,6 +3519,7 @@ Checklist:
 [catalog-deploy]: ../examples/bookstore/raw-manifests/10-catalog-deploy.yaml
 [k6-models]: https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/
 [k6-car]: https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/
+[k6-alloc]: https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/arrival-rate-vu-allocation/
 [k6-thr]: https://grafana.com/docs/k6/latest/using-k6/thresholds/
 [k6-operator]: https://github.com/grafana/k6-operator
 [tene]: https://www.infoq.com/presentations/latency-pitfalls/
