@@ -2,12 +2,13 @@
 # Lab 00.04, watch steps: list, watch, bookmarks, chunked lists and 410 Gone,
 # driven by hand against the API server.
 #
-# Run this from the repository root, with KUBECONFIG pointing at a kind
-# cluster you own or were given (the lab-on-runner.yml generic job and the
-# local harness both do this with cluster=kind). Its output is appended to
-# the chapter's transcript as steps 6b to 6i. The script refuses to run
-# against any context that is not named kind-*, or if the namespace
-# p00-04-watch already exists, and it never reaches a cloud.
+# Run from the repository root, with KUBECONFIG pointing at a kind cluster
+# you own or were given (the lab-on-runner.yml generic job and the local
+# harness both do this with cluster=kind):
+#   bash full-guide/examples/security-lab/labs/00-04-watch.sh
+# Its output is appended to the chapter's transcript as steps 6b to 6i. The
+# script refuses to run against any context that is not named kind-*, or if
+# the namespace p00-04-watch already exists, and it never reaches a cloud.
 #
 # What it creates: the namespace p00-04-watch (Pod Security restricted, no
 # Pods: the lab starts no workload), 12 to 13 ConfigMaps in it, and a
@@ -226,6 +227,6 @@ echo '## step 6i: the footprint of this lab'
 run <<'CMD'
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
-cat /proc/pressure/memory
+cat /proc/pressure/memory 2>/dev/null || true
 CMD
 echo '## done'

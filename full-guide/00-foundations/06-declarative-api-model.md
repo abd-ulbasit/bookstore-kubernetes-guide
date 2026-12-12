@@ -84,7 +84,9 @@ edge-triggered.
 - **Level-triggered** = repeatedly look at the *current level* ("I want 3, I
   see 2") and correct the gap, regardless of *how* it arose. Missed events
   don't matter; the next observation re-derives the truth. Periodic **resyncs**
-  re-run the loop even when nothing changed, as a correctness backstop.
+  re-run the loop on the cached objects even when nothing changed. A resync
+  sends no request: a dropped or expired watch is repaired by a relist ([ch.04,
+  list and watch on the wire](04-control-plane-deep-dive.md#list-and-watch-on-the-wire)).
 
 This single choice is *why* Kubernetes self-heals: "heal" is not a special path;
 a crashed Pod simply makes `observed < desired`, and the next loop iteration
@@ -1553,8 +1555,9 @@ kubectl delete namespace model-demo
   status without being able to mutate spec, and vice-versa. The divide is real
   at the API level.
 - **Watches + level-triggering = robustness.** Controllers watch from a
-  `resourceVersion` and reconcile on each change *and* on a periodic resync. A
-  controller can crash for an hour; on restart it lists current state and
+  `resourceVersion` and reconcile on each change *and* on a periodic resync
+  (a replay of the local cache, not a request). A controller can crash for an
+  hour; on restart it lists current state and
   converges: nothing was "lost", because correctness derives from *current
   level*, not from a stream of events.
 - **`managedFields` makes co-ownership safe.** Server-Side Apply records which
