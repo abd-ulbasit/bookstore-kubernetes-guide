@@ -144,25 +144,26 @@ exit=1
 
 
 # Steps 6b to 6i, recorded later by running
-# examples/security-lab/labs/00-04-watch.sh from the repository root. They
-# ran on the lab host, a 4-core laptop with about 7 GiB of memory (Ubuntu
-# 26.04, Docker 29.8.2), not on a GitHub Actions runner, with the local
-# harness that mirrors the generic job of lab-on-runner.yml. The cluster is a
-# fresh one-node kind cluster the harness made from
-# examples/security-lab/kind/cluster-restricted-default.yaml: kind v0.33.0,
-# node Kubernetes v1.37.0 (node image pinned by digest in that file),
-# containerd 2.3.4, kubectl v1.37.2, curl 8.18.0 and jq 1.8.1. etcd runs with
-# --unsafe-no-fsync because the host disk is slow, so the lab cluster is
-# disposable. Node images sit on an SSD and pull through the host's local
-# registry caches; digests are checked as usual.
-# Commit f95e0f8e06b3c2b544cbf0b81290d46db9583f0a, with the script itself not
-# yet committed (it is added by the commit that adds this text). The script
-# exited 0. The steps use no image of their own: the lab starts no Pod, and
-# etcdctl comes from the cluster's own etcd Pod.
-# Step 6i reads the node container's memory with docker stats and the host's
-# memory pressure. Other labs shared the host at the time, so the pressure
-# totals cover them too, and the node container's figure is the one to read.
+# examples/security-lab/labs/00-04-watch.sh from the repository root on a
+# GitHub Actions runner, because the lab host was busy.
+# Run URL: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48946394193
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. The cluster is a fresh one-node kind cluster made
+# from examples/security-lab/kind/cluster-restricted-default.yaml: kind
+# v0.33.0, node Kubernetes v1.37.0 (node image pinned by digest in that file),
+# containerd 2.3.4. The first command of step 6b prints the client versions
+# (kubectl v1.37.2, curl 8.18.0, jq 1.8.1). etcd runs with
+# --unsafe-no-fsync, so the lab cluster is disposable. The script exited 0.
+# The lab starts no Pod, and etcdctl comes from the cluster's own etcd Pod.
+# Step 6i reads the node container's memory with docker stats. The memory
+# pressure file of a runner reports almost nothing, so read the container
+# figure.
 ## step 6b: the requests behind kubectl, and a proxy to read the API by hand
+$ kubectl version --client | head -1; curl --version | head -1 | cut -d' ' -f1,2; jq --version
+Client Version: v1.37.2
+curl 8.18.0
+jq-1.8.1
+
 $ kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Namespace
@@ -194,6 +195,9 @@ $ kubectl -n "$NS" get configmaps -v=8 2>&1 | grep -E 'verb=|Accept:' | sed -E '
 "Request" verb="GET" url="https://<apiserver>/api/v1/namespaces/p00-04-watch/configmaps?limit=500" headers=<
     Accept: application/json;as=Table;v=v1;g=meta.k8s.io,application/json;as=Table;v=v1beta1;g=meta.k8s.io,application/json
 
+$ kubectl get --raw "/api/v1/namespaces/$NS/configmaps?limit=5" | jq -c '{rv: .metadata.resourceVersion, items: (.items|length), remaining: .metadata.remainingItemCount, has_continue: (.metadata.continue != null)}'
+{"rv":"633","items":5,"remaining":8,"has_continue":true}
+
 $ kubectl proxy --port=0 > "$work/proxy.log" 2>&1 &
 PROXY_PID=$!
 sleep 3
@@ -201,7 +205,7 @@ cat "$work/proxy.log"
 P="http://127.0.0.1:$(sed -n 's#.*127\.0\.0\.1:\([0-9]*\).*#\1#p' "$work/proxy.log")"
 curl -sS "$P/api" | jq -c '{kind, versions}'
 curl -sS "$P/apis" | jq -r '.groups | length | "API groups served: \(.)"'
-Starting to serve on 127.0.0.1:46875
+Starting to serve on 127.0.0.1:46161
 {"kind":"APIVersions","versions":["v1"]}
 API groups served: 21
 
@@ -215,16 +219,16 @@ echo "-- resourceVersion=0"; curl -sS "$BASE?resourceVersion=0" | jq -c '{rv: .m
 counts
 echo "-- limit=5, resourceVersion unset"; curl -sS "$BASE?limit=5" | jq -c '{rv: .metadata.resourceVersion, items: (.items|length)}'
 counts
-ConfigMap lists served by: watchcache=1
--- resourceVersion unset
-{"rv":"568","items":13}
 ConfigMap lists served by: watchcache=2
--- resourceVersion=0
-{"rv":"568","items":13}
+-- resourceVersion unset
+{"rv":"640","items":13}
 ConfigMap lists served by: watchcache=3
--- limit=5, resourceVersion unset
-{"rv":"568","items":5}
+-- resourceVersion=0
+{"rv":"640","items":13}
 ConfigMap lists served by: watchcache=4
+-- limit=5, resourceVersion unset
+{"rv":"641","items":5}
+ConfigMap lists served by: watchcache=5
 
 $ R0=$(curl -sS "$BASE" | jq -r .metadata.resourceVersion)
 kubectl -n "$NS" patch configmap cm-04 --type merge -p '{"data":{"n":"04b"}}'
@@ -235,11 +239,11 @@ echo "-- Exact at the old version"; curl -sS "$BASE?resourceVersion=$R0&resource
 echo "-- Exact without a resourceVersion"; curl -sS "$BASE?resourceVersionMatch=Exact" | jq -c '{code, reason, message}'
 export R0 R1
 configmap/cm-04 patched
-before the patch the list was at 569, after it at 570
+before the patch the list was at 641, after it at 642
 -- NotOlderThan the old version
-{"rv":"570","items":13}
+{"rv":"642","items":13}
 -- Exact at the old version
-{"rv":"569","n04":"04"}
+{"rv":"641","n04":"04"}
 -- Exact without a resourceVersion
 {"code":422,"reason":"Invalid","message":"ListOptions.meta.k8s.io \"\" is invalid: resourceVersionMatch: Forbidden: resourceVersionMatch is forbidden unless resourceVersion is provided"}
 
@@ -259,9 +263,9 @@ configmap "cm-13" deleted from p00-04-watch namespace
 HTTP/1.1 200 OK
 Content-Type: application/json
 Transfer-Encoding: chunked
-{"type":"ADDED","name":"cm-13","rv":"572"}
-{"type":"MODIFIED","name":"cm-13","rv":"573"}
-{"type":"DELETED","name":"cm-13","rv":"574"}
+{"type":"ADDED","name":"cm-13","rv":"643"}
+{"type":"MODIFIED","name":"cm-13","rv":"644"}
+{"type":"DELETED","name":"cm-13","rv":"645"}
 
 $ for q in "" "&resourceVersion=0" "&resourceVersion=$R1"; do
   echo "-- watch$q"
@@ -271,7 +275,7 @@ done
      13 ADDED
 -- watch&resourceVersion=0
      13 ADDED
--- watch&resourceVersion=570
+-- watch&resourceVersion=642
       1 ADDED       1 DELETED       1 MODIFIED
 
 ## step 6e: bookmarks
@@ -284,8 +288,9 @@ RN=$(curl -sS "$BASE" | jq -r .metadata.resourceVersion)
 echo "the watch started at $RS and matches only watched=yes; eight other ConfigMaps changed; the list is now at $RN"
 wait $W
 jq -c '{type, rv: .object.metadata.resourceVersion, name: .object.metadata.name, keys: (.object | keys)}' "$work/b.out"
-the watch started at 589 and matches only watched=yes; eight other ConfigMaps changed; the list is now at 602
-{"type":"BOOKMARK","rv":"624","name":null,"keys":["apiVersion","kind","metadata"]}
+the watch started at 661 and matches only watched=yes; eight other ConfigMaps changed; the list is now at 670
+{"type":"BOOKMARK","rv":"697","name":null,"keys":["apiVersion","kind","metadata"]}
+{"type":"BOOKMARK","rv":"697","name":null,"keys":["apiVersion","kind","metadata"]}
 
 ## step 6f: a streaming list
 $ curl -sSN "$BASE?watch=true&sendInitialEvents=true&allowWatchBookmarks=true&resourceVersionMatch=NotOlderThan&timeoutSeconds=3" > "$work/s.out"
@@ -293,7 +298,7 @@ jq -r .type "$work/s.out" | sort | uniq -c
 jq -c 'select(.type == "BOOKMARK") | {type, rv: .object.metadata.resourceVersion, annotations: .object.metadata.annotations}' "$work/s.out"
      13 ADDED
       1 BOOKMARK
-{"type":"BOOKMARK","rv":"634","annotations":{"k8s.io/initial-events-end":"true"}}
+{"type":"BOOKMARK","rv":"701","annotations":{"k8s.io/initial-events-end":"true"}}
 
 ## step 6g: chunked lists and an expired continue token
 $ curl -sSG "$BASE" --data-urlencode limit=5 > "$work/p1.json"
@@ -303,11 +308,11 @@ echo "the token decodes to: $(printf '%s' "$TOKEN" | tr '_-' '/+' | base64 -d 2>
 kubectl -n "$NS" patch configmap cm-02 --type merge -p '{"data":{"n":"02b"}}'
 echo "-- page 2, after a write"
 curl -sSG "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN" | jq -c '{rv: .metadata.resourceVersion, items: (.items|length), remaining: .metadata.remainingItemCount, has_continue: (.metadata.continue != null)}'
-{"rv":"638","items":5,"remaining":8,"has_continue":true}
-the token decodes to: {"v":"meta.k8s.io/v1","rv":638,"start":"/cm-05\u0000"}
+{"rv":"708","items":5,"remaining":8,"has_continue":true}
+the token decodes to: {"v":"meta.k8s.io/v1","rv":708,"start":"/cm-05\u0000"}
 configmap/cm-02 patched
 -- page 2, after a write
-{"rv":"638","items":5,"remaining":3,"has_continue":true}
+{"rv":"708","items":5,"remaining":3,"has_continue":true}
 
 $ kubectl -n "$NS" get configmaps --chunk-size=5 -v=6 2>&1 | grep '"Response"' | sed -E 's#^I[0-9]+ [0-9:.]+ +[0-9]+ round_trippers.go:[0-9]+\] ##; s#https://[^/]+#https://<apiserver>#; s#continue=[^&" ]*#continue=<token>#; s# milliseconds=[0-9]+##'
 "Response" verb="GET" url="https://<apiserver>/api/v1/namespaces/p00-04-watch/configmaps?limit=5" status="200 OK"
@@ -323,8 +328,8 @@ REV=$(kubectl -n kube-system exec "$ETCD" -- etcdctl $ETCD_FLAGS endpoint status
 echo "etcd is at revision $REV"
 kubectl -n kube-system exec "$ETCD" -- etcdctl $ETCD_FLAGS compact "$REV"
 export ETCD ETCD_FLAGS TOKEN REV
-etcd is at revision 641
-compacted revision 641
+etcd is at revision 710
+compacted revision 710
 
 $ echo "-- right after the compaction: the old continue token"
 curl -sSG -o "$work/gone.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN"
@@ -340,11 +345,25 @@ HTTP 200
 {"kind":"ConfigMapList","items":5,"code":null,"reason":null}
 -- right after the compaction: Exact at the first list's version
 HTTP 200
-{"kind":"ConfigMapList","rv":"569","items":13}
+{"kind":"ConfigMapList","rv":"641","items":13}
 -- right after the compaction: a watch from that version, and from version 1
       1 ADDED       1 DELETED      12 MODIFIED
      14 ADDED       1 DELETED      15 MODIFIED
-ConfigMap lists served by: watchcache=18
+ConfigMap lists served by: watchcache=19
+
+$ echo "-- 20 seconds after the compaction (the cache polls for compactions every 15 seconds)"
+sleep 20
+echo "-- the old continue token"
+curl -sSG -o "$work/gone.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN"
+echo "-- Exact at the first list's version"
+curl -sSG -o "$work/e.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode "resourceVersion=$R0" --data-urlencode resourceVersionMatch=Exact
+counts
+-- 20 seconds after the compaction (the cache polls for compactions every 15 seconds)
+-- the old continue token
+HTTP 200
+-- Exact at the first list's version
+HTTP 200
+ConfigMap lists served by: watchcache=21
 
 ## step 6h: 410 Gone for a list, a continue token and a watch, and the relist that follows
 $ echo "-- wait until the events recorded so far are older than 75 seconds, then write 120 times"
@@ -352,7 +371,7 @@ sleep 80
 for i in $(seq 1 120); do curl -sS -o /dev/null -X PATCH -H 'Content-Type: application/merge-patch+json' -d "{\"data\":{\"n\":\"w$i\"}}" "$BASE/cm-12"; done
 counts
 -- wait until the events recorded so far are older than 75 seconds, then write 120 times
-ConfigMap lists served by: watchcache=18
+ConfigMap lists served by: watchcache=21
 
 $ echo "-- the old continue token"
 curl -sSG -o "$work/gone.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN"
@@ -378,16 +397,16 @@ response to retrieve the remainder of the results. Continuing with the provided 
 results in an inconsistent list - objects that were created, modified, or deleted between
 the time the first chunk was returned and now may show up in the list.
 -- the token inside that 410 answer
-{"rv":"882","items":5,"remaining":3}
+{"rv":"977","items":5,"remaining":3}
 -- list at the version from before the compaction, Exact
 HTTP 410
 {"code":410,"reason":"Expired","message":"The resourceVersion for the provided list is too old."}
 -- watch from that version
 HTTP 200
-{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 569 (759)"}
+{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 641 (856)"}
 -- watch from version 1
 HTTP 200
-{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 1 (759)"}
+{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 1 (856)"}
 
 $ echo "-- relist, as an informer does after a 410"
 RL=$(curl -sS "$BASE" | jq -r .metadata.resourceVersion)
@@ -400,16 +419,16 @@ wait $W
 jq -c '{type, name: .object.metadata.name, rv: .object.metadata.resourceVersion}' "$work/r.out"
 counts
 -- relist, as an informer does after a 410
-list: resourceVersion 883
-{"type":"MODIFIED","name":"cm-01","rv":"886"}
-ConfigMap lists served by: etcd=2 watchcache=20
+list: resourceVersion 977
+{"type":"MODIFIED","name":"cm-01","rv":"979"}
+ConfigMap lists served by: etcd=2 watchcache=23
 
 ## step 6i: the footprint of this lab
 $ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
 cat /proc/pressure/memory
-node container: 818.2MiB / 7.134GiB memory, 13.47% cpu
-some avg10=0.00 avg60=0.10 avg300=0.92 total=1367563297
-full avg10=0.00 avg60=0.05 avg300=0.61 total=931116217
+node container: 565.1MiB / 15.61GiB memory, 6.27% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 
 ## done

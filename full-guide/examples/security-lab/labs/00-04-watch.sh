@@ -6,7 +6,8 @@
 # cluster you own or were given (the lab-on-runner.yml generic job and the
 # local harness both do this with cluster=kind). Its output is appended to
 # the chapter's transcript as steps 6b to 6i. The script refuses to run
-# against any context that is not named kind-*, and it never reaches a cloud.
+# against any context that is not named kind-*, or if the namespace
+# p00-04-watch already exists, and it never reaches a cloud.
 #
 # What it creates: the namespace p00-04-watch (Pod Security restricted, no
 # Pods: the lab starts no workload), 12 to 13 ConfigMaps in it, and a
@@ -29,16 +30,26 @@ case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null
 for t in curl jq; do command -v "$t" >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 
 NS=p00-04-watch
+# Never delete a namespace this script did not make: refuse if it exists.
+if kubectl get namespace "$NS" >/dev/null 2>&1; then
+  echo "refusing to run: namespace $NS already exists" >&2
+  exit 2
+fi
 work=$(mktemp -d)
+MADE_NS=
 cleanup() {
   [ -n "$PROXY_PID" ] && kill "$PROXY_PID" 2>/dev/null
-  kubectl delete namespace "$NS" --wait=true --ignore-not-found >/dev/null 2>&1
+  [ -n "$MADE_NS" ] && kubectl delete namespace "$NS" --wait=true --ignore-not-found >/dev/null 2>&1
   rm -rf "$work"
 }
 trap cleanup EXIT
 export NS work
 
 echo '## step 6b: the requests behind kubectl, and a proxy to read the API by hand'
+run <<'CMD'
+kubectl version --client | head -1; curl --version | head -1 | cut -d' ' -f1,2; jq --version
+CMD
+MADE_NS=1
 run <<'CMD'
 kubectl apply -f - <<EOF
 apiVersion: v1
@@ -53,6 +64,9 @@ kubectl -n "$NS" label configmap cm-01 cm-02 cm-03 watched=yes
 CMD
 run <<'CMD'
 kubectl -n "$NS" get configmaps -v=8 2>&1 | grep -E 'verb=|Accept:' | sed -E 's#^I[0-9]+ [0-9:.]+ +[0-9]+ round_trippers.go:[0-9]+\] ##; s#https://[^/]+#https://<apiserver>#; s# milliseconds=[0-9]+##'
+CMD
+run <<'CMD'
+kubectl get --raw "/api/v1/namespaces/$NS/configmaps?limit=5" | jq -c '{rv: .metadata.resourceVersion, items: (.items|length), remaining: .metadata.remainingItemCount, has_continue: (.metadata.continue != null)}'
 CMD
 run <<'CMD'
 kubectl proxy --port=0 > "$work/proxy.log" 2>&1 &
@@ -159,6 +173,15 @@ curl -sSG -o "$work/e.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode "r
 jq -c '{kind, rv: .metadata.resourceVersion, items: (.items | length)}' "$work/e.json"
 echo "-- right after the compaction: a watch from that version, and from version 1"
 for v in "$R0" 1; do curl -sSN "$BASE?watch=true&resourceVersion=$v&timeoutSeconds=2" | jq -r .type | sort | uniq -c | tr '\n' ' ' | sed 's/ *$//'; echo; done
+counts
+CMD
+run <<'CMD'
+echo "-- 20 seconds after the compaction (the cache polls for compactions every 15 seconds)"
+sleep 20
+echo "-- the old continue token"
+curl -sSG -o "$work/gone.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN"
+echo "-- Exact at the first list's version"
+curl -sSG -o "$work/e.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode "resourceVersion=$R0" --data-urlencode resourceVersionMatch=Exact
 counts
 CMD
 
