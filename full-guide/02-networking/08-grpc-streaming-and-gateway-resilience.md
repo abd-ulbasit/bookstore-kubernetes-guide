@@ -1,0 +1,2503 @@
+# gRPC, streaming and a retry storm at the gateway
+
+> A gRPC client keeps one connection open, a stream lives as long as its
+> timers allow, and a retry is a request the backend never asked for. This
+> chapter shows how each of those goes wrong at a gateway, and what limits it.
+
+**Estimated time:** one read, then the lab, which runs as a script. The
+script took about 9.5 minutes on the recording run.
+
+**Tier:** A, a kind cluster on one machine. Run the lab only against a
+cluster you own. It refuses to run against a kubectl context that does not
+start with `kind-`.
+
+**Prerequisites:**
+
+- [02.02 Services](02-services.md): per-connection balancing by kube-proxy.
+  Linked here, not repeated.
+- [02.04 Ingress](04-ingress.md) and [02.05 Gateway API](05-gateway-api.md):
+  the routing background that the gateway in this chapter builds on.
+- [02.06 Network policies](06-network-policies.md) and
+  [02.07 The service data path](07-service-data-path.md): which Pods may
+  connect, and the path a request takes through a Service.
+- [06.05 Reliability and disruptions][r0605] covers drains and graceful
+  shutdown. Linked here, not repeated.
+- [11.04 Service mesh](../11-advanced-production-patterns/04-service-mesh.md)
+  covers mesh design. Linked here, not repeated.
+- [01.01 Pods](../01-core-workloads/01-pods.md): the baseline every workload
+  in this chapter carries.
+
+**You'll know after this:**
+
+- say why an L4 Service pins a gRPC client to one Pod, and what an L7 gateway
+  changes about that
+- find each timer on a stream's path, and set the one that cuts it
+- tell a stream that was cut from one that ended, using the stream's own final
+  event and not the HTTP status
+- count the attempts a retry policy adds, and cap them with a retry budget
+- name the install checks that keep the gateway from becoming an unpinned,
+  privileged addition to the cluster
+
+<!-- tags: networking, grpc, http2, streaming, gateway-api, envoy, retries,
+     resilience, security -->
+
+## Why this exists
+
+Most of the services in Part 02 move short requests. gRPC and server-sent
+events are different. Each holds one HTTP/2 connection open and sends many
+messages on it. That breaks three things the earlier chapters take for granted.
+
+The first is balancing. A Service works at layer 4, so it balances
+connections, not requests. kube-proxy picks a backend when the TCP connection
+opens. HTTP/2 then carries every RPC of that client on the same connection, so
+the client stays on one Pod until the connection ends. The Kubernetes project
+wrote about this surprise in
+[gRPC load balancing on Kubernetes without tears][k8s-grpc].
+
+The second is streams. A stream is a request seen from the other side. A call
+that runs for a minute is a stream that runs for a minute, and every timer on
+its path limits how long it can live. Envoy's route request timeout defaults
+to 15 seconds, and its stream idle timeout defaults to 5 minutes, so a stream
+can be cut by a timer nobody remembers setting.
+
+The third is retries. A retry is a request the backend did not ask for. The
+SRE book gives the arithmetic: four layers that each retry three times can
+make 64 attempts on the database
+([Addressing cascading failures][sre]).
+
+The lab runs Envoy Gateway v1.10.1. The release pairs with Envoy proxy
+distroless-v1.40.x, Gateway API v1.6.1 and Kubernetes v1.34 to v1.37, and it
+reaches end of life on 2027/05/05
+([release matrix][matrix]). Every number in the sections below comes from one
+run of the lab transcript, and each one is labelled with its step.
+
+This chapter teaches the gateway's side of these three problems. Per-connection
+balancing is in [02.02](02-services.md), drains are in
+[06.05](../06-production-readiness/05-reliability-and-disruptions.md), and
+mesh design is in
+[11.04](../11-advanced-production-patterns/04-service-mesh.md).
+
+## Mental model
+
+Four rules cover the rest of the chapter.
+
+- **A connection is balanced once.** An L4 Service chooses a Pod when the
+  connection opens. A gateway that reads gRPC routes (GRPCRoute) chooses per
+  stream, so one client connection can reach several Pods. The gRPC project
+  describes the trade-off in
+  [its load balancing guide][grpc-lb]. A proxy spreads one client's streams
+  over several backends. Client-side balancing removes the extra hop, but it
+  needs a client you trust.
+- **Every timer is a stream limit.** The route request timeout, the stream
+  idle timeout, the maximum stream duration, the maximum connection duration
+  and the Pod's drain all end a stream. Set each one on purpose. A route
+  timeout of `0s` turns the request timeout off, so pair it with an idle
+  timeout that a quiet stream must beat.
+- **A cut stream can look like a finish.** The HTTP layer reports a clean end
+  even when the stream stopped early. Only the application's own final event
+  tells you the work ended. Steps 9, 13 and 14 show it: each cut stream
+  reports `http_end=clean` with `done_event=False`.
+- **A retry is extra load, and retries stack.** A retry budget limits the
+  retries that run at the same time. It does not limit retries per second.
+  In Envoy the budget defaults to 20 percent of active and pending requests,
+  with a floor of 3 concurrent retries. A retry set on the HTTPRoute also takes
+  precedence over a BackendTrafficPolicy retry from Envoy Gateway v1.3 on, so
+  check which one is in force.
+
+The mechanics are in the Envoy docs for
+[stream timeouts][envoy-idle] and
+[circuit breaking and retry budgets][cb-arch].
+
+## Threats and controls
+
+Each row is a threat this chapter's lab reproduces, or one it cites without
+running. The step numbers refer to the lab transcript.
+
+| Threat | Control this chapter teaches | Where it goes deeper |
+|---|---|---|
+| Pinned load: one HTTP/2 connection sends every RPC to one Pod, and an uneven rollout leaves old connections where they were (steps 5, 8) | A GRPCRoute on the gateway balances each call. A server-side maximum connection age makes clients reconnect and balance again | [02.05](05-gateway-api.md) |
+| A cut stream that looks like a finish: `http_end=clean` with `done_event=False` (steps 9, 13, 14) | Explicit route and idle timers, a bye event from the server before it stops, and a client check on the stream's own final event | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| Retry storm: three retries on 5xx turn 400 client requests into 1600 backend requests (step 16) | A retry budget at 20 percent of concurrent requests, which brings it to 483 (step 17) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| A bad Pod serves a share of traffic: 150 of the 450 upstream requests went to it (step 18) | Passive health checking ejects a Pod after consecutive 5xx responses; the bad Pod then got 3 of 303 (step 19) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| Unbounded streams hold gateway resources (steps 9 to 11) | Set the route timeout on purpose, and set a stream idle timeout beside it | [02.05](05-gateway-api.md) |
+| Plaintext h2c between gateway and backend (cited, not run) | Declare the protocol with `appProtocol: kubernetes.io/h2c` only where the backend speaks cleartext HTTP/2, and encrypt the hop with BackendTLSPolicy. Not run in this chapter | [Service appProtocol][app-proto] |
+| Unpinned third-party install (steps 1, 2) | Check the release's `install.yaml` against its published SHA-256, pin the controller and proxy images by digest, and label the namespace `restricted` before the install | [01.01](../01-core-workloads/01-pods.md) |
+
+The install row needs the digests. GitHub publishes the SHA-256 digest of
+`install.yaml` for v1.10.1:
+
+`sha256:fee298f4b50aecf1e61a356ca89df7efa12b07e897ed1e1a86f57e9fbe0ffb70`
+
+The controller image `envoyproxy/gateway:v1.10.1` resolves to:
+
+`sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd`
+
+The release's default proxy image is an Envoy distroless-v1.40.2 build, pinned
+by digest in the [v1.10.1 API source][proxy-img]. The controller and certgen
+Pods in `install.yaml` already run with a restricted-compatible
+securityContext, so the namespace admits them at `restricted`.
+
+Chapter [12.06][ch-12-06] covers model serving, which also keeps responses
+open, so the same timers matter there. Part 12 returns to long-lived streams
+in chapter 12.15 <!-- link-later: 12.15 -->.
+
+## Diagrams
+
+### Where a connection is balanced and where a stream can be cut (Mermaid)
+
+The top path is an L4 Service. The client's one connection goes to one Pod, and
+it stays there. The bottom path is a gateway. The client's one connection goes
+to the gateway, and the gateway picks a Pod for each stream. The dotted arrows
+are the ways a stream ends early.
+
+```mermaid
+flowchart LR
+    subgraph svcpath["Service path (L4)"]
+        c1["gRPC client"] -->|"one connection"| s1["ClusterIP Service"]
+        s1 -->|"picked once, at connect"| a1["Pod A"]
+        a1 -. "Pod stops: stream cut" .-> c1
+    end
+    subgraph gwpath["Gateway path (L7, GRPCRoute)"]
+        c2["gRPC client"] -->|"one connection"| g2["Gateway proxy"]
+        g2 -->|"picked per stream"| a2["Pod A"]
+        g2 -->|"picked per stream"| b2["Pod B"]
+        g2 -. "route or idle timer, or gateway Pod stops: stream cut" .-> c2
+    end
+```
+
+On the service path, a Pod that stops ends every stream the client has open on
+it. On the gateway path, the gateway can spread the streams, but its own
+timers and its own Pod can still end them. Steps 13 and 14 cut streams this
+way: the backend Pod and the gateway Pod were both deleted during a stream.
+
+### One failing backend, with and without a budget (ASCII)
+
+The lab sends 400 requests, 40 at a time, to a backend that answers 503 after
+100 ms. It counts the requests the backend Pod receives. The diagram shows the
+three runs of steps 15 to 17. Part C has the commands and the captured output
+for each.
+
+```
+   400 client requests, 40 at a time, every one answered 503
+
+   no retries (step 15)
+   client --> gateway --> shop-bad     400 backend requests   1.00 per call
+
+   three retries, no budget (step 16)
+   client --> gateway --> shop-bad    1600 backend requests   4.00 per call
+                                       ^ the backend takes four times the load
+
+   three retries, budget of 20 percent (step 17)
+   client --> gateway --> shop-bad     483 backend requests   1.21 per call
+                                       ^ the budget caps the extra load
+```
+
+A budget does not remove the failure. It limits the extra load while the
+backend is failing. Step 19 is the control that takes the bad Pod out of
+rotation, by passive health checking.
+
+The three runs differ in one thing: the retry policy and the budget. The client
+sees 503 in every run, because the only backend Pod in them fails every
+request. Only the count at the backend changes.
+
+## Hands-on: gRPC, streams and a retry storm at the gateway
+
+This section sets up the lab. You install Envoy Gateway into a namespace that
+is labelled `restricted` before anything else runs in it. Then you start a
+gRPC client, a few backends and an nginx hop behind a Gateway. The later
+steps of the lab measure what the gateway does to streams and retries.
+
+Steps 1 to 4 show no failure. The failures the lab hit before its numbers
+settled are listed under "What did not work the first time", after step 4.
+They are history, not steps you run.
+
+### Lab header
+
+This is a Tier A lab: one kind cluster with one node, built from the pinned
+versions below. Every output block in this section is copied from the lab's
+recorded transcript.
+
+- Kubernetes v1.37.0 on kind v0.33.0. The node image is pinned by digest in
+  `examples/security-lab/kind`. The node runtime is containerd 2.3.4.
+- kubectl v1.37.2 and Helm v3.22.1.
+- Envoy Gateway v1.10.1, installed from its `install.yaml` release asset.
+- Gateway API v1.6.1 CRDs from the experimental channel, as bundled in
+  `install.yaml`.
+- The proxy is `docker.io/envoyproxy/envoy:distroless-v1.40.2`, pinned by
+  digest:
+  `sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded`
+- The client and backends run `python:3.13-slim`, pinned by index digest:
+  `sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`
+- The HTTP hop runs `nginxinc/nginx-unprivileged:1.31.11-alpine`, pinned by
+  digest:
+  `sha256:0f745d7ec5cb09d75655840bbb697623f07feff3a35c5d9125c2275639c5bf55`
+- The Python client uses grpcio 1.86.0, installed with pip from hashed wheels.
+- ingress2gateway v1.2.0, for the Ingress migration step later in the lab.
+
+The recording ran on a GitHub Actions runner with 4 vCPU and about 15 GiB of
+memory, not on the lab host: the host stayed full for 2 minutes, so the
+harness sent the lab to a runner. The script
+`examples/security-lab/labs/02-08.sh` took about 9.5 minutes. The recording
+is [run 48952544232][lab-run], attempt 1, and its transcript is
+`examples/security-lab/evidence/02-08.txt`. The lab ran seven times before
+this recording. Two of those runs were on the lab host, and their
+transcripts are not committed.
+
+The lab also measured the footprint of the whole run. Three numbers answer
+different questions, so read them separately:
+
+- `docker stats` reports 1.31 GiB for the kind node container.
+- The working sets of the 23 containers in the cluster add up to about
+  1062 MiB.
+- The cgroup `memory.peak` is 2770 MiB. That figure includes page cache, so
+  it is the peak of everything in the cgroup and not memory the Pods hold.
+
+The `docker stats` figure and the working sets are below the 1.6 GiB that was
+planned before the run. The cgroup peak is above it, because it counts page
+cache.
+
+### Step 1: the tools and the install manifest
+
+Step 1 pins each tool to a release and checks the download against a
+published SHA-256 before it is used. Two files are checked:
+
+- The ingress2gateway v1.2.0 Linux x86_64 tarball. Its SHA-256 is
+  `9aaef850521a6b217bc358fc2267429629990dfe624ede601178c73f32ccad6d`, the
+  value on its line in the release's
+  [checksums.txt][i2g-checksums].
+  The release is listed at
+  [ingress2gateway v1.2.0][i2g-release].
+- The Envoy Gateway v1.10.1 `install.yaml`. Its SHA-256 is
+  `fee298f4b50aecf1e61a356ca89df7efa12b07e897ed1e1a86f57e9fbe0ffb70`. That
+  is the digest GitHub publishes for the asset in the
+  [release API record][eg-release-api].
+
+If either hash differs, the file is not the release this section describes.
+Do not apply it. The script compares both hashes and prints one line for
+each:
+
+<!-- gate: output -->
+```
+ingress2gateway v1.2.0: sha256 9aaef850521a6b21... matches the pin and checksums.txt
+envoy gateway v1.10.1 install.yaml: sha256 fee298f4b50aecf1... matches the pin and the digest GitHub publishes
+```
+
+Check the client tools:
+
+```bash
+kubectl version --client | head -1; ingress2gateway version | head -1
+```
+
+<!-- gate: output -->
+```
+Client Version: v1.37.2
+ingress2gateway version: 1.2.0
+```
+
+### Step 2: Envoy Gateway in a restricted namespace
+
+Label the namespace before you install anything into it. The controller and
+the certgen Pods in `install.yaml` carry a restricted-compatible
+securityContext: `runAsNonRoot`, `drop: ["ALL"]`,
+`readOnlyRootFilesystem`, and the `RuntimeDefault` seccomp profile. So the
+namespace can run at `restricted`, the lowest level these components work
+under, and no exception is needed. The levels are described in the
+[Pod Security Standards][pss].
+
+Save this manifest and apply it with `kubectl apply -f` before step 2's
+install:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: envoy-gateway-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+Before the apply, the script pins the controller image of `install.yaml` to
+its digest, the one that step 4 shows again for the proxy's
+`shutdown-manager`. It runs this line, which the transcript does not echo:
+
+```bash
+sed -i.bak 's#image: envoyproxy/gateway:v1.10.1#image: docker.io/envoyproxy/gateway@sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd#' install.yaml
+```
+
+The first command below counts the lines that pin an Envoy Gateway image by
+digest. It finds three. The second applies the file with server-side apply.
+The `--force-conflicts` flag lets this apply take over fields that another
+field manager set before.
+
+```bash
+grep -c 'image: docker.io/envoyproxy/gateway@sha256' install.yaml; kubectl apply --server-side --force-conflicts -f install.yaml 2>&1 | grep -c ' serverside-applied'
+```
+
+<!-- gate: output -->
+```
+3
+41
+```
+
+The apply reported 41 objects as `serverside-applied`. Next, check that the
+controller runs:
+
+```bash
+kubectl -n envoy-gateway-system get deploy envoy-gateway
+```
+
+<!-- gate: output -->
+```
+NAME            READY   UP-TO-DATE   AVAILABLE   AGE
+envoy-gateway   1/1     1            1           5s
+```
+
+Check which Gateway API release the CRDs came from. The bundle version and
+the channel are annotations on each CRD:
+
+```bash
+kubectl get crd grpcroutes.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io -o custom-columns='NAME:.metadata.name,BUNDLE:.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version,CHANNEL:.metadata.annotations.gateway\.networking\.k8s\.io/channel'
+```
+
+<!-- gate: output -->
+```
+NAME                                   BUNDLE   CHANNEL
+grpcroutes.gateway.networking.k8s.io   v1.6.1   experimental
+httproutes.gateway.networking.k8s.io   v1.6.1   experimental
+```
+
+The bundle is v1.6.1 in the experimental channel. The `install.yaml` bundles
+GRPCRoute, HTTPRoute, BackendTLSPolicy and ListenerSet. The experimental
+channel is why the `retry` field on an HTTPRoute rule is visible to the API.
+Ask the API server for it:
+
+```bash
+kubectl explain httproute.spec.rules.retry --api-version=gateway.networking.k8s.io/v1 | sed -n 1,12p
+```
+
+<!-- gate: output -->
+```
+GROUP:      gateway.networking.k8s.io
+KIND:       HTTPRoute
+VERSION:    v1
+
+FIELD: retry <Object>
+
+
+DESCRIPTION:
+    Retry defines the configuration for when to retry an HTTP request.
+    
+    Support: Extended
+    
+
+```
+
+Retry on an HTTPRoute is Experimental. The
+[GEP-1731 proposal][gep-1731] describes
+it, and the lab's experimental CRDs are what let the cluster accept it.
+
+### Step 3: the namespace, the code and the workloads
+
+The lab namespace is `p02-08-app`. It gets the same three Pod Security labels
+at `restricted`:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p02-08-app
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+The namespace's ServiceAccount is `demo`. Nothing in the lab uses `default`.
+The token is not mounted, both on the ServiceAccount and in each Pod:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: demo
+  namespace: p02-08-app
+automountServiceAccountToken: false
+```
+
+The first NetworkPolicy denies all ingress to every Pod in the namespace. It
+has no ingress rules:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p02-08-app
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+```
+
+The second NetworkPolicy, `allow-clients-and-gateway`, is the only ingress
+allow. It applies to the Pods labelled `role: server`. It admits traffic from
+the `lg` and `nginx-hop` Pods, and from Pods labelled
+`app.kubernetes.io/name=envoy` in the `envoy-gateway-system` namespace. That
+is how the gateway reaches the backends.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-clients-and-gateway
+  namespace: p02-08-app
+spec:
+  podSelector:
+    matchLabels:
+      role: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [lg, nginx-hop]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+```
+
+The policies only restrict ingress. Egress is not restricted here:
+[02.06](06-network-policies.md) covers egress policy, and the Python client
+needs PyPI to install its dependencies.
+
+Every workload in the namespace carries the baseline from
+[01.01](../01-core-workloads/01-pods.md#baseline). The image declares no user,
+so the lab picks the numeric user and group 65532. Writable paths are
+`emptyDir` volumes: `/tmp`, and `/pylib`, where pip puts the installed
+packages because the root filesystem is read only. The script builds every
+Deployment from one template. This is the `grpc` Deployment it applies, in
+full. The `MAX_AGE_MS` variable arrives in step 8:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grpc
+  namespace: p02-08-app
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: grpc
+  template:
+    metadata:
+      labels:
+        app: grpc
+        tier: grpc
+        role: server
+        app.kubernetes.io/part-of: p02-08
+    spec:
+      serviceAccountName: demo
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: pip
+          # python:3.13-slim
+          image: python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+          command: [python, -m, pip, install, --disable-pip-version-check,
+                    --no-cache-dir, --only-binary=:all:, --require-hashes,
+                    --target, /pylib, -r, /code/requirements.txt]
+          env:
+            - {name: HOME, value: /tmp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: pylib, mountPath: /pylib}
+            - {name: code, mountPath: /code}
+      containers:
+        - name: app
+          # python:3.13-slim
+          image: python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+          command: [python, -u, /code/srv_grpc.py]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - {name: PYTHONPATH, value: /pylib}
+          ports:
+            - containerPort: 50051
+          readinessProbe:
+            tcpSocket:
+              port: 50051
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {memory: 192Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: pylib, mountPath: /pylib}
+            - {name: code, mountPath: /code}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: pylib, emptyDir: {}}
+        - {name: code, configMap: {name: code}}
+```
+
+The other Deployments differ in the script they run, their replica count, a
+few environment variables and, for the `sse-` Pods, a `preStop` hook and a
+grace period that steps 13 and 14 describe. The `nginx-hop` Deployment runs
+the nginx image as user 101, with the same container settings.
+
+The Python code is delivered in a ConfigMap named `code`, which the script
+creates from a directory with `kubectl create configmap code --from-file`, so
+the images stay unmodified. There are three scripts:
+
+- `srv_grpc.py` runs the gRPC servers in the `grpc` Pods.
+- `srv_http.py` runs the HTTP backends.
+- `lg.py` is the load generator. It runs in the `lg` Pod and makes the gRPC
+  calls that the later steps measure.
+
+Dependencies install with `pip install --require-hashes`, so each wheel must
+match a pinned SHA-256. grpcio 1.86.0 needs Python 3.10 or newer. Its
+`cp313` manylinux x86_64 wheel has SHA-256
+`7142c2f150e6196367fc85ad83b5b56c9bdef987bd05eecadf7f112d93e43f76`, and the
+release is listed at
+[pypi.org/pypi/grpcio/1.86.0][pypi-grpcio]. It
+also needs typing-extensions 4.16.0, whose wheel SHA-256 is
+`481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8`.
+
+The client image is `python:3.13-slim`, and the hop is
+`nginx-unprivileged`. Both are pinned by digest as shown in the lab header.
+The `pip` initContainer needs no extra privilege: it writes only to `/pylib`
+and `/tmp`.
+
+Check that the workloads are running. The lab uses `k` as a shorthand for
+`kubectl`:
+
+```bash
+k get pods -o wide --no-headers | awk '{print $1, $2, $3}'
+```
+
+<!-- gate: output -->
+```
+grpc-596868d7f4-cvxgw 1/1 Running
+grpc-596868d7f4-l2qn2 1/1 Running
+grpc-596868d7f4-r62mk 1/1 Running
+lg-85bdc6c49b-rwqsb 1/1 Running
+nginx-hop-d9d4b7df6-wf726 1/1 Running
+shop-bad-6ccd84b8b8-pl7td 1/1 Running
+shop-good-7b7f88cc5d-dhl8l 1/1 Running
+shop-good-7b7f88cc5d-mpj6d 1/1 Running
+sse-bye-5b6bff9f98-snls5 1/1 Running
+sse-exit-f6b7d5757-lfv7h 1/1 Running
+sse-ignore-5bb6c9d789-46fh4 1/1 Running
+```
+
+The lab's setup script then checks that every workload is Ready and prints
+`check: every workload is Ready: ok`. The three `grpc` Pods are the gRPC
+backends. The `shop-good` and `shop-bad` Pods are HTTP backends, and the
+`sse-` Pods are the streaming servers that later steps use.
+
+### Step 4: the gateway
+
+This step puts the gateway in front of the backends. There are three
+resources, and their settings are what the later steps depend on.
+
+The EnvoyProxy resource sets the proxy's shutdown behaviour and its Service
+type:
+
+- `spec.shutdown.drainTimeout: 20s`. The proxy keeps draining open
+  connections for up to 20 seconds when it stops.
+- `spec.shutdown.minDrainDuration: 5s`. The proxy drains for at least 5
+  seconds.
+- `spec.provider.kubernetes.envoyService.type: ClusterIP`. The proxy's
+  Service is a ClusterIP Service on port 80. No cloud load balancer is
+  created, so the lab reaches the gateway from inside the cluster.
+
+The defaults in the
+[EnvoyProxy types][eg-envoyproxy]
+are a 60 second drain and a 10 second minimum drain. The lab uses shorter
+values so that the restart tests in the later steps finish within the run.
+
+The GatewayClass is `p02-08-eg`, and the Gateway is `gw`. The Gateway has one
+HTTP listener on port 80 and accepts routes from its own namespace only. The
+three objects are gateway configuration, so they have no Pod template:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: p02-08-proxy
+  namespace: envoy-gateway-system
+spec:
+  shutdown:
+    drainTimeout: 20s
+    minDrainDuration: 5s
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 1
+        container:
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+      envoyService:
+        type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: p02-08-eg
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: p02-08-proxy
+    namespace: envoy-gateway-system
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gw
+  namespace: p02-08-app
+spec:
+  gatewayClassName: p02-08-eg
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+```
+
+Check that the Gateway is programmed:
+
+```bash
+k get gateway gw
+```
+
+<!-- gate: output -->
+```
+NAME   CLASS       ADDRESS        PROGRAMMED   AGE
+gw     p02-08-eg   10.96.162.21   True         11s
+```
+
+The `PROGRAMMED` column reads `True` once Envoy Gateway has programmed the
+Gateway. The address is the ClusterIP of the proxy's Service, and the lab
+uses it as `$GW`, so that a slow DNS lookup cannot enter a timing. The proxy
+listens on plain HTTP on port 80. Envoy Gateway's
+[gRPC routing task][eg-grpc-routing] uses the same setup, and clients speak
+plaintext HTTP/2 to it.
+
+Next, check which images the proxy Pod runs:
+
+```bash
+kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=gw -o jsonpath='{range .items[0].spec.containers[*]}{.name}{"  "}{.image}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```
+envoy  docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+shutdown-manager  docker.io/envoyproxy/gateway@sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd
+```
+
+The `envoy` container runs the distroless v1.40.2 image. The
+`shutdown-manager` sidecar runs the same controller digest as the install.
+Both are pinned by digest, as the baseline requires. The namespace is
+labelled `restricted`, so the API server admitted these Pods under that
+level. The lab did not check them field by field against the rest of the
+baseline, such as a read-only root filesystem.
+
+The lab's cleanup step deletes the `p02-08-app` namespace, the `p02-08-eg`
+GatewayClass and the Envoy Gateway install. A kind node is a container, so
+removing the cluster removes its nodes with it.
+
+### What did not work the first time
+
+The lab took seven runs to settle. Each failure below is now handled in the
+script:
+
+- A Service port name built from a wrong shell expansion produced no
+  Services. Every gRPC call then timed out.
+- A readiness probe was set on the client Pod, which has no listener. The
+  Pod never became Ready.
+- `kubectl wait --for=condition=Accepted` never matched a route, so each wait
+  ran to its 60 second timeout. The run took 19.7 minutes. The script now
+  checks `observedGeneration` on the route status instead.
+- A policy update reached Envoy 16 to 30 seconds after the route showed
+  Accepted. Sleeps of 10 to 16 seconds measured the previous policy, so the
+  script now waits 30 seconds.
+- The first stream timings were 0.6 to 6 seconds late when the client used a
+  DNS name. The cause was not traced. The lab therefore addresses the
+  Service's ClusterIP.
+- `maxPendingRequests: 0` refused all 40 requests.
+- A footprint filter once picked up another lab's cluster.
+- With `MaxConnectionAge` at 10 seconds, the client switched connections once
+  in 40 seconds. The lab uses 5 seconds.
+
+### Part A: a gRPC client pinned to one Pod
+
+This part runs a gRPC client against the `grpc` Deployment, three Pods behind
+a Service. The client is the lab's small Python script over grpcio, run as
+`lg`. Each run prints how many calls each Pod answered. Each step changes one
+thing and reads the counts again.
+
+Step 5 shows the failure on purpose. Steps 6, 7 and 8 fix it in three
+different places: the client, the gateway and the server. The table at the
+end of Step 8 puts the three side by side.
+
+The commands use `k` for kubectl, as the transcript does.
+
+#### Step 5 (deliberate): one channel against a ClusterIP
+
+This step is the failure, shown on purpose. The client opens one channel to
+the `grpc` Service's ClusterIP and sends 300 calls on it. Then it opens 300
+new channels and sends one call on each.
+
+```bash
+lg grpc-one grpc:50051 300
+```
+
+<!-- gate: output -->
+```
+grpc-596868d7f4-l2qn2: 300
+```
+
+```bash
+lg grpc-many grpc:50051 300
+```
+
+<!-- gate: output -->
+```
+grpc-596868d7f4-cvxgw: 93, grpc-596868d7f4-l2qn2: 110, grpc-596868d7f4-r62mk: 97
+```
+
+All 300 calls on the one channel went to one Pod, `grpc-596868d7f4-l2qn2`.
+The lab's check line reads `check: one channel stays on one Pod: ok`.
+
+The 300 new channels spread over the three Pods, with counts of 93, 110 and
+97. The spread comes from kube-proxy. It picks a Pod for each new TCP
+connection, not for each call, so a channel that stays open keeps its Pod.
+[02.02](02-services.md) and [02.07](07-service-data-path.md) cover how
+kube-proxy makes that choice, and this section does not repeat it.
+
+A gRPC channel is one HTTP/2 connection, and every call on it uses that
+connection. The default load balancing policy in gRPC is `pick_first`. Once
+the channel connects, all of its RPCs go to that one address
+([load balancing policy][grpc-lb-policy]).
+Kubernetes does not balance a long-lived channel. The fixes below change
+either the policy or the thing that makes the choice.
+
+#### Step 6: a headless Service and round_robin
+
+The first fix changes the client. It needs a Service that gives DNS the Pod
+addresses and no ClusterIP. Check the two Services first:
+
+```bash
+k get svc grpc grpc-headless -o custom-columns='NAME:.metadata.name,CLUSTER-IP:.spec.clusterIP'
+```
+
+<!-- gate: output -->
+```
+NAME            CLUSTER-IP
+# ...
+grpc-headless   None
+```
+
+The `grpc-headless` Service sets `clusterIP: None`. The field that makes it
+headless is the one below. This is a fragment for reading, not something the
+reader applies:
+
+```yaml
+# fragment, not applied: the field that makes a Service headless
+spec:
+  clusterIP: None
+```
+
+A headless Service has no cluster IP, and kube-proxy does not handle it.
+The platform does no load balancing or proxying for it. DNS returns the
+endpoint Pod IPs, and the client chooses among them
+([headless Services][headless]).
+How the DNS answers are built is in [02.03](03-dns-and-discovery.md).
+
+The client needs a policy that spreads calls across those addresses.
+`round_robin` makes a subchannel for each address and sends each RPC to the
+next ready one
+([load balancing policy][grpc-lb-policy]).
+A service config selects it
+([service config][grpc-service-config]).
+The lab client sends this config:
+
+```json
+{"loadBalancingConfig":[{"round_robin":{}}]}
+```
+
+The client targets the DNS name of the headless Service, with the `dns:///`
+scheme. The trailing `rr` is the lab client's switch for the round_robin
+config:
+
+```bash
+lg grpc-one dns:///grpc-headless.p02-08-app.svc.cluster.local:50051 300 rr
+```
+
+<!-- gate: output -->
+```
+grpc-596868d7f4-cvxgw: 101, grpc-596868d7f4-l2qn2: 100, grpc-596868d7f4-r62mk: 99
+```
+
+The lab's check line reads `check: round_robin spreads over three Pods: ok`.
+The split is close to even, not exact: 101, 100 and 99 on one channel.
+
+The cost is in the client, and in DNS. Every client that talks to this
+Service must set the target and the policy, in every language it is written
+in. Client-side balancing also removes the extra hop, but it needs a client
+you trust to choose well ([gRPC load balancing][grpc-lb]).
+A new Pod is seen only after the client resolves DNS again. gRPC waits at
+least 30 seconds between resolutions by default
+(`grpc.dns_min_time_between_resolutions_ms`, see
+[the channel argument keys][channel-args]).
+That lag was not measured in this lab. See the list of things not run below.
+
+#### Step 7: a GRPCRoute
+
+The second fix moves the choice to the gateway. The gateway is Envoy Gateway
+v1.10.1, installed in an earlier step of the lab. The route is a GRPCRoute on
+a plain HTTP listener on port 80. The client sends plaintext HTTP/2 to the
+gateway
+([Envoy Gateway gRPC routing][eg-grpc-routing]).
+
+The backend Service port tells the gateway that the Pods speak HTTP/2 over
+cleartext. That is the `kubernetes.io/h2c` value of `appProtocol`. This is a
+fragment for reading, not something the reader applies:
+
+```yaml
+# fragment, not applied: the Service port the gateway sends to
+spec:
+  ports:
+    - port: 50051
+      appProtocol: kubernetes.io/h2c
+```
+
+Honouring `appProtocol` is standard from Gateway API v1.2.0. The
+`kubernetes.io/h2c` value means HTTP/2 over cleartext
+([Gateway API v1.2][gw-api-1-2]).
+GRPCRoute is GA and in the standard channel since Gateway API v1.1
+([GRPCRoute reference][grpcroute-ref]).
+
+The route is this object. It matches one method of one gRPC service and sends
+it to the `grpc` Service:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: who
+  namespace: p02-08-app
+spec:
+  parentRefs:
+    - name: gw
+  rules:
+    - matches:
+        - method:
+            service: demo.Whoami
+            method: Who
+      backendRefs:
+        - name: grpc
+          port: 50051
+```
+
+The route reports its state in its status. The output pairs the condition
+types, `Accepted` and `ResolvedRefs`, with their statuses, and both must be
+true:
+
+```bash
+k get grpcroute who -o jsonpath='{.status.parents[0].conditions[*].type}={.status.parents[0].conditions[*].status}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+Accepted ResolvedRefs=True True
+```
+
+Now one channel, one target, 300 calls. `$GW` is the gateway address from
+the lab's earlier steps:
+
+```bash
+lg grpc-one $GW:80 300
+```
+
+<!-- gate: output -->
+```
+grpc-596868d7f4-cvxgw: 90, grpc-596868d7f4-l2qn2: 107, grpc-596868d7f4-r62mk: 103
+```
+
+The lab's check line reads
+`check: the gateway spreads one channel over three Pods: ok`.
+The client keeps its one connection to the gateway. The gateway chooses a
+backend for each call, so one channel reaches all three Pods.
+
+The cost is an extra hop. Every call now goes through the gateway, which must
+be sized and kept up for all of them. The lab did not measure the latency the
+hop adds.
+
+#### Step 8: MaxConnectionAge and GOAWAY
+
+The third fix is on the server. The server ends each connection after an age,
+so a client that holds a channel open has to reconnect. A new connection gets
+a new Pod choice.
+
+gRPC calls this MAX_CONNECTION_AGE. On expiry the server sends a GOAWAY frame
+with the NO_ERROR code and the debug data `max_age`. It lets outstanding RPCs
+finish. The age gets +/-10% jitter, and the grace period gets none
+([gRPC A9][grpc-a9]).
+The channel argument keys are `grpc.max_connection_age_ms` and
+`grpc.max_connection_age_grace_ms`. Both are disabled by default
+([channel argument keys][channel-args]).
+
+The lab's server reads its age from the `MAX_AGE_MS` environment variable of
+the Deployment, and it sets the grace period to 5000 ms. The script sets the
+variable and waits for the rollout, which the transcript does not echo:
+
+```bash
+k set env deploy/grpc MAX_AGE_MS=5000
+k rollout status deploy/grpc --timeout=240s
+```
+
+Read the value back:
+
+```bash
+k get deploy grpc -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MAX_AGE_MS")].value}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+5000
+```
+
+The client runs for 40 seconds, and the lab reports the calls by Pod in 5
+second windows:
+
+```bash
+lg grpc-age grpc:50051 40
+```
+
+<!-- gate: output -->
+```
+  0-  5s  grpc-646b7d49fd-tsp7z: 50
+  5- 10s  grpc-646b7d49fd-nhtcs: 47, grpc-646b7d49fd-tsp7z: 2
+ 10- 15s  grpc-646b7d49fd-nhtcs: 4, grpc-646b7d49fd-tsp7z: 45
+ 15- 20s  grpc-646b7d49fd-tsp7z: 50
+ 20- 25s  grpc-646b7d49fd-nhtcs: 48, grpc-646b7d49fd-tsp7z: 1
+ 25- 30s  grpc-646b7d49fd-nhtcs: 2, grpc-646b7d49fd-tkldf: 48
+ 30- 35s  grpc-646b7d49fd-nhtcs: 47, grpc-646b7d49fd-tkldf: 2
+ 35- 40s  grpc-646b7d49fd-tkldf: 47, grpc-646b7d49fd-tsp7z: 2
+```
+
+The Pod that takes most of the calls in a window changes six times in 40
+seconds: after 5 s, 10 s, 20 s, 25 s, 30 s and 35 s. It moves from `tsp7z` to
+`nhtcs`, back to `tsp7z`, to `nhtcs`, to `tkldf`, to `nhtcs` and to `tkldf`.
+That is about one change every 5 to 10 seconds. Some windows show a few calls
+on the old Pod while the old connection drains. Each change is the client's
+new connection landing on a different Pod. The client was not changed. Only
+the server's age setting was.
+
+The cost is reconnect churn. A connection that lives about 5 seconds is a new
+connection every few seconds, with its own setup. Calls in flight at the
+GOAWAY still finish, so no call is cut, but the client does more work.
+Five seconds is the lab's value for a short test. It is not a production
+recommendation.
+
+The three fixes side by side:
+
+| Fix | Where balancing happens | What it needs | What it costs |
+|---|---|---|---|
+| Headless Service and round_robin (Step 6) | In the client, per RPC, over the Pod IPs DNS returns | A client change: the `dns:///` target and the service config | DNS lag before a new Pod is used; every client changed; a client you must trust |
+| GRPCRoute on the gateway (Step 7) | At the gateway, per call | Gateway API v1.1 or later, a GRPCRoute, `appProtocol: kubernetes.io/h2c` on the Service port | An extra hop on every call, and the gateway as a shared dependency |
+| MaxConnectionAge on the server (Step 8) | At connection time, through kube-proxy, on each new connection | A server setting, here `MAX_AGE_MS` for the lab's server | Reconnect churn: a new connection each age, and in-flight RPCs drained at each GOAWAY |
+
+The three fixes do not stack for free. Step 8 leaves the choice with
+kube-proxy, so it balances only by reconnecting. Step 6 and Step 7 choose on
+every call, so they need no reconnect.
+
+The lab did not measure the DNS lag after a scale-up, and it did not capture a
+GOAWAY frame on the wire. Both are listed under "Cited, not run" at the end of
+the chapter, with their sources.
+
+### Part B: server-sent events through the gateway
+
+The steps above moved gRPC calls through the gateway. Part B moves a
+server-sent events (SSE) stream through the same gateway. An SSE stream is
+one HTTP response that stays open and sends `event:` and `data:` lines as
+they happen. It fails in ways a short request does not. The gateway may cut
+the stream at a timeout, a proxy may hold the bytes back, and a Pod deleted
+in the middle of the stream ends it without warning.
+
+The client is the lab's `lg sse` command. It prints one line per run:
+`events` is the number of events received, `arrivals` the second each one
+arrived, `done_event` and `bye_event` say whether an `event: done` or an
+`event: bye` line came, `http_end` is how the HTTP body ended (`clean` means
+no error on the connection), and `after` is the second the client stopped.
+
+In steps 9 to 12 the stream server is `sse-bye`. Its query parameters set
+the shape: `n` is the number of events and `every` the seconds between them.
+`beat=2` adds a heartbeat comment every 2 s, `raw=1` sends a close-delimited
+body (no chunking, so the closed connection marks the end), and `xab=no`
+adds the header `X-Accel-Buffering: no`. `$GW` is the gateway address the
+lab sets up front.
+
+A client that reads a clean HTTP end as the end of the stream makes the
+mistake that step 9 shows. The [SSE specification][sse] defines the events and
+the comment lines this section relies on.
+
+#### Step 9 (deliberate): a stream longer than the route timeout
+
+The route has no timeout set, so Envoy applies its default, which is 15 s
+([HTTP timeouts task][envoy-timeouts]). This stream needs 20 s to finish.
+
+```bash
+lg sse "http://$GW/sse-bye?n=20&every=1"
+```
+
+<!-- gate: output -->
+```
+events=14 first=1.0s last=14.0s done_event=False bye_event=False http_end=clean after=16.0s
+```
+
+The stream stopped at 16.0 s after 14 of its 20 events. The route timeout
+cut it. The HTTP body still ends cleanly, so the connection reports no
+error. Only the missing `event: done` shows the cut.
+
+The client has to check for an end marker. A clean HTTP end means the
+response finished, not that the events are complete. A client that acts on
+a clean end alone treats 14 events as the full result. Decide before you
+ship what the client does without the marker: retry, resume or report the
+stream as incomplete. Step 11 shows the `id` field that a resume uses.
+
+#### Step 10: timeouts.request 0s
+
+The HTTPRoute sets the request timeout per rule, under
+`rules[].timeouts.request`. With `0s` on the rule, the route no longer
+applies the 15 s default to this stream:
+
+```yaml
+# spec.rules[] of the HTTPRoute named streams (fragment)
+timeouts:
+  request: 0s
+```
+
+Read the value back from the cluster before you test:
+
+```bash
+k get httproute streams -o jsonpath='{.spec.rules[0].timeouts}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+{"request":"0s"}
+```
+
+Run the same 20 s stream again:
+
+```bash
+lg sse "http://$GW/sse-bye?n=20&every=1"
+```
+
+<!-- gate: output -->
+```
+events=20 first=1.0s last=20.0s done_event=True bye_event=False http_end=clean after=20.0s
+```
+
+All 20 events arrived, and the stream ended with `event: done`. The route
+was the only change between step 9 and this run.
+
+Lifting the limit does not remove it. A route with no request timeout holds
+a connection for as long as the stream runs. The BackendTrafficPolicy has
+fields that bound that: step 11 uses `streamIdleTimeout`, and `timeout.http`
+also has `maxStreamDuration`, which sets a ceiling on the whole stream. Pick
+the one that matches the stream's real length, and test the cut as this
+section does.
+
+#### Step 11 (deliberate): an idle timeout and heartbeats
+
+A stream can be long and still quiet, and a timeout that counts the gap
+between events can cut a healthy stream. The idle timeout is set in a
+BackendTrafficPolicy, under `timeout.http.streamIdleTimeout`:
+
+```yaml
+# spec of the BackendTrafficPolicy that targets the route (fragment)
+timeout:
+  http:
+    streamIdleTimeout: 4s
+```
+
+Envoy's default for `stream_idle_timeout` is 5 minutes (see the
+[connection manager reference][envoy-idle]). The lab sets 4 s so the cut
+shows within seconds. The script applies the policy and waits for it to reach
+Envoy, 30 s after the route reports `Accepted`. This stream has a 6 s gap
+between its two events and no heartbeat:
+
+```bash
+lg sse "http://$GW/sse-bye?n=2&every=6"
+```
+
+<!-- gate: output -->
+```
+events=0 arrivals=[] first=0.0s last=0.0s done_event=False bye_event=False http_end=clean after=5.0s
+```
+
+The idle timeout fired at 5.0 s, before the first event at 6.0 s. Now the
+same stream with a heartbeat every 2 s:
+
+```bash
+lg sse "http://$GW/sse-bye?n=2&every=6&beat=2"
+```
+
+<!-- gate: output -->
+```
+events=2 arrivals=[6.0, 12.0] first=6.0s last=12.0s done_event=True bye_event=False http_end=clean after=12.0s
+```
+
+Both events arrived, at 6.0 s and 12.0 s, and the stream ended with
+`event: done`. The heartbeat is an SSE comment, a line that starts with a
+colon, sent here as `: ping`. The client ignores it, but it is traffic, and
+the gateway resets its idle clock on each event.
+
+The [SSE specification][sse] says a comment sent about every 15 seconds keeps
+legacy proxies from dropping an idle connection. Pick the interval from the
+shortest idle timeout on your path, not from that figure. The lab used 2 s
+against a 4 s timeout.
+
+The `id` field sets the last event ID, and the client sends it back as the
+`Last-Event-ID` header on reconnect, so a server that reads that header can
+resume. This lab did not test a reconnect, so treat resume as the SSE
+design, not as a result from this run.
+
+Security note: an idle timeout limits how long a silent connection holds a
+slot. Too short cuts real streams. Too long, or disabled, lets silent
+clients hold connections. Set it on purpose for each stream route, and
+write down the value and the reason.
+
+#### Step 12 (deliberate): where a buffer can be
+
+Every hop between the client and the server can hold bytes back. The lab
+put an nginx hop in front of the backend, at `nginx-hop:8080`. Its whole
+configuration is one location that proxies to the `sse-bye` Service:
+
+```nginx
+server {
+  listen 8080;
+  location / {
+    proxy_pass http://sse-bye:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+  }
+}
+```
+
+nginx buffers upstream responses by default, since `proxy_buffering` is on
+([nginx proxy module][nginx-proxy]). A response can turn that off with the
+header `X-Accel-Buffering: no`, unless the proxy is set to ignore it.
+
+The lab ran four requests. The first three go through nginx, and the third
+adds the header. The fourth goes straight to the gateway. `raw=1` makes the
+body close-delimited. Without it the body is chunked.
+
+```bash
+lg sse "http://nginx-hop:8080/sse-bye?n=8&every=1"
+```
+
+<!-- gate: output -->
+```
+events=8 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] first=1.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+```
+
+The chunked body arrived one event per second.
+
+```bash
+lg sse "http://nginx-hop:8080/sse-bye?n=8&every=1&raw=1"
+```
+
+<!-- gate: output -->
+```
+events=8 arrivals=[8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0] first=8.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+```
+
+The close-delimited body reached the client all at once, at 8.0 s. nginx
+held it until the upstream closed.
+
+```bash
+lg sse "http://nginx-hop:8080/sse-bye?n=8&every=1&raw=1&xab=no"
+```
+
+<!-- gate: output -->
+```
+events=8 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] first=1.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+```
+
+With `X-Accel-Buffering: no` on the response, nginx passed the same
+close-delimited body through, one event a second.
+
+```bash
+lg sse "http://$GW/sse-bye?n=8&every=1&raw=1"
+```
+
+<!-- gate: output -->
+```
+events=8 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] first=1.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+```
+
+Envoy passed the close-delimited body straight through, with no nginx in
+the path.
+
+What the run shows: the default nginx hop held a close-delimited body until
+the end, `X-Accel-Buffering: no` released it, and the gateway did not hold
+it. What the run does not show: nginx streamed the chunked body (1 s to 8 s)
+in this lab, so a chunked upstream was not held in this version. The lab
+did not test a chunked body with `proxy_buffering` off, and it did not test
+any other proxy. Check each hop on your path with a stream like this one.
+
+Security note: a buffering proxy can make a live stream look stalled, and it
+can hold data past the point where the client should have seen it. Turn
+buffering off for stream routes only, on the response, not in a global
+setting.
+
+#### Step 13 (deliberate): the backend Pod is deleted
+
+This step deletes the backend Pod 5 s into a 30 s stream. The lab runs three
+kinds of server, one per behavior, and each command deletes its own Pod. The
+`streams` route still has `timeouts.request: 0s` from step 10, so the route
+timer does not cut these streams. The `sse-exit` server has a SIGTERM handler
+that exits at once. The `sse-ignore` server has no handler and a grace period
+of 10 s. The `sse-bye` server has a handler that sends `event: bye`, a 2 s
+`preStop` sleep and the default grace period of 30 s.
+
+```bash
+# sse-exit: SIGTERM ends the process at once (a handler that calls exit)
+lg sse "http://$GW/sse-exit?n=30&every=1" &  sleep 5; kubectl delete pod -l app=sse-exit --wait=false
+```
+
+<!-- gate: output -->
+```
+events=4 arrivals=[1.0, 2.0, 3.0, 4.0] first=1.0s last=4.0s done_event=False bye_event=False http_end=clean after=5.9s
+```
+
+The server exited on SIGTERM. The stream ended at 5.9 s with 4 events, no
+`event: bye` and no end marker.
+
+```bash
+# sse-ignore: SIGTERM is ignored (a PID 1 with no handler), grace period 10 s
+lg sse "http://$GW/sse-ignore?n=30&every=1" &  sleep 5; kubectl delete pod -l app=sse-ignore --wait=false
+```
+
+<!-- gate: output -->
+```
+events=14 first=1.0s last=14.0s done_event=False bye_event=False http_end=clean after=15.9s
+```
+
+This server ignored SIGTERM and kept sending until the grace period ended.
+The delete came at 5 s and the grace period is 10 s, so the stream ended at
+15.9 s with 14 events and no end marker. The kubelet ended the Pod when the
+grace period ran out.
+
+```bash
+# sse-bye: a 2 s preStop, then SIGTERM; the server sends an event: bye and ends the stream
+lg sse "http://$GW/sse-bye?n=30&every=1" &  sleep 5; kubectl delete pod -l app=sse-bye --wait=false
+```
+
+<!-- gate: output -->
+```
+events=6 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0] first=1.0s last=6.0s done_event=False bye_event=True http_end=clean after=6.9s
+```
+
+This server has a 2 s preStop hook. The hook runs first, then SIGTERM
+arrives, and the server sends `event: bye` and ends the stream. The client
+got 6 events, `bye_event=True`, and the stream ended at 6.9 s. This is the
+only one of the three that tells the client the stream stopped on purpose.
+
+Only the server that sends `event: bye` gives the client a marker it can act
+on. The other two end with a clean HTTP close.
+
+For the stream side of the rule: set `terminationGracePeriodSeconds` to at
+least the preStop time plus the longest stream you want to let finish. The
+`sse-ignore` run shows the other case. Its 10 s grace period was shorter
+than the 30 s stream, so the kubelet ended it while the stream still ran.
+
+This section covers only what the stream sees. The drain recipe for a Pod
+that serves traffic, and the triage of a 404, 502, 503 or 504 at the
+gateway, are in [06.05 Reliability and disruptions][r0605]: step 9 for the
+drain recipe and step 10 for the triage.
+
+#### Step 14 (deliberate): the gateway Pod is deleted
+
+This step deletes the gateway Pod 5 s into a 40 s stream. The gateway's
+EnvoyProxy sets the drain: `drainTimeout` is 20 s and `minDrainDuration` is
+5 s, under `spec.shutdown` ([EnvoyProxy types][eg-envoyproxy]):
+
+```yaml
+# spec of the EnvoyProxy the Gateway uses (fragment)
+shutdown:
+  drainTimeout: 20s
+  minDrainDuration: 5s
+```
+
+The defaults are longer, 60 s and 10 s. The lab shortens both so the drain
+shows within the run.
+
+```bash
+lg sse "http://$GW/sse-bye?n=40&every=1" &  sleep 5; kubectl -n envoy-gateway-system delete pod -l gateway.envoyproxy.io/owning-gateway-name=gw --wait=false
+```
+
+<!-- gate: output -->
+```
+events=25 first=1.0s last=25.0s done_event=False bye_event=False http_end=clean after=25.8s
+```
+
+The stream got 25 of its 40 events and ended at 25.8 s. The delete was at
+5 s and the drain is 20 s, so 25 s is where the drain window closed. The
+stream ended with no `event: bye` and no `event: done`. The backend Pod was
+not deleted, so it had no chance to send either one. The client saw only a
+clean HTTP end, as in step 9.
+
+Set `drainTimeout` below the Pod's `terminationGracePeriodSeconds`. The
+upstream comment on the field says it should be less than that value
+([EnvoyProxy types][eg-envoyproxy]). A drain longer than the grace period
+gets cut by the kubelet. A drain much shorter than your longest stream cuts
+streams the gateway could have finished. Pick the drain from your longest
+stream, then test it as this step does.
+
+#### Not tried
+
+The lab did not run a WebSocket through the gateway, and it did not test a
+cloud load balancer's idle timeout, which can sit in front of a managed
+gateway. Both can cut a stream on their own clock. Both are listed under
+"Cited, not run". Test each on your own path before you rely on the numbers
+in this section.
+
+### Part C: a retry storm, counted at the backend
+
+A retry looks like a kindness. At the gateway it is a multiplier: each failed
+client request can turn into several upstream requests, and the service that
+is already failing takes the extra load. This part measures that with the
+backend's own counter, not with the client's view. Per-connection balancing
+is covered in [02.02](02-services.md) and [02.07](07-service-data-path.md).
+
+**Method.** The backend counts every request it receives. Each Pod keeps its
+own count and serves it at `/count`, so the lab can say which Pod got which
+request. `lg load` sends a fixed number of client requests at a fixed
+concurrency and prints the statuses the client saw. Each step then reads the
+upstream count back from the backends.
+
+The backend answers 503 after a 0.1 s delay on `/down`. In steps 15, 16 and
+17 the client sends 400 requests, 40 at a time, to that route. Steps 18 to 20
+use three Pods, one of which is bad. The script sets the shell variables in
+the commands before step 15. `$GW` is the gateway address from step 4.
+`$IPS_DOWN` holds the Pod IP of the one `shop-bad` Pod, `$IPS_ALL` the IPs of
+all three `shop` Pods, and `$IPS_GOOD` the IPs of the two `shop-good` Pods.
+The client reads each counter from those IPs.
+
+The ratio in parentheses is upstream requests divided by client requests.
+
+Each path has its own route. The HTTPRoute `down` below sends `/down` to the
+`down` Service, which selects the `shop-bad` Pod. The routes `mixed` and
+`slow` have the same shape. `mixed` sends `/mixed` to the `shop` Service,
+which selects all three Pods, and `slow` sends `/slow` to the `good` Service,
+which selects the two good Pods.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: down
+  namespace: p02-08-app
+spec:
+  parentRefs:
+    - name: gw
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /down
+      backendRefs:
+        - name: down
+          port: 8080
+```
+
+#### Step 15: no retries
+
+Start with the baseline. No policy targets the route, so the gateway should
+send each request once.
+
+```bash
+lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
+```
+
+<!-- gate: output -->
+```
+client requests=400 concurrency=40 statuses={503: 400}
+upstream requests=400 (1.00 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 400
+
+check: no retries: one upstream request per client request: ok
+```
+
+All 400 requests reached the backend once, and all 400 came back 503. The
+later steps compare against this count of 400 upstream requests.
+
+#### Step 16 (deliberate): three retries
+
+This step adds the mistake on purpose, so you can see it in the counter. The
+policy retries every 5xx response three times, with a backoff that starts at
+25 ms and stops growing at 250 ms. After the apply the script waits for the
+policy to be `Accepted` and then 30 s more, because an earlier run measured
+the previous policy when the wait was 10 to 16 s.
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: storm
+  namespace: p02-08-app
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: down
+  retry:
+    numRetries: 3
+    perRetry:
+      backOff:
+        baseInterval: 25ms
+        maxInterval: 250ms
+    retryOn:
+      triggers: ["5xx"]
+```
+
+Each field is part of the retry block of the `BackendTrafficPolicy` in Envoy
+Gateway. The [retry task][eg-retry]
+shows the block in use, and the
+[API reference][eg-api] lists
+every field. `numRetries` defaults to 2. The CRD also says: "If not set, retry
+will be disabled." Step 15 had no retry block at all, which is why its count
+is 400.
+
+Read the policy back from the cluster before you measure it:
+
+```bash
+k get backendtrafficpolicy storm -o jsonpath='{.spec.retry}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+{"numRetries":3,"perRetry":{"backOff":{"baseInterval":"25ms","maxInterval":"250ms"}},"retryOn":{"triggers":["5xx"]}}
+```
+
+Then run the same load as step 15:
+
+```bash
+lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
+```
+
+<!-- gate: output -->
+```
+client requests=400 concurrency=40 statuses={503: 400}
+upstream requests=1600 (4.00 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 1600
+
+check: three retries made the backend take about four times the load: ok
+```
+
+No client got a 200. The backend took 1600 requests for 400 client requests,
+which is 4.00x the load of step 15. Every retry went to the same failing
+service, so the retries made the outage heavier and did not make it shorter.
+
+Retries also stack. The SRE book's section on cascading failures works through
+the arithmetic for retries at several layers, where each layer multiplies the
+attempts of the layer above it, and reaches 4^3 = 64 attempts on one backend.
+
+The Gateway API has a retry field on `HTTPRoute` too. It is in the Experimental
+channel, described in [GEP-1731][gep-1731].
+From Envoy Gateway v1.3 on, the core `HTTPRoute` retry takes precedence over
+the policy retry, so if you set both, the route's setting is the one that runs.
+This chapter sets retries on the policy, because the budget in step 17 lives
+there.
+
+#### Step 17: a retry budget
+
+Keep the three retries and add a retry budget. A budget caps how many retries
+can run at once, as a share of the traffic. The lab applies the same policy
+`storm` again with a `circuitBreaker` block added. This fragment shows the
+added block, and the rest of the policy is unchanged:
+
+```yaml
+# fragment, added to the spec of the policy storm
+spec:
+  circuitBreaker:
+    retryBudget:
+      percent:
+        numerator: 20
+        denominator: 100
+      minRetryConcurrency: 3
+```
+
+Envoy's [circuit breaker reference][cb-proto] says that `budget_percent`
+defaults to 20 percent of the active requests plus the pending requests, and
+that `min_retry_concurrency` defaults to 3, the lowest number of concurrent
+retries allowed. The budget limits retries that run at the same time. It
+does not limit retries per second. In the Envoy Gateway CRD, `retryBudget` takes
+precedence over `maxParallelRetries`. The other circuit breaker fields in this
+policy stay at their default of 1024.
+
+Read the circuit breaker back from the cluster:
+
+```bash
+k get backendtrafficpolicy storm -o jsonpath='{.spec.circuitBreaker}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+{"maxConnections":1024,"maxParallelRequests":1024,"maxParallelRetries":1024,"maxPendingRequests":1024,"retryBudget":{"minRetryConcurrency":3,"percent":{"denominator":100,"numerator":20}}}
+```
+
+Then run the same load again:
+
+```bash
+lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
+```
+
+<!-- gate: output -->
+```
+client requests=400 concurrency=40 statuses={503: 400}
+upstream requests=483 (1.21 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 483
+
+check: the retry budget kept the backend under twice the client load: ok
+```
+
+The backend took 483 requests for 400 client requests, 1.21x. That is 83 extra
+attempts instead of 1200, and the clients still got 503 on every request. The
+budget did not fix the failure. It kept the retries from multiplying the load
+on the backend, which is the job it has.
+
+#### Step 18 (deliberate): one bad Pod among three
+
+The backend now has three Pods: two good ones (`shop-good`) and one bad one
+(`shop-bad`). The route `mixed` has a policy `storm2` with two retries on 5xx
+and no outlier detection. This is the failure the step shows on purpose.
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: storm2
+  namespace: p02-08-app
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: mixed
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers: ["5xx"]
+```
+
+
+```bash
+lg load $GW:80 "/mixed" 300 30 $IPS_ALL
+```
+
+<!-- gate: output -->
+```
+client requests=300 concurrency=30 statuses={200: 300}
+upstream requests=450 (1.50 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 150, shop-good-7b7f88cc5d-dhl8l: 149, shop-good-7b7f88cc5d-mpj6d: 151
+```
+
+The bad Pod took 150 of the 450 upstream requests, a third of the traffic. Every
+client request still returned 200, because a retry landed on a good Pod. The
+failure was hidden from the client, and the price was 50 percent more load:
+450 upstream requests for 300 client requests, 1.50x.
+
+Hiding the failure is what makes this case dangerous. The clients look healthy,
+so nothing on their side raises an alarm, and the bad Pod keeps its share of
+the traffic. Only the counter at the backend shows it.
+
+#### Step 19: passive health checking
+
+Passive health checking, which Envoy calls outlier detection, watches the real
+responses from each endpoint. When an endpoint returns enough 5xx responses in
+a row, Envoy ejects it from the set that receives traffic. The
+[outlier detection page][outlier] describes the process. The ejection lasts
+`baseEjectionTime` multiplied by the number of times that endpoint has been
+ejected in a row, so a Pod that keeps failing stays out longer each time.
+`maxEjectionPercent` caps how much of the pool can be out at once.
+
+The lab updates the policy `storm2` of step 18, so the `storm` policy of the
+retry steps stays as it was. The two retries stay. This fragment shows the
+block added to the spec:
+
+```yaml
+# fragment, added to the spec of the policy storm2
+spec:
+  healthCheck:
+    passive:
+      consecutive5XxErrors: 3
+      interval: 1s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+```
+
+The CRD defaults are different: `consecutive5XxErrors` 5, `baseEjectionTime`
+30s, `interval` 3s, `maxEjectionPercent` 10, and `alwaysEjectOneEndpoint`
+false. The source comment on `alwaysEjectOneEndpoint` says it decides whether
+at least one host is ejected regardless of `maxEjectionPercent`. This lab used
+3 errors, 1 s and 50 percent. The lab did not test the default
+`maxEjectionPercent` on three Pods, so do not read 50 percent as a
+recommendation. Pick the value for your own pool size and check it under
+load.
+
+Read the health check back from the cluster:
+
+```bash
+k get backendtrafficpolicy storm2 -o jsonpath='{.spec.healthCheck}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+{"passive":{"alwaysEjectOneEndpoint":false,"baseEjectionTime":"30s","consecutive5XxErrors":3,"consecutiveLocalOriginFailures":5,"interval":"1s","maxEjectionPercent":50,"splitExternalLocalOriginErrors":false}}
+```
+
+Then run the same mixed load as step 18:
+
+```bash
+lg load $GW:80 "/mixed" 300 30 $IPS_ALL
+```
+
+<!-- gate: output -->
+```
+client requests=300 concurrency=30 statuses={200: 300}
+upstream requests=303 (1.01 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 3, shop-good-7b7f88cc5d-dhl8l: 150, shop-good-7b7f88cc5d-mpj6d: 150
+
+check: the bad Pod was ejected after a handful of requests: ok
+```
+
+The backend took 303 requests for 300 client requests, 1.01x. The bad Pod got 3,
+and the two good Pods split the rest evenly at 150 each. Passive checks learn
+from real responses, so the first few requests still reach the bad Pod. After
+that, the retries stop paying for it.
+
+#### Step 20 (deliberate): a circuit breaker limit
+
+A retry budget limits retries. A circuit breaker limits the requests
+themselves. Here `maxParallelRequests` caps how many requests can be
+outstanding to the cluster at once. The policy `limit` targets the route
+`slow`. This step sends more load than the limit allows, on purpose:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: limit
+  namespace: p02-08-app
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: slow
+  circuitBreaker:
+    maxParallelRequests: 10
+```
+
+When the cap is reached, Envoy refuses the next request instead of queueing
+it. The [circuit breaking page][cb-arch] describes the limit as the maximum
+number of requests that can be outstanding to all hosts in a cluster at any
+given time. Overflow is counted in `upstream_rq_active_overflow`, and the
+router sets `x-envoy-overloaded` on the response.
+
+The lab sends 40 clients at once, and each request takes 1 s:
+
+```bash
+lg load $GW:80 "/slow?delay=1" 40 40 $IPS_GOOD
+```
+
+<!-- gate: output -->
+```
+client requests=40 concurrency=40 statuses={503: 30, 200: 10}
+upstream requests=10 (0.25 per client request) by Pod: shop-good-7b7f88cc5d-dhl8l: 6, shop-good-7b7f88cc5d-mpj6d: 4
+```
+
+Ten requests were served and 30 were refused with 503 at the gateway. The
+backend counted only the 10 it served, so the refused requests never reached a
+Pod.
+
+Then the lab changes `maxParallelRequests` to 5 in the same policy, waits for
+it to reach Envoy, and runs the same command again:
+
+```bash
+lg load $GW:80 "/slow?delay=1" 40 40 $IPS_GOOD
+```
+
+<!-- gate: output -->
+```
+client requests=40 concurrency=40 statuses={503: 35, 200: 5}
+upstream requests=5 (0.12 per client request) by Pod: shop-good-7b7f88cc5d-dhl8l: 2, shop-good-7b7f88cc5d-mpj6d: 3
+```
+
+This second run served 5 requests and refused 35. The gateway accepts only as
+many requests as the limit allows and refuses the rest at once. Set the limit
+from the concurrency your backend can finish, not from the number of clients
+you expect. The earlier run with `maxPendingRequests: 0` refused all 40
+requests, which is why this lab leaves that field at its default.
+
+Retries hide failures from the client and add load to the backend. The counter
+at the backend is the only place that shows both, so check it before and after
+you change a retry or a health check, and check it under load, not with a
+single request.
+
+### Part D: migrating 02.04's Ingress, and what the lab used
+
+This part leaves the failure drills. Step 21 converts the Ingress of
+[02.04](04-ingress.md) with a migration tool, and step 22 reports the memory
+the whole lab used.
+
+#### Step 21: ingress2gateway on 02.04's Ingress
+
+[Chapter 02.04](04-ingress.md) wrote the Bookstore's Ingress for Traefik.
+`ingress2gateway` is the Kubernetes SIG tool that reads Ingress objects and
+prints Gateway API objects in their place. The lab used v1.2.0, which was
+released on 2026-07-07. Get it from the
+[project's releases][i2g-release]
+and check the tarball against `checksums.txt` before you run it.
+
+Run the conversion from your checkout of this repository. `REPO` is the
+checkout's root:
+
+```bash
+ingress2gateway print --no-color --providers traefik --input-file "$REPO/full-guide/examples/bookstore/raw-manifests/50-ingress-traefik.yaml" 2>&1 | grep -v '^$\|generator\|^status\|parents: \[\]'
+```
+
+The output is the converted objects and two warnings. The grep in the
+command drops blank lines and status noise.
+
+<!-- gate: output -->
+```text
+┌─ WARN  ────────────────────────────────────────
+│  Gateway API does not support configuring URL normalization (RFC 3986, Section 6). Please check if this matters for your use case and consult implementation-specific details.
+│  source: STANDARD_EMITTER
+└─
+┌─ WARN  ────────────────────────────────────────
+│  annotation "traefik.ingress.kubernetes.io/router.middlewares" (value: "bookstore-rewrite-api-prefix@kubernetescrd") on ingress bookstore/bookstore is not supported by the Traefik provider and will not be converted. Please review the Gateway API equivalent manually.
+│  source: TRAEFIK
+└─
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  annotations:
+  name: traefik
+  namespace: bookstore
+spec:
+  gatewayClassName: traefik
+  listeners:
+  - hostname: bookstore.localdev.me
+    name: bookstore-localdev-me-http
+    port: 80
+    protocol: HTTP
+  - hostname: bookstore.localdev.me
+    name: bookstore-localdev-me-https
+    port: 443
+    protocol: HTTPS
+    tls:
+      certificateRefs:
+      - group: ""
+        kind: Secret
+        name: bookstore-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+  name: bookstore-bookstore-localdev-me
+  namespace: bookstore
+spec:
+  hostnames:
+  - bookstore.localdev.me
+  parentRefs:
+  - name: traefik
+  rules:
+  - backendRefs:
+    - name: catalog
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /api/books
+  - backendRefs:
+    - name: orders
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /api/orders
+  - backendRefs:
+    - name: storefront
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+```
+
+The tool makes one Gateway named `traefik` in namespace `bookstore`. It has
+two listeners for `bookstore.localdev.me`: HTTP on port 80, and HTTPS on
+port 443 with its certificate from the Secret `bookstore-tls`. It makes one
+HTTPRoute with three `PathPrefix` rules: `/api/books` goes to `catalog`,
+`/api/orders` goes to `orders`, and `/` goes to `storefront`.
+
+The second warning is the one to act on. The Traefik middleware in the
+annotation is not converted, so the converted objects do not carry it. That
+middleware is `bookstore-rewrite-api-prefix`, the piece that strips `/api`
+before the request reaches the Service. Check that the converted output has
+no rewrite:
+
+```bash
+ingress2gateway print --no-color --providers traefik --input-file "$REPO/full-guide/examples/bookstore/raw-manifests/50-ingress-traefik.yaml" 2>/dev/null | grep -c 'URLRewrite\|replacePath'
+```
+
+<!-- gate: output -->
+```text
+0
+```
+
+The count is 0. The `/api` prefix strip from 02.04 is lost in the converted
+output, so a request for `/api/books` reaches `catalog` with the prefix still
+on the path. Add the `URLRewrite` filter by hand, the way
+[chapter 02.05](05-gateway-api.md) writes it in the HTTPRoute spec. Read
+that chapter's Ingress to Gateway migration section before you apply the
+converted objects. Do not apply the tool's output unchanged.
+
+The warning `source: STANDARD_EMITTER` shows that the default emitter ran.
+The providers and emitters the tool accepts are listed by
+`ingress2gateway print --help`, in the
+[project repository][i2g-repo].
+The providers are apisix, cilium, gce, ingress-nginx, istio, kong, nginx,
+openapi3 and traefik. The emitters are agentgateway, airlock-microgateway,
+envoy-gateway, gce, kgateway and standard.
+
+This step is about migration, not about the Ingress itself. ingress-nginx is
+retired upstream. [Chapter 02.04](04-ingress.md) records the retirement, and
+Gateway API is the target that chapter names.
+
+#### Step 22: what the lab used
+
+A footprint needs more than one number. This step reads four views of the
+same run. `docker stats` gives each container's own memory use. `crictl`
+inside the node gives the working set of each container that runs there. The
+cgroup's `memory.peak` gives the highest use the node container reached, and
+it counts page cache. `/proc/pressure/memory` shows whether the kernel had to
+stall tasks for memory at all.
+
+`cname` is the kind cluster name the lab set in an earlier step. Set it the
+same way before you run these commands:
+
+```bash
+for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker stats --no-stream --format '{{.Name}}  memory {{.MemUsage}}  cpu {{.CPUPerc}}' "$n"; done
+```
+
+<!-- gate: output -->
+```text
+bookstore-control-plane  memory 1.31GiB / 15.33GiB  cpu 16.82%
+```
+
+```bash
+for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do printf 'memory.peak of the node container (includes page cache): '; docker exec "$n" cat /sys/fs/cgroup/memory.peak 2>/dev/null | awk '{printf "%.0f MiB\n", $1/1048576}'; done
+```
+
+<!-- gate: output -->
+```text
+memory.peak of the node container (includes page cache): 2770 MiB
+```
+
+```bash
+for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker exec "$n" crictl stats 2>/dev/null | awk 'NR>1{v=$4; u=v; gsub(/[0-9.]/,"",u); n=v+0; if(u=="kB")n/=1024; else if(u=="B")n/=1048576; else if(u=="GB")n*=1024; s+=n; c++} END{printf "%d containers, working sets add up to about %.0f MiB\n", c, s}'; done
+```
+
+<!-- gate: output -->
+```text
+23 containers, working sets add up to about 1062 MiB
+```
+
+```bash
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this machine"
+```
+
+<!-- gate: output -->
+```text
+some avg10=0.00 avg60=0.00 avg300=0.00 total=36
+full avg10=0.00 avg60=0.00 avg300=0.00 total=30
+```
+
+Read the numbers in this order. The node container's own memory is 1.31 GiB
+against a 15.33 GiB limit, as `docker stats` reports it. The 23 containers
+inside the node add up to about 1062 MiB of working set. The cgroup peak is
+2770 MiB, higher than the working sets, because it counts page cache as well.
+Use the working set to size a Pod, and the peak to see how much the node
+touched during the run. The pressure totals are small, so the run did not
+stall for memory.
+
+These figures describe one kind node on a 4 vCPU runner. They say nothing
+about a machine with less memory. Measure your own run with the same
+four views before you size anything from them.
+
+## Cited, not run
+
+These points are not run by the lab. Each one is listed with the source that
+states it, so read it as the source states it and not as a result measured
+here.
+
+- **HTTPRoute core retry (GEP-1731).** It is in Gateway API's experimental
+  channel. The lab retried with Envoy Gateway's BackendTrafficPolicy and only
+  showed in step 2 that `kubectl explain httproute.spec.rules.retry` answers
+  on the bundled experimental CRDs. From Envoy Gateway v1.3 the core retry
+  takes precedence over the policy, and the lab did not test that.
+  Sources: [GEP-1731][gep-1731] and [the Envoy Gateway retry task][eg-retry].
+- **Gateway API retry budgets (GEP-3388).** This is a proposal, and the lab
+  does not use it. The lab uses Envoy's `retryBudget`, set through
+  `circuitBreaker.retryBudget` of the BackendTrafficPolicy.
+  Source: [GEP-3388][gep-3388].
+- **BackendTLSPolicy and TLS between the gateway and the backend.** The lab
+  uses plaintext h2c and HTTP inside the cluster. Mesh mTLS is the subject of
+  [11.04](../11-advanced-production-patterns/04-service-mesh.md).
+  Source: [Envoy Gateway backend TLS task][eg-backend-tls].
+- **A cloud load balancer in front of the gateway, and its idle timeout.** The
+  lab uses no cloud account, and the proxy Service is a ClusterIP. Read the
+  chosen cloud's load balancer documentation for the idle timeout. Parts 10
+  and 14 cover the clouds.
+- **WebSocket upgrade and drain through the gateway.** The lab ran SSE only.
+  Source: the `kubernetes.io/ws` and `kubernetes.io/wss` values in
+  [Service appProtocol][app-proto].
+- **Client-side DNS re-resolution after a scale-up.** The lab ran a fixed three
+  Pods. The channel argument `grpc.dns_min_time_between_resolutions_ms`
+  defaults to 30 seconds. Source: [the channel argument keys][channel-args].
+- **A packet capture of the GOAWAY frame.** The lab shows only the effect, a
+  pinned Pod that changes every 5 to 10 seconds. The server also adds plus or
+  minus 10 percent of jitter to the age, and step 8 did not measure it.
+  Source: [gRPC proposal A9][grpc-a9].
+- **Active health checks.** The lab ran passive health checking only, which is
+  outlier detection. `healthCheck.active` of the BackendTrafficPolicy was not
+  used. Source: [the Envoy Gateway API reference][eg-api].
+- **Other ingress2gateway providers and emitters.** Only the Traefik provider
+  with the standard emitter ran in step 21. The `envoy-gateway` emitter and
+  the `ingress-nginx` provider did not run. Source: `ingress2gateway print
+  --help` of v1.2.0 and [the project repository][i2g-repo].
+- **ghz as the gRPC load tool.** The lab uses a short Python client over
+  grpcio, because it needs the answer of each Pod, which ghz does not tally.
+  Source: [ghz][ghz].
+- **The default `maxEjectionPercent` of 10 with three Pods.** The lab set 50
+  in step 19 and did not test the default. Sources: the BackendTrafficPolicy
+  CRD in Envoy Gateway v1.10.1 (default 10) and
+  [Envoy's outlier detection page][outlier].
+- **Envoy's own retry counters.** The lab counts retries at the backend with
+  each Pod's request counter. It did not read `envoy_cluster_upstream_rq_retry`
+  or capture packets, so there is no second count to compare. Source:
+  [the Envoy Gateway retry task][eg-retry].
+- **The retry budget floor.** `min_retry_concurrency` defaults to 3. Step 17
+  set the 20 percent budget and did not test the floor.
+  Source: [the circuit breaker reference][cb-proto].
+- **Repeated ejection.** Envoy multiplies `base_ejection_time` by the number of
+  times a host has been ejected in a row, and it skips an ejection above
+  `max_ejection_percent`. Step 19 set a 30 s ejection and did not test
+  repeats. Source: [Envoy's outlier detection page][outlier].
+- **The retry side of the circuit breaker.** Envoy recommends retry budgets
+  over the static active-retries limit. Step 20 ran the request limit only.
+  Source: [Envoy's circuit breaking page][cb-arch].
+- **EnvoyProxy shutdown defaults.** The defaults are `drainTimeout` 60s and
+  `minDrainDuration` 10s. Step 14 set 20s and 5s, so the defaults were cited
+  and not run. Source: [EnvoyProxy types][eg-envoyproxy].
+
+## How it works under the hood
+
+### The connection and the stream at each hop
+
+A gRPC client opens one HTTP/2 connection and sends every call on it as a
+separate stream. Many streams share that one TCP connection at the same time.
+This is multiplexing, and it is why one channel can carry hundreds of calls
+without opening hundreds of sockets.
+
+The multiplexing decides where balancing can happen. A layer 4 balancer
+chooses a backend per TCP connection. kube-proxy works this way, so every
+stream on one client connection reaches the same Pod. [Chapter
+02.07](07-service-data-path.md) shows the kube-proxy data path, and
+[chapter 02.02](02-services.md) covers Services. Steps 5 to 7 of the lab run
+this path, first through a ClusterIP and then with the balancing moved.
+
+A layer 7 gateway reads each HTTP/2 stream, so it can pick a backend per
+request. A GRPCRoute at the gateway does that. On the client side, the gRPC
+library can balance too. Its default policy, `pick_first`, sends every RPC to
+the first connected address. `round_robin` opens a subchannel to each address
+and sends each RPC to the next ready one. The policy is chosen in the service
+config, as `{"loadBalancingConfig":[{"round_robin":{}}]}`.
+Sources: [the gRPC load balancing policies][grpc-lb-policy] and
+[the service config][grpc-service-config].
+
+A server can also end a connection on purpose. With `MAX_CONNECTION_AGE`, the
+server sends GOAWAY with NO_ERROR and the debug data `max_age`. It lets
+outstanding RPCs finish, then closes. The client opens a new connection, and
+the new connection can land on a different Pod. Step 8 sets this on the
+servers. The GOAWAY is the signal that starts the grace period, and the
+grace period is the time the server waits before it closes the connection
+for good.
+Source: [gRPC proposal A9][grpc-a9].
+
+At the gateway there are two connections per call. One is the client's
+connection to the proxy. The other is the proxy's own connection to each
+backend, and the limits in the next subsection apply to that one. A stream
+that is open when the proxy shuts down needs the drain to finish it, which is
+covered by the EnvoyProxy shutdown below.
+
+### What a retry budget and an outlier detector count
+
+A retry budget and an outlier detector look at the same failures, but they
+count different things.
+
+The Envoy cluster has limits: `maxConnections`, `maxParallelRequests`,
+`maxParallelRetries` and `maxPendingRequests`, each with a default of 1024 in
+Envoy Gateway's API. These limits cover the whole cluster, not one host.
+A request past the `maxParallelRequests` limit is counted in
+`upstream_rq_active_overflow`, and the router sets `x-envoy-overloaded`.
+Envoy Gateway's `retryBudget` takes precedence over `maxParallelRetries`, as
+the CRD says.
+
+A retry budget bounds retries that run at the same time. Envoy sets the budget
+as a percent of the sum of active requests and active pending requests. The
+default percent is 20, and `min_retry_concurrency` defaults to 3. A retry
+budget overrides the retry circuit breaker. The budget limits concurrent
+retries, not retries per second, so a slow backend can still see a steady
+stream of retries that never exceed the budget at any one moment.
+Sources: [the circuit breaker reference][cb-proto] and
+[Envoy's circuit breaking page][cb-arch].
+
+Retries have their own switch. BackendTrafficPolicy retry is off unless you
+set it. When it is set, `numRetries` defaults to 2, and `retryOn` chooses
+which failures count. Steps 16 and 17 use `numRetries: 3` on 5xx, then the
+same retries inside a budget of 20 percent.
+Source: [the Envoy Gateway retry task][eg-retry].
+
+An outlier detector counts failures per endpoint, not per cluster. Its
+passive check watches live responses. `consecutive5XxErrors` defaults to 5,
+`interval` defaults to 3s, and `baseEjectionTime` defaults to 30s. An
+endpoint with that many 5xx responses in a row is ejected for the ejection
+time. Envoy's ejection time is `baseEjectionTime` multiplied by the number
+of times that endpoint has been ejected in a row, so a repeatedly failing Pod
+stays out longer each time. `maxEjectionPercent` defaults to 10 and caps how
+much of the pool may be out at once. `alwaysEjectOneEndpoint` defaults to
+false. Step 19 sets three consecutive 5xx and a 30 s ejection.
+Sources: [the Envoy Gateway API reference][eg-api] and
+[Envoy's outlier detection page][outlier].
+
+The two work together but not the same way. A retry budget keeps retries
+from piling onto a struggling backend. An outlier detector takes a failing
+Pod out of the pool, so the retries and new requests go to the Pods that are
+still healthy. Neither one fixes a whole backend that fails everywhere, which
+is when the request must fail fast instead.
+
+The BackendTrafficPolicy is a Gateway API extension. Envoy Gateway's
+controller reads it, checks it, and turns it into Envoy configuration for the
+proxy. The status condition `Accepted` on the policy says the controller took
+it. It does not say the proxy already runs the new configuration. The proxy
+receives the configuration after the controller pushes it, so a test run right
+after `Accepted` can use the old behaviour. In the lab the new policy reached
+Envoy 16 to 30 seconds after `Accepted`. Check the proxy's behaviour, not
+only the policy status, before you measure anything.
+
+EnvoyProxy sets how the proxy shuts down. `spec.shutdown` has
+`healthCheckFailureDelay` (default 0s), `drainTimeout` (default 60s) and
+`minDrainDuration` (default 10s). The `drainTimeout` should be less than the
+Pod's `terminationGracePeriodSeconds`, or the kubelet can kill the proxy
+before the drain ends. Step 14 uses `drainTimeout` 20s and `minDrainDuration`
+5s against a 40 s stream. The field comments in
+[envoyproxy_types.go][eg-envoyproxy]
+give the exact meaning of each.
+
+The proxy Pod runs a second container, the shutdown-manager. In the lab it
+runs the same image digest as the controller, `envoyproxy/gateway:v1.10.1`,
+which resolves to
+`sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd`.
+When you change the drain settings, compare them with the Pod's
+`terminationGracePeriodSeconds`, because `drainTimeout` has to fit inside it.
+## Production notes
+
+Each callout states one rule. Where the lab ran the failure, the step number
+in brackets points to the transcript. Where it did not, the callout says so.
+
+> **In production:** set the request timeout on each route from the longest
+> stream that route legitimately carries, not from the default. Envoy
+> Gateway's default route request timeout is 15 seconds. In step 9 that
+> default ended a 20 event stream after 14 events, and the client still saw
+> `http_end=clean`. The knob is `timeouts.request` on the HTTPRoute rule, see
+> the [HTTP timeouts task][envoy-timeouts].
+
+> **In production:** send a heartbeat often enough to stay under the smallest
+> idle timer on the path. The path has more timers than the gateway. A load
+> balancer in front of the cluster closes an idle connection on its own
+> clock. The SSE specification notes that a comment line sent "every 15
+> seconds or so" keeps legacy proxies from dropping the connection. The nginx
+> default `proxy_read_timeout` is 60 seconds, and it applies between two
+> successive reads. Cloud load balancer idle timeouts are cited here and not
+> run in the lab. Read your provider's documentation for the value, and treat
+> it as the smallest timer on the path.
+
+> **In production:** give every event an `id:` so the browser sends
+> `Last-Event-ID` when it reconnects. Send an end marker as a named event,
+> such as `event: bye`, before the server closes the stream. Step 13 shows
+> why. The server that exited without a marker ended the HTTP response
+> cleanly after four events, with `bye_event=False`. A clean HTTP end does
+> not prove the stream finished, so the client waits for the marker. The
+> resume design comes from the SSE specification, and the lab did not test a
+> reconnect. Model serving is in [chapter 12.06][ch-12-06], and token streams
+> from a model server are in chapter 12.15 <!-- link-later: 12.15 -->.
+
+> **In production:** retry only idempotent calls. Never retry a generation
+> that already started, because the retry can start the same work again. Step
+> 16 shows the cost of retrying every failure. 400 client requests that all
+> returned 503 became 1600 upstream requests.
+
+> **In production:** retry at one layer only. Retries at each layer multiply.
+> Four layers with 3 retries each can make 64 attempts (4^3) on the database.
+> The SRE book makes this point in
+> [Beyer et al., *Site Reliability Engineering*, chapter 22][sre].
+> Pick the layer that retries, put a budget on it, and let the other layers
+> pass errors through. Step 17 shows a budget at work. The same 400 requests
+> made 483 upstream requests, not 1600.
+
+> **In production:** add passive health checking, which is outlier detection,
+> and set `maxEjectionPercent` on purpose. The default is 10 percent, and one
+> Pod of three is a third of the pool. The lab ran three Pods with 50 percent
+> in step 19, and the bad Pod was ejected after three 5xx responses. The lab
+> did not test the default, so run your own pool size under load before you
+> rely on it. Ejection limits the harm from one bad Pod. It does not fix that
+> Pod, and someone still needs to look at it.
+
+> **In production:** set `MaxConnectionAge` to minutes, not seconds, and keep
+> the jitter the gRPC library applies. Step 8 used 5 s so that connection
+> rotation was visible within a 40 second run. Every rotation closes a
+> connection and opens a new one. The gRPC server connection management
+> proposal adds plus or minus 10 percent of jitter to the age, so connections
+> do not all expire together. The grace period has no jitter.
+
+> **In production:** a GRPCRoute makes the gateway balance each call, so one
+> long-lived channel does not stay on one backend. A service mesh can do the
+> same balancing from inside the cluster. See
+> [chapter 11.04](../11-advanced-production-patterns/04-service-mesh.md).
+> Pick one layer for it, the same as with retries.
+
+> **In production:** treat the gateway as a workload that needs the baseline.
+> The lab checked the Envoy Gateway v1.10.1 `install.yaml` against the
+> SHA-256 that GitHub publishes for the asset before it applied the file. The
+> digest is:
+> `sha256:fee298f4b50aecf1e61a356ca89df7efa12b07e897ed1e1a86f57e9fbe0ffb70`
+> Pin the images by digest. Label the namespace `restricted` before the
+> install, so the controller and certgen Pods are admitted under the restricted
+> level. Add a NetworkPolicy that admits only the proxy Pods and the clients,
+> as step 3 does.
+
+> **In production:** plaintext HTTP/2 (h2c) is not encrypted. The lab's
+> listener on port 80 carries gRPC and SSE in clear text. That is fine for a
+> lab and not for a production path. Encrypting the gateway-to-backend hop
+> needs a BackendTLSPolicy, and the bundled Gateway API CRDs include that kind.
+> It is cited here and not run in the lab. A NetworkPolicy limits who can
+> connect. It does not encrypt the traffic.
+
+> **In production:** ingress-nginx is retired. Plan the move to Gateway API as
+> a cutover with a rollback path, not as an edit to one file. Chapter
+> [02.04](04-ingress.md) covers the retirement, and chapter
+> [02.05](05-gateway-api.md) covers the Gateway API objects this chapter uses.
+
+## Quick Reference
+
+### Count upstream requests per Pod
+
+The lab's load client is `lg`. `$GW` is the gateway address, and `$IPS_DOWN`
+holds the Pod IPs of the backend. This is the load of steps 15 to 17:
+
+```bash
+lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
+```
+
+The output has two lines. The `upstream requests` line counts what the
+backend Pods received and prints it by Pod. Divide the upstream count by the
+client count to read the retry multiplier. In the lab it was 1.00 without
+retries, 4.00 with three retries (step 16) and 1.21 with a budget (step 17).
+
+### Read the retry policy on the cluster
+
+`k` is kubectl in the transcript. The jsonpath prints the retry block of the
+policy named `storm`:
+
+```bash
+k get backendtrafficpolicy storm -o jsonpath='{.spec.retry}{"\n"}'
+```
+
+The field list for each policy kind is on the cluster with `kubectl explain`.
+Run `kubectl explain httproute.spec.rules.retry` to see the retry fields of
+the experimental HTTPRoute, which the lab bundles.
+
+### Secure manifests
+
+These objects are gateway configuration, not Pods, so the Pod baseline from
+[chapter 01.01](../01-core-workloads/01-pods.md) does not apply to them. The
+Pods behind the gateway and the gateway Pods carry the baseline. Names are
+placeholders. Set `namespace`, the gateway name and the Service names to your
+own. The `1m` timeout is a placeholder too. Set it from your longest stream.
+
+The retry, budget and passive health check go in one BackendTrafficPolicy.
+Scope `targetRefs` to idempotent routes only.
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: storm
+  namespace: shop
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: shop
+  retry:
+    numRetries: 3
+    perRetry:
+      backOff:
+        baseInterval: 25ms
+        maxInterval: 250ms
+    retryOn:
+      triggers:
+        - 5xx
+  circuitBreaker:
+    retryBudget:
+      minRetryConcurrency: 3
+      percent:
+        numerator: 20
+        denominator: 100
+  healthCheck:
+    passive:
+      consecutive5XxErrors: 3
+      baseEjectionTime: 30s
+      interval: 1s
+      maxEjectionPercent: 50
+```
+
+A GRPCRoute sends each gRPC call through the gateway. Clients connect to the
+gateway's port over plaintext HTTP/2 in this lab.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: grpc
+  namespace: shop
+spec:
+  parentRefs:
+    - name: shop-gateway
+  rules:
+    - backendRefs:
+        - name: grpc
+          port: 50051
+```
+
+An HTTPRoute with a per-route request timeout, for the SSE routes. The timeout
+replaces the 15 second default for this route only.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sse
+  namespace: shop
+spec:
+  parentRefs:
+    - name: shop-gateway
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /sse
+      timeouts:
+        request: 1m
+      backendRefs:
+        - name: sse
+          port: 8080
+```
+
+### Checklist
+
+- [ ] Each route has a request timeout set from its longest legitimate stream.
+- [ ] Heartbeats run under the smallest idle timer on the path.
+- [ ] Every event has an `id:`, the end marker is sent, and clients wait for it.
+- [ ] Retries apply to idempotent calls only, and at one layer only.
+- [ ] A retry budget is set. Outlier detection needs at least three replicas
+      and an explicit `maxEjectionPercent`.
+- [ ] `MaxConnectionAge` is in minutes, with the library jitter on.
+- [ ] The install file was checked against its published SHA-256.
+- [ ] Images are pinned by digest, and the namespace is labelled `restricted`.
+- [ ] A NetworkPolicy admits only the proxy Pods and the clients.
+- [ ] Gateway-to-backend encryption is decided with BackendTLSPolicy, not
+      assumed.
+- [ ] The ingress-nginx cutover has a plan and a rollback path.
+
+## Test your understanding
+
+1. **Security.** The NetworkPolicy uses both a `namespaceSelector` and a
+   `podSelector` in one `from` entry. Why not one of them alone?
+
+   *Answer:* Within one `from` entry the two selectors must both match. A
+   `podSelector` alone matches only Pods in the policy's own namespace. A
+   `namespaceSelector` alone admits every Pod in each matching namespace. Both
+   together admit only the labelled Pods in the labelled namespaces, which is
+   the proxy Pods and the clients.
+
+2. **Security.** The lab's gateway-to-backend hop is plaintext h2c. What
+   changes if that hop must be encrypted?
+
+   *Answer:* The hop needs TLS on the backend and a BackendTLSPolicy that tells
+   the gateway how to trust the backend's certificate. A NetworkPolicy does not
+   encrypt the traffic, so it stays in place but no longer carries the
+   confidentiality argument. This chapter cites BackendTLSPolicy and does not
+   run it.
+
+3. **Streams (steps 9 and 13).** Both runs show `http_end=clean`, and neither
+   stream finished. Why is a clean end not proof of a complete stream?
+
+   *Answer:* The proxy ended the HTTP response cleanly in both cases. In step 9
+   the route timeout cut the stream after 14 of 20 events. In step 13 the
+   backend exited and the stream ended after four events, with no `bye_event`.
+   Only the end marker, the `bye` event that step 13 shows for `sse-bye`, tells
+   the client that the stream finished.
+
+4. **Retry budget arithmetic (steps 16 and 17).** Step 16 makes 1600 upstream
+   requests and step 17 makes 483. Where does each number come from?
+
+   *Answer:* Each of the 400 client requests gets one attempt and three
+   retries, so 400 times 4 is 1600. With the budget, the upstream count is 483,
+   which is 400 first attempts plus 83 retries. The budget limits concurrent
+   retries to 20 percent of active requests, with a minimum of 3, so the
+   retries are capped rather than eliminated.
+
+5. **One channel (step 5).** One channel sent 300 calls and every call went to
+   one Pod. The 300 channels spread across three Pods. Why does one channel
+   stay on one Pod?
+
+   *Answer:* kube-proxy balances connections, not calls. A channel is one
+   HTTP/2 connection, and all its RPCs travel over that connection, so they
+   land on the Pod the connection reached. Each new channel opens a new
+   connection, and each connection can land on a different Pod. The connection
+   level is covered in
+   [chapter 02.02](02-services.md) and
+   [chapter 02.07](07-service-data-path.md).
+
+6. **MaxConnectionAge jitter (step 8).** Why does production use jitter on
+   the connection age, and why not a fixed 5 s?
+
+   *Answer:* With a fixed age, every connection opened at the same moment
+   expires at the same moment, and every client reconnects together. The
+   jitter spreads the expiries across roughly ten percent around the age.
+   Five seconds was chosen so the rotation was visible in the lab, and every
+   rotation costs a new connection.
+
+7. **The 06.05 boundary.** A backend Pod is replaced in the middle of a long
+   SSE stream. Which part of that is
+   [chapter 06.05](../06-production-readiness/05-reliability-and-disruptions.md)
+   and which part is this chapter?
+
+   *Answer:* Chapter 06.05 covers the Pod's side of the restart: the disruption
+   budget, graceful shutdown and the preStop hook. This chapter covers what the
+   stream does at the gateway and the client: the end marker, `Last-Event-ID`
+   on reconnect, and the request timeout that can cut a stream on its own.
+
+8. **Outlier ejection with one bad Pod (step 19).** The bad Pod received 3 of
+   the 303 upstream requests, and every client request returned 200. Why 3,
+   and why 303?
+
+   *Answer:* The passive check ejects a Pod after 3 consecutive 5xx responses,
+   so the bad Pod is removed after three failures. Retries sent those three
+   failed requests to healthy Pods, so the clients saw 200 each time. The total
+   is 300 successful attempts on the two good Pods plus the 3 attempts on the
+   bad one. The lab set `maxEjectionPercent` to 50. It did not test the
+   default of 10 percent, so the chapter does not say what the default would
+   have done with one Pod of three.
+
+## Further reading
+
+- Betsy Beyer, Chris Jones, Jennifer Petoff and Niall Richard Murphy, eds.,
+  *Site Reliability Engineering: How Google Runs Production Systems* (2016),
+  chapter 22, ["Addressing Cascading Failures"][sre]
+- [Envoy Gateway documentation][eg-docs]
+- [Gateway API, GRPCRoute reference][grpcroute-ref]
+- [gRPC documentation][grpc-docs]
+- [HTML Living Standard, server-sent events][sse]
+
+[k8s-grpc]: https://kubernetes.io/blog/2018/11/07/grpc-load-balancing-on-kubernetes-without-tears/
+[sre]: https://sre.google/sre-book/addressing-cascading-failures/
+[matrix]: https://gateway.envoyproxy.io/news/releases/matrix/
+[grpc-lb]: https://grpc.io/blog/grpc-load-balancing/
+[app-proto]: https://kubernetes.io/docs/concepts/services-networking/service/#application-protocol
+[proxy-img]: https://github.com/envoyproxy/gateway/blob/v1.10.1/api/v1alpha1/shared_types.go
+[r0605]: ../06-production-readiness/05-reliability-and-disruptions.md
+[sse]: https://html.spec.whatwg.org/multipage/server-sent-events.html
+[envoy-timeouts]: https://gateway.envoyproxy.io/docs/tasks/traffic/http-timeouts/
+[envoy-idle]: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto
+[outlier]: https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier
+[ch-12-06]: ../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md
+[cb-arch]: https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/circuit_breaking
+[cb-proto]: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/circuit_breaker.proto
+[channel-args]: https://grpc.github.io/grpc/core/group__grpc__arg__keys.html
+[grpc-a9]: https://github.com/grpc/proposal/blob/master/A9-server-side-conn-mgt.md
+[eg-grpc-routing]: https://gateway.envoyproxy.io/docs/tasks/traffic/grpc-routing/
+[grpc-lb-policy]: https://github.com/grpc/grpc/blob/master/doc/load-balancing.md
+[headless]: https://kubernetes.io/docs/concepts/services-networking/service/#headless-services
+[grpc-service-config]: https://github.com/grpc/grpc/blob/master/doc/service_config.md
+[gw-api-1-2]: https://kubernetes.io/blog/2024/11/21/gateway-api-v1-2/
+[grpcroute-ref]: https://gateway-api.sigs.k8s.io/reference/api-types/grpcroute/
+[eg-envoyproxy]: https://github.com/envoyproxy/gateway/blob/v1.10.1/api/v1alpha1/envoyproxy_types.go
+[nginx-proxy]: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+[lab-run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48952544232
+[gep-1731]: https://gateway-api.sigs.k8s.io/geps/gep-1731/
+[gep-3388]: https://gateway-api.sigs.k8s.io/geps/gep-3388/
+[eg-retry]: https://gateway.envoyproxy.io/docs/tasks/traffic/retry/
+[eg-backend-tls]: https://gateway.envoyproxy.io/docs/tasks/security/backend-tls/
+[eg-api]: https://gateway.envoyproxy.io/docs/api/extension_types/
+[i2g-repo]: https://github.com/kubernetes-sigs/ingress2gateway
+[ghz]: https://ghz.sh
+[eg-docs]: https://gateway.envoyproxy.io/docs/
+[grpc-docs]: https://grpc.io/docs/
+[i2g-checksums]: https://github.com/kubernetes-sigs/ingress2gateway/releases/download/v1.2.0/checksums.txt
+[i2g-release]: https://github.com/kubernetes-sigs/ingress2gateway/releases/tag/v1.2.0
+[eg-release-api]: https://api.github.com/repos/envoyproxy/gateway/releases/tags/v1.10.1
+[pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+[pypi-grpcio]: https://pypi.org/pypi/grpcio/1.86.0/json
