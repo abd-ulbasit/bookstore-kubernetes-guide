@@ -7,7 +7,7 @@
 > builds a PrometheusRule and a Grafana dashboard on kind.
 
 **Estimated time:** ~40 min read · ~25 min hands-on (the lab is scripted and
-takes about 18 min on a 4-core laptop)
+takes about 17 min on a 4-core laptop)
 **Lab tier:** A, on a kind cluster you own. Part 1 of the lab needs no
 cluster, and nothing in it reaches a cloud account.
 **Prerequisites:**
@@ -44,10 +44,10 @@ answers those three questions with records a reviewer can read and checks a
 machine can run.
 
 A score without evidence is an opinion, and a registry entry without a clock
-is a promise. The guide's own registry holds 62 entries: 38 namespace
+is a promise. The guide's own registry holds 64 entries: 40 namespace
 exceptions and 24 scanner ignores. The soonest expiry is 2027-04-30, and the
 lab read it as 138 days away on its run date, 2026-12-12. The run was at
-04:31 UTC, so the soonest expiry was 138.8 days away, and 138 is that figure
+05:53 UTC, so the soonest expiry was 138.8 days away, and 138 is that figure
 rounded down. Each of those
 entries stops counting on its date, and the lab shows what that looks like in
 Prometheus.
@@ -916,8 +916,9 @@ of any team.
 - **Pushgateway.** v1.11.4, pinned by digest:
   `sha256:91a56b89b97dd8a5e1e4fa8b5bbbd86dd57a87a2a3cee3a3ce3368b40ef158ef`.
 - **Run.** Recorded on 2026-12-12 on a 4-core laptop with 7 GiB of memory,
-  not on a CI runner. All 26 checks passed, and the lab took about 18
-  minutes, 317 seconds of it for the kube-prometheus-stack install. On a
+  not on a CI runner. All 26 checks passed, and the lab took about 17
+  minutes, from the start of the kind cluster to the end of the script,
+  274 seconds of it for the kube-prometheus-stack install. On a
   busier laptop an earlier attempt took 809 seconds for that install and the
   Kyverno install also timed out, so two checks failed and the 50-minute
   limit stopped the run. That attempt is not the recording.
@@ -1048,16 +1049,16 @@ cd "$work"
 
 <!-- gate: output -->
 ```
-38
+40
      13 baseline
-     25 privileged
+     27 privileged
 24
 15
 ```
 
-The namespace registry holds 38 entries: 13 at `baseline` and 25 at
+The namespace registry holds 40 entries: 13 at `baseline` and 27 at
 `privileged`. The scanner registry holds 24 entries over 15 distinct check
-IDs. That makes 62 entries in all. The soonest expiry is 2027-04-30.
+IDs. That makes 64 entries in all. The soonest expiry is 2027-04-30.
 
 **Step 3b: one sample per entry.** The lab turns each entry into one
 Prometheus sample. The value is the expiry date as Unix time, and every
@@ -1073,14 +1074,14 @@ echo "soonest expiry in the registry: $(fmt_date "$(awk '/^registry_exception/ {
 
 <!-- gate: output -->
 ```
-62
+64
 registry_exception_expires_timestamp_seconds{registry="namespace",id="falco",entry="0",level="privileged"} 1814313600
 registry_exception_expires_timestamp_seconds{registry="scanner",id="KSV-0041",entry="0",level=""} 1814313600
 soonest expiry in the registry: 2027-04-30
 ```
 
 The `awk` command shows the first namespace entry and the first scanner
-entry, whatever the size of the two registries. The 62 samples match the 38
+entry, whatever the size of the two registries. The 64 samples match the 40
 and 24 entries counted in step 3.
 
 **Step 4: the rules, checked and unit tested before they run.** The rules
@@ -2152,11 +2153,11 @@ namespace=p18-03-orders,result=pass 0
 ### Part 4: the registry and its alert (step 7)
 
 The exceptions registry is data, not a document. Two files hold it:
-`security/namespace-exceptions.yaml`, with 38 entries, and
-`.trivyignore.yaml`, with 24 scanner entries. Together they make 62 entries.
+`security/namespace-exceptions.yaml`, with 40 entries, and
+`.trivyignore.yaml`, with 24 scanner entries. Together they make 64 entries.
 The soonest expiry is 2027-04-30. The run was on 2026-12-12, a date read from
 the epoch times in the transcript's range query, and it measured 138 days to
-the soonest expiry, rounded down. The run was at 04:31 UTC on 2026-12-12, so
+the soonest expiry, rounded down. The run was at 05:53 UTC on 2026-12-12, so
 the soonest expiry was 138.8 days away.
 
 The lab pushes the registry to a Pushgateway, and Prometheus reads it from
@@ -2191,7 +2192,7 @@ rule_states | grep -E 'SecurityException'
 
 <!-- gate: output -->
 ```
-registry=namespace 38
+registry=namespace 40
 registry=scanner 24
 registry=namespace 0
 registry=scanner 0
@@ -2329,7 +2330,7 @@ Read the reports again, then the violation count:
 ```bash
 kubectl get policyreports -A -o json | jq -r '[.items[] | {ns: .metadata.namespace, pass: (.summary.pass // 0), fail: (.summary.fail // 0)}] | group_by(.ns)[] | "\(.[0].ns) pass=\(map(.pass) | add) fail=\(map(.fail) | add)"'
 pq 'security:policy_violations:count'
-curl -fsS -G "http://127.0.0.1:19090/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=1797048104" --data-urlencode "end=1797049904" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as $v ([]; if length > 0 and .[-1] == $v then . else . + [$v] end) | map(tostring) | join(" then ")'
+curl -fsS -G "http://127.0.0.1:19090/api/v1/query_range" --data-urlencode 'query=security:policy_violations:count' --data-urlencode "start=1797053024" --data-urlencode "end=1797054824" --data-urlencode 'step=15' | jq -r '[.data.result[0].values[][1]] | map(tonumber) | reduce .[] as $v ([]; if length > 0 and .[-1] == $v then . else . + [$v] end) | map(tostring) | join(" then ")'
 ```
 
 <!-- gate: output -->
@@ -2360,10 +2361,10 @@ the moment the Pod changed.
 The shape of this trend has not been the same on every run. An earlier
 recording of this lab, made before the retry above, ended at `0 then 1` while
 the instant read was 0. A repeat run of the script with the retry printed
-`0 then 1 then 0 then 1 then 0`, so the count went back to 1 once before the
-fix. The cause of either was not established, and the transcript here shows
-neither. This chapter claims only that the trend ends at 0 after the fix,
-which the script now checks.
+`0 then 1 then 0 then 1 then 0`, so the count went back to 1 at some point
+before the trend ended at 0. The cause of either was not established, and the
+transcript here shows neither. This chapter claims only that the trend ends
+at 0 after the fix, which the script now checks.
 
 ### Part 6: time to fix, MTTD, MTTR and false blocks (steps 9 and 9b)
 
@@ -2507,7 +2508,7 @@ done
 <!-- gate: output -->
 ```
 Open exceptions
-  [[{},62]]
+  [[{},64]]
 Expired exceptions
   [[{},0]]
 Pods in namespaces labelled restricted
@@ -2526,7 +2527,7 @@ False-block rate
   [[{"__name__":"security:false_block:ratio"},0.25]]
 ```
 
-The open count is 62: the 38 namespace and 24 scanner entries from Part 4.
+The open count is 64: the 40 namespace and 24 scanner entries from Part 4.
 Every panel returned a value, so none of the nine queries is broken.
 
 ### Cleanup (step 11)
