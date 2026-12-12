@@ -62,23 +62,25 @@ confirm anything that depends on a real node on a real node.
 
 The same idea covers autoscalers. Karpenter has a KWOK provider in its
 repository at the v1.15.2 tag, and the Cluster Autoscaler has one on its
-release branches. [10.06][p-1006] says Karpenter runs only on EKS; the KWOK
-provider is how you watch its provisioning loop without a cloud account.
-Sections 12 and 13 run it: a NodePool turns Pending Pods into fake nodes,
-a limit stops it, and consolidation and a budget take nodes away. For
-load generation beyond a Deployment scale, see [11.09][p-1109].
+release branches. [10.06][p-1006] runs its NodePool only on EKS, because it
+needs the AWS provider; the KWOK provider is how you watch the provisioning
+loop without a cloud account. Sections 12 and 13 run it: a NodePool turns
+Pending Pods into fake nodes, a limit stops it, and consolidation and a budget
+take nodes away. For load generation beyond a Deployment scale, see
+[11.09][p-1109].
 
 ## Mental model
 
 **A profile is a named pipeline.** The scheduler reads its profiles from a
-KubeSchedulerConfiguration file, `kubescheduler.config.k8s.io/v1`, passed
-with `kube-scheduler --config`. Each profile has a `schedulerName`, and a Pod
-picks its profile with `spec.schedulerName`. `v1beta3` was deprecated in 1.26
-and removed in 1.29, so write `v1`. If you declare any profile, one must be
-named `default-scheduler`, because the API server gives that name to a Pod
-that names none. All profiles must use the same `queueSort` plugin with the
-same configuration, because the scheduler keeps one pending queue
-([configuration reference][sched-config]).
+KubeSchedulerConfiguration file, `kubescheduler.config.k8s.io/v1`, passed with
+`kube-scheduler --config`. Each profile has a `schedulerName`, and a Pod picks
+its profile with `spec.schedulerName`. `v1beta3` was deprecated in 1.26 and
+removed in 1.29, so write `v1`. If you declare any profile, a profile with
+that name should exist, because the API server gives that name to a Pod that
+names none, and Pods that name no scheduler stay Pending without it. All
+profiles must use the same `queueSort` plugin with the same configuration,
+because the scheduler keeps one pending queue ([configuration
+reference][sched-config]).
 
 **A profile is filter, then score, then bind.** The extension points are
 `preEnqueue`, `queueSort`, `preFilter`, `filter`, `postFilter`, `preScore`,
@@ -98,11 +100,13 @@ NodeResourcesBalancedAllocation and ImageLocality 1
 
 **The strategy decides spread against pack, and other plugins can overrule
 it.** NodeResourcesFit scores with `LeastAllocated` (the default, which
-spreads), `MostAllocated` (which packs) or `RequestedToCapacityRatio`. In
-the lab, a profile with only `MostAllocated` still put two Pods on every
-node, because two other score plugins kept pulling the Pods apart. Read a
-strategy as one vote among several. A placement that surprises you usually
-comes from a plugin you did not look at.
+spreads), `MostAllocated` (which packs) or `RequestedToCapacityRatio`. In the
+lab, a profile with only `MostAllocated` still put two Pods on every node. The
+likely cause is PodTopologySpread, whose built-in default constraints apply to
+Pods that belong to a ReplicaSet; the run switched it off together with
+NodeResourcesBalancedAllocation, so it cannot attribute the spread to either.
+Read a strategy as one vote among several. A placement that surprises you
+usually comes from a plugin you did not look at.
 
 **The log and the metrics show the decision.** At v1.37.0 the scheduler
 logs "Attempting to schedule pod" at verbosity 3, and "Successfully bound
@@ -227,7 +231,9 @@ machine you own.
   even with `LAB_PART=A`. In the recording Part A's node container peaked
   at 2858 MiB (section 11) and Part B's build container peaked at 3146 MiB.
   The runner had 16 GiB, so the recording does not show whether a smaller
-  host fits both. `LAB_PART=A` or `LAB_PART=B` runs one part.
+  host fits both. Part B was recorded on Linux with a native engine. It uses
+  host networking, so Docker Desktop is untried. `LAB_PART=A` or
+  `LAB_PART=B` runs one part.
 
   ```bash
   bash full-guide/examples/security-lab/labs/04-04.sh
@@ -354,14 +360,14 @@ thing: NodeResourcesFit scores with `MostAllocated` instead of
 memory. Section 7 uses that weight.
 
 The file replaces the scheduler's flags. With `--config` set, the scheduler
-reads `clientConnection` and `leaderElection` from the file, so both must be
-in it. kubeadm sets the flag through `scheduler.extraArgs`, a list of name
-and value pairs, and mounts the file with `scheduler.extraVolumes`, in the
-`kubeadm.k8s.io/v1beta4` configuration
+reads `clientConnection` and `leaderElection` from the file, and
+`clientConnection.kubeconfig` must be in it, because the file replaces the
+`--kubeconfig` flag. kubeadm sets the flag through `scheduler.extraArgs`, a
+list of name and value pairs, and mounts the file with
+`scheduler.extraVolumes`, in the `kubeadm.k8s.io/v1beta4` configuration
 ([control plane flags][kubeadm-flags]). The cluster's kubeadm patch carries
-this, a higher client rate for the controller manager (section 9 comes back
-to it), and the `unsafe-no-fsync` argument for etcd that the header warned
-about:
+this, a higher client rate for the controller manager (section 9 comes back to
+it), and the `unsafe-no-fsync` argument for etcd that the header warned about:
 
 ```yaml
 # Fragment of the kind cluster's kubeadm patch, not a manifest.
@@ -647,15 +653,17 @@ with `schedulerName: binpack-scheduler` still gives two Pods per node:
 ```
 
 Changing the strategy did not pack anything. The profile still has every
-default score plugin enabled, and two of them pull Pods onto the emptier
-nodes. PodTopologySpread applies built-in default constraints to Pods that
-belong to a ReplicaSet, a `maxSkew` of 3 across hostnames that is only a
-preference ([internal default constraints][tsc-defaults]).
+default score plugin enabled. The likely cause is PodTopologySpread, which
+applies built-in default constraints to Pods that belong to a ReplicaSet, a
+`maxSkew` of 3 across hostnames that is only a preference
+([internal default constraints][tsc-defaults]); the Deployment's Pods belong
+to a ReplicaSet. That is the documented behaviour, not a measurement.
 NodeResourcesBalancedAllocation favours nodes where CPU and memory use stay
-level. Their weighted scores outweigh the packing effect of one plugin. The
-run shows what turning both off does, and not how much each contributes.
+level, but its effect is unmeasured: the section 4 log shows it tied for a
+bare Pod. The run switched both plugins off together, so it shows what
+turning both off does, and not how much each contributes.
 
-**3c: turn off the two pulling plugins in score.** Add a `plugins` block to
+**3c: turn off the two score plugins.** Add a `plugins` block to
 the `binpack-scheduler` profile, beside `pluginConfig`:
 
 ```yaml
@@ -687,6 +695,9 @@ empty. The script's own check agrees:
 ```text
 check: the packing profile fills one node first (the most any node holds is 7: 3.5 CPU, with kindnet's 100m, of 4): ok
 ```
+
+The check's 3.5 CPU is the seven Pods alone; with kindnet's 100m the node
+is at 3.6.
 
 The most any node holds is 7, not 8. Each node also runs a kindnet
 DaemonSet Pod that requests 100m CPU. Seven Pods of 500m plus that 100m is
@@ -823,6 +834,13 @@ This step is a deliberate failure. The Pod `too-big` asks for 6 CPU, every
 fake node has 4, and it selects `group=pack`, so none can take it. It uses a
 PriorityClass `p04-04-low`, value 100, which the lab created for this step.
 The Pod should stay `Pending`, and the scheduler's event and metrics say why.
+The lab creates the two PriorityClasses it uses, this one and `p04-04-high`
+(section 6), with:
+
+```bash
+kubectl create priorityclass p04-04-low --value=100 --description='lab: evictable'
+kubectl create priorityclass p04-04-high --value=1000 --description='lab: preempts'
+```
 
 ```bash
 kubectl -n p04-04-pack get pod too-big
@@ -947,7 +965,10 @@ now fit, and if so the Pod goes back to the active queue. QueueingHint was
 first available in 1.28 and has been stable since 1.34. The feature gate
 `SchedulerQueueingHints` was beta and on in 1.28, off from 1.29 to 1.31, on
 in 1.32 and 1.33, and stable and on from 1.34
-([feature gate][fg-hints], [framework][framework]).
+([feature gate][fg-hints], [framework][framework]). A periodic flush of Pods
+that have waited more than 5 minutes
+(`DefaultPodMaxInUnschedulablePodsDuration` in the v1.37.0 scheduling queue)
+is a safety net, not the normal path.
 
 The lab adds a fake node of 8 CPU, `kwok-big-1`, and times the Pod:
 
@@ -999,9 +1020,9 @@ event text.
 
 ### 6. Preemption and its metrics
 
-The lab adds a 3 CPU fake node, `kwok-pre-1`, with the label `group=pre`.
-A Pod `low` (priority 100, 2 CPU) runs on it first. Then `high` (priority
-1000, a PriorityClass the lab created for this step, 2 CPU) arrives, and only
+The lab adds a 3 CPU fake node, `kwok-pre-1`, with the label `group=pre`. A
+Pod `low` (priority 100, 2 CPU) runs on it first. Then `high` (priority 1000,
+the PriorityClass `p04-04-high` created in section 5, 2 CPU) arrives, and only
 one of them fits. Check which Pods are left:
 
 ```bash
@@ -1101,7 +1122,7 @@ section 3 Deployment with 100m CPU, `group=gpu` and
 Pod with the same baseline, 1 CPU, `nvidia.com/gpu: 8` and the profile's
 `schedulerName`.
 
-**Spread, the default profile:**
+**Spread, the default profile (deliberate: the 8-GPU Pod stays Pending):**
 
 <!-- gate: output -->
 ```text
@@ -1126,8 +1147,10 @@ check: spread over the GPU nodes, the 8-GPU Pod stays Pending: ok
 the Pod's selector. The `check:` line is the script's own test.
 
 **Packing, the packing profile.** The profile scores `nvidia.com/gpu` with
-weight 3 on top of `MostAllocated` ([reference][sched-config]). The same ten
-Pods go through it:
+weight 3 on top of `MostAllocated` ([reference][sched-config]). This run
+uses the section 3c profile, with PodTopologySpread and
+NodeResourcesBalancedAllocation off, and does not
+isolate the GPU weight. The same ten Pods go through it:
 
 <!-- gate: output -->
 ```text
@@ -1506,8 +1529,8 @@ adds three points of its own:
 - `readOnlyRootFilesystem: true` needs a writable `/tmp` for the
   certificate directory, `--cert-dir /tmp`, which is an `emptyDir`.
 - `automountServiceAccountToken: true` is on this Job and its ServiceAccount
-  because the Job calls the API. Every other workload of the lab sets it
-  `false`.
+  because the Job calls the API. The KWOK controller and the descheduler set
+  it `true`; the rest of the lab sets it `false`.
 
 The role grants reading nodes, namespaces, Pods and PVCs, creating evictions
 and events, and the leader Lease. It grants no `delete` on Pods: evictions go
@@ -1851,6 +1874,12 @@ sigs.k8s.io/karpenter/kwok`), then applies the CRDs and runs `helm upgrade
   `InvalidImageName` for that reason; this recording shows only the fixed
   command.
 
+The Makefile also has `build-with-kind` and `apply-with-kind` targets, which
+upload the image straight onto the kind control plane. This lab keeps `make
+apply` as the README says, because `apply-with-kind` turns on
+`serviceMonitor.enabled`, which needs the Prometheus Operator's ServiceMonitor
+CRD.
+
 ```bash
 make -o verify KARPENTER_NAMESPACE=p04-04-karpenter IMG_DIGEST= apply
 ```
@@ -1994,18 +2023,57 @@ Read the fields this way:
 - `requirements` narrows the instance types and zones the NodePool may use.
 - `limits.cpu` caps the total CPU the NodePool may create. When Pods stay
   Pending, compare the NodePool's `status.resources` with it.
-- `consolidationPolicy` is `WhenEmpty`, `WhenEmptyOrUnderutilized` (the
-  default) or `Balanced`. `WhenEmpty` removes only nodes with no workload
-  Pods. `WhenEmptyOrUnderutilized` also moves Pods off underused nodes.
+- `consolidationPolicy` is `WhenEmpty` or `WhenEmptyOrUnderutilized` (the
+  default). The v1.15.2 CRD also lists `Balanced` without saying what it
+  does, and the lab does not use it. `WhenEmpty` removes only nodes with no
+  workload Pods. `WhenEmptyOrUnderutilized` also moves Pods off underused
+  nodes.
 - `consolidateAfter` is how long a node must be stable before consolidation.
   `Never` turns consolidation off.
 - `budgets` limit how many nodes may be disrupted at once, and default to one
   budget of `nodes: 10%`. `nodes: "0"` allows none. A budget can name
-  reasons, such as `Underutilized`, `Empty` or `Drifted`, and take a
-  `schedule` with a `duration`.
+  reasons, such as `Underutilized`, `Empty`, `Drifted` or `Unhealthy`, and
+  take a `schedule` with a `duration`.
 
 **NodeClaims for Pending Pods.** The script applies the NodePool, then a
-Deployment of 5 Pods that ask for 1 CPU each:
+Deployment of 5 Pods that ask for 1 CPU each, in the namespace `p04-04-app`
+(created with the `restricted` labels). This is the manifest, with the
+baseline. It has no `nodeSelector` and no toleration. The control-plane node
+is tainted and has no room, so the Pods sit Pending, and that is what makes
+Karpenter act. The image is the `pause` image, pinned by digest:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: inflate, namespace: p04-04-app}
+spec:
+  replicas: 5
+  selector: {matchLabels: {app: inflate}}
+  template:
+    metadata: {labels: {app: inflate}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          # registry.k8s.io/pause:3.10
+          image: registry.k8s.io/pause@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: "1", memory: 64Mi}
+            limits: {memory: 64Mi}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+```
+
+The result:
 
 <!-- gate: output -->
 ```text
@@ -2085,9 +2153,11 @@ Failed to schedule pod, all available instance types exceed limits for nodepool 
 Karpenter stopped at five nodes and made no more, and the event names the
 limit. Do not read the limit as an exact sum of node sizes: five nodes
 of 3900m allocatable would be 19500m, not the 14500m the status shows, and
-this run does not say how Karpenter counts. What the run shows is that a
-NodePool limit leaves Pods Pending, with an event on the Pod that names the
-NodePool.
+this run does not say how Karpenter counts. Five nodes of 4 CPU is 20 CPU
+against a limit of 16, so the limit did not hold as a hard cap in this run.
+Treat `limits` as a brake that can be overrun, as [10.06][p-1006] says, and
+size it with headroom. What the run shows is that a NodePool limit leaves
+Pods Pending, with an event on the Pod that names the NodePool.
 
 **Consolidation.** The script scales the Deployment to 1 Pod and prints the
 node count every 10 seconds. The empty nodes go after `consolidateAfter`,
@@ -2290,10 +2360,13 @@ goes to the active queue or the backoff queue. A Pod that NodeResourcesFit
 rejected is therefore woken by the events that plugin registers, not by every
 change in the cluster. Section 5 saw a requeue after a Node add, and the
 hint's counter for it. The related gates are `SchedulerAsyncPreemption`
-(section 6), `SchedulerAsyncAPICalls`, beta and on from 1.34, which keeps
-blocking API calls out of the scheduling cycle, and `OpportunisticBatching`,
-beta and on from 1.35, which reuses scheduling results for equivalent Pods.
-The lab did not isolate the effect of either.
+(section 6); `SchedulerAsyncAPICalls`, beta, which moves API calls out of
+the scheduling cycle (it was on by default in 1.34 and 1.35 and is off by
+default again at v1.37.0 because of API client throttling, per
+[`kube_features.go`][kube-features] at v1.37.0 and Kubernetes changelog PR
+135903, so check your cluster's flags before you rely on it); and
+`OpportunisticBatching`, beta and on from 1.35, which reuses scheduling
+results for equivalent Pods. The lab did not isolate the effect of either.
 
 ### What makes a node fake
 
@@ -2506,11 +2579,13 @@ profiles:
    holds when the plugins are off?**
    <details><summary>Show answer</summary>
 
-   The default score plugins pull each Pod toward the emptier nodes, and
-   two of them, PodTopologySpread and NodeResourcesBalancedAllocation,
-   outweigh one plugin's packing strategy. Turning them off in score
-   removed the pull. The cap of 7 is arithmetic: each node also runs a
-   kindnet Pod of 100m, so seven Pods of 500m make 3.6 of 4 CPU, and an
+   The likely cause is PodTopologySpread: its built-in default constraints
+   apply to Pods that belong to a ReplicaSet, and they pull each Pod toward
+   the emptier nodes. NodeResourcesBalancedAllocation is unmeasured; the
+   section 4 log shows it tied for a bare Pod. The run turned both off
+   together, so it cannot attribute the spread to either, and turning them off
+   in score removed the pull. The cap of 7 is arithmetic: each node also runs
+   a kindnet Pod of 100m, so seven Pods of 500m make 3.6 of 4 CPU, and an
    eighth would need 4.1.
 
    </details>
@@ -2540,9 +2615,10 @@ profiles:
    that reason, so it comes from the evictor's source. Switching off
    `PodsWithLocalStorage` for the evictor evicted six Pods and left two on
    each of four nodes: the plugin spreads to the ceiling of the average,
-   `ceil(8/4) = 2`, and evicts the Pods beyond the second on a node. The cost is that a Pod's `emptyDir` data is lost when
-   it is evicted, which is acceptable only for scratch space you have
-   checked, so scope the exception to the namespace as the lab does.
+   `ceil(8/4) = 2`, and evicts the Pods beyond the second on a node. The
+   cost is that a Pod's `emptyDir` data is lost when it is evicted, which is
+   acceptable only for scratch space you have checked, so scope the
+   exception to the namespace as the lab does.
 
    </details>
 
@@ -2599,6 +2675,7 @@ profiles:
 [server-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/cmd/kube-scheduler/app/server.go
 [defaults-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/scheduler/apis/config/v1/defaults.go
 [fg-hints]: https://github.com/kubernetes/website/blob/main/content/en/docs/reference/command-line-tools-reference/feature-gates/SchedulerQueueingHints.md
+[kube-features]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/features/kube_features.go
 [fg-async]: https://github.com/kubernetes/website/blob/main/content/en/docs/reference/command-line-tools-reference/feature-gates/SchedulerAsyncPreemption.md
 [kwok-home]: https://kwok.sigs.k8s.io/
 [kwok-cluster]: https://kwok.sigs.k8s.io/docs/user/kwok-in-cluster/

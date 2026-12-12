@@ -86,8 +86,9 @@ case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null
 work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin ctools
 export PATH="$work/bin:$PATH"
+CREATED= # set once the existence check below passes: cleanup deletes only clusters this run made
 cleanup() {
-  for c in $A $B; do kind delete cluster --name "$c" >/dev/null 2>&1; done
+  [ -n "$CREATED" ] && for c in $A $B; do kind delete cluster --name "$c" >/dev/null 2>&1; done
   docker rm -f p04-04-dockercli p04-04-ko-build >/dev/null 2>&1
   [ -d "$work/karpenter-src" ] && docker run --rm -v "$work:/w" --entrypoint chown "$GOLANG_IMG" -R "$(id -u):$(id -g)" /w >/dev/null 2>&1
   cd / && rm -rf "$work"
@@ -305,6 +306,7 @@ get "kind $KIND_V" "https://github.com/kubernetes-sigs/kind/releases/download/$K
 get "kubectl $KUBECTL_V" "https://dl.k8s.io/release/$KUBECTL_V/bin/$os/$arch/kubectl" "$KUBECTL_SHA" "https://dl.k8s.io/release/$KUBECTL_V/bin/$os/$arch/kubectl.sha256" bin/kubectl || exit 2
 chmod +x bin/kind bin/kubectl
 for c in $A $B; do kind get clusters 2>/dev/null | grep -qx "$c" && { echo "refusing to run: a kind cluster named $c already exists; delete it first" >&2; exit 2; }; done
+CREATED=1
 each <<'CMD'
 kind version; kubectl version --client | head -1
 CMD
