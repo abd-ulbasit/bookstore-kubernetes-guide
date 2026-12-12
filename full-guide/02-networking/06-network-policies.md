@@ -7,7 +7,7 @@
 > caveat, which a denied request proves on your cluster. Applied, it locks
 > the Bookstore namespace down to exactly its required edges.
 
-**Estimated time:** ~15 min read · ~60 min hands-on
+**Estimated time:** ~15 min read · ~90 min hands-on
 **Prerequisites:** [Part 02 ch.01](01-networking-model.md): the default-allow fabric being locked down · [Part 02 ch.02](02-services.md): the flows you must whitelist
 **You'll know after this:** • explain default-allow and how NetworkPolicy flips it to default-deny · • write rules using `podSelector`, `namespaceSelector`, and `ipBlock` · • configure egress rules that include DNS without breaking name resolution · • know that NetworkPolicy is enforced only if the CNI supports it · • lock the Bookstore namespace down to its exact required edges · • say which layer decides when a ClusterNetworkPolicy and a NetworkPolicy disagree
 
@@ -739,6 +739,13 @@ manifest).
 
 #### 6b. An Admin Deny that a NetworkPolicy allow cannot lift
 
+After any ClusterNetworkPolicy or NetworkPolicy change, the agent programs the
+change a moment after `kubectl` returns. Repeat the request until two in a row
+give the result shown, and only then read the result. The script does this: it
+retries for up to a minute before it records each request. A request sent at
+once after an apply or a delete can show the old result, and that is not a
+failure of the policy.
+
 First create the three namespaces, and the Pods and Services in them. Each
 namespace enforces `restricted`, and each Pod carries the baseline. `web` and
 `legacy` are two busybox web servers in `p02-06-web`. Later steps select `web`
@@ -1171,8 +1178,11 @@ HTTP 000
 command terminated with exit code 28
 ```
 
-The Pass did not allow the client. It handed the decision to the next layer,
-the NetworkPolicy, and that layer allowed nobody.
+The request was dropped. The evidence that the Pass handed the decision on is
+the first request above: the client got through the Deny at priority 20, which
+only the Pass at priority 10 can explain. That the NetworkPolicy then allowed
+nobody is an inference. The agent logged no NetworkPolicy drop (6g), and
+kindnet probably made this drop.
 
 #### 6d. A Baseline default-deny that a NetworkPolicy can override
 
@@ -1394,9 +1404,13 @@ srcPod="p02-06-other/client" dstPod="p02-06-web/web" direction="ingress" evaluat
 
 The output has two lines because the pipeline keeps only the last deny for each
 evaluator: the Admin tier (6c, other to web) and the Baseline tier (6d, client
-to legacy). The 6e drop has no line here. kindnet logs no verdicts, and the
-lab cannot show which enforcer made that drop. This is the logging gap named
-under "What NetworkPolicy cannot do", seen on a cluster.
+to legacy). None of the NetworkPolicy drops (6c, 6d and 6e) has a line here: the agent
+logged no verdict from a NetworkPolicy evaluator in the whole run. Those drops
+were probably kindnet's, and kindnet logs no verdicts, so the lab cannot show
+which enforcer made them. The NetworkPolicy results in the table in 6f are
+therefore the lab author's expectation, and the log does not confirm them.
+This is the logging gap named under "What NetworkPolicy cannot do", seen on a
+cluster.
 
 #### 6h. Clean up
 
@@ -1612,6 +1626,10 @@ A packet is checked in this order (upstream API overview):
 | 3 | CNP, tier Baseline | cluster admin | drops, if no NetworkPolicy selects the Pod (a selecting NetworkPolicy decides first) | Accept: allows; nothing after it runs | skips the rest of the Baseline tier | yes, with a NetworkPolicy allow |
 | 4 | cluster default | not applicable | not applicable | allow | not applicable | not applicable |
 
+The Accept cell in row 1 is upstream's documented behaviour. The lab did not
+show it against a NetworkPolicy drop: on this cluster kindnet's own
+NetworkPolicy enforcer dropped the request anyway (step 6e).
+
 The actions work like this:
 
 - **Accept** allows the flow and ends evaluation. No later CNP rule or
@@ -1631,8 +1649,14 @@ Pod default-deny, unlike a NetworkPolicy. Traffic from a Pod to its own IP is
 never subject to CNP.
 
 **Who may write one.** The resource is cluster scoped, so only a role bound
-at cluster level can create one. Give that role to the platform team. An
-Admin Deny or Accept overrides every namespace owner's policy.
+at cluster level can create one. A ClusterRole that grants it names the API
+group `policy.networking.k8s.io` and the resource `clusternetworkpolicies`.
+Give that role to the platform team. An Admin Deny or Accept overrides every
+namespace owner's policy. A broad Admin Deny can also cut traffic that the
+cluster needs, such as DNS lookups to CoreDNS and traffic in `kube-system`.
+Add an Accept (or a Pass, to leave the decision to the namespace owner) for
+those flows at a lower priority value than the Deny. Upstream suggests the
+Accept.
 
 **The agent.** Enforcement comes from a privileged, host-network DaemonSet
 with `NET_ADMIN` in `kube-system`. The guide's kind config exempts
@@ -1648,14 +1672,21 @@ The lab did not run the items below. Each one names the source the chapter
 relies on instead.
 
 - **Names instead of IPs.** A CNP egress rule can name a domain with a
-  `domainNames` peer. kube-network-policies matches it from a DNS cache that
-  is fed by the DNS answers it sees (upstream
-  [concept page](https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/v1.1.3/site/content/docs/concepts/admin-network-policy.md)).
+  `domainNames` peer. In the v0.2.1 CRD the peer is experimental-channel and
+  egress only, and it is supported for Accept rules only. To build an
+  allowlist, pair the Accept with a lower-precedence egress Deny. A Deny to a
+  domain is not supported. kube-network-policies matches the names from a DNS
+  cache that is fed by the DNS answers it sees. That claim rests on the
+  project's
+  [concept page](https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/v1.1.3/site/content/docs/concepts/admin-network-policy.md)
+  alone: the v0.2.0 conformance report the chapter cites lists only
+  `ClusterNetworkPolicyNamedPorts` and `ClusterNetworkPolicyEgressNodePeers` as
+  experimental features, so it does not cover `domainNames`.
   Cilium's equivalent is `toFQDNs` with `matchName` or `matchPattern`, plus a
   DNS rule so that Cilium sees the lookups
   ([Cilium DNS docs](https://docs.cilium.io/en/stable/security/dns/)).
   Calico's domain rules are in Calico Enterprise and Calico Cloud, for egress
-  allow rules only
+  allow rules only, the same limit as the CNP field
   ([Tigera docs](https://docs.tigera.io/security/domain-based-policy)).
   Calico Open Source 3.33 has no `domains` field in its NetworkPolicy resource
   (checked 2026-12-12). No egress or domain rule ran in the lab.
