@@ -12,7 +12,9 @@ consolidated, by-Part view.
 
 ## The library
 
-Only these six books are cited anywhere in the guide:
+These six books are the library the guide cites by chapter number. A few
+chapters also cite one book outside it, and the Part tables below name those
+where they appear:
 
 | Short | Book |
 |---|---|
@@ -83,7 +85,7 @@ Official docs:
 ## Part 02: Networking
 
 The networking model, Services, DNS/discovery, Ingress, Gateway API, network
-policies.
+policies, the Service data path, and gRPC and streaming at the gateway.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -93,17 +95,22 @@ policies.
 | [04: Ingress](../02-networking/04-ingress.md) | L ch.12 (Exposing Services with Ingress) | R ch.6 (Service Routing) |
 | [05: Gateway API](../02-networking/05-gateway-api.md) | official docs (Gateway API: primary) | R ch.6 (Service Routing) |
 | [06: Network policies](../02-networking/06-network-policies.md) | KP ch.24 (Network Segmentation) | R ch.5 (Pod Networking); L ch.11 |
+| [07: The Service data path: kube-proxy, nftables, conntrack and packets](../02-networking/07-service-data-path.md) | R ch.6 (Service Routing) | L ch.11 (Exposing Pods with Services); official docs (virtual IPs, EndpointSlices, the kube-proxy nftables mode) |
+| [08: gRPC, streaming and a retry storm at the gateway](../02-networking/08-grpc-streaming-and-gateway-resilience.md) | Google SRE Book ch.22 (Addressing Cascading Failures) | official docs (Envoy Gateway, Gateway API GRPCRoute, gRPC, server-sent events) |
 
 Official docs:
 - Services, Ingress & networking: <https://kubernetes.io/docs/concepts/services-networking/>
 - Gateway API: <https://gateway-api.sigs.k8s.io/>
 - Network Policies: <https://kubernetes.io/docs/concepts/services-networking/network-policies/>
+- kube-proxy and the Service data path: virtual IPs and kube-proxy modes <https://kubernetes.io/docs/reference/networking/virtual-ips/> · EndpointSlices <https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/> · the nftables mode post <https://kubernetes.io/blog/2025/02/28/nftables-kube-proxy/> · the IPVS removal post <https://kubernetes.io/blog/2026/11/16/ipvs-removal/> · conntrack sysctls <https://docs.kernel.org/networking/nf_conntrack-sysctl.html>
+- gRPC, streams and retries at the gateway: Envoy Gateway <https://gateway.envoyproxy.io/docs/> · Gateway API GRPCRoute <https://gateway-api.sigs.k8s.io/reference/api-types/grpcroute/> · gRPC <https://grpc.io/docs/> · HTML Living Standard, server-sent events <https://html.spec.whatwg.org/multipage/server-sent-events.html> · SRE Book ch.22 <https://sre.google/sre-book/addressing-cascading-failures/>
 
 ---
 
 ## Part 03: Config and Storage
 
-ConfigMaps, Secrets, volumes, persistent storage, stateful data patterns.
+ConfigMaps, Secrets, volumes, persistent storage, stateful data patterns, CSI
+snapshots, clones and storage failures.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -112,29 +119,35 @@ ConfigMaps, Secrets, volumes, persistent storage, stateful data patterns.
 | [03: Volumes](../03-config-and-storage/03-volumes.md) | L ch.7 (Attaching storage volumes to Pods) | KP ch.20 (Configuration Resource) |
 | [04: Persistent storage](../03-config-and-storage/04-persistent-storage.md) | L ch.8 (Persisting data in PersistentVolumes) | R ch.4 (Container Storage) |
 | [05: Stateful data patterns](../03-config-and-storage/05-stateful-data-patterns.md) | KP ch.12 (Stateful Service) | R ch.4 (Container Storage); R ch.16 (Platform Abstractions) |
+| [06: CSI in practice: snapshots, clones, expansion and storage failures](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) | official docs (volume snapshots, persistent volumes, volume PVC datasource) | official docs (CSIDriver and CSINode objects); external-snapshotter docs |
 
 Official docs:
 - ConfigMaps: <https://kubernetes.io/docs/concepts/configuration/configmap/> · Secrets: <https://kubernetes.io/docs/concepts/configuration/secret/>
 - Secrets good practices: <https://kubernetes.io/docs/concepts/security/secrets-good-practices/>
 - Storage (volumes, PV/PVC, StorageClass, CSI): <https://kubernetes.io/docs/concepts/storage/>
 - Volume snapshots: <https://kubernetes.io/docs/concepts/storage/volume-snapshots/>
+- Volume PVC datasource (clones): <https://kubernetes.io/docs/concepts/storage/volume-pvc-datasource/> · CSIDriver object <https://kubernetes-csi.github.io/docs/csi-driver-object.html> · CSINode object <https://kubernetes-csi.github.io/docs/csi-node-object.html> · external-snapshotter <https://github.com/kubernetes-csi/external-snapshotter/blob/v8.7.1/README.md>
 
 ---
 
 ## Part 04: Scheduling
 
-The scheduler & nodes, affinity/taints/topology, priority & preemption.
+The scheduler & nodes, affinity/taints/topology, priority & preemption,
+scheduler configuration and scale testing with fake nodes.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
 | [01: The scheduler and nodes](../04-scheduling/01-scheduler-and-nodes.md) | KP ch.6 (Automated Placement) | L (scheduling material); official docs (kube-scheduler) |
 | [02: Affinity, taints, topology](../04-scheduling/02-affinity-taints-topology.md) | KP ch.6 (Automated Placement) | official docs (assign Pods to nodes, topology spread) |
 | [03: Priority and preemption](../04-scheduling/03-priority-and-preemption.md) | KP ch.6 (Automated Placement) | official docs (Pod priority & preemption) |
+| [04: Configuring the scheduler and testing scale with fake nodes](../04-scheduling/04-scheduler-configuration-and-scale-testing.md) | KP ch.6 (Automated Placement) | official docs (scheduler configuration, scheduler performance tuning); KWOK, descheduler and Karpenter docs |
 
 Official docs:
 - Scheduling, preemption & eviction: <https://kubernetes.io/docs/concepts/scheduling-eviction/>
 - Assigning Pods to nodes (affinity, taints/tolerations, topology spread): <https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/>
 - Pod priority & preemption: <https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/>
+- Scheduler configuration: <https://kubernetes.io/docs/reference/scheduling/config/> · Scheduler performance tuning: <https://kubernetes.io/docs/concepts/scheduling-eviction/scheduler-perf-tuning/>
+- KWOK: <https://kwok.sigs.k8s.io/> · descheduler: <https://github.com/kubernetes-sigs/descheduler/blob/v0.37.0/README.md> · Karpenter KWOK provider: <https://github.com/kubernetes-sigs/karpenter/blob/v1.15.2/kwok/README.md> · Cluster Autoscaler FAQ: <https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/FAQ.md>
 
 ---
 
@@ -174,7 +187,7 @@ Official docs:
 ## Part 06: Production Readiness
 
 Metrics, logging, tracing, autoscaling, reliability & disruptions, capacity &
-cost.
+cost, SLOs and error budgets, platform alerting and Prometheus at scale.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -184,11 +197,15 @@ cost.
 | [04: Autoscaling](../06-production-readiness/04-autoscaling.md) | KP ch.29 (Elastic Scale) | R ch.13 (Autoscaling); official docs (HPA/KEDA) |
 | [05: Reliability and disruptions](../06-production-readiness/05-reliability-and-disruptions.md) | R ch.14 (Application Considerations) | KP ch.10 (Singleton Service); official docs (PDB) |
 | [06: Capacity and cost](../06-production-readiness/06-capacity-and-cost.md) | R ch.13 (Autoscaling) + R ch.12 (Multitenancy) | KP ch.2 (Predictable Demands); OpenCost docs |
+| [07: SLOs and error budgets](../06-production-readiness/07-slos-and-error-budgets.md) | SRE Workbook, Implementing SLOs | SRE Workbook, Alerting on SLOs and Error Budget Policy; Sloth and OpenSLO docs |
+| [08: Platform alerting and Prometheus at scale](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) | SRE Workbook ch.5 (Alerting on SLOs); official docs (Prometheus alerting rules) | kubernetes-mixin and etcd mixin docs; blackbox_exporter docs |
 
 Official docs:
 - Metrics & the metrics-server: <https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/> · Prometheus <https://prometheus.io/docs/> · OpenTelemetry <https://opentelemetry.io/docs/>
 - Logging architecture: <https://kubernetes.io/docs/concepts/cluster-administration/logging/>
 - HPA: <https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/> · PodDisruptionBudget: <https://kubernetes.io/docs/concepts/workloads/pods/disruptions/> · KEDA <https://keda.sh/docs/>
+- SLOs: SRE Workbook, Implementing SLOs <https://sre.google/workbook/implementing-slos/> · Alerting on SLOs <https://sre.google/workbook/alerting-on-slos/> · Error budget policy <https://sre.google/workbook/error-budget-policy/> · Sloth <https://sloth.dev/> · OpenSLO <https://openslo.com/>
+- Alerting and Prometheus at scale: alerting rules <https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/> · unit testing for rules <https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/> · Prometheus storage <https://prometheus.io/docs/prometheus/latest/storage/> · kubernetes-mixin <https://github.com/kubernetes-sigs/kubernetes-mixin> · etcd mixin <https://github.com/etcd-io/etcd/tree/v3.7.4/contrib/mixin> · blackbox_exporter <https://github.com/prometheus/blackbox_exporter>
 
 ---
 
@@ -221,7 +238,8 @@ Official docs:
 ## Part 08: Day-2 Operations
 
 Cluster lifecycle, backup & DR, troubleshooting, multi-tenancy, operators &
-CRDs.
+CRDs, restore drills and cluster migration, and database recovery with
+CloudNativePG.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -230,12 +248,16 @@ CRDs.
 | [03: Troubleshooting playbook](../08-day-2-operations/03-troubleshooting-playbook.md) | **R ch.9 (Observability)**: co-primary, the operations/method perspective the chapter actually uses (observe→isolate→hypothesize→test→fix; alert→runbook), with L (debugging material across ch.5/6/11) for Pod-status/Events/probes mechanics | official docs (debug Pods/Services) |
 | [04: Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) | R ch.12 (Multitenancy) | KP ch.26 (Access Control) |
 | [05: Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) | KP ch.27 (Controller) + ch.28 (Operator) | R ch.11 (Building Platform Services); official docs (CRD/operator) |
+| [06: Restore drills: Velero, data movement and cluster migration](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) | R ch.4 (Container Storage) + R ch.2 (Deployment Models) | L ch.8 (Persisting data in PersistentVolumes); Velero v1.19 and pv-migrate docs |
+| [07: Database recovery with CloudNativePG](../08-day-2-operations/07-database-recovery-with-cloudnativepg.md) | official docs (CloudNativePG: backup, recovery, failover) | Barman Cloud plugin docs; CloudNativePG connection pooling and major upgrades; PgBouncer usage |
 
 Official docs:
 - Cluster administration & upgrades, version skew: <https://kubernetes.io/docs/setup/release/version-skew-policy/>
 - Backing up etcd: <https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/> · Velero <https://velero.io/docs/>
 - Debug running Pods (ephemeral containers / `kubectl debug`): <https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/>
 - Extend Kubernetes / CRDs & operators: <https://kubernetes.io/docs/concepts/extend-kubernetes/>
+- Velero v1.19: CSI snapshot data movement <https://velero.io/docs/v1.19/csi-snapshot-data-movement/> · migration <https://velero.io/docs/v1.19/migration-case/> · restore reference <https://velero.io/docs/v1.19/restore-reference/> · pv-migrate security model <https://github.com/utkuozdemir/pv-migrate/blob/v3.9.0/docs/security-model.md>
+- CloudNativePG 1.31: backup <https://cloudnative-pg.io/docs/1.31/backup/> · recovery <https://cloudnative-pg.io/docs/1.31/recovery/> · failover <https://cloudnative-pg.io/docs/1.31/failover/> · connection pooling <https://cloudnative-pg.io/docs/1.31/connection_pooling/> · major upgrades <https://cloudnative-pg.io/docs/1.31/postgres_upgrades/> · Barman Cloud plugin <https://github.com/cloudnative-pg/plugin-barman-cloud> · PgBouncer usage <https://www.pgbouncer.org/usage.html>
 
 ---
 
@@ -256,8 +278,9 @@ Official docs:
 ## Part 10: Cloud & Managed Kubernetes
 
 The shared-responsibility model, IaC for managed clusters, cloud identity for
-workloads, cloud CNI / load balancing / storage, and node autoscaling /
-cost / multi-cloud.
+workloads, cloud CNI / load balancing / storage, node autoscaling / cost /
+multi-cloud, IaC scanning and cloud IAM guardrails, and self-managed and bare
+metal clusters.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -267,6 +290,8 @@ cost / multi-cloud.
 | [04: Cloud networking and load balancing](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md) | R ch.5 (Pod Networking) + R ch.6 (Service Routing) | provider CNI docs; Cilium docs |
 | [05: Cloud storage and data](../10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md) | R ch.4 (Container Storage) | provider CSI docs |
 | [06: Node autoscaling, cost & multi-cloud](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) | R ch.13 (Autoscaling) + R ch.2 (Deployment Models) | KP ch.29 (Elastic Scale); Karpenter docs; OpenCost docs |
+| [07: IaC scanning and cloud IAM guardrails](../10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md) | Brikman, *Terraform: Up and Running* 3e (state, modules, plan and apply) | official docs (Terraform tests, sensitive data); AWS IAM policy evaluation logic; Checkov and tflint docs |
+| [08: Self-managed and bare metal](../10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md) | R ch.2 (Deployment Models) | MetalLB, kube-vip, Talos, Longhorn and Rook docs; kubeadm HA guide |
 
 Official docs:
 - EKS: <https://docs.aws.amazon.com/eks/> · GKE: <https://cloud.google.com/kubernetes-engine/docs> · AKS: <https://learn.microsoft.com/azure/aks/>
@@ -275,6 +300,8 @@ Official docs:
 - EBS CSI: <https://github.com/kubernetes-sigs/aws-ebs-csi-driver> · GCE PD CSI: <https://github.com/kubernetes-sigs/gcp-compute-persistent-disk-csi-driver> · Azure Disk CSI: <https://github.com/kubernetes-sigs/azuredisk-csi-driver>
 - Karpenter: <https://karpenter.sh/docs/> · Cluster Autoscaler: <https://kubernetes.io/docs/concepts/cluster-administration/cluster-autoscaling/> · OpenCost: <https://www.opencost.io/docs/>
 - Terraform: <https://developer.hashicorp.com/terraform/docs> · `eksctl`: <https://eksctl.io/> · Crossplane: <https://docs.crossplane.io/>
+- Terraform tests: <https://developer.hashicorp.com/terraform/language/tests> · Managing sensitive data <https://developer.hashicorp.com/terraform/language/manage-sensitive-data> · AWS policy evaluation logic <https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html> · permissions boundaries <https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html> · Checkov CLI reference <https://www.checkov.io/2.Basics/CLI%20Command%20Reference.html> · tflint plugins <https://github.com/terraform-linters/tflint/blob/master/docs/user-guide/plugins.md>
+- Self-managed clusters: MetalLB <https://metallb.universe.tf/> · Cilium L2 announcements <https://docs.cilium.io/en/stable/network/l2-announcements/> · kube-vip <https://kube-vip.io/docs/> · Talos Linux <https://docs.siderolabs.com/talos/v1.14/> · Longhorn <https://longhorn.io/docs/1.13.0/> · Rook <https://rook.io/docs/rook/latest-release/> · kubeadm HA <https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/>
 
 Standout articles:
 - Karpenter consolidation deep-dive: <https://aws.amazon.com/blogs/containers/optimizing-your-kubernetes-compute-costs-with-karpenter-consolidation/>
@@ -287,7 +314,8 @@ Standout articles:
 
 Admission webhooks, operator development (build, not consume), APF, service
 mesh, secrets at scale, multi-cluster fleets, chaos engineering, HA control
-plane / etcd ops, performance & scalability, and platform engineering.
+plane / etcd ops, performance & scalability, platform engineering, secret
+delivery patterns, and PKI and workload identity.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -301,6 +329,8 @@ plane / etcd ops, performance & scalability, and platform engineering.
 | [08: HA control plane and etcd](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md) | R ch.2 (Deployment Models) | official docs (etcd, kubeadm HA) |
 | [09: Performance and scalability](../11-advanced-production-patterns/09-performance-and-scalability.md) | R ch.9 (Observability) | KP ch.6 (Automated Placement); Cilium / kube-proxy docs |
 | [10: Platform engineering](../11-advanced-production-patterns/10-platform-engineering.md) | R ch.11 (Building Platform Services) | KP ch.28 (Operator); Crossplane / Backstage docs |
+| [11: Secret delivery patterns: SOPS, Sealed Secrets, CSI, Transit](../11-advanced-production-patterns/11-secret-delivery-patterns.md) | R ch.7 (Secret Management) | KP ch.25 (Secure Configuration); SOPS, Sealed Secrets, Secrets Store CSI and Vault Transit docs |
+| [12: PKI and workload identity: cert-manager, SPIFFE and SPIRE](../11-advanced-production-patterns/12-pki-and-workload-identity.md) | official docs (cert-manager, SPIRE) | X509-SVID and JWT-SVID standards; PodCertificateRequest reference; OWASP Non-Human Identities Top 10 |
 
 Official docs:
 - Admission control: <https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/> · Dynamic admission webhooks: <https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/> · ValidatingAdmissionPolicy: <https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/>
@@ -313,6 +343,8 @@ Official docs:
 - etcd operations: <https://etcd.io/docs/latest/op-guide/> · etcd backup/restore: <https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/>
 - Cilium: <https://docs.cilium.io/> · kube-proxy IPVS: <https://kubernetes.io/docs/reference/networking/virtual-ips/> · API server scalability: <https://kubernetes.io/docs/setup/best-practices/cluster-large/>
 - Crossplane: <https://docs.crossplane.io/> · Backstage: <https://backstage.io/docs/overview/what-is-backstage> · Team Topologies: <https://teamtopologies.com/>
+- SOPS: <https://github.com/getsops/sops> · age <https://github.com/FiloSottile/age/blob/main/README.md> · Sealed Secrets <https://github.com/bitnami/sealed-secrets/blob/main/README.md> · Encryption at rest <https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/> · Secrets Store CSI sync <https://secrets-store-csi-driver.sigs.k8s.io/topics/sync-as-kubernetes-secret> · Vault Transit <https://developer.hashicorp.com/vault/docs/secrets/transit>
+- cert-manager: <https://cert-manager.io/docs/> · SPIRE concepts <https://spiffe.io/docs/latest/spire-about/spire-concepts/> · X509-SVID <https://github.com/spiffe/spiffe/blob/main/standards/X509-SVID.md> · JWT-SVID <https://github.com/spiffe/spiffe/blob/main/standards/JWT-SVID.md> · PodCertificateRequest v1 <https://kubernetes.io/docs/reference/kubernetes-api/certificates/pod-certificate-request-v1/> · OWASP Non-Human Identities Top 10 <https://owasp.github.io/www-project-non-human-identities-top-10/2025/top-10-2025>
 
 Standout articles:
 - "The Operator Pattern" original CoreOS post: <https://kubernetes.io/docs/concepts/extend-kubernetes/operator/> (the official write-up)
@@ -327,7 +359,8 @@ Standout articles:
 
 ML workload taxonomy, GPUs and accelerators, batch / gang scheduling,
 distributed training, notebooks, model serving (KServe), pipelines (Argo
-Workflows / Kubeflow Pipelines), ML platform / cost / MLOps capstone.
+Workflows / Kubeflow Pipelines), ML platform / cost / MLOps capstone, securing
+LLM serving and the model supply chain, and securing agents and MCP servers.
 
 | Guide chapter | Primary | Secondary |
 |---|---|---|
@@ -339,6 +372,8 @@ Workflows / Kubeflow Pipelines), ML platform / cost / MLOps capstone.
 | [06: Model serving and inference](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) | R ch.14 (Application Considerations) + KP ch.29 (Elastic Scale) | KServe docs; Seldon Core docs; Triton docs |
 | [07: ML pipelines and workflows](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md) | A (workflow patterns from Argo) | Argo Workflows / Argo Events docs; Kubeflow Pipelines docs |
 | [08: ML platform, cost, and MLOps capstone](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) | R ch.11 (Building Platform Services) + R ch.12 (Multitenancy) | KP ch.28 (Operator); MLflow docs; OpenCost docs |
+| [09: Securing LLM serving and the model supply chain](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md) | OWASP LLM02, LLM03 and LLM10; R ch.12 (Multitenancy) | vLLM security guide; Sigstore model-transparency; picklescan and ModelScan docs |
+| [10: Securing agents and MCP servers](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md) | MCP specification, revision 2026-07-28 (authorization, transports) | OWASP LLM06 Excessive Agency and Top 10 for Agentic Applications; Cilium DNS-based policy docs |
 
 Official docs:
 - Scheduling GPUs / device plugins: <https://kubernetes.io/docs/concepts/scheduling-eviction/dynamic-resource-allocation/> · <https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/> · <https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/>
@@ -350,6 +385,8 @@ Official docs:
 - KServe - <https://kserve.github.io/website/> · Seldon Core - <https://github.com/SeldonIO/seldon-core> · NVIDIA Triton - <https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/>
 - Argo Workflows: <https://argo-workflows.readthedocs.io/> · Argo Events: <https://argoproj.github.io/argo-events/> · Tekton Pipelines: <https://tekton.dev/docs/pipelines/>
 - MLflow - <https://mlflow.org/docs/latest/> · OpenCost - <https://www.opencost.io/docs/> · Alibi-Detect - <https://github.com/SeldonIO/alibi-detect> · Evidently - <https://docs.evidentlyai.com/>
+- OWASP LLM02 <https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/> · LLM03 <https://genai.owasp.org/llmrisk/llm032025-supply-chain/> · LLM10 <https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/> · vLLM security guide <https://docs.vllm.ai/en/latest/usage/security/> · Sigstore model-transparency <https://github.com/sigstore/model-transparency> · OpenSSF model signing spec <https://github.com/ossf/model-signing-spec> · ProtectAI ModelScan <https://github.com/protectai/modelscan>
+- MCP specification, authorization: <https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization> · OWASP LLM06 Excessive Agency <https://genai.owasp.org/llmrisk/llm062025-excessive-agency/> · OWASP Top 10 for Agentic Applications 2026 <https://genai.owasp.org/top-10-for-agentic-applications-2026/> · Cilium layer 3 policy <https://docs.cilium.io/en/stable/security/policy/layer3/>
 
 Standout articles:
 - "MLOps: Continuous delivery and automation pipelines in machine learning" (Google Cloud: the L0/L1/L2 maturity model): <https://cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning>
@@ -580,15 +617,30 @@ Official docs and standards:
 ## Part 19: Running Kubernetes yourself
 
 The kubelet, cgroups, the container runtime, node maintenance, control-plane
-failures and etcd backup and restore, worked on kind nodes. Part 19 cites the
-Kubernetes reference pages, the kernel documentation and the etcd and
-containerd projects, and each chapter ends with its own full list, so this
-appendix does not repeat them. Start with the
-[Part 19 overview](../19-running-kubernetes-yourself/README.md), and read
-[19.01](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
-and
-[19.06](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
-for the kubelet's configuration reference and the etcd recovery documentation.
+failures, etcd backup and restore, and upgrades you run, worked on kind nodes.
+Part 19 cites the Kubernetes reference pages, the kernel documentation and the
+etcd and containerd projects more than the library, so its primary sources are
+those, and the books it cites are named in the table. Each chapter ends with its
+own full list. Start with the
+[Part 19 overview](../19-running-kubernetes-yourself/README.md).
+
+| Guide chapter | Primary | Secondary |
+|---|---|---|
+| [01: Kubelet configuration, eviction and node resource managers](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md) | official docs (KubeletConfiguration reference, node-pressure eviction) | L (resource-management material); KP ch.2 (Predictable Demands); official docs (reserving compute resources, CPU management policies) |
+| [02: cgroups v2, CPU throttling and pressure stall information](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md) | kernel docs (cgroup v2, CFS bandwidth control, PSI) | official docs (Kubernetes on cgroups, Pod QoS, swap memory management) |
+| [03: The Pod start path, the container runtime and node debugging](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md) | official docs (Pod lifecycle, images, debugging a running Pod, crictl) | containerd registry docs; OCI runtime spec; CNI specification |
+| [04: Node maintenance, failure and replacement](../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md) | official docs (node shutdown, API-initiated eviction) | R ch.14 (Application Considerations); KP ch.12 (Stateful Service); kured docs |
+| [05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) | official docs (kubeadm certificates, health checks, etcd maintenance) | R ch.9 (Observability); component z-pages (KEP-4827, KEP-4828) |
+| [06: etcd and control-plane state: keyspace, backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | R ch.2 (Deployment Models); official docs (operating etcd clusters, etcd recovery) | official docs (encrypting data at rest); age README |
+| [07: Upgrades you run: kubeadm, certificates, skew and removed APIs](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) | R ch.2 (Deployment Models); official docs (version skew policy, upgrading kubeadm clusters) | official docs (compatibility version, deprecated API migration guide); pluto and kube-no-trouble |
+
+Official docs:
+- Kubelet and node resources: <https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/> · <https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/> · <https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/> · <https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/>
+- cgroups and pressure: <https://docs.kernel.org/admin-guide/cgroup-v2.html> · <https://docs.kernel.org/scheduler/sched-bwc.html> · <https://docs.kernel.org/accounting/psi.html>
+- The Pod start path and node debugging: <https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/> · <https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/> · <https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/>
+- Node maintenance: node shutdown <https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/> · API-initiated eviction <https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/> · kured <https://kured.dev/docs/>
+- Control plane and etcd: kubeadm certificates <https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/> · health checks <https://kubernetes.io/docs/reference/using-api/health-checks/> · operating etcd clusters <https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/> · etcd recovery <https://etcd.io/docs/v3.7/op-guide/recovery/>
+- Upgrades: version skew policy <https://kubernetes.io/releases/version-skew-policy/> · upgrading kubeadm clusters <https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/> · compatibility version <https://kubernetes.io/docs/concepts/cluster-administration/compatibility-version/> · deprecated API migration guide <https://kubernetes.io/docs/reference/using-api/deprecation-guide/> · pluto <https://github.com/FairwindsOps/pluto> · kube-no-trouble <https://github.com/doitintl/kube-no-trouble>
 
 ---
 
