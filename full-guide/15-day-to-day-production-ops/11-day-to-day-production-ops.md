@@ -361,8 +361,10 @@ kubectl get verticalpodautoscaler -A -o json | jq \
   '.items[] | {name: .metadata.name, lower: .status.recommendation.containerRecommendations[0].lowerBound, target: .status.recommendation.containerRecommendations[0].target, upper: .status.recommendation.containerRecommendations[0].upperBound}'
 ```
 
-Decide based on the decision tree. The examples below are illustrative,
-not observed on any cluster:
+Decide based on the decision tree. For a measured planning rate per Pod and
+node counts with headroom for N+1 and for a zone loss, see
+[06.06, section 7](../06-production-readiness/06-capacity-and-cost.md#7-load-the-knee-and-the-headroom-arithmetic).
+The examples below are illustrative, not observed on any cluster:
 
 ```text
 Observation: general at 84% of its CPU limit for 9 of the last 14 days.

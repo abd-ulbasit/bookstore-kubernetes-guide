@@ -89,7 +89,10 @@ without the manifests when they are long, if the chapter says so where the
 part starts and the lab script holds them. 06.06 does this for steps 19h to
 19k (the kwok controller, the Cluster Autoscaler and the packed Deployment):
 the part is marked script-only and shows output, and every other manifest of
-that chapter is shown in full.
+the headroom lab is shown in full. It does it again for the load lab, steps
+19p to 19y (sections 7 and 8): the namespace with its NetworkPolicies, the
+service, the k6 Job and the monitoring Deployments are in
+`labs/06-06-load.sh`, and the chapter's note says so.
 
 ## 3. Markers
 
