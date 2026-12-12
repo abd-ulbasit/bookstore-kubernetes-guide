@@ -597,7 +597,7 @@ spec:
           # python:3.13-slim
           image: python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
           command: [python, -m, pip, install, --disable-pip-version-check,
-                    --no-cache-dir, --only-binary=:all:, --require-hashes,
+                    --no-cache-dir, '--only-binary=:all:', --require-hashes,
                     --target, /pylib, -r, /code/requirements.txt]
           env:
             - {name: HOME, value: /tmp}
@@ -2430,7 +2430,7 @@ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Na
 ```
 
 ```bash
-cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this machine"
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory here"
 ```
 
 <!-- gate: output -->
