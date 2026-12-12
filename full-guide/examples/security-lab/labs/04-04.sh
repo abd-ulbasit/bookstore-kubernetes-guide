@@ -40,7 +40,14 @@
 # Tools. kind, kubectl, ko and helm are downloaded here at a pinned release and
 # checked against the SHA-256 the project publishes. The two KWOK manifests are
 # checked against the SHA-256 GitHub shows for the release assets, copied here.
-# Third-party images are pinned by digest. LAB_PART=A or LAB_PART=B runs one part.
+# The images this script applies are pinned by digest. Part B is the exception: upstream's
+# `make install-kwok` fetches KWOK's manifests from raw.githubusercontent.com by tag with no
+# checksum, builds them with remote kustomize bases, and runs the image by tag, as root, in
+# kube-system. That is accepted here only because the cluster is thrown away; the pinned recipe
+# of Part A (step 3) is the one to copy. LAB_PART=A or LAB_PART=B runs one part.
+#
+# Both parts need a local Docker engine with /var/run/docker.sock: the script refuses a remote
+# one, even for LAB_PART=A. Run it with bash; the file is not marked executable.
 #
 # The steps that fail on purpose are labelled "deliberate".
 set +e
@@ -116,7 +123,7 @@ get() {
     *\|*) pub=$(curl -fsSL "${4%%|*}" | grep -F "${4#*|}" | cut -d' ' -f1); how="matches the pin and the published file" ;;
     *) pub=$(curl -fsSL "$4" | cut -d' ' -f1); how="matches the pin and the published file" ;;
   esac
-  [ "$got" = "$3" ] && [ "$pub" = "$3" ] && echo "$1: sha256 ${3:0:16}... $how" || { echo "$1: CHECKSUM MISMATCH"; return 1; }
+  [ "$got" = "$3" ] && [ "$pub" = "$3" ] && echo "$1: sha256 ${3:0:16}... $how" || { echo "$1: CHECKSUM MISMATCH"; rm -f "$5"; return 1; }
 }
 
 # ---- the pinned KWOK block: 12.16 copies this function and its two variables ----
@@ -428,6 +435,12 @@ install_kwok "$work/kwok" >kwok-install.log 2>&1 || { tail -8 kwok-install.log; 
 grep -v '^customresourcedefinition\|^serviceaccount\|^clusterrole\|^service/\|^configmap\|^flowschema\|^stage\.' kwok-install.log
 echo
 each <<'CMD'
+kubectl auth can-i get /metrics --as=system:serviceaccount:p04-04-ops:p04-04-metrics
+kubectl auth can-i get /configz --as=system:serviceaccount:p04-04-ops:p04-04-metrics
+CMD
+check "the metrics token may read /metrics" [ "$(kubectl auth can-i get /metrics --as=system:serviceaccount:p04-04-ops:p04-04-metrics)" = yes ]
+check "the metrics token may not read /configz" [ "$(kubectl auth can-i get /configz --as=system:serviceaccount:p04-04-ops:p04-04-metrics)" = no ]
+each <<'CMD'
 kubectl -n p04-04-kwok get deploy,pod -o wide | cut -c1-110
 kubectl -n p04-04-kwok get pod -o jsonpath='{.items[0].spec.containers[0].securityContext}{"\n"}'
 kubectl get stages.kwok.x-k8s.io
@@ -469,9 +482,9 @@ by_node p04-04-pack
 kubectl -n p04-04-pack get pods probe-default probe-binpack -o custom-columns=POD:.metadata.name,SCHEDULER:.spec.schedulerName,NODE:.spec.nodeName
 CMD
 for pr in default binpack; do
-  echo "\$ kubectl -n kube-system logs kube-scheduler-$CP | grep 'probe-$pr'   # final scores, then NodeResourcesFit"
-  kubectl -n kube-system logs "kube-scheduler-$CP" --since=300s | grep "p04-04-pack/probe-$pr" | grep -E "final score|plugin=\"NodeResourcesFit\"" | sed -E 's/^.*"(Calculated node.s final score|Plugin scored node) for pod" pod="[^"]*" (plugin="[^"]*" )?node="([^"]*)" score=([0-9]+).*/\1 \2\3 score=\4/' | sort | uniq
-  echo
+  run <<CMD
+kubectl -n kube-system logs kube-scheduler-$CP --since=300s | grep "p04-04-pack/probe-$pr" | grep -E 'final score|plugin="NodeResourcesFit"' | sed -E 's/^.*"(Calculated node.s final score|Plugin scored node) for pod" pod="[^"]*" (plugin="[^"]*" )?node="([^"]*)" score=([0-9]+).*/\1 \2\3 score=\4/' | sort | uniq
+CMD
 done
 sched_verbosity 2
 kubectl -n p04-04-pack delete pod probe-default probe-binpack >/dev/null; kubectl -n p04-04-pack delete deploy web-pack-v2 >/dev/null
@@ -486,7 +499,7 @@ kubectl -n p04-04-pack get pod too-big
 kubectl -n p04-04-pack get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
 smetrics | grep -E '^scheduler_(pending_pods|unschedulable_pods)\{'
 CMD
-echo "A new 8 CPU fake node arrives; the NodeResourcesFit hint for the Node add event requeues the Pod at once."
+echo "A new 8 CPU fake node arrives; watch how long the Pending Pod waits."
 fake_nodes kwok-big 1 8 16Gi pack | kubectl apply -f - >/dev/null
 t0=$SECONDS; wait_until 60 sh -c "kubectl -n p04-04-pack get pod too-big -o jsonpath='{.status.phase}' | grep -q Running"
 echo "the Pod was Running $((SECONDS-t0)) second(s) after the node was applied"; echo
@@ -644,6 +657,13 @@ metadata: {name: p04-04-descheduler}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p04-04-descheduler}
 subjects: [{kind: ServiceAccount, name: descheduler, namespace: p04-04-desched}]
 YAML
+echo '## step 9 (role check): the descheduler may evict Pods and may not delete them'
+each <<'CMD'
+kubectl auth can-i create pods/eviction -n p04-04-dup --as=system:serviceaccount:p04-04-desched:descheduler
+kubectl auth can-i delete pods -n p04-04-dup --as=system:serviceaccount:p04-04-desched:descheduler
+CMD
+check "the descheduler may evict Pods" [ "$(kubectl auth can-i create pods/eviction -n p04-04-dup --as=system:serviceaccount:p04-04-desched:descheduler)" = yes ]
+check "the descheduler may not delete Pods" [ "$(kubectl auth can-i delete pods -n p04-04-dup --as=system:serviceaccount:p04-04-desched:descheduler)" = no ]
 dlog() { kubectl -n p04-04-desched logs "job/$1" | grep -vE 'Processing node|Adjusting|Average occurrence' | sed -E 's/^[IEW][0-9]+ [0-9:.]+ +[0-9]+ //' | cut -c1-200 | tail -"${2:-6}"; }
 echo '## step 9a: the descheduler with its default evictor: the baseline'"'"'s emptyDir /tmp counts as local storage'
 desched_job default '{}'
@@ -715,9 +735,11 @@ git -C karpenter-src rev-parse HEAD
 grep -E '^go ' karpenter-src/go.mod
 ls karpenter-src/kwok
 CMD
+F0=$FAILS
 check "the clone is the pinned commit" sh -c "[ \"\$(git -C karpenter-src rev-parse HEAD)\" = $KARPENTER_COMMIT ]"
 check "the golang image is the version go.mod asks for" sh -c "docker run --rm --entrypoint go $GOLANG_IMG version | grep -q \"go\$(grep -E '^go ' karpenter-src/go.mod | cut -d' ' -f2) \""
-get "kubectl $KUBECTL_V (linux)" "https://dl.k8s.io/release/$KUBECTL_V/bin/linux/$arch/kubectl" "$CK_SHA" "https://dl.k8s.io/release/$KUBECTL_V/bin/linux/$arch/kubectl.sha256" ctools/kubectl
+[ "$FAILS" = "$F0" ] || { echo "an integrity check failed; nothing is built"; return 1; }
+get "kubectl $KUBECTL_V (linux)" "https://dl.k8s.io/release/$KUBECTL_V/bin/linux/$arch/kubectl" "$CK_SHA" "https://dl.k8s.io/release/$KUBECTL_V/bin/linux/$arch/kubectl.sha256" ctools/kubectl || return 1
 get "ko $KO_V" "https://github.com/ko-build/ko/releases/download/$KO_V/ko_${KO_V#v}_Linux_$KO_ARCH.tar.gz" "$KO_SHA" "https://github.com/ko-build/ko/releases/download/$KO_V/checksums.txt|ko_${KO_V#v}_Linux_$KO_ARCH.tar.gz" ko.tgz && tar -xzf ko.tgz -C ctools ko
 get "helm $HELM_V" "https://get.helm.sh/helm-$HELM_V-linux-$arch.tar.gz" "$HELM_SHA" "https://get.helm.sh/helm-$HELM_V-linux-$arch.tar.gz.sha256sum" helm.tgz && tar -xzf helm.tgz --strip-components=1 -C ctools "linux-$arch/helm"
 docker create --name p04-04-dockercli "$DOCKERCLI_IMG" >/dev/null && docker cp p04-04-dockercli:/usr/local/bin/docker ctools/docker >/dev/null && docker rm p04-04-dockercli >/dev/null
@@ -741,17 +763,14 @@ t0=$SECONDS
 echo '$ make install-kwok'
 mk make install-kwok >install-kwok.log 2>&1; rc=$?; echo "exit=$rc"; tail -3 install-kwok.log; echo
 [ "$rc" = 0 ] || return 1
-# KNOWN FAULT (recording 04-04.txt): these values replace the Makefile's, including its three
-# --set settings.featureGates.* lines. The chart has no default for staticCapacity, so the
-# controller panics at start ("parsing feature gates, invalid value of StaticCapacity") and steps
-# 13 to 16 never ran. The fix is untested: add settings.featureGates.staticCapacity=false and
-# settings.featureGates.capacityBuffer=false (or the Makefile's three =true) to HELM_OPTS.
-# Lab-sized chart values; the Makefile's own HELM_OPTS ask for 1 CPU and 1Gi and turn on three feature gates.
-export HELM_OPTS="--set logLevel=info --set controller.resources.requests.cpu=250m --set controller.resources.requests.memory=512Mi --set controller.resources.limits.memory=1Gi"
+# Lab-sized chart values. Setting HELM_OPTS replaces the Makefile's default (1 CPU, 1Gi and three
+# --set settings.featureGates.*=true lines), so the two gates the chart leaves without a default are
+# set here: its Deployment template renders StaticCapacity and CapacityBuffer from empty values.
+export HELM_OPTS="--set logLevel=info --set controller.resources.requests.cpu=250m --set controller.resources.requests.memory=512Mi --set controller.resources.limits.memory=1Gi --set settings.featureGates.staticCapacity=false --set settings.featureGates.capacityBuffer=false"
 t1=$SECONDS
 echo '$ make -o verify KARPENTER_NAMESPACE=p04-04-karpenter IMG_DIGEST= apply   # -o skips code generation and linters; IMG_DIGEST= because ko prints no digest for kind'
 mk make -o verify KARPENTER_NAMESPACE=p04-04-karpenter IMG_DIGEST= apply >apply.log 2>&1; rc=$?; echo "exit=$rc"
-[ "$rc" = 0 ] || { tail -15 apply.log | cut -c1-200; return 1; }
+[ "$rc" = 0 ] || { tail -15 apply.log | sed 's/@v/ v/g' | cut -c1-200; return 1; }
 grep -E 'kind.local|Published|Loading|STATUS|Release|rror' apply.log | cut -c1-200 | tail -8
 echo "make apply took $((SECONDS-t1)) seconds"; grep 'container memory peak' apply.log; echo
 kubectl -n p04-04-karpenter rollout status deploy/karpenter --timeout=180s 2>&1 | tail -1
@@ -766,7 +785,7 @@ check "the Karpenter controller is Ready" karp_ready
 check "the KWOK controller of the recipe is Ready" [ "$(kubectl -n kube-system get deploy kwok-controller-a -o jsonpath='{.status.readyReplicas}')" = 1 ]
 if ! karp_ready; then
   echo "Karpenter did not become Ready: its last log lines and the Pod's state"
-  kubectl -n p04-04-karpenter logs deploy/karpenter --previous --tail=20 2>&1 | cut -c1-300
+  kubectl -n p04-04-karpenter logs deploy/karpenter --previous --tail=20 2>&1 | sed 's/@v/ v/g' | cut -c1-300
   kubectl -n p04-04-karpenter get pod -l app.kubernetes.io/name=karpenter -o jsonpath='{.items[0].status.containerStatuses[0].lastState}{"\n"}' | cut -c1-300
   return 1
 fi
