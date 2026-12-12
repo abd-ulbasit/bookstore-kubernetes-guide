@@ -1,7 +1,7 @@
-# Runner recording for 19-running-kubernetes-yourself/06-etcd-and-control-plane-state.md.
+# Runner recording for 19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48899392812 (attempt 1)
-# Commit: c2f66780c1f4e15965358053a08c3efeb37365a6
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48907456266 (attempt 1)
+# Commit: a7305a13a6e12cb9cc74b36156a4c288d7e70124
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -43,7 +43,7 @@ registry.k8s.io/etcd:3.7.0-0
 $ ectl endpoint status -w json | jq -r '"etcd server " + .[0].Status.version'
 etcd server 3.7.0
 $ ectl endpoint health
-https://<ip>:2379 is healthy: successfully committed proposal: took = 6.881532ms
+https://<ip>:2379 is healthy: successfully committed proposal: took = 12.703745ms
 
 ## step 3: the workload, a Secret before encryption, and the keyspace
 $ kubectl apply -f app.yaml
@@ -60,12 +60,12 @@ Waiting for deployment "web" rollout to finish: 0 of 1 updated replicas are avai
 deployment "web" successfully rolled out
 
 $ ectl get /registry --prefix --keys-only | grep -v '^$' | wc -l
-376
+374
 $ ectl get /registry --prefix --keys-only | grep -v '^$' | sed 's#^/registry/##' | awk -F/ '{k=($1 ~ /\./)?$1"/"$2:$1; n[k]++} END {for (k in n) print n[k], k}' | sort -rn | head -n 12
 77 clusterroles
 64 clusterrolebindings
-52 events
 51 serviceaccounts
+50 events
 22 apiregistration.k8s.io/apiservices
 15 configmaps
 12 roles
@@ -83,25 +83,25 @@ $ ectl get /registry --prefix --keys-only | grep -c "p19-06-etcd-control-plane"
 ## step 4: revisions, resourceVersion, and a compaction
 $ KEY=/registry/configmaps/p19-06-app/settings
 $ ectl get $KEY -w json | jq -c '{header_revision: .header.revision, create_revision: .kvs[0].create_revision, mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"header_revision":528,"create_revision":474,"mod_revision":474,"version":1}
+{"header_revision":531,"create_revision":483,"mod_revision":483,"version":1}
 $ kubectl get cm settings -n p19-06-app -o jsonpath='resourceVersion={.metadata.resourceVersion}{"\n"}'
-resourceVersion=474
+resourceVersion=483
 $ kubectl patch cm settings -n p19-06-app --type merge -p '{"data":{"tier":"silver"}}'
 configmap/settings patched
 $ ectl get $KEY -w json | jq -c '{header_revision: .header.revision, create_revision: .kvs[0].create_revision, mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"header_revision":529,"create_revision":474,"mod_revision":529,"version":2}
+{"header_revision":532,"create_revision":483,"mod_revision":532,"version":2}
 $ kubectl get cm settings -n p19-06-app -o jsonpath='resourceVersion={.metadata.resourceVersion}{"\n"}'
-resourceVersion=529
+resourceVersion=532
 
 ## step 4b: deliberate failure: read a revision after compaction removed it
-$ ectl get /registry/configmaps/p19-06-app/settings --rev=529 -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"mod_revision":529,"version":2}
-$ ectl compact 530
-compacted revision 530
-$ ectl get /registry/configmaps/p19-06-app/settings --rev=529 2>&1 | grep '^Error'
+$ ectl get /registry/configmaps/p19-06-app/settings --rev=532 -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
+{"mod_revision":532,"version":2}
+$ ectl compact 533
+compacted revision 533
+$ ectl get /registry/configmaps/p19-06-app/settings --rev=532 2>&1 | grep '^Error'
 Error: etcdserver: mvcc: required revision has been compacted
 $ ectl get /registry/configmaps/p19-06-app/settings -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"mod_revision":530,"version":3}
+{"mod_revision":533,"version":3}
 
 ## step 5: a Secret read raw from etcd, with and without encryption at rest
 $ ectl get /registry/secrets/p19-06-app/db-credentials --print-value-only > before.raw
@@ -138,13 +138,13 @@ serviceaccounts: etcd keys 51, apiserver_resource_objects 51
 $ kubectl get --raw /metrics | grep -c '^apiserver_storage_objects'
 0
 $ kubectl get --raw /metrics | grep '^apiserver_storage_size_bytes' | sed 's/storage_cluster_id="[^"]*"/storage_cluster_id="<id>"/'
-apiserver_storage_size_bytes{storage_cluster_id="<id>"} 1.445888e+06
+apiserver_storage_size_bytes{storage_cluster_id="<id>"} 1.47456e+06
 $ kubectl get --raw /metrics | grep '^apiserver_resource_size_estimate_bytes' | sort -t' ' -k2 -g -r | head -n 3
-apiserver_resource_size_estimate_bytes{group="rbac.authorization.k8s.io",resource="clusterroles"} 64834
 apiserver_resource_size_estimate_bytes{group="",resource="pods"} 57200
 apiserver_resource_size_estimate_bytes{group="rbac.authorization.k8s.io",resource="clusterrolebindings"} 40576
+apiserver_resource_size_estimate_bytes{group="",resource="configmaps"} 23625
 $ ectl endpoint status -w json | jq -c '.[0].Status | {version, dbSize, dbSizeInUse, revision: .header.revision}'
-{"version":"3.7.0","dbSize":1445888,"dbSizeInUse":716800,"revision":666}
+{"version":"3.7.0","dbSize":1474560,"dbSizeInUse":757760,"revision":675}
 
 ## step 7: a snapshot
 $ docker exec "p19-06-etcd-control-plane" mkdir -p /var/backups/etcd
@@ -155,7 +155,7 @@ $ docker exec "p19-06-etcd-control-plane" etcdutl snapshot status /var/backups/e
 ┌──────────┬──────────┬────────────┬────────────┬─────────┐
 │   HASH   │ REVISION │ TOTAL KEYS │ TOTAL SIZE │ VERSION │
 ├──────────┼──────────┼────────────┼────────────┼─────────┤
-│ d07349d0 │      666 │        377 │     1.4 MB │   3.7.0 │
+│ a7a59250 │      675 │        375 │     1.5 MB │   3.7.0 │
 └──────────┴──────────┴────────────┴────────────┴─────────┘
 
 ## step 8: change state after the snapshot, then restore the snapshot
@@ -169,12 +169,12 @@ Waiting for deployment "web" rollout to finish: 2 of 3 updated replicas are avai
 deployment "web" successfully rolled out
 $ kubectl get cm,deploy -n p19-06-app
 NAME                         DATA   AGE
-configmap/after-snapshot     1      0s
-configmap/kube-root-ca.crt   1      98s
-configmap/settings           1      98s
+configmap/after-snapshot     1      1s
+configmap/kube-root-ca.crt   1      101s
+configmap/settings           1      101s
 
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/web   3/3     3            3           98s
+deployment.apps/web   3/3     3            3           101s
 $ docker exec "p19-06-etcd-control-plane" crictl pods --namespace p19-06-app -q | wc -l
 3
 $ kubectl -n kube-system get pods -l 'component in (kube-controller-manager,kube-scheduler)' -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount
@@ -214,11 +214,11 @@ $ docker exec "p19-06-etcd-control-plane" rmdir /etc/kubernetes/manifests-off
 
 $ kubectl get cm,deploy -n p19-06-app
 NAME                         DATA   AGE
-configmap/kube-root-ca.crt   1      2m14s
-configmap/settings           1      2m14s
+configmap/kube-root-ca.crt   1      2m17s
+configmap/settings           1      2m17s
 
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/web   1/1     1            1           2m14s
+deployment.apps/web   1/1     1            1           2m17s
 $ kubectl get cm after-snapshot -n p19-06-app
 Error from server (NotFound): configmaps "after-snapshot" not found
 $ ectl endpoint status -w json | jq '.[0].Status.header.revision > 1000000000'
@@ -229,7 +229,7 @@ $ docker exec "p19-06-etcd-control-plane" crictl pods --namespace p19-06-app -q 
 1
 $ kubectl -n p19-06-app get pods
 NAME                   READY   STATUS    RESTARTS   AGE
-web-86d7c49465-r747q   1/1     Running   0          2m45s
+web-86d7c49465-ksgxf   1/1     Running   0          2m43s
 $ kubectl -n kube-system get pods -l 'component in (kube-controller-manager,kube-scheduler)' -o custom-columns=NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount
 NAME                                                RESTARTS
 kube-controller-manager-p19-06-etcd-control-plane   1
@@ -350,7 +350,7 @@ $ "$BIN/etcdutl" snapshot status restore-test.db -w table
 ┌──────────┬────────────┬────────────┬────────────┬─────────┐
 │   HASH   │  REVISION  │ TOTAL KEYS │ TOTAL SIZE │ VERSION │
 ├──────────┼────────────┼────────────┼────────────┼─────────┤
-│ f76331d6 │ 1000000842 │        401 │     1.4 MB │   3.7.0 │
+│ 75403dd3 │ 1000000835 │        399 │     1.5 MB │   3.7.0 │
 └──────────┴────────────┴────────────┴────────────┴─────────┘
 $ "$BIN/etcdutl" snapshot restore restore-test.db --data-dir "$work/restore-test" >/dev/null 2>&1 && echo "restored into a scratch directory"
 restored into a scratch directory
@@ -361,16 +361,16 @@ $ grep -a -c 'k8s:enc:secretbox:v1:key1' restore-test.db
 
 ## step 10d: footprint of the source cluster and the store
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "p19-06-etcd-control-plane" p19-06-garage
-p19-06-etcd-control-plane 528.1MiB / 15.61GiB
-p19-06-garage 15.65MiB / 256MiB
+p19-06-etcd-control-plane 539.7MiB / 15.61GiB
+p19-06-garage 16.52MiB / 256MiB
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=142
-full avg10=0.00 avg60=0.00 avg300=0.00 total=103
+some avg10=0.00 avg60=0.00 avg300=0.00 total=208
+full avg10=0.00 avg60=0.00 avg300=0.00 total=149
 
 ## step 11: the timed rebuild. Target: 600 seconds. The kit and the bucket are all it has
 $ kind delete cluster --name p19-06-etcd 2>&1 | head -n 1
 Deleting cluster "p19-06-etcd" ...
-$ docker run -d --name p19-06-hold --network kind --read-only --cap-drop ALL --security-opt no-new-privileges --memory 16m busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sleep 900 >/dev/null && echo "placeholder container started"
+$ docker run -d --name p19-06-hold --network kind --user 65534:65534 --read-only --cap-drop ALL --security-opt no-new-privileges --memory 16m busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sleep 900 >/dev/null && echo "placeholder container started"
 placeholder container started
 
 lap old cluster deleted                   1s
@@ -380,7 +380,7 @@ Set kubectl context to "kind-p19-06-etcd"
 
 kubectl context: kind-p19-06-etcd
 
-lap new empty cluster is up              30s
+lap new empty cluster is up              29s
 $ kubectl get ns p19-06-app 2>&1 | tail -n 1
 Error from server (NotFound): namespaces "p19-06-app" not found
 $ echo "same CA as the kit: $([ "$(fp /etc/kubernetes/pki/ca.crt)" = "$CA_FP" ] && echo yes || echo no)"
@@ -395,7 +395,7 @@ $ s3 cat "garage:etcd-backups/etcd/$LATEST" | "$BIN/age" -d -i "$KIT/age.key" > 
 $ docker exec "p19-06-etcd-control-plane" mkdir -p /var/backups/etcd
 $ docker cp rebuild.db "p19-06-etcd-control-plane:/var/backups/etcd/rebuild.db"
 
-lap snapshot fetched and decrypted       30s
+lap snapshot fetched and decrypted       31s
 $ docker exec "p19-06-etcd-control-plane" mkdir -p /etc/kubernetes/manifests-off
 $ docker exec "p19-06-etcd-control-plane" sh -c 'mv /etc/kubernetes/manifests/kube-apiserver.yaml /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests-off/'
 $ wait_for '[ "$(docker exec "p19-06-etcd-control-plane" crictl ps -q --name "^(etcd|kube-apiserver)$" | wc -l)" = 0 ]' 24
@@ -426,39 +426,39 @@ $ wait_for api_ready 60 && echo "apiserver ready again"
 apiserver ready again
 $ docker exec "p19-06-etcd-control-plane" rmdir /etc/kubernetes/manifests-off
 
-lap etcd restored, apiserver ready       66s
-lap workload running in the new runtime   72s
+lap etcd restored, apiserver ready       67s
+lap workload running in the new runtime   77s
 $ kubectl get nodes
 NAME                        STATUS   ROLES           AGE     VERSION
-p19-06-etcd-control-plane   Ready    control-plane   5m24s   v1.37.0
+p19-06-etcd-control-plane   Ready    control-plane   5m28s   v1.37.0
 $ kubectl get cm,deploy,pods -n p19-06-app
 NAME                         DATA   AGE
-configmap/before-backup      1      2m17s
-configmap/kube-root-ca.crt   1      5m2s
-configmap/settings           1      5m2s
+configmap/before-backup      1      2m22s
+configmap/kube-root-ca.crt   1      5m5s
+configmap/settings           1      5m5s
 
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/web   1/1     1            1           5m2s
+deployment.apps/web   1/1     1            1           5m5s
 
 NAME                       READY   STATUS    RESTARTS   AGE
-pod/web-86d7c49465-r747q   1/1     Running   1          5m2s
+pod/web-86d7c49465-ksgxf   1/1     Running   1          5m5s
 $ kubectl get secret db-credentials -n p19-06-app -o jsonpath='{.data.password}' | base64 -d; echo
 lab-marker-19-06
 $ docker cp "$KIT/admin.conf" "p19-06-etcd-control-plane:/root/kit-admin.conf"
 $ docker exec "p19-06-etcd-control-plane" kubectl --kubeconfig /root/kit-admin.conf get nodes
 NAME                        STATUS   ROLES           AGE     VERSION
-p19-06-etcd-control-plane   Ready    control-plane   5m24s   v1.37.0
+p19-06-etcd-control-plane   Ready    control-plane   5m28s   v1.37.0
 
-lap verified                             72s
-RTO measured: 72s against a target of 600s: met
+lap verified                             77s
+RTO measured: 77s against a target of 600s: met
 
 ## step 12: footprint of the rebuilt cluster and the store
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "p19-06-etcd-control-plane" p19-06-garage
-p19-06-etcd-control-plane 480.2MiB / 15.61GiB
-p19-06-garage 15.53MiB / 256MiB
+p19-06-etcd-control-plane 486.1MiB / 15.61GiB
+p19-06-garage 16.33MiB / 256MiB
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=155
-full avg10=0.00 avg60=0.00 avg300=0.00 total=110
+some avg10=0.00 avg60=0.00 avg300=0.00 total=215
+full avg10=0.00 avg60=0.00 avg300=0.00 total=156
 
 ## step 13: deliberate failure: the same data with a different encryption key
 $ KEYFILE=wrongkey apply_config with-key
@@ -511,14 +511,14 @@ $ docker exec "p19-06-other-control-plane" rmdir /etc/kubernetes/manifests-off
 
 $ kubectl get nodes
 NAME                        STATUS     ROLES           AGE     VERSION
-p19-06-etcd-control-plane   NotReady   control-plane   9m32s   v1.37.0
+p19-06-etcd-control-plane   NotReady   control-plane   9m35s   v1.37.0
 $ kubectl -n p19-06-app get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName
 NAME                   NODE
-web-86d7c49465-r747q   p19-06-etcd-control-plane
+web-86d7c49465-ksgxf   p19-06-etcd-control-plane
 $ docker exec "p19-06-other-control-plane" crictl ps -q --name '^app$' | wc -l
 0
 $ docker exec "p19-06-other-control-plane" journalctl -u kubelet --no-pager -o cat | grep -m 1 -E 'other-control-plane.{1,4} not found' | cut -c1-200
-E1211 23:45:57.117660     244 kubelet_node_status.go:396] "Error getting the current node from lister" err="node \"p19-06-other-control-plane\" not found"
+E1212 00:48:14.811504     240 kubelet_node_status.go:396] "Error getting the current node from lister" err="node \"p19-06-other-control-plane\" not found"
 
 ## step 14b: the way out: delete the old Node and restart the kubelet so it registers
 $ kubectl delete node p19-06-etcd-control-plane
@@ -530,9 +530,9 @@ $ docker exec "p19-06-other-control-plane" crictl ps -q --name '^app$' | wc -l
 1
 $ kubectl -n p19-06-app get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName
 NAME                   NODE
-web-86d7c49465-jpk4m   p19-06-other-control-plane
+web-86d7c49465-4tz77   p19-06-other-control-plane
 $ kubectl get nodes
 NAME                         STATUS   ROLES    AGE   VERSION
-p19-06-other-control-plane   Ready    <none>   55s   v1.37.0
+p19-06-other-control-plane   Ready    <none>   51s   v1.37.0
 
 ## step 15: cleanup runs on exit: the cluster, the store and the temporary directory
