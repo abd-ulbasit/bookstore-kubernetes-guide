@@ -9,6 +9,9 @@
 **Estimated time:** ~55 min read · ~30 min hands-on (the recorded run took
 about 9 minutes)
 
+**Tier:** A (kind on a machine you own; the lab creates its own cluster and
+deletes it). Run it only against clusters and machines you own.
+
 **Prerequisites:**
 
 - [Part 00 ch.05](../00-foundations/05-node-components.md): the kubelet and
@@ -148,11 +151,11 @@ Each row is a way a node's resources stop being what the spec says.
 | A Pod with no memory limit starves its neighbours | Request and limit every workload. The no-limit hogs in this lab are deliberate; they show what the kubelet does with an unbounded Pod | [01.03](../01-core-workloads/03-resources-and-qos.md) |
 | Node daemons starve when Pods fill the node | `kubeReserved`, `systemReserved` and `reservedSystemCPUs` keep room for the kubelet, runtime and system daemons | [Reserve compute resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/) |
 | Kubelet polling lets a fast allocator reach the kernel OOM killer | Use `kernelMemcgNotification`, and reserve room with `kubeReserved` and `systemReserved` | [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) |
-| A writable drop-in directory is control of the node | Keep the directory root-writable only. Only names ending in `.conf` are merged, so a stale copy that keeps that ending is live | [Drop-in directory GA](https://kubernetes.io/blog/2025/12/22/kubernetes-v1-35-kubelet-config-drop-in-directory-ga/), [05.06](../05-security/06-control-plane-and-node-hardening.md) |
+| A writable drop-in directory is control of the node | Keep the directory root-writable only. This is this chapter's recommendation, extending to the directory the file-permission checks that [05.06](../05-security/06-control-plane-and-node-hardening.md) shows for the config file (CIS 4.1.9). The lab does not show the directory's permissions. Only names ending in `.conf` are merged, so a stale copy that keeps that ending is live | [kubelet `server.go` at v1.37.0][srv], [05.06](../05-security/06-control-plane-and-node-hardening.md) |
 | A sandboxed runtime uses memory the scheduler never counted | Declare `overhead` on the RuntimeClass. Its admission controller copies it to the Pod, and the scheduler adds it | [05.05](../05-security/05-kernel-isolation.md), [12.10](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md) |
 | An emptyDir, log or writable layer fills the disk | Set `ephemeral-storage` requests and limits, and `sizeLimit` on each emptyDir | [03.03, step 5](../03-config-and-storage/03-volumes.md#5-size-caps-eviction-on-disk-enospc-in-memory) |
 | The pod-resources socket reveals CPU and device ownership | Mount the `pod-resources` directory into one component only, and review each mount the way 12.02 does for the DCGM exporter | [12.02](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md) |
-| Eviction ignores PDBs and `terminationGracePeriodSeconds` | Set thresholds and reserves so eviction is rare. Hard thresholds use a 0s grace period | [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) |
+| Eviction ignores PDBs, and a soft eviction caps the Pod's grace period at `evictionMaxPodGracePeriod` | Set thresholds and reserves so eviction is rare. A hard eviction gives 0s | [Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) |
 
 The socket row needs one more fact. The pod-resources `List` call returns the
 CPU ids held exclusively, devices, memory and hugepages for each Pod, so anyone
@@ -241,7 +244,7 @@ needs: `apiVersion: kubelet.config.k8s.io/v1beta1` and
 `kind: KubeletConfiguration`. The fragment leaves them out, because it is a
 part of a file that the kubelet reads, not a manifest for `kubectl`:
 
-```yaml
+```text
 evictionHard:
   memory.available: "100Mi"
 ```
@@ -335,8 +338,9 @@ For memory, pre-allocated hugepages come off as well. Memory Capacity is
 
 The settings that feed the formula are these:
 
-- `kubeReserved` covers the daemons the kubelet runs. `systemReserved` covers
-  the operating system.
+- `kubeReserved` covers the Kubernetes system daemons, such as the kubelet and
+  the container runtime. `systemReserved` covers the operating system's
+  daemons.
 - `enforceNodeAllocatable` defaults to `["pods"]`. A node-level reservation is
   enforced only when its name is added to that list.
 - `kubeReservedCgroup` and `systemReservedCgroup` must already exist. If they
@@ -370,7 +374,7 @@ Overhead moves through four parts of the cluster:
 - ResourceQuota counts the overhead against the namespace.
 
 The reason for the field is that a sandboxed runtime uses memory that the
-container limits do not show. gVisor is the example used later. The [05.05
+container limits do not show. gVisor is the usual example. The [05.05
 kernel isolation chapter](../05-security/05-kernel-isolation.md) covers the
 isolation models, and [12.10][c1210] covers gVisor for agent workloads.
 
@@ -531,12 +535,15 @@ evicted Pod is not restarted. Steps 6 and 8 read the status and the event.
 **Kernel OOM outside any container limit.** The node runs out of memory before
 the kubelet reclaims any, and the kernel's OOM killer picks a victim. Nothing
 in the Pod's spec set a limit for that kill. The Pod still shows `OOMKilled`
-with exit code 137. The kubelet raises a `SystemOOM` event only for a victim
-in the root cgroup, the one that holds no container. The source is the [OOM
-watcher at v1.37.0][oomw]. In the lab's run of this case the victim was a
-BestEffort Pod with no limits. The event search for `SystemOOM` returned
-nothing, which fits the source: the victim sat in a Pod cgroup. The evidence
-was in dmesg, where `oom_memcg` names the node container's cgroup, an ancestor
+with exit code 137. The kubelet raises a `SystemOOM` event when the OOM is not
+scoped to any cgroup. The kernel's `oom_memcg` field is then `/`, or the line
+says `global_oom`. The parser stores `oom_memcg` in `VictimContainerName`, and
+the kubelet checks that field against `/`. The source is the [OOM watcher at
+v1.37.0][oomw]. In the lab's run of this case the victim was a BestEffort Pod
+with no limits. The event search for `SystemOOM` returned nothing, which fits
+the source: `oom_memcg` was the node container's scope, so the OOM was scoped
+to a cgroup. A real global OOM would raise the event even when the victim was
+a container process. The evidence was in dmesg, where `oom_memcg` names the node container's cgroup, an ancestor
 of every Pod slice. The kernel prints `oom_memcg=` only for a cgroup-scoped
 OOM. A true global OOM prints `global_oom` in its place, and `task_memcg=`
 follows either one (`mem_cgroup_print_oom_context` in the [Linux
@@ -882,7 +889,10 @@ node container's memory once. Do not point it at a host that has other work to
 protect.
 
 You need a Linux host with Docker on the same machine as your shell (the
-recorded run used Ubuntu 26.04), and `jq`. The script downloads kind, kubectl
+recorded run used Ubuntu 26.04), and `jq`. The script refuses to run, with exit
+code 2, if `DOCKER_HOST` is set or the Docker context points at a remote
+engine, because the bind mounts, `docker update` and the memory hogs would then
+act on that other machine. The script downloads kind, kubectl
 and grpcurl at pinned releases and checks each against its published SHA-256.
 Keep about 2 GiB of memory free: the recorded peak of the two node containers
 was 1.4 to 1.7 GiB. From the `full-guide` directory, run:
@@ -959,7 +969,8 @@ The lab took six runs, and not all of them worked:
 
 Step 1 checks each tool against a published SHA-256 value. The script prints
 one line per tool, and the pod-resources `api.proto` that the lab reads at
-kubelet v0.37.0 is checked the same way.
+kubelet v0.37.0 is checked against a pinned SHA-256, since the kubelet
+repository publishes none.
 
 <!-- gate: output -->
 ```
@@ -1014,9 +1025,10 @@ The apply in step 2 creates the namespace `p19-01-lab`, a ServiceAccount named
 
 Step 3 looks at what the worker's kubelet runs with today. The worker is a
 container, so `docker exec` into it stands in for SSH. On a real node, you would
-reach the host through `kubectl debug node` with a profile that gives
-the right access. The hardening of that path is in
-[Part 05 ch.06](../05-security/06-control-plane-and-node-hardening.md).
+reach the host through `kubectl debug node`. Node debugging, including that
+command and its profiles, is the subject of 19.03 <!-- link-later: 19.03 -->;
+the [08.03 playbook](../08-day-2-operations/03-troubleshooting-playbook.md)
+uses it today.
 The variable `$W` holds the worker's container name.
 
 ```bash
@@ -1029,9 +1041,11 @@ docker exec $W sh -c 'tr "\0" " " < /proc/$(pgrep -x kubelet)/cmdline' | grep -o
 --runtime-cgroups=/system.slice/containerd.service
 ```
 
-The kubelet's command line has only `--config` and `--runtime-cgroups`. The
-reserve and eviction settings come from the config file, so the next command
-reads that file.
+The two flags this grep selects are `--config` and `--runtime-cgroups`. The
+grep does not list other flags, and kind's kubelet also reads flags from an
+extra-arguments file (step 4 appends to it). The effective values of the
+reserve and eviction settings are in the `configz` output two blocks below, so
+the next command reads the config file first.
 
 ```bash
 docker exec $W grep -E '^(cgroupDriver|cgroupRoot|failSwapOn|imageGCHighThresholdPercent|evictionHard):|^  [a-z]+\.[a-zA-Z]+: ' /var/lib/kubelet/config.yaml
@@ -1092,9 +1106,10 @@ configuration page][x1] and the [merging page][r17] give the rules. Maps merge
 key by key, so a drop-in can add one eviction key without removing the others.
 
 Step 4 creates the directory and adds the flag to the kind image's extra
-arguments file. On a kubeadm node the same flag goes in
-`/var/lib/kubelet/kubeadm-flags.env` instead, as the [kubeadm reconfigure
-page][x4] describes.
+arguments file. On a package-installed kubeadm node put `--config-dir` in
+`KUBELET_EXTRA_ARGS` in `/etc/default/kubelet` (DEB) or `/etc/sysconfig/kubelet`
+(RPM), the same mechanism kind uses here. `kubeadm-flags.env` is written by
+kubeadm, and the [kubeadm reconfigure page][x4] also names it.
 
 ```bash
 docker exec $W mkdir -p $DROPIN
@@ -1794,8 +1809,9 @@ are hierarchical, so the `oom 1` and `oom_kill 2` already there came from
 line does. The jump in `max`, from 38 to 1772, shows the node scope pressing on
 its 900 MiB limit. The last line is the search for a
 `SystemOOM` event. It finds nothing. By the [OOM watcher source][r2], the
-kubelet records `SystemOOM` only when the victim is outside every container
-cgroup, and this victim sat inside one.
+kubelet records `SystemOOM` when the OOM is not scoped to any cgroup, that is
+`oom_memcg` is `/` or the kernel line is `global_oom`. Here `oom_memcg` was the
+node container's scope, so no event appeared.
 
 This is a cgroup OOM inside the node container. It is not a host-wide OOM. The
 only limit reached was the node container's own 900 MiB, so the kernel line has
@@ -1952,6 +1968,9 @@ lab uses a different path. It sets `imageMinimumGCAge` to 10s, where the
 default is 2m according to the [KubeletConfiguration reference][r6], and it
 sets a hard `imagefs.available` threshold above the free space. The percent
 thresholds are not run here (see Cited, not run).
+
+This is deliberate: the threshold sits above the free space, so the node
+reports DiskPressure at once and the kubelet has to reclaim.
 
 The lab first pulls an image that no Pod uses, so the collector has something
 to delete. It counts the images, writes the drop-in and restarts the kubelet:
@@ -2315,7 +2334,10 @@ is given for each.
   worker reports 0 hugepages, so no real pages were used.
 - **The positive hugepages branch.** Source: the lab script. Reason: the
   recording shows only the Pending branch. A Pod that runs and a read of
-  `hugetlb.2MB.max` are not in the recording.
+  `hugetlb.2MB.max` are not in the recording. To run it, reserve 2 MiB pages on
+  the host first (`sudo sysctl vm.nr_hugepages=64`, then check
+  `/proc/meminfo`), create the cluster, and rerun `labs/19-01.sh`; the script
+  then takes its hugepages branch.
 - **kubeReservedCgroup and systemReservedCgroup enforcement.** Source:
   [reserve compute resources page][r16]. Reason: this run set
   `reservedSystemCPUs` only. No reserved cgroup was created or enforced.
@@ -2447,8 +2469,8 @@ a real host prints `global_oom` where `oom_memcg` would be. The node's
 `memory.events` does not decide the case. Its fields are hierarchical, so a
 kill at a container's limit counts at the node too, and `oom_kill` was already
 2 before `oom-node` ran. The `SystemOOM` event did not appear, which fits the
-rule that the kubelet records it only for a victim outside every container
-cgroup. The full tree, with the knobs at each level, is in chapter 19.02
+rule that the kubelet records it only for an OOM not scoped to a cgroup. A
+global OOM would raise it even for a container victim. The full tree, with the knobs at each level, is in chapter 19.02
 <!-- link-later: 19.02 -->.
 
 **The CPU manager checkpoint.** The static policy writes its state to
@@ -2510,7 +2532,11 @@ things, and `configz` is the one to check after any change.
 > [source][srv]). The blog that announced GA warns that backup or temporary
 > files left in the directory may be processed. The risk the source leaves is
 > a stale copy that still ends in `.conf`, such as `10-eviction-old.conf`: it
-> is merged. Do not edit a drop-in in place with an editor that keeps a copy
+> is merged. That the directory should be root-writable only is this chapter's
+> recommendation, by analogy with the permission checks on the kubelet config
+> file in [05.06](../05-security/06-control-plane-and-node-hardening.md)
+> (CIS 4.1.9). The post does not say it, and the lab did not check the
+> directory's permissions. Do not edit a drop-in in place with an editor that keeps a copy
 > next to it. Write a new file and move it into place. Source: [the drop-in
 > directory GA post][x2]
 
@@ -2599,7 +2625,7 @@ fields follow. This is a KubeletConfiguration file, not a Pod, so it has no Pod
 template and no baseline to carry. The kubelet reads it, and `kubectl` does
 not apply it. The skeleton shows the fields after the header:
 
-```yaml
+```text
 evictionSoft:
   memory.available: "<value you measured>"
 evictionSoftGracePeriod:
@@ -2660,9 +2686,9 @@ container's own scope, `/system.slice/docker-<id>.scope`, an ancestor of the
 Pod slices, and not a Pod slice. On a real host's global OOM the line says
 `global_oom` instead. The node's `memory.events` is not evidence, because its
 fields are hierarchical: `oom_kill` also rises for a kill at a container's
-limit, and the recording shows it at 2 before `oom-node` ran. The missing
-`SystemOOM` event is not evidence either way, because it is recorded only for
-a victim outside every container cgroup.
+limit, and the recording shows it at 2 before `oom-node` ran. No
+`SystemOOM` event here means the kill was cgroup-scoped. A `SystemOOM` event
+would point to a global OOM.
 
 </details>
 
@@ -2689,7 +2715,9 @@ not isolate the cause, so do not state a rule from it.
 <details><summary>Show answer</summary>
 
 Anyone who can write the directory changes the kubelet's configuration at its
-next restart, so it should be writable by root only. A `.conf` file can set
+next restart, so it should be writable by root only. That last point is this
+chapter's recommendation, not an upstream rule, and the lab did not check the
+directory's permissions. A `.conf` file can set
 any KubeletConfiguration field. This chapter's examples are eviction
 thresholds, reservations and the CPU manager policy, and each one changes what
 the node admits or evicts. To notice a change, compare `configz` with the
