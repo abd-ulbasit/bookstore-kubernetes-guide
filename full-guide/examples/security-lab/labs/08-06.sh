@@ -4,8 +4,11 @@
 #
 # The script makes and deletes two one-node kind clusters of its own, one after
 # the other: p08-06-src (the source) and p08-06-dst (the migration target). It
-# runs only against those clusters: every kubectl step checks that the context
-# starts with kind-, and nothing here reaches a cloud. Lab clusters are
+# runs only against those clusters: it uses a private KUBECONFIG that holds
+# only its own kind clusters, it checks the context after each creation, and
+# nothing here reaches a cloud. It needs Linux x86_64 and a local Docker engine
+# (it fetches linux-amd64 binaries and reaches the object store container by
+# its address on the kind network). Lab clusters are
 # disposable and the lab host's disk is slow, so the kubeadm patch sets etcd's
 # unsafe-no-fsync: do not copy that flag to a cluster you care about. The
 # clusters keep the PodSecurity admission config of
@@ -27,6 +30,8 @@
 # mover runs as root) and p08-06-app (restricted), and temporary directories.
 # It deletes all of them on exit. Tools are downloaded at pinned releases and
 # checked against the published SHA-256: Velero v1.19.0 and pv-migrate v3.9.0.
+# The Velero Helm chart is pulled at its pinned version and checked against the
+# digest in the chart repository's index.
 # The CSI manifests are fetched at pinned tags and checked against SHA-256 values
 # taken when they were pinned. Third-party images are pinned by digest.
 set +e
@@ -53,6 +58,8 @@ PG=postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c
 VELERO_VER=v1.19.0
 VELERO_SHA=048d6965f152e9fe3e39e290caa3e8297009eaaa071946ff414417de20281ffe
 VELERO_CHART=12.2.5
+# The digest field for 12.2.5 in the chart repository's index.yaml.
+VELERO_CHART_SHA=faf074aacc580ddffa63e85582cafd54b3dde018442af9623a710a3825f644b8
 # velero/velero:v1.19.0 and velero/velero-plugin-for-aws:v1.15.0 (index digests).
 VELERO_DIGEST=sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f
 AWS_PLUGIN=velero/velero-plugin-for-aws:v1.15.0@sha256:cb8fdbefc54e2d99b124f6611bc8cad31a1e546689dfb2a32c9307339c492750
@@ -101,6 +108,7 @@ diag() {
 # psql in the database Pod: the marker row, by its token.
 marker() { kubectl -n "$NS" exec "${1:-postgres-0}" -- psql -U app -d app -tAc "select token from marker order by id desc limit 1"; }
 
+[ "$(uname -sm)" = "Linux x86_64" ] || { echo "refusing to run: needs Linux x86_64" >&2; exit 2; }
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
@@ -280,8 +288,6 @@ YAML
   ns "$VNS" restricted
   kubectl -n "$VNS" create secret generic velero-cloud-credentials --from-file=cloud=creds >/dev/null
   velero install --crds-only --dry-run -o yaml | kubectl apply --server-side -f - >/dev/null
-  helm repo add vmware-tanzu https://vmware-tanzu.github.io/helm-charts >/dev/null 2>&1
-  helm repo update vmware-tanzu >/dev/null 2>&1
   VAPI=$api
 }
 
@@ -295,6 +301,8 @@ dl https://github.com/velero-io/velero/releases/download/$VELERO_VER/CHECKSUM CH
 grep " velero-$VELERO_VER-linux-amd64.tar.gz\$" CHECKSUM | grep -q "^$VELERO_SHA" && echo "velero $VELERO_VER: the pin matches the release's CHECKSUM"
 sum "$VELERO_SHA" velero.tgz
 tar -xzf velero.tgz --strip-components=1 -C "$BIN" velero-$VELERO_VER-linux-amd64/velero
+helm pull velero --repo https://vmware-tanzu.github.io/helm-charts --version "$VELERO_CHART" -d "$DL" >/dev/null
+(cd "$DL" && sum "$VELERO_CHART_SHA" velero-$VELERO_CHART.tgz)
 dl https://github.com/utkuozdemir/pv-migrate/releases/download/$PVM_VER/pv-migrate_${PVM_VER}_linux_x86_64.tar.gz pvm.tgz
 dl https://github.com/utkuozdemir/pv-migrate/releases/download/$PVM_VER/checksums.txt PVMSUMS
 grep " pv-migrate_${PVM_VER}_linux_x86_64.tar.gz\$" PVMSUMS | grep -q "^$PVM_SHA" && echo "pv-migrate $PVM_VER: the pin matches the release's checksums.txt"
@@ -317,7 +325,7 @@ csi/plugin.yaml $HPD/csi-hostpath-plugin.yaml c3d075ee1dd17fa2b93d0ea216cd94d47b
 EOF
 cat crd-classes.yaml crd-contents.yaml crd-snapshots.yaml >crds.yaml
 SH
-export VELERO_VER VELERO_SHA PVM_VER PVM_SHA BIN DL ES HPD
+export VELERO_VER VELERO_SHA VELERO_CHART VELERO_CHART_SHA PVM_VER PVM_SHA BIN DL ES HPD
 run <<'CMD'
 bash fetch.sh
 velero version --client-only
@@ -408,7 +416,7 @@ CMD
 echo '## step 5: Velero with a node agent. Deliberate: the data mover under restricted'
 run <<'CMD'
 velero_install ReadWrite
-helm install velero vmware-tanzu/velero -n "$VNS" --version "$VELERO_CHART" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
+helm install velero "$DL/velero-$VELERO_CHART.tgz" -n "$VNS" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
 kubectl -n "$VNS" rollout status deploy/velero --timeout=240s
 CMD
 wait_for 'kubectl -n "$VNS" get events --field-selector reason=FailedCreate | grep -q node-agent' 24
@@ -420,7 +428,7 @@ echo '## step 5b: the data mover runs as root: baseline, with audit and warn sti
 run <<'CMD'
 ns "$VNS" baseline
 kubectl -n "$VNS" rollout status ds/node-agent --timeout=240s
-kubectl get ns "$VNS" -o jsonpath='{.metadata.labels}' | tr ',' '\n' | grep security
+kubectl get ns "$VNS" -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn
 egress "$VNS" Ingress,Egress "$VAPI:6443" "$GIP:3900"
 wait_for 'velero backup-location get | grep -q Available' 24
 velero backup-location get
@@ -584,7 +592,7 @@ run <<'CMD'
 storage p08-06-fast
 velero_install ReadOnly
 echo "rebuild clock: the storage layer is ready after $((SECONDS - T1)) seconds"
-helm install velero vmware-tanzu/velero -n "$VNS" --version "$VELERO_CHART" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
+helm install velero "$DL/velero-$VELERO_CHART.tgz" -n "$VNS" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
 ns "$VNS" baseline
 kubectl -n "$VNS" rollout status deploy/velero --timeout=240s
 kubectl -n "$VNS" rollout status ds/node-agent --timeout=240s
@@ -718,6 +726,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: postgres-copy, namespace: $NS, labels: {app: postgres-copy}}
 spec:
+  serviceAccountName: postgres
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
