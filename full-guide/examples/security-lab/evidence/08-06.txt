@@ -1,0 +1,444 @@
+# Runner recording for 08-day-2-operations/06-restore-drills-velero-and-cluster-migration.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48931159693 (attempt 1)
+# Commit: 4b52dc1f76c882fafa2e7e56dd9414a8f433308f
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/08-06.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: pinned tools and manifests, checked against SHA-256
+$ bash fetch.sh
+velero v1.19.0: the pin matches the release's CHECKSUM
+velero.tgz: OK
+pv-migrate v3.9.0: the pin matches the release's checksums.txt
+pvm.tgz: OK
+crd-classes.yaml: OK
+crd-contents.yaml: OK
+crd-snapshots.yaml: OK
+snap/rbac.yaml: OK
+snap/setup.yaml: OK
+csi/provisioner-rbac.yaml: OK
+csi/attacher-rbac.yaml: OK
+csi/resizer-rbac.yaml: OK
+csi/snapshotter-rbac.yaml: OK
+csi/driverinfo.yaml: OK
+csi/plugin.yaml: OK
+$ velero version --client-only
+Client:
+    Version: v1.19.0
+    Git commit: 037f46918b63b9d4141e4051a22380802c2d615a
+$ pv-migrate --version
+pv-migrate version 3.9.0 (commit: 96a10b5ce5ccc1177413a5b219fb72679341f289) (build date: 2026-12-09T00:44:41Z)
+
+## step 2: a one-node kind cluster
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+$ new_cluster p08-06-src
+Creating cluster "p08-06-src" ...
+Set kubectl context to "kind-p08-06-src"
+
+kubectl context: kind-p08-06-src
+
+## step 3: an object store outside the cluster, on the kind network
+$ docker pull -q "$GARAGE_IMAGE"
+docker.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+$ docker run -d --name "$GARAGE" --network kind --user 65532:65532 --read-only \
+  --tmpfs /tmp:rw,size=512m,uid=65532,gid=65532 --cap-drop ALL --security-opt no-new-privileges \
+  --memory 256m --pids-limit 128 -v "$PWD/garage.toml:/etc/garage.toml:ro" \
+  -e GARAGE_DEFAULT_ACCESS_KEY -e GARAGE_DEFAULT_SECRET_KEY -e GARAGE_DEFAULT_BUCKET \
+  "$GARAGE_IMAGE" /garage server --single-node --default-bucket >/dev/null && echo started
+started
+
+## step 4: a snapshot-capable CSI driver: snapshot CRDs, controller, csi-driver-host-path
+$ storage p08-06-standard
+Warning: spec.template.spec.containers[1].ports[0]: duplicate port name "healthz" with spec.template.spec.containers[0].ports[0], services and probes that select ports by name will use spec.template.spec.containers[0].ports[0]
+Warning: would violate PodSecurity "restricted:latest": privileged (containers "hostpath", "node-driver-registrar", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volumes "socket-dir", "mountpoint-dir", "registration-dir", "plugins-dir", "csi-data-dir", "dev-dir" use restricted volume type "hostPath"), runAsNonRoot != true (pod or containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+$ kubectl get csidriver
+NAME                  ATTACHREQUIRED   PODINFOONMOUNT   STORAGECAPACITY   TOKENREQUESTS   REQUIRESREPUBLISH   MODES                  AGE
+hostpath.csi.k8s.io   true             true             false             <unset>         false               Persistent,Ephemeral   37s
+$ kubectl get sc,volumesnapshotclass
+NAME                                                    PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+storageclass.storage.k8s.io/p08-06-standard (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   36s
+storageclass.storage.k8s.io/standard                    rancher.io/local-path   Delete          WaitForFirstConsumer   false                  57s
+
+NAME                                                           DRIVER                DELETIONPOLICY   AGE
+volumesnapshotclass.snapshot.storage.k8s.io/p08-06-snapclass   hostpath.csi.k8s.io   Delete           34s
+$ kubectl -n "$SNAP_NS" get pods
+NAME                                   READY   STATUS    RESTARTS   AGE
+snapshot-controller-7ccbb54bf5-vgb44   1/1     Running   0          37s
+$ kubectl -n "$CSI_NS" get pods
+NAME                   READY   STATUS    RESTARTS   AGE
+csi-hostpathplugin-0   7/7     Running   0          38s
+
+## step 5: Velero with a node agent. Deliberate: the data mover under restricted
+$ velero_install ReadWrite
+$ helm install velero vmware-tanzu/velero -n "$VNS" --version "$VELERO_CHART" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
+NAME: velero
+STATUS: deployed
+$ kubectl -n "$VNS" rollout status deploy/velero --timeout=240s
+Waiting for deployment "velero" rollout to finish: 0 of 1 updated replicas are available...
+deployment "velero" successfully rolled out
+
+$ kubectl -n "$VNS" get ds node-agent
+NAME         DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR   AGE
+node-agent   1         0         0       0            0           <none>          36s
+$ kubectl -n "$VNS" get events --field-selector reason=FailedCreate -o jsonpath='{.items[0].message}' | cut -c1-330; echo
+Error creating: pods "node-agent-xgd5q" is forbidden: violates PodSecurity "restricted:latest": runAsNonRoot != true (pod or container "node-agent" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+
+
+## step 5b: the data mover runs as root: baseline, with audit and warn still at restricted
+$ ns "$VNS" baseline
+$ kubectl -n "$VNS" rollout status ds/node-agent --timeout=240s
+Waiting for daemon set "node-agent" rollout to finish: 0 out of 1 new pods have been updated...
+Waiting for daemon set "node-agent" rollout to finish: 0 of 1 updated pods are available...
+daemon set "node-agent" successfully rolled out
+$ kubectl get ns "$VNS" -o jsonpath='{.metadata.labels}' | tr ',' '\n' | grep security
+"pod-security.kubernetes.io/audit":"restricted"
+"pod-security.kubernetes.io/enforce":"baseline"
+"pod-security.kubernetes.io/warn":"restricted"}
+$ egress "$VNS" Ingress,Egress "$VAPI:6443" "$GIP:3900"
+$ wait_for 'velero backup-location get | grep -q Available' 24
+$ velero backup-location get
+NAME      PROVIDER   BUCKET/PREFIX   PHASE       LAST VALIDATED                  ACCESS MODE   DEFAULT
+default   aws        velero          Available   2026-12-12 04:32:51 +0000 UTC   ReadWrite     true
+
+## step 5c: what the node agent and the controller run as
+$ kubectl -n "$VNS" get ds node-agent -o jsonpath='{.spec.template.spec.volumes[*].name}'; echo
+cloud-credentials scratch
+$ kubectl -n "$VNS" get pods -o custom-columns=NAME:.metadata.name,UID:.spec.securityContext.runAsUser,NONROOT:.spec.securityContext.runAsNonRoot
+NAME                     UID    NONROOT
+node-agent-vgsmj         0      <none>
+velero-df956775b-clxw2   1002   true
+$ velero version
+Client:
+    Version: v1.19.0
+    Git commit: 037f46918b63b9d4141e4051a22380802c2d615a
+Server:
+    Version: v1.19.0
+
+## step 6: the workload: a Postgres StatefulSet with a marker row
+$ kubectl apply -f app.yaml
+serviceaccount/postgres created
+networkpolicy.networking.k8s.io/default-deny created
+clusterrole.rbac.authorization.k8s.io/p08-06-reader created
+rolebinding.rbac.authorization.k8s.io/reader created
+service/postgres created
+statefulset.apps/postgres created
+$ kubectl -n "$NS" rollout status sts/postgres --timeout=300s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+$ kubectl -n "$NS" get pvc,svc -o custom-columns=NAME:.metadata.name,CLASS:.spec.storageClassName,STATUS:.status.phase,CLUSTER-IP:.spec.clusterIP
+NAME              CLASS             STATUS   CLUSTER-IP
+data-postgres-0   p08-06-standard   Bound    <none>
+postgres          <none>            <none>   <ip>
+$ kubectl -n "$NS" exec postgres-0 -- psql -U app -d app -c "create table marker(id serial primary key, token text, at timestamptz default now())" -c "insert into marker(token) select md5(random()::text) from generate_series(1,200000)" -c "insert into marker(token) values ('$MARK')" -c "checkpoint"
+CREATE TABLE
+INSERT 0 200000
+INSERT 0 1
+CHECKPOINT
+$ marker
+marker-2fd953f17885
+$ kubectl -n "$NS" exec postgres-0 -- psql -U app -d app -tAc "select count(*) from marker"
+200001
+
+## step 7: back up with snapshotMoveData: the data mover uploads the volume to the bucket
+$ velero backup create b1 --include-namespaces "$NS" --snapshot-move-data --wait 2>&1 | tail -n 3
+Waiting for backup to complete. You may safely press ctrl-c to stop waiting - your backup will continue in the background.
+.............................
+Backup completed with status: Completed. You may check for more information using the commands `velero backup describe b1` and `velero backup logs b1`.
+$ velero backup get
+NAME   STATUS      ERRORS   WARNINGS   CREATED                         EXPIRES   STORAGE LOCATION   QUEUE POSITION   SELECTOR
+b1     Completed   0        0          2026-12-12 04:33:42 +0000 UTC   29d       default                             <none>
+$ velero backup describe b1 --details | sed -n '/^Backup Volumes:/,/^HooksAttempted:/p' | cut -c1-160 | head -n 22
+Backup Volumes:
+  Velero-Native Snapshots: <none included>
+
+  CSI Snapshots:
+    p08-06-app/data-postgres-0:
+      Data Movement:
+        Operation ID: du-3f03ebbb-dbe8-44c8-8d6f-7d6d0f152fff.d196764c-f678-4886ce68e
+        Data Mover: velero-fs
+        Backup Type: Incremental
+        Uploader Type: kopia
+        Moved data Size (bytes): 101215073
+        Incremental data Size (bytes): 101215073
+        Result: succeeded
+
+  Pod Volume Backups: <none included>
+
+HooksAttempted:  0
+$ kubectl -n "$VNS" get dataupload -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,TOTAL:.status.progress.totalBytes,DONE:.status.progress.bytesDone,NODE:.status.node,START:.status.startTimestamp,END:.status.completionTimestamp
+NAME       PHASE       TOTAL       DONE        NODE                       START                  END
+b1-9tkr8   Completed   101215073   101215073   p08-06-src-control-plane   2026-12-12T04:33:57Z   2026-12-12T04:34:06Z
+$ kubectl -n "$VNS" get dataupload -o jsonpath='{.items[*].status.message}{"\n"}' | cut -c1-600
+
+$ kubectl get volumesnapshot,volumesnapshotcontent -A --no-headers | wc -l
+No resources found
+0
+$ docker exec "$GARAGE" /garage bucket info "$BUCKET" 2>/dev/null | grep -E '^(Size|Objects)'
+Size:            84.4 MB (80.5 MiB)
+Objects:         24
+
+backup took 29 seconds
+## step 7b: footprint of the source cluster and the store
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
+p08-06-src-control-plane 1.053GiB / 15.61GiB
+p08-06-garage 93.65MiB / 256MiB
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=497
+full avg10=0.00 avg60=0.00 avg300=0.00 total=8
+
+## step 8: the namespace is deleted: the restore drill. Target: 300 seconds
+$ kubectl delete ns "$NS" --wait=true --timeout=300s
+namespace "p08-06-app" deleted
+$ kubectl get pv --no-headers | wc -l
+No resources found
+0
+
+$ velero restore create r1 --from-backup b1 --wait 2>&1 | tail -n 2
+...............................
+Restore completed with status: Completed. You may check for more information using the commands `velero restore describe r1` and `velero restore logs r1`.
+$ kubectl -n "$VNS" get datadownload -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,TOTAL:.status.progress.totalBytes,DONE:.status.progress.bytesDone
+NAME       PHASE       TOTAL       DONE
+r1-txjfl   Completed   101215073   101215073
+$ kubectl -n "$VNS" get datadownload -o jsonpath='{.items[*].status.message}{"\n"}' | cut -c1-600
+
+$ kubectl -n "$NS" rollout status sts/postgres --timeout=300s
+partitioned roll out complete: 1 new pods have been updated...
+$ wait_for 'kubectl -n "$NS" exec postgres-0 -- pg_isready -U app -d app' 24
+$ echo "expected: $MARK"
+expected: marker-2fd953f17885
+$ marker
+marker-2fd953f17885
+
+restore RTO: 32 seconds against a target of 300: within
+## step 9: the source cluster is deleted; a new cluster with a different StorageClass name
+$ kind delete cluster --name "$SRC" 2>&1 | head -n 1
+Deleting cluster "p08-06-src" ...
+
+## step 9b: the rebuild from the bucket alone. Target: 1200 seconds
+$ new_cluster p08-06-dst
+Creating cluster "p08-06-dst" ...
+Set kubectl context to "kind-p08-06-dst"
+
+kubectl context: kind-p08-06-dst
+
+rebuild clock: the cluster is ready after 29 seconds
+$ storage p08-06-fast
+Warning: spec.template.spec.containers[1].ports[0]: duplicate port name "healthz" with spec.template.spec.containers[0].ports[0], services and probes that select ports by name will use spec.template.spec.containers[0].ports[0]
+Warning: would violate PodSecurity "restricted:latest": privileged (containers "hostpath", "node-driver-registrar", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volumes "socket-dir", "mountpoint-dir", "registration-dir", "plugins-dir", "csi-data-dir", "dev-dir" use restricted volume type "hostPath"), runAsNonRoot != true (pod or containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers "hostpath", "node-driver-registrar", "liveness-probe", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+$ velero_install ReadOnly
+$ echo "rebuild clock: the storage layer is ready after $((SECONDS - T1)) seconds"
+rebuild clock: the storage layer is ready after 67 seconds
+$ helm install velero vmware-tanzu/velero -n "$VNS" --version "$VELERO_CHART" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
+NAME: velero
+STATUS: deployed
+$ ns "$VNS" baseline
+$ kubectl -n "$VNS" rollout status deploy/velero --timeout=240s
+Waiting for deployment "velero" rollout to finish: 0 of 1 updated replicas are available...
+deployment "velero" successfully rolled out
+$ kubectl -n "$VNS" rollout status ds/node-agent --timeout=240s
+daemon set "node-agent" successfully rolled out
+$ egress "$VNS" Ingress,Egress "$VAPI:6443" "$GIP:3900"
+$ wait_for 'velero backup get b1' 36
+$ echo "rebuild clock: Velero has synced the backup after $((SECONDS - T1)) seconds"
+rebuild clock: Velero has synced the backup after 138 seconds
+$ velero backup-location get
+NAME      PROVIDER   BUCKET/PREFIX   PHASE       LAST VALIDATED                  ACCESS MODE   DEFAULT
+default   aws        velero          Available   2026-12-12 04:36:22 +0000 UTC   ReadOnly      true
+$ velero backup get
+NAME   STATUS      ERRORS   WARNINGS   CREATED                         EXPIRES   STORAGE LOCATION   QUEUE POSITION   SELECTOR
+b1     Completed   0        0          2026-12-12 04:33:42 +0000 UTC   29d       default                             <none>
+$ kubectl get sc
+NAME                    PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+p08-06-fast (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   108s
+standard                rancher.io/local-path   Delete          WaitForFirstConsumer   false                  2m7s
+
+## step 9c: map the StorageClass on restore, then restore
+$ kubectl apply -f sc-map.yaml
+configmap/change-storage-class created
+$ velero restore create r2 --from-backup b1 --wait 2>&1 | tail -n 2
+....................................
+Restore completed with status: Completed. You may check for more information using the commands `velero restore describe r2` and `velero restore logs r2`.
+$ kubectl -n "$VNS" get datadownload -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,TOTAL:.status.progress.totalBytes,DONE:.status.progress.bytesDone
+NAME       PHASE       TOTAL       DONE
+r2-zx2r9   Completed   101215073   101215073
+$ kubectl -n "$VNS" get datadownload -o jsonpath='{.items[*].status.message}{"\n"}' | cut -c1-600
+
+$ kubectl -n "$NS" rollout status sts/postgres --timeout=300s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+$ wait_for 'kubectl -n "$NS" exec postgres-0 -- pg_isready -U app -d app' 24
+$ echo "expected: $MARK"
+expected: marker-2fd953f17885
+$ marker
+marker-2fd953f17885
+
+rebuild RTO: 177 seconds against a target of 1200: within
+## step 9d: what did not travel
+$ kubectl -n "$NS" get pvc -o custom-columns=NAME:.metadata.name,CLASS:.spec.storageClassName,STATUS:.status.phase
+NAME              CLASS         STATUS
+data-postgres-0   p08-06-fast   Bound
+$ kubectl -n "$NS" get sts postgres -o jsonpath='the StatefulSet template names class {.spec.volumeClaimTemplates[0].spec.storageClassName}{"\n"}'
+the StatefulSet template names class p08-06-fast
+$ NEW_IP=$(kubectl -n "$NS" get svc postgres -o jsonpath='{.spec.clusterIP}')
+$ [ "$NEW_IP" = "$OLD_IP" ] && echo "the Service kept its address" || echo "the Service has a new address"
+the Service has a new address
+$ kubectl -n "$NS" get rolebinding reader -o jsonpath='{.roleRef.kind} {.roleRef.name}{"\n"}'
+ClusterRole p08-06-reader
+$ kubectl get clusterrole p08-06-reader 2>&1
+Error from server (NotFound): clusterroles.rbac.authorization.k8s.io "p08-06-reader" not found
+$ velero restore get r2
+NAME   BACKUP   STATUS      STARTED                         COMPLETED                       ERRORS   WARNINGS   CREATED                         SELECTOR
+r2     b1       Completed   2026-12-12 04:37:24 +0000 UTC   2026-12-12 04:38:01 +0000 UTC   0        1          2026-12-12 04:37:24 +0000 UTC   <none>
+$ velero restore describe r2 | sed -n '/^Warnings:/,/^Errors:/p' | cut -c1-220
+Warnings:
+  Velero:     <none>
+  Cluster:    <none>
+  Namespaces:
+    p08-06-app:  could not restore, ConfigMap:kube-root-ca.crt already exists. Warning: the in-cluster version is different than the backed-up version
+
+Backup:  b1
+
+Namespaces:
+  Included:  all namespaces found in the backup
+  Excluded:  <none>
+
+Resources:
+  Included:        *
+  Excluded:        nodes, events, events.events.k8s.io, backups.velero.io, restores.velero.io, resticrepositories.velero.io, csinodes.storage.k8s.io, volumeattachments.storage.k8s.io, backuprepositories.velero.io
+  Cluster-scoped:  auto
+
+Namespace mappings:  <none>
+
+Label selector:  <none>
+
+Or label selector:  <none>
+
+Restore PVs:  auto
+
+CSI Snapshot Restores:
+  p08-06-app/data-postgres-0:
+    Data Movement: specify --details for more information
+
+Existing Resource Policy:      <none>
+Existing Volume Data Policy:   <none>
+ItemOperationTimeout:          4h0m0s
+
+Preserve Service NodePorts:  auto
+
+Uploader config:
+
+Restore Item Operations:  1 of 1 completed successfully, 0 failed (specify --details for more information)
+
+HooksAttempted:   0
+HooksFailed:      0
+
+## step 10: move the volume to another class by rebinding the claim
+$ kubectl apply -f archive.yaml
+storageclass.storage.k8s.io/p08-06-archive created
+$ kubectl -n "$NS" scale sts/postgres --replicas=0
+statefulset.apps/postgres scaled
+$ wait_for '[ "$(kubectl -n "$NS" get pods --no-headers | wc -l)" = 0 ]' 24
+$ kubectl patch pv "$PV" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+persistentvolume/pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec patched
+$ kubectl -n "$NS" delete pvc data-postgres-0 --wait=true --timeout=120s
+persistentvolumeclaim "data-postgres-0" deleted from p08-06-app namespace
+$ kubectl get pv "$PV" -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,RECLAIM:.spec.persistentVolumeReclaimPolicy,CLASS:.spec.storageClassName
+NAME                                       STATUS     RECLAIM   CLASS
+pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec   Released   Retain    p08-06-fast
+$ kubectl patch pv "$PV" --type merge -p '{"spec":{"storageClassName":"p08-06-archive","claimRef":null}}'
+persistentvolume/pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec patched
+$ kubectl apply -f pvc-archive.yaml
+persistentvolumeclaim/data-postgres-0 created
+$ wait_for 'kubectl -n "$NS" get pvc data-postgres-0 -o jsonpath={.status.phase} | grep -q Bound' 24
+$ kubectl -n "$NS" scale sts/postgres --replicas=1
+statefulset.apps/postgres scaled
+$ kubectl -n "$NS" rollout status sts/postgres --timeout=300s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+$ wait_for 'kubectl -n "$NS" exec postgres-0 -- pg_isready -U app -d app' 24
+$ kubectl -n "$NS" get pvc data-postgres-0 -o custom-columns=NAME:.metadata.name,CLASS:.spec.storageClassName,VOLUME:.spec.volumeName
+NAME              CLASS            VOLUME
+data-postgres-0   p08-06-archive   pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec
+$ kubectl -n "$NS" get sts postgres -o jsonpath='the StatefulSet template names class {.spec.volumeClaimTemplates[0].spec.storageClassName}{"\n"}'
+the StatefulSet template names class p08-06-fast
+$ echo "expected: $MARK"
+expected: marker-2fd953f17885
+$ marker
+marker-2fd953f17885
+
+## step 11: copy the volume to a new claim with pv-migrate
+$ kubectl -n "$NS" scale sts/postgres --replicas=0
+statefulset.apps/postgres scaled
+$ wait_for '[ "$(kubectl -n "$NS" get pods --no-headers | wc -l)" = 0 ]' 24
+$ kubectl apply -f pvc-data-fail.yaml -f pvc-data-copy.yaml
+persistentvolumeclaim/data-fail created
+persistentvolumeclaim/data-copy created
+
+## step 11b: deliberate failure: the mover that --non-root starts runs as UID 10000 and the files belong to UID 999
+$ pv-migrate --source data-postgres-0 --dest data-fail --source-namespace "$NS" --dest-namespace "$NS" --strategies mount --non-root -f mover-fast.yaml --no-cleanup-on-failure --helm-timeout 3m --show-progress-bar=false 2>&1 | tail -n 2 | cut -c1-300
+
+04:38:27 ERR ❌ Migration failed error="mount: pod p08-06-app/pv-migrate-sought-horse-mount-rsync-pwn9m failed: rsync exited with code 23 (partial transfer due to error)"
+$ POD=$(kubectl -n "$NS" get pods -o name | grep rsync | head -n 1)
+$ kubectl -n "$NS" logs "$POD" | grep -v attempt | head -n 6 | cut -c1-200
++ rsync -av '--info=progress2,misc0,flist0' --no-inc-recursive -e 'ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/known_hosts -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=pv-migrate-
+rsync: [sender] opendir "/source/pgdata" failed: Permission denied (13)
+pgdata/
+              0B 100%       0B/s    0:00:00 (xfr#0, to-chk=0/2)              0B 100%       0B/s    0:00:00 (xfr#0, to-chk=0/2)              0B 100%       0B/s    0:00:00 (xfr#0, to-chk=0/2)
+
+sent 58 bytes  received 15 bytes  146.00 bytes/sec
+$ kubectl -n "$NS" get "$POD" -o jsonpath='{.spec.securityContext}{"\n"}{.spec.containers[0].securityContext}{"\n"}'
+{"fsGroup":10000}
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"runAsGroup":10000,"runAsNonRoot":true,"runAsUser":10000,"seccompProfile":{"type":"RuntimeDefault"}}
+$ pv-migrate cleanup --all --force 2>&1 | tail -n 1
+04:38:27 INF    🧹 Removed release release=pv-migrate-sought-horse-mount namespace=p08-06-app
+
+## step 11c: the mover runs as the volume owner (UID 999), still under restricted
+$ pv-migrate --source data-postgres-0 --dest data-copy --source-namespace "$NS" --dest-namespace "$NS" --strategies mount --non-root -f mover-values.yaml --no-cleanup-on-failure --helm-timeout 3m --show-progress-bar=false 2>&1 | tail -n 6 | cut -c1-300
+04:38:27 INF       🚚 Created rsync job job=pv-migrate-proper-chicken-mount-rsync namespace=p08-06-app image=docker.io/utkuozdemir/pv-migrate-rsync:v3.9.0 mounts=data-postgres-0:/source:ro,data-copy:/dest
+04:38:27 INF    ⏳ Waiting for the job pod to start job=pv-migrate-proper-chicken-mount-rsync
+04:38:30 INF    🏃 Job pod is running pod=pv-migrate-proper-chicken-mount-rsync-n66c8 node=p08-06-dst-control-plane
+04:38:33 INF    📂 Copied data transferred=96.5MiB
+04:38:33 INF    🧹 Removed release release=pv-migrate-proper-chicken-mount namespace=p08-06-app
+04:38:33 INF ✅ Migration succeeded strategy=mount duration=6s
+$ POD=$(kubectl -n "$NS" get pods -o name | grep rsync | head -n 1); [ -n "$POD" ] && kubectl -n "$NS" logs "$POD" | grep -v attempt | head -n 6 | cut -c1-200
+$ pv-migrate cleanup --all --force 2>&1 | tail -n 1
+04:38:33 INF 🧹 No pv-migrate releases found
+
+## step 11d: the copy holds the marker row
+$ kubectl apply -f copy-pod.yaml
+pod/postgres-copy created
+$ kubectl -n "$NS" wait --for=condition=Ready pod/postgres-copy --timeout=240s
+pod/postgres-copy condition met
+$ wait_for 'kubectl -n "$NS" exec postgres-copy -- pg_isready -U app -d app' 24
+$ echo "expected: $MARK"
+expected: marker-2fd953f17885
+$ marker postgres-copy
+marker-2fd953f17885
+$ kubectl -n "$NS" get pvc -o custom-columns=NAME:.metadata.name,CLASS:.spec.storageClassName,STATUS:.status.phase
+NAME              CLASS            STATUS
+data-copy         p08-06-fast      Bound
+data-fail         p08-06-fast      Bound
+data-postgres-0   p08-06-archive   Bound
+
+## step 12: footprint of the second cluster and the store
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
+p08-06-dst-control-plane 931.2MiB / 15.61GiB
+p08-06-garage 93.12MiB / 256MiB
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=501
+full avg10=0.00 avg60=0.00 avg300=0.00 total=12
+$ awk '{n=$2+0; if ($2 ~ /GiB/) n*=1024; else if ($2 ~ /KiB|kB/) n/=1024; if (n>m[$1]) m[$1]=n} END {for (k in m) printf "peak %s %.0f MiB\n", k, m[k]}' mem.log | sort
+peak p08-06-dst-control-plane 906 MiB
+peak p08-06-garage 96 MiB
+peak p08-06-src-control-plane 1100 MiB
+
+## step 13: cleanup runs on exit: both clusters, the store and the temporary directory
