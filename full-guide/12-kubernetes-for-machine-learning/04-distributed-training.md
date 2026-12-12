@@ -1305,7 +1305,8 @@ Until then, read the linked docs for your release.
 > rendezvous. Pick by *what the script needs*: torchrun -> PyTorchJob;
 > Horovod / mpi -> MPIJob (one of three MPI paths: see
 > [MPI jobs: three paths](#mpi-jobs-three-paths)); broader Python pipeline /
-> Ray Train / Ray Tune -> RayJob. Document the choice; do not run two ecosystems on day one.
+> Ray Train / Ray Tune -> RayJob. Document the choice; do not run two
+> ecosystems on day one.
 
 > **In production:** **install Training Operator + KubeRay via pinned**
 > manifests / Helm charts in their **own namespaces**, treat upgrades like
