@@ -235,7 +235,8 @@ subcommands. The lab runs each one inside the control-plane container with
 node over SSH, or through a console or a bastion. `kubectl debug node` is not
 an option for the outage in fault 1, because it creates a Pod through the API
 server, and the API server is what is down. It works only while the API still
-answers, as in faults 2 and 3. Chapter 19.03 <!-- link-later: 19.03 --> covers
+answers, as in faults 2 and 3. Chapter
+[19.03](03-pod-start-path-and-node-debugging.md) covers
 node access.
 
 On a real kubeadm node, run `crictl` as root. It also needs the runtime's
@@ -2235,8 +2236,8 @@ for a production control plane are in [11.08][c1108].
 > **In production:** when the API server is down, `kubectl debug node` cannot
 > help, because it creates a Pod through the API server. Use it only while the
 > API still answers, as in the scheduler and controller manager faults. Chapter
-> 19.03 <!-- link-later: 19.03 --> covers `kubectl debug node` and the node
-> toolkit. The lab used `docker exec` because a
+> [19.03](03-pod-start-path-and-node-debugging.md) covers `kubectl debug node`
+> and the node toolkit. The lab used `docker exec` because a
 > kind node is a container.
 
 ## Cited, not run
@@ -2270,7 +2271,8 @@ steps ran in the final run.
 - **A full filesystem, as opposed to the etcd quota.** The etcd
   [limits page][etcd-limits] is the source for the default storage limit.
 - **`kubectl debug node` as production node access.** `kubectl debug node`
-  needs a working API server. Chapter 19.03 <!-- link-later: 19.03 --> covers
+  needs a working API server. Chapter
+  [19.03](03-pod-start-path-and-node-debugging.md) covers
   it and the node toolkit.
 - **Managed control planes (EKS, GKE, AKS).** Cited only. The lab used no
   cloud.
