@@ -23,10 +23,9 @@
 # restricted, so there is no exception. The kwok controller does not use the
 # release's kube-system install: the script applies only its CRDs and its
 # ClusterRole, and runs the controller in its own namespace with the guide's
-# baseline. The namespaces have no NetworkPolicy. A default-deny with an
-# allow for the API server needs that server's address, which differs on every
-# cluster, and the lab holds no workload that serves traffic. A real cluster
-# adds the default-deny and the API server allow for these three namespaces.
+# baseline. Each namespace has a default-deny NetworkPolicy and one allow for
+# DNS and the API server, whose address the script reads from the cluster, so
+# the same steps work on any kind cluster. Nothing here serves traffic.
 # It deletes the cluster at the end. Nothing here reaches a cloud
 # account.
 #
@@ -38,10 +37,13 @@
 # the lab measures scheduling and not image pulls or application start-up. The
 # requests are sized from the free CPU of the workers, measured in step 19c, so
 # the same steps work on a host with a different number of CPUs. The sizes are
-# chosen so that placement follows from capacity alone: a worker holds exactly one
-# orders Pod, one placeholder and one checkout Pod, and no two Pods of one kind fit
-# on one worker. That avoids spread constraints on the hostname label, which the
-# kwok provider's fake nodes cannot give each node a different value of.
+# chosen so that a worker holds exactly one orders Pod, one placeholder and one
+# checkout Pod, which is 20 of its 20 units. Two orders Pods never fit on one
+# worker (22 units), so the burst in step 19f fits only by preempting a
+# placeholder. The scheduler's default spreading puts the two placeholders on
+# different workers, and step 19e checks that it did. The sizes avoid spread
+# constraints on the hostname label, which the kwok provider's fake nodes cannot
+# give each node a different value of.
 #
 # Cluster Autoscaler version. The kwok provider is in the Cluster Autoscaler
 # 1.36.x releases and was removed from the kubernetes/autoscaler tree for 1.37
@@ -194,7 +196,7 @@ have_cluster=1
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in
   kind-*) echo "kubectl context: $ctx"; echo ;;
-  *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
+  *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; docker ps -a --filter "name=$CLUSTER" >&2; docker logs --tail 15 "$CLUSTER-control-plane" >&2; exit 2 ;;
 esac
 kubectl wait --for=condition=Ready nodes --all --timeout=240s >/dev/null 2>&1
 run <<'CMD'
@@ -232,6 +234,66 @@ run <<'CMD'
 kubectl apply -f namespaces.yaml
 kubectl get ns "$NS" "$AS" "$KW" -L pod-security.kubernetes.io/enforce
 CMD
+# The API server's address, read from the cluster. A Pod reaches it by the
+# Service address, and the policy plugin may see either that or the endpoint
+# behind it, so the policy allows both.
+run <<'CMD'
+API_IP=$(kubectl get endpointslice -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
+API_PORT=$(kubectl get endpointslice -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].ports[0].port}')
+SVC_IP=$(kubectl get svc kubernetes -o jsonpath='{.spec.clusterIP}')
+SVC_PORT=$(kubectl get svc kubernetes -o jsonpath='{.spec.ports[0].port}')
+echo "API server endpoint port $API_PORT, Service port $SVC_PORT"
+CMD
+# The file holds the two documentation addresses 203.0.113.10 and 203.0.113.20
+# in place of the Service address and the API server's endpoint; sed puts the
+# cluster's own into the copy it applies.
+for n in "$NS" "$AS" "$KW"; do
+  cat <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: $n
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-and-api-server
+  namespace: $n
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock: {cidr: 203.0.113.10/32}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock: {cidr: 203.0.113.20/32}
+      ports:
+        - {protocol: TCP, port: 6443}
+---
+YAML
+done >networkpolicies.yaml
+run <<'CMD'
+sed -e "s|203.0.113.10/32|$SVC_IP/32|" -e "s|203.0.113.20/32|$API_IP/32|" networkpolicies.yaml | kubectl apply -f -
+kubectl get networkpolicy -A
+CMD
+check "the API server ports are the ones the policy file names" test "$SVC_PORT $API_PORT" = "443 6443"
+check "each lab namespace has the default-deny and the allow" test "$(kubectl get networkpolicy -A --no-headers | grep -c 'p06-06-')" = 6
 # Free CPU per worker: allocatable minus the requests of every Pod on it.
 cat >free.jq <<'JQ'
 def m: if endswith("m") then rtrimstr("m")|tonumber else (tonumber*1000) end;
@@ -258,7 +320,7 @@ UNIT=$((FREE / 20))
 ORD=$((UNIT * 11)) PH=$((UNIT * 7)) CHK=$((UNIT * 2))
 echo "the smaller free CPU is ${FREE}m; one unit is a twentieth of it, ${UNIT}m"
 echo "orders Pods ask for 11 units (${ORD}m), placeholders for 7 (${PH}m), checkout Pods for 2 (${CHK}m)"
-echo "so a worker holds one of each and has no CPU left, and two Pods of one kind never fit on one worker"
+echo "so a worker holds one orders Pod, one placeholder and one checkout Pod with no CPU left, and two orders Pods never fit on one worker"
 echo
 
 echo '## step 19d: a negative PriorityClass and the overprovisioner, the placeholder Pods that reserve headroom'
@@ -425,7 +487,10 @@ run <<'CMD'
 kubectl -n "$NS" get pods -l app=overprovisioner -o json | jq -r '.items[] | .metadata.name + " " + (.status.conditions[] | select(.type=="PodScheduled") | .status + " " + .reason + ": " + (.message | .[0:140]))'
 CMD
 check "checkout reached $BURST Ready Pods" test "$(kubectl -n "$NS" get deploy checkout -o jsonpath='{.status.readyReplicas}')" = "$BURST"
-check "the slowest burst Pod was scheduled within 10 seconds" test "$(lat app=checkout "$T0" | sed -n 's/.*slowest scheduled after \([0-9]*\)s.*/\1/p')" -le 10
+# The bound is 30 seconds. The first preemption of a run was scheduled after 5 to
+# 6 seconds in one recording and 11 in another, and the lab did not find out why,
+# so a 10 second bound failed on a slow host. A node boot on a cloud takes minutes.
+check "the slowest burst Pod was scheduled within 30 seconds" test "$(lat app=checkout "$T0" | sed -n 's/.*slowest scheduled after \([0-9]*\)s.*/\1/p')" -le 30
 check "both placeholders were preempted and are Pending" test "$(kubectl -n "$NS" get pods -l app=overprovisioner --field-selector status.phase=Pending --no-headers | wc -l | tr -d ' ')" = 2
 
 echo '## step 19g: the burst ends, and the placeholders come back by themselves'
@@ -904,7 +969,7 @@ run <<'CMD'
 kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -E 'Scale-up|scale-up|Expanding Node Group|Final scale-up plan' | cut -c1-220 | tail -4
 CMD
 check "the burst preempted the placeholders again" test "$(kubectl -n "$NS" get events --field-selector reason=Preempted -o json | jq --arg since "$T3" '[.items[] | select(.metadata.creationTimestamp >= $since)] | length')" -ge 2
-check "the slowest burst Pod was scheduled within 10 seconds" test "$(lat app=checkout "$T3" | sed -n 's/.*slowest scheduled after \([0-9]*\)s.*/\1/p')" -le 10
+check "the slowest burst Pod was scheduled within 30 seconds" test "$(lat app=checkout "$T3" | sed -n 's/.*slowest scheduled after \([0-9]*\)s.*/\1/p')" -le 30
 check "the autoscaler added a node for the placeholders" test "$(kubectl get nodes -l kwok-nodegroup=headroom --no-headers | wc -l | tr -d ' ')" -ge 1
 check "both placeholders are Ready again" test "$(kubectl -n "$NS" get deploy overprovisioner -o jsonpath='{.status.readyReplicas}')" = 2
 

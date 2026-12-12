@@ -605,7 +605,9 @@ Pending, and a managed node takes minutes to become available. The EKS best
 practices say that nodes "can take multiple minutes to become available". The
 Cluster Autoscaler FAQ gives the GCE figure, from its authors' experience:
 "on GCE it usually takes 3 to 4 minutes from CA request to when pods can be
-scheduled on newly created nodes". No Karpenter figure is given here, because no primary source gave one.
+scheduled on newly created nodes". This guide gives no Karpenter figure,
+because the Karpenter pages it read (scheduling and capacity buffers) publish
+none.
 
 The pause-pod overprovisioner from
 [Part 06 ch.06 section 6][headroom-lab]
@@ -616,7 +618,11 @@ task page warns that Karpenter treats preferred affinities as required. If
 the placeholder Deployment uses preferred anti-affinity, its replica count
 can then act as a minimum node count. The Karpenter docs say it relaxes
 preferences one at a time when it must, so test it before you rely on it.
-The lab's placeholders have no affinity, so it did not meet this.
+The lab's placeholders have no affinity, so it did not meet this. The
+Karpenter side of this section rests on that task-page note and on the
+Karpenter docs, and none of it was run. Karpenter's docs also describe a
+CapacityBuffer resource for reserving spare capacity, marked alpha
+(`v1alpha1`) at the time of checking.
 
 That lab used kwok fake nodes, so it measured the scheduling path and not a
 cloud's node boot time. Its numbers are not a cloud benchmark. Karpenter, KEDA
@@ -1009,7 +1015,9 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
   <https://docs.aws.amazon.com/eks/latest/best-practices/cas.html>, the
   Cluster Autoscaler 1.36.2 FAQ
   <https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.36.2/cluster-autoscaler/FAQ.md>,
-  and Karpenter scheduling <https://karpenter.sh/docs/concepts/scheduling/>.
+  Karpenter scheduling <https://karpenter.sh/docs/concepts/scheduling/>, and
+  Karpenter capacity buffers
+  <https://karpenter.sh/docs/concepts/capacitybuffers/>.
 - Cited, not run (checked 2026-11-04): Google Cloud Spot VMs
   <https://docs.cloud.google.com/compute/docs/instances/spot>, GKE Spot VMs
   <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/spot-vms>,
