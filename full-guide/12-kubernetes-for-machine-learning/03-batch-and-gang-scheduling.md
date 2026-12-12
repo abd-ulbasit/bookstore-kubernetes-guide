@@ -139,9 +139,10 @@ flowchart TB
  WHO DOES WHAT
  ────────────────────────────────────────────────────────────────────────────
  JobSet      WORKLOAD SHAPE: a coordinated group of Jobs (replicatedJobs),
-               startupPolicy (ordered bring-up), successPolicy, shared headless
-               Service for worker discovery. = "model one distributed training
-               run". (CRD + controller; pinned-Helm install.)
+               dependsOn (ordered bring-up; startupPolicy is deprecated),
+               successPolicy, shared headless Service for worker discovery.
+               = "model one distributed training run". (CRD + controller;
+               pinned-Helm install.)
 
  Kueue       ADMISSION / QUOTA / FAIR-SHARE: ResourceFlavor (capacity kinds) +
                ClusterQueue (quota incl. nvidia.com/gpu, cohort borrowing,
@@ -671,10 +672,11 @@ priority/preemption model rather than re-implementing it.
   configured quotas, and this guard does not change that. Keep the quota no
   larger than the nodes that can run it.
 - **JobSet, precisely.** A `JobSet` is `replicatedJobs` (each a Job template
-  with a replica count), an optional `startupPolicy` (bring groups up in order:
-  e.g. a parameter server before workers), a `successPolicy` (when the whole
-  set counts as succeeded), and a managed **headless Service** so workers get
-  stable DNS to rendezvous. It is the modern, general replacement for
+  with a replica count), an optional `dependsOn` (bring groups up in order:
+  e.g. a parameter server before workers; `startupPolicy` is deprecated), a
+  `successPolicy` (when the whole set counts as succeeded), and a managed
+  **headless Service** so workers get stable DNS to rendezvous. It is the
+  modern, general replacement for
   hand-rolled "N Jobs + a Service" and for per-framework operators when you
   just need coordinated Jobs; combined with Kueue, the *whole* JobSet is the
   admission unit, so its quota is reserved as one block. Where the Pods land
