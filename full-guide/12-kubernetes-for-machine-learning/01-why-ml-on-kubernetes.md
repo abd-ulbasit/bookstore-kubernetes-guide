@@ -91,8 +91,10 @@ Hold three ideas:
   on it*.
 
 Why Kubernetes at all, rather than a bespoke ML stack (a hand-rolled Slurm
-cluster, a vendor "AI platform", a pile of cloud notebooks)? The same four
-reasons the guide opened with, now applied to ML: **one scheduler/packaging
+cluster, a vendor "AI platform", a pile of cloud notebooks; Slurm itself can
+run on Kubernetes, see
+[04](04-distributed-training.md#slurm-literacy-an-hpc-scheduler-in-kubernetes-terms))?
+The same four reasons the guide opened with, now applied to ML: **one scheduler/packaging
 model** (a training Job, a serving Deployment, and the web app share a cluster,
 a registry, RBAC, NetworkPolicy, and an autoscaler: no second control plane);
 **multi-tenancy & cost** (quota and fair-sharing let teams share scarce GPUs
