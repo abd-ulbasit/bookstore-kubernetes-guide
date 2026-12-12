@@ -121,7 +121,7 @@ the topic goes deeper.
 | A store key in git or a manifest | A Secret, not a manifest field | [05.04][c0504] |
 | A silent archive failure | Alerts, tested with promtool | [08.02][c0802] |
 | Other namespaces on 5432 | Default-deny policy, then allows | [02.06][c0206] |
-| Two primaries take writes | Failover delay, sync replica | [13.03][c1303] |
+| Two primaries take writes | Failover delay, sync replica (cited, not run) | [13.03][c1303] |
 | A pinned name changes | Digests, SHA-256 for downloads | [05.03][c0503] |
 | A bad Cluster spec | The webhook refuses it | [05.07][c0507] |
 
@@ -150,8 +150,13 @@ for 177 seconds after the new one was promoted. With `smartShutdownTimeout: 0`
 and `failoverDelay: 30`, that overlap was gone, but about 34 seconds of
 acknowledged writes never reached the replicas ([Coroot][coroot]). Without
 synchronous replication, the docs accept some data loss during failover.
-The cross-region version of this problem is in
-[13.03][c1303].
+Coroot's numbers are for 1.30.0. CloudNativePG 1.31.0 changed the primary
+isolation check to use the primary Lease, so on 1.31 the time an isolated
+primary takes to stop depends on `.spec.primaryLease` and on
+`.spec.probes.liveness.isolationCheck`, which is on by default and should stay
+on, per the [1.31.0 release notes][v131] and the [failover page][failover]. Do
+not read the 177 seconds or the 34 seconds as a prediction for 1.31. The
+cross-region version of this problem is in [13.03][c1303].
 
 ### The shutdown default
 
@@ -258,8 +263,8 @@ them. The helpers are defined at the top of the script.
   first and exits with status 2 when one is missing. It also exits with status
   2 when `DOCKER_HOST` or the Docker context points at a remote engine,
   because a bind mount or a published port would resolve on the other machine.
-- **Cost.** The run took 1112 s on the lab host, a 4-core laptop with 7 GiB of
-  memory. The node container peaked at 1624 MiB.
+- **Cost.** The run took 882 s on the lab host, a 4-core laptop with 7 GiB of
+  memory. The node container peaked at 1914 MiB.
 - **Namespaces.** The script creates `cert-manager`, `cnpg-system`,
   `p08-07-db` and `p08-07-other`. Each carries the `restricted` Pod Security
   label before anything runs in it.
@@ -283,15 +288,16 @@ What did not work the first time:
 - `kubectl cnpg psql` needs a terminal and prints "Unable to use a TTY" in a
   script. The lab runs psql through `kubectl exec` instead.
 - The first Cluster took 471.0 s to become healthy in the first recording,
-  87.2 s in a later one and 175.4 s in the committed recording. The lab did
+  175.4 s in a later one and 87.5 s in the committed recording. The lab did
   not isolate the cause. Image pulls are the likely part of the spread.
 - On a shared runner the anonymous GitHub API answered one digest lookup with
   HTTP 403. The lab treats that cross-check as optional and keeps the pinned
   SHA-256 as the check.
 - A first Pooler step started its clients before the Deployment existed. The
   script now waits for it.
-- The pooled client session did not survive a paused rolling restart. Step 15
-  shows it, and "Cited, not run" says what that means for this chapter.
+- The pooled client session did not survive a paused rolling restart, which
+  upstream does not document, or a paused switchover, which it does. Steps 15
+  and 15c show it, and "Cited, not run" says what that means for this chapter.
 
 ### Step 1: pinned tools and a kind cluster
 
@@ -304,7 +310,10 @@ the [promtool 3.16.0 archive][link-06],
 and the three release manifests the lab applies. The kubectl client is
 v1.37.2, and its version prints at the end of this step.
 
-The variables `DL` and `work` are set by the script.
+The variables `DL` and `work` are set by the script. So is the `op/`
+directory in step 5, which holds the digest-pinned `cnpg.yaml` and its
+kustomization. Outside the script, put the downloaded manifest in `op/` and
+run the `sed` line of step 5 on it.
 
 ```bash
 (cd "$DL" && bash "$work/fetch.sh") 2>&1 | grep -v '^$'
@@ -517,16 +526,16 @@ deployment "cert-manager-webhook" successfully rolled out
 <!-- gate: output -->
 ```
 NAME           STATUS   AGE   ENFORCE
-cert-manager   Active   15s   restricted
-cnpg-system    Active   15s   restricted
+cert-manager   Active   12s   restricted
+cnpg-system    Active   12s   restricted
 ```
 
 <!-- gate: output -->
 ```
 NAME                                      READY   IMAGE
-cert-manager-79979bcf95-4ll6b             true    quay.io/jetstack/cert-manager-controller@sha256:9f4f96a33c77...
-cert-manager-cainjector-9f4f596cb-kv5nz   true    quay.io/jetstack/cert-manager-cainjector@sha256:083d0e906f8e...
-cert-manager-webhook-745dffb7cd-m76p4     true    quay.io/jetstack/cert-manager-webhook@sha256:055ac8e9de6a...
+cert-manager-79979bcf95-rtwc4             true    quay.io/jetstack/cert-manager-controller@sha256:9f4f96a33c77...
+cert-manager-cainjector-9f4f596cb-k8m6c   true    quay.io/jetstack/cert-manager-cainjector@sha256:083d0e906f8e...
+cert-manager-webhook-745dffb7cd-fz4k2     true    quay.io/jetstack/cert-manager-webhook@sha256:055ac8e9de6a...
 ```
 
 `cmctl check api` confirms that the cert-manager API answers before anything
@@ -544,9 +553,9 @@ release manifest's operator Deployment runs non-root (UID 10001), with a
 read-only root filesystem, all capabilities dropped and a `RuntimeDefault`
 seccomp profile, and it sets requests and a memory limit ([release
 manifest][cnpgman]). The manifest names the image by tag and sets
-`imagePullPolicy: Always`, so the script appends the index digest to the tag
-with `sed`. The kustomization drops the manifest's `Namespace` object so that
-the `restricted` labels from step 4 stay.
+`imagePullPolicy: Always`, so the first command below appends the index digest
+to the tag with `sed`. The kustomization drops the manifest's `Namespace`
+object so that the `restricted` labels from step 4 stay.
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -562,6 +571,7 @@ patches:
 ```
 
 ```bash
+sed "s|ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0|ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e|" cnpg.yaml >op/cnpg.yaml
 kubectl kustomize op | kubectl apply --server-side -f - | grep -E 'deployment|webhook'
 kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s
 kubectl -n cnpg-system get pod -l app.kubernetes.io/name=cloudnative-pg -o jsonpath='{.items[0].spec.containers[0].image}{"\n"}' | sed -E 's/(sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
@@ -661,12 +671,16 @@ barman-cloud-server   True    barman-cloud-server-tls   16s
 <!-- gate: output -->
 ```
 NAME                                       READY   RESTARTS
-barman-cloud-58f6bfb77b-qdf48              true    0
-cnpg-controller-manager-656877456f-z7njw   true    0
+barman-cloud-58f6bfb77b-gf7lc              true    0
+cnpg-controller-manager-656877456f-zxhbg   true    0
 ```
 
 Two Certificates are `Ready`, one for the client and one for the server. The
-plugin Deployment is `barman-cloud`, and both of its Pods report ready.
+plugin Deployment is `barman-cloud`. Its one Pod and the operator's
+`cnpg-controller-manager` Pod both report ready with 0 restarts.
+
+The upstream manifest starts the plugin with `--log-level=debug`. Change it in
+the Deployment's args if you do not want debug logs in production.
 
 The sidecar image is pinned in the plugin Deployment. In the upstream
 manifest the Deployment takes `SIDECAR_IMAGE` from a Secret, and the manifest
@@ -903,8 +917,8 @@ The warning is expected. Without synchronous replication, a primary failure
 can lose transactions that were not yet replicated, and the webhook says so
 at admission time. The lab accepts that trade-off for now.
 
-The Cluster was healthy 175.4 seconds after the apply in this recording. An
-earlier recording took 87.2 s and the first took 471.0 s for the same
+The Cluster was healthy 87.5 seconds after the apply in this recording. An
+earlier recording took 175.4 s and the first took 471.0 s for the same
 Cluster. The time varies with image pulls and with the load on the host.
 
 ```bash
@@ -914,8 +928,8 @@ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.co
 
 <!-- gate: output -->
 ```
-NAME   AGE     INSTANCES   READY   STATUS                     PRIMARY
-db     2m54s   2           2       Cluster in healthy state   db-1
+NAME   AGE   INSTANCES   READY   STATUS                     PRIMARY
+db     87s   2           2       Cluster in healthy state   db-1
 ```
 
 <!-- gate: output -->
@@ -993,7 +1007,7 @@ Primary instance:        db-1
 Status:                  Cluster in healthy state 
 Instances:               2
 Ready instances:         2
-Current Write LSN:       0/40058A8 (Timeline: 1 - WAL File: 000000010000000000000004)
+Current Write LSN:       0/404BD28 (Timeline: 1 - WAL File: 000000010000000000000004)
 Continuous Backup status (Barman Cloud Plugin)
 ```
 
@@ -1096,7 +1110,7 @@ kubectl apply -f backup.yaml
 backup.postgresql.cnpg.io/base-1 created
 ```
 
-The base backup completed 26.4 seconds after it was requested.
+The base backup completed 15.4 seconds after it was requested.
 
 ```bash
 kubectl -n "$NS" get backup base-1
@@ -1105,7 +1119,7 @@ kubectl -n "$NS" get backup base-1
 <!-- gate: output -->
 ```
 NAME     AGE   CLUSTER   METHOD   PHASE       ERROR
-base-1   26s   db        plugin   completed   
+base-1   15s   db        plugin   completed
 ```
 
 A completed backup does not prove that WAL is leaving the cluster. Read the
@@ -1150,8 +1164,8 @@ docker exec "$GARAGE" /garage bucket info "$BUCKET" 2>/dev/null | grep -E '^(Siz
 
 <!-- gate: output -->
 ```
-Size:            36.2 MB (34.6 MiB)
-Objects:         6
+Size:            36.4 MB (34.7 MiB)
+Objects:         7
 ```
 
 An empty bucket after a completed backup means the plugin is writing
@@ -1192,7 +1206,7 @@ scheduledbackup.postgresql.cnpg.io/nightly created
 <!-- gate: output -->
 ```
 NAME      LAST                   NEXT
-nightly   2026-12-12T09:49:08Z   2026-12-13T02:00:00Z
+nightly   2026-12-12T10:35:33Z   2026-12-13T02:00:00Z
 ```
 
 The next run is `2026-12-13T02:00:00Z`. Now list the backups.
@@ -1206,19 +1220,19 @@ kubectl cnpg status db -n "$NS" | sed -n '/^Continuous Backup/,/^$/p'
 ```
 NAME                     METHOD   PHASE
 base-1                   plugin   completed
-nightly-20261212094908   plugin   completed
+nightly-20261212103533   plugin   completed
 ```
 
 <!-- gate: output -->
 ```
 Continuous Backup status (Barman Cloud Plugin)
 ObjectStore / Server name:      store/db
-First Point of Recoverability:  2026-12-12 14:48:57 PKT
-Last Successful Backup:         2026-12-12 14:49:18 PKT
+First Point of Recoverability:  2026-12-12 15:35:22 PKT
+Last Successful Backup:         2026-12-12 15:35:37 PKT
 Last Failed Backup:             -
 Working WAL archiving:          OK
 WALs waiting to be archived:    0
-Last Archived WAL:              000000010000000000000004   @   2026-12-12T09:49:09.680847Z
+Last Archived WAL:              000000010000000000000004   @   2026-12-12T10:35:33.579875Z
 Last Failed WAL:                -
 ```
 
@@ -1275,7 +1289,7 @@ echo "recovery target: $TARGET"
 
 <!-- gate: output -->
 ```
-recovery target: 2026-12-12T09:49:28.390348+00:00
+recovery target: 2026-12-12T10:35:48.315429+00:00
 ```
 
 Now the mistake. It matches the 1500 pending orders.
@@ -1352,7 +1366,7 @@ spec:
   bootstrap:
     recovery:
       source: origin
-      recoveryTarget: {targetTime: "2026-12-12T09:49:28.390348+00:00"}
+      recoveryTarget: {targetTime: "2026-12-12T10:35:48.315429+00:00"}
   externalClusters:
     - name: origin
       plugin:
@@ -1369,7 +1383,7 @@ kubectl apply -f restore.yaml
 cluster.postgresql.cnpg.io/db-pitr created
 ```
 
-`db-pitr` was healthy 97.4 seconds after the apply. Compare its data with
+`db-pitr` was healthy 66.5 seconds after the apply. Compare its data with
 the live cluster.
 
 ```bash
@@ -1508,8 +1522,8 @@ kubectl cnpg promote db "$NEW" -n "$NS" | tail -n 1
 Node db-2 in cluster db will be promoted
 ```
 
-The new primary was named 29.4 seconds after the request. The Cluster
-was healthy again 50.3 seconds after it. A switchover waits until the
+The new primary was named 10.7 seconds after the request. The Cluster
+was healthy again 21.1 seconds after it. A switchover waits until the
 new primary holds the data the old primary last published on the
 primary Lease, so the promotion is not a blind jump. The release notes
 describe that wait and the `PromotionHeldBack` event that reports it
@@ -1530,8 +1544,8 @@ primary db-2, timeline 2
 
 The lab's `app_view` helper reads a writer's log and prints the attempts and
 the failures in a window of time, from the request to now, with each failure
-message counted. The writer made 63 attempts. Two of them failed, at 4.0 and
-14.3 seconds into the window:
+message counted. The writer made 39 attempts. One of them failed, at 0.8
+seconds into the window:
 
 ```bash
 app_view w-direct "$W0" "$(now)"
@@ -1539,12 +1553,12 @@ app_view w-direct "$W0" "$(now)"
 
 <!-- gate: output -->
 ```
-w-direct: 63 attempts, 2 failed; first failure 4.0 s and last failure 14.3 s into the window
-  2 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+w-direct: 39 attempts, 1 failed; first failure 0.8 s and last failure 0.8 s into the window
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
 ```
 
-The transcript shows the Service address as `<ip>`. Two failed attempts
-in 63 are one run's sample. It is not a measure of downtime, and the next
+The transcript shows the Service address as `<ip>`. One failed attempt
+in 39 is one run's sample. It is not a measure of downtime, and the next
 recording may show more or fewer.
 
 Look at the Cluster status to confirm the roles:
@@ -1558,8 +1572,8 @@ kubectl cnpg status db -n "$NS" | sed -n '/^Instances status/,/^$/p' | cut -c1-1
 Instances status
 Name  Current LSN  Replication role  Status  QoS        Manager Version  Node
 ----  -----------  ----------------  ------  ---        ---------------  ----
-db-2  0/7014780    Primary           OK      Burstable  1.31.0           p08-07-lab-control-plane
-db-1  0/7014780    Standby (async)   OK      Burstable  1.31.0           p08-07-lab-control-plane
+db-2  0/7013A10    Primary           OK      Burstable  1.31.0           p08-07-lab-control-plane
+db-1  0/7013A10    Standby (async)   OK      Burstable  1.31.0           p08-07-lab-control-plane
 ```
 
 db-2 is the primary. The old primary, db-1, is now a standby. Its
@@ -1584,8 +1598,8 @@ kubectl -n "$NS" delete pod "$OLD" --grace-period=1 --wait=false
 pod "db-2" deleted from p08-07-db namespace
 ```
 
-The new primary, db-1, was named 26.3 seconds after the delete. The
-Cluster had two healthy instances 88.9 seconds after the delete. The
+The new primary, db-1, was named 24.9 seconds after the delete. The
+Cluster had two healthy instances 40.6 seconds after the delete. The
 timeline is now 3:
 
 ```bash
@@ -1597,8 +1611,9 @@ echo "primary $(primary), timeline $(cl '{.status.timelineID}')"
 primary db-1, timeline 3
 ```
 
-The writer made 126 attempts and saw 2 of them fail. Both failures were
-connect timeouts, 1.5 and 11.7 seconds into the window.
+The writer made 62 attempts and saw 4 of them fail. Two failures were
+connect timeouts and two were `the database system is shutting down`, between
+0.8 and 11.6 seconds into the window.
 
 ```bash
 app_view w-direct "$W0" "$(now)"
@@ -1606,8 +1621,9 @@ app_view w-direct "$W0" "$(now)"
 
 <!-- gate: output -->
 ```
-w-direct: 126 attempts, 2 failed; first failure 1.5 s and last failure 11.7 s into the window
+w-direct: 62 attempts, 4 failed; first failure 0.8 s and last failure 11.6 s into the window
   2 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+  2 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  the database system i
 ```
 
 Next, the lab checks that no acknowledged write was lost. It takes the
@@ -1623,10 +1639,10 @@ echo "acknowledged inserts: $(wc -l <acked.txt), missing afterwards: $(LC_ALL=C 
 
 <!-- gate: output -->
 ```
-acknowledged inserts: 205, missing afterwards: 0
+acknowledged inserts: 115, missing afterwards: 0
 ```
 
-All 205 acknowledged inserts were still in the table afterwards.
+All 115 acknowledged inserts were still in the table afterwards.
 
 The operator records the change as two events. Read them with:
 
@@ -1644,11 +1660,11 @@ FailoverTarget                Failing over from db-2 to db-1
 db-2 has started. `FailoverTarget` names db-1 as the instance the
 failover moves to.
 
-**Failover timing varies.** The lab made five recordings of this step. The
-replacement primary was named 5.5, 22.6, 23.0, 25.7 and 26.3 seconds after the
-primary Pod was deleted. Only the last of those is in
+**Failover timing varies.** The lab made six recordings of this step. The
+replacement primary was named 5.5, 22.6, 23.0, 25.7, 26.3 and 24.9 seconds
+after the primary Pod was deleted. Only the last of those is in
 `examples/security-lab/evidence/08-07.txt`, and the output above comes from
-that run. The other four are not in the transcript, so treat them as the
+that run. The other five are not in the transcript, so treat them as the
 lab's notes, not as evidence you can check.
 
 The spread probably comes from the primary Lease. The failover page lists
@@ -1826,7 +1842,7 @@ kubectl -n "$NS" logs s-direct | head -n 1
 
 <!-- gate: output -->
 ```
-session 1004
+session 732
 ```
 
 ```bash
@@ -1835,10 +1851,10 @@ kubectl -n "$NS" logs s-pooled | head -n 1
 
 <!-- gate: output -->
 ```
-session 1006
+session 735
 ```
 
-### Step 15: pause and resume around a rolling restart
+### Step 15: pause and resume around a rolling restart (not the documented use)
 
 The pooler can be paused. Setting `spec.pgbouncer.paused` to `true` makes
 the operator run PgBouncer `PAUSE`, and setting it to `false` runs `RESUME`
@@ -1848,10 +1864,20 @@ transaction must complete. In session mode the client must disconnect. New
 client connections to a paused database wait until `RESUME`
 ([usage](https://www.pgbouncer.org/usage.html)).
 
-The question for this step is whether a pause keeps client sessions alive
-while the cluster restarts. The lab pauses the pooler, restarts the cluster
-(which rolls its instances), and resumes the pooler. The recording answers
-the question only for this one run.
+Upstream documents the pause for one job, a switchover. The [connection
+pooling page][cnpg-pooling] ("Pausing connections", an Important box) says
+that a future version will integrate the switchover with the pooler and use
+`PAUSE` and `RESUME` to reduce the downtime clients see, and continues:
+
+> Currently, you can achieve the same results by setting the `paused`
+> attribute to `true`, issuing the switchover command through the `cnpg`
+> plugin, and then restoring the `paused` attribute to `false`.
+
+Step 15c runs that sequence. This step does something upstream does not
+document: it pauses the pooler around `kubectl cnpg restart`, which rolls
+every instance, and asks whether a pause keeps client sessions alive through
+it. The recording answers that only for this one run, and upstream does not
+claim it.
 
 Two writers ran through the whole step, one through the read-write Service
 and one through the pooler. Each summary below counts the attempts and
@@ -1892,7 +1918,7 @@ kubectl -n "$NS" patch pooler db-pooler-rw --type merge -p '{"spec":{"pgbouncer"
 pooler.postgresql.cnpg.io/db-pooler-rw patched
 ```
 
-The lab's own total for the pause was 40.9 seconds, from the patch that
+The lab's own total for the pause was 40.8 seconds, from the patch that
 paused the pooler to the patch that resumed it.
 
 After the resume, the lab waited 8 seconds and read the end of both sessions.
@@ -1905,7 +1931,7 @@ echo "the direct session:"; kubectl -n "$NS" logs s-direct | tail -n 2 | cut -c1
 ```
 the direct session:
 connection to server was lost
-psql exited with status 2 at 1797069289
+psql exited with status 2 at 1797071951
 ```
 
 ```bash
@@ -1916,7 +1942,7 @@ echo "the pooled session:"; kubectl -n "$NS" logs s-pooled | tail -n 2 | cut -c1
 ```
 the pooled session:
 connection to server was lost
-psql exited with status 2 at 1797069306
+psql exited with status 2 at 1797071970
 ```
 
 Both sessions ended with `connection to server was lost`. An earlier
@@ -1924,8 +1950,8 @@ recording ended the pooled session with `SSL connection has been closed
 unexpectedly` first. That recording is not in the transcript. The lab did not
 see a clean end for either session.
 
-The writer summaries for this window are next. The direct writer made 105
-attempts and 13 of them failed.
+The writer summaries for this window are next. The direct writer made 108
+attempts and 9 of them failed.
 
 ```bash
 app_view w-direct "$W0" "$(now)"
@@ -1933,13 +1959,13 @@ app_view w-direct "$W0" "$(now)"
 
 <!-- gate: output -->
 ```
-w-direct: 105 attempts, 13 failed; first failure 24.0 s and last failure 27.5 s into the window
+w-direct: 108 attempts, 9 failed; first failure 23.5 s and last failure 25.8 s into the window
   1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: Connection refused
   1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
-  11 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  the database system i
+  7 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  the database system i
 ```
 
-The pooled writer made 29 attempts and 18 of them failed. Fifteen of the
+The pooled writer made 28 attempts and 16 of them failed. Twelve of the
 failures came from PgBouncer, with the message `server login has been
 failing, cached error: password authentication failed for user "app"`.
 
@@ -1949,13 +1975,13 @@ app_view w-pool "$W0" "$(now)"
 
 <!-- gate: output -->
 ```
-w-pool: 29 attempts, 18 failed; first failure 0.1 s and last failure 49.1 s into the window
-  3 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: timeout expired
-  15 x FATAL:  server login has been failing, cached error: password authentication failed for user "app" (
+w-pool: 28 attempts, 16 failed; first failure 0.3 s and last failure 48.8 s into the window
+  4 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: timeout expired
+  12 x FATAL:  server login has been failing, cached error: password authentication failed for user "app" (
 ```
 
-The window runs from the pause. The pause lasted 40.9 seconds, and the last
-failed attempt came 49.1 seconds into the window, about 8 seconds after the
+The window runs from the pause. The pause lasted 40.8 seconds, and the last
+failed attempt came 48.8 seconds into the window, about 8 seconds after the
 resume. The recording does not say when the login failures began.
 
 The PgBouncer login failures were not explained by this recording. Step 15b
@@ -1963,11 +1989,12 @@ checks the stored password verifier on both database instances after the next
 switchover, and the two match. The cause was not established.
 
 So this chapter does not claim that `paused: true` holds client sessions
-through a restart. The recording does not show that it does: the pooled
-session ended with `connection to server was lost`, like the direct one.
-The documented `PAUSE` behaviour above covers open transactions and new client
-connections, not a restart of the server behind them. "Cited, not run" lists
-this.
+through a restart, and upstream does not either. The recording does not show
+that it does: the pooled session ended with `connection to server was lost`,
+like the direct one. The documented `PAUSE` behaviour above covers open
+transactions and new client connections, not a restart of the server behind
+them. This step tested a case upstream does not document, so it says nothing
+about the documented switchover sequence. Step 15c runs that one.
 
 The fallback is what the reader should take from this step. Clients must
 retry. A client that gets a lost connection or a failed login should close
@@ -2007,12 +2034,12 @@ echo "the pooled session:"; kubectl -n "$NS" logs s-pooled | tail -n 2 | cut -c1
 ```
 the pooled session:
 connection to server was lost
-psql exited with status 2 at 1797069306
+psql exited with status 2 at 1797071970
 ```
 
-The writer summaries follow. The direct writer made 84 attempts and 1 failed.
-The pooled writer made 85 attempts and 3 failed. Its failed attempts span 11
-seconds, from 0.4 to 11.0 seconds into the window, and the path recovered with
+The writer summaries follow. The direct writer made 121 attempts and 1 failed.
+The pooled writer made 116 attempts and 3 failed. Its failed attempts span 11
+seconds, from 0.6 to 11.2 seconds into the window, and the path recovered with
 no action from the lab.
 
 ```bash
@@ -2021,7 +2048,7 @@ app_view w-direct "$W0" "$(now)"
 
 <!-- gate: output -->
 ```
-w-direct: 84 attempts, 1 failed; first failure 0.4 s and last failure 0.4 s into the window
+w-direct: 121 attempts, 1 failed; first failure 0.4 s and last failure 0.4 s into the window
   1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
 ```
 
@@ -2031,7 +2058,7 @@ app_view w-pool "$W0" "$(now)"
 
 <!-- gate: output -->
 ```
-w-pool: 85 attempts, 3 failed; first failure 0.4 s and last failure 11.0 s into the window
+w-pool: 116 attempts, 3 failed; first failure 0.6 s and last failure 11.2 s into the window
   1 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: timeout expired
   2 x FATAL:  server login has been failing, cached error: password authentication failed for user "app" (
 ```
@@ -2046,9 +2073,9 @@ captured.
 <!-- gate: output -->
 ```
 pooler log:
-LOG C-0x57ac7b778058: app/app@<ip>:48184 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
-LOG C-0x57ac7b778058: app/app@<ip>:48196 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
-LOG C-0x57ac7b778058: app/app@<ip>:48236 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
+LOG C-0x5b81ec2ede28: app/app@<ip>:37450 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
+LOG C-0x5b81ec2ede28: app/app@<ip>:37462 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
+LOG C-0x5b81ec2ede28: app/app@<ip>:51982 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
 database log:
 ```
 
@@ -2062,8 +2089,8 @@ for p in db-1 db-2; do echo "$p $(kubectl -n "$NS" exec "$p" -c postgres -- psql
 
 <!-- gate: output -->
 ```
-db-1 83f59de6a35392a2226decb05de84b0f
-db-2 83f59de6a35392a2226decb05de84b0f
+db-1 e2706d0420f3515ee78025adfd5a0aa0
+db-2 e2706d0420f3515ee78025adfd5a0aa0
 ```
 
 The two values match, so the stored verifier for `app` is the same on both
@@ -2090,7 +2117,9 @@ kubectl -n "$NS" rollout status deploy/db-pooler-rw --timeout=240s | tail -n 1
 deployment "db-pooler-rw" successfully rolled out
 ```
 
-The pooled writer's window after the restart shows no failure in 48 attempts.
+The pooled writer's window after the restart shows 1 failure in 21 attempts,
+a refused connection 4.5 seconds into the window, while the Deployment's Pods
+were being replaced.
 
 ```bash
 app_view w-pool "$W1" "$(now)"
@@ -2098,7 +2127,8 @@ app_view w-pool "$W1" "$(now)"
 
 <!-- gate: output -->
 ```
-w-pool: 48 attempts, 0 failed
+w-pool: 21 attempts, 1 failed; first failure 4.5 s and last failure 4.5 s into the window
+  1 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: Connection refused
 ```
 
 The restart is in the recording, and this chapter does not claim that it
@@ -2118,19 +2148,128 @@ sql "SELECT src, count(*) AS rows, round(max(extract(epoch FROM ts - prev))::num
 
 <!-- gate: output -->
 ```
-direct|530|29.0
-pooled|162|42.5
-sess-direct|57|1.1
+direct|462|24.6
+pooled|167|43.3
+sess-direct|57|1.2
 sess-pooled|11|0.5
 ```
 
 The six minutes cover different events for each client. `w-direct` ran
 through the step 12 switchover, the step 13 failover, the pause and this
-switchover. `w-pool` started in step 14. So 42.5 seconds for the pooled writer
-and 29.0 seconds for the direct one are not a comparison of the two paths. The
+switchover. `w-pool` started in step 14. So 43.3 seconds for the pooled writer
+and 24.6 seconds for the direct one are not a comparison of the two paths. The
 two sessions ended early, so their gaps say little. What the numbers do show is
 that both paths had gaps of tens of seconds in this run, which is why clients
 need retries.
+
+### Step 15c: the documented use of a pause, around a switchover
+
+This is the sequence upstream documents: pause the Pooler, switch over with the
+plugin, resume the Pooler. The lab ran it once. The primary is `db-2` after
+step 15b, so the lab promotes `db-1`, which `$NEW` holds. The earlier pooled
+session had closed in step 15, so the lab first opens a new one, `s-pooled2`,
+through the pooler. It prints its backend process ID:
+
+```bash
+kubectl -n "$NS" logs s-pooled2 | head -n 1
+```
+
+<!-- gate: output -->
+```
+session 853
+```
+
+The lab pauses the pooler and waits 8 seconds. Then it promotes `db-1`, waits
+until the Cluster is healthy again, and resumes the pooler.
+
+```bash
+kubectl -n "$NS" patch pooler db-pooler-rw --type merge -p '{"spec":{"pgbouncer":{"paused":true}}}'
+```
+
+<!-- gate: output -->
+```
+pooler.postgresql.cnpg.io/db-pooler-rw patched
+```
+
+```bash
+kubectl cnpg promote db "$NEW" -n "$NS" | tail -n 1 | cut -c1-60
+```
+
+<!-- gate: output -->
+```
+# ...
+Node db-1 in cluster db will be promoted
+```
+
+```bash
+kubectl -n "$NS" patch pooler db-pooler-rw --type merge -p '{"spec":{"pgbouncer":{"paused":false}}}'
+```
+
+<!-- gate: output -->
+```
+pooler.postgresql.cnpg.io/db-pooler-rw patched
+```
+
+The pause lasted 24.3 seconds in the lab's own total. That includes the 8
+second wait and the time until the Cluster was healthy again. The lab waited
+15 seconds after the resume and read the new session and both writers. The
+window starts at the patch that paused the pooler.
+
+```bash
+echo "the pooled session:"; kubectl -n "$NS" logs s-pooled2 | tail -n 2 | cut -c1-100
+```
+
+<!-- gate: output -->
+```
+the pooled session:
+connection to server was lost
+psql exited with status 2 at 1797072065
+```
+
+The pooled session did not survive. Its exit time, 15:41:05 on the lab host,
+is the same second as the operator's log line for the promote request
+(`2026-12-12T15:41:05` in the transcript). So in this run the session ended
+when the switchover began, after eight seconds of pause.
+
+```bash
+app_view w-pool "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-pool: 54 attempts, 2 failed; first failure 0.3 s and last failure 4.6 s into the window
+  1 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: timeout expired
+  1 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: FATAL:  server shuttin
+```
+
+```bash
+app_view w-direct "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-direct: 85 attempts, 1 failed; first failure 9.1 s and last failure 9.1 s into the window
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+```
+
+What the recording shows. The pooled writer failed twice, at 0.3 and 4.6
+seconds. The direct writer's one failure came at 9.1 seconds, about when the
+promote ran after the 8 second wait. So the pooled failures came before the
+switchover began, while the pause was taking effect. The lab did not look
+into them. No pooled attempt failed after 4.6 seconds, and the pooled writer
+made 54 attempts against the direct writer's 85 over the same window. In step 15b,
+with no pause, the two made 116 and 121. The gap fits attempts that waited
+inside the paused pooler, but the transcript holds no per-attempt timing, so
+that is an inference and not a measurement.
+
+This does not prove that a pause cuts downtime, and it does not show that it
+does not. It is one run. It shows two things for this lab. A long-lived
+session through the pooler still closed at the switchover. A writer that
+opens a new connection per attempt saw no failure after the first 5 seconds
+of the pause.
+Compare it with step 15b, where the unpaused pooled writer lost 3 attempts
+over 11 seconds. Measure both against your own clients before you rely on
+either.
 
 ### Step 16: backup alerts, proved with promtool
 
@@ -2149,15 +2288,15 @@ metrics | grep -E '^(cnpg_pg_stat_archiver_(seconds_since_last_archival|last_arc
 
 <!-- gate: output -->
 ```
-barman_cloud_cloudnative_pg_io_first_recoverability_point 1.797068937e+09
-barman_cloud_cloudnative_pg_io_last_available_backup_timestamp 1.797068958e+09
+barman_cloud_cloudnative_pg_io_first_recoverability_point 1.797071722e+09
+barman_cloud_cloudnative_pg_io_last_available_backup_timestamp 1.797071737e+09
 barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp 0
 cnpg_pg_replication_in_recovery 0
-cnpg_pg_stat_archiver_archived_count 2
-cnpg_pg_stat_archiver_failed_count 1
-cnpg_pg_stat_archiver_last_archived_time 1.797069327703561e+09
-cnpg_pg_stat_archiver_last_failed_time 1.797069324347263e+09
-cnpg_pg_stat_archiver_seconds_since_last_archival 61.102423
+cnpg_pg_stat_archiver_archived_count 12
+cnpg_pg_stat_archiver_failed_count 2
+cnpg_pg_stat_archiver_last_archived_time 1.797072077420109e+09
+cnpg_pg_stat_archiver_last_failed_time 1.797072074627234e+09
+cnpg_pg_stat_archiver_seconds_since_last_archival 20.326617
 ```
 
 With the plugin, `.status.firstRecoverabilityPoint` and
@@ -2172,17 +2311,17 @@ kubectl cnpg status db -n "$NS" | sed -n '/^Continuous Backup/,/^$/p'
 ```
 Continuous Backup status (Barman Cloud Plugin)
 ObjectStore / Server name:      store/db
-First Point of Recoverability:  2026-12-12 14:48:57 PKT
-Last Successful Backup:         2026-12-12 14:49:18 PKT
+First Point of Recoverability:  2026-12-12 15:35:22 PKT
+Last Successful Backup:         2026-12-12 15:35:37 PKT
 Last Failed Backup:             -
 Working WAL archiving:          OK
 WALs waiting to be archived:    0
-Last Archived WAL:              00000003000000000000000A.partial   @   2026-12-12T09:55:27.703561Z
-Last Failed WAL:                00000004.history                   @   2026-12-12T09:55:24.347263Z
+Last Archived WAL:              00000004000000000000000B.partial   @   2026-12-12T10:41:17.420109Z
+Last Failed WAL:                00000005.history                   @   2026-12-12T10:41:14.627234Z
 ```
 
 The `Last Failed WAL` line is not the deliberate failure of step 16b. Its time
-is nine seconds after the switchover in step 15b, and the file is a timeline
+is nine seconds after the switchover in step 15c, and the file is a timeline
 history file. The recording does not say why that upload failed, and archiving
 reports `OK` afterwards. That is the case an alert has to handle: a failure
 that is real and then clears.
@@ -2226,7 +2365,7 @@ each alert fires:
 rule_files: [backup.rules.yaml]
 evaluation_interval: 1m
 tests:
-  - name: archiving fails from minute 10; the archive age passes 1800 seconds at minute 30; the last base backup is 26 hours old
+  - name: archiving fails from minute 10; the archive age passes 1800 seconds at minute 30; no base backup has failed
     interval: 1m
     input_series:
       - {series: 'cnpg_pg_replication_in_recovery{namespace="db",pod="db-1"}', values: '0x200'}
@@ -2241,15 +2380,28 @@ tests:
       - {eval_time: 25m, alertname: CNPGWALArchiveStale, exp_alerts: []}
       - {eval_time: 40m, alertname: CNPGWALArchiveStale, exp_alerts: [{exp_labels: {severity: ticket, namespace: db, pod: db-1}}]}
       - {eval_time: 10m, alertname: CNPGBaseBackupFailed, exp_alerts: []}
+  - name: last good base backup is 26 hours old; a failure is newer than the last good backup
+    interval: 1m
+    input_series:
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",pod="db-1"}', values: '0x1700'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="db",pod="db-1"}', values: '0x100 90000x1600'}
+    alert_rule_test:
+      - {eval_time: 20h, alertname: CNPGBaseBackupTooOld, exp_alerts: []}
+      - {eval_time: 26h, alertname: CNPGBaseBackupTooOld, exp_alerts: [{exp_labels: {severity: ticket, namespace: db, pod: db-1}}]}
+      - {eval_time: 1h, alertname: CNPGBaseBackupFailed, exp_alerts: []}
+      - {eval_time: 3h, alertname: CNPGBaseBackupFailed, exp_alerts: [{exp_labels: {severity: page, namespace: db, pod: db-1}}]}
 ```
 
 Be exact about what the test covers. It checks that `CNPGWALArchiveFailing`
 stays quiet at minute 5 and fires at minute 12, that `CNPGWALArchiveStale`
 stays quiet at minute 25 and fires at minute 40, and that
-`CNPGBaseBackupFailed` stays quiet when no backup has failed. The test name
-mentions a base backup that is 26 hours old, but there is no test case for
-`CNPGBaseBackupTooOld`, and none where `CNPGBaseBackupFailed` fires. Those two
-rules are checked for syntax only. Check both files with promtool 3.16.0:
+`CNPGBaseBackupFailed` stays quiet when no backup has failed. The second test
+covers the other two rules. With a last good backup at time 0,
+`CNPGBaseBackupTooOld` stays quiet at 20 hours and fires at 26 hours, past
+its 25-hour (90000 second) limit. With a failure timestamp that is newer than
+the last good backup from minute 101 on, `CNPGBaseBackupFailed` stays quiet at
+1 hour and fires at 3 hours. All four rules now have a firing case in the
+test. Check both files with promtool 3.16.0:
 
 ```bash
 promtool check rules backup.rules.yaml
@@ -2322,9 +2474,9 @@ metrics | grep -E '^cnpg_pg_stat_archiver_(failed_count|last_failed_time|last_ar
 
 <!-- gate: output -->
 ```
-cnpg_pg_stat_archiver_failed_count 2
-cnpg_pg_stat_archiver_last_archived_time 1.797069327703561e+09
-cnpg_pg_stat_archiver_last_failed_time 1.797069400998906e+09
+cnpg_pg_stat_archiver_failed_count 3
+cnpg_pg_stat_archiver_last_archived_time 1.797072077420109e+09
+cnpg_pg_stat_archiver_last_failed_time 1.797072107967222e+09
 ```
 
 Reconnect the object store with the address it had before, `$GIP`:
@@ -2411,7 +2563,7 @@ cluster.postgresql.cnpg.io/db patched
 ```
 
 The warning comes from the admission webhook. It is accurate for this lab,
-which has no synchronous replication. The upgrade Job started 6.8 seconds after
+which has no synchronous replication. The upgrade Job started 6.7 seconds after
 the patch. Its Pod was still `Pending` in this check:
 
 ```bash
@@ -2421,10 +2573,10 @@ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.ph
 <!-- gate: output -->
 ```
 NAME                            PHASE
-db-2-major-upgrade-8x5wh        Pending
+db-1-major-upgrade-ntck9        Pending
 ```
 
-The Cluster was healthy on PostgreSQL 18 130.4 seconds after the patch. Check
+The Cluster was healthy on PostgreSQL 18 114.5 seconds after the patch. Check
 the version, the data and the timeline:
 
 ```bash
@@ -2504,7 +2656,7 @@ kubectl -n "$NS" get backup base-pg18
 <!-- gate: output -->
 ```
 NAME        AGE   CLUSTER   METHOD   PHASE       ERROR
-base-pg18   11s   db        plugin   completed   
+base-pg18   5s    db        plugin   completed
 ```
 
 ```bash
@@ -2515,13 +2667,13 @@ kubectl cnpg status db -n "$NS" | sed -n '/^Continuous Backup/,/^$/p'
 ```
 Continuous Backup status (Barman Cloud Plugin)
 ObjectStore / Server name:      store/db-pg18
-First Point of Recoverability:  2026-12-12 14:59:17 PKT
-Last Successful Backup:         2026-12-12 14:59:17 PKT
+First Point of Recoverability:  2026-12-12 15:43:59 PKT
+Last Successful Backup:         2026-12-12 15:43:59 PKT
 Last Failed Backup:             -
 Working WAL archiving:          OK
 WALs waiting to be archived:    0
-Last Archived WAL:              000000010000000000000011.00000028.backup   @   2026-12-12T09:58:42.928456Z
-Last Failed WAL:                00000001000000000000000F                   @   2026-12-12T09:58:06.846025Z
+Last Archived WAL:              000000010000000000000012.00000028.backup   @   2026-12-12T10:43:22.468392Z
+Last Failed WAL:                000000010000000000000010                   @   2026-12-12T10:42:54.595289Z
 ```
 
 The first point of recoverability now comes from the new base backup. The old
@@ -2544,8 +2696,8 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
 
 <!-- gate: output -->
 ```
-p08-07-lab-control-plane 1.437GiB / 7.134GiB
-p08-07-garage 26.16MiB / 256MiB
+p08-07-lab-control-plane 1.754GiB / 7.134GiB
+p08-07-garage 34.21MiB / 256MiB
 ```
 
 ```bash
@@ -2554,12 +2706,12 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.05 avg300=0.10 total=1392999358
-full avg10=0.00 avg60=0.04 avg300=0.07 total=951401130
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1403550644
+full avg10=0.00 avg60=0.00 avg300=0.00 total=961426436
 ```
 
-The node container peaked at 1624 MiB over the run, which took 1112 seconds.
-The `some` pressure average over 300 seconds was 0.10 on the 7 GiB host.
+The node container peaked at 1914 MiB over the run, which took 882 seconds.
+The `some` pressure average over 300 seconds was 0.00 on the 7 GiB host.
 
 ```bash
 kubectl get pods -A --no-headers | grep -vE 'kube-system|local-path' | awk '{print $1}' | sort | uniq -c
@@ -2581,23 +2733,32 @@ Outside `kube-system`, the lab ran 3 Pods in cert-manager, 2 in cnpg-system,
 The lab did not run the following. Each item names what is missing and where
 the evidence is.
 
-- **A pooler pause that holds sessions across a restart.** Step 15 ran the
-  pause, a rolling restart and the resume. The pooled session closed with
-  `connection to server was lost`, and PgBouncer's server logins
-  failed with `password authentication failed for user "app"`, while direct
-  logins worked and both instances held the same SCRAM verifier hash. A later
-  switchover through the pooler failed for 11 seconds and recovered. The
+- **What a pooler pause buys, and a pause around a restart.** Upstream
+  documents the pause for a switchover: set `paused` to `true`, run the
+  switchover with the `cnpg` plugin, then set `paused` back to `false`
+  ([connection pooling][cnpg-pooling], "Pausing connections"). Step 15c ran
+  that sequence once. The pooled session still closed with `connection to
+  server was lost`, in the second the switchover started, and the pooled
+  writer failed 2 of 54 attempts, both in the first 4.6 seconds. Step 15b ran
+  an unpaused switchover once: 3 of 116 attempts failed over 11 seconds.
+  One run of each does not show that a pause cuts the downtime clients see,
+  or that it does not. Step 15 paused the Pooler around
+  `kubectl cnpg restart`, which upstream does not document. The pooled
+  session closed there too, and PgBouncer's server logins failed with
+  `password authentication failed for user "app"` for a stretch, while direct
+  logins worked and both instances held the same SCRAM verifier hash. The
   PgBouncer log lines that would show the cause were not captured, and the
-  root cause is not established. The chapter cites, and does not claim, that
-  pause holds sessions. Read [the Pooler documentation][cnpg-pooling] for
-  `paused`, and the PgBouncer [`PAUSE` and `RESUME` reference][pgbusage].
+  root cause is not established. Connections held through a rolling restart
+  were not shown, and upstream does not claim them. Read [the Pooler
+  documentation][cnpg-pooling] for `paused`, and the PgBouncer [`PAUSE` and
+  `RESUME` reference][pgbusage].
 - **A split-brain reproduction.** The lab deletes a Pod and does not
   partition the network, so it is not the case [13.03][c1303] covers. That
   chapter carries Coroot's 2026-07-29 test of 1.30.0 on its defaults. The
   1.31 default change for `smartShutdownTimeout` is in the [1.31 release
   notes][rel-notes], and the Lease and failover behaviour is in the
   [failover page][failover]. The lab shows only a Pod-delete failover, with
-  205 acknowledged inserts and none missing.
+  115 acknowledged inserts and none missing.
 - **A cluster-level restore.** Restoring the cluster's objects and volumes,
   and moving a namespace or a whole cluster, is
   [08.06](06-restore-drills-and-cluster-migration.md).
@@ -2608,14 +2769,15 @@ the evidence is.
   not supported across a major version. The lab took a new base backup under
   a new `serverName` instead.
 - **A live Prometheus.** The rules pass `promtool check` and a unit test that
-  covers three of the four rules in part. No Prometheus scraped the lab, no
+  covers all four rules. No Prometheus scraped the lab, no
   alert fired on real data, and Alertmanager routing was not tried. The
   metrics were read from the instance's port 9187 with a shell helper. The
   alerts feed chapter 06.08 <!-- link-later: 06.08 -->.
 - **Synchronous replication.** Every failover and switchover here was
   asynchronous, as the webhook warning at step 7 says. The lab did not turn
-  synchronous replication on, so it measured no trade-off. See the
-  [failover page][failover].
+  synchronous replication on, so it measured no trade-off. The fragment in
+  the Production notes is quoted from the [replication page][cnpg-repl], not
+  run. See also the [failover page][failover].
 
 ## How it works under the hood
 
@@ -2661,7 +2823,7 @@ backups ([plugin usage][plugin-usage]).
 **A base backup is a Backup object.** You create a `Backup` with
 `method: plugin`, and the operator asks the plugin for a base backup. The
 manifest is in the Quick Reference below. In the lab, a base backup finished
-26.4 seconds after the request.
+15.4 seconds after the request.
 
 **A restore starts a new timeline.** A recovery Cluster has no PostgreSQL
 data of its own. It bootstraps from an entry in `externalClusters`, and the
@@ -2691,14 +2853,14 @@ The Lease alone cannot prevent split-brain. A primary that loses the API
 server while it keeps running can accept writes for a while. The Threats
 section and the [production notes](#production-notes) cover the settings that
 narrow that window. In the lab, the replacement for a deleted primary was
-named after 5.5, 22.6, 23.0, 25.7 and 26.3 seconds across five recordings.
+named after 5.5, 22.6, 23.0, 25.7, 26.3 and 24.9 seconds across six recordings.
 
 **A switchover waits for the data.** `kubectl cnpg promote` performs a
 switchover. The new primary must have all the data the old primary published
 on the Lease, recorded in the `cnpg.io/position` annotation. Until then the
 event `PromotionHeldBack` is recorded ([1.31.0 release notes][v131]). In
-the lab, the new primary was named 29.4 seconds after the request, and the
-Cluster was healthy again 50.3 seconds after it.
+the lab, the new primary was named 10.7 seconds after the request, and the
+Cluster was healthy again 21.1 seconds after it.
 
 **The Pooler is a Deployment of PgBouncer.** A `Pooler` names its `cluster`
 and a `type` of `rw`, `ro` or `r`. The operator runs PgBouncer pods as a
@@ -2718,8 +2880,8 @@ records the old version in `.status.pgDataImageInfo`, and runs a Job named
 `<primary>-major-upgrade`. The Job runs `pg_upgrade --link`. Each replica's
 PVC is destroyed and re-cloned from the upgraded primary. The whole cluster
 is unavailable while this runs ([major upgrades][upgrade]). In the lab, a 16.16
-to 18.7 upgrade started its Job 6.8 seconds after the patch, was healthy on
-18.7 after 130.4 seconds, and kept all 500 orders.
+to 18.7 upgrade started its Job 6.7 seconds after the patch, was healthy on
+18.7 after 114.5 seconds, and kept all 500 orders.
 
 **What an instance Pod does not get.** In 1.31.0, instance Pods set
 `automountServiceAccountToken: false`, and the containers that need the API get
@@ -2736,6 +2898,26 @@ and the warning explains the trade-off ([1.31.0 release notes][v131]).
 Without it, the [failover page][failover] says some data loss is expected and
 accepted during a failover. Decide that per database, and write the decision
 down. Do not discover it during an incident.
+
+The fragment below is quoted from the [replication page][cnpg-repl] for
+1.31.0 (cited, not run). It turns on quorum-based synchronous replication with
+one confirming standby:
+
+```yaml
+# Fragment: add under the Cluster's spec.
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+```
+
+The trade-off is in `dataDurability`. With `required`, which is the default,
+a commit blocks when no standby can confirm it, so writes stop if the standby
+is gone. `preferred` favours availability: writes continue even when fewer
+standbys than requested are available, so the zero-data-loss guarantee lapses
+then. Choose between them with the data's value and your outage budget in
+front of you.
 
 **Run three instances.** One primary and two replicas leave a standby in
 place while one replica is rebuilt. The lab ran two instances to keep the
@@ -2807,21 +2989,26 @@ so schedule it like any other rolling update.
 
 **Split-brain is a timing problem.** The Threats section has the settings
 that matter, `smartShutdownTimeout` (0 by default since 1.31.0, and unchanged on
-an existing Cluster) and `failoverDelay` (0 by default), and Coroot's result
-for 1.30.0. [13.03][c1303] covers the cross-region case. Read the [Coroot
-write-up][coroot] before you choose a delay.
+an existing Cluster), `failoverDelay` (0 by default), the `primaryLease`
+timings and the liveness probe's isolation check (on by default; keep it on),
+and Coroot's result for 1.30.0, which predates the 1.31 isolation change.
+[13.03][c1303] covers the cross-region case. Read the [Coroot write-up][coroot]
+before you choose a delay.
 
 **Clients need retries.** The Pooler does not hide a failover or a switchover.
-In the lab, a direct writer saw 2 failed attempts out of 126 during a forced
-primary failure, and 2 out of 63 during a switchover. All four were connect
-timeouts. A paused rolling restart cost the direct writer 13 failed attempts
-out of 105, 11 of them "the database system is shutting down". Through the
-pooler, a switchover cost a writer 3 failed attempts out of 85, the last at
-11.0 seconds. After the paused rolling restart the pooled session closed with
-"connection to server was lost", and PgBouncer's server logins failed with a
-password error for a stretch whose cause is not established. A direct `psql`
-login with the same password worked. Give every client a retry with backoff,
-and test it against a switchover and a failover, not against a paused Pooler.
+In the lab, a direct writer saw 4 failed attempts out of 62 during a forced
+primary failure, 2 of them "the database system is shutting down", and 1 out
+of 39 during a switchover, a connect timeout. A paused rolling restart cost
+the direct writer 9 failed attempts out of 108, 7 of them "the database system
+is shutting down". Through the pooler, an unpaused switchover cost a writer 3
+failed attempts out of 116, the last at 11.2 seconds. After the paused rolling
+restart the pooled session closed with "connection to server was lost", and
+PgBouncer's server logins failed with a password error for a stretch whose
+cause is not established. A direct `psql` login with the same password worked.
+Upstream documents pausing the Pooler around a switchover. Step 15c ran that
+once, and the pooled session still closed. Give every client a retry with
+backoff, and test it against a switchover and a failover, with and without a
+pause.
 
 **Watch the backup metrics.** The plugin exports
 `barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`,
@@ -2963,10 +3150,14 @@ Pooler. Is the Pooler at fault?**
 
 Not by itself. A switchover interrupts the server connections behind the
 Pooler, so queries in flight fail. In the lab, the pooled writer lost 3
-attempts out of 85 and was back after 11.0 seconds. A client without a retry
+attempts out of 116 and was back after 11.2 seconds. A client without a retry
 shows that error to the user. Add a retry with backoff, and test it against a
-switchover and a failover. The lab did not show a pause holding sessions, so
-do not rely on one.
+switchover and a failover. Upstream documents pausing the Pooler, running
+`kubectl cnpg promote`, then resuming, as the way to cut the downtime clients
+see in a switchover. The lab ran that sequence once, in step 15c: the pooled
+session still closed, so one run does not show a pause holding sessions. The
+lab ran no documented restart case. Test a pause against your own clients
+before you rely on it.
 
 **6. Why take a full backup before a major upgrade?**
 
@@ -3055,6 +3246,7 @@ after the target. An RFC 3339 timestamp with an offset leaves no doubt.
 [rblag]: ../examples/bookstore-platform/runbooks/runbook-database-replication-lag.md
 [kplugin]: https://cloudnative-pg.io/docs/1.31/kubectl-plugin/
 [cnpg-pooling]: https://cloudnative-pg.io/docs/1.31/connection_pooling/
+[cnpg-repl]: https://cloudnative-pg.io/docs/1.31/replication/
 [pgbusage]: https://www.pgbouncer.org/usage.html
 [obs]: https://cloudnative-pg.io/plugin-barman-cloud/docs/observability/
 [sample]: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/docs/src/samples/monitoring/prometheusrule.yaml

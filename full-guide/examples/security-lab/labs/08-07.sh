@@ -18,8 +18,8 @@
 # point-in-time restore into a new Cluster; a default-deny NetworkPolicy (one
 # request refused on purpose); a switchover and a failover, with what a writer
 # saw; a Pooler (PgBouncer) paused around a rolling restart, then a switchover
-# through it; backup alerts proved with promtool, and archiving broken
-# on purpose; an offline in-place major upgrade from PostgreSQL 16 to 18.
+# through it, then the documented use of a pause (pause, switchover, resume);
+# backup alerts proved with promtool, and archiving broken on purpose; an offline in-place major upgrade from PostgreSQL 16 to 18.
 #
 # It creates the namespaces cert-manager and cnpg-system (the projects' own
 # names; restricted), p08-07-db and p08-07-other (restricted), the kind
@@ -753,7 +753,36 @@ run <<'CMD'
 app_view w-pool "$W1" "$(now)"
 sql "SELECT src, count(*) AS rows, round(max(extract(epoch FROM ts - prev))::numeric, 1) AS longest_gap_s FROM (SELECT src, ts, lag(ts) OVER (PARTITION BY src ORDER BY ts) AS prev FROM ticks WHERE ts > now() - interval '6 minutes') s GROUP BY src ORDER BY src"
 CMD
-kubectl -n "$NS" delete pod w-direct w-pool s-direct s-pooled --wait=false >/dev/null 2>&1
+
+echo '## step 15c: the documented use of a pause: pause the pooler, switch over, resume'
+client s-pooled2 db-pooler-rw session.sh sess-pooled2
+kubectl -n "$NS" wait --for=condition=Ready pod/s-pooled2 --timeout=120s >/dev/null 2>&1
+sleep 5
+OLD=$(primary); NEW=$(kubectl -n "$NS" get pods -l cnpg.io/cluster=db,cnpg.io/instanceRole=replica -o jsonpath='{.items[0].metadata.name}')
+run <<'CMD'
+kubectl -n "$NS" logs s-pooled2 | head -n 1
+CMD
+W0=$(now); T0=$(now)
+run <<'CMD'
+kubectl -n "$NS" patch pooler db-pooler-rw --type merge -p '{"spec":{"pgbouncer":{"paused":true}}}'
+CMD
+sleep 8
+run <<'CMD'
+kubectl cnpg promote db "$NEW" -n "$NS" | tail -n 1 | cut -c1-60
+CMD
+wait_for '[ "$(primary)" = "$NEW" ]' 120 1
+must 2
+run <<'CMD'
+kubectl -n "$NS" patch pooler db-pooler-rw --type merge -p '{"spec":{"pgbouncer":{"paused":false}}}'
+CMD
+echo "the pooler was paused for $(since "$T0") seconds in total"
+sleep 15
+run <<'CMD'
+echo "the pooled session:"; kubectl -n "$NS" logs s-pooled2 | tail -n 2 | cut -c1-100
+app_view w-pool "$W0" "$(now)"
+app_view w-direct "$W0" "$(now)"
+CMD
+kubectl -n "$NS" delete pod w-direct w-pool s-direct s-pooled s-pooled2 --wait=false >/dev/null 2>&1
 
 echo '## step 16: backup alerts: the metrics, the rules, and promtool'
 cat >backup.rules.yaml <<'YAML'
@@ -782,7 +811,7 @@ cat >backup.test.yaml <<'YAML'
 rule_files: [backup.rules.yaml]
 evaluation_interval: 1m
 tests:
-  - name: archiving fails from minute 10; the archive age passes 1800 seconds at minute 30; the last base backup is 26 hours old
+  - name: archiving fails from minute 10; the archive age passes 1800 seconds at minute 30; no base backup has failed
     interval: 1m
     input_series:
       - {series: 'cnpg_pg_replication_in_recovery{namespace="db",pod="db-1"}', values: '0x200'}
@@ -797,6 +826,16 @@ tests:
       - {eval_time: 25m, alertname: CNPGWALArchiveStale, exp_alerts: []}
       - {eval_time: 40m, alertname: CNPGWALArchiveStale, exp_alerts: [{exp_labels: {severity: ticket, namespace: db, pod: db-1}}]}
       - {eval_time: 10m, alertname: CNPGBaseBackupFailed, exp_alerts: []}
+  - name: last good base backup is 26 hours old; a failure is newer than the last good backup
+    interval: 1m
+    input_series:
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",pod="db-1"}', values: '0x1700'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="db",pod="db-1"}', values: '0x100 90000x1600'}
+    alert_rule_test:
+      - {eval_time: 20h, alertname: CNPGBaseBackupTooOld, exp_alerts: []}
+      - {eval_time: 26h, alertname: CNPGBaseBackupTooOld, exp_alerts: [{exp_labels: {severity: ticket, namespace: db, pod: db-1}}]}
+      - {eval_time: 1h, alertname: CNPGBaseBackupFailed, exp_alerts: []}
+      - {eval_time: 3h, alertname: CNPGBaseBackupFailed, exp_alerts: [{exp_labels: {severity: page, namespace: db, pod: db-1}}]}
 YAML
 run <<'CMD'
 metrics | grep -E '^(cnpg_pg_stat_archiver_(seconds_since_last_archival|last_archived_time|last_failed_time|archived_count|failed_count)|barman_cloud_cloudnative_pg_io_(last_available_backup_timestamp|last_failed_backup_timestamp|first_recoverability_point)|cnpg_pg_replication_in_recovery)[{ ]' | cut -c1-120
