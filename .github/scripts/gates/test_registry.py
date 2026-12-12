@@ -396,7 +396,8 @@ class RegistryGateCliTests(unittest.TestCase):
         # Pin the day to TODAY, so a run that crosses 00:00 UTC cannot make the
         # gate and the dates the tests built from TODAY disagree. A test's own
         # --today comes later in argv and wins.
-        argv = ["--root", str(self.root), "--scan", str(self.tmp), "--trivy", "no-such-trivy-binary", "--today", TODAY.isoformat()]
+        argv = ["--root", str(self.root), "--scan", str(self.tmp), "--trivy", "no-such-trivy-binary"]
+        argv += ["--today", TODAY.isoformat()]
         if namespaces:
             argv += ["--namespace-registry", str(self.ns_file)]
         if scanner:
