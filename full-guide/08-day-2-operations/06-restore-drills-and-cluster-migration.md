@@ -83,7 +83,7 @@ and give each layer its own backup interval and its own drill.
 | Layer | Covered by | RPO | RTO |
 |---|---|---|---|
 | Cluster objects and volumes | Velero, this chapter | The interval between Velero backups of this layer | Timed by this chapter's lab |
-| Database state | 08.07 <!-- link-later: 08.07 --> | The interval between database backups | Not timed in this chapter |
+| Database state | [08.07](07-database-recovery-with-cloudnativepg.md) | The interval between database backups | Not timed in this chapter |
 | Control plane and PKI | [19.06](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | The interval between etcd backups | Not timed in this chapter |
 | Declarative state in Git | [08.02](02-backup-and-dr.md), step 5 | The interval between pushes to the remote | Not timed in this chapter |
 
@@ -1407,7 +1407,8 @@ this lab runs no hook.
 snapshot restore and crash-consistent snapshots for a Postgres clone. The
 hook steps in step 3 of
 [08.02](02-backup-and-dr.md) show how to run a command before the snapshot.
-Database-native recovery is covered in 08.07 <!-- link-later: 08.07 -->.
+Database-native recovery is covered in
+[08.07](07-database-recovery-with-cloudnativepg.md).
 
 ### 6. Back up with snapshotMoveData
 
