@@ -192,7 +192,7 @@ promtool check rules render/kubernetes-alerts.yml render/etcd-alerts.yml platfor
 CMD
 echo '## step 3a: the mixin recording rules trip the duplicate-rules lint, and the exit code stays 0'
 run <<'CMD'
-promtool check rules render/kubernetes-rules.yml 2>&1 | head -6; echo "exit=${PIPESTATUS[0]}"
+lint=$(promtool check rules render/kubernetes-rules.yml 2>&1); rc=$?; echo "$lint" | head -6; echo "exit=$rc"
 promtool check rules --lint=none render/kubernetes-rules.yml | tail -2
 CMD
 cat >platform.test.yaml <<'YAML'
@@ -436,6 +436,12 @@ run <<'CMD'
 kubectl apply -f rbac.yaml
 CMD
 
+echo '## step 5a: the kube-state-metrics account reads Pods and is refused Secrets'
+run <<'CMD'
+kubectl auth can-i list pods --all-namespaces --as=system:serviceaccount:$MON:kube-state-metrics
+kubectl auth can-i list secrets --all-namespaces --as=system:serviceaccount:$MON:kube-state-metrics
+CMD
+
 # The receiver prints one line per alert it is sent, and answers GET /deadman
 # with ok or ALARM depending on how long ago the last Watchdog arrived.
 cat >receiver.py <<'PY'
@@ -502,7 +508,7 @@ route:
 inhibit_rules:
   - source_matchers: ['severity="critical"']
     target_matchers: ['severity="warning"']
-    equal: [alertname]
+    equal: [alertname, namespace, persistentvolumeclaim]
 receivers:
   - { name: page, webhook_configs: [{ url: "http://receiver:8080/page" }] }
   - { name: ticket, webhook_configs: [{ url: "http://receiver:8080/ticket" }] }
@@ -1015,7 +1021,7 @@ echo '## step 9b: find it: the top series by metric name, and the labels with th
 run <<'CMD'
 prom 'status/tsdb?limit=3' | jq -c '.data.seriesCountByMetricName'
 prom 'status/tsdb?limit=3' | jq -c '.data.labelValueCountByLabelName'
-q 'topk(3, count by (__name__) ({job="bookstore"}))' '.data.result[]|[.metric.__name__,.value[1]]|@tsv'
+q 'topk(2, count by (__name__) ({job="bookstore"}))' '.data.result[]|[.metric.__name__,.value[1]]|@tsv'
 CMD
 
 echo '## step 10: contain it with a relabel drop on the one metric, while the app is fixed'
@@ -1026,6 +1032,7 @@ run <<'CMD'
 kubectl -n $MON rollout restart statefulset/prometheus && kubectl -n $MON rollout status statefulset/prometheus --timeout=180s
 CMD
 wait_for 120 "q 'scrape_samples_post_metric_relabeling{job=\"bookstore\"}' '.data.result[0].value[1]|tonumber<100' | grep -q true"
+wait_for 60 "q 'prometheus_config_last_reload_successful' '.data.result[0].value[1]' | grep -qx 1"
 run <<'CMD'
 q 'prometheus_config_last_reload_successful' '.data.result[0].value[1]'
 q 'scrape_samples_scraped{job="bookstore"}' '.data.result[0].value[1]'

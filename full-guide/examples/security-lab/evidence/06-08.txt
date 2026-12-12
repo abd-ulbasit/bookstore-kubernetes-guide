@@ -1,7 +1,7 @@
 # Local recording for 06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md.
 # It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
 # with a local harness that mirrors the generic job of lab-on-runner.yml.
-# Commit: f95e0f8e06b3c2b544cbf0b81290d46db9583f0a (the worktree had uncommitted changes)
+# Commit: a4f8db61045e83cdd0aa0ba3bb46e4b81a3dd5c2 (the worktree had uncommitted changes)
 # No cluster was created for this run.
 # Every kind cluster on the lab host (this one and any the script makes)
 # keeps node images on an SSD and pulls docker.io, registry.k8s.io, quay.io
@@ -84,7 +84,7 @@ Checking platform.rules.yml
 
 
 ## step 3a: the mixin recording rules trip the duplicate-rules lint, and the exit code stays 0
-$ promtool check rules render/kubernetes-rules.yml 2>&1 | head -6; echo "exit=${PIPESTATUS[0]}"
+$ lint=$(promtool check rules render/kubernetes-rules.yml 2>&1); rc=$?; echo "$lint" | head -6; echo "exit=$rc"
 promtool check rules --lint=none render/kubernetes-rules.yml | tail -2
 Checking render/kubernetes-rules.yml
   FAILED:
@@ -124,7 +124,7 @@ Set kubectl context to "kind-p06-08-alerts"
 
 kubectl context: kind-p06-08-alerts
 
-the cluster was ready after 80 seconds
+the cluster was ready after 121 seconds
 
 $ kubectl get nodes
 kubectl -n kube-system get pods -l 'component in (kube-scheduler,kube-controller-manager,etcd)' -o json | jq -r '.items[] | .metadata.labels.component + ": " + (.spec.containers[0].command | map(select(test("bind-address|listen-metrics|no-fsync"))) | join(" "))'
@@ -136,8 +136,8 @@ kube-scheduler: --bind-address=0.0.0.0
 
 ## step 4a: namespaces, labelled before anything runs in them
 $ kubectl get namespaces -l 'pod-security.kubernetes.io/enforce in (restricted,privileged)' -L pod-security.kubernetes.io/enforce | grep p06-08
-p06-08-app     Active   1s    restricted
-p06-08-mon     Active   1s    restricted
+p06-08-app     Active   2s    restricted
+p06-08-mon     Active   2s    restricted
 p06-08-nodes   Active   1s    privileged
 
 ## step 4b: default-deny in both namespaces, then explicit allows
@@ -154,6 +154,12 @@ clusterrole.rbac.authorization.k8s.io/p06-08-prometheus created
 clusterrolebinding.rbac.authorization.k8s.io/p06-08-prometheus created
 clusterrole.rbac.authorization.k8s.io/p06-08-kube-state-metrics created
 clusterrolebinding.rbac.authorization.k8s.io/p06-08-kube-state-metrics created
+
+## step 5a: the kube-state-metrics account reads Pods and is refused Secrets
+$ kubectl auth can-i list pods --all-namespaces --as=system:serviceaccount:$MON:kube-state-metrics
+kubectl auth can-i list secrets --all-namespaces --as=system:serviceaccount:$MON:kube-state-metrics
+yes
+no
 
 $ kubectl apply -f stack.yaml
 deployment.apps/receiver created
@@ -215,10 +221,9 @@ command terminated with exit code 1
 ## step 7: the Watchdog reaches the receiver, and the alert path is Prometheus, Alertmanager, webhook
 $ rlog 'alert=Watchdog' | tail -3
 kubectl -n $MON exec deploy/receiver -- wget -qO- 'http://127.0.0.1:8080/deadman?max=60'
-t=  153s route=/watchdog firing severity=none alert=Watchdog
-t=  183s route=/watchdog firing severity=none alert=Watchdog
-t=  213s route=/watchdog firing severity=none alert=Watchdog
-ok: last Watchdog 17s ago, limit 60s
+t=  165s route=/watchdog firing severity=none alert=Watchdog
+t=  195s route=/watchdog firing severity=none alert=Watchdog
+ok: last Watchdog 12s ago, limit 60s
 
 ## step 7a: what fires on a quiet one-node cluster, with every "for" at 30 seconds
 $ show_alerts
@@ -228,19 +233,19 @@ Watchdog       none      firing
 ## step 8: the platform SLO series the mixin records for the API server
 $ q 'count by (__name__) ({__name__=~"(apiserver_request|code_resource|cluster_verb|cluster_quantile).*:.*"})' '.data.result[]|[.metric.__name__,.value[1]]|@tsv' | column -t
 q 'sum(apiserver_request:burnrate5m)' '.data.result[0].value[1]|tonumber|.*1000000|round/1000000'
-cluster_verb:apiserver_request_sli_bad_events:rate5m                                 1
-cluster_verb:apiserver_request_sli_events:rate5m                                     2
-apiserver_request:burnrate5m                                                         1
-apiserver_request:burnrate1h                                                         1
-apiserver_request:burnrate2h                                                         1
-apiserver_request:burnrate30m                                                        1
-apiserver_request:burnrate6h                                                         1
-apiserver_request:burnrate1d                                                         1
-apiserver_request:burnrate3d                                                         1
-cluster_quantile:scheduler_scheduling_attempt_duration_seconds:histogram_quantile    6
 cluster_quantile:scheduler_scheduling_algorithm_duration_seconds:histogram_quantile  3
-cluster_quantile:scheduler_pod_scheduling_sli_duration_seconds:histogram_quantile    6
-cluster_quantile:apiserver_request_sli_duration_seconds:histogram_quantile           20
+cluster_quantile:apiserver_request_sli_duration_seconds:histogram_quantile           14
+cluster_verb:apiserver_request_sli_bad_events:rate5m                                 2
+cluster_verb:apiserver_request_sli_events:rate5m                                     2
+apiserver_request:burnrate5m                                                         2
+apiserver_request:burnrate1h                                                         2
+apiserver_request:burnrate2h                                                         2
+apiserver_request:burnrate30m                                                        2
+apiserver_request:burnrate6h                                                         2
+apiserver_request:burnrate1d                                                         2
+apiserver_request:burnrate3d                                                         2
+cluster_quantile:scheduler_scheduling_attempt_duration_seconds:histogram_quantile    3
+cluster_quantile:scheduler_pod_scheduling_sli_duration_seconds:histogram_quantile    3
 0
 
 ## drill 1: stop the scheduler (deliberate): remove its static Pod manifest from the node
@@ -250,13 +255,13 @@ $ kubectl -n kube-system get pods -l component=kube-scheduler
 q 'up{job="kube-scheduler"}'
 show_alerts | grep -E 'KubeSchedulerDown'
 No resources found in kube-system namespace.
-KubeSchedulerDown    critical  firing
+KubeSchedulerDown  critical  firing
 
 $ docker exec "$NODE" mv /etc/kubernetes/kube-scheduler.yaml.off /etc/kubernetes/manifests/kube-scheduler.yaml
 
 $ rlog 'alert=KubeSchedulerDown'
-t=  380s route=/page firing severity=critical alert=KubeSchedulerDown
-t=  410s route=/page resolved severity=critical alert=KubeSchedulerDown
+t=  332s route=/page firing severity=critical alert=KubeSchedulerDown
+t=  342s route=/page resolved severity=critical alert=KubeSchedulerDown
 
 ## drill 2: a crash-looping Pod (deliberate: the container exits 1)
 $ kubectl apply -f crasher.yaml
@@ -264,9 +269,9 @@ deployment.apps/crasher created
 
 $ kubectl -n $APP get pods -l app=crasher
 rlog 'alert=KubePodCrashLooping'
-NAME                       READY   STATUS             RESTARTS        AGE
-crasher-7c75f58566-tq7ww   0/1     CrashLoopBackOff   5 (2m16s ago)   5m37s
-t=  746s route=/ticket firing severity=warning alert=KubePodCrashLooping
+NAME                       READY   STATUS   RESTARTS       AGE
+crasher-7c75f58566-nmvqm   0/1     Error    5 (2m8s ago)   3m55s
+t=  579s route=/ticket firing severity=warning alert=KubePodCrashLooping
 
 $ kubectl delete -f crasher.yaml
 deployment.apps "crasher" deleted from p06-08-app namespace
@@ -286,39 +291,39 @@ $ q 'kubelet_volume_stats_available_bytes{persistentvolumeclaim="data"} / kubele
 
 fill it (deliberate): write until the volume is full
 $ kubectl -n $APP exec volume -- sh -c 'dd if=/dev/zero of=/data/fill bs=4k 2>&1 | tail -1; df -k /data | tail -1'
-16777216 bytes (16.0MB) copied, 0.018783 seconds, 851.8MB/s
+16777216 bytes (16.0MB) copied, 0.016939 seconds, 944.6MB/s
 tmpfs                    16384     16384         0 100% /data
 
 $ show_alerts | grep KubePersistentVolumeFillingUp
 rlog 'alert=KubePersistentVolumeFillingUp'
 KubePersistentVolumeFillingUp  critical  firing
 KubePersistentVolumeFillingUp  warning   firing
-t=  916s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
+t=  703s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
 
 $ kubectl -n $APP exec volume -- rm /data/fill
 
 $ rlog 'alert=KubePersistentVolumeFillingUp'
-t=  916s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
-t=  946s route=/page resolved severity=critical alert=KubePersistentVolumeFillingUp
+t=  703s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
+t=  743s route=/page resolved severity=critical alert=KubePersistentVolumeFillingUp
 
 ## drill 2, resolved: the alert cleared after its 5 minute window
 $ rlog 'alert=KubePodCrashLooping'
-t=  746s route=/ticket firing severity=warning alert=KubePodCrashLooping
-t= 1056s route=/ticket resolved severity=warning alert=KubePodCrashLooping
+t=  579s route=/ticket firing severity=warning alert=KubePodCrashLooping
+t=  849s route=/ticket resolved severity=warning alert=KubePodCrashLooping
 
 ## drill 4: the dead man switch. Stop Alertmanager (deliberate): the receiver notices the silence
 $ kubectl -n $MON exec deploy/receiver -- wget -qO- 'http://127.0.0.1:8080/deadman?max=45'
 kubectl -n $MON scale deploy/alertmanager --replicas=0
-ok: last Watchdog 6s ago, limit 45s
+ok: last Watchdog 26s ago, limit 45s
 deployment.apps/alertmanager scaled
 
 $ kubectl -n $MON exec deploy/receiver -- wget -qO- 'http://127.0.0.1:8080/deadman?max=45'
 kubectl -n $MON scale deploy/alertmanager --replicas=1
-ALARM: last Watchdog 45s ago, limit 45s
+ALARM: last Watchdog 46s ago, limit 45s
 deployment.apps/alertmanager scaled
 
 $ kubectl -n $MON exec deploy/receiver -- wget -qO- 'http://127.0.0.1:8080/deadman?max=45'
-ok: last Watchdog 0s ago, limit 45s
+ok: last Watchdog 3s ago, limit 45s
 
 ## part B, step 9: the series budget before a bad release
 $ q 'count({job="bookstore"})' '.data.result[0].value[1]'
@@ -326,13 +331,12 @@ q 'scrape_samples_scraped{job="bookstore"}' '.data.result[0].value[1]'
 echo "head series: $HEAD0"
 16
 11
-head series: 52491
+head series: 52209
 
 ## step 9a: a release adds a user_id label to the request counter (500 users)
 $ kubectl -n $APP set env deploy/catalog USERS=500
 kubectl -n $APP rollout status deploy/catalog --timeout=120s
 deployment.apps/catalog env updated
-Waiting for deployment "catalog" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 deployment "catalog" successfully rolled out
@@ -342,24 +346,22 @@ echo "head series: $(q 'prometheus_tsdb_head_series' '.data.result[0].value[1]')
 q 'process_resident_memory_bytes{job="prometheus"} / 1024 / 1024' '.data.result[0].value[1]|tonumber|round'
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
 4003
-head series: 56875, was 52491
-270
-p06-08-alerts-control-plane 1.331GiB / 7.134GiB
+head series: 56518, was 52209
+279
+p06-08-alerts-control-plane 1.122GiB / 7.134GiB
 
 ## step 9b: find it: the top series by metric name, and the labels with the most values
 $ prom 'status/tsdb?limit=3' | jq -c '.data.seriesCountByMetricName'
 prom 'status/tsdb?limit=3' | jq -c '.data.labelValueCountByLabelName'
-q 'topk(3, count by (__name__) ({job="bookstore"}))' '.data.result[]|[.metric.__name__,.value[1]]|@tsv'
-[{"name":"etcd_request_duration_seconds_bucket","value":5016},{"name":"apiserver_request_duration_seconds_bucket","value":4344},{"name":"bookstore_http_requests_total","value":4008}]
-[{"name":"__name__","value":1776},{"name":"user_id","value":500},{"name":"name","value":471}]
+q 'topk(2, count by (__name__) ({job="bookstore"}))' '.data.result[]|[.metric.__name__,.value[1]]|@tsv'
+[{"name":"etcd_request_duration_seconds_bucket","value":5016},{"name":"apiserver_request_duration_seconds_bucket","value":4368},{"name":"bookstore_http_requests_total","value":4008}]
+[{"name":"__name__","value":1782},{"name":"user_id","value":500},{"name":"name","value":470}]
 bookstore_http_requests_total   4000
 bookstore_orders_total  3
-scrape_samples_scraped  1
 
 ## step 10: contain it with a relabel drop on the one metric, while the app is fixed
 $ kubectl -n $MON rollout restart statefulset/prometheus && kubectl -n $MON rollout status statefulset/prometheus --timeout=180s
 statefulset.apps/prometheus restarted
-Waiting for statefulset spec update to be observed...
 Waiting for partitioned roll out to finish: 0 out of 1 new pods have been updated...
 Waiting for 1 pods to be ready...
 Waiting for 1 pods to be ready...
@@ -370,7 +372,7 @@ $ q 'prometheus_config_last_reload_successful' '.data.result[0].value[1]'
 q 'scrape_samples_scraped{job="bookstore"}' '.data.result[0].value[1]'
 q 'scrape_samples_post_metric_relabeling{job="bookstore"}' '.data.result[0].value[1]'
 q 'count({job="bookstore"})' '.data.result[0].value[1]'
-null
+1
 4003
 3
 8
@@ -398,7 +400,7 @@ true
 
 ## step 11a: the platform rule opens a ticket for the failed scrapes (increase() needs two failed scrapes to see a change)
 $ rlog 'alert=ScrapeSampleLimitHit'
-t= 1268s route=/ticket firing severity=warning alert=ScrapeSampleLimitHit
+t= 1040s route=/ticket firing severity=warning alert=ScrapeSampleLimitHit
 
 ## step 11b: only the bookstore job fails; every other target is still up
 $ q 'up == 0' '.data.result[]|.metric.job'
@@ -408,7 +410,6 @@ bookstore
 $ kubectl -n $APP set env deploy/catalog USERS-
 kubectl -n $APP rollout status deploy/catalog --timeout=120s
 deployment.apps/catalog env updated
-Waiting for deployment spec update to be observed...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 deployment "catalog" successfully rolled out
@@ -434,14 +435,14 @@ rlog 'alert=BlackboxProbeFailed'
 0
 0
 1
-t= 1343s route=/page firing severity=critical alert=BlackboxProbeFailed
+t= 1100s route=/page firing severity=critical alert=BlackboxProbeFailed
 
 $ kubectl apply -f netpol.yaml 2>&1 | grep -E 'allow-blackbox |created'
 networkpolicy.networking.k8s.io/allow-blackbox created
 
 $ rlog 'alert=BlackboxProbeFailed'
-t= 1343s route=/page firing severity=critical alert=BlackboxProbeFailed
-t= 1363s route=/page resolved severity=critical alert=BlackboxProbeFailed
+t= 1100s route=/page firing severity=critical alert=BlackboxProbeFailed
+t= 1110s route=/page resolved severity=critical alert=BlackboxProbeFailed
 
 ## step 12b: the DNS probe, and what CoreDNS and the node report about the network
 $ q 'probe_success{job="blackbox-dns"}' '.data.result[0].value[1]'
@@ -452,14 +453,14 @@ q 'histogram_quantile(0.99, sum by (le) (rate(coredns_dns_request_duration_secon
 q 'node_nf_conntrack_entries' '.data.result[0].value[1]'
 q 'node_nf_conntrack_entries / node_nf_conntrack_entries_limit' '.data.result[0].value[1]|tonumber|.*10000|round/10000'
 1
-0.3232
-NOERROR 108
-NXDOMAIN    338
+0.0038
+NOERROR 94
+NXDOMAIN    169
 SERVFAIL    0
-0.74
-0.4445
-1053
-0.008
+0.44
+0.0009
+717
+0.0055
 
 ## step 13: the footprint, measured
 $ q 'sum by (namespace) (container_memory_working_set_bytes{job="cadvisor",namespace=~"p06-08-.*",container!=""}) / 1024 / 1024' '.data.result[]|[.metric.namespace,(.value[1]|tonumber|round)]|@tsv' | column -t
@@ -467,18 +468,18 @@ q 'process_resident_memory_bytes{job="prometheus"} / 1024 / 1024' '.data.result[
 q 'prometheus_tsdb_head_series' '.data.result[0].value[1]'
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
 cat /proc/pressure/memory
-p06-08-mon    330
-p06-08-app    23
-p06-08-nodes  17
-276
-51872
-p06-08-alerts-control-plane 1.165GiB / 7.134GiB
-some avg10=0.00 avg60=0.03 avg300=0.23 total=1377980717
-full avg10=0.00 avg60=0.01 avg300=0.14 total=939312988
+p06-08-mon    246
+p06-08-app    24
+p06-08-nodes  10
+252
+52689
+p06-08-alerts-control-plane 1.079GiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1402973278
+full avg10=0.00 avg60=0.00 avg300=0.00 total=960909421
 
 ## step 14: teardown
 $ kind delete cluster --name "$CLUSTER" 2>&1 | tail -1
 Deleted nodes: ["p06-08-alerts-control-plane"]
 
-the lab took 1518 seconds after the cluster was requested; failed checks: 0
+the lab took 1337 seconds after the cluster was requested; failed checks: 0
 ## done
