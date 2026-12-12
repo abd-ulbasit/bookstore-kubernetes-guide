@@ -116,7 +116,9 @@ Two more files belong in the kit although kubeadm does not ask for them. The
 first is the encryption configuration with its key. The snapshot holds
 ciphertext, and without that key the Secrets in it cannot be read (step 13
 shows the failure). The second is `admin.conf`, so you can talk to the rebuilt
-cluster at once. Step 9 lists the whole kit.
+cluster at once. Step 9 lists the whole kit. The age private key and the
+bucket credential are restore-time secrets too, but they are not part of the
+kit: they are held apart from it (see "On the kit row").
 
 The kit is also the most sensitive material in this chapter. Whoever holds
 the CA keys can mint certificates the cluster will accept. So the kit is kept
@@ -168,7 +170,7 @@ re-deriving it. The drill that fills etcd and recovers it is in 19.05
 |---|---|---|
 | The snapshot file holds every Secret | Encrypt each snapshot with age before it leaves the node, and keep Secrets encrypted at rest in etcd | [05.04][ch0504]; [age][age] |
 | The kit holds the CA private keys | Keep the kit offline, apart from the backup bucket and the age private key | [kubeadm certificates][k8s-certs] |
-| A backup credential on the node can overwrite or delete backups | Give the node a key that can only add objects, and use object lock or versioning where the store has them. The lab does not run this (see "Cited, not run") | [08.02, backup security][ch0802-sec] |
+| A backup credential on the node can overwrite or delete backups | Give the node a key that can only add objects, and use object lock or versioning where the store has them. Pruning then belongs to the store's own expiry or to a separate credential, not to the node's script. The lab does not run this (see "Cited, not run") | [08.02, backup security][ch0802-sec] |
 | A backup Pod needs hostPath and root to reach the client certificates | Run the backup from a systemd timer on the node, so no Pod needs hostPath, root or a namespace exception | [Pod Security Standards][pss]; [systemd.timer][systemd-timer] |
 | A restore sends the revision backwards, and watchers act on old numbers | Restore with `--bump-revision N` and `--mark-compacted`, so watches end and informer caches are invalidated | [etcd recovery][etcd-recovery] |
 | A restore without the key leaves the Secrets unreadable | Keep the key that encrypts Secrets outside the snapshot and the bucket, and test the restore with it. The lab shows the failure in step 13 | [05.04][ch0504] |
@@ -184,14 +186,19 @@ after downtime still runs ([systemd.timer][systemd-timer]).
 out, because a restore without it can still bring the API server up. Put
 `--bump-revision` and `--mark-compacted` in the restore command itself, so
 nobody has to remember them during an incident. The lab restores with both
-flags every time and does not run a restore without them (see "Cited, not
-run").
+flags in every restore into a running cluster and never runs one into a
+cluster without them (see "Cited, not run"). The one restore that skips them
+is the scratch restore in step 10c, which only proves that the file restores
+and is never started.
 
 **On the kit row.** Encrypting the snapshot and keeping the kit offline are
 separate acts. A reader who encrypts the snapshot but leaves the CA key in the
 same bucket has protected the wrong thing. The age private key and the kit
 need separate homes, so that one compromised location does not give an
-attacker both the snapshot and the means to sign identities.
+attacker both the snapshot and the means to sign identities. The age private
+key and the bucket credential are restore-time secrets held apart from the
+kit, not files in it. The lab puts them in one directory beside the kit
+(step 9) as a shortcut, because everything runs on one machine.
 
 **On the Secrets row.** The snapshot holds every Secret, so the snapshot is as
 sensitive as the most sensitive Secret in the cluster. Its encryption, its
@@ -266,9 +273,10 @@ wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" >/dev/null 2>&1 && re
 - **Tier:** A. Three one-node kind clusters, made and deleted by the script,
   one at a time: `p19-06-etcd` (the source), `p19-06-etcd` again (the rebuild)
   and `p19-06-other` (a rebuild under another node name, on purpose). The
-  script refuses to start if `p19-06-etcd` or the object store container
-  already exists. Run it only against a machine where you own the Docker
-  engine, and never point it at a cluster you care about.
+  script refuses to start if `p19-06-etcd`, `p19-06-other`, the object store
+  container or the placeholder container already exists, and it refuses before
+  it creates or deletes anything. Run it only against a machine where you
+  own the Docker engine, and never point it at a cluster you care about.
 - **Versions:**
   - kind v0.33.0, kubectl v1.37.2
   - Kubernetes v1.37.0, with the node image `kindest/node:v1.37.0` at digest
@@ -320,9 +328,9 @@ rules, because the `web` Pod only sleeps and nothing talks to it.
 
 **Where it was recorded.** The committed transcript is a runner recording:
 the run was on a GitHub Actions runner, not on the lab host. The lab host was
-full, so the harness's overflow rule sent 6 of the 7 runs to a runner. The
+full, so the harness's overflow rule sent 7 of the 8 runs to a runner. The
 runner was Ubuntu 26.04.1 with kernel 7.0.0-1020-azure, 4 vCPU and about
-16 GiB of memory. The run is [GitHub Actions run 48899392812][run]. Run 4
+16 GiB of memory. The run is [GitHub Actions run 48907456266][run]. Run 4
 ran on the lab host (4 cores, 7 GiB) and took 20 minutes in total. Its node
 used 940 MiB with the source cluster and 670 MiB after the rebuild, and its
 rebuild took 189 s. Those figures come from that earlier run of the same
@@ -332,10 +340,10 @@ here:
 
 <!-- gate: output -->
 ```text
-# Runner recording for 19-running-kubernetes-yourself/06-etcd-and-control-plane-state.md.
+# Runner recording for 19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48899392812 (attempt 1)
-# Commit: c2f66780c1f4e15965358053a08c3efeb37365a6
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48907456266 (attempt 1)
+# Commit: a7305a13a6e12cb9cc74b36156a4c288d7e70124
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -348,20 +356,20 @@ here:
 # blocks). Nothing else is edited.
 ```
 
-Two things in that header need a word. It says "a kind cluster of 0 nodes"
-and leaves the Kubernetes version blank, because the harness wrote that line
-for a script that makes its own clusters (the generic runner job's `cluster`
-input was `none`). The script made the three one-node clusters above. The
-header also names the chapter by an earlier file name,
-`06-etcd-and-control-plane-state.md`. The chapter file has a different name,
-and the transcript was not rerun for that.
+One thing in that header needs a word. It says "a kind cluster of 0 nodes"
+and leaves the Kubernetes version and the node runtime blank, because the
+harness wrote that line for a script that makes its own clusters (the generic
+runner job's `cluster` input was `none`). The script made the three one-node
+clusters above, and the Lab header gives their versions.
 
 #### What did not work the first time
 
-The lab took seven runs of the harness, and all seven were used. Runs 1 and 4
-to 7 completed. Run 2 hit the 60-minute job limit. Run 3 passed and led to
-the last fixes. Run 7 is the recording. These problems came up on the way, and
-each one changed the script.
+The lab took eight runs of the harness, and all eight were used. Runs 1, 3,
+4, 6, 7 and 8 ran to the end. Run 2 hit the 60-minute job limit. Run 5 stopped
+at step 10 (item 5 below). Run 3 passed and led to the last fixes. Run 7 was
+the first recording. A review then changed the script, and run 8 is the
+recording. These problems came up on the way, and each one changed the
+script.
 
 1. `etcdctl get --count-only` needs `-w fields` to print a count, and the
    script's first form failed without it.
@@ -377,6 +385,15 @@ each one changed the script.
    `RCLONE_RETRIES=2`, `RCLONE_LOW_LEVEL_RETRIES=2`, `RCLONE_CONTIMEOUT=5s`
    and `RCLONE_TIMEOUT=30s`, so a store that does not answer fails in
    seconds.
+5. Run 5 failed on the credentials file. rclone refused it with `invalid env
+   file ... variable 'run <<'CMD'' contains whitespaces`, and the script
+   stopped with "the object store did not start". The heredoc that writes the
+   file was fixed.
+6. The first way out of the wrong-node-name case (step 14b) deleted the old
+   Node and cleared the control-plane taint. In run 4 that left the cluster
+   with no Node at all (`No resources found`) and the Pod with no node. The
+   kubelet had to be restarted so that it registers the node again. Step 14b
+   now restarts it.
 
 ### 1. Pinned tools
 
@@ -511,7 +528,7 @@ registry.k8s.io/etcd:3.7.0-0
 $ ectl endpoint status -w json | jq -r '"etcd server " + .[0].Status.version'
 etcd server 3.7.0
 $ ectl endpoint health
-https://<ip>:2379 is healthy: successfully committed proposal: took = 6.881532ms
+https://<ip>:2379 is healthy: successfully committed proposal: took = 12.703745ms
 ```
 
 The node is named after the cluster with `-control-plane` added. The etcd
@@ -655,12 +672,12 @@ ectl get /registry --prefix --keys-only | grep -c "$NODE"
 <!-- gate: output -->
 ```text
 $ ectl get /registry --prefix --keys-only | grep -v '^$' | wc -l
-376
+374
 $ ectl get /registry --prefix --keys-only | grep -v '^$' | sed 's#^/registry/##' | awk -F/ '{k=($1 ~ /\./)?$1"/"$2:$1; n[k]++} END {for (k in n) print n[k], k}' | sort -rn | head -n 12
 77 clusterroles
 64 clusterrolebindings
-52 events
 51 serviceaccounts
+50 events
 22 apiregistration.k8s.io/apiservices
 15 configmaps
 12 roles
@@ -676,11 +693,11 @@ $ ectl get /registry --prefix --keys-only | grep -c "p19-06-etcd-control-plane"
 16
 ```
 
-The keyspace holds 376 keys. The key is `/registry/<resource>/...`, and for a
+The keyspace holds 374 keys. The key is `/registry/<resource>/...`, and for a
 group other than the core group the group comes first, as in
 `apiregistration.k8s.io/apiservices` above. Most of the keys are cluster
 objects that nobody created by hand: 77 ClusterRoles, 64 ClusterRoleBindings,
-52 events and 51 ServiceAccounts. The workload's own part is small. Its
+51 ServiceAccounts and 50 events. The workload's own part is small. Its
 ConfigMaps are the two keys under `p19-06-app`.
 
 The last count matters for the rebuild. Sixteen keys carry the node name
@@ -713,30 +730,30 @@ kubectl get cm settings -n p19-06-app -o jsonpath='resourceVersion={.metadata.re
 ```text
 $ KEY=/registry/configmaps/p19-06-app/settings
 $ ectl get $KEY -w json | jq -c '{header_revision: .header.revision, create_revision: .kvs[0].create_revision, mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"header_revision":528,"create_revision":474,"mod_revision":474,"version":1}
+{"header_revision":531,"create_revision":483,"mod_revision":483,"version":1}
 $ kubectl get cm settings -n p19-06-app -o jsonpath='resourceVersion={.metadata.resourceVersion}{"\n"}'
-resourceVersion=474
+resourceVersion=483
 $ kubectl patch cm settings -n p19-06-app --type merge -p '{"data":{"tier":"silver"}}'
 configmap/settings patched
 $ ectl get $KEY -w json | jq -c '{header_revision: .header.revision, create_revision: .kvs[0].create_revision, mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"header_revision":529,"create_revision":474,"mod_revision":529,"version":2}
+{"header_revision":532,"create_revision":483,"mod_revision":532,"version":2}
 $ kubectl get cm settings -n p19-06-app -o jsonpath='resourceVersion={.metadata.resourceVersion}{"\n"}'
-resourceVersion=529
+resourceVersion=532
 ```
 
 Before the patch, `create_revision`, `mod_revision` and the
-`resourceVersion` all read 474. The `version` is 1, because the key has
-been written once. The patch moves the cluster's revision from 528 to 529
-and sets `mod_revision` and `resourceVersion` to 529. `create_revision` does
+`resourceVersion` all read 483. The `version` is 1, because the key has
+been written once. The patch moves the cluster's revision from 531 to 532
+and sets `mod_revision` and `resourceVersion` to 532. `create_revision` does
 not move, and `version` goes to 2. The `version` counts writes to this one
 key, not revisions of the whole store.
 
 ### 4b. Deliberate failure: read a revision after compaction removed it
 
 This step breaks on purpose. Before it, the script patched the ConfigMap once
-more (`tier: gold`, not printed), which moved the cluster to revision 530.
-The lab reads revision 529 while it still exists, then compacts the store at
-revision 530, then reads 529 again. The second read is the failure the lab is
+more (`tier: gold`, not printed), which moved the cluster to revision 533.
+The lab reads revision 532 while it still exists, then compacts the store at
+revision 533, then reads 532 again. The second read is the failure the lab is
 for.
 
 ```bash
@@ -748,18 +765,18 @@ ectl get /registry/configmaps/p19-06-app/settings -w json | jq -c '{mod_revision
 
 <!-- gate: output -->
 ```text
-$ ectl get /registry/configmaps/p19-06-app/settings --rev=529 -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"mod_revision":529,"version":2}
-$ ectl compact 530
-compacted revision 530
-$ ectl get /registry/configmaps/p19-06-app/settings --rev=529 2>&1 | grep '^Error'
+$ ectl get /registry/configmaps/p19-06-app/settings --rev=532 -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
+{"mod_revision":532,"version":2}
+$ ectl compact 533
+compacted revision 533
+$ ectl get /registry/configmaps/p19-06-app/settings --rev=532 2>&1 | grep '^Error'
 Error: etcdserver: mvcc: required revision has been compacted
 $ ectl get /registry/configmaps/p19-06-app/settings -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-{"mod_revision":530,"version":3}
+{"mod_revision":533,"version":3}
 ```
 
 Once a revision is compacted, etcd no longer serves reads at that revision.
-The current value still reads normally. Its `mod_revision` is now 530 and its
+The current value still reads normally. Its `mod_revision` is now 533 and its
 `version` is 3, because of the unprinted `gold` patch. The error text is the
 one etcd documents for this case ([etcd maintenance guide][etcd-maint]).
 
@@ -888,13 +905,13 @@ serviceaccounts: etcd keys 51, apiserver_resource_objects 51
 $ kubectl get --raw /metrics | grep -c '^apiserver_storage_objects'
 0
 $ kubectl get --raw /metrics | grep '^apiserver_storage_size_bytes' | sed 's/storage_cluster_id="[^"]*"/storage_cluster_id="<id>"/'
-apiserver_storage_size_bytes{storage_cluster_id="<id>"} 1.445888e+06
+apiserver_storage_size_bytes{storage_cluster_id="<id>"} 1.47456e+06
 $ kubectl get --raw /metrics | grep '^apiserver_resource_size_estimate_bytes' | sort -t' ' -k2 -g -r | head -n 3
-apiserver_resource_size_estimate_bytes{group="rbac.authorization.k8s.io",resource="clusterroles"} 64834
 apiserver_resource_size_estimate_bytes{group="",resource="pods"} 57200
 apiserver_resource_size_estimate_bytes{group="rbac.authorization.k8s.io",resource="clusterrolebindings"} 40576
+apiserver_resource_size_estimate_bytes{group="",resource="configmaps"} 23625
 $ ectl endpoint status -w json | jq -c '.[0].Status | {version, dbSize, dbSizeInUse, revision: .header.revision}'
-{"version":"3.7.0","dbSize":1445888,"dbSizeInUse":716800,"revision":666}
+{"version":"3.7.0","dbSize":1474560,"dbSizeInUse":757760,"revision":675}
 ```
 
 The three types agree: 15 ConfigMaps, 3 Secrets and 51 ServiceAccounts, in
@@ -909,14 +926,14 @@ not published, so the grep count is 0. A dashboard or an alert that still
 reads it shows nothing, with no error.
 
 The size metrics are `apiserver_storage_size_bytes` (STABLE) and
-`apiserver_resource_size_estimate_bytes` (ALPHA). The first reads 1.445888e+06,
-the same figure as the etcd `dbSize` of 1445888 bytes. It is the size of the
+`apiserver_resource_size_estimate_bytes` (ALPHA). The first reads 1.47456e+06,
+the same figure as the etcd `dbSize` of 1474560 bytes. It is the size of the
 database file on disk. The second estimates the size of what each resource
-stores, and the three largest in this cluster are ClusterRoles at 64834
-bytes, Pods at 57200 bytes and ClusterRoleBindings at 40576 bytes.
+stores, and the three largest in this cluster are Pods at 57200 bytes,
+ClusterRoleBindings at 40576 bytes and ConfigMaps at 23625 bytes.
 
-etcd reports two sizes. `dbSize` is the file, 1445888 bytes. `dbSizeInUse`
-is 716800 bytes. The file is larger than the data in use, so the difference
+etcd reports two sizes. `dbSize` is the file, 1474560 bytes. `dbSizeInUse`
+is 757760 bytes. The file is larger than the data in use, so the difference
 is space that the file holds but the data does not use. Defragmentation
 returns it, and [11.08][ch1108] runs that.
 
@@ -954,14 +971,14 @@ docker exec "$NODE" etcdutl snapshot status /var/backups/etcd/snap-1.db -w table
 ┌──────────┬──────────┬────────────┬────────────┬─────────┐
 │   HASH   │ REVISION │ TOTAL KEYS │ TOTAL SIZE │ VERSION │
 ├──────────┼──────────┼────────────┼────────────┼─────────┤
-│ d07349d0 │      666 │        377 │     1.4 MB │   3.7.0 │
+│ a7a59250 │      675 │        375 │     1.5 MB │   3.7.0 │
 └──────────┴──────────┴────────────┴────────────┴─────────┘
 ```
 
-In this run the snapshot is at revision 666, holds 377 keys and has the hash
-d07349d0. Your numbers will differ. The shape does not: one hash, one
+In this run the snapshot is at revision 675, holds 375 keys and has the hash
+a7a59250. Your numbers will differ. The shape does not: one hash, one
 revision, one key count, and the etcd version that wrote the file. The
-revision is the same 666 that step 6 read from the live member.
+revision is the same 675 that step 6 read from the live member.
 
 ### 8. Change state, then restore
 
@@ -1004,12 +1021,12 @@ kubectl get cm,deploy -n p19-06-app
 <!-- gate: output -->
 ```text
 NAME                         DATA   AGE
-configmap/after-snapshot     1      0s
-configmap/kube-root-ca.crt   1      98s
-configmap/settings           1      98s
+configmap/after-snapshot     1      1s
+configmap/kube-root-ca.crt   1      101s
+configmap/settings           1      101s
 
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/web   3/3     3            3           98s
+deployment.apps/web   3/3     3            3           101s
 ```
 
 Count the Pod sandboxes the runtime holds for the app namespace, and read the
@@ -1148,11 +1165,11 @@ kubectl get cm,deploy -n p19-06-app
 <!-- gate: output -->
 ```text
 NAME                         DATA   AGE
-configmap/kube-root-ca.crt   1      2m14s
-configmap/settings           1      2m14s
+configmap/kube-root-ca.crt   1      2m17s
+configmap/settings           1      2m17s
 
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/web   1/1     1            1           2m14s
+deployment.apps/web   1/1     1            1           2m17s
 ```
 
 ```bash
@@ -1235,7 +1252,7 @@ kubectl -n p19-06-app get pods
 <!-- gate: output -->
 ```text
 NAME                   READY   STATUS    RESTARTS   AGE
-web-86d7c49465-r747q   1/1     Running   0          2m45s
+web-86d7c49465-ksgxf   1/1     Running   0          2m43s
 ```
 
 ### 8c. Tell kubeadm where the data now lives
@@ -1305,12 +1322,17 @@ Back that up with Velero, which [08.02][ch0802] covers.
 The snapshot is not enough to rebuild a cluster. A rebuild also needs the
 trust material that the snapshot does not hold, the encryption key, and the
 settings that describe the cluster. This step gathers those into one
-directory on the host, `$KIT`. Two files are already there when the step
-starts, because the script made them first. `age.key` is a key pair made with
-`age-keygen`, and the private half stays in the kit and never goes to the
-node. `backup.env` holds the age public key, the bucket name, the retention
-(3), and a random access key and secret for the object store that step 10
-starts. Both are made for the lab, and none of it is a real credential.
+directory on the host, `$KIT`. That single directory is a lab shortcut. The
+kit proper is the CA and service account files, the encryption configuration,
+`admin.conf` and the kubeadm settings. `age.key` and `backup.env` are
+restore-time secrets that you hold apart from the kit, and the lab only puts
+them in the same directory because everything runs on one machine. Both are
+already there when the step starts, because the script made them first.
+`age.key` is a key pair made with `age-keygen`, and the private half stays
+on the host and never goes to the node. `backup.env` holds the age public
+key, the bucket name, the retention (3), and a random access key and secret
+for the object store that step 10 starts. Both are made for the lab, and none
+of it is a real credential.
 
 Copy the certificate authorities and the service account pair from the
 control-plane node. Copy the admin kubeconfig, the encryption config, the
@@ -1350,7 +1372,8 @@ chmod -R go-rwx "$KIT"
 ```
 
 The listing holds the two files the script made, `age.key` and `backup.env`,
-beside the copies. Everything is mode 600.
+beside the copies. Everything is mode 600. On a real host `age.key` and
+`backup.env` would not be in this listing.
 
 Not every file is equally hard to replace. The table says what happens if you
 lose one. "No" means no copy of it can be made from the others, so losing it
@@ -1365,7 +1388,7 @@ loses either the cluster's identity, its Secrets or its backups.
 | `enc/encryption-config.yaml` | No. It holds the key that encrypts Secrets in the snapshot, and a new key cannot read old ciphertext (step 13). | Whoever restores Secrets. Never the backup bucket. |
 | `age.key` | No. It is the key that opens the encrypted snapshots. Lose it and the backups cannot be read. | The person who restores. Not the cluster, and not the bucket. |
 | `backup.env` | Yes. Issue a new key in the store and revoke the old one. | The operator of the backup job. Mode 600 only. |
-| `admin.conf` | Yes. kubeadm writes a new one. The kit's copy still works after a rebuild, because the CA is the same (step 11). It is a cluster-admin credential. | Cluster admins, on an encrypted disk. |
+| `admin.conf` | Yes. kubeadm writes a new one. The kit's copy still works after a rebuild, because the CA is the same (step 11). It also embeds the API server address: it worked here because the node name did not change, and on a real host you edit `server:` if the address or DNS name changed. It is a cluster-admin credential. | Cluster admins, on an encrypted disk. |
 | `kubeadm-ClusterConfiguration.yaml` | It can be written again, but a copy is what tells you how the cluster was built. It holds settings, not keys. | Anyone on the platform team. |
 | `kind-config.yaml` | Yes. The script writes it. It drives the lab's rebuild. | Anyone who builds the lab cluster. |
 
@@ -1567,9 +1590,17 @@ prunes the store. Each step is one line of it:
    backups it cannot read back ([age README][age]).
 4. `rclone copyto` uploads the encrypted object to the bucket.
 5. The plain snapshot and the encrypted copy on the node are deleted, so no
-   copy of the data stays there.
+   copy of the data stays there. The `trap` line deletes both on any exit, so
+   a failed `age` or `rclone` call does not leave one behind. The plain
+   snapshot from step 7 is a separate file and stays on the node.
 6. The script keeps the newest `$KEEP` objects (3) in the bucket and deletes
-   older ones.
+   older ones. A failing `rclone lsf` is not fatal here, because the pipe has
+   no `pipefail` in `sh`: the upload has already succeeded, and the store
+   keeps more than `$KEEP` objects until a later run prunes them.
+
+The lab's script prunes with the same key that uploads. That is a lab
+shortcut. With an add-only key, as the threat table recommends, pruning moves
+to the store's own expiry or to a separate credential.
 
 ```bash
 #!/bin/sh
@@ -1577,6 +1608,7 @@ prunes the store. Each step is one line of it:
 set -eu
 NAME=etcd-$(date -u +%Y%m%dT%H%M%SZ).db
 SNAP=/var/backups/etcd/$NAME
+trap 'rm -f "$SNAP" "$SNAP.age"' EXIT
 etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt \
   --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save "$SNAP" >/dev/null
 etcdutl snapshot status "$SNAP" >/dev/null
@@ -1710,11 +1742,11 @@ s3 cat "garage:etcd-backups/etcd/$LATEST" | "$BIN/age" -d -i "$KIT/age.key" > re
 ┌──────────┬────────────┬────────────┬────────────┬─────────┐
 │   HASH   │  REVISION  │ TOTAL KEYS │ TOTAL SIZE │ VERSION │
 ├──────────┼────────────┼────────────┼────────────┼─────────┤
-│ f76331d6 │ 1000000842 │        401 │     1.4 MB │   3.7.0 │
+│ 75403dd3 │ 1000000835 │        399 │     1.5 MB │   3.7.0 │
 └──────────┴────────────┴────────────┴────────────┴─────────┘
 ```
 
-The revision is 1000000842, above a billion. The source cluster was restored
+The revision is 1000000835, above a billion. The source cluster was restored
 in step 8 with `--bump-revision 1000000000`, and the timer's snapshots came
 after that. The number is a fact of this lab's history, not a target.
 
@@ -1775,15 +1807,15 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-p19-06-etcd-control-plane 528.1MiB / 15.61GiB
-p19-06-garage 15.65MiB / 256MiB
+p19-06-etcd-control-plane 539.7MiB / 15.61GiB
+p19-06-garage 16.52MiB / 256MiB
 # ...
-some avg10=0.00 avg60=0.00 avg300=0.00 total=142
-full avg10=0.00 avg60=0.00 avg300=0.00 total=103
+some avg10=0.00 avg60=0.00 avg300=0.00 total=208
+full avg10=0.00 avg60=0.00 avg300=0.00 total=149
 ```
 
-The node container uses 528.1 MiB, and the container has no limit of its own,
-so `docker stats` shows the host's 15.61 GiB. The store uses 15.65 MiB of its
+The node container uses 539.7 MiB, and the container has no limit of its own,
+so `docker stats` shows the host's 15.61 GiB. The store uses 16.52 MiB of its
 256 MiB limit. The pressure file is the host's, read on the runner. Every
 `avg` value is 0.00, so the runner saw no memory stall in the last 5 minutes.
 An earlier run on the lab host used 940 MiB for the node (see the Lab header).
@@ -1813,7 +1845,7 @@ Deleting cluster "p19-06-etcd" ...
 ```
 
 ```bash
-docker run -d --name p19-06-hold --network kind --read-only --cap-drop ALL --security-opt no-new-privileges --memory 16m busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sleep 900 >/dev/null && echo "placeholder container started"
+docker run -d --name p19-06-hold --network kind --user 65534:65534 --read-only --cap-drop ALL --security-opt no-new-privileges --memory 16m busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sleep 900 >/dev/null && echo "placeholder container started"
 ```
 
 <!-- gate: output -->
@@ -1839,7 +1871,7 @@ Set kubectl context to "kind-p19-06-etcd"
 
 kubectl context: kind-p19-06-etcd
 
-lap new empty cluster is up              30s
+lap new empty cluster is up              29s
 ```
 
 The new cluster must not have the workload yet. Then the script compares the
@@ -1902,7 +1934,7 @@ docker cp rebuild.db "$NODE:/var/backups/etcd/rebuild.db"
 
 <!-- gate: output -->
 ```text
-lap snapshot fetched and decrypted       30s
+lap snapshot fetched and decrypted       31s
 ```
 
 The restore is the one from step 8. The new cluster's control plane runs from
@@ -1986,8 +2018,8 @@ apiserver ready again
 
 <!-- gate: output -->
 ```text
-lap etcd restored, apiserver ready       66s
-lap workload running in the new runtime   72s
+lap etcd restored, apiserver ready       67s
+lap workload running in the new runtime   77s
 ```
 
 Now the checks. The node should be Ready with the old age, because its Node
@@ -2002,7 +2034,7 @@ kubectl get nodes
 <!-- gate: output -->
 ```text
 NAME                        STATUS   ROLES           AGE     VERSION
-p19-06-etcd-control-plane   Ready    control-plane   5m24s   v1.37.0
+p19-06-etcd-control-plane   Ready    control-plane   5m28s   v1.37.0
 ```
 
 ```bash
@@ -2012,15 +2044,15 @@ kubectl get cm,deploy,pods -n p19-06-app
 <!-- gate: output -->
 ```text
 NAME                         DATA   AGE
-configmap/before-backup      1      2m17s
-configmap/kube-root-ca.crt   1      5m2s
-configmap/settings           1      5m2s
+configmap/before-backup      1      2m22s
+configmap/kube-root-ca.crt   1      5m5s
+configmap/settings           1      5m5s
 
 NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/web   1/1     1            1           5m2s
+deployment.apps/web   1/1     1            1           5m5s
 
 NAME                       READY   STATUS    RESTARTS   AGE
-pod/web-86d7c49465-r747q   1/1     Running   1          5m2s
+pod/web-86d7c49465-ksgxf   1/1     Running   1          5m5s
 ```
 
 ```bash
@@ -2040,10 +2072,10 @@ docker exec "$NODE" kubectl --kubeconfig /root/kit-admin.conf get nodes
 <!-- gate: output -->
 ```text
 NAME                        STATUS   ROLES           AGE     VERSION
-p19-06-etcd-control-plane   Ready    control-plane   5m24s   v1.37.0
+p19-06-etcd-control-plane   Ready    control-plane   5m28s   v1.37.0
 
-lap verified                             72s
-RTO measured: 72s against a target of 600s: met
+lap verified                             77s
+RTO measured: 77s against a target of 600s: met
 ```
 
 Each check answers a different question:
@@ -2060,9 +2092,9 @@ Each check answers a different question:
 - The `admin.conf` from the kit works inside the node.
 
 The laps are running totals, so the steps take the differences between them.
-Creating the empty cluster took 29 s (1 s to 30 s). Restoring etcd and waiting
-for the apiserver took 36 s (30 s to 66 s). The workload ran 6 s after that,
-and the checks took no measurable time. The result is 72 s against the 600 s
+Creating the empty cluster took 28 s (1 s to 29 s). Restoring etcd and waiting
+for the apiserver took 38 s (29 s to 67 s). The workload ran 10 s after that,
+and the checks took no measurable time. The result is 77 s against the 600 s
 target. The runner that produced this transcript is faster than the lab host,
 which took 189 s for the same steps in the earlier run. That run is not in the
 committed transcript, so treat it as a note, not as evidence.
@@ -2118,8 +2150,8 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" p19-06-garag
 
 <!-- gate: output -->
 ```text
-p19-06-etcd-control-plane 480.2MiB / 15.61GiB
-p19-06-garage 15.53MiB / 256MiB
+p19-06-etcd-control-plane 486.1MiB / 15.61GiB
+p19-06-garage 16.33MiB / 256MiB
 ```
 
 ```bash
@@ -2128,12 +2160,12 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=155
-full avg10=0.00 avg60=0.00 avg300=0.00 total=110
+some avg10=0.00 avg60=0.00 avg300=0.00 total=215
+full avg10=0.00 avg60=0.00 avg300=0.00 total=156
 ```
 
-The control plane used 480.2 MiB of the 15.61 GiB that `docker stats` reports
-as the limit. The store used 15.53 MiB of its 256 MiB. The pressure averages
+The control plane used 486.1 MiB of the 15.61 GiB that `docker stats` reports
+as the limit. The store used 16.33 MiB of its 256 MiB. The pressure averages
 are zero over the 10, 60 and 300 second windows. The totals are cumulative
 counters, so read them as history, not as a rate.
 
@@ -2289,7 +2321,7 @@ kubectl get nodes
 <!-- gate: output -->
 ```text
 NAME                        STATUS     ROLES           AGE     VERSION
-p19-06-etcd-control-plane   NotReady   control-plane   9m32s   v1.37.0
+p19-06-etcd-control-plane   NotReady   control-plane   9m35s   v1.37.0
 ```
 
 ```bash
@@ -2299,7 +2331,7 @@ kubectl -n p19-06-app get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.
 <!-- gate: output -->
 ```text
 NAME                   NODE
-web-86d7c49465-r747q   p19-06-etcd-control-plane
+web-86d7c49465-ksgxf   p19-06-etcd-control-plane
 ```
 
 ```bash
@@ -2317,7 +2349,7 @@ docker exec "$NODE" journalctl -u kubelet --no-pager -o cat | grep -m 1 -E 'othe
 
 <!-- gate: output -->
 ```text
-E1211 23:45:57.117660     244 kubelet_node_status.go:396] "Error getting the current node from lister" err="node \"p19-06-other-control-plane\" not found"
+E1212 00:48:14.811504     240 kubelet_node_status.go:396] "Error getting the current node from lister" err="node \"p19-06-other-control-plane\" not found"
 ```
 
 The old Node is NotReady. The controller manager marks a node unhealthy once
@@ -2326,14 +2358,19 @@ it has been unresponsive for `--node-monitor-grace-period`, which defaults to
 container runs in the new runtime, so the count is 0.
 
 The log line shows the kubelet looking up its own Node object by the name it
-has, and not finding it. In this run the kubelet did not register again until
-it was restarted. It kept reporting the lookup error.
+has, and not finding it. The reason is the order of events. The kubelet
+registered its Node in the new, empty cluster when it started. The restore
+then replaced the whole keyspace with the snapshot, which holds a Node of
+another name and none of this one. A running kubelet does not create its Node
+again, so it kept reporting the lookup error until it was restarted.
 
 ### 14b. The way out
 
 The way out is manual. Delete the stale Node object. Then restart the kubelet,
-so that it registers the node under the name it already has. The workload then
-runs on the node.
+so that it registers the node under the name it already has. This is the
+upstream advice to restart the kubelet after a restore, made concrete: the
+restore removed the Node the kubelet had created, and the restart makes it
+create the Node again. The workload then runs on the node.
 
 ```bash
 kubectl delete node p19-06-etcd-control-plane
@@ -2363,7 +2400,7 @@ kubectl -n p19-06-app get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.
 <!-- gate: output -->
 ```text
 NAME                   NODE
-web-86d7c49465-jpk4m   p19-06-other-control-plane
+web-86d7c49465-4tz77   p19-06-other-control-plane
 ```
 
 ```bash
@@ -2373,7 +2410,7 @@ kubectl get nodes
 <!-- gate: output -->
 ```text
 NAME                         STATUS   ROLES    AGE   VERSION
-p19-06-other-control-plane   Ready    <none>   55s   v1.37.0
+p19-06-other-control-plane   Ready    <none>   51s   v1.37.0
 ```
 
 The workload runs again on the new node. Two things changed, and both matter.
@@ -2381,14 +2418,15 @@ The workload runs again on the new node. Two things changed, and both matter.
 - The node registered with ROLES `<none>`. The `control-plane` label is not
   there. Any selector or tool that expects that label now sees a different
   node. Setting it again means a manual edit to a rebuilt node.
-- The Pod name changed, from `web-86d7c49465-r747q` to
-  `web-86d7c49465-jpk4m`. The old Pod was not reattached. The Deployment
+- The Pod name changed, from `web-86d7c49465-ksgxf` to
+  `web-86d7c49465-4tz77`. The old Pod was not reattached. The Deployment
   created a new one on the new node.
 
 This path works, but it is manual, and it changes labels. The safer choice is
 to keep the node name. Rebuild under the name the keyspace already holds, as
 step 11 does. Then the Node object, the Pod bindings and the labels come back
-from the snapshot with no edits.
+from the snapshot with no edits, and no kubelet restart is needed, because the
+restored keyspace already holds a Node of the name the kubelet looks for.
 
 ## How it works under the hood
 
@@ -2437,7 +2475,7 @@ snapshot at under 1500 writes per second, because each write raises the
 revision by one. `--mark-compacted` ends all watches and invalidates informer
 caches, so clients list again instead of trusting what they held. Step 8
 printed `true` for a revision above 1'000'000'000, and step 10c showed a later
-snapshot at revision 1000000842.
+snapshot at revision 1000000835.
 
 kubeadm keeps the etcd data directory in the `kubeadm-config` ConfigMap. Step
 8c changed `dataDir` there. A later `kubeadm upgrade` reads that value, so if
@@ -2454,7 +2492,12 @@ The Node object lives in the keyspace. A rebuild under the same node name finds
 its Node already there, and the kubelet updates it. A rebuild under a new name
 is different. In step 14 the new kubelet logged that its node was not found,
 the restored Node stayed `NotReady`, and the Pod bound to the old name did not
-run. The kubelet did not register its own Node again until it was restarted.
+run. The cause is the order of events: the kubelet created its Node in the
+empty cluster before the restore, and the restore replaced the keyspace with
+one that does not hold it. A kubelet does not create its Node again while it
+runs, so it has to be restarted. That is the upstream advice to restart the
+kubelet after a restore. In the same-name rebuild the restored keyspace
+already holds the Node, so no restart is needed.
 
 The encryption key is the one piece of the kit that the snapshot cannot give
 back. Secrets in the snapshot are ciphertext under it, and step 13 showed the
@@ -2481,7 +2524,7 @@ back. Secrets in the snapshot are ciphertext under it, and step 13 showed the
 > **In production: test the restore, and alarm on the age of the newest
 > object.** A backup nobody restores is a hope. Run the rebuild on a schedule
 > into a throwaway cluster, from a machine that is not the control plane. The
-> run measured 72 seconds against a 600-second target, and a timer alone gives
+> run measured 77 seconds against a 600-second target, and a timer alone gives
 > you no such number. Alert on a missing object, not on a successful run.
 
 > **In production: take the frequency from the RPO.** The gap between
@@ -2517,7 +2560,8 @@ The lab did not run the items below. Each has the page that backs the claim.
   control-plane node, and Baseline forbids `hostPath`. The timer on the node
   is what ran. [Pod Security Standards][pss]
 - **A restore without `--bump-revision`**, to show stale informer caches. Not
-  run. The lab restored with the flags every time. [etcd
+  run. Every restore into a running cluster used both flags. The scratch
+  restore in step 10c did not, and it was never started. [etcd
   recovery][etcd-recovery], "Restoring with revision bump"
 - **A snapshot restored across different etcd minor versions.** Not run. Only
   3.7.0 went into 3.7.0. The Kubernetes page says a restore from the same
@@ -2536,11 +2580,12 @@ The lab did not run the items below. Each has the page that backs the claim.
 - **Restore on real hardware**, after a real disk loss or power loss, and
   **managed control planes** (EKS, GKE, AKS), where etcd is the provider's.
   [08.02][ch0802] states this.
-- **Restarting the kubelet after a restore.** The Kubernetes page recommends
+- **Restarting components after a restore.** The Kubernetes page recommends
   restarting kube-scheduler, kube-controller-manager and the kubelet so they do
-  not rely on stale data. The lab restarted none of them by hand. The scheduler
-  and controller manager restarted themselves (step 8b). [Operating etcd
-  clusters][k8s-etcd]
+  not rely on stale data. The lab restarted the scheduler and controller
+  manager by hand: never, because they restarted themselves (step 8b). It
+  restarted the kubelet only in step 14b, where the restore had removed the
+  Node the kubelet created. [Operating etcd clusters][k8s-etcd]
 - **The 50 s node grace period.** `--node-monitor-grace-period` defaults to
   50 s. Step 14 shows the `NotReady` Node, and the lab did not time the period.
   [kube-controller-manager reference][kcm-ref]
@@ -2575,13 +2620,16 @@ ectl get /registry --prefix --keys-only | grep -v '^$' | sed 's#^/registry/##' |
 ```
 
 **Restore on a stopped control-plane node.** Move the apiserver and etcd static
-Pod manifests aside, restore into a new directory with the bump flags,
-repoint the `etcd-data` hostPath, and move the manifests back. `$SNAP` is the
-snapshot file on the node.
+Pod manifests aside, wait until both containers have stopped, restore into a
+new directory with the bump flags, repoint the `etcd-data` hostPath, and move
+the manifests back. Without the wait, moving the manifests back inside the
+kubelet's sync interval can leave the old apiserver running while etcd is
+swapped under it. `$SNAP` is the snapshot file on the node.
 
 ```bash
 mkdir -p /etc/kubernetes/manifests-off
 mv /etc/kubernetes/manifests/kube-apiserver.yaml /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests-off/
+while [ "$(crictl ps -q --name '^(etcd|kube-apiserver)$' | wc -l)" != 0 ]; do sleep 5; done
 NAME=$(sed -n 's/^ *- --name=//p' /etc/kubernetes/manifests-off/etcd.yaml)
 PEER=$(sed -n 's/^ *- --initial-advertise-peer-urls=//p' /etc/kubernetes/manifests-off/etcd.yaml)
 etcdutl snapshot restore "$SNAP" --name "$NAME" --initial-cluster "$NAME=$PEER" --initial-advertise-peer-urls "$PEER" --data-dir /var/lib/etcd-restored --bump-revision 1000000000 --mark-compacted
@@ -2617,7 +2665,12 @@ Production keeps the service as shown, with a timer that has
   `etcd/ca.key`
 - the encryption config with its key
 - `admin.conf` and the kubeadm `ClusterConfiguration`
-- the age private key and the bucket credential
+
+**Restore-time secrets, held apart from the kit.** The age private key and the
+bucket credential. Keep each in a different place from the kit and from the
+bucket, so one stolen location does not give an attacker both the snapshots
+and the CA keys. The lab put them in one directory beside the kit only as a
+shortcut.
 
 **Rebuild checklist.** State the target first (the lab used 600 seconds), then
 time the run from the decision to a verified workload:
@@ -2712,10 +2765,11 @@ time the run from the decision to a verified workload:
    <details><summary>Show answer</summary>
 
    The eight CA and service account files, the encryption config with its
-   key, `admin.conf`, the kubeadm configuration, the age private key and the
-   bucket credential. The cluster CA key, the service account key, the
-   encryption key and the age key cannot be made again from anything else.
-   The bucket credential can be issued again.
+   key, `admin.conf` and the kubeadm configuration. The age private key and
+   the bucket credential are restore-time secrets that you hold apart from the
+   kit. The cluster CA key, the service account key, the encryption key and
+   the age key cannot be made again from anything else. The bucket credential
+   can be issued again.
 
    </details>
 
@@ -2760,7 +2814,7 @@ time the run from the decision to a verified workload:
 [script]: ../examples/security-lab/labs/19-06.sh
 [transcript]: ../examples/security-lab/evidence/19-06.txt
 [psa]: ../examples/security-lab/kind/pod-security-admission.yaml
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48899392812
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48907456266
 [k8s-etcd]: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
 [k8s-restore]: https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
 [etcd-model]: https://etcd.io/docs/v3.7/learning/data_model/

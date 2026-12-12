@@ -88,6 +88,12 @@ context_check() {
 }
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
+# Refuse before anything is made and before the cleanup trap exists, so a
+# refusal never deletes what it found.
+if kind get clusters 2>/dev/null | grep -qx -e "$CLUSTER" -e p19-06-other \
+  || docker ps -a --format '{{.Names}}' | grep -qx -e "$GARAGE" -e "$HOLD"; then
+  echo "refusing to run: $CLUSTER, p19-06-other, $GARAGE or $HOLD already exists" >&2; exit 2
+fi
 work=$(mktemp -d) && cd "$work" || exit 1
 PSA=$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml
 [ -f "$PSA" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
@@ -101,9 +107,6 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-if kind get clusters 2>/dev/null | grep -qx -e "$CLUSTER" -e p19-06-other || docker ps -a --format '{{.Names}}' | grep -qx "$GARAGE"; then
-  echo "refusing to run: $CLUSTER or $GARAGE already exists" >&2; exit 2
-fi
 
 # write_config [with-key]: the EncryptionConfiguration the apiserver reloads.
 # Without the key it holds identity only: the flag is on, nothing is encrypted.
@@ -501,6 +504,7 @@ cat >etcd-backup.sh <<'SH'
 set -eu
 NAME=etcd-$(date -u +%Y%m%dT%H%M%SZ).db
 SNAP=/var/backups/etcd/$NAME
+trap 'rm -f "$SNAP" "$SNAP.age"' EXIT
 etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt \
   --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save "$SNAP" >/dev/null
 etcdutl snapshot status "$SNAP" >/dev/null
@@ -575,7 +579,7 @@ T0=$SECONDS
 lap() { printf 'lap %-34s %4ss\n' "$1" $((SECONDS - T0)); }
 run <<'CMD'
 kind delete cluster --name p19-06-etcd 2>&1 | head -n 1
-docker run -d --name p19-06-hold --network kind --read-only --cap-drop ALL --security-opt no-new-privileges --memory 16m busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sleep 900 >/dev/null && echo "placeholder container started"
+docker run -d --name p19-06-hold --network kind --user 65534:65534 --read-only --cap-drop ALL --security-opt no-new-privileges --memory 16m busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 sleep 900 >/dev/null && echo "placeholder container started"
 CMD
 lap "old cluster deleted"
 ENC_MOUNT=$KIT/enc
