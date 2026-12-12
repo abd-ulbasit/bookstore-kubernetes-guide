@@ -16,7 +16,7 @@
 > the operator-created `-rw` Service shown reversibly. The operator's RBAC and
 > the CRD schema are the input validation you read before you install either.
 
-**Estimated time:** ~30 min read · ~90 min hands-on
+**Estimated time:** ~45 min read · ~120 min hands-on
 **Lab tier:** A (kind). Run the hands-on only against a cluster you own.
 **Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the declarative model an operator extends · [Part 01 ch.05](../01-core-workloads/05-statefulsets.md): the DIY Postgres StatefulSet a CNPG Cluster replaces · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): operator-managed stateful patterns
 **You'll know after this:** • write a CRD with OpenAPI v3 schema, versions and the status subresource · • explain the controller reconcile loop (observe → diff → act; level-triggered, idempotent) · • read the build-vs-buy framework via the Operator Capability Levels · • read an operator's ClusterRole before you install it · • re-platform Postgres from a StatefulSet to a CNPG `Cluster` reversibly · • rewire the Bookstore `DB_DSN` to the operator-managed `-rw` Service · • read a stuck namespace's conditions and clear it in the right order
@@ -122,7 +122,7 @@ holds open.
 | Write access to a custom resource is superuser by another route | Restrict `clusters`, `databaseroles` and `poolers` with ordinary RBAC, and treat the Cluster annotations the same way (step 5). The operator's webhook is advisory: a Cluster writer can disable it. | [05.01](../05-security/01-authn-authz-rbac.md) |
 | A custom resource names an image the platform never reviewed | Advice, not a control in this chapter. The digest pins protect only the files you apply, and a Cluster can still name any image with `imageName`. An admission rule that rejects `imageName` and requires `imageCatalogRef` is the control. This chapter does not ship it (step 5). | [05.03](../05-security/03-supply-chain.md) |
 | Malformed or out-of-range input reaches the controller | The OpenAPI schema and its enums reject bad values at the API server, before the controller sees them (steps 2 and 6). | [11.01](../11-advanced-production-patterns/01-admission-webhooks.md) |
-| A namespace delete stalls on a finalizer or an unavailable APIService, and a forced `finalize` leaves the namespace's objects in storage | Read the namespace conditions and work down the ladder in step 11 before you touch a finalizer. `finalize` is the last rung: it removes the namespace object and leaves the objects in storage, where they come back with the next namespace of that name (step 11, transcript 12l). Step 12 covers the APIService case. | [08.04](04-multi-tenancy-and-namespaces.md), [11.02](../11-advanced-production-patterns/02-operator-development.md) |
+| A namespace delete stalls on a finalizer or an unavailable APIService, and a forced `finalize` can leave objects in storage | Read the namespace conditions and work down the ladder in step 11 before you touch a finalizer. `finalize` is the last rung: it removes the namespace object and leaves in storage whatever the namespace controller had not yet removed, here a ConfigMap held by a finalizer, which comes back with the next namespace of that name (step 11, transcript 12l). Step 12 covers the APIService case. | [13.02](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md), [11.02](../11-advanced-production-patterns/02-operator-development.md) |
 
 ## Diagrams
 
@@ -831,6 +831,23 @@ Transcript steps 12a to 12d. Steps 10 to 12 need a cluster you own, `kubectl`
 and `jq`. They install no operator, run no workload and pull no image, so a
 fresh kind cluster is enough, including the one from step 0.
 
+The output below depends on version 1.37: the `Endpoints` deprecation warning,
+the `-v=8` request body and the FQDN warning are all 1.37 output. The lab
+script refuses to run unless the `kubectl` client and the API server are both
+1.37. It pins no tool by digest, because the workflow that runs it installs
+the tools at a pinned release. Its first command prints the versions:
+
+```bash
+kubectl version
+```
+
+<!-- gate: output -->
+```
+Client Version: v1.37.2
+Kustomize Version: v5.8.1
+Server Version: v1.37.0
+```
+
 A child names its owner in `metadata.ownerReferences`. The mode of the owner's
 delete decides what happens to the children. `kubectl delete --cascade` takes
 one of three values:
@@ -844,21 +861,35 @@ one of three values:
 
 Only a child whose owner reference sets `blockOwnerDeletion: true` holds a
 foreground delete. A child with the field false does not hold the owner. The
-field defaults to false, and to set it you need delete permission on the owner,
-or the API server returns 422. Cross-namespace owners are refused by design: an
-owner outside the child's namespace is treated as absent, and the garbage
-collection page names the event `OwnerRefInvalidNamespace` for it. This lab
-does not run that case.
+field defaults to false. On a cluster that enables the
+`OwnerReferencesPermissionEnforcement` admission plugin, setting it also needs
+delete permission on the owner, or the API server returns 422. The plugin is
+off by default, because it is not in the default-on list in
+[plugins.go][plugins-src] at v1.37.0. The lab ran as the cluster admin on a
+kind cluster that does not enable it, so it never exercised that check.
+[Chapter 11.02][ch1102] says the same, and the [admission controllers
+reference][adm-doc] describes the plugin. Cross-namespace owners are refused
+by design: an owner outside the child's namespace is treated as absent, and
+the garbage collection page names the event `OwnerRefInvalidNamespace` for it.
+This lab does not run that case.
 
 Each owner reference names the owner's `uid`, so the lab reads the uid and
 writes it into the children. The children also carry the finalizer
 `example.com/lab-hold`. No controller removes it, so a child stays in the list
 while it is deleting, and you can watch the collector's work. The lab removes
-a hold only where a step says so. The Deployment and StatefulSet cases of the
+a hold only where a step says so, and after each mode with the `release`
+helper that this step shows. The Deployment and StatefulSet cases of the
 same three modes are in
 [01.04](../01-core-workloads/04-replicasets-and-deployments.md) and
 [01.05](../01-core-workloads/05-statefulsets.md). The steps below use
 ConfigMaps to keep the output short.
+
+The lab reads state that controllers set a moment after a command returns.
+Before such a read it polls until the state is there: until the children carry
+a `deletionTimestamp`, until the namespace shows its conditions, and until the
+children are gone. The polls are not printed, because they are not commands
+you need to run. Run by hand, a read can come back empty, or a namespace can
+show no conditions yet: repeat the read after a few seconds.
 
 The lab creates five namespaces for steps 10 to 12, each labelled `restricted`
 as step 1 labels `cnpg-system`:
@@ -886,12 +917,14 @@ namespace/p08-05-force labeled
 
 The `mk` helper makes a parent ConfigMap in `gc`, named by its argument, and
 two children. The child `blocker` sets `blockOwnerDeletion: true`, and
-`bystander` sets it to false. The function is defined at the top of the lab
-script, and `declare -f` prints it. The output below leaves out the heredoc
-that applies each child, which `# ...` marks:
+`bystander` sets it to false. The second helper, `release`, removes the
+finalizer from both children of a parent with a merge patch, so that they can
+go. It skips a child that is already gone. Both functions are defined at the
+top of the lab script, and `declare -f` prints them. The output below leaves
+out the heredoc that applies each child, which `# ...` marks:
 
 ```bash
-declare -f mk
+declare -f mk release
 ```
 
 <!-- gate: output -->
@@ -904,6 +937,13 @@ mk ()
     for pair in blocker:true bystander:false;
     do
 # ...
+    done
+}
+release () 
+{ 
+    for c in blocker bystander;
+    do
+        kubectl -n p08-05-gc patch configmap "$1-$c" --type=merge -p '{"metadata":{"finalizers":null}}' 2> /dev/null;
     done
 }
 ```
@@ -957,12 +997,27 @@ show
 <!-- gate: output -->
 ```
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-bg-blocker     2026-12-12T06:33:05Z   bg      true     [example.com/lab-hold]
-bg-bystander   2026-12-12T06:33:05Z   bg      false    [example.com/lab-hold]
+bg-blocker     2026-12-12T07:09:01Z   bg      true     [example.com/lab-hold]
+bg-bystander   2026-12-12T07:09:01Z   bg      false    [example.com/lab-hold]
 ```
 
 The owner is gone, and both children carry a `deletionTimestamp`. The OWNER
-column still shows `bg`, though no object of that name is left.
+column still shows `bg`, though no object of that name is left. The finalizer
+holds them, so remove it with `release`:
+
+```bash
+release bg
+```
+
+<!-- gate: output -->
+```
+configmap/bg-blocker patched
+configmap/bg-bystander patched
+```
+
+The children go within a second or two. The lab waits until
+`kubectl -n p08-05-gc get configmap -l lab=p08-05` lists nothing before the
+next mode, so that the tables below show one parent at a time.
 
 Foreground keeps the owner. `--cascade=foreground` sends
 `propagationPolicy: Foreground` in the request body, and `-v=8` prints that
@@ -989,11 +1044,11 @@ show
 
 <!-- gate: output -->
 ```
-2026-12-12T06:33:05Z
+2026-12-12T07:09:02Z
 ["foregroundDeletion"]
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-blocker     2026-12-12T06:33:05Z   fg      true     [example.com/lab-hold]
-fg-bystander   2026-12-12T06:33:05Z   fg      false    [example.com/lab-hold]
+fg-blocker     2026-12-12T07:09:02Z   fg      true     [example.com/lab-hold]
+fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
 ```
 
 Release only the child that blocks. The owner goes, and the bystander stays:
@@ -1014,7 +1069,19 @@ show
 <!-- gate: output -->
 ```
 NAME           DELETING               OWNER   BLOCKS   FINALIZERS
-fg-bystander   2026-12-12T06:33:05Z   fg      false    [example.com/lab-hold]
+fg-bystander   2026-12-12T07:09:02Z   fg      false    [example.com/lab-hold]
+```
+
+The bystander never held the owner, and it is still deleting. Release it. The
+blocker is already gone, so `release` skips it:
+
+```bash
+release fg
+```
+
+<!-- gate: output -->
+```
+configmap/fg-bystander patched
 ```
 
 Orphan removes the owner and keeps the children. The lab runs it on a third
@@ -1037,7 +1104,21 @@ orph-bystander   <none>     <none>   <none>   [example.com/lab-hold]
 Both children remain, with no owner and no `deletionTimestamp`. The finalizer
 is still on them, so nothing removed them. The three modes differ only in what
 they leave behind: background and foreground remove the children, and orphan
-keeps them.
+keeps them. Release the orphans too:
+
+```bash
+release orph
+```
+
+<!-- gate: output -->
+```
+configmap/orph-blocker patched
+configmap/orph-bystander patched
+```
+
+Do not skip the three `release` calls. A child that keeps its finalizer stays
+in `p08-05-gc`, the next `show` lists it, and the delete of that namespace at
+the end of step 12 waits for it until the 180 second timeout.
 
 ### 11. A finalizer whose controller is gone
 
@@ -1106,6 +1187,17 @@ Two of them name a cause: `NamespaceContentRemaining` lists the types left, and
 `NamespaceFinalizersRemaining` names the finalizer and the count. In this run
 both are True.
 
+`NamespaceDeletionContentFailure` is False here, and it is the one to know when
+it turns True. Its reason is `ContentDeletionFailed`, and its message reads
+`Failed to delete all resource types, N remaining`, followed by the errors.
+The namespace controller sets it when its delete of a resource type returns an
+error. It ignores NotFound and MethodNotSupported, so what sets it is a delete
+that the API server rejects, for example a validating admission webhook that
+denies `DELETE`. The error in the message names the cause, and the cure is
+there: fix the webhook or the failure it reports. A finalizer is not the cause
+and clearing one does not help. The source is
+[namespaced_resources_deleter.go][ns-src]. The lab did not run this case.
+
 Work down this ladder in order. Each rung is one command, and you stop at the
 first rung that names the cause.
 
@@ -1141,9 +1233,19 @@ kubectl -n p08-05-stuck get configmap held -o jsonpath='{.metadata.finalizers}{"
 ```
 
 In this lab nothing owns `example.com/lab-cleanup`. In a real cluster, a key
-with no running controller is the case this ladder is for. The operator side
-of a finalizer, and what happens when its controller is scaled to zero, are
-run in [11.02](../11-advanced-production-patterns/02-operator-development.md).
+with no running controller is the case this ladder is for. To find the owner
+of a key, read its domain: `example.com/lab-cleanup` belongs to whoever
+controls `example.com`. Then run `kubectl get crd` and look for CRDs in that
+domain, and read the install manifests or the chart of the operator that
+registers them. A custom resource whose operator was uninstalled first is the
+usual case: its key now has no controller. A CRD that you delete while objects
+of its kind hold finalizers stays Terminating until they are gone, because the
+CRD's own finalizer deletes its instances ([crd_finalizer.go][crd-src]).
+Reinstall the operator at the version that wrote the key, or clear the key on
+that one object once its cleanup no longer matters (rung 4). The lab did not
+run a custom resource whose operator was removed. The operator side of a
+finalizer, and what happens when its controller is scaled to zero, are run in
+[11.02](../11-advanced-production-patterns/02-operator-development.md).
 
 **Rung 4: fix the cause.** Bring the controller back. If the controller is
 gone for good and its job no longer matters, remove the finalizer from that
@@ -1167,10 +1269,10 @@ controller retries after an estimate of 15 seconds while finalizers remain, so
 do not promise a time.
 
 **Rung 5, the last resort: the `finalize` subresource.** It removes the
-namespace object without running any cleanup, and it leaves the objects in
-storage. Use it only when you have accepted that, and it does not replace
-rungs 3 and 4. The lab shows what it leaves, on a namespace set up the same
-way:
+namespace object without running any cleanup. It leaves in storage whatever the
+namespace controller had not yet removed. Use it only when you have accepted
+that, and it does not replace rungs 3 and 4. The lab shows what it leaves, on
+a namespace set up the same way:
 
 ```bash
 kubectl -n p08-05-force create configmap held
@@ -1220,11 +1322,16 @@ held ["example.com/lab-cleanup"]
 This is the security point of the ladder. The ConfigMap was still in storage
 with its finalizer after the namespace object was removed. The new namespace
 shows it with the same finalizer, and nothing will run the cleanup it was
-waiting for. A tenant that is offboarded by a forced `finalize` can leave its
-objects behind, and the next owner of the name inherits them. The lab ran this
-with a ConfigMap only, so list what a namespace holds, Secrets included,
-before you force it. Tenant offboarding is in
-[08.04](04-multi-tenancy-and-namespaces.md).
+waiting for. The namespace controller deletes content first, so an object that
+it had already removed stays gone. What survives is what it had not removed:
+an object held by a finalizer, as here, or an object of a type whose delete
+never ran, such as one in a group that failed discovery. A tenant that is
+offboarded by a forced `finalize` can leave such objects behind, and the next
+owner of the name inherits them. The lab ran this with one ConfigMap, so list
+what a namespace holds, Secrets included, before you force it. A Secret that a
+finalizer holds survives in the same way. Tenant offboarding, with the order
+that avoids orphaned resources, is in
+[13.02][ch1302].
 
 The lab clears the finalizer on the returned ConfigMap and deletes the
 namespace again:
@@ -1392,9 +1499,9 @@ kubectl api-resources --verbs=list --namespaced -o name 2>/dev/null | xargs -n1 
 Warning: v1 Endpoints is deprecated in v1.33+; use discovery.k8s.io/v1 EndpointSlice
 ```
 
-The controller manager logs the same failure. The garbage collector logs it
-too, and on a partial failure it keeps the informers it already has for the
-groups that failed. The `sed` strips the log prefix:
+The controller manager's garbage collector logs the failure, and on a partial
+failure it keeps its informers for the groups that failed. The `sed` strips the
+log prefix:
 
 ```bash
 kubectl -n kube-system logs -l component=kube-controller-manager --tail=-1 | grep -m1 'failed to discover some groups' | sed -E 's/^[IWE][0-9]{4} [0-9:.]+ +[0-9]+ //'
@@ -1404,6 +1511,53 @@ kubectl -n kube-system logs -l component=kube-controller-manager --tail=-1 | gre
 ```
 garbagecollector.go:803] "failed to discover some groups" groups="map[\"ghost.example.com/v1alpha1\":\"stale GroupVersion discovery: ghost.example.com/v1alpha1\"]"
 ```
+
+An unavailable APIService does not stop the garbage collector, which is a
+different outcome from the namespace stall. In `GetDeletableResources` the
+collector logs the failed group and keeps the groups that answered. In `Sync`
+it keeps the informers it already had for the failed groups and carries on
+with the rest ([garbagecollector.go][gc-src], v1.37.0). What it cannot do is
+start a monitor for a resource it has not seen in the failed group. The
+namespace controller treats the same failure the other way: it returns the
+discovery error and does not finalize the namespace until discovery succeeds.
+The lab checks the collector while the APIService is still unavailable and the
+namespace is still Terminating. It creates an owner and a child in `gc`,
+deletes the owner in the background, waits for the child to go, and prints the
+APIService again:
+
+```bash
+kubectl -n p08-05-gc create configmap gcprobe
+uid=$(kubectl -n p08-05-gc get configmap gcprobe -o jsonpath='{.metadata.uid}')
+kubectl -n p08-05-gc apply -f - <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gcprobe-child
+  ownerReferences:
+  - {apiVersion: v1, kind: ConfigMap, name: gcprobe, uid: $uid}
+EOF
+kubectl -n p08-05-gc delete configmap gcprobe
+kubectl -n p08-05-gc wait --for=delete configmap/gcprobe-child --timeout=60s
+kubectl -n p08-05-gc get configmap gcprobe-child
+kubectl get apiservice v1alpha1.ghost.example.com
+```
+
+<!-- gate: output -->
+```
+configmap/gcprobe created
+configmap/gcprobe-child created
+configmap "gcprobe" deleted from p08-05-gc namespace
+Error from server (NotFound): configmaps "gcprobe-child" not found
+NAME                         SERVICE                AVAILABLE                      AGE
+v1alpha1.ghost.example.com   p08-05-agg/ghost-api   False (FailedDiscoveryCheck)   10s
+```
+
+The `wait` prints nothing, because the child was already gone when it ran, and
+the `get` confirms it. The child is gone and the APIService is still
+`FailedDiscoveryCheck`. A dependent in a group that answered, here a
+ConfigMap, is deleted while the namespace delete stalls. The lab did not run
+an owner or a dependent whose type is in the failed group. That case is listed
+under Cited, not run.
 
 Fix the registration, not the namespace. Delete the APIService if nothing
 should serve the group. If the group should be served, repair its Service
@@ -1420,10 +1574,10 @@ apiservice.apiregistration.k8s.io "v1alpha1.ghost.example.com" deleted
 namespace/p08-05-victim condition met
 ```
 
-The transcript records the namespace gone 0 seconds after the APIService was
-deleted. The controller retries after an estimate of 15 seconds, so do not
+The transcript records the namespace gone 1 second after the APIService
+was deleted. The controller retries after an estimate of 15 seconds, so do not
 promise a time. A metrics-server APIService moving from `MissingEndpoints` to
-`Available` is covered in [06.04](../06-production-readiness/04-autoscaling.md).
+`Available` is covered in [06.04][ch0604].
 
 The footprint of the recorded run was small. The lab runs no workload and
 pulls no image, so it reads and changes API objects only. The command's
@@ -1437,19 +1591,21 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```
-bookstore-control-plane 563.3MiB / 15.61GiB cpu 10.63%
+bookstore-control-plane 558.1MiB / 15.61GiB cpu 12.34%
 ```
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=2
-full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 ```
 
-The node container used 563.3MiB of 15.61GiB on a 16 GiB runner, and the
-memory pressure totals were 2. The last step deletes the two namespaces that
+The node container used 558.1MiB of 15.61GiB on a 16 GiB runner, and the
+memory pressure totals were 4. The last step deletes the two namespaces that
 remain and counts what is left behind, which is the lab's namespaces and its
-APIService:
+APIService. `p08-05-gc` goes at once because step 10 released every hold. If
+you skipped a `release`, this command waits on that child's finalizer until the
+timeout, and the leftover count is not 0:
 
 ```bash
 kubectl delete namespace p08-05-gc p08-05-agg --wait=true --timeout=180s
@@ -1488,14 +1644,43 @@ relies on instead.
 - **Who may call the `namespaces/finalize` subresource.** The lab used the
   kind cluster's own admin credentials, and this chapter makes no claim about
   which roles can call it. The [RBAC reference][rbac-doc] is where to check.
-- **A metric for an unavailable APIService.** The chapter names none, so the
-  alert in the production notes names conditions and not a metric.
+- **Metric names.** `aggregator_unavailable_apiservice` and
+  `aggregator_unavailable_apiservice_total` (both ALPHA) come from
+  [metrics.go][agg-metrics-src] at v1.37.0. `kube_namespace_status_phase` and
+  `kube_namespace_status_condition` come from the kube-state-metrics
+  [namespace metrics][ksm-doc] page. The lab scraped none of them, so their
+  labels and stability levels are the sources' word.
+- **The `OwnerReferencesPermissionEnforcement` admission plugin and the 422 on
+  `blockOwnerDeletion`.** The lab ran as admin on a cluster that does not
+  enable the plugin. The default-on list is in [plugins.go][plugins-src], and
+  the [admission controllers reference][adm-doc] describes the check.
+- **Whether the garbage collector deletes a dependent that lives in the failed
+  group.** The lab deleted a ConfigMap dependent while the APIService was
+  unavailable. A dependent whose own type is in the failed group needs a
+  monitor the collector may never have started, and no run here covers it. See
+  `Sync` in [garbagecollector.go][gc-src].
+- **`NamespaceDeletionContentFailure` set to True.** The lab never made a
+  delete fail. A validating webhook that denies `DELETE` is the example, and
+  the controller's handling is in [namespaced_resources_deleter.go][ns-src].
+- **A custom resource stuck after its operator or CRD was uninstalled.** The
+  lab's finalizer had no controller from the start, and no CRD was involved.
+  The CRD side is in [crd_finalizer.go][crd-src].
 
 [gc-doc]: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
 [cascade-doc]: https://kubernetes.io/docs/tasks/administer-cluster/use-cascading-deletion/
 [agg-doc]: https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/
 [agg-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/controllers/status/remote/remote_available_controller.go
 [rbac-doc]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+[adm-doc]: https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
+[plugins-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubeapiserver/options/plugins.go
+[gc-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/garbagecollector/garbagecollector.go
+[ns-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/namespace/deletion/namespaced_resources_deleter.go
+[crd-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiextensions-apiserver/pkg/controller/finalizer/crd_finalizer.go
+[agg-metrics-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/controllers/status/metrics/metrics.go
+[ksm-doc]: https://github.com/kubernetes/kube-state-metrics/blob/main/docs/metrics/cluster/namespace-metrics.md
+[ch1102]: ../11-advanced-production-patterns/02-operator-development.md
+[ch1302]: ../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md
+[ch0604]: ../06-production-readiness/04-autoscaling.md
 
 ## How it works under the hood
 
@@ -1625,12 +1810,21 @@ relies on instead.
 > what that cleanup did, and check that the same work happened some other way.
 > The upstream finalizer page advises against clearing finalizers by hand to
 > unstick a delete, except when their purpose is understood and met another
-> way. Alert on the namespace condition `NamespaceDeletionDiscoveryFailure`
-> and on an APIService whose `Available` condition is False, so a stalled
-> delete shows up before anyone reaches for `finalize`. This chapter does not
-> name a metric for either alert. Take the name from your own monitoring.
-> Never set `insecureSkipTLSVerify` outside a lab, because a real APIService
-> carries a `caBundle`.
+> way. Alert on a namespace that stays Terminating and on an APIService that
+> is unavailable, so a stalled delete shows up before anyone reaches for
+> `finalize`. The kube-apiserver at v1.37.0 exposes
+> `aggregator_unavailable_apiservice`, a gauge labelled `name`, and
+> `aggregator_unavailable_apiservice_total`, a counter labelled `name` and
+> `reason`. Both are ALPHA, so their names can change without notice
+> ([metrics.go][agg-metrics-src]). kube-state-metrics has
+> `kube_namespace_status_phase` with `phase="Terminating"` and
+> `kube_namespace_status_condition`, labelled `namespace`, `condition` and
+> `status`. Its documentation marks the first STABLE and the second
+> EXPERIMENTAL, and lists three condition values: discovery, content and
+> group-version parsing failures, not the remaining-finalizers condition
+> ([namespace metrics][ksm-doc]). The lab scraped none of these. Never set
+> `insecureSkipTLSVerify` outside a lab, because a real APIService carries a
+> `caBundle`.
 
 > **In production: build a CRD/operator only when buying genuinely doesn't
 > fit.** The pattern (CRD + controller-runtime reconcile loop) is also how
@@ -1782,8 +1976,9 @@ Checklist:
 
    `finalize` clears `spec.finalizers` on the namespace and removes the
    namespace object. It runs none of the cleanup that the finalizers stood for,
-   and it does not delete the objects inside the namespace. In the transcript's
-   12l the ConfigMap kept its `example.com/lab-cleanup` finalizer. A namespace
+   and it leaves in storage whatever the namespace controller had not yet
+   removed. In the transcript's 12l that was the ConfigMap, which kept its
+   `example.com/lab-cleanup` finalizer. A namespace
    with the same name, created later, showed the ConfigMap again with that
    finalizer. The next owner of the name sees objects it did not create, and
    they stay until something clears their finalizer. Use the ladder in step 11
