@@ -109,15 +109,15 @@ backup, or a way a backup can quietly stop being true.
 | The bucket holds Secrets and data, and one key opens every repository | Give Velero its own bucket and a scoped key, and limit who can reach the bucket. Velero uses one static common encryption key for every repository it creates, so anyone who can read the bucket can decrypt the data ([limitations][vcsi]). | [08.02](02-backup-and-dr.md), Backup security |
 | The data mover runs as root | Label the Velero namespace `enforce: baseline`, and `audit` and `warn` at `restricted`. The movers need root, so `restricted` cannot enforce there, but the audit and warn labels still record every pod that falls short of it. Keep `nodeAgent.disableHostPath` set. Record the namespace in the exceptions registry with a reason and an expiry within 12 months. | Step 4, and [05.02](../05-security/02-pod-security.md) |
 | An unproven backup | Write a marker row before the backup, and read it after each restore. A missing or stale row fails the drill. | Steps 5, 7 and 8 |
-| A second cluster changes the backups | Point the second cluster's backup location at the bucket with `--access-mode=ReadOnly`. Read-only mode disables backup creation and deletion ([How Velero works][hvw]), and the [migration page][mig] recommends it. `ReadOnly` is enforced by Velero only, so also give the second cluster a storage key that can only read the bucket. The lab reuses the writable key. | Step 8, and Production notes |
-| A restore overwrites live data | The default restore skips resources that already exist. `--existing-resource-policy update` overwrites them, so do not set it on a cluster whose live data you want to keep. [Restore reference][vres] | Step 9 |
+| A second cluster changes the backups | Point the second cluster's backup location at the bucket with `--access-mode=ReadOnly`. Read-only mode disables backup creation and deletion ([How Velero works][hvw]), and the [migration page][mig] recommends it. `ReadOnly` is enforced by Velero only, and it does not stop a restore from writing its log and results under `restores/` in the same bucket, so a key that can only read the bucket is not a drop-in: test one in your own drill and expect restore errors. The lab reuses the writable key. | Step 8, and Production notes |
+| A restore overwrites live data | The default restore skips objects that exist. `--existing-resource-policy update` patches existing objects to match the backup. It does not rewrite PV data. Data in an existing bound PVC is overwritten only with `--existing-volume-data-policy` set to `full` or `incremental`, which needs the consuming Pods stopped. Set neither on a cluster whose live state you want to keep. [Restore reference][vres], [in-place restore][vinplace] | Step 9 |
 | A RoleBinding restored without its ClusterRole binds nothing, then binds whatever that name means later | Keep ClusterRoles in Git and apply them before the restore. Afterwards, check that each RoleBinding's `roleRef` resolves to the role you meant. A RoleBinding names a ClusterRole by name ([RBAC][rbac]), and a namespace backup leaves cluster-scoped objects out. | Step 9 |
 | The Velero pods can reach any address on the network | A default-deny NetworkPolicy in the Velero namespace, with explicit allows for DNS, the API server and the bucket. | [02.06](../02-networking/06-network-policies.md) |
 
-Steps 4 to 9 run each control. One is only half shown: the lab applies the
-default-deny policy, and the backup and the restores work through it, but
-it does not probe an address the policy should block. The first row is
-cited, not run: the lab does not read the bucket with a second key.
+Steps 4 to 9 run each control, with two parts cited and not run. The first
+row is cited: the lab does not read the bucket with a second key. The storage
+key in the fourth row is not run either: the lab reuses the writable key on
+both clusters and never tests a read-only one.
 
 ## Diagrams
 
@@ -236,6 +236,8 @@ The rebuild runs in the order the diagram shows, and each step has a reason:
 [hvw]: https://velero.io/docs/v1.19/how-velero-works/
 [mig]: https://velero.io/docs/v1.19/migration-case/
 [vres]: https://velero.io/docs/v1.19/restore-reference/
+[vrc]: https://github.com/vmware-tanzu/velero/blob/v1.19.0/pkg/controller/restore_controller.go
+[vos]: https://github.com/vmware-tanzu/velero/blob/v1.19.0/pkg/persistence/object_store.go
 [rbac]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 
 ## Hands-on: a restore drill on two kind clusters
@@ -265,8 +267,10 @@ own `## step` headings, because the transcript splits some steps in two.
   linux-amd64 binaries, uses GNU `sha256sum` and `/proc/pressure/memory`, and
   reaches the object store by its address on the kind network, which a host
   outside Docker's network cannot do (Docker Desktop on macOS, for one). On
-  macOS or arm64, run it through the lab-generic workflow with `script=08-06`.
-  The script refuses to start on any other platform.
+  macOS or arm64, run it through the lab-generic workflow:
+  `gh workflow run lab-on-runner.yml -f script=08-06 -f
+  chapter=08-day-2-operations/06-restore-drills-and-cluster-migration.md -f
+  cluster=none`. The script refuses to start on any other platform.
 - **Versions:**
   - Velero v1.19.0. The image `velero/velero:v1.19.0` is pinned by digest,
     `sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f`
@@ -438,8 +442,9 @@ context is. The cluster mounts the same PodSecurity admission file that
 [the restricted-default config][crd] uses, as
 [00.07](../00-foundations/07-local-cluster-setup.md) explains, so
 a namespace with no label is judged at `restricted`. It differs from that
-config in being one node, in pinning the node image by digest and in
-setting etcd's `unsafe-no-fsync`. That flag skips fsync on writes, so a
+config in setting etcd's `unsafe-no-fsync` flag, in longer kubeadm
+timeouts, and in an absolute mount path and a per-cluster name that the script
+writes. The `unsafe-no-fsync` flag skips fsync on writes, so a
 crash can lose data. It is acceptable only on a throwaway lab cluster like
 this one. Never copy it to a cluster that holds data you need.
 
@@ -815,14 +820,17 @@ What the parts do:
 - **`upgradeCRDs: false` and `--skip-crds`** leave the CRDs to the CLI. The
   [1.19 upgrade page][upg] gives the way to apply them: run
   `velero install --crds-only --dry-run -o yaml` and pipe the output into
-  `kubectl apply --server-side -f -`.
+  `kubectl apply -f -`. The lab adds `--server-side` to that apply. It did
+  not test the difference, so treat the flag as the lab's own choice.
 - **`snapshotsEnabled: false`** turns off Velero's own volume snapshots. The
   CSI plugin takes the snapshots (`EnableCSI`), and the data mover copies
   their contents to the bucket.
 - **`deployNodeAgent: true` with `nodeAgent.disableHostPath: true`** runs the
-  node agent with no host path. The [file-system backup page][fsb] says that
-  file-system backup does not support hostPath volumes. Without one, the node
-  agent does not need `privileged`.
+  node agent with no host path. The [CSI data movement page][csi] says the
+  built-in data mover does not need the host path for pod volumes in the node
+  agent pods, and that `--node-agent-disable-host-path` removes it when
+  file-system backup is not used. Without a host path, the node agent does not
+  need `privileged`.
 - **`backupStorageLocation`** points at the lab's S3-compatible store. The
   bucket is `velero`. `s3Url` is the address the pods use, the store's
   container name on the kind network. `publicUrl` is the address the CLI uses
@@ -1163,7 +1171,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: postgres
-          image: postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c  # postgres:16
+          image: postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c  # postgres:16 as pinned by the Bookstore
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -1644,20 +1652,34 @@ standard                rancher.io/local-path   Delete          WaitForFirstCons
 ```
 
 `ReadOnly` disables backup creation and deletion from the second cluster, so
-Velero there will not change the record it reads. The object store stays the
-source of truth, as [How Velero works][hvw] explains.
+Velero there will not add or remove backups in the record it reads. The
+object store stays the source of truth, as [How Velero works][hvw] explains.
+It does not make the bucket read-only. Every restore writes into the same
+bucket, under `restores/<name>/`. In Velero v1.19.0's restore controller and
+object store ([restore_controller.go][vrc], [object_store.go][vos]), a
+restore calls `PutRestoreLog`, `PutRestoreResults`,
+`PutRestoredResourceList`, `PutRestoreItemOperations` and
+`PutRestoreVolumeInfo`. The controller adds a failed log upload to the
+restore's errors, and a restore with errors ends `PartiallyFailed`. This was
+read from the source and not run.
 
 `ReadOnly` is a Velero setting, not a storage permission. The lab hands the
 second cluster the same read-write key as the first, in the same
 `velero-cloud-credentials` Secret. A compromised second cluster, or its
 root data-mover pods, could still write to the bucket and delete from it.
-Issue the second cluster a key that can only read that bucket. In Garage, that
-is a second key granted with `garage bucket allow --read` and no `--write`.
-The lab did not test a read-only key. Sync runs every minute by
-default (`--backup-sync-period`), and the lab sets 30 seconds. The sync is why
-the clock reads 137 seconds here. The 69 seconds after the storage layer
-cover the Velero install, the rollouts and the wait for the first sync. The
-transcript does not split them further.
+A key that can only read the bucket looks like the fix, but the restore
+writes above mean such a key would make every restore on the second cluster
+report errors, and its stored results and warnings would be lost. Two
+options work. Allow writes only under the `restores/` prefix, with an S3 or
+IAM prefix condition on a store that supports one (Garage does not have
+prefix policies), or issue a read-only key and test it in your own drill,
+expecting restore errors. The lab did neither: it did not test a read-only
+key, and it did not test a prefix-scoped key.
+
+Sync runs every minute by default (`--backup-sync-period`), and the lab sets
+30 seconds. Some of the 69 seconds after the storage layer is the wait for the
+first sync, at most 30 seconds at the lab's period. The rest covers the Velero
+install and the rollouts, and the transcript does not split the time.
 
 Moving to a new cluster has limits, per the [migration page][mig]. Velero
 does not restore into a cluster with a lower Kubernetes version than the
@@ -2279,7 +2301,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   containers:
     - name: postgres
-      image: postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c  # postgres:16
+      image: postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c  # postgres:16 as pinned by the Bookstore
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -2527,11 +2549,13 @@ Two limits matter for the design, both from the
 > from the cluster. Scope the storage key to that one bucket. A key that can
 > reach other buckets turns a cluster compromise into a wider data loss.
 
-> **In production:** issue the target cluster its own storage key with
-> read permission on the backup bucket and no write permission. The
-> `ReadOnly` access mode is enforced by Velero alone, so it does not stop a
-> compromised target cluster or its mover pods from writing with a writable
-> key. The lab reused the writable key on both clusters.
+> **In production:** issue the target cluster its own storage key, one that
+> cannot write or delete backups. The `ReadOnly` access mode is enforced by
+> Velero alone, so it does not stop a compromised target cluster or its mover
+> pods from writing with a writable key. A restore still writes its log and
+> results under `restores/` in the bucket, so a read-only key makes restores
+> report errors: scope writes to that prefix if your store can, or test the
+> key in your drill. The lab reused the writable key on both clusters.
 
 > **In production:** set the backup schedule and its TTL in a schedule
 > object, not by hand. The lab backup ran with no TTL flag and its
@@ -2591,7 +2615,9 @@ The drill did not run these. Each claim here is cited and not shown.
   [file-system backup page](https://velero.io/docs/v1.19/file-system-backup/)
   says hostPath volumes are not supported and local volumes are.
 - **In-place restore into an existing claim.** Velero 1.19 adds
-  `--existing-volume-data-policy full|incremental`. The [in-place restore
+  `--existing-volume-data-policy full|incremental`, the one flag that
+  overwrites data in an existing bound PVC (the [restore reference][vres]
+  says `--existing-resource-policy` alone does not). The [in-place restore
   page][vinplace] says to stop the pods that use the volume first. The lab's
   in-place restore in step 7 recreated the namespace and its claim from
   nothing.
@@ -2707,8 +2733,9 @@ Checklist before you call a restore drill done:
 - Write a marker row before the backup, and read it back after the restore.
   A restore with no marker check proves nothing about the data.
 - Set the backup location on the target cluster to `ReadOnly`, so Velero
-  will not change the bucket, and give the target a storage key with read
-  permission only, so the key will not allow it either.
+  will not create or delete backups, and give the target a key that cannot
+  write or delete backups, tested in your drill (restores write their logs
+  under `restores/`).
 - Time the drill with a clock that starts at the declaration and stops at
   the marker check.
 - State the target before the drill, and print `within` or `over` from the
