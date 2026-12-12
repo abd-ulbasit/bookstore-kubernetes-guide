@@ -1,0 +1,298 @@
+# Runner recording for 02-networking/08-grpc-streaming-and-retries.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48952544232 (attempt 1)
+# Commit: e8693df0219b929994769776505a6cb5c76b732c
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/02-08.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+ingress2gateway v1.2.0: sha256 9aaef850521a6b21... matches the pin and checksums.txt
+envoy gateway v1.10.1 install.yaml: sha256 fee298f4b50aecf1... matches the pin and the digest GitHub publishes
+
+$ kubectl version --client | head -1; ingress2gateway version | head -1
+Client Version: v1.37.2
+ingress2gateway version: 1.2.0
+
+## step 2: Envoy Gateway, installed into a namespace labelled restricted first
+$ grep -c 'image: docker.io/envoyproxy/gateway@sha256' install.yaml; kubectl apply --server-side --force-conflicts -f install.yaml 2>&1 | grep -c ' serverside-applied'
+3
+41
+
+$ kubectl -n envoy-gateway-system get deploy envoy-gateway
+NAME            READY   UP-TO-DATE   AVAILABLE   AGE
+envoy-gateway   1/1     1            1           5s
+$ kubectl get crd grpcroutes.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io -o custom-columns='NAME:.metadata.name,BUNDLE:.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version,CHANNEL:.metadata.annotations.gateway\.networking\.k8s\.io/channel'
+NAME                                   BUNDLE   CHANNEL
+grpcroutes.gateway.networking.k8s.io   v1.6.1   experimental
+httproutes.gateway.networking.k8s.io   v1.6.1   experimental
+$ kubectl explain httproute.spec.rules.retry --api-version=gateway.networking.k8s.io/v1 | sed -n 1,12p
+GROUP:      gateway.networking.k8s.io
+KIND:       HTTPRoute
+VERSION:    v1
+
+FIELD: retry <Object>
+
+
+DESCRIPTION:
+    Retry defines the configuration for when to retry an HTTP request.
+    
+    Support: Extended
+    
+
+## step 3: the namespace, the code, the policies and the workloads
+$ k get pods -o wide --no-headers | awk '{print $1, $2, $3}'
+grpc-596868d7f4-cvxgw 1/1 Running
+grpc-596868d7f4-l2qn2 1/1 Running
+grpc-596868d7f4-r62mk 1/1 Running
+lg-85bdc6c49b-rwqsb 1/1 Running
+nginx-hop-d9d4b7df6-wf726 1/1 Running
+shop-bad-6ccd84b8b8-pl7td 1/1 Running
+shop-good-7b7f88cc5d-dhl8l 1/1 Running
+shop-good-7b7f88cc5d-mpj6d 1/1 Running
+sse-bye-5b6bff9f98-snls5 1/1 Running
+sse-exit-f6b7d5757-lfv7h 1/1 Running
+sse-ignore-5bb6c9d789-46fh4 1/1 Running
+
+check: every workload is Ready: ok
+
+## step 4: the gateway: an EnvoyProxy with a short drain, a GatewayClass and a Gateway
+$ k get gateway gw
+NAME   CLASS       ADDRESS        PROGRAMMED   AGE
+gw     p02-08-eg   10.96.162.21   True         11s
+$ kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name=gw -o jsonpath='{range .items[0].spec.containers[*]}{.name}{"  "}{.image}{"\n"}{end}'
+envoy  docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+shutdown-manager  docker.io/envoyproxy/gateway@sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd
+$ echo "the gateway Service: $GWSVC, a ClusterIP Service on port 80"
+the gateway Service: envoy-p02-08-app-gw-10d7134d, a ClusterIP Service on port 80
+
+## part A: a gRPC client and a ClusterIP
+## step 5: one channel, 300 calls through the ClusterIP; then 300 channels
+$ lg grpc-one grpc:50051 300
+grpc-596868d7f4-l2qn2: 300
+$ lg grpc-many grpc:50051 300
+grpc-596868d7f4-cvxgw: 93, grpc-596868d7f4-l2qn2: 110, grpc-596868d7f4-r62mk: 97
+
+check: one channel stays on one Pod: ok
+
+## step 6: fix one, a headless Service, dns:/// and round_robin on the client
+$ k get svc grpc grpc-headless -o custom-columns='NAME:.metadata.name,CLUSTER-IP:.spec.clusterIP'
+NAME            CLUSTER-IP
+grpc            10.96.221.245
+grpc-headless   None
+$ lg grpc-one dns:///grpc-headless.p02-08-app.svc.cluster.local:50051 300 rr
+grpc-596868d7f4-cvxgw: 101, grpc-596868d7f4-l2qn2: 100, grpc-596868d7f4-r62mk: 99
+
+check: round_robin spreads over three Pods: ok
+
+## step 7: fix two, a GRPCRoute: the gateway balances each call
+$ k get grpcroute who -o jsonpath='{.status.parents[0].conditions[*].type}={.status.parents[0].conditions[*].status}{"\n"}'
+Accepted ResolvedRefs=True True
+$ lg grpc-one $GW:80 300
+grpc-596868d7f4-cvxgw: 90, grpc-596868d7f4-l2qn2: 107, grpc-596868d7f4-r62mk: 103
+
+check: the gateway spreads one channel over three Pods: ok
+
+## step 8: fix three, MaxConnectionAge 5 s on the servers: GOAWAY, then a new connection
+$ k get deploy grpc -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MAX_AGE_MS")].value}{"\n"}'
+5000
+$ lg grpc-age grpc:50051 40
+  0-  5s  grpc-646b7d49fd-tsp7z: 50
+  5- 10s  grpc-646b7d49fd-nhtcs: 47, grpc-646b7d49fd-tsp7z: 2
+ 10- 15s  grpc-646b7d49fd-nhtcs: 4, grpc-646b7d49fd-tsp7z: 45
+ 15- 20s  grpc-646b7d49fd-tsp7z: 50
+ 20- 25s  grpc-646b7d49fd-nhtcs: 48, grpc-646b7d49fd-tsp7z: 1
+ 25- 30s  grpc-646b7d49fd-nhtcs: 2, grpc-646b7d49fd-tkldf: 48
+ 30- 35s  grpc-646b7d49fd-nhtcs: 47, grpc-646b7d49fd-tkldf: 2
+ 35- 40s  grpc-646b7d49fd-tkldf: 47, grpc-646b7d49fd-tsp7z: 2
+
+## part B: streams through the gateway
+## step 9: a 20 event stream, one event a second, with no timeout set on the route
+$ lg sse "http://$GW/sse-bye?n=20&every=1"
+events=14 first=1.0s last=14.0s done_event=False bye_event=False http_end=clean after=16.0s
+
+check: the default 15 s route timeout cut the stream: ok
+
+## step 10: the same stream with timeouts.request: 0s on the route
+$ k get httproute streams -o jsonpath='{.spec.rules[0].timeouts}{"\n"}'
+{"request":"0s"}
+$ lg sse "http://$GW/sse-bye?n=20&every=1"
+events=20 first=1.0s last=20.0s done_event=True bye_event=False http_end=clean after=20.0s
+
+check: the stream ran to its end: ok
+
+## step 11: a quiet stream, a stream idle timeout of 4 s, then heartbeats
+$ lg sse "http://$GW/sse-bye?n=2&every=6"
+events=0 arrivals=[] first=0.0s last=0.0s done_event=False bye_event=False http_end=clean after=5.0s
+$ lg sse "http://$GW/sse-bye?n=2&every=6&beat=2"
+events=2 arrivals=[6.0, 12.0] first=6.0s last=12.0s done_event=True bye_event=False http_end=clean after=12.0s
+
+check: the quiet stream was cut by the idle timeout, the heartbeating one ran to its end: ok
+
+## step 12: where a buffer can be: nginx in front, a chunked or a close-delimited body, X-Accel-Buffering: no
+$ lg sse "http://nginx-hop:8080/sse-bye?n=8&every=1"
+events=8 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] first=1.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+$ lg sse "http://nginx-hop:8080/sse-bye?n=8&every=1&raw=1"
+events=8 arrivals=[8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0] first=8.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+$ lg sse "http://nginx-hop:8080/sse-bye?n=8&every=1&raw=1&xab=no"
+events=8 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] first=1.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+$ lg sse "http://$GW/sse-bye?n=8&every=1&raw=1"
+events=8 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] first=1.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
+
+check: nginx held a close-delimited body until its end, and X-Accel-Buffering: no released it: ok
+
+## step 13: delete the backend Pod 5 s into a 30 s stream, for three kinds of server
+# sse-exit: SIGTERM ends the process at once (a handler that calls exit)
+$ lg sse "http://$GW/sse-exit?n=30&every=1" &  sleep 5; kubectl delete pod -l app=sse-exit --wait=false
+events=4 arrivals=[1.0, 2.0, 3.0, 4.0] first=1.0s last=4.0s done_event=False bye_event=False http_end=clean after=5.9s
+
+# sse-ignore: SIGTERM is ignored (a PID 1 with no handler), grace period 10 s
+$ lg sse "http://$GW/sse-ignore?n=30&every=1" &  sleep 5; kubectl delete pod -l app=sse-ignore --wait=false
+events=14 first=1.0s last=14.0s done_event=False bye_event=False http_end=clean after=15.9s
+
+# sse-bye: a 2 s preStop, then SIGTERM; the server sends an event: bye and ends the stream
+$ lg sse "http://$GW/sse-bye?n=30&every=1" &  sleep 5; kubectl delete pod -l app=sse-bye --wait=false
+events=6 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0] first=1.0s last=6.0s done_event=False bye_event=True http_end=clean after=6.9s
+
+## step 14: delete the gateway Pod 5 s into a 40 s stream (drainTimeout 20s, minDrainDuration 5s)
+$ lg sse "http://$GW/sse-bye?n=40&every=1" &  sleep 5; kubectl -n envoy-gateway-system delete pod -l gateway.envoyproxy.io/owning-gateway-name=gw --wait=false
+events=25 first=1.0s last=25.0s done_event=False bye_event=False http_end=clean after=25.8s
+
+## part C: a retry storm, counted at the backends
+## step 15: a backend that answers 503 after 100 ms: 400 requests, 40 at a time, no retries
+$ lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
+client requests=400 concurrency=40 statuses={503: 400}
+upstream requests=400 (1.00 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 400
+
+check: no retries: one upstream request per client request: ok
+
+## step 16: BackendTrafficPolicy retry: numRetries 3 on 5xx
+$ k get backendtrafficpolicy storm -o jsonpath='{.spec.retry}{"\n"}'
+{"numRetries":3,"perRetry":{"backOff":{"baseInterval":"25ms","maxInterval":"250ms"}},"retryOn":{"triggers":["5xx"]}}
+$ lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
+client requests=400 concurrency=40 statuses={503: 400}
+upstream requests=1600 (4.00 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 1600
+
+check: three retries made the backend take about four times the load: ok
+
+## step 17: the same retries inside a retry budget of 20 percent of concurrent requests
+$ k get backendtrafficpolicy storm -o jsonpath='{.spec.circuitBreaker}{"\n"}'
+{"maxConnections":1024,"maxParallelRequests":1024,"maxParallelRetries":1024,"maxPendingRequests":1024,"retryBudget":{"minRetryConcurrency":3,"percent":{"denominator":100,"numerator":20}}}
+$ lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
+client requests=400 concurrency=40 statuses={503: 400}
+upstream requests=483 (1.21 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 483
+
+check: the retry budget kept the backend under twice the client load: ok
+
+## step 18: one bad Pod among three (shop-good x2, shop-bad x1), two retries, no outlier detection
+$ lg load $GW:80 "/mixed" 300 30 $IPS_ALL
+client requests=300 concurrency=30 statuses={200: 300}
+upstream requests=450 (1.50 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 150, shop-good-7b7f88cc5d-dhl8l: 149, shop-good-7b7f88cc5d-mpj6d: 151
+
+## step 19: the same with passive health checking: eject a Pod after 3 consecutive 5xx for 30 s
+$ k get backendtrafficpolicy storm2 -o jsonpath='{.spec.healthCheck}{"\n"}'
+{"passive":{"alwaysEjectOneEndpoint":false,"baseEjectionTime":"30s","consecutive5XxErrors":3,"consecutiveLocalOriginFailures":5,"interval":"1s","maxEjectionPercent":50,"splitExternalLocalOriginErrors":false}}
+$ lg load $GW:80 "/mixed" 300 30 $IPS_ALL
+client requests=300 concurrency=30 statuses={200: 300}
+upstream requests=303 (1.01 per client request) by Pod: shop-bad-6ccd84b8b8-pl7td: 3, shop-good-7b7f88cc5d-dhl8l: 150, shop-good-7b7f88cc5d-mpj6d: 150
+
+check: the bad Pod was ejected after a handful of requests: ok
+
+## step 20: a circuit breaker limit: 10 requests in flight, the rest refused; 40 clients send a 1 s request
+$ lg load $GW:80 "/slow?delay=1" 40 40 $IPS_GOOD
+client requests=40 concurrency=40 statuses={503: 30, 200: 10}
+upstream requests=10 (0.25 per client request) by Pod: shop-good-7b7f88cc5d-dhl8l: 6, shop-good-7b7f88cc5d-mpj6d: 4
+
+$ lg load $GW:80 "/slow?delay=1" 40 40 $IPS_GOOD
+client requests=40 concurrency=40 statuses={503: 35, 200: 5}
+upstream requests=5 (0.12 per client request) by Pod: shop-good-7b7f88cc5d-dhl8l: 2, shop-good-7b7f88cc5d-mpj6d: 3
+
+## step 21: the migration tool, on 02.04 Ingress (the Traefik one), run on this machine
+$ ingress2gateway print --no-color --providers traefik --input-file "$REPO/full-guide/examples/bookstore/raw-manifests/50-ingress-traefik.yaml" 2>&1 | grep -v '^$\|generator\|^status\|parents: \[\]'
+┌─ WARN  ────────────────────────────────────────
+│  Gateway API does not support configuring URL normalization (RFC 3986, Section 6). Please check if this matters for your use case and consult implementation-specific details.
+│  source: STANDARD_EMITTER
+└─
+┌─ WARN  ────────────────────────────────────────
+│  annotation "traefik.ingress.kubernetes.io/router.middlewares" (value: "bookstore-rewrite-api-prefix@kubernetescrd") on ingress bookstore/bookstore is not supported by the Traefik provider and will not be converted. Please review the Gateway API equivalent manually.
+│  source: TRAEFIK
+└─
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  annotations:
+  name: traefik
+  namespace: bookstore
+spec:
+  gatewayClassName: traefik
+  listeners:
+  - hostname: bookstore.localdev.me
+    name: bookstore-localdev-me-http
+    port: 80
+    protocol: HTTP
+  - hostname: bookstore.localdev.me
+    name: bookstore-localdev-me-https
+    port: 443
+    protocol: HTTPS
+    tls:
+      certificateRefs:
+      - group: ""
+        kind: Secret
+        name: bookstore-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+  name: bookstore-bookstore-localdev-me
+  namespace: bookstore
+spec:
+  hostnames:
+  - bookstore.localdev.me
+  parentRefs:
+  - name: traefik
+  rules:
+  - backendRefs:
+    - name: catalog
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /api/books
+  - backendRefs:
+    - name: orders
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /api/orders
+  - backendRefs:
+    - name: storefront
+      port: 80
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+$ ingress2gateway print --no-color --providers traefik --input-file "$REPO/full-guide/examples/bookstore/raw-manifests/50-ingress-traefik.yaml" 2>/dev/null | grep -c 'URLRewrite\|replacePath'
+0
+
+## step 22: the footprint of the whole lab, measured
+$ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker stats --no-stream --format '{{.Name}}  memory {{.MemUsage}}  cpu {{.CPUPerc}}' "$n"; done
+bookstore-control-plane  memory 1.31GiB / 15.33GiB  cpu 16.82%
+$ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do printf 'memory.peak of the node container (includes page cache): '; docker exec "$n" cat /sys/fs/cgroup/memory.peak 2>/dev/null | awk '{printf "%.0f MiB\n", $1/1048576}'; done
+memory.peak of the node container (includes page cache): 2770 MiB
+$ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker exec "$n" crictl stats 2>/dev/null | awk 'NR>1{v=$4; u=v; gsub(/[0-9.]/,"",u); n=v+0; if(u=="kB")n/=1024; else if(u=="B")n/=1048576; else if(u=="GB")n*=1024; s+=n; c++} END{printf "%d containers, working sets add up to about %.0f MiB\n", c, s}'; done
+23 containers, working sets add up to about 1062 MiB
+$ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this machine"
+some avg10=0.00 avg60=0.00 avg300=0.00 total=36
+full avg10=0.00 avg60=0.00 avg300=0.00 total=30
+
+## step 23: cleanup
+checks failed: 0
