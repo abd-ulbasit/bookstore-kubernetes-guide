@@ -1122,8 +1122,8 @@ the Pods metric `http_requests_per_second`, which only an adapter serving
 `custom.metrics.k8s.io` can answer. The composed cluster installs no adapter,
 so this metric is unserved here.
 [06.04 step 5](../06-production-readiness/04-autoscaling.md#5-serve-a-prometheus-query-to-the-hpa)
-installs prometheus-adapter and records the same HPA going from
-`ScalingActive` False to True. This run was not repeated with an adapter, so
+installs prometheus-adapter and records an HPA with the same Pods metric
+going from `ScalingActive` False to True. This run was not repeated with an adapter, so
 the output below shows the unserved case:
 
 ```sh

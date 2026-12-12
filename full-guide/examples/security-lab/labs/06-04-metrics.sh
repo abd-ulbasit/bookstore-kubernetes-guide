@@ -33,8 +33,9 @@
 # Tools. kind, kubectl and Helm are downloaded at a pinned release and checked
 # against the SHA-256 published beside it. kind is used from the machine when
 # it reports the pinned version (the lab host wraps the same release), and the
-# download is used otherwise. Third-party images are pinned by digest. docker,
-# jq, curl and openssl are taken from the machine. Run it from any directory;
+# download is used otherwise. Helm's repositories and cache live in the work
+# directory, not in your Helm configuration. Third-party images are pinned by
+# digest. docker, jq, curl and openssl are taken from the machine. Run it from any directory;
 # it needs docker on this machine to build the catalog image.
 #
 # The steps that induce a failure are labelled "deliberate".
@@ -70,9 +71,14 @@ work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin policies
 export KUBECONFIG="$work/kubeconfig"
 export PATH="$work/bin:$PATH"
+# Helm keeps its repositories and cache in the work directory, so the lab adds
+# nothing to your own Helm configuration.
+export HELM_CONFIG_HOME="$work/helm/config" HELM_CACHE_HOME="$work/helm/cache" HELM_DATA_HOME="$work/helm/data"
 have_cluster=0
 cleanup() {
   if [ "$have_cluster" = 1 ]; then kind delete cluster --name "$CLUSTER" >/dev/null 2>&1; fi
+  # The catalog image built for the lab, if the run stopped before step 9e.
+  docker rmi bookstore/catalog:p06-04-lab >/dev/null 2>&1
   cd / && rm -rf "$work"
 }
 trap cleanup EXIT
