@@ -264,7 +264,7 @@ default macros, such as `container` and `spawned_process`, are listed in the
 below. The rules are left out; lines marked `# ...` are skipped.
 
 ```bash
-cat "<tmp>/p1812.m1hpX8/syscall-rules.yaml"
+cat "<tmp>/p1812.uj7rfC/syscall-rules.yaml"
 ```
 
 <!-- gate: output -->
@@ -338,7 +338,7 @@ plugin 0.18.0 declares. It has three lists, six macros and six rules. Read it
 in that order.
 
 ```bash
-cat "<tmp>/p1812.m1hpX8/falco-audit/rules-v1.yaml"
+cat "<tmp>/p1812.uj7rfC/falco-audit/rules-v1.yaml"
 ```
 
 <!-- gate: output -->
@@ -477,7 +477,7 @@ Step 5 runs the file through `falco -V` with the k8saudit plugin loaded. The
 image is pinned by digest. The command and its whole output are:
 
 ```bash
-docker run --rm --entrypoint falco -v "<tmp>/p1812.m1hpX8/falco-audit:/w:ro" "docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
+docker run --rm --entrypoint falco -v "<tmp>/p1812.uj7rfC/falco-audit:/w:ro" "docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e" -c /w/falco.yaml -V /w/rules.yaml 2>&1 | sed -E "s/@([0-9])/ \1/g"
 ```
 
 <!-- gate: output -->
@@ -520,7 +520,7 @@ exception keyed on identity and namespace covers only that identity in that
 namespace, so a copy of the job reading Secrets elsewhere still alerts.
 
 ```bash
-diff "<tmp>/p1812.m1hpX8/falco-audit/rules-v1.yaml" "<tmp>/p1812.m1hpX8/falco-audit/rules-v2.yaml"
+diff "<tmp>/p1812.uj7rfC/falco-audit/rules-v1.yaml" "<tmp>/p1812.uj7rfC/falco-audit/rules-v2.yaml"
 ```
 
 <!-- gate: output -->
@@ -556,10 +556,10 @@ plus two for the exception: `t12`, the `builder-sync` read in its own
 namespace, which must stay silent, and `t13`, the same identity reading in
 another namespace, which must still alert. The
 silent cases need care, because a replay that fails to start also produces no
-alerts, and `-` would then pass every time. The first six recordings of the lab
-showed that failure: the helper put an option before the image name, Docker
-rejected it, and the `-` rows passed on nothing. This run replayed seven
-alerts for v1, so the silent rows passed on events Falco read.
+alerts, and `-` would then pass every time. Earlier recordings of the lab
+showed it: a replay that fails to start prints no alerts, and the `-` rows
+pass on nothing. This run replayed seven alerts for v1, so the silent rows
+passed on events Falco read.
 
 <!-- gate: output -->
 ```
@@ -692,10 +692,11 @@ Falco Talon acts on it.
   `ContainerCreating` with a FailedMount. In run 4 the read was killed, but
   the check that Tetragon had logged the kill ran before the event reached its
   export, and the script now retries. Parts 3 and 5 explain each fix. The
-  audit replay failed in all of the first six runs, because its helper put an
-  option before the image name and Docker rejected the command. Run 7, the
-  one this chapter shows, is the first where the replay ran, with the option
-  moved after the image name. It also adds the negative tests of step 22a, the
+  audit replay produced no alerts in any of the first six runs. In runs 1 and
+  4 it could not load the k8saudit plugin, in runs 2 and 5 it lacked
+  `/host/proc`, and in run 6 Docker rejected `--disable-source` because the
+  helper put it before the image name. Run 7, the one this chapter shows, is
+  the first where the replay ran, with the option moved after the image name. It also adds the negative tests of step 22a, the
   non-blocking connect of step 22b, the stand-alone quarantine test of step
   28a, and a `kubectl debug` capture read from the container log.
 
@@ -740,7 +741,7 @@ meant for a sandbox, so run it only against the throwaway cluster [getting
 started][stratus-gs].
 
 ```bash
-curl -fsSL -o "<tmp>/p1812.m1hpX8/dl/checksums.txt" "https://github.com/DataDog/stratus-red-team/releases/download/v2.38.2/checksums.txt" && curl -fsSL -o "<tmp>/p1812.m1hpX8/dl/stratus-red-team_Linux_x86_64.tar.gz" "https://github.com/DataDog/stratus-red-team/releases/download/v2.38.2/stratus-red-team_Linux_x86_64.tar.gz"
+curl -fsSL -o "<tmp>/p1812.uj7rfC/dl/checksums.txt" "https://github.com/DataDog/stratus-red-team/releases/download/v2.38.2/checksums.txt" && curl -fsSL -o "<tmp>/p1812.uj7rfC/dl/stratus-red-team_Linux_x86_64.tar.gz" "https://github.com/DataDog/stratus-red-team/releases/download/v2.38.2/stratus-red-team_Linux_x86_64.tar.gz"
 ```
 
 <!-- gate: output -->
@@ -817,8 +818,8 @@ container that mounts one scratch directory and nothing else, on a runner that
 is deleted afterwards. The command also names each artifact by digest.
 
 ```bash
-docker run --rm --user 0:0 -v "<tmp>/p1812.m1hpX8/falco-audit/plugins:/plugins" "docker.io/falcosecurity/falcoctl:0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023" artifact install "ghcr.io/falcosecurity/plugins/plugin/k8saudit:0.18.0@sha256:ca794b24fee51095579b63b4e8a57030de6e3a8489bcd11d1960aa26a021308f" "ghcr.io/falcosecurity/plugins/plugin/json:0.7.4@sha256:b867a72796552499e3212f5b7af51cbeb5587348041f72d6f2131c575f6fb312" --plugins-dir /plugins --rulesfiles-dir /plugins/rules 2>&1 | tail -8
-ls "<tmp>/p1812.m1hpX8/falco-audit/plugins"
+docker run --rm --user 0:0 -v "<tmp>/p1812.uj7rfC/falco-audit/plugins:/plugins" "docker.io/falcosecurity/falcoctl:0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023" artifact install "ghcr.io/falcosecurity/plugins/plugin/k8saudit:0.18.0@sha256:ca794b24fee51095579b63b4e8a57030de6e3a8489bcd11d1960aa26a021308f" "ghcr.io/falcosecurity/plugins/plugin/json:0.7.4@sha256:b867a72796552499e3212f5b7af51cbeb5587348041f72d6f2131c575f6fb312" --plugins-dir /plugins --rulesfiles-dir /plugins/rules 2>&1 | tail -8
+ls "<tmp>/p1812.uj7rfC/falco-audit/plugins"
 ```
 
 <!-- gate: output -->
@@ -939,7 +940,7 @@ ch.09](../05-security/09-running-security-on-a-platform-team.md) covers how
 the registry and its expiry work.
 
 ```bash
-kubectl apply -f "<tmp>/p1812.m1hpX8/lab.yaml" 2>&1 | grep -c created
+kubectl apply -f "<tmp>/p1812.uj7rfC/lab.yaml" 2>&1 | grep -c created
 ```
 
 <!-- gate: output -->
@@ -1310,7 +1311,7 @@ The three rules:
   false-positive drill in Part 6 uses it.
 
 ```bash
-helm install falco-talon "<tmp>/p1812.m1hpX8/charts/falco-talon-0.5.1.tgz" --namespace p18-12-response -f "<tmp>/p1812.m1hpX8/talon-values.yaml" --post-renderer "<tmp>/p1812.m1hpX8/bin/talon-pin" 2>&1 | head -12
+helm install falco-talon "<tmp>/p1812.uj7rfC/charts/falco-talon-0.5.1.tgz" --namespace p18-12-response -f "<tmp>/p1812.uj7rfC/talon-values.yaml" --post-renderer "<tmp>/p1812.uj7rfC/bin/talon-pin" 2>&1 | head -12
 kubectl rollout status deployment/falco-talon -n p18-12-response --timeout=240s
 kubectl get deployment falco-talon -n p18-12-response -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
 ```
@@ -1407,7 +1408,7 @@ In your cluster, set those values and re-run before you rely on the
 namespace's boundary.
 
 ```bash
-helm install falco "<tmp>/p1812.m1hpX8/charts/falco-9.2.2.tgz" --namespace p18-12-falco -f "<tmp>/p1812.m1hpX8/falco-values.yaml" 2>&1 | head -12
+helm install falco "<tmp>/p1812.uj7rfC/charts/falco-9.2.2.tgz" --namespace p18-12-falco -f "<tmp>/p1812.uj7rfC/falco-values.yaml" 2>&1 | head -12
 ```
 
 <!-- gate: output -->
@@ -1448,7 +1449,7 @@ privileged fallback in the script never ran.
 
 ```bash
 # attempt 1: the chart defaults, which keep the agent unprivileged and mount bpffs from an init container
-helm install tetragon "<tmp>/p1812.m1hpX8/charts/tetragon-1.8.0.tgz" --namespace p18-12-tetragon -f "<tmp>/p1812.m1hpX8/tetragon-values.yaml" 2>&1 | head -12
+helm install tetragon "<tmp>/p1812.uj7rfC/charts/tetragon-1.8.0.tgz" --namespace p18-12-tetragon -f "<tmp>/p1812.uj7rfC/tetragon-values.yaml" 2>&1 | head -12
 ```
 
 Helm prints two PodSecurity warnings, one for the agent and one for the
@@ -1587,7 +1588,7 @@ priority and rule. The `<tmp>` in the path is the scratch directory the lab
 wrote its Falco JSON to:
 
 ```bash
-jq -r '[.priority, .rule] | @tsv' "<tmp>/p1812.m1hpX8/falco-all.jsonl" | sort | uniq -c | sort -nr | head -8
+jq -r '[.priority, .rule] | @tsv' "<tmp>/p1812.uj7rfC/falco-all.jsonl" | sort | uniq -c | sort -nr | head -8
 ```
 
 <!-- gate: output -->
@@ -1775,7 +1776,11 @@ silent: the miner rule, for a command line that only mentions one (0 alerts)
 ```
 
 The allowlisted reader stayed silent and its twin alerted once. Every other
-test stayed silent. All eight checks passed, among them one that the controls
+test stayed silent. One caveat on the canary line: the rule needs an open for
+reading of a regular file whose name ends in `canary-credentials`, and `ls`
+only reads the directory, so the listing could never match. Only the read of
+`/etc/hostname` is a real negative for that rule, and the listing adds
+nothing to it. All eight checks passed, among them one that the controls
 were detected:
 
 <!-- gate: output -->
@@ -1946,7 +1951,7 @@ spec:
 ```
 
 ```bash
-kubectl apply -f "<tmp>/p1812.m1hpX8/tracing-policy.yaml"
+kubectl apply -f "<tmp>/p1812.uj7rfC/tracing-policy.yaml"
 ```
 
 <!-- gate: output -->
@@ -2047,7 +2052,7 @@ check ok: Tetragon recorded the Sigkill
 And Falco's record of the same canary rule, by namespace, Pod and priority:
 
 ```bash
-jq -r 'select(.rule == "P1812 Canary credentials read") | [.output_fields["k8s.ns.name"], .output_fields["k8s.pod.name"], .priority] | @tsv' "<tmp>/p1812.m1hpX8/falco-all.jsonl" | sort | uniq -c
+jq -r 'select(.rule == "P1812 Canary credentials read") | [.output_fields["k8s.ns.name"], .output_fields["k8s.pod.name"], .priority] | @tsv' "<tmp>/p1812.uj7rfC/falco-all.jsonl" | sort | uniq -c
 ```
 
 <!-- gate: output -->
@@ -2372,7 +2377,7 @@ reads the run's Falco output file in the script's scratch directory, so run it
 against your own output:
 
 ```bash
-jq -r 'select(.rule | startswith("P1812") | not) | [.priority, .rule] | @tsv' "<tmp>/p1812.m1hpX8/falco-all.jsonl" | sort | uniq -c | sort -nr | head -6
+jq -r 'select(.rule | startswith("P1812") | not) | [.priority, .rule] | @tsv' "<tmp>/p1812.uj7rfC/falco-all.jsonl" | sort | uniq -c | sort -nr | head -6
 ```
 
 <!-- gate: output -->
@@ -2542,7 +2547,7 @@ spec:
 ```
 
 ```bash
-kubectl apply -f "<tmp>/p1812.m1hpX8/quarantine.yaml"
+kubectl apply -f "<tmp>/p1812.uj7rfC/quarantine.yaml"
 ```
 
 <!-- gate: output -->
@@ -2577,7 +2582,7 @@ its events before the Pod is deleted. The next command writes all three to the
 evidence directory:
 
 ```bash
-kubectl get pod web -n p18-12-app -o yaml > "<tmp>/p1812.m1hpX8/evidence/pod.yaml"; kubectl logs web -n p18-12-app > "<tmp>/p1812.m1hpX8/evidence/container.log" 2>&1; kubectl get events -n p18-12-app --sort-by=.lastTimestamp > "<tmp>/p1812.m1hpX8/evidence/events.txt" 2>&1
+kubectl get pod web -n p18-12-app -o yaml > "<tmp>/p1812.uj7rfC/evidence/pod.yaml"; kubectl logs web -n p18-12-app > "<tmp>/p1812.uj7rfC/evidence/container.log" 2>&1; kubectl get events -n p18-12-app --sort-by=.lastTimestamp > "<tmp>/p1812.uj7rfC/evidence/events.txt" 2>&1
 ```
 
 Next an ephemeral debug container shares the `app` container's process
@@ -2596,7 +2601,7 @@ second way that does not attach: it starts the container, waits for it to
 finish and reads its log.
 
 ```bash
-timeout 90 kubectl debug web -n p18-12-app -i -q -c forensics-attach --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
+timeout 90 kubectl debug web -n p18-12-app -i -q -c forensics-attach --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.uj7rfC/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
 ```
 
 <!-- gate: output -->
@@ -2609,7 +2614,7 @@ on stderr. The transcript gives no reason, so the chapter gives none. The
 second attempt runs the same commands in a container named `forensics`:
 
 ```bash
-kubectl debug web -n p18-12-app -q -c forensics --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
+kubectl debug web -n p18-12-app -q -c forensics --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.uj7rfC/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
 ```
 
 The script polls the container's state every 2 seconds and reads its log into
@@ -2621,7 +2626,7 @@ debug container state: Completed (after 2.09 s)
 ```
 
 ```bash
-kubectl logs web -n p18-12-app -c forensics > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1; wc -c < "<tmp>/p1812.m1hpX8/evidence/debug.txt" | awk '{print $1, "bytes"}'
+kubectl logs web -n p18-12-app -c forensics > "<tmp>/p1812.uj7rfC/evidence/debug.txt" 2>&1; wc -c < "<tmp>/p1812.uj7rfC/evidence/debug.txt" | awk '{print $1, "bytes"}'
 ```
 
 <!-- gate: output -->
@@ -2637,7 +2642,7 @@ of `/proc/1/root/tmp` reaches the `app` container's `/tmp`, and the dropped
 file is in it:
 
 ```bash
-cut -c1-120 "<tmp>/p1812.m1hpX8/evidence/debug.txt" | head -24
+cut -c1-120 "<tmp>/p1812.uj7rfC/evidence/debug.txt" | head -24
 ```
 
 <!-- gate: output -->
@@ -2663,7 +2668,7 @@ not resolve the address, so that is a reading and not a record.
 The dropped file is copied out of the container with `kubectl cp`:
 
 ```bash
-kubectl cp -n p18-12-app -c app web:/tmp/xmrig "<tmp>/p1812.m1hpX8/evidence/xmrig" 2>&1 | tail -2; ls -l "<tmp>/p1812.m1hpX8/evidence/xmrig" | awk '{print $5, "bytes"}'
+kubectl cp -n p18-12-app -c app web:/tmp/xmrig "<tmp>/p1812.uj7rfC/evidence/xmrig" 2>&1 | tail -2; ls -l "<tmp>/p1812.uj7rfC/evidence/xmrig" | awk '{print $5, "bytes"}'
 ```
 
 <!-- gate: output -->
@@ -2676,7 +2681,7 @@ The copied file is 1013320 bytes. The hashes are written at capture time and
 checked afterwards, so a changed file would fail:
 
 ```bash
-(cd "<tmp>/p1812.m1hpX8/evidence" && sha256sum pod.yaml container.log events.txt debug.txt xmrig > SHA256SUMS && cat SHA256SUMS | awk '{print substr($1,1,16) "...", $2}' && sha256sum -c SHA256SUMS)
+(cd "<tmp>/p1812.uj7rfC/evidence" && sha256sum pod.yaml container.log events.txt debug.txt xmrig > SHA256SUMS && cat SHA256SUMS | awk '{print substr($1,1,16) "...", $2}' && sha256sum -c SHA256SUMS)
 ```
 
 <!-- gate: output -->
@@ -2706,7 +2711,7 @@ list.
 image, read from the `legit` Pod:
 
 ```bash
-echo "dropped file: $(sha256sum "<tmp>/p1812.m1hpX8/evidence/xmrig" | awk '{print substr($1,1,16)}')..."
+echo "dropped file: $(sha256sum "<tmp>/p1812.uj7rfC/evidence/xmrig" | awk '{print substr($1,1,16)}')..."
 echo "image busybox: $(kubectl exec -n p18-12-naive legit -- sha256sum /bin/busybox | awk '{print substr($1,1,16)}')..."
 ```
 
@@ -2756,7 +2761,7 @@ networkpolicy.networking.k8s.io "web" deleted from p18-12-app namespace
 ```
 
 ```bash
-kubectl apply -f "<tmp>/p1812.m1hpX8/lab.yaml" 2>&1 | grep 'pod/web'
+kubectl apply -f "<tmp>/p1812.uj7rfC/lab.yaml" 2>&1 | grep 'pod/web'
 ```
 
 <!-- gate: output -->
@@ -3102,16 +3107,16 @@ without attaching, waits for it to finish and reads its log. Confirm the
 output file is not empty with `test -s` before you trust either form:
 
 ```bash
-kubectl debug web -n p18-12-app -q -c forensics --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
+kubectl debug web -n p18-12-app -q -c forensics --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.uj7rfC/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
 # wait until the container has terminated, then:
-kubectl logs web -n p18-12-app -c forensics > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1; test -s "<tmp>/p1812.m1hpX8/evidence/debug.txt" || echo "debug.txt is empty: the capture failed"
+kubectl logs web -n p18-12-app -c forensics > "<tmp>/p1812.uj7rfC/evidence/debug.txt" 2>&1; test -s "<tmp>/p1812.uj7rfC/evidence/debug.txt" || echo "debug.txt is empty: the capture failed"
 ```
 
 Hash an evidence folder, and check that no file is empty before you trust the
 list (an earlier recording's `debug.txt` was empty):
 
 ```bash
-(cd "<tmp>/p1812.m1hpX8/evidence" && sha256sum pod.yaml container.log events.txt debug.txt xmrig > SHA256SUMS && sha256sum -c SHA256SUMS && find . -type f -empty)
+(cd "<tmp>/p1812.uj7rfC/evidence" && sha256sum pod.yaml container.log events.txt debug.txt xmrig > SHA256SUMS && sha256sum -c SHA256SUMS && find . -type f -empty)
 ```
 
 A Falco rule built on the default macros. It is a fragment for a rules file,
