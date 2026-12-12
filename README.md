@@ -12,7 +12,7 @@
 
 A standalone, hands-on Kubernetes learning guide that takes you from container
 fundamentals to running multi-region production platforms across
-**17 Parts / 142 chapters**, all anchored on one evolving microservices
+**18 Parts / 151 chapters**, all anchored on one evolving microservices
 application, *Bookstore*. Concepts compound instead of resetting per topic:
 every chapter's hands-on section advances the *same* app.
 
@@ -30,9 +30,11 @@ habit that a later chapter reverses. The reasoning is in
 chapter follows are in [`docs/security-first-authoring.md`](docs/security-first-authoring.md),
 and the targets are Kubernetes 1.37 and kind v0.33.0.
 
-**Done.** Parts 00 to 15 and Part 18 are rewritten and enforced: 142 chapters,
-from [00.01 Why Kubernetes](full-guide/00-foundations/01-why-kubernetes.md) to
-[18.12 Detection engineering and response drills](full-guide/18-devsecops-practice/12-detection-engineering-and-response-drills.md).
+**Done.** Parts 00 to 15 and Part 18 are rewritten and enforced, and so are
+the six chapters of Part 19 that have landed: 151 chapters, from
+[00.01 Why Kubernetes](full-guide/00-foundations/01-why-kubernetes.md) to
+[19.06 etcd and control-plane state](full-guide/19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md).
+Part 19's last two chapters are planned.
 CI fails a pull request that breaks any of them, and it fails one that
 breaks the appendix or an example tree. The only paths allowed to fail without
 failing the job are Parts 16 and 17, listed in
@@ -73,9 +75,9 @@ both just work. Config: [`.devcontainer/`](.devcontainer/).
 
 | Path | Contents |
 |---|---|
-| `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (130 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
+| `full-guide/00-foundations/` … `15-day-to-day-production-ops/` | The chapters themselves (133 of them). Each one has a per-chapter learning-metadata block, a self-assessment section with collapsible answers, and runnable hands-on steps that touch the example trees below. |
 | `full-guide/18-devsecops-practice/` | Part 18: twelve chapters on the practice around the controls (threat modelling, vulnerability ranking, pipeline and application attacks, runners, secrets, posture, detection). Labs run on kind and GitHub Actions runners |
-| `full-guide/19-running-kubernetes-yourself/` | Part 19: running Kubernetes yourself (the kubelet, cgroups, containerd, etcd and kubeadm, worked on a kind node). The overview page is written and the chapters are planned. Read it after Part 08 |
+| `full-guide/19-running-kubernetes-yourself/` | Part 19: running Kubernetes yourself (the kubelet, cgroups, containerd, etcd and kubeadm, worked on a kind node). Six of its eight chapters are written. Read it after Part 08 |
 | `full-guide/appendix/` | A–F: glossary, cheat sheets, reading paths, **concept map + tag index** |
 | `full-guide/16-gke-in-production-a-to-z/`, `full-guide/17-ml-platform-on-gke/` | Outlines for the GKE Parts, with no chapters yet. Their labs wait |
 | `full-guide/examples/security-lab/` | The lab scripts and the captured transcripts (`evidence/`) that the chapters quote and CI checks |
