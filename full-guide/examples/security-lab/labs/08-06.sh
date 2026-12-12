@@ -207,7 +207,10 @@ egress() {
 # probe NAME HOST PORT...: a short-lived Pod in the Velero namespace (restricted-
 # compliant; the Bookstore's Postgres image supplies bash) opens a TCP
 # connection to HOST on each port and says what happened: a dropped packet
-# times out, a closed port is refused. Prints the Pod's log, then deletes it.
+# times out, a closed port is refused. The Pod waits 30 seconds before it
+# connects: on kindnet a new Pod's first seconds are not filtered (a probe with
+# no wait connected through a policy that should drop it). Prints the Pod's
+# log, then deletes it.
 probe() {
   local name=$1 host=$2 p; shift 2
   kubectl -n "$VNS" delete pod "$name" --ignore-not-found >/dev/null
@@ -223,10 +226,11 @@ spec:
   containers:
     - name: probe
       image: "@IMAGE@"
-      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       command: [bash, -c]
       args:
         - |
+          sleep 30
           for p in "$@"; do
             timeout 5 bash -c "exec 3<>/dev/tcp/@HOST@/$p" 2>/dev/null
             case $? in 0) echo "port $p: connected" ;; 124) echo "port $p: timed out" ;; *) echo "port $p: refused" ;; esac
