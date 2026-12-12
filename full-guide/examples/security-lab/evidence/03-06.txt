@@ -1,0 +1,674 @@
+# Runner recording for 03-config-and-storage/06-csi-in-practice.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48925641686 (attempt 1)
+# Commit: ae7ba628fe388fa7106056b888d9870c524b5d3d
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/03-06.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+external-snapshotter v8.7.1 VolumeSnapshotClass CRD: sha256 75e6565aac2c0f29... matches the pin
+external-snapshotter v8.7.1 VolumeSnapshotContent CRD: sha256 895a3c1e73b60f06... matches the pin
+external-snapshotter v8.7.1 VolumeSnapshot CRD: sha256 b032116e987fb1d7... matches the pin
+snapshot-controller v8.7.1 RBAC: sha256 99c4ac480b6c9563... matches the pin
+csi-snapshotter v8.7.1 RBAC: sha256 de67f66412f17fab... matches the pin
+csi-provisioner v6.4.1 RBAC: sha256 0ee8427b746a1d3b... matches the pin
+csi-attacher v4.13.1 RBAC: sha256 3a38b5198b049692... matches the pin
+csi-resizer v2.3.1 RBAC: sha256 3615af0d007d51e0... matches the pin
+
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+## step 2: a kind cluster of its own: one control plane, one worker, etcd without fsync
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p03-06-csi" ...
+Set kubectl context to "kind-p03-06-csi"
+
+kubectl context: kind-p03-06-csi
+
+the cluster was ready after 40 seconds
+
+$ kubectl get nodes
+NAME                       STATUS   ROLES           AGE   VERSION
+p03-06-csi-control-plane   Ready    control-plane   22s   v1.37.0
+p03-06-csi-worker          Ready    <none>          12s   v1.37.0
+
+$ kubectl get storageclass
+NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  18s
+
+$ kubectl get csidrivers,csinodes
+NAME                                              DRIVERS   AGE
+csinode.storage.k8s.io/p03-06-csi-control-plane   0         22s
+csinode.storage.k8s.io/p03-06-csi-worker          0         12s
+
+## step 3: the snapshot API: three CRDs, which no distribution installs for you on kind
+$ kubectl get crd | grep snapshot
+No resources found
+
+$ kubectl apply -f up/crd-class.yaml -f up/crd-content.yaml -f up/crd-snapshot.yaml
+customresourcedefinition.apiextensions.k8s.io/volumesnapshotclasses.snapshot.storage.k8s.io created
+customresourcedefinition.apiextensions.k8s.io/volumesnapshotcontents.snapshot.storage.k8s.io created
+customresourcedefinition.apiextensions.k8s.io/volumesnapshots.snapshot.storage.k8s.io created
+
+$ kubectl get crd | grep snapshot | awk '{print $1}'
+volumesnapshotclasses.snapshot.storage.k8s.io
+volumesnapshotcontents.snapshot.storage.k8s.io
+volumesnapshots.snapshot.storage.k8s.io
+
+$ kubectl get crd volumesnapshots.snapshot.storage.k8s.io -o jsonpath='{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
+v1 served=true storage=true
+v1beta1 served=false storage=false
+
+## step 4: the snapshot controller, in its own restricted namespace
+$ kubectl apply -f snapshot-ns.yaml -f up/rbac-snapshot-controller-ns.yaml
+namespace/p03-06-snapshot created
+serviceaccount/snapshot-controller created
+clusterrole.rbac.authorization.k8s.io/snapshot-controller-runner created
+clusterrolebinding.rbac.authorization.k8s.io/snapshot-controller-role created
+role.rbac.authorization.k8s.io/snapshot-controller-leaderelection created
+rolebinding.rbac.authorization.k8s.io/snapshot-controller-leaderelection created
+
+$ kubectl apply -f snapshot-controller.yaml
+deployment.apps/snapshot-controller created
+
+$ kubectl -n p03-06-snapshot rollout status deploy/snapshot-controller --timeout=240s
+Waiting for deployment "snapshot-controller" rollout to finish: 0 of 1 updated replicas are available...
+deployment "snapshot-controller" successfully rolled out
+
+$ kubectl -n p03-06-snapshot logs deploy/snapshot-controller | head -4 | cut -c1-150
+I1212 03:33:06.396012       1 feature_gate.go:477] "Warning: setting GA feature gate. It will be removed in a future release." featureGate="CSIVolumeG
+I1212 03:33:06.396217       1 feature_gate.go:477] "Updated" featureGates={"CSIVolumeGroupSnapshot":false}
+I1212 03:33:06.396270       1 main.go:184] "Version" version="v8.7.1"
+I1212 03:33:06.396436       1 envvar.go:195] "Feature gate default state" feature="ClientsAllowTLSCacheGC" enabled=true
+
+check: the snapshot controller is available: ok
+## step 5: the driver in a restricted namespace is refused (deliberate): its node container needs more
+$ kubectl apply -f csi-ns.yaml -f csi-roles.yaml -f csi-bindings.yaml -f csi-driver.yaml 2>&1 | cut -c1-200
+namespace/p03-06-csi created
+clusterrole.rbac.authorization.k8s.io/external-provisioner-runner created
+role.rbac.authorization.k8s.io/external-provisioner-cfg created
+clusterrole.rbac.authorization.k8s.io/external-attacher-runner created
+role.rbac.authorization.k8s.io/external-attacher-cfg created
+clusterrole.rbac.authorization.k8s.io/external-resizer-runner created
+role.rbac.authorization.k8s.io/external-resizer-cfg created
+clusterrole.rbac.authorization.k8s.io/external-snapshotter-runner created
+role.rbac.authorization.k8s.io/external-snapshotter-leaderelection created
+serviceaccount/csi-hostpathplugin-sa created
+clusterrolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-attacher-runner created
+rolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-attacher-cfg created
+clusterrolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-provisioner-runner created
+rolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-provisioner-cfg created
+clusterrolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-resizer-runner created
+rolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-resizer-cfg created
+clusterrolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-snapshotter-runner created
+rolebinding.rbac.authorization.k8s.io/csi-hostpathplugin-external-snapshotter-leaderelection created
+csidriver.storage.k8s.io/hostpath.csi.k8s.io created
+Warning: would violate PodSecurity "restricted:latest": privileged (container "hostpath" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "hostpath" must set
+statefulset.apps/csi-hostpathplugin created
+
+$ kubectl -n p03-06-csi get pods
+No resources found in p03-06-csi namespace.
+
+$ kubectl -n p03-06-csi get events --field-selector reason=FailedCreate -o jsonpath='{.items[0].message}' | sed 's/), /),\n/g; s/^/  /'; echo
+  Create Pod csi-hostpathplugin-0 in StatefulSet csi-hostpathplugin failed error: pods "csi-hostpathplugin-0" is forbidden: violates PodSecurity "restricted:latest": privileged (container "hostpath" must not set securityContext.privileged=true),
+allowPrivilegeEscalation != false (container "hostpath" must set securityContext.allowPrivilegeEscalation=false),
+unrestricted capabilities (container "hostpath" must set securityContext.capabilities.drop=["ALL"]),
+restricted volume types (volumes "socket-dir", "mountpoint-dir", "registration-dir", "plugins-dir", "csi-data-dir", "dev-dir" use restricted volume type "hostPath"),
+runAsNonRoot != true (pod or containers "hostpath", "node-driver-registrar", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must set securityContext.runAsNonRoot=true),
+runAsUser=0 (containers "node-driver-registrar", "csi-attacher", "csi-provisioner", "csi-resizer", "csi-snapshotter" must not set runAsUser=0)
+
+## step 6: the namespace is relabelled privileged for enforce, audit and warn stay at restricted
+$ kubectl label ns p03-06-csi pod-security.kubernetes.io/enforce=privileged --overwrite
+namespace/p03-06-csi labeled
+
+$ kubectl -n p03-06-csi rollout status sts/csi-hostpathplugin --timeout=300s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+
+$ kubectl -n p03-06-csi get pods
+NAME                   READY   STATUS    RESTARTS   AGE
+csi-hostpathplugin-0   6/6     Running   0          8s
+
+$ kubectl -n p03-06-csi get pod csi-hostpathplugin-0 -o jsonpath='{range .spec.containers[*]}{.name}{"\n"}{end}'
+hostpath
+node-driver-registrar
+csi-attacher
+csi-provisioner
+csi-resizer
+csi-snapshotter
+
+check: the driver Pod is Ready: ok
+## step 7: the objects CSI adds: CSIDriver, CSINode and the sidecars registering
+$ kubectl get csidriver hostpath.csi.k8s.io -o jsonpath='attachRequired={.spec.attachRequired} podInfoOnMount={.spec.podInfoOnMount} fsGroupPolicy={.spec.fsGroupPolicy} modes={.spec.volumeLifecycleModes}{"\n"}'
+attachRequired=true podInfoOnMount=true fsGroupPolicy=File modes=["Persistent"]
+
+$ kubectl get csinode -o custom-columns=NODE:.metadata.name,DRIVERS:.spec.drivers[*].name,TOPOLOGY:.spec.drivers[*].topologyKeys
+NODE                       DRIVERS               TOPOLOGY
+p03-06-csi-control-plane   <none>                <none>
+p03-06-csi-worker          hostpath.csi.k8s.io   [topology.hostpath.csi/node]
+
+$ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c node-driver-registrar | grep -iE 'registered|Registration' | head -3 | cut -c1-180
+I1212 03:33:10.061464       1 node_register.go:56] "Starting Registration Server" socketPath="/registration/hostpath.csi.k8s.io-reg.sock"
+I1212 03:33:10.061951       1 node_register.go:66] "Registration Server started" socketPath="/registration/hostpath.csi.k8s.io-reg.sock"
+I1212 03:33:10.974032       1 main.go:102] "Received NotifyRegistrationStatus call" status="plugin_registered:true"
+
+## step 8: a StorageClass and a VolumeSnapshotClass, then a claim that waits for its first consumer
+$ kubectl apply -f classes.yaml -f pvc-data.yaml
+storageclass.storage.k8s.io/csi-hostpath-sc created
+volumesnapshotclass.snapshot.storage.k8s.io/csi-hostpath-snapclass created
+persistentvolumeclaim/data created
+
+$ sleep 5; kubectl get pvc data
+NAME   STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+data   Pending                                      csi-hostpath-sc   <unset>                 5s
+
+$ kubectl describe pvc data | grep -A3 '^Events'
+Events:
+  Type    Reason                Age              From                         Message
+  ----    ------                ----             ----                         -------
+  Normal  WaitForFirstConsumer  2s (x2 over 5s)  persistentvolume-controller  waiting for first consumer to be created before binding
+
+## step 9: a Pod uses the claim: provisioning, binding, and the attachment
+$ cat pod-writer.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: writer
+  namespace: p03-06-app
+spec:
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 1
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # 1.36
+      command: ["sh", "-c"]
+      args:
+        - |
+          echo before-snapshot > /data/marker
+          sleep 86400
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+      volumeMounts:
+        - {name: data, mountPath: /data}
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: data
+    - name: tmp
+      emptyDir: {}
+
+$ kubectl apply -f pod-writer.yaml
+pod/writer created
+
+$ kubectl wait --for=condition=Ready pod/writer --timeout=180s
+pod/writer condition met
+
+$ kubectl get pvc data
+NAME   STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+data   Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   1Gi        RWO            csi-hostpath-sc   <unset>                 17s
+
+$ kubectl get pv
+NAME                                       CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM             STORAGECLASS      VOLUMEATTRIBUTESCLASS   REASON   AGE
+pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   1Gi        RWO            Delete           Bound    p03-06-app/data   csi-hostpath-sc   <unset>                          11s
+
+$ kubectl get volumeattachment
+NAME                                                                   ATTACHER              PV                                         NODE                ATTACHED   AGE
+csi-d0164ddea33e59594a824b649d49e000d2155a0e0e8c794bbba5e14ae38b49be   hostpath.csi.k8s.io   pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   p03-06-csi-worker   true       10s
+
+$ kubectl exec writer -- cat /data/marker
+before-snapshot
+
+$ kubectl get pvc data -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Unused=False PodUsingPVC
+
+$ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-provisioner | grep -E 'GRPC call: /csi.v1.Controller/CreateVolume' | head -1 | cut -c1-170
+
+$ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-attacher | grep -iE 'attach' | head -3 | cut -c1-170
+I1212 03:33:11.311379       1 controller.go:132] "Starting CSI attacher"
+I1212 03:33:11.311796       1 reflector.go:425] "Starting reflector" type="*v1.VolumeAttachment" resyncPeriod="10m0s" reflector="k8s.io/client-go/informers/factory.go:178
+I1212 03:33:11.311811       1 reflector.go:472] "Listing and watching" type="*v1.VolumeAttachment" reflector="k8s.io/client-go/informers/factory.go:178"
+
+$ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c hostpath | grep -E 'GRPC call: /csi.v1.Node/(NodePublishVolume|NodeStageVolume)' | head -2 | cut -c1-170
+I1212 03:33:31.667464       1 server.go:98] GRPC call: /csi.v1.Node/NodeStageVolume
+I1212 03:33:31.673085       1 server.go:98] GRPC call: /csi.v1.Node/NodePublishVolume
+
+check: the claim is Bound: ok
+## step 10: a snapshot of the claim, then the data changes
+$ cat snap1.yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: snap1
+  namespace: p03-06-app
+spec:
+  volumeSnapshotClassName: csi-hostpath-snapclass
+  source:
+    persistentVolumeClaimName: data
+
+$ kubectl apply -f snap1.yaml
+volumesnapshot.snapshot.storage.k8s.io/snap1 created
+
+$ kubectl wait volumesnapshot/snap1 --for=jsonpath='{.status.readyToUse}'=true --timeout=120s
+volumesnapshot.snapshot.storage.k8s.io/snap1 condition met
+
+$ kubectl get volumesnapshot snap1
+NAME    READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT   RESTORESIZE   SNAPSHOTCLASS            SNAPSHOTCONTENT                                    CREATIONTIME   AGE
+snap1   true         data                                1Gi           csi-hostpath-snapclass   snapcontent-cb29feda-f762-4f79-8f0a-ece9ac603507   0s             0s
+
+$ kubectl get volumesnapshotcontent -o custom-columns=NAME:.metadata.name,DRIVER:.spec.driver,POLICY:.spec.deletionPolicy,READY:.status.readyToUse,SIZE:.status.restoreSize
+NAME                                               DRIVER                POLICY   READY   SIZE
+snapcontent-cb29feda-f762-4f79-8f0a-ece9ac603507   hostpath.csi.k8s.io   Delete   true    1073741824
+
+$ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-snapshotter | grep -E 'CreateSnapshot' | head -1 | cut -c1-170
+I1212 03:33:33.372702       1 snapshot_controller.go:92] syncContent: Call CreateSnapshot for content snapcontent-cb29feda-f762-4f79-8f0a-ece9ac603507
+
+$ kubectl -n p03-06-snapshot logs deploy/snapshot-controller | grep -E 'createSnapshotContent: Creating' | head -1 | cut -c1-170
+I1212 03:33:33.359189       1 snapshot_controller.go:723] createSnapshotContent: Creating content for snapshot p03-06-app/snap1 through the plugin ...
+
+$ kubectl exec writer -- sh -c 'echo changed > /data/marker; echo new-file > /data/after-snapshot; ls /data; cat /data/marker'
+after-snapshot
+marker
+changed
+
+check: the snapshot is ready: ok
+## step 11: restore into a new claim; the data is the data at snapshot time
+$ cat pvc-restored.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: restored
+  namespace: p03-06-app
+spec:
+  storageClassName: csi-hostpath-sc
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+  dataSource:
+    apiGroup: snapshot.storage.k8s.io
+    kind: VolumeSnapshot
+    name: snap1
+
+$ kubectl apply -f pvc-restored.yaml -f pod-restored.yaml
+persistentvolumeclaim/restored created
+pod/restored created
+
+$ kubectl wait --for=condition=Ready pod/restored --timeout=180s
+pod/restored condition met
+
+$ kubectl logs restored
+restored-pod-read:
+before-snapshot
+marker
+
+$ kubectl get pvc data restored
+NAME       STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+data       Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   1Gi        RWO            csi-hostpath-sc   <unset>                 27s
+restored   Bound    pvc-29191ec3-9f50-4fc1-8d9e-2b0af613269d   1Gi        RWO            csi-hostpath-sc   <unset>                 8s
+
+check: the restore holds the snapshot-time marker: ok
+## step 12: a restore claim smaller than the snapshot (deliberate), read from the events
+$ kubectl apply -f pvc-small.yaml -f pod-restored-small.yaml
+persistentvolumeclaim/restored-small created
+pod/restored-small created
+
+$ sleep 15
+
+$ kubectl get pvc restored-small
+NAME             STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+restored-small   Pending                                      csi-hostpath-sc   <unset>                 15s
+
+$ kubectl get events --field-selector involvedObject.name=restored-small --sort-by=.lastTimestamp | tail -2 | cut -c1-260
+0s          Normal    Provisioning           persistentvolumeclaim/restored-small   External provisioner is provisioning volume for claim "p03-06-app/restored-small"
+0s          Warning   ProvisioningFailed     persistentvolumeclaim/restored-small   error getting handle for DataSource Type VolumeSnapshot by Name snap1: requested volume size 536870912 is less than the size 1073741824 for the source snapshot snap1
+
+$ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-provisioner | grep -E 'less than' | tail -1 | cut -c1-120
+I1212 03:33:57.742072       1 event.go:389] "Event occurred" object="p03-06-app/restored-small" fieldPath="" kind="Persi
+
+$ kubectl delete -f pod-restored-small.yaml -f pvc-small.yaml --wait=false
+pod "restored-small" deleted from p03-06-app namespace
+persistentvolumeclaim "restored-small" deleted from p03-06-app namespace
+
+## step 13: a clone of the live claim; the data is the data now
+$ cat pvc-cloned.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cloned
+  namespace: p03-06-app
+spec:
+  storageClassName: csi-hostpath-sc
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+  dataSource:
+    kind: PersistentVolumeClaim
+    name: data
+
+$ kubectl apply -f pvc-cloned.yaml -f pod-cloned.yaml
+persistentvolumeclaim/cloned created
+pod/cloned created
+
+$ kubectl wait --for=condition=Ready pod/cloned --timeout=180s
+pod/cloned condition met
+
+$ kubectl logs cloned
+cloned-pod-read:
+changed
+after-snapshot
+marker
+
+check: the clone holds the data as it is now: ok
+## step 14: expand the claim while the Pod runs
+$ kubectl patch pvc data --type merge -p '{"spec":{"resources":{"requests":{"storage":"2Gi"}}}}'
+persistentvolumeclaim/data patched
+
+$ watch_pvc data 2Gi 120
+t+0s request=2Gi capacity=1Gi conditions=Unused/Resizing/FileSystemResizePending/ resize=NodeResizePending
+t+39s request=2Gi capacity=1Gi conditions=Unused/Resizing/FileSystemResizePending/ resize=NodeResizeInProgress
+t+41s request=2Gi capacity=2Gi conditions=Unused/ resize=
+
+$ kubectl get pvc data
+NAME   STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+data   Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   2Gi        RWO            csi-hostpath-sc   <unset>                 88s
+
+$ kubectl get events --field-selector involvedObject.name=data --sort-by=.lastTimestamp | grep -E 'Resiz' | cut -c1-200
+41s         Normal   Resizing                     persistentvolumeclaim/data   External resizer is resizing volume pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8
+41s         Normal   FileSystemResizeRequired     persistentvolumeclaim/data   Require file system resize of volume on node
+2s          Normal   FileSystemResizeSuccessful   persistentvolumeclaim/data   MountVolume.NodeExpandVolume succeeded for volume "pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8" p03-06-csi-worker
+
+$ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-resizer | grep -E 'Resize' | head -2 | cut -c1-200
+I1212 03:34:02.656539       1 expand_and_recover.go:277] "Resize volume succeeded, start to update PV's capacity" PV="pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8"
+I1212 03:34:02.656548       1 controller.go:455] "Resize volume succeeded, start to update PV's capacity" PV="pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8"
+
+check: the claim reports 2Gi: ok
+## step 15: a resize the driver cannot do (deliberate), then the recovery by asking for less
+$ kubectl patch pvc data --type merge -p '{"spec":{"resources":{"requests":{"storage":"2Ti"}}}}'
+persistentvolumeclaim/data patched
+
+$ watch_pvc data 2Ti 20
+t+0s request=2Ti capacity=2Gi conditions=Unused/Resizing/ControllerResizeError/ resize=ControllerResizeInfeasible
+
+$ kubectl get events --field-selector involvedObject.name=data --sort-by=.lastTimestamp | grep -E 'VolumeResizeFailed' | tail -1 | cut -c1-300
+20s         Warning   VolumeResizeFailed           persistentvolumeclaim/data   resize volume "pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8" by resizer "hostpath.csi.k8s.io" failed: rpc error: code = OutOfRange desc = Requested capacity 2199023255552 exceeds maximum allowed 1099511627776
+
+$ kubectl patch pvc data --type merge -p '{"spec":{"resources":{"requests":{"storage":"3Gi"}}}}'
+persistentvolumeclaim/data patched
+
+$ watch_pvc data 3Gi 120
+t+0s request=3Gi capacity=2Gi conditions=Unused/Resizing/FileSystemResizePending/ resize=NodeResizePending
+t+62s request=3Gi capacity=3Gi conditions=Unused/ resize=
+
+$ kubectl get pvc data
+NAME   STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+data   Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   3Gi        RWO            csi-hostpath-sc   <unset>                 2m50s
+
+check: the claim recovered to 3Gi: ok
+## the footprint with the driver, three claims, a snapshot and a resize in play
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p03-06-csi-control-plane p03-06-csi-worker
+NAME                       MEM USAGE / LIMIT     CPU %
+p03-06-csi-control-plane   603.1MiB / 15.61GiB   8.85%
+p03-06-csi-worker          255.8MiB / 15.61GiB   3.35%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=81
+full avg10=0.00 avg60=0.00 avg300=0.00 total=52
+
+## step 16: Pending claims (deliberate): a class that does not exist, and a class no node satisfies
+$ kubectl apply -f pending.yaml -f pod-nowhere.yaml
+persistentvolumeclaim/no-class created
+storageclass.storage.k8s.io/csi-hostpath-nowhere created
+persistentvolumeclaim/nowhere created
+pod/nowhere created
+
+$ sleep 15
+
+$ kubectl get pvc no-class nowhere
+NAME       STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS           VOLUMEATTRIBUTESCLASS   AGE
+no-class   Pending                                      does-not-exist         <unset>                 15s
+nowhere    Pending                                      csi-hostpath-nowhere   <unset>                 15s
+
+$ kubectl describe pvc no-class | grep -A3 '^Events' | cut -c1-200
+Events:
+  Type     Reason              Age               From                         Message
+  ----     ------              ----              ----                         -------
+  Warning  ProvisioningFailed  4s (x2 over 15s)  persistentvolume-controller  storageclass.storage.k8s.io "does-not-exist" not found
+
+$ kubectl describe pod nowhere | grep -A3 '^Events' | cut -c1-330
+Events:
+  Type     Reason            Age   From               Message
+  ----     ------            ----  ----               -------
+  Warning  FailedScheduling  15s   default-scheduler  0/2 nodes are available: 1 node(s) didn't find available persistent volumes to bind, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl get sc csi-hostpath-nowhere -o jsonpath='{.allowedTopologies}{"\n"}'
+[{"matchLabelExpressions":[{"key":"topology.hostpath.csi/node","values":["no-such-node"]}]}]
+
+$ kubectl delete -f pod-nowhere.yaml -f pending.yaml --wait=false
+pod "nowhere" deleted from p03-06-app namespace
+persistentvolumeclaim "no-class" deleted from p03-06-app namespace
+storageclass.storage.k8s.io "csi-hostpath-nowhere" deleted
+persistentvolumeclaim "nowhere" deleted from p03-06-app namespace
+
+## step 17: a claim held by kubernetes.io/pvc-protection (deliberate: delete it while a Pod uses it)
+$ kubectl apply -f pvc-held.yaml -f pod-holder.yaml
+persistentvolumeclaim/held created
+pod/holder created
+
+$ kubectl wait --for=condition=Ready pod/holder --timeout=180s
+pod/holder condition met
+
+$ kubectl delete pvc held --wait=false
+persistentvolumeclaim "held" deleted from p03-06-app namespace
+
+$ kubectl get pvc held
+NAME   STATUS        VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
+held   Terminating   pvc-d06e6480-1dff-40a4-aa03-f4393ffcd736   1Gi        RWO            csi-hostpath-sc   <unset>                 2s
+
+$ kubectl get pvc held -o jsonpath='finalizers={.metadata.finalizers}{"\n"}'
+finalizers=["kubernetes.io/pvc-protection"]
+
+$ kubectl describe pvc held | grep -E '^(Status|Finalizers|Used By)'
+Status:        Terminating (lasts 0s)
+Finalizers:    [kubernetes.io/pvc-protection]
+Used By:       holder
+
+$ kubectl delete pod holder --wait=true
+pod "holder" deleted from p03-06-app namespace
+
+$ sleep 5; kubectl get pvc held
+Error from server (NotFound): persistentvolumeclaims "held" not found
+
+## step 18: deleting the snapshot: the class says Delete, so the content goes with it
+$ kubectl delete volumesnapshot snap1
+volumesnapshot.snapshot.storage.k8s.io "snap1" deleted from p03-06-app namespace
+
+$ sleep 5; kubectl get volumesnapshotcontent
+No resources found
+
+## step 19: a static local volume: a no-provisioner class, a PV pinned to the worker, a claim and a Pod
+$ docker exec p03-06-csi-worker sh -c 'mkdir -p /mnt/disks/vol1 /mnt/disks/small && mount -t tmpfs -o size=16m tmpfs /mnt/disks/small && df -h /mnt/disks/small | tail -1'
+tmpfs            16M     0   16M   0% /mnt/disks/small
+
+$ kubectl apply -f local.yaml -f pod-filler.yaml
+storageclass.storage.k8s.io/local-storage created
+persistentvolume/local-vol1 created
+persistentvolume/local-small created
+persistentvolumeclaim/localdata created
+persistentvolumeclaim/small created
+pod/filler created
+
+$ kubectl wait --for=condition=Ready pod/filler --timeout=120s
+pod/filler condition met
+
+$ kubectl get pv local-vol1 local-small
+NAME          CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS      CLAIM              STORAGECLASS    VOLUMEATTRIBUTESCLASS   REASON   AGE
+local-vol1    1Gi        RWO            Retain           Available                      local-storage   <unset>                          2s
+local-small   16Mi       RWO            Retain           Bound       p03-06-app/small   local-storage   <unset>                          2s
+
+$ kubectl get pv local-vol1 -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0]}{"\n"}'
+{"key":"kubernetes.io/hostname","operator":"In","values":["p03-06-csi-worker"]}
+
+$ kubectl get pvc small localdata
+NAME        STATUS    VOLUME        CAPACITY   ACCESS MODES   STORAGECLASS    VOLUMEATTRIBUTESCLASS   AGE
+small       Bound     local-small   16Mi       RWO            local-storage   <unset>                 2s
+localdata   Pending                                           local-storage   <unset>                 2s
+
+## step 20: the volume fills up: ENOSPC in the Pod, and the ratio the KubePersistentVolumeFillingUp alert reads
+$ kubectl logs filler
+16384000 bytes (15.6MB) copied, 0.010001 seconds, 1.5GB/s
+
+$ kubectl exec filler -- sh -c 'dd if=/dev/zero of=/data/more bs=64k count=20 2>&1 | grep -E "No space|bytes"; df -h /data | tail -1'
+dd: error writing '/data/more': No space left on device
+393216 bytes (384.0KB) copied, 0.000384 seconds, 976.6MB/s
+tmpfs                    16.0M     16.0M         0 100% /data
+
+$ free_ratio
+available_bytes=393216 capacity_bytes=16777216 free_ratio=0.023 critical_below_0.03=true
+
+check: the volume metrics show the claim below 3 percent free: ok
+## step 21: the node is lost (deliberate: docker stop): a Pod with a local volume cannot move
+$ kubectl apply -f localdb.yaml
+deployment.apps/localdb created
+
+$ kubectl rollout status deploy/localdb --timeout=120s
+Waiting for deployment "localdb" rollout to finish: 0 of 1 updated replicas are available...
+deployment "localdb" successfully rolled out
+
+$ kubectl logs deploy/localdb
+no marker: this volume is new
+
+$ kubectl taint nodes p03-06-csi-control-plane node-role.kubernetes.io/control-plane:NoSchedule-
+node/p03-06-csi-control-plane untainted
+
+$ kubectl get volumeattachment -o custom-columns=PV:.spec.source.persistentVolumeName,NODE:.spec.nodeName,ATTACHED:.status.attached
+PV                                         NODE                ATTACHED
+pvc-e17e477a-1b4b-4e55-abf7-c97f52aab63e   p03-06-csi-worker   true
+pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   p03-06-csi-worker   true
+pvc-29191ec3-9f50-4fc1-8d9e-2b0af613269d   p03-06-csi-worker   true
+
+$ docker stop p03-06-csi-worker
+p03-06-csi-worker
+
+$ kubectl get nodes
+NAME                       STATUS     ROLES           AGE     VERSION
+p03-06-csi-control-plane   Ready      control-plane   5m19s   v1.37.0
+p03-06-csi-worker          NotReady   <none>          5m9s    v1.37.0
+
+$ kubectl get pods -l app=localdb -o custom-columns=POD:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName,DELETING:.metadata.deletionTimestamp
+POD                        PHASE     NODE                DELETING
+localdb-657cf7dbf9-8hl5c   Pending   <none>              <none>
+localdb-657cf7dbf9-hmft5   Running   p03-06-csi-worker   2026-12-12T03:38:00Z
+
+$ kubectl get events --field-selector reason=FailedScheduling | grep localdb | cut -c1-330
+1s          Warning   FailedScheduling   pod/localdb-657cf7dbf9-8hl5c   0/2 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl get volumeattachment -o custom-columns=PV:.spec.source.persistentVolumeName,NODE:.spec.nodeName,ATTACHED:.status.attached
+PV                                         NODE                ATTACHED
+pvc-e17e477a-1b4b-4e55-abf7-c97f52aab63e   p03-06-csi-worker   true
+pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   p03-06-csi-worker   true
+pvc-29191ec3-9f50-4fc1-8d9e-2b0af613269d   p03-06-csi-worker   true
+
+## step 22: the node comes back: the Pod starts again and the data is there
+$ docker start p03-06-csi-worker
+p03-06-csi-worker
+
+$ kubectl get nodes
+NAME                       STATUS   ROLES           AGE     VERSION
+p03-06-csi-control-plane   Ready    control-plane   5m24s   v1.37.0
+p03-06-csi-worker          Ready    <none>          5m14s   v1.37.0
+
+$ kubectl get pods -l app=localdb -o custom-columns=POD:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName,DELETING:.metadata.deletionTimestamp
+POD                        PHASE     NODE                DELETING
+localdb-657cf7dbf9-8hl5c   Running   p03-06-csi-worker   <none>
+
+$ kubectl logs deploy/localdb
+marker found: local-data
+
+check: the Pod runs again with its data: ok
+## the footprint with the local volumes and a drill behind it
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p03-06-csi-control-plane p03-06-csi-worker
+NAME                       MEM USAGE / LIMIT     CPU %
+p03-06-csi-control-plane   608.7MiB / 15.61GiB   11.52%
+p03-06-csi-worker          194.3MiB / 15.61GiB   60.17%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=81
+full avg10=0.00 avg60=0.00 avg300=0.00 total=53
+
+## step 23: the node is gone for good (deliberate: docker rm -f): the data went with it
+$ docker rm -f p03-06-csi-worker
+p03-06-csi-worker
+
+$ kubectl delete node p03-06-csi-worker
+node "p03-06-csi-worker" deleted
+
+$ kubectl get pv local-vol1
+NAME         CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                  STORAGECLASS    VOLUMEATTRIBUTESCLASS   REASON   AGE
+local-vol1   1Gi        RWO            Retain           Bound    p03-06-app/localdata   local-storage   <unset>                          2m12s
+
+$ kubectl get pods -l app=localdb
+NAME                       READY   STATUS    RESTARTS   AGE
+localdb-657cf7dbf9-t5w9j   0/1     Pending   0          2s
+
+$ kubectl describe pod -l app=localdb | grep -A3 '^Events' | cut -c1-300
+Events:
+  Type     Reason            Age              From               Message
+  ----     ------            ----             ----               -------
+  Warning  FailedScheduling  2s (x2 over 2s)  default-scheduler  0/1 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+
+## step 24: the way out is a new volume on a node that exists, and a restore from a backup
+$ kubectl delete deploy localdb
+deployment.apps "localdb" deleted from p03-06-app namespace
+
+$ kubectl delete pvc localdata
+persistentvolumeclaim "localdata" deleted from p03-06-app namespace
+
+$ kubectl delete pv local-vol1
+persistentvolume "local-vol1" deleted
+
+$ docker exec p03-06-csi-control-plane mkdir -p /mnt/disks/vol2
+
+$ kubectl apply -f local-new.yaml -f localdb.yaml
+persistentvolume/local-vol2 created
+persistentvolumeclaim/localdata created
+deployment.apps/localdb created
+
+$ kubectl rollout status deploy/localdb --timeout=120s
+Waiting for deployment "localdb" rollout to finish: 0 of 1 updated replicas are available...
+deployment "localdb" successfully rolled out
+
+$ kubectl logs deploy/localdb
+no marker: this volume is new
+
+check: the replacement volume is new: ok
+checks failed: 0
+total run time: 392 seconds
+$ kind delete cluster --name p03-06-csi 2>&1 | head -n 1
+Deleting cluster "p03-06-csi" ...
+
