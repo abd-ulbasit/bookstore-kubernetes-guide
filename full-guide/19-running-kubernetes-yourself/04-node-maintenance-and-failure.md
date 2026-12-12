@@ -51,8 +51,8 @@ Someone then has to decide whether it is safe to take the volume back, and the
 Kubernetes docs say that deciding wrong can corrupt data.
 
 The lab shows the sequence. It stopped the container that runs a worker node.
-The node went NotReady 37 seconds later. The StatefulSet Pod on it was
-Terminating about 69 seconds after the stop, and the StatefulSet showed 0 of 1
+The node went NotReady 37 seconds after the stop returned. The StatefulSet Pod on it was
+Terminating at 59 seconds, and the StatefulSet showed 0 of 1
 ready. The VolumeAttachment was still there, and it stayed after the
 out-of-service taint was applied. The replacement Pod was created within 19
 seconds of the taint, and it then sat Pending because its volume belongs to
@@ -230,8 +230,14 @@ trade-off the next subsection is about.
 `kubectl drain` evicts each Pod on the node through the same API. When the
 budget has nothing to give, the drain waits and retries until its timeout. Lab
 step 5 drained the worker that held the Deployment's Pods, with
-`--timeout=20s`, while the budget had no disruption left. The drain gave up,
-and the evictions it had not finished reported `global timeout reached: 20s`.
+`--timeout=20s`. The budget allowed one disruption again once the Pod evicted
+in step 4 had been replaced, so the drain's first eviction was accepted. The
+drain then waited for that Pod to terminate and gave up, because the Pod's
+30-second grace period outlasts the 20-second timeout. The other two evictions
+were refused by the budget until the timeout, and reported `global timeout
+reached: 20s`. The replacement Pod could not start, because the drain had
+cordoned the only node the Deployment may use. The budget therefore stayed at
+no disruptions allowed into step 6.
 
 The drain has a flag for the case where waiting is not an option. The
 [kubectl drain reference][drain] describes `--disable-eviction` like this:
@@ -478,7 +484,7 @@ will not come back as it was. Its key is `node.kubernetes.io/out-of-service`,
 and its effect is `NoExecute` or `NoSchedule`. The [labels, annotations and
 taints reference][taints] shows `node.kubernetes.io/out-of-service:NoExecute`.
 The lab used the value `nodeshutdown` as well. The value is a convention from
-the design work, and no controller reads it. The attach-detach reconciler
+the design work ([KEP 2268][kep-2268]), and no controller reads it. The attach-detach reconciler
 tests that the key exists and nothing else, as of v1.37.0
 ([reconciler.go][reconciler]).
 
@@ -490,8 +496,8 @@ gates][gates-removed]).
 With the taint on, Pods without a matching toleration are forcefully deleted,
 and volume detach starts at once instead of after the timeout described
 below. The docs describe this in two phases. In the lab the replacement
-`db-0` was created 19 seconds after the taint (step 13). Its attachment stayed
-until a manual step, described below.
+`db-0` was created within 19 seconds of the taint (step 13). Its attachment
+stayed until a manual step, described below.
 
 The taint is also the step that can corrupt data. It tells the cluster the
 node is off. If the node is only cut off from the control plane, its kubelet
@@ -696,7 +702,10 @@ shutdown settings.
   `p19-04-evict`, `p19-04-db` and `p19-04-replace` run at `restricted`, with a
   default-deny NetworkPolicy. `p19-04-csi` and `p19-04-kured` run at
   `privileged`, each labelled for exactly that and each with an entry in the
-  [exceptions registry][c-05-09]. The script deletes the cluster and the extra
+  [exceptions registry][c-05-09]. The two privileged namespaces carry no
+  NetworkPolicy. Their Pods call the API server, and a default-deny egress
+  would need an allow to it, which this lab does not write. Add one before
+  using either component outside a lab. The script deletes the cluster and the extra
   container when it exits.
 - **Remote engine.** The script refuses to run when `DOCKER_HOST` is set or the
   Docker context points at a remote engine. The node faults are `docker stop`
@@ -785,8 +794,10 @@ p19-04-nodes-worker2         Ready    <none>          13s   v1.37.0
 
 An Eviction is "like performing a policy-controlled DELETE". It respects
 PodDisruptionBudgets and `terminationGracePeriodSeconds` ([API-initiated
-eviction][evict]). This part calls the eviction endpoint directly, so you can
-see each answer.
+eviction][evict]). [06.05][c-06-05] makes this call with `kubectl create --raw`
+and shows only the one-line refusal. This part adds the HTTP status codes, the
+full Status bodies and `--disable-eviction`. It calls the eviction endpoint
+directly, so you can see each answer.
 
 Step 3 starts three Pods of one Deployment on `p19-04-nodes-worker2`, with a
 PodDisruptionBudget that has `minAvailable: 2`. Before the apply, the script
@@ -946,10 +957,11 @@ disruption. Step 4 asks for two evictions in a row. The helper `evict` sends
 each one to the eviction endpoint through `kubectl proxy`, which uses your
 kubeconfig, so no token goes on a command line. It prints the HTTP status and
 the response body. `P1` and `P2` are the names of two of the Deployment's
-Pods.
+Pods, set after the helper.
 
 ```bash
 kubectl proxy --port=0 >proxy.log 2>&1 &
+until grep -q 'Starting to serve' proxy.log; do sleep 0.2; done
 PROXY=$(sed -n 's/.*Starting to serve on //p' proxy.log | head -1)
 evict() {
   printf '{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"%s","namespace":"%s"}}' "$2" "$1" >evict.json
@@ -957,6 +969,8 @@ evict() {
   code=$(curl -s -o evict.out -w '%{http_code}' -H 'Content-Type: application/json' -X POST "http://$PROXY/api/v1/namespaces/$1/pods/$2/eviction" -d @evict.json)
   echo "HTTP $code"; cat evict.out; echo
 }
+P1=$(kubectl -n p19-04-evict get pods -l app=web -o jsonpath='{.items[0].metadata.name}')
+P2=$(kubectl -n p19-04-evict get pods -l app=web -o jsonpath='{.items[1].metadata.name}')
 ```
 
 The first one is allowed. The second one is refused, because the budget has
@@ -1021,10 +1035,13 @@ NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
 web    2               N/A               0                     15s
 ```
 
-**Step 5 (deliberate).** Now drain `p19-04-nodes-worker2` through eviction,
-while the budget has no disruption left. The drain is refused. It cannot evict
-the Pods, and it gives up at the 20-second timeout. The last three lines show
-the failures. The `grep` removes the per-Pod "evicting" lines.
+**Step 5 (deliberate).** Now drain `p19-04-nodes-worker2` through eviction.
+The Pod evicted in step 4 has been replaced and is Ready, so the budget allows
+one disruption again. The drain evicts one Pod and then waits for it to
+terminate. The Pod's 30-second grace period outlasts `--timeout=20s`, so the
+drain gives up. The last three lines show the failures. The first is the
+termination wait. The other two are evictions the budget refused until the
+timeout. The `grep` removes the per-Pod "evicting" lines.
 
 ```bash
 kubectl drain p19-04-nodes-worker2 --ignore-daemonsets --delete-emptydir-data --timeout=20s 2>&1 | grep -v '^evicting pod' | tail -3
@@ -1038,7 +1055,10 @@ error when evicting pods/"web-64c9484fbc-hdspj" -n "p19-04-evict": global timeou
 ```
 
 This is the behaviour you want. The budget held the workload at two healthy
-Pods, and the drain could not take the node away from it. The refused drain
+Pods, and the drain could not take the node away from it. The replacement for
+the evicted Pod cannot start, because the drain cordoned the only node the
+Deployment may use. That is why the budget reads two healthy and none allowed
+in step 6. The refused drain
 is shown in [08.01][c-08-01] and the budget is designed in [06.05][c-06-05],
 so this chapter does not explain the refusal again.
 
@@ -1125,8 +1145,18 @@ Pods need `hostPath` volumes and a privileged container.
 **Step 7: install the plugin into its own namespace.** The lab cordons the
 second worker for the install, so the plugin lands on the first, and uncordons
 it afterwards. The plugin is applied from `csi.yaml`, which the script writes.
-It is a long manifest, and a privileged one, so this chapter does not copy all
-of it. It has the namespace labelled `privileged`, the driver's RBAC, the
+The full manifest, about 110 lines, is in `labs/19-04.sh` from the line
+`cat >csi.yaml` to the `YAML` line that closes it, and this chapter shows only
+the parts that matter to it. It is not a copy of an upstream file. It is
+adapted from the csi-driver-host-path v1.19.0 tree `deploy/kubernetes-1.35/hostpath`
+([deployment][hp-deploy]). The lab's version runs one replica, adds
+`--enable-attach`, drops upstream's livenessprobe and resizer sidecars, and
+makes the three remaining sidecars non-privileged (`runAsUser: 0`, no
+privilege escalation, all capabilities dropped). Upstream sets every sidecar
+`privileged: true`, with a comment that non-privileged sidecars cannot reach
+the socket. In the lab the sidecars run as root, and the transcript shows
+them reaching the socket and the driver registering. Only the plugin container
+is privileged. It has the namespace labelled `privileged`, the driver's RBAC, the
 CSIDriver, a StorageClass, and one StatefulSet that holds the plugin and the
 attacher, provisioner and registrar sidecars. The first object matters most,
 because a third-party install labels its namespace before anything runs in it.
@@ -1152,6 +1182,10 @@ Two more lines of the manifest matter to this chapter.
 The plugin starts with `--enable-attach`, so that the attacher puts a finalizer
 on each VolumeAttachment, and the provisioner starts with
 `--feature-gates=Topology=true`, so that each volume gets a node affinity.
+
+The namespace `p19-04-csi` carries no NetworkPolicy. Its Pods call the API
+server, and a default-deny egress would need an allow to it, which this lab
+does not write. Add one before using this component outside a lab.
 
 ```yaml
 # Fragment of csi.yaml: the plugin container's arguments. Not a manifest.
@@ -1332,7 +1366,9 @@ names. Step 14 shows the scheduler enforcing it.
 
 The VolumeAttachment's finalizer, `external-attacher/hostpath-csi-k8s-io`,
 keeps the object until the external attacher has finished the detach and
-removed its own finalizer. That is why the object is still there in step 12.
+removed its own finalizer. In step 12 the object is still there because
+nothing has asked for it to go: the Pod still exists on the unreachable node.
+The finalizer matters from step 13, once the taint sets a deletionTimestamp.
 
 **Step 9: the footprint, with the plugin and the database running.** The
 `# ...` line in the block marks the break between the two commands' output.
@@ -1479,7 +1515,7 @@ the attachment was still there 61 seconds after the taint
 The container says `exited`. That check is the point of the step. The key
 `node.kubernetes.io/out-of-service` is what the controllers look for. The
 value `nodeshutdown` is a convention from the KEP and the blog posts
-([taints reference][taints]).
+([KEP 2268][kep-2268]).
 
 The rows show three changes. A new `db-0` Pod was created, and it is Pending
 by 19 seconds. The plugin Pod was replaced and is Running again by 25
@@ -1774,7 +1810,10 @@ Pods are admitted, because only enforce is lowered, and the warning is the
 record of what the exception costs.
 
 The script writes `kured.yaml` from the kured 1.23.0 release manifest, changed
-as described in the kured section above. The ClusterRole has four rules, and
+as described in the kured section above. The namespace `p19-04-kured` carries
+no NetworkPolicy. Its Pods call the API server, and a default-deny egress would
+need an allow to it, which this lab does not write. Add one before using this
+component outside a lab. The ClusterRole has four rules, and
 a node affinity keeps the DaemonSet off the control plane, so the privileged
 Pod runs only on the two workers. The parts of the DaemonSet that set it apart
 from a restricted Pod are the host PID namespace, the container's
@@ -2226,9 +2265,10 @@ kured covers a planned reboot. The runbook lists them in that order of use.
 > reboots a node even if its drain fails or times out, so leave it off unless
 > you have checked what a forced reboot does to the Pods still on the node.
 
-> **In production:** Flatcar and Talos rotate whole OS images, so a node is
-> replaced, not patched in place. See [10.08][c-10-08] for what that leaves
-> you to run.
+> **In production:** Flatcar and Talos replace the whole OS image through an
+> A/B pair and a reboot, instead of patching packages. The reboot still has to
+> be drained and coordinated, so the planned-maintenance section applies. See
+> [10.08][c-10-08].
 
 > **In production:** pick a patch cadence and write the rollback down before
 > the first patch. Try the rollback on one node of the pool first, and keep
@@ -2281,10 +2321,12 @@ run in this lab, the line says so.
 Raw eviction through the API. `kubectl proxy` uses your kubeconfig, so no
 token goes on the command line. The object and the POST come from the
 [eviction page][evict]. The lab ran the same call with its `evict` helper and
-`kubectl proxy --port=0`. This exact `curl` line was not run.
+`kubectl proxy --port=0`, after it waited for the proxy to print
+`Starting to serve`. This exact `curl` line was not run.
 
 ```bash
 kubectl proxy --port=8001 &
+sleep 2   # wait until it prints 'Starting to serve'
 curl -s -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -X POST http://127.0.0.1:8001/api/v1/namespaces/default/pods/quux/eviction -d @eviction.json
 ```
 
@@ -2303,7 +2345,7 @@ The file `eviction.json` is complete:
 
 A drain goes through eviction, with a timeout so it cannot wait for ever.
 Budget design and the full recipe are in [06.05][c-06-05]. The lab ran this
-line, and it was refused when the budget had nothing to give:
+line, and it evicted one Pod and was refused for the rest:
 
 ```bash
 kubectl drain NODE --ignore-daemonsets --delete-emptydir-data --timeout=20s
