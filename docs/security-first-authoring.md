@@ -84,6 +84,13 @@ spec:
   exceptions registry with its reason, its chapter and an expiry within 12
   months.
 
+**Recorded exceptions to the first item.** A chapter may show a lab's output
+without the manifests when they are long, if the chapter says so where the
+part starts and the lab script holds them. 06.06 does this for steps 19h to
+19k (the kwok controller, the Cluster Autoscaler and the packed Deployment):
+the part is marked script-only and shows output, and every other manifest of
+that chapter is shown in full.
+
 ## 3. Markers
 
 Tools read three HTML comments. Spell them exactly.
