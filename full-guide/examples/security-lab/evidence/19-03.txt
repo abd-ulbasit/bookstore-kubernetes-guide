@@ -1,0 +1,594 @@
+# Local recording for 19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md.
+# It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
+# with a local harness that mirrors the generic job of lab-on-runner.yml.
+# Commit: c11aaffb4a3613a46cbec1db794a1792e7f23600 (the worktree had uncommitted changes)
+# No cluster was created for this run.
+# Every kind cluster on the lab host (this one and any the script makes)
+# keeps node images on an SSD and pulls docker.io, registry.k8s.io, quay.io
+# and ghcr.io images through local pull-through caches; digests are
+# checked as usual.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, 4 vCPU, about
+# 7 GiB of memory, Docker 29.8.2.
+# Recorded by running examples/security-lab/labs/19-03.sh from the
+# repository root. Paths of the checkout and temporary directory are written
+# as <repo> and <tmp>. Terminal colour codes are removed, and tabs become
+# spaces (tab stops every 4 columns, as the evidence gate reads a chapter's
+# code blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+
+$ kind version
+kind v0.33.0 go1.26.7 linux/amd64
+
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+## step 2: a kind cluster of its own: one control plane, one worker
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p19-03-startpath" ...
+Set kubectl context to "kind-p19-03-startpath"
+
+kubectl context: kind-p19-03-startpath
+
+the cluster was ready after 146 seconds
+
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,KUBELET:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
+NAME                             KUBELET   RUNTIME
+p19-03-startpath-control-plane   v1.37.0   containerd://2.3.4
+p19-03-startpath-worker          v1.37.0   containerd://2.3.4
+
+$ docker exec $W runc --version | head -1
+runc version 1.4.3
+
+$ docker exec $W crictl --version
+crictl version 1.36.0
+
+## step 3: what the node image ships, and what it does not
+$ docker exec $W sh -c 'for t in crictl ctr nsenter ip ss journalctl dmesg tcpdump strace perf bpftrace; do printf "%-10s " $t; command -v $t || echo "not in the image"; done'
+crictl     /usr/local/bin/crictl
+ctr        /usr/local/bin/ctr
+nsenter    /usr/bin/nsenter
+ip         /usr/sbin/ip
+ss         /usr/bin/ss
+journalctl /usr/bin/journalctl
+dmesg      /usr/bin/dmesg
+tcpdump    not in the image
+strace     not in the image
+perf       not in the image
+bpftrace   not in the image
+
+## step 4: the namespaces: restricted for the Pods, privileged for one debug Pod, and the allow rules
+$ kubectl apply -f ns.yaml
+namespace/p19-03-start created
+namespace/p19-03-debug created
+serviceaccount/p19-03-app created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/client-to-web created
+networkpolicy.networking.k8s.io/client-egress created
+
+$ kubectl get ns $NS $DBG -L pod-security.kubernetes.io/enforce
+NAME           STATUS   AGE   ENFORCE
+p19-03-start   Active   0s    restricted
+p19-03-debug   Active   0s    privileged
+
+## step 5: a healthy Pod, read from the API: events and conditions
+$ kubectl apply -f ok.yaml
+pod/ok created
+
+$ ev ok
+Normal | Scheduled | default-scheduler | Successfully assigned p19-03-start/ok to p19-03-startpath-worker
+Normal | Pulling | kubelet | Pulling image "busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+Normal | Pulled | kubelet | Successfully pulled image "busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" in 55.761s (55.762s including waiting). Image size: 2217006 bytes.
+Normal | Created | kubelet | Container created
+Normal | Started | kubelet | Container started
+
+$ kubectl -n $NS get pod ok -o json | jq -r '.status.conditions[] | [.lastTransitionTime, .type, .status] | join(" ")' | sort
+2026-12-12T04:41:20Z Initialized True
+2026-12-12T04:41:20Z PodScheduled True
+2026-12-12T04:41:25Z PodReadyToStartContainers True
+2026-12-12T04:42:23Z ContainersReady True
+2026-12-12T04:42:23Z Ready True
+
+## step 6: the same start, read from the runtime: the containerd journal and crictl
+$ docker exec $W journalctl -u containerd --no-pager -o cat | grep -E "$SB|$CID|PullImage.*busybox" | grep -E 'RunPodSandbox for|PullImage|CreateContainer within|StartContainer for' | sed -E 's/^time="[^"]*" level=info msg=//' | cut -c1-230
+"RunPodSandbox for name:\"ok\"  uid:\"3cae5e31-7921-478f-8f4b-362c24b085f9\"  namespace:\"p19-03-start\" returns sandbox id \"a059cc7ae191a46b282246c7a873af3ff9877d2e50c9cf72f48e8627a9c962af\""
+"PullImage \"busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662\""
+"PullImage \"busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662\" returns image reference \"sha256:b116e155074440ffd9e449559433feb4cd2341eb3554b1da1c638c976e56451d\""
+"CreateContainer within sandbox \"a059cc7ae191a46b282246c7a873af3ff9877d2e50c9cf72f48e8627a9c962af\" for container name:\"app\""
+"CreateContainer within sandbox \"a059cc7ae191a46b282246c7a873af3ff9877d2e50c9cf72f48e8627a9c962af\" for name:\"app\" returns container id \"8bdce37984f14ba40e0914c395919726de2a05ff37759e4ae1a5c629cbe6339e\""
+"StartContainer for \"8bdce37984f14ba40e0914c395919726de2a05ff37759e4ae1a5c629cbe6339e\""
+"StartContainer for \"8bdce37984f14ba40e0914c395919726de2a05ff37759e4ae1a5c629cbe6339e\" returns successfully"
+
+$ docker exec $W crictl pods --name '^ok$'
+POD ID              CREATED              STATE               NAME                NAMESPACE           ATTEMPT             RUNTIME
+a059cc7ae191a       About a minute ago   Ready               ok                  p19-03-start        0                   (default)
+
+$ docker exec $W crictl ps -a --label io.kubernetes.pod.name=ok
+CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                 NAMESPACE
+8bdce37984f14       b116e15507444       1 second ago        Running             app                 0                   a059cc7ae191a       ok                  p19-03-start
+
+$ docker exec $W crictl inspectp "$SB" | jq '{state: .status.state, ip: .status.network.ip, runtimeHandler: .status.runtimeHandler, pid: .info.pid, netns: [.info.runtimeSpec.linux.namespaces[] | select(.type == "network")]}'
+{
+  "state": "SANDBOX_READY",
+  "ip": "10.244.1.2",
+  "runtimeHandler": "",
+  "pid": 741,
+  "netns": [
+    {
+      "path": "/var/run/netns/cni-90754cab-796d-39e4-d71b-367a8ba076f4",
+      "type": "network"
+    }
+  ]
+}
+
+## step 7: the OCI runtime spec the container got, beside the Pod spec
+$ kubectl -n $NS get pod ok -o json | jq -c '{podUser: .spec.securityContext | {runAsUser, runAsGroup, seccompProfile}, container: .spec.containers[0].securityContext, memory: .spec.containers[0].resources.limits.memory, volumeMounts: [.spec.containers[0].volumeMounts[].mountPath]}'
+{"podUser":{"runAsUser":65534,"runAsGroup":65534,"seccompProfile":{"type":"RuntimeDefault"}},"container":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true},"memory":"64Mi","volumeMounts":["/tmp"]}
+
+$ docker exec $W crictl inspect "$CID" | jq -c '.info.runtimeSpec | {user: .process.user, noNewPrivileges: .process.noNewPrivileges, oomScoreAdj: .process.oomScoreAdj, capabilities: .process.capabilities, rootReadonly: .root.readonly, seccomp: (.linux.seccomp | {defaultAction, rules: (.syscalls | length)}), memoryLimit: .linux.resources.memory.limit, cpuShares: .linux.resources.cpu.shares, maskedPaths: (.linux.maskedPaths | length), readonlyPaths: (.linux.readonlyPaths | length), args: .process.args}'
+{"user":{"additionalGids":[65534],"gid":65534,"uid":65534},"noNewPrivileges":true,"oomScoreAdj":999,"capabilities":{},"rootReadonly":true,"seccomp":{"defaultAction":"SCMP_ACT_ERRNO","rules":13},"memoryLimit":67108864,"cpuShares":10,"maskedPaths":16,"readonlyPaths":5,"args":["sleep","3600"]}
+
+$ docker exec $W crictl inspect "$CID" | jq -r '.info.runtimeSpec.mounts[] | [.destination, .type, (.options | join(","))] | @tsv'
+/proc   proc    nosuid,noexec,nodev
+/dev    tmpfs   nosuid,strictatime,mode=755,size=65536k
+/dev/pts    devpts  nosuid,noexec,newinstance,ptmxmode=0666,mode=0620,gid=5
+/dev/mqueue mqueue  nosuid,noexec,nodev
+/sys    sysfs   nosuid,noexec,nodev,ro
+/sys/fs/cgroup  cgroup  nosuid,noexec,nodev,relatime,ro
+/tmp    bind    rbind,rprivate,rw
+/etc/hosts  bind    rbind,rprivate,rw
+/dev/termination-log    bind    rbind,rprivate,rw
+/etc/hostname   bind    rbind,rprivate,ro
+/etc/resolv.conf    bind    rbind,rprivate,ro
+/dev/shm    bind    rbind,rprivate,rw
+
+$ docker exec $W crictl inspect "$CID" | jq -c '.info.runtimeSpec.linux.namespaces[] | [.type, .path]'
+["pid",null]
+["ipc","/proc/741/ns/ipc"]
+["uts","/proc/741/ns/uts"]
+["mount",null]
+["network","/proc/741/ns/net"]
+["cgroup",null]
+
+## step 8: seven start failures at once (deliberate), one Pod for each
+$ kubectl create configmap p19-03-cfg -n $NS --from-literal=other=1
+configmap/p19-03-cfg created
+
+$ kubectl apply -f failures.yaml
+pod/f-sched created
+pod/f-mount created
+pod/f-pull created
+pod/f-cfg created
+pod/f-arch created
+pod/f-cmd created
+pod/f-crash created
+
+
+## step 9: FailedScheduling: no node yet, so the scheduler owns the Pod
+$ st f-sched
+{"phase":"Pending","node":null,"state":{"none":""},"last_exit":{"reason":null,"exitCode":null},"restarts":null,"not_true":["PodScheduled"]}
+
+$ ev f-sched
+Warning | FailedScheduling | default-scheduler | 0/2 nodes are available: 1 Insufficient cpu, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+## step 10: FailedMount: a volume the kubelet cannot set up keeps the Pod in ContainerCreating
+$ st f-mount
+{"phase":"Pending","node":"p19-03-startpath-worker","state":{"waiting":"ContainerCreating"},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":["PodReadyToStartContainers","Ready","ContainersReady"]}
+
+$ ev f-mount
+Normal | Scheduled | default-scheduler | Successfully assigned p19-03-start/f-mount to p19-03-startpath-worker
+Warning | FailedMount | kubelet | MountVolume.SetUp failed for volume "cfgvol" : configmap "p19-03-missing" not found
+
+## step 11: ErrImagePull, then ImagePullBackOff: the image step, which the kubelet asks the runtime for
+$ st f-pull
+{"phase":"Pending","node":"p19-03-startpath-worker","state":{"waiting":"ImagePullBackOff"},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":["Ready","ContainersReady"]}
+
+$ ev f-pull
+Normal | Scheduled | default-scheduler | Successfully assigned p19-03-start/f-pull to p19-03-startpath-worker
+Normal | Pulling | kubelet | Pulling image "busybox:no-such-tag-p19-03"
+Warning | Failed | kubelet | Failed to pull image "busybox:no-such-tag-p19-03": rpc error: code = NotFound desc = failed to pull and unpack image "docker.io/library/busybox:no-such-tag-p19-03": failed to resolve reference "docker.io/library/busybox:no-such-tag-p19-03": docker.io/library/busybox:no-such-tag-p19-03: not found
+Warning | Failed | kubelet | Error: ErrImagePull
+Normal | BackOff | kubelet | Back-off pulling image "busybox:no-such-tag-p19-03"
+Warning | Failed | kubelet | Error: ImagePullBackOff
+
+$ docker exec $W crictl pull docker.io/library/busybox:no-such-tag-p19-03
+E1212 04:44:28.185500    1841 remote_image.go:250] "PullImage from image service failed" err="rpc error: code = NotFound desc = failed to pull and unpack image \"docker.io/library/busybox:no-such-tag-p19-03\": failed to resolve reference \"docker.io/library/busybox:no-such-tag-p19-03\": docker.io/library/busybox:no-such-tag-p19-03: not found" image="docker.io/library/busybox:no-such-tag-p19-03"
+time="2026-12-12T04:44:28Z" level=fatal msg="pulling image: rpc error: code = NotFound desc = failed to pull and unpack image \"docker.io/library/busybox:no-such-tag-p19-03\": failed to resolve reference \"docker.io/library/busybox:no-such-tag-p19-03\": docker.io/library/busybox:no-such-tag-p19-03: not found"
+
+## step 12: CreateContainerConfigError: the kubelet cannot build the container config, so no container exists
+$ st f-cfg
+{"phase":"Pending","node":"p19-03-startpath-worker","state":{"waiting":"CreateContainerConfigError"},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":["Ready","ContainersReady"]}
+
+$ ev f-cfg
+Normal | Scheduled | default-scheduler | Successfully assigned p19-03-start/f-cfg to p19-03-startpath-worker
+Normal | Pulled | kubelet | Container image "busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" already present on machine and can be accessed by the pod
+Warning | Failed | kubelet | Error: couldn't find key mode in ConfigMap p19-03-start/p19-03-cfg
+
+$ docker exec $W crictl ps -a --label io.kubernetes.pod.name=f-cfg
+CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                 NAMESPACE
+
+## step 12b: add the missing key; the same Pod starts without being recreated
+$ kubectl -n $NS patch configmap p19-03-cfg --type merge -p '{"data":{"mode":"fast"}}'
+configmap/p19-03-cfg patched
+
+$ st f-cfg
+{"phase":"Running","node":"p19-03-startpath-worker","state":{"running":""},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":[]}
+
+## step 13: exec format error: the image is for the other CPU architecture, found only when the runtime starts it
+$ st f-arch
+{"phase":"Running","node":"p19-03-startpath-worker","state":{"terminated":"Error"},"last_exit":{"reason":"Error","exitCode":255},"restarts":3,"not_true":["Ready","ContainersReady"]}
+
+$ ev f-arch
+Normal | Scheduled | default-scheduler | Successfully assigned p19-03-start/f-arch to p19-03-startpath-worker
+Normal | Pulling | kubelet | Pulling image "busybox@sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05"
+Normal | Pulled | kubelet | Successfully pulled image "busybox@sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05" in 17.645s (17.645s including waiting). Image size: 1897352 bytes.
+Normal | Created | kubelet | Container created
+Normal | Pulled | kubelet | Container image "busybox@sha256:bd44eb136a95dcc8dc58995e43abc40a413f2e8e3d4a2aae6bccbe94686acb05" already present on machine and can be accessed by the pod
+Normal | Started | kubelet | Container started
+Warning | BackOff | kubelet | Back-off restarting failed container app in pod f-arch_p19-03-start(451f7dbc-b0f6-490d-b4dc-324b9f364f3a)
+
+$ kubectl -n $NS logs f-arch
+exec /bin/sleep: exec format error
+
+$ docker exec $W crictl ps -a --label io.kubernetes.pod.name=f-arch
+CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                 NAMESPACE
+b94b69db1f6a4       b7c873bd97bdc       11 seconds ago      Exited              app                 3                   72ee2616c7db3       f-arch              p19-03-start
+
+$ docker exec $W crictl inspect "$(cid f-arch)" | jq -c '.status | {state, reason, exitCode, message}'
+{"state":"CONTAINER_EXITED","reason":"Error","exitCode":255,"message":""}
+
+## step 14: a command that does not exist (the runtime), and a process that exits at once (the app)
+$ st f-cmd
+{"phase":"Running","node":"p19-03-startpath-worker","state":{"waiting":"RunContainerError"},"last_exit":{"reason":"StartError","exitCode":128},"restarts":3,"not_true":["Ready","ContainersReady"]}
+
+$ docker exec $W crictl inspect "$(cid f-cmd)" | jq -c '.status | {state, reason, exitCode, message}'
+{"state":"CONTAINER_EXITED","reason":"StartError","exitCode":128,"message":"failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: \"/no/such/binary\": stat /no/such/binary: no such file or directory"}
+
+$ st f-crash
+{"phase":"Running","node":"p19-03-startpath-worker","state":{"terminated":"Error"},"last_exit":{"reason":"Error","exitCode":3},"restarts":3,"not_true":["Ready","ContainersReady"]}
+
+$ docker exec $W crictl ps -a --label io.kubernetes.pod.name=f-crash
+CONTAINER           IMAGE               CREATED             STATE               NAME                ATTEMPT             POD ID              POD                 NAMESPACE
+549e4d2910cdd       b116e15507444       28 seconds ago      Exited              app                 3                   f8abd99348f65       f-crash             p19-03-start
+
+$ docker exec $W crictl logs "$(cid f-crash)"
+fatal: no config at /etc/app.conf
+
+$ docker exec $W crictl inspect "$(cid f-crash)" | jq -c '.status | {state, reason, exitCode}'
+{"state":"CONTAINER_EXITED","reason":"Error","exitCode":3}
+
+## step 14b: create the ConfigMap the volume names; the mount recovers and the Pod starts
+$ kubectl -n $NS create configmap p19-03-missing --from-literal=a=1
+configmap/p19-03-missing created
+
+$ st f-mount
+{"phase":"Running","node":"p19-03-startpath-worker","state":{"running":""},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":[]}
+
+$ kubectl -n $NS get pods
+NAME      READY   STATUS              RESTARTS      AGE
+f-arch    0/1     Error               5 (87s ago)   4m12s
+f-cfg     1/1     Running             0             4m12s
+f-cmd     0/1     RunContainerError   5 (19s ago)   4m12s
+f-crash   0/1     Error               5 (99s ago)   4m12s
+f-mount   1/1     Running             0             4m12s
+f-pull    0/1     ImagePullBackOff    0             4m12s
+f-sched   0/1     Pending             0             4m12s
+ok        1/1     Running             0             5m18s
+
+## step 15: FailedCreatePodSandBox from a broken CNI file (deliberate)
+$ docker exec $W ls /etc/cni/net.d /opt/cni/bin
+/etc/cni/net.d:
+10-kindnet.conflist
+
+/opt/cni/bin:
+host-local
+loopback
+portmap
+ptp
+
+$ docker exec $W crictl info | jq -r '.status.conditions[] | [.type, .status] | @tsv'
+RuntimeReady    true
+NetworkReady    true
+ContainerdHasNoDeprecationWarnings  true
+
+$ docker exec -i $W sh -c 'cat > /etc/cni/net.d/05-p19-03-broken.conflist' <<'JSON'
+{"cniVersion": "1.0.0", "name": "p19-03-broken", "plugins": [{"type": "p19-03-missing"}]}
+JSON
+
+$ kubectl apply -f f-cni.yaml
+pod/f-cni created
+
+$ st f-cni
+{"phase":"Pending","node":"p19-03-startpath-worker","state":{"waiting":"ContainerCreating"},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":["PodReadyToStartContainers","Ready","ContainersReady"]}
+
+$ ev f-cni
+Normal | Scheduled | default-scheduler | Successfully assigned p19-03-start/f-cni to p19-03-startpath-worker
+Warning | FailedCreatePodSandBox | kubelet | Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox "8eb9afb1ec5cc140a6380050f6658efe88324d25715a7adeda35e49aee91cf1d": plugin type="p19-03-missing" failed (add): failed to find plugin "p19-03-missing" in path [/opt/cni/bin]
+Warning | FailedCreatePodSandBox | kubelet | Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox "50441fdbf957fbe64514947386bdd77294f0834fb0dd474bf0517c587524bb9d": plugin type="p19-03-missing" failed (add): failed to find plugin "p19-03-missing" in path [/opt/cni/bin]
+Warning | FailedCreatePodSandBox | kubelet | Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox "2e56328a2c544e23c261850cfd7c1ac9ef8e8fcf396b4bdb8e77856bf14dde90": plugin type="p19-03-missing" failed (add): failed to find plugin "p19-03-missing" in path [/opt/cni/bin]
+Warning | FailedCreatePodSandBox | kubelet | Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox "442745ab9104e75309aa84c363efd1a007de6f3958fa85027cdf8a25ea524cb9": plugin type="p19-03-missing" failed (add): failed to find plugin "p19-03-missing" in path [/opt/cni/bin]
+
+$ docker exec $W crictl pods --name '^f-cni$'
+POD ID              CREATED             STATE               NAME                NAMESPACE           ATTEMPT             RUNTIME
+
+$ docker exec $W crictl info | jq -r '.status.conditions[] | [.type, .status] | @tsv'
+RuntimeReady    true
+NetworkReady    true
+ContainerdHasNoDeprecationWarnings  true
+
+## step 15b: remove the broken file; the kubelet retries the sandbox and the Pod starts
+$ docker exec $W rm /etc/cni/net.d/05-p19-03-broken.conflist
+
+$ st f-cni
+{"phase":"Running","node":"p19-03-startpath-worker","state":{"running":""},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":[]}
+
+$ ev f-cni | tail -n 4
+Warning | FailedCreatePodSandBox | kubelet | Failed to create pod sandbox: rpc error: code = Unknown desc = failed to setup network for sandbox "442745ab9104e75309aa84c363efd1a007de6f3958fa85027cdf8a25ea524cb9": plugin type="p19-03-missing" failed (add): failed to find plugin "p19-03-missing" in path [/opt/cni/bin]
+Normal | Pulled | kubelet | Container image "busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" already present on machine and can be accessed by the pod
+Normal | Created | kubelet | Container created
+Normal | Started | kubelet | Container started
+
+## step 16: a CNI plugin called by hand, in a network namespace of its own
+$ docker exec $W sh -c 'cat /etc/cni/net.d/*.conflist' | jq -c '{name, plugins: [.plugins[].type]}'
+{"name":"kindnet","plugins":["ptp","portmap"]}
+
+$ docker exec $W ip netns add p19-03-demo
+
+$ docker exec $W sh -c 'echo "{\"cniVersion\":\"1.0.0\"}" | CNI_COMMAND=VERSION /opt/cni/bin/loopback'
+{"cniVersion":"1.1.0","supportedVersions":["0.1.0","0.2.0","0.3.0","0.3.1","0.4.0","1.0.0","1.1.0"]}
+
+$ docker exec $W sh -c 'echo "{\"cniVersion\":\"1.0.0\",\"name\":\"lo\",\"type\":\"loopback\"}" | CNI_COMMAND=ADD CNI_CONTAINERID=p19-03-demo CNI_NETNS=/var/run/netns/p19-03-demo CNI_IFNAME=lo CNI_PATH=/opt/cni/bin /opt/cni/bin/loopback' | jq -c '{cniVersion, interfaces}'
+{"cniVersion":"1.0.0","interfaces":[{"mac":"00:00:00:00:00:00","name":"lo","sandbox":"/var/run/netns/p19-03-demo"}]}
+
+$ docker exec $W ip netns exec p19-03-demo ip -br link
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> 
+
+$ docker exec $W ip netns del p19-03-demo
+
+## step 17: a static Pod and its mirror Pod
+$ docker exec $W grep staticPodPath /var/lib/kubelet/config.yaml
+staticPodPath: /etc/kubernetes/manifests
+
+$ docker exec -i $W sh -c 'cat > /etc/kubernetes/manifests/static-web.yaml' < static-web.yaml
+
+$ kubectl -n $NS get pod $M -o wide
+NAME                                 READY   STATUS    RESTARTS   AGE   IP            NODE                      NOMINATED NODE   READINESS GATES
+static-web-p19-03-startpath-worker   1/1     Running   0          2s    10.244.1.10   p19-03-startpath-worker   <none>           <none>
+
+$ kubectl -n $NS get pod $M -o json | jq -c '{owner: [.metadata.ownerReferences[] | {kind, name}], annotations: (.metadata.annotations | with_entries(select(.key | startswith("kubernetes.io/config"))))}'
+{"owner":[{"kind":"Node","name":"p19-03-startpath-worker"}],"annotations":{"kubernetes.io/config.hash":"f3295c4e4e1039734ba7284676dc0d61","kubernetes.io/config.mirror":"f3295c4e4e1039734ba7284676dc0d61","kubernetes.io/config.seen":"2026-12-12T04:47:33.473351568Z","kubernetes.io/config.source":"file"}}
+
+$ docker exec $W crictl ps --label io.kubernetes.pod.name=$M
+CONTAINER           IMAGE               CREATED                  STATE               NAME                ATTEMPT             POD ID              POD                                  NAMESPACE
+05f66c00ca76b       b116e15507444       Less than a second ago   Running             app                 0                   f3a0016926e0f       static-web-p19-03-startpath-worker   p19-03-start
+
+## step 17b: delete the mirror Pod through the API (deliberate): the kubelet recreates it and the container is untouched
+$ kubectl -n $NS delete pod $M
+pod "static-web-p19-03-startpath-worker" deleted from p19-03-start namespace
+
+$ kubectl -n $NS get pod $M
+NAME                                 READY   STATUS    RESTARTS   AGE
+static-web-p19-03-startpath-worker   1/1     Running   0          12s
+
+$ [ "$UID1" != "$UID2" ] && echo "mirror Pod UID: changed" || echo "mirror Pod UID: same"
+mirror Pod UID: changed
+
+$ [ "$C1" = "$C2" ] && echo "container id: unchanged" || echo "container id: changed"
+container id: unchanged
+
+## step 17c: remove the manifest from the node; the kubelet notices on its next scan and the Pod and its mirror go
+$ docker exec $W rm /etc/kubernetes/manifests/static-web.yaml
+
+$ kubectl -n $NS get pod $M
+Error from server (NotFound): pods "static-web-p19-03-startpath-worker" not found
+
+## step 18: kubectl debug node: refused in the restricted namespace (deliberate), allowed in the privileged one
+$ kubectl debug node/$W -n $NS --image=$NETSHOOT --profile=sysadmin -- sleep 60
+Creating debugging pod node-debugger-p19-03-startpath-worker-zlj5k with container debugger on node p19-03-startpath-worker.
+Error from server (Forbidden): pods "node-debugger-p19-03-startpath-worker-zlj5k" is forbidden: violates PodSecurity "restricted:latest": host namespaces (hostNetwork=true, hostPID=true, hostIPC=true), privileged (container "debugger" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "debugger" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "debugger" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volume "host-root" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "debugger" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "debugger" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+$ kubectl debug node/$W -n $DBG --image=$NETSHOOT --profile=sysadmin -- sleep 3000
+Creating debugging pod node-debugger-p19-03-startpath-worker-r9jqr with container debugger on node p19-03-startpath-worker.
+Warning: would violate PodSecurity "restricted:latest": host namespaces (hostNetwork=true, hostPID=true, hostIPC=true), privileged (container "debugger" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "debugger" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "debugger" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volume "host-root" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "debugger" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "debugger" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+$ kubectl -n $DBG get pod $D -o json | jq -c '.spec | {hostPID, hostNetwork, hostIPC, privileged: .containers[0].securityContext.privileged, hostPaths: [.volumes[].hostPath.path | select(. != null)]}'
+{"hostPID":true,"hostNetwork":true,"hostIPC":true,"privileged":true,"hostPaths":["/"]}
+
+$ dx sh -c 'for t in nsenter ss ip tcpdump strace; do command -v $t; done'
+/usr/bin/nsenter
+/sbin/ss
+/sbin/ip
+/usr/bin/tcpdump
+/usr/bin/strace
+
+## step 19: a web Pod and a client, then its sockets, packets and system calls from the node
+$ echo "the web container is PID $WPID on the node"
+the web container is PID 3665 on the node
+
+$ dx chroot /host crictl inspect "$(cid web)" | jq .info.pid
+3665
+
+$ docker exec $W nsenter -t "$WPID" -n ip -br addr
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+eth0@if12        UP             10.244.1.11/24 fe80::83a:8aff:febb:a590/64 
+
+$ dx nsenter -t "$WPID" -n ip -br addr
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+eth0@if12        UP             10.244.1.11/24 fe80::83a:8aff:febb:a590/64 
+
+$ dx nsenter -t "$WPID" -n ss -tlnp
+State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+LISTEN 0      9                  *:8080            *:*    users:(("httpd",pid=3665,fd=3))
+
+$ dx nsenter -t "$WPID" -m -p ps
+PID   USER     TIME  COMMAND
+    1 nobody    0:00 httpd -f -p 8080 -h /tmp
+   15 root      0:00 ps
+
+$ dx nsenter -t "$WPID" -n timeout 20 tcpdump -l -nn -i eth0 -c 8 -A 'tcp port 8080' 2>&1 | grep -E 'listening|IP |GET|Host:|User-Agent|packets captured'
+listening on eth0, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+04:49:53.894678 IP 10.244.1.12.56424 > 10.244.1.11.8080: Flags [S], seq 3793250544, win 64240, options [mss 1460,sackOK,TS val 1938621721 ecr 0,nop,wscale 10], length 0
+04:49:53.894695 IP 10.244.1.11.8080 > 10.244.1.12.56424: Flags [S.], seq 2997600423, ack 3793250545, win 65160, options [mss 1460,sackOK,TS val 178108599 ecr 1938621721,nop,wscale 10], length 0
+04:49:53.894733 IP 10.244.1.12.56424 > 10.244.1.11.8080: Flags [.], ack 1, win 63, options [nop,nop,TS val 1938621721 ecr 178108599], length 0
+04:49:53.894803 IP 10.244.1.12.56424 > 10.244.1.11.8080: Flags [P.], seq 1:80, ack 1, win 63, options [nop,nop,TS val 1938621721 ecr 178108599], length 79: HTTP: GET / HTTP/1.1
+...GET / HTTP/1.1
+Host: 10.244.1.11:8080
+User-Agent: Wget
+04:49:53.894815 IP 10.244.1.11.8080 > 10.244.1.12.56424: Flags [.], ack 80, win 64, options [nop,nop,TS val 178108599 ecr 1938621721], length 0
+04:49:53.895221 IP 10.244.1.11.8080 > 10.244.1.12.56424: Flags [P.], seq 1:209, ack 80, win 64, options [nop,nop,TS val 178108600 ecr 1938621721], length 208: HTTP: HTTP/1.1 200 OK
+04:49:53.895244 IP 10.244.1.12.56424 > 10.244.1.11.8080: Flags [.], ack 209, win 63, options [nop,nop,TS val 1938621722 ecr 178108600], length 0
+04:49:53.895267 IP 10.244.1.11.8080 > 10.244.1.12.56424: Flags [P.], seq 209:224, ack 80, win 64, options [nop,nop,TS val 178108600 ecr 1938621722], length 15: HTTP
+8 packets captured
+
+$ dx sh -c "timeout 6 strace -f -p $WPID -e trace=accept4,read,write -tt 2>&1 | head -n 10"
+strace: Process 3665 attached
+strace: Process 3972 attached
+[pid  3972] 04:49:54.898645 read(0, "GET / HTTP/1.1\r\nHost: 10.244.1.1"..., 1024) = 79
+[pid  3972] 04:49:54.899145 read(4, "TZif2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096) = 114
+[pid  3972] 04:49:54.899266 read(4, "TZif2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096) = 60
+[pid  3972] 04:49:54.899394 write(1, "HTTP/1.1 200 OK\r\nDate: Sat, 12 D"..., 208) = 208
+[pid  3972] 04:49:54.899932 +++ exited with 0 +++
+strace: Process 3974 attached
+[pid  3974] 04:49:55.902528 read(0, "GET / HTTP/1.1\r\nHost: 10.244.1.1"..., 1024) = 79
+[pid  3974] 04:49:55.902893 read(4, "TZif2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096) = 114
+
+## step 20: the kernel log: an OOM kill (deliberate) seen from the node
+$ st hog
+{"phase":"Failed","node":"p19-03-startpath-worker","state":{"terminated":"OOMKilled"},"last_exit":{"reason":null,"exitCode":null},"restarts":0,"not_true":["PodReadyToStartContainers","Ready","ContainersReady"]}
+
+$ dx sh -c "dmesg | grep -F '$HUID' | grep -o 'kubelet-kubepods-burstable-pod[0-9a-f_]*.slice' | head -n 1"
+kubelet-kubepods-burstable-podb06ae756_6f41_4b56_ac34_10cceffe9ee2.slice
+
+$ dx sh -c "dmesg | grep -F '$HUID' | grep -E '\] oom-kill:' | sed -E 's/oom-kill:(constraint=[A-Z_]+).*(task=[^,]*,pid=[0-9]+,uid=[0-9]+).*/\1 \2/'"
+[4860717.916689] constraint=CONSTRAINT_MEMCG task=tail,pid=2784181,uid=65534
+
+$ dx sh -c "dmesg | grep -E 'Killed process [0-9]+ \(tail\)' | tail -n 1 | cut -c1-200"
+[4860717.916802] Memory cgroup out of memory: Killed process 2784181 (tail) total-vm:69212kB, anon-rss:64912kB, file-rss:2128kB, shmem-rss:0kB, UID:65534 pgtables:180kB oom_score_adj:999
+
+## step 21: the runtime: its configuration, as containerd 2 dumps it
+$ docker exec $W containerd config dump 2>/dev/null | grep -nE "^version|config_path|SystemdCgroup|snapshotter =|sandbox =|default_runtime_name"
+1:version = 4
+17:    snapshotter = 'overlayfs'
+28:      sandbox = 'registry.k8s.io/pause:3.10'
+31:      config_path = ''
+61:      default_runtime_name = 'runc'
+77:          snapshotter = ''
+90:            SystemdCgroup = true
+103:          snapshotter = ''
+108:            SystemdCgroup = true
+172:    plugin_config_path = '/etc/nri/conf.d'
+264:    config_path = ''
+
+$ docker exec $W crictl info | jq -c '.config.cni'
+{"binDir":"","binDirs":["/opt/cni/bin"],"confDir":"/etc/cni/net.d","confTemplate":"","ipPref":"","maxConfNum":1,"setupSerially":false,"useInternalLoopback":false}
+
+$ docker exec $W sh -c 'ls /etc/containerd; ls /etc/containerd/certs.d 2>&1 | head -n 5'
+config.toml
+cri-base.json
+ls: cannot access '/etc/containerd/certs.d': No such file or directory
+
+## step 22: a pull-through mirror: registry:2 proxying Docker Hub, and a hosts.toml on the node
+$ docker run -d --name $MIRROR --network kind --memory 256m --read-only --tmpfs /var/lib/registry --cap-drop ALL --security-opt no-new-privileges -e REGISTRY_PROXY_REMOTEURL=https://registry-1.docker.io $REGISTRY >/dev/null && echo "mirror started"
+mirror started
+
+$ docker exec $W curl -s http://$MIRROR:5000/v2/; echo
+docker exec -i $W sh -c 'mkdir -p /etc/containerd/certs.d/docker.io && cat > /etc/containerd/certs.d/docker.io/hosts.toml' <<TOML
+server = "https://registry-1.docker.io"
+
+[host."http://$MIRROR:5000"]
+  capabilities = ["pull", "resolve"]
+TOML
+docker exec $W cat /etc/containerd/certs.d/docker.io/hosts.toml
+{}
+server = "https://registry-1.docker.io"
+
+[host."http://p19-03-mirror:5000"]
+  capabilities = ["pull", "resolve"]
+
+$ cpull $PY
+Image is up to date for sha256:a474cc5c9c00fb7c2f01477ea411af348cab18ee8d54135f3f18010e39d9d777
+
+$ cpull $RD
+Image is up to date for sha256:682e45a7a754a54144ad496977a74abcfaef8fa06bb66fd3d0c40081be686f85
+
+$ docker logs $MIRROR 2>&1 | grep 'response completed' | sed -E 's/.*method=([A-Z]+).*uri="([^"]*)".*useragent="([^"]*)".*status=([0-9]+).*/\1 \2 \3 \4/' | cut -c1-170 | head -n 12
+GET /v2/ curl/8.14.1 200
+GET /v2/ curl/8.14.1 200
+HEAD /v2/library/python/manifests/sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/python/manifests/sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/python/manifests/sha256:6bc28f6cfba85a85d34966da658f646347947ed5b8d39bfc66360dc7c4ea19fd?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/python/blobs/sha256:a474cc5c9c00fb7c2f01477ea411af348cab18ee8d54135f3f18010e39d9d777?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/python/blobs/sha256:6b44e06d39a7e915d18f595a8252f4d22cc424f8b761b6dbc0464c7d21c6616a?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/python/blobs/sha256:d912a9fc9da03294a087721a01fa91cd649a625d2f597061383890668fdb3a3f?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/python/blobs/sha256:916b0eb93fdee80c2fba4dbe91e5d1bec47c7d8424a3a15ad7f7526b3032a30b?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/python/blobs/sha256:1ee4583cbc0594db9762b2f8bd4cd6c4bb952ae33377675e1c4dba4ef11427e9?ns=docker.io containerd/v2.3.4 200
+HEAD /v2/library/redis/manifests/sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22?ns=docker.io containerd/v2.3.4 200
+GET /v2/library/redis/manifests/sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22?ns=docker.io containerd/v2.3.4 200
+
+$ docker exec $MIRROR sh -c 'ls /var/lib/registry/docker/registry/v2/repositories/library; du -sh /var/lib/registry | cut -f1'
+python
+redis
+47.2M
+
+## step 23: the mirror stops (deliberate): containerd falls back to Docker Hub
+$ docker stop $MIRROR >/dev/null && echo "mirror stopped"
+mirror stopped
+
+$ cpull $NX
+Image is up to date for sha256:38a8a5c12291fd9ffd154e13ab2157b356fbf4df3a3b5aee61f1bc3da5c70420
+
+$ docker exec $W journalctl -u containerd --no-pager -o cat | grep 'trying next host' | tail -n 2 | cut -c1-260
+time="2026-12-12T04:51:32.064556970Z" level=info msg="trying next host" error="failed to do request: Head \"http://p19-03-mirror:5000/v2/nginxinc/nginx-unprivileged/manifests/sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e?ns=docker.io\
+
+$ docker start $MIRROR >/dev/null && echo "mirror started again"
+mirror started again
+
+## step 24: the kubelet pulls one image at a time by default; three Pods, three images
+$ cfg -c '.kubeletconfig | {serializeImagePulls, maxParallelImagePulls}'
+{"serializeImagePulls":true,"maxParallelImagePulls":null}
+
+$ pulls
+pull-py | in 27.463s (27.463s including waiting).
+pull-nx | in 38.645s (1m5.82s including waiting).
+pull-rd | in 1m4.012s (2m9.541s including waiting).
+
+## step 24b: maxParallelImagePulls with serializeImagePulls left true (deliberate): the kubelet refuses to start
+$ printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nmaxParallelImagePulls: 3\n' | docker exec -i $W sh -c "cat > $DROPIN/20-pulls.conf"
+
+$ docker exec $W systemctl restart kubelet
+
+$ docker exec $W systemctl is-active kubelet
+activating
+
+$ docker exec $W journalctl -u kubelet --no-pager -o cat | grep -i 'maxParallelImagePulls' | tail -n 1 | cut -c1-260
+E1212 04:55:25.264480    6161 run.go:72] "command failed" err="failed to validate kubelet configuration, error: invalid configuration: maxParallelImagePulls cannot be larger than 1 unless SerializeImagePulls (--serialize-image-pulls) is set to false, path: &Ty
+
+## step 24c: serializeImagePulls false and maxParallelImagePulls 3; the same three pulls
+$ printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nserializeImagePulls: false\nmaxParallelImagePulls: 3\n' | docker exec -i $W sh -c "cat > $DROPIN/20-pulls.conf"
+
+$ restart_kubelet
+kubelet restarted: configz answers and the node reported Ready again after about 15s
+
+$ cfg -c '.kubeletconfig | {serializeImagePulls, maxParallelImagePulls}'
+{"serializeImagePulls":false,"maxParallelImagePulls":3}
+
+$ pulls
+pull-py | in 17.744s (17.744s including waiting).
+pull-rd | in 21.95s (21.95s including waiting).
+pull-nx | in 25.786s (25.786s including waiting).
+
+## step 25: the footprint
+peak memory of the two node containers, sampled every few seconds: 1010.7MiB
+
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $CP $W $MIRROR
+NAME                             MEM USAGE / LIMIT     CPU %
+p19-03-startpath-control-plane   710MiB / 7.134GiB     15.19%
+p19-03-startpath-worker          276.3MiB / 7.134GiB   3.41%
+p19-03-mirror                    91.66MiB / 256MiB     0.02%
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1333527687
+full avg10=0.00 avg60=0.00 avg300=0.00 total=906050907
+
