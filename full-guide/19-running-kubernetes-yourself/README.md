@@ -23,11 +23,11 @@ Part 19 owns the hands-on work on a node and on a control plane. It does not
 repeat what other Parts own, and it links to them instead.
 
 - [Chapter 10.08][ch1008] owns the choices for bare metal and the
-  distributions. Part 19 shows what those choices leave you to run. - [Chapter
-  11.08][ch1108] owns the high-availability topology and etcd quorum. Part 19
-  runs the faults and the restores that it describes. - [Chapter
-  08.03][ch0803] owns the NotReady runbook and the API-level triage. Part 19
-  picks up where `kubectl` stops answering.
+  distributions. Part 19 shows what those choices leave you to run.
+- [Chapter 11.08][ch1108] owns the high-availability topology and etcd quorum.
+  Part 19 runs the faults and the restores that it describes.
+- [Chapter 08.03][ch0803] owns the NotReady runbook and the API-level triage.
+  Part 19 picks up where `kubectl` stops answering.
 
 Each of those chapters links forward to the chapter here that does the node
 work.
