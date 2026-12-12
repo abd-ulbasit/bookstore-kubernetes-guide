@@ -85,7 +85,7 @@ case "$ctx" in
   *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
 esac
 # The pinned profilecli archive and its digest are for Linux on amd64, and go()
-# bind-mounts the work directory, so the Docker engine must run on this machine.
+# bind-mounts the work directory, so the Docker engine must run on the machine that runs this script.
 plat=$(uname -sm)
 [ "$plat" = "Linux x86_64" ] || { echo "refusing to run: this lab is pinned to the linux_amd64 profilecli archive, and this machine is '$plat'" >&2; exit 2; }
 dh=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)}
