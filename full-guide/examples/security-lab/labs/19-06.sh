@@ -88,6 +88,8 @@ context_check() {
 }
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
+case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
+case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 # Refuse before anything is made and before the cleanup trap exists, so a
 # refusal never deletes what it found.
 if kind get clusters 2>/dev/null | grep -qx -e "$CLUSTER" -e p19-06-other \
@@ -196,7 +198,7 @@ YAML
   } >kind.yaml
 }
 
-# push_tools: put etcdctl, etcdutl, rclone and age into the node.
+# push_tools: put etcdctl, etcdutl and rclone into the node (age comes in step 10b).
 push_tools() { for t in etcdctl etcdutl rclone; do docker cp "$BIN/$t" "$NODE:/usr/local/bin/$t"; done; }
 
 # restore_etcd FILE-IN-NODE: the restore, the same on both clusters.

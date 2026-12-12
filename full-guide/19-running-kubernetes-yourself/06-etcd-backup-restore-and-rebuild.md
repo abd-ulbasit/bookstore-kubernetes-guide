@@ -10,7 +10,7 @@ the recorded runner job took about 11 minutes)
 **Prerequisites:** [05.04, Secrets and cluster hardening][ch0504] (encryption
 at rest) · [08.02, backup and disaster recovery][ch0802] · [11.08, HA control
 plane and etcd][ch1108] (etcd as a quorum of members) · [00.04, the control
-plane][ch0004] · 19.05 <!-- link-later: 19.05 --> for the failure drills this
+plane][ch0004] · [19.05][ch1905] for the failure drills this
 chapter's backups are for
 
 **You'll know after this:**
@@ -43,8 +43,8 @@ That gap matters. A backup is only proven once someone has restored it. A
 snapshot that was never restored may turn out unreadable, or restorable only
 with a key nobody kept. A rebuild that was never run may need an identity that
 was never copied out. This chapter closes that gap on a cluster you can break
-and build again. The control-plane failure drills in 19.05
-<!-- link-later: 19.05 --> are where you would need what it builds.
+and build again. The control-plane failure drills in [19.05][ch1905]
+are where you would need what it builds.
 
 Managed clusters give you none of this. The provider runs etcd, holds the keys
 and does the restore, so there is no snapshot for you to take and no CA for
@@ -163,8 +163,7 @@ The threats below are specific to etcd state and the kit. They do not repeat
 material that other chapters own. Compaction, defragmentation and the NOSPACE
 alarm are covered in [11.08][ch1108]. The control that encrypts Secrets in the
 cluster is covered in [05.04][ch0504], and this chapter uses it without
-re-deriving it. The drill that fills etcd and recovers it is in 19.05
-<!-- link-later: 19.05 -->.
+re-deriving it. The drill that fills etcd and recovers it is in [19.05][ch1905].
 
 | Threat | Control | Where it goes deeper |
 |---|---|---|
@@ -276,7 +275,15 @@ wait_for() { local i; for i in $(seq 1 "$2"); do eval "$1" >/dev/null 2>&1 && re
   script refuses to start if `p19-06-etcd`, `p19-06-other`, the object store
   container or the placeholder container already exists, and it refuses before
   it creates or deletes anything. Run it only against a machine where you
-  own the Docker engine, and never point it at a cluster you care about.
+  own the Docker engine, and never point it at a cluster you care about. It
+  also refuses to start when `DOCKER_HOST` is set or the Docker context
+  points at a remote engine, because it mounts and copies host paths.
+- **Run it:** from the repository root, `bash
+  full-guide/examples/security-lab/labs/19-06.sh`. The script defines
+  `api_ready` (`kubectl get --raw /readyz`), `fp` (the SHA-256 fingerprint of
+  a certificate in the node), `ENC_MOUNT` (the encryption directory of the
+  kit) and `LATEST` (the newest object in the bucket). The chapter uses them
+  as the script does.
 - **Versions:**
   - kind v0.33.0, kubectl v1.37.2
   - Kubernetes v1.37.0, with the node image `kindest/node:v1.37.0` at digest
@@ -397,13 +404,15 @@ script.
 
 ### 1. Pinned tools
 
-Run the download script first. `fetch.sh` fetches etcd, age and rclone from
-their release pages and checks each archive against the SHA-256 in the table
+The lab script writes `fetch.sh` itself (the heredoc in
+[labs/19-06.sh][script], step 1) and runs it first, so there is no file to
+download. It fetches etcd, age and rclone from their release pages and checks each archive against the SHA-256 in the table
 above. For etcd and rclone it also checks that the pin matches the release's
 own `SHA256SUMS` file. age publishes no checksum file, only a digest for each
 asset on its release page, so its archive gets the first check only.
 
 ```bash
+# fetch.sh is written by the lab script; BIN and the pins are the script's variables
 bash fetch.sh
 ```
 
@@ -506,6 +515,14 @@ kind v0.33.0 go1.26.7 linux/amd64
 $ kind create cluster --name p19-06-etcd --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 600s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
 Creating cluster "p19-06-etcd" ...
 Set kubectl context to "kind-p19-06-etcd"
+```
+
+The kind node image has no `etcdctl`, `etcdutl` or `rclone`, so the script
+copies the pinned binaries from `$BIN` into the node (it copies `age` later,
+in step 10b):
+
+```bash
+for t in etcdctl etcdutl rclone; do docker cp "$BIN/$t" "$NODE:/usr/local/bin/$t"; done
 ```
 
 Check the node, the etcd image the kubelet runs, and the etcd version the
@@ -753,13 +770,14 @@ key, not revisions of the whole store.
 This step breaks on purpose. Before it, the script patched the ConfigMap once
 more (`tier: gold`, not printed), which moved the cluster to revision 533.
 The lab reads revision 532 while it still exists, then compacts the store at
-revision 533, then reads 532 again. The second read is the failure the lab is
+revision 533, then reads 532 again. The two numbers are the script's
+`$OLD_REV` and `$CUR_REV`, so they differ from run to run. The second read is the failure the lab is
 for.
 
 ```bash
-ectl get /registry/configmaps/p19-06-app/settings --rev=529 -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
-ectl compact 530
-ectl get /registry/configmaps/p19-06-app/settings --rev=529 2>&1 | grep '^Error'
+ectl get /registry/configmaps/p19-06-app/settings --rev=532 -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
+ectl compact 533
+ectl get /registry/configmaps/p19-06-app/settings --rev=532 2>&1 | grep '^Error'
 ectl get /registry/configmaps/p19-06-app/settings -w json | jq -c '{mod_revision: .kvs[0].mod_revision, version: .kvs[0].version}'
 ```
 
@@ -785,7 +803,7 @@ requests compaction every five minutes, and the flag
 `--etcd-compaction-interval` sets that period. Setting it to zero turns the
 apiserver's compaction requests off ([kube-apiserver reference][apiserver-ref]).
 Compaction, defragmentation and the NOSPACE alarm have their own drills in
-[11.08][ch1108], and 19.05 <!-- link-later: 19.05 --> fills etcd and recovers
+[11.08][ch1108], and [19.05][ch1905] fills etcd and recovers
 it, so this chapter does not repeat them. What matters here is that a restore
 can move the revision backwards, which step 8 handles with a revision bump
 ([etcd recovery guide][etcd-recovery]).
@@ -873,10 +891,17 @@ $ kubectl get secret db-credentials -n p19-06-app -o jsonpath='{.data.password}'
 lab-marker-19-06
 ```
 
-Three Secrets were rewritten, and the old one is now ciphertext in etcd. The
-API still returns the plain value, because the apiserver decrypts on read. A
-snapshot taken after this step holds ciphertext for these Secrets, which is
-why the snapshot is safer than a plain one and why the key matters (step 13).
+Three Secrets were rewritten, and the current value of the old one is now
+ciphertext in etcd. The API still returns the plain value, because the
+apiserver decrypts on read. The rewrite adds a new, encrypted revision. It
+does not remove the older plaintext revision, which stays in etcd's history
+until a compaction drops it (the apiserver requests one every 5 minutes by
+default) and, in the data file, until a defragmentation reclaims the space.
+So a snapshot taken right after this step can still hold the plaintext marker.
+Step 10c counts the marker in a snapshot taken later, and finds 0. That later
+count shows that the compaction had happened by then. It does not show it for
+this step. The snapshot is safer than a plain one once the old revisions are
+compacted, and the key matters either way (step 13).
 
 ### 6. The storage metrics against etcd
 
@@ -1207,8 +1232,8 @@ own.
 > above is therefore a run, not a narration, and it runs on kind. The
 > chapters that point here for the run are [08.02][ch0802] and [11.08][ch1108].
 > `etcdctl` and `etcdutl` are not on the kind node image's PATH ([08.02][ch0802]
-> checked this), so the lab copies the pinned binaries into the node in step
-> 2. On a managed service (EKS, GKE, AKS) none of this is available, because
+> checked this), so the lab copies the pinned binaries into the node with `docker cp` in
+> step 2. On a managed service (EKS, GKE, AKS) none of this is available, because
 > etcd is the provider's.
 
 ### 8b. How the controllers and the kubelet react
@@ -1618,6 +1643,20 @@ rclone copyto "$SNAP.age" "garage:$BUCKET/etcd/$NAME.age"
 rm -f "$SNAP.age"
 rclone lsf "garage:$BUCKET/etcd/" | sort | head -n -"$KEEP" | while read -r old; do rclone deletefile "garage:$BUCKET/etcd/$old"; done
 echo "etcd-backup: uploaded $NAME.age"
+```
+
+The script, the units, the environment file and the `age` binary reach the node
+with `docker cp`. The environment file is then made root-only and the script
+executable:
+
+```bash
+docker cp "$BIN/age" "$NODE:/usr/local/bin/age"
+docker exec "$NODE" mkdir -p /etc/etcd-backup
+docker cp "$KIT/backup.env" "$NODE:/etc/etcd-backup/env"
+docker cp etcd-backup.sh "$NODE:/usr/local/sbin/etcd-backup.sh"
+docker cp etcd-backup.service "$NODE:/etc/systemd/system/etcd-backup.service"
+docker cp etcd-backup.timer "$NODE:/etc/systemd/system/etcd-backup.timer"
+docker exec "$NODE" sh -c 'chmod 0600 /etc/etcd-backup/env && chmod 0755 /usr/local/sbin/etcd-backup.sh && chown root:root /etc/etcd-backup/env'
 ```
 
 The unit reads `AGE_RECIPIENT`, `BUCKET`, `KEEP` and the rclone settings from
@@ -2622,9 +2661,12 @@ ectl get /registry --prefix --keys-only | grep -v '^$' | sed 's#^/registry/##' |
 **Restore on a stopped control-plane node.** Move the apiserver and etcd static
 Pod manifests aside, wait until both containers have stopped, restore into a
 new directory with the bump flags, repoint the `etcd-data` hostPath, and move
-the manifests back. Without the wait, moving the manifests back inside the
-kubelet's sync interval can leave the old apiserver running while etcd is
-swapped under it. `$SNAP` is the snapshot file on the node.
+the manifests back. The wait matters because the
+kubelet looks at the manifest directory every `fileCheckFrequency` (20 s by
+default, per the [kubelet configuration reference][kubelet-config]). If the
+manifests come back within that interval, the kubelet may never see them
+missing, so the old apiserver and etcd keep running and nothing is
+restarted. This lab did not run that case. `$SNAP` is the snapshot file on the node.
 
 ```bash
 mkdir -p /etc/kubernetes/manifests-off
@@ -2809,6 +2851,8 @@ time the run from the decision to a verified workload:
 [ch0802]: ../08-day-2-operations/02-backup-and-dr.md
 [ch0802-sec]: ../08-day-2-operations/02-backup-and-dr.md#backup-security
 [ch1108]: ../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md
+[ch1905]: 05-control-plane-failure-drills.md
+[kubelet-config]: https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/
 [managed]: ../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md
 [baseline]: ../01-core-workloads/01-pods.md#baseline
 [script]: ../examples/security-lab/labs/19-06.sh
