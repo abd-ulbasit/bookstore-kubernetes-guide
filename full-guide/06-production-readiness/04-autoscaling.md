@@ -70,9 +70,10 @@ desiredReplicas = ceil[ currentReplicas × (currentMetricValue / targetMetricVal
 evaluated **per metric**; with multiple metrics the HPA computes a desired
 count for each and uses the **maximum** (never the sum: it scales for the
 most-stressed dimension). A **tolerance** (default 10%) suppresses scaling
-when the ratio is within ±10% of 1.0 (no thrashing around the target). Since
-1.37 the tolerance is a field per HPA, `behavior.scaleUp.tolerance` and
-`behavior.scaleDown.tolerance`, GA in 1.37
+when the ratio is within ±10% of 1.0 (no thrashing around the target). The
+tolerance has been a field per HPA since 1.33 behind a gate,
+`behavior.scaleUp.tolerance` and `behavior.scaleDown.tolerance`. It is GA and
+always on since 1.37
 ([step 7](#7-hpa-behaviour-on-137-tolerance-windows-scale-to-zero)). KEDA's
 managed HPA runs this *same* formula on the queue-length metric.
 
@@ -167,7 +168,7 @@ Prometheus query with KEDA; (7) use the 1.37 HPA behaviours, tolerance and
 scale to zero; (8) resize a Pod in place; (9) let VPA apply its
 recommendation in place.
 
-The output blocks come from four recordings, and the transcript's header lists
+The output blocks come from four recordings, and the transcript's headers list
 what each did. Two ran on lab clusters whose nodes have other names than yours:
 step 1, step 3, the quota and access checks in step 2 and the orders log in
 step 4 ran on a single-node cluster whose namespaces had other names, and the
@@ -187,10 +188,10 @@ the kind config, so it does not edit the kubelet files as step 0 does. The run
 took 18 minutes and exited 0 with no failed checks. The transcript header's
 line "a kind cluster of 0 nodes" reflects `cluster=none`, not the cluster the
 script made. The run is
-[48927523631](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48927523631).
+[48932940813](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48932940813).
 Steps 5 to 9 are tier A: they need a machine with Docker, because the script
 builds the catalog image. With everything running, the recorded node
-container used 1.087 GiB of memory. Run the script only against a machine you
+container used 1.084 GiB of memory. Run the script only against a machine you
 own.
 
 ### 0. Prerequisites (self-bootstrapping)
@@ -1019,9 +1020,11 @@ Step 2 left the Pods metric `http_requests_per_second` out of the applied
 HPA and showed it as a fragment. A Pods metric is answered by the custom
 metrics API, `custom.metrics.k8s.io`. metrics-server serves only resource
 metrics, so until something serves that group the HPA reports `<unknown>`
-for it and its `ScalingActive` condition is False. This step installs
-prometheus-adapter as that something. The same HPA then goes from False to
-True.
+for it. Its `ScalingActive` condition turns False when the metrics it can
+read suggest a scale-down, and stays True when they suggest a scale-up
+(the first block below explains why). This step installs
+prometheus-adapter as that something. The `<unknown>` in TARGETS then
+becomes a number, and in this lab the condition goes from False to True.
 
 Steps 5 to 9 ran from one script, `labs/06-04-metrics.sh`, on a one-node
 kind cluster of its own. It labels five `p06-04-*` namespaces `restricted`
@@ -1055,11 +1058,11 @@ kubectl get namespaces -l pod-security.kubernetes.io/enforce=restricted
 <!-- gate: output -->
 ```
 NAME                    STATUS   AGE
-p06-04-app              Active   1s
-p06-04-keda             Active   1s
-p06-04-metrics-server   Active   1s
-p06-04-monitoring       Active   1s
-p06-04-vpa              Active   1s
+p06-04-app              Active   0s
+p06-04-keda             Active   0s
+p06-04-metrics-server   Active   0s
+p06-04-monitoring       Active   0s
+p06-04-vpa              Active   0s
 ```
 
 Apply the HPA from step 2 with the Pods metric added. No adapter serves it
@@ -1102,7 +1105,7 @@ kubectl -n p06-04-app get hpa catalog
 <!-- gate: output -->
 ```
 NAME      REFERENCE            TARGETS                     MINPODS   MAXPODS   REPLICAS   AGE
-catalog   Deployment/catalog   cpu: 1%/70%, <unknown>/10   2         4         2          45s
+catalog   Deployment/catalog   cpu: 1%/70%, <unknown>/10   2         4         2          31s
 ```
 
 ```sh
@@ -1121,6 +1124,17 @@ Events:
 
 The `FailedGetPodsMetric` reason names the missing API group. The fix is
 an adapter that serves it, and the HPA itself needs no change.
+
+`ScalingActive` is False here because CPU at 1% proposes fewer replicas
+than the current 2, and the HPA refuses to scale down while one of its
+metrics cannot be fetched. With CPU above its target the same HPA would
+scale up and report `ScalingActive` True while the Pods metric stayed
+`<unknown>`. So read the TARGETS column for `<unknown>`, not only the
+condition. The controller source says the same: the condition is set False
+when every metric is invalid, or when some are invalid and the replica
+count from the valid ones is below the current count
+(`computeReplicasForMetrics` in
+`pkg/controller/podautoscaler/horizontal.go`).
 
 The adapter's rules are the part to read. Each entry in `rules.custom` does
 four things:
@@ -1141,8 +1155,8 @@ after the next relist, so allow up to one interval for a new metric to
 appear. The second rule serves `lab_backlog` on Services, for step 7.
 
 The API returns quantities in milli units. `199m` is 0.199 requests per
-second for one Pod. The HPA prints the same units, so `12112m / 10` in the
-Metrics block below is 12.112 against a target of 10.
+second for one Pod. The HPA prints the same units, so `13261m / 10` in the
+Metrics block below is 13.261 against a target of 10.
 
 Install the adapter from the pinned chart. The image is pinned by digest in
 the values file, with the tag kept beside it:
@@ -1201,6 +1215,11 @@ expose. Three controls keep it small:
   address is not a Pod's. A cluster that knows its control-plane range can
   narrow it with an `ipBlock`. This lab sent no denied request, so it shows
   the allows working (the scrape targets are up) and not the denial.
+- Only the app and monitoring namespaces have a NetworkPolicy in this lab.
+  The KEDA, VPA and metrics-server namespaces have none, so the API
+  servers and controllers there accept connections from any Pod. A
+  cluster you run should limit ingress to each API group's server the same
+  way (see Production notes).
 
 Read the chart's ClusterRoles with `helm template` before the install, and
 watch the APIService afterwards.
@@ -1218,7 +1237,7 @@ kubectl -n p06-04-app describe hpa catalog | sed -n '/^Conditions:/,/^Events:/p'
 <!-- gate: output -->
 ```
 NAME                            SERVICE                                AVAILABLE   AGE
-v1beta1.custom.metrics.k8s.io   p06-04-monitoring/prometheus-adapter   True        33s
+v1beta1.custom.metrics.k8s.io   p06-04-monitoring/prometheus-adapter   True        39s
 ```
 
 <!-- gate: output -->
@@ -1231,14 +1250,14 @@ services/lab_backlog
 
 <!-- gate: output -->
 ```
-catalog-94c874478-4wb5m http_requests_per_second 199m
-catalog-94c874478-vthbg http_requests_per_second 199m
+catalog-94c874478-fdzdp http_requests_per_second 199m
+catalog-94c874478-qk7jm http_requests_per_second 199m
 ```
 
 <!-- gate: output -->
 ```
 NAME      REFERENCE            TARGETS                MINPODS   MAXPODS   REPLICAS   AGE
-catalog   Deployment/catalog   cpu: 1%/70%, 199m/10   2         4         2          2m1s
+catalog   Deployment/catalog   cpu: 1%/70%, 199m/10   2         4         2          106s
 ```
 
 <!-- gate: output -->
@@ -1254,8 +1273,10 @@ Events:
 
 The `ScalingActive` condition went from False with `FailedGetPodsMetric` to
 True with `ValidMetricFound`. The message names the CPU metric in this
-sample. The TARGETS column lists both metrics, and with several metrics the
-HPA takes the largest desired count (the algorithm above).
+sample. The check that matters is the TARGETS column: `<unknown>` became
+`199m`, so the Pods metric is now served. The TARGETS column lists both
+metrics, and with several metrics the HPA takes the largest desired count
+(the algorithm above).
 
 Now load the catalog and watch the request rate drive the count. The script
 read the HPA four times, 30 seconds apart, after it started one load Pod:
@@ -1269,25 +1290,25 @@ kubectl -n p06-04-app describe hpa catalog | sed -n '/^Metrics:/,/^Min replicas/
 <!-- gate: output -->
 ```
 t=+0s
-catalog   Deployment/catalog   cpu: 1%/70%, 199m/10   2     4     2     2m1s
+catalog   Deployment/catalog   cpu: 1%/70%, 199m/10   2     4     2     106s
 t=+30s
-catalog   Deployment/catalog   cpu: 6%/70%, 11148m/10   2     4     2     2m31s
+catalog   Deployment/catalog   cpu: 8%/70%, 11766m/10   2     4     2     2m16s
 t=+60s
-catalog   Deployment/catalog   cpu: 7%/70%, 11666m/10   2     4     4     3m1s
-t=+91s
-catalog   Deployment/catalog   cpu: 6%/70%, 12112m/10   2     4     4     3m32s
+catalog   Deployment/catalog   cpu: 9%/70%, 12568m/10   2     4     4     2m46s
+t=+90s
+catalog   Deployment/catalog   cpu: 7%/70%, 13261m/10   2     4     4     3m16s
 ```
 
 <!-- gate: output -->
 ```
 Metrics:                                               ( current / target )
-  resource cpu on pods  (as a percentage of request):  6% (6m) / 70%
-  "http_requests_per_second" on pods:                  12112m / 10
+  resource cpu on pods  (as a percentage of request):  7% (7m) / 70%
+  "http_requests_per_second" on pods:                  13261m / 10
 Min replicas:                                          2
 ```
 
 The count went from 2 to 4 after the request rate passed the target. The CPU
-figure stayed low the whole time (6% to 7% of the request, against a target
+figure stayed low the whole time (7% to 9% of the request, against a target
 of 70%), so only the custom metric drove the scale. The fragment in step 2
 is now real: the Pods entry above is that fragment with a target of 10 per
 Pod, so that the lab's small request rate can move it.
@@ -1401,14 +1422,14 @@ NAME            READY   UP-TO-DATE   AVAILABLE   AGE
 consumer-keda   0/0     0            0           28s
 # ...
 NAME            SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     False      False    prometheus                     34s
+consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     False      False    prometheus                     36s
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-consumer-keda   1/2     2            1           35s
+consumer-keda   2/2     2            2           36s
 ```
 
 At 12 jobs the trigger is 12 over a threshold of 10, so the HPA asks for two
-replicas. One of them is still starting, which is why the Deployment shows
-`1/2`.
+replicas, and the Deployment shows `2/2` once both are ready. The `0/0`
+before it is the idle state at three jobs.
 
 Now the exporter dies. Its target is gone, so the query has no series:
 
@@ -1427,9 +1448,9 @@ empty result
 {} 0
 # ...
 NAME            SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    False    False      False    prometheus                     86s
+consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    False    False      False    prometheus                     92s
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-consumer-keda   0/0     0            0           87s
+consumer-keda   0/0     0            0           92s
 ```
 
 With `or vector(0)`, the dead exporter reads as an empty queue. The
@@ -1451,10 +1472,10 @@ kubectl -n p06-04-app get scaledobject consumer-keda -o jsonpath='{range .status
 scaledobject.keda.sh/consumer-keda patched
 # ...
 NAME            SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     True       False    prometheus                     109s
+consumer-keda   apps/v1.Deployment   consumer-keda     0     5     True    True     True       False    prometheus                     111s
 # ...
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-consumer-keda   1/4     4            1           110s
+consumer-keda   4/4     4            4           111s
 # ...
 Ready True ScaledObjectReady
 Active True ScalerActive
@@ -1464,8 +1485,19 @@ HPAActive True ScalingDisabled
 ```
 
 The same outage is now an error, and the fallback holds 4 replicas. The
-`Fallback` condition is True, and the Deployment shows `1/4`. The
+`Fallback` condition is True, and the Deployment shows `4/4`. The
 `HPAActive` condition reads True with the reason `ScalingDisabled`.
+
+That pair looks contradictory, so here is what the source says. KEDA's
+`HPAActive` condition mirrors the `ScalingActive` condition of the HPA it
+manages, and it counts the HPA reason `ScalingDisabled` as healthy, with a
+comment that KEDA manages scale to zero and the HPA disables itself at zero
+replicas (`checkHPAHealth` in `pkg/scaling/executor/scale_scaledobjects.go`,
+KEDA 2.21). The Deployment had been at zero just before the fallback set it
+to 4, so the HPA most likely still held that view. The lab did not confirm
+this, and no upstream text describes this exact sequence. Treat
+`Fallback True` and the replica count as the facts here, and `HPAActive` as
+KEDA's reading of the HPA.
 
 Choose the form per query:
 
@@ -1490,8 +1522,10 @@ kubectl -n p06-04-app scale deploy/backlog --replicas=1
 Kubernetes 1.37 changed two HPA behaviours. Scale to zero, controlled by the
 `HPAScaleToZero` gate, is Beta and on by default. It was Alpha from 1.16 to
 1.36 and off by default. Tolerance is a field per HPA,
-`behavior.scaleUp.tolerance` and `behavior.scaleDown.tolerance`. It is GA,
-with its gate locked on.
+`behavior.scaleUp.tolerance` and `behavior.scaleDown.tolerance`. The field
+has existed since 1.33 behind the `HPAConfigurableTolerance` gate (Alpha,
+then Beta, off by default). What 1.37 changed is that it is GA, with its
+gate locked on.
 
 Scale to zero needs `minReplicas: 0` and at least one Object or External
 metric. A Resource metric cannot be read with no Pods, so the API server
@@ -1533,7 +1567,7 @@ kubectl -n p06-04-app get hpa consumer
 horizontalpodautoscaler.autoscaling/consumer created
 # ...
 NAME       REFERENCE             TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
-consumer   Deployment/consumer   20/10 (avg)   0         5         1          32s
+consumer   Deployment/consumer   20/10 (avg)   0         5         1          17s
 ```
 
 The scale-up tolerance is 0.3 here, so the HPA acts only when the ratio is
@@ -1557,13 +1591,13 @@ kubectl -n p06-04-app get hpa consumer
 <!-- gate: output -->
 ```
 t=+0s
-consumer   Deployment/consumer   20/10 (avg)   0     5     1     32s
+consumer   Deployment/consumer   20/10 (avg)   0     5     1     17s
 t=+20s
-consumer   Deployment/consumer   12/10 (avg)   0     5     2     52s
+consumer   Deployment/consumer   12/10 (avg)   0     5     2     37s
 t=+40s
-consumer   Deployment/consumer   12/10 (avg)   0     5     2     72s
+consumer   Deployment/consumer   12/10 (avg)   0     5     2     57s
 t=+60s
-consumer   Deployment/consumer   12/10 (avg)   0     5     2     92s
+consumer   Deployment/consumer   12/10 (avg)   0     5     2     77s
 ```
 
 <!-- gate: output -->
@@ -1571,7 +1605,7 @@ consumer   Deployment/consumer   12/10 (avg)   0     5     2     92s
 horizontalpodautoscaler.autoscaling/consumer patched
 # ...
 NAME       REFERENCE             TARGETS      MINPODS   MAXPODS   REPLICAS   AGE
-consumer   Deployment/consumer   8/10 (avg)   0         5         3          107s
+consumer   Deployment/consumer   8/10 (avg)   0         5         3          92s
 ```
 
 Empty the queue and watch the window. The lab set the scale-down window to
@@ -1587,9 +1621,9 @@ kubectl -n p06-04-app get hpa consumer -o jsonpath='{range .status.conditions[*]
 <!-- gate: output -->
 ```
 t=+30s
-consumer   Deployment/consumer   0/10 (avg)   0     5     3     2m17s
+consumer   Deployment/consumer   0/10 (avg)   0     5     3     2m2s
 t=+45s
-consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m32s
+consumer   Deployment/consumer   -9223372036854775808m/10 (avg)   0     5     0     2m18s
 # ...
 AbleToScale True ReadyForNewScale
 ScalingActive True ValidMetricFound
@@ -1616,7 +1650,7 @@ kubectl -n p06-04-app get hpa consumer -o jsonpath='{range .status.conditions[*]
 <!-- gate: output -->
 ```
 NAME       REFERENCE             TARGETS          MINPODS   MAXPODS   REPLICAS   AGE
-consumer   Deployment/consumer   8334m/10 (avg)   0         5         3          4m47s
+consumer   Deployment/consumer   8334m/10 (avg)   0         5         3          4m32s
 # ...
 AbleToScale True ReadyForNewScale
 ScalingActive True ValidMetricFound
@@ -1625,8 +1659,25 @@ ScaledToZero False NotScaledToZero
 ```
 
 The HPA went from zero to 3 replicas, and `ScaledToZero` is False with the
-reason `NotScaledToZero`. The 8334m value is 25 jobs over 3 Pods, about 8.33 per
-Pod, shown in milli units.
+reason `NotScaledToZero`. The 8334m value is 25 jobs over 3 Pods, about
+8.33 per Pod, shown in milli units.
+
+Two rules decide when the HPA acts on a zero, and the recording shows only
+the happy path of both. They come from the 1.37 blog and the HPA page,
+section "Scaling to and from zero" (both in Further reading):
+
+- **A workload you set to zero by hand stays paused.** The HPA wakes only a
+  workload it scaled down itself, and `ScaledToZero` True is the mark of
+  that. `kubectl scale --replicas=0` is not an HPA scale to zero, and the
+  HPA will not bring that workload back when the queue fills. Start the
+  Deployment with at least one replica.
+- **A controller manager with the gate off reads zero as a manual pause.**
+  During a version-skewed upgrade, wait until both the API server and the
+  controller manager support the feature before you create an HPA with
+  `minReplicas: 0`. Before you turn the gate off or downgrade, change each
+  such HPA to `minReplicas: 1` or more, and scale any workload that sits at
+  zero up to at least one replica. Otherwise it can stay at zero with
+  nothing to wake it.
 
 The metric has one more way to fail. With the replicas back at 3, the script
 scaled Prometheus to zero. The adapter then had no answer for the HPA:
@@ -1805,6 +1856,22 @@ PodResizePending True Deferred Node didn't have enough resource: cpu, requested:
 `Deferred` means the kubelet will retry when room appears. The lab then set
 the CPU back to 200m.
 
+The other condition to know is `PodResizeInProgress`. It means the kubelet
+accepted the resize and is applying it, which is usually brief. An error
+while applying it appears in the condition's `message`, with the reason
+`Error`. The lab never held a resize in that state, so no recording shows
+it ("Pod resize status" in the
+[resize task page](https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/)).
+If a patch seems not to take effect, read the conditions before anything
+else:
+
+```sh
+kubectl -n p06-04-app get pod resize-demo -o jsonpath='{.status.conditions}'
+```
+
+A `PodResizePending` entry says why the resize waits, and a
+`PodResizeInProgress` entry that does not clear says it is stuck.
+
 Pod-level resources are the Pod's whole budget, set in `spec.resources`.
 PodLevelResources has been Beta since 1.34, and in-place Pod-level resize has
 been Beta since 1.36. This Pod has no container-level resources, only the
@@ -1886,8 +1953,8 @@ kubectl -n p06-04-vpa get pods
 <!-- gate: output -->
 ```
 NAME                               READY   STATUS    RESTARTS   AGE
-vpa-recommender-75bbdff875-qjzrp   1/1     Running   0          3s
-vpa-updater-5957c84699-9kmxs       1/1     Running   0          3s
+vpa-recommender-75bbdff875-6lhjk   1/1     Running   0          2s
+vpa-updater-5957c84699-956bv       1/1     Running   0          2s
 ```
 
 Next, a VerticalPodAutoscaler in `InPlaceOrRecreate` mode. Its target,
@@ -1919,18 +1986,20 @@ kubectl -n p06-04-vpa logs deploy/vpa-updater | grep -v reflector | tail -2
 verticalpodautoscaler.autoscaling.k8s.io/vpa-demo created
 # ...
 NAME                        RESTARTS   CPU_REQUEST   CPU_LIMIT
-vpa-demo-6b4d8cb549-6jjsj   0          5m            100m
-vpa-demo-6b4d8cb549-mlg8l   0          5m            100m
+vpa-demo-6b4d8cb549-8k4l5   0          5m            100m
+vpa-demo-6b4d8cb549-dr76z   0          5m            100m
 # ...
 app lowerBound={"cpu":"15m"} target={"cpu":"126m"} uncappedTarget={"cpu":"126m"}
 # ...
-E1212 04:07:32.194584       1 updater.go:164] "Error getting Admission Controller status. Skipping update loop" err="leases.coordination.k8s.io \"vpa-admission-controller\" not found"
+E1212 05:05:43.435865       1 updater.go:164] "Error getting Admission Controller status. Skipping update loop" err="leases.coordination.k8s.io \"vpa-admission-controller\" not found"
 ```
 
 The recommendation is a 126m target. The updater logs the missing Lease and
 skips its loop, so both Pods stay at 5m. This error is the point of this half
 of the step. The install in [06.06](06-capacity-and-cost.md) keeps the
-updater off, so it never meets it.
+updater off, so it never meets it. That chapter pins the Fairwinds chart at
+5.1.0, and this step pins 5.2.1, the newest chart when the lab ran. Both
+carry VPA 1.7.1.
 
 Now the admission controller joins. The values file enables it with the
 digests the lab used. The recommender and updater images are pinned too:
@@ -1971,20 +2040,20 @@ kubectl -n p06-04-app get events --field-selector reason=InPlaceResizedByVPA -o 
 <!-- gate: output -->
 ```
 NAME                        RESTARTS   CPU_REQUEST   CPU_LIMIT   APPLIED
-vpa-demo-6b4d8cb549-6jjsj   0          100m          100m        100m
-vpa-demo-6b4d8cb549-mlg8l   0          100m          100m        100m
+vpa-demo-6b4d8cb549-8k4l5   0          100m          100m        100m
+vpa-demo-6b4d8cb549-dr76z   0          100m          100m        100m
 # ...
 NAME                        READY   STATUS    RESTARTS   AGE
-vpa-demo-6b4d8cb549-6jjsj   1/1     Running   0          4m2s
-vpa-demo-6b4d8cb549-mlg8l   1/1     Running   0          4m2s
+vpa-demo-6b4d8cb549-8k4l5   1/1     Running   0          4m
+vpa-demo-6b4d8cb549-dr76z   1/1     Running   0          4m
 # ...
 REASON                OBJECT                      MESSAGE
-InPlaceResizedByVPA   vpa-demo-6b4d8cb549-6jjsj   Pod was resized in place by VPA Updater.
-InPlaceResizedByVPA   vpa-demo-6b4d8cb549-mlg8l   Pod was resized in place by VPA Updater.
+InPlaceResizedByVPA   vpa-demo-6b4d8cb549-8k4l5   Pod was resized in place by VPA Updater.
+InPlaceResizedByVPA   vpa-demo-6b4d8cb549-dr76z   Pod was resized in place by VPA Updater.
 ```
 
 Both Pods went from 5m to 100m. Neither restarted, and both kept their age of
-4m2s. The events name each Pod. The request is 100m, not the 126m target,
+4m. The events name each Pod. The request is 100m, not the 126m target,
 because `RequestsOnly` caps the request at the 100m limit. That is the
 capping rule working as set. Use the recommender alone, in `Off` mode, for
 sizing without changes to Pods. [06.06](06-capacity-and-cost.md) covers that
@@ -2001,16 +2070,16 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```
-p06-04-metrics-control-plane 1.087GiB / 15.61GiB cpu 34.62%
+p06-04-metrics-control-plane 1.084GiB / 15.61GiB cpu 38.26%
 # ...
-kube-system             kube-apiserver-p06-04-metrics-control-plane            35m          323Mi           
+kube-system             kube-apiserver-p06-04-metrics-control-plane            35m          326Mi
 kube-system             kube-controller-manager-p06-04-metrics-control-plane   11m          68Mi            
-kube-system             etcd-p06-04-metrics-control-plane                      18m          56Mi            
-p06-04-monitoring       prometheus-6bd9f74f7f-2fqwq                            3m           38Mi            
-p06-04-keda             keda-operator-metrics-apiserver-766874f759-g8kng       3m           30Mi            
+kube-system             etcd-p06-04-metrics-control-plane                      19m          56Mi
+p06-04-monitoring       prometheus-6bd9f74f7f-jbb5q                            4m           34Mi
+p06-04-keda             keda-operator-metrics-apiserver-766874f759-mqnqd       4m           30Mi
 # ...
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1050
-full avg10=0.00 avg60=0.00 avg300=0.00 total=185
+some avg10=0.00 avg60=0.00 avg300=0.00 total=888
+full avg10=0.00 avg60=0.00 avg300=0.00 total=349
 # ...
 check: the custom metrics API is served: ok
 check: resize-demo restarted once, for the memory change only: ok
@@ -2018,9 +2087,9 @@ check: the VPA resized both Pods and neither restarted: ok
 checks failed: 0
 ```
 
-The node container used 1.087 GiB of 15.61 GiB on a runner with about 16 GiB.
+The node container used 1.084 GiB of 15.61 GiB on a runner with about 16 GiB.
 Every Pod the lab installed in the `p06-04-*` namespaces used under 40 MiB,
-and the largest consumer was the API server at 323 MiB. The runner's memory
+and the largest consumer was the API server at 326 MiB. The runner's memory
 pressure averaged zero over five minutes. The last lines are the script's
 own checks, and the run took 18 minutes.
 
@@ -2031,6 +2100,11 @@ states it:
   oversize request first (the `Forbidden` in step 8), so the lab never
   reached this reason. See "Pod resize status" in the
   [resize task page](https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/).
+- `PodResizeInProgress`, and the `Error` reason in its `message` when
+  applying a resize fails. The lab never held a resize in that state (the
+  same "Pod resize status" section). The page says a memory limit shrink
+  stays "In Progress" while it is skipped (next item), which is the case to
+  check this condition for.
 - A memory limit shrink that stays `In Progress` and is skipped while usage
   is above the new limit, and Pods under the static CPU or Memory manager
   policies, which cannot be resized in place (the same page, Limitations).
@@ -2070,9 +2144,10 @@ states it:
   **behavior** (stabilization window = the max desired over the trailing
   window for scale-down; scale policies bound the step), then patches
   `scale.spec.replicas`. The Deployment's ReplicaSet does the rest. It needs
-  a metrics API server registered or the metric reads as `<UNKNOWN>`. Since
-  1.37 each HPA can set its own tolerance, `behavior.scaleUp.tolerance` and
-  `scaleDown.tolerance`, which are GA
+  a metrics API server registered or the metric reads as `<UNKNOWN>`. Each
+  HPA can set its own tolerance, `behavior.scaleUp.tolerance` and
+  `scaleDown.tolerance`, a field since 1.33 behind a gate and GA, always on,
+  since 1.37
   ([step 7](#7-hpa-behaviour-on-137-tolerance-windows-scale-to-zero)).
 - **Metric types.** `Resource` = utilization vs the container **request** (so
   request size changes the effective target, interacts with VPA);
@@ -2213,7 +2288,11 @@ Checklist:
 - [ ] A node autoscaler (Cluster Autoscaler / Karpenter) for the Pod growth
 - [ ] No workload ServiceAccount can write HPAs or ScaledObjects
 - [ ] Prometheus adapter pinned by chart and digest, its APIService watched
-  for `Available`, and `ScalingActive` True on every Pods metric
+  for `Available`, no `<unknown>` in TARGETS for any Pods metric, and
+  `ScalingActive` True
+- [ ] Scale to zero only from an HPA's own scale-down, never `kubectl
+  scale --replicas=0`; before a downgrade or gate-off, `minReplicas` is 1
+  or more and no workload sits at zero
 - [ ] `or vector(0)` only where an absent series really means zero; an alert
   on `up` for each exporter that feeds a scaler
 - [ ] KEDA `fallback` set for each ScaledObject; `ignoreNullValues: false`
@@ -2310,10 +2389,13 @@ Checklist:
    registered". Install an adapter that serves the series, with a rule and a
    relist interval (step 5). Confirm with `kubectl get apiservice
    v1beta1.custom.metrics.k8s.io` showing `Available True`, then check that
-   `ScalingActive` reads `True` with `ValidMetricFound`. The HPA manifest did
-   not need to change. A security question comes with it: the adapter is
-   cluster-wide API surface, so pin its chart and image and limit ingress to
-   it.
+   TARGETS shows a number for the Pods metric and `ScalingActive` reads
+   `True` with `ValidMetricFound`. Read TARGETS first: `ScalingActive` is
+   False only when the metrics the HPA can read suggest a scale-down, so a
+   busy HPA can report True while the Pods metric is still `<unknown>`. The
+   HPA manifest did not need to change. A security question comes with it:
+   the adapter is cluster-wide API surface, so pin its chart and image and
+   limit ingress to it.
 
    </details>
 
@@ -2339,14 +2421,15 @@ Checklist:
     Per Pod: 24 / 2 = 12, a ratio of 12 / 10 = 1.2. The gap from 1.0 is 0.2.
     That is inside the 0.3 tolerance, so the HPA holds at 2 (step 7). With the
     default 0.1 the gap is outside the band, and the HPA computes
-    `ceil(2 x 1.2) = 3` and scales to 3. The tolerance is a per-HPA field
-    since 1.37, so each HPA can set its own band.
+    `ceil(2 x 1.2) = 3` and scales to 3. The tolerance has been a per-HPA
+    field since 1.33 behind a gate, and is GA and always on since 1.37, so
+    each HPA can set its own band.
 
     </details>
 
-11. **You resize both CPU and memory on one Pod whose policies are `NotRequired`
-    for CPU and `RestartContainer` for memory. Predict the restart count after
-    each change.**
+11. **You resize both CPU and memory on one Pod whose policies are
+    `NotRequired` for CPU and `RestartContainer` for memory. Predict the
+    restart count after each change.**
     <details><summary>Show answer</summary>
 
     The CPU change is applied to the running container, so the restart count
