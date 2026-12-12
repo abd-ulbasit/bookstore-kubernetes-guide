@@ -184,10 +184,10 @@ entry for the namespace exists at all.
 ### Snapshot, restore and clone: which data you get (ASCII)
 
 The lab runs all three against one claim, `data`, in one namespace. Step 5
-writes `before-snapshot` to the marker file, and step 6 takes `snap1`. Then the claim
-is changed: the marker becomes `changed` and a new file, `after-snapshot`, is
-written. The restore and the clone are read back after that. The table is the
-result, with the lab's values in it.
+writes `before-snapshot` to the marker file, and step 6 takes `snap1`. Then
+the claim is changed: the marker becomes `changed` and a new file,
+`after-snapshot`, is written. The restore and the clone are read back after
+that. The table is the result, with the lab's values in it.
 
 ```
 +-------------+------------------+------------------+------------------+
@@ -1831,9 +1831,9 @@ Recovery is to ask for less, as long as the request stays above the current
 capacity. Lowering a failed request works by default since Kubernetes 1.32
 (`RecoverVolumeExpansionFailure`, beta then, stable since 1.34; see the
 [feature gates page][feature-gates]). On a cluster older than 1.32, or with
-the gate off, the API server rejects a request below the one already made, and the manual `Retain` path below applies. A
-claim cannot shrink, so the size has to land between the capacity (2Gi) and
-the limit. The lab asks for 3Gi:
+the gate off, the API server rejects a request below the one already made,
+and the manual `Retain` path below applies. A claim cannot shrink, so the size
+has to land between the capacity (2Gi) and the limit. The lab asks for 3Gi:
 
 ```bash
 kubectl patch pvc data --type merge -p '{"spec":{"resources":{"requests":{"storage":"3Gi"}}}}'
