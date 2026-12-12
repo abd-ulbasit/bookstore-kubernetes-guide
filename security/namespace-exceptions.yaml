@@ -608,3 +608,17 @@ exceptions:
     upstream: https://velero.io/docs/v1.19/csi-snapshot-data-movement/
     chapter: 08-day-2-operations/06-restore-drills-and-cluster-migration.md
     expires: 2027-06-30
+  - namespace: p06-08-nodes
+    level: privileged
+    reason: >-
+      The node-exporter DaemonSet runs with hostNetwork so that it reports the
+      node's own conntrack table and network interfaces, and baseline forbids
+      hostNetwork. The namespace holds that one DaemonSet and nothing else. It
+      mounts no hostPath volume, shares no host PID namespace, runs as a
+      non-root user with every capability dropped, and the namespace keeps audit
+      and warn at restricted. The rest of the lab stack runs in p06-08-mon and
+      p06-08-app, which stay restricted, and the lab script deletes its cluster
+      at the end.
+    upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/#baseline
+    chapter: 06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md
+    expires: 2027-11-30
