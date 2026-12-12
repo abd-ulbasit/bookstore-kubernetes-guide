@@ -287,12 +287,12 @@ plain. Store snapshots like the Secrets they contain; see
 > **Where the restore runs.** A kind node is built by kubeadm, so it has the
 > same static-Pod manifests in `/etc/kubernetes/manifests` and the same etcd
 > certificates in `/etc/kubernetes/pki/etcd/` as a kubeadm node. The restore
-> sequence above therefore runs on kind: Part 19 ch.06
-> <!-- link-later: 19.06 -->. On kind, `etcdctl` and `etcdutl` are not on the
+> sequence above therefore runs on kind: [Part 19 ch.06][ch1906]. On kind,
+> `etcdctl` and `etcdutl` are not on the
 > node's own PATH (checked on the kindest/node v1.37.0 image). They live only
 > inside the etcd image, so reach them with `crictl exec` on the node or a
-> throwaway container of the same image. Part 19 ch.06
-> <!-- link-later: 19.06 --> shows the commands. The member and quorum steps,
+> throwaway container of the same image. [Part 19 ch.06][ch1906] shows the
+> commands. The member and quorum steps,
 > including a full restore from one snapshot, also run on etcd containers in
 > [Part 11
 > ch.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md),
@@ -1269,3 +1269,5 @@ Checklist:
   <https://velero.io/docs/main/csi/>.
 - Pod Security:
   <https://kubernetes.io/docs/concepts/security/pod-security-standards/>.
+
+[ch1906]: ../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md
