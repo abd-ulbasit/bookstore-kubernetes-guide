@@ -23,7 +23,11 @@
 # restricted, so there is no exception. The kwok controller does not use the
 # release's kube-system install: the script applies only its CRDs and its
 # ClusterRole, and runs the controller in its own namespace with the guide's
-# baseline. It deletes the cluster at the end. Nothing here reaches a cloud
+# baseline. The namespaces have no NetworkPolicy. A default-deny with an
+# allow for the API server needs that server's address, which differs on every
+# cluster, and the lab holds no workload that serves traffic. A real cluster
+# adds the default-deny and the API server allow for these three namespaces.
+# It deletes the cluster at the end. Nothing here reaches a cloud
 # account.
 #
 # The three controllers (kwok, the autoscaler and the CronJob's curl) run on the
@@ -201,7 +205,8 @@ kubectl -n kube-system get pod -l component=etcd -o jsonpath='{.items[0].spec.co
 CMD
 # The three controller images are large and the lab host's network is slow, so
 # they are pulled onto the control-plane node in the background, one pull each,
-# while the next steps run. Step 19h waits for them.
+# while the next steps run. Step 19f waits for them before it measures anything,
+# because pulls that are still running slow the whole host down.
 run <<'CMD'
 n=0; for i in "$CA_IMAGE" "$KWOK_IMAGE" "$CURL_IMAGE"; do n=$((n+1)); docker exec "$CLUSTER-control-plane" crictl pull "$i" >"pull-$n.log" 2>&1 & done
 CMD
@@ -382,7 +387,10 @@ CMD
 check "the two placeholders sit on different workers" test "$(kubectl -n "$NS" get pods -l app=overprovisioner -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | wc -l)" = 2
 check "orders and checkout are Ready" test "$(kubectl -n "$NS" get deploy orders checkout -o jsonpath='{range .items[*]}{.status.readyReplicas}{"\n"}{end}' | paste -sd' ')" = "2 2"
 
-echo '## step 19f: checkout scales up, its Pods preempt the placeholders and are scheduled within seconds'
+echo '## step 19f: the image pulls finish, then checkout scales up, its Pods preempt the placeholders and are scheduled within seconds'
+run <<'CMD'
+wait; cat pull-*.log | cut -c1-120
+CMD
 run <<'CMD'
 lat() { # lat SELECTOR SINCE: seconds from creationTimestamp to PodScheduled and to Ready
   kubectl -n "$NS" get pods -l "$1" -o json | jq -r --arg since "$2" '
@@ -417,6 +425,7 @@ run <<'CMD'
 kubectl -n "$NS" get pods -l app=overprovisioner -o json | jq -r '.items[] | .metadata.name + " " + (.status.conditions[] | select(.type=="PodScheduled") | .status + " " + .reason + ": " + (.message | .[0:140]))'
 CMD
 check "checkout reached $BURST Ready Pods" test "$(kubectl -n "$NS" get deploy checkout -o jsonpath='{.status.readyReplicas}')" = "$BURST"
+check "the slowest burst Pod was scheduled within 10 seconds" test "$(lat app=checkout "$T0" | sed -n 's/.*slowest scheduled after \([0-9]*\)s.*/\1/p')" -le 10
 check "both placeholders were preempted and are Pending" test "$(kubectl -n "$NS" get pods -l app=overprovisioner --field-selector status.phase=Pending --no-headers | wc -l | tr -d ' ')" = 2
 
 echo '## step 19g: the burst ends, and the placeholders come back by themselves'
@@ -433,7 +442,6 @@ check "both placeholders are Running again" test "$(kubectl -n "$NS" get deploy 
 
 echo '## step 19h: the Cluster Autoscaler with the kwok provider, which makes fake nodes'
 run <<'CMD'
-wait; cat pull-*.log | cut -c1-120
 docker exec "$CLUSTER-control-plane" crictl images 2>&1 | grep -E 'cluster-autoscaler|kwok|curl' | awk '{print $1, $3}'
 CMD
 # The kwok controller: the release's CRDs and ClusterRole only, in a restricted namespace.
@@ -469,7 +477,7 @@ data:
       enableProfilingHandler: false
       enableContentionProfiling: false
       enablePodsOnNodeSyncListPager: false
-      enablePodsOnNodeSyncStreamWatch: false
+      enablePodsOnNodeSyncStreamWatch: true
       nodeLeaseParallelism: 4
       podPlayStageParallelism: 4
       nodePlayStageParallelism: 4
@@ -836,6 +844,7 @@ CMD
 run <<'CMD'
 kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -E 'Scale-up|scale-up|Expanding Node Group|Final scale-up plan' | cut -c1-220 | head -6
 CMD
+check "checkout reached $BURST Ready Pods on the fake node" test "$(kubectl -n "$NS" get deploy checkout -o jsonpath='{.status.readyReplicas}')" = "$BURST"
 check "a fake node joined" test "$(kubectl get nodes -l kwok-nodegroup=headroom --no-headers | wc -l | tr -d ' ')" -ge 1
 
 echo '## step 19j: the scale-down, and the nodes back to three'
@@ -860,6 +869,10 @@ kubectl -n "$NS" scale deploy/overprovisioner --replicas=2
 kubectl apply -f checkout.yaml
 kubectl -n "$NS" rollout status deploy/overprovisioner deploy/checkout --timeout=180s
 CMD
+run <<'CMD'
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priority,NODE:.spec.nodeName,PHASE:.status.phase --sort-by=.metadata.name
+kubectl describe node "$CLUSTER-worker" | grep -A5 'Allocated resources' | grep -E 'Resource|cpu'
+CMD
 T3=$(date -u +%Y-%m-%dT%H:%M:%SZ); S3=$(date +%s)
 run <<'CMD'
 kubectl -n "$NS" scale deploy/checkout --replicas=$BURST
@@ -869,6 +882,9 @@ echo "checkout had $BURST Ready Pods $(( $(date +%s) - S3 )) seconds after the s
 echo
 run <<'CMD'
 lat app=checkout "$T3"
+CMD
+run <<'CMD'
+kubectl -n "$NS" get events --field-selector reason=Preempted -o json | jq -r --arg since "$T3" '.items[] | select(.metadata.creationTimestamp >= $since) | "\(.reason)  \(.involvedObject.name)  \(.message)"'
 CMD
 run <<'CMD'
 kubectl -n "$NS" get pods -l app=overprovisioner -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
@@ -887,6 +903,8 @@ CMD
 run <<'CMD'
 kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -E 'Scale-up|scale-up|Expanding Node Group|Final scale-up plan' | cut -c1-220 | tail -4
 CMD
+check "the burst preempted the placeholders again" test "$(kubectl -n "$NS" get events --field-selector reason=Preempted -o json | jq --arg since "$T3" '[.items[] | select(.metadata.creationTimestamp >= $since)] | length')" -ge 2
+check "the slowest burst Pod was scheduled within 10 seconds" test "$(lat app=checkout "$T3" | sed -n 's/.*slowest scheduled after \([0-9]*\)s.*/\1/p')" -le 10
 check "the autoscaler added a node for the placeholders" test "$(kubectl get nodes -l kwok-nodegroup=headroom --no-headers | wc -l | tr -d ' ')" -ge 1
 check "both placeholders are Ready again" test "$(kubectl -n "$NS" get deploy overprovisioner -o jsonpath='{.status.readyReplicas}')" = 2
 
