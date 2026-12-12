@@ -90,14 +90,14 @@ Five owners do the work:
   limits and seccomp, and it runs the binary. When the kernel refuses the
   binary, runc reports the refusal.
 
-Three orderings matter when you read a failure. The volumes come before the
+Four orderings matter when you read a failure. The volumes come before the
 sandbox. In `SyncPod` in [`pkg/kubelet/kubelet.go`][kl-syncpod] the kubelet
 calls `volumeManager.WaitForAttachAndMount` first and only then calls the
 runtime's `SyncPod`, which creates the sandbox, so a Pod stuck on
 `FailedMount` has no sandbox yet. [00.05][p00-05] draws the same order. The
 sandbox comes before the containers: the network is wired into the sandbox
-and the containers join it afterwards. The image comes before the container, and
-the config is built before `CreateContainer` is called. That is why
+and the containers join it afterwards. The image comes before the container. The
+config is built before `CreateContainer` is called, which is why
 `CreateContainerConfigError` can show up while the runtime has not created
 anything yet: the kubelet failed to build the config, so the runtime was never
 asked. Probes come last, and [08.03][p08-03] owns them.
@@ -128,15 +128,15 @@ cluster's admission. The control column names what this chapter teaches.
 |---|---|---|
 | A node shell is root-equivalent | A debug Pod only in a namespace that is registered as privileged in the exceptions registry, and refused in `restricted` (shown in step 18) | [08.03](../08-day-2-operations/03-troubleshooting-playbook.md#node-level-debugging), [00.08](../00-foundations/08-security-foundations.md) |
 | A runtime socket or a hostPath mount reaches every container on the node | No hostPath volume and no runtime socket in a workload. The Baseline Pod Security level forbids hostPath | [05.02](../05-security/02-pod-security.md) |
-| An image comes from an unexpected registry | Pin by digest, and route pulls through a mirror that lists the upstream as `server`, so the mirror is never the only source. The digest is checked whichever host serves the bytes (the transcript header says the same of the host's caches), and a mirror cannot substitute content for a digest | [containerd hosts.md][cd-hosts] |
+| An image comes from an unexpected registry | Pin by digest, and route pulls through a mirror that lists the upstream as `server`, so the mirror is never the only source. A digest names the content, and the OCI distribution spec says clients should verify a fetched manifest or blob against the digest they asked for. Whether containerd does so with a mirror serving a wrong blob was reasoned, not run (see Cited, not run) | [OCI distribution spec][oci-dist], [containerd hosts.md][cd-hosts] |
 | An image already on the node is used without the credentials that pulled it | Cited, not run: `KubeletEnsureSecretPulledImages` (beta since v1.35, on by default) and the kubelet's `imagePullCredentialsVerificationPolicy`, whose default is `NeverVerifyPreloadedImages` | [Kubernetes images page][images] |
 | A static Pod manifest dropped on a node runs without the API's admission | Limit who can write to the static Pod directory. The API server only sees the mirror Pod the kubelet creates afterwards (step 17) | [05.06](../05-security/06-control-plane-and-node-hardening.md), [19.05](05-control-plane-failure-drills.md) |
 
 Two notes on the table. The static Pod row is the one a reviewer most often
 misses, because the file on disk is the whole interface: the kubelet reads it
 and nothing submits it for admission. In step 17 the mirror Pod was created in
-a `restricted` namespace because the manifest met `restricted`, and the lab
-does not claim more than that. The image rows are about trust in the bytes. A
+a `restricted` namespace and the manifest met `restricted`; the lab did not
+try a manifest that violates it, and does not claim more than that. The image rows are about trust in the bytes. A
 digest answers whether the content is the content you pinned, and a mirror's
 TLS and credentials answer who may read it. Step 22 and the production notes
 take the mirror side.
@@ -253,10 +253,12 @@ into a shell:
   the `kind` network, and node files that the script removes again (a CNI
   file, a static Pod manifest, a kubelet drop-in). Nothing reaches a cloud
   account. Images come from Docker Hub.
-- **Needs, if you run it yourself:** a host with a local Docker engine, `curl`
-  and `jq`. The script downloads kind and kubectl at pinned releases and checks
+- **Needs, if you run it yourself:** a host with a local Docker engine, `curl`,
+  `jq` and `timeout` (GNU coreutils). The script downloads kind and kubectl at pinned releases and checks
   each against the published checksum (step 1). The lab was recorded on Linux
-  only, and the kernel-log steps read the host's kernel.
+  only, and the kernel-log steps read the host's kernel. macOS has no
+  `timeout` by default, and the script does not check for it, so run the
+  lab on Linux.
 
 The lab runs etcd with `unsafe-no-fsync`, because the lab disk may be slow and
 the cluster is disposable. That setting trades durability for speed,
@@ -286,7 +288,7 @@ the machine, other labs included, so the container figures are the ones to
 read. The two runner recordings of the same script ([run 2][run2] and
 [run 3][run3]) peaked at 852 and 848 MiB.
 The recording took about 19 minutes on the lab host. A runner recording took
-about 10.5.
+10.5 to 13 minutes.
 
 The recording was made with a local harness on the lab host, a 4-core laptop
 with about 7 GiB of memory, not on a CI runner. The first 14 lines of its
@@ -328,8 +330,8 @@ changed the script.
   background from step 3, gives every pull a timeout and up to three tries,
   and polls for each wait.
 - **Run 2 (a runner)** was the first complete run. **Run 3 (a runner)**
-  reworked the tool check and the `dmesg` filter. Each took about 10.5
-  minutes and exited 0.
+  reworked the tool check and the `dmesg` filter. Run 2 took about
+  10.5 minutes and run 3 about 13, and both exited 0.
 - **Run 4 (the lab host, the recording)** added `tcpdump -l` and the
   restart-count wait, and exited 0.
 
@@ -1742,8 +1744,9 @@ alone would not have done this.
 
 A note on admission. The API server never saw the static Pod's manifest. It
 saw the mirror Pod, which the kubelet created afterwards in a `restricted`
-namespace, and the mirror was created because the manifest met `restricted`.
-That is all the lab observed, and the chapter claims no more. For how the
+namespace. In step 17 the manifest met `restricted`; the lab did not try a
+manifest that violates it. That is all the lab observed, and the chapter
+claims no more. For how the
 control plane runs as static Pods, and for the drills that break it, see
 [19.05](05-control-plane-failure-drills.md). The hardening of the node that
 holds the manifest directory is in
@@ -1892,6 +1895,11 @@ dx chroot /host crictl inspect "$(cid web)" | jq .info.pid
 field of `crictl inspect` is the container's init PID on the node, and
 `$WPID` holds that value.
 
+The capture technique and the `NET_RAW` refusal under `restricted` are in
+[02.07](../02-networking/07-service-data-path.md#step-9-a-capture-beside-a-restricted-pod),
+which captures at three points. This step adds the node-side PID lookup with
+`crictl` and the `strace` view.
+
 With the PID, a process outside the container can enter its namespaces
 ([nsenter(1)][nsenter]: `-t` names the target process, `-n` the network
 namespace, `-m` the mount namespace and `-p` the PID namespace). From the
@@ -2015,7 +2023,9 @@ The `read(4, "TZif2...")` lines between them read a timezone data file, which
 is consistent with the child formatting the `Date` header of the reply.
 The filter asked for `accept4` too, and these ten lines hold none. The lab
 did not look into why, so the trace shows the child that serves each request
-and not the parent's accept.
+and not the parent's accept. The program may use a different call, such as
+`accept`, which the lab did not check. When a call you expect is missing,
+widen the filter to `-e trace=network`, which covers the socket calls.
 
 `strace` needs the `CAP_SYS_PTRACE` capability to attach to a process it did
 not start when the kernel's Yama `ptrace_scope` is 1 or higher, which limits
@@ -2408,9 +2418,11 @@ plain HTTP, which is fine on a private lab network and not for a shared one.
 Point `hosts.toml` at an HTTPS mirror, with `ca`, `client` or `header`
 entries as [hosts.md][cd-hosts] describes. This lab did not run a mirror with
 TLS, client certificates or credentials. The digest protects the content
-either way: the reference names the bytes, so a mirror that changes a blob
-does not produce a match for the digest the Pod asked for. That is reasoned
-from what a digest is, and the lab did not try to serve a wrong blob.
+either way: the reference names the bytes, and the [OCI distribution
+spec][oci-dist] says a client should verify that a response body matches the
+requested digest. That is reasoned from what a digest is and from the spec.
+The lab did not serve a wrong blob for a pinned digest, so it did not see
+containerd refuse one.
 
 ### The mirror stops (step 23)
 
@@ -2453,7 +2465,9 @@ containerd logged `trying next host` and named `p19-03-mirror:5000`, the
 260 characters, so the rest of the error is not shown. containerd tries each
 `[host]` table in the order the file lists them, then `server`
 ([hosts.md][cd-hosts]). With the mirror down, the request falls through to
-Docker Hub, which is the `server` line. The cost is that each pull waits for
+the `server` line, registry-1.docker.io (the lab host has local caches in front
+of Docker Hub, so one of those may have answered; the lab did not tell them
+apart). The cost is that each pull waits for
 the failed attempt first. The lab saw that in the journal only and took no
 timing, so the chapter makes no claim about how long.
 
@@ -2511,9 +2525,14 @@ The first Pod waits for nothing. Each later Pod waits behind the ones before
 it, so the second number grows (1m5.82s, then 2m9.541s) although the pulls
 themselves took 27.463s, 38.645s and 1m4.012s. These pulls go through the
 mirror of step 22, because its `hosts.toml` is still in place, and the mirror
-was restarted at the end of step 23, which empties its tmpfs cache. So each
-time includes the mirror fetching from Docker Hub, not Docker Hub alone. The
-wait is the figure to read. The kubelet never pulls images in parallel on
+was restarted at the end of step 23, which empties its tmpfs cache.
+Before the serial run the script pulls the redis and nginx images through the
+mirror once, so in the serial run the python image is cold in the mirror and
+the other two are warm. The parallel run that follows has all three warm,
+because the serial run filled the mirror. The seconds in the two runs are not
+comparable with each other, and the lab host's redis pull took 64 seconds even
+though the mirror held the image, so the seconds also carry the host's own
+network and disk. The wait is the figure to read. The kubelet never pulls images in parallel on
 behalf of one Pod, so a Pod with several images is not helped by the setting
 below ([images page][images]).
 
@@ -2598,10 +2617,12 @@ pull-nx | in 25.786s (25.786s including waiting).
 
 The three pulls run at once. Each line shows no wait: the second number equals
 the first. The lines also come out in a different order, which follows when
-each pull finished. The absolute times depend on the network. On a CI runner
+each pull finished. The absolute times depend on the host. On a CI runner
 the serial pulls showed 3.4, 5.0 and 6.9 seconds including waiting, and the
 parallel pulls 2.5 to 2.7 seconds with none ([run 3][run3]). Compare the
-wait column, not the seconds. The node was Ready again about 15 seconds after
+wait column, not the seconds: the seconds of the serial and parallel runs are
+not comparable, for the cache reason in the paragraph after the serial run.
+The node was Ready again about 15 seconds after
 the restart.
 
 Parallel pulls remove the queue, not the cost. The [images page][images] says
@@ -2807,8 +2828,9 @@ containerd resolves a registry through a directory named after the host. A
 
 > **In production: a mirror is not a trust boundary. The digest is.** A
 > pull-through mirror passes on bytes from an upstream. A digest is a hash of
-> the content, and a pull by digest checks the bytes against it, whichever host
-> served them. A tag gives no such check, so a fallback could bring a different
+> the content, and the [OCI distribution spec][oci-dist] says a client should
+> check fetched bytes against the digest it asked for (not run here with a
+> wrong blob). A tag gives no such check, so a fallback could bring a different
 > image under the same tag. Give the mirror TLS, a CA the node trusts through
 > the `ca` field of `hosts.toml`, and credentials for private upstreams
 > ([hosts.md][cd-hosts], [mirror recipe][dist-mirror]). The lab's mirror is
@@ -2863,6 +2885,15 @@ makes no claim about how they behave on the lab node.
   `imagePullCredentialsVerificationPolicy`.** Beta since v1.35, with the
   default `NeverVerifyPreloadedImages`. Not run ([images page][images],
   [kubelet configuration types][kubelet-types]).
+- **A mirror serving a wrong blob for a pinned digest.** Reasoned from the
+  [OCI distribution spec][oci-dist], which says a client should verify a
+  response body against the requested digest. The lab did not serve a wrong
+  blob, so it did not see containerd's behaviour.
+- **`capabilities = ["pull"]` alone.** [hosts.md][cd-hosts] says it requires
+  less trust and will not resolve a tag to a digest from that host. The lab
+  used `["pull", "resolve"]` for its digest-only pulls and did not test
+  `["pull"]`, so the chapter does not say whether the lab's pulls need
+  `resolve`.
 - **A mirror with TLS, client certificates or credentials.** The `ca`,
   `client`, `skip_verify` and `header` fields of `hosts.toml`. The lab mirror
   is plain HTTP on a private Docker network ([hosts.md][cd-hosts], [mirror
@@ -2879,7 +2910,8 @@ makes no claim about how they behave on the lab node.
 Secure forms only. Set the runtime endpoint of `crictl` in `/etc/crictl.yaml`
 first, because the default endpoints are deprecated ([crictl
 reference][crictl-ref]). For containerd on a node that has no `crictl`
-configuration, the file is two lines:
+configuration, the file is one line. `image-endpoint` is optional and falls
+back to the runtime endpoint ([crictl reference][crictl-ref]):
 
 ```text
 runtime-endpoint: unix:///run/containerd/containerd.sock
@@ -2914,7 +2946,7 @@ digest. The `restricted` level refuses it:
 kubectl debug node/NODE -n REGISTERED_NS --profile=sysadmin --image=REPO@sha256:DIGEST -- sleep 3000
 kubectl -n REGISTERED_NS exec DEBUG_POD -- nsenter -t PID -n ss -tlnp
 kubectl -n REGISTERED_NS exec DEBUG_POD -- nsenter -t PID -n tcpdump -l -nn -i eth0 -c 8 'tcp port PORT'
-kubectl -n REGISTERED_NS exec DEBUG_POD -- strace -f -p PID -e trace=read,write -tt
+kubectl -n REGISTERED_NS exec DEBUG_POD -- strace -f -p PID -e trace=network,read,write -tt
 kubectl -n REGISTERED_NS delete pod DEBUG_POD
 ```
 
@@ -3017,9 +3049,11 @@ Checklist before you debug a node:
    <details><summary>Show answer</summary>
 
    containerd logs `trying next host` for the mirror and falls back to the
-   `server` line, Docker Hub in the lab, so the pull succeeds (step 23). The
-   bytes must hash to the digest, so a fallback cannot substitute different
-   content. The digest protects integrity and not availability: if the
+   `server` line (registry-1.docker.io; on the lab host a local cache may have
+   answered), so the pull succeeds (step 23). The OCI distribution spec says
+   a client should check fetched bytes against the requested digest, so a
+   fallback should not be able to substitute different content, though the
+   lab did not serve a wrong blob to test it. The digest protects integrity and not availability: if the
    upstream is also unreachable the pull fails, and a copy in a registry you
    control is the remedy.
 
@@ -3075,6 +3109,7 @@ Checklist before you debug a node:
 [transcript]: ../examples/security-lab/evidence/19-03.txt
 [cni-spec]: https://raw.githubusercontent.com/containernetworking/cni/main/SPEC.md
 [images]: https://kubernetes.io/docs/concepts/containers/images/
+[oci-dist]: https://raw.githubusercontent.com/opencontainers/distribution-spec/main/spec.md
 [static]: https://kubernetes.io/docs/concepts/workloads/pods/static-pods/
 [kubelet-types]: https://raw.githubusercontent.com/kubernetes/kubernetes/master/staging/src/k8s.io/kubelet/config/v1beta1/types.go
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
