@@ -199,7 +199,8 @@ Error from server (NotFound): namespaces "p01-07-bookstore" not found
 # (the lab host uses both). The commit is the harness's temporary commit
 # bbf91c329ed42a0b12a84b9f18f14562a36590a8, which holds the script on top of
 # 96887ed58562ab760201fb48e6b132dfd6df6978.
-# The Jobs use busybox:1.36 pinned by digest. The script exited 0.
+# The Jobs use busybox:1.36 pinned by digest. The script ran to the end. It
+# has no assertions, so its exit status proves nothing.
 ## step 4a: a namespace, a ServiceAccount, and the Pod template every Job here shares
 $ kubectl create namespace "$NS"
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted \
