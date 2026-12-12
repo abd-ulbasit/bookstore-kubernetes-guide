@@ -1,15 +1,17 @@
 # 07: Jobs and CronJobs
 
 > Run-to-**completion** workloads: `Job` (completions, parallelism,
-> backoffLimit, activeDeadlineSeconds, indexed Jobs, TTL cleanup) and
+> backoffLimit, activeDeadlineSeconds, indexed Jobs, TTL cleanup, and the
+> failure rules `podFailurePolicy`, `backoffLimitPerIndex` and
+> `successPolicy`) and
 > `CronJob` (schedule, concurrencyPolicy, startingDeadlineSeconds, history
 > limits, time zone). Applied with the Bookstore's DB-migration Job and a
 > nightly cleanup CronJob. Both run under a dedicated ServiceAccount with no
 > API token and the full baseline.
 
-**Estimated time:** ~15 min read · ~30 min hands-on, including a ten-minute wait
+**Estimated time:** ~20 min read · ~35 min hands-on, including a ten-minute wait
 **Prerequisites:** [01.01](01-pods.md): the Pod a Job creates, and the baseline · [01.03](03-resources-and-qos.md): bounding a batch workload's resources · [01.05](05-statefulsets.md): the Postgres the migration writes to
-**You'll know after this:** • configure `completions`, `parallelism`, and `backoffLimit` for a Job · • give a batch Job a ServiceAccount with no rights and no token · • set `activeDeadlineSeconds` and `ttlSecondsAfterFinished` so runs are bounded and cleaned up · • write a CronJob with the right `concurrencyPolicy` and time zone · • apply a migration Job and a nightly cleanup CronJob with the baseline
+**You'll know after this:** • configure `completions`, `parallelism`, and `backoffLimit` for a Job · • give a batch Job a ServiceAccount with no rights and no token · • set `activeDeadlineSeconds` and `ttlSecondsAfterFinished` so runs are bounded and cleaned up · • write a CronJob with the right `concurrencyPolicy` and time zone · • choose failure rules so that a drain or a fatal exit code does not spend the retry budget · • apply a migration Job and a nightly cleanup CronJob with the baseline
 
 <!-- tags: core-objects, jobs, cronjobs, batch, run-to-completion, security -->
 
@@ -41,9 +43,10 @@ as it is about running them.
 A **Job** runs Pods until a target number **succeed** (exit 0), then it is
 *Complete* and stops. Failure is first-class: a failed Pod is retried up to
 `backoffLimit`, after which the Job is *Failed* and says so. It does not loop
-forever. You tune **how many** must succeed (`completions`) and **how many at
-once** (`parallelism`), which gives three shapes: one-shot, fixed-count batch,
-and work queue.
+forever. Failure rules can change what counts as a failure (steps 4a to 4i).
+You tune **how many** must succeed (`completions`) and **how many at once**
+(`parallelism`), which gives three shapes: one-shot, fixed-count batch, and
+work queue.
 
 A **CronJob** is a small controller that, on a cron `schedule`, **creates a
 Job** from a template. It is "cron that produces Jobs". The run-to-completion
@@ -68,6 +71,7 @@ what belongs to the batch workload.
 | The batch Pod reads a ServiceAccount token and calls the API server | `automountServiceAccountToken: false` and a ServiceAccount with no RoleBinding, [as in 01.01](01-pods.md#baseline-service-account) | [05.01](../05-security/01-authn-authz-rbac.md) |
 | A finished Job keeps its Pods, logs and status in the namespace | `ttlSecondsAfterFinished`, and history limits on a CronJob | |
 | A stuck or retried Job holds CPU, memory and a database connection | `activeDeadlineSeconds`, `backoffLimit`, requests and a memory limit | [01.03](03-resources-and-qos.md) |
+| A Job that cannot succeed keeps retrying, or an eviction uses up its retries | `podFailurePolicy`: `FailJob` on exit codes a retry cannot fix, `Ignore` on `DisruptionTarget`, and `backoffLimitPerIndex` | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
 | Two runs of a cleanup overlap and contend for the same rows | `concurrencyPolicy: Forbid` and `startingDeadlineSeconds` | |
 | Someone who can create a CronJob runs code in the namespace every night | RBAC on every workload kind that makes Pods: CronJobs, Jobs, Deployments and bare Pods. The `restricted` namespace limits what such a Pod may do, not who creates it | [05.01](../05-security/01-authn-authz-rbac.md), [05.02](../05-security/02-pod-security.md) |
 | The database password is copied into the manifest | `secretKeyRef` to the `db-credentials` Secret | [03.02](../03-config-and-storage/02-secrets.md) |
@@ -125,6 +129,29 @@ are relative to it. This chapter needs what 01.01 to 01.05 left running: the
 `35-priorityclasses.yaml`, all applied in
 [01.04](04-replicasets-and-deployments.md); and the Postgres StatefulSet from
 [01.05](05-statefulsets.md).
+
+Steps 1 to 4 need that setup. The failure-rule steps, 4a to 4k, do not. They
+are scripted in `examples/security-lab/labs/01-07-failure.sh`, and they need
+only a one-node kind cluster such as the one
+[Part 00 ch.07](../00-foundations/07-local-cluster-setup.md) builds. They do
+not need the Bookstore or Postgres. Run the script from `full-guide/` with
+`bash examples/security-lab/labs/01-07-failure.sh`. It needs `kubectl`, `jq`
+and a local Docker engine. It refuses any context that is not a kind cluster
+and any remote engine. It works in its own namespace, `p01-07-failure`, and
+deletes it at the end.
+
+The recorded run is a second recording, appended to this chapter's
+transcript, `examples/security-lab/evidence/01-07.txt`, from the line that
+starts "Step 4a to 4k". It ran on a GitHub Actions runner with 16 GiB of
+memory, on a kind cluster with Kubernetes v1.37.0 and kubectl v1.37.2. The
+run URL is in the transcript header:
+<https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942257279>.
+The script exited 0. The cluster was 3 minutes 18 seconds old when the script
+ended, so the script took less than that. The longest waits are the 20 second
+termination grace periods and the retry back-off. The drain in step 4d cordons
+the node while the evicted Pods stop, and the script uncordons it. Step 4j
+measured the node container on the runner at 610.4 MiB, with memory pressure
+(PSI) at 0.00. Those are runner figures, not figures for a small host.
 
 Check that Postgres is up before you apply a Job that needs it:
 
@@ -576,6 +603,534 @@ Error from server (NotFound): jobs.batch "db-migrate" not found
 
 The second command prints nothing. No Pod remains.
 
+### 4a. One template, one rule at a time
+
+A Job's failure rules decide three things: whether a failed Pod uses up the
+retry budget, whether a replacement Pod starts, and when the Job ends. Batch
+work on spot or drained nodes needs an eviction to stay free. Work that fails
+with the same error every time needs the Job to stop at once, not after the
+retries. Steps 4a to 4i test each rule on a real cluster, one rule per Job,
+and read the result from the Job's `status`.
+
+The fences below show what the script ran and what it printed, in order. The
+namespace `p01-07-failure` carries the `restricted` labels, and its
+ServiceAccount does not mount a token.
+
+```bash
+kubectl create namespace "$NS"
+kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl create serviceaccount batch-sa -n "$NS"
+kubectl patch serviceaccount batch-sa -n "$NS" -p '{"automountServiceAccountToken":false}'
+```
+
+<!-- gate: output -->
+```text
+namespace/p01-07-failure created
+namespace/p01-07-failure labeled
+serviceaccount/batch-sa created
+serviceaccount/batch-sa patched
+```
+
+Every Job below uses the same Pod template. It is shown here once, in full,
+with the baseline from [01.01](01-pods.md#baseline). The script's helper
+`mkjob NAME 'COMMAND'` prints a Job's header (name, and
+`ttlSecondsAfterFinished: 600` so the lab cleans up after itself), then the
+`spec` lines it reads from its standard input, then this template. The later
+fences show only the `spec` lines that change, which is why they start with
+`backoffLimit` or similar and have no `kind:`. The template applies to all of
+them.
+
+```bash
+sed 's/@GRACE@/2/' "$work/template.yaml"
+```
+
+The script fills three slots: `@CMD@` takes the container command, `@GRACE@`
+takes the grace period and `@LAB@` takes a label. This display sets the grace
+period to 2 seconds. Steps 4d and 4h use 20 seconds, so their Pods take longer
+to stop. The `restartPolicy: Never` line is required by any
+`podFailurePolicy`, as step 4i shows.
+
+<!-- gate: output -->
+```text
+  template:
+    metadata:
+      labels: {lab: "@LAB@"}
+    spec:
+      restartPolicy: Never             # a podFailurePolicy needs Never
+      serviceAccountName: batch-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: main
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          command: ["/bin/sh", "-c", "@CMD@"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+```
+
+The image is busybox 1.36, pinned by digest as the baseline asks, and the Pod
+runs as the fixed non-root UID and GID 65534. The script also defines `st`, a
+shell function that prints one Job's status as a line of JSON and leaves out
+the fields that are not set. Its definition:
+
+```bash
+declare -f st
+```
+
+<!-- gate: output -->
+```text
+st () 
+{ 
+    kubectl get job "$1" -n "$NS" -o json | jq -c --arg j "$1" '{job: $j} + (.status |
+    {active, succeeded, failed, terminating, completedIndexes, failedIndexes,
+     conditions: [.conditions[]? | .type + "/" + .reason]} | with_entries(select(.value != null)))'
+}
+```
+
+### 4b. Without a policy, exit 42 uses the budget
+
+This is a deliberate failure. The Job has `backoffLimit: 1` and no policy, so
+the controller treats exit 42 like any other failure. It retries once. Both
+Pods fail, and the Job ends with `BackoffLimitExceeded`. Between the two
+attempts the controller waits. The Job docs give the back-off as 10 seconds,
+then 20, then 40, up to a cap of ten minutes.
+
+```bash
+mkjob exit42-count 'echo bug found; exit 42' <<'SPEC' | kubectl apply -n "$NS" -f -
+  backoffLimit: 1
+SPEC
+kubectl wait --for=condition=Failed job/exit42-count -n "$NS" --timeout=150s
+st exit42-count
+```
+
+<!-- gate: output -->
+```text
+job.batch/exit42-count created
+job.batch/exit42-count condition met
+{"job":"exit42-count","failed":2,"terminating":0,"conditions":["FailureTarget/BackoffLimitExceeded","Failed/BackoffLimitExceeded"]}
+```
+
+### 4c. An exit code that fails the Job at once
+
+Another deliberate failure. A `podFailurePolicy` rule with the `FailJob`
+action stops the Job on the first matching failure. Here the rule matches exit
+code 42 in the container `main`. `backoffLimit: 6` is set but never used: the
+Job stopped after one failed Pod. The Job docs say that rules are checked in
+order, that the first match wins, and that the default handling applies when
+none matches. The lab has one rule per Job, so it does not show the order.
+
+```bash
+mkjob exit42-failjob 'echo bug found; exit 42' <<'SPEC' | kubectl apply -n "$NS" -f -
+  backoffLimit: 6
+  podFailurePolicy:
+    rules:
+      - action: FailJob
+        onExitCodes: {containerName: main, operator: In, values: [42]}
+SPEC
+kubectl wait --for=condition=Failed job/exit42-failjob -n "$NS" --timeout=150s
+st exit42-failjob
+kubectl get job exit42-failjob -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="FailureTarget")].message}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+job.batch/exit42-failjob created
+job.batch/exit42-failjob condition met
+{"job":"exit42-failjob","failed":1,"terminating":0,"conditions":["FailureTarget/PodFailurePolicy","Failed/PodFailurePolicy"]}
+Container main for pod p01-07-failure/exit42-failjob-gmhs4 failed with exit code 42 matching FailJob rule at index 0
+```
+
+The conditions list shows `FailureTarget` first and `Failed` second. Since
+v1.31 the Job gets `FailureTarget` as soon as the failure is decided, and the
+terminal `Failed` condition only after every Pod of the Job has ended. Here
+the Job had one Pod, so the two appear together, and the lab does not show the
+gap. Read `FailureTarget` as "the Job is failing", and `Failed` as "the Job is
+over".
+
+### 4d. A drain does not use up the budget
+
+Two Jobs run one Pod each, and both set `backoffLimit: 0`, so one counted
+failure ends a Job. The first Job adds an `Ignore` rule on the
+`DisruptionTarget` condition. The second has no rule, and it is meant to fail.
+Each Pod sleeps 25 seconds. As soon as both are Ready, the script drains the
+node while they run.
+
+```bash
+mkjob drain-ignore 'sleep 25' 20 drain <<'SPEC' | kubectl apply -n "$NS" -f -
+  backoffLimit: 0
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions: [{type: DisruptionTarget}]
+SPEC
+mkjob drain-count 'sleep 25' 20 drain <<'SPEC' | kubectl apply -n "$NS" -f -
+  backoffLimit: 0
+SPEC
+kubectl wait --for=condition=Ready pod -l lab=drain -n "$NS" --timeout=90s
+```
+
+<!-- gate: output -->
+```text
+job.batch/drain-ignore created
+job.batch/drain-count created
+pod/drain-count-f2kkq condition met
+pod/drain-ignore-mtlsk condition met
+```
+
+The drain runs in the background, so the script can look at the Pods while the
+drain waits for them to stop.
+
+```bash
+kubectl drain "$NODE" --pod-selector=lab=drain --delete-emptydir-data --timeout=120s >"$work/drain.txt" 2>&1 &
+sleep 4
+kubectl get pods -n "$NS" -l lab=drain -o json | jq -r '.items[] | .metadata.labels["job-name"] + " " + .status.phase + " deleting=" + (.metadata.deletionTimestamp != null | tostring) + " " + ([.status.conditions[] | select(.type == "DisruptionTarget") | .type + "/" + .reason + "/" + .status] | join(","))'
+wait
+cat "$work/drain.txt"
+```
+
+<!-- gate: output -->
+```text
+drain-count Running deleting=true DisruptionTarget/EvictionByEvictionAPI/True
+drain-ignore Running deleting=true DisruptionTarget/EvictionByEvictionAPI/True
+node/bookstore-control-plane cordoned
+evicting pod p01-07-failure/drain-ignore-mtlsk
+evicting pod p01-07-failure/drain-count-f2kkq
+pod/drain-count-f2kkq evicted
+pod/drain-ignore-mtlsk evicted
+node/bookstore-control-plane drained
+```
+
+```bash
+kubectl uncordon "$NODE"
+kubectl wait --for=condition=Complete job/drain-ignore -n "$NS" --timeout=150s
+kubectl wait --for=condition=Failed job/drain-count -n "$NS" --timeout=60s
+st drain-ignore
+st drain-count
+```
+
+<!-- gate: output -->
+```text
+node/bookstore-control-plane uncordoned
+job.batch/drain-ignore condition met
+job.batch/drain-count condition met
+{"job":"drain-ignore","succeeded":1,"terminating":0,"conditions":["SuccessCriteriaMet/CompletionsReached","Complete/CompletionsReached"]}
+{"job":"drain-count","failed":1,"terminating":0,"conditions":["FailureTarget/BackoffLimitExceeded","Failed/BackoffLimitExceeded"]}
+```
+
+Both Pods were evicted, and both show a `DisruptionTarget` condition with
+reason `EvictionByEvictionAPI` while they stop. `kubectl drain` marks the node
+unschedulable and evicts its Pods through the Eviction API. The
+`--pod-selector` flag limits it to the lab's Pods. `--delete-emptydir-data`
+is there because the baseline gives each Pod an `emptyDir` at `/tmp`, and
+drain does not evict a Pod that uses an `emptyDir` without the flag (see
+[Cited, not run](#cited-not-run)).
+
+The `Ignore` Job completed with `succeeded: 1`, and its status has no
+`failed` field. The eviction did not count, so the Job started a replacement
+Pod, and that Pod finished. The Job without the rule used up its budget of
+zero and failed. An eviction sets the `DisruptionTarget` condition. The Pod
+disruption docs, at
+<https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions>,
+give its reason as one of five values:
+
+- `PreemptionByScheduler`
+- `DeletionByTaintManager`
+- `EvictionByEvictionAPI`
+- `DeletionByPodGC`
+- `TerminationByKubelet`
+
+The rule in this lab names only the condition type, so it matches any of the
+five reasons. The reason tells you what caused the eviction. The kubelet's own
+evictions use `TerminationByKubelet`, and
+[19.01](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
+covers them. Drains and PodDisruptionBudgets are in
+[06.05](../06-production-readiness/05-reliability-and-disruptions.md).
+
+A Pod killed for exceeding its container's memory limit gets no
+`DisruptionTarget` condition. The same docs say why: the Pod caused that
+failure, and a retry would repeat it. An OOM kill therefore still counts
+against `backoffLimit`, even with the `Ignore` rule. This lab does not run an
+OOM case.
+
+### 4e. A budget per index, and FailIndex
+
+An Indexed Job gives each index its own retry budget with
+`backoffLimitPerIndex`. This Job has six indexes, and each index may retry
+once. Index 1 exits 1 on every run. Index 3 exits 42, and a `FailIndex` rule
+stops its retries at once. Both failures are deliberate.
+
+```bash
+mkjob per-index 'case $JOB_COMPLETION_INDEX in 1) exit 1;; 3) exit 42;; esac' <<'SPEC' | kubectl apply -n "$NS" -f -
+  completions: 6
+  parallelism: 6
+  completionMode: Indexed
+  backoffLimitPerIndex: 1          # one retry for each index
+  maxFailedIndexes: 3
+  podFailurePolicy:
+    rules:
+      - action: FailIndex          # no retry for this index
+        onExitCodes: {containerName: main, operator: In, values: [42]}
+SPEC
+kubectl wait --for=condition=Failed job/per-index -n "$NS" --timeout=150s
+st per-index
+kubectl get job per-index -n "$NS" -o jsonpath='backoffLimit={.spec.backoffLimit}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+job.batch/per-index created
+job.batch/per-index condition met
+{"job":"per-index","succeeded":4,"failed":3,"terminating":0,"completedIndexes":"0,2,4,5","failedIndexes":"1,3","conditions":["FailureTarget/FailedIndexes","Failed/FailedIndexes"]}
+backoffLimit=2147483647
+```
+
+Indexes 0, 2, 4 and 5 succeeded, so they are in `completedIndexes`. The
+`failed: 3` adds up as two failures for index 1, the first run and its one
+retry, and one for index 3, which `FailIndex` stopped. Two failed indexes do
+not exceed `maxFailedIndexes: 3`, so the Job ends `Failed` with the reason
+`FailedIndexes`, once every index has finished. A failed index does not stop
+the others. `backoffLimit` reads 2147483647 because the Job docs set that
+default whenever `backoffLimitPerIndex` is set. The per-index budget is the
+limit that matters.
+
+### 4f. maxFailedIndexes stops the Job early
+
+Here the per-index budget is zero, so an index that fails is never retried.
+The Job allows one failed index. Indexes 0 and 1 fail, which is deliberate.
+Indexes 2 to 5 sleep for 300 seconds.
+
+```bash
+mkjob max-failed 'case $JOB_COMPLETION_INDEX in 0|1) exit 1;; *) sleep 300;; esac' <<'SPEC' | kubectl apply -n "$NS" -f -
+  completions: 6
+  parallelism: 6
+  completionMode: Indexed
+  backoffLimitPerIndex: 0
+  maxFailedIndexes: 1
+SPEC
+kubectl wait --for=condition=Failed job/max-failed -n "$NS" --timeout=150s
+st max-failed
+kubectl get pods -n "$NS" -l lab=max-failed --no-headers -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
+```
+
+<!-- gate: output -->
+```text
+job.batch/max-failed created
+job.batch/max-failed condition met
+{"job":"max-failed","failed":6,"terminating":0,"failedIndexes":"0,1","conditions":["FailureTarget/MaxFailedIndexesExceeded","Failed/MaxFailedIndexesExceeded"]}
+max-failed-0-7ms5f   Failed
+max-failed-1-fbn79   Failed
+```
+
+Two failed indexes are more than the limit of one. The Job docs say the
+controller then stops the Pods that are still running, and the Job ends with
+`MaxFailedIndexesExceeded`. The `failed` count reads 6, not 2, so the four
+Pods that were stopped are counted as failed too. The Pod list shows only the
+two Pods that failed on their own.
+
+### 4g. A success policy ends the Job early
+
+A `successPolicy` ends the Job as soon as its rule is met. This Job has five
+indexes. Indexes 0 and 1 exit 0, and the others sleep. The rule asks for two
+successes, so the Job does not wait for the other three.
+
+```bash
+mkjob early-success 'case $JOB_COMPLETION_INDEX in 0|1) exit 0;; *) sleep 300;; esac' <<'SPEC' | kubectl apply -n "$NS" -f -
+  completions: 5
+  parallelism: 5
+  completionMode: Indexed
+  successPolicy:
+    rules:
+      - succeededCount: 2
+SPEC
+kubectl wait --for=condition=Complete job/early-success -n "$NS" --timeout=150s
+st early-success
+kubectl get job early-success -n "$NS" -o json | jq -c '.status.conditions[] | {type, reason, message}'
+kubectl get pods -n "$NS" -l lab=early-success --no-headers -o custom-columns=NAME:.metadata.name,PHASE:.status.phase
+```
+
+<!-- gate: output -->
+```text
+job.batch/early-success created
+job.batch/early-success condition met
+{"job":"early-success","succeeded":2,"terminating":0,"completedIndexes":"0,1","conditions":["SuccessCriteriaMet/SuccessPolicy","Complete/SuccessPolicy"]}
+{"type":"SuccessCriteriaMet","reason":"SuccessPolicy","message":"Matched rules at index 0"}
+{"type":"Complete","reason":"SuccessPolicy","message":"Matched rules at index 0"}
+early-success-0-mg7q6   Succeeded
+early-success-1-nqmzn   Succeeded
+```
+
+The Job first gets `SuccessCriteriaMet`, and then `Complete`. Both carry the
+reason `SuccessPolicy`. Compare step 4d, where the `Complete` condition has
+the reason `CompletionsReached`, because every completion succeeded. The
+reason says which rule ended the Job. The Pods for indexes 2 to 4 are no
+longer listed. The Job docs say that a `backoffLimit` or `podFailurePolicy`
+that ends the Job first wins over the success policy. The lab does not run
+that case. JobSet and the Kubeflow PyTorchJob have a `successPolicy` field
+of their own, on their own objects. See
+[12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md)
+and [12.04](../12-kubernetes-for-machine-learning/04-distributed-training.md).
+
+### 4h. podReplacementPolicy: Failed waits for the old Pod
+
+Two Jobs each run one Pod with a 20 second grace period. The script deletes
+each Pod and samples the Jobs about seven seconds apart. One Job uses the
+default replacement policy. The other sets `podReplacementPolicy: Failed`.
+
+```bash
+mkjob repl-default 'sleep 300' 20 <<'SPEC' | kubectl apply -n "$NS" -f -
+  backoffLimit: 10
+SPEC
+mkjob repl-failed 'sleep 300' 20 <<'SPEC' | kubectl apply -n "$NS" -f -
+  backoffLimit: 10
+  podReplacementPolicy: Failed
+SPEC
+kubectl wait --for=condition=Ready pod -l 'lab in (repl-default,repl-failed)' -n "$NS" --timeout=90s
+kubectl delete pod -n "$NS" -l 'lab in (repl-default,repl-failed)' --wait=false
+for t in 7 14 21 28 35; do
+  sleep 7
+  echo "about $t s after the delete: Pods that exist (any phase): default=$(kubectl get pods -n "$NS" -l lab=repl-default --no-headers | wc -l) Failed-policy=$(kubectl get pods -n "$NS" -l lab=repl-failed --no-headers | wc -l)"
+  st repl-default
+  st repl-failed
+done
+kubectl delete job repl-default repl-failed -n "$NS" --wait=false
+```
+
+<!-- gate: output -->
+```text
+job.batch/repl-default created
+job.batch/repl-failed created
+# ...
+about 7 s after the delete: Pods that exist (any phase): default=1 Failed-policy=1
+{"job":"repl-default","failed":1,"terminating":1,"conditions":[]}
+{"job":"repl-failed","terminating":1,"conditions":[]}
+about 14 s after the delete: Pods that exist (any phase): default=2 Failed-policy=1
+{"job":"repl-default","active":1,"failed":1,"terminating":1,"conditions":[]}
+{"job":"repl-failed","terminating":1,"conditions":[]}
+about 21 s after the delete: Pods that exist (any phase): default=2 Failed-policy=1
+{"job":"repl-default","active":1,"failed":1,"terminating":1,"conditions":[]}
+{"job":"repl-failed","terminating":1,"conditions":[]}
+No resources found in p01-07-failure namespace.
+about 28 s after the delete: Pods that exist (any phase): default=1 Failed-policy=0
+{"job":"repl-default","active":1,"failed":1,"terminating":0,"conditions":[]}
+{"job":"repl-failed","failed":1,"terminating":0,"conditions":[]}
+about 35 s after the delete: Pods that exist (any phase): default=1 Failed-policy=1
+{"job":"repl-default","active":1,"failed":1,"terminating":0,"conditions":[]}
+{"job":"repl-failed","active":1,"failed":1,"terminating":0,"conditions":[]}
+# ...
+```
+
+The default policy counts the terminating Pod as failed at once. At about 14
+seconds the replacement already exists while the old Pod still terminates:
+`active: 1` and `terminating: 1`, two Pods in all, which is above the Job's
+`parallelism` of 1. With `podReplacementPolicy: Failed`, the old Pod stays
+`terminating` with no replacement until it is `Failed`. The message "No
+resources found" comes from `kubectl get pods` for the `Failed` Job at the 28
+second sample, when the old Pod was gone and the replacement did not exist
+yet. The replacement appears between the 28 and 35 second samples.
+
+These timings are approximate. The retry back-off also holds the first
+replacement in both Jobs, and the first retry waits 10 seconds (see step 4b).
+So the gap between the two Jobs is not the policy alone. A Job with a
+`podFailurePolicy` behaves like the `Failed` Job here, and only `Failed` is
+accepted for it, as step 4i shows.
+
+### 4i. What the API refuses
+
+These three are deliberate refusals. Each Job is sent with `--dry-run=server`,
+so the API validates it and stores nothing. The first Job has its Pod's
+`restartPolicy` changed to `OnFailure` on the way to the API.
+
+```bash
+mkjob bad-restart 'exit 0' <<'SPEC' | sed 's/restartPolicy: Never/restartPolicy: OnFailure/' | kubectl apply --dry-run=server -n "$NS" -f -
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions: [{type: DisruptionTarget}]
+SPEC
+mkjob bad-success 'exit 0' <<'SPEC' | kubectl apply --dry-run=server -n "$NS" -f -
+  completions: 3
+  successPolicy:
+    rules:
+      - succeededCount: 1
+SPEC
+mkjob bad-replacement 'exit 0' <<'SPEC' | kubectl apply --dry-run=server -n "$NS" -f -
+  podReplacementPolicy: TerminatingOrFailed
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions: [{type: DisruptionTarget}]
+SPEC
+```
+
+<!-- gate: output -->
+```text
+The Job "bad-restart" is invalid: spec.template.spec.restartPolicy: Invalid value: "OnFailure": only "Never" is supported when podFailurePolicy is specified
+The Job "bad-success" is invalid: spec.successPolicy: Invalid value: {"Rules":[{"SucceededIndexes":null,"SucceededCount":1}]}: requires indexed completion mode
+The Job "bad-replacement" is invalid: spec.podReplacementPolicy: Unsupported value: "TerminatingOrFailed": supported values: "Failed"
+```
+
+Each refusal names the rule that was broken. A `podFailurePolicy` needs
+`restartPolicy: Never`. A `successPolicy` needs an Indexed Job. A
+`podFailurePolicy` accepts only `podReplacementPolicy: Failed`.
+
+When a Job ends, read the conditions in this order. `FailureTarget` means the
+Job is failing and its Pods are being stopped. `SuccessCriteriaMet` means its
+success rule is met and its Pods are being stopped. The terminal `Failed` or
+`Complete` comes last, once every Pod has ended.
+
+The script ends with step 4j, the footprint figures in the Lab header above,
+and step 4k, which deletes the namespace.
+
+### Cited, not run
+
+The lab did not run these. Each rests on the source named, and the stable
+versions in the fields table come from the Kubernetes feature-gate pages, not
+from a run.
+
+- **`spec.managedBy`** is stable in v1.35. It hands the management of a Job
+  to an external controller. See the
+  [Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/#delegation-of-managing-a-job-object-to-external-controller)
+  and the
+  [v1.35 release post](https://kubernetes.io/blog/2025/12/17/kubernetes-v1-35-release/).
+- **Editing the resources of a suspended Job** (the feature gate
+  `MutablePodResourcesForSuspendedJobs`) is beta in v1.36 and on by default.
+  See the
+  [Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/#mutable-pod-resources-for-suspended-jobs).
+- **`activeDeadlineSeconds` takes precedence over `backoffLimit`**, and the
+  Job fails with the reason `DeadlineExceeded`. See
+  [Job termination and cleanup](https://kubernetes.io/docs/concepts/workloads/controllers/job/#job-termination-and-cleanup).
+- **Rules and actions that no step ran.** The `Count` action, the order of
+  several rules, the terminal conditions arriving only after every Pod has
+  ended, and a terminating policy winning over a success policy come from the
+  [Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+  The lab ran `FailJob`, `Ignore` and `FailIndex` once each.
+- **The `emptyDir` check in `kubectl drain`.** The
+  [`kubectl drain` reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/)
+  describes `--delete-emptydir-data`. An earlier run of the script without
+  the flag stopped at that error. That run is not in the transcript.
+- **The OOM kill case** in step 4d comes from the Pod disruption docs linked
+  there.
+- **Stable versions.** `podFailurePolicy` is stable in v1.31,
+  `backoffLimitPerIndex` and `successPolicy` in v1.33, and
+  `podReplacementPolicy` in v1.34. The versions come from the Kubernetes
+  feature-gate pages. The v1.34 release post was not fetched, and the lab
+  ran on v1.37, so it shows only that the fields work there.
+
 ## Job and CronJob fields that matter
 
 **Job:**
@@ -585,12 +1140,15 @@ The second command prints nothing. No Pod remains.
 | `completions` | how many Pods must **succeed** for the Job to be Complete (default 1) |
 | `parallelism` | max Pods running **at once** (default 1) |
 | `completionMode` | `NonIndexed` (default) or **`Indexed`**, stable since v1.24. Each Pod gets `JOB_COMPLETION_INDEX` (0..completions-1) for partitioned, parallel work |
-| `backoffLimit` | retries of failed Pods before the Job is **Failed**. Default 6, with exponential backoff between retries |
-| `activeDeadlineSeconds` | hard wall-clock cap for the *whole* Job. Exceeded: the Job's Pods are terminated and the Job is Failed |
+| `backoffLimit` | retries of failed Pods before the Job is **Failed**. Default 6, but 2147483647 when `backoffLimitPerIndex` is set. Exponential backoff between retries. An evicted or preempted Pod counts against it unless a `podFailurePolicy` `Ignore` rule matches ([step 4d](#4d-a-drain-does-not-use-up-the-budget)) |
+| `activeDeadlineSeconds` | hard wall-clock cap for the *whole* Job. Exceeded: the Job's Pods are terminated and the Job is Failed. It takes precedence over `backoffLimit` (cited, not run) |
 | `ttlSecondsAfterFinished` | delete the Job and its Pods this many seconds after it finishes. Stable since v1.23, and the standard cleanup mechanism |
-| `podFailurePolicy` | act on a Pod failure by exit code or Pod condition, for example fail fast on a non-retriable error or ignore an infrastructure eviction. Stable since v1.31 |
-| `backoffLimitPerIndex` | a per-index retry budget for **Indexed** Jobs, so one bad index does not fail the whole Job. Stable since v1.33; first available in v1.28 |
-| `restartPolicy` | `OnFailure` (restart the container in place) or `Never` (a failed Pod stays Failed and the Job makes a new one). **Never `Always`** |
+| `podFailurePolicy` | act on a Pod failure by exit code or Pod condition, for example fail fast on a non-retriable error or ignore an infrastructure eviction. The actions are `FailJob`, `Ignore`, `Count` and `FailIndex`, and the first matching rule wins. The Pod needs `restartPolicy: Never`. Stable since v1.31. Steps [4b](#4b-without-a-policy-exit-42-uses-the-budget) to [4d](#4d-a-drain-does-not-use-up-the-budget) |
+| `backoffLimitPerIndex` | a per-index retry budget for **Indexed** Jobs, so one bad index does not fail the whole Job. `maxFailedIndexes` caps how many indexes may fail, and the `FailIndex` action stops one index at once. Stable since v1.33; first available in v1.28. Steps [4e](#4e-a-budget-per-index-and-failindex) and [4f](#4f-maxfailedindexes-stops-the-job-early) |
+| `successPolicy` | end an **Indexed** Job early when `succeededCount` or `succeededIndexes` is met. Stable since v1.33. [Step 4g](#4g-a-success-policy-ends-the-job-early) |
+| `podReplacementPolicy` | `TerminatingOrFailed` (default) starts a replacement as soon as a Pod is terminating. `Failed` waits until it has failed. A Job with a `podFailurePolicy` accepts only `Failed`. Stable since v1.34. [Step 4h](#4h-podreplacementpolicy-failed-waits-for-the-old-pod) |
+| `managedBy` | hand the Job to an external controller. Stable since v1.35. Cited, not run |
+| `restartPolicy` | `OnFailure` (restart the container in place) or `Never` (a failed Pod stays Failed and the Job makes a new one). **Never `Always`**. A `podFailurePolicy` needs `Never`, and the API rejects `OnFailure` ([step 4i](#4i-what-the-api-refuses)) |
 
 The three shapes are **one-shot** (`completions=1`, `parallelism=1`, the
 migration), **fixed batch** (`completions=N` with some `parallelism`), and
@@ -613,10 +1171,13 @@ Jobs add a stable per-Pod index for static work partitioning.
 
 - **The Job controller tracks success and failure, not "running".** It creates
   Pods up to `parallelism`, counts succeeded Pods toward `completions`, and
-  counts failed Pods toward `backoffLimit`, with exponential backoff between
-  retries. It sets the Job's `Complete` or `Failed` condition in `status`, and
-  that condition is the result to alert on. Unlike a Deployment, a Pod that
-  exits successfully is the goal, not a fault to undo.
+  counts failed Pods toward `backoffLimit`, unless a `podFailurePolicy` rule
+  says `Ignore`, with exponential backoff between retries. It sets
+  `FailureTarget` or `SuccessCriteriaMet` first. It sets the terminal
+  `Failed` or `Complete` condition only after every Pod has ended (since
+  v1.31), and that terminal condition is the result to alert on. Unlike a
+  Deployment, a Pod that exits successfully is the goal, not a fault to
+  undo.
 - **`ttlSecondsAfterFinished` is garbage collection by a dedicated controller.**
   Finished Jobs and their Pods stay by default, so you can read logs and exit
   codes. The TTL controller deletes them once the timer runs out. Without a TTL,
@@ -646,13 +1207,15 @@ Jobs add a stable per-Pod index for static work partitioning.
 
 ```sh
 kubectl get job,cronjob -n <NS>
-kubectl get job <J> -n <NS> -o jsonpath='{.status.conditions}'   # Complete or Failed
+kubectl get job <J> -n <NS> -o jsonpath='{.status.conditions}'   # FailureTarget or SuccessCriteriaMet, then Failed or Complete
 kubectl logs -n <NS> job/<J>                                     # Job Pod logs
 kubectl create job <NAME> -n <NS> --from=cronjob/<CJ>            # run a CronJob now
 kubectl get cronjob <CJ> -n <NS> -o wide                         # schedule, last run
 kubectl patch cronjob <CJ> -n <NS> -p '{"spec":{"suspend":true}}'  # pause
 kubectl delete job <J> -n <NS>                                   # or let the TTL do it
 kubectl auth can-i create jobs -n <NS> --as=system:serviceaccount:<NS>:<SA>
+kubectl drain <NODE> --pod-selector=<SEL> --delete-emptydir-data  # evict only the matching Pods
+kubectl uncordon <NODE>                                          # undo the cordon
 ```
 
 For a new batch workload, copy the Job in step 2 or the CronJob in step 3.
@@ -667,6 +1230,8 @@ Checklist:
   and no RoleBinding unless the Job calls the API
 - [ ] The full baseline on the Pod and on the container
 - [ ] `backoffLimit` and `activeDeadlineSeconds` bound retries and runtime
+- [ ] A `podFailurePolicy` with `Ignore` on `DisruptionTarget` for Jobs on
+  spot or drained nodes, and `FailJob` for exit codes that retrying cannot fix
 - [ ] `ttlSecondsAfterFinished` on Jobs, and history limits on CronJobs
 - [ ] `concurrencyPolicy`, `startingDeadlineSeconds` and `timeZone` on CronJobs
 - [ ] Steps are idempotent, and migrations run as a Job before the rollout
@@ -729,6 +1294,34 @@ Checklist:
 
    </details>
 
+7. **A Job has `backoffLimit: 0` and an `Ignore` rule on `DisruptionTarget`. A node drain evicts its Pod. What does the Job status show? What changes if the Pod is OOM-killed instead?**
+   <details><summary>Show answer</summary>
+
+   The eviction sets a `DisruptionTarget` condition with the reason `EvictionByEvictionAPI`. The `Ignore` rule keeps that Pod out of the `backoffLimit` count, so the Job creates a replacement and completes. In step 4d the status showed `succeeded: 1`, no `failed` field, and `Complete/CompletionsReached`. An OOM kill sets no `DisruptionTarget` condition, so the rule does not match. The failure counts, and with `backoffLimit: 0` the Job fails at once (see step 4d).
+
+   </details>
+
+8. **An Indexed Job has `completions: 6`, `backoffLimitPerIndex: 1` and `maxFailedIndexes: 3`. Indexes 1 and 3 always exit 1, and no rule matches. How many failed Pods are there, which indexes are listed, and what is the reason?**
+   <details><summary>Show answer</summary>
+
+   Each failing index gets one retry, so each produces two failed Pods, four in all. In step 4e index 1 produced two. `failedIndexes` lists `1,3`. Two failed indexes do not exceed `maxFailedIndexes: 3`, so the Job ends `Failed` with the reason `FailedIndexes` once the other indexes finish. A fourth failed index would exceed the limit and end the Job with `MaxFailedIndexesExceeded` (see step 4f).
+
+   </details>
+
+9. **Why does a Job with a `podFailurePolicy` accept only `podReplacementPolicy: Failed`? What does the Job do while the old Pod sits in its grace period?**
+   <details><summary>Show answer</summary>
+
+   The Job docs say that with a pod failure policy the controller counts a Pod only once it is terminal, so that a rule can read the Pod's final result, and that no other value is permitted. The API refused `TerminatingOrFailed` in step 4i with `supported values: "Failed"`. While the old Pod sits in its grace period, the Job reports it under `terminating` and creates no replacement. The `repl-failed` Job in step 4h showed `terminating: 1` and no `active` Pod at the 7, 14 and 21 second samples, and it never had more than one Pod.
+
+   </details>
+
+10. **Hands-on extension: in the step 4g script, change the `case` so that indexes 0, 1 and 4 exit 0 (`0|1|4) exit 0;;`), and replace `succeededCount: 2` with `succeededIndexes: "4"`. Before you apply it, predict which Pods survive.**
+    <details><summary>What you should see</summary>
+
+    This run is not in the transcript. Only index 4 satisfies the rule, however many other indexes succeed. Index 4 exits at once, so the rule is met at once and the Job ends with `SuccessCriteriaMet/SuccessPolicy`. The Pods for indexes 2 and 3 are stopped. The Pods for indexes 0, 1 and 4 all exit 0 at once, so they should be listed as `Succeeded`. Compare your prediction with the Pod list. The point is the difference between `succeededCount`, which counts successes, and `succeededIndexes`, which names the indexes that matter.
+
+    </details>
+
 ## Further reading
 
 - **Lukša, _Kubernetes in Action_ 2e, ch.17, "Running finite workloads with
@@ -743,3 +1336,21 @@ Checklist:
 - [Configure a Security Context for a Pod or Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/)
   and [Pod Security admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/),
   for the fields this chapter reuses.
+- **Failure rules in the Job docs**: the sections Pod failure policy, Backoff
+  limit per index, Success policy, Pod replacement policy and Terminal Job
+  conditions at
+  <https://kubernetes.io/docs/concepts/workloads/controllers/job/>.
+- **The task page that steps 4c and 4d follow**:
+  <https://kubernetes.io/docs/tasks/job/pod-failure-policy/>.
+- **Pod disruption conditions**, the `DisruptionTarget` reasons:
+  <https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions>.
+- **`kubectl drain`**:
+  <https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/>.
+- **Graduations**: `backoffLimitPerIndex` and `successPolicy` became stable in
+  v1.33 (<https://kubernetes.io/blog/2025/04/23/kubernetes-v1-33-release/>).
+  `podReplacementPolicy` became stable in v1.34, which the feature-gates page
+  lists at
+  <https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/>.
+  `spec.managedBy` became stable in v1.35
+  (<https://kubernetes.io/blog/2025/12/17/kubernetes-v1-35-release/>). The lab
+  did not run `managedBy`.
