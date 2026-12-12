@@ -157,7 +157,7 @@ securityContext, so the namespace admits them at `restricted`.
 
 Chapter [12.06][ch-12-06] covers model serving, which also keeps responses
 open, so the same timers matter there. Part 12 returns to long-lived streams
-in chapter 12.15 <!-- link-later: 12.15 -->.
+in chapter [12.15][ch-12-15].
 
 ## Diagrams
 
@@ -2684,7 +2684,7 @@ in brackets points to the transcript. Where it did not, the callout says so.
 > the client waits for `done`. The
 > resume design comes from the SSE specification, and the lab did not test a
 > reconnect. Model serving is in [chapter 12.06][ch-12-06], and token streams
-> from a model server are in chapter 12.15 <!-- link-later: 12.15 -->.
+> from a model server are in chapter [12.15][ch-12-15].
 
 > **In production:** retry only idempotent calls. Never retry a generation
 > that already started, because the retry can start the same work again. Step
@@ -2771,7 +2771,7 @@ lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
 The output has two lines. The `upstream requests` line counts what the
 backend Pods received and prints it by Pod. Divide the upstream count by the
 client count to read the retry multiplier. In the lab it was 1.00 without
-retries, 4.00 with three retries (step 16) and 1.21 with a budget (step 17).
+retries, 4.00 with three retries (step 16) and 1.22 with a budget (step 17).
 
 ### Read the retry policy on the cluster
 
@@ -3032,6 +3032,7 @@ spec:
 [envoy-idle]: https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto
 [outlier]: https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier
 [ch-12-06]: ../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md
+[ch-12-15]: ../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md
 [cb-arch]: https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/circuit_breaking
 [cb-proto]: https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/circuit_breaker.proto
 [channel-args]: https://grpc.github.io/grpc/core/group__grpc__arg__keys.html
