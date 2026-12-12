@@ -4,7 +4,7 @@
 > single source of truth, what the scheduler and controllers actually decide,
 > and how the control plane is made highly available.
 
-**Estimated time:** ~25 min read · ~25 min hands-on (after ch.07; the watch lab is about 10 of those, 80 seconds of it a deliberate wait)
+**Estimated time:** ~25 min read · ~25 min hands-on (after ch.07; the watch lab is about 10 of those, 100 seconds of it deliberate waits)
 **Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): what the control plane is at a glance. For the hands-on, a kind cluster from [ch.07](07-local-cluster-setup.md), plus `curl` and `jq` for the watch section.
 **You'll know after this:** • describe the API server request pipeline (auth, admission, validation, storage) · • explain why etcd is the single source of truth and what its quorum requires · • read a Secret's value back out of etcd and say why that matters · • articulate what the scheduler and controllers actually decide · • understand how the control plane is made highly available (replicated API servers, etcd quorum, leader election) · • predict failure modes when a control-plane component goes down · • read a list, a watch and a continue token on the wire and say what 410 Gone means for a client
 
@@ -689,20 +689,35 @@ starts no Pod, so it does not need the `demo.yaml` of the first lab.
 examples/security-lab/labs/00-04-watch.sh
 ```
 
-The script refuses to run unless the current context is named `kind-*` and
-the Docker engine is local. It creates its own namespace, compacts etcd
-once, and removes the namespace on exit. Its output is the second recording in
-`examples/security-lab/evidence/00-04.txt`, steps 6b to 6i, and every
-output block below is quoted from it, with `# ...` where lines are cut.
+The script refuses to run unless the current context is named `kind-*`, the
+Docker engine is local and the namespace `p00-04-watch` does not exist yet.
+It creates that namespace, compacts etcd once, and removes the namespace on
+exit, but only a namespace it made itself. Its output is the second
+recording in `examples/security-lab/evidence/00-04.txt`, steps 6b to 6i, and
+every output block below is quoted from it, with `# ...` where lines are cut.
 
 What ran: a fresh one-node kind cluster from
-`examples/security-lab/kind/cluster-restricted-default.yaml`, on a lab host
-with 4 cores and about 7 GiB of memory, not on a GitHub Actions runner. The
-versions were kind v0.33.0, node Kubernetes v1.37.0, kubectl v1.37.2, curl
-8.18.0 and jq 1.8.1. etcd ran with `--unsafe-no-fsync` because the host disk
-is slow, so treat the cluster as disposable. The script exited 0.
+`examples/security-lab/kind/cluster-restricted-default.yaml`, on a GitHub
+Actions runner with 4 vCPU and about 16 GiB of memory, because the lab host
+was busy. The versions were kind v0.33.0 and node Kubernetes v1.37.0. The
+script prints the client versions first.
 
-What did not work the first time. Four earlier runs fixed the script:
+```sh
+kubectl version --client | head -1; curl --version | head -1 | cut -d' ' -f1,2; jq --version
+```
+
+<!-- gate: output -->
+```text
+Client Version: v1.37.2
+curl 8.18.0
+jq-1.8.1
+```
+
+etcd ran with `--unsafe-no-fsync`, so treat the cluster as disposable. The
+script exited 0.
+
+What did not work the first time. Earlier runs fixed the script, and a
+review changed it again:
 
 - The first run grepped `kubectl -v=8` output with the old log format. In
   1.37 the lines read `"Request" verb=... url=...`.
@@ -712,9 +727,14 @@ What did not work the first time. Four earlier runs fixed the script:
 - The first run assumed that `etcdctl compact` alone would produce a
   `410 Gone`. It did not, because the watch cache kept answering. The
   script now waits 80 seconds and writes 120 times, and the section says why.
+- The review asked for the tool versions, a plain `kubectl get --raw`
+  request, a second look 20 seconds after the compaction, and a guard. The
+  script now prints the versions, makes the request, asks again after 20
+  seconds, and refuses to run if its namespace already exists.
 
-The script waits 80 seconds on purpose, in the 410 step. The curl examples
-use `kubectl proxy`, so they need no token. A ServiceAccount token, and the
+The script waits on purpose: 20 seconds after the compaction, and 80 seconds
+in the 410 step. The curl examples use `kubectl proxy`, so they need no
+token. A ServiceAccount token, and the
 429 with `Retry-After` that an overloaded API server returns, are in
 [11.03](../11-advanced-production-patterns/03-api-priority-and-fairness.md).
 The watch cache and `--chunk-size` are in
@@ -750,9 +770,9 @@ configmap/cm-03 labeled
 The script sets `NS=p00-04-watch`. A namespace also holds the
 `kube-root-ca.crt` ConfigMap, so a list returns 13 items.
 
-The footprint comes last. The node container used 818.2 MiB when the run
+The footprint comes last. The node container used 565.1 MiB when the run
 ended, with no Pod of the lab's own. The script also prints the host's
-memory pressure, but other labs shared the host, so only the first line is
+memory pressure. It reads zero on a runner, so only the first line is
 quoted.
 
 ```sh
@@ -763,7 +783,7 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-node container: 818.2MiB / 7.134GiB memory, 13.47% cpu
+node container: 565.1MiB / 15.61GiB memory, 6.27% cpu
 # ...
 ```
 
@@ -787,6 +807,23 @@ The request asks for `limit=500`, which is the `--chunk-size` default for
 kubectl. Its `Accept` header asks for a `Table`, so the server builds the
 columns itself.
 
+`kubectl get --raw` sends one request and prints the body. It uses
+kubectl's own credentials, so it needs no proxy and no token. This one asks
+for a page of five ConfigMaps.
+
+```sh
+kubectl get --raw "/api/v1/namespaces/$NS/configmaps?limit=5" | jq -c '{rv: .metadata.resourceVersion, items: (.items|length), remaining: .metadata.remainingItemCount, has_continue: (.metadata.continue != null)}'
+```
+
+<!-- gate: output -->
+```text
+{"rv":"633","items":5,"remaining":8,"has_continue":true}
+```
+
+The server returned 5 of the 13 items, the version the list was read at, an
+estimate of 8 left, and a `continue` token. The section on pages reads the
+same query with curl.
+
 Next, a proxy, so the rest of the section can use curl. `--port=0` picks a
 free port, and the script reads it from the log. The proxy listens on
 `127.0.0.1` only and uses kubectl's own credentials.
@@ -803,7 +840,7 @@ curl -sS "$P/apis" | jq -r '.groups | length | "API groups served: \(.)"'
 
 <!-- gate: output -->
 ```text
-Starting to serve on 127.0.0.1:46875
+Starting to serve on 127.0.0.1:46161
 {"kind":"APIVersions","versions":["v1"]}
 API groups served: 21
 ```
@@ -846,21 +883,23 @@ counts
 
 <!-- gate: output -->
 ```text
-ConfigMap lists served by: watchcache=1
--- resourceVersion unset
-{"rv":"568","items":13}
 ConfigMap lists served by: watchcache=2
--- resourceVersion=0
-{"rv":"568","items":13}
+-- resourceVersion unset
+{"rv":"640","items":13}
 ConfigMap lists served by: watchcache=3
--- limit=5, resourceVersion unset
-{"rv":"568","items":5}
+-- resourceVersion=0
+{"rv":"640","items":13}
 ConfigMap lists served by: watchcache=4
+-- limit=5, resourceVersion unset
+{"rv":"641","items":5}
+ConfigMap lists served by: watchcache=5
 ```
 
-Each count line prints the total so far. The first count, 1, is the list
-kubectl made in the previous step. Each curl list adds one, and all of them
-went to the watch cache. None went to etcd.
+Each count line prints the total so far. The first count, 2, covers the two
+lists made so far: the one kubectl made and the `--raw` page above. Each
+curl list adds one, and all of them went to the watch cache. None went to
+etcd. The last version is 641, not 640, because another write landed in
+between.
 
 Next the lab patches one ConfigMap and asks for the old version again. The
 last request is a deliberate mistake, a match with no version.
@@ -879,22 +918,23 @@ export R0 R1
 <!-- gate: output -->
 ```text
 configmap/cm-04 patched
-before the patch the list was at 569, after it at 570
+before the patch the list was at 641, after it at 642
 -- NotOlderThan the old version
-{"rv":"570","items":13}
+{"rv":"642","items":13}
 -- Exact at the old version
-{"rv":"569","n04":"04"}
+{"rv":"641","n04":"04"}
 -- Exact without a resourceVersion
 {"code":422,"reason":"Invalid","message":"ListOptions.meta.k8s.io \"\" is invalid: resourceVersionMatch: Forbidden: resourceVersionMatch is forbidden unless resourceVersion is provided"}
 ```
 
-`NotOlderThan` at 569 returned the list at 570, which is the current state.
-`Exact` at 569 returned the old value of `cm-04`, even though the cluster
+`NotOlderThan` at 641 returned the list at 642, which is the current state.
+`Exact` at 641 returned the old value of `cm-04`, even though the cluster
 had moved on. The 422 is the server's answer to a match with no version.
 
-Since 1.35, versions of one resource type are comparable integers, for
-built-in and custom resources. Pass them back unmodified. An extension API
-server may use values that only compare for equality. The
+Since 1.35, orderable resource versions are a conformance requirement for
+built-in and custom resources, so versions of one resource type compare as
+integers. Pass them back unmodified. An extension API server may use values
+that only compare for equality. The
 `apiserver_storage_list_total` metric behind the counts is alpha, and
 [11.09](../11-advanced-production-patterns/09-performance-and-scalability.md)
 already reads it.
@@ -921,9 +961,9 @@ jq -c '{type, name: .object.metadata.name, rv: .object.metadata.resourceVersion}
 HTTP/1.1 200 OK
 Content-Type: application/json
 Transfer-Encoding: chunked
-{"type":"ADDED","name":"cm-13","rv":"572"}
-{"type":"MODIFIED","name":"cm-13","rv":"573"}
-{"type":"DELETED","name":"cm-13","rv":"574"}
+{"type":"ADDED","name":"cm-13","rv":"643"}
+{"type":"MODIFIED","name":"cm-13","rv":"644"}
+{"type":"DELETED","name":"cm-13","rv":"645"}
 ```
 
 The answer is `HTTP/1.1 200 OK` with `Transfer-Encoding: chunked`. Each
@@ -945,7 +985,7 @@ done
      13 ADDED
 -- watch&resourceVersion=0
      13 ADDED
--- watch&resourceVersion=570
+-- watch&resourceVersion=642
       1 ADDED       1 DELETED       1 MODIFIED
 ```
 
@@ -954,8 +994,8 @@ lab ConfigMaps and `kube-root-ca.crt` as ADDED. A version of `0` also
 sends 13 ADDED. The API docs call that "Get State and Start at Any", and
 the state it starts from may be stale. An exact version sends only the
 changes after it: here, the three writes that the watch above made.
-client-go's Reflector does a list and then a watch from the version the
-list returned (cited, not run).
+A current informer does not start with a list. The next section shows its
+first request.
 
 ### Bookmarks and streaming lists
 
@@ -980,16 +1020,17 @@ jq -c '{type, rv: .object.metadata.resourceVersion, name: .object.metadata.name,
 
 <!-- gate: output -->
 ```text
-the watch started at 589 and matches only watched=yes; eight other ConfigMaps changed; the list is now at 602
-{"type":"BOOKMARK","rv":"624","name":null,"keys":["apiVersion","kind","metadata"]}
+the watch started at 661 and matches only watched=yes; eight other ConfigMaps changed; the list is now at 670
+{"type":"BOOKMARK","rv":"697","name":null,"keys":["apiVersion","kind","metadata"]}
+{"type":"BOOKMARK","rv":"697","name":null,"keys":["apiVersion","kind","metadata"]}
 ```
 
 The watch matched only the three labelled ConfigMaps, so none of the eight
-writes matched it. It still got a BOOKMARK, at 624, after 25 seconds. The
-list had reached 602 when it was read, and the version kept moving because
-the cluster wrote leases and events in the meantime. The bookmark is the
-client's new resume point. A later watch from 624 is more likely to stay
-inside the history window than one from 589.
+writes matched it. It still got two BOOKMARK events, both at 697. The list
+had reached 670 when it was read, and the version kept moving because the
+cluster wrote leases and events in the meantime. The bookmark is the
+client's new resume point. A later watch from 697 is more likely to stay
+inside the history window than one from 661.
 
 `sendInitialEvents=true` turns the start of a watch into a list. The server
 sends the current objects as ADDED events, then a BOOKMARK marked as the
@@ -1005,14 +1046,34 @@ jq -c 'select(.type == "BOOKMARK") | {type, rv: .object.metadata.resourceVersion
 ```text
      13 ADDED
       1 BOOKMARK
-{"type":"BOOKMARK","rv":"634","annotations":{"k8s.io/initial-events-end":"true"}}
+{"type":"BOOKMARK","rv":"701","annotations":{"k8s.io/initial-events-end":"true"}}
 ```
 
-Only that first bookmark carries the `k8s.io/initial-events-end`
-annotation. The streaming list path sits behind the `WatchList` feature
-gate. It has been beta and on by default since 1.34, and it is still beta
-in 1.37. `ShardedListAndWatch` (alpha since 1.36, off by default) adds a
-hash-based `shardSelector` to list options. It is named here and not run.
+The annotation `k8s.io/initial-events-end` marks the end of the initial
+state. The comment on `SendInitialEvents` in the `apimachinery` types says
+so. The transcript holds one bookmark, so it does not show whether a later
+one lacks the annotation. The streaming list path sits behind the
+`WatchList` feature gate on the API server. It was beta and on by default
+in 1.32, off in 1.33, and on again from 1.34, and it is still beta in 1.37.
+`ShardedListAndWatch` (alpha since 1.36, off by default) adds a hash-based
+`shardSelector` to list options. It is named here and not run.
+
+An informer sends this request first. client-go has its own gate,
+`WatchListClient`, which is beta and on by default since client-go 1.35
+(`features/known_features.go`, v0.37.0). With it on,
+`Reflector.ListAndWatchWithContext` in `tools/cache/reflector.go` calls
+`watchList` before anything else. That sends a watch with
+`sendInitialEvents=true`, `resourceVersionMatch=NotOlderThan` and
+`allowWatchBookmarks=true`, reads the ADDED events until the bookmark with
+`k8s.io/initial-events-end`, and keeps the same stream for later events. It
+calls a plain `list` only when that fails, for example against a server
+without WatchList. The plain list starts at `resourceVersion=0`, which the
+watch cache can serve. Later relists use the last synced version, and after
+a 410 on a paginated list the next one uses `""`, a consistent read
+(`relistResourceVersion`). The streaming path also starts again at `""`
+after a 410. So the first request of a controller on 1.37 is usually a
+watch. It may show no list at all. This is read from the source and not run,
+because the lab starts no Go program.
 
 ### Pages and continue tokens
 
@@ -1020,6 +1081,12 @@ A `limit` returns one page and a `continue` token for the next. The
 `resourceVersion` stays the same on every page, so the pages form one
 snapshot. `remainingItemCount` is an estimate, and the API docs say not to
 rely on it. A token expires after a short time, by default 5 minutes.
+That 5 minutes is the API server's etcd compaction interval. On a real
+cluster etcd keeps at least about that much history, so a token or an
+`Exact` list is safe until a compaction passes it, and it can die sooner
+if someone compacts by hand, as the lab does below. The watch cache has its
+own window, which the 410 section describes: it is counted in events, not
+in minutes.
 
 ```sh
 curl -sSG "$BASE" --data-urlencode limit=5 > "$work/p1.json"
@@ -1033,11 +1100,11 @@ curl -sSG "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN" | 
 
 <!-- gate: output -->
 ```text
-{"rv":"638","items":5,"remaining":8,"has_continue":true}
-the token decodes to: {"v":"meta.k8s.io/v1","rv":638,"start":"/cm-05\u0000"}
+{"rv":"708","items":5,"remaining":8,"has_continue":true}
+the token decodes to: {"v":"meta.k8s.io/v1","rv":708,"start":"/cm-05\u0000"}
 configmap/cm-02 patched
 -- page 2, after a write
-{"rv":"638","items":5,"remaining":3,"has_continue":true}
+{"rv":"708","items":5,"remaining":3,"has_continue":true}
 ```
 
 On this release the token decodes to a version and a start key. Do not
@@ -1063,9 +1130,10 @@ then two `continue` requests.
 Next the lab compacts etcd by hand at its current revision, through
 `kubectl exec` into the etcd Pod, with the same flags as the Secret step. A
 compaction makes the older revisions unreadable in etcd. The API server
-asks for compaction on its own, by default every 5 minutes
-(`--etcd-compaction-interval`), so this does the same thing sooner. It is
-irreversible, so run it only on a cluster you own.
+compacts etcd on its own, by default every 5 minutes
+(`--etcd-compaction-interval`), to the revision it saw one round earlier.
+This compacts at the current revision, so it discards more and does it
+sooner. It is irreversible, so run it only on a cluster you own.
 
 ```sh
 ETCD=$(kubectl -n kube-system get pod -l component=etcd -o name)
@@ -1081,8 +1149,8 @@ export ETCD ETCD_FLAGS TOKEN REV
 
 <!-- gate: output -->
 ```text
-etcd is at revision 641
-compacted revision 641
+etcd is at revision 710
+compacted revision 710
 ```
 
 Then the same requests as before, now that etcd has been compacted.
@@ -1106,23 +1174,53 @@ HTTP 200
 {"kind":"ConfigMapList","items":5,"code":null,"reason":null}
 -- right after the compaction: Exact at the first list's version
 HTTP 200
-{"kind":"ConfigMapList","rv":"569","items":13}
+{"kind":"ConfigMapList","rv":"641","items":13}
 -- right after the compaction: a watch from that version, and from version 1
       1 ADDED       1 DELETED      12 MODIFIED
      14 ADDED       1 DELETED      15 MODIFIED
-ConfigMap lists served by: watchcache=18
+ConfigMap lists served by: watchcache=19
 ```
 
 Nothing visible changed. The old token, the `Exact` list and both watches
 got `200`, and the counter still reads `watchcache`. The API docs say the
 API server keeps snapshots of recent state, and serves `Exact` and
 continued lists from them when it can. It keeps a snapshot until it detects
-an etcd compaction, or until the cache holds events older than 75 seconds
-(`ListFromCacheSnapshot`, beta and on by default since 1.34). Here the
-snapshots were still there, so the two lists never reached etcd. The
-watches were answered from the cache's own history. A watch from version 1
-works too, because this cluster is young and the history has not wrapped
-yet.
+an etcd compaction, or until the history buffer has moved past it
+(`ListFromCacheSnapshot`, beta and on by default since 1.34). The cache
+looks for compactions every 15 seconds (`cacher/compactor.go`), so a
+compaction is not seen at once. Here the snapshots were still there, so the
+two lists never reached etcd. The watches were answered from the cache's
+own history. The watch from version 1 was served as well, with the events
+the cache still held. The lab did not find out why the cache accepts
+version 1, so the section states the observation and no cause.
+
+The lab asks again after 20 seconds, which is longer than one poll.
+
+```sh
+echo "-- 20 seconds after the compaction (the cache polls for compactions every 15 seconds)"
+sleep 20
+echo "-- the old continue token"
+curl -sSG -o "$work/gone.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN"
+echo "-- Exact at the first list's version"
+curl -sSG -o "$work/e.json" -w 'HTTP %{http_code}\n' "$BASE" --data-urlencode "resourceVersion=$R0" --data-urlencode resourceVersionMatch=Exact
+counts
+```
+
+<!-- gate: output -->
+```text
+-- 20 seconds after the compaction (the cache polls for compactions every 15 seconds)
+-- the old continue token
+HTTP 200
+-- Exact at the first list's version
+HTTP 200
+ConfigMap lists served by: watchcache=21
+```
+
+Still `200`, from the cache. The poll reads the API server's own compaction
+record, a key that only the API server's compaction loop writes
+(`etcd3/compact.go`, v1.37.0). An `etcdctl compact` run by hand does not
+write it, so the cache does not learn of this compaction. On a real
+cluster, the API server's own compaction is the one the cache sees.
 
 ### 410 Gone and the relist
 
@@ -1141,7 +1239,7 @@ counts
 <!-- gate: output -->
 ```text
 -- wait until the events recorded so far are older than 75 seconds, then write 120 times
-ConfigMap lists served by: watchcache=18
+ConfigMap lists served by: watchcache=21
 ```
 
 Now the same requests fail. They fail on purpose: each one asks for a
@@ -1176,16 +1274,16 @@ response to retrieve the remainder of the results. Continuing with the provided 
 results in an inconsistent list - objects that were created, modified, or deleted between
 the time the first chunk was returned and now may show up in the list.
 -- the token inside that 410 answer
-{"rv":"882","items":5,"remaining":3}
+{"rv":"977","items":5,"remaining":3}
 -- list at the version from before the compaction, Exact
 HTTP 410
 {"code":410,"reason":"Expired","message":"The resourceVersion for the provided list is too old."}
 -- watch from that version
 HTTP 200
-{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 569 (759)"}
+{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 641 (856)"}
 -- watch from version 1
 HTTP 200
-{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 1 (759)"}
+{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 1 (856)"}
 ```
 
 The continue token and the `Exact` list answer HTTP 410. The watch is
@@ -1193,23 +1291,43 @@ different: its status is 200, and the stream holds one ERROR event with
 code 410. A client has to read the stream, not only the status line.
 
 The continue token inside the first 410 is a new token. It continued the
-list at version 882, with 3 items left, and the message warns that the
+list at version 977, with 3 items left, and the message warns that the
 result may be inconsistent. The `Exact` list and the watch both point at
-version 569, which is no longer in the history. The message's second
-number, 759, is the lowest version a watch can still start from.
+version 641, which is no longer in the history. The message's second
+number, 856, is the lowest version a watch can still start from.
 
 The cache keeps one history per resource (`watch_cache_history.go`,
 v1.37.0). It starts at 100 events. While the buffer is full and its oldest
 event is younger than 75 seconds, it doubles, up to 100 * 1024 events. When
-a quarter of it is older than 75 seconds, it halves, down to 100.
-Otherwise the oldest event is overwritten. A burst of writes grows the
-history, and quiet time shrinks it. A watch from a version older than the
-oldest event the buffer can still deliver gets the 410. A compaction alone
-did not do this: in the lab the watch cache answered every request until
-its own history moved past the version.
+even the newest quarter of the events is older than 75 seconds, it halves,
+down to 100. Otherwise the oldest event is overwritten. A burst of writes
+grows the history, and quiet time shrinks it.
 
-An informer that gets a 410 relists: it lists, takes the list's version,
-and watches from it. The lab does the same by hand.
+This is not the 5 minutes of the API docs. Those 5 minutes are etcd's side,
+the API server's compaction interval. The watch cache's window is a count
+of events, with 75 seconds as the test for growing it, so a high write rate
+shortens how far back a watch can resume. The gauge
+`apiserver_watch_cache_capacity` shows the size. The lab did not read it,
+so that name is from the source (`cacher/metrics/metrics.go`) and not run.
+
+The three 410s have two causes. A watch gets its 410 from the history
+alone: the version is older than the oldest event the buffer can still
+deliver, and a compaction alone did not do this in the lab. A continue
+token or an `Exact` list is served from a snapshot while the cache has one.
+The cache drops a snapshot when the history buffer has moved past it, or
+when it learns of an API server compaction. With no snapshot, the request
+goes to etcd, and etcd answers 410 only if it has compacted past that
+version. By the source, the 120 writes wrapped the history and the cache
+dropped its snapshots, so the two lists went to etcd, and the compaction
+made by hand made etcd refuse them. That is why the counter below shows two
+etcd lists. Without the manual compaction, the source says etcd would have
+served them. The lab does not run the wrap on
+its own, so it does not show that. It also cannot say which of the two
+causes a real cluster meets first, because it compacts before it waits.
+
+An informer that gets a 410 relists. On the streaming path it sends a new
+`sendInitialEvents` watch, at `""`. On the fallback path it lists, takes the
+list's version, and watches from it. The lab does the second by hand.
 
 ```sh
 echo "-- relist, as an informer does after a 410"
@@ -1227,13 +1345,13 @@ counts
 <!-- gate: output -->
 ```text
 -- relist, as an informer does after a 410
-list: resourceVersion 883
-{"type":"MODIFIED","name":"cm-01","rv":"886"}
-ConfigMap lists served by: etcd=2 watchcache=20
+list: resourceVersion 977
+{"type":"MODIFIED","name":"cm-01","rv":"979"}
+ConfigMap lists served by: etcd=2 watchcache=23
 ```
 
 The counter now reads `etcd=2`. Two lists went to etcd, which had been
-compacted at revision 641. The counter does not say which two requests
+compacted at revision 710. The counter does not say which two requests
 they were.
 
 ### Cited, not run
@@ -1246,27 +1364,35 @@ none was run:
   which owns them. Source: the API concepts section *Watch cache
   initialization*.
 - The API server's own compaction, every 5 minutes by default
-  (`--etcd-compaction-interval`, default `5m0s`). The lab compacts by hand
-  to keep the run short. Source: the kube-apiserver reference.
+  (`--etcd-compaction-interval`, default `5m0s`), and the cache's
+  15-second poll that follows it. The lab compacts by hand to keep the run
+  short. Sources: the kube-apiserver reference, and `cacher/compactor.go`
+  and `etcd3/compact.go` at v1.37.0.
 - The 429 a watch cache returns while it initialises, the `/readyz` check
   that waits for every cache, and `ShardedListAndWatch` (alpha since 1.36,
   off by default). There is nothing to trigger on a healthy node in a few
   minutes. Sources: the API concepts sections *Watch cache initialization*
   and *Sharded list and watch*.
-- A client-go Reflector or informer program. The host has no Go toolchain,
-  so the relist above is done by hand with curl. The Reflector lists at
-  `resourceVersion=0` first, then at the last synced version, then at `""`
-  after a 410 on a paginated list, and it asks for bookmarks. A resync
-  replays the informer's own store and sends no request. Sources:
-  `reflector.go`, `shared_informer.go` and `delta_fifo.go` on the client-go
-  master branch.
-- The stages consistent reads from the cache went through before they were
-  stable. The lab shows the 1.37 behaviour only. Sources: the
-  `ConsistentListFromCache`, `ListFromCacheSnapshot` and `WatchList`
-  feature-gate pages.
-- A watch that gets 410 from etcd compaction alone. It did not happen: the
-  watch cache answered every request until its history moved past the
-  version.
+- A client-go Reflector or informer program. The lab runs no Go program, so
+  the relist above is done by hand with curl. With the `WatchListClient`
+  gate (beta, on by default since client-go 1.35) the Reflector sends the
+  streaming list first and falls back to a plain list on error. The plain
+  list starts at `resourceVersion=0`, later relists use the last synced
+  version, and a 410 on a paginated list sends the next one at `""`. It asks
+  for bookmarks either way. A resync replays the informer's own store and
+  sends no request. Sources: `features/known_features.go` and
+  `tools/cache/reflector.go` at client-go v0.37.0, and `shared_informer.go`
+  and `delta_fifo.go` on the client-go master branch.
+- The stages of the cache features, as of 2026-12-12, from the feature-gate
+  pages for 1.37. `ConsistentListFromCache` was alpha in 1.28 to 1.30, beta
+  and on in 1.31 to 1.33, and stable in 1.34. `ListFromCacheSnapshot` was
+  alpha in 1.33 and beta and on from 1.34. `WatchList` was alpha in 1.27 to
+  1.31, beta and on in 1.32, beta but off in 1.33, and beta and on from 1.34
+  to 1.37. It is not stable. The lab shows the 1.37 behaviour only. The
+  pages are listed under Further reading.
+- A watch that gets 410 from an etcd compaction alone. It did not happen
+  here: the watch cache answered every watch until its own history moved
+  past the version. Lists are different, as the 410 section says.
 
 ### Debugging a client that misses events or relists
 
@@ -1276,7 +1402,10 @@ check these in order:
 1. Read the verbs and URLs the client sends. For kubectl, `-v=6` shows
    them. A client's own logs at a matching level show the same for its
    requests.
-2. Check the watch request. It should pass a `resourceVersion` and
+2. Check the first request. A current informer starts with a watch that has
+   `sendInitialEvents=true` (see [Bookmarks and streaming
+   lists](#bookmarks-and-streaming-lists)), so a controller may show that
+   watch and no list at all. A watch should pass a `resourceVersion` and
    `allowWatchBookmarks=true`. A watch with no version starts from the
    current state and sends every object as ADDED.
 3. Search the logs for `410` and `too old resource version`. Either one
@@ -1307,14 +1436,16 @@ For paging and cache load, see
   compare-and-swap on it: stale writes are rejected with a conflict, so
   concurrent controllers can't silently clobber each other. This is the
   mechanism behind safe concurrent reconciliation
-  ([ch.06](06-declarative-api-model.md)). Since 1.35, versions of one
-  built-in or custom resource type are comparable integers, and clients
-  pass them back unmodified.
-- **Watches.** Controllers don't poll: they list, then watch from the
-  version the list returned, and the API server answers both from its
-  watch cache when it can, not straight from etcd. A watch that falls
-  outside that cache's history ends with `410 Gone`, and only a relist
-  recovers the missed changes. A periodic resync only replays the
+  ([ch.06](06-declarative-api-model.md)). Since 1.35, orderable versions
+  are a conformance requirement for built-in and custom resources, and
+  clients pass them back unmodified.
+- **Watches.** Controllers don't poll. Since client-go 1.35 an informer's
+  first sync is a streaming list, a watch that sends the current objects
+  and then a bookmark. It falls back to a list and a watch from the version
+  the list returned. The API server answers these from its watch cache when
+  it can, not straight from etcd. A watch that falls outside that cache's
+  history ends with `410 Gone`, and only a relist recovers the missed
+  changes. A periodic resync only replays the
   informer's local store and sends no request to the server ([List and
   watch on the wire](#list-and-watch-on-the-wire)).
 - **Leader election is itself just objects.** Controller-manager/scheduler HA
@@ -1351,6 +1482,7 @@ kubectl auth can-i <VERB> <RESOURCE> [-n ns]        # exercise the authZ stage
 kubectl api-versions                                # GroupVersions the apiserver serves
 # lists and watches on the wire (see the List and watch section).
 # BASE is the configmaps list URL, P is the kubectl proxy address
+kubectl get --raw "/api/v1/namespaces/$NS/configmaps?limit=5"  # one request, no proxy
 kubectl proxy --port=0                              # random port, no token
 curl -sSG "$BASE" --data-urlencode limit=5          # one page + continue token
 curl -sSN "$BASE?watch=true&allowWatchBookmarks=true&resourceVersion=$RV"
@@ -1438,18 +1570,19 @@ Control-plane checklist:
 
    </details>
 
-7. **A controller logs `too old resource version: 569 (759)`. What happened, what must it do, and why does a periodic resync not help?**
+7. **A controller logs `too old resource version: 641 (856)`. What happened, what must it do, and why does a periodic resync not help?**
    <details><summary>Show answer</summary>
 
-   The controller's watch asked to start at version 569, but the API
+   The controller's watch asked to start at version 641, but the API
    server's watch cache could no longer replay events from there. The
-   lowest version a watch could still start from was 759, so the watch
+   lowest version a watch could still start from was 856, so the watch
    ended with `410 Gone`. The server sends that as an ERROR event on a 200
-   stream, not as an HTTP status. The controller must relist, then watch
-   from the version that list returned. A periodic resync does not help. It
-   replays objects from the informer's own store to its handlers and sends
-   no request to the API server, so the changes the controller missed never
-   arrive (see §List and watch on the wire, 410 Gone and the relist).
+   stream, not as an HTTP status. The controller must relist: a streaming
+   list, or a list and then a watch from the version that list returned. A
+   periodic resync does not help. It replays objects from the informer's own
+   store to its handlers and sends no request to the API server, so the
+   changes the controller missed never arrive (see §List and watch on the
+   wire, 410 Gone and the relist).
 
    </details>
 
@@ -1484,7 +1617,20 @@ Control-plane checklist:
 - **Kubernetes API concepts**, sections *Efficient detection of changes*,
   *Streaming lists* and *Retrieving large results sets in chunks*:
   <https://kubernetes.io/docs/reference/using-api/api-concepts/>.
-- **client-go `tools/cache`**, file `reflector.go`, the list-then-watch loop:
-  <https://github.com/kubernetes/client-go/tree/master/tools/cache>.
+- **client-go `tools/cache` and `features`**, files `reflector.go` and
+  `known_features.go` at v0.37.0, the streaming list, its gate and the list
+  fallback:
+  <https://raw.githubusercontent.com/kubernetes/client-go/v0.37.0/tools/cache/reflector.go>
+  and
+  <https://raw.githubusercontent.com/kubernetes/client-go/v0.37.0/features/known_features.go>.
+- **Feature-gate pages** (website, branch `dev-1.37`), stages of
+  `ConsistentListFromCache`, `ListFromCacheSnapshot` and `WatchList`:
+  <https://raw.githubusercontent.com/kubernetes/website/dev-1.37/content/en/docs/reference/command-line-tools-reference/feature-gates/ConsistentListFromCache.md>,
+  <https://raw.githubusercontent.com/kubernetes/website/dev-1.37/content/en/docs/reference/command-line-tools-reference/feature-gates/ListFromCacheSnapshot.md>
+  and
+  <https://raw.githubusercontent.com/kubernetes/website/dev-1.37/content/en/docs/reference/command-line-tools-reference/feature-gates/WatchList.md>.
+- **API server watch cache source**, v1.37.0, `cacher/compactor.go`,
+  `cacher/watch_cache_history.go` and `etcd3/compact.go`:
+  <https://github.com/kubernetes/kubernetes/tree/v1.37.0/staging/src/k8s.io/apiserver/pkg/storage>.
 - **etcd maintenance guide**, the history compaction section:
   <https://etcd.io/docs/v3.6/op-guide/maintenance/>.
