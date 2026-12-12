@@ -82,11 +82,10 @@ pull request that adds the chapter.
   information](02-cgroups-throttling-and-pressure.md).** The cgroup path from
   a Pod to its files, CFS throttling under a CPU limit with the latency
   measured, and pressure stall information.
-- **19.03 The Pod start path, the container runtime and node debugging**
-  (`03-pod-start-path-and-node-debugging.md`). Every step a Pod takes to
-  start, each failure induced and read from the status, the event and
+- **[19.03 The Pod start path, the container runtime and node
+  debugging](03-pod-start-path-and-node-debugging.md).** Every step a Pod
+  takes to start, each failure induced and read from the status, the event and
   `crictl`, then the tools for a node you can reach.
-  <!-- link-later: 19.03 -->
 - **[19.04 Node maintenance, failure and replacement][ch1904]**
   (`04-node-maintenance-and-failure.md`). The eviction API called directly, a
   stateful Pod stuck on a dead node, an automatic reboot with a lock, and a

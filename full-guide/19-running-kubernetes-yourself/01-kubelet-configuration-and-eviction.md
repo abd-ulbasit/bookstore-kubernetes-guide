@@ -138,9 +138,9 @@ reports what they gave to each Pod. Both are covered below where they bear on
 a threat.
 
 Throttling, cgroups v2 and pressure stall information are the subject of
-chapter [19.02](02-cgroups-throttling-and-pressure.md). The Pod start path and node
-debugging are in 19.03 <!-- link-later: 19.03 -->. Node maintenance and
-failure are in [19.04](04-node-maintenance-and-failure.md).
+chapter [19.02](02-cgroups-throttling-and-pressure.md). The Pod start path and
+node debugging are in [19.03](03-pod-start-path-and-node-debugging.md). Node
+maintenance and failure are in [19.04](04-node-maintenance-and-failure.md).
 
 ## Threats and controls
 
@@ -1026,7 +1026,8 @@ The apply in step 2 creates the namespace `p19-01-lab`, a ServiceAccount named
 Step 3 looks at what the worker's kubelet runs with today. The worker is a
 container, so `docker exec` into it stands in for SSH. On a real node, you would
 reach the host through `kubectl debug node`. Node debugging, including that
-command and its profiles, is the subject of 19.03 <!-- link-later: 19.03 -->;
+command and its profiles, is the subject of
+[19.03](03-pod-start-path-and-node-debugging.md);
 the [08.03 playbook](../08-day-2-operations/03-troubleshooting-playbook.md)
 uses it today.
 The variable `$W` holds the worker's container name.

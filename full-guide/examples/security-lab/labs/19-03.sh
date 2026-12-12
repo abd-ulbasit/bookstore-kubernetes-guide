@@ -282,7 +282,7 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $DBG
+  name: p19-03-debug
   labels:
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/audit: restricted
