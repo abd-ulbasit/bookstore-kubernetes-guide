@@ -333,8 +333,8 @@ are marked not run.
 > AZ** failure domains, and the three-control-plane kind cluster, which was not
 > run and stays narrated. The restore on a kind node's own etcd static
 > Pod does run on kind, because a kind node is built by kubeadm and has
-> `/etc/kubernetes/manifests` and `/etc/kubernetes/pki/etcd`: it is Part 19
-> ch.06 <!-- link-later: 19.06 -->. The captured runs in the evidence file
+> `/etc/kubernetes/manifests` and `/etc/kubernetes/pki/etcd`: it is
+> [Part 19 ch.06][ch1906]. The captured runs in the evidence file
 > cover sections 0 to 6 on the lab host and steps 7a to 9d on the runner.
 
 ### 0. Read the control plane's TLS flags
@@ -1986,7 +1986,7 @@ or something different.
 - Managed etcd on EKS, GKE or AKS. There you cannot run these steps, because
   the provider runs etcd.
 - A restore onto a kind node's own static Pod, the kubeadm path for etcd:
-  Part 19 ch.06 <!-- link-later: 19.06 -->.
+  [Part 19 ch.06][ch1906].
 
 [kubeadm-constants]: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.0/cmd/kubeadm/app/constants/constants.go
 [etcd-config]: https://etcd.io/docs/latest/op-guide/configuration/
@@ -2108,7 +2108,7 @@ Steps 8c and 9b, above, run both procedures on containers: the member replace
 operating picture and the commands in their kubeadm-node form. A kind node is
 built by kubeadm, so it has `/etc/kubernetes/manifests` and
 `/etc/kubernetes/pki/etcd` like any kubeadm node, and the same restore runs on
-its static Pod: Part 19 ch.06 <!-- link-later: 19.06 -->.
+its static Pod: [Part 19 ch.06][ch1906].
 
 [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) covered `snapshot
 save` and the stop-apiserver→restore→repoint sequence for **total loss**. The
@@ -2549,3 +2549,5 @@ Checklist:
 - Kubernetes API concepts, resource versions and what each read semantic
   means:
   <https://kubernetes.io/docs/reference/using-api/api-concepts/>
+
+[ch1906]: ../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md

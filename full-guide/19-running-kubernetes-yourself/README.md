@@ -96,10 +96,10 @@ pull request that adds the chapter.
   answer, then four faults injected, diagnosed and reverted: a broken API
   server manifest, a missing scheduler and controller manager, an expired
   client certificate, and a full etcd.
-- **19.06 etcd and control-plane state: keyspace, backup, restore and
-  rebuild** (`06-etcd-backup-restore-and-rebuild.md`). What etcd holds and how
+- **[19.06 etcd and control-plane state: keyspace, backup, restore and
+  rebuild](06-etcd-backup-restore-and-rebuild.md).** What etcd holds and how
   a Secret is stored, a snapshot restored, an encrypted backup kept outside
-  the cluster, and a timed rebuild. <!-- link-later: 19.06 -->
+  the cluster, and a timed rebuild.
 - **19.07 Upgrades you run: kubeadm, certificates, skew and removed APIs**
   (`07-upgrades-certificates-and-version-skew.md`). The version skew policy as
   an upgrade order, certificate renewal, a one-minor kubeadm upgrade, and
