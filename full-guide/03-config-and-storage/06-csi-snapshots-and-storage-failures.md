@@ -115,8 +115,14 @@ driver's own example deploy is written that way
 is for single-node tests only ([drivers][drivers]). A production install splits
 the work. [Part 03 ch.04](04-persistent-storage.md) draws that shape: a
 controller Deployment with the provisioner, attacher, resizer and snapshotter,
-and a node DaemonSet with the node plugin on every worker. The lab keeps the
-single-Pod shape because it runs on one worker and needs no more.
+and a node DaemonSet with the node plugin on every worker. The split also
+keeps the cluster-scoped RBAC of the controller sidecars (PV create and
+delete, VolumeAttachment patch, snapshot content) out of the Pod that holds
+the privileged container. Read the upstream
+[provisioner `rbac.yaml`][prov-rbac] before you enable its secrets rules,
+which are commented out; a driver that uses secrets must turn them on. The
+lab keeps the single-Pod shape because it runs on one worker and needs no
+more.
 
 ## Threats and controls
 
@@ -126,7 +132,7 @@ uses and where the topic goes deeper.
 
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
-| The node plugin needs privilege and a host path, so its namespace cannot be `restricted` | One namespace labelled `enforce=privileged`, with audit and warn kept at `restricted`. Only the one container that mounts host paths is privileged. The namespace has a registry entry with a reason and an expiry | [Part 05 ch.02](../05-security/02-pod-security.md), [Part 05 ch.09](../05-security/09-running-security-on-a-platform-team.md) |
+| The node plugin needs privilege and a host path, so its namespace cannot be `restricted` | One namespace labelled `enforce=privileged`, with audit and warn kept at `restricted`. Only the one container that mounts under the kubelet's directories with Bidirectional propagation is privileged. The namespace has a registry entry with a reason and an expiry | [Part 05 ch.02](../05-security/02-pod-security.md), [Part 05 ch.09](../05-security/09-running-security-on-a-platform-team.md) |
 | A snapshot or a clone is a copy of the data | Kubernetes RBAC decides who can make one: `create` on `volumesnapshots` and `create` on `persistentvolumeclaims`, since a claim whose `dataSource` names a snapshot or a claim gets a copy of that data. Grant both only to the people and jobs that should hold a copy. A `Retain` deletion policy keeps the storage-side copy after the Kubernetes object is gone, so the class is a data-retention choice. The RBAC part is cited, not run: the lab acts as a cluster admin | [RBAC reference][rbac-ref], [Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/), [Volume cloning][clone], [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) |
 | A claim is deleted while a Pod still uses it | `kubernetes.io/pvc-protection` holds the claim in Terminating until the Pod is gone. The lab deletes a claim under a running Pod to show it (step 13) | [Storage Object in Use Protection](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#storage-object-in-use-protection), [reclaim](04-persistent-storage.md#reclaim) |
 | A restore changes the volume mode of the data it copies, so a user reads it in a way its owner did not intend | The snapshot controller's `--prevent-volume-mode-conversion` flag, which defaults to true. Cited, not run | [external-snapshotter v8.7.1 README][ext-readme] |
@@ -177,8 +183,8 @@ entry for the namespace exists at all.
 
 ### Snapshot, restore and clone: which data you get (ASCII)
 
-The lab runs all three against one claim, `data`, in one namespace. Step 6
-writes `before-snapshot` to the marker file and takes `snap1`. Then the claim
+The lab runs all three against one claim, `data`, in one namespace. Step 5
+writes `before-snapshot` to the marker file, and step 6 takes `snap1`. Then the claim
 is changed: the marker becomes `changed` and a new file, `after-snapshot`, is
 written. The restore and the clone are read back after that. The table is the
 result, with the lab's values in it.
@@ -209,7 +215,7 @@ result, with the lab's values in it.
 
 Read the table this way. A snapshot is a point in time that stays put while
 the claim changes. A restore is a new claim whose first contents are that
-point in time, so it has the marker from step 6 and not the later file. A
+point in time, so it has the marker from step 5 and not the later file. A
 clone is a new claim whose first contents are the live data at the moment it
 was made, so it has the later file too.
 
@@ -239,7 +245,11 @@ copied from the same transcript, line for line.
   cluster, `p03-06-csi`, with one control plane and one worker. Both nodes run
   the node image for Kubernetes v1.37.0, pinned by digest in the kind config.
   The tools are kind v0.33.0 and kubectl v1.37.2. The recorded transcript is
-  [`evidence/03-06.txt`](../examples/security-lab/evidence/03-06.txt).
+  [`evidence/03-06.txt`](../examples/security-lab/evidence/03-06.txt). Run it
+  only on a machine you own. It creates its own cluster, `p03-06-csi`, in its
+  own kubeconfig, and touches no other.
+- **Run it.** From the repository root:
+  `bash full-guide/examples/security-lab/labs/03-06.sh`.
 - **Where it ran.** The lab host was full, so all seven harness runs went to a
   GitHub-hosted runner with 4 vCPU and about 16 GiB of memory. The final one
   is [Actions run 48932167509][run]. It ended with `checks failed: 0` and
@@ -250,8 +260,9 @@ copied from the same transcript, line for line.
   `kubectl get nodes` below. To run the script yourself you need a checkout
   of this repository (it reads the cluster's Pod Security admission file from
   `examples/security-lab/kind/`), `curl`, `sha256sum` or `shasum`, network
-  access to github.com, dl.k8s.io and registry.k8s.io, and a local Docker
-  engine.
+  access to github.com, raw.githubusercontent.com, dl.k8s.io,
+  registry.k8s.io and Docker Hub (docker.io, for the kindest/node and busybox
+  images), and a local Docker engine.
 - **etcd without fsync.** The script sets etcd to `unsafe-no-fsync`, which skips
   the disk flush that makes etcd durable. It keeps a slow disk from stalling a
   disposable cluster. Never use it on a cluster whose data you need.
@@ -275,7 +286,9 @@ copied from the same transcript, line for line.
   The driver's own example deploy for v1.19.0 names older patch releases of
   the sidecars (csi-attacher v4.13.0, csi-provisioner v6.4.0, csi-resizer
   v2.3.0, csi-snapshotter v8.7.0) and still names hostpathplugin v1.18.0. The
-  lab uses the newest patch of each ([example deploy][hp-yaml]). The
+  lab uses the newest patch of each ([example deploy][hp-yaml]), except
+  node-driver-registrar: it stays at v2.18.0, as in the example deploy.
+  v2.18.1 exists and is not in the recording. The
   kubernetes-csi site still lists external-snapshotter v8.2.0 as the latest
   release, so the lab follows the [repository's releases][releases].
 - **Checksums.** The script checks kind and kubectl against the SHA-256 file
@@ -1815,10 +1828,10 @@ request is refused for being above that limit, not for any problem with the
 claim.
 
 Recovery is to ask for less, as long as the request stays above the current
-capacity. Lowering a failed request is supported since Kubernetes 1.34
-(`RecoverVolumeExpansionFailure`, stable; see the [feature gates
-page][feature-gates]). On an older cluster the API server rejects a request
-below the one already made, and the manual `Retain` path below applies. A
+capacity. Lowering a failed request works by default since Kubernetes 1.32
+(`RecoverVolumeExpansionFailure`, beta then, stable since 1.34; see the
+[feature gates page][feature-gates]). On a cluster older than 1.32, or with
+the gate off, the API server rejects a request below the one already made, and the manual `Retain` path below applies. A
 claim cannot shrink, so the size has to land between the capacity (2Gi) and
 the limit. The lab asks for 3Gi:
 
@@ -2664,7 +2677,8 @@ pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   p03-06-csi-worker   true
 
 Getting the Pod off a lost node takes the out-of-service taint and a forced
 detach. That is the non-graceful node shutdown path, stable since 1.28, in
-[Node shutdown][node-shutdown]. This chapter does not run it. [Chapter 19.04][c19-04] runs it.
+[Node shutdown][node-shutdown]. This chapter does not run it.
+[Chapter 19.04][c19-04] runs it.
 
 ### 18. The node returns, and then it does not
 
@@ -2936,7 +2950,8 @@ nothing here was checked on a cluster in this chapter.
 
 - **VolumeGroupSnapshot.** One snapshot across several claims, selected by
   label. The lab installs only the three snapshot CRDs and turns the group
-  gate off. The API is GA in Kubernetes 1.36 under
+  gate off on the controller; the csi-snapshotter sidecar keeps the default
+  and logs the warning. The API is GA in Kubernetes 1.36 under
   `groupsnapshot.storage.k8s.io/v1` ([1.36 post][vgs]), and the controller and
   sidecar run without it when its CRDs are absent ([README][ext-readme]).
 - **A claim whose class exists but names a provisioner no driver serves.**
@@ -3577,4 +3592,5 @@ check the names against your release.
 [rbac-ref]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
 [feature-gates]: https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/
 [pvc-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/volume/persistentvolume/pv_controller.go
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48925641686
+[prov-rbac]: https://github.com/kubernetes-csi/external-provisioner/blob/v6.4.1/deploy/kubernetes/rbac.yaml
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48932167509

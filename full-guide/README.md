@@ -269,6 +269,7 @@ Markdown source is authoritative.
 - [03: Volumes](03-config-and-storage/03-volumes.md)
 - [04: Persistent storage](03-config-and-storage/04-persistent-storage.md)
 - [05: Stateful data patterns](03-config-and-storage/05-stateful-data-patterns.md)
+- [06: CSI in practice: snapshots, clones, expansion and storage failures](03-config-and-storage/06-csi-snapshots-and-storage-failures.md)
 
 ### Part 04: Scheduling
 - [01: The scheduler and nodes](04-scheduling/01-scheduler-and-nodes.md)
