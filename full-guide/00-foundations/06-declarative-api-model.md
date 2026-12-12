@@ -166,7 +166,9 @@ There are three ways to change objects; the difference matters for production:
   recorded **manager** (`metadata.managedFields`). The API server merges based
   on field ownership and reports a **conflict** if two managers fight over the
   same field. This is what makes "Git is the source of truth, but a controller
-  also edits this object" safe, and it's foundational to GitOps tooling.
+  also edits this object" safe once the controller owns the field it edits (see
+  [who owns spec.replicas](#who-owns-specreplicas)), and it's foundational to
+  GitOps tooling.
 
 Classic client-side `apply` does a **3-way merge** between (1) your new
 manifest, (2) the live object, and (3) the *last-applied configuration* it
@@ -217,14 +219,17 @@ copied from the recording.
   "step 8".
 - **Where it ran:** on a GitHub Actions runner with 4 vCPU and about 16 GiB of
   memory ([the recorded run][run]), not on a small machine. The kind node used
-  about 592 MiB of memory at step 8. The recording says nothing about the
+  about 588 MiB of memory at step 8. The recording says nothing about the
   footprint of a smaller host, or about the etcd and image-cache settings that
   a small lab host would use (see "Cited, not run").
-- **What did not work the first time:** the script ran twice before this
-  recording and failed to show what it set out to show. A YAML list held an
+- **What did not work the first time:** the script ran three times before this
+  recording. The first two runs failed to show what it set out to show. A YAML list held an
   unquoted `y`, a dry run used a value equal to the live one so it found no
   conflict, and the HPA step did not show who owned `spec.replicas`. The
-  recording is the third run, and it exited 0.
+  third run exited 0. A review then removed an unused helper from the script,
+  renumbered a comment and made the file executable, none of which changes a
+  command, and the script ran a fourth time. The recording is that fourth run,
+  and it exited 0.
 - **Size:** the script is 426 lines. Most of the length is the manifests it
   writes.
 - **Files:** save them in an empty scratch directory. The script edits
@@ -362,7 +367,7 @@ kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq '.metada
   "fieldsType": "FieldsV1",
   "manager": "kubectl-client-side-apply",
   "operation": "Update",
-  "time": "2026-12-12T06:37:36Z"
+  "time": "2026-12-12T07:17:37Z"
 }
 ```
 
@@ -460,6 +465,15 @@ The docs warn about one case. A field that you later change with
 apply of that field does conflict. The
 [upgrade notes][upgrade] describe it, and step 6 below runs a conflict of
 that kind.
+
+There is a practical reason teams move for, beyond ownership. Client-side
+apply stores the whole object in the `last-applied-configuration` annotation,
+and the API server rejects an object whose annotations total more than 262144
+bytes (`TotalAnnotationSizeLimitB` in [`objectmeta.go`][objectmeta-go]). A
+large CRD can hit that limit on `kubectl apply`. Server-Side Apply does not use
+the annotation, so it avoids the limit; the [Argo CD sync options][argo-size]
+say the same. The lab does not run it, and the chapter lists it under "Cited,
+not run".
 
 ### Two managers, one field
 
@@ -1005,12 +1019,29 @@ kube-controller-manager Update (status) | status.replicas
 ```
 
 The HPA wrote 2, and `owns` has no row for `spec.replicas`. On v1.37.0 the
-write went through with no manager recorded. This is observed, not
-documented: a `kubectl scale` on a field that nobody owned did the same in
-scratch runs outside the recording. The cause is not known. The code that maps
-a scale write onto the parent's `managedFields` is
-[`scalehandler.go` at v1.37.0][scale-go], which was read and did not explain
-it. Treat what follows as what v1.37.0 did here.
+write went through with no manager recorded. The recording shows it, and so
+did a scratch run in which the HPA wrote 2 and then 3 and `kubectl scale`
+wrote, each time on an unowned field. The upstream docs do not describe this case, but the
+source explains it, read at v1.37.0 and not tested:
+
+- The Deployment's scale update builds the old Scale object with
+  `oldScale.ManagedFields = scaleManagedFields`, the result of
+  `ToSubresource()` ([`storage.go` lines 427-442][storage-go]). That list
+  keeps only the parent's entries that own `spec.replicas` ([`scalehandler.go`][scale-go]).
+  With no owner, the list is empty.
+- The field manager chain built for every resource includes a manager that
+  skips non-applied objects. Its `Update` returns without recording anything
+  when the managed list is empty and the live object already has a UID
+  ([`skipnonapplied.go` lines 53-70][skip-go]). The Scale object carries the
+  Deployment's UID, so a scale write with an empty list is not recorded.
+- The docs carry a related warning: Server-Side Apply [does not correctly
+  track ownership on sub-resources that don't receive the resource object
+  type][clearing], and the changed fields may not be tracked.
+
+The practical rule: until some manager owns `spec.replicas`, a scale write (an
+HPA, `kubectl scale` or a GitOps tool) is not recorded, so a later apply of
+the file wins silently. Once a manager owns the field, the write is recorded
+and conflicts appear, as the next steps show.
 
 Put `replicas: 1` back in `web.yaml`, below `spec:`, and apply it. Nobody owns
 the field, so there is no conflict. The recording does not show the value
@@ -1207,18 +1238,29 @@ chapter relies on.
 - **A CRD with no list-type markers.** The docs say every list is merged as
   atomic. The lab's CRD declares `atomic`, `set` and `map` explicitly. See
   [Custom resources and Server-Side Apply][crd-ssa].
-- **Why a scale write on an unowned `spec.replicas` records no manager.** It
-  was observed in step 6 and in two scratch runs, on v1.37.0 only. No
-  upstream text explains it, and the chapter claims no cause.
-- **A small host.** The three runs went to a runner. The etcd no-fsync setting
+- **Why a scale write on an unowned `spec.replicas` records no manager.** The
+  behaviour was observed in step 6 and in one scratch run (the HPA at 2 and
+  at 3, then `kubectl scale`), on v1.37.0 only. The cause given in step 6 is
+  read from the v1.37.0 source ([`storage.go`][storage-go], [`skipnonapplied.go`][skip-go]) and is not
+  tested: no test or debug run was added to confirm that code path.
+- **Client-side apply on a very large object.** The 262144-byte annotation
+  limit is read from [`objectmeta.go`][objectmeta-go], and the claim that
+  Server-Side Apply avoids it from the [Argo CD sync options][argo-size]. No
+  object of that size was applied in the lab.
+- **A small host.** The four runs went to a runner. The etcd no-fsync setting
   and the registry caches that a small lab host uses, and the footprint of
   such a host, are not in the recording.
 
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942444088
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48946048392
 [apply-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kubectl/pkg/cmd/apply/apply.go
 [upgrade]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#upgrading-from-client-side-apply-to-server-side-apply
 [hpa-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/podautoscaler/horizontal.go
 [scale-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apimachinery/pkg/util/managedfields/scalehandler.go
+[storage-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/registry/apps/deployment/storage/storage.go#L427-L442
+[skip-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/skipnonapplied.go#L53-L70
+[clearing]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#clearing-managedfields
+[objectmeta-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apimachinery/pkg/api/validation/objectmeta.go
+[argo-size]: https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#server-side-apply
 [transfer]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#transferring-ownership
 [dry-run]: https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run
 [controller]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#using-server-side-apply-in-a-controller
