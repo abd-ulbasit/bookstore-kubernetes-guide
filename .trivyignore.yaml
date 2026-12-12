@@ -224,3 +224,10 @@ misconfigurations:
       - full-guide/03-config-and-storage/06-csi-snapshots-and-storage-failures.md
     statement: "The hostpath container does not set readOnlyRootFilesystem: true. It is the privileged container, and the chapter does not claim a read-only root filesystem for it. The five sidecars set it to true (chapter 03.06, step 3). Accepted for the one StatefulSet in the registered namespace p03-06-csi, which keeps audit and warn at restricted."
     expired_at: 2027-11-30
+  # The node-exporter DaemonSet in chapter 06.08 (step 5, part 2 of stack.yaml).
+  # One Pod with hostNetwork, in the registered namespace p06-08-nodes.
+  - id: KSV-0009
+    paths:
+      - full-guide/06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md
+    statement: "The node-exporter DaemonSet sets hostNetwork: true so that its conntrack collector reads the node's own table and its network collectors report the node's interfaces, as the node_exporter README describes for running it in a container (--net=host). The Pod Security baseline forbids hostNetwork, so the Pod runs in the registered namespace p06-08-nodes, which holds nothing else and keeps audit and warn at restricted. It mounts no hostPath volume, shares no host PID namespace, runs as UID 65534, drops every capability and has a read-only root filesystem (chapter 06.08, step 5)."
+    expired_at: 2027-11-30

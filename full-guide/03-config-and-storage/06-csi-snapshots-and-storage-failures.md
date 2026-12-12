@@ -2479,8 +2479,8 @@ volume runs out within four days, for one hour. The rule text is in the
 [storage alerts file][mixin-storage] at a fixed commit. The name carries the
 `Kube` prefix: it is `KubePersistentVolumeFillingUp`, not
 `PersistentVolumeFillingUp`. The rule set and how it reaches a cluster are in
-chapter 06.08 <!-- link-later: 06.08 -->, and this chapter does not repeat
-them.
+[Part 06 ch.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md),
+and this chapter does not repeat them.
 
 ### 17. The node is lost
 
