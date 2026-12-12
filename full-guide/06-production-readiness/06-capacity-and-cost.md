@@ -248,8 +248,9 @@ and the load Job were checked with server-side dry runs only, so neither ran.
 >
 > Two things failed first. k6 gave no result for
 > two runs that used decimal arrival rates; the log was not kept, so the cause
-> is not confirmed. Prometheus 3 did not scrape the volume exporter until it
-> sent a Content-Type header. The footprint is lower than the estimate made
+> is not confirmed. The executor page lists `rate` as an integer, which fits;
+> use a larger rate with a shorter `timeUnit` for fractional rates. Prometheus
+> 3 did not scrape the volume exporter until it sent a Content-Type header. The footprint is lower than the estimate made
 > before the run, about 1.3 GiB. The node container used 691.2 MiB 100 s into
 > the sweep, and 1011 MiB at the end with every workload still running. Pod
 > requests were 128Mi for k6, 128Mi for Prometheus, 64Mi for the service and
@@ -2704,8 +2705,13 @@ its next iteration only when its last one finishes. The k6 page on the two
 models says that the "execution time of each iteration dictates the number of
 iterations executed". An open model starts iterations at a fixed rate, and
 the page says that "VUs arrive independently of iteration completion". In k6,
-the closed model is the `constant-vus` executor and the open model is the
-[`constant-arrival-rate`][k6-car] executor. The [open and closed
+`constant-vus` is the page's example of a closed-model executor. The page
+says the open model is implemented by two arrival-rate executors,
+[`constant-arrival-rate`][k6-car] and `ramping-arrival-rate`. The
+[executors page][k6-executors] defines `shared-iterations`,
+`per-vu-iterations`, `constant-vus` and `ramping-vus` in terms of a number of
+VUs, which is the closed shape, and the lab's stall request uses
+`per-vu-iterations`. The [open and closed
 models][k6-models] page names the closed model's problem coordinated omission.
 
 Step 19q prints `load.js`. Its closed scenario and its open helper are these
@@ -2740,7 +2746,7 @@ dropped iterations. `done_per_s` is the request count divided by the scenario
 length. Requests still queued when the scenario ends finish afterwards, so in
 overload it can exceed the capacity (54.9 against 47.5 in step 19s). Read it
 as a count, not a service rate. The same effect makes the capacity from the
-closed run a little high, good to about 2 to 3 percent: the 20 requests still
+closed run a little high, good to about 2 percent: the 20 requests still
 queued at the end need about 0.4 s more, so 951 requests took about 20.4 s,
 which is 46.6 per second. The script also defines `k6run RUN MODE RATES GATE`, a
 shell function. It fills in `k6-job.yaml`, applies the Job, waits for it and
@@ -2850,7 +2856,8 @@ seven `LOAD` lines of the step:
 | 48.0 | 463 | 681 | 745 | 16 |
 | 52.0 | 407 | 843 | 945 | 26 |
 
-The lab's rule for the knee is its own choice, not a standard. The knee is the
+The lab's rule for the knee is its own choice, not a standard. A production
+alternative is the highest rate whose p95 stays under the SLO. The knee is the
 first rate whose p95 is above three times the p95 at the lowest rate. Three
 times 63 ms is 189 ms, and the first rate above that is 43 per second, where
 p95 is 373 ms. The planning rate is the last rate before the knee, 38 per
@@ -2980,11 +2987,11 @@ not about Pods that are running. When a node dies, up to 4 of its Pods die
 with it, and the service runs 12 Pods, which is 456 requests per second at
 the planning rate of 38, against a peak of 600. The gap lasts until the
 controller has recreated the Pods and the scheduler has placed them. The
-`node.kubernetes.io/not-ready` taint tolerates a failing node for 300 s by
-default ([04.02](../04-scheduling/02-affinity-taints-topology.md)), so the
+default toleration for the `node.kubernetes.io/not-ready` taint lasts 300 s
+([04.02](../04-scheduling/02-affinity-taints-topology.md)), so the
 wait is minutes, not seconds. This is the usual N+1 mistake. The zone rule
 differs in kind: it keeps 24 Pods running, so after a zone loss 16 are still
-serving and the load shifts at once.
+serving and the load shifts as fast as endpoints and health checks update.
 
 To survive a node loss at peak with no rescheduling gap, run
 ceil(16 x 5/4) = 20 Pods, 4 on each of the 5 nodes. A node loss then leaves
@@ -2994,6 +3001,14 @@ Otherwise the plan relies on rescheduling and on that toleration.
 The load per Pod is 25.0 with every zone up, since 600 / 24 = 25. After a
 zone is lost it is 37.5, since 600 / 16 = 37.5. That is below the 38 per
 second planning rate, so the plan holds.
+
+That margin is about 1 percent, and it exists only after the shift is done,
+which takes as long as endpoint removal and load balancer health checks. The
+formulas also assume that capacity grows in step with the Pod count. The 38
+per second was measured with one Pod alone and no shared dependency. A shared
+database, noisy neighbours when 4 Pods share a node, or a per-node limit would
+break that. Re-measure with the intended Pods per node and the real
+dependencies before sizing nodes from it.
 
 The arithmetic assumes that the Pods spread evenly over the zones.
 `topologySpreadConstraints` on `topology.kubernetes.io/zone` with `maxSkew: 1`
@@ -3021,6 +3036,13 @@ The production rule is `KubePersistentVolumeFillingUp` in the
 16](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) already
 runs the real kubelet metric and gives its values. This section adds only the
 comparison of a predictive rule and a static one on a slope.
+
+A percentage threshold has no notion of fill rate. It fires days early on a
+large volume that grows slowly, and too late on a small volume that fills
+fast. The slope rule handles both. In this lab the static rule was set to
+lose: 10 percent of 100 MiB at 1 MiB per second is about 10 s of warning, and
+the rule's 10 s `for:` uses it up. Read the 44 s gap as a demonstration of the
+mechanism, not as a measured advantage.
 
 #### The stand-in volume
 
@@ -3064,7 +3086,8 @@ groups:
 ```
 
 The window and the horizon are seconds here. In production they are hours and
-days, as in the mixin values above. The ratio is the point of the static
+days: the mixin's warning rule fits the last 6 h and looks 4 days ahead, and
+only when under 15 percent is free, for 1 h. The ratio is the point of the static
 rule: it divides the available bytes by the size, so the same test works at
 any size.
 
@@ -3095,10 +3118,10 @@ MiB left, the line predicted -11.0 MiB 40 s ahead, and the alert, which waits
 firing at t=110, 11 s after that and 44 s after the predictive one. The 33 s
 between the predictive alert and a full volume is the margin here. It depends
 on the fill rate and on the horizon, and a 40 s horizon is short. The samples
-are 10 to 11 s apart, so each time is good to about that.
+are 11 to 12 s apart, so each time is good to about that.
 
-The steady volume held at 90.0 MiB and never fired. The query returns no
-alerts for it:
+The steady volume held at 90.0 MiB in every row. The query below returns no
+alert for it, which shows that it was not firing at the end of the run:
 
 ```sh
 kubectl -n "$NS" exec deploy/prom -- wget -qO- --post-data 'query=count(ALERTS{alertname="VolumeFillsSoon",alertstate="firing",volume="steady"})' http://localhost:9090/api/v1/query | jq -c '.data.result'
@@ -3519,13 +3542,14 @@ Checklist:
 [catalog-deploy]: ../examples/bookstore/raw-manifests/10-catalog-deploy.yaml
 [k6-models]: https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/
 [k6-car]: https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/
+[k6-executors]: https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/
 [k6-alloc]: https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/arrival-rate-vu-allocation/
 [k6-thr]: https://grafana.com/docs/k6/latest/using-k6/thresholds/
 [k6-operator]: https://github.com/grafana/k6-operator
 [tene]: https://www.infoq.com/presentations/latency-pitfalls/
 [tene-thread]: https://groups.google.com/g/mechanical-sympathy/c/icNZJejUHfE
 [prom-fn]: https://prometheus.io/docs/prometheus/latest/querying/functions/
-[mixin-storage]: https://raw.githubusercontent.com/kubernetes-monitoring/kubernetes-mixin/master/alerts/storage_alerts.libsonnet
+[mixin-storage]: https://github.com/kubernetes-sigs/kubernetes-mixin/blob/a819073e9cfae0ca5ddfec0c0dfd8058d9efefb6/alerts/storage_alerts.libsonnet
 [k8s-emptydir]: https://kubernetes.io/docs/reference/storage/volume-types/#emptydir
 [k8s-metrics]: https://kubernetes.io/docs/reference/instrumentation/metrics/
 [obs-route]: 01-observability-metrics.md#how-it-works-under-the-hood
