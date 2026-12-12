@@ -1,0 +1,422 @@
+# Runner recording for 12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49011729524 (attempt 1)
+# Commit: c7b24213c540df99b32d4e4822baa885f62891fb
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-16.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+kueue chart 0.21.1: sha256 10041fa9d285d08f... matches the pin
+ProvisioningRequest CRD (autoscaler 1.37.0): sha256 e76c84cba9188a45... matches the pin only
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## step 2: the manager cluster
+kubectl context: kind-p12-16-mgr
+the manager was ready after 42 seconds
+
+## step 3: KWOK, the ProvisioningRequest CRD and Kueue on the manager, each in a restricted namespace
+kwok.yaml v0.8.0: sha256 a4c16e6431e382dc... matches the pin only
+stage-fast.yaml v0.8.0: sha256 2f28d95564ec4305... matches the pin only
+deployment "kwok-controller" successfully rolled out
+stage.kwok.x-k8s.io "pod-complete" deleted
+NAME: kueue
+NAMESPACE: p12-16-kueue
+STATUS: deployed
+REVISION: 1
+the Kueue webhooks answer on kind-p12-16-mgr
+$ kubectl get nodes -l type=kwok -o custom-columns=NAME:.metadata.name,GPUS:.status.allocatable.nvidia\\.com/gpu
+kubectl get pods -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.containerStatuses[0].ready --no-headers | grep 'p12-16'
+kubectl -n p12-16-kueue get deploy kueue-controller-manager -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}{.spec.template.spec.containers[0].args}{"\n"}'
+NAME         GPUS
+kwok-gpu-1   4
+kwok-gpu-2   4
+kube-system          etcd-p12-16-mgr-control-plane                      true
+kube-system          kube-apiserver-p12-16-mgr-control-plane            true
+kube-system          kube-controller-manager-p12-16-mgr-control-plane   true
+kube-system          kube-scheduler-p12-16-mgr-control-plane            true
+p12-16-kueue         kueue-controller-manager-d4f9cc899-66dmh           true
+p12-16-kwok          kwok-controller-5b97cbbb87-v9vlz                   true
+registry.k8s.io/kueue/kueue:v0.21.1@sha256:2e8b74146b0fc77b12135413f6e7f081cf525c02cf72966bdb74d8b712cb21cb
+["--config=/controller_manager_config.yaml","--zap-log-level=2"]
+
+## part 1: cohorts, borrowing and the three preemption policies (classic preemption)
+## step 4: one flavor for the fake nodes, two ClusterQueues in one cohort, and a LocalQueue each
+$ kubectl get clusterqueue -o custom-columns-file=cq.cols
+NAME            COHORT         NOMINAL   RESERVED   BORROWED   ADMITTED   PENDING
+p12-16-team-a   p12-16-fleet   4         0          0          0          0
+p12-16-team-b   p12-16-fleet   4         0          0          0          0
+
+## step 5: team-a submits three 2-GPU Jobs: two fit its quota of 4, the third borrows 2 from team-b
+$ kubectl apply -f job-a1.yaml   # p12-16-team-a, queue gpu, 2 GPU(s)
+job.batch/a1 created
+$ kubectl apply -f job-a2.yaml   # p12-16-team-a, queue gpu, 2 GPU(s)
+job.batch/a2 created
+$ kubectl apply -f job-a3.yaml   # p12-16-team-a, queue gpu, 2 GPU(s)
+job.batch/a3 created
+$ kubectl get clusterqueue -o custom-columns-file=cq.cols
+kubectl get workloads -A -o custom-columns-file=wl.cols
+kubectl get pods -n p12-16-team-a -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+NAME            COHORT         NOMINAL   RESERVED   BORROWED   ADMITTED   PENDING
+p12-16-team-a   p12-16-fleet   4         6          2          3          0
+p12-16-team-b   p12-16-fleet   4         0          0          0          0
+NS              JOB   QUEUE   PRIORITY   ADMITTED   EVICTED_BECAUSE   PREEMPTED_BECAUSE
+p12-16-team-a   a1    gpu     0          True       <none>            <none>
+p12-16-team-a   a2    gpu     0          True       <none>            <none>
+p12-16-team-a   a3    gpu     0          True       <none>            <none>
+NAME       NODE         PHASE
+a1-5np4d   kwok-gpu-2   Running
+a2-dwrrc   kwok-gpu-2   Running
+a3-5qnr7   kwok-gpu-1   Running
+
+check: team-a holds 6 GPUs against a quota of 4: ok
+## step 6 (deliberate): team-b asks for its own 4 GPUs, and with reclaimWithinCohort Never it waits
+$ kubectl apply -f job-b1.yaml   # p12-16-team-b, queue gpu, 4 GPU(s), priority class p12-16-low
+job.batch/b1 created
+$ kubectl get workloads -A -o custom-columns-file=wl.cols
+kubectl get workloads -n p12-16-team-b -o jsonpath='{.items[0].status.conditions[?(@.type=="QuotaReserved")].message}{"\n"}'
+NS              JOB   QUEUE   PRIORITY   ADMITTED   EVICTED_BECAUSE   PREEMPTED_BECAUSE
+p12-16-team-a   a1    gpu     0          True       <none>            <none>
+p12-16-team-a   a2    gpu     0          True       <none>            <none>
+p12-16-team-a   a3    gpu     0          True       <none>            <none>
+p12-16-team-b   b1    gpu     100        False      <none>            <none>
+couldn't assign flavors to pod set main: insufficient unused quota for nvidia.com/gpu in flavor p12-16-gpu, 2 more needed
+
+## step 7: one field changes: team-b may reclaim what team-a borrowed
+$ kubectl patch clusterqueue p12-16-team-b --type=merge -p '{"spec":{"preemption":{"reclaimWithinCohort":"Any"}}}'
+clusterqueue.kueue.x-k8s.io/p12-16-team-b patched
+
+$ kubectl get clusterqueue -o custom-columns-file=cq.cols
+kubectl get workloads -A -o custom-columns-file=wl.cols
+kubectl -n p12-16-team-a get workloads -o jsonpath='{range .items[*]}{.metadata.ownerReferences[0].name}{": "}{.status.conditions[?(@.type=="Preempted")].message}{"\n"}{end}'
+kubectl -n p12-16-team-a get jobs -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend,ACTIVE:.status.active
+NAME            COHORT         NOMINAL   RESERVED   BORROWED   ADMITTED   PENDING
+p12-16-team-a   p12-16-fleet   4         4          0          2          1
+p12-16-team-b   p12-16-fleet   4         4          0          1          0
+NS              JOB   QUEUE   PRIORITY   ADMITTED   EVICTED_BECAUSE   PREEMPTED_BECAUSE
+p12-16-team-a   a1    gpu     0          False      Preempted         InCohortReclamation
+p12-16-team-a   a2    gpu     0          True       <none>            <none>
+p12-16-team-a   a3    gpu     0          True       <none>            <none>
+p12-16-team-b   b1    gpu     100        True       <none>            <none>
+a1: Preempted to accommodate a workload (UID: 0850e50d-144a-492b-8b24-5a1e3e8dfa06, JobUID: aa8698bd-aaa4-45ae-b910-61b79a0dde6d) due to reclamation within the cohort; preemptor path: /p12-16-fleet/p12-16-team-b; preemptee path: /p12-16-fleet/p12-16-team-a
+a2: 
+a3: 
+NAME   SUSPENDED   ACTIVE
+a1     true        <none>
+a2     false       1
+a3     false       1
+
+check: team-b reclaimed its 4 GPUs: ok
+check: team-a is back at its quota of 4: ok
+## step 8: preemption inside one queue: a high-priority Job takes the GPUs of a low-priority one
+$ kubectl patch clusterqueue p12-16-team-b --type=merge -p '{"spec":{"preemption":{"withinClusterQueue":"LowerPriority"}}}'
+clusterqueue.kueue.x-k8s.io/p12-16-team-b patched
+
+$ kubectl apply -f job-b2.yaml   # p12-16-team-b, queue gpu, 4 GPU(s), priority class p12-16-high
+job.batch/b2 created
+$ kubectl get workloads -n p12-16-team-b -o custom-columns-file=wl.cols
+kubectl -n p12-16-team-b get workloads -o jsonpath='{range .items[*]}{.metadata.ownerReferences[0].name}{": "}{.status.conditions[?(@.type=="Preempted")].message}{"\n"}{end}'
+NS              JOB   QUEUE   PRIORITY   ADMITTED   EVICTED_BECAUSE   PREEMPTED_BECAUSE
+p12-16-team-b   b1    gpu     100        False      Preempted         InClusterQueue
+p12-16-team-b   b2    gpu     1000       True       <none>            <none>
+b1: Preempted to accommodate a workload (UID: 8fcd7996-3409-451f-bde9-3634305d0eb9, JobUID: 6976bb7c-bb5d-4d01-8512-e9e9845b81c1) due to prioritization in the ClusterQueue; preemptor path: /p12-16-fleet/p12-16-team-b; preemptee path: /p12-16-fleet/p12-16-team-b
+b2: 
+
+check: the high-priority Job runs and the low-priority one waits: ok
+## part 2: the same flood under classic preemption and under fair sharing
+## step 9: three ClusterQueues in a second cohort: team-a and team-b have 2 GPUs each and a pool queue holds 4 that nobody asks for
+## step 10: classic preemption: team-a floods the cohort, then team-b submits four Jobs
+$ kubectl apply -f job-ca1.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/ca1 created
+$ kubectl apply -f job-ca2.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/ca2 created
+$ kubectl apply -f job-ca3.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/ca3 created
+$ kubectl apply -f job-ca4.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/ca4 created
+$ kubectl apply -f job-cb1.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/cb1 created
+$ kubectl apply -f job-cb2.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/cb2 created
+$ kubectl apply -f job-cb3.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/cb3 created
+$ kubectl apply -f job-cb4.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/cb4 created
+$ kubectl get clusterqueue -o custom-columns-file=cq.cols
+kubectl get workloads -A -o custom-columns-file=wl.cols
+NAME               COHORT        NOMINAL   RESERVED   BORROWED   ADMITTED   PENDING
+p12-16-fair-a      p12-16-fair   2         6          4          3          1
+p12-16-fair-b      p12-16-fair   2         2          0          1          3
+p12-16-fair-pool   p12-16-fair   4         0          0          0          0
+NS              JOB   QUEUE   PRIORITY   ADMITTED   EVICTED_BECAUSE   PREEMPTED_BECAUSE
+p12-16-team-a   ca1   fair    0          True       <none>            <none>
+p12-16-team-a   ca2   fair    0          True       <none>            <none>
+p12-16-team-a   ca3   fair    0          False      Preempted         InCohortReclamation
+p12-16-team-a   ca4   fair    0          True       <none>            <none>
+p12-16-team-b   cb1   fair    0          True       <none>            <none>
+p12-16-team-b   cb2   fair    0          <none>     <none>            <none>
+p12-16-team-b   cb3   fair    0          False      <none>            <none>
+p12-16-team-b   cb4   fair    0          <none>     <none>            <none>
+
+classic result: team-a 6 GPUs, team-b 2 GPUs
+## step 11: fair sharing is one stanza of the Kueue configuration, applied by upgrading the chart
+NAME: kueue
+NAMESPACE: p12-16-kueue
+STATUS: deployed
+REVISION: 2
+the Kueue webhooks answer on kind-p12-16-mgr
+$ kubectl -n p12-16-kueue get configmap kueue-manager-config -o jsonpath='{.data.controller_manager_config\.yaml}' | grep -A2 fairSharing
+fairSharing:
+  preemptionStrategies:
+  - LessThanOrEqualToFinalShare
+
+## step 12: the same flood under fair sharing, with the weighted shares sampled while it settles
+$ kubectl apply -f job-fa1.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/fa1 created
+$ kubectl apply -f job-fa2.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/fa2 created
+$ kubectl apply -f job-fa3.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/fa3 created
+$ kubectl apply -f job-fa4.yaml   # p12-16-team-a, queue fair, 2 GPU(s)
+job.batch/fa4 created
+$ kubectl apply -f job-fb1.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/fb1 created
+$ kubectl apply -f job-fb2.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/fb2 created
+$ kubectl apply -f job-fb3.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/fb3 created
+$ kubectl apply -f job-fb4.yaml   # p12-16-team-b, queue fair, 2 GPU(s)
+job.batch/fb4 created
+$ for i in 1 2 3 4 5 6; do printf 't+%ss ' $((SECONDS-t0)); kubectl get clusterqueue p12-16-fair-a p12-16-fair-b -o jsonpath='{range .items[*]}{.metadata.name}{" reserved="}{.status.flavorsReservation[0].resources[0].total}{" share="}{.status.fairSharing.weightedShare}{"  "}{end}{"\n"}'; sleep 8; done
+t+0s p12-16-fair-a reserved=8 share=750  p12-16-fair-b reserved=0 share=  
+t+9s p12-16-fair-a reserved=4 share=250  p12-16-fair-b reserved=4 share=250  
+t+17s p12-16-fair-a reserved=4 share=250  p12-16-fair-b reserved=4 share=250  
+t+25s p12-16-fair-a reserved=4 share=250  p12-16-fair-b reserved=4 share=250  
+t+33s p12-16-fair-a reserved=4 share=250  p12-16-fair-b reserved=4 share=250  
+t+41s p12-16-fair-a reserved=4 share=250  p12-16-fair-b reserved=4 share=250  
+
+$ kubectl get clusterqueue -o custom-columns-file=cq.cols
+kubectl get workloads -A -o custom-columns-file=wl.cols
+NAME               COHORT        NOMINAL   RESERVED   BORROWED   ADMITTED   PENDING
+p12-16-fair-a      p12-16-fair   2         4          2          2          2
+p12-16-fair-b      p12-16-fair   2         4          2          2          2
+p12-16-fair-pool   p12-16-fair   4         0          0          0          0
+NS              JOB   QUEUE   PRIORITY   ADMITTED   EVICTED_BECAUSE   PREEMPTED_BECAUSE
+p12-16-team-a   fa1   fair    0          True       <none>            <none>
+p12-16-team-a   fa2   fair    0          False      Preempted         InCohortFairSharing
+p12-16-team-a   fa3   fair    0          False      Preempted         InCohortReclamation
+p12-16-team-a   fa4   fair    0          True       <none>            <none>
+p12-16-team-b   fb1   fair    0          True       <none>            <none>
+p12-16-team-b   fb2   fair    0          False      <none>            <none>
+p12-16-team-b   fb3   fair    0          <none>     <none>            <none>
+p12-16-team-b   fb4   fair    0          True       <none>            <none>
+
+fair sharing result: team-a 4 GPUs, team-b 4 GPUs (classic: 6 and 2)
+check: fair sharing leaves team-b more GPUs than classic preemption did: ok
+## step 13: a weight of 3 on team-b, and the allocation moves while team-b still has Jobs waiting
+$ kubectl patch clusterqueue p12-16-fair-b --type=merge -p '{"spec":{"fairSharing":{"weight":"3"}}}'
+clusterqueue.kueue.x-k8s.io/p12-16-fair-b patched
+
+$ for i in 1 2 3 4 5; do printf 't+%ss ' $((SECONDS-t0)); kubectl get clusterqueue p12-16-fair-a p12-16-fair-b -o jsonpath='{range .items[*]}{.metadata.name}{" reserved="}{.status.flavorsReservation[0].resources[0].total}{" share="}{.status.fairSharing.weightedShare}{"  "}{end}{"\n"}'; sleep 10; done
+t+0s p12-16-fair-a reserved=4 share=250  p12-16-fair-b reserved=4 share=84  
+t+10s p12-16-fair-a reserved=2 share=0  p12-16-fair-b reserved=6 share=167  
+t+20s p12-16-fair-a reserved=2 share=0  p12-16-fair-b reserved=6 share=167  
+t+30s p12-16-fair-a reserved=2 share=0  p12-16-fair-b reserved=6 share=167  
+t+40s p12-16-fair-a reserved=2 share=0  p12-16-fair-b reserved=6 share=167  
+
+$ kubectl get workloads -A -o custom-columns-file=wl.cols
+NS              JOB   QUEUE   PRIORITY   ADMITTED   EVICTED_BECAUSE   PREEMPTED_BECAUSE
+p12-16-team-a   fa1   fair    0          False      Preempted         InCohortFairSharing
+p12-16-team-a   fa2   fair    0          False      Preempted         InCohortFairSharing
+p12-16-team-a   fa3   fair    0          False      Preempted         InCohortReclamation
+p12-16-team-a   fa4   fair    0          True       <none>            <none>
+p12-16-team-b   fb1   fair    0          True       <none>            <none>
+p12-16-team-b   fb2   fair    0          True       <none>            <none>
+p12-16-team-b   fb3   fair    0          False      <none>            <none>
+p12-16-team-b   fb4   fair    0          True       <none>            <none>
+
+## part 3: an admission check that waits for capacity, with a status patch in place of Cluster Autoscaler
+## step 14: a ProvisioningRequestConfig, an AdmissionCheck and a ClusterQueue that lists the check
+$ kubectl get admissionchecks.kueue.x-k8s.io -o 'custom-columns=NAME:.metadata.name,CONTROLLER:.spec.controllerName,ACTIVE:.status.conditions[?(@.type=="Active")].status'
+NAME              CONTROLLER                            ACTIVE
+p12-16-capacity   kueue.x-k8s.io/provisioning-request   True
+
+## step 15: a Job gets its quota, then waits on the check, and nothing runs
+$ kubectl apply -f job-g1.yaml   # p12-16-team-a, queue prov, 2 GPU(s)
+job.batch/g1 created
+$ kubectl get workloads -n p12-16-team-a -o 'custom-columns=JOB:.metadata.ownerReferences[0].name,QUOTA:.status.conditions[?(@.type=="QuotaReserved")].status,ADMITTED:.status.conditions[?(@.type=="Admitted")].status,CHECK:.status.admissionChecks[0].name,STATE:.status.admissionChecks[0].state'
+kubectl get clusterqueue p12-16-prov -o custom-columns=NAME:.metadata.name,RESERVED:.status.flavorsReservation[0].resources[0].total,ADMITTED:.status.admittedWorkloads
+kubectl -n p12-16-team-a get provisioningrequests.autoscaling.x-k8s.io
+kubectl -n p12-16-team-a get job g1 -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend
+kubectl -n p12-16-team-a get pods
+JOB   QUOTA   ADMITTED   CHECK             STATE
+g1    True    False      p12-16-capacity   Pending
+NAME          RESERVED   ADMITTED
+p12-16-prov   2          0
+NAME                             AGE
+job-g1-a8581-p12-16-capacity-1   2s
+NAME   SUSPENDED
+g1     true
+No resources found in p12-16-team-a namespace.
+
+## step 16: the stand-in for the autoscaler marks the request Provisioned, and the Job is admitted
+$ kubectl -n p12-16-team-a patch provisioningrequests.autoscaling.x-k8s.io job-g1-a8581-p12-16-capacity-1 --subresource=status --type=merge -p <condition Provisioned=True>
+provisioningrequest.autoscaling.x-k8s.io/job-g1-a8581-p12-16-capacity-1 patched
+
+$ kubectl get workloads -n p12-16-team-a -o 'custom-columns=JOB:.metadata.ownerReferences[0].name,ADMITTED:.status.conditions[?(@.type=="Admitted")].status,STATE:.status.admissionChecks[0].state'
+kubectl -n p12-16-team-a get job g1 -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend,ACTIVE:.status.active
+kubectl -n p12-16-team-a get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+JOB   ADMITTED   STATE
+g1    True       Ready
+NAME   SUSPENDED   ACTIVE
+g1     false       1
+NAME       NODE         PHASE
+g1-d7btd   kwok-gpu-2   Running
+
+check: the Job runs once the check is Ready: ok
+## step 17 (deliberate): the request fails, and Kueue gives the quota back and tries again
+$ kubectl apply -f job-g2.yaml   # p12-16-team-a, queue prov, 2 GPU(s)
+job.batch/g2 created
+$ kubectl -n p12-16-team-a patch provisioningrequests.autoscaling.x-k8s.io job-g2-c2c73-p12-16-capacity-1 --subresource=status --type=merge -p <condition Failed=True>
+provisioningrequest.autoscaling.x-k8s.io/job-g2-c2c73-p12-16-capacity-1 patched
+
+$ kubectl get clusterqueue p12-16-prov -o custom-columns=NAME:.metadata.name,RESERVED:.status.flavorsReservation[0].resources[0].total,ADMITTED:.status.admittedWorkloads
+kubectl get workloads -n p12-16-team-a -o 'custom-columns=JOB:.metadata.ownerReferences[0].name,ADMITTED:.status.conditions[?(@.type=="Admitted")].status,STATE:.status.admissionChecks[0].state'
+NAME          RESERVED   ADMITTED
+p12-16-prov   2          1
+JOB   ADMITTED   STATE
+g1    True       Ready
+g2    False      Pending
+
+$ kubectl -n p12-16-team-a get provisioningrequests.autoscaling.x-k8s.io
+NAME                             AGE
+job-g1-a8581-p12-16-capacity-1   18s
+job-g2-c2c73-p12-16-capacity-2   10s
+
+## part 4: MultiKueue, a manager cluster dispatching Jobs to a worker cluster
+## step 18: the worker cluster, with KWOK, Kueue and its own queue, and one ServiceAccount for the manager
+the worker was ready after 29 seconds
+NAME: kueue
+NAMESPACE: p12-16-kueue
+STATUS: deployed
+REVISION: 1
+the Kueue webhooks answer on kind-p12-16-wrk
+$ kubectl --context kind-p12-16-wrk auth can-i create jobs.batch -n p12-16-team-a --as system:serviceaccount:p12-16-kueue:multikueue-sa
+kubectl --context kind-p12-16-wrk auth can-i create workloads.kueue.x-k8s.io -n p12-16-team-a --as system:serviceaccount:p12-16-kueue:multikueue-sa
+kubectl --context kind-p12-16-wrk auth can-i get secrets -n p12-16-team-a --as system:serviceaccount:p12-16-kueue:multikueue-sa
+kubectl --context kind-p12-16-wrk auth can-i create clusterroles.rbac.authorization.k8s.io --as system:serviceaccount:p12-16-kueue:multikueue-sa
+kubectl --context kind-p12-16-wrk auth can-i delete nodes --as system:serviceaccount:p12-16-kueue:multikueue-sa
+yes
+yes
+no
+Warning: resource 'clusterroles' is not namespace scoped in group 'rbac.authorization.k8s.io'
+
+no
+Warning: resource 'nodes' is not namespace scoped
+
+no
+
+check: the worker credential cannot read Secrets: ok
+## step 19: on the manager, the Secret, the MultiKueueCluster, the MultiKueueConfig, the check and a queue that uses it
+$ kubectl -n p12-16-kueue create secret generic worker-kubeconfig --from-file=kubeconfig=worker.kubeconfig
+secret/worker-kubeconfig created
+
+$ kubectl get multikueuecluster p12-16-worker -o 'custom-columns=NAME:.metadata.name,ACTIVE:.status.conditions[?(@.type=="Active")].status,REASON:.status.conditions[?(@.type=="Active")].reason'
+kubectl get admissionchecks.kueue.x-k8s.io p12-16-multikueue -o 'custom-columns=NAME:.metadata.name,ACTIVE:.status.conditions[?(@.type=="Active")].status'
+NAME            ACTIVE   REASON
+p12-16-worker   True     Active
+NAME                ACTIVE
+p12-16-multikueue   True
+
+check: the manager reaches the worker: ok
+## step 20: a Job on the manager runs on the worker, and its status comes back
+$ kubectl apply -f job-m1.yaml   # p12-16-team-a, queue mk, 2 GPU(s)
+job.batch/m1 created
+$ kubectl -n p12-16-team-a get job m1 -o jsonpath='managedBy={.spec.managedBy}{"\n"}'
+kubectl -n p12-16-team-a get job m1 -o 'custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend,SUCCEEDED:.status.succeeded,COMPLETE:.status.conditions[?(@.type=="Complete")].status'
+kubectl -n p12-16-team-a get workloads -o 'custom-columns=JOB:.metadata.ownerReferences[0].name,ADMITTED:.status.conditions[?(@.type=="Admitted")].status,CHECK:.status.admissionChecks[0].state,MESSAGE:.status.admissionChecks[0].message'
+kubectl -n p12-16-team-a get pods
+managedBy=kueue.x-k8s.io/multikueue
+NAME   SUSPENDED   SUCCEEDED   COMPLETE
+m1     false       1           True
+JOB   ADMITTED   CHECK   MESSAGE
+m1    True       Ready   The workload was admitted on "p12-16-worker"
+No resources found in p12-16-team-a namespace.
+
+$ kubectl --context kind-p12-16-wrk -n p12-16-team-a get jobs,workloads
+No resources found in p12-16-team-a namespace.
+
+KWOK completes a Job's Pods at once. The worker's Stage is removed so that the next Job keeps running.
+$ kubectl --context kind-p12-16-wrk delete stage.kwok.x-k8s.io pod-complete
+stage.kwok.x-k8s.io "pod-complete" deleted
+
+$ kubectl apply -f job-m2.yaml   # p12-16-team-a, queue mk, 2 GPU(s)
+job.batch/m2 created
+$ kubectl -n p12-16-team-a get job m2 -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend,ACTIVE:.status.active,READY:.status.ready
+kubectl -n p12-16-team-a get pods
+kubectl --context kind-p12-16-wrk -n p12-16-team-a get job,pods -o wide
+kubectl get clusterqueue p12-16-mk -o custom-columns=NAME:.metadata.name,RESERVED:.status.flavorsReservation[0].resources[0].total,ADMITTED:.status.admittedWorkloads
+NAME   SUSPENDED   ACTIVE   READY
+m2     false       1        1
+No resources found in p12-16-team-a namespace.
+NAME           STATUS    COMPLETIONS   DURATION   AGE   CONTAINERS   IMAGES                                                                                          SELECTOR
+job.batch/m2   Running   0/1           6s         6s    app          registry.k8s.io/pause@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a   batch.kubernetes.io/controller-uid=bf669609-df2a-487c-a6f4-bf6a0f04c595
+
+NAME           READY   STATUS    RESTARTS   AGE   IP           NODE          NOMINATED NODE   READINESS GATES
+pod/m2-j5v8v   1/1     Running   0          6s    10.244.1.1   kwok-gpu-w1   <none>           <none>
+NAME        RESERVED   ADMITTED
+p12-16-mk   2          1
+
+## step 21: the footprint of the two clusters, measured before the worker is lost
+$ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' p12-16-mgr-control-plane p12-16-wrk-control-plane
+head -1 /proc/pressure/memory 2>/dev/null || echo 'PSI memory: not available on this host'
+p12-16-mgr-control-plane: 854.6MiB / 15.61GiB
+p12-16-wrk-control-plane: 835.6MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=10
+
+## step 22 (deliberate): the worker cluster is deleted, and the manager is watched for 100 seconds, with workerLostTimeout set to 30
+$ kind delete cluster --name p12-16-wrk
+Deleting cluster "p12-16-wrk" ...
+Deleted nodes: ["p12-16-wrk-control-plane"]
+
+$ for i in 1 2 3 4 5 6 7 8 9 10; do printf 't+%ss ' $((SECONDS-t0)); kubectl get multikueuecluster p12-16-worker -o jsonpath='active={.status.conditions[?(@.type=="Active")].status}'; kubectl -n p12-16-team-a get workloads -o jsonpath='{range .items[*]}{"  "}{.metadata.ownerReferences[0].name}{": admitted="}{.status.conditions[?(@.type=="Admitted")].status}{" check="}{.status.admissionChecks[0].state}{end}'; kubectl get clusterqueue p12-16-mk -o jsonpath='  reserved={.status.flavorsReservation[0].resources[0].total}{"\n"}'; sleep 10; done
+t+0s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Ready  reserved=2
+t+10s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Ready  reserved=2
+t+20s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Ready  reserved=2
+t+30s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Pending  reserved=2
+t+40s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Pending  reserved=2
+t+51s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Pending  reserved=2
+t+61s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Pending  reserved=2
+t+71s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Pending  reserved=2
+t+81s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Pending  reserved=2
+t+91s active=False  m1: admitted=True check=Ready  m2: admitted=True check=Pending  reserved=2
+
+$ kubectl get multikueuecluster p12-16-worker -o jsonpath='{.status.conditions[?(@.type=="Active")].reason}: {.status.conditions[?(@.type=="Active")].message}{"\n"}'
+kubectl -n p12-16-team-a get workloads -o 'custom-columns=JOB:.metadata.ownerReferences[0].name,ADMITTED:.status.conditions[?(@.type=="Admitted")].status,CHECK:.status.admissionChecks[0].state,MESSAGE:.status.admissionChecks[0].message'
+kubectl -n p12-16-team-a get job m2 -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend,ACTIVE:.status.active
+kubectl get clusterqueue p12-16-mk -o custom-columns=NAME:.metadata.name,RESERVED:.status.flavorsReservation[0].resources[0].total,ADMITTED:.status.admittedWorkloads,PENDING:.status.pendingWorkloads
+ClientConnectionFailed: failed to get server groups: Get "https://p12-16-wrk-control-plane:6443/api": dial tcp: lookup p12-16-wrk-control-plane on 10.96.0.10:53: no such host; connection attempts: 4, next connection attempt: 2026-12-12T18:55:06Z
+JOB   ADMITTED   CHECK     MESSAGE
+m1    True       Ready     The workload was admitted on "p12-16-worker"
+m2    True       Pending   Reset to Pending after eviction. Previously: Retry
+NAME   SUSPENDED   ACTIVE
+m2     true        1
+NAME        RESERVED   ADMITTED   PENDING
+p12-16-mk   2          1          0
+
+check: the Workload leaves Ready once the worker has been gone for longer than workerLostTimeout: ok
+## step 23: cleanup
+the script deletes the manager cluster on exit; checks failed: 0
