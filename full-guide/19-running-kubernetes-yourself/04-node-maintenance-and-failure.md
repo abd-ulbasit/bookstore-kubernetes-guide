@@ -2325,23 +2325,14 @@ token goes on the command line. The object and the POST come from the
 `Starting to serve`. This exact `curl` line was not run.
 
 ```bash
+printf '{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"quux","namespace":"default"}}' > eviction.json
 kubectl proxy --port=8001 &
 sleep 2   # wait until it prints 'Starting to serve'
 curl -s -w '\nHTTP %{http_code}\n' -H 'Content-Type: application/json' -X POST http://127.0.0.1:8001/api/v1/namespaces/default/pods/quux/eviction -d @eviction.json
 ```
 
-The file `eviction.json` is complete:
-
-```json
-{
-  "apiVersion": "policy/v1",
-  "kind": "Eviction",
-  "metadata": {
-    "name": "quux",
-    "namespace": "default"
-  }
-}
-```
+The first line writes the whole Eviction object, which is the file the `curl`
+sends. Replace `quux` and `default` with your Pod and its namespace.
 
 A drain goes through eviction, with a timeout so it cannot wait for ever.
 Budget design and the full recipe are in [06.05][c-06-05]. The lab ran this
