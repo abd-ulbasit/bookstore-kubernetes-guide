@@ -2640,6 +2640,11 @@ The lab did not run the items below. Each has the page that backs the claim.
   manager by hand: never, because they restarted themselves (step 8b). It
   restarted the kubelet only in step 14b, where the restore had removed the
   Node the kubelet created. [Operating etcd clusters][k8s-etcd]
+- **Moving the manifests back inside the kubelet's file check interval**, and
+  **defragmenting before a snapshot to drop old plaintext revisions.** Neither
+  was run. The first rests on `fileCheckFrequency` in the [kubelet
+  configuration reference][kubelet-config], the second on the member
+  maintenance steps in [11.08][ch1108].
 - **The 50 s node grace period.** `--node-monitor-grace-period` defaults to
   50 s. Step 14 shows the `NotReady` Node, and the lab did not time the period.
   [kube-controller-manager reference][kcm-ref]
