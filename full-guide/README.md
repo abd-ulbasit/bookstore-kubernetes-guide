@@ -310,6 +310,7 @@ Markdown source is authoritative.
 - [03: Troubleshooting playbook](08-day-2-operations/03-troubleshooting-playbook.md)
 - [04: Multi-tenancy and namespaces](08-day-2-operations/04-multi-tenancy-and-namespaces.md)
 - [05: Operators and CRDs](08-day-2-operations/05-operators-and-crds.md)
+- [06: Restore drills: Velero, data movement and cluster migration](08-day-2-operations/06-restore-drills-and-cluster-migration.md)
 
 ### Part 09: Capstone
 - [01: Bookstore end-to-end](09-end-to-end-bookstore/01-bookstore-end-to-end.md)

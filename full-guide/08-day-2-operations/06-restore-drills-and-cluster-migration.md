@@ -109,7 +109,7 @@ backup, or a way a backup can quietly stop being true.
 | The bucket holds Secrets and data, and one key opens every repository | Give Velero its own bucket and a scoped key, and limit who can reach the bucket. Velero uses one static common encryption key for every repository it creates, so anyone who can read the bucket can decrypt the data ([limitations][vcsi]). | [08.02](02-backup-and-dr.md), Backup security |
 | The data mover runs as root | Label the Velero namespace `enforce: baseline`, and `audit` and `warn` at `restricted`. The movers need root, so `restricted` cannot enforce there, but the audit and warn labels still record every pod that falls short of it. Keep `nodeAgent.disableHostPath` set. Record the namespace in the exceptions registry with a reason and an expiry within 12 months. | Step 4, and [05.02](../05-security/02-pod-security.md) |
 | An unproven backup | Write a marker row before the backup, and read it after each restore. A missing or stale row fails the drill. | Steps 5, 7 and 8 |
-| A second cluster changes the backups | Point the second cluster's backup location at the bucket with `--access-mode=ReadOnly`. Read-only mode disables backup creation and deletion ([How Velero works][hvw]), and the [migration page][mig] recommends it. | Step 8 |
+| A second cluster changes the backups | Point the second cluster's backup location at the bucket with `--access-mode=ReadOnly`. Read-only mode disables backup creation and deletion ([How Velero works][hvw]), and the [migration page][mig] recommends it. `ReadOnly` is enforced by Velero only, so also give the second cluster a storage key that can only read the bucket. The lab reuses the writable key. | Step 8, and Production notes |
 | A restore overwrites live data | The default restore skips resources that already exist. `--existing-resource-policy update` overwrites them, so do not set it on a cluster whose live data you want to keep. [Restore reference][vres] | Step 9 |
 | A RoleBinding restored without its ClusterRole binds nothing, then binds whatever that name means later | Keep ClusterRoles in Git and apply them before the restore. Afterwards, check that each RoleBinding's `roleRef` resolves to the role you meant. A RoleBinding names a ClusterRole by name ([RBAC][rbac]), and a namespace backup leaves cluster-scoped objects out. | Step 9 |
 | The Velero pods can reach any address on the network | A default-deny NetworkPolicy in the Velero namespace, with explicit allows for DNS, the API server and the bucket. | [02.06](../02-networking/06-network-policies.md) |
@@ -221,8 +221,10 @@ The rebuild runs in the order the diagram shows, and each step has a reason:
   Velero 1.19.0 has a known issue here: a Pod that mixes `Immediate` and
   `WaitForFirstConsumer` PVCs can stall during a data-movement restore. The
   workaround is `restorePVC.ignoreDelayBinding: true`, as the
-  [v1.19.0 release notes][velero-119] describe. The lab's Pod has one
-  claim, so it did not meet the issue.
+  [v1.19.0 release notes][velero-119] describe. The notes give a condition:
+  the workaround is for clusters that are not multi-zone with storage
+  topologies. Otherwise, avoid mounting both kinds of PVC on one Pod. The
+  lab's Pod has one claim, so it did not meet the issue.
 - Last, read the marker row. The row you wrote before the backup must come
   back with the same value. That match is the only proof the loop worked.
 
@@ -259,12 +261,19 @@ own `## step` headings, because the transcript splits some steps in two.
 - **Tier:** A. Run it only against clusters you own. The script makes and
   deletes its own two kind clusters, and it never uses another kubectl
   context.
+- **Requires:** Linux x86_64 with a local Docker engine. The script downloads
+  linux-amd64 binaries, uses GNU `sha256sum` and `/proc/pressure/memory`, and
+  reaches the object store by its address on the kind network, which a host
+  outside Docker's network cannot do (Docker Desktop on macOS, for one). On
+  macOS or arm64, run it through the lab-generic workflow with `script=08-06`.
+  The script refuses to start on any other platform.
 - **Versions:**
   - Velero v1.19.0. The image `velero/velero:v1.19.0` is pinned by digest,
     `sha256:da94e0de154f837db0ada37ea0c168428943dab2c872efc10481189925de395f`
   - velero-plugin-for-aws v1.15.0, digest
     `sha256:cb8fdbefc54e2d99b124f6611bc8cad31a1e546689dfb2a32c9307339c492750`
-  - Helm chart 12.2.5 from `vmware-tanzu/velero`. Its appVersion is 1.18.2,
+  - Helm chart 12.2.5 from `vmware-tanzu/velero`, pulled and checked against
+    the digest in the chart repository's index. Its appVersion is 1.18.2,
     so the lab overrides the image to v1.19.0 and applies the 1.19 CRDs from
     the CLI with `--skip-crds`.
   - csi-driver-host-path v1.19.0
@@ -276,21 +285,23 @@ own `## step` headings, because the transcript splits some steps in two.
   - kubectl v1.37.2 and Helm v3.22.1
 - **Runner:** the transcript was recorded by running the script from a
   GitHub Actions workflow, not on the lab host. The run is
-  [run 48931159693][run] (attempt 1). It took about 8 min and exited 0, and
+  [run 48935633162][run] (attempt 1). It took about 8 min and exited 0, and
   the leak check found nothing. The transcript header says "a kind cluster
   of 0 nodes", because the script makes its two clusters itself.
 - **Footprint:** the lab samples the memory of the two node containers and
-  the store every 10 seconds. The peaks are 1,100 MiB for the source node
-  container, 906 MiB for the destination node container and 96 MiB for
+  the store every 10 seconds. The peaks are 1,079 MiB for the source node
+  container, 931 MiB for the destination node container and 93 MiB for
   Garage. The memory pressure readings were 0.00 at both readings. The
-  estimate in the plan was 1.8 GiB, and the measurement is lower.
+  lab's pre-run estimate was 1.8 GiB, and the measurement is lower.
 - **Evidence:** the transcript is
   [evidence/08-06.txt](../examples/security-lab/evidence/08-06.txt), and the
   script that produced it is
   [labs/08-06.sh](../examples/security-lab/labs/08-06.sh).
 - **Safety:** the script refuses to start if either cluster name or the
   Garage container already exists, or if Docker points at a remote engine.
-  It checks the kubectl context after it creates each cluster. On exit it
+  It uses a private kubeconfig file that holds only its own two clusters,
+  so it cannot reach a cluster you already use, and it checks the kubectl
+  context after it creates each cluster. On exit it
   removes both clusters, the Garage container, the temporary directory and
   the memory sampler.
 - **What did not work before the recorded run:**
@@ -316,7 +327,7 @@ own `## step` headings, because the transcript splits some steps in two.
   registry, `security/namespace-exceptions.yaml`. The lab's etcd runs with
   `unsafe-no-fsync`, which is for throwaway clusters only.
 
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48931159693
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48935633162
 
 ### 1. Pinned tools and manifests
 
@@ -324,7 +335,10 @@ Every download in this lab is pinned by version and checked against a
 SHA-256 value, so a changed file stops the run before it is used. The script
 writes `fetch.sh` and runs it. It fetches the Velero and pv-migrate archives
 and checks each against the release's own checksum file: Velero's
-`CHECKSUM` and pv-migrate's `checksums.txt`. It fetches the manifests it
+`CHECKSUM` and pv-migrate's `checksums.txt`. It pulls the Velero Helm chart
+with `helm pull` and checks the archive against the `digest` the chart
+repository's `index.yaml` lists for 12.2.5, and the install later reads that
+local archive, not the repository. It fetches the manifests it
 applies later in the same step. Each one is checked against a SHA-256 taken
 when the pin was set. The values are in the script, so a reviewer can read
 them next to the URLs.
@@ -337,6 +351,7 @@ bash fetch.sh
 ```text
 velero v1.19.0: the pin matches the release's CHECKSUM
 velero.tgz: OK
+velero-12.2.5.tgz: OK
 pv-migrate v3.9.0: the pin matches the release's checksums.txt
 pvm.tgz: OK
 crd-classes.yaml: OK
@@ -619,11 +634,11 @@ kubectl get sc,volumesnapshotclass
 <!-- gate: output -->
 ```text
 NAME                                                    PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-storageclass.storage.k8s.io/p08-06-standard (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   36s
-storageclass.storage.k8s.io/standard                    rancher.io/local-path   Delete          WaitForFirstConsumer   false                  57s
+storageclass.storage.k8s.io/p08-06-standard (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   37s
+storageclass.storage.k8s.io/standard                    rancher.io/local-path   Delete          WaitForFirstConsumer   false                  60s
 
 NAME                                                           DRIVER                DELETIONPOLICY   AGE
-volumesnapshotclass.snapshot.storage.k8s.io/p08-06-snapclass   hostpath.csi.k8s.io   Delete           34s
+volumesnapshotclass.snapshot.storage.k8s.io/p08-06-snapclass   hostpath.csi.k8s.io   Delete           35s
 ```
 
 The snapshot controller and the driver pods are the last two checks. The
@@ -637,7 +652,7 @@ kubectl -n "$SNAP_NS" get pods
 <!-- gate: output -->
 ```text
 NAME                                   READY   STATUS    RESTARTS   AGE
-snapshot-controller-7ccbb54bf5-vgb44   1/1     Running   0          37s
+snapshot-controller-7ccbb54bf5-8wl9r   1/1     Running   0          37s
 ```
 
 ```bash
@@ -647,7 +662,7 @@ kubectl -n "$CSI_NS" get pods
 <!-- gate: output -->
 ```text
 NAME                   READY   STATUS    RESTARTS   AGE
-csi-hostpathplugin-0   7/7     Running   0          38s
+csi-hostpathplugin-0   7/7     Running   0          37s
 ```
 
 The plugin pod has seven containers, and all seven are ready. Those are the
@@ -820,12 +835,12 @@ What the parts do:
   Secret from a file, so the keys never appear in the values file.
 
 Before the install, the script labels the namespace, creates that Secret,
-applies the CRDs and adds the chart repository:
+and applies the CRDs. The chart is already on disk, pulled and checked in
+step 1, so there is no chart repository to add:
 
 ```bash
 kubectl -n "$VNS" create secret generic velero-cloud-credentials --from-file=cloud=creds
 velero install --crds-only --dry-run -o yaml | kubectl apply --server-side -f -
-helm repo add vmware-tanzu https://vmware-tanzu.github.io/helm-charts
 ```
 
 The lab installs with the Velero namespace labelled `restricted` first, on
@@ -850,7 +865,7 @@ enforce, audit and warn. The Helm install runs, and the server comes up. The
 node agent does not start:
 
 ```bash
-helm install velero vmware-tanzu/velero -n "$VNS" --version "$VELERO_CHART" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
+helm install velero "$DL/velero-$VELERO_CHART.tgz" -n "$VNS" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
 kubectl -n "$VNS" rollout status deploy/velero --timeout=240s
 ```
 
@@ -873,7 +888,7 @@ kubectl -n "$VNS" get ds node-agent
 <!-- gate: output -->
 ```text
 NAME         DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR   AGE
-node-agent   1         0         0       0            0           <none>          36s
+node-agent   1         0         0       0            0           <none>          39s
 ```
 
 The DaemonSet wants one pod (`DESIRED 1`), and none exists (`CURRENT 0`).
@@ -885,7 +900,7 @@ kubectl -n "$VNS" get events --field-selector reason=FailedCreate -o jsonpath='{
 
 <!-- gate: output -->
 ```text
-Error creating: pods "node-agent-xgd5q" is forbidden: violates PodSecurity "restricted:latest": runAsNonRoot != true (pod or container "node-agent" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+Error creating: pods "node-agent-lszr9" is forbidden: violates PodSecurity "restricted:latest": runAsNonRoot != true (pod or container "node-agent" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 ```
 
 The node agent asks for `runAsUser: 0`, and it does not set
@@ -928,14 +943,13 @@ daemon set "node-agent" successfully rolled out
 ```
 
 ```bash
-kubectl get ns "$VNS" -o jsonpath='{.metadata.labels}' | tr ',' '\n' | grep security
+kubectl get ns "$VNS" -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn
 ```
 
 <!-- gate: output -->
 ```text
-"pod-security.kubernetes.io/audit":"restricted"
-"pod-security.kubernetes.io/enforce":"baseline"
-"pod-security.kubernetes.io/warn":"restricted"}
+NAME            STATUS   AGE   ENFORCE    AUDIT        WARN
+p08-06-velero   Active   43s   baseline   restricted   restricted
 ```
 
 Baseline is enough for this install, for three reasons. It allows root, and
@@ -962,6 +976,15 @@ egress() {
     for a in "$@"; do printf '    - to: [{ipBlock: {cidr: %s/32}}]\n      ports: [{port: %s, protocol: TCP}]\n' "${a%%:*}" "${a##*:}"; done
   } | kubectl apply -f - >/dev/null
 }
+```
+
+The two addresses come from the cluster and from Docker. `VAPI` is the API
+server's address, read from the `kubernetes` Service's EndpointSlice, and
+`GIP` is the store container's address on the kind network:
+
+```bash
+VAPI=$(kubectl get endpointslice -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
+GIP=$(docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "$GARAGE")
 ```
 
 The lab calls it with the namespace, the directions and the two addresses:
@@ -1023,8 +1046,8 @@ cloud-credentials scratch
 <!-- gate: output -->
 ```text
 NAME                     UID    NONROOT
-node-agent-vgsmj         0      <none>
-velero-df956775b-clxw2   1002   true
+node-agent-64l4f         0      <none>
+velero-df956775b-rzqhf   1002   true
 ```
 
 <!-- gate: output -->
@@ -1049,7 +1072,7 @@ velero backup-location get
 <!-- gate: output -->
 ```text
 NAME      PROVIDER   BUCKET/PREFIX   PHASE       LAST VALIDATED                  ACCESS MODE   DEFAULT
-default   aws        velero          Available   2026-12-12 04:32:51 +0000 UTC   ReadWrite     true
+default   aws        velero          Available   2026-12-12 05:22:06 +0000 UTC   ReadWrite     true
 ```
 
 ### 5. The workload and its marker row
@@ -1226,7 +1249,7 @@ kubectl -n "$NS" exec postgres-0 -- psql -U app -d app -tAc "select count(*) fro
 
 <!-- gate: output -->
 ```text
-marker-2fd953f17885
+marker-bcc199e057d7
 ```
 
 <!-- gate: output -->
@@ -1241,7 +1264,10 @@ newest token, with `psql` run inside the pod.
 
 A volume snapshot is crash-consistent. It captures the disk as it stands,
 the way a power cut would leave it. It does not quiesce Postgres first, and
-this lab runs no hook. The hook steps in step 3 of
+this lab runs no hook.
+[03.05](../03-config-and-storage/05-stateful-data-patterns.md) covers
+snapshot restore and crash-consistent snapshots for a Postgres clone. The
+hook steps in step 3 of
 [08.02](02-backup-and-dr.md) show how to run a command before the snapshot.
 Database-native recovery is covered in 08.07 <!-- link-later: 08.07 -->.
 
@@ -1257,7 +1283,7 @@ velero backup create b1 --include-namespaces "$NS" --snapshot-move-data --wait 2
 <!-- gate: output -->
 ```text
 Waiting for backup to complete. You may safely press ctrl-c to stop waiting - your backup will continue in the background.
-.............................
+...........................
 Backup completed with status: Completed. You may check for more information using the commands `velero backup describe b1` and `velero backup logs b1`.
 ```
 
@@ -1268,7 +1294,7 @@ velero backup get
 <!-- gate: output -->
 ```text
 NAME   STATUS      ERRORS   WARNINGS   CREATED                         EXPIRES   STORAGE LOCATION   QUEUE POSITION   SELECTOR
-b1     Completed   0        0          2026-12-12 04:33:42 +0000 UTC   29d       default                             <none>
+b1     Completed   0        0          2026-12-12 05:22:59 +0000 UTC   29d       default                             <none>
 ```
 
 Three flags matter here:
@@ -1293,7 +1319,7 @@ Backup Volumes:
   CSI Snapshots:
     p08-06-app/data-postgres-0:
       Data Movement:
-        Operation ID: du-3f03ebbb-dbe8-44c8-8d6f-7d6d0f152fff.d196764c-f678-4886ce68e
+        Operation ID: du-bf98984e-5448-43cc-8645-e77dd9bf2625.20e0d828-06ce-452178d54
         Data Mover: velero-fs
         Backup Type: Incremental
         Uploader Type: kopia
@@ -1317,10 +1343,10 @@ kubectl -n "$VNS" get dataupload -o custom-columns=NAME:.metadata.name,PHASE:.st
 <!-- gate: output -->
 ```text
 NAME       PHASE       TOTAL       DONE        NODE                       START                  END
-b1-9tkr8   Completed   101215073   101215073   p08-06-src-control-plane   2026-12-12T04:33:57Z   2026-12-12T04:34:06Z
+b1-trrwv   Completed   101215073   101215073   p08-06-src-control-plane   2026-12-12T05:23:19Z   2026-12-12T05:23:26Z
 ```
 
-The upload ran from 04:33:57 to 04:34:06 UTC, a window of 9 seconds. It ran
+The upload ran from 05:23:19 to 05:23:26 UTC, a window of 7 seconds. It ran
 on the source cluster's node, which is the only node in this one-node kind
 cluster. Next the lab checks that no snapshot is left behind:
 
@@ -1349,11 +1375,11 @@ Objects:         24
 
 <!-- gate: output -->
 ```text
-backup took 29 seconds
+backup took 28 seconds
 ```
 
 The bucket holds 84.4 MB in 24 objects. The moved data was 101,215,073
-bytes, from a 1Gi claim. The whole backup took 29 seconds, and the script
+bytes, from a 1Gi claim. The whole backup took 28 seconds, and the script
 prints that time itself, from its own clock. These are the numbers from one
 run, on one node, for one volume. They are not a benchmark.
 
@@ -1372,8 +1398,8 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
 
 <!-- gate: output -->
 ```text
-p08-06-src-control-plane 1.053GiB / 15.61GiB
-p08-06-garage 93.65MiB / 256MiB
+p08-06-src-control-plane 1.051GiB / 15.61GiB
+p08-06-garage 93.41MiB / 256MiB
 ```
 
 ```bash
@@ -1382,11 +1408,11 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=497
+some avg10=0.00 avg60=0.00 avg300=0.00 total=850
 full avg10=0.00 avg60=0.00 avg300=0.00 total=8
 ```
 
-The source node used 1.053 GiB of 15.61 GiB, and the store used 93.65 MiB of
+The source node used 1.051 GiB of 15.61 GiB, and the store used 93.41 MiB of
 256 MiB. Memory pressure stayed at zero over the 10, 60 and 300 second
 averages. Check these numbers on your own hardware.
 
@@ -1412,8 +1438,9 @@ name.
 ### 7. Delete the namespace and restore it
 
 A drill only tests the restore if the namespace is gone first. The target for
-this restore is 300 seconds, written into the script before the run. Delete
-the namespace, check that no volume is left, then restore from the bucket.
+this restore is 300 seconds, written into the script before the run. The
+clock starts after the delete, so the delete is not timed. Delete the
+namespace, check that no volume is left, then restore from the bucket.
 
 ```bash
 kubectl delete ns "$NS" --wait=true --timeout=300s
@@ -1459,7 +1486,7 @@ kubectl -n "$VNS" get datadownload -o custom-columns=NAME:.metadata.name,PHASE:.
 <!-- gate: output -->
 ```text
 NAME       PHASE       TOTAL       DONE
-r1-txjfl   Completed   101215073   101215073
+r1-cczf4   Completed   101215073   101215073
 ```
 
 The StatefulSet rolls out, then the drill reads the marker row back:
@@ -1473,27 +1500,28 @@ marker
 
 <!-- gate: output -->
 ```text
+Waiting for 1 pods to be ready...
 partitioned roll out complete: 1 new pods have been updated...
 ```
 
 <!-- gate: output -->
 ```text
-expected: marker-2fd953f17885
+expected: marker-bcc199e057d7
 ```
 
 <!-- gate: output -->
 ```text
-marker-2fd953f17885
+marker-bcc199e057d7
 ```
 
 <!-- gate: output -->
 ```text
-restore RTO: 32 seconds against a target of 300: within
+restore RTO: 26 seconds against a target of 300: within
 ```
 
 The last line is the script's own: it starts a clock before `restore create`,
 stops it after the marker read, and prints the elapsed time next to the
-target. The restore took 32 seconds against 300. The clock does not cover
+target. The restore took 26 seconds against 300. The clock does not cover
 detection, the decision to restore, or anything before the create. A real
 incident adds those minutes.
 
@@ -1547,7 +1575,7 @@ echo "rebuild clock: the storage layer is ready after $((SECONDS - T1)) seconds"
 
 <!-- gate: output -->
 ```text
-rebuild clock: the storage layer is ready after 67 seconds
+rebuild clock: the storage layer is ready after 68 seconds
 ```
 
 The install is the same command as on the source cluster. The lab then
@@ -1557,7 +1585,7 @@ and `restricted` refuses that, as the
 waits for both workloads.
 
 ```bash
-helm install velero vmware-tanzu/velero -n "$VNS" --version "$VELERO_CHART" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
+helm install velero "$DL/velero-$VELERO_CHART.tgz" -n "$VNS" --skip-crds -f velero-values.yaml 2>&1 | grep -E '^(NAME|STATUS):'
 ns "$VNS" baseline
 kubectl -n "$VNS" rollout status deploy/velero --timeout=240s
 kubectl -n "$VNS" rollout status ds/node-agent --timeout=240s
@@ -1593,33 +1621,41 @@ kubectl get sc
 
 <!-- gate: output -->
 ```text
-rebuild clock: Velero has synced the backup after 138 seconds
+rebuild clock: Velero has synced the backup after 137 seconds
 ```
 
 <!-- gate: output -->
 ```text
 NAME      PROVIDER   BUCKET/PREFIX   PHASE       LAST VALIDATED                  ACCESS MODE   DEFAULT
-default   aws        velero          Available   2026-12-12 04:36:22 +0000 UTC   ReadOnly      true
+default   aws        velero          Available   2026-12-12 05:26:29 +0000 UTC   ReadOnly      true
 ```
 
 <!-- gate: output -->
 ```text
 NAME   STATUS      ERRORS   WARNINGS   CREATED                         EXPIRES   STORAGE LOCATION   QUEUE POSITION   SELECTOR
-b1     Completed   0        0          2026-12-12 04:33:42 +0000 UTC   29d       default                             <none>
+b1     Completed   0        0          2026-12-12 05:22:59 +0000 UTC   29d       default                             <none>
 ```
 
 <!-- gate: output -->
 ```text
 NAME                    PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-p08-06-fast (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   108s
-standard                rancher.io/local-path   Delete          WaitForFirstConsumer   false                  2m7s
+p08-06-fast (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   107s
+standard                rancher.io/local-path   Delete          WaitForFirstConsumer   false                  2m5s
 ```
 
 `ReadOnly` disables backup creation and deletion from the second cluster, so
-a drill cannot change the record it reads. The object store stays the source
-of truth, as [How Velero works][hvw] explains. Sync runs every minute by
+Velero there will not change the record it reads. The object store stays the
+source of truth, as [How Velero works][hvw] explains.
+
+`ReadOnly` is a Velero setting, not a storage permission. The lab hands the
+second cluster the same read-write key as the first, in the same
+`velero-cloud-credentials` Secret. A compromised second cluster, or its
+root data-mover pods, could still write to the bucket and delete from it.
+Issue the second cluster a key that can only read that bucket. In Garage, that
+is a second key granted with `garage bucket allow --read` and no `--write`.
+The lab did not test a read-only key. Sync runs every minute by
 default (`--backup-sync-period`), and the lab sets 30 seconds. The sync is why
-the clock reads 138 seconds here. The 71 seconds after the storage layer
+the clock reads 137 seconds here. The 69 seconds after the storage layer
 cover the Velero install, the rollouts and the wait for the first sync. The
 transcript does not split them further.
 
@@ -1632,7 +1668,7 @@ why this lab moves the bytes through the bucket.
 
 On the slower lab host, the pulls of the seven CSI sidecar images took
 minutes and stretched the rebuild. The committed recording is from a runner,
-so the 177 seconds below is a fast host's number. Expect more on a small
+so the 179 seconds below is a fast host's number. Expect more on a small
 one, and time your own drill.
 
 #### The StorageClass mapping
@@ -1685,7 +1721,7 @@ Restore completed with status: Completed. You may check for more information usi
 <!-- gate: output -->
 ```text
 NAME       PHASE       TOTAL       DONE
-r2-zx2r9   Completed   101215073   101215073
+r2-5h6hj   Completed   101215073   101215073
 ```
 
 <!-- gate: output -->
@@ -1696,22 +1732,22 @@ partitioned roll out complete: 1 new pods have been updated...
 
 <!-- gate: output -->
 ```text
-expected: marker-2fd953f17885
+expected: marker-bcc199e057d7
 ```
 
 <!-- gate: output -->
 ```text
-marker-2fd953f17885
+marker-bcc199e057d7
 ```
 
 <!-- gate: output -->
 ```text
-rebuild RTO: 177 seconds against a target of 1200: within
+rebuild RTO: 179 seconds against a target of 1200: within
 ```
 
 The rebuild RTO runs from the cluster build to the marker read.
 
-The rebuild RTO is 177 seconds against the 1,200-second target, and the
+The rebuild RTO is 179 seconds against the 1,200-second target, and the
 script prints `within`. The 1.19.0 known issue with mixed binding modes,
 described under Diagram C, did not apply: this Pod has one claim.
 
@@ -1789,7 +1825,7 @@ velero restore describe r2 | sed -n '/^Warnings:/,/^Errors:/p' | cut -c1-220
 <!-- gate: output -->
 ```text
 NAME   BACKUP   STATUS      STARTED                         COMPLETED                       ERRORS   WARNINGS   CREATED                         SELECTOR
-r2     b1       Completed   2026-12-12 04:37:24 +0000 UTC   2026-12-12 04:38:01 +0000 UTC   0        1          2026-12-12 04:37:24 +0000 UTC   <none>
+r2     b1       Completed   2026-12-12 05:26:30 +0000 UTC   2026-12-12 05:27:09 +0000 UTC   0        1          2026-12-12 05:26:30 +0000 UTC   <none>
 ```
 
 <!-- gate: output -->
@@ -1838,7 +1874,9 @@ deleted. With `Retain`, the volume is kept and moves to the `Released` phase.
 A released volume is not given to another claim until its `claimRef` is
 cleared. A claim can pre-bind to a specific volume with `volumeName`. The
 Kubernetes page on [persistent volumes][pv-docs] documents both, and
-[03.04, reclaim][r0304] covers the policy itself.
+[03.04, reclaim][r0304] covers the policy itself. 03.04 shows `Retain`, the
+`Released` phase and clearing `claimRef`. This step adds only the class change
+and the rebind.
 
 The steps below stop the database, set the policy to `Retain`, delete the
 claim, and then rebind the volume to a claim of the new class. The script
@@ -1893,7 +1931,7 @@ kubectl patch pv "$PV" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
 
 <!-- gate: output -->
 ```text
-persistentvolume/pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec patched
+persistentvolume/pvc-7e9b79ae-3d70-4e25-ab99-fa619748749b patched
 ```
 
 Delete the claim. The volume stays, and the transcript shows what it looks like
@@ -1915,7 +1953,7 @@ kubectl get pv "$PV" -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,
 <!-- gate: output -->
 ```text
 NAME                                       STATUS     RECLAIM   CLASS
-pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec   Released   Retain    p08-06-fast
+pvc-7e9b79ae-3d70-4e25-ab99-fa619748749b   Released   Retain    p08-06-fast
 ```
 
 The volume is `Released` and `Retain`. It still holds the data and still
@@ -1929,7 +1967,7 @@ kubectl patch pv "$PV" --type merge -p '{"spec":{"storageClassName":"p08-06-arch
 
 <!-- gate: output -->
 ```text
-persistentvolume/pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec patched
+persistentvolume/pvc-7e9b79ae-3d70-4e25-ab99-fa619748749b patched
 ```
 
 Create the claim in the new class. It names the volume with `volumeName`, so
@@ -1943,7 +1981,7 @@ metadata: {name: data-postgres-0, namespace: p08-06-app}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: p08-06-archive
-  volumeName: pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec
+  volumeName: pvc-7e9b79ae-3d70-4e25-ab99-fa619748749b
   resources: {requests: {storage: 1Gi}}
 ```
 
@@ -1985,7 +2023,7 @@ kubectl -n "$NS" get pvc data-postgres-0 -o custom-columns=NAME:.metadata.name,C
 <!-- gate: output -->
 ```text
 NAME              CLASS            VOLUME
-data-postgres-0   p08-06-archive   pvc-862d7f47-e6e7-43e1-9767-01f5e2126dec
+data-postgres-0   p08-06-archive   pvc-7e9b79ae-3d70-4e25-ab99-fa619748749b
 ```
 
 Then check the StatefulSet template.
@@ -2019,12 +2057,12 @@ marker
 
 <!-- gate: output -->
 ```text
-expected: marker-2fd953f17885
+expected: marker-bcc199e057d7
 ```
 
 <!-- gate: output -->
 ```text
-marker-2fd953f17885
+marker-bcc199e057d7
 ```
 
 ### 11. Copy a volume with pv-migrate
@@ -2108,9 +2146,9 @@ persistentvolumeclaim/data-copy created
 
 This step fails on purpose. The default mover runs as root, so it can read
 any file on the source. With `--non-root` the mover runs as UID 10000 instead,
-and the copy cannot read files that belong to another user. The upstream
-security model says `--non-root` "will fail if the source PVC contains files
-not readable by the non-root user".
+and the copy cannot read files that belong to another user. The
+[CLI reference][pvcli] says the migration "will fail if the source PVC
+contains files not readable by the non-root user".
 
 The source data is owned by UID 999, the user the database runs as, and
 Postgres keeps its data directory readable by that user only. The mover in
@@ -2122,7 +2160,7 @@ pv-migrate --source data-postgres-0 --dest data-fail --source-namespace "$NS" --
 
 <!-- gate: output -->
 ```text
-04:38:27 ERR ❌ Migration failed error="mount: pod p08-06-app/pv-migrate-sought-horse-mount-rsync-pwn9m failed: rsync exited with code 23 (partial transfer due to error)"
+05:27:45 ERR ❌ Migration failed error="mount: pod p08-06-app/pv-migrate-literate-hermit-mount-rsync-bs4qp failed: rsync exited with code 23 (partial transfer due to error)"
 ```
 
 The log names the cause. rsync cannot open the source directory. The lines
@@ -2167,7 +2205,7 @@ pv-migrate cleanup --all --force 2>&1 | tail -n 1
 
 <!-- gate: output -->
 ```text
-04:38:27 INF    🧹 Removed release release=pv-migrate-sought-horse-mount namespace=p08-06-app
+05:27:45 INF    🧹 Removed release release=pv-migrate-literate-hermit-mount namespace=p08-06-app
 ```
 
 The fix is to run the mover as the owner of the files, not as root and not as
@@ -2176,7 +2214,15 @@ UID 10000. The values file below sets `rsync.podSecurityContext` and
 `RuntimeDefault` seccomp profile and `allowPrivilegeEscalation: false`, and it
 drops all capabilities. The mover still runs under the namespace's
 `restricted` level. The command still passes `--non-root`, which is what
-starts the mover without root, and the values override its UID:
+starts the mover without root, and the values override its UID.
+
+This fix has a cost. The CLI reference says `--non-root` skips ownership and
+directory-timestamp preservation (`--no-o --no-g --omit-dir-times`). Every
+file in the copy is owned by the mover's UID. That suits a volume with one
+owner, as this Postgres volume has. A volume with several owners, or one that
+needs its original ownership, needs another route: run the default root mover
+in a namespace that allows it, or fix ownership after the copy. The lab did
+not test either.
 
 ```yaml
 rsync:
@@ -2191,15 +2237,15 @@ pv-migrate --source data-postgres-0 --dest data-copy --source-namespace "$NS" --
 
 <!-- gate: output -->
 ```text
-04:38:27 INF       🚚 Created rsync job job=pv-migrate-proper-chicken-mount-rsync namespace=p08-06-app image=docker.io/utkuozdemir/pv-migrate-rsync:v3.9.0 mounts=data-postgres-0:/source:ro,data-copy:/dest
-04:38:27 INF    ⏳ Waiting for the job pod to start job=pv-migrate-proper-chicken-mount-rsync
-04:38:30 INF    🏃 Job pod is running pod=pv-migrate-proper-chicken-mount-rsync-n66c8 node=p08-06-dst-control-plane
-04:38:33 INF    📂 Copied data transferred=96.5MiB
-04:38:33 INF    🧹 Removed release release=pv-migrate-proper-chicken-mount namespace=p08-06-app
-04:38:33 INF ✅ Migration succeeded strategy=mount duration=6s
+05:27:45 INF       🚚 Created rsync job job=pv-migrate-many-toad-mount-rsync namespace=p08-06-app image=docker.io/utkuozdemir/pv-migrate-rsync:v3.9.0 mounts=data-postgres-0:/source:ro,data-copy:/dest
+05:27:45 INF    ⏳ Waiting for the job pod to start job=pv-migrate-many-toad-mount-rsync
+05:27:47 INF    🏃 Job pod is running pod=pv-migrate-many-toad-mount-rsync-j2g7t node=p08-06-dst-control-plane
+05:27:50 INF    📂 Copied data transferred=96.5MiB
+05:27:50 INF    🧹 Removed release release=pv-migrate-many-toad-mount namespace=p08-06-app
+05:27:50 INF ✅ Migration succeeded strategy=mount duration=5s
 ```
 
-The copy finished in 6 seconds and moved 96.5MiB. The next command looks for
+The copy finished in 5 seconds and moved 96.5MiB. The next command looks for
 a leftover rsync pod and prints its log if it finds one. It prints nothing,
 because pv-migrate already removed the release. The second command removes
 any release that is left:
@@ -2211,19 +2257,19 @@ pv-migrate cleanup --all --force 2>&1 | tail -n 1
 
 <!-- gate: output -->
 ```text
-04:38:33 INF 🧹 No pv-migrate releases found
+05:27:50 INF 🧹 No pv-migrate releases found
 ```
 
 A Postgres pod that mounts the new claim reads the marker. It is the same
-check as step 10, on a different volume. The pod carries the baseline. It runs
-under the namespace's default ServiceAccount with no token mounted, where a
-real workload would have a ServiceAccount of its own.
+check as step 10, on a different volume. The pod carries the baseline. It
+runs under the namespace's `postgres` ServiceAccount, with no token mounted.
 
 ```yaml
 apiVersion: v1
 kind: Pod
 metadata: {name: postgres-copy, namespace: p08-06-app, labels: {app: postgres-copy}}
 spec:
+  serviceAccountName: postgres
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -2280,12 +2326,12 @@ marker postgres-copy
 
 <!-- gate: output -->
 ```text
-expected: marker-2fd953f17885
+expected: marker-bcc199e057d7
 ```
 
 <!-- gate: output -->
 ```text
-marker-2fd953f17885
+marker-bcc199e057d7
 ```
 
 The claims now show three volumes. `data-postgres-0` is the rebound original,
@@ -2322,8 +2368,8 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
 
 <!-- gate: output -->
 ```text
-p08-06-dst-control-plane 931.2MiB / 15.61GiB
-p08-06-garage 93.12MiB / 256MiB
+p08-06-dst-control-plane 930MiB / 15.61GiB
+p08-06-garage 92.89MiB / 256MiB
 ```
 
 Memory pressure stayed at zero over the averaging windows. The `some` and
@@ -2335,7 +2381,7 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=501
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1033
 full avg10=0.00 avg60=0.00 avg300=0.00 total=12
 ```
 
@@ -2350,9 +2396,9 @@ awk '{n=$2+0; if ($2 ~ /GiB/) n*=1024; else if ($2 ~ /KiB|kB/) n/=1024; if (n>m[
 
 <!-- gate: output -->
 ```text
-peak p08-06-dst-control-plane 906 MiB
-peak p08-06-garage 96 MiB
-peak p08-06-src-control-plane 1100 MiB
+peak p08-06-dst-control-plane 931 MiB
+peak p08-06-garage 93 MiB
+peak p08-06-src-control-plane 1079 MiB
 ```
 
 Cleanup runs on exit, in a `trap`. It removes both clusters, the object store,
@@ -2371,7 +2417,7 @@ and `docker ps -a` that nothing named `p08-06-` is left.
 
 A restore that nobody has timed is a guess. Write the target down before the
 drill starts. The lab sets two targets in the script before it runs: 300
-seconds to delete one namespace and restore it, and 1,200 seconds to rebuild
+seconds to restore one deleted namespace, and 1,200 seconds to rebuild
 the namespace on a new cluster from the bucket alone. The script prints the
 elapsed time, the target and `within` or `over`, so the result comes from the
 clock and not from how the drill felt.
@@ -2382,8 +2428,8 @@ numbers.
 
 | Drill | Target | Measured | Result |
 |---|---|---|---|
-| Delete the namespace, restore it in place, read the marker | 300 s | 32 s | within |
-| Rebuild on a new cluster, read the marker | 1,200 s | 177 s | within |
+| Restore the deleted namespace in place, read the marker (the delete is not timed) | 300 s | 26 s | within |
+| Rebuild on a new cluster, read the marker | 1,200 s | 179 s | within |
 
 The rebuild drill, in the order the script runs it:
 
@@ -2391,17 +2437,17 @@ The rebuild drill, in the order the script runs it:
    clock. The script starts it just before it creates the new cluster.
 2. Create the new cluster. The lab's was ready after 29 seconds.
 3. Build the storage layer: the snapshot CRDs, the snapshot controller, a
-   snapshot-capable CSI driver and a StorageClass. It was ready after 67
+   snapshot-capable CSI driver and a StorageClass. It was ready after 68
    seconds.
 4. Install Velero with its backup location set to `ReadOnly`, then wait for it
-   to sync the backup from the bucket. The sync finished after 138 seconds.
+   to sync the backup from the bucket. The sync finished after 137 seconds.
 5. Apply the StorageClass mapping ConfigMap before the restore, because the
    restore reads it.
 6. Create the restore from the backup, with `--wait`.
 7. Check that the DataDownload is `Completed`, with its bytes done equal to
    its total. Do not call the restore done on the restore's own status alone.
 8. Read the marker row from the database and compare it with the value written
-   before the backup. Stop the clock here. The lab's check finished after 177
+   before the backup. Stop the clock here. The lab's check finished after 179
    seconds, and the script printed `within`.
 
 The commands for steps 2 to 8 are in step 8 above, and the outputs are
@@ -2480,6 +2526,12 @@ Two limits matter for the design, both from the
 > **In production:** put the bucket in another account and another region
 > from the cluster. Scope the storage key to that one bucket. A key that can
 > reach other buckets turns a cluster compromise into a wider data loss.
+
+> **In production:** issue the target cluster its own storage key with
+> read permission on the backup bucket and no write permission. The
+> `ReadOnly` access mode is enforced by Velero alone, so it does not stop a
+> compromised target cluster or its mover pods from writing with a writable
+> key. The lab reused the writable key on both clusters.
 
 > **In production:** set the backup schedule and its TTL in a schedule
 > object, not by hand. The lab backup ran with no TTL flag and its
@@ -2590,11 +2642,14 @@ rsync:
       drop: ["ALL"]
 ```
 
-Take the `runAsUser` value from the files, not from a default. The lab's
-deliberate failure ran the mover with `--non-root`, which starts it as UID
-10000, while the files belonged to UID 999. The fix was to run the mover as
-the owner under the same `restricted` settings. The
-[pv-migrate security model][pvsec] says `--non-root` fails when the source
+Take the `runAsUser` value from the files, not from a default. `--non-root`
+gives up ownership and timestamp preservation, so this fix suits a volume
+with a single owner. For mixed ownership, run the default root mover in a
+namespace that allows it, or fix ownership after the copy. The lab did not
+test that. The lab's deliberate failure ran the mover with `--non-root`,
+which starts it as UID 10000, while the files belonged to UID 999. The fix
+was to run the mover as the owner under the same `restricted` settings. The
+[pv-migrate CLI reference][pvcli] says `--non-root` fails when the source
 holds files the non-root user cannot read.
 
 Back up with the data mover, and wait for it to finish:
@@ -2651,13 +2706,15 @@ Checklist before you call a restore drill done:
   namespace their Pod Security labels before anything runs in them.
 - Write a marker row before the backup, and read it back after the restore.
   A restore with no marker check proves nothing about the data.
-- Set the backup location on the target cluster to `ReadOnly`, so the target
-  cannot change the bucket.
+- Set the backup location on the target cluster to `ReadOnly`, so Velero
+  will not change the bucket, and give the target a storage key with read
+  permission only, so the key will not allow it either.
 - Time the drill with a clock that starts at the declaration and stops at
   the marker check.
 - State the target before the drill, and print `within` or `over` from the
   script.
 - After the restore, list the RoleBindings whose `roleRef` does not resolve.
+  The lab checked one binding by hand in step 9 and ran no listing command.
 
 ## Test your understanding
 
@@ -2706,7 +2763,7 @@ the provider decrypts the object for that reader. Do not change the
 
 </details>
 
-**3. The drill reports `restore RTO: 32 seconds against a target of
+**3. The drill reports `restore RTO: 26 seconds against a target of
 300`. Name three things that figure leaves out.**
 
 <details>
@@ -2717,7 +2774,7 @@ stayed up, from a backup already in the bucket. It leaves out:
 
 1. The rebuild of the cluster. Step 8 times a rebuild from nothing, with a
    new cluster, the Velero install and the StorageClass mapping. That took
-   177 seconds against a target of 1,200.
+   179 seconds against a target of 1,200.
 2. Detection and decision time. The clock starts when the restore runs, not
    when the loss happened or was noticed.
 3. The size of the data. The drill moved one volume of 101,215,073 bytes. A
@@ -2805,10 +2862,12 @@ The least change keeps every restricted field the failing pod already had,
 which step 11 also shows: `runAsNonRoot`, dropped capabilities, no privilege
 escalation and the `RuntimeDefault` seccomp profile. Only the UID changes.
 Run the mover as UID 999, the owner of the files. The fix in step 11 does this
-under `restricted`, and the copy finishes in 6 seconds with 96.5MiB
+under `restricted`, and the copy finishes in 5 seconds with 96.5MiB
 transferred.
 The chart values `rsync.podSecurityContext` and `rsync.securityContext`
-are where that setting goes [pvvalues].
+are where that setting goes [pvvalues]. The fix has a cost: `--non-root`
+skips ownership and timestamp preservation [pvcli], so it suits a volume
+with one owner.
 
 </details>
 
