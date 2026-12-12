@@ -23,7 +23,10 @@
 #
 # Pins. Chart 0.5.0 of the driver, pulled by its OCI digest from registry.k8s.io;
 # the driver image v0.5.0 by index digest; the test image by digest. Nothing is
-# downloaded as a tool: kubectl, helm and jq come from your PATH.
+# downloaded as a tool: kubectl, helm and jq come from your PATH, and their
+# versions are not pinned (step 6a prints them, so a recording says which ran).
+# Step 6a also needs a docker CLI that can reach the kind node container.
+# Without one, only the CDI check in that step is skipped.
 #
 # Needs a cluster on Kubernetes 1.37 or later (the extended-resource step uses
 # DRAExtendedResource, stable in 1.37) and a container runtime with CDI turned
@@ -76,6 +79,8 @@ until_output() { local t=$1; shift; local i out; for i in $(seq 1 "$t"); do out=
 echo '## step 6a: the API version, the node runtime and the pins'
 run <<'CMD'
 kubectl version | grep -E 'Client Version|Server Version'
+helm version --short
+jq --version
 CMD
 run <<'CMD'
 kubectl get --raw /apis/resource.k8s.io | jq -r '"preferred: " + .preferredVersion.groupVersion, "served: " + ([.versions[].version] | join(" "))'
@@ -85,10 +90,15 @@ kubectl api-resources --api-group=resource.k8s.io --no-headers | awk '{print $1,
 CMD
 node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 export node
+if command -v docker >/dev/null 2>&1 && docker inspect "$node" >/dev/null 2>&1; then
 run <<'CMD'
 docker exec "$node" crictl info | jq -c '{enableCDI: .config.enableCDI, cdiSpecDirs: .config.cdiSpecDirs}'
 docker exec "$node" containerd --version
 CMD
+else
+  echo "skipped: no docker CLI that reaches the node container, so the CDI check did not run"
+  echo
+fi
 run <<'CMD'
 echo "chart:  $CHART@$CHART_DIGEST"
 echo "driver: registry.k8s.io/dra-example-driver/dra-example-driver:$DRIVER_IMAGE_TAG"
