@@ -231,10 +231,10 @@ kind: EndpointSlice
 metadata:
   name: ghost-api-manual
   labels: {kubernetes.io/service-name: ghost-api}
-addressType: IPv4
+addressType: FQDN
 ports: [{port: 443}]
 endpoints:
-- addresses: ["192.0.2.1"] # TEST-NET-1, reserved for documentation: nothing lives there
+- addresses: ["ghost.invalid"] # .invalid never resolves, and kube-proxy routes no FQDN endpoint
   conditions: {ready: true}
 EOF
 CMD
