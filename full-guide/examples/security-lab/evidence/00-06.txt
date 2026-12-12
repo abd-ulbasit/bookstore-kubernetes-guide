@@ -89,3 +89,460 @@ pod "catalog" deleted from p00-06 namespace
 $ kubectl delete namespace p00-06
 namespace "p00-06" deleted
 [exit 0]
+
+
+# Steps 1 to 8, recorded later by running examples/security-lab/labs/00-06-ssa.sh
+# from the repository root, on a GitHub Actions runner (a hosted 4 vCPU
+# machine, not the lab host), through the generic job of lab-on-runner.yml:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942444088
+# The script ran as it stands in this commit. The commit the workflow records
+# is a temporary one it made on top of the branch's HEAD (f95e0f8) to carry
+# the script: 5793deae8905890f219fc1f3a745f246b73c5859.
+# Tier A: a kind cluster of one node, Kubernetes v1.37.0 (kind v0.33.0, node
+# image pinned by digest in examples/security-lab/kind, containerd 2.3.4),
+# kubectl v1.37.2, jq 1.8.1. The one image is busybox 1.37, pinned by digest
+# in the script. No tool is downloaded. The HorizontalPodAutoscaler ran with
+# no metrics-server: it enforces minReplicas before it reads a metric.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. This host is not the lab host, so the etcd
+# unsafe-no-fsync setting and the local registry caches the lab host uses
+# were not in play, and the step 8 footprint is a runner's, not the small
+# host's. Earlier versions of the script ran twice on runners with fixes in
+# between (an unquoted y in a YAML list, a dry run whose value matched the
+# live one, and an HPA step that did not show who owned replicas). This is the
+# third run. The script exited 0. The steps use the namespace p00-06-ssa and
+# the custom resource definition widgets.lab.p00-06.example, both deleted at
+# the end. The node name in step 8 is the runner's. Times in the managedFields
+# of step 2 are the run's.
+## step 1: a Deployment created by client-side apply
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ jq --version
+jq-1.8.1
+
+$ kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}{"\n"}'
+v1.37.0
+
+$ kubectl create namespace p00-06-ssa
+namespace/p00-06-ssa created
+
+$ kubectl label namespace p00-06-ssa pod-security.kubernetes.io/enforce=restricted
+namespace/p00-06-ssa labeled
+
+$ kubectl create serviceaccount web-sa -n p00-06-ssa
+serviceaccount/web-sa created
+
+$ cat web.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: p00-06-ssa
+  labels:
+    app: web
+spec:
+  replicas: 1
+  minReadySeconds: 5
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      serviceAccountName: web-sa
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec  # busybox:1.37
+          command: ["sleep", "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+
+$ kubectl apply -f web.yaml
+deployment.apps/web created
+
+$ kubectl rollout status deploy/web -n p00-06-ssa --timeout=120s
+Waiting for deployment "web" rollout to finish: 0 of 1 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web" successfully rolled out
+
+## step 2: read managedFields
+$ owners() { kubectl get "$1" -n p00-06-ssa -o json --show-managed-fields | jq -r '.metadata.managedFields[] | "\(.manager) \(.operation)\(if .subresource then " (" + .subresource + ")" else "" end)"' | sort; }
+
+$ owns() { kubectl get "$1" -n p00-06-ssa -o json --show-managed-fields | jq -r --arg re "$2" '.metadata.managedFields[] | "\(.manager) \(.operation)\(if .subresource then " (" + .subresource + ")" else "" end)" as $who | (.fieldsV1 | [paths(. == {}) | select(last != ".") | map(sub("^f:"; "")) | join(".")] | .[] | select(test($re))) | "\($who) | \(.)"' | sort; }
+
+$ kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq '.metadata.managedFields | length, (.[0] | del(.fieldsV1))'
+2
+{
+  "apiVersion": "apps/v1",
+  "fieldsType": "FieldsV1",
+  "manager": "kubectl-client-side-apply",
+  "operation": "Update",
+  "time": "2026-12-12T06:37:36Z"
+}
+
+$ kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq -c '.metadata.managedFields[0].fieldsV1["f:spec"] | keys, (.["f:template"]["f:spec"]["f:containers"] | keys)'
+["f:minReadySeconds","f:progressDeadlineSeconds","f:replicas","f:revisionHistoryLimit","f:selector","f:strategy","f:template"]
+["k:{\"name\":\"web\"}"]
+
+$ owns deploy/web 'replicas|minReadySeconds|image$'
+kube-controller-manager Update (status) | status.replicas
+kubectl-client-side-apply Update | spec.minReadySeconds
+kubectl-client-side-apply Update | spec.replicas
+kubectl-client-side-apply Update | spec.template.spec.containers.k:{"name":"web"}.image
+
+$ kubectl get deploy web -n p00-06-ssa -o json | jq -r '.metadata.annotations | keys[]'
+deployment.kubernetes.io/revision
+kubectl.kubernetes.io/last-applied-configuration
+
+## step 3: from client-side apply to server-side apply
+$ kubectl apply --server-side -f web.yaml
+deployment.apps/web serverside-applied
+
+$ owners deploy/web
+kube-controller-manager Update (status)
+kubectl Apply
+kubectl-last-applied Apply
+
+$ owns deploy/web 'replicas|minReadySeconds'
+kube-controller-manager Update (status) | status.replicas
+kubectl Apply | spec.minReadySeconds
+kubectl Apply | spec.replicas
+
+$ kubectl get deploy web -n p00-06-ssa -o json | jq -r '.metadata.annotations | keys[]'
+deployment.kubernetes.io/revision
+kubectl.kubernetes.io/last-applied-configuration
+
+## step 4: two managers, one field
+# Deliberate failure: team-b applies minReadySeconds: 30, which kubectl owns with the value 5. Expect a conflict.
+$ cat team-b.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: p00-06-ssa
+spec:
+  minReadySeconds: 30
+
+$ kubectl apply --server-side --field-manager=team-b -f team-b.yaml
+error: Apply failed with 1 conflict: conflict with "kubectl": .spec.minReadySeconds
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+minReadySeconds=5
+
+# Way out 1: --force-conflicts. The value changes and the field leaves the other manager.
+$ kubectl apply --server-side --field-manager=team-b --force-conflicts -f team-b.yaml
+deployment.apps/web serverside-applied
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+minReadySeconds=30
+
+$ owns deploy/web 'minReadySeconds'
+team-b Apply | spec.minReadySeconds
+
+# Deliberate failure: kubectl applies its file again, which still says 5. The conflict is now with team-b.
+$ kubectl apply --server-side -f web.yaml
+error: Apply failed with 1 conflict: conflict with "team-b": .spec.minReadySeconds
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+
+# Way out 2: the file takes the live value, so the two managers share the field.
+$ kubectl apply --server-side -f web.yaml
+deployment.apps/web serverside-applied
+
+$ owns deploy/web 'minReadySeconds'
+kubectl Apply | spec.minReadySeconds
+team-b Apply | spec.minReadySeconds
+
+# Way out 3: team-b gives up its claim by applying without the field. The value stays.
+$ kubectl apply --server-side --field-manager=team-b -f team-b-empty.yaml
+deployment.apps/web serverside-applied
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+minReadySeconds=30
+
+$ owns deploy/web 'minReadySeconds'
+kubectl Apply | spec.minReadySeconds
+
+## step 5: list types and merge keys
+$ kubectl get --raw /openapi/v3/apis/apps/v1 | jq -r '.components.schemas["io.k8s.api.core.v1.Container"].properties | to_entries[] | select(.key | IN("env","ports","args","command","volumeMounts")) | "\(.key): \(.value["x-kubernetes-list-type"]) \(.value["x-kubernetes-list-map-keys"] // [] | join(","))"'
+args: atomic 
+command: atomic 
+env: map name
+ports: map containerPort,protocol
+volumeMounts: map mountPath
+
+$ cat team-b-env.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: p00-06-ssa
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          env:
+            - name: LOG_LEVEL
+              value: debug
+
+$ kubectl apply --server-side --field-manager=team-b -f team-b-env.yaml
+deployment.apps/web serverside-applied
+
+$ kubectl rollout status deploy/web -n p00-06-ssa --timeout=120s
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out
+
+$ owns deploy/web 'containers[.]k:[{]"name":"web"[}][.](env|name|image)'
+kubectl Apply | spec.template.spec.containers.k:{"name":"web"}.image
+kubectl Apply | spec.template.spec.containers.k:{"name":"web"}.name
+team-b Apply | spec.template.spec.containers.k:{"name":"web"}.env.k:{"name":"LOG_LEVEL"}.name
+team-b Apply | spec.template.spec.containers.k:{"name":"web"}.env.k:{"name":"LOG_LEVEL"}.value
+team-b Apply | spec.template.spec.containers.k:{"name":"web"}.name
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}{.spec.template.spec.containers[0].env}{"\n"}'
+busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+[{"name":"LOG_LEVEL","value":"debug"}]
+
+$ kubectl apply -f widgets-crd.yaml
+customresourcedefinition.apiextensions.k8s.io/widgets.lab.p00-06.example created
+
+$ kubectl wait --for=condition=Established crd/widgets.lab.p00-06.example --timeout=60s
+customresourcedefinition.apiextensions.k8s.io/widgets.lab.p00-06.example condition met
+
+$ kubectl apply --server-side --field-manager=team-a -f widget-a.yaml
+widget.lab.p00-06.example/w serverside-applied
+
+$ kubectl get widget w -n p00-06-ssa -o json | jq -c .spec
+{"atomicList":["a1","a2"],"mapList":[{"name":"n1","size":1}],"setList":["s1"]}
+
+# Deliberate failure: team-b sends its own atomic list. Only one manager owns an atomic list.
+$ kubectl apply --server-side --field-manager=team-b -f widget-b.yaml
+error: Apply failed with 1 conflict: conflict with "team-a": .spec.atomicList
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+
+$ kubectl get widget w -n p00-06-ssa -o json | jq -c .spec
+{"atomicList":["a1","a2"],"mapList":[{"name":"n1","size":1}],"setList":["s1"]}
+
+# The failed apply stored nothing. Forced, it replaces the atomic list as a whole and merges the set and map lists entry by entry.
+$ kubectl apply --server-side --field-manager=team-b --force-conflicts -f widget-b.yaml
+widget.lab.p00-06.example/w serverside-applied
+
+$ kubectl get widget w -n p00-06-ssa -o json | jq -c .spec
+{"atomicList":["b1"],"mapList":[{"name":"n1","size":1},{"name":"n2","size":2}],"setList":["s1","s2"]}
+
+$ owns widget.lab.p00-06.example/w 'List'
+team-a Apply | spec.mapList.k:{"name":"n1"}.name
+team-a Apply | spec.mapList.k:{"name":"n1"}.size
+team-a Apply | spec.setList.v:"s1"
+team-b Apply | spec.atomicList
+team-b Apply | spec.mapList.k:{"name":"n2"}.name
+team-b Apply | spec.mapList.k:{"name":"n2"}.size
+team-b Apply | spec.setList.v:"s2"
+
+## step 6: who owns spec.replicas
+$ kubectl scale deploy web -n p00-06-ssa --replicas=3
+deployment.apps/web scaled
+
+$ owners deploy/web
+kube-controller-manager Update (status)
+kubectl Apply
+kubectl Update (scale)
+kubectl-last-applied Apply
+team-b Apply
+
+$ owns deploy/web 'replicas'
+kube-controller-manager Update (status) | status.replicas
+kubectl Update (scale) | spec.replicas
+
+# Deliberate failure: the file says 2 and kubectl scale set 3. Expect a conflict with the scale entry.
+$ kubectl apply --server-side -f web.yaml
+error: Apply failed with 1 conflict: conflict with "kubectl" with subresource "scale" using apps/v1: .spec.replicas
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+
+$ kubectl apply --server-side --force-conflicts -f web.yaml
+deployment.apps/web serverside-applied
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+replicas=2
+
+$ owns deploy/web 'replicas'
+kube-controller-manager Update (status) | status.replicas
+kubectl Apply | spec.replicas
+
+# The file loses its replicas line while kubectl still owns the field and no HPA has written it: the field is reset to its default, 1.
+$ kubectl apply --server-side -f web.yaml
+deployment.apps/web serverside-applied
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+replicas=1
+
+$ owns deploy/web 'replicas'
+kube-controller-manager Update (status) | status.replicas
+
+# A HorizontalPodAutoscaler with minReplicas 2 now writes the field, while no manager owns it.
+$ kubectl apply -f hpa.yaml
+horizontalpodautoscaler.autoscaling/web created
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+replicas=2
+
+$ owns deploy/web 'replicas'
+kube-controller-manager Update (status) | status.replicas
+
+# The file says replicas: 1. Nobody owns the field, so there is no conflict and the apply wins, until the HPA writes again.
+$ kubectl apply --server-side -f web.yaml
+deployment.apps/web serverside-applied
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+replicas=2
+
+$ owns deploy/web 'replicas'
+kube-controller-manager Update (scale) | spec.replicas
+kube-controller-manager Update (status) | status.replicas
+
+# Deliberate failure: Git still says replicas: 1 and the HPA wrote 2. Now the HPA owns the field: expect a conflict with kube-controller-manager.
+$ kubectl apply --server-side -f web.yaml
+error: Apply failed with 1 conflict: conflict with "kube-controller-manager" with subresource "scale" using apps/v1: .spec.replicas
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+
+# The way out is to take the line out of the file. The HPA keeps the field and the value.
+$ kubectl apply --server-side -f web.yaml
+deployment.apps/web serverside-applied
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+replicas=2
+
+$ owns deploy/web 'replicas'
+kube-controller-manager Update (scale) | spec.replicas
+kube-controller-manager Update (status) | status.replicas
+
+## step 7: dry runs and diffs against the server
+$ kubectl apply --server-side --dry-run=server -f web.yaml
+deployment.apps/web serverside-applied (server dry run)
+
+# Deliberate failure, stored nowhere: a server dry run by a third manager reports the conflict a real apply would.
+$ kubectl apply --server-side --dry-run=server --field-manager=team-c -f team-c.yaml
+error: Apply failed with 1 conflict: conflict with "kubectl": .spec.minReadySeconds
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+minReadySeconds=30
+
+$ kubectl diff --server-side -f web.yaml > diff.out; echo "exit status: $?"
+exit status: 1
+
+$ grep -E '^[+-] +minReadySeconds' diff.out
+-  minReadySeconds: 30
++  minReadySeconds: 45
+
+$ kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+minReadySeconds=30
+
+$ kubectl diff --server-side -f web.yaml; echo "exit status: $?"
+exit status: 0
+
+## step 8: the footprint, then clean up
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   9.49%     591.9MiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
+$ kubectl get ns p00-06-ssa 2>&1 | tail -1
+Error from server (NotFound): namespaces "p00-06-ssa" not found
+
+$ kubectl get crd widgets.lab.p00-06.example 2>&1 | tail -1
+Error from server (NotFound): customresourcedefinitions.apiextensions.k8s.io "widgets.lab.p00-06.example" not found
+
+## done
