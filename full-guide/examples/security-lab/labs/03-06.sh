@@ -446,6 +446,7 @@ echo '## step 7: the objects CSI adds: CSIDriver, CSINode and the sidecars regis
 run <<'CMD'
 kubectl get csidriver hostpath.csi.k8s.io -o jsonpath='attachRequired={.spec.attachRequired} podInfoOnMount={.spec.podInfoOnMount} fsGroupPolicy={.spec.fsGroupPolicy} modes={.spec.volumeLifecycleModes}{"\n"}'
 kubectl get csinode -o custom-columns=NODE:.metadata.name,DRIVERS:.spec.drivers[*].name,TOPOLOGY:.spec.drivers[*].topologyKeys
+kubectl get nodes -L topology.hostpath.csi/node
 kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c node-driver-registrar | grep -iE 'registered|Registration' | head -3 | cut -c1-180
 CMD
 
@@ -551,7 +552,7 @@ kubectl get volumeattachment
 kubectl exec writer -- cat /data/marker
 kubectl get pvc data -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
 kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-provisioner | grep -E 'GRPC call: /csi.v1.Controller/CreateVolume' | head -1 | cut -c1-170
-kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-attacher | grep -iE 'attach' | head -3 | cut -c1-170
+kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-attacher | grep -E 'using (trivial|real CSI) handler' | head -1 | cut -c1-170
 kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c hostpath | grep -E 'GRPC call: /csi.v1.Node/(NodePublishVolume|NodeStageVolume)' | head -2 | cut -c1-170
 CMD
 check "the claim is Bound" sh -c '[ "$(kubectl get pvc data -o jsonpath={.status.phase})" = Bound ]'

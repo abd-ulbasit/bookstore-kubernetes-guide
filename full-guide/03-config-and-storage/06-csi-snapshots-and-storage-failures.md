@@ -6,7 +6,7 @@
 > local volume fill up and lose its node.
 
 **Estimated time:** ~35 min read · ~15 min hands-on (the lab is scripted; it
-took about 7 minutes)
+took about 8 minutes)
 **Prerequisites:** [Part 03 ch.04](04-persistent-storage.md): StorageClass,
 PVC, PV, reclaim policy and the CSI diagram this chapter runs ·
 [Part 03 ch.05](05-stateful-data-patterns.md): the snapshot manifests that
@@ -72,7 +72,9 @@ one verb, and it makes one kind of call into the driver:
 - **csi-provisioner** calls `CreateVolume` when a claim needs a volume that
   does not exist yet.
 - **csi-attacher** calls `ControllerPublishVolume` for a VolumeAttachment,
-  which records that a volume is attached to a node.
+  which records that a volume is attached to a node. It does that only for a
+  driver that offers the call. For any other driver it marks the
+  VolumeAttachment attached and does nothing else (step 5).
 - **csi-resizer** calls `ControllerExpandVolume` when a claim asks for more
   space.
 - **csi-snapshotter** calls `CreateSnapshot` and `DeleteSnapshot` for a
@@ -125,12 +127,12 @@ uses and where the topic goes deeper.
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
 | The node plugin needs privilege and a host path, so its namespace cannot be `restricted` | One namespace labelled `enforce=privileged`, with audit and warn kept at `restricted`. Only the one container that mounts host paths is privileged. The namespace has a registry entry with a reason and an expiry | [Part 05 ch.02](../05-security/02-pod-security.md), [Part 05 ch.09](../05-security/09-running-security-on-a-platform-team.md) |
-| A snapshot or a clone is a copy of the data | Grant create on VolumeSnapshot, and create on claims that name a PVC or a VolumeSnapshot as their source, only to the people and jobs that should hold a copy. A `Retain` deletion policy keeps the storage-side copy after the Kubernetes object is gone, so the class is a data-retention choice | [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md), [Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) |
+| A snapshot or a clone is a copy of the data | Kubernetes RBAC decides who can make one: `create` on `volumesnapshots` and `create` on `persistentvolumeclaims`, since a claim whose `dataSource` names a snapshot or a claim gets a copy of that data. Grant both only to the people and jobs that should hold a copy. A `Retain` deletion policy keeps the storage-side copy after the Kubernetes object is gone, so the class is a data-retention choice. The RBAC part is cited, not run: the lab acts as a cluster admin | [RBAC reference][rbac-ref], [Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/), [Volume cloning][clone], [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) |
 | A claim is deleted while a Pod still uses it | `kubernetes.io/pvc-protection` holds the claim in Terminating until the Pod is gone. The lab deletes a claim under a running Pod to show it (step 13) | [Storage Object in Use Protection](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#storage-object-in-use-protection), [reclaim](04-persistent-storage.md#reclaim) |
 | A restore changes the volume mode of the data it copies, so a user reads it in a way its owner did not intend | The snapshot controller's `--prevent-volume-mode-conversion` flag, which defaults to true. Cited, not run | [external-snapshotter v8.7.1 README][ext-readme] |
 | A resize the driver cannot do looks as if it is still going | Read the claim's conditions and `allocatedResourceStatuses`. Ask for a size the driver accepts, and the resize completes | [Recovering from failure when expanding volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#recovering-from-failure-when-expanding-volumes) |
-| A local volume ties the data and the Pod to one node | A Pod on a local volume runs only on the node that has the volume. Recovery means a new volume on another node and a restore from a backup (steps 17 and 18) | [Local volumes](https://kubernetes.io/docs/reference/storage/volume-types/#local). Node loss and the out-of-service taint are in Part 19 ch.04 <!-- link-later: 19.04 --> |
-| A volume fills up with no warning | Watch the kubelet's volume metrics, and the `KubePersistentVolumeFillingUp` alert that reads them (step 16) | [Metrics reference](https://kubernetes.io/docs/reference/instrumentation/metrics/), [kubernetes-mixin storage alerts](https://github.com/kubernetes-monitoring/kubernetes-mixin/blob/a819073e9cfae0ca5ddfec0c0dfd8058d9efefb6/alerts/storage_alerts.libsonnet) |
+| A local volume ties the data and the Pod to one node | A Pod on a local volume runs only on the node that has the volume. Recovery means a new volume on another node and a restore from a backup (steps 17 and 18) | [Local volumes](https://kubernetes.io/docs/reference/storage/volume-types/#local). Node loss and the out-of-service taint are in [Part 19 ch.04][c19-04] |
+| A volume fills up with no warning | Watch the kubelet's volume metrics, and the `KubePersistentVolumeFillingUp` alert that reads them (step 16) | [Metrics reference](https://kubernetes.io/docs/reference/instrumentation/metrics/), [kubernetes-mixin storage alerts](https://github.com/kubernetes-sigs/kubernetes-mixin/blob/a819073e9cfae0ca5ddfec0c0dfd8058d9efefb6/alerts/storage_alerts.libsonnet) |
 
 ## Diagrams
 
@@ -226,8 +228,9 @@ that `restricted` does not allow, so its namespace gets an exception with a
 reason and an expiry, not a quiet downgrade.
 
 The commands below are the ones the lab script runs, copied from the recorded
-transcript. The output blocks are copied from the same transcript, line for
-line.
+transcript, except for two shell functions, `watch_pvc` and `free_ratio`,
+whose bodies are printed once before their first use. The output blocks are
+copied from the same transcript, line for line.
 
 ### Lab header
 
@@ -237,16 +240,18 @@ line.
   the node image for Kubernetes v1.37.0, pinned by digest in the kind config.
   The tools are kind v0.33.0 and kubectl v1.37.2. The recorded transcript is
   [`evidence/03-06.txt`](../examples/security-lab/evidence/03-06.txt).
-- **Where it ran.** The lab host was full, so all six harness runs went to a
+- **Where it ran.** The lab host was full, so all seven harness runs went to a
   GitHub-hosted runner with 4 vCPU and about 16 GiB of memory. The final one
-  is [Actions run 48925641686][run]. It ended with `checks failed: 0` and
-  `total run time: 392 seconds`, and the cluster was ready after 40 seconds.
+  is [Actions run 48932167509][run]. It ended with `checks failed: 0` and
+  `total run time: 477 seconds`, and the cluster was ready after 49 seconds.
   The transcript header says "Runner recording" and "a kind cluster of 0
   nodes". That wording is the harness's reading for a script that builds its
   own cluster. The lab made a cluster of two nodes, the one in
-  `kubectl get nodes` below. The header also names the chapter by its draft
-  file name, `06-csi-in-practice.md`. The script needs nothing from the host
-  but a local Docker engine, so a reader's machine is the same shape.
+  `kubectl get nodes` below. To run the script yourself you need a checkout
+  of this repository (it reads the cluster's Pod Security admission file from
+  `examples/security-lab/kind/`), `curl`, `sha256sum` or `shasum`, network
+  access to github.com, dl.k8s.io and registry.k8s.io, and a local Docker
+  engine.
 - **etcd without fsync.** The script sets etcd to `unsafe-no-fsync`, which skips
   the disk flush that makes etcd durable. It keeps a slow disk from stalling a
   disposable cluster. Never use it on a cluster whose data you need.
@@ -282,19 +287,23 @@ line.
 - **Memory.** The two `docker stats` readings in the transcript cover the node
   containers, which include every Pod, and exclude Docker and the rest of the
   host. At the largest point, with the driver, three claims, a snapshot and a
-  resize in play, the control plane held 603.1 MiB and the worker 255.8 MiB,
-  about 0.84 GiB together. `/proc/pressure/memory` showed no stalls. The runner
-  had 15.6 GiB, so these numbers say what the cluster holds, not how it
-  behaves on a 7 GiB host.
+  resize in play, the control plane held 590.5 MiB and the worker 257.8 MiB,
+  about 0.83 GiB together. The averages in `/proc/pressure/memory` read zero.
+  The runner had 15.6 GiB, so these numbers say what the cluster holds, not
+  how it behaves on a 7 GiB host.
 - **Cleanup.** The script deletes its cluster, and an exit trap starts a
   stopped worker first so that a run stopped in the middle of step 17 still
   deletes cleanly. Nothing else is touched.
-- **What did not work the first time.** Across the six runs:
+- **What did not work the first time.** Across the seven runs:
   - The first resize check gave up after 25 seconds, but the node-side step
-    took 37 to 62 seconds across the recordings (41 and 62 in the final one),
+    took between 34 and 67 seconds across the six recordings that reached it
+    (57 seconds for the 2Gi resize and 60 for the 3Gi one in the final run),
     so the script now waits until the capacity changes.
   - A `kubectl` jsonpath filter with `!= null` is not supported, so the script
     does not use one.
+  - The first attacher log filter looked for the word "attach", which the line
+    that names the attacher's handler does not contain, so the answer to step
+    5's open question was missing. The final run filters for the handler.
   - The FailedScheduling event for the lost-node Pod had not been emitted when
     the script read it, so the script now waits for it.
   - The first node-gone check matched an event left from the earlier drill
@@ -330,10 +339,18 @@ line.
   | 17 the node is lost | 21 |
   | 18 the node returns, then does not | 22, 23, 24 and the second footprint block |
 
-Not every file the script writes is shown. The snapshot and driver manifests
-are shown whole where they are applied. The kind config, the RBAC files (the
-upstream ones with the namespace rewritten, plus one ServiceAccount and its
-bindings for the driver) and the Pod files are in the script.
+Not every file the script writes is shown, and some commands below name
+files that exist only after you run it. The snapshot and driver manifests
+are shown whole where they are applied. The files under `up/` are the
+upstream CRDs and RBAC files that the script downloads and checks against
+its pins. `csi-roles.yaml` and `csi-bindings.yaml` are those RBAC files with
+the namespace rewritten, plus one ServiceAccount and its bindings for the
+driver, and the script builds them (its `roles_only` loop and the block
+that writes `csi-bindings.yaml`). `kind.yaml` is written in step 2 of the
+script, and the `pod-NAME.yaml` files by its `pod` function. So a command
+such as `kubectl apply -f csi-roles.yaml` works only in the directory where
+the script ran. To follow along by hand, run the script, or read how it
+writes each file and write your own.
 
 ### 1. The cluster and the snapshot API
 
@@ -378,7 +395,7 @@ Set kubectl context to "kind-p03-06-csi"
 ```
 
 The script then checks that the nodes are ready and the context is right. The
-cluster was ready after 40 seconds in this run.
+cluster was ready after 49 seconds in this run.
 
 ```bash
 kubectl get nodes
@@ -387,7 +404,7 @@ kubectl get nodes
 <!-- gate: output -->
 ```
 NAME                       STATUS   ROLES           AGE   VERSION
-p03-06-csi-control-plane   Ready    control-plane   22s   v1.37.0
+p03-06-csi-control-plane   Ready    control-plane   26s   v1.37.0
 p03-06-csi-worker          Ready    <none>          12s   v1.37.0
 ```
 
@@ -398,7 +415,7 @@ kubectl get storageclass
 <!-- gate: output -->
 ```
 NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  18s
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  23s
 ```
 
 The default class is kind's local-path provisioner, which is not a CSI
@@ -411,7 +428,7 @@ kubectl get csidrivers,csinodes
 <!-- gate: output -->
 ```
 NAME                                              DRIVERS   AGE
-csinode.storage.k8s.io/p03-06-csi-control-plane   0         22s
+csinode.storage.k8s.io/p03-06-csi-control-plane   0         26s
 csinode.storage.k8s.io/p03-06-csi-worker          0         12s
 ```
 
@@ -600,10 +617,10 @@ kubectl -n p03-06-snapshot logs deploy/snapshot-controller | head -4 | cut -c1-1
 
 <!-- gate: output -->
 ```
-I1212 03:33:06.396012       1 feature_gate.go:477] "Warning: setting GA feature gate. It will be removed in a future release." featureGate="CSIVolumeG
-I1212 03:33:06.396217       1 feature_gate.go:477] "Updated" featureGates={"CSIVolumeGroupSnapshot":false}
-I1212 03:33:06.396270       1 main.go:184] "Version" version="v8.7.1"
-I1212 03:33:06.396436       1 envvar.go:195] "Feature gate default state" feature="ClientsAllowTLSCacheGC" enabled=true
+I1212 04:43:27.178072       1 feature_gate.go:477] "Warning: setting GA feature gate. It will be removed in a future release." featureGate="CSIVolumeG
+I1212 04:43:27.178225       1 feature_gate.go:477] "Updated" featureGates={"CSIVolumeGroupSnapshot":false}
+I1212 04:43:27.178247       1 main.go:184] "Version" version="v8.7.1"
+I1212 04:43:27.178413       1 envvar.go:195] "Feature gate default state" feature="ClientsAllowCARotation" enabled=true
 ```
 
 The script then checks that the controller is available. The check printed
@@ -909,7 +926,7 @@ kubectl -n p03-06-csi get pods
 <!-- gate: output -->
 ```
 NAME                   READY   STATUS    RESTARTS   AGE
-csi-hostpathplugin-0   6/6     Running   0          8s
+csi-hostpathplugin-0   6/6     Running   0          9s
 ```
 
 The Pod has six containers. The list comes from the Pod spec.
@@ -952,8 +969,9 @@ attachRequired=true podInfoOnMount=true fsGroupPolicy=File modes=["Persistent"]
 ```
 
 `attachRequired=true` means the driver expects an attach step before a volume
-is used on a node. The csi-attacher sidecar does that work. The script did
-not set the field, because true is the default. `podInfoOnMount` tells the
+is used on a node. The csi-attacher sidecar answers it, and what it does
+depends on the driver (step 5). The script did not set the field, because
+true is the default. `podInfoOnMount` tells the
 driver to receive the Pod's details when it mounts a volume.
 `fsGroupPolicy=File` lets the kubelet apply `fsGroup` to files on the volume.
 `modes` lists `Persistent` only, so this driver offers no ephemeral inline
@@ -975,8 +993,23 @@ p03-06-csi-worker          hostpath.csi.k8s.io   [topology.hostpath.csi/node]
 
 The worker now lists the driver with the topology key
 `topology.hostpath.csi/node`. The control plane lists nothing, because the
-driver is not registered there. The key names a label that the driver puts on
-its node, and step 12 uses it.
+driver is not registered there. A key in the CSINode means the kubelet
+labels the node with it, and step 12 uses that label. The label shows up as
+a column when you ask for it:
+
+```bash
+kubectl get nodes -L topology.hostpath.csi/node
+```
+
+<!-- gate: output -->
+```
+NAME                       STATUS   ROLES           AGE   VERSION   NODE
+p03-06-csi-control-plane   Ready    control-plane   40s   v1.37.0
+p03-06-csi-worker          Ready    <none>          26s   v1.37.0   p03-06-csi-worker
+```
+
+The worker carries the label, and its value is the node's own name. The
+control plane carries none.
 
 The node-driver-registrar sidecar registers the driver with the kubelet. Its
 log shows the registration.
@@ -987,9 +1020,9 @@ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c node-driver-registrar | grep 
 
 <!-- gate: output -->
 ```
-I1212 03:33:10.061464       1 node_register.go:56] "Starting Registration Server" socketPath="/registration/hostpath.csi.k8s.io-reg.sock"
-I1212 03:33:10.061951       1 node_register.go:66] "Registration Server started" socketPath="/registration/hostpath.csi.k8s.io-reg.sock"
-I1212 03:33:10.974032       1 main.go:102] "Received NotifyRegistrationStatus call" status="plugin_registered:true"
+I1212 04:43:31.243130       1 node_register.go:56] "Starting Registration Server" socketPath="/registration/hostpath.csi.k8s.io-reg.sock"
+I1212 04:43:31.243276       1 node_register.go:66] "Registration Server started" socketPath="/registration/hostpath.csi.k8s.io-reg.sock"
+I1212 04:43:31.599548       1 main.go:102] "Received NotifyRegistrationStatus call" status="plugin_registered:true"
 ```
 
 The last line is the one that matters. The kubelet has accepted the driver,
@@ -1076,9 +1109,9 @@ kubectl describe pvc data | grep -A3 '^Events'
 <!-- gate: output -->
 ```text
 Events:
-  Type    Reason                Age              From                         Message
-  ----    ------                ----             ----                         -------
-  Normal  WaitForFirstConsumer  2s (x2 over 5s)  persistentvolume-controller  waiting for first consumer to be created before binding
+  Type    Reason                Age   From                         Message
+  ----    ------                ----  ----                         -------
+  Normal  WaitForFirstConsumer  5s    persistentvolume-controller  waiting for first consumer to be created before binding
 ```
 
 The event is `Normal`, not `Warning`. The claim is waiting, not broken. The
@@ -1182,7 +1215,7 @@ kubectl get pvc data
 <!-- gate: output -->
 ```text
 NAME   STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
-data   Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   1Gi        RWO            csi-hostpath-sc   <unset>                 17s
+data   Bound    pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   1Gi        RWO            csi-hostpath-sc   <unset>                 16s
 ```
 
 ```bash
@@ -1192,7 +1225,7 @@ kubectl get pv
 <!-- gate: output -->
 ```text
 NAME                                       CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM             STORAGECLASS      VOLUMEATTRIBUTESCLASS   REASON   AGE
-pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   1Gi        RWO            Delete           Bound    p03-06-app/data   csi-hostpath-sc   <unset>                          11s
+pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   1Gi        RWO            Delete           Bound    p03-06-app/data   csi-hostpath-sc   <unset>                          11s
 ```
 
 A VolumeAttachment is the object that records the attach step. Here there is
@@ -1205,13 +1238,21 @@ kubectl get volumeattachment
 <!-- gate: output -->
 ```text
 NAME                                                                   ATTACHER              PV                                         NODE                ATTACHED   AGE
-csi-d0164ddea33e59594a824b649d49e000d2155a0e0e8c794bbba5e14ae38b49be   hostpath.csi.k8s.io   pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   p03-06-csi-worker   true       10s
+csi-8a2bd315b8f226776a9bd5ff7934dd7e56f463a508ee0cdefd14374d809f5e19   hostpath.csi.k8s.io   pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   p03-06-csi-worker   true       10s
 ```
 
-The lab saw `ATTACHED true` on `p03-06-csi-worker`. The hostpath driver
-defaults to `--enable-attach=false`, and the attacher log lines below are
-start-up lines only. This chapter records what was seen. It does not explain
-why the attachment reads `true`.
+The VolumeAttachment reads `ATTACHED true` on `p03-06-csi-worker`, but
+nothing was attached to that node. The hostpath driver starts with
+`--enable-attach=false` by default, so it does not offer
+`ControllerPublishVolume` ([main.go at v1.19.0][hp-main]). When a driver
+lacks that capability, the csi-attacher falls back to a trivial handler,
+which only marks each VolumeAttachment attached. It adds no finalizer, and
+there is nothing to detach when the attachment goes away ([main.go][ea-main],
+[trivial_handler.go][ea-trivial], both at v4.13.1). The attacher log below
+shows which handler this run chose. So the `true` is a bookkeeping record.
+The real attach and detach case, with a finalizer on the attachment, needs
+the driver started with `--enable-attach` or a driver that attaches disks.
+[Chapter 19.04][c19-04-va] runs it with attach on.
 
 ```bash
 kubectl exec writer -- cat /data/marker
@@ -1244,17 +1285,17 @@ above is the result of that call.
 kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-provisioner | grep -E 'GRPC call: /csi.v1.Controller/CreateVolume' | head -1 | cut -c1-170
 ```
 
-The attacher log has only start-up lines.
+The attacher says which handler it chose when it starts. An earlier recording
+of this lab filtered the log for the word "attach", which does not match this
+line, so the line was missing there. This one filters for the handler:
 
 ```bash
-kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-attacher | grep -iE 'attach' | head -3 | cut -c1-170
+kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-attacher | grep -E 'using (trivial|real CSI) handler' | head -1 | cut -c1-170
 ```
 
 <!-- gate: output -->
 ```text
-I1212 03:33:11.311379       1 controller.go:132] "Starting CSI attacher"
-I1212 03:33:11.311796       1 reflector.go:425] "Starting reflector" type="*v1.VolumeAttachment" resyncPeriod="10m0s" reflector="k8s.io/client-go/informers/factory.go:178
-I1212 03:33:11.311811       1 reflector.go:472] "Listing and watching" type="*v1.VolumeAttachment" reflector="k8s.io/client-go/informers/factory.go:178"
+I1212 04:43:32.880316       1 main.go:260] "CSI driver does not support ControllerPublishUnpublish, using trivial handler" driver="hostpath.csi.k8s.io"
 ```
 
 The node plugin stages the volume and then publishes it into the Pod.
@@ -1265,8 +1306,8 @@ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c hostpath | grep -E 'GRPC call
 
 <!-- gate: output -->
 ```text
-I1212 03:33:31.667464       1 server.go:98] GRPC call: /csi.v1.Node/NodeStageVolume
-I1212 03:33:31.673085       1 server.go:98] GRPC call: /csi.v1.Node/NodePublishVolume
+I1212 04:43:52.637315       1 server.go:98] GRPC call: /csi.v1.Node/NodeStageVolume
+I1212 04:43:52.641773       1 server.go:98] GRPC call: /csi.v1.Node/NodePublishVolume
 ```
 
 The claim is `Bound`. The provisioner made the volume, and the kubelet staged
@@ -1320,7 +1361,7 @@ kubectl get volumesnapshot snap1
 <!-- gate: output -->
 ```text
 NAME    READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT   RESTORESIZE   SNAPSHOTCLASS            SNAPSHOTCONTENT                                    CREATIONTIME   AGE
-snap1   true         data                                1Gi           csi-hostpath-snapclass   snapcontent-cb29feda-f762-4f79-8f0a-ece9ac603507   0s             0s
+snap1   true         data                                1Gi           csi-hostpath-snapclass   snapcontent-1489c70a-86bb-4744-8556-6d832b926e7d   1s             1s
 ```
 
 The VolumeSnapshotContent is the cluster-scoped object that holds the
@@ -1334,7 +1375,7 @@ kubectl get volumesnapshotcontent -o custom-columns=NAME:.metadata.name,DRIVER:.
 <!-- gate: output -->
 ```text
 NAME                                               DRIVER                POLICY   READY   SIZE
-snapcontent-cb29feda-f762-4f79-8f0a-ece9ac603507   hostpath.csi.k8s.io   Delete   true    1073741824
+snapcontent-1489c70a-86bb-4744-8556-6d832b926e7d   hostpath.csi.k8s.io   Delete   true    1073741824
 ```
 
 The `SIZE` column is in bytes. 1073741824 bytes is 1 GiB, the size of the
@@ -1348,7 +1389,7 @@ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-snapshotter | grep -E 'Cr
 
 <!-- gate: output -->
 ```text
-I1212 03:33:33.372702       1 snapshot_controller.go:92] syncContent: Call CreateSnapshot for content snapcontent-cb29feda-f762-4f79-8f0a-ece9ac603507
+I1212 04:43:54.794060       1 snapshot_controller.go:92] syncContent: Call CreateSnapshot for content snapcontent-1489c70a-86bb-4744-8556-6d832b926e7d
 ```
 
 ```bash
@@ -1357,7 +1398,7 @@ kubectl -n p03-06-snapshot logs deploy/snapshot-controller | grep -E 'createSnap
 
 <!-- gate: output -->
 ```text
-I1212 03:33:33.359189       1 snapshot_controller.go:723] createSnapshotContent: Creating content for snapshot p03-06-app/snap1 through the plugin ...
+I1212 04:43:54.785269       1 snapshot_controller.go:723] createSnapshotContent: Creating content for snapshot p03-06-app/snap1 through the plugin ...
 ```
 
 The snapshot is ready. Now the data changes. The writer overwrites the
@@ -1452,8 +1493,8 @@ kubectl get pvc data restored
 <!-- gate: output -->
 ```text
 NAME       STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
-data       Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   1Gi        RWO            csi-hostpath-sc   <unset>                 27s
-restored   Bound    pvc-29191ec3-9f50-4fc1-8d9e-2b0af613269d   1Gi        RWO            csi-hostpath-sc   <unset>                 8s
+data       Bound    pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   1Gi        RWO            csi-hostpath-sc   <unset>                 25s
+restored   Bound    pvc-20be86e7-0759-41f6-99a2-5065db1b7db4   1Gi        RWO            csi-hostpath-sc   <unset>                 8s
 ```
 
 The restore has its own PersistentVolume. The `data` claim still holds the
@@ -1529,7 +1570,7 @@ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-provisioner | grep -E 'le
 
 <!-- gate: output -->
 ```text
-I1212 03:33:57.742072       1 event.go:389] "Event occurred" object="p03-06-app/restored-small" fieldPath="" kind="Persi
+I1212 04:44:18.789721       1 event.go:389] "Event occurred" object="p03-06-app/restored-small" fieldPath="" kind="Persi
 ```
 
 The message has two numbers. 536870912 bytes is the 512Mi the claim asked
@@ -1641,9 +1682,25 @@ kubectl patch pvc data --type merge -p '{"spec":{"resources":{"requests":{"stora
 persistentvolumeclaim/data patched
 ```
 
-The lab polls the claim with `watch_pvc`, a function in the script. It prints
-the request, the capacity and the condition types, each followed by a slash,
-with the time since the patch, and prints a line only when something changes.
+The lab polls the claim with `watch_pvc`, a function that only the script
+defines. Paste it into your shell before you run the command below, or the
+shell will answer "command not found". It prints the request, the capacity
+and the condition types, each followed by a slash, with the time since the
+patch, and prints a line only when something changes. It stops when the
+capacity reaches the size you give or when the seconds run out.
+
+```bash
+watch_pvc() {
+  local last="" cur t0=$SECONDS
+  while [ $((SECONDS-t0)) -lt "$3" ]; do
+    cur=$(kubectl get pvc "$1" -o jsonpath='request={.spec.resources.requests.storage} capacity={.status.capacity.storage} conditions={range .status.conditions[*]}{.type}/{end} resize={.status.allocatedResourceStatuses.storage}' 2>/dev/null)
+    [ "$cur" != "$last" ] && { echo "t+$((SECONDS-t0))s $cur"; last=$cur; }
+    case "$cur" in *"capacity=$2 "*) break ;; esac
+    sleep 1
+  done
+}
+```
+
 These are the lines it printed:
 
 ```bash
@@ -1653,16 +1710,17 @@ watch_pvc data 2Gi 120
 <!-- gate: output -->
 ```
 t+0s request=2Gi capacity=1Gi conditions=Unused/Resizing/FileSystemResizePending/ resize=NodeResizePending
-t+39s request=2Gi capacity=1Gi conditions=Unused/Resizing/FileSystemResizePending/ resize=NodeResizeInProgress
-t+41s request=2Gi capacity=2Gi conditions=Unused/ resize=
+t+57s request=2Gi capacity=2Gi conditions=Unused/ resize=
 ```
 
-Read the three lines in order. The conditions `Resizing` and
-`FileSystemResizePending` appear first. The resize field moves from
-`NodeResizePending` to `NodeResizeInProgress`. At 41 seconds the capacity
-reads `2Gi` and the conditions are clear. Across the recorded runs, the
-capacity changed between 37 and 62 seconds after the patch. This chapter
-reports what the lab saw and does not explain the spread.
+Read the two lines in order. The conditions `Resizing` and
+`FileSystemResizePending` appear first, with the resize field at
+`NodeResizePending`. An earlier recording also caught the field at
+`NodeResizeInProgress` just before the end, but this poll missed it. At 57
+seconds the capacity reads `2Gi` and the conditions are clear. Across the six
+recordings that reached this step, the capacity changed between 34 and 67
+seconds after a patch (the 2Gi and 3Gi resizes counted together). This
+chapter reports what the lab saw and does not explain the spread.
 
 Now the claim itself:
 
@@ -1673,7 +1731,7 @@ kubectl get pvc data
 <!-- gate: output -->
 ```
 NAME   STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
-data   Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   2Gi        RWO            csi-hostpath-sc   <unset>                 88s
+data   Bound    pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   2Gi        RWO            csi-hostpath-sc   <unset>                 103s
 ```
 
 The events name the two halves of the work. `Resizing` is the resizer starting
@@ -1687,9 +1745,9 @@ kubectl get events --field-selector involvedObject.name=data --sort-by=.lastTime
 
 <!-- gate: output -->
 ```
-41s         Normal   Resizing                     persistentvolumeclaim/data   External resizer is resizing volume pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8
-41s         Normal   FileSystemResizeRequired     persistentvolumeclaim/data   Require file system resize of volume on node
-2s          Normal   FileSystemResizeSuccessful   persistentvolumeclaim/data   MountVolume.NodeExpandVolume succeeded for volume "pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8" p03-06-csi-worker
+58s         Normal   Resizing                     persistentvolumeclaim/data   External resizer is resizing volume pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b
+58s         Normal   FileSystemResizeRequired     persistentvolumeclaim/data   Require file system resize of volume on node
+1s          Normal   FileSystemResizeSuccessful   persistentvolumeclaim/data   MountVolume.NodeExpandVolume succeeded for volume "pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b" p03-06-csi-worker
 ```
 
 The resizer's own log shows the controller side finishing:
@@ -1700,8 +1758,8 @@ kubectl -n p03-06-csi logs csi-hostpathplugin-0 -c csi-resizer | grep -E 'Resize
 
 <!-- gate: output -->
 ```
-I1212 03:34:02.656539       1 expand_and_recover.go:277] "Resize volume succeeded, start to update PV's capacity" PV="pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8"
-I1212 03:34:02.656548       1 controller.go:455] "Resize volume succeeded, start to update PV's capacity" PV="pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8"
+I1212 04:44:24.147341       1 expand_and_recover.go:277] "Resize volume succeeded, start to update PV's capacity" PV="pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b"
+I1212 04:44:24.147389       1 controller.go:455] "Resize volume succeeded, start to update PV's capacity" PV="pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b"
 ```
 
 The hostpath driver does not limit space. Its resize changes the recorded
@@ -1748,7 +1806,7 @@ kubectl get events --field-selector involvedObject.name=data --sort-by=.lastTime
 
 <!-- gate: output -->
 ```
-20s         Warning   VolumeResizeFailed           persistentvolumeclaim/data   resize volume "pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8" by resizer "hostpath.csi.k8s.io" failed: rpc error: code = OutOfRange desc = Requested capacity 2199023255552 exceeds maximum allowed 1099511627776
+20s         Warning   VolumeResizeFailed           persistentvolumeclaim/data   resize volume "pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b" by resizer "hostpath.csi.k8s.io" failed: rpc error: code = OutOfRange desc = Requested capacity 2199023255552 exceeds maximum allowed 1099511627776
 ```
 
 The number in the message is the request in bytes. 2Ti is 2199023255552
@@ -1757,8 +1815,12 @@ request is refused for being above that limit, not for any problem with the
 claim.
 
 Recovery is to ask for less, as long as the request stays above the current
-capacity. A claim cannot shrink, so the size has to land between the
-capacity (2Gi) and the limit. The lab asks for 3Gi:
+capacity. Lowering a failed request is supported since Kubernetes 1.34
+(`RecoverVolumeExpansionFailure`, stable; see the [feature gates
+page][feature-gates]). On an older cluster the API server rejects a request
+below the one already made, and the manual `Retain` path below applies. A
+claim cannot shrink, so the size has to land between the capacity (2Gi) and
+the limit. The lab asks for 3Gi:
 
 ```bash
 kubectl patch pvc data --type merge -p '{"spec":{"resources":{"requests":{"storage":"3Gi"}}}}'
@@ -1776,7 +1838,7 @@ watch_pvc data 3Gi 120
 <!-- gate: output -->
 ```
 t+0s request=3Gi capacity=2Gi conditions=Unused/Resizing/FileSystemResizePending/ resize=NodeResizePending
-t+62s request=3Gi capacity=3Gi conditions=Unused/ resize=
+t+60s request=3Gi capacity=3Gi conditions=Unused/ resize=
 ```
 
 ```bash
@@ -1786,7 +1848,7 @@ kubectl get pvc data
 <!-- gate: output -->
 ```
 NAME   STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
-data   Bound    pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   3Gi        RWO            csi-hostpath-sc   <unset>                 2m50s
+data   Bound    pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   3Gi        RWO            csi-hostpath-sc   <unset>                 3m4s
 ```
 
 The Kubernetes page on expanding claims describes a manual path for a
@@ -1805,8 +1867,8 @@ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}'
 <!-- gate: output -->
 ```
 NAME                       MEM USAGE / LIMIT     CPU %
-p03-06-csi-control-plane   603.1MiB / 15.61GiB   8.85%
-p03-06-csi-worker          255.8MiB / 15.61GiB   3.35%
+p03-06-csi-control-plane   590.5MiB / 15.61GiB   8.85%
+p03-06-csi-worker          257.8MiB / 15.61GiB   5.47%
 ```
 
 Memory pressure is read from the kernel's pressure stall counters:
@@ -1817,11 +1879,11 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=81
-full avg10=0.00 avg60=0.00 avg300=0.00 total=52
+some avg10=0.00 avg60=0.00 avg300=0.00 total=145
+full avg10=0.00 avg60=0.00 avg300=0.00 total=140
 ```
 
-The control plane container held 603.1 MiB and the worker 255.8 MiB. The
+The control plane container held 590.5 MiB and the worker 257.8 MiB. The
 memory pressure averages (avg300) read zero. These numbers come from a
 runner with 15.61 GiB of memory. They show what the cluster held there.
 They do not show how the same cluster behaves on a smaller host.
@@ -1916,7 +1978,7 @@ kubectl describe pvc no-class | grep -A3 '^Events' | cut -c1-200
 Events:
   Type     Reason              Age               From                         Message
   ----     ------              ----              ----                         -------
-  Warning  ProvisioningFailed  4s (x2 over 15s)  persistentvolume-controller  storageclass.storage.k8s.io "does-not-exist" not found
+  Warning  ProvisioningFailed  8s (x2 over 15s)  persistentvolume-controller  storageclass.storage.k8s.io "does-not-exist" not found
 ```
 
 The event comes from `persistentvolume-controller`. It cannot find the
@@ -1957,8 +2019,9 @@ kubectl get sc csi-hostpath-nowhere -o jsonpath='{.allowedTopologies}{"\n"}'
 
 The key is `topology.hostpath.csi/node`. Step 4 showed that the worker's
 CSINode lists that same key as a topology key, and that the control plane's
-lists none. The class's value is `no-such-node`. No node in this cluster
-carries that value, so the scheduler has no place to put the volume. The fix
+lists none. The class's value is `no-such-node`. The worker's value is its own
+name and the control plane has none (step 4), so no node carries
+`no-such-node`, and the scheduler has no place to put the volume. The fix
 is to set the value to one a node carries, or to remove the restriction. The
 rules are in the [storage classes page][binding-mode] under volume binding
 mode and `allowedTopologies`.
@@ -2047,7 +2110,7 @@ kubectl get pvc held
 <!-- gate: output -->
 ```
 NAME   STATUS        VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS      VOLUMEATTRIBUTESCLASS   AGE
-held   Terminating   pvc-d06e6480-1dff-40a4-aa03-f4393ffcd736   1Gi        RWO            csi-hostpath-sc   <unset>                 2s
+held   Terminating   pvc-082e5482-f1c8-44be-bd57-de388bae5c94   1Gi        RWO            csi-hostpath-sc   <unset>                 8s
 ```
 
 The finalizer and the Pod that uses the claim explain why:
@@ -2138,7 +2201,7 @@ lab quote its output. The step number says where the lab produced it.
 | Terminating claim | `kubectl describe pvc`: Status, Finalizers, Used By | `Terminating`, `[kubernetes.io/pvc-protection]`, `Used By: holder` (step 13) | A Pod still uses the claim | Delete the Pod. The claim goes after it. Do not remove the finalizer. |
 | Resize infeasible | PVC conditions, `allocatedResourceStatuses`, events | `ControllerResizeInfeasible`; `VolumeResizeFailed` with `OutOfRange` (step 11) | The request is above the driver's maximum | Ask for a size above the current capacity and within the limit |
 | FileSystemResizePending that never ends (not run: from the docs) | PVC conditions, and the Pods that mount the claim | `FileSystemResizePending` stays in the conditions | No Pod uses the volume, and the file system step waits for one ([docs][resize-inuse]) | Start a Pod that uses the claim |
-| Pod stuck after its node is lost | Pod events, VolumeAttachment, node Ready state | The replacement Pod Pending on `didn't match PersistentVolume's node affinity`; the attachments still list the lost node (step 17) | A local volume is pinned to a node that is gone | Bring the node back, or move the data to a new volume on a live node (step 18) |
+| Pod stuck after its node is lost | Pod events, VolumeAttachment, node Ready state | The replacement Pod Pending on `didn't match PersistentVolume's node affinity`; the attachments still list the lost node. In this lab they are trivial-handler records, not a stuck attach (step 17) | A local volume is pinned to a node that is gone | Bring the node back, or move the data to a new volume on a live node (step 18) |
 | Full volume | Pod write errors, kubelet volume metrics | `No space left on device`; `free_ratio=0.023` (step 16) | The claim has no free space | Free space or grow the claim |
 
 The table covers what this chapter's lab produced, plus one row from the
@@ -2147,11 +2210,11 @@ docs. Three more events come up with volumes: `FailedAttachVolume`,
 hostpath driver does not advertise attach by default, so they are not in the
 table. [00.05](../00-foundations/05-node-components.md) names the first two
 among the node's start-up steps. A claim can also name a class that exists
-but whose provisioner no driver serves. The lab did not induce that case
-either.
+but whose provisioner no driver serves. The lab did not induce that case. It
+is under "Cited, not run".
 
 The out-of-service taint, which releases the volumes of a node that is lost
-for good, is covered in 19.04. <!-- link-later: 19.04 -->
+for good, is covered in [19.04][c19-04].
 
 ### 15. A static local volume
 
@@ -2345,7 +2408,7 @@ kubectl logs filler
 
 <!-- gate: output -->
 ```
-16384000 bytes (15.6MB) copied, 0.010001 seconds, 1.5GB/s
+16384000 bytes (15.6MB) copied, 0.008328 seconds, 1.8GB/s
 ```
 
 The filler wrote 16384000 bytes, which BusyBox prints as 15.6MB, and left
@@ -2358,7 +2421,7 @@ kubectl exec filler -- sh -c 'dd if=/dev/zero of=/data/more bs=64k count=20 2>&1
 <!-- gate: output -->
 ```
 dd: error writing '/data/more': No space left on device
-393216 bytes (384.0KB) copied, 0.000384 seconds, 976.6MB/s
+393216 bytes (384.0KB) copied, 0.000307 seconds, 1.2GB/s
 tmpfs                    16.0M     16.0M         0 100% /data
 ```
 
@@ -2368,7 +2431,18 @@ kubelet exposes the same state for the claim. Its `/metrics` endpoint carries
 `kubelet_volume_stats_capacity_bytes`. The lab's `free_ratio` helper reads
 them through the API server's node proxy
 (`kubectl get --raw /api/v1/nodes/NODE/proxy/metrics`), picks the two series
-for the claim `small` and divides them:
+for the claim `small` and divides them. Like `watch_pvc`, it is a function
+that only the script defines. Paste it into your shell first, with `WK` set
+to the worker's node name:
+
+```bash
+WK=p03-06-csi-worker
+free_ratio() {
+  kubectl get --raw "/api/v1/nodes/$WK/proxy/metrics" 2>/dev/null | awk '/^kubelet_volume_stats_(available|capacity)_bytes\{.*persistentvolumeclaim="small"/ { if ($1 ~ /available/) a=$2; else c=$2 } END { if (c > 0) printf "available_bytes=%d capacity_bytes=%d free_ratio=%.3f critical_below_0.03=%s\n", a, c, a/c, (a/c < 0.03) ? "true" : "false" }'
+}
+```
+
+Then run it:
 
 ```bash
 free_ratio
@@ -2500,7 +2574,7 @@ node/p03-06-csi-control-plane untainted
 ```
 
 The attacher keeps a VolumeAttachment for each volume, and each one names the
-node the volume is attached to:
+node it records the volume against:
 
 ```bash
 kubectl get volumeattachment -o custom-columns=PV:.spec.source.persistentVolumeName,NODE:.spec.nodeName,ATTACHED:.status.attached
@@ -2509,9 +2583,9 @@ kubectl get volumeattachment -o custom-columns=PV:.spec.source.persistentVolumeN
 <!-- gate: output -->
 ```
 PV                                         NODE                ATTACHED
-pvc-e17e477a-1b4b-4e55-abf7-c97f52aab63e   p03-06-csi-worker   true
-pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   p03-06-csi-worker   true
-pvc-29191ec3-9f50-4fc1-8d9e-2b0af613269d   p03-06-csi-worker   true
+pvc-6b624650-49f0-40c0-9778-d44cc6e391cb   p03-06-csi-worker   true
+pvc-20be86e7-0759-41f6-99a2-5065db1b7db4   p03-06-csi-worker   true
+pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   p03-06-csi-worker   true
 ```
 
 Now the deliberate failure. Stopping the worker's container stops the node.
@@ -2532,8 +2606,8 @@ kubectl get nodes
 <!-- gate: output -->
 ```
 NAME                       STATUS     ROLES           AGE     VERSION
-p03-06-csi-control-plane   Ready      control-plane   5m19s   v1.37.0
-p03-06-csi-worker          NotReady   <none>          5m9s    v1.37.0
+p03-06-csi-control-plane   Ready      control-plane   6m25s   v1.37.0
+p03-06-csi-worker          NotReady   <none>          6m11s   v1.37.0
 ```
 
 The worker is `NotReady`. The Pod list shows the rest:
@@ -2545,8 +2619,8 @@ kubectl get pods -l app=localdb -o custom-columns=POD:.metadata.name,PHASE:.stat
 <!-- gate: output -->
 ```
 POD                        PHASE     NODE                DELETING
-localdb-657cf7dbf9-8hl5c   Pending   <none>              <none>
-localdb-657cf7dbf9-hmft5   Running   p03-06-csi-worker   2026-12-12T03:38:00Z
+localdb-657cf7dbf9-bhmbx   Pending   <none>              <none>
+localdb-657cf7dbf9-q9zdq   Running   p03-06-csi-worker   2026-12-12T04:49:22Z
 ```
 
 The old Pod has a `deletionTimestamp`, so it is marked for deletion. It is
@@ -2560,7 +2634,7 @@ kubectl get events --field-selector reason=FailedScheduling | grep localdb | cut
 
 <!-- gate: output -->
 ```
-1s          Warning   FailedScheduling   pod/localdb-657cf7dbf9-8hl5c   0/2 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+1s          Warning   FailedScheduling   pod/localdb-657cf7dbf9-bhmbx   0/2 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
 ```
 
 One node fails the volume's node affinity, because the volume names the worker
@@ -2569,7 +2643,12 @@ the node, but the lab removed the control plane's taint above, so by
 elimination the taint is the lost worker's.
 
 The volume attachments did not change. All three still list the lost worker
-with `ATTACHED` true:
+with `ATTACHED` true. Do not read this as a stuck attach. These are the
+trivial-handler records from step 5: the driver here does not attach, the
+attacher put no finalizer on them, and no detach is waiting on the lost
+node. A stuck attach, with a finalizer held until `ControllerUnpublishVolume`
+succeeds, needs the driver started with `--enable-attach` or a real
+attaching driver. [Chapter 19.04][c19-04-va] runs it with attach on:
 
 ```bash
 kubectl get volumeattachment -o custom-columns=PV:.spec.source.persistentVolumeName,NODE:.spec.nodeName,ATTACHED:.status.attached
@@ -2578,15 +2657,14 @@ kubectl get volumeattachment -o custom-columns=PV:.spec.source.persistentVolumeN
 <!-- gate: output -->
 ```
 PV                                         NODE                ATTACHED
-pvc-e17e477a-1b4b-4e55-abf7-c97f52aab63e   p03-06-csi-worker   true
-pvc-b00bc6b5-8f15-4578-a3a3-faa913e199d8   p03-06-csi-worker   true
-pvc-29191ec3-9f50-4fc1-8d9e-2b0af613269d   p03-06-csi-worker   true
+pvc-6b624650-49f0-40c0-9778-d44cc6e391cb   p03-06-csi-worker   true
+pvc-20be86e7-0759-41f6-99a2-5065db1b7db4   p03-06-csi-worker   true
+pvc-d81d2d0b-a3bd-4a45-b193-1f8755c7280b   p03-06-csi-worker   true
 ```
 
 Getting the Pod off a lost node takes the out-of-service taint and a forced
 detach. That is the non-graceful node shutdown path, stable since 1.28, in
-[Node shutdown][node-shutdown]. This chapter does not run it. Chapter 19.04
-<!-- link-later: 19.04 --> runs it.
+[Node shutdown][node-shutdown]. This chapter does not run it. [Chapter 19.04][c19-04] runs it.
 
 ### 18. The node returns, and then it does not
 
@@ -2609,8 +2687,8 @@ kubectl get nodes
 <!-- gate: output -->
 ```
 NAME                       STATUS   ROLES           AGE     VERSION
-p03-06-csi-control-plane   Ready    control-plane   5m24s   v1.37.0
-p03-06-csi-worker          Ready    <none>          5m14s   v1.37.0
+p03-06-csi-control-plane   Ready    control-plane   6m30s   v1.37.0
+p03-06-csi-worker          Ready    <none>          6m16s   v1.37.0
 ```
 
 ```bash
@@ -2620,7 +2698,7 @@ kubectl get pods -l app=localdb -o custom-columns=POD:.metadata.name,PHASE:.stat
 <!-- gate: output -->
 ```
 POD                        PHASE     NODE                DELETING
-localdb-657cf7dbf9-8hl5c   Running   p03-06-csi-worker   <none>
+localdb-657cf7dbf9-bhmbx   Running   p03-06-csi-worker   <none>
 ```
 
 ```bash
@@ -2647,8 +2725,8 @@ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}'
 <!-- gate: output -->
 ```
 NAME                       MEM USAGE / LIMIT     CPU %
-p03-06-csi-control-plane   608.7MiB / 15.61GiB   11.52%
-p03-06-csi-worker          194.3MiB / 15.61GiB   60.17%
+p03-06-csi-control-plane   608.7MiB / 15.61GiB   11.69%
+p03-06-csi-worker          191.8MiB / 15.61GiB   62.31%
 ```
 
 The memory pressure file is read the same way:
@@ -2659,8 +2737,8 @@ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this 
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=81
-full avg10=0.00 avg60=0.00 avg300=0.00 total=53
+some avg10=0.00 avg60=0.00 avg300=0.00 total=177
+full avg10=0.00 avg60=0.00 avg300=0.00 total=149
 ```
 
 Now the deliberate failure that matters. The worker's container is removed and
@@ -2691,7 +2769,7 @@ kubectl get pv local-vol1
 <!-- gate: output -->
 ```
 NAME         CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                  STORAGECLASS    VOLUMEATTRIBUTESCLASS   REASON   AGE
-local-vol1   1Gi        RWO            Retain           Bound    p03-06-app/localdata   local-storage   <unset>                          2m12s
+local-vol1   1Gi        RWO            Retain           Bound    p03-06-app/localdata   local-storage   <unset>                          3m6s
 ```
 
 ```bash
@@ -2701,7 +2779,7 @@ kubectl get pods -l app=localdb
 <!-- gate: output -->
 ```
 NAME                       READY   STATUS    RESTARTS   AGE
-localdb-657cf7dbf9-t5w9j   0/1     Pending   0          2s
+localdb-657cf7dbf9-x84xw   0/1     Pending   0          1s
 ```
 
 ```bash
@@ -2713,7 +2791,7 @@ kubectl describe pod -l app=localdb | grep -A3 '^Events' | cut -c1-300
 Events:
   Type     Reason            Age              From               Message
   ----     ------            ----             ----               -------
-  Warning  FailedScheduling  2s (x2 over 2s)  default-scheduler  0/1 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+  Warning  FailedScheduling  1s (x3 over 1s)  default-scheduler  0/1 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
 ```
 
 The PersistentVolume stays `Bound` to `p03-06-app/localdata`. `Retain` kept it,
@@ -2828,7 +2906,7 @@ no marker: this volume is new
 
 The Pod runs, but its volume is new. The lab's check reports the replacement
 volume as new, and the run ends with `checks failed: 0` and
-`total run time: 392 seconds`.
+`total run time: 477 seconds`.
 
 That is not recovery. The data on the lost disk is not in this cluster any
 more. Getting it back means a restore from a backup onto a new volume. Chapter
@@ -2861,20 +2939,42 @@ nothing here was checked on a cluster in this chapter.
   gate off. The API is GA in Kubernetes 1.36 under
   `groupsnapshot.storage.k8s.io/v1` ([1.36 post][vgs]), and the controller and
   sidecar run without it when its CRDs are absent ([README][ext-readme]).
+- **A claim whose class exists but names a provisioner no driver serves.**
+  The claim stays Pending, and it carries no `ProvisioningFailed` event. For
+  a class whose provisioner has no in-tree plugin, the persistent volume
+  controller records a Normal `ExternalProvisioning` event, "Waiting for a
+  volume to be created either by the external provisioner ... or manually by
+  the system administrator", and then waits for a provisioner that never
+  comes ([pv_controller.go at v1.37.0][pvc-src]). Read the class's
+  `provisioner` field against the CSIDriver names in `kubectl get csidriver`
+  ([storage classes page][storage-classes]). Not induced.
+- **A resize that stalls.** A claim can sit in `FileSystemResizePending`
+  because no Pod uses it, or keep retrying a controller resize the driver
+  cannot finish. The lab ran the second case only in the form the driver
+  refuses outright (step 11). The stalled forms are in the persistent
+  volumes page ([expanding claims][expand], [recovering from
+  failure][recover]) and in the triage table above. Not induced.
+- **Who may create snapshots and clones.** The RBAC verbs in the second row of
+  the threats table. Verbs on `volumesnapshots` and
+  `persistentvolumeclaims` are plain RBAC ([RBAC reference][rbac-ref]), and
+  the clone source must be in the same namespace ([volume cloning][clone]).
+  The lab runs as a cluster admin and tested no denied request.
 - **VolumeAttributesClass, a live change.** Changing a claim's attributes on a
   running volume is stable since 1.36 ([page][vac]). The hostpath driver
   supports it only with `--enable-controller-modify-volume`, which defaults to
   false ([main.go at v1.19.0][hp-main]).
 - **The out-of-service taint and force-detach.** The path that moves a Pod off
   a node that is lost for good is stable since 1.28 ([non-graceful node
-  shutdown][node-shutdown]). Chapter 19.04 <!-- link-later: 19.04 --> owns
-  the run. This lab only shows the attachments still listing the lost node
-  (step 17).
+  shutdown][node-shutdown]). [Chapter 19.04][c19-04] owns the run. This lab
+  only shows the attachments still listing the lost node (step 17), and
+  those are trivial-handler records, not a stuck attach.
 - **Multi-Attach, FailedAttachVolume and FailedMount on a real attach.** The
   hostpath driver advertises attach only with `--enable-attach`, which
   defaults to false ([main.go at v1.19.0][hp-main], [external-attacher
-  docs][attacher]). This run showed none of the three events. The access
-  modes and their limits are on the [persistent volumes page][access-modes].
+  docs][attacher]). Without it the attacher uses its trivial handler (step 5),
+  so there is no attach to fail. This run showed none of the three events, and
+  [chapter 19.04][c19-04-va] runs the driver with attach on. The access modes
+  and their limits are on the [persistent volumes page][access-modes].
 - **Real file system growth and online resize on a cloud disk.** The hostpath
   driver limits no space and nothing here uses AWS or GCP, so there is no
   `df` to show. The expansion rules are on the [persistent volumes
@@ -2925,7 +3025,7 @@ which piece did which job.
 |---|---|---|
 | `node-driver-registrar` | `plugin_registered:true` | 4 |
 | `csi-provisioner` | `GRPC call: /csi.v1.Controller/CreateVolume` (the filter printed no line) | 5 |
-| `csi-attacher` | start-up lines only | 5 |
+| `csi-attacher` | `CSI driver does not support ControllerPublishUnpublish, using trivial handler` | 5 |
 | `hostpath` (the driver) | `GRPC call: /csi.v1.Node/NodeStageVolume`, then `NodePublishVolume` | 5 |
 | snapshot controller | `createSnapshotContent: Creating content for snapshot` | 6 |
 | `csi-snapshotter` | `syncContent: Call CreateSnapshot` | 6 |
@@ -2933,12 +3033,13 @@ which piece did which job.
 
 For the provisioner row, the transcript keeps the filter command but no
 matching line. The row says what to look for, not that it was seen. The
-snapshot rows show the order: the controller's line is stamped 03:33:33.359
-and the sidecar's 03:33:33.372, so the controller creates the content first
+snapshot rows show the order: the controller's line is stamped 04:43:54.785
+and the sidecar's 04:43:54.794, so the controller creates the content first
 and the sidecar then calls the driver. When a Pod first uses a claim, the
 kubelet asks the driver to stage and publish the volume, and the `hostpath`
-container logs both RPCs. The attacher printed only its start-up lines, so
-the log says nothing about why the attachment in step 5 read `true`.
+container logs both RPCs. The attacher's start-up line names the trivial
+handler, and that is why the attachment in step 5 read `true` with nothing
+attached.
 
 ### The resize state machine
 
@@ -2960,8 +3061,9 @@ The claim moves through three stages, visible in its status:
    `status.capacity` shows the new size.
 
 The field `status.allocatedResourceStatuses` names the stage. The lab recorded
-`NodeResizePending` and `NodeResizeInProgress` in step 10, and
-`ControllerResizeInfeasible` in step 11, when the driver refused the request.
+`NodeResizePending` in step 10 (an earlier recording also caught
+`NodeResizeInProgress`), and `ControllerResizeInfeasible` in step 11, when the
+driver refused the request.
 
 Node expansion needs a Pod that uses the claim ([resizing an in-use
 claim][resize-inuse]). Step 10 is that case: the request goes up while the
@@ -3325,9 +3427,9 @@ kubectl describe pvc data | grep -A3 '^Events'
 <!-- gate: output -->
 ```
 Events:
-  Type    Reason                Age              From                         Message
-  ----    ------                ----             ----                         -------
-  Normal  WaitForFirstConsumer  2s (x2 over 5s)  persistentvolume-controller  waiting for first consumer to be created before binding
+  Type    Reason                Age   From                         Message
+  ----    ------                ----  ----                         -------
+  Normal  WaitForFirstConsumer  5s    persistentvolume-controller  waiting for first consumer to be created before binding
 ```
 
 Once the Pod `writer` is scheduled, the claim becomes `Bound`. A Pending
@@ -3348,7 +3450,8 @@ default.
 
 Recover by asking for less, but still more than the current capacity, since
 a volume cannot shrink. In the lab the claim had 2Gi, and a request of `3Gi`
-completed after about a minute. No new volume was created.
+completed after about a minute (60 seconds in the final run). No new volume
+was created.
 
 </details>
 
@@ -3466,5 +3569,12 @@ check the names against your release.
 [hp-controller]: https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.19.0/pkg/hostpath/controllerserver.go
 [hp-changelog]: https://github.com/kubernetes-csi/csi-driver-host-path/blob/v1.19.0/CHANGELOG/CHANGELOG-1.19.md
 [hp-release]: https://github.com/kubernetes-csi/csi-driver-host-path/releases/tag/v1.19.0
-[mixin-storage]: https://github.com/kubernetes-monitoring/kubernetes-mixin/blob/a819073e9cfae0ca5ddfec0c0dfd8058d9efefb6/alerts/storage_alerts.libsonnet
+[mixin-storage]: https://github.com/kubernetes-sigs/kubernetes-mixin/blob/a819073e9cfae0ca5ddfec0c0dfd8058d9efefb6/alerts/storage_alerts.libsonnet
+[c19-04]: ../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md
+[c19-04-va]: ../19-running-kubernetes-yourself/04-node-maintenance-and-failure.md#the-volumeattachment-and-the-attacher-it-needs
+[ea-main]: https://github.com/kubernetes-csi/external-attacher/blob/v4.13.1/cmd/csi-attacher/main.go
+[ea-trivial]: https://github.com/kubernetes-csi/external-attacher/blob/v4.13.1/pkg/controller/trivial_handler.go
+[rbac-ref]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+[feature-gates]: https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/
+[pvc-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/volume/persistentvolume/pv_controller.go
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48925641686

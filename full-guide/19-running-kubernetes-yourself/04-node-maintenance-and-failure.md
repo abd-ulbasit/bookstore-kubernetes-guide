@@ -12,8 +12,8 @@ the recorded runner job took about 11 minutes)
 NotReady runbook first) · [06.05, reliability and disruptions][c-06-05]
 (PodDisruptionBudget design and the drain recipe) · [08.01, cluster
 lifecycle][c-08-01] (the refused drain) · [01.05, StatefulSets][c-01-05] ·
-chapter 03.06, the storage side of a volume stuck on a lost node
-<!-- link-later: 03.06 -->
+[03.06, the storage side of a volume stuck on a lost
+node][c-03-06]
 
 **You'll know after this:**
 
@@ -593,8 +593,8 @@ finalizer. This is safe only when the volume and its node are gone for good.
 It skips the driver's unpublish call. Do it only after you have shown that
 nothing still uses the volume and that the node is off for good. The lab could
 do it because its hostpath volume was a directory on a node it had already
-stopped for good. The storage side of attach and detach is in chapter 03.06
-<!-- link-later: 03.06 -->.
+stopped for good. The storage side of attach and detach is in
+[chapter 03.06][c-03-06].
 
 ### Replacing a node: what goes with the Node object
 
@@ -2154,7 +2154,7 @@ the node in question.
 | A VolumeAttachment has a deletionTimestamp and does not go | `kubectl -n p19-04-csi logs csi-hostpathplugin-0 -c csi-attacher --tail=-1` | Read the attacher's log. Remove a finalizer by hand only when the volume and its node are both gone. |
 | kured holds the lock and no node reboots | `kubectl -n p19-04-kured get ds kured -o jsonpath='{.metadata.annotations.weave\.works/kured-node-lock}{"\n"}'` | Read the kured logs for "Lock already held". A dead holder keeps the lock until `--lock-ttl` expires or the annotation is removed. |
 | The rejoined Node has none of the old labels or taints | `kubectl get nodes` | Expected. Label the new Node the way the old one was labelled, and move that into the join automation. |
-| A Pod is Pending: "didn't match PersistentVolume's node affinity" | `kubectl -n p19-04-db get pod db-0 -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName` | The volume is pinned to the node that is gone. Chapter 03.06 <!-- link-later: 03.06 --> covers the volume side. |
+| A Pod is Pending: "didn't match PersistentVolume's node affinity" | `kubectl -n p19-04-db get pod db-0 -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName` | The volume is pinned to the node that is gone. [Chapter 03.06][c-03-06] covers the volume side. |
 | The old Node object is listed after its machine is gone | `kubectl get nodes` | Delete the Node object once the machine is confirmed gone. Its Lease goes with it. |
 | Graceful shutdown does nothing on a node | `kubectl get --raw "/api/v1/nodes/$W2/proxy/configz" \| tr ',' '\n' \| grep -E 'shutdownGracePeriod'` | 0s on both settings means the feature is off. Set both, then read the kubelet log. |
 
@@ -2420,8 +2420,8 @@ see which budget refused it. Do not turn a `429` into a forced delete.
 The PersistentVolume carries a node affinity that names the old node, and the
 scheduler places the Pod only where that affinity matches. The lab's event
 read "didn't match PersistentVolume's node affinity". A new Node does not
-change the PV. The fix is in the storage design, which chapter 03.06
-<!-- link-later: 03.06 --> covers.
+change the PV. The fix is in the storage design, which [chapter 03.06][c-03-06]
+covers.
 
 </details>
 
@@ -2537,6 +2537,7 @@ Otherwise two nodes may write to one volume.
 [c-06-05]: ../06-production-readiness/05-reliability-and-disruptions.md
 [c-08-01]: ../08-day-2-operations/01-cluster-lifecycle.md
 [c-01-05]: ../01-core-workloads/05-statefulsets.md
+[c-03-06]: ../03-config-and-storage/06-csi-snapshots-and-storage-failures.md
 [c-05-01]: ../05-security/01-authn-authz-rbac.md
 [c-05-02]: ../05-security/02-pod-security.md
 [c-05-09]: ../05-security/09-running-security-on-a-platform-team.md
