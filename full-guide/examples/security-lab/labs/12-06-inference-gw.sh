@@ -3,7 +3,9 @@
 #
 # Run this ONLY against a kind cluster you own, from any directory. Its output
 # is appended to the chapter's transcript as steps 12a to 12m. It needs no GPU
-# and no image from this repository.
+# and no image from this repository. It needs kubectl, helm, curl, jq, openssl
+# and sha256sum on the PATH (on macOS, sha256sum comes from GNU coreutils), and
+# takes about seven minutes after the downloads.
 #
 # Part A (12a to 12i) routes OpenAI-style requests through the Gateway API
 # Inference Extension. Three replicas of the vLLM simulator
@@ -38,7 +40,9 @@
 # the cluster already has Gateway API, Inference Extension, llm-d or Istio CRDs,
 # or one of its namespaces, because step 12m removes them. Apart from those
 # stops the exit status only says the script reached its end: read the
-# transcript to see how each step went.
+# transcript to see how each step went. If the script stops after step 12b and
+# before step 12m, it prints how to recover: the cluster keeps what it installed,
+# so delete the kind cluster (it is one you own) and start again.
 set +e
 
 K="${KUBECTL:-kubectl}"
@@ -47,7 +51,24 @@ WORK="${LAB_WORK:-$(mktemp -d)}"
 DIR="$WORK/inference-gw"
 mkdir -p "$DIR"
 PIDS=""
-trap 'for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$DIR"' EXIT
+# DIRTY is 1 from the first change to the cluster until step 12m has finished.
+# A stop in between leaves the Gateway API, Inference Extension, llm-d and Istio
+# CRDs and the p12-06-* namespaces behind, and the downloaded manifests that
+# step 12m deletes by file are removed here. So say what to do.
+DIRTY=0
+cleanup() {
+  for p in $PIDS; do kill "$p" 2>/dev/null; done
+  rm -rf "$DIR"
+  if [ "$DIRTY" = 1 ]; then
+    echo "the script stopped before step 12m, so this cluster still has the CRDs and namespaces it installed." >&2
+    echo "Delete the kind cluster and start again: kind delete cluster --name ${ctx#kind-}" >&2
+  fi
+}
+trap cleanup EXIT
+
+for tool in curl jq helm openssl sha256sum; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "refusing to run: $tool is not installed (on macOS, sha256sum comes with GNU coreutils: brew install coreutils)" >&2; exit 2; }
+done
 
 ctx=$("$K" config current-context 2>/dev/null)
 case "$ctx" in
@@ -130,6 +151,7 @@ if [ "$n" != 0 ] || [ "$m" != 0 ]; then
   echo "refusing to run: the cluster already has $n of the CRDs and $m of the namespaces this lab creates and removes" >&2
   exit 2
 fi
+DIRTY=1
 
 echo "## step 12b: the CRDs, each downloaded at a pinned release and checked against its SHA-256"
 # The three CRD bundles are release assets whose digests GitHub publishes with
@@ -786,13 +808,16 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods", "services", "endpoints", "events"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list"]
   - apiGroups: ["networking.k8s.io"]
-    resources: ["ingresses", "ingressclasses"]
-    verbs: ["get", "list", "watch"]
+    resources: ["ingresses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingressclasses"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -895,5 +920,6 @@ kubectl get namespace | grep -c p12-06
 kubectl get crd -o name | grep -c -E 'gateway.networking.k8s.io|inference.networking|llm-d.ai|istio.io'
 kubectl get clusterrole,clusterrolebinding -o name | grep -c -E 'p12-06|istio|vllm-sim'
 CMD
+DIRTY=0
 echo "## done"
 exit 0
