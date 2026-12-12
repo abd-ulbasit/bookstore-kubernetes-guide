@@ -99,10 +99,10 @@ pull request that adds the chapter.
   rebuild](06-etcd-backup-restore-and-rebuild.md).** What etcd holds and how
   a Secret is stored, a snapshot restored, an encrypted backup kept outside
   the cluster, and a timed rebuild.
-- **19.07 Upgrades you run: kubeadm, certificates, skew and removed APIs**
-  (`07-upgrades-certificates-and-version-skew.md`). The version skew policy as
-  an upgrade order, certificate renewal, a one-minor kubeadm upgrade, and
-  finding removed APIs before they break you. <!-- link-later: 19.07 -->
+- **[19.07 Upgrades you run: kubeadm, certificates, skew and removed
+  APIs](07-upgrades-certificates-and-version-skew.md).** The version skew
+  policy as an upgrade order, certificate renewal, a one-minor kubeadm
+  upgrade, and finding removed APIs before they break you.
 - **19.08 Clusters as objects: Cluster API and ClusterClass**
   (`08-cluster-api-and-clusterclass.md`). A workload cluster created from a
   ClusterClass, a worker upgrade and a failed machine replaced, all through

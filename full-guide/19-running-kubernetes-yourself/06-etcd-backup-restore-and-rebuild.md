@@ -1330,7 +1330,7 @@ configmap/before-backup created
 The `before-backup` ConfigMap is a write into the restored keyspace. It shows
 the cluster accepts new state after the restore.
 
-The upgrade path itself is covered in 19.07 <!-- link-later: 19.07 -->.
+The upgrade path itself is covered in [19.07][ch1907].
 
 **What a restore cannot undo.** A restore returns the keyspace to the moment
 of the snapshot. It does not return the world around that keyspace. The lab
@@ -2588,8 +2588,8 @@ back. The current Secret values in the snapshot are ciphertext under it, and ste
 > every five minutes by default, and a snapshot only holds what is current.
 
 > **In production: snapshot before every upgrade.** Take a fresh snapshot and
-> check its status before you start. The upgrade procedure is in 19.07
-> <!-- link-later: 19.07 -->.
+> check its status before you start. The upgrade procedure is in
+> [19.07][ch1907].
 
 > **In production: know your etcd layout.** Stacked etcd runs on the
 > control-plane nodes, as in the lab. External etcd runs on its own hosts. The
@@ -2873,6 +2873,7 @@ time the run from the decision to a verified workload:
 [ch0802-sec]: ../08-day-2-operations/02-backup-and-dr.md#backup-security
 [ch1108]: ../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md
 [ch1905]: 05-control-plane-failure-drills.md
+[ch1907]: 07-upgrades-certificates-and-version-skew.md
 [kubelet-config]: https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/
 [managed]: ../10-cloud-and-managed-kubernetes/01-managed-kubernetes-model.md
 [baseline]: ../01-core-workloads/01-pods.md#baseline
