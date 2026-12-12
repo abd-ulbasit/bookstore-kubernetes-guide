@@ -600,6 +600,7 @@ run <<'CMD'
 kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'small %{http_code}, %{size_download} bytes\n' http://web/hostname
 kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"
 CMD
+MTU0=$(docker exec $WK cat /sys/class/net/eth0/mtu) # the MTU the node starts with, restored in step 10g
 echo '## step 10a (deliberate): the worker'"'"'s eth0 gets a lower MTU and the node drops the ICMP that would say so'
 run <<'CMD'
 docker exec $WK ip link set dev eth0 mtu 1400
@@ -637,7 +638,7 @@ kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 8 -o /dev/null -w 'larg
 CMD
 echo '## step 10g: fix 3, the real one: make the MTU the same on both ends'
 run <<'CMD'
-docker exec $WK ip link set dev eth0 mtu 1500
+docker exec $WK ip link set dev eth0 mtu $MTU0
 docker exec $WK cat /sys/class/net/eth0/mtu
 kubectl -n p02-07-app exec deploy/probe-cp -- curl -s -m 5 -o /dev/null -w 'large %{http_code}, %{size_download} bytes\n' "http://web/echo?msg=$BIG"
 CMD

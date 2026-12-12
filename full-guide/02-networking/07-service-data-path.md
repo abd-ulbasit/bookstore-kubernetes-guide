@@ -19,9 +19,11 @@ MTU note), [00.05 Node components](../00-foundations/05-node-components.md)
 [00.07 Local cluster setup](../00-foundations/07-local-cluster-setup.md) (the
 kind cluster and its restricted default). The baseline that every workload
 carries is in [01.01 Pods](../01-core-workloads/01-pods.md). No new tool is
-needed beyond Docker, kind, kubectl and Helm, but part B needs a Linux host
-with `bpftool` installed and root through `sudo -n` (no password prompt). The
-script stops before it makes a cluster if either is missing.
+needed beyond Docker, kind, kubectl and Helm, but the whole script needs a
+Linux host with `bpftool` installed and root through `sudo -n` (no password
+prompt). Part B uses them to list eBPF programs, and the script checks all of
+them before it makes any cluster, so on macOS or without them it stops at once
+with exit status 2, even though part A needs neither.
 
 **You'll know after this:**
 
@@ -111,10 +113,14 @@ points matter for this chapter:
   suffix is a hash, so the lab reads each name from a rule instead of typing
   it.
 - The nftables backend became GA in Kubernetes 1.33 and needs kernel 5.13 or
-  later. In nftables mode the Service rule is a map lookup that picks a
-  backend at random. There are no per-endpoint chains, and the chain names
-  look like `service-<hash>-NS/NAME/PROTO/PORT`. The lab shows that in
-  steps 14 and 15.
+  later. In nftables mode a Service without session affinity and with two or
+  more endpoints has one rule in its chain: a map lookup that picks a backend
+  at random. There are no per-endpoint chains for it, and the chain names look
+  like `service-<hash>-NS/NAME/PROTO/PORT`. A single endpoint gets a plain
+  `dnat to IP:PORT` with no map, and `sessionAffinity: ClientIP` makes
+  kube-proxy write per-endpoint chains (`endpoint-<hash>-...`) and an affinity
+  set. The lab shows the first case in steps 14 and 15 and did not run session
+  affinity (see the source in [proxier.go][nft-proxier]).
 
 The ipvs backend is deprecated as of Kubernetes 1.35, and the [ipvs removal
 post][ipvs-post] says SIG Network plans to remove it in Kubernetes 1.40. The
@@ -154,8 +160,8 @@ a way the traffic quietly stops doing what the API says it does.
 | SNAT hides the client's source IP from the backend | `externalTrafficPolicy: Local` keeps the source IP and sends only to local endpoints (lab step 7) | [Source IP tutorial][source-ip-tutorial] |
 | A debug capture needs NET_RAW, and the restricted level refuses it | Capture beside the Pod, not inside its restricted spec. The refusal is shown on purpose (step 9a). Pod Security Standards covers ephemeral containers too. The netshoot probe Pod is in [02.03](03-dns-and-discovery.md#0-start-the-probe-pod) | [Pod Security Standards][pss] |
 | Unready or terminating endpoints still get traffic | Unready Pods stay out of the rules (step 6a). A terminating Pod keeps serving while it shuts down, and kube-proxy stops sending to it (steps 6b and 6c) | [EndpointSlice conditions][es-conditions] |
-| conntrack exhaustion drops packets for every workload on a node | Read `nf_conntrack_count` against `nf_conntrack_max` (read-only in step 8). The table belongs to the host kernel, and kind nodes share it | [nf_conntrack sysctls][ct-sysctl]. Alerting on table fill is a later topic, see 19.03 <!-- link-later: 19.03 --> |
-| A Service IP is assumed to sidestep NetworkPolicy | Write the policy against the Pod's port, not the Service's: `allow-web` admits 8080 and 8081 while the Services listen on 80 and 8081, and it admitted every request the lab sent (step 3) | [02.06](06-network-policies.md) |
+| conntrack exhaustion drops new flows | Read `nf_conntrack_count` against `nf_conntrack_max` (read-only in step 8). The limit and the hash table are kernel-global, while the count and the "table full" drop are per network namespace, so on kind a flood in one node would hit that node's own new flows and use memory and hash chains that all nodes share | [nf_conntrack sysctls][ct-sysctl]. Alerting on table fill is a later topic, see 19.03 <!-- link-later: 19.03 --> |
+| A Service IP is assumed to sidestep NetworkPolicy | Write the policy against the Pod's port, not the Service's, and test it. The lab shows only the allowed side: `allow-web` names the Pod ports 8080 and 8081 while the Services listen on 80 and 8081, and it admitted every request the lab sent (step 3). The denied case, a policy that names only port 80 and blocks the same call, was not run | [02.06](06-network-policies.md) |
 | ipvs removal on upgrade | Set `mode` explicitly, and move ipvs clusters to nftables on Kubernetes 1.36 or later with kernel 5.13 or later | [ipvs removal post, 2026-11-16][ipvs-post] |
 | eBPF programs on a shared kernel outlive the cluster that loaded them | Check the host after the delete (step 24). Step 23 shows the Cilium programs while the cluster exists | [Cilium on kind][cilium-kind-trouble] |
 
@@ -211,8 +217,9 @@ sequenceDiagram
 ```
 
 kube-proxy deletes the UDP entries of an endpoint that is removed or
-replaced. [PR 106163][pr-106163], merged in 2021, made that detection consider
-endpoint readiness. Other flows age out on their own timeouts.
+replaced, when the endpoint is no longer serving. The rule today is in
+[`cleanup.go`][cleanup-go], and [PR 106163][pr-106163] (2021) is its history.
+Other flows age out on their own timeouts.
 
 ## Hands-on: the Service data path on three clusters
 
@@ -232,12 +239,15 @@ file. A step with a letter, such as 6a, is a part of the step before it.
   7.0.0-1020-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The lab
   host, a small Linux machine, was running two other labs, so the harness
   sent this one to a runner. It ran about 7 minutes. Run 6 is the recording,
-  and five runs came before it. After the review fixes to the script (a
-  pre-flight check, the kind pin and a safer cleanup), it also ran once to the
-  end on the lab host, with the same steps, the same eight Cilium programs in
-  step 23 and zeros in step 24. Its Pod names, addresses and timings differ
-  from run 6, so every quoted block stays from run 6, and this chapter still
-  makes no claim about how the lab behaves on a smaller machine.
+  and five runs came before it. The script then changed after two reviews: a
+  pre-flight check, the kind pin and a safer cleanup after the first, and the
+  MTU restore of step 10g after the second. It ran once to the end after each:
+  on the lab host, and then on a runner (GitHub Actions run 48914436177). Both
+  runs had the same steps, the same eight lines of Cilium programs in step 23
+  and zeros in step 24, and in the second, step 10g restored 1500 through
+  `mtu $MTU0`. Their Pod names, addresses and timings differ from run 6, so
+  every quoted block stays from run 6, and this chapter still makes no claim
+  about how the lab behaves on a smaller machine.
 - **Script and transcript.**
   [`labs/02-07.sh`](../examples/security-lab/labs/02-07.sh) runs every step
   below. Its recorded output is
@@ -1476,8 +1486,11 @@ udp      17 20 src=10.244.0.5 dst=10.96.153.212 sport=40000 dport=8081 src=10.24
 ```
 
 The entry is still there with 20 seconds left, and it still names the Pod
-that no longer exists. The lab then waits for the Pod object to be gone, and
-sends the next datagram from the same source port.
+that was deleted. That Pod is terminating but still serving: the lab starts
+the web Pods with `--delay-shutdown=15`, so the Pod object exists for 15
+seconds after the delete, and kube-proxy keeps a pinned flow that points at a
+serving endpoint. The lab then waits for the Pod object to be gone, and sends
+the next datagram from the same source port.
 
 ```bash
 kubectl -n p02-07-app wait --for=delete pod/$VICTIM --timeout=60s; sleep 2
@@ -1495,15 +1508,23 @@ conntrack v1.4.8 (conntrack-tools): 1 flow entries have been shown.
 udp      17 28 src=10.244.0.5 dst=10.96.153.212 sport=40000 dport=8081 src=10.244.1.8 dst=10.244.0.5 sport=8081 dport=40000 mark=0 use=1
 ```
 
-The old entry was gone at the next check, and its timer still had time left:
-the check before the wait showed 20 seconds. The default UDP timeout in the
-kernel is 30 seconds (see the sysctl page), so the entry did not wait for its
-timer to run out. The deletion comes from kube-proxy. It removes UDP conntrack
-entries when an endpoint is removed or replaced, and [PR 106163][pr-106163],
-merged on 2021-11-08, made that detection consider endpoint readiness. Without
-it, datagrams from that source port would keep going to an address with no Pod
-behind it until the timer ran out. The next datagram from port 40000 reached
-the other Pod, `web-55758f8598-s8v4c`, and a new entry was made for it.
+The old entry was gone at the next check. The check before the wait showed 20
+seconds left, and the kernel's default UDP timeout is 30 seconds (see the
+sysctl page), so the entry probably still had time on its timer. That is an
+inference from the elapsed time, which the transcript does not record: the
+shutdown delay is 15 seconds, and the lab did not time the wait. The deletion
+comes from kube-proxy. In v1.37.0, `CleanStaleEntries` in
+[`pkg/proxy/conntrack/cleanup.go`][cleanup-go] deletes a UDP entry whose reply
+source is not a serving endpoint of the Service, and a comment in that file
+says the terminating status is deliberately not taken into account. That
+matches the transcript: the entry stayed while the Pod was terminating but
+still serving, and it went after the Pod object was gone and the endpoint had
+left the slice. [PR 106163][pr-106163], merged on 2021-11-08, is the history:
+it made the first version of this detection consider endpoint readiness. Without
+the cleanup, datagrams from that source port would keep going to an address
+with no Pod behind it until the timer ran out. The next datagram from port
+40000 reached the other Pod, `web-55758f8598-s8v4c`, and a new entry was made
+for it.
 
 #### Reading the table, not filling it
 
@@ -1535,9 +1556,13 @@ readings come from the kernel's own source,
 source of your kernel's version before you build an alert on one of them.
 
 - `insert_failed`: the kernel tried to add an entry and could not. In the
-  source that happens when an equal entry is already in the table (two packets
-  of the same new flow racing), when the entry is already dying, and when the
-  hash chain is too long. A rising value is therefore not always a full table.
+  source that happens when an equal entry is already in the table and the
+  clash cannot be resolved (two packets of the same new flow racing), or when
+  the entry is already dying. A rising value is therefore not always a full
+  table. Kernels differ on one case: in the tree as it stood on 2026-12-12, a
+  too-long hash chain increments only `chaintoolong`, while the v6.12, v6.18
+  and v7.0 sources also increment `insert_failed` there. Read the source of
+  your kernel's version.
 - `chaintoolong`: an insert found a hash chain longer than the kernel's limit.
 - `early_drop`: entries the kernel evicted to make room when the table is at
   `nf_conntrack_max`.
@@ -1550,7 +1575,9 @@ source of your kernel's version before you build an alert on one of them.
 Read them as counters: a value that stays at zero is healthy, and a value that
 climbs during a load test is the signal. When the table is full, the kernel
 logs `nf_conntrack: table full, dropping packet`, and the source above shows
-the line. The [NVIDIA knowledge base article][nvidia-table-full] has sample
+the line (`__nf_conntrack_alloc` in `nf_conntrack_core.c`). In a network
+namespace other than the host's, which is where a kind node's table lives, the
+line reads `nf_conntrack: table full in netns N, dropping packet`. The [NVIDIA knowledge base article][nvidia-table-full] has sample
 log lines for it. This lab did not produce that line, and the text above comes
 from those sources, not from a run of this lab.
 
@@ -1578,11 +1605,17 @@ ConfigMap, so kube-proxy leaves the table limit as the kernel set it.
 
 Why kind cannot show exhaustion safely: exhausting the table means sending
 enough new flows to reach the limit, and then the drops are the result. On
-kind every node is a container that shares the host's kernel, so the table
-that fills is the host's table, not a private one for one node. A flood
-aimed at one cluster could drop packets for everything else on that host,
-including the other labs and the host's own traffic. The lab reads the count
-and the counters, and it never fills the table.
+kind every node is a container that shares the host's kernel. The limit,
+`nf_conntrack_max`, and the hash table are kernel-global: a node's copy of the
+sysctl is read-only (mode 0444 outside the initial namespace in
+[`nf_conntrack_standalone.c`][ct-standalone]), so the lab could not lower it
+for one node, and the memory and the hash chains are shared. The count and the
+drop are per network namespace: in `nf_conntrack_core.c`,
+`__nf_conntrack_alloc` increments the count of the packet's own namespace and
+compares it with the global limit, and `early_drop` evicts entries of that
+namespace only. A flood inside one node would therefore drop that node's own
+new flows, while using hash and memory that the other nodes and the host
+share. The lab reads the count and the counters, and it never fills the table.
 
 A public account of a cluster-wide DNS outage is the [Zalando
 post-mortem][zalando-postmortem] from January 2019. Its cause was CoreDNS Pods
@@ -1947,6 +1980,12 @@ large 200, 6000 bytes
 By this step the clamp from 10e is gone and the ICMP drop from 10a is removed.
 The MTU change is the only fix left in place.
 
+The recording restored 1500, which was the worker's MTU before step 10a. The
+script now reads that value into `MTU0` before step 10a and runs
+`ip link set dev eth0 mtu $MTU0` here, so a Docker network whose MTU is not
+1500 gets its own value back instead of a mismatch. The block above is the
+run 6 form, with the same output.
+
 The script then reads the memory of the two node containers and the host's
 memory pressure. The 658.7 MiB and 233.6 MiB are the figures quoted in the lab
 header, and the pressure lines are from the 16 GiB runner:
@@ -1976,9 +2015,9 @@ The lab has no overlay. Its CNI, kindnet, routes Pod traffic between nodes
 so nothing shrinks the MTU on the path except the fault the script made. In a
 real cluster the usual cause is encapsulation. Calico documents that its
 overlay modes, VXLAN and IP-in-IP, lower the maximum inner packet size. See
-[Calico's guide to choosing a networking mode][calico-modes]. Cilium detects
-the MTU of the underlying devices and sets the Pod MTU from it. See the
-[Cilium tuning page][cilium-mtu]. The guide's one note on overlay MTU is in the
+[Calico's guide to choosing a networking mode][calico-modes]. Cilium's tuning
+page says that Cilium "will automatically detect the MTU of the underlying
+network devices". See the [Cilium tuning page][cilium-mtu]. The guide's one note on overlay MTU is in the
 [production notes of 02.01](01-networking-model.md#production-notes). The
 overlay case is cited here and not run.
 
@@ -2009,7 +2048,8 @@ mode, and read the same Services again.
 #### Step 12: the nftables cluster
 
 The kind config sets `networking.kubeProxyMode` to `nftables`. kind also
-accepts `iptables` and `none` ([kind configuration][kind-config]). Set the
+accepts `iptables` and `ipvs` (see [the ipvs deprecation](#the-ipvs-timeline-reconciled)),
+and `none` to disable kube-proxy ([kind configuration][kind-config]). Set the
 mode explicitly. Kubernetes 1.37 still defaults to iptables, and a future
 version will change the default ([proxy modes][proxy-modes]).
 
@@ -2109,8 +2149,9 @@ The node has no `KUBE-SVC` chain. kube-proxy writes to `ip kube-proxy` and
 kindnet, the default CNI, which enforces NetworkPolicy in this cluster. A node
 can have several writers to nftables, and each one keeps its own table.
 
-Now list the objects inside the `ip kube-proxy` table. The `sed` replaces the
-hash in each name with `<hash>`, so the names group by Service.
+Now list the objects inside the `ip kube-proxy` table. The `sed` rewrites only
+the hashes of `service-` and `endpoint-` names to `<hash>`, so those names
+group by Service. The `external-` and `local-` names keep their hashes.
 
 ```bash
 docker exec $WK nft list table ip kube-proxy | grep -E '^\s+(chain|map|set) ' | sed -E 's/(service|endpoint)-[0-9A-Z]{8}-/\1-<hash>-/' | sort | uniq -c | sort -rn
@@ -2127,6 +2168,9 @@ docker exec $WK nft list table ip kube-proxy | grep -E '^\s+(chain|map|set) ' | 
       1     map no-endpoint-nodeports {
       1     map firewall-ips {
       1     chain services {
+# ...
+      1     chain service-<hash>-p02-07-app/web/tcp/http {
+      1     chain service-<hash>-p02-07-app/web-udp/udp/udp {
 # ...
       1     chain external-SE53YIO6-p02-07-app/web-np/tcp/http {
       1     chain external-API6TZJY-p02-07-app/web-lb/tcp/http {
@@ -2378,6 +2422,10 @@ then a restart of the kube-proxy Pods. The subsection [The IPVS timeline,
 reconciled](#the-ipvs-timeline-reconciled) below reconciles the two dates.
 
 ### Steps 19 to 22: the same Service without kube-proxy, on Cilium
+
+Run step 18 first: it checks the host before this cluster exists, and it
+counts nonzero once Cilium is installed. It is under "Steps 18, 23 and 24"
+further down.
 
 #### Step 19: the cluster and the Cilium install
 
@@ -2786,7 +2834,10 @@ Cilium network devices on the host: 0
 
 #### Step 23: while the cluster runs
 
-While the cluster runs, the node's cgroup carries eight Cilium socket programs.
+While the cluster runs, the node's cgroup carries at least these eight Cilium
+socket programs. The command prints only the eight lines after the cgroup's
+path line (`grep -A8`), so eight is the size of that window, not a count of
+everything attached.
 
 ```bash
 sudo -n bpftool cgroup tree 2>/dev/null | grep -A8 "docker-$CID" | grep -E 'cil_' | awk '{print $2, $NF}' | sort | uniq -c
@@ -2806,11 +2857,12 @@ sudo -n bpftool cgroup tree 2>/dev/null | grep -A8 "docker-$CID" | grep -E 'cil_
 
 These are the socket hooks for `connect4` and `connect6`, `getpeername4` and
 `getpeername6`, `post_bind4` and `post_bind6`, `sock_release`, and `sendmsg4`.
-`$CID` is the node container's ID, which the cgroup path `docker-<id>.scope`
-carries. The [bpftool cgroup page][bpftool-cgroup] documents the tree output.
-The zeros in step 24 mean something only because step 23 printed the eight
-programs: the same command, run the same way, saw them while the cluster
-existed.
+The script sets `CID=$(docker inspect -f '{{.Id}}' $CP)` just before step 23:
+the full 64-character ID of the node container, which the cgroup path
+`docker-<id>.scope` carries. The [bpftool cgroup page][bpftool-cgroup] documents the tree output.
+The zeros in step 24 mean something only because step 23 printed Cilium
+programs: the same kind of `bpftool cgroup tree` read, run the same way, saw
+them while the cluster existed, and the step 24 counts have no `-A8` window.
 
 #### Step 24: delete the cluster, then check again
 
@@ -2870,12 +2922,16 @@ kind page covers that recovery. This chapter cites it and does not run it.
 The lab did not run these. Each bullet says why, and names the source the
 chapter relies on.
 
-- **Conntrack table exhaustion.** Not run, because the table belongs to the
-  host kernel, which every kind node shares, and filling it would drop packets
-  for everything else on the host. Sources: the kernel's [nf_conntrack sysctl
+- **Conntrack table exhaustion.** Not run, because the limit
+  (`nf_conntrack_max`) is global and cannot be lowered per node, so reaching
+  it means a very large flood, and that flood competes for the hash chains and
+  the memory that every kind node and the host share. The count and the drop
+  are per network namespace, so a full table would hit the flooded node's own
+  new flows. Sources: the kernel's [nf_conntrack sysctl
   page][ct-sysctl], the [NVIDIA knowledge base article][nvidia-table-full] on
   the `table full, dropping packet` log line, and the kernel source cited in
-  step 8.
+  step 8
+  (`__nf_conntrack_alloc` and `early_drop` in `nf_conntrack_core.c`).
 - **The IPVS backend and `ipvsadm`.** Not run. The backend is deprecated, and
   the lab covers the two modes that remain. Sources: the [ipvs removal
   post][ipvs-post] and the [proxy-mode-ipvs section][virtual-ips-ipvs].
@@ -2981,12 +3037,18 @@ that entry, and conntrack rewrites the source back to the Service address, so
 the client never sees the Pod IP. That is the reverse NAT. The result is one
 rule evaluation per flow, not one per packet.
 
-In nftables mode the shape is different. The Service chain does the DNAT with
-one rule and a map. There are no per-endpoint chains. The lab's dump showed a
-rule of the form `meta l4proto tcp dnat ip to numgen random mod N map`, and
-the chain names carry the Service's namespace, name, protocol and port. The
-per-flow behaviour is the same: the first packet is translated, and conntrack
-carries the rest.
+In nftables mode the shape is different. For a Service without session
+affinity that has two or more endpoints, the Service chain does the DNAT with
+one rule and a map, and there are no per-endpoint chains. The lab's dump showed
+a rule of the form `meta l4proto tcp dnat ip to numgen random mod N map`, and
+the chain names carry the Service's namespace, name, protocol and port. Two
+cases differ, from the v1.37.0 source of [`proxier.go`][nft-proxier]: a
+Service with one endpoint gets a plain `dnat to IP:PORT` rule with no map
+(`writeServiceToEndpointDNATs`), and a Service with `sessionAffinity: ClientIP`
+gets per-endpoint chains named `endpoint-<hash>-...`, an affinity set and a
+`numgen` vmap of `goto` verdicts (`writeServiceToEndpointJumps`). The lab did
+not run session affinity. The per-flow behaviour is the same: the first packet
+is translated, and conntrack carries the rest.
 
 ### Why random, and not smarter
 
@@ -3116,8 +3178,9 @@ Sources, in the order of the rows:
 > **In production:** a load balancer in front of a Local Service should probe
 > that Service's `healthCheckNodePort`. The check returns 200 only when the node
 > has a local endpoint, so a balancer that probes it stops sending traffic to
-> nodes with none. The proxy's own health port, 10256 by default, tells you
-> the proxy is alive. Use `/livez` for liveness.
+> nodes with none. The proxy's own health port, 10256 by default, serves
+> `/healthz`, a readiness check that returns 503 while the node is being
+> deleted. Use `/livez` for liveness.
 
 > **In production:** conntrack is a finite table, and a full table drops new
 > flows. Size it with `conntrack.maxPerCore` and `min` in the
@@ -3127,7 +3190,10 @@ Sources, in the order of the rows:
 > A rising `insert_failed` with a count far below the limit is not a full
 > table (step 8). The kernel log line `nf_conntrack: table full, dropping
 > packet` means the table has already dropped packets, so the alert must fire
-> before it.
+> before it. In a non-initial network namespace, which is where a container's
+> or a kind node's table lives, the line reads `nf_conntrack: table full in
+> netns N, dropping packet`. The count and the drop are per namespace, and the
+> limit is global.
 
 > **In production:** a Local traffic policy drops traffic on any node that has
 > no local endpoint. Spread the Pods across the nodes that receive traffic,
@@ -3315,13 +3381,17 @@ Five checks, in order, before you blame the data path:
    <details><summary>Show answer</summary>
 
    `insert_failed` counts inserts into the table that failed. In the kernel
-   source that is an equal entry already present because of a race, an entry
-   that is already dying, or a hash chain that is too long, so a full table is
-   only one possible cause. Read `nf_conntrack_count` against
-   `nf_conntrack_max`, then `drop` and `early_drop` in `conntrack -S`, and the
-   kernel log for `table full`. Do not reproduce it on kind. The nodes share
-   the host kernel's table, so filling it would drop packets for everything on
-   the host. The lab read the counters in step 8 and left the table alone.
+   source that is an equal entry already present that the kernel cannot
+   resolve, because of a race, or an entry that is already dying, so a full
+   table is only one possible cause. A too-long hash chain counts under
+   `chaintoolong`, and on some kernel versions under `insert_failed` as well.
+   Read `nf_conntrack_count` against `nf_conntrack_max`, then `drop` and
+   `early_drop` in `conntrack -S`, and the kernel log for `table full`. Do not
+   reproduce it on kind. The limit is global and cannot be lowered per node,
+   and a flood competes for the hash and memory that all nodes share, so it
+   is a large and risky test. The count and the drops are per network
+   namespace, so the flooded node would lose its own new flows. The lab read
+   the counters in step 8 and left the table alone.
 
    </details>
 
@@ -3470,6 +3540,9 @@ Five checks, in order, before you blame the data path:
 [es-conditions]: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions
 [cilium-kind-trouble]: https://docs.cilium.io/en/stable/installation/kind/#troubleshooting
 [pr-106163]: https://github.com/kubernetes/kubernetes/pull/106163
+[cleanup-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/proxy/conntrack/cleanup.go
+[nft-proxier]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/proxy/nftables/proxier.go
+[ct-standalone]: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/net/netfilter/nf_conntrack_standalone.c
 [kind-release]: https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0
 [cilium-compat]: https://docs.cilium.io/en/stable/network/kubernetes/compatibility/
 [kind-config]: https://kind.sigs.k8s.io/docs/user/configuration/
