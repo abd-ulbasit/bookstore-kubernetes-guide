@@ -40,10 +40,10 @@ A few practical notes before the rest of the appendix:
   says "skip chapters X and Y", that's a deliberate scoping decision for the
   named outcome, not a claim that X and Y are unimportant.
 - **Single-chapter tags are intentionally omitted from Section 3.** A tag that
-  appears in only one chapter (like `coredns`, `falco`, `karpenter`,
-  `meilisearch`) provides zero indexing value; it just points back to that
+  appears in only one chapter (like `coredns`, `metallb`, `meilisearch`,
+  `traefik`) provides zero indexing value; it just points back to that
   one chapter, which the reader can already find through the tag's broader
-  parent (`networking`, `runtime-defense`, `autoscaling`, `bookstore-v2`).
+  parent (`networking`, `bookstore-v2`).
   Section 3 lists the 123 tags that span 2+ chapters; the 317 single-chapter
   tags remain in the chapter headers for future search/grouping but don't
   clutter the human-readable index.

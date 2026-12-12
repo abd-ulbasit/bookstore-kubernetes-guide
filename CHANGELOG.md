@@ -176,7 +176,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     event streams through Envoy Gateway v1.10.1 (the route timeout, idle
     timeouts and heartbeats, a buffering hop, a deleted backend Pod and a
     deleted gateway Pod), a retry storm counted at the backend (4.00 times the
-    client load with three retries, 1.21 times with a retry budget), outlier
+    client load with three retries, 1.22 times with a retry budget), outlier
     detection, a circuit breaker limit, and ingress2gateway on 02.04's Ingress.
   - 04.04 configuring the scheduler and testing scale with fake nodes (PR
     124): a spread profile and a packing profile in one scheduler, reading a
