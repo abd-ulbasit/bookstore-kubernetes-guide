@@ -219,18 +219,21 @@ copied from the recording.
   "step 8".
 - **Where it ran:** on a GitHub Actions runner with 4 vCPU and about 16 GiB of
   memory ([the recorded run][run]), not on a small machine. The kind node used
-  about 588 MiB of memory at step 8. The recording says nothing about the
+  about 576 MiB of memory at step 8. The recording says nothing about the
   footprint of a smaller host, or about the etcd and image-cache settings that
   a small lab host would use (see "Cited, not run").
-- **What did not work the first time:** the script ran three times before this
-  recording. The first two runs failed to show what it set out to show. A YAML list held an
-  unquoted `y`, a dry run used a value equal to the live one so it found no
-  conflict, and the HPA step did not show who owned `spec.replicas`. The
-  third run exited 0. A review then removed an unused helper from the script,
-  renumbered a comment and made the file executable, none of which changes a
-  command, and the script ran a fourth time. The recording is that fourth run,
-  and it exited 0.
-- **Size:** the script is 426 lines. Most of the length is the manifests it
+- **What did not work the first time:** the script ran four times before this
+  recording. The first two runs failed to show what it set out to show. A YAML
+  list held an unquoted `y`, a dry run used a value equal to the live one so it
+  found no conflict, and the HPA step did not show who owned `spec.replicas`.
+  The third run exited 0. A review then removed an unused helper from the
+  script, renumbered a comment and made the file executable, and the script ran
+  a fourth time. The admission gate then rejected two partial manifests that
+  the chapter showed as files to apply. The script now prints
+  `team-b-empty.yaml` with `cat`, the chapter shows both files as the recording
+  printed them, and the script ran a fifth time. The recording is that fifth
+  run, and it exited 0.
+- **Size:** the script is 427 lines. Most of the length is the manifests it
   writes.
 - **Files:** save them in an empty scratch directory. The script edits
   `web.yaml` between steps. The recording shows the commands and not the
@@ -367,7 +370,7 @@ kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq '.metada
   "fieldsType": "FieldsV1",
   "manager": "kubectl-client-side-apply",
   "operation": "Update",
-  "time": "2026-12-12T07:17:37Z"
+  "time": "2026-12-12T07:36:25Z"
 }
 ```
 
@@ -484,7 +487,7 @@ manages. The Deployment already carries the baseline from `web.yaml`. Save
 it as `team-b.yaml`:
 
 <!-- gate: output -->
-```yaml
+```text
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -593,16 +596,20 @@ team-b Apply | spec.minReadySeconds
 **Way 3: give the field up.** Team B applies a file that no longer names the
 field. The docs say that a field dropped from an applied config is deleted,
 or reset to its default, only if no other manager owns it. `kubectl` still
-owns this one, so the value stays at 30 and only team B's entry goes.
+owns this one, so the value stays at 30 and only team B's entry goes. Save
+this manifest as `team-b-empty.yaml`, shown as the recording printed it. It
+names the object and nothing else:
 
-```sh
-cat > team-b-empty.yaml <<'YAML'
+<!-- gate: output -->
+```text
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: web
   namespace: p00-06-ssa
-YAML
+```
+
+```sh
 kubectl apply --server-side --field-manager=team-b -f team-b-empty.yaml
 kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
 owns deploy/web 'minReadySeconds'
@@ -1247,11 +1254,11 @@ chapter relies on.
   limit is read from [`objectmeta.go`][objectmeta-go], and the claim that
   Server-Side Apply avoids it from the [Argo CD sync options][argo-size]. No
   object of that size was applied in the lab.
-- **A small host.** The four runs went to a runner. The etcd no-fsync setting
+- **A small host.** The five runs went to a runner. The etcd no-fsync setting
   and the registry caches that a small lab host uses, and the footprint of
   such a host, are not in the recording.
 
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48946048392
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48947700386
 [apply-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kubectl/pkg/cmd/apply/apply.go
 [upgrade]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#upgrading-from-client-side-apply-to-server-side-apply
 [hpa-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/podautoscaler/horizontal.go
