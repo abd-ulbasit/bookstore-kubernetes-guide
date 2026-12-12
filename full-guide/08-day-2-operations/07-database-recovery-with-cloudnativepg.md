@@ -1,0 +1,2976 @@
+# 07: Database recovery with CloudNativePG
+
+> A backup you have never restored is a hope, not a recovery plan. This
+> chapter builds the way back: a base backup, a WAL archive, a restore to a
+> new Cluster at a chosen moment, and the alerts that show the archive is
+> still working.
+
+**Estimated time:** about 40 min read, about 30 min hands-on (the lab is
+scripted and took 15 minutes on the lab host)
+
+**Lab tier:** A (kind). The lab makes a kind cluster of its own and deletes
+it. Run it only against a cluster you own.
+
+**Prerequisites:**
+
+- [08.05](05-operators-and-crds.md), operators and CRDs
+- [08.06](06-restore-drills-and-cluster-migration.md), restore drills
+- [03.06][c0306], CSI snapshots and storage failures
+- [02.06](../02-networking/06-network-policies.md), network policies
+- [05.02](../05-security/02-pod-security.md), the baseline's fields
+
+**You'll know after this:**
+
+- install CloudNativePG and the Barman Cloud plugin from pinned downloads,
+  and check the install before you trust it
+- name the parts of a CloudNativePG Cluster that recovery depends on
+- say what sets the recovery point, and what sets RPO and RTO
+- restore a Cluster to a point in time, into a new Cluster and never in place
+- tell a switchover from a failover, and say what a failover can lose
+- say which threat each control here stops, and which one it does not
+- name the archive metrics a backup needs before you trust it
+
+<!-- tags: postgresql, cloudnative-pg, backup, pitr, networkpolicy -->
+
+## Why this exists
+
+[08.05](05-operators-and-crds.md) re-platformed the bookstore database onto
+a CloudNativePG Cluster and rewired `DB_DSN` to point at it. It left out the
+write-ahead log (WAL) and point-in-time recovery, and it did not capture the
+operator install. That is the part that matters when data has gone wrong. This
+chapter installs and verifies the operator itself, then covers the recovery
+side:
+
+- the install, verified: cert-manager first, then CloudNativePG and the
+  Barman Cloud plugin, each pinned and checked
+- a base backup and a WAL archive, which together give a recovery point
+- a point-in-time restore into a new Cluster
+- switchover and failover, and what each one can lose
+- a connection pooler in front of the read-write Service
+- alert rules on the archive and on the age of the last base backup
+- a major version upgrade, and why it changes the recovery path
+
+The lab builds its own two-instance Cluster in a namespace of its own, with
+an `orders` table. It does not touch the `bookstore` namespace.
+
+Other chapters cover the neighbouring pieces. Backup strategy and disaster
+recovery are in [08.02](02-backup-and-dr.md). Volume snapshots are in
+[03.06][c0306]. Restoring a cluster's objects and volumes, and moving them to
+another cluster, is in [08.06](06-restore-drills-and-cluster-migration.md).
+Split-brain across regions is in [13.03][c1303].
+
+The versions matter here, so pin them when you read along. CloudNativePG
+1.31.0 was released on 2026-12-10. It supports Kubernetes 1.35 to 1.37 and
+PostgreSQL 15 to 19 ([release notes][rel-notes]). Backups in this chapter use
+the Barman Cloud plugin, v0.16.0. The plugin needs CloudNativePG 1.30 or
+newer, it needs cert-manager, and it must run in the same namespace as the
+operator ([plugin][plugin]). The operator's own built-in Barman Cloud support
+is removed from 1.32.0, and 1.31 is the last minor release that has it
+([backup docs][native]). Learn the plugin path now.
+
+## Mental model
+
+Six parts make up the recovery path. The rest of the chapter uses these names
+without defining them again.
+
+- **Cluster.** The `Cluster` resource is the database you want. The operator
+  turns it into Pods, Services and PersistentVolumeClaims, and keeps them that
+  way.
+- **Instance Pods.** Each instance is a Pod with a `postgres` container and its
+  own data volume. One instance is the primary and the others are replicas. The
+  plugin's sidecar runs as an init container of the instance Pod, so the Pod
+  lists only `postgres` among its regular containers.
+- **The `-rw` Service.** A Service named for the Cluster, with the `-rw`
+  suffix, points at the current primary. Clients that write use it. After a
+  switchover or a failover it points at the new primary.
+- **The primary Lease.** The operator records the primary in a `Lease`. The
+  defaults are a 15 second lease duration and a 2 second retry period
+  ([failover docs][failover]). A primary that releases its lease cleanly frees
+  it sooner. A primary that just disappears keeps the lease until it expires.
+- **Timeline.** Each promotion starts a new timeline, a numbered branch of the
+  WAL history. A restore also ends on a new timeline. The number lets
+  PostgreSQL tell the old history from the new one.
+- **WAL archive and base backup.** A base backup is a full copy of the data
+  directory taken at one moment. The WAL archive is the stream of log files
+  shipped to the object store as they fill. Together they are the recovery
+  point: restore the base backup, then replay WAL up to a time you choose.
+
+Two numbers describe a recovery. Learn them before you set a target.
+
+- **RPO** is how much data you can lose. For a restore from the archive, RPO
+  is the archive lag: how far behind the newest commit the newest archived WAL
+  is. For a failover, writes that the replicas had not received are lost too.
+- **RTO** is how long you are down. For a failover it is detection, plus
+  promotion, plus clients reconnecting. A restore adds the time to fetch the
+  base backup and replay WAL.
+
+A failover starts when the primary has unexpected errors for longer than
+`.spec.failoverDelay`, which defaults to 0 seconds ([failover docs][failover]).
+In the lab's recordings, a replacement primary was named between 5.5 and 25.7
+seconds after the old one was deleted. The lease is the likely reason it is
+not instant. The lab did not test that cause.
+
+## Threats and controls
+
+Each row is a way recovery fails, the control this chapter teaches, and where
+the topic goes deeper.
+
+| Threat | Control taught here | Deeper |
+|---|---|---|
+| A bad `DELETE` | Restore to a new Cluster | [08.06][c0806] |
+| A leaked store key | A Secret in a restricted namespace | [05.02][c0502] |
+| A silent archive failure | Alerts, tested with promtool | [08.02][c0802] |
+| Other namespaces on 5432 | Default-deny policy, then allows | [02.06][c0206] |
+| Two primaries take writes | Failover delay, sync replica | [13.03][c1303] |
+| A pinned name changes | Digests, SHA-256 for downloads | [05.03][c0503] |
+| A bad Cluster spec | The webhook refuses it | [05.07][c0507] |
+
+The alert rules also feed chapter 06.08 <!-- link-later: 06.08 -->.
+
+The first row is the one most people meet first. A `DELETE` without a `WHERE`
+clause, run against the primary, is copied to the replicas as it happens. A
+replica is not a backup of a mistake. The recovery point is the only way back,
+and it is a point before the mistake.
+
+The object store credentials belong in a Secret that only the database
+namespace can read. The namespace carries the `restricted` Pod Security
+level, so nothing else in the namespace can run as root or mount a host path.
+A leaked key still gives an attacker the whole archive, so rotate it when a
+key may have leaked.
+
+Split-brain needs a closer look. The Lease alone cannot prevent it. The
+failover docs say so for the case where the old primary loses the API server
+but keeps running ([failover docs][failover]). Coroot tested CloudNativePG
+1.30.0 with the defaults in July 2026. The old primary kept accepting writes
+for 177 seconds after the new one was promoted. With `smartShutdownTimeout: 0`
+and `failoverDelay: 30`, that overlap was gone, but about 34 seconds of
+acknowledged writes never reached the replicas ([Coroot][coroot]). Without
+synchronous replication, the docs accept some data loss during failover.
+The cross-region version of this problem is in
+[13.03][c1303].
+
+### The shutdown default
+
+CloudNativePG 1.31.0 changed the default of `.spec.smartShutdownTimeout` from
+180 to 0 seconds. A new Cluster skips the smart shutdown phase and asks for a
+fast shutdown after a CHECKPOINT. An existing Cluster keeps the value it
+stores ([release notes][v131]). Read `.spec.smartShutdownTimeout` on your own
+Cluster before you rely on either number. Step 7 reads it on the lab's new
+Cluster and gets 0.
+
+The operator's admission webhook is the other guard on the Cluster spec. Step
+6b sends it an invalid Cluster, and it refuses it. It also warns when a
+multi-instance Cluster has no synchronous replication configured ([release
+notes][v131]).
+
+## Diagrams
+
+### Components
+
+The operator and the plugin run in the operator namespace. cert-manager issues
+the plugin's certificates. Each instance Pod runs the plugin's sidecar next to
+PostgreSQL. Garage is the object store. It runs outside the cluster, on the
+kind network, so the archive does not live on the cluster's own disks.
+
+```mermaid
+flowchart LR
+    subgraph ops["cnpg-system: operator namespace"]
+      op["CloudNativePG operator 1.31.0"]
+      plug["barman-cloud plugin v0.16.0"]
+    end
+    subgraph cm["cert-manager namespace"]
+      cmgr["cert-manager"]
+    end
+    subgraph dbns["database namespace (restricted)"]
+      rw["-rw Service"]
+      lease["primary Lease"]
+      subgraph pod["instance Pod"]
+        side["barman-cloud sidecar<br/>(init container)"]
+        pg["postgres"]
+      end
+    end
+    garage[("Garage object store<br/>kind network, outside the cluster")]
+
+    op -->|"manages Cluster"| pod
+    op -->|"holds primary"| lease
+    plug -->|"sidecar image"| side
+    cmgr -->|"certificates"| plug
+    rw -->|"routes writes"| pg
+    pg -->|"WAL and base backups"| garage
+    side -->|"reads and writes archive"| garage
+```
+
+### Recovery timeline
+
+Read the chart from left to right. A restore never rewinds the old Cluster.
+It builds a new Cluster from the base backup, and it replays WAL only up to
+the target. The target sits just before the bad statement. The new Cluster
+needs its own archive path, because a restore does not turn archiving on for
+the restored Cluster ([recovery docs][recovery]).
+
+```mermaid
+flowchart LR
+    b["Base backup<br/>by the plugin"] --> w["WAL segments<br/>as they fill"]
+    w --> d["Bad DELETE<br/>on the primary"]
+    w --> t["Recovery target<br/>a moment before the DELETE"]
+    b --> n["New Cluster<br/>replays WAL to the target"]
+    t --> n
+    n --> nt["Starts a new timeline<br/>and takes writes"]
+```
+
+The chart shows the rule the rest of the chapter follows. The old Cluster
+keeps running the whole time. The recovered data comes out of the archive into
+a second Cluster, and you decide which of the two to keep.
+
+## Hands-on with the Bookstore
+
+This section builds a two-instance CloudNativePG database on a kind cluster,
+backs it up, restores it, breaks it in two ways and upgrades it. The lab script
+is [`labs/08-07.sh`][link-01]. It makes its own kind cluster and runs every
+step in order. You can run it yourself, or read the captured output below and
+check each claim against the [lab transcript][link-02].
+
+The recording numbers its steps 1 to 18, and this section uses the same
+numbers, so step 13 here is `## step 13` in the transcript. Every output block
+is copied from the transcript, line for line. A line that reads `# ...` stands
+for lines left out. The commands that the script runs through its own shell
+helpers (`sql`, `probe`, `app_view`, `client`) are shown as the script calls
+them. The helpers are defined at the top of the script.
+
+### Lab header
+
+- **Tier.** A (kind). Run it only against a cluster you own. The script makes
+  its own cluster, `p08-07-lab`, with a private kubeconfig, and it refuses to
+  go on if the kubectl context is not that cluster.
+- **What ran.** kind v0.33.0 on Kubernetes 1.37.0, kubectl v1.37.2,
+  cert-manager v1.21.3, CloudNativePG 1.31.0 with kubectl-cnpg 1.31.0, Barman
+  Cloud plugin v0.16.0, Garage v2.6.0 as the object store, PostgreSQL 16.16
+  and then 18.7 (the `minimal-trixie` images), PgBouncer 1.26.1, cmctl v2.6.2
+  and promtool 3.16.0.
+- **Script.** `labs/08-07.sh`, 836 lines. That is over this guide's usual
+  size because the install, the HA steps and the alerts are one lab. It needs
+  Linux x86_64 and a local Docker engine. It exits with status 2 when
+  `DOCKER_HOST` or the Docker context points at a remote engine, because a
+  bind mount or a published port would resolve on the other machine.
+- **Cost.** The run took 894 s on the lab host, a 4-core laptop with 7 GiB of
+  memory. The node container peaked at 1607 MiB.
+- **Namespaces.** The script creates `cert-manager`, `cnpg-system`,
+  `p08-07-db` and `p08-07-other`. Each carries the `restricted` Pod Security
+  label before anything runs in it.
+- **Recording.** The transcript header says "Local recording" and "No cluster
+  was created for this run". Both are true. The lab host ran the script with a
+  local harness, not on a GitHub Actions runner, and the harness made no
+  cluster because the script makes its own.
+- **Cleanup.** The script's exit trap deletes the kind cluster, the object
+  store container and the scratch directory, so a rerun starts from nothing.
+
+What did not work the first time:
+
+- The Garage object store needs `s3_region = "us-east-1"`. With
+  `s3_region = "garage"`, the WAL archive check failed with "Bad request when
+  accessing bucket 'backups'", while the base backup passed. The Barman Cloud
+  tools sign for `us-east-1` unless told otherwise. See
+  [Garage's configuration reference][link-03].
+- The release manifests contain their own `Namespace` objects, and applying
+  them resets the Pod Security labels. The lab drops those objects with a
+  kustomize patch, so the labels stay in place.
+- `kubectl cnpg psql` needs a terminal and prints "Unable to use a TTY" in a
+  script. The lab runs psql through `kubectl exec` instead.
+- Cold image pulls made the first Cluster take 471.0 s to become healthy in
+  the first recording. The committed recording had warm caches and took 87.2 s.
+- On a shared runner the anonymous GitHub API answered one digest lookup with
+  HTTP 403. The lab treats that cross-check as optional and keeps the pinned
+  SHA-256 as the check.
+- A first Pooler step started its clients before the Deployment existed. The
+  script now waits for it.
+- The pooled client session did not survive a paused rolling restart. Step 15
+  shows it, and "Cited, not run" says what that means for this chapter.
+
+### Step 1: pinned tools and a kind cluster
+
+The script starts by downloading the tools and manifests into a scratch
+directory. Each file is checked against a pinned SHA-256. The checked files
+are the kubectl-cnpg
+archive for [1.31.0][link-04],
+the [cmctl v2.6.2 archive][link-05],
+the [promtool 3.16.0 archive][link-06],
+and the three release manifests the lab applies. The kubectl client is
+v1.37.2, and its version prints at the end of this step.
+
+The variables `DL` and `work` are set by the script.
+
+```bash
+(cd "$DL" && bash "$work/fetch.sh") 2>&1 | grep -v '^$'
+```
+
+<!-- gate: output -->
+```
+kubectl-cnpg.tgz: the pin is in the release's checksum file
+kubectl-cnpg.tgz: sha256 b2da505c3d06dc0bf6149fa69bc20aca96ec4ad2c6a8c53bbc7c0ba110ce3fe3 verified
+cmctl.tgz: the pin is in the release's checksum file
+cmctl.tgz: sha256 8f7f92e28cfc506cd90a97976cb443f2e0f54136cbd4e7bbcf890b6b5ee53511 verified
+prom.tgz: the pin is in the release's checksum file
+prom.tgz: sha256 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34 verified
+cert-manager.yaml: sha256 c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74 verified
+cert-manager.yaml: the pin is the digest GitHub records for the cert-manager/cert-manager v1.21.3 asset
+cnpg.yaml: sha256 8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520 verified
+cnpg-1.31.0.yaml: the pin is the digest GitHub records for the cloudnative-pg/cloudnative-pg v1.31.0 asset
+barman.yaml: sha256 aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155 verified
+manifest.yaml: the pin is the digest GitHub records for the cloudnative-pg/plugin-barman-cloud v0.16.0 asset
+```
+
+The "pin is in the release's checksum file" lines show that the pinned
+SHA-256 is the one the project publishes. The three manifests have no
+checksum file, so their pins are the digests GitHub records for each release
+asset. Those digest lines are a second check. The anonymous GitHub API allows
+few calls an hour, so a refused lookup prints "cross-check skipped" and the
+SHA-256 pin is the check that always runs. The plugin's release has only
+`manifest.yaml`, with no checksum file, so for it the GitHub digest is the
+only cross-check ([plugin release][prel]).
+
+Next, the script prints the version of each tool it will use.
+
+```bash
+kubectl version --client | head -1
+kind version
+cmctl version --client 2>&1 | head -1 | cut -c1-60
+kubectl cnpg version 2>&1 | head -1
+promtool --version | head -1 | cut -d' ' -f1-3
+```
+
+<!-- gate: output -->
+```
+Client Version: v1.37.2
+# ...
+kind v0.33.0 go1.26.7 linux/amd64
+# ...
+Client Version: util.Version{GitVersion:"v2.6.2", GitCommit:
+# ...
+Build: {Version:1.31.0 Commit:54fbfc4b2 Date:2026-12-10}
+# ...
+promtool, version 3.16.0
+```
+
+### Step 2: a one-node kind cluster
+
+The script writes its own kind config. It follows
+[`cluster-restricted-default.yaml`][link-07]: the node image is the
+Kubernetes 1.37.0 image pinned by digest, and the API server loads the same
+PodSecurity configuration, which makes `restricted` the default level for
+`enforce`, `audit` and `warn`. The default CNI enforces NetworkPolicy. The
+namespaces that the lab creates still carry their own labels.
+
+Two things in the script's config are for a slow lab host and are not for
+you. It lengthens the kubeadm timeouts, and it sets etcd's `unsafe-no-fsync`,
+which makes etcd skip fsync. That is acceptable on a cluster the script
+deletes minutes later, and it is wrong for any cluster you care about. Do not
+copy the flag.
+
+<!-- gate: output -->
+```
+Creating cluster "p08-07-lab" ...
+Set kubectl context to "kind-p08-07-lab"
+kubectl context: kind-p08-07-lab
+```
+
+### Step 3: an object store outside the cluster
+
+Backups need somewhere to go, and the lab puts it outside the cluster. The
+object store is Garage v2.6.0, run as a container on the kind network. Its
+image is pinned by digest. The lab uses Garage because MinIO's community
+repository is archived; see [chapter 08.02][link-08] for the
+backup side.
+
+The container runs with the restrictions the baseline asks for. It runs as
+UID and GID 65532, with a read-only root filesystem and a size-limited `/tmp`
+in memory. It drops all capabilities, sets `no-new-privileges`, and has memory
+and PID limits. Its config is below. The script generates the access key, the
+secret key and `rpc_secret` with `openssl rand`, and passes the two keys in
+as environment variables. None of them is printed.
+
+```toml
+metadata_dir = "/tmp/meta"
+data_dir = "/tmp/data"
+db_engine = "sqlite"
+replication_factor = 1
+rpc_bind_addr = "0.0.0.0:3901"
+rpc_public_addr = "127.0.0.1:3901"
+rpc_secret = "<64 hex characters from openssl rand>"
+[s3_api]
+s3_region = "us-east-1"
+api_bind_addr = "0.0.0.0:3900"
+```
+
+```bash
+docker run -d --name "$GARAGE" --network kind --user 65532:65532 --read-only \
+  --tmpfs /tmp:rw,size=512m,uid=65532,gid=65532 --cap-drop ALL --security-opt no-new-privileges \
+  --memory 256m --pids-limit 128 -v "$PWD/garage.toml:/etc/garage.toml:ro" \
+  -e GARAGE_DEFAULT_ACCESS_KEY -e GARAGE_DEFAULT_SECRET_KEY -e GARAGE_DEFAULT_BUCKET \
+  "$GARAGE_IMAGE" /garage server --single-node --default-bucket >/dev/null && echo started
+```
+
+The `-v` path is read on the machine that runs the Docker engine. That is why
+the script refuses a remote engine, as the lab header says. The config sets
+`s3_region = "us-east-1"`, for the reason in the header above.
+
+<!-- gate: output -->
+```
+started
+```
+
+The Cluster in step 7 points at this container as `http://p08-07-garage:3900`.
+The keys are read from a Secret, so they never appear in the manifests.
+
+### Step 4: cert-manager first, because the plugin needs it
+
+Three components go in, in this order. cert-manager comes first, because the
+Barman Cloud plugin uses it to issue its certificates. The operator comes
+next. The plugin goes in last, into the operator's namespace.
+
+Each install gets its namespace first, labelled `restricted` for `enforce`,
+`audit` and `warn`, before anything runs in it. The lab applies the two
+namespaces the projects use for themselves:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cnpg-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+The release manifests contain their own `Namespace` objects, which would reset
+these labels, so each kustomization below drops them with a delete patch. The
+cert-manager manifest also sets no `resources`, so the kustomization adds a
+request and a memory limit to its Deployments, and it pins the three images by
+index digest. The digests are the ones the registry reported on 2026-12-12.
+The kustomization sits next to the downloaded `cert-manager.yaml`.
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [cert-manager.yaml]
+images:
+  - {name: quay.io/jetstack/cert-manager-controller, digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc}
+  - {name: quay.io/jetstack/cert-manager-cainjector, digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f}
+  - {name: quay.io/jetstack/cert-manager-webhook, digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458}
+patches:
+  - target: {kind: Namespace, name: cert-manager}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: cert-manager}
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
+```
+
+The cert-manager manifest's three Deployments run non-root, with read-only
+root filesystems and a `RuntimeDefault` seccomp profile (see [the release
+manifest][cmman]). The script applies each component with `kubectl kustomize`
+and `kubectl apply --server-side`.
+
+```bash
+kubectl kustomize cm | kubectl apply --server-side -f - | grep -E 'deployment'
+kubectl -n cert-manager rollout status deploy/cert-manager deploy/cert-manager-cainjector deploy/cert-manager-webhook --timeout=300s 2>&1 | tail -n 3
+kubectl get ns cert-manager cnpg-system -L pod-security.kubernetes.io/enforce
+kubectl -n cert-manager get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image | sed -E 's/(sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
+cmctl check api --wait 2m
+```
+
+<!-- gate: output -->
+```
+deployment.apps/cert-manager serverside-applied
+deployment.apps/cert-manager-cainjector serverside-applied
+deployment.apps/cert-manager-webhook serverside-applied
+```
+
+<!-- gate: output -->
+```
+deployment "cert-manager-cainjector" successfully rolled out
+Waiting for deployment "cert-manager-webhook" rollout to finish: 0 of 1 updated replicas are available...
+deployment "cert-manager-webhook" successfully rolled out
+```
+
+<!-- gate: output -->
+```
+NAME           STATUS   AGE   ENFORCE
+cert-manager   Active   19s   restricted
+cnpg-system    Active   18s   restricted
+```
+
+<!-- gate: output -->
+```
+NAME                                      READY   IMAGE
+cert-manager-79979bcf95-fpdhk             true    quay.io/jetstack/cert-manager-controller@sha256:9f4f96a33c77...
+cert-manager-cainjector-9f4f596cb-p94jv   true    quay.io/jetstack/cert-manager-cainjector@sha256:083d0e906f8e...
+cert-manager-webhook-745dffb7cd-gd9r8     true    quay.io/jetstack/cert-manager-webhook@sha256:055ac8e9de6a...
+```
+
+`cmctl check api` confirms that the cert-manager API answers before anything
+depends on it.
+
+<!-- gate: output -->
+```
+The cert-manager API is ready
+```
+
+### Step 5: the operator, from the pinned release manifest
+
+Next comes the operator, pinned to CloudNativePG 1.31.0 by digest. The
+release manifest's operator Deployment runs non-root (UID 10001), with a
+read-only root filesystem, all capabilities dropped and a `RuntimeDefault`
+seccomp profile, and it sets requests and a memory limit ([release
+manifest][cnpgman]). The manifest names the image by tag and sets
+`imagePullPolicy: Always`, so the script appends the index digest to the tag
+with `sed`. The kustomization drops the manifest's `Namespace` object so that
+the `restricted` labels from step 4 stay.
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [cnpg.yaml]
+patches:
+  - target: {kind: Namespace, name: cnpg-system}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: cnpg-system}
+```
+
+```bash
+kubectl kustomize op | kubectl apply --server-side -f - | grep -E 'deployment|webhook'
+kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s
+kubectl -n cnpg-system get pod -l app.kubernetes.io/name=cloudnative-pg -o jsonpath='{.items[0].spec.containers[0].image}{"\n"}' | sed -E 's/(sha256:[0-9a-f]{12})[0-9a-f]+/\1.../'
+kubectl get validatingwebhookconfiguration,mutatingwebhookconfiguration -o name | grep cnpg
+kubectl get crd -o name | grep -c 'cnpg.io'
+```
+
+<!-- gate: output -->
+```
+service/cnpg-webhook-service serverside-applied
+deployment.apps/cnpg-controller-manager serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/cnpg-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/cnpg-validating-webhook-configuration serverside-applied
+```
+
+<!-- gate: output -->
+```
+Waiting for deployment "cnpg-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "cnpg-controller-manager" successfully rolled out
+```
+
+<!-- gate: output -->
+```
+ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc...
+```
+
+<!-- gate: output -->
+```
+validatingwebhookconfiguration.admissionregistration.k8s.io/cnpg-validating-webhook-configuration
+mutatingwebhookconfiguration.admissionregistration.k8s.io/cnpg-mutating-webhook-configuration
+```
+
+<!-- gate: output -->
+```
+11
+```
+
+The count of 11 is the number of CRDs whose name contains `cnpg.io`. Both
+webhooks are listed, so the API server will call the operator before it
+stores a Cluster.
+
+### Step 6: the Barman Cloud plugin, after cert-manager
+
+The plugin comes last. Its installation page says it must be installed in
+the operator's namespace, `cnpg-system`, and that it needs CloudNativePG 1.30
+or newer. It also needs cert-manager, which is why it waits. See the
+[installation guide][link-09]. The plugin Deployment runs as UID 10001,
+non-root, with a read-only root filesystem and all capabilities dropped, and
+it sets `resources: {}` ([plugin manifest][pman]). The kustomization adds
+requests and a memory limit, pins the plugin image by index digest, and
+replaces the first environment variable, `SIDECAR_IMAGE`, with the sidecar
+image pinned by digest.
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [manifest.yaml]
+images:
+  - {name: ghcr.io/cloudnative-pg/plugin-barman-cloud, digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882}
+patches:
+  - target: {kind: Deployment, name: barman-cloud}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0
+        value: {name: SIDECAR_IMAGE, value: "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0"}
+```
+
+```bash
+kubectl kustomize bc | kubectl apply --server-side -f - | grep -E 'deployment|objectstores'
+kubectl -n cnpg-system rollout status deploy/barman-cloud --timeout=300s
+kubectl -n cnpg-system get certificate
+kubectl -n cnpg-system get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount
+```
+
+<!-- gate: output -->
+```
+customresourcedefinition.apiextensions.k8s.io/objectstores.barmancloud.cnpg.io serverside-applied
+deployment.apps/barman-cloud serverside-applied
+```
+
+<!-- gate: output -->
+```
+Waiting for deployment "barman-cloud" rollout to finish: 0 of 1 updated replicas are available...
+deployment "barman-cloud" successfully rolled out
+```
+
+<!-- gate: output -->
+```
+NAME                  READY   SECRET                    AGE
+barman-cloud-client   True    barman-cloud-client-tls   15s
+barman-cloud-server   True    barman-cloud-server-tls   15s
+```
+
+<!-- gate: output -->
+```
+NAME                                       READY   RESTARTS
+barman-cloud-58f6bfb77b-2z88n              true    0
+cnpg-controller-manager-656877456f-hb792   true    0
+```
+
+Two Certificates are `Ready`, one for the client and one for the server. The
+plugin Deployment is `barman-cloud`, and both of its Pods report ready.
+
+The sidecar image is pinned in the plugin Deployment. In the upstream
+manifest the Deployment takes `SIDECAR_IMAGE` from a Secret, and the manifest
+sets it to the v0.16.0 sidecar. The plugin's [images page][link-10] documents
+that variable, for example for an air-gapped install. A Cluster can also name a
+sidecar with the `sidecarImage` plugin parameter, which the [parameters
+page][link-11] calls "meant for debugging and testing". The Cluster in step 7
+does not set it. The plugin's [README][plugin] is the starting point for the
+rest of its docs. The CloudNativePG 1.31 documentation is at
+<https://cloudnative-pg.io/docs/1.31/>.
+
+### Step 6b: a deliberate refusal from the webhook
+
+Before the lab creates a database, it checks that the operator's webhook
+answers. The manifest below is invalid on purpose. It asks for two bootstrap
+methods, and its recovery source names an external cluster that is not
+defined. The dry run sends it to the API server and the webhook without
+storing it. The script writes it into the `default` namespace. Nothing is
+created there, because it is a server-side dry run.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: bad, namespace: default}
+spec:
+  instances: 1
+  storage: {size: 1Gi}
+  bootstrap: {initdb: {database: app, owner: app}, recovery: {source: nowhere}}
+```
+
+```bash
+kubectl apply --dry-run=server -f bad.yaml 2>&1 | cut -c1-200
+```
+
+<!-- gate: output -->
+```
+The Cluster "bad" is invalid: 
+* spec.bootstrap: Forbidden: Only one bootstrap method can be specified at a time
+* spec.bootstrap.recovery.source: Invalid value: "nowhere": External cluster nowhere not found
+* spec.bootstrap.recovery.source: Invalid value: "nowhere": External cluster nowhere cannot be used for recovery: missing connection parameters, Barman, or CNPG-i configuration
+```
+
+### Step 7: the database namespace, credentials and the Cluster
+
+The database lives in `p08-07-db`, labelled `restricted` like the install
+namespaces. The lab also makes `p08-07-other`, an empty namespace that the
+policy check below uses as the outsider. This is the `Namespace` the script's
+`ns` helper applies, shown for `p08-07-db`:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p08-07-db
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+Two Secrets are read from the namespace. The Cluster bootstraps the `app`
+owner from `db-app-credentials`. The object store reads `garage-credentials`
+under the keys `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`. The script makes them
+with `kubectl create secret`, from values it generated in step 3 and a random
+password. Neither the transcript nor this chapter prints a value.
+
+```bash
+kubectl -n "$NS" create secret generic garage-credentials \
+  --from-literal=ACCESS_KEY_ID="$GKEY" --from-literal=ACCESS_SECRET_KEY="$GSECRET"
+kubectl -n "$NS" create secret generic db-app-credentials \
+  --type=kubernetes.io/basic-auth --from-literal=username=app \
+  --from-literal=password="$(openssl rand -hex 16)"
+```
+
+The network policy comes next. The lab denies all traffic into and out of the
+namespace, then adds two allow policies. Here is the whole file, `netpol.yaml`.
+The two placeholders are the API server's address, which the script reads
+from the `kubernetes` EndpointSlice, and the object store's address on the
+kind network, which it reads with `docker inspect`.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p08-07-db}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-database-traffic, namespace: p08-07-db}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}}]
+      ports: [{port: 8000, protocol: TCP}, {port: 5432, protocol: TCP}]
+    - from: [{podSelector: {}}]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: [{ipBlock: {cidr: "<API-SERVER-IP>/32"}}]
+      ports: [{port: 6443, protocol: TCP}]
+    - to: [{podSelector: {}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-object-store, namespace: p08-07-db}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: "<OBJECT-STORE-IP>/32"}}]
+      ports: [{port: 3900, protocol: TCP}]
+```
+
+The allow policies admit these flows and nothing else:
+
+- ingress from the operator in `cnpg-system` to ports 8000 and 5432 of the
+  database Pods, and ingress from other Pods in the same namespace
+- egress to cluster DNS, to the API server on port 6443, to other Pods in the
+  same namespace, and to Garage on port 3900
+
+Everything else stays denied. Apply the file.
+
+```bash
+kubectl apply -f netpol.yaml
+```
+
+<!-- gate: output -->
+```
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-database-traffic created
+networkpolicy.networking.k8s.io/allow-object-store created
+```
+
+The object store comes first, because the Cluster refers to it. It is a
+manifest of its own, in the `barmancloud.cnpg.io/v1` API. Its endpoint is the
+Garage container from step 3. The Secret references point at the keys made
+above. `retentionPolicy: "7d"` sets a seven-day retention window. The
+[plugin usage docs][plugin-usage] describe it.
+`instanceSidecarConfiguration.resources` sets the sidecar's requests and
+memory limit, so the sidecar fits the baseline's `resources` rule too.
+
+```yaml
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata: {name: store, namespace: p08-07-db}
+spec:
+  retentionPolicy: "7d"
+  configuration:
+    destinationPath: s3://backups/
+    endpointURL: http://p08-07-garage:3900
+    s3Credentials:
+      accessKeyId: {name: garage-credentials, key: ACCESS_KEY_ID}
+      secretAccessKey: {name: garage-credentials, key: ACCESS_SECRET_KEY}
+    wal: {compression: gzip}
+  instanceSidecarConfiguration:
+    resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 192Mi}}
+```
+
+The Cluster itself follows. It has two instances, PostgreSQL 16.16 from a
+minimal image pinned by digest, and superuser access turned off.
+`shared_buffers` is 64MB and `max_connections` is 50 so that two instances
+fit on a small host. `resources` sets requests and a memory limit. The
+`plugins` stanza points the WAL archiver at the object store. The manifest
+sets no Pod security fields. The operator sets them on the instance Pods, and
+the checks below read them back, so this manifest is complete as a Cluster
+and the baseline is verified on the Pods it makes.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: db, namespace: p08-07-db}
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie@sha256:7476a580f4d3ba287256d572cef52061d1579d9c2c77f77865f96b0fae080364
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb: {database: app, owner: app, secret: {name: db-app-credentials}}
+  storage: {size: 1Gi}
+  postgresql:
+    parameters: {shared_buffers: 64MB, max_connections: "50"}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters: {barmanObjectName: store}
+```
+
+Apply the object store, then the Cluster.
+
+```bash
+kubectl apply -f objectstore.yaml
+kubectl apply -f cluster.yaml
+```
+
+<!-- gate: output -->
+```
+objectstore.barmancloud.cnpg.io/store created
+```
+
+<!-- gate: output -->
+```
+Warning: This cluster has no synchronous replication configured. A primary failure can cause data loss for transactions not yet replicated. Consider configuring .spec.postgresql.synchronous to protect against data loss.
+cluster.postgresql.cnpg.io/db created
+```
+
+The warning is expected. Without synchronous replication, a primary failure
+can lose transactions that were not yet replicated, and the webhook says so
+at admission time. The lab accepts that trade-off for now.
+
+The Cluster was healthy 87.2 seconds after the apply in this recording. The
+first recording took 471.0 s for the same Cluster, because the images had to
+be pulled.
+
+```bash
+kubectl -n "$NS" get cluster db
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,CONTAINERS:.spec.containers[*].name
+```
+
+<!-- gate: output -->
+```
+NAME   AGE   INSTANCES   READY   STATUS                     PRIMARY
+db     87s   2           2       Cluster in healthy state   db-1
+```
+
+<!-- gate: output -->
+```
+NAME   READY   CONTAINERS
+db-1   true    postgres
+db-2   true    postgres
+```
+
+Each instance Pod has one container, `postgres`. The plugin sidecar runs as
+an init container, so it does not appear in that list. The `NS` variable
+holds the database namespace, `p08-07-db`.
+
+Now check the security fields on the instance Pod. The Cluster manifest above
+sets none of them. The operator sets them, and the check reads them back from
+the Pod.
+
+```bash
+kubectl -n "$NS" get pod db-1 -o jsonpath='automount={.spec.automountServiceAccountToken} nonroot={.spec.securityContext.runAsNonRoot} readonly={.spec.containers[0].securityContext.readOnlyRootFilesystem} escalate={.spec.containers[0].securityContext.allowPrivilegeEscalation}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+automount=false nonroot=true readonly=true escalate=false
+```
+
+From the left: the ServiceAccount token is not mounted, the Pod runs as
+non-root, its root filesystem is read-only, and privilege escalation is
+off. Since CloudNativePG 1.31.0, the operator sets
+`automountServiceAccountToken: false` on instance Pods. See the
+[1.31.0 release notes][v131].
+
+The Cluster reports its shutdown setting and its timeline next.
+
+```bash
+kubectl -n "$NS" get cluster db -o jsonpath='smartShutdownTimeout={.spec.smartShutdownTimeout} timeline={.status.timelineID}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+smartShutdownTimeout=0 timeline=1
+```
+
+The default for `smartShutdownTimeout` changed in 1.31.0, as the Threats
+section says. This Cluster is new, so it has 0. The timeline is 1, because
+nothing has been promoted yet. The [release notes][v131] list the change
+under important changes.
+
+The last check is the status summary from the `kubectl cnpg` plugin. The
+`sed` and `grep` filters keep only the lines that matter here.
+
+```bash
+kubectl cnpg status db -n "$NS" | sed -n '/^Cluster Summary/,/^Continuous Backup/p' | grep -E '^(Primary instance|Status|Instances|Ready instances|Current Write LSN|Continuous)' | cut -c1-100
+```
+
+<!-- gate: output -->
+```
+Primary instance:        db-1
+Status:                  Cluster in healthy state 
+Instances:               2
+Ready instances:         2
+Current Write LSN:       0/4000000 (Timeline: 1 - WAL File: 000000010000000000000003)
+Continuous Backup status (Barman Cloud Plugin)
+```
+
+The last line starts the backup block. The plugin reports backup state
+there, where a Cluster without the plugin would report it in its own status
+fields.
+
+### Step 7b: the policy at work
+
+This step is a deliberate action. A default-deny policy that nobody tests is
+a claim, not a control. The script's `probe` helper starts a short-lived Pod
+in the namespace it is given and opens a TCP connection to port 5432 of the
+`db-rw` Service in the database namespace. The probe Pod carries the
+baseline: non-root with UID 26, `RuntimeDefault` seccomp, no token mount, no
+privilege escalation, a read-only root filesystem, all capabilities dropped,
+and requests with a memory limit. It runs once from `p08-07-other` and once
+from `p08-07-db`. The `probe` helper in the script holds its manifest.
+
+```bash
+probe "$OTHER" probe-other
+probe "$NS" probe-same
+```
+
+<!-- gate: output -->
+```
+5432: timed out
+```
+
+<!-- gate: output -->
+```
+5432: connected
+```
+
+The Pod in the other namespace times out, because the default-deny policy
+drops its packets. The Pod in the same namespace connects, because the allow
+rules admit it. The check would fail the step if the policy were missing.
+
+### Step 8: data and a base backup through the plugin
+
+The commands use the `sql` helper, which runs a query with `psql` inside
+the primary Pod as the `postgres` superuser, in the `app` database. `NS`
+holds the namespace `p08-07-db`. The queries that change data first run
+`SET ROLE app`, so the tables belong to the `app` role.
+
+Create two tables as the `app` role, then add 2000 orders. One in four is
+shipped and the rest are pending.
+
+```bash
+sql "SET ROLE app; CREATE TABLE orders (id serial PRIMARY KEY, item text NOT NULL, status text NOT NULL, created_at timestamptz DEFAULT now()); CREATE TABLE ticks (id bigserial PRIMARY KEY, src text, ts timestamptz DEFAULT clock_timestamp());"
+sql "SET ROLE app; INSERT INTO orders (item, status) SELECT 'book-' || g, CASE WHEN g % 4 = 0 THEN 'shipped' ELSE 'pending' END FROM generate_series(1, 2000) g;"
+sql "SELECT status, count(*) FROM orders GROUP BY status ORDER BY status"
+```
+
+<!-- gate: output -->
+```
+pending|1500
+shipped|500
+```
+
+A base backup is a copy of the data files at one moment. This `Backup`
+asks the Barman Cloud plugin to take it. `method: plugin` hands the work to
+the plugin, which writes to the object store named in the Cluster's plugin
+parameters.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata: {name: base-1, namespace: p08-07-db}
+spec:
+  cluster: {name: db}
+  method: plugin
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+```
+
+```bash
+kubectl apply -f backup.yaml
+```
+
+<!-- gate: output -->
+```
+backup.postgresql.cnpg.io/base-1 created
+```
+
+The base backup completed 10.3 seconds after it was requested.
+
+```bash
+kubectl -n "$NS" get backup base-1
+```
+
+<!-- gate: output -->
+```
+NAME     AGE   CLUSTER   METHOD   PHASE       ERROR
+base-1   10s   db        plugin   completed   
+```
+
+A completed backup does not prove that WAL is leaving the cluster. Read the
+`ContinuousArchiving` condition on the Cluster for that.
+
+```bash
+kubectl -n "$NS" get cluster db -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.type}={.status} {.reason}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```
+ContinuousArchiving=True ContinuousArchivingSuccess
+```
+
+Force a WAL switch, then read PostgreSQL's own archiver counters.
+
+```bash
+sql "SELECT pg_switch_wal() IS NOT NULL AS switched"
+```
+
+<!-- gate: output -->
+```
+t
+```
+
+```bash
+sql "SELECT archived_count > 0 AS wal_archived, failed_count FROM pg_stat_archiver"
+```
+
+<!-- gate: output -->
+```
+t|0
+```
+
+`archived_count` is above zero, and `failed_count` is 0.
+
+The Garage bucket should hold the base backup and the WAL segments.
+
+```bash
+docker exec "$GARAGE" /garage bucket info "$BUCKET" 2>/dev/null | grep -E '^(Size|Objects)'
+```
+
+<!-- gate: output -->
+```
+Size:            36.4 MB (34.7 MiB)
+Objects:         7
+```
+
+An empty bucket after a completed backup means the plugin is writing
+somewhere else. Check the Cluster's plugin parameters first.
+
+### Step 9: a ScheduledBackup
+
+A `ScheduledBackup` takes base backups on a cron schedule and creates the
+`Backup` resources for you.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata: {name: nightly, namespace: p08-07-db}
+spec:
+  schedule: "0 0 2 * * *"   # six fields, seconds first
+  immediate: true
+  method: plugin
+  backupOwnerReference: self
+  cluster: {name: db}
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
+```
+
+The schedule has six fields because the first one is the seconds. This one
+runs at 02:00:00 every day. `immediate: true` also takes a backup as soon as
+the object is created, so you do not wait for 02:00 to see the first one.
+
+```bash
+kubectl apply -f scheduled.yaml
+kubectl -n "$NS" get scheduledbackup nightly -o custom-columns=NAME:.metadata.name,LAST:.status.lastScheduleTime,NEXT:.status.nextScheduleTime
+```
+
+<!-- gate: output -->
+```
+scheduledbackup.postgresql.cnpg.io/nightly created
+```
+
+<!-- gate: output -->
+```
+NAME      LAST                   NEXT
+nightly   2026-12-12T08:44:28Z   2026-12-13T02:00:00Z
+```
+
+The next run is `2026-12-13T02:00:00Z`. Now list the backups.
+
+```bash
+kubectl -n "$NS" get backup -o custom-columns=NAME:.metadata.name,METHOD:.spec.method,PHASE:.status.phase
+kubectl cnpg status db -n "$NS" | sed -n '/^Continuous Backup/,/^$/p'
+```
+
+<!-- gate: output -->
+```
+NAME                     METHOD   PHASE
+base-1                   plugin   completed
+nightly-20261212084428   plugin   completed
+```
+
+<!-- gate: output -->
+```
+Continuous Backup status (Barman Cloud Plugin)
+ObjectStore / Server name:      store/db
+First Point of Recoverability:  2026-12-12 13:44:19 PKT
+Last Successful Backup:         2026-12-12 13:44:31 PKT
+Last Failed Backup:             -
+Working WAL archiving:          OK
+WALs waiting to be archived:    0
+Last Archived WAL:              000000010000000000000004   @   2026-12-12T08:44:28.164241Z
+Last Failed WAL:                -
+```
+
+`First Point of Recoverability` is the oldest time you can restore to. If
+`Last Failed Backup` or `Last Failed WAL` shows a value, check it first. The
+times print in `PKT`, the lab host's time zone, five hours ahead of UTC. The
+`@` times on the last two lines are UTC.
+
+The ObjectStore `store` sets `retentionPolicy: "7d"` in the recording.
+Retention decides how far back you can recover, so choose the window before
+you need it. The
+[plugin's usage docs][plugin-usage]
+cover the ObjectStore fields.
+
+### Step 10: a bad DELETE and the point in time just before it
+
+This step is a deliberate action. It runs a bad `DELETE` so you can restore
+to the moment before it.
+
+Count the orders, then record a target time before the mistake. Use a
+timestamp with an explicit time zone. Recovery reads a timestamp with no zone
+as UTC ([recovery docs][recovery]).
+
+```bash
+sql "SELECT count(*) AS orders_before FROM orders"
+```
+
+<!-- gate: output -->
+```
+2000
+```
+
+The script waits 3 seconds, reads the database clock as the target, and waits
+3 more seconds, so the target sits between the count and the `DELETE`.
+
+```bash
+TARGET=$(sql "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')")
+echo "recovery target: $TARGET"
+```
+
+<!-- gate: output -->
+```
+recovery target: 2026-12-12T08:44:43.639193+00:00
+```
+
+Now the mistake. It matches the 1500 pending orders.
+
+```bash
+sql "SET ROLE app; DELETE FROM orders WHERE status = 'pending'"
+sql "SELECT count(*) AS orders_after FROM orders"
+```
+
+<!-- gate: output -->
+```
+500
+```
+
+Close the WAL segment that holds the `DELETE`, so it is archived.
+
+```bash
+sql "SELECT pg_switch_wal() IS NOT NULL AS switched"
+```
+
+<!-- gate: output -->
+```
+t
+```
+
+The script then waits until `last_archived_wal` changes, and prints:
+
+<!-- gate: output -->
+```
+the WAL holding the DELETE is archived: yes
+```
+
+A restore can only replay WAL that reached the archive. If that segment had
+stayed local, the newest point you could restore to would be older than the
+mistake.
+
+### Step 11: a point-in-time restore into a new Cluster
+
+Restore into a new Cluster, `db-pitr`. The live cluster `db` stays as it is.
+
+The WAL archive matters more than the base backup for the recovery point. A
+base backup is one copy of the data files, taken at one moment, and it can
+only restore to that moment. Every later change is in the write-ahead log,
+which PostgreSQL writes before it changes a data file. A restore copies the
+base backup into place and replays WAL on top of it. The newest point you
+can restore to is set by the last WAL that reached the archive, not by the
+last base backup. The target here is after the last successful backup, so
+only the archived WAL can reach it.
+
+The `externalClusters` entry names the same ObjectStore, `store`, and the
+`serverName` the live cluster archives under, `db`. `recoveryTarget.targetTime`
+stops recovery at the target.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: db-pitr, namespace: p08-07-db}
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie@sha256:7476a580f4d3ba287256d572cef52061d1579d9c2c77f77865f96b0fae080364
+  enableSuperuserAccess: false
+  storage: {size: 1Gi}
+  postgresql:
+    parameters: {shared_buffers: 64MB, max_connections: "50"}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  bootstrap:
+    recovery:
+      source: origin
+      recoveryTarget: {targetTime: "2026-12-12T08:44:43.639193+00:00"}
+  externalClusters:
+    - name: origin
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters: {barmanObjectName: store, serverName: db}
+```
+
+```bash
+kubectl apply -f restore.yaml
+```
+
+<!-- gate: output -->
+```
+cluster.postgresql.cnpg.io/db-pitr created
+```
+
+`db-pitr` was healthy 107.4 seconds after the apply. Compare its data with
+the live cluster.
+
+```bash
+sql "SELECT status, count(*) FROM orders GROUP BY status ORDER BY status" db-pitr
+sql "SELECT count(*) AS orders_in_db_pitr FROM orders" db-pitr
+```
+
+<!-- gate: output -->
+```
+pending|1500
+shipped|500
+```
+
+<!-- gate: output -->
+```
+2000
+```
+
+```bash
+sql "SELECT count(*) AS orders_in_db FROM orders"
+sql "SELECT timeline_id FROM pg_control_checkpoint()" db-pitr
+```
+
+<!-- gate: output -->
+```
+500
+```
+
+<!-- gate: output -->
+```
+2
+```
+
+`db-pitr` has all 2000 orders, 1500 pending and 500 shipped. The live
+cluster has the 500 that survived the `DELETE`. `db-pitr` is on timeline 2,
+so it has its own history and does not overwrite the live cluster's.
+
+Recover into a new Cluster and compare. Do not rewind the live Cluster in
+place. That discards the writes made after the mistake and leaves no copy to
+check against. The lab stops at the comparison and then deletes `db-pitr`.
+Moving the application to the restored Cluster, or copying the lost rows
+back, is a decision for your incident, and it is not run here.
+
+Two gaps in this manifest:
+
+- It does not archive its own WAL. Before `db-pitr` takes writes, give it a
+  `plugins` stanza with a unique `serverName`. The
+  [recovery docs][recovery] cover it.
+- A safety check refuses to archive into a non-empty archive. A fresh
+  `serverName` keeps `db-pitr` away from the live cluster's WAL.
+
+A Cluster you can write to is equivalent to PostgreSQL superuser access, so
+limit who may create a restore Cluster that points at a backup store. The
+[1.31.0 release notes][v131]
+say the same about the editor roles. This Cluster sets
+`enableSuperuserAccess: false`.
+
+Restoring a whole cluster, with its volumes and objects, is covered in
+[08.06](06-restore-drills-and-cluster-migration.md).
+
+For the other recovery options, read the
+[CloudNativePG recovery docs][recovery].
+The ObjectStore fields, including the retention policy, are in the
+[Barman Cloud plugin usage docs][plugin-usage].
+
+### Step 12: a writer through the read-write Service, then a switchover
+
+Steps 12 and 13 move the primary in the two ways the Cluster can change
+it. A switchover is planned: the operator makes a healthy replica the
+primary, and the old primary steps down. A failover is not planned: the
+primary is lost, and the operator promotes a replica on its own. Both
+run with a writer in the background, so the numbers show what a client
+sees, not only what the operator reports.
+
+The writer is `w-direct`. It inserts a row into the `ticks` table about
+every 0.2 seconds through the `db-rw` Service, which routes to the current
+primary. It logs a line for every attempt, with the time, `ok` or `fail`, and
+the new row's id for an acknowledged insert. The lab can then count the
+attempts that failed and check the acknowledged rows against the table
+afterwards. This is `writer.sh`, which the script puts in a ConfigMap:
+
+```bash
+while :; do
+  t=$(date +%s.%N)
+  if out=$(psql -qtA -c "insert into ticks (src) values ('$SRC') returning id" 2>&1); then echo "$t ok $out"; else echo "$t fail $(printf %s "$out" | head -n 1 | cut -c1-200)"; fi
+  sleep 0.2
+done
+```
+
+The script runs it in a client Pod. The Pod carries the baseline. It does not
+mount a token, it runs as UID 26, and it
+reads the `app` password from the `db-app-credentials` Secret. The script's
+`client` function writes this manifest, here for `w-direct`. The same
+function makes the other three clients in step 14, with a different `name`,
+`PGHOST`, script and `SRC`.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata: {name: w-direct, namespace: p08-07-db}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 26, runAsGroup: 26, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: app
+      image: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie@sha256:7476a580f4d3ba287256d572cef52061d1579d9c2c77f77865f96b0fae080364
+      command: ["bash", "/scripts/writer.sh"]
+      env:
+        - {name: HOME, value: /tmp}
+        - {name: PGHOST, value: db-rw}
+        - {name: PGUSER, value: app}
+        - {name: PGDATABASE, value: app}
+        - {name: PGCONNECT_TIMEOUT, value: "10"}
+        - {name: SRC, value: direct}
+        - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: db-app-credentials, key: password}}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+      resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumeMounts: [{name: tmp, mountPath: /tmp}, {name: scripts, mountPath: /scripts}]
+  volumes: [{name: tmp, emptyDir: {}}, {name: scripts, configMap: {name: client-scripts}}]
+```
+
+In this step the primary is db-1 and the replica is db-2. The variable
+`$NS` is the lab namespace, p08-07-db, and `$NEW` is db-2. The lab asks
+the operator to promote db-2:
+
+```bash
+kubectl cnpg promote db "$NEW" -n "$NS" | tail -n 1
+```
+
+<!-- gate: output -->
+```
+# ...
+Node db-2 in cluster db will be promoted
+```
+
+The new primary was named 12.1 seconds after the request. The Cluster
+was healthy again 30.6 seconds after it. A switchover waits until the
+new primary holds the data the old primary last published on the
+primary Lease, so the promotion is not a blind jump. The release notes
+describe that wait and the `PromotionHeldBack` event that reports it
+[1.31.0 release notes][v131].
+
+The lab's `primary` and `cl` helpers read the current primary and one
+field of the Cluster. Together they show that the new primary took over
+and that the timeline moved from 1 to 2:
+
+```bash
+echo "primary $(primary), timeline $(cl '{.status.timelineID}')"
+```
+
+<!-- gate: output -->
+```
+primary db-2, timeline 2
+```
+
+The lab's `app_view` helper reads a writer's log and prints the attempts and
+the failures in a window of time, from the request to now, with each failure
+message counted. The writer made 49 attempts. One of them failed, 0.5 seconds
+into the window:
+
+```bash
+app_view w-direct "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-direct: 49 attempts, 1 failed; first failure 0.5 s and last failure 0.5 s into the window
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+```
+
+The transcript shows the Service address as `<ip>`. One failed attempt
+in 49 is one run's sample. It is not a measure of downtime, and the next
+recording may show more or fewer.
+
+Look at the Cluster status to confirm the roles:
+
+```bash
+kubectl cnpg status db -n "$NS" | sed -n '/^Instances status/,/^$/p' | cut -c1-100
+```
+
+<!-- gate: output -->
+```
+Instances status
+Name  Current LSN  Replication role  Status  QoS        Manager Version  Node
+----  -----------  ----------------  ------  ---        ---------------  ----
+db-2  0/70142B8    Primary           OK      Burstable  1.31.0           p08-07-lab-control-plane
+db-1  0/70142B8    Standby (async)   OK      Burstable  1.31.0           p08-07-lab-control-plane
+```
+
+db-2 is the primary. The old primary, db-1, is now a standby. Its
+replication role reads `Standby (async)`, which means the cluster in
+this chapter replicates asynchronously. The primary does not wait for
+the standby before it acknowledges a write. Step 13 depends on that
+detail, and so does the data check there.
+
+### Step 13: a failover, with the primary Pod deleted
+
+This step starts with db-2 as the primary, and it deletes that Pod with a
+one second grace period. The Pod stops almost at once, and the operator
+is not asked to switch roles first. The variable `$OLD` is db-2 here. This
+step is a deliberate action on the lab cluster.
+
+```bash
+kubectl -n "$NS" delete pod "$OLD" --grace-period=1 --wait=false
+```
+
+<!-- gate: output -->
+```
+pod "db-2" deleted from p08-07-db namespace
+```
+
+The new primary, db-1, was named 25.7 seconds after the delete. The
+Cluster had two healthy instances 67.0 seconds after the delete. The
+timeline is now 3:
+
+```bash
+echo "primary $(primary), timeline $(cl '{.status.timelineID}')"
+```
+
+<!-- gate: output -->
+```
+primary db-1, timeline 3
+```
+
+The writer made 103 attempts and saw 4 of them fail. Two failures were
+connect timeouts. Two were the database answering that it was shutting
+down. The lab's output cuts the second message short, so it ends
+mid-word. The full PostgreSQL message is "the database system is
+shutting down".
+
+```bash
+app_view w-direct "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-direct: 103 attempts, 4 failed; first failure 0.9 s and last failure 11.8 s into the window
+  2 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+  2 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  the database system i
+```
+
+Next, the lab checks that no acknowledged write was lost. It takes the
+inserts the writer logged as `ok`, then the rows that are in the table.
+`sql` is one of the lab's shell helpers, and it runs the query it is
+given.
+
+```bash
+kubectl -n "$NS" logs w-direct | awk '$2=="ok"{print $3}' | LC_ALL=C sort >acked.txt
+sql "SELECT id FROM ticks WHERE src = 'direct'" | LC_ALL=C sort >present.txt
+echo "acknowledged inserts: $(wc -l <acked.txt), missing afterwards: $(LC_ALL=C comm -23 acked.txt present.txt | wc -l)"
+```
+
+<!-- gate: output -->
+```
+acknowledged inserts: 163, missing afterwards: 0
+```
+
+All 163 acknowledged inserts were still in the table afterwards.
+
+The operator records the change as two events. Read them with:
+
+```bash
+kubectl -n "$NS" get events --field-selector involvedObject.name=db --sort-by=.lastTimestamp -o custom-columns=REASON:.reason,MESSAGE:.message | tail -n 2 | cut -c1-110
+```
+
+<!-- gate: output -->
+```
+FailingOver                   Current primary isn't healthy, initiating a failover from db-2
+FailoverTarget                Failing over from db-2 to db-1
+```
+
+`FailingOver` says the primary is unhealthy and that a failover from
+db-2 has started. `FailoverTarget` names db-1 as the instance the
+failover moves to.
+
+**Failover timing varies.** The lab made four recordings of this step. The
+replacement primary was named 5.5, 22.6, 23.0 and 25.7 seconds after the
+primary Pod was deleted. Only the last of those is in
+`examples/security-lab/evidence/08-07.txt`, and the output above comes from
+that run. The other three are not in the transcript, so treat them as the
+lab's notes, not as evidence you can check.
+
+The spread probably comes from the primary Lease. The failover page lists
+the defaults: `leaseDurationSeconds` is 15, and `releasedLeaseDurationSeconds`
+is 1. When the deleted primary does not release its Lease, a replica can
+promote only once the Lease has been unchanged for the lease duration, and
+that wait differs from run to run. This cause comes from the [failover
+page][failover]. The lab did not test it, and the recordings did not check
+which path each run took.
+
+**A Lease alone cannot prevent split-brain.** The Threats section has the
+Lease, the isolation check and Coroot's test of 1.30.0 in one place. This lab
+deletes a Pod. The old primary is gone, not cut off. There is no network
+partition, and the partition is the condition under which split-brain can
+happen. So this run does not prove or disprove split-brain, and it is not the
+case [13.03][c1303] covers.
+
+The zero in "missing afterwards" is also a single run's result. The cluster
+replicates asynchronously, and the failover page says that without
+synchronous replication "some data loss is expected and accepted during
+failover". This run had no loss. It does not show that loss cannot happen.
+
+`failoverDelay` is the other lever. It defaults to 0 seconds. A value above 0
+makes the operator wait that long, with the primary unhealthy, before it
+starts a failover. The cost is a longer outage. In Coroot's run, setting
+`smartShutdownTimeout` to 0 and `failoverDelay` to 30 removed the overlap, but
+about 34 seconds of acknowledged writes never reached the replicas.
+
+### Step 14: a Pooler in front of the read-write Service
+
+Every client that opens its own connection to PostgreSQL costs the database
+a backend process. A pooler keeps a small set of server connections and
+lets many clients share them. Here the pooler is PgBouncer, run by the
+operator as a `Pooler` resource. The image is PgBouncer 1.26.1, the default
+the operator 1.31.0 ships with
+([versions.go][versions]). The manifest below names the image by tag and by
+index digest, as the baseline asks.
+
+This is `pooler.yaml`, exactly as the lab applied it. The template sets only
+the container's resources. It does not set the other baseline fields, and the
+Pods that came up still met them, as the check below reads back. The operator
+sets `runAsNonRoot` and a UID, GID and `fsGroup` on the PgBouncer Pod, and the
+lab observed a read-only root filesystem. The lab did not apply a manifest that
+spells those fields out, so this chapter does not show one.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata: {name: db-pooler-rw, namespace: p08-07-db}
+spec:
+  cluster: {name: db}
+  instances: 2
+  type: rw
+  pgbouncer:
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+    poolMode: transaction
+    parameters: {max_client_conn: "200", default_pool_size: "5", query_wait_timeout: "300"}
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 96Mi}}
+```
+
+The `type: rw` field makes the pooler connect to the primary. The operator
+makes a Service named for the Pooler, `db-pooler-rw`, and the pooled clients
+connect to it. The pooler runs two instances, so the Service has two PgBouncer
+Pods behind it.
+
+The `poolMode` is `transaction`. In transaction mode a client holds a server
+connection only for the length of one transaction. Session mode is the
+PgBouncer default, and there a client keeps its server connection for as
+long as it stays connected
+([pool_mode in the PgBouncer config](https://www.pgbouncer.org/config.html)).
+Transaction mode lets a small number of server connections serve many
+clients. The cost is that a client cannot count on session state between
+transactions. Session `SET` values, temporary tables and session-level
+advisory locks do not carry from one transaction to the next, so the client
+must not rely on them.
+
+The lab sets `query_wait_timeout` to 300 seconds. The PgBouncer default is
+120 seconds. That is how long a query may wait for a free server connection
+before PgBouncer gives up on it
+([config](https://www.pgbouncer.org/config.html)).
+
+Apply the manifest, then wait for the Deployment before you start any client.
+The pooler becomes a Deployment, and its Pods must be ready before the
+Service can answer.
+
+```bash
+kubectl apply -f pooler.yaml
+```
+
+<!-- gate: output -->
+```
+pooler.postgresql.cnpg.io/db-pooler-rw created
+```
+
+```bash
+kubectl -n "$NS" rollout status deploy/db-pooler-rw --timeout=240s
+```
+
+<!-- gate: output -->
+```
+Waiting for deployment "db-pooler-rw" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "db-pooler-rw" rollout to finish: 1 of 2 updated replicas are available...
+deployment "db-pooler-rw" successfully rolled out
+```
+
+The lab waits for the Deployment before it starts the clients. An earlier
+run started the clients before the pooler was ready. That race is why the
+lab waits first.
+
+Check that the pooler and its Services exist.
+
+```bash
+kubectl -n "$NS" get pooler,svc -o name
+```
+
+<!-- gate: output -->
+```
+pooler.postgresql.cnpg.io/db-pooler-rw
+service/db-pooler-rw
+service/db-r
+service/db-ro
+service/db-rw
+```
+
+Then check the security fields on one of the pooler Pods.
+
+```bash
+kubectl -n "$NS" get pod -l cnpg.io/poolerName=db-pooler-rw -o jsonpath='{.items[0].spec.securityContext.runAsNonRoot} {.items[0].spec.containers[0].securityContext.readOnlyRootFilesystem} {.items[0].spec.automountServiceAccountToken}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+true true 
+```
+
+The Pod runs as non-root, and its root filesystem is read-only. The third
+value is empty, which means the Pod has no `automountServiceAccountToken`
+setting, so the default applies and the ServiceAccount token is mounted. That
+is on purpose. The operator gives each Pooler a ServiceAccount of its own, and
+a Role that allows `get` and `watch` on that one Pooler and on the Secrets it
+uses, and `get`, `patch`, `update` and `watch` on its status ([Pooler RBAC in
+the operator source][poolrbac]). The pooler's controller reads them through
+the API, so setting `automountServiceAccountToken: false` on the pooler
+template would take that away. The instance Pods differ: since 1.31.0 they set
+`automountServiceAccountToken: false`, and the containers that need the API
+get a projected token ([release notes][v131]).
+
+The lab then starts three more clients with the same `client` function: a
+second writer, `w-pool`, that runs `writer.sh` against `db-pooler-rw`, and two
+long sessions, `s-direct` to `db-rw` and `s-pooled` to `db-pooler-rw`. A
+session is one `psql` connection that prints its backend PID and then inserts
+a row every half second until the connection ends. This is `session.sh`:
+
+```bash
+psql -qtA <<SQL
+select 'session ' || pg_backend_pid();
+insert into ticks (src) values ('$SRC') returning id \watch 0.5
+SQL
+echo "psql exited with status $? at $(date +%s)"
+```
+
+Before the pause in the next step, the two sessions were running. Their first
+log lines show that each had started. The PIDs belong to the server backend the
+session got.
+
+```bash
+kubectl -n "$NS" logs s-direct | head -n 1
+```
+
+<!-- gate: output -->
+```
+session 892
+```
+
+```bash
+kubectl -n "$NS" logs s-pooled | head -n 1
+```
+
+<!-- gate: output -->
+```
+session 889
+```
+
+### Step 15: pause and resume around a rolling restart
+
+The pooler can be paused. Setting `spec.pgbouncer.paused` to `true` makes
+the operator run PgBouncer `PAUSE`, and setting it to `false` runs `RESUME`
+([connection pooling][cnpg-pooling]).
+PgBouncer documents what `PAUSE` does. In transaction mode the open
+transaction must complete. In session mode the client must disconnect. New
+client connections to a paused database wait until `RESUME`
+([usage](https://www.pgbouncer.org/usage.html)).
+
+The question for this step is whether a pause keeps client sessions alive
+while the cluster restarts. The lab pauses the pooler, restarts the cluster
+(which rolls its instances), and resumes the pooler. The recording answers
+the question only for this one run.
+
+Two writers ran through the whole step, one through the read-write Service
+and one through the pooler. Each summary below counts the attempts and
+failures a writer made in one window, from the start of the step.
+
+The lab patches the pooler to paused. It waits 8 seconds, then restarts the
+cluster, which rolls its instances, waits until the Cluster is healthy again,
+and then resumes the pooler.
+
+```bash
+kubectl -n "$NS" patch pooler db-pooler-rw --type merge -p '{"spec":{"pgbouncer":{"paused":true}}}'
+```
+
+<!-- gate: output -->
+```
+pooler.postgresql.cnpg.io/db-pooler-rw patched
+```
+
+```bash
+kubectl cnpg restart db -n "$NS" | tail -n 1 | cut -c1-60
+```
+
+<!-- gate: output -->
+```
+# ...
+db restarted
+```
+
+The restart printed an informational log line before `db restarted`. The
+line is long and it does not change the result, so it is left out here.
+
+```bash
+kubectl -n "$NS" patch pooler db-pooler-rw --type merge -p '{"spec":{"pgbouncer":{"paused":false}}}'
+```
+
+<!-- gate: output -->
+```
+pooler.postgresql.cnpg.io/db-pooler-rw patched
+```
+
+The lab's own total for the pause was 40.8 seconds, from the patch that
+paused the pooler to the patch that resumed it.
+
+After the resume, the lab waited 8 seconds and read the end of both sessions.
+
+```bash
+echo "the direct session:"; kubectl -n "$NS" logs s-direct | tail -n 2 | cut -c1-100
+```
+
+<!-- gate: output -->
+```
+the direct session:
+connection to server was lost
+psql exited with status 2 at 1797065376
+```
+
+```bash
+echo "the pooled session:"; kubectl -n "$NS" logs s-pooled | tail -n 2 | cut -c1-100
+```
+
+<!-- gate: output -->
+```
+the pooled session:
+SSL connection has been closed unexpectedly
+connection to server was lost
+```
+
+The direct session ended with `connection to server was lost`. The pooled
+session ended with `SSL connection has been closed unexpectedly`, followed by
+the same line about the lost connection. The lab did not see a clean end for
+either session.
+
+The writer summaries for this window are next. The direct writer made 104
+attempts and 13 of them failed.
+
+```bash
+app_view w-direct "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-direct: 104 attempts, 13 failed; first failure 23.5 s and last failure 27.1 s into the window
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: Connection refused
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+  11 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: FATAL:  the database system i
+```
+
+The pooled writer made 33 attempts and 16 of them failed. Thirteen of the
+failures came from PgBouncer, with the message `server login has been
+failing, cached error: password authentication failed for user "app"`.
+
+```bash
+app_view w-pool "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-pool: 33 attempts, 16 failed; first failure 0.7 s and last failure 48.0 s into the window
+  3 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: timeout expired
+  13 x FATAL:  server login has been failing, cached error: password authentication failed for user "app" (
+```
+
+The window runs from the pause. The pause lasted 40.8 seconds, and the last
+failed attempt came 48.0 seconds into the window, about 7 seconds after the
+resume. The recording does not say when the login failures began.
+
+The PgBouncer login failures were not explained by this recording. Step 15b
+checks the stored password verifier on both database instances after the next
+switchover, and the two match. The cause was not established.
+
+So this chapter does not claim that `paused: true` holds client sessions
+through a restart. The recording does not show that it does: the pooled
+session ended with `SSL connection has been closed unexpectedly`. The
+documented `PAUSE` behaviour above covers open transactions and new client
+connections, not a restart of the server behind them. "Cited, not run" lists
+this.
+
+The fallback is what the reader should take from this step. Clients must
+retry. A client that gets a lost connection or a failed login should close
+the connection, wait, and open a new one. Transaction mode with no session
+state keeps a retry simple, because a retried transaction does not depend on
+what the failed connection had set up. An application that depends on session
+state needs changes before it can retry safely.
+
+### Step 15b: a switchover through the pooler
+
+This switchover ran with the pooler unpaused. In the first recording of this
+switchover, PgBouncer could not log in to the new primary. The steps below
+show the committed recording and the checks the lab added.
+
+The lab promotes `db-2` as the new primary. The `NEW` variable holds the name
+of the standby to promote. After it, the script waits until the Cluster is
+healthy again, then waits 20 seconds before it reads the clients.
+
+```bash
+kubectl cnpg promote db "$NEW" -n "$NS" | tail -n 1 | cut -c1-60
+```
+
+<!-- gate: output -->
+```
+# ...
+Node db-2 in cluster db will be promoted
+```
+
+The pooled session was already closed after step 15, and its log still ends
+the same way:
+
+```bash
+echo "the pooled session:"; kubectl -n "$NS" logs s-pooled | tail -n 2 | cut -c1-100
+```
+
+<!-- gate: output -->
+```
+the pooled session:
+SSL connection has been closed unexpectedly
+connection to server was lost
+```
+
+The writer summaries follow. The direct writer made 105 attempts and 1 failed.
+The pooled writer made 100 attempts and 2 failed. Its two failed attempts
+span 11 seconds, from 0.9 to 11.2 seconds into the window, and the path
+recovered with no action from the lab.
+
+```bash
+app_view w-direct "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-direct: 105 attempts, 1 failed; first failure 0.7 s and last failure 0.7 s into the window
+  1 x psql: error: connection to server at "db-rw" (<ip>), port 5432 failed: timeout expired
+```
+
+```bash
+app_view w-pool "$W0" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-pool: 100 attempts, 2 failed; first failure 0.9 s and last failure 11.2 s into the window
+  1 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: timeout expired
+  1 x FATAL:  server login has been failing, cached error: password authentication failed for user "app" (
+```
+
+The lab then read the PgBouncer and PostgreSQL logs with its `pooler_log`
+helper, which keeps the last three login or authentication lines of the pooler
+and the last two "authentication failed" messages of the database. The pooler
+lines are only client login attempts, and the database excerpt is empty, so
+the log lines that would show why PgBouncer's server login failed were not
+captured.
+
+<!-- gate: output -->
+```
+pooler log:
+LOG C-0x5cf74150eec8: app/app@<ip>:56380 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
+LOG C-0x5cf74150eec8: app/app@<ip>:56442 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
+LOG C-0x5cf74150eec8: app/app@<ip>:45894 login attempt: db=app user=app tls=TLSv1.3/TLS_AES_256_GCM_SHA384 replication=no
+database log:
+```
+
+Then it compared the stored password verifier on both instances. The verifier
+is the `rolpassword` value in `pg_authid`. The lab took an md5 of that value on
+each instance. The two instances gave the same value.
+
+```bash
+for p in db-1 db-2; do echo "$p $(kubectl -n "$NS" exec "$p" -c postgres -- psql -d postgres -tAc "select md5(rolpassword) from pg_authid where rolname = 'app'" 2>&1)"; done
+```
+
+<!-- gate: output -->
+```
+db-1 8d7749fa9b9500a766ff2af663f1d137
+db-2 8d7749fa9b9500a766ff2af663f1d137
+```
+
+The two values match, so the stored verifier for `app` is the same on both
+instances. That rules out a different stored verifier on the new primary. It
+does not establish the cause of the failed logins.
+
+The lab then restarted the pooler Deployment and waited for it.
+
+```bash
+kubectl -n "$NS" rollout restart deploy/db-pooler-rw
+```
+
+<!-- gate: output -->
+```
+deployment.apps/db-pooler-rw restarted
+```
+
+```bash
+kubectl -n "$NS" rollout status deploy/db-pooler-rw --timeout=240s | tail -n 1
+```
+
+<!-- gate: output -->
+```
+deployment "db-pooler-rw" successfully rolled out
+```
+
+The pooled writer's window after the restart shows one failure in 49
+attempts, a refused connection 4.2 seconds in. That is the Pods being
+replaced.
+
+```bash
+app_view w-pool "$W1" "$(now)"
+```
+
+<!-- gate: output -->
+```
+w-pool: 49 attempts, 1 failed; first failure 4.2 s and last failure 4.2 s into the window
+  1 x psql: error: connection to server at "db-pooler-rw" (<ip>), port 5432 failed: Connection refused
+```
+
+The restart is in the recording, and this chapter does not claim that it
+fixed anything. The pooled path had already recovered by the time of the
+restart, as the 11-second window above shows. Do not read the restart as a
+fix. The cause of the failed logins is not established. Clients must retry,
+and the pool runs in transaction mode, so the application keeps no session
+state between transactions.
+
+The last query of the step reports, per writer, how many rows it wrote in
+the last six minutes and its longest gap between two rows. A gap is time the
+client could not write.
+
+```bash
+sql "SELECT src, count(*) AS rows, round(max(extract(epoch FROM ts - prev))::numeric, 1) AS longest_gap_s FROM (SELECT src, ts, lag(ts) OVER (PARTITION BY src ORDER BY ts) AS prev FROM ticks WHERE ts > now() - interval '6 minutes') s GROUP BY src ORDER BY src"
+```
+
+<!-- gate: output -->
+```
+direct|487|27.7
+pooled|190|41.2
+sess-direct|57|1.2
+sess-pooled|11|0.5
+```
+
+The six minutes cover different events for each client. `w-direct` ran
+through the step 12 switchover, the step 13 failover, the pause and this
+switchover. `w-pool` started in step 14. So 41.2 seconds for the pooled writer
+and 27.7 seconds for the direct one are not a comparison of the two paths. The
+two sessions ended early, so their gaps say little. What the numbers do show is
+that both paths had gaps of tens of seconds in this run, which is why clients
+need retries.
+
+### Step 16: backup alerts, proved with promtool
+
+A backup that fails quietly shows up during a restore. This step makes the
+backup state visible to Prometheus and checks the alert rules with promtool.
+
+The primary's metrics endpoint, on port 9187, carries two sets of metrics.
+`cnpg_pg_stat_archiver_*` comes from PostgreSQL's `pg_stat_archiver` view.
+`barman_cloud_cloudnative_pg_io_*` comes from the Barman Cloud plugin. The
+plugin's timestamps are UNIX timestamps, as its [observability
+page][obs] describes.
+
+```bash
+metrics | grep -E '^(cnpg_pg_stat_archiver_(seconds_since_last_archival|last_archived_time|last_failed_time|archived_count|failed_count)|barman_cloud_cloudnative_pg_io_(last_available_backup_timestamp|last_failed_backup_timestamp|first_recoverability_point)|cnpg_pg_replication_in_recovery)[{ ]' | cut -c1-120
+```
+
+<!-- gate: output -->
+```
+barman_cloud_cloudnative_pg_io_first_recoverability_point 1.797065059e+09
+barman_cloud_cloudnative_pg_io_last_available_backup_timestamp 1.797065071e+09
+barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp 0
+cnpg_pg_replication_in_recovery 0
+cnpg_pg_stat_archiver_archived_count 2
+cnpg_pg_stat_archiver_failed_count 1
+cnpg_pg_stat_archiver_last_archived_time 1.797065415504553e+09
+cnpg_pg_stat_archiver_last_failed_time 1.797065412579245e+09
+cnpg_pg_stat_archiver_seconds_since_last_archival 57.85699
+```
+
+With the plugin, `.status.firstRecoverabilityPoint` and
+`.status.lastSuccessfulBackup` on the `Cluster` stay empty. `kubectl cnpg
+status` prints a plugin block instead:
+
+```bash
+kubectl cnpg status db -n "$NS" | sed -n '/^Continuous Backup/,/^$/p'
+```
+
+<!-- gate: output -->
+```
+Continuous Backup status (Barman Cloud Plugin)
+ObjectStore / Server name:      store/db
+First Point of Recoverability:  2026-12-12 13:44:19 PKT
+Last Successful Backup:         2026-12-12 13:44:31 PKT
+Last Failed Backup:             -
+Working WAL archiving:          OK
+WALs waiting to be archived:    0
+Last Archived WAL:              00000003000000000000000A.partial   @   2026-12-12T08:50:15.504553Z
+Last Failed WAL:                00000004.history                   @   2026-12-12T08:50:12.579245Z
+```
+
+The `Last Failed WAL` line is not the deliberate failure of step 16b. Its time
+is ten seconds after the switchover in step 15b, and the file is a timeline
+history file. The recording does not say why that upload failed, and archiving
+reports `OK` afterwards. That is the case an alert has to handle: a failure
+that is real and then clears.
+
+Build the alerts on these metrics and this block, not on the empty `Cluster`
+fields. The lab's four rules are in `backup.rules.yaml`. The first is
+upstream's own archiving alert from its [sample rules][sample], renamed. It
+fires when the last failure is newer than the last archive and the instance is
+not in recovery. The other three cover the brief of this chapter: the age of
+the last archived WAL, the age of the last base backup, and a failed base
+backup. The thresholds, 1800 seconds and 90000 seconds (25 hours), are the
+lab's choice. Set yours from the recovery objective.
+
+```yaml
+groups:
+  - name: cnpg-backup
+    rules:
+      # Upstream's own archiving alert (docs/src/samples/monitoring/prometheusrule.yaml).
+      - alert: CNPGWALArchiveFailing
+        expr: (cnpg_pg_stat_archiver_last_failed_time - cnpg_pg_stat_archiver_last_archived_time) > 1 and on (namespace, pod) cnpg_pg_replication_in_recovery == 0
+        for: 1m
+        labels: {severity: page}
+      - alert: CNPGWALArchiveStale
+        expr: cnpg_pg_stat_archiver_seconds_since_last_archival > 1800 and on (namespace, pod) cnpg_pg_replication_in_recovery == 0
+        for: 5m
+        labels: {severity: ticket}
+      - alert: CNPGBaseBackupTooOld
+        expr: time() - max by (namespace, pod) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp) > 90000
+        for: 5m
+        labels: {severity: ticket}
+      - alert: CNPGBaseBackupFailed
+        expr: max by (namespace, pod) (barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp) > max by (namespace, pod) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+        for: 1m
+        labels: {severity: page}
+```
+
+The unit test, `backup.test.yaml`, feeds promtool a series and asserts when
+each alert fires:
+
+```yaml
+rule_files: [backup.rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: archiving fails from minute 10; the archive age passes 1800 seconds at minute 30; the last base backup is 26 hours old
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{namespace="db",pod="db-1"}', values: '0x200'}
+      - {series: 'cnpg_pg_stat_archiver_last_archived_time{namespace="db",pod="db-1"}', values: '1000000000x200'}
+      - {series: 'cnpg_pg_stat_archiver_last_failed_time{namespace="db",pod="db-1"}', values: '-1x9 1000000600x190'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="db",pod="db-1"}', values: '0+60x200'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",pod="db-1"}', values: '1000000000x200'}
+      - {series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="db",pod="db-1"}', values: '0x200'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: CNPGWALArchiveFailing, exp_alerts: []}
+      - {eval_time: 12m, alertname: CNPGWALArchiveFailing, exp_alerts: [{exp_labels: {severity: page, namespace: db, pod: db-1}}]}
+      - {eval_time: 25m, alertname: CNPGWALArchiveStale, exp_alerts: []}
+      - {eval_time: 40m, alertname: CNPGWALArchiveStale, exp_alerts: [{exp_labels: {severity: ticket, namespace: db, pod: db-1}}]}
+      - {eval_time: 10m, alertname: CNPGBaseBackupFailed, exp_alerts: []}
+```
+
+Be exact about what the test covers. It checks that `CNPGWALArchiveFailing`
+stays quiet at minute 5 and fires at minute 12, that `CNPGWALArchiveStale`
+stays quiet at minute 25 and fires at minute 40, and that
+`CNPGBaseBackupFailed` stays quiet when no backup has failed. The test name
+mentions a base backup that is 26 hours old, but there is no test case for
+`CNPGBaseBackupTooOld`, and none where `CNPGBaseBackupFailed` fires. Those two
+rules are checked for syntax only. Check both files with promtool 3.16.0:
+
+```bash
+promtool check rules backup.rules.yaml
+```
+
+<!-- gate: output -->
+```
+Checking backup.rules.yaml
+  SUCCESS: 4 rules found
+```
+
+```bash
+promtool test rules backup.test.yaml
+```
+
+<!-- gate: output -->
+```
+Processing test file: backup.test.yaml
+  SUCCESS
+```
+
+The first check proves the file parses and holds four rules. The second proves
+the rules give the expected results on the test series. Neither shows an alert
+firing on a real cluster: no Prometheus scraped the lab. Step 16b moves the
+metrics on purpose.
+
+### Step 16b: archiving broken on purpose
+
+This step is deliberate, and it runs on the lab cluster only. It takes the
+object store off the kind network, forces an archive attempt, reads the failure
+counters, then reconnects the object store at the same address.
+
+```bash
+docker network disconnect kind "$GARAGE" && echo "the object store is off the network"
+```
+
+<!-- gate: output -->
+```
+the object store is off the network
+```
+
+`pg_switch_wal()` closes the current WAL segment, so the archiver has a file to
+send now:
+
+```bash
+sql "SELECT pg_switch_wal() IS NOT NULL AS switched"
+```
+
+<!-- gate: output -->
+```
+t
+```
+
+`$FAILED0` is the `failed_count` read before the break. The first column says
+the count went up. The second says the last failure is newer than the last
+archive:
+
+```bash
+sql "SELECT failed_count > $FAILED0 AS archive_failed, last_failed_time > last_archived_time AS failed_after_last_archive FROM pg_stat_archiver"
+```
+
+<!-- gate: output -->
+```
+t|t
+```
+
+```bash
+metrics | grep -E '^cnpg_pg_stat_archiver_(failed_count|last_failed_time|last_archived_time)[{ ]'
+```
+
+<!-- gate: output -->
+```
+cnpg_pg_stat_archiver_failed_count 3
+cnpg_pg_stat_archiver_last_archived_time 1.797065415504553e+09
+cnpg_pg_stat_archiver_last_failed_time 1.797065488107526e+09
+```
+
+Reconnect the object store with the address it had before, `$GIP`:
+
+```bash
+docker network connect --ip "$GIP" kind "$GARAGE" && echo "the object store is back"
+```
+
+<!-- gate: output -->
+```
+the object store is back
+```
+
+Check that archiving resumed. The last successful archive is newer than the
+last failure:
+
+```bash
+sql "SELECT last_archived_time > last_failed_time AS archiving_again FROM pg_stat_archiver"
+```
+
+<!-- gate: output -->
+```
+t
+```
+
+`failed_count` only goes up, so a rule that counts failures never clears by
+itself. A rule that compares the last failure with the last archive, as the
+upstream sample does, clears once archiving works again. Choose the comparison
+on purpose when you write the rule.
+
+### Step 17: an offline major upgrade from PostgreSQL 16 to 18
+
+This is how the pinned release, CloudNativePG 1.31.0, does a major upgrade
+on 2026-12-12. The upgrade happens in place, and it is offline. Setting
+`imageName` to an image with a higher major version makes the operator shut
+down every Pod,
+record the old version in the status, and run a Job named
+`<primary>-major-upgrade` that runs `pg_upgrade --link`. Replicas are rebuilt
+from the upgraded primary. The whole Cluster is unavailable until it finishes.
+The procedure is in the [CloudNativePG 1.31 major upgrade page][upgrade].
+
+Three rules from that page apply here. Both images must share an OS
+distribution, so both are `minimal-trixie` builds. A full backup is strongly
+recommended first. With the Barman Cloud plugin, change `serverName` together
+with `imageName`.
+
+```bash
+sql "SELECT version()" | cut -c1-30
+```
+
+<!-- gate: output -->
+```
+PostgreSQL 16.16 (Debian 16.16
+```
+
+```bash
+sql "SELECT count(*) AS orders FROM orders"
+```
+
+<!-- gate: output -->
+```
+500
+```
+
+One patch sets `imageName` to the PostgreSQL 18.7 image in `$PG18` and moves
+the plugin to a new archive, `serverName: db-pg18`. The script sets `PG18` to
+this image:
+
+```text
+ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
+```
+
+```bash
+kubectl -n "$NS" patch cluster db --type merge -p "{\"spec\":{\"imageName\":\"$PG18\",\"plugins\":[{\"name\":\"barman-cloud.cloudnative-pg.io\",\"isWALArchiver\":true,\"parameters\":{\"barmanObjectName\":\"store\",\"serverName\":\"db-pg18\"}}]}}" | cut -c1-60
+```
+
+<!-- gate: output -->
+```
+Warning: This cluster has no synchronous replication configured. A primary failure can cause data loss for transactions not yet replicated. Consider configuring .spec.postgresql.synchronous to protect against data loss.
+cluster.postgresql.cnpg.io/db patched
+```
+
+The warning comes from the admission webhook. It is accurate for this lab,
+which has no synchronous replication. The upgrade Job started 6.7 seconds after
+the patch. Its Pod was still `Pending` in this check:
+
+```bash
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase | grep -E 'NAME|db-[12]'
+```
+
+<!-- gate: output -->
+```
+NAME                            PHASE
+db-2-major-upgrade-dtjnh        Pending
+```
+
+The Cluster was healthy on PostgreSQL 18 125.0 seconds after the patch. Check
+the version, the data and the timeline:
+
+```bash
+sql "SELECT version()" | cut -c1-30
+```
+
+<!-- gate: output -->
+```
+PostgreSQL 18.7 (Debian 18.7-1
+```
+
+```bash
+sql "SELECT count(*) AS orders FROM orders"
+```
+
+<!-- gate: output -->
+```
+500
+```
+
+```bash
+sql "SELECT timeline_id FROM pg_control_checkpoint()"
+```
+
+<!-- gate: output -->
+```
+1
+```
+
+`pg_upgrade` creates a new system ID and resets the timeline to 1. The Cluster
+status records the new major version of the data on disk:
+
+```bash
+kubectl -n "$NS" get cluster db -o jsonpath='major={.status.pgDataImageInfo.majorVersion} timeline={.status.timelineID}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+major=18 timeline=1
+```
+
+The upstream page asks you to run `ANALYZE` after an upgrade:
+
+```bash
+sql "ANALYZE" && echo analyzed
+```
+
+<!-- gate: output -->
+```
+analyzed
+```
+
+If an upgrade fails, set `imageName` back to the previous major version. The
+upstream page says the operator then deletes the failed Job and restarts on the
+original version.
+
+### Step 17b: a new base backup under the new archive path
+
+Point-in-time recovery does not cross a major-version boundary. The upstream
+page says so directly: "Point-in-time recovery (PITR) is not supported across
+major PostgreSQL version boundaries". Take a new base backup under `db-pg18`.
+The command renames the Backup manifest `base-1` to `base-pg18`:
+
+```bash
+sed 's/name: base-1/name: base-pg18/' backup.yaml | kubectl apply -f -
+```
+
+<!-- gate: output -->
+```
+backup.postgresql.cnpg.io/base-pg18 created
+```
+
+```bash
+kubectl -n "$NS" get backup base-pg18
+```
+
+<!-- gate: output -->
+```
+NAME        AGE   CLUSTER   METHOD   PHASE       ERROR
+base-pg18   11s   db        plugin   completed   
+```
+
+```bash
+kubectl cnpg status db -n "$NS" | sed -n '/^Continuous Backup/,/^$/p'
+```
+
+<!-- gate: output -->
+```
+Continuous Backup status (Barman Cloud Plugin)
+ObjectStore / Server name:      store/db-pg18
+First Point of Recoverability:  2026-12-12 13:53:57 PKT
+Last Successful Backup:         2026-12-12 13:53:57 PKT
+Last Failed Backup:             -
+Working WAL archiving:          OK
+WALs waiting to be archived:    0
+Last Archived WAL:              000000010000000000000011.00000028.backup   @   2026-12-12T08:53:19.693545Z
+Last Failed WAL:                00000001000000000000000F                   @   2026-12-12T08:52:47.457955Z
+```
+
+The first point of recoverability now comes from the new base backup. Use the
+`db-pg18` archive for restores to times after that backup. The `Last Failed
+WAL` line is again not explained by the recording: its time, 08:52:47, falls
+in the minutes of the upgrade, and archiving reports `OK`.
+
+### Step 18: footprint
+
+These numbers come from one recorded run on a 4-core, 7 GiB laptop. The node
+is the kind control-plane container.
+
+```bash
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
+```
+
+<!-- gate: output -->
+```
+p08-07-lab-control-plane 1.495GiB / 7.134GiB
+p08-07-garage 41.04MiB / 256MiB
+```
+
+```bash
+cat /proc/pressure/memory
+```
+
+<!-- gate: output -->
+```
+some avg10=0.00 avg60=0.19 avg300=0.22 total=1387220660
+full avg10=0.00 avg60=0.13 avg300=0.15 total=946441845
+```
+
+The node container peaked at 1607 MiB over the run, which took 894 seconds.
+The `some` pressure average over 300 seconds was 0.22 on the 7 GiB host.
+
+```bash
+kubectl get pods -A --no-headers | grep -vE 'kube-system|local-path' | awk '{print $1}' | sort | uniq -c
+```
+
+<!-- gate: output -->
+```
+      3 cert-manager
+      2 cnpg-system
+      5 p08-07-db
+      1 p08-07-other
+```
+
+Outside `kube-system`, the lab ran 3 Pods in cert-manager, 2 in cnpg-system,
+5 in the database namespace and 1 in `p08-07-other`.
+
+## Cited, not run
+
+The lab did not run the following. Each item names what is missing and where
+the evidence is.
+
+- **A pooler pause that holds sessions across a restart.** Step 15 ran the
+  pause, a rolling restart and the resume. The pooled session closed with
+  `SSL connection has been closed unexpectedly`, and PgBouncer's server logins
+  failed with `password authentication failed for user "app"`, while direct
+  logins worked and both instances held the same SCRAM verifier hash. A later
+  switchover through the pooler failed for 11 seconds and recovered. The
+  PgBouncer log lines that would show the cause were not captured, and the
+  root cause is not established. The chapter cites, and does not claim, that
+  pause holds sessions. Read [the Pooler documentation][cnpg-pooling] for
+  `paused`, and the PgBouncer [`PAUSE` and `RESUME` reference][pgbusage].
+- **A split-brain reproduction.** The lab deletes a Pod and does not
+  partition the network, so it is not the case [13.03][c1303] covers. That
+  chapter carries Coroot's 2026-07-29 test of 1.30.0 on its defaults. The
+  1.31 default change for `smartShutdownTimeout` is in the [1.31 release
+  notes][rel-notes], and the Lease and failover behaviour is in the
+  [failover page][failover]. The lab shows only a Pod-delete failover, with
+  163 acknowledged inserts and none missing.
+- **A cluster-level restore.** Restoring the cluster's objects and volumes,
+  and moving a namespace or a whole cluster, is
+  [08.06](06-restore-drills-and-cluster-migration.md).
+- **An online or logical major upgrade, and point-in-time recovery across
+  the major-version boundary.** Only the offline in-place `pg_upgrade --link`
+  ran. The [upgrade page][upgrade] describes the logical dump and restore and
+  the native logical replication paths, and says point-in-time recovery is
+  not supported across a major version. The lab took a new base backup under
+  a new `serverName` instead.
+- **A live Prometheus.** The rules pass `promtool check` and a unit test that
+  covers three of the four rules in part. No Prometheus scraped the lab, no
+  alert fired on real data, and Alertmanager routing was not tried. The
+  metrics were read from the instance's port 9187 with a shell helper. The
+  alerts feed chapter 06.08 <!-- link-later: 06.08 -->.
+- **Synchronous replication.** Every failover and switchover here was
+  asynchronous, as the webhook warning at step 7 says. The lab did not turn
+  synchronous replication on, so it measured no trade-off. See the
+  [failover page][failover].
+
+## How it works under the hood
+
+This section covers the parts that run once you apply a `Cluster`. You need
+them to read a status line, to tell a failover from a restore, and to know
+which Pod holds which secret. The mechanics are upstream's. Each claim links
+the page it comes from.
+
+**The instance manager is PID 1.** Each Pod starts the [instance
+manager][im] as the parent process (PID 1) for the main container. It manages
+the whole lifecycle of the PostgreSQL process and serves the startup,
+liveness and readiness probes. The liveness probe fails when the primary lease
+loop has stopped trying to renew or take over the Lease. The probe's
+termination grace period defaults to a third of the Lease duration, which is 5
+seconds with the defaults, so a stuck instance manager stops before a replica
+is promoted ([1.31.0 release notes][v131]).
+
+**The plugin runs next to PostgreSQL.** The operator does not archive WAL or
+take base backups by itself. The Barman Cloud plugin does. Its Deployment,
+`barman-cloud`, runs in `cnpg-system` and takes the sidecar image from the
+`SIDECAR_IMAGE` variable. The operator and the plugin talk over
+[CNPG-I][cnpgi], the interface between the operator and its plugins. The
+plugin's [concepts page][plconcepts] says that backup and WAL archiving run in
+sidecar containers in the instance Pod. In the lab, the instance Pod ran the
+sidecar as an init container, so `.spec.containers` listed only `postgres`.
+
+**Why cert-manager is needed.** The plugin manifest creates two cert-manager
+`Certificate` objects and an `Issuer` in `cnpg-system`. One certificate has
+the `client auth` usage and the other `server auth`, and the plugin's Service
+carries annotations that name the two Secrets
+(`cnpg.io/pluginClientSecret` and `cnpg.io/pluginServerSecret`). Those
+certificates secure the connection between the operator and the plugin. The
+[installation page][link-09] makes cert-manager a hard requirement and says
+to confirm it with `cmctl check api` before you install the plugin. It does
+not explain why, so the reason here is read from the manifest.
+
+**WAL archiving goes through the plugin.** A Cluster names the plugin in its
+`plugins` stanza. With `isWALArchiver: true`, WAL is archived to the object
+store that `barmanObjectName` points at, and the same plugin takes the base
+backups ([plugin usage][plugin-usage]).
+
+**A base backup is a Backup object.** You create a `Backup` with
+`method: plugin`, and the operator asks the plugin for a base backup. The
+manifest is in the Quick Reference below. In the lab, a base backup finished
+10.3 seconds after the request.
+
+**A restore starts a new timeline.** A recovery Cluster has no PostgreSQL
+data of its own. It bootstraps from an entry in `externalClusters`, and the
+recovered cluster branches onto a new timeline. `targetTLI` defaults to
+`latest`. A point-in-time drill in the lab ended on timeline 2, with the rows
+that the bad `DELETE` had removed back in place. The restored cluster does not
+archive WAL until you add a `plugins` stanza with its own unique `serverName`.
+The archive safety check refuses a non-empty archive, so a restore cannot
+overwrite the backups it came from ([recovery][recovery]).
+
+**The primary Lease and failover.** The primary holds a Lease. The defaults
+are `leaseDurationSeconds` 15, `renewDeadlineSeconds` 10,
+`retryPeriodSeconds` 2 and `releasedLeaseDurationSeconds` 1
+([failover][failover]). A failover starts when the primary has unexpected
+errors for longer than `failoverDelay`. These steps follow:
+
+1. The primary Pod is told to shut down, so that the WAL receivers on the
+   replicas stop. It gets a fast shutdown with `switchoverDelay` as the
+   timeout, and an immediate shutdown if that fails.
+2. Once all WAL receivers have stopped, a leader election names the new
+   primary. When the old primary cannot release the Lease, a replica can
+   promote once the Lease has been unchanged for `leaseDurationSeconds`.
+3. The `-rw` Service is updated to point to the promoted primary
+   ([architecture][arch]). The old primary comes back as a replica.
+
+The Lease alone cannot prevent split-brain. A primary that loses the API
+server while it keeps running can accept writes for a while. The Threats
+section and the [production notes](#production-notes) cover the settings that
+narrow that window. In the lab, the replacement for a deleted primary was
+named after 5.5, 22.6, 23.0 and 25.7 seconds across four recordings.
+
+**A switchover waits for the data.** `kubectl cnpg promote` performs a
+switchover. The new primary must have all the data the old primary published
+on the Lease, recorded in the `cnpg.io/position` annotation. Until then the
+event `PromotionHeldBack` is recorded ([1.31.0 release notes][v131]). In
+the lab, the new primary was named 12.1 seconds after the request, and the
+Cluster was healthy again 30.6 seconds after it.
+
+**The Pooler is a Deployment of PgBouncer.** A `Pooler` names its `cluster`
+and a `type` of `rw`, `ro` or `r`. The operator runs PgBouncer pods as a
+Deployment and reloads configuration changes without disrupting the service.
+Built-in authentication uses `auth_query`. PgBouncer connects as the role
+`cnpg_pooler_pgbouncer` to the `postgres` database, and it looks up each
+user's password hash through the function `public.user_search`. PgBouncer
+therefore keeps no password list of its own. Metrics come from port 9127,
+with the prefix `cnpg_pgbouncer_` ([connection pooling][cnpg-pooling]). The
+pooler's controller also reads Kubernetes objects, through its own
+ServiceAccount and a Role limited to that Pooler and its Secrets
+([source][poolrbac]).
+
+**A major upgrade is a Job.** Changing `imageName` to a higher major version
+starts an offline, in-place upgrade. The operator shuts down every Pod,
+records the old version in `.status.pgDataImageInfo`, and runs a Job named
+`<primary>-major-upgrade`. The Job runs `pg_upgrade --link`. Each replica's
+PVC is destroyed and re-cloned from the upgraded primary. The whole cluster
+is unavailable while this runs ([major upgrades][upgrade]). In the lab, a 16.16
+to 18.7 upgrade started its Job 6.7 seconds after the patch, was healthy on
+18.7 after 125.0 seconds, and kept all 500 orders.
+
+**What an instance Pod does not get.** In 1.31.0, instance Pods set
+`automountServiceAccountToken: false`, and the containers that need the API get
+a projected token ([release notes][v131]). The lab also checked that the
+instance Pod runs as non-root, with a read-only root filesystem and no
+privilege escalation. Check these fields first when you audit the database
+namespace.
+
+## Production notes
+
+**Synchronous replication is off by default.** A multi-instance Cluster
+without synchronous replication gets a warning from the admission webhook,
+and the warning explains the trade-off ([1.31.0 release notes][v131]).
+Without it, the [failover page][failover] says some data loss is expected and
+accepted during a failover. Decide that per database, and write the decision
+down. Do not discover it during an incident.
+
+**Run three instances.** One primary and two replicas leave a standby in
+place while one replica is rebuilt. The lab ran two instances to keep the
+footprint small. That is fine for a drill, not for a database you have
+promised to keep.
+
+**Keep object store credentials in a Secret.** The ObjectStore references the
+access key and the secret key by Secret name and key, so the values stay out
+of the manifest and out of git. Give that key access to the one bucket the
+database uses. Set `retentionPolicyIntervalSeconds` on the ObjectStore, and
+choose the retention window from the recovery window you promise, not the
+other way round.
+
+**Test restores regularly.** A backup you have not restored is a hope. Run a
+restore drill on a schedule, into a separate namespace, and compare row counts
+against the source. The drill steps for a whole
+cluster are in [08.06](06-restore-drills-and-cluster-migration.md).
+
+**Alert on archive failure and on backup age.** Upstream's sample rule fires
+when the last failed archive is newer than the last archived WAL and the
+instance is not in recovery. Its expression uses
+`cnpg_pg_stat_archiver_last_failed_time` and
+`cnpg_pg_stat_archiver_last_archived_time`, with `for: 1m`
+([sample rule][sample]).
+For backup age, compare the current time with
+`barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`, a UNIX
+timestamp. Alert when the gap is larger than the interval your recovery
+objective allows. Step 16 shows four such rules. In the lab, archiving was
+broken on purpose, `failed_count` rose, `last_failed_time` passed
+`last_archived_time`, and archiving resumed once the object store was
+reachable again.
+
+**Pin the operator and the plugin by digest, and check the downloads.** A tag
+can move. A digest cannot. Step 1 checks each download against a published
+SHA-256 or a digest GitHub records for the asset. These are the digests the
+lab recorded on 2026-12-12:
+
+- Operator image `ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0`, index digest:
+
+  `sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e`
+
+- Operator release manifest `cnpg-1.31.0.yaml`, GitHub asset digest:
+
+  `sha256:8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520`
+
+- Plugin image `plugin-barman-cloud:v0.16.0`, index digest:
+
+  `sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882`
+
+- Plugin sidecar `plugin-barman-cloud-sidecar:v0.16.0`, digest:
+
+  `sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0`
+
+- Plugin manifest `manifest.yaml`, GitHub asset digest:
+
+  `sha256:aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155`
+
+The plugin's release has no checksum file, so the GitHub asset digest is the
+only cross-check for `manifest.yaml`. The sidecar image is set by the
+`SIDECAR_IMAGE` variable, so pin it too. The plugin's docs describe the
+per-Cluster `sidecarImage` parameter as meant for debugging and testing.
+
+**Upgrade the plugin with the operator.** Plugin 0.16.0 requires CloudNativePG
+1.30 or newer ([plugin release][prel]; the requirement is in the
+[installation page][link-09]). Move the two together and read both release
+notes first. An operator update triggers a rolling update of every instance,
+so schedule it like any other rolling update.
+
+**Split-brain is a timing problem.** The Threats section has the settings
+that matter, `smartShutdownTimeout` (0 by default since 1.31.0, and unchanged on
+an existing Cluster) and `failoverDelay` (0 by default), and Coroot's result
+for 1.30.0. [13.03][c1303] covers the cross-region case. Read the [Coroot
+write-up][coroot] before you choose a delay.
+
+**Clients need retries.** The Pooler does not hide a failover or a switchover.
+In the lab, a direct writer saw 4 failed attempts out of 103 during a forced
+primary failure, and 1 failed attempt out of 49 during a switchover. The
+failed attempts were connect timeouts and "the database system is shutting
+down". Through the pooler, a switchover cost a writer 2 failed attempts out of
+100, the last at 11.2 seconds. After a paused rolling restart the pooled
+session closed with "SSL connection has been closed unexpectedly", and
+PgBouncer's server logins failed with a password error for a stretch whose
+cause is not established. A direct `psql` login with the same password worked.
+Give every client a retry with backoff, and test it against a switchover and
+a failover, not against a paused Pooler.
+
+**Watch the backup metrics.** The plugin exports
+`barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`,
+`barman_cloud_cloudnative_pg_io_last_available_backup_timestamp` and
+`barman_cloud_cloudnative_pg_io_first_recoverability_point`. In the lab, the
+Cluster's `.status.firstRecoverabilityPoint` and `.lastSuccessfulBackup`
+stayed empty with the plugin, and `kubectl cnpg status` printed a Continuous
+Backup block instead. Read the backup state from that output or from the
+metrics. The monitoring details are on [the monitoring page][mon], and they
+feed chapter 06.08 <!-- link-later: 06.08 -->.
+
+## Quick Reference
+
+These are the commands this section uses. `CLUSTER` and `INSTANCE` stand for
+your names. Promoting the current primary needs `--force`.
+
+```bash
+# Show status, including the backup block
+kubectl cnpg status CLUSTER
+# Open psql in the cluster
+kubectl cnpg psql CLUSTER
+# Switch the primary to a ready replica
+kubectl cnpg promote CLUSTER INSTANCE
+# Rolling restart of every instance
+kubectl cnpg restart CLUSTER
+# Base backup through the plugin
+kubectl cnpg backup CLUSTER \
+  --method=plugin \
+  --plugin-name=barman-cloud.cloudnative-pg.io
+# Rebuild a diverged or broken instance
+kubectl cnpg destroy CLUSTER INSTANCE
+# Wait for the plugin Deployment
+kubectl -n cnpg-system rollout status deploy/barman-cloud
+# Check that the cert-manager API is ready
+cmctl check api
+```
+
+A base backup, as a complete manifest. Apply it in the Cluster's namespace:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: backup-example
+spec:
+  cluster:
+    name: cluster-example
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+```
+
+The object store is a separate object. This is a fragment, not a file to
+apply. Replace the placeholders with your own values.
+
+```yaml
+# Fragment: the object store the plugin writes to.
+spec:
+  configuration:
+    destinationPath: s3://<bucket>/<prefix>
+    endpointURL: <object-store-endpoint>
+    s3Credentials:
+      accessKeyId:
+        name: <secret-name>
+        key: <access-key-key>
+      secretAccessKey:
+        name: <secret-name>
+        key: <secret-key-key>
+```
+
+The Cluster's `plugins` stanza turns on WAL archiving and base backups:
+
+```yaml
+# Fragment: add under the Cluster's spec.
+  plugins:
+  - name: barman-cloud.cloudnative-pg.io
+    isWALArchiver: true
+    parameters:
+      barmanObjectName: <object-store-name>
+```
+
+A recovery Cluster reads from the object store as an external cluster. Its
+`serverName` names the archive to read. The restored cluster gets its own
+`plugins` stanza with a different `serverName`:
+
+```yaml
+# Fragment: the recovery part of a new Cluster's spec.
+spec:
+  bootstrap:
+    recovery:
+      source: origin
+      recoveryTarget:
+        targetTime: "<RFC 3339 timestamp with a timezone>"
+  externalClusters:
+  - name: origin
+    plugin:
+      name: barman-cloud.cloudnative-pg.io
+      parameters:
+        barmanObjectName: <object-store-name>
+        serverName: <source-server-name>
+```
+
+## Test your understanding
+
+**1. Why does the plugin need cert-manager?**
+
+The plugin manifest creates two certificates, one for client authentication and
+one for server authentication, and the Service names their Secrets in
+annotations. They secure the connection between the operator and the plugin.
+cert-manager issues them, so the plugin cannot run without it, and the
+installation page says to check the API with `cmctl check api` first.
+
+**2. A Cluster has three instances and no synchronous replication. The
+primary fails. What can you lose?**
+
+Writes that the old primary acknowledged but had not yet sent to a replica
+can be lost. The failover page says some data loss is expected and accepted
+without synchronous replication. Synchronous replication changes that
+trade-off, and it has its own cost.
+
+**3. Why does a restored cluster need its own `serverName`?**
+
+Recovery does not turn on WAL archiving for the restored cluster. A unique
+`serverName` keeps the new archive separate from the one you restored from,
+and the operator refuses to write into a non-empty archive. Reusing the name
+risks overwriting the backups the restore came from.
+
+**4. Why pin the sidecar image by digest too?**
+
+The sidecar image comes from the `SIDECAR_IMAGE` variable, not from the
+operator's image. A tag on the sidecar can move without any change to your
+manifests. A digest fixes the bytes that run beside PostgreSQL.
+
+**5. A client gets errors for a few seconds during a switchover through the
+Pooler. Is the Pooler at fault?**
+
+Not by itself. A switchover interrupts the server connections behind the
+Pooler, so queries in flight fail. In the lab, the pooled writer lost 2
+attempts out of 100 and was back after 11.2 seconds. A client without a retry
+shows that error to the user. Add a retry with backoff, and test it against a
+switchover and a failover. The lab did not show a pause holding sessions, so
+do not rely on one.
+
+**6. Why take a full backup before a major upgrade?**
+
+The upgrade is offline and in place, and point-in-time recovery does not work
+across a major version boundary. The upgrade docs recommend a full backup
+before you start. That backup is your way back if the upgrade goes wrong.
+After the upgrade, take a new base backup under a new `serverName`, as step
+17b does.
+
+**7. The default-deny policy is in place and the operator is in
+`cnpg-system`. Which flows must the allow policies admit, and how did the lab
+show the policy works?**
+
+Ingress from `cnpg-system` on ports 8000 and 5432, the Pods of the same
+namespace, DNS, the API server on 6443 and the object store on 3900. The lab
+ran a probe Pod from another namespace and it timed out on 5432, while a probe
+from the database namespace connected. A policy that no one has tested is only
+a claim.
+
+**8. Where do the object store credentials live, and what does a leaked key
+give an attacker?**
+
+In a Secret in the database namespace, which carries the `restricted` Pod
+Security level and a default-deny policy. The ObjectStore names the Secret and
+its keys, so the values never appear in a manifest. A leaked key gives the
+whole archive, which holds every row ever written, so rotate it when it may have
+leaked.
+
+**9. Why does the restore target carry an explicit time zone?**
+
+Recovery reads a timestamp with no zone as UTC. A target meant in local time
+would stop at the wrong moment, and PostgreSQL stops at the first transaction
+after the target. An RFC 3339 timestamp with an offset leaves no doubt.
+
+## Further reading
+
+- [Backup][native], the plugin and ScheduledBackup options.
+- [Recovery][recovery], bootstrap from an external cluster and PITR targets.
+- [Failover][failover], the Lease defaults and the split-brain caveats.
+- [Connection pooling][cnpg-pooling], the Pooler and `auth_query`.
+- [Major upgrades][upgrade], the `pg_upgrade --link` Job and rollback.
+- [Monitoring][mon], the default queries and metrics.
+- [Barman Cloud plugin][plugin], the README and the v0.16.0 release notes.
+- [Coroot on CloudNativePG split-brain][coroot], the test cited in 13.03.
+- [08.05 Operators and CRDs](05-operators-and-crds.md), the operator dry
+  runs and the RBAC you need to read.
+- [08.06 Restore drills](06-restore-drills-and-cluster-migration.md), the
+  whole-cluster restore.
+- [PgBouncer usage][pgbusage], `PAUSE`, `RESUME` and the admin console.
+- [13.03 Multi-region active-active][c1303], split-brain and the cross-region
+  replica.
+- [06.01 Observability metrics][c0601], the metrics pipeline.
+- [06.07 SLOs and error budgets][c0607], objectives for backup age and
+  recovery time.
+- 06.08, alerting on backup and archive health <!-- link-later: 06.08 -->.
+  Not written yet.
+
+[rel-notes]: https://cloudnative-pg.io/docs/1.31/release_notes/v1.31/
+[plugin]: https://github.com/cloudnative-pg/plugin-barman-cloud
+[native]: https://cloudnative-pg.io/docs/1.31/backup/
+[failover]: https://cloudnative-pg.io/docs/1.31/failover/
+[recovery]: https://cloudnative-pg.io/docs/1.31/recovery/
+[v131]: https://github.com/cloudnative-pg/cloudnative-pg/releases/tag/v1.31.0
+[coroot]: https://coroot.com/blog/reproducing-split-brain-on-cloudnativepg/
+[c1303]: ../13-grand-capstone-bookstore-platform/03-multi-region-active-active.md
+[c0306]: ../03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+[link-01]: ../examples/security-lab/labs/08-07.sh
+[link-02]: ../examples/security-lab/evidence/08-07.txt
+[link-03]: https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/
+[link-04]: https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0-checksums.txt
+[link-05]: https://github.com/cert-manager/cmctl/releases/tag/v2.6.2
+[link-06]: https://github.com/prometheus/prometheus/releases/download/v3.16.0/sha256sums.txt
+[link-07]: ../examples/security-lab/kind/cluster-restricted-default.yaml
+[link-08]: 02-backup-and-dr.md
+[link-09]: https://cloudnative-pg.io/plugin-barman-cloud/docs/installation/
+[link-10]: https://raw.githubusercontent.com/cloudnative-pg/plugin-barman-cloud/v0.16.0/web/docs/images.md
+[link-11]: https://raw.githubusercontent.com/cloudnative-pg/plugin-barman-cloud/v0.16.0/web/docs/parameters.md
+[plugin-usage]: https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/
+[cnpg-pooling]: https://cloudnative-pg.io/docs/1.31/connection_pooling/
+[pgbusage]: https://www.pgbouncer.org/usage.html
+[obs]: https://cloudnative-pg.io/plugin-barman-cloud/docs/observability/
+[sample]: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/docs/src/samples/monitoring/prometheusrule.yaml
+[upgrade]: https://cloudnative-pg.io/docs/1.31/postgres_upgrades/
+[im]: https://cloudnative-pg.io/docs/1.31/instance_manager/
+[cnpgi]: https://github.com/cloudnative-pg/cnpg-i
+[arch]: https://cloudnative-pg.io/docs/1.31/architecture/
+[prel]: https://github.com/cloudnative-pg/plugin-barman-cloud/releases/tag/v0.16.0
+[mon]: https://cloudnative-pg.io/docs/1.31/monitoring/
+[c0601]: ../06-production-readiness/01-observability-metrics.md
+[c0607]: ../06-production-readiness/07-slos-and-error-budgets.md
+[cmman]: https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
+[cnpgman]: https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml
+[pman]: https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
+[plconcepts]: https://cloudnative-pg.io/plugin-barman-cloud/docs/concepts/
+[poolrbac]: https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.31.0/pkg/specs/pgbouncer/rbac.go
+[versions]: https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/pkg/versions/versions.go
+[c0806]: 06-restore-drills-and-cluster-migration.md
+[c0502]: ../05-security/02-pod-security.md
+[c0802]: 02-backup-and-dr.md
+[c0206]: ../02-networking/06-network-policies.md
+[c0503]: ../05-security/03-supply-chain.md
+[c0507]: ../05-security/07-admission-control-and-policy-as-code.md

@@ -221,7 +221,7 @@ reversibly, never by editing `10-`, `14-` or `16-`.
 > stanza out: a kind cluster has no bucket, and a WAL archive that cannot write
 > keeps WAL on the data volume until it fills. This chapter does not teach WAL
 > archiving or PITR. The production notes name the upstream docs for both, and
-> chapter 08.07 <!-- link-later: 08.07 --> runs them.
+> [chapter 08.07](07-database-recovery-with-cloudnativepg.md) runs them.
 
 ### 0. Prerequisites: fresh cluster, images and the Bookstore namespace
 
@@ -1809,7 +1809,8 @@ relies on instead.
 > `barmanObjectStore` integration is deprecated from 1.26. Read the
 > [backup documentation](https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.1/docs/src/backup.md)
 > and the recovery steps, and restore-test them before you rely on PITR.
-> Chapter 08.07 <!-- link-later: 08.07 --> runs the backup, the WAL archive and
+> [Chapter 08.07](07-database-recovery-with-cloudnativepg.md) runs the backup,
+> the WAL archive and
 > the PITR steps.
 
 > **In production: removing a finalizer is a decision about cleanup.** A
