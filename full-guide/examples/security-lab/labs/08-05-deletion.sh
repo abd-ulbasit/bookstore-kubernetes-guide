@@ -27,10 +27,11 @@
 # cluster built from examples/security-lab/kind/cluster-restricted-default.yaml.
 #
 # Tools. kubectl and jq are taken from the machine. This lab pins no tool by
-# digest: the workflow that runs it installs the tools at a pinned release. The
-# script refuses to run unless the kubectl client and the cluster's API server
-# are both 1.37, and step 12a prints their versions. Docker is used for the
-# footprint step only and must be a local engine.
+# digest: the workflow installs kubectl at v1.37.2, and jq comes from the runner
+# image and is not pinned. The script refuses to run unless the kubectl client
+# and the cluster's API server are both 1.37, and step 12a prints their
+# versions. Docker is used for the footprint step only and must be a local
+# engine.
 #
 # Polling. Where a step reads state that a controller sets a moment later (the
 # namespace conditions in 12e, 12h, 12i and 12j, and the children's removal
@@ -358,4 +359,4 @@ echo "leftovers: $(( $(kubectl get namespace -o name | grep -c p08-05-) + $(kube
 CMD
 echo "checks failed: $FAILS"
 echo "the lab ran for $((SECONDS/60)) minutes"
-exit 0
+[ "$FAILS" = 0 ] || { echo "$FAILS check(s) failed" >&2; exit 1; }
