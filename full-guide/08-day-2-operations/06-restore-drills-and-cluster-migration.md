@@ -15,7 +15,7 @@ own and deletes them. Run it only against clusters you own.
 
 - [08.02](02-backup-and-dr.md), backup and disaster recovery
 - [03.04](../03-config-and-storage/04-persistent-storage.md), persistent storage
-- 03.06 <!-- link-later: 03.06 -->
+- [03.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md), CSI snapshots and storage failures
 - [05.02](../05-security/02-pod-security.md), the baseline's fields
 - [19.06][ch-19-06], etcd backup, restore and rebuild
 
@@ -289,12 +289,12 @@ own `## step` headings, because the transcript splits some steps in two.
   - kubectl v1.37.2 and Helm v3.22.1
 - **Runner:** the transcript was recorded by running the script from a
   GitHub Actions workflow, not on the lab host. The run is
-  [run 48942460052][run] (attempt 1). It took about 9 min and exited 0, and
+  [run 48943561192][run] (attempt 1). It took about 9 min and exited 0, and
   the leak check found nothing. The transcript header says "a kind cluster
   of 0 nodes", because the script makes its two clusters itself.
 - **Footprint:** the lab samples the memory of the two node containers and
-  the store every 10 seconds. The peaks are 1,072 MiB for the source node
-  container, 998 MiB for the destination node container and 94 MiB for
+  the store every 10 seconds. The peaks are 1,157 MiB for the source node
+  container, 937 MiB for the destination node container and 94 MiB for
   Garage. The memory pressure readings were 0.00 at both readings. The
   lab's pre-run estimate was 1.8 GiB, and the measurement is lower.
 - **Evidence:** the transcript is
@@ -331,7 +331,7 @@ own `## step` headings, because the transcript splits some steps in two.
   registry, `security/namespace-exceptions.yaml`. The lab's etcd runs with
   `unsafe-no-fsync`, which is for throwaway clusters only.
 
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942460052
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48943561192
 
 ### 1. Pinned tools and manifests
 
@@ -526,7 +526,7 @@ runs the engine, which is why the script refuses a remote engine.
 
 The data mover needs a CSI driver that supports volume snapshots. This step
 installs the snapshot CRDs, the snapshot controller and csi-driver-host-path,
-the upstream hostPath sample driver. 03.06 <!-- link-later: 03.06 -->
+the upstream hostPath sample driver. [03.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md)
 covers what each of the sidecars does.
 
 Every namespace is labelled before anything runs in it, at the lowest level
@@ -657,11 +657,11 @@ kubectl get sc,volumesnapshotclass
 <!-- gate: output -->
 ```text
 NAME                                                    PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-storageclass.storage.k8s.io/p08-06-standard (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   37s
-storageclass.storage.k8s.io/standard                    rancher.io/local-path   Delete          WaitForFirstConsumer   false                  59s
+storageclass.storage.k8s.io/p08-06-standard (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   36s
+storageclass.storage.k8s.io/standard                    rancher.io/local-path   Delete          WaitForFirstConsumer   false                  57s
 
 NAME                                                           DRIVER                DELETIONPOLICY   AGE
-volumesnapshotclass.snapshot.storage.k8s.io/p08-06-snapclass   hostpath.csi.k8s.io   Delete           35s
+volumesnapshotclass.snapshot.storage.k8s.io/p08-06-snapclass   hostpath.csi.k8s.io   Delete           34s
 ```
 
 The snapshot controller and the driver pods are the last two checks. The
@@ -675,7 +675,7 @@ kubectl -n "$SNAP_NS" get pods
 <!-- gate: output -->
 ```text
 NAME                                   READY   STATUS    RESTARTS   AGE
-snapshot-controller-7ccbb54bf5-vxdrx   1/1     Running   0          37s
+snapshot-controller-7ccbb54bf5-6tq5j   1/1     Running   0          37s
 ```
 
 ```bash
@@ -754,10 +754,11 @@ deletionPolicy: Delete
 Both namespaces get an egress-only policy, built by the `egress` helper
 that step 4 shows: default deny for egress, then DNS and the API server's
 address on port 6443. The policies leave ingress open on purpose, because
-the kubelet's probes must reach the pods. The lab does not probe a blocked
-address, so the policies are applied here but not shown denying anything.
+the kubelet's probes must reach the pods. The lab probes only the Velero
+namespace's policy, in step 4, so these two are applied here but not shown
+denying anything.
 
-03.06 <!-- link-later: 03.06 --> covers the snapshot model and
+[03.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) covers the snapshot model and
 the CSI driver in depth, and this section does not repeat it.
 
 [hpd]: https://github.com/kubernetes-csi/csi-driver-host-path/tree/v1.19.0/deploy
@@ -915,7 +916,7 @@ kubectl -n "$VNS" get ds node-agent
 <!-- gate: output -->
 ```text
 NAME         DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR   AGE
-node-agent   1         0         0       0            0           <none>          36s
+node-agent   1         0         0       0            0           <none>          35s
 ```
 
 The DaemonSet wants one pod (`DESIRED 1`), and none exists (`CURRENT 0`).
@@ -927,7 +928,7 @@ kubectl -n "$VNS" get events --field-selector reason=FailedCreate -o jsonpath='{
 
 <!-- gate: output -->
 ```text
-Error creating: pods "node-agent-254s7" is forbidden: violates PodSecurity "restricted:latest": runAsNonRoot != true (pod or container "node-agent" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+Error creating: pods "node-agent-879k8" is forbidden: violates PodSecurity "restricted:latest": runAsNonRoot != true (pod or container "node-agent" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 ```
 
 The node agent asks for `runAsUser: 0`, and it does not set
@@ -976,7 +977,7 @@ kubectl get ns "$VNS" -L pod-security.kubernetes.io/enforce,pod-security.kuberne
 <!-- gate: output -->
 ```text
 NAME            STATUS   AGE   ENFORCE    AUDIT        WARN
-p08-06-velero   Active   43s   baseline   restricted   restricted
+p08-06-velero   Active   42s   baseline   restricted   restricted
 ```
 
 Baseline is enough for this install, for three reasons. It allows root, and
@@ -1064,7 +1065,7 @@ velero backup-location get
 <!-- gate: output -->
 ```text
 NAME      PROVIDER   BUCKET/PREFIX   PHASE       LAST VALIDATED                  ACCESS MODE   DEFAULT
-default   aws        velero          Available   2026-12-12 06:38:18 +0000 UTC   ReadWrite     true
+default   aws        velero          Available   2026-12-12 06:50:40 +0000 UTC   ReadWrite     true
 ```
 
 The registry records each exception with its reason, its upstream and an
@@ -1115,8 +1116,8 @@ cloud-credentials scratch
 <!-- gate: output -->
 ```text
 NAME                     UID    NONROOT
-node-agent-tlkpr         0      <none>
-velero-df956775b-m8qtw   1002   true
+node-agent-g2rhl         0      <none>
+velero-df956775b-br9m7   1002   true
 ```
 
 <!-- gate: output -->
@@ -1388,7 +1389,7 @@ kubectl -n "$NS" exec postgres-0 -- psql -U app -d app -tAc "select count(*) fro
 
 <!-- gate: output -->
 ```text
-marker-e54fcd3bcb2d
+marker-28417a417476
 ```
 
 <!-- gate: output -->
@@ -1422,7 +1423,7 @@ velero backup create b1 --include-namespaces "$NS" --snapshot-move-data --wait 2
 <!-- gate: output -->
 ```text
 Waiting for backup to complete. You may safely press ctrl-c to stop waiting - your backup will continue in the background.
-............................
+..........................
 Backup completed with status: Completed. You may check for more information using the commands `velero backup describe b1` and `velero backup logs b1`.
 ```
 
@@ -1433,7 +1434,7 @@ velero backup get
 <!-- gate: output -->
 ```text
 NAME   STATUS      ERRORS   WARNINGS   CREATED                         EXPIRES   STORAGE LOCATION   QUEUE POSITION   SELECTOR
-b1     Completed   0        0          2026-12-12 06:40:29 +0000 UTC   29d       default                             <none>
+b1     Completed   0        0          2026-12-12 06:52:43 +0000 UTC   29d       default                             <none>
 ```
 
 Three flags matter here:
@@ -1458,7 +1459,7 @@ Backup Volumes:
   CSI Snapshots:
     p08-06-app/data-postgres-0:
       Data Movement:
-        Operation ID: du-a9c09beb-b1f9-402b-885f-20382aa376bb.9328b778-cc6d-42c0970cc
+        Operation ID: du-118ec6e5-cd96-4c45-8a13-a6046b8a569a.b82d1c43-6da4-45dded893
         Data Mover: velero-fs
         Backup Type: Incremental
         Uploader Type: kopia
@@ -1482,10 +1483,10 @@ kubectl -n "$VNS" get dataupload -o custom-columns=NAME:.metadata.name,PHASE:.st
 <!-- gate: output -->
 ```text
 NAME       PHASE       TOTAL       DONE        NODE                       START                  END
-b1-8c9ct   Completed   101215073   101215073   p08-06-src-control-plane   2026-12-12T06:40:43Z   2026-12-12T06:40:50Z
+b1-hllw2   Completed   101215073   101215073   p08-06-src-control-plane   2026-12-12T06:52:57Z   2026-12-12T06:53:03Z
 ```
 
-The upload ran from 06:40:43 to 06:40:50 UTC, a window of 7 seconds. It ran
+The upload ran from 06:52:57 to 06:53:03 UTC, a window of 6 seconds. It ran
 on the source cluster's node, which is the only node in this one-node kind
 cluster. Next the lab checks that no snapshot is left behind:
 
@@ -1514,11 +1515,11 @@ Objects:         24
 
 <!-- gate: output -->
 ```text
-backup took 29 seconds
+backup took 28 seconds
 ```
 
 The bucket holds 84.4 MB in 24 objects. The moved data was 101,215,073
-bytes, from a 1Gi claim. The whole backup took 29 seconds, and the script
+bytes, from a 1Gi claim. The whole backup took 28 seconds, and the script
 prints that time itself, from its own clock. These are the numbers from one
 run, on one node, for one volume. They are not a benchmark.
 
@@ -1537,8 +1538,8 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
 
 <!-- gate: output -->
 ```text
-p08-06-src-control-plane 1.05GiB / 15.61GiB
-p08-06-garage 93.05MiB / 256MiB
+p08-06-src-control-plane 1.046GiB / 15.33GiB
+p08-06-garage 93.36MiB / 256MiB
 ```
 
 ```bash
@@ -1547,11 +1548,11 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=2
-full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+some avg10=0.00 avg60=0.00 avg300=0.00 total=15
+full avg10=0.00 avg60=0.00 avg300=0.00 total=15
 ```
 
-The source node used 1.05 GiB of 15.61 GiB, and the store used 93.05 MiB of
+The source node used 1.046 GiB of 15.33 GiB, and the store used 93.36 MiB of
 256 MiB. Memory pressure stayed at zero over the 10, 60 and 300 second
 averages. Check these numbers on your own hardware.
 
@@ -1625,7 +1626,7 @@ kubectl -n "$VNS" get datadownload -o custom-columns=NAME:.metadata.name,PHASE:.
 <!-- gate: output -->
 ```text
 NAME       PHASE       TOTAL       DONE
-r1-hw2px   Completed   101215073   101215073
+r1-srlvc   Completed   101215073   101215073
 ```
 
 The StatefulSet rolls out, then the drill reads the marker row back:
@@ -1645,22 +1646,22 @@ partitioned roll out complete: 1 new pods have been updated...
 
 <!-- gate: output -->
 ```text
-expected: marker-e54fcd3bcb2d
+expected: marker-28417a417476
 ```
 
 <!-- gate: output -->
 ```text
-marker-e54fcd3bcb2d
+marker-28417a417476
 ```
 
 <!-- gate: output -->
 ```text
-restore RTO: 42 seconds against a target of 300: within
+restore RTO: 32 seconds against a target of 300: within
 ```
 
 The last line is the script's own: it starts a clock before `restore create`,
 stops it after the marker read, and prints the elapsed time next to the
-target. The restore took 42 seconds against 300. The clock does not cover
+target. The restore took 32 seconds against 300. The clock does not cover
 detection, the decision to restore, or anything before the create. A real
 incident adds those minutes.
 
@@ -1694,7 +1695,7 @@ Set kubectl context to "kind-p08-06-dst"
 <!-- gate: output -->
 ```text
 kubectl context: kind-p08-06-dst
-rebuild clock: the cluster is ready after 29 seconds
+rebuild clock: the cluster is ready after 27 seconds
 ```
 
 The storage layer comes next. It is the same `storage` helper as in step 3,
@@ -1714,7 +1715,7 @@ echo "rebuild clock: the storage layer is ready after $((SECONDS - T1)) seconds"
 
 <!-- gate: output -->
 ```text
-rebuild clock: the storage layer is ready after 69 seconds
+rebuild clock: the storage layer is ready after 65 seconds
 ```
 
 The install is the same command as on the source cluster. The lab then
@@ -1760,26 +1761,26 @@ kubectl get sc
 
 <!-- gate: output -->
 ```text
-rebuild clock: Velero has synced the backup after 105 seconds
+rebuild clock: Velero has synced the backup after 137 seconds
 ```
 
 <!-- gate: output -->
 ```text
 NAME      PROVIDER   BUCKET/PREFIX   PHASE       LAST VALIDATED                  ACCESS MODE   DEFAULT
-default   aws        velero          Available   2026-12-12 06:43:18 +0000 UTC   ReadOnly      true
+default   aws        velero          Available   2026-12-12 06:55:14 +0000 UTC   ReadOnly      true
 ```
 
 <!-- gate: output -->
 ```text
 NAME   STATUS      ERRORS   WARNINGS   CREATED                         EXPIRES   STORAGE LOCATION   QUEUE POSITION   SELECTOR
-b1     Completed   0        0          2026-12-12 06:40:29 +0000 UTC   29d       default                             <none>
+b1     Completed   0        0          2026-12-12 06:52:43 +0000 UTC   29d       default                             <none>
 ```
 
 <!-- gate: output -->
 ```text
 NAME                    PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-p08-06-fast (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   74s
-standard                rancher.io/local-path   Delete          WaitForFirstConsumer   false                  94s
+p08-06-fast (default)   hostpath.csi.k8s.io     Delete          Immediate              true                   108s
+standard                rancher.io/local-path   Delete          WaitForFirstConsumer   false                  2m8s
 ```
 
 `ReadOnly` disables backup creation and deletion from the second cluster, so
@@ -1808,7 +1809,7 @@ expecting restore errors. The lab did neither: it did not test a read-only
 key, and it did not test a prefix-scoped key.
 
 Sync runs every minute by default (`--backup-sync-period`), and the lab sets
-30 seconds. Some of the 36 seconds after the storage layer is the wait for the
+30 seconds. Some of the 72 seconds after the storage layer is the wait for the
 first sync, at most 30 seconds at the lab's period. The rest covers the Velero
 install and the rollouts, and the transcript does not split the time.
 
@@ -1821,7 +1822,7 @@ why this lab moves the bytes through the bucket.
 
 On the slower lab host, the pulls of the seven CSI sidecar images took
 minutes and stretched the rebuild. The committed recording is from a runner,
-so the 147 seconds below is a fast host's number. Expect more on a small
+so the 175 seconds below is a fast host's number. Expect more on a small
 one, and time your own drill.
 
 #### The StorageClass mapping
@@ -1874,7 +1875,7 @@ Restore completed with status: Completed. You may check for more information usi
 <!-- gate: output -->
 ```text
 NAME       PHASE       TOTAL       DONE
-r2-8drjd   Completed   101215073   101215073
+r2-6sfn6   Completed   101215073   101215073
 ```
 
 <!-- gate: output -->
@@ -1885,22 +1886,22 @@ partitioned roll out complete: 1 new pods have been updated...
 
 <!-- gate: output -->
 ```text
-expected: marker-e54fcd3bcb2d
+expected: marker-28417a417476
 ```
 
 <!-- gate: output -->
 ```text
-marker-e54fcd3bcb2d
+marker-28417a417476
 ```
 
 <!-- gate: output -->
 ```text
-rebuild RTO: 147 seconds against a target of 1200: within
+rebuild RTO: 175 seconds against a target of 1200: within
 ```
 
 The rebuild RTO runs from the cluster build to the marker read.
 
-The rebuild RTO is 147 seconds against the 1,200-second target, and the
+The rebuild RTO is 175 seconds against the 1,200-second target, and the
 script prints `within`. The 1.19.0 known issue with mixed binding modes,
 described under Diagram C, did not apply: this Pod has one claim.
 
@@ -1978,7 +1979,7 @@ velero restore describe r2 | sed -n '/^Warnings:/,/^Errors:/p' | cut -c1-220
 <!-- gate: output -->
 ```text
 NAME   BACKUP   STATUS      STARTED                         COMPLETED                       ERRORS   WARNINGS   CREATED                         SELECTOR
-r2     b1       Completed   2026-12-12 06:43:46 +0000 UTC   2026-12-12 06:44:18 +0000 UTC   0        1          2026-12-12 06:43:46 +0000 UTC   <none>
+r2     b1       Completed   2026-12-12 06:56:17 +0000 UTC   2026-12-12 06:56:53 +0000 UTC   0        1          2026-12-12 06:56:17 +0000 UTC   <none>
 ```
 
 <!-- gate: output -->
@@ -2084,7 +2085,7 @@ kubectl patch pv "$PV" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
 
 <!-- gate: output -->
 ```text
-persistentvolume/pvc-94169b95-57f5-437b-859a-8f25245161ff patched
+persistentvolume/pvc-b5351e37-2277-41b3-b3f2-3ccf229eedab patched
 ```
 
 Delete the claim. The volume stays, and the transcript shows what it looks like
@@ -2106,7 +2107,7 @@ kubectl get pv "$PV" -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,
 <!-- gate: output -->
 ```text
 NAME                                       STATUS     RECLAIM   CLASS
-pvc-94169b95-57f5-437b-859a-8f25245161ff   Released   Retain    p08-06-fast
+pvc-b5351e37-2277-41b3-b3f2-3ccf229eedab   Released   Retain    p08-06-fast
 ```
 
 The volume is `Released` and `Retain`. It still holds the data and still
@@ -2120,7 +2121,7 @@ kubectl patch pv "$PV" --type merge -p '{"spec":{"storageClassName":"p08-06-arch
 
 <!-- gate: output -->
 ```text
-persistentvolume/pvc-94169b95-57f5-437b-859a-8f25245161ff patched
+persistentvolume/pvc-b5351e37-2277-41b3-b3f2-3ccf229eedab patched
 ```
 
 Create the claim in the new class. It names the volume with `volumeName`, so
@@ -2134,7 +2135,7 @@ metadata: {name: data-postgres-0, namespace: p08-06-app}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: p08-06-archive
-  volumeName: pvc-94169b95-57f5-437b-859a-8f25245161ff
+  volumeName: pvc-b5351e37-2277-41b3-b3f2-3ccf229eedab
   resources: {requests: {storage: 1Gi}}
 ```
 
@@ -2176,7 +2177,7 @@ kubectl -n "$NS" get pvc data-postgres-0 -o custom-columns=NAME:.metadata.name,C
 <!-- gate: output -->
 ```text
 NAME              CLASS            VOLUME
-data-postgres-0   p08-06-archive   pvc-94169b95-57f5-437b-859a-8f25245161ff
+data-postgres-0   p08-06-archive   pvc-b5351e37-2277-41b3-b3f2-3ccf229eedab
 ```
 
 Then check the StatefulSet template.
@@ -2221,12 +2222,12 @@ marker
 
 <!-- gate: output -->
 ```text
-expected: marker-e54fcd3bcb2d
+expected: marker-28417a417476
 ```
 
 <!-- gate: output -->
 ```text
-marker-e54fcd3bcb2d
+marker-28417a417476
 ```
 
 ### 11. Copy a volume with pv-migrate
@@ -2324,7 +2325,7 @@ pv-migrate --source data-postgres-0 --dest data-fail --source-namespace "$NS" --
 
 <!-- gate: output -->
 ```text
-06:45:01 ERR ❌ Migration failed error="mount: pod p08-06-app/pv-migrate-teaching-gorilla-mount-rsync-v6rzl failed: rsync exited with code 23 (partial transfer due to error)"
+06:57:19 ERR ❌ Migration failed error="mount: pod p08-06-app/pv-migrate-accurate-lemming-mount-rsync-zfxdz failed: rsync exited with code 23 (partial transfer due to error)"
 ```
 
 The log names the cause. rsync cannot open the source directory. The lines
@@ -2342,7 +2343,7 @@ rsync: [sender] opendir "/source/pgdata" failed: Permission denied (13)
 pgdata/
 # ...
 
-sent 58 bytes  received 15 bytes  146.00 bytes/sec
+sent 59 bytes  received 15 bytes  148.00 bytes/sec
 ```
 
 The security context of the failed mover pod is also useful. It shows the
@@ -2369,7 +2370,7 @@ pv-migrate cleanup --all --force 2>&1 | tail -n 1
 
 <!-- gate: output -->
 ```text
-06:45:01 INF    🧹 Removed release release=pv-migrate-teaching-gorilla-mount namespace=p08-06-app
+06:57:20 INF    🧹 Removed release release=pv-migrate-accurate-lemming-mount namespace=p08-06-app
 ```
 
 The fix is to run the mover as the owner of the files, not as root and not as
@@ -2401,15 +2402,15 @@ pv-migrate --source data-postgres-0 --dest data-copy --source-namespace "$NS" --
 
 <!-- gate: output -->
 ```text
-06:45:01 INF       🚚 Created rsync job job=pv-migrate-hardy-redbird-mount-rsync namespace=p08-06-app image=docker.io/utkuozdemir/pv-migrate-rsync:v3.9.0 mounts=data-postgres-0:/source:ro,data-copy:/dest
-06:45:01 INF    ⏳ Waiting for the job pod to start job=pv-migrate-hardy-redbird-mount-rsync
-06:45:04 INF    🏃 Job pod is running pod=pv-migrate-hardy-redbird-mount-rsync-ggc2w node=p08-06-dst-control-plane
-06:45:07 INF    📂 Copied data transferred=96.5MiB
-06:45:07 INF    🧹 Removed release release=pv-migrate-hardy-redbird-mount namespace=p08-06-app
-06:45:07 INF ✅ Migration succeeded strategy=mount duration=6s
+06:57:20 INF       🚚 Created rsync job job=pv-migrate-exciting-weasel-mount-rsync namespace=p08-06-app image=docker.io/utkuozdemir/pv-migrate-rsync:v3.9.0 mounts=data-postgres-0:/source:ro,data-copy:/dest
+06:57:20 INF    ⏳ Waiting for the job pod to start job=pv-migrate-exciting-weasel-mount-rsync
+06:57:23 INF    🏃 Job pod is running pod=pv-migrate-exciting-weasel-mount-rsync-5fstx node=p08-06-dst-control-plane
+06:57:24 INF    📂 Copied data transferred=96.5MiB
+06:57:24 INF    🧹 Removed release release=pv-migrate-exciting-weasel-mount namespace=p08-06-app
+06:57:24 INF ✅ Migration succeeded strategy=mount duration=5s
 ```
 
-The copy finished in 6 seconds and moved 96.5MiB. The next command looks for
+The copy finished in 5 seconds and moved 96.5MiB. The next command looks for
 a leftover rsync pod and prints its log if it finds one. It prints nothing,
 because pv-migrate already removed the release. The second command removes
 any release that is left:
@@ -2421,7 +2422,7 @@ pv-migrate cleanup --all --force 2>&1 | tail -n 1
 
 <!-- gate: output -->
 ```text
-06:45:07 INF 🧹 No pv-migrate releases found
+06:57:25 INF 🧹 No pv-migrate releases found
 ```
 
 A Postgres pod that mounts the new claim reads the marker. It is the same
@@ -2490,12 +2491,12 @@ marker postgres-copy
 
 <!-- gate: output -->
 ```text
-expected: marker-e54fcd3bcb2d
+expected: marker-28417a417476
 ```
 
 <!-- gate: output -->
 ```text
-marker-e54fcd3bcb2d
+marker-28417a417476
 ```
 
 The claims now show three volumes. `data-postgres-0` is the rebound original,
@@ -2532,8 +2533,8 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE" "$GARAGE"
 
 <!-- gate: output -->
 ```text
-p08-06-dst-control-plane 952.7MiB / 15.61GiB
-p08-06-garage 92.88MiB / 256MiB
+p08-06-dst-control-plane 940.4MiB / 15.33GiB
+p08-06-garage 93.23MiB / 256MiB
 ```
 
 Memory pressure stayed at zero over the averaging windows. The `some` and
@@ -2545,8 +2546,8 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+some avg10=0.00 avg60=0.00 avg300=0.00 total=18
+full avg10=0.00 avg60=0.00 avg300=0.00 total=18
 ```
 
 The peaks come from the memory log, `mem.log`, which a background loop in
@@ -2560,9 +2561,9 @@ awk '{n=$2+0; if ($2 ~ /GiB/) n*=1024; else if ($2 ~ /KiB|kB/) n/=1024; if (n>m[
 
 <!-- gate: output -->
 ```text
-peak p08-06-dst-control-plane 998 MiB
+peak p08-06-dst-control-plane 937 MiB
 peak p08-06-garage 94 MiB
-peak p08-06-src-control-plane 1072 MiB
+peak p08-06-src-control-plane 1157 MiB
 ```
 
 Cleanup runs on exit, in a `trap`. It removes both clusters, the object store,
@@ -2592,26 +2593,26 @@ numbers.
 
 | Drill | Target | Measured | Result |
 |---|---|---|---|
-| Restore the deleted namespace in place, read the marker (the delete is not timed) | 300 s | 42 s | within |
-| Rebuild on a new cluster, read the marker | 1,200 s | 147 s | within |
+| Restore the deleted namespace in place, read the marker (the delete is not timed) | 300 s | 32 s | within |
+| Rebuild on a new cluster, read the marker | 1,200 s | 175 s | within |
 
 The rebuild drill, in the order the script runs it:
 
 1. Declare the drill, write the target next to the start time and start the
    clock. The script starts it just before it creates the new cluster.
-2. Create the new cluster. The lab's was ready after 29 seconds.
+2. Create the new cluster. The lab's was ready after 27 seconds.
 3. Build the storage layer: the snapshot CRDs, the snapshot controller, a
-   snapshot-capable CSI driver and a StorageClass. It was ready after 69
+   snapshot-capable CSI driver and a StorageClass. It was ready after 65
    seconds.
 4. Install Velero with its backup location set to `ReadOnly`, then wait for it
-   to sync the backup from the bucket. The sync finished after 105 seconds.
+   to sync the backup from the bucket. The sync finished after 137 seconds.
 5. Apply the StorageClass mapping ConfigMap before the restore, because the
    restore reads it.
 6. Create the restore from the backup, with `--wait`.
 7. Check that the DataDownload is `Completed`, with its bytes done equal to
    its total. Do not call the restore done on the restore's own status alone.
 8. Read the marker row from the database and compare it with the value written
-   before the backup. Stop the clock here. The lab's check finished after 147
+   before the backup. Stop the clock here. The lab's check finished after 175
    seconds, and the script printed `within`.
 
 The commands for steps 2 to 8 are in step 8 above, and the outputs are
@@ -2932,7 +2933,7 @@ the provider decrypts the object for that reader. Do not change the
 
 </details>
 
-**3. The drill reports `restore RTO: 42 seconds against a target of
+**3. The drill reports `restore RTO: 32 seconds against a target of
 300`. Name three things that figure leaves out.**
 
 <details>
@@ -2943,7 +2944,7 @@ stayed up, from a backup already in the bucket. It leaves out:
 
 1. The rebuild of the cluster. Step 8 times a rebuild from nothing, with a
    new cluster, the Velero install and the StorageClass mapping. That took
-   147 seconds against a target of 1,200.
+   175 seconds against a target of 1,200.
 2. Detection and decision time. The clock starts when the restore runs, not
    when the loss happened or was noticed.
 3. The size of the data. The drill moved one volume of 101,215,073 bytes. A
@@ -3031,7 +3032,7 @@ The least change keeps every restricted field the failing pod already had,
 which step 11 also shows: `runAsNonRoot`, dropped capabilities, no privilege
 escalation and the `RuntimeDefault` seccomp profile. Only the UID changes.
 Run the mover as UID 999, the owner of the files. The fix in step 11 does this
-under `restricted`, and the copy finishes in 6 seconds with 96.5MiB
+under `restricted`, and the copy finishes in 5 seconds with 96.5MiB
 transferred.
 The chart values `rsync.podSecurityContext` and `rsync.securityContext`
 are where that setting goes [pvvalues]. The fix has a cost: `--non-root`

@@ -52,9 +52,10 @@ looks like before you meet it in a real cluster.
 
 The same prerequisite applies to backups. The backup chapter,
 [Part 08 ch.02][b08], states it for backup work: a backup that uses
-snapshots needs a snapshot controller and a class. Part 08 ch.06 reuses this
-driver for a backup tool <!-- link-later: 08.06 -->, so the pins in this
-chapter are the ones it uses.
+snapshots needs a snapshot controller and a class.
+[Part 08 ch.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md)
+reuses this driver for a backup tool, so the pins in this chapter are the ones
+it uses.
 
 One part of this chapter breaks a rule the guide enforces everywhere else. A
 CSI node plugin needs privilege and host paths to do its job, so the namespace
@@ -2925,7 +2926,7 @@ volume as new, and the run ends with `checks failed: 0` and
 That is not recovery. The data on the lost disk is not in this cluster any
 more. Getting it back means a restore from a backup onto a new volume. Chapter
 [08.02](../08-day-2-operations/02-backup-and-dr.md) covers the backup side, and
-chapter 08.06 <!-- link-later: 08.06 --> applies the restore to storage like
+chapter [08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) applies the restore to storage like
 this.
 
 ### Clean up
