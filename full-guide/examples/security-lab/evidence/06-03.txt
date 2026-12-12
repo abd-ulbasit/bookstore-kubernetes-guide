@@ -426,10 +426,10 @@ $ kubectl -n p06-03-tracing port-forward svc/tempo 3200:3200 >/dev/null 2>&1 & P
 "stringValue":"refund for card ****"
 
 
-# Step 7a to 7g, recorded later by running examples/security-lab/labs/06-03-profiling.sh
+# Step 8a to 8g, recorded later by running examples/security-lab/labs/06-03-profiling.sh
 # on the lab host (a 4-core laptop), not on a GitHub Actions runner, with a local harness
-# that mirrors lab-on-runner.yml. Commit: dd64d5f88d08ff936c56af6d1240b7b88f670cb0, with
-# the script itself uncommitted at the time (the worktree had uncommitted changes).
+# that mirrors lab-on-runner.yml. Commit: c3370352a8f44ef5b7ebfb3221c3da41340116ed, with
+# the script and the chapter changed in the worktree and not yet committed.
 # Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node image pinned
 # by digest in examples/security-lab/kind, etcd with --unsafe-no-fsync because the host
 # disk is slow), kubectl v1.37.2. Node runtime: containerd://2.3.4. Host: Ubuntu 26.04.1
@@ -441,7 +441,7 @@ $ kubectl -n p06-03-tracing port-forward svc/tempo 3200:3200 >/dev/null 2>&1 & P
 # against its SHA-256. kubectl port-forward and curl ran on the host. The namespaces ran
 # as p06-03-profiling and p06-03-prof-probe. The script exited 0.
 # Pyroscope plays two roles: it is the Go service that serves /debug/pprof and the store.
-# What did not work before this recording (five earlier runs of the script):
+# What did not work before this recording (six earlier runs of the script):
 #  - go tool pprof in the container failed with "permission denied" until /tmp was mounted
 #    with exec: the go command builds the pprof tool into /tmp and runs it from there.
 #  - The wait for the first stored profile reused one query body, whose end time never
@@ -454,7 +454,12 @@ $ kubectl -n p06-03-tracing port-forward svc/tempo 3200:3200 >/dev/null 2>&1 & P
 #    about 18MB when profiled on demand. The lab reads only the CPU profile back.
 #  - The first start of a run was sent to a GitHub runner by the harness's overflow setting
 #    and was cancelled before it ran. Every recorded run, this one included, ran on the host.
-## step 7a: a Go service that serves pprof, with the baseline
+#  - The sixth run was recorded as steps 7a to 7g. The chapter already has a step 7, so the
+#    steps were renamed 8a to 8g, and the script gained a platform check (Linux on amd64),
+#    a check that the Docker engine is local, and a shasum fallback. This recording is the
+#    seventh run, and it replaces the sixth. Only the step labels and the numbers that
+#    change from run to run (Pod names, sample counts, timings) differ.
+## step 8a: a Go service that serves pprof, with the baseline
 $ kubectl apply -f namespaces.yaml
 kubectl get ns p06-03-profiling p06-03-prof-probe -L pod-security.kubernetes.io/enforce
 namespace/p06-03-profiling created
@@ -481,7 +486,7 @@ deployment "pyroscope" successfully rolled out
 $ kubectl -n p06-03-profiling get pods -l app=pyroscope
 kubectl -n p06-03-profiling get deployment pyroscope -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 NAME                        READY   STATUS    RESTARTS   AGE
-pyroscope-869757d89-v7ppd   1/1     Running   0          77s
+pyroscope-869757d89-shwfx   1/1     Running   0          86s
 grafana/pyroscope@sha256:ffa320ec820b7d0b3c4f043d50c322172a7efad3c66a2eb3e2b3d18b9f58ecbd
 
 $ kubectl -n p06-03-profiling port-forward svc/pyroscope 4040:4040 >/dev/null 2>&1 &
@@ -502,7 +507,7 @@ threadcreate
 trace
 
 
-## step 7b: a CPU profile and a heap profile, on demand
+## step 8b: a CPU profile and a heap profile, on demand
 $ pids=""
 for i in 1 2 3 4; do
   ( end=$((SECONDS + 14)); while [ $SECONDS -lt $end ]; do curl -s -H 'Accept-Encoding: gzip' -o /dev/null "localhost:4040/metrics"; done ) &
@@ -518,7 +523,7 @@ heap.pb.gz
 both files are gzip: a pprof profile is a gzipped protobuf
 
 
-## step 7c: read them with go tool pprof
+## step 8c: read them with go tool pprof
 $ docker pull -q golang@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 go version
 docker.io/library/golang@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
@@ -528,63 +533,63 @@ $ go tool pprof -top -nodecount=10 cpu.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 04:41:54 UTC
-Duration: 10s, Total samples = 12560ms (125.57%)
-Showing nodes accounting for 5880ms, 46.82% of 12560ms total
-Dropped 452 nodes (cum <= 62.80ms)
-Showing top 10 nodes out of 221
+Time: 2026-12-12 05:22:20 UTC
+Duration: 10s, Total samples = 13190ms (131.89%)
+Showing nodes accounting for 6610ms, 50.11% of 13190ms total
+Dropped 516 nodes (cum <= 65.95ms)
+Showing top 10 nodes out of 198
       flat  flat%   sum%        cum   cum%
-    1910ms 15.21% 15.21%     2410ms 19.19%  compress/flate.(*compressor).findMatch
-    1630ms 12.98% 28.18%     5040ms 40.13%  compress/flate.(*compressor).deflate
-     520ms  4.14% 32.32%      600ms  4.78%  github.com/prometheus/common/model.ValidationScheme.IsValidMetricName
-     430ms  3.42% 35.75%      440ms  3.50%  compress/flate.matchLen (inline)
-     350ms  2.79% 38.54%      350ms  2.79%  internal/runtime/syscall/linux.Syscall6
-     260ms  2.07% 40.61%      260ms  2.07%  runtime.memmove
-     220ms  1.75% 42.36%      960ms  7.64%  bufio.(*Writer).WriteString
-     220ms  1.75% 44.11%      490ms  3.90%  strings.(*byteStringReplacer).WriteString
-     180ms  1.43% 45.54%      310ms  2.47%  runtime.tryDeferToSpanScan
-     160ms  1.27% 46.82%      160ms  1.27%  runtime.nextFreeFast
+    2230ms 16.91% 16.91%     2790ms 21.15%  compress/flate.(*compressor).findMatch
+    2050ms 15.54% 32.45%     5770ms 43.75%  compress/flate.(*compressor).deflate
+     530ms  4.02% 36.47%      640ms  4.85%  github.com/prometheus/common/model.ValidationScheme.IsValidMetricName
+     500ms  3.79% 40.26%      500ms  3.79%  compress/flate.matchLen (inline)
+     380ms  2.88% 43.14%      380ms  2.88%  internal/runtime/syscall/linux.Syscall6
+     260ms  1.97% 45.11%      260ms  1.97%  runtime.memmove
+     180ms  1.36% 46.47%      340ms  2.58%  runtime.tryDeferToSpanScan
+     160ms  1.21% 47.69%     1110ms  8.42%  bufio.(*Writer).WriteString
+     160ms  1.21% 48.90%      580ms  4.40%  compress/flate.(*huffmanBitWriter).writeTokens
+     160ms  1.21% 50.11%      160ms  1.21%  runtime.nextFreeFast
 
 $ go tool pprof -top -cum -nodecount=10 cpu.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 04:41:54 UTC
-Duration: 10s, Total samples = 12.56s (125.57%)
-Showing nodes accounting for 0, 0% of 12.56s total
-Dropped 452 nodes (cum <= 0.06s)
-Showing top 10 nodes out of 221
+Time: 2026-12-12 05:22:20 UTC
+Duration: 10s, Total samples = 13.19s (131.89%)
+Showing nodes accounting for 0, 0% of 13.19s total
+Dropped 516 nodes (cum <= 0.07s)
+Showing top 10 nodes out of 198
       flat  flat%   sum%        cum   cum%
-         0     0%     0%     10.36s 82.48%  net/http.(*conn).serve
-         0     0%     0%     10.34s 82.32%  github.com/grafana/pyroscope/v2/pkg/pyroscope.(*Pyroscope).initServer.HTTPMiddleware.func4.1
-         0     0%     0%     10.34s 82.32%  github.com/grafana/pyroscope/v2/pkg/util.init.func1.1
-         0     0%     0%     10.34s 82.32%  go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp.(*middleware).serveHTTP
-         0     0%     0%     10.34s 82.32%  go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp.NewMiddleware.func2.1
-         0     0%     0%     10.34s 82.32%  net/http.HandlerFunc.ServeHTTP
-         0     0%     0%     10.31s 82.09%  github.com/grafana/dskit/middleware.(*Instrument).Wrap.Instrument.Wrap.func1
-         0     0%     0%     10.31s 82.09%  github.com/grafana/dskit/middleware.(*RouteInjector).Wrap.RouteInjector.Wrap.func1
-         0     0%     0%     10.31s 82.09%  github.com/grafana/dskit/middleware.Tracer.wrapWithOTel.func1
-         0     0%     0%     10.31s 82.09%  github.com/grafana/pyroscope/v2/pkg/util/http.(*Log).Wrap.func1
+         0     0%     0%     11.08s 84.00%  net/http.(*conn).serve
+         0     0%     0%     11.04s 83.70%  github.com/grafana/pyroscope/v2/pkg/pyroscope.(*Pyroscope).initServer.HTTPMiddleware.func4.1
+         0     0%     0%     11.04s 83.70%  github.com/grafana/pyroscope/v2/pkg/util.init.func1.1
+         0     0%     0%     11.04s 83.70%  net/http.HandlerFunc.ServeHTTP
+         0     0%     0%     11.03s 83.62%  go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp.(*middleware).serveHTTP
+         0     0%     0%     11.03s 83.62%  go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp.NewMiddleware.func2.1
+         0     0%     0%     10.99s 83.32%  github.com/grafana/dskit/middleware.(*Instrument).Wrap.Instrument.Wrap.func1
+         0     0%     0%     10.99s 83.32%  github.com/grafana/dskit/middleware.(*RouteInjector).Wrap.RouteInjector.Wrap.func1
+         0     0%     0%     10.99s 83.32%  github.com/grafana/dskit/middleware.Tracer.wrapWithOTel.func1
+         0     0%     0%     10.99s 83.32%  github.com/grafana/pyroscope/v2/pkg/util/http.(*Log).Wrap.func1
 
 $ go tool pprof -top -nodecount=8 -sample_index=inuse_space heap.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: inuse_space
-Time: 2026-12-12 04:42:08 UTC
-Showing nodes accounting for 10.57MB, 60.01% of 17.61MB total
-Showing top 8 nodes out of 186
+Time: 2026-12-12 05:22:34 UTC
+Showing nodes accounting for 9968.97kB, 58.15% of 17142.23kB total
+Showing top 8 nodes out of 156
       flat  flat%   sum%        cum   cum%
-    1.76MB 10.01% 10.01%     3.36MB 19.10%  compress/flate.NewWriter
-    1.60MB  9.08% 19.10%     1.60MB  9.08%  compress/flate.(*compressor).initDeflate (inline)
-    1.52MB  8.62% 27.71%     1.52MB  8.62%  github.com/beorn7/perks/quantile.newStream
-    1.50MB  8.52% 36.23%     1.50MB  8.52%  github.com/prometheus/client_golang/prometheus.MakeLabelPairs
-    1.16MB  6.57% 42.80%     1.16MB  6.57%  github.com/grafana/dskit/signals.(*Handler).Loop
-    1.01MB  5.76% 48.56%     1.01MB  5.76%  google.golang.org/protobuf/internal/filedesc.(*File).initDecls
-    1.01MB  5.73% 54.29%     1.01MB  5.73%  runtime.mallocgc
-    1.01MB  5.72% 60.01%     1.01MB  5.72%  regexp.onePassCopy
+ 3610.34kB 21.06% 21.06%  3610.34kB 21.06%  compress/flate.NewWriter
+ 1545.60kB  9.02% 30.08%  1545.60kB  9.02%  runtime.mallocgc
+ 1184.27kB  6.91% 36.99%  1184.27kB  6.91%  github.com/grafana/dskit/signals.(*Handler).Loop
+    1028kB  6.00% 42.98%     1028kB  6.00%  bufio.NewWriterSize
+ 1027.32kB  5.99% 48.98%  1027.32kB  5.99%  regexp.onePassCopy
+  536.37kB  3.13% 52.10%   536.37kB  3.13%  github.com/grafana/dskit/ring.(*Desc).getTokensInfo
+  520.04kB  3.03% 55.14%  1544.11kB  9.01%  github.com/prometheus/client_golang/prometheus.(*Registry).Gather
+  517.02kB  3.02% 58.15%   517.02kB  3.02%  github.com/platinummonkey/go-concurrency-limits/limit/functions.initLog10RootFunc
 
 
-## step 7d: Alloy scrapes the service and Pyroscope stores the profiles
+## step 8d: Alloy scrapes the service and Pyroscope stores the profiles
 $ kubectl apply -f alloy.yaml
 kubectl -n p06-03-profiling rollout status deployment/alloy --timeout=600s
 serviceaccount/alloy created
@@ -606,12 +611,12 @@ echo "seconds from the first poll to a stored profile: $SECONDS"
 [ "${total:-0}" -gt 0 ] || { echo "nothing stored after 5 minutes; the logs follow"; kubectl -n p06-03-profiling logs deploy/alloy --tail=40 | grep -v 'finished node evaluation\|finished complete graph' | cut -c1-220; kubectl -n p06-03-profiling logs deploy/pyroscope --tail=30 | grep -v 'polling compaction' | cut -c1-220; }
 curl -s -H 'Content-Type: application/json' -d @merge.json "localhost:4040/querier.v1.QuerierService/SelectMergeStacktraces" |
   jq -r '"names in the flame graph: \(.flamegraph.names | length)", "total: \(.flamegraph.total) ns of CPU"'
-seconds from the first poll to a stored profile: 157
-names in the flame graph: 514
-total: 920000000 ns of CPU
+seconds from the first poll to a stored profile: 156
+names in the flame graph: 455
+total: 800000000 ns of CPU
 
 
-## step 7e: read a stored profile back
+## step 8e: read a stored profile back
 $ curl -fsSL -o profilecli.tar.gz "https://github.com/grafana/pyroscope/releases/download/v2.5.1/profilecli_2.5.1_linux_amd64.tar.gz"
 curl -fsSL -o checksums.txt "https://github.com/grafana/pyroscope/releases/download/v2.5.1/checksums.txt"
 echo "7855959655601f0f564949252b1e249dce4a99c2864c613302be96f1b63e48a1  profilecli.tar.gz" | sha256sum -c -
@@ -640,21 +645,21 @@ level=info msg="query aggregated profile from profile store" url=http://localhos
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 04:47:51 UTC
-Showing nodes accounting for 360ms, 32.43% of 1110ms total
-Showing top 8 nodes out of 585
+Time: 2026-12-12 05:28:33 UTC
+Showing nodes accounting for 660ms, 44.30% of 1490ms total
+Showing top 8 nodes out of 660
       flat  flat%   sum%        cum   cum%
-     150ms 13.51% 13.51%      150ms 13.51%  internal/runtime/syscall/linux.Syscall6
-      60ms  5.41% 18.92%       60ms  5.41%  runtime.futex
-      40ms  3.60% 22.52%       40ms  3.60%  runtime.memclrNoHeapPointers
-      30ms  2.70% 25.23%       30ms  2.70%  runtime.write1
-      20ms  1.80% 27.03%       20ms  1.80%  github.com/grafana/pyroscope/v2/pkg/scheduler.(*Scheduler).running
-      20ms  1.80% 28.83%       30ms  2.70%  github.com/klauspost/compress/flate.(*decompressor).huffmanBytesReader
-      20ms  1.80% 30.63%       20ms  1.80%  runtime.findObject
-      20ms  1.80% 32.43%       90ms  8.11%  runtime.netpoll
+     230ms 15.44% 15.44%      230ms 15.44%  internal/runtime/syscall/linux.Syscall6
+     190ms 12.75% 28.19%      190ms 12.75%  runtime.futex
+      90ms  6.04% 34.23%      120ms  8.05%  runtime.pcvalue
+      40ms  2.68% 36.91%       40ms  2.68%  runtime.memclrNoHeapPointers
+      30ms  2.01% 38.93%       30ms  2.01%  internal/runtime/maps.probeSeq.next
+      30ms  2.01% 40.94%       30ms  2.01%  runtime.findfunc
+      30ms  2.01% 42.95%       30ms  2.01%  runtime.stkbucket
+      20ms  1.34% 44.30%      110ms  7.38%  runtime.mallocgcSmallScanNoHeader
 
 
-## step 7f: who may reach the pprof endpoint
+## step 8f: who may reach the pprof endpoint
 $ kubectl apply -f probe.yaml
 kubectl -n p06-03-prof-probe wait --for=condition=Ready pod/probe --timeout=300s
 serviceaccount/probe created
@@ -676,12 +681,12 @@ $ kubectl delete -f allow-probe.yaml
 sleep 20
 kubectl -n p06-03-prof-probe exec probe -- curl -sS --stderr - -m 8 -o /dev/null -w '%{http_code}\n' http://pyroscope.p06-03-profiling.svc.cluster.local:4040/debug/pprof/
 networkpolicy.networking.k8s.io "pyroscope-from-probe" deleted from p06-03-profiling namespace
-curl: (28) Connection timed out after 8001 milliseconds
+curl: (28) Connection timed out after 8002 milliseconds
 000
 command terminated with exit code 28
 
 
-## step 7g: tear down what the lab created
+## step 8g: tear down what the lab created
 $ kill "$PF"; PF=""
 kubectl delete ns p06-03-profiling p06-03-prof-probe --wait=true --timeout=300s
 kubectl get ns --no-headers | grep -c '^p06-03-prof' | sed 's/^/namespaces left: /'
