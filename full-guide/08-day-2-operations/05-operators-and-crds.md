@@ -1810,8 +1810,7 @@ relies on instead.
 > [backup documentation](https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.1/docs/src/backup.md)
 > and the recovery steps, and restore-test them before you rely on PITR.
 > [Chapter 08.07](07-database-recovery-with-cloudnativepg.md) runs the backup,
-> the WAL archive and
-> the PITR steps.
+> the WAL archive and the PITR steps.
 
 > **In production: removing a finalizer is a decision about cleanup.** A
 > finalizer is a promise that a controller cleans something up before the
