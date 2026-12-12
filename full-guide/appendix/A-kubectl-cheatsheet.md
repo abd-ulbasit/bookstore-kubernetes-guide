@@ -435,7 +435,10 @@ LAST SEEN          TYPE      REASON         OBJECT                              
 > **Server-Side Apply (SSA).** Each field has a recorded *manager*
 > (`metadata.managedFields`); the API server merges by field ownership and
 > reports a **conflict** if two managers fight over the same field. This is what
-> makes "Git owns most of the Deployment, an HPA owns `spec.replicas`" safe.
+> makes "Git owns most of the Deployment, an HPA owns `spec.replicas`" safe
+> once the HPA owns the field; before that, a write by the HPA is not recorded
+> and dropping the line resets it to 1
+> ([who owns spec.replicas](../00-foundations/06-declarative-api-model.md#who-owns-specreplicas)).
 > Prefer `--server-side` for GitOps/CI; resolve conflicts deliberately, not by
 > reflexively adding `--force-conflicts`
 > ([00-foundations/06](../00-foundations/06-declarative-api-model.md),

@@ -94,10 +94,10 @@ namespace "p00-06" deleted
 # Steps 1 to 8, recorded later by running examples/security-lab/labs/00-06-ssa.sh
 # from the repository root, on a GitHub Actions runner (a hosted 4 vCPU
 # machine, not the lab host), through the generic job of lab-on-runner.yml:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942444088
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48946048392
 # The script ran as it stands in this commit. The commit the workflow records
-# is a temporary one it made on top of the branch's HEAD (f95e0f8) to carry
-# the script: 5793deae8905890f219fc1f3a745f246b73c5859.
+# is a temporary one it made on top of the branch's HEAD (78342758) to carry
+# the script: ef88e7a5486b928de9918edd1f6ef09770caa590.
 # Tier A: a kind cluster of one node, Kubernetes v1.37.0 (kind v0.33.0, node
 # image pinned by digest in examples/security-lab/kind, containerd 2.3.4),
 # kubectl v1.37.2, jq 1.8.1. The one image is busybox 1.37, pinned by digest
@@ -107,10 +107,12 @@ namespace "p00-06" deleted
 # memory, Docker 29.4.2. This host is not the lab host, so the etcd
 # unsafe-no-fsync setting and the local registry caches the lab host uses
 # were not in play, and the step 8 footprint is a runner's, not the small
-# host's. Earlier versions of the script ran twice on runners with fixes in
-# between (an unquoted y in a YAML list, a dry run whose value matched the
-# live one, and an HPA step that did not show who owned replicas). This is the
-# third run. The script exited 0. The steps use the namespace p00-06-ssa and
+# host's. Earlier versions of the script ran three times on runners, twice with
+# fixes in between (an unquoted y in a YAML list, a dry run whose value matched
+# the live one, and an HPA step that did not show who owned replicas) and once
+# more before a review edit that removed an unused helper, renumbered a header
+# comment and made the file executable. Those edits change no command. This is
+# the fourth run. The script exited 0. The steps use the namespace p00-06-ssa and
 # the custom resource definition widgets.lab.p00-06.example, both deleted at
 # the end. The node name in step 8 is the runner's. Times in the managedFields
 # of step 2 are the run's.
@@ -202,7 +204,7 @@ $ kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq '.meta
   "fieldsType": "FieldsV1",
   "manager": "kubectl-client-side-apply",
   "operation": "Update",
-  "time": "2026-12-12T06:37:36Z"
+  "time": "2026-12-12T07:17:37Z"
 }
 
 $ kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq -c '.metadata.managedFields[0].fieldsV1["f:spec"] | keys, (.["f:template"]["f:spec"]["f:containers"] | keys)'
@@ -533,11 +535,11 @@ exit status: 0
 ## step 8: the footprint, then clean up
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
 NAME                      CPU %     MEM USAGE / LIMIT
-bookstore-control-plane   9.49%     591.9MiB / 15.61GiB
+bookstore-control-plane   10.56%    587.7MiB / 15.61GiB
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=5
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+some avg10=0.00 avg60=0.00 avg300=0.00 total=161
+full avg10=0.00 avg60=0.00 avg300=0.00 total=161
 
 $ kubectl get ns p00-06-ssa 2>&1 | tail -1
 Error from server (NotFound): namespaces "p00-06-ssa" not found

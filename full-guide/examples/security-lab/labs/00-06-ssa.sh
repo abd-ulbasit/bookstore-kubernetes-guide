@@ -2,17 +2,19 @@
 # Lab 00.06, extension: server-side apply in depth. Tier A (kind).
 #
 # What it shows, on one Deployment, one HorizontalPodAutoscaler and one custom
-# resource: (1) a managedFields entry read field by field; (2) the move from
-# client-side apply (the last-applied annotation) to server-side apply;
-# (3) two field managers in conflict, the error text, and the three ways out:
-# --force-conflicts, a matching value (shared ownership) and dropping the field;
-# (4) list types: the merge key of a built-in list (containers, env) and a
-# custom resource with an atomic, a set and a map list, two managers each;
-# (5) who owns spec.replicas after kubectl scale and after a
-# HorizontalPodAutoscaler writes it, the conflict that follows, and what
+# resource, in eight steps (the numbers are the script's "## step N" lines):
+# steps 1 and 2, a managedFields entry read field by field; step 3, the move
+# from client-side apply (the last-applied annotation) to server-side apply;
+# step 4, two field managers in conflict, the error text, and the three ways
+# out: --force-conflicts, a matching value (shared ownership) and dropping the
+# field; step 5, list types: the merge key of a built-in list (containers,
+# env) and a custom resource with an atomic, a set and a map list, two
+# managers each; step 6, who owns spec.replicas after kubectl scale and after
+# a HorizontalPodAutoscaler writes it, the conflict that follows, and what
 # happens to a field when its owner drops it before the HPA has written;
-# (6) --dry-run=server and kubectl diff --server-side, which report a conflict
-# or a change and store nothing.
+# step 7, --dry-run=server and kubectl diff --server-side, which report a
+# conflict or a change and store nothing; step 8, the footprint and the
+# cleanup.
 #
 # Run this ONLY against a kind cluster you own (or were given), from the
 # repository root, with the context of that cluster current. It checks that the
@@ -37,9 +39,7 @@
 # The steps that fail on purpose are labelled "deliberate".
 set +e
 
-# Read a command from stdin, print it exactly as it runs, then run it.
-run() { local cmd; cmd=$(cat); printf '$ %s\n' "$cmd"; eval "$cmd" 2>&1; echo; }
-# Read commands from stdin, one per line, and run each as run() does.
+# Read commands from stdin, one per line, print each exactly as it runs, then run it.
 each() { local line; while IFS= read -r line; do [ -n "$line" ] || continue; printf '$ %s\n' "$line"; eval "$line" 2>&1 </dev/null; echo; done; }
 
 BUSYBOX='busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec' # busybox:1.37

@@ -308,8 +308,11 @@ ways the guide teaches you to trip this, and how to avoid it:
   field ownership and reports a **conflict** when two managers set the same
   field with different values.
 - This is what makes "Git owns most of a Deployment, an HPA owns
-  `spec.replicas`" correct: the conflict surfaces instead of one silently
-  clobbering the other.
+  `spec.replicas`" correct once the HPA owns the field: the conflict surfaces
+  instead of one silently clobbering the other. Before that, on v1.37.0, the
+  HPA's write is not recorded, a later apply of the file wins with no
+  conflict, and dropping the line first resets the value to 1. See
+  [who owns spec.replicas](../00-foundations/06-declarative-api-model.md#who-owns-specreplicas).
 
 ```sh
 kubectl apply -f d.yaml --server-side --field-manager=ci    # claim fields as "ci"
