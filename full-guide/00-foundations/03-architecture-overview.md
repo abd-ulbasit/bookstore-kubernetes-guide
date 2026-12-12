@@ -452,8 +452,9 @@ A few structural facts that the deep-dive chapters build on:
 - **Controllers and kubelets use *watches*, not polling.** They open a
   long-lived "watch" against the API server and receive a stream of changes to
   the objects they care about, reconciling on each (with periodic full resyncs
-  as a safety net). Efficient *and* self-correcting: the resync re-asserts
-  desired state even if an event was somehow missed.
+  as a safety net). Efficient *and* self-correcting: a resync re-runs the loop
+  on the cached objects, and a dropped or expired watch is repaired by a
+  relist ([ch.04](04-control-plane-deep-dive.md#list-and-watch-on-the-wire)).
 - **Spec vs. status is the universal shape.** Almost every object has a `spec`
   (desired, written by you/controllers) and a `status` (observed, written by
   the controller/kubelet that owns it). The whole system is spec→status
