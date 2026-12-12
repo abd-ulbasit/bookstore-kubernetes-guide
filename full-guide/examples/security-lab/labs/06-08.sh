@@ -340,7 +340,7 @@ for n in $MON $APP; do kubectl create namespace $n >/dev/null && kubectl label n
 # node-exporter needs hostNetwork, which baseline forbids: this one namespace is
 # privileged for it alone, with audit and warn at restricted (registry entry:
 # chapter 06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md).
-kubectl create namespace $NODES >/dev/null && kubectl label namespace $NODES pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted >/dev/null
+kubectl create namespace $NODES >/dev/null && kubectl label namespace p06-08-nodes pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted >/dev/null
 for sa in prometheus alertmanager kube-state-metrics blackbox receiver; do kubectl -n $MON create serviceaccount $sa >/dev/null; done
 kubectl -n $APP create serviceaccount catalog >/dev/null; kubectl -n $APP create serviceaccount crasher >/dev/null; kubectl -n $APP create serviceaccount volume >/dev/null
 kubectl -n $NODES create serviceaccount node-exporter >/dev/null
