@@ -1,0 +1,594 @@
+# Local recording for 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation-in-depth.md.
+# It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
+# with a local harness that mirrors the generic job of lab-on-runner.yml.
+# Commit: d1564d7ea2d0f72c7b0b5df181c866427a5b1053 (the worktree had uncommitted changes)
+# No cluster was created for this run.
+# Every kind cluster on the lab host (this one and any the script makes)
+# keeps node images on an SSD and pulls docker.io, registry.k8s.io, quay.io
+# and ghcr.io images through local pull-through caches; digests are
+# checked as usual.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, 4 vCPU, about
+# 7 GiB of memory, Docker 29.8.2.
+# Recorded by running examples/security-lab/labs/12-11.sh from the
+# repository root. Paths of the checkout and temporary directory are written
+# as <repo> and <tmp>. Terminal colour codes are removed, and tabs become
+# spaces (tab stops every 4 columns, as the evidence gate reads a chapter's
+# code blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## step 2: a kind cluster of its own, one control plane and one worker, Pod Security restricted by default
+kubectl context: kind-p12-11-dp
+the cluster was ready after 100 seconds
+
+$ kubectl get nodes
+NAME                      STATUS     ROLES           AGE   VERSION
+p12-11-dp-control-plane   Ready      control-plane   28s   v1.37.0
+p12-11-dp-worker          NotReady   <none>          13s   v1.37.0
+
+$ kubectl get --raw /metrics | grep -E '^kubernetes_feature_enabled\{name="(DynamicResourceAllocation|DRAAdminAccess|DRADeviceTaints|DRADeviceTaintRules|DRAExtendedResource|DRAPartitionableDevices|DRAConsumableCapacity|DRAResourceClaimDeviceStatus|DRAWorkloadResourceClaims|ResourceHealthStatus|KubeletPodResourcesGet|KubeletPodResourcesDynamicResources)"' | sed 's/kubernetes_feature_enabled//' | sort
+{name="DRAAdminAccess",stage=""} 1
+{name="DRAConsumableCapacity",stage="BETA"} 1
+{name="DRADeviceTaintRules",stage=""} 1
+{name="DRADeviceTaints",stage=""} 1
+{name="DRAExtendedResource",stage=""} 1
+{name="DRAPartitionableDevices",stage="BETA"} 1
+{name="DRAResourceClaimDeviceStatus",stage=""} 1
+{name="DRAWorkloadResourceClaims",stage="BETA"} 0
+{name="DynamicResourceAllocation",stage=""} 1
+{name="KubeletPodResourcesDynamicResources",stage=""} 1
+{name="KubeletPodResourcesGet",stage=""} 1
+{name="ResourceHealthStatus",stage="BETA"} 1
+
+## step 3: build the fake device plugin and load it into the nodes
+$ docker build -q -t "$IMG" "$SRC" && docker save "$IMG" -o fakegpu.tar && kind load image-archive fakegpu.tar --name "$C"
+sha256:6933b18c23a5068166d9a17f4967e1de971e2b221ff89bb188c88e906a844a14
+
+## part A: the device plugin API
+## step 4: the plugin registers example.com/gpu and the node reports it
+$ cat plugin.yaml
+kubectl apply -f plugin.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p12-11-plugin
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: fake-gpu, namespace: p12-11-plugin}
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-11-plugin}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: fake-gpu, namespace: p12-11-plugin}
+spec:
+  selector:
+    matchLabels: {app: fake-gpu}
+  template:
+    metadata:
+      labels: {app: fake-gpu}
+    spec:
+      serviceAccountName: fake-gpu
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: plugin
+          image: p12-11/fakegpu:lab
+          imagePullPolicy: Never
+          args: [plugin, -resource=example.com/gpu, -count=4]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: device-plugins, mountPath: /var/lib/kubelet/device-plugins}
+      volumes:
+        - name: device-plugins
+          hostPath: {path: /var/lib/kubelet/device-plugins, type: Directory}
+namespace/p12-11-plugin created
+serviceaccount/fake-gpu created
+networkpolicy.networking.k8s.io/default-deny created
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+daemonset.apps/fake-gpu created
+
+$ kubectl -n "$NSP" rollout status ds/fake-gpu --timeout=120s
+kubectl -n "$NSP" logs ds/fake-gpu
+Waiting for daemon set "fake-gpu" rollout to finish: 0 of 1 updated pods are available...
+daemon set "fake-gpu" successfully rolled out
+2026/12/12 18:10:43 GetDevicePluginOptions called
+2026/12/12 18:10:43 Register: kubelet accepted example.com/gpu (API v1beta1, endpoint fake-gpu.sock)
+2026/12/12 18:10:43 ListAndWatch: stream opened
+2026/12/12 18:10:43 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
+
+$ docker exec "$W" ls -l /var/lib/kubelet/device-plugins
+total 4
+srwxr-xr-x 1 root root   0 Dec 12 18:10 fake-gpu.sock
+srwxr-xr-x 1 root root   0 Dec 12 18:08 kubelet.sock
+-rw------- 1 root root 130 Dec 12 18:10 kubelet_internal_checkpoint
+
+$ kubectl get node "$W" -o json | jq -c '.status | {capacity: .capacity["example.com/gpu"], allocatable: .allocatable["example.com/gpu"]}'
+{"capacity":"4","allocatable":"4"}
+
+## step 5: a Pod asks for two devices; Allocate runs and the kubelet reports the assignment
+$ cat pod.yaml
+kubectl apply -f pod.yaml
+kubectl wait pod/gpu-pod -n "$NSW" --for=condition=Ready --timeout=120s
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-pod
+  namespace: p12-11-work
+spec:
+  serviceAccountName: lab
+  automountServiceAccountToken: false
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: app
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # busybox 1.36
+      command: ["sh", "-c", "env | grep -E '^(FAKE_GPU|GPU_|DRA_)' | sort; trap 'exit 0' TERM; sleep 3600 & wait"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+          example.com/gpu: 2
+
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+
+pod/gpu-pod created
+pod/gpu-pod condition met
+
+$ kubectl logs gpu-pod -n "$NSW"
+kubectl -n "$NSP" logs ds/fake-gpu | grep Allocate
+FAKE_GPU_VISIBLE_DEVICES=gpu-1,gpu-2
+2026/12/12 18:10:54 Allocate: container asks for [gpu-1 gpu-2]
+
+$ kubectl describe node "$W" | grep -E 'example.com/gpu'
+  example.com/gpu:    4
+  example.com/gpu:    4
+  example.com/gpu    2          2
+
+$ kubectl apply -f podres.yaml && kubectl -n "$NSP" wait --for=condition=complete job/podres --timeout=90s
+kubectl -n "$NSP" logs job/podres | jq -c '.list.podResources[] | select(.name == "gpu-pod") | {name, namespace, containers: [.containers[] | {name, devices}]}'
+kubectl -n "$NSP" logs job/podres | jq -c '.allocatable.devices'
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "pod-resources" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "podres" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+job.batch/podres created
+job.batch/podres condition met
+{"name":"gpu-pod","namespace":"p12-11-work","containers":[{"name":"app","devices":[{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]}]}]}
+[{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-3"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-0"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]}]
+
+## step 6: what the model cannot say: a fraction is refused, and the scheduler counts integers
+## step 6 (deliberate): half a device is refused by the API server
+$ kubectl apply --dry-run=server -f half.yaml
+The Pod "half" is invalid: 
+* spec.containers[0].resources.limits[example.com/gpu]: Invalid value: "500m": must be an integer
+* spec.containers[0].resources.requests[example.com/gpu]: Invalid value: "500m": must be an integer
+
+## step 6 (deliberate): three devices are asked for and two are free, so the Pod stays Pending
+$ kubectl apply -f big.yaml
+kubectl wait pod/gpu-big -n "$NSW" --for=jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}'=Unschedulable --timeout=60s
+kubectl get events -n "$NSW" --field-selector involvedObject.name=gpu-big,reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
+pod/gpu-big created
+pod/gpu-big condition met
+0/2 nodes are available: 1 Insufficient example.com/gpu, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 1 No preemption victims found for incoming pod, 1 Preemption is not helpful for scheduling.
+
+## step 7: one device goes Unhealthy: allocatable falls, capacity does not
+$ docker exec "$W" sh -c 'echo gpu-3 > /var/lib/kubelet/device-plugins/fake-gpu.unhealthy'
+
+$ kubectl get node "$W" -o json | jq -c '.status | {capacity: .capacity["example.com/gpu"], allocatable: .allocatable["example.com/gpu"]}'
+kubectl -n "$NSP" logs ds/fake-gpu | grep 'ListAndWatch: sent' | tail -n 2
+kubectl get pod gpu-pod -n "$NSW" -o jsonpath='{.status.phase}{"\n"}'
+{"capacity":"4","allocatable":"3"}
+2026/12/12 18:10:43 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
+2026/12/12 18:11:33 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Unhealthy
+Running
+
+$ docker exec "$W" rm /var/lib/kubelet/device-plugins/fake-gpu.unhealthy
+
+## step 8: the plugin disappears
+$ kubectl -n "$NSP" delete daemonset fake-gpu --wait=true
+daemonset.apps "fake-gpu" deleted from p12-11-plugin namespace
+
+$ kubectl get node "$W" -o json | jq -c '.status | {capacity: .capacity["example.com/gpu"], allocatable: .allocatable["example.com/gpu"]}'
+docker exec "$W" ls /var/lib/kubelet/device-plugins
+kubectl get pod gpu-pod -n "$NSW" -o jsonpath='{.status.phase}{"\n"}'
+{"capacity":"4","allocatable":"0"}
+fake-gpu.sock
+kubelet.sock
+kubelet_internal_checkpoint
+Running
+
+## step 8 (deliberate): a Pod named onto the node, which skips the scheduler, meets the kubelet alone
+$ kubectl apply -f orphan.yaml
+kubectl wait pod/gpu-orphan -n "$NSW" --for=jsonpath='{.status.phase}'=Failed --timeout=60s
+kubectl get pod gpu-orphan -n "$NSW" -o json | jq '.status | {phase, reason, message}'
+pod/gpu-orphan created
+pod/gpu-orphan condition met
+{
+  "phase": "Failed",
+  "reason": "UnexpectedAdmissionError",
+  "message": "Pod was rejected: Allocate failed due to no healthy devices present; cannot allocate unhealthy devices example.com/gpu, which is unexpected"
+}
+
+$ kubectl apply -f late.yaml
+kubectl wait pod/gpu-late -n "$NSW" --for=jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}'=Unschedulable --timeout=60s
+kubectl get events -n "$NSW" --field-selector involvedObject.name=gpu-late,reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
+pod/gpu-late created
+pod/gpu-late condition met
+0/2 nodes are available: 1 Insufficient example.com/gpu, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+## step 8: the plugin comes back and the waiting Pod runs
+$ kubectl apply -f plugin.yaml >/dev/null && kubectl -n "$NSP" rollout status ds/fake-gpu --timeout=120s
+kubectl wait pod/gpu-late -n "$NSW" --for=condition=Ready --timeout=120s
+kubectl get pods -n "$NSW" --no-headers | awk '{print $1, $2, $3}'
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+Waiting for daemon set "fake-gpu" rollout to finish: 0 of 1 updated pods are available...
+daemon set "fake-gpu" successfully rolled out
+pod/gpu-late condition met
+gpu-late 1/1 Running
+gpu-orphan 0/1 UnexpectedAdmissionError
+gpu-pod 1/1 Running
+
+## part B: operating a DRA driver
+## step 9: the driver installs and registers with the kubelet
+$ helm install dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" \
+  --set image.tag="$DRIVER_IMAGE_TAG" --set kubeletPlugin.numDevices=2 \
+  --wait --timeout 300s 2>&1 | grep -E '^(NAME|STATUS|REVISION|Error)'
+NAME: dra-example-driver
+NAMESPACE: p12-11-dra-driver
+STATUS: deployed
+REVISION: 1
+
+$ kubectl get pods -n "$NSD" -o wide --no-headers | awk '{print $1, $2, $3, $7}'
+docker exec "$W" ls /var/lib/kubelet/plugins_registry /var/lib/kubelet/plugins/$D
+docker exec "$W" journalctl -u kubelet --no-pager | grep -E 'gpu.example.com' | grep -iE 'regist' | cut -c1-200 | tail -n 3
+dra-example-driver-kubeletplugin-29zrs 1/1 Running p12-11-dp-worker
+/var/lib/kubelet/plugins/gpu.example.com:
+dra-6ccbf085-b663-451a-a768-63f3d0f005fe.sock
+
+/var/lib/kubelet/plugins_registry:
+gpu.example.com-6ccbf085-b663-451a-a768-63f3d0f005fe-reg.sock
+
+$ kubectl get resourceslices -o json | jq -c '.items[] | {driver: .spec.driver, node: .spec.nodeName, pool: .spec.pool.name, generation: .spec.pool.generation, slices: .spec.pool.resourceSliceCount, devices: [.spec.devices[].name]}'
+{"driver":"gpu.example.com","node":"p12-11-dp-worker","pool":"p12-11-dp-worker","generation":1,"slices":1,"devices":["gpu-0","gpu-1"]}
+
+## step 10: a claim's status through a Pod's life
+$ cat claim.yaml
+kubectl apply -f claim.yaml
+kubectl get resourceclaim one-gpu -n "$NS" -o json | jq -c '{status: .status}'
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaim
+metadata: {name: one-gpu, namespace: p12-11-dra}
+spec:
+  devices:
+    requests:
+      - name: gpu
+        exactly:
+          deviceClassName: gpu.example.com
+
+resourceclaim.resource.k8s.io/one-gpu created
+{"status":{}}
+
+$ kubectl apply -f claim-pod.yaml && kubectl wait pod/claim-pod -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get resourceclaim one-gpu -n "$NS" -o json | jq '.status'
+kubectl logs claim-pod -n "$NS"
+pod/claim-pod created
+pod/claim-pod condition met
+{
+  "allocation": {
+    "allocationTimestamp": "2026-12-12T18:15:05Z",
+    "devices": {
+      "results": [
+        {
+          "device": "gpu-0",
+          "driver": "gpu.example.com",
+          "pool": "p12-11-dp-worker",
+          "request": "gpu"
+        }
+      ]
+    },
+    "nodeSelector": {
+      "nodeSelectorTerms": [
+        {
+          "matchFields": [
+            {
+              "key": "metadata.name",
+              "operator": "In",
+              "values": [
+                "p12-11-dp-worker"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "reservedFor": [
+    {
+      "name": "claim-pod",
+      "resource": "pods",
+      "uid": "92085b76-3238-425f-89f3-eb08946dc00c"
+    }
+  ]
+}
+DRA_ADMIN_ACCESS=false
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_0=gpu-0
+GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=a5c7912e-6824-4d8f-97a9-c87cc5162fb8
+
+$ kubectl delete pod claim-pod -n "$NS" --wait=true
+kubectl get resourceclaim one-gpu -n "$NS" -o json | jq -c '{allocated: (.status.allocation != null), reservedFor: .status.reservedFor}'
+pod "claim-pod" deleted from p12-11-dra namespace
+{"allocated":false,"reservedFor":null}
+
+## step 11: the driver goes away: slices stay, a new Pod cannot start, and a delete blocks on the node
+$ kubectl apply -f held.yaml -f held-pod.yaml && kubectl wait pod/held-pod -n "$NS" --for=condition=Ready --timeout=120s
+kubectl patch daemonset dra-example-driver-kubeletplugin -n "$NSD" -p "$OFF"
+resourceclaim.resource.k8s.io/held-gpu created
+pod/held-pod created
+pod/held-pod condition met
+Warning: would violate PodSecurity "restricted:latest": privileged (container "plugin" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "plugin" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "plugin" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volumes "plugins-registry", "plugins", "cdi" use restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "plugin" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+daemonset.apps/dra-example-driver-kubeletplugin patched
+
+$ kubectl get pods -n "$NSD" --no-headers | wc -l
+kubectl get resourceslices -o json | jq -c '.items | map({pool: .spec.pool.name, generation: .spec.pool.generation, devices: (.spec.devices | length)})'
+No resources found in p12-11-dra-driver namespace.
+0
+[{"pool":"p12-11-dp-worker","generation":1,"devices":2}]
+
+## step 11 (deliberate): delete the running Pod while no driver can unprepare its claim
+$ kubectl delete pod held-pod -n "$NS" --wait=false
+sleep 15
+kubectl get pod held-pod -n "$NS" -o json | jq -c '{phase: .status.phase, deletionTimestamp: (.metadata.deletionTimestamp != null)}'
+kubectl get resourceclaim held-gpu -n "$NS" -o json | jq -c '{allocated: (.status.allocation != null), reservedFor: [.status.reservedFor[]? | .name]}'
+pod "held-pod" deleted from p12-11-dra namespace
+{"phase":"Running","deletionTimestamp":true}
+{"allocated":true,"reservedFor":["held-pod"]}
+
+$ kubectl delete pod held-pod -n "$NS" --force --grace-period=0
+kubectl get resourceclaim held-gpu -n "$NS" -o json | jq -c '{allocated: (.status.allocation != null), reservedFor: [.status.reservedFor[]? | .name]}'
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "held-pod" force deleted from p12-11-dra namespace
+{"allocated":false,"reservedFor":[]}
+
+## step 11: the driver returns
+$ kubectl patch daemonset dra-example-driver-kubeletplugin -n "$NSD" --type=json -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector/p12-11~1driver"}]'
+kubectl -n "$NSD" rollout status ds/dra-example-driver-kubeletplugin --timeout=120s
+Warning: would violate PodSecurity "restricted:latest": privileged (container "plugin" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "plugin" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "plugin" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volumes "plugins-registry", "plugins", "cdi" use restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "plugin" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+daemonset.apps/dra-example-driver-kubeletplugin patched
+Waiting for daemon set "dra-example-driver-kubeletplugin" rollout to finish: 0 of 1 updated pods are available...
+daemon set "dra-example-driver-kubeletplugin" successfully rolled out
+
+$ kubectl get resourceclaim held-gpu -n "$NS" -o json | jq -c '{allocated: (.status.allocation != null), reservedFor: [.status.reservedFor[]? | .name]}'
+kubectl get resourceslices -o json | jq -c '.items | map({pool: .spec.pool.name, generation: .spec.pool.generation, devices: (.spec.devices | length)})'
+{"allocated":false,"reservedFor":[]}
+[{"pool":"p12-11-dp-worker","generation":1,"devices":2}]
+
+## step 12: admin access: a monitoring Pod sees devices that are in use
+$ kubectl apply -f tmpl.yaml -f worker.yaml && kubectl wait pod/worker -n "$NS" --for=condition=Ready --timeout=120s
+kubectl logs worker -n "$NS"
+resourceclaimtemplate.resource.k8s.io/one-gpu created
+pod/worker created
+pod/worker condition met
+DRA_ADMIN_ACCESS=false
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_0=gpu-0
+GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=fa7258e4-66ed-4c42-afa4-cbbca9783594
+
+## step 12 (deliberate): adminAccess in a namespace without the admin-access label is refused
+$ cat admin-bad.yaml
+kubectl apply --dry-run=server -f admin-bad.yaml
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata: {name: all-gpus, namespace: p12-11-dra}
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.example.com
+            allocationMode: All
+            adminAccess: true
+The ResourceClaimTemplate "all-gpus" is invalid: spec.devices.requests[0].adminAccess: Forbidden: admin access to devices requires the `resource.kubernetes.io/admin-access: true` label on the containing namespace
+
+$ kubectl get namespace "$NSA" -o jsonpath='{.metadata.labels.resource\.kubernetes\.io/admin-access}{"\n"}'
+kubectl apply -f admin-tmpl.yaml -f monitor.yaml && kubectl wait pod/monitor -n "$NSA" --for=condition=Ready --timeout=120s
+kubectl logs monitor -n "$NSA"
+kubectl get resourceclaim -n "$NSA" -o json | jq -c '.items[] | {adminAccess: [.status.allocation.devices.results[] | {device, adminAccess}]}'
+true
+resourceclaimtemplate.resource.k8s.io/all-gpus created
+pod/monitor created
+pod/monitor condition met
+DRA_ADMIN_ACCESS=true
+DRA_RESOURCE_DRIVER_NAME=gpu.example.com
+GPU_DEVICE_0=gpu-0
+GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_1=gpu-1
+GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
+GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=224ed5fa-8594-416c-8568-4a0496dfddf9
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=224ed5fa-8594-416c-8568-4a0496dfddf9
+{"adminAccess":[{"device":"gpu-0","adminAccess":true},{"device":"gpu-1","adminAccess":true}]}
+
+## step 13: device taints: a DeviceTaintRule with effect None, then NoSchedule, then NoExecute
+$ cat taint.yaml
+kubectl apply -f taint.yaml
+apiVersion: resource.k8s.io/v1
+kind: DeviceTaintRule
+metadata:
+  name: p12-11-maintenance
+spec:
+  deviceSelector:
+    driver: gpu.example.com
+  taint:
+    key: example.com/maintenance
+    value: "true"
+    effect: None
+devicetaintrule.resource.k8s.io/p12-11-maintenance created
+
+$ kubectl get devicetaintrule p12-11-maintenance -o jsonpath='{.status.conditions[0].message}{"\n"}'
+2 published devices selected. 1 allocated device selected. 1 pod would be evicted in 1 namespace if the effect was NoExecute. This information will not be updated again. Recreate the DeviceTaintRule to trigger an update.
+
+$ kubectl patch devicetaintrule p12-11-maintenance --type=merge -p '{"spec":{"taint":{"effect":"NoSchedule"}}}'
+kubectl apply -f blocked.yaml
+kubectl wait pod/blocked -n "$NS" --for=jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}'=Unschedulable --timeout=60s
+kubectl get events -n "$NS" --field-selector involvedObject.name=blocked,reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
+kubectl get pod worker -n "$NS" -o jsonpath='{.status.phase}{"\n"}'
+devicetaintrule.resource.k8s.io/p12-11-maintenance patched
+pod/blocked created
+pod/blocked condition met
+0/2 nodes are available: 1 cannot allocate all claims, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+Running
+
+$ cat tolerant-tmpl.yaml
+kubectl apply -f tolerant-tmpl.yaml -f tolerant.yaml && kubectl wait pod/tolerant -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get pods -n "$NS" --no-headers | awk '{print $1, $2, $3}'
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata: {name: tolerant-gpu, namespace: p12-11-dra}
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.example.com
+            tolerations:
+              - {key: example.com/maintenance, operator: Exists, effect: NoSchedule}
+resourceclaimtemplate.resource.k8s.io/tolerant-gpu created
+pod/tolerant created
+pod/tolerant condition met
+blocked 0/1 Pending
+tolerant 1/1 Running
+worker 1/1 Running
+
+$ kubectl patch devicetaintrule p12-11-maintenance --type=merge -p '{"spec":{"taint":{"effect":"NoExecute"}}}'
+kubectl wait pod/worker -n "$NS" --for=delete --timeout=90s
+kubectl get devicetaintrule p12-11-maintenance -o jsonpath='{.status.conditions[0].message}{"\n"}'
+devicetaintrule.resource.k8s.io/p12-11-maintenance patched
+pod/worker condition met
+1 pod needs to be evicted in 1 namespace.
+
+$ kubectl delete devicetaintrule p12-11-maintenance
+devicetaintrule.resource.k8s.io "p12-11-maintenance" deleted
+
+## step 14: partitionable devices, then consumable capacity (the driver is upgraded twice)
+$ helm upgrade dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" --reuse-values --set kubeletPlugin.gpuPartitions=2 --wait --timeout 240s 2>&1 | grep -E '^(STATUS|REVISION)'
+STATUS: deployed
+REVISION: 2
+
+$ kubectl get resourceslices -o json | jq -c '.items[] | {pool: .spec.pool.name, generation: .spec.pool.generation, counterSets: [.spec.sharedCounters[]?.name], devices: [.spec.devices[]?.name]}'
+kubectl get resourceslices -o json | jq -c '[.items[].spec.devices[]? | select(.name == "gpu-0-partition-0")][0] | {name, consumesCounters}'
+{"pool":"p12-11-dp-worker","generation":2,"counterSets":["gpu-0-counters","gpu-1-counters"],"devices":[]}
+{"pool":"p12-11-dp-worker","generation":2,"counterSets":[],"devices":["gpu-0-partition-0","gpu-0-partition-1","gpu-0-full","gpu-1-partition-0","gpu-1-partition-1","gpu-1-full"]}
+{"name":"gpu-0-partition-0","consumesCounters":[{"counterSet":"gpu-0-counters","counters":{"compute":{"value":"50"},"memory":{"value":"40Gi"}}}]}
+
+$ kubectl apply -f partition.yaml -f part-pod.yaml && kubectl wait pod/part-pod -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get resourceclaim part -n "$NS" -o json | jq -c '[.status.allocation.devices.results[] | {device}]'
+resourceclaim.resource.k8s.io/part created
+resourceclaim.resource.k8s.io/whole created
+pod/part-pod created
+pod/part-pod condition met
+[{"device":"gpu-0-partition-0"}]
+
+## step 14 (deliberate): the whole device 0 is asked for while one of its partitions is allocated
+$ kubectl apply -f whole-pod.yaml
+kubectl wait pod/whole-pod -n "$NS" --for=jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}'=Unschedulable --timeout=60s
+kubectl get events -n "$NS" --field-selector involvedObject.name=whole-pod,reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
+pod/whole-pod created
+pod/whole-pod condition met
+0/2 nodes are available: 1 cannot allocate all claims, 1 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+$ kubectl delete pod whole-pod -n "$NS" --wait=false
+kubectl get resourceclaim -n "$NS" --no-headers | awk '{print $1, $2}'
+pod "whole-pod" deleted from p12-11-dra namespace
+part allocated,reserved
+whole pending
+
+## step 14: pod-resources lists the DRA claim of the running Pod
+$ kubectl apply -f podres.yaml && kubectl -n "$NSP" wait --for=condition=complete job/podres --timeout=90s
+kubectl -n "$NSP" logs job/podres | jq -c '.list.podResources[] | select(.name == "part-pod") | {name, containers: [.containers[] | {name, dynamicResources}]}'
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "pod-resources" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "podres" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+job.batch/podres created
+job.batch/podres condition met
+{"name":"part-pod","containers":[{"name":"app","dynamicResources":[{"claimName":"part","claimNamespace":"p12-11-dra","claimResources":[{"cdiDevices":[{"name":"k8s.gpu.example.com/gpu=common"},{"name":"k8s.gpu.example.com/gpu=22ea096e-aaa9-460c-9f91-82ad59ef1cbf-gpu-0-partition-0"}],"driverName":"gpu.example.com","poolName":"p12-11-dp-worker","deviceName":"gpu-0-partition-0"}]}]}]}
+
+$ helm upgrade dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" --reuse-values --set kubeletPlugin.gpuPartitions=0 --set gpuAllowMultipleAllocations=true --wait --timeout 240s 2>&1 | grep -E '^(STATUS|REVISION)'
+STATUS: deployed
+REVISION: 3
+
+$ kubectl get resourceslices -o json | jq -c '[.items[].spec.devices[] | select(.name == "gpu-0")][0] | {name, allowMultipleAllocations, memory: .capacity.memory}'
+{"name":"gpu-0","allowMultipleAllocations":true,"memory":{"requestPolicy":{"default":"80Gi","validRange":{"max":"80Gi","min":"1Gi","step":"1Gi"}},"value":"80Gi"}}
+
+$ kubectl apply -f shared.yaml -f shared-b.yaml -f share-a-pod.yaml -f share-b-pod.yaml
+kubectl wait pod/share-a pod/share-b -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get resourceclaim -n "$NS" -o json | jq -c '.items[] | {claim: .metadata.name, results: [.status.allocation.devices.results[] | {device, consumedCapacity}]}'
+resourceclaim.resource.k8s.io/share-a created
+resourceclaim.resource.k8s.io/share-b created
+pod/share-a created
+pod/share-b created
+pod/share-a condition met
+pod/share-b condition met
+{"claim":"share-a","results":[{"device":"gpu-0","consumedCapacity":{"compute":"20","memory":"16Gi"}}]}
+{"claim":"share-b","results":[{"device":"gpu-0","consumedCapacity":{"compute":"20","memory":"16Gi"}}]}
+
+## step 15: the footprint, then everything is removed
+$ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' "$C-control-plane" "$W"
+head -n 1 /proc/pressure/memory 2>/dev/null || echo 'PSI memory: not available on this host'
+p12-11-dp-control-plane: 641.4MiB / 7.134GiB
+p12-11-dp-worker: 199.2MiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1423220193
+
+$ kind get clusters | grep -c "$C"; docker ps -a --format '{{.Names}}' | grep -c "$C"; true
+No kind clusters found.
+0
+0
+
