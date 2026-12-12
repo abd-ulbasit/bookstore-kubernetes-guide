@@ -774,9 +774,11 @@ kubectl -n "$NS" create secret generic db-app-credentials \
 
 The network policy comes next. The lab denies all traffic into and out of the
 namespace, then adds two allow policies. Here is the whole file, `netpol.yaml`.
-The two placeholders are the API server's address, which the script reads
-from the `kubernetes` EndpointSlice, and the object store's address on the
-kind network, which it reads with `docker inspect`.
+Its two `ipBlock` addresses are examples on the kind network: `172.18.0.2` for
+the API server and `172.18.0.3` for the object store. The script writes the
+real ones. It reads the API server's address from the `kubernetes`
+EndpointSlice and the object store's address with `docker inspect`, and your
+cluster's addresses will differ.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -797,7 +799,7 @@ spec:
   egress:
     - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
       ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
-    - to: [{ipBlock: {cidr: "<API-SERVER-IP>/32"}}]
+    - to: [{ipBlock: {cidr: "172.18.0.2/32"}}]
       ports: [{port: 6443, protocol: TCP}]
     - to: [{podSelector: {}}]
 ---
@@ -808,7 +810,7 @@ spec:
   podSelector: {}
   policyTypes: [Egress]
   egress:
-    - to: [{ipBlock: {cidr: "<OBJECT-STORE-IP>/32"}}]
+    - to: [{ipBlock: {cidr: "172.18.0.3/32"}}]
       ports: [{port: 3900, protocol: TCP}]
 ```
 
