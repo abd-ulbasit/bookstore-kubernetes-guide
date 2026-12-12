@@ -1829,6 +1829,8 @@ run <<'CMD'
 kubectl exec -n p18-12-app web -- sh -c 'printf "#!/bin/sh\nread -r t < /var/run/secrets/kubernetes.io/serviceaccount/token\necho \"read \${#t} characters\"\n" > /tmp/app-client; cp /tmp/app-client /tmp/app-other; chmod 755 /tmp/app-client /tmp/app-other; /tmp/app-client; /tmp/app-other'
 CMD
 echo '# a command that is not a shell, an ordinary file read and a directory listing, all in web'
+echo '# the window starts 3 s after the script-writing shell, so its own alerts fall outside it'
+sleep 3
 tn1=$(now)
 run <<'CMD'
 kubectl exec -n p18-12-app web -- id -u
@@ -1847,23 +1849,30 @@ echo '# a command line that mentions a miner and starts none'
 run <<'CMD'
 kubectl exec -n p18-12-app nbclient -- sh -c 'echo xmrig-docs stratum'
 CMD
-echo '# the control, last: a real read of the decoy file'
+echo '# the controls, last: a real read of the decoy file in web, then the same in nbclient'
 tc0=$(now)
 run <<'CMD'
 kubectl exec -n p18-12-app web -- cat /opt/canary/canary-credentials
 CMD
 t_ctl=$(wait_alert "P1812 Canary credentials read" web "$tc0")
-if [ -n "$t_ctl" ]; then echo "control: the canary rule fired $(delta "$tc0" "$t_ctl") s after the read"; else echo "control: the canary rule did NOT fire"; fi
+if [ -n "$t_ctl" ]; then echo "control: the canary rule fired $(delta "$tc0" "$t_ctl") s after the read in web"; else echo "control: the canary rule did NOT fire for web"; fi
+tc1=$(now)
+run <<'CMD'
+kubectl exec -n p18-12-app nbclient -- sh -c 'echo decoy > /tmp/canary-credentials; cat /tmp/canary-credentials'
+CMD
+t_ctl2=$(wait_alert "P1812 Canary credentials read" nbclient "$tc1")
+if [ -n "$t_ctl2" ]; then echo "control: the canary rule fired $(delta "$tc1" "$t_ctl2") s after the read in nbclient"; else echo "control: the canary rule did NOT fire for nbclient"; fi
+echo '# the pager is in a namespace no rule watches, so no control can run there; the controls above, which come after its negative, bound it by order'
 sleep 3; falco_pull
 neg_report TOKEN_ALLOWED "the token read by app-client, which is on the allowlist" "$(count_alerts 'P1812 Service account token read' web "$tn0" 'app-client' "$tc0")"
 n_other=$(count_alerts 'P1812 Service account token read' web "$tn0" 'app-other' "$tc0")
 echo "fired:  the token read by app-other, which is not on the allowlist ($n_other alerts, expected)"
 neg_report SHELL_WEB "the shell rule, for commands in web that are not a shell" "$(count_alerts 'P1812 Shell spawned in app container' web "$tn1" '' "$tc0")"
-neg_report SHELL_PAGER "the shell rule, for a shell in p18-12-response" "$(count_alerts 'P1812 Shell spawned in app container' pager "$tn1" '' "$tc0")"
+neg_report SHELL_PAGER "the shell rule, for a shell in p18-12-response" "$(count_alerts 'P1812 Shell spawned in app container' pager "$tn1" '' "$tc1")"
 neg_report CANARY "the canary rule, for an ordinary file read and a directory listing" "$(count_alerts 'P1812 Canary credentials read' web "$tn1" '' "$tc0")"
 neg_report POOL "the pool rule, for a connection to port 8080" "$(count_alerts 'P1812 Mining pool connection' web "$tn1" '' "$tc0")"
-neg_report MINER "the miner rule, for a command line that only mentions one" "$(count_alerts 'P1812 Cryptominer process started' nbclient "$tn1" '' "$tc0")"
-check "the control read was detected, so the silent results are not a late alert" test -n "$t_ctl"
+neg_report MINER "the miner rule, for a command line that only mentions one" "$(count_alerts 'P1812 Cryptominer process started' nbclient "$tn1" '' "$tc1")"
+check "the control reads were detected, so the silent results are not a late alert" test -n "$t_ctl" -a -n "$t_ctl2"
 check "the allowlisted reader app-client does not fire the token rule" test "${NEG[TOKEN_ALLOWED]}" = 0
 check "a reader off the allowlist, app-other, fires the token rule" test "${n_other:-0}" -ge 1
 check "a command that is not a shell does not fire the shell rule" test "${NEG[SHELL_WEB]}" = 0
@@ -2057,7 +2066,8 @@ printf '%-11s %-40s %-10s %-8s %s\n' priority rule "in Falco" "paged" route
 amap() { # amap PRIORITY RULE
   local nlog npage route
   nlog=$(jq -r --arg r "$2" 'select(.rule == $r) | .rule' "$WORK/falco-all.jsonl" | wc -l | tr -d ' ')
-  npage=$(grep -c "$2" "$WORK/pages.log" 2>/dev/null)
+  # the name must not continue with a comma: the control rule "P1812 Mining pool connection, blocking connect only" starts with the pool rule's name
+  npage=$(grep -cE -- "$2([^,]|\$)" "$WORK/pages.log" 2>/dev/null)
   if [ "${npage:-0}" -gt 0 ]; then route="page"; elif [ "$nlog" -gt 0 ]; then route="log"; else route="dropped"; fi
   printf '%-11s %-40s %-10s %-8s %s\n' "$1" "$2" "$nlog" "${npage:-0}" "$route"
   AMAP_ROUTE[$2]=$route
@@ -2081,7 +2091,7 @@ echo "alerts at the start, before any action: $NOISE_BEFORE; total now: $(wc -l 
 
 echo '## part 8: the game day'
 echo '## step 28a: the quarantine policy on its own, with no other policy on the Pod'
-echo '# The drill below runs after Falco Talon has cut the same Pod'"'"'s egress, so its check cannot tell the two policies apart. Here Talon'"'"'s policy is gone first.'
+echo '# The drill below runs after Falco Talon has cut the same Pod'"'"'s egress, so its check cannot tell the two policies apart. Here Talon'"'"'s policy is gone first, and the egress probe goes to a port that no Talon rule matches (the pager, 8080), so a pool port is never touched and Talon cannot cut the Pod again.'
 cat > "$WORK/quarantine.yaml" <<'YAML'
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -2094,7 +2104,8 @@ spec:
       quarantine: "true"
   policyTypes: ["Ingress", "Egress"]
 YAML
-q_probe() { kubectl exec -n p18-12-app web -- nc -w 2 pool.p18-12-response.svc.cluster.local 3333 </dev/null >/dev/null 2>&1; echo $?; }
+PAGERIP=$(kubectl get svc pager -n p18-12-response -o jsonpath='{.spec.clusterIP}')
+q_probe() { kubectl exec -n p18-12-app web -- nc -w 2 "$PAGERIP" 8080 </dev/null >/dev/null 2>&1; echo $?; }
 # A listener in web on PORT, then a connection to it from legit, in another namespace.
 q_in_probe() { # q_in_probe PORT: prints the exit status of the connecting side
   local lp rc
@@ -2109,8 +2120,9 @@ WEBIP=$(kubectl get pod web -n p18-12-app -o jsonpath='{.status.podIP}')
 run <<'CMD'
 kubectl delete networkpolicy --all -n p18-12-app; kubectl get networkpolicy -n p18-12-app
 CMD
+q_pols0=$(kubectl get networkpolicy -n p18-12-app --no-headers 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
 q_e0=$(q_probe); q_i0=$(q_in_probe 9101)
-echo "no policy: egress to the pool exit=$q_e0; a connection into web from another namespace exit=$q_i0"
+echo "no policy: egress to the pager exit=$q_e0; a connection into web from another namespace exit=$q_i0"
 run <<CMD
 kubectl apply -f "$WORK/quarantine.yaml"
 CMD
@@ -2124,6 +2136,7 @@ for i in $(seq 1 15); do q_e2=$(q_probe); [ "$q_e2" != 0 ] && break; sleep 1; do
 q_i2=$(q_in_probe 9102)
 echo "Pod labelled: egress exit=$q_e2; a connection into web from another namespace exit=$q_i2"
 echo '# the only policy in the namespace is the quarantine policy'
+q_pols=$(kubectl get networkpolicy -n p18-12-app --no-headers 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
 run <<'CMD'
 kubectl get networkpolicy -n p18-12-app --no-headers | awk '{print $1}'
 CMD
@@ -2134,10 +2147,12 @@ q_e3=1
 for i in $(seq 1 15); do q_e3=$(q_probe); [ "$q_e3" = 0 ] && break; sleep 1; done
 q_i3=$(q_in_probe 9103)
 echo "label removed: egress exit=$q_e3; a connection into web from another namespace exit=$q_i3"
-check "with no policy on it, web reaches the pool and accepts a connection" test "$q_e0" = 0 -a "$q_i0" = 0
+check "no policy is left in the namespace before the first probe" test -z "$q_pols0"
+check "with no policy on it, web reaches the pager and accepts a connection" test "$q_e0" = 0 -a "$q_i0" = 0
 check "the quarantine policy changes nothing until the Pod carries the label" test "$q_e1" = 0
 check "the label alone cuts web's egress, with no other policy on the Pod" test "$q_e2" != 0
 check "the label alone cuts web's ingress, with no other policy on the Pod" test "$q_i2" != 0
+check "Talon did not add a policy of its own: the quarantine policy is the only one" test "$q_pols" = "p18-12-quarantine "
 check "removing the label restores both directions" test "$q_e3" = 0 -a "$q_i3" = 0
 
 echo '## step 29: the drill, with the responder following the 05.08 runbook'
@@ -2200,11 +2215,12 @@ run <<CMD
 kubectl debug web -n p18-12-app -q -c forensics --image="$BUSYBOX" --target=app --profile=restricted --custom="$WORK/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
 CMD
 d_state=
+d_t0=$(now)
 for i in $(seq 1 30); do
   d_state=$(kubectl get pod web -n p18-12-app -o jsonpath='{.status.ephemeralContainerStatuses[?(@.name=="forensics")].state.terminated.reason}' 2>/dev/null)
   [ -n "$d_state" ] && break; sleep 2
 done
-echo "debug container state: ${d_state:-not terminated} (after $((i * 2)) s)"
+echo "debug container state: ${d_state:-not terminated} (after $(delta "$d_t0" "$(now)") s)"
 run <<CMD
 kubectl logs web -n p18-12-app -c forensics > "$EV/debug.txt" 2>&1; wc -c < "$EV/debug.txt" | awk '{print \$1, "bytes"}'
 CMD
