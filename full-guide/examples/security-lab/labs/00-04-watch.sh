@@ -56,7 +56,7 @@ kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NS
+  name: p00-04-watch
   labels:
     pod-security.kubernetes.io/enforce: restricted
 EOF

@@ -747,7 +747,7 @@ kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NS
+  name: p00-04-watch
   labels:
     pod-security.kubernetes.io/enforce: restricted
 EOF
@@ -769,7 +769,7 @@ configmap/cm-03 labeled
 The script sets `NS=p00-04-watch`. A namespace also holds the
 `kube-root-ca.crt` ConfigMap, so a list returns 13 items.
 
-The footprint comes last. The node container used 561.3 MiB when the run
+The footprint comes last. The node container used 573.5 MiB when the run
 ended, with no Pod of the lab's own. The script also prints the host's
 memory pressure, which exists only on Linux: on a Mac with Docker Desktop
 the file is missing and the script prints nothing for it. Its totals depend
@@ -783,7 +783,7 @@ cat /proc/pressure/memory 2>/dev/null || true
 
 <!-- gate: output -->
 ```text
-node container: 561.3MiB / 7.134GiB memory, 14.36% cpu
+node container: 573.5MiB / 7.134GiB memory, 13.46% cpu
 # ...
 ```
 
@@ -817,7 +817,7 @@ kubectl get --raw "/api/v1/namespaces/$NS/configmaps?limit=5" | jq -c '{rv: .met
 
 <!-- gate: output -->
 ```text
-{"rv":"575","items":5,"remaining":8,"has_continue":true}
+{"rv":"601","items":5,"remaining":8,"has_continue":true}
 ```
 
 The server returned 5 of the 13 items, the version the list was read at, an
@@ -842,7 +842,7 @@ curl -sS "$P/apis" | jq -r '.groups | length | "API groups served: \(.)"'
 
 <!-- gate: output -->
 ```text
-Starting to serve on 127.0.0.1:39709
+Starting to serve on 127.0.0.1:38853
 {"kind":"APIVersions","versions":["v1"]}
 API groups served: 21
 ```
@@ -898,20 +898,20 @@ counts
 ```text
 ConfigMap lists served by: watchcache=2
 -- resourceVersion unset
-{"rv":"578","items":13}
+{"rv":"605","items":13}
 ConfigMap lists served by: watchcache=3
 -- resourceVersion=0
-{"rv":"578","items":13}
+{"rv":"605","items":13}
 ConfigMap lists served by: watchcache=4
 -- limit=5, resourceVersion unset
-{"rv":"579","items":5}
+{"rv":"608","items":5}
 ConfigMap lists served by: watchcache=5
 ```
 
 Each count line prints the total so far. The first count, 2, covers the two
 lists made so far: the one kubectl made and the `--raw` page above. Each
 curl list adds one, and all of them went to the watch cache. None went to
-etcd. The last version is 582, not 578, because another write landed in
+etcd. The last version is 608, not 605, because another write landed in
 between.
 
 Next the lab patches one ConfigMap and asks for the old version again. The
@@ -931,17 +931,17 @@ export R0 R1
 <!-- gate: output -->
 ```text
 configmap/cm-04 patched
-before the patch the list was at 582, after it at 583
+before the patch the list was at 608, after it at 609
 -- NotOlderThan the old version
-{"rv":"583","items":13}
+{"rv":"609","items":13}
 -- Exact at the old version
-{"rv":"582","n04":"04"}
+{"rv":"608","n04":"04"}
 -- Exact without a resourceVersion
 {"code":422,"reason":"Invalid","message":"ListOptions.meta.k8s.io \"\" is invalid: resourceVersionMatch: Forbidden: resourceVersionMatch is forbidden unless resourceVersion is provided"}
 ```
 
-`NotOlderThan` at 582 returned the list at 583, which is the current state.
-`Exact` at 582 returned the old value of `cm-04`, even though the cluster
+`NotOlderThan` at 608 returned the list at 609, which is the current state.
+`Exact` at 608 returned the old value of `cm-04`, even though the cluster
 had moved on. The 422 is the server's answer to a match with no version.
 
 Since 1.35, orderable resource versions are a conformance requirement for
@@ -974,9 +974,9 @@ jq -c '{type, name: .object.metadata.name, rv: .object.metadata.resourceVersion}
 HTTP/1.1 200 OK
 Content-Type: application/json
 Transfer-Encoding: chunked
-{"type":"ADDED","name":"cm-13","rv":"585"}
-{"type":"MODIFIED","name":"cm-13","rv":"586"}
-{"type":"DELETED","name":"cm-13","rv":"587"}
+{"type":"ADDED","name":"cm-13","rv":"612"}
+{"type":"MODIFIED","name":"cm-13","rv":"613"}
+{"type":"DELETED","name":"cm-13","rv":"614"}
 ```
 
 The answer is `HTTP/1.1 200 OK` with `Transfer-Encoding: chunked`. Each
@@ -998,7 +998,7 @@ done
      13 ADDED
 -- watch&resourceVersion=0
      13 ADDED
--- watch&resourceVersion=583
+-- watch&resourceVersion=609
       1 ADDED       1 DELETED       1 MODIFIED
 ```
 
@@ -1035,18 +1035,18 @@ jq -c '{type, rv: .object.metadata.resourceVersion, name: .object.metadata.name,
 
 <!-- gate: output -->
 ```text
-the watch started at 602 and matches only watched=yes; eight other ConfigMaps changed; the list is now at 613
-{"type":"BOOKMARK","rv":"638","name":null,"keys":["apiVersion","kind","metadata"]}
+the watch started at 629 and matches only watched=yes; eight other ConfigMaps changed; the list is now at 639
+{"type":"BOOKMARK","rv":"665","name":null,"keys":["apiVersion","kind","metadata"]}
 ```
 
 The watch matched only the three labelled ConfigMaps, so none of the eight
-writes matched it. It still got one BOOKMARK event, at 638. That is the one
+writes matched it. It still got one BOOKMARK event, at 665. That is the one
 the timer predicts, 2 seconds before the 25 second deadline. Earlier runs of
-the same script sent two, so the count is not fixed. The list had reached 613
+the same script sent two, so the count is not fixed. The list had reached 639
 when it was read, and the version kept moving because the cluster wrote
 leases and events in the meantime. The bookmark is the client's new resume
-point. A later watch from 638 is more likely to stay
-inside the history window than one from 602.
+point. A later watch from 665 is more likely to stay
+inside the history window than one from 629.
 
 `sendInitialEvents=true` turns the start of a watch into a list. The server
 sends the current objects as ADDED events, then a BOOKMARK marked as the
@@ -1062,7 +1062,7 @@ jq -c 'select(.type == "BOOKMARK") | {type, rv: .object.metadata.resourceVersion
 ```text
      13 ADDED
       1 BOOKMARK
-{"type":"BOOKMARK","rv":"644","annotations":{"k8s.io/initial-events-end":"true"}}
+{"type":"BOOKMARK","rv":"671","annotations":{"k8s.io/initial-events-end":"true"}}
 ```
 
 The annotation `k8s.io/initial-events-end` marks the end of the initial
@@ -1119,11 +1119,11 @@ curl -sSG "$BASE" --data-urlencode limit=5 --data-urlencode "continue=$TOKEN" | 
 
 <!-- gate: output -->
 ```text
-{"rv":"651","items":5,"remaining":8,"has_continue":true}
-the token decodes to: {"v":"meta.k8s.io/v1","rv":651,"start":"/cm-05\u0000"}
+{"rv":"675","items":5,"remaining":8,"has_continue":true}
+the token decodes to: {"v":"meta.k8s.io/v1","rv":675,"start":"/cm-05\u0000"}
 configmap/cm-02 patched
 -- page 2, after a write
-{"rv":"651","items":5,"remaining":3,"has_continue":true}
+{"rv":"675","items":5,"remaining":3,"has_continue":true}
 ```
 
 On this release the token decodes to a version and a start key. Do not
@@ -1168,8 +1168,8 @@ export ETCD ETCD_FLAGS TOKEN REV
 
 <!-- gate: output -->
 ```text
-etcd is at revision 654
-compacted revision 654
+etcd is at revision 680
+compacted revision 680
 ```
 
 Then the same requests as before, now that etcd has been compacted.
@@ -1193,7 +1193,7 @@ HTTP 200
 {"kind":"ConfigMapList","items":5,"code":null,"reason":null}
 -- right after the compaction: Exact at the first list's version
 HTTP 200
-{"kind":"ConfigMapList","rv":"582","items":13}
+{"kind":"ConfigMapList","rv":"608","items":13}
 -- right after the compaction: a watch from that version, and from version 1
       1 ADDED       1 DELETED      12 MODIFIED
      14 ADDED       1 DELETED      15 MODIFIED
@@ -1294,16 +1294,16 @@ response to retrieve the remainder of the results. Continuing with the provided 
 results in an inconsistent list - objects that were created, modified, or deleted between
 the time the first chunk was returned and now may show up in the list.
 -- the token inside that 410 answer
-{"rv":"921","items":5,"remaining":3}
+{"rv":"948","items":5,"remaining":3}
 -- list at the version from before the compaction, Exact
 HTTP 410
 {"code":410,"reason":"Expired","message":"The resourceVersion for the provided list is too old."}
 -- watch from that version
 HTTP 200
-{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 582 (798)"}
+{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 608 (826)"}
 -- watch from version 1
 HTTP 200
-{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 1 (798)"}
+{"type":"ERROR","code":410,"reason":"Expired","message":"too old resource version: 1 (826)"}
 ```
 
 The continue token and the `Exact` list answer HTTP 410. The watch is
@@ -1311,10 +1311,10 @@ different: its status is 200, and the stream holds one ERROR event with
 code 410. A client has to read the stream, not only the status line.
 
 The continue token inside the first 410 is a new token. It continued the
-list at version 921, with 3 items left, and the message warns that the
+list at version 948, with 3 items left, and the message warns that the
 result may be inconsistent. The `Exact` list and the watch both point at
-version 582, which is no longer in the history. The message's second
-number, 798, is the lowest version a watch can still start from.
+version 608, which is no longer in the history. The message's second
+number, 826, is the lowest version a watch can still start from.
 
 The cache keeps one history per resource (`watch_cache_history.go`,
 v1.37.0). It starts at 100 events. While the buffer is full and its oldest
@@ -1365,13 +1365,13 @@ counts
 <!-- gate: output -->
 ```text
 -- relist, as an informer does after a 410
-list: resourceVersion 921
-{"type":"MODIFIED","name":"cm-01","rv":"923"}
+list: resourceVersion 948
+{"type":"MODIFIED","name":"cm-01","rv":"951"}
 ConfigMap lists served by: etcd=2 watchcache=23
 ```
 
 The counter now reads `etcd=2`. Two lists went to etcd, which had been
-compacted at revision 654. The counter does not say which two requests
+compacted at revision 680. The counter does not say which two requests
 they were.
 
 ### Cited, not run
@@ -1592,12 +1592,12 @@ Control-plane checklist:
 
    </details>
 
-7. **A controller logs `too old resource version: 582 (798)`. What happened, what must it do, and why does a periodic resync not help?**
+7. **A controller logs `too old resource version: 608 (826)`. What happened, what must it do, and why does a periodic resync not help?**
    <details><summary>Show answer</summary>
 
-   The controller's watch asked to start at version 582, but the API
+   The controller's watch asked to start at version 608, but the API
    server's watch cache could no longer replay events from there. The
-   lowest version a watch could still start from was 798, so the watch
+   lowest version a watch could still start from was 826, so the watch
    ended with `410 Gone`. The server sends that as an ERROR event on a 200
    stream, not as an HTTP status. The controller must relist: a streaming
    list, or a list and then a watch from the version that list returned. A
