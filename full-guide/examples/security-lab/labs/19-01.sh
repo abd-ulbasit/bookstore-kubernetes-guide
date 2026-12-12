@@ -61,6 +61,8 @@ REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
 [ -f "$PSA" ] || { echo "not in the repository: $REPO" >&2; exit 2; }
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
+case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
+case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 
 work=$(mktemp -d) && cd "$work" || exit 1
