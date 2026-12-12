@@ -187,13 +187,15 @@ PodDisruptionBudget for the drain step. Every manifest carries the
 
 > **Read this first: what runs here and what does not.** This lab runs against
 > a kind cluster you own. A kind node is a container running a pinned Kubernetes
-> node image, and the cluster's version is that image. kind has no
-> `kubeadm upgrade` command, so a version change is a new cluster built from a
-> newer image. Steps that would change a cluster's version are marked **not
-> run**, and they are not part of the captured evidence. The steps that run are
-> the ones an upgrade depends on: the version check, the deprecated-API audit, a
-> drain that a PodDisruptionBudget refuses, and CVE triage. The kubeadm upgrade,
-> the verified binary install and the kind version move are cited and labeled.
+> node image, and the cluster's version is that image. kind has no upgrade
+> command of its own, so this lab changes a version by building a new cluster
+> from a newer image. A kind node does carry kubeadm, and a node whose binaries
+> you swap can run `kubeadm upgrade`: [19.07][c1907] does that. Steps here that
+> would change a cluster's version in place are marked **not run**, and they
+> are not part of the captured evidence. The steps that run are the ones an
+> upgrade depends on: the version check, the deprecated-API audit, a drain that
+> a PodDisruptionBudget refuses, and CVE triage. The kubeadm upgrade, the
+> verified binary install and the kind version move are cited and labeled.
 
 The captured output in this chapter came from a three-node kind cluster named
 `lab` (context `kind-lab`, Kubernetes v1.37.0), not from a cluster
@@ -592,12 +594,14 @@ kubectl uncordon <NODE>
 kubectl get nodes -o wide            # the VERSION column converges node by node
 ```
 
-**Not run.** A kind node has no `kubeadm upgrade` path, and these steps need
-real control-plane nodes. The apiserver-first order in the comments is the
-behavior this chapter depends on. The order that `kubeadm upgrade apply` uses
-for the components, and how it renews certificates, are kubeadm's own behavior
-that this chapter narrates and did not capture. Check them in the kubeadm
-reference before you run the upgrade.
+**Not run.** This chapter does not run these steps. A kind node can run
+`kubeadm upgrade` once its binaries are swapped, and [19.07][c1907] shows it,
+but these steps are written for real control-plane nodes. The apiserver-first
+order in the comments is the behavior this chapter depends on. The order that
+`kubeadm upgrade apply` uses for the components, and how it renews
+certificates, are kubeadm's own behavior. This chapter narrates them and did
+not capture them, and 19.07 does capture both on a kind cluster. Check them in
+the kubeadm reference before you run the upgrade.
 
 ### 8. The kind version move (not run)
 
@@ -905,3 +909,5 @@ Checklist:
   <https://kubernetes.io/docs/tasks/administer-cluster/verify-signed-artifacts/>,
   and the kind v0.33.0 release notes with the node image digests
   <https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0>.
+
+[c1907]: ../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md
