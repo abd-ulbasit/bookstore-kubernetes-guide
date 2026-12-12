@@ -31,8 +31,14 @@
 # API CRDs, the Inference Extension CRDs, the llm-d router CRDs, Istio's CRDs
 # and the ClusterRoles and webhooks of the Istio and EPP charts. Everything it
 # downloads is pinned to a release and checked against a SHA-256 that the
-# upstream project publishes or that was read from its release metadata.
-# Images are pinned by digest. Generated values are never printed.
+# upstream project publishes or that was read from its release metadata. A
+# checksum or digest that does not match stops the script with status 1 before
+# anything downloaded is applied, installed or run. Images are pinned by
+# digest. Generated values are never printed. The script refuses to start if
+# the cluster already has Gateway API, Inference Extension, llm-d or Istio CRDs,
+# or one of its namespaces, because step 12m removes them. Apart from those
+# stops the exit status only says the script reached its end: read the
+# transcript to see how each step went.
 set +e
 
 K="${KUBECTL:-kubectl}"
@@ -57,6 +63,10 @@ esac
 run() {
   (
     cd "$DIR" || exit 1
+    # The commands are the ones a reader types, so they say kubectl and helm.
+    # These functions send them to the binaries this script was told to use.
+    kubectl() { command "$K" "$@"; }
+    helm() { command "$HELM" "$@"; }
     local line buf="" tag
     while IFS= read -r line <&3; do
       buf+="$line"$'\n'
@@ -69,7 +79,13 @@ run() {
       buf=""
     done 3<&0
   )
+  local rc=$?
   echo
+  # A block stops itself with exit 1 when a check fails. Stop the whole script.
+  if [ "$rc" -ne 0 ]; then
+    echo "stopping: a command in the last block exited with status $rc" >&2
+    exit 1
+  fi
 }
 # Print a label for a helper, then run the helper.
 note() { printf '$ %s\n' "$1"; shift; "$@" 2>&1; echo; }
@@ -107,6 +123,13 @@ kubectl get nodes -o custom-columns=NAME:.metadata.name,RUNTIME:.status.nodeInfo
 kubectl get namespace p12-06-istio p12-06-igw p12-06-pool p12-06-broken p12-06-k8sgpt
 kubectl get crd -o name | grep -c -E 'gateway.networking.k8s.io|inference.networking|llm-d.ai|istio.io'
 CMD
+# Step 12m deletes these CRDs and namespaces, so none may exist yet.
+n=$("$K" get crd -o name | grep -c -E 'gateway.networking.k8s.io|inference.networking|llm-d.ai|istio.io')
+m=$("$K" get namespace -o name | grep -c -E '^namespace/p12-06-(istio|igw|pool|broken|k8sgpt)$')
+if [ "$n" != 0 ] || [ "$m" != 0 ]; then
+  echo "refusing to run: the cluster already has $n of the CRDs and $m of the namespaces this lab creates and removes" >&2
+  exit 2
+fi
 
 echo "## step 12b: the CRDs, each downloaded at a pinned release and checked against its SHA-256"
 # The three CRD bundles are release assets whose digests GitHub publishes with
@@ -117,7 +140,7 @@ curl -fsSL --retry 5 --retry-all-errors -o gie-v1.6.2-v1-manifests.yaml https://
 curl -fsSL --retry 5 --retry-all-errors -o llm-d-router-v1.1.0-manifests.yaml https://github.com/llm-d/llm-d-router/releases/download/v1.1.0/manifests.yaml
 curl -fsSL --retry 5 --retry-all-errors -o base-1.32.1.tgz https://blob.istio.io/istio-release/charts/base-1.32.1.tgz
 curl -fsSL --retry 5 --retry-all-errors -o istiod-1.32.1.tgz https://blob.istio.io/istio-release/charts/istiod-1.32.1.tgz
-sha256sum -c - <<'SUMS'
+sha256sum -c - <<'SUMS' || { echo 'checksum mismatch, nothing was applied' >&2; exit 1; }
 4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1  gateway-api-v1.7.0-standard-install.yaml
 f410dfca474608c02903087b47f1ac081706dfb6dfe7f83d00a7cc7e00c4ad0d  gie-v1.6.2-v1-manifests.yaml
 e0959091420547a6cce7b883eff3480346ae58599c8f04eda48c1273c97e766e  llm-d-router-v1.1.0-manifests.yaml
@@ -380,7 +403,8 @@ router:
 EOF
 run <<'CMD'
 helm pull oci://ghcr.io/llm-d/charts/llm-d-router-gateway --version v1.1.0 2>&1 | tee helm-pull.txt
-grep -q 'Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6' helm-pull.txt && echo "chart digest matches the pin"
+grep -q 'Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6' helm-pull.txt || { echo 'chart digest mismatch, nothing was installed' >&2; exit 1; }
+echo "chart digest matches the pin"
 CMD
 run <<'CMD'
 helm install vllm-sim llm-d-router-gateway-v1.1.0.tgz -n p12-06-pool -f epp-values.yaml --wait --timeout 5m -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
@@ -497,11 +521,11 @@ run <<'CMD'
 for i in $(seq 1 12); do curl -s -o /dev/null -w '%{http_code} ' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"bookstore-sim","max_tokens":8,"messages":[{"role":"user","content":"Recommend a book about Kubernetes."}]}'; done; echo
 CMD
 note 'sim-counts   # the same counters after the 12 requests' sim_counts
+# The picker logs the address of the replica it chose. The addresses are cluster
+# addresses and the transcript is public, so each is replaced by its Pod's name.
 run <<'CMD'
-kubectl get pods -n p12-06-pool -l app=vllm-sim -o custom-columns=NAME:.metadata.name,IP:.status.podIP
-CMD
-run <<'CMD'
-kubectl logs deployment/vllm-sim-epp -n p12-06-pool | jq -r 'select(.body == "Request handled") | "\(.targetModel) -> \(.endpoint)"' | sort | uniq -c
+POD_BY_ENDPOINT=$(kubectl get pods -n p12-06-pool -l app=vllm-sim -o json | jq -c '[.items[] | {key: "\(.status.podIP):8000", value: .metadata.name}] | from_entries')
+kubectl logs deployment/vllm-sim-epp -n p12-06-pool | jq -r --argjson pods "$POD_BY_ENDPOINT" 'select(.body == "Request handled") | "\(.targetModel) -> \($pods[.endpoint])"' | sort | uniq -c
 CMD
 
 echo "## step 12h: a replica with a queue is avoided"
@@ -818,7 +842,7 @@ run <<'CMD'
 curl -fsSL --retry 5 --retry-all-errors -o k8sgpt.tar.gz https://github.com/k8sgpt-ai/k8sgpt/releases/download/v0.4.41/k8sgpt_Linux_x86_64.tar.gz
 curl -fsSL --retry 5 --retry-all-errors -o k8sgpt-checksums.txt https://github.com/k8sgpt-ai/k8sgpt/releases/download/v0.4.41/checksums.txt
 grep ' k8sgpt_Linux_x86_64.tar.gz$' k8sgpt-checksums.txt
-echo "e56b5cbe826dbf1e314075453105426acca2ad4410e64073d665c697c97208ed  k8sgpt.tar.gz" | sha256sum -c -
+echo "e56b5cbe826dbf1e314075453105426acca2ad4410e64073d665c697c97208ed  k8sgpt.tar.gz" | sha256sum -c - || { echo 'checksum mismatch, the binary was not extracted' >&2; exit 1; }
 tar -xzf k8sgpt.tar.gz k8sgpt
 ./k8sgpt version
 CMD
@@ -865,7 +889,7 @@ kubectl delete clusterrole p12-06-k8sgpt-readonly
 kubectl delete namespace p12-06-igw p12-06-pool p12-06-broken p12-06-k8sgpt p12-06-istio --wait=true --timeout=240s
 CMD
 run <<'CMD'
-kubectl get crd -o name | grep istio.io | xargs kubectl delete | wc -l
+kubectl delete $(kubectl get crd -o name | grep istio.io) | wc -l
 kubectl delete -f llm-d-router-v1.1.0-manifests.yaml -f gie-v1.6.2-v1-manifests.yaml -f gateway-api-v1.7.0-standard-install.yaml --ignore-not-found | wc -l
 kubectl get namespace | grep -c p12-06
 kubectl get crd -o name | grep -c -E 'gateway.networking.k8s.io|inference.networking|llm-d.ai|istio.io'
