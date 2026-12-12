@@ -23,9 +23,10 @@
 # in namespace p06-05-edge, and namespace p06-05-app with the app, a watcher,
 # load generators and a default-deny ingress NetworkPolicy plus explicit allows.
 # Both namespaces are labelled restricted, and every workload carries the
-# section 1 baseline. The watcher is the one workload with a ServiceAccount
-# token: it reads Pods and EndpointSlices of p06-05-app. The cluster is deleted
-# at the end. Nothing here reaches a cloud account.
+# section 1 baseline. The watcher and Traefik are the two workloads that mount
+# a ServiceAccount token: the watcher reads Pods and EndpointSlices of
+# p06-05-app, Traefik watches the objects it routes (the chart's RBAC). The
+# cluster is deleted at the end. Nothing here reaches a cloud account.
 #
 # The cluster. etcd runs with unsafe-no-fsync: the lab cluster is disposable and
 # the lab host's disk is slow, so the fsync is skipped. Never set it on a
