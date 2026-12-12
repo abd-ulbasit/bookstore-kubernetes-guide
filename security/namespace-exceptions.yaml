@@ -515,7 +515,9 @@ exceptions:
       directories mounted as hostPath. Restricted and baseline both forbid
       those. The namespace holds only the plugin and its three sidecars and keeps
       audit and warn at restricted. The lab runs on its own kind cluster and
-      deletes the cluster at the end.
+      deletes the cluster at the end. The lab's manifest is adapted from the
+      upstream tree: sidecars non-privileged, livenessprobe and resizer
+      removed, --enable-attach added.
     upstream: https://github.com/kubernetes-csi/csi-driver-host-path/tree/v1.19.0/deploy/kubernetes-1.35/hostpath
     chapter: 19-running-kubernetes-yourself/04-node-maintenance-and-failure.md
     expires: 2027-06-30
