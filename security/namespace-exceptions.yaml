@@ -565,3 +565,18 @@ exceptions:
     upstream: https://github.com/kubernetes-sigs/dra-example-driver/blob/v0.5.0/deployments/helm/dra-example-driver/values.yaml
     chapter: 12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md
     expires: 2027-06-30
+
+  - namespace: p19-03-debug
+    level: privileged
+    reason: >-
+      The 19.03 lab runs kubectl debug node with the sysadmin profile, which makes
+      a Pod in the host PID, network and IPC namespaces with a privileged
+      container and the node's root filesystem mounted from a hostPath volume.
+      Baseline forbids each of these, and restricted forbids them too, so only
+      privileged admits the Pod. The lab shows the same command refused in a
+      restricted namespace first. The namespace holds only that one debug Pod and
+      keeps audit and warn at restricted. The lab runs on its own kind cluster and
+      deletes it at the end.
+    upstream: https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+    chapter: 19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md
+    expires: 2027-06-30
