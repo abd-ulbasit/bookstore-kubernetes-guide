@@ -1119,7 +1119,12 @@ drain under load and gives the recipe.
 **The HPA reads CPU through metrics-server, and one metric it cannot read.**
 The `TARGETS` column has two entries. The CPU metric is read. The second is
 the Pods metric `http_requests_per_second`, which only an adapter serving
-`custom.metrics.k8s.io` can answer, and the composed cluster has none:
+`custom.metrics.k8s.io` can answer. The composed cluster installs no adapter,
+so this metric is unserved here.
+[06.04 step 5](../06-production-readiness/04-autoscaling.md#5-serve-a-prometheus-query-to-the-hpa)
+installs prometheus-adapter and records the same HPA going from
+`ScalingActive` False to True. This run was not repeated with an adapter, so
+the output below shows the unserved case:
 
 ```sh
 kubectl get hpa catalog -n bookstore
@@ -1154,7 +1159,10 @@ Events:
 This is a finding of the composed run.
 [06.04](../06-production-readiness/04-autoscaling.md) explains why the applied
 raw `82-hpa-catalog.yaml` has no requests-per-second metric: the HPA skips a
-scale-down while a metric cannot be fetched, so a dead metric blocks scale-in.
+scale-down while a metric cannot be fetched, so a dead metric blocks scale-in
+(the
+[step that installs the adapter](../06-production-readiness/04-autoscaling.md#5-serve-a-prometheus-query-to-the-hpa)
+shows the fix).
 The Kustomize base and the Helm template still list that Pods metric, and the
 prod overlay inherits it. Until those copies match the raw file, the prod HPA
 can scale out on CPU and will not scale in.
