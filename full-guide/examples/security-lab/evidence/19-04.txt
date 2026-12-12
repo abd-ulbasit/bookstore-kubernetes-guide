@@ -1,0 +1,454 @@
+# Runner recording for 19-running-kubernetes-yourself/04-node-maintenance-failure-and-replacement.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48920701580 (attempt 1)
+# Commit: 4c28c92ee85548c5f7cb8284517dccd7bc0e03f3
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/19-04.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+## step 2: a kind cluster of its own: one control plane and two workers
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p19-04-nodes" ...
+Set kubectl context to "kind-p19-04-nodes"
+
+kubectl context: kind-p19-04-nodes
+
+the cluster was ready after 53 seconds
+
+$ kubectl get nodes
+NAME                         STATUS   ROLES           AGE   VERSION
+p19-04-nodes-control-plane   Ready    control-plane   27s   v1.37.0
+p19-04-nodes-worker          Ready    <none>          13s   v1.37.0
+p19-04-nodes-worker2         Ready    <none>          13s   v1.37.0
+
+## part 1: the eviction API, called directly
+## step 3: three Pods of one Deployment on p19-04-nodes-worker2 and a PodDisruptionBudget that allows one disruption
+namespace/p19-04-evict created
+networkpolicy.networking.k8s.io/default-deny created
+$ kubectl apply -f web.yaml
+serviceaccount/web created
+deployment.apps/web created
+poddisruptionbudget.policy/web created
+
+$ kubectl -n p19-04-evict rollout status deploy/web --timeout=180s
+Waiting for deployment "web" rollout to finish: 0 of 3 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 2 of 3 updated replicas are available...
+deployment "web" successfully rolled out
+
+$ kubectl -n p19-04-evict get pdb web
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+web    2               N/A               1                     11s
+
+## step 4: two evictions in a row, straight at the API; the budget has one disruption to give
+$ evict p19-04-evict "$P1"
+HTTP 201
+{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "metadata": {},
+  "status": "Success",
+  "code": 201
+}
+
+$ evict p19-04-evict "$P2"
+HTTP 429
+{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "metadata": {},
+  "status": "Failure",
+  "message": "Cannot evict pod as it would violate the pod's disruption budget.",
+  "reason": "TooManyRequests",
+  "details": {
+    "causes": [
+      {
+        "reason": "DisruptionBudget",
+        "message": "The disruption budget web needs 2 healthy pods and has 2 currently"
+      }
+    ]
+  },
+  "code": 429
+}
+
+$ kubectl -n p19-04-evict get pdb web
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+web    2               N/A               0                     14s
+
+## step 5 (deliberate): drain p19-04-nodes-worker2 with eviction while the budget has nothing to give
+$ kubectl drain p19-04-nodes-worker2 --ignore-daemonsets --delete-emptydir-data --timeout=20s 2>&1 | grep -v '^evicting pod' | tail -3
+error when waiting for pod "web-64c9484fbc-9mgg2" in namespace "p19-04-evict" to terminate: context deadline exceeded
+error when evicting pods/"web-64c9484fbc-wsbnf" -n "p19-04-evict": global timeout reached: 20s
+error when evicting pods/"web-64c9484fbc-q9d5z" -n "p19-04-evict": global timeout reached: 20s
+
+## step 6 (deliberate): the last resort, --disable-eviction: Pods are deleted, the budget is not asked
+$ kubectl -n p19-04-evict get pdb web -o custom-columns=NAME:.metadata.name,MIN-AVAILABLE:.spec.minAvailable,HEALTHY:.status.currentHealthy,ALLOWED:.status.disruptionsAllowed
+NAME   MIN-AVAILABLE   HEALTHY   ALLOWED
+web    2               2         0
+
+$ kubectl drain p19-04-nodes-worker2 --ignore-daemonsets --delete-emptydir-data --disable-eviction --timeout=60s 2>&1 | tail -2
+pod/web-64c9484fbc-wsbnf deleted
+node/p19-04-nodes-worker2 drained
+
+$ sleep 3; kubectl -n p19-04-evict get pdb web -o custom-columns=NAME:.metadata.name,MIN-AVAILABLE:.spec.minAvailable,HEALTHY:.status.currentHealthy,ALLOWED:.status.disruptionsAllowed
+NAME   MIN-AVAILABLE   HEALTHY   ALLOWED
+web    2               0         0
+
+$ kubectl -n p19-04-evict get pods -l app=web -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName
+NAME                   PHASE     NODE
+web-64c9484fbc-5ftcq   Pending   <none>
+web-64c9484fbc-772p6   Pending   <none>
+web-64c9484fbc-z4m5k   Pending   <none>
+
+## part 2: a lost node with a CSI volume
+## step 7: install the csi-driver-host-path plugin on p19-04-nodes-worker (cordon p19-04-nodes-worker2 for the install, then uncordon)
+$ kubectl apply -f csi.yaml
+namespace/p19-04-csi created
+serviceaccount/csi-hostpathplugin created
+clusterrole.rbac.authorization.k8s.io/p19-04-csi-hostpathplugin created
+clusterrolebinding.rbac.authorization.k8s.io/p19-04-csi-hostpathplugin created
+role.rbac.authorization.k8s.io/csi-hostpathplugin created
+rolebinding.rbac.authorization.k8s.io/csi-hostpathplugin created
+csidriver.storage.k8s.io/hostpath.csi.k8s.io created
+storageclass.storage.k8s.io/p19-04-hostpath created
+Warning: would violate PodSecurity "restricted:latest": privileged (container "hostpath" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "hostpath" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "hostpath" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volumes "socket-dir", "mountpoint-dir", "registration-dir", "plugins-dir", "csi-data-dir" use restricted volume type "hostPath"), runAsNonRoot != true (pod or containers "hostpath", "node-driver-registrar", "csi-attacher", "csi-provisioner" must set securityContext.runAsNonRoot=true), runAsUser=0 (containers "node-driver-registrar", "csi-attacher", "csi-provisioner" must not set runAsUser=0)
+statefulset.apps/csi-hostpathplugin created
+
+$ kubectl -n p19-04-csi rollout status sts/csi-hostpathplugin --timeout=240s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+
+$ kubectl -n p19-04-csi get pod csi-hostpathplugin-0 -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,NODE:.spec.nodeName
+NAME                   READY                 NODE
+csi-hostpathplugin-0   true,true,true,true   p19-04-nodes-worker
+
+$ kubectl get csidriver hostpath.csi.k8s.io -o jsonpath='attachRequired={.spec.attachRequired}{"\n"}'
+attachRequired=true
+
+$ kubectl get csinode -o custom-columns=NODE:.metadata.name,DRIVERS:.spec.drivers[*].name
+NODE                         DRIVERS
+p19-04-nodes-control-plane   <none>
+p19-04-nodes-worker          hostpath.csi.k8s.io
+p19-04-nodes-worker2         <none>
+
+## step 8: a StatefulSet Pod with a 64Mi volume of that driver, and the VolumeAttachment that holds it
+$ kubectl apply -f db.yaml
+serviceaccount/p19-04-db created
+statefulset.apps/db created
+
+$ kubectl -n p19-04-db rollout status sts/db --timeout=180s
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+
+$ kubectl -n p19-04-db get pod db-0 -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+NAME   STATUS    NODE
+db-0   Running   p19-04-nodes-worker
+
+$ kubectl get pv -o custom-columns=NAME:.metadata.name,CLASS:.spec.storageClassName,NODE-AFFINITY:.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]
+NAME                                       CLASS             NODE-AFFINITY
+pvc-c4569602-57ed-4326-b051-c173a8b627ce   p19-04-hostpath   p19-04-nodes-worker
+
+$ kubectl get volumeattachment -o custom-columns=ATTACHER:.spec.attacher,NODE:.spec.nodeName,ATTACHED:.status.attached,FINALIZERS:.metadata.finalizers
+ATTACHER              NODE                  ATTACHED   FINALIZERS
+hostpath.csi.k8s.io   p19-04-nodes-worker   true       [external-attacher/hostpath-csi-k8s-io]
+
+$ kubectl -n p19-04-db exec db-0 -- cat /data/boot.log
+started db-0
+
+## step 9: the footprint with the plugin and the database running
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster=p19-04-nodes)
+NAME                         MEM USAGE / LIMIT     CPU %
+p19-04-nodes-worker2         145.6MiB / 15.61GiB   1.12%
+p19-04-nodes-control-plane   543.6MiB / 15.61GiB   8.48%
+p19-04-nodes-worker          193.4MiB / 15.61GiB   2.33%
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=197
+full avg10=0.00 avg60=0.00 avg300=0.00 total=189
+
+## step 10: mark p19-04-nodes-worker the way an administrator does (a label and a taint), then lose it
+$ kubectl label node p19-04-nodes-worker p19-04/pool=blue
+node/p19-04-nodes-worker labeled
+
+$ kubectl taint node p19-04-nodes-worker p19-04/maintenance=soon:PreferNoSchedule
+node/p19-04-nodes-worker tainted
+
+## step 11 (deliberate): docker stop on the worker that holds db-0 and the CSI plugin
+$ docker stop "$W1"
+p19-04-nodes-worker
+
+[  0s] Ready
+db-0 1/1 Running
+[ 41s] NotReady
+db-0 1/1 Running
+[ 60s] NotReady
+db-0 1/1 Terminating
+the Pod reached Terminating 70 seconds after the stop
+
+## step 12: twenty seconds on: the Pod is Terminating, the StatefulSet makes no replacement, the attachment is still there
+$ kubectl get node "$W1"
+kubectl -n p19-04-db get pod db-0
+kubectl -n p19-04-db get pod db-0 -o jsonpath='deletionTimestamp={.metadata.deletionTimestamp} node={.spec.nodeName}{"\n"}'
+kubectl -n p19-04-db get sts db
+kubectl get volumeattachment -o custom-columns=NODE:.spec.nodeName,ATTACHED:.status.attached,DELETION:.metadata.deletionTimestamp,FINALIZERS:.metadata.finalizers
+docker exec "$CP" grep -E -e '- --(controllers|node-monitor|attach-detach|disable-force-detach)' /etc/kubernetes/manifests/kube-controller-manager.yaml || echo "no attach/detach flag is set, so the defaults apply (6 minutes before a force detach)"
+NAME                  STATUS     ROLES    AGE     VERSION
+p19-04-nodes-worker   NotReady   <none>   3m16s   v1.37.0
+NAME   READY   STATUS        RESTARTS   AGE
+db-0   1/1     Terminating   0          99s
+deletionTimestamp=2026-12-12T02:45:26Z node=p19-04-nodes-worker
+NAME   READY   AGE
+db     0/1     99s
+NODE                  ATTACHED   DELETION   FINALIZERS
+p19-04-nodes-worker   true       <none>     [external-attacher/hostpath-csi-k8s-io]
+    - --controllers=*,bootstrapsigner,tokencleaner
+
+## step 13: the out-of-service taint, after checking the node is down (it is: docker stop)
+$ docker inspect -f '{{.State.Status}}' "$W1"
+exited
+
+$ kubectl taint node "$W1" node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
+node/p19-04-nodes-worker tainted
+
+[  0s] db-0 1/1 Terminating
+p19-04-nodes-worker   <none>   [external-attacher/hostpath-csi-k8s-io]
+csi-hostpathplugin-0 4/4 Terminating
+[ 19s] db-0 0/1 Pending
+p19-04-nodes-worker   2026-12-12T02:46:01Z   [external-attacher/hostpath-csi-k8s-io]
+csi-hostpathplugin-0 0/4 ContainerCreating
+[ 23s] db-0 0/1 Pending
+p19-04-nodes-worker   2026-12-12T02:46:01Z   [external-attacher/hostpath-csi-k8s-io]
+csi-hostpathplugin-0 4/4 Running
+the attachment was still there 61 seconds after the taint
+
+## step 13b: the attachment is still there; the new attacher asks this driver to detach from a node it does not know
+$ kubectl -n p19-04-csi logs csi-hostpathplugin-0 -c csi-attacher --tail=-1 | grep -m1 -E 'does not match to expected Node ID' | cut -c1-300
+I1212 02:46:04.810711       1 csi_handler.go:246] "Error processing" VolumeAttachment="csi-2251f4b64d6f7e841508d70e5cd3dffe858ab5712d37995b859f511513198823" err="failed to detach: rpc error: code = NotFound desc = Node ID p19-04-nodes-worker does not match to expected Node ID p19-04-nodes-worker2"
+
+## step 13c (deliberate): remove the finalizer by hand, which is safe here only because the volume and its node are gone
+$ kubectl get volumeattachment -o name | xargs -r -I{} kubectl patch {} --type=merge -p '{"metadata":{"finalizers":null}}'
+volumeattachment.storage.k8s.io/csi-2251f4b64d6f7e841508d70e5cd3dffe858ab5712d37995b859f511513198823 patched
+
+$ kubectl get volumeattachment
+No resources found
+
+## step 14: where the replacement Pod stands, and why
+$ kubectl -n p19-04-db get pod db-0 -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+kubectl -n p19-04-db get events --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message | tail -1
+kubectl -n p19-04-csi get pod csi-hostpathplugin-0 -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+NAME   STATUS    NODE
+db-0   Pending   <none>
+0/3 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity, 2 node(s) had untolerated taint(s). preemption: 0/3 nodes are available: 3 Preemption is not helpful for scheduling.
+NAME                   STATUS    NODE
+csi-hostpathplugin-0   Running   p19-04-nodes-worker2
+
+## part 3: replace the worker
+## step 15: what p19-04-nodes-worker is, before it goes: its UID, its Lease and the CertificateSigningRequests
+$ kubectl get node "$W1" -o jsonpath='uid={.metadata.uid}{"\n"}label p19-04/pool={.metadata.labels.p19-04/pool}{"\n"}taints: {.spec.taints[*].key}{"\n"}'
+kubectl -n kube-node-lease get lease "$W1" -o jsonpath='owner={.metadata.ownerReferences[0].kind}/{.metadata.ownerReferences[0].name}{"\n"}'
+csrs
+uid=cba9b572-9aab-4ebe-a875-4b9eb5e370a4
+label p19-04/pool=blue
+taints: node.kubernetes.io/out-of-service p19-04/maintenance node.kubernetes.io/unreachable node.kubernetes.io/unreachable
+owner=Node/p19-04-nodes-worker
+      2 system:bootstrap:<id>                  Approved
+      1 system:node:p19-04-nodes-control-plane   Approved
+
+## step 16: delete the Node object and the container
+$ kubectl delete node "$W1"
+node "p19-04-nodes-worker" deleted
+
+$ docker rm -f "$W1"
+p19-04-nodes-worker
+
+$ kubectl get nodes
+kubectl -n kube-node-lease get lease
+csrs
+NAME                         STATUS   ROLES           AGE     VERSION
+p19-04-nodes-control-plane   Ready    control-plane   4m42s   v1.37.0
+p19-04-nodes-worker2         Ready    <none>          4m28s   v1.37.0
+NAME                         HOLDER                       AGE
+p19-04-nodes-control-plane   p19-04-nodes-control-plane   4m40s
+p19-04-nodes-worker2         p19-04-nodes-worker2         4m18s
+      2 system:bootstrap:<id>                  Approved
+      1 system:node:p19-04-nodes-control-plane   Approved
+
+## step 17: a new worker, p19-04-nodes-worker3, joined the way kind joins one: a node container, then kubeadm join
+$ docker run -d --privileged --name p19-04-nodes-worker3 --hostname p19-04-nodes-worker3 --network kind --label io.x-k8s.kind.cluster=p19-04-nodes ... kindest/node:v1.37.0@sha256:a1ed56cf...
+$ docker exec p19-04-nodes-worker3 kubeadm join <control-plane>:6443 --token <redacted> --discovery-token-ca-cert-hash <hash> --ignore-preflight-errors=all
+This node has joined the cluster:
+
+## step 18: the new Node has a new UID, a new Lease and a new request, and none of the old label or taint
+$ kubectl get nodes
+kubectl get node "$W3" -o jsonpath='label p19-04/pool={.metadata.labels.p19-04/pool}{"\n"}taints: {.spec.taints[*].key}{"\n"}'
+kubectl -n kube-node-lease get lease
+csrs
+NAME                         STATUS   ROLES           AGE     VERSION
+p19-04-nodes-control-plane   Ready    control-plane   5m3s    v1.37.0
+p19-04-nodes-worker2         Ready    <none>          4m49s   v1.37.0
+p19-04-nodes-worker3         Ready    <none>          16s     v1.37.0
+label p19-04/pool=
+taints: 
+NAME                         HOLDER                       AGE
+p19-04-nodes-control-plane   p19-04-nodes-control-plane   5m1s
+p19-04-nodes-worker2         p19-04-nodes-worker2         4m39s
+p19-04-nodes-worker3         p19-04-nodes-worker3         6s
+      3 system:bootstrap:<id>                  Approved
+      1 system:node:p19-04-nodes-control-plane   Approved
+
+check: the new Node has a different UID: ok
+## step 19 (deliberate): a Deployment that selects the old pool label stays Pending on the new node
+$ kubectl -n p19-04-replace get pod -l app=probe -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+kubectl -n p19-04-replace get events --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message | tail -1
+NAME                     STATUS    NODE
+probe-54ccd77b97-rl2bk   Pending   <none>
+0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 node(s) didn't match Pod's node affinity/selector. preemption: 0/3 nodes are available: 3 Preemption is not helpful for scheduling.
+
+## step 20: the administrator's step, again: label the new node, and the Pod lands on it
+$ kubectl label node p19-04-nodes-worker3 p19-04/pool=blue
+node/p19-04-nodes-worker3 labeled
+
+$ kubectl -n p19-04-replace get pod -l app=probe -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+NAME                     STATUS    NODE
+probe-54ccd77b97-rl2bk   Running   p19-04-nodes-worker3
+
+## part 4: reboot coordination with kured and a harmless reboot command
+## step 21: clear the earlier Pods, spread two Pods over p19-04-nodes-worker2 and p19-04-nodes-worker3, and install kured on both
+$ kubectl apply -f kured.yaml
+namespace/p19-04-kured created
+serviceaccount/kured created
+clusterrole.rbac.authorization.k8s.io/p19-04-kured created
+clusterrolebinding.rbac.authorization.k8s.io/p19-04-kured created
+role.rbac.authorization.k8s.io/kured created
+rolebinding.rbac.authorization.k8s.io/kured created
+Warning: would violate PodSecurity "restricted:latest": host namespaces (hostPID=true), privileged (container "kured" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "kured" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "kured" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volume "sentinel" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "kured" must set securityContext.runAsNonRoot=true)
+daemonset.apps/kured created
+
+$ kubectl -n p19-04-kured rollout status ds/kured --timeout=180s
+Waiting for daemon set "kured" rollout to finish: 0 of 2 updated pods are available...
+Waiting for daemon set "kured" rollout to finish: 1 of 2 updated pods are available...
+daemon set "kured" successfully rolled out
+
+$ kubectl -n p19-04-replace rollout status deploy/spread --timeout=120s
+Waiting for deployment "spread" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "spread" rollout to finish: 1 of 2 updated replicas are available...
+deployment "spread" successfully rolled out
+
+$ kubectl -n p19-04-replace get pods -l app=spread -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+NAME                      STATUS    NODE
+spread-6fb8b57845-64kq4   Running   p19-04-nodes-worker3
+spread-6fb8b57845-dk6t6   Running   p19-04-nodes-worker2
+
+## step 22: raise the sentinel on both nodes at once; one kured takes the lock, the other waits
+$ docker exec "$W2" touch /var/run/reboot-required
+
+$ docker exec "$W3" touch /var/run/reboot-required
+
+first lock holder: p19-04-nodes-worker3
+$ kubectl -n p19-04-kured get ds kured -o jsonpath='{.metadata.annotations.weave\.works/kured-node-lock}{"\n"}'
+kubectl get nodes
+kubectl get node "$H1" -o jsonpath='{.metadata.annotations}{"\n"}'
+docker exec "$H1" sh -c 'cat /var/run/p19-04-fake-reboot; ls /var/run/reboot-required'
+kubectl -n p19-04-replace get pods -l app=spread -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+{"nodeID":"p19-04-nodes-worker3","metadata":{"unschedulable":false},"created":"2026-12-12T02:49:03.255474368Z","TTL":0}
+NAME                         STATUS                     ROLES           AGE     VERSION
+p19-04-nodes-control-plane   Ready                      control-plane   7m22s   v1.37.0
+p19-04-nodes-worker2         Ready                      <none>          7m8s    v1.37.0
+p19-04-nodes-worker3         Ready,SchedulingDisabled   <none>          2m35s   v1.37.0
+{"node.alpha.kubernetes.io/ttl":"0","volumes.kubernetes.io/controller-managed-attach-detach":"true","weave.works/kured-most-recent-reboot-needed":"2026-12-12T02:49:03Z","weave.works/kured-reboot-in-progress":"2026-12-12T02:49:03Z"}
+Sat Dec 12 02:49:34 UTC 2026
+ls: cannot access '/var/run/reboot-required': No such file or directory
+NAME                      STATUS    NODE
+spread-6fb8b57845-dk6t6   Running   p19-04-nodes-worker2
+spread-6fb8b57845-dxhkd   Running   p19-04-nodes-worker2
+
+## step 23: what each kured says
+$ kubectl -n p19-04-kured logs -l name=kured --prefix --tail=-1 | grep -E 'Reboot required|Lock already held|Triggering reboot|Invoking command|Waiting for reboot|Draining' | sed 's/time="[^"]*" //' | sort -u | cut -c1-230
+[pod/kured-46vmf/kured] level=info msg="Draining node p19-04-nodes-worker3"
+[pod/kured-46vmf/kured] level=info msg="Invoking command: [/usr/bin/nsenter -m/proc/1/ns/mnt -- /bin/sh -c rm -f /var/run/reboot-required; date -u > /var/run/p19-04-fake-reboot]"
+[pod/kured-46vmf/kured] level=info msg="Reboot required"
+[pod/kured-46vmf/kured] level=info msg="Triggering reboot for node p19-04-nodes-worker3"
+[pod/kured-46vmf/kured] level=info msg="Waiting for reboot"
+[pod/kured-xqq9d/kured] level=info msg="Reboot required"
+[pod/kured-xqq9d/kured] level=warning msg="Lock already held: p19-04-nodes-worker3"
+
+## step 24: the command cleared the sentinel and kured waits for a reboot; restart it (delete its Pod), as a real reboot would
+$ finish "$H1"
+kubectl get nodes
+pod "kured-46vmf" deleted from p19-04-kured namespace
+NAME                         STATUS   ROLES           AGE     VERSION
+p19-04-nodes-control-plane   Ready    control-plane   8m34s   v1.37.0
+p19-04-nodes-worker2         Ready    <none>          8m20s   v1.37.0
+p19-04-nodes-worker3         Ready    <none>          3m47s   v1.37.0
+
+the first node was back after 72 seconds
+
+## step 25: the lock passes to the other node, which drains and takes its turn
+$ kubectl -n p19-04-kured get ds kured -o jsonpath='{.metadata.annotations.weave\.works/kured-node-lock}{"\n"}'
+kubectl get nodes
+finish "$O1"
+kubectl get nodes
+kubectl -n p19-04-kured get ds kured -o jsonpath='lock={.metadata.annotations.weave\.works/kured-node-lock}{"\n"}'
+kubectl -n p19-04-replace get pods -l app=spread -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+{"nodeID":"p19-04-nodes-worker2","metadata":{"unschedulable":false},"created":"2026-12-12T02:50:50.41772252Z","TTL":0}
+NAME                         STATUS                     ROLES           AGE     VERSION
+p19-04-nodes-control-plane   Ready                      control-plane   9m11s   v1.37.0
+p19-04-nodes-worker2         Ready,SchedulingDisabled   <none>          8m57s   v1.37.0
+p19-04-nodes-worker3         Ready                      <none>          4m24s   v1.37.0
+pod "kured-xqq9d" deleted from p19-04-kured namespace
+NAME                         STATUS   ROLES           AGE     VERSION
+p19-04-nodes-control-plane   Ready    control-plane   10m     v1.37.0
+p19-04-nodes-worker2         Ready    <none>          10m     v1.37.0
+p19-04-nodes-worker3         Ready    <none>          5m46s   v1.37.0
+lock=
+NAME                      STATUS    NODE
+spread-6fb8b57845-krxw2   Running   p19-04-nodes-worker3
+spread-6fb8b57845-m5hqr   Running   p19-04-nodes-worker3
+
+## part 5: graceful node shutdown, read from the kubelet
+## step 26: the shutdown settings a kubelet runs with by default, from its /configz endpoint
+$ kubectl get --raw "/api/v1/nodes/$W2/proxy/configz" | tr ',' '\n' | grep -E 'shutdownGracePeriod'
+"shutdownGracePeriod":"0s"
+"shutdownGracePeriodCriticalPods":"0s"
+
+## step 27 (deliberate): set shutdownGracePeriod on p19-04-nodes-worker3; a kind node has no D-Bus socket to raise the inhibitor lock
+$ docker exec "$W3" sh -c "printf 'shutdownGracePeriod: 30s\nshutdownGracePeriodCriticalPods: 10s\n' >> /var/lib/kubelet/config.yaml && systemctl restart kubelet"
+
+$ kubectl get node "$W3"
+kubectl get --raw "/api/v1/nodes/$W3/proxy/configz" | tr ',' '\n' | grep -E 'shutdownGracePeriod'
+docker exec "$W3" journalctl -u kubelet --no-pager | grep -E -m2 'Creating node shutdown manager|Failed to start node shutdown manager' | sed 's/^.*\] "/"/' | cut -c1-200
+NAME                   STATUS   ROLES    AGE    VERSION
+p19-04-nodes-worker3   Ready    <none>   6m1s   v1.37.0
+"shutdownGracePeriod":"30s"
+"shutdownGracePeriodCriticalPods":"10s"
+"Creating node shutdown manager" shutdownGracePeriodRequested="30s" shutdownGracePeriodCriticalPods="10s" shutdownGracePeriodByPodPriority=[{"Priority":0,"ShutdownGracePeriodSeconds":20},{"Priority":2
+"Failed to start node shutdown manager" err="dial unix /var/run/dbus/system_bus_socket: connect: no such file or directory"
+
+## step 28: the footprint at the end, with kured running and the third worker in place of the first
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster=p19-04-nodes)
+NAME                         MEM USAGE / LIMIT     CPU %
+p19-04-nodes-worker3         157.2MiB / 15.61GiB   10.95%
+p19-04-nodes-worker2         155.7MiB / 15.61GiB   1.08%
+p19-04-nodes-control-plane   603.5MiB / 15.61GiB   8.54%
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=507
+full avg10=0.00 avg60=0.00 avg300=0.00 total=386
+
+## step 29: every check
+checks failed: 0
