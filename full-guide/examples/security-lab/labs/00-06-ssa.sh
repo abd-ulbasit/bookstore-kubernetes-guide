@@ -216,6 +216,7 @@ metadata:
   namespace: p00-06-ssa
 YAML
 each <<'CMD'
+cat team-b-empty.yaml
 kubectl apply --server-side --field-manager=team-b -f team-b-empty.yaml
 kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
 owns deploy/web 'minReadySeconds'
