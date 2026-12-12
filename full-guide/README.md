@@ -262,6 +262,7 @@ Markdown source is authoritative.
 - [04: Ingress](02-networking/04-ingress.md)
 - [05: Gateway API](02-networking/05-gateway-api.md)
 - [06: Network policies](02-networking/06-network-policies.md)
+- [07: The Service data path: kube-proxy, nftables, conntrack and packets](02-networking/07-service-data-path.md)
 
 ### Part 03: Config and Storage
 - [01: ConfigMaps](03-config-and-storage/01-configmaps.md)
@@ -496,10 +497,10 @@ is written before its lab has run against a real cluster.
 > *The layer under the API.* The kubelet and its configuration, cgroups,
 > containerd, static Pods, etcd and kubeadm, each worked on a node of a kind
 > cluster the lab creates and deletes. Read it after Part 08: the number only
-> says it was added last. Its chapters are not written yet, and each runs its
-> lab before it is written.
+> says it was added last. Six of its eight chapters are written, and each runs
+> its lab before it is written.
 
-- [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight planned chapters in reading order.
+- [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight chapters in reading order, two of them not yet written.
 - [19.01: Kubelet configuration, eviction and node resource managers](19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
 - [19.02: cgroups v2, CPU throttling and pressure stall information](19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
 - [19.03: The Pod start path, the container runtime and node debugging](19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md)

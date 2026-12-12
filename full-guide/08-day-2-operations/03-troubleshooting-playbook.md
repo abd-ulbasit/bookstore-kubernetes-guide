@@ -779,6 +779,15 @@ keeps them until its ReplicaSet replaces it or the cluster is deleted.
 
 ## Node-level debugging
 
+> **Below the API.** This section and the NotReady runbook below work from
+> the API and one debug Pod. When `kubectl` stops answering, or the cause is
+> the kubelet, the runtime or the kernel on the node, [Part
+> 19](../19-running-kubernetes-yourself/README.md) goes down a layer:
+> [19.03](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md)
+> reads a failed Pod start from the node, and
+> [19.05](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md)
+> finds the broken control-plane component.
+
 `kubectl debug node/<NODE>` is not a debug container in an existing Pod. It
 creates a new Pod that runs in the node's host IPC, network and PID namespaces,
 with the node's root filesystem mounted at `/host`. The upstream debug page

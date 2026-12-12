@@ -577,6 +577,21 @@ Official docs and standards:
 
 ---
 
+## Part 19: Running Kubernetes yourself
+
+The kubelet, cgroups, the container runtime, node maintenance, control-plane
+failures and etcd backup and restore, worked on kind nodes. Part 19 cites the
+Kubernetes reference pages, the kernel documentation and the etcd and
+containerd projects, and each chapter ends with its own full list, so this
+appendix does not repeat them. Start with the
+[Part 19 overview](../19-running-kubernetes-yourself/README.md), and read
+[19.01](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
+and
+[19.06](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
+for the kubelet's configuration reference and the etcd recovery documentation.
+
+---
+
 ## How to go deeper (a path through the library)
 
 1. **Get the model first.** Read **Lukša 2e ch.1–9** alongside Parts 00–03 of

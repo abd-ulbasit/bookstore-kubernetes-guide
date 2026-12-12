@@ -82,6 +82,11 @@ Where a lab step depends on one of those mechanisms, the chapter links to the
 Part 05 chapter that teaches it and does not teach it again. The baseline
 itself is in [05.02](../05-security/02-pod-security.md).
 
+Once the cluster is yours, so are the nodes and the control plane under it.
+[Part 19](../19-running-kubernetes-yourself/README.md) works on them: the
+kubelet and its eviction settings, node maintenance and replacement, control
+plane failures, and etcd backup, restore and rebuild.
+
 ## Mental model
 
 Each cloud job has a self-managed replacement that you now install, patch and

@@ -504,6 +504,10 @@ kubectl delete pod memhog cpu-fill -n bookstore --now
 > limit. `container_cpu_cfs_throttled_periods_total` counts the periods in
 > which a container was throttled, and divided by
 > `container_cpu_cfs_periods_total` it gives the share of periods hit.
+>
+> [19.02](../19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
+> reads the cgroup files on a node and measures that throttling on a running
+> Pod.
 
 > **In production:** never run important workloads as **BestEffort**. They are
 > the first to be evicted under pressure, and the scheduler assumes they need

@@ -64,13 +64,13 @@ local cluster.
 |---|---|---|---|
 | **00 Foundations** | [01](../00-foundations/01-why-kubernetes.md) · [02](../00-foundations/02-containers-and-images.md) · [03](../00-foundations/03-architecture-overview.md) · [04](../00-foundations/04-control-plane-deep-dive.md) · [05](../00-foundations/05-node-components.md) · [06](../00-foundations/06-declarative-api-model.md) · [07](../00-foundations/07-local-cluster-setup.md) · [08](../00-foundations/08-security-foundations.md) | 6–9 h | Containers → architecture → internals → the declarative model → a real cluster, before any workload |
 | **01 Core Workloads** | [01](../01-core-workloads/01-pods.md) · [02](../01-core-workloads/02-health-and-lifecycle.md) · [03](../01-core-workloads/03-resources-and-qos.md) · [04](../01-core-workloads/04-replicasets-and-deployments.md) · [05](../01-core-workloads/05-statefulsets.md) · [06](../01-core-workloads/06-daemonsets.md) · [07](../01-core-workloads/07-jobs-and-cronjobs.md) · [08](../01-core-workloads/08-deployment-strategies.md) | 8–12 h | Pod → health → resources → controllers; stateful/daemon/batch; how to roll changes |
-| **02 Networking** | [01](../02-networking/01-networking-model.md) · [02](../02-networking/02-services.md) · [03](../02-networking/03-dns-and-discovery.md) · [04](../02-networking/04-ingress.md) · [05](../02-networking/05-gateway-api.md) · [06](../02-networking/06-network-policies.md) | 6–9 h | Model → Services → DNS → edge (Ingress/Gateway) → segmentation |
-| **03 Config & Storage** | [01](../03-config-and-storage/01-configmaps.md) · [02](../03-config-and-storage/02-secrets.md) · [03](../03-config-and-storage/03-volumes.md) · [04](../03-config-and-storage/04-persistent-storage.md) · [05](../03-config-and-storage/05-stateful-data-patterns.md) | 5–8 h | Config → secrets → volumes → PV/PVC → operating stateful data |
+| **02 Networking** | [01](../02-networking/01-networking-model.md) · [02](../02-networking/02-services.md) · [03](../02-networking/03-dns-and-discovery.md) · [04](../02-networking/04-ingress.md) · [05](../02-networking/05-gateway-api.md) · [06](../02-networking/06-network-policies.md) · [07](../02-networking/07-service-data-path.md) | 6–9 h | Model → Services → DNS → edge (Ingress/Gateway) → segmentation |
+| **03 Config & Storage** | [01](../03-config-and-storage/01-configmaps.md) · [02](../03-config-and-storage/02-secrets.md) · [03](../03-config-and-storage/03-volumes.md) · [04](../03-config-and-storage/04-persistent-storage.md) · [05](../03-config-and-storage/05-stateful-data-patterns.md) · [06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) | 5–8 h | Config → secrets → volumes → PV/PVC → operating stateful data |
 | **04 Scheduling** | [01](../04-scheduling/01-scheduler-and-nodes.md) · [02](../04-scheduling/02-affinity-taints-topology.md) · [03](../04-scheduling/03-priority-and-preemption.md) | 3–5 h | How placement is decided → steering it → priority/preemption |
 | **05 Security** | [05.00](../05-security/00-the-attackers-view.md) · [01](../05-security/01-authn-authz-rbac.md) · [02](../05-security/02-pod-security.md) · [03](../05-security/03-supply-chain.md) · [04](../05-security/04-secrets-and-cluster-hardening.md) · [05.05](../05-security/05-kernel-isolation.md) · [05.06](../05-security/06-control-plane-and-node-hardening.md) · [05.07](../05-security/07-admission-control-and-policy-as-code.md) · [05.08](../05-security/08-audit-detection-and-incident-response.md) · [05.09](../05-security/09-running-security-on-a-platform-team.md) · [05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md) | 6–9 h (01–04) | Attacker view → identity/RBAC → pod hardening (PSA) → supply chain → secrets → runtime isolation → cluster hardening → admission → detection → vulnerability management → capstone |
 | **06 Production Readiness** | [01](../06-production-readiness/01-observability-metrics.md) · [02](../06-production-readiness/02-logging.md) · [03](../06-production-readiness/03-tracing.md) · [04](../06-production-readiness/04-autoscaling.md) · [05](../06-production-readiness/05-reliability-and-disruptions.md) · [06](../06-production-readiness/06-capacity-and-cost.md) | 7–10 h | See it (metrics/logs/traces) → scale it → keep it reliable → afford it |
 | **07 Delivery** | [01](../07-delivery/01-packaging-helm.md) · [02](../07-delivery/02-packaging-kustomize.md) · [03](../07-delivery/03-cicd-pipeline.md) · [04](../07-delivery/04-gitops-argocd.md) · [05](../07-delivery/05-progressive-delivery.md) | 7–10 h | Package (Helm/Kustomize) → CI/CD → GitOps → progressive delivery |
-| **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) | 6–9 h | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators |
+| **08 Day-2 Operations** | [01](../08-day-2-operations/01-cluster-lifecycle.md) · [02](../08-day-2-operations/02-backup-and-dr.md) · [03](../08-day-2-operations/03-troubleshooting-playbook.md) · [04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) · [05](../08-day-2-operations/05-operators-and-crds.md) · [06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md) | 6–9 h | Lifecycle/upgrades → backup/DR → troubleshooting → multi-tenancy → operators |
 | **09 Capstone** | [01](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | 2–4 h | Compose every part: GitOps up, observed, autoscaled, hardened, DR-drilled |
 
 **Why this order:** it is the dependency order of the system itself; you cannot
@@ -78,8 +78,11 @@ secure or deliver a workload you cannot yet run, observe, or place. **Skips:**
 nothing. This is the complete path. Total ≈ **56–85 hours** of focused,
 hands-on study, not counting [05.00](../05-security/00-the-attackers-view.md)
 and [05.05](../05-security/05-kernel-isolation.md) to
-[05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md), which
-are not timed yet (less if you skip the under-the-hood and
+[05.10](../05-security/10-capstone-attack-and-harden-the-bookstore.md),
+[02.07](../02-networking/07-service-data-path.md),
+[03.06](../03-config-and-storage/06-csi-snapshots-and-storage-failures.md) and
+[08.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md),
+which are not timed yet (less if you skip the under-the-hood and
 `In production:` sections; those are the production-relevant parts, so don't
 skip them if you're going to production).
 
@@ -129,6 +132,12 @@ scale/reliability/cost → delivery automation → day-2 → compose it all.
 **Skips (be honest):** application-author depth (multi-container patterns,
 Jobs/CronJobs detail, app config ergonomics). That is Path 1; this track
 assumes you can already write a workload and focuses on running fleets of them.
+
+**Going down a layer.** If you run the nodes and the control plane yourself, or
+need to when a managed node misbehaves, add [Part
+19](../19-running-kubernetes-yourself/README.md) after the day-2 chapters
+(items 23 to 27). It works on the kubelet, cgroups, the container runtime, node
+maintenance, control-plane failures and etcd restores, on kind nodes.
 
 ---
 

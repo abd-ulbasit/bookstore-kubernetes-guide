@@ -24,6 +24,13 @@ ch.02](../01-core-workloads/02-health-and-lifecycle.md)) you must know what the
 kubelet, CRI runtime, and kube-proxy actually do. This chapter completes the
 breadth→depth arc of Part 00 on the *data-plane* side.
 
+This chapter stays at the level of what the components do. To open a node and
+work on them, read [Part 19](../19-running-kubernetes-yourself/README.md):
+[19.01](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
+configures the kubelet, and
+[19.03](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md)
+follows a Pod through the runtime with `crictl`.
+
 ## Mental model
 
 A worker node runs **one foreman and its specialist crews**. The **kubelet** is
