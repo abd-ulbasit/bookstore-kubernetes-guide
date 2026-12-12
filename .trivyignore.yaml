@@ -191,3 +191,36 @@ misconfigurations:
       - full-guide/08-day-2-operations/03-troubleshooting-playbook.md
     statement: "node-problem-detector runs a privileged container so that it can read the kernel log through /dev/kmsg, and the upstream deployment manifest does the same (chapter 08.03, section on node-problem-detector). Accepted for the one DaemonSet in the registered namespace p08-03-npd, which keeps audit and warn at restricted."
     expired_at: 2027-06-30
+  # The csi-driver-host-path StatefulSet in chapter 03.06 (step 3). One Pod,
+  # one privileged container (hostpath) and five unprivileged sidecars, in the
+  # registered namespace p03-06-csi.
+  - id: KSV-0017
+    paths:
+      - full-guide/03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+    statement: "The hostpath container of the csi-driver-host-path StatefulSet is privileged, because it mounts volumes into the kubelet's Pod directories and Kubernetes allows Bidirectional mount propagation only in a privileged container, and the upstream example runs every container privileged (chapter 03.06, step 3). Accepted for the one StatefulSet in the registered namespace p03-06-csi, which keeps audit and warn at restricted."
+    expired_at: 2027-11-30
+  - id: KSV-0121
+    paths:
+      - full-guide/03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+    statement: "The driver Pod mounts six hostPath volumes: the CSI socket directory, the kubelet's pods, plugins and plugins_registry directories, the driver's data directory and /dev. The driver and the node-driver-registrar need them to publish volumes into other Pods and to register with the kubelet (chapter 03.06, step 3). Accepted for the one StatefulSet in the registered namespace p03-06-csi, which keeps audit and warn at restricted."
+    expired_at: 2027-11-30
+  - id: KSV-0012
+    paths:
+      - full-guide/03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+    statement: "The hostpath container sets no runAsNonRoot, and the five sidecars set runAsUser: 0 so that they can reach the driver's socket on a hostPath directory. The chapter reports the one manifest that does not carry the baseline in full (chapter 03.06, step 3). Accepted for the one StatefulSet in the registered namespace p03-06-csi, which keeps audit and warn at restricted."
+    expired_at: 2027-11-30
+  - id: KSV-0001
+    paths:
+      - full-guide/03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+    statement: "The hostpath container does not set allowPrivilegeEscalation: false, because a privileged container cannot drop it. The five sidecars set it to false (chapter 03.06, step 3). Accepted for the one StatefulSet in the registered namespace p03-06-csi, which keeps audit and warn at restricted."
+    expired_at: 2027-11-30
+  - id: KSV-0003
+    paths:
+      - full-guide/03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+    statement: "The hostpath container does not drop capabilities, because a privileged container holds all of them, so a drop list would add a line and no control. The five sidecars drop ALL (chapter 03.06, step 3). Accepted for the one StatefulSet in the registered namespace p03-06-csi, which keeps audit and warn at restricted."
+    expired_at: 2027-11-30
+  - id: KSV-0014
+    paths:
+      - full-guide/03-config-and-storage/06-csi-snapshots-and-storage-failures.md
+    statement: "The hostpath container does not set readOnlyRootFilesystem: true. It is the privileged container, and the chapter does not claim a read-only root filesystem for it. The five sidecars set it to true (chapter 03.06, step 3). Accepted for the one StatefulSet in the registered namespace p03-06-csi, which keeps audit and warn at restricted."
+    expired_at: 2027-11-30
