@@ -7,7 +7,7 @@
 > purpose, and runs one Prometheus without an operator.
 
 **Estimated time:** ~40 min read · ~25 min hands-on (the recorded lab run took
-1,518 s)
+1,337 s)
 **Tier:** A, a kind cluster that the lab script creates and deletes. Run it
 only on a machine you own.
 **Prerequisites:** [Part 06 ch.01](01-observability-metrics.md): scraping and
@@ -96,7 +96,9 @@ them.
 
 Each new label value on a metric adds series, and the memory follows the
 series. In the lab, one release that added a `user_id` label raised the head
-series from 52,491 to 56,875. The release was small, and the cost was not.
+series from 52,209 to 56,518. About 3,990 of the 4,309 are the counter's new
+series, and the rest came with the rollout. The release was small, and the
+cost was not.
 The threats and the diagram below cover that case.
 
 ## Threats and controls
@@ -111,7 +113,7 @@ chapter teaches. The last column says where the control is shown working.
 | A control-plane metrics port is bound to 0.0.0.0 | A token with `get` on `/metrics` (403 without, 200 with), and an egress allow list for the one namespace that scrapes | Steps 4b and 6a below, [02.06](../02-networking/06-network-policies.md) |
 | The Prometheus lifecycle API is on, so anyone who can reach it can reload | Lifecycle API off: `/-/reload` returns 403, and a restart loads a new config | Step 6c below |
 | node-exporter needs `hostNetwork`, which `restricted` forbids | One DaemonSet in a namespace lowered to `privileged`, with `audit` and `warn` at `restricted`, and a registry entry | [05.09](../05-security/09-running-security-on-a-platform-team.md) |
-| kube-state-metrics can read more than it needs | A ClusterRole that lists 14 resources and no Secrets | Step 5 below, [05.01](../05-security/01-authn-authz-rbac.md) |
+| kube-state-metrics can read more than it needs | A ClusterRole that lists 14 resources and no Secrets, and `kubectl auth can-i` to prove it | Step 5a below, [05.01](../05-security/01-authn-authz-rbac.md) |
 | A broken network route to the app goes unseen | A blackbox probe from another namespace, read through `probe_success` | Step 12a below |
 
 The control-plane row relies on a lab shortcut. The lab scrape config sets
@@ -166,8 +168,8 @@ flowchart LR
                                                                   #
 
   The user_id label multiplies the counter by 500. The orders counter, with
-  no such label, stays at 3. In the lab the whole head went from 52,491 to
-  56,875 series after the release.
+  no such label, stays at 3. In the lab the whole head went from 52,209 to
+  56,518 series after the release.
 ```
 
 ## The alert baseline a cluster needs
@@ -258,11 +260,22 @@ critical, warning and info.
 | kubernetes-system-kube-proxy | 2 | 1 | 1 | 0 |
 | **Total** | **65** | **13** | **46** | **6** |
 
-The severity label decides where an alert goes. Routing lives in
-Alertmanager, not in the rules. In the lab, critical alerts go to `/page`,
-and warning and info alerts go to `/ticket`. A critical alert inhibits the
-warning with the same alertname, so one problem does not open two records.
-That leaves 13 alerts that can page and 52 that open a ticket.
+The severity label decides where an alert goes. Routing lives in Alertmanager,
+not in the rules. In the lab, critical alerts go to `/page`, and warning and
+info alerts go to `/ticket`. A critical alert inhibits the warning with the
+same alertname, namespace and persistentvolumeclaim, so one problem does not
+open two records. Of the 65 Kubernetes mixin alerts, 13 can page and 52 open a
+ticket. The etcd mixin adds 6 critical alerts (etcdInsufficientMembers,
+etcdNoLeader, the critical etcdHighNumberOfFailedGRPCRequests,
+etcdGRPCRequestsSlow, the critical etcdHighFsyncDurations and
+etcdDatabaseQuotaLowSpace), and the lab's own BlackboxProbeFailed is critical
+too. All of them route to `/page`.
+
+The inhibit rule matches on more than the alertname on purpose. With
+`equal: [alertname]` alone, one critical KubePersistentVolumeFillingUp for one
+claim would mute the warning ticket for every other claim, because only the
+alertname has to match. Name the labels that identify the object, as the
+kube-prometheus defaults do with the namespace.
 
 The 13 critical alerts, read from the mixin's
 [alert sources at the pinned tag][mixin-alerts], are:
@@ -296,20 +309,32 @@ platform team has to watch. The gaps are:
   `job=~".*etcd.*"`. The lab renders it as a second file, as shown above.
 - **Watchdog.** The mixin has no always-firing heartbeat. See the Watchdog
   section below.
-- **Node exporter.** The mixin ships no node-exporter alerts. Host health
-  needs its own rules.
-- **Prometheus itself.** Nothing in the mixin alerts on Prometheus failing to
-  scrape or evaluate.
-- **Probes, DNS and conntrack.** Nothing checks an endpoint from outside the
-  cluster, the CoreDNS failure ratio, or the node's conntrack table.
+- **Node exporter.** The kubernetes-mixin ships no node-exporter alerts. Host
+  health has its own maintained rules, in the
+  [node-mixin][node-mixin] (`docs/node-mixin` in prometheus/node_exporter):
+  filesystem, network, clock, file descriptor and conntrack alerts.
+- **Prometheus itself.** Nothing in the kubernetes-mixin alerts on Prometheus
+  failing to scrape or evaluate. The [prometheus-mixin][prom-mixin]
+  (`documentation/prometheus-mixin` in prometheus/prometheus) does, for
+  example PrometheusRuleFailures, PrometheusNotConnectedToAlertmanagers and
+  PrometheusScrapeSampleLimitHit.
+- **Probes and DNS.** Nothing checks an endpoint from outside the cluster or
+  the CoreDNS failure ratio.
 
 The lab fills some of these gaps with six rules in `platform.rules.yml`,
 shown in full in step 3. Each rule carries a severity, and the severity
 sends it to `/page` or `/ticket` in the same way as the mixin's rules.
+Two of the six are teaching copies of upstream rules.
+NodeConntrackTableFilling has the same expression as the node-mixin's
+NodeHighNumberConntrackEntriesUsed, `(node_nf_conntrack_entries /
+node_nf_conntrack_entries_limit) > 0.75`, and ScrapeSampleLimitHit does the
+job of PrometheusScrapeSampleLimitHit. They are written by hand here so you
+can read every line. In production, adopt the upstream mixins rather than
+keep your own copies of rules that someone already maintains.
 
 | Rule | Fires when | `for` | Severity | Route |
 |---|---|---|---|---|
-| Watchdog | always (`vector(1)`) | none | none | `/watchdog`, repeated every 20 s |
+| Watchdog | always (`vector(1)`) | none | none | `/watchdog`, repeat_interval 20 s |
 | TargetDown | `up == 0` | 5m | warning | `/ticket` |
 | BlackboxProbeFailed | `probe_success == 0` | 2m | critical | `/page` |
 | NodeConntrackTableFilling | entries over 75 percent of the limit | 5m | warning | `/ticket` |
@@ -349,11 +374,12 @@ alert to a page. Step 7a shows it firing.
 
 ### Watchdog, and what notices its silence
 
-The Watchdog is a rule that always fires. In the lab it is
-`vector(1)` with severity `none`, and it repeats every 20 seconds. It has
-one job: prove that the alert pipeline still reaches the receiver. The
-[upstream runbook][watchdog-runbook]
-says:
+The Watchdog is a rule that always fires. In the lab it is `vector(1)` with
+severity `none`, and its route sets `repeat_interval` to 20 seconds.
+Alertmanager sends only on its `group_interval` ticks, which the lab sets to
+10 seconds, and the recording shows the Watchdog reaching the receiver every
+30 seconds. It has one job: prove that the alert pipeline still reaches the
+receiver. The [upstream runbook][watchdog-runbook] says:
 
 > This alert is always firing, therefore it should always be firing in
 > Alertmanager and always fire against a receiver
@@ -464,7 +490,7 @@ other fields.
 In the lab, a release sets `USERS=500` on the catalog Deployment, and the
 request counter of the `bookstore` job gains a `user_id` label with 500
 values (step 9a). One scrape then returns 4003 samples instead of 11, and the
-head grows from 52,491 to 56,875 series. Step 9b runs the audit. Two outputs
+head grows from 52,209 to 56,518 series. Step 9b runs the audit. Two outputs
 point at the same place. In the list of labels by distinct values, `user_id`
 comes second with 500, behind `__name__` itself. And
 `bookstore_http_requests_total` is the metric with the most series in the
@@ -543,26 +569,34 @@ fix the label in the application.
 
 The head series count is the number to size from, because the head block
 lives in memory. The lab recorded these figures. It took no resident-memory
-reading before the release, so it does not show how much of the 270 MiB the
-extra 4,400 series cost:
+reading before the release, so it does not show how much of the 279 MiB the
+extra 4,300 series cost:
 
-- The head held 52,491 series before the release and 56,875 after it, about
-  4,400 more. The head count at the end of the run was 51,872.
-- Prometheus resident memory was 270 MiB right after the release and 276 MiB
+- The head held 52,209 series before the release and 56,518 after it, about
+  4,300 more, of which about 3,990 are the counter's new series. The head
+  count at the end of the run was 52,689, but the two Prometheus restarts in
+  steps 10 and 11 had emptied the data directory, so that is a young head.
+- Prometheus resident memory was 279 MiB right after the release and 252 MiB
   at the end.
-- The kind node container, which runs the control plane and every Pod, peaked
-  at 1.331 GiB right after the release and was at 1.165 GiB at the end. The
-  host limit shown by `docker stats` is 7.134 GiB.
-- `/proc/pressure/memory` read `some avg300=0.23` for the host. Other work ran
-  on the same host, so the figure is not a clean measure of the lab.
+- The kind node container, which runs the control plane and every Pod, read
+  1.122 GiB right after the release and 1.079 GiB at the end. These are the
+  only two readings, so neither is a peak. The host limit shown by
+  `docker stats` is 7.134 GiB.
+- `/proc/pressure/memory` read `some avg300=0.00` for the host at the end,
+  which says the host was not short of memory then. It says nothing about the
+  rest of the run.
 
-The plan for this chapter estimated a peak of about 1.8 GiB. The measured
-peak was 1.331 GiB, so the estimate was high. Use the measured figures as a
-starting point, and recheck them on your own cluster and your own series mix.
-The run did not measure retention beyond its own 1,518 seconds (the
-StatefulSet keeps 6 hours), it had no real query load, and it had no real
-traffic. All three change the head and the memory, so measure them on a
-production server before you size it. Where the memory goes inside the
+The plan for this chapter estimated about 1.8 GiB at the peak. Two readings
+cannot confirm or refute that, because nothing sampled `docker stats` while
+the cluster was created, during the two Prometheus restarts and their WAL
+replay, or during the drills. Sample it during the run before you size a host
+from this. Use the measured figures as a starting point, and recheck them on
+your own cluster and your own series mix. The run did not measure retention
+beyond its own 1,337 seconds. The data directory is an `emptyDir` that every
+restart empties, so the 6-hour setting never kept anything across the two
+restarts. The run also had no real query load and no real traffic. All of
+these change the head and the memory, so measure them on a production server
+before you size it. Where the memory goes inside the
 process is a profiling question, and
 [06.03, section 8c](03-tracing.md#profiling-pprof) shows how to read a heap
 profile.
@@ -623,19 +657,21 @@ as configuration. This chapter names it and does not run it.
 
 ### CoreDNS
 
-CoreDNS serves its metrics on port 9153 by default, through its
-[metrics plugin](https://coredns.io/plugins/metrics/). The series to look at
+CoreDNS serves its metrics through its
+[metrics plugin](https://coredns.io/plugins/metrics/). The plugin listens on
+`localhost:9153` by default. A Pod can scrape it here only because the kubeadm
+Corefile sets `prometheus :9153`. The series to look at
 first are the request count, the response count by `rcode`, and the request
 duration histogram. The [cache plugin](https://coredns.io/plugins/cache/) adds
 the cache entry and hit counters. Its misses counter is deprecated, so derive
 misses from hits and requests.
 
-Step 12b reads CoreDNS over ten minutes: 108 NOERROR answers, 338 NXDOMAIN and
-0 SERVFAIL, and a p99 request duration of 0.4445 seconds on a busy lab host.
+Step 12b reads CoreDNS over ten minutes: 94 NOERROR answers, 169 NXDOMAIN and
+0 SERVFAIL, and a p99 request duration of 0.0009 seconds.
 A high NXDOMAIN count is not by itself a fault. A Pod that resolves a short
 name tries each search domain in turn, and every miss is an NXDOMAIN. The
 [DNS chapter](../02-networking/03-dns-and-discovery.md) explains the `ndots`
-setting behind it, and the lab did not trace which names produced its 338. So
+setting behind it, and the lab did not trace which names produced its 169. So
 alert on the SERVFAIL share of all answers, as `CoreDNSServfailRatioHigh`
 does, because a SERVFAIL means the server could not answer.
 
@@ -651,7 +687,7 @@ host's table. The Pod Security baseline forbids `hostNetwork` in a Pod, as the
 list, so the exporter runs in a namespace the lab labels as a privileged
 exception, and that exception needs its own reason and expiry.
 
-Step 12b reads the table: 1,053 entries, a ratio of 0.008 of the limit. The
+Step 12b reads the table: 717 entries, a ratio of 0.0055 of the limit. The
 lab never fills the table, so `NodeConntrackTableFilling` was loaded and
 queried and did not fire. The kube-proxy sync metrics were not run in this
 lab, so treat them as a next step, not a measured result.
@@ -709,18 +745,21 @@ The transcript header reads "Local recording". The run was on the lab host: a
 7.0.0-38. Its line "No cluster was created for this run" is harness
 boilerplate. This lab makes its own cluster, so the line does not apply.
 
-Timing: the cluster was ready after 80 seconds, and the whole lab took 1,518
-seconds. Runs of the same script on CI runners took 914 to 1,239 seconds.
+Timing: the cluster was ready after 121 seconds, and the whole lab took 1,337
+seconds. Four recordings on CI runners took 914 to 1,384 seconds, on earlier
+revisions of the script.
 
 Measured footprint, from the recording:
 
-- The kind node container, which holds the control plane and every Pod,
-  peaked at 1.331 GiB right after the 500-user release in step 9a. At the
-  end it was at 1.165 GiB.
-- Prometheus was at 270 MiB resident right after that release and 276 MiB at
-  the end. The head held 52,491 series before the release and 56,875 after.
-- At the end, the Pods in the `p06-08-mon` namespace used 330 MiB, those in
-  `p06-08-app` 23 MiB, and those in `p06-08-nodes` 17 MiB.
+- The kind node container, which holds the control plane and every Pod, read
+  1.122 GiB right after the 500-user release in step 9a and 1.079 GiB at the
+  end. Those are the higher and the lower of two readings, not a measured
+  peak: nothing sampled the node during cluster creation, the two Prometheus
+  restarts or the drills.
+- Prometheus was at 279 MiB resident right after that release and 252 MiB at
+  the end. The head held 52,209 series before the release and 56,518 after.
+- At the end, the Pods in the `p06-08-mon` namespace used 246 MiB, those in
+  `p06-08-app` 24 MiB, and those in `p06-08-nodes` 10 MiB.
 
 Lab-only settings. Do not copy these outside a lab:
 
@@ -730,8 +769,8 @@ Lab-only settings. Do not copy these outside a lab:
 - The scrape config sets `insecure_skip_verify` on the control-plane and
   kubelet jobs, which skips certificate checks on those scrapes.
 - Every `for` is cut to 30 seconds in the copy the cluster loads. The
-  rendered files keep the real values: 39 rules at 15m, 14 at 10m, 10 at 5m
-  and 4 at 1h.
+  rendered files keep the real values. The four most common are 39 rules at
+  15m, 14 at 10m, 10 at 5m and 4 at 1h, and the other rules use other values.
 
 Cleanup: the teardown deletes the kind cluster, and nothing reaches a cloud
 account. The 16 MiB tmpfs used in drill 3 lives inside the node container, so
@@ -740,8 +779,8 @@ the node container, so the script refuses a remote Docker engine (both
 `DOCKER_HOST` and the Docker context are checked before the first Docker
 call), and it refuses a kubectl context that does not start with `kind-`.
 
-Six runs went into this recording. Runs 1 to 3 and 5 ran on a GitHub-hosted
-runner, and run 4 and run 6 on the lab host. Run 6 is the transcript. What
+Eight runs went into this recording. Runs 1 to 3 and 5 ran on a GitHub-hosted
+runner, and runs 4, 6, 7 and 8 on the lab host. Run 8 is the transcript. What
 did not work the first time, each fixed in the script:
 
 1. The first target table was empty, because the wait passed on an empty
@@ -762,6 +801,15 @@ did not work the first time, each fixed in the script:
 6. Run 4 on the lab host stopped at cluster creation with no kind context.
    The output was filtered, so the cause was not captured. The script now keeps
    kind's log and prints its tail on failure. Run 6, on the same host, passed.
+7. Run 7 printed `exit=141` in step 3a. The step piped `promtool` into `head`
+   and read `${PIPESTATUS[0]}`, and `head` closed the pipe before `promtool`
+   had finished writing. The step now keeps the output in a variable and reads
+   `$?` straight after the command.
+8. In runs 6 and 7 the reload check in step 10 printed `null` and then `1`,
+   because a new Prometheus Pod has not scraped itself yet when the query
+   runs, and the `topk(3)` query in step 9b broke a tie between series
+   differently each time. The script now waits for the value 1 and asks for the
+   top 2.
 
 ### Step 1: tools, pinned and checked
 
@@ -811,9 +859,12 @@ kubernetes-mixin version-1.6.0 at a819073e9cfa, etcd mixin v3.7.4 at 2e8a5c99e49
 
 Then it renders the alerts and the recording rules. No jsonnet-bundler step is
 needed, because they render without a vendor directory. The JSON copy of the
-alerts is for the group table in step 2a.
+alerts is for the group table in step 2a. Run the commands from one empty
+working directory, which holds the `mixin` and `etcd` checkouts and the files
+the later steps write. Make the three directories the lab uses first:
 
 ```bash
+mkdir -p render drill policies
 (cd mixin && jsonnet -S -e 'std.manifestYamlDoc((import "mixin.libsonnet").prometheusAlerts)' > ../render/kubernetes-alerts.yml
  jsonnet -S -e 'std.manifestYamlDoc((import "mixin.libsonnet").prometheusRules)' > ../render/kubernetes-rules.yml
  jsonnet -e '(import "mixin.libsonnet").prometheusAlerts' > ../render/kubernetes-alerts.json)
@@ -953,12 +1004,15 @@ Checking platform.rules.yml
 **Step 3a.** The mixin recording rules trip the duplicate-rules lint, and the
 exit code stays 0. The script prints the first lines of the lint and then the
 exit code of `promtool`, so a finding cannot hide behind a green exit, and it
-repeats the check with the lint off. In bash, the exit code of the first
-command in a pipe is `${PIPESTATUS[0]}`. In zsh it is `$pipestatus[1]`. This
-step reads and changes nothing.
+repeats the check with the lint off. It keeps the output in a variable and
+reads the exit code straight after, in `$?`. An earlier recording piped
+`promtool` into `head` and read `${PIPESTATUS[0]}` instead: when `head`
+closed the pipe early, `promtool` died of SIGPIPE and the line read
+`exit=141`, which is not the exit code of the check. This step reads and
+changes nothing.
 
 ```bash
-promtool check rules render/kubernetes-rules.yml 2>&1 | head -6; echo "exit=${PIPESTATUS[0]}"
+lint=$(promtool check rules render/kubernetes-rules.yml 2>&1); rc=$?; echo "$lint" | head -6; echo "exit=$rc"
 promtool check rules --lint=none render/kubernetes-rules.yml | tail -2
 ```
 
@@ -1167,7 +1221,7 @@ Set kubectl context to "kind-p06-08-alerts"
 
 kubectl context: kind-p06-08-alerts
 
-the cluster was ready after 80 seconds
+the cluster was ready after 121 seconds
 ```
 
 Next, check the node and the flags the static Pods were started with:
@@ -1232,8 +1286,8 @@ kubectl get namespaces -l 'pod-security.kubernetes.io/enforce in (restricted,pri
 
 <!-- gate: output -->
 ```text
-p06-08-app     Active   1s    restricted
-p06-08-mon     Active   1s    restricted
+p06-08-app     Active   2s    restricted
+p06-08-mon     Active   2s    restricted
 p06-08-nodes   Active   1s    privileged
 ```
 
@@ -1364,6 +1418,22 @@ clusterrole.rbac.authorization.k8s.io/p06-08-kube-state-metrics created
 clusterrolebinding.rbac.authorization.k8s.io/p06-08-kube-state-metrics created
 ```
 
+**Step 5a.** The claim that kube-state-metrics cannot read Secrets is a
+claim about the ClusterRole, so ask the API server. `kubectl auth can-i` with
+`--as` asks as the account, and the answers are `yes` for Pods and `no` for
+Secrets:
+
+```bash
+kubectl auth can-i list pods --all-namespaces --as=system:serviceaccount:$MON:kube-state-metrics
+kubectl auth can-i list secrets --all-namespaces --as=system:serviceaccount:$MON:kube-state-metrics
+```
+
+<!-- gate: output -->
+```text
+yes
+no
+```
+
 Four small files then go into ConfigMaps. The first is the webhook receiver,
 a stand-in for a pager. It prints one line for each alert Alertmanager sends
 it, with the route it arrived on, and it answers `GET /deadman?max=N` with
@@ -1424,10 +1494,14 @@ ThreadingHTTPServer(("", 8080), H).serve_forever()
 
 The third is Alertmanager's configuration. Every alert goes to the `ticket`
 receiver unless a route sends it elsewhere. Watchdog gets its own route with
-no wait and a repeat every 20 seconds, so the receiver hears it often enough
-for the drill. Critical alerts go to `page`. The inhibit rule mutes a warning
-while a critical alert with the same `alertname` is firing, which is why
-drill 3 shows one record and not two.
+no wait and a `repeat_interval` of 20 seconds. Alertmanager sends only on its
+`group_interval` ticks (10 seconds here), and the receiver heard it every 30
+seconds in the recording, often enough for the drill. Critical alerts go to
+`page`. The inhibit rule mutes a warning while a critical alert with the same
+`alertname`, `namespace` and `persistentvolumeclaim` is firing, which is why
+drill 3 shows one record and not two. With `equal: [alertname]` alone, the
+rule would also mute the warning for every other claim, so that form is for a
+one-volume lab only.
 
 ```yaml
 # alertmanager.yml
@@ -1447,7 +1521,7 @@ route:
 inhibit_rules:
   - source_matchers: ['severity="critical"']
     target_matchers: ['severity="warning"']
-    equal: [alertname]
+    equal: [alertname, namespace, persistentvolumeclaim]
 receivers:
   - { name: page, webhook_configs: [{ url: "http://receiver:8080/page" }] }
   - { name: ticket, webhook_configs: [{ url: "http://receiver:8080/ticket" }] }
@@ -1586,7 +1660,12 @@ each has a reason. Prometheus and kube-state-metrics set
 with its own ServiceAccount's token and neither uses `default`. Alertmanager
 runs with `--cluster.listen-address=` empty, so clustering is off for the
 single replica. Prometheus runs without `--web.enable-lifecycle`, so no HTTP
-endpoint can rewrite its configuration, and it keeps 6 hours of data.
+endpoint can rewrite its configuration, and it keeps 6 hours of data. Its
+data directory is an `emptyDir`, and the StatefulSet has no
+`volumeClaimTemplates`. Every restart, including the two in steps 10 and 11,
+starts the Pod with an empty TSDB, so the head count and memory at the end of
+the run (step 13) describe a young head. In production, give Prometheus a
+PersistentVolumeClaim.
 
 Part 1 is the monitoring namespace, `p06-08-mon`:
 
@@ -1901,7 +1980,10 @@ with the prometheus token: HTTP 200
 ```
 
 **Step 6b (deliberate).** A Pod outside the allow list calls Prometheus. The
-default-deny policy from step 4b refuses it, so the request times out.
+Pod runs in `p06-08-app`, and the default-deny policy from step 4b stops it
+there: that policy denies egress from the namespace, DNS included, so the
+request times out. The timeout shows that default-deny is in force. It cannot
+tell a blocked lookup from a closed ingress on the Prometheus side.
 
 ```bash
 kubectl -n $APP run probe --rm -i --restart=Never --image=$BUSYBOX --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"runAsGroup":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"probe","image":"'"$BUSYBOX"'","command":["wget","-T","4","-qO-","http://prometheus.p06-08-mon.svc:9090/-/ready"],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}}]}}' 2>&1 | grep -E 'wget|^OK|Ready|ready|terminated'
@@ -1949,14 +2031,18 @@ kubectl -n $MON exec deploy/receiver -- wget -qO- 'http://127.0.0.1:8080/deadman
 
 <!-- gate: output -->
 ```text
-t=  153s route=/watchdog firing severity=none alert=Watchdog
-t=  183s route=/watchdog firing severity=none alert=Watchdog
-t=  213s route=/watchdog firing severity=none alert=Watchdog
-ok: last Watchdog 17s ago, limit 60s
+t=  165s route=/watchdog firing severity=none alert=Watchdog
+t=  195s route=/watchdog firing severity=none alert=Watchdog
+ok: last Watchdog 12s ago, limit 60s
 ```
 
-The check calls `127.0.0.1`, not `localhost`, from inside the receiver Pod
-(see the third item in the list of what did not work first time).
+The two log lines are 30 seconds apart, although the Watchdog route repeats at
+20 seconds. Alertmanager sends only on its `group_interval` ticks, which the
+lab sets to 10 seconds, and in this recording the repeat reached the receiver
+every 30 seconds. The lab did not trace why it skipped the 20-second tick, so
+use the observed 30 seconds when you set a limit. The check calls `127.0.0.1`,
+not `localhost`, from inside the receiver Pod (see the third item in the list
+of what did not work first time).
 
 **Step 7a.** On a quiet one-node cluster, only two alerts fire with every `for`
 at 30 seconds. `KubeProxyDown` fires because nothing scrapes kube-proxy in
@@ -1985,19 +2071,19 @@ q 'sum(apiserver_request:burnrate5m)' '.data.result[0].value[1]|tonumber|.*10000
 
 <!-- gate: output -->
 ```text
-cluster_verb:apiserver_request_sli_bad_events:rate5m                                 1
-cluster_verb:apiserver_request_sli_events:rate5m                                     2
-apiserver_request:burnrate5m                                                         1
-apiserver_request:burnrate1h                                                         1
-apiserver_request:burnrate2h                                                         1
-apiserver_request:burnrate30m                                                        1
-apiserver_request:burnrate6h                                                         1
-apiserver_request:burnrate1d                                                         1
-apiserver_request:burnrate3d                                                         1
-cluster_quantile:scheduler_scheduling_attempt_duration_seconds:histogram_quantile    6
 cluster_quantile:scheduler_scheduling_algorithm_duration_seconds:histogram_quantile  3
-cluster_quantile:scheduler_pod_scheduling_sli_duration_seconds:histogram_quantile    6
-cluster_quantile:apiserver_request_sli_duration_seconds:histogram_quantile           20
+cluster_quantile:apiserver_request_sli_duration_seconds:histogram_quantile           14
+cluster_verb:apiserver_request_sli_bad_events:rate5m                                 2
+cluster_verb:apiserver_request_sli_events:rate5m                                     2
+apiserver_request:burnrate5m                                                         2
+apiserver_request:burnrate1h                                                         2
+apiserver_request:burnrate2h                                                         2
+apiserver_request:burnrate30m                                                        2
+apiserver_request:burnrate6h                                                         2
+apiserver_request:burnrate1d                                                         2
+apiserver_request:burnrate3d                                                         2
+cluster_quantile:scheduler_scheduling_attempt_duration_seconds:histogram_quantile    3
+cluster_quantile:scheduler_pod_scheduling_sli_duration_seconds:histogram_quantile    3
 0
 ```
 
@@ -2023,7 +2109,7 @@ show_alerts | grep -E 'KubeSchedulerDown'
 <!-- gate: output -->
 ```text
 No resources found in kube-system namespace.
-KubeSchedulerDown    critical  firing
+KubeSchedulerDown  critical  firing
 ```
 
 The Pod is gone, and the `up` query prints nothing: the series is absent, not
@@ -2037,11 +2123,11 @@ rlog 'alert=KubeSchedulerDown'
 
 <!-- gate: output -->
 ```text
-t=  380s route=/page firing severity=critical alert=KubeSchedulerDown
-t=  410s route=/page resolved severity=critical alert=KubeSchedulerDown
+t=  332s route=/page firing severity=critical alert=KubeSchedulerDown
+t=  342s route=/page resolved severity=critical alert=KubeSchedulerDown
 ```
 
-The alert reaches `/page` as critical, and it resolves 30 seconds later by
+The alert reaches `/page` as critical, and it resolves 10 seconds later by
 the receiver's clock, once the scheduler is back. The first run of this drill
 passed for the wrong reason, as the list in the lab header says: Prometheus
 had never discovered the scheduler, so the alert fired for a target that was
@@ -2096,9 +2182,9 @@ rlog 'alert=KubePodCrashLooping'
 
 <!-- gate: output -->
 ```text
-NAME                       READY   STATUS             RESTARTS        AGE
-crasher-7c75f58566-tq7ww   0/1     CrashLoopBackOff   5 (2m16s ago)   5m37s
-t=  746s route=/ticket firing severity=warning alert=KubePodCrashLooping
+NAME                       READY   STATUS   RESTARTS       AGE
+crasher-7c75f58566-nmvqm   0/1     Error    5 (2m8s ago)   3m55s
+t=  579s route=/ticket firing severity=warning alert=KubePodCrashLooping
 ```
 
 The alert is a warning, so it opens a ticket on `/ticket` and does not page.
@@ -2116,20 +2202,7 @@ deployment.apps "crasher" deleted from p06-08-app namespace
 
 The crash-loop alert looks back five minutes (`max_over_time` over `[5m]`),
 so it stays firing for a while after the Pod is gone. Drill 3 runs in that
-time, and the script comes back to drill 2 afterwards.
-
-**Drill 2, resolved.** The alert cleared about five minutes after the delete,
-at 1056 s on the receiver's clock:
-
-```bash
-rlog 'alert=KubePodCrashLooping'
-```
-
-<!-- gate: output -->
-```text
-t=  746s route=/ticket firing severity=warning alert=KubePodCrashLooping
-t= 1056s route=/ticket resolved severity=warning alert=KubePodCrashLooping
-```
+time, and the script comes back to drill 2 after drill 3.
 
 ### Drill 3: a volume that fills up
 
@@ -2226,14 +2299,14 @@ kubectl -n $APP exec volume -- sh -c 'dd if=/dev/zero of=/data/fill bs=4k 2>&1 |
 
 <!-- gate: output -->
 ```text
-16777216 bytes (16.0MB) copied, 0.018783 seconds, 851.8MB/s
+16777216 bytes (16.0MB) copied, 0.016939 seconds, 944.6MB/s
 tmpfs                    16384     16384         0 100% /data
 ```
 
 Now both fill alerts are firing: the critical one and the warning. Only the
 critical one reaches the receiver, because the inhibit rule in
-`alertmanager.yml` mutes the warning while the critical alert with the same
-name is active.
+`alertmanager.yml` mutes the warning while the critical alert for the same
+claim is active.
 
 ```bash
 show_alerts | grep KubePersistentVolumeFillingUp
@@ -2244,7 +2317,7 @@ rlog 'alert=KubePersistentVolumeFillingUp'
 ```text
 KubePersistentVolumeFillingUp  critical  firing
 KubePersistentVolumeFillingUp  warning   firing
-t=  916s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
+t=  703s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
 ```
 
 Free the space, and read the log again:
@@ -2256,8 +2329,21 @@ rlog 'alert=KubePersistentVolumeFillingUp'
 
 <!-- gate: output -->
 ```text
-t=  916s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
-t=  946s route=/page resolved severity=critical alert=KubePersistentVolumeFillingUp
+t=  703s route=/page firing severity=critical alert=KubePersistentVolumeFillingUp
+t=  743s route=/page resolved severity=critical alert=KubePersistentVolumeFillingUp
+```
+
+**Drill 2, resolved.** Back to the crasher. The alert cleared about five
+minutes after the delete, at 849 s on the receiver's clock:
+
+```bash
+rlog 'alert=KubePodCrashLooping'
+```
+
+<!-- gate: output -->
+```text
+t=  579s route=/ticket firing severity=warning alert=KubePodCrashLooping
+t=  849s route=/ticket resolved severity=warning alert=KubePodCrashLooping
 ```
 
 ### Drill 4: the dead man's switch
@@ -2274,7 +2360,7 @@ kubectl -n $MON scale deploy/alertmanager --replicas=0
 
 <!-- gate: output -->
 ```text
-ok: last Watchdog 6s ago, limit 45s
+ok: last Watchdog 26s ago, limit 45s
 deployment.apps/alertmanager scaled
 ```
 
@@ -2287,7 +2373,7 @@ kubectl -n $MON scale deploy/alertmanager --replicas=1
 
 <!-- gate: output -->
 ```text
-ALARM: last Watchdog 45s ago, limit 45s
+ALARM: last Watchdog 46s ago, limit 45s
 deployment.apps/alertmanager scaled
 ```
 
@@ -2297,7 +2383,7 @@ kubectl -n $MON exec deploy/receiver -- wget -qO- 'http://127.0.0.1:8080/deadman
 
 <!-- gate: output -->
 ```text
-ok: last Watchdog 0s ago, limit 45s
+ok: last Watchdog 3s ago, limit 45s
 ```
 
 The receiver went from `ok` to `ALARM` once Alertmanager had been silent for
@@ -2327,6 +2413,7 @@ Before a release changes anything, record the budget. Three numbers tell you
 how big the store is and how many samples each scrape brings in.
 
 ```bash
+HEAD0=$(q 'prometheus_tsdb_head_series' '.data.result[0].value[1]')
 q 'count({job="bookstore"})' '.data.result[0].value[1]'
 q 'scrape_samples_scraped{job="bookstore"}' '.data.result[0].value[1]'
 echo "head series: $HEAD0"
@@ -2336,16 +2423,16 @@ echo "head series: $HEAD0"
 ```
 16
 11
-head series: 52491
+head series: 52209
 ```
 
 The `count` is 16 series for the `bookstore` job. The scrape brings in 11
-samples. The head block holds 52,491 series in total, across every job. The
+samples. The head block holds 52,209 series in total, across every job. The
 head block is the in-memory part of the TSDB, which is where new samples land
 before they are written to disk in two-hour blocks.
 
-Now the release. It sets `USERS` to 500, so the counter gains a `user_id`
-label with 500 values:
+**Step 9a (deliberate).** Now the release. It sets `USERS` to 500, so the
+counter gains a `user_id` label with 500 values:
 
 ```bash
 kubectl -n $APP set env deploy/catalog USERS=500
@@ -2355,7 +2442,6 @@ kubectl -n $APP rollout status deploy/catalog --timeout=120s
 <!-- gate: output -->
 ```
 deployment.apps/catalog env updated
-Waiting for deployment "catalog" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 deployment "catalog" successfully rolled out
@@ -2373,39 +2459,39 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$NODE"
 <!-- gate: output -->
 ```
 4003
-head series: 56875, was 52491
-270
-p06-08-alerts-control-plane 1.331GiB / 7.134GiB
+head series: 56518, was 52209
+279
+p06-08-alerts-control-plane 1.122GiB / 7.134GiB
 ```
 
 One scrape now brings in 4003 samples, up from 11. The head block grew by
-about 4,400 series to 56,875. Prometheus holds 270 MiB resident. The `docker
-stats` line is the kind node container, which runs the control plane and every
-Pod in the cluster. Its 1.331 GiB is the highest value measured during this
-lab, so treat it as the peak. The limit shown, 7.134 GiB, is the memory the
-lab host has. It is not a limit set on the node. A rough estimate made before
-the run was about 1.8 GiB, and the measured peak came in below that.
+4,309 series to 56,518. About 3,990 of them are the counter's new series
+(4,000 minus the 8 it had before), and the rest came with the rollout, such
+as the new Pod's own cAdvisor and kube-state series. Prometheus holds 279 MiB
+resident. The `docker stats` line is the kind node container, which runs the
+control plane and every Pod in the cluster. Its 1.122 GiB is one reading, not
+a peak, because the lab takes only two. The limit shown, 7.134 GiB, is the
+memory the lab host has. It is not a limit set on the node.
 
 **Step 9b: find the series.**
 
 A series count does not say which label is at fault. The TSDB status endpoint
 answers both questions: which metrics hold the most series, and which labels
 have the most distinct values. The third query counts series by metric name,
-for the bookstore job only.
+for the bookstore job only, and keeps the top two.
 
 ```bash
 prom 'status/tsdb?limit=3' | jq -c '.data.seriesCountByMetricName'
 prom 'status/tsdb?limit=3' | jq -c '.data.labelValueCountByLabelName'
-q 'topk(3, count by (__name__) ({job="bookstore"}))' '.data.result[]|[.metric.__name__,.value[1]]|@tsv'
+q 'topk(2, count by (__name__) ({job="bookstore"}))' '.data.result[]|[.metric.__name__,.value[1]]|@tsv'
 ```
 
 <!-- gate: output -->
 ```
-[{"name":"etcd_request_duration_seconds_bucket","value":5016},{"name":"apiserver_request_duration_seconds_bucket","value":4344},{"name":"bookstore_http_requests_total","value":4008}]
-[{"name":"__name__","value":1776},{"name":"user_id","value":500},{"name":"name","value":471}]
+[{"name":"etcd_request_duration_seconds_bucket","value":5016},{"name":"apiserver_request_duration_seconds_bucket","value":4368},{"name":"bookstore_http_requests_total","value":4008}]
+[{"name":"__name__","value":1782},{"name":"user_id","value":500},{"name":"name","value":470}]
 bookstore_http_requests_total   4000
 bookstore_orders_total  3
-scrape_samples_scraped  1
 ```
 
 The label with 500 values is `user_id`: it is second in the list, behind
@@ -2450,7 +2536,6 @@ kubectl -n $MON rollout restart statefulset/prometheus && kubectl -n $MON rollou
 <!-- gate: output -->
 ```
 statefulset.apps/prometheus restarted
-Waiting for statefulset spec update to be observed...
 Waiting for partitioned roll out to finish: 0 out of 1 new pods have been updated...
 Waiting for 1 pods to be ready...
 Waiting for 1 pods to be ready...
@@ -2469,14 +2554,16 @@ q 'count({job="bookstore"})' '.data.result[0].value[1]'
 
 <!-- gate: output -->
 ```
-null
+1
 4003
 3
 8
 ```
 
-The first query, the reload check, returns `null` in this run, so it
-confirms nothing. The numbers after it do: the scrape still sees 4003 samples,
+The first query returns 1: the configuration the new Pod loaded is valid.
+The script waits for that value, because a new Pod has not yet scraped itself
+for a moment after it starts, and the query returns nothing until it has. The
+numbers after it show the drop: the scrape still sees 4003 samples,
 because the drop happens after the scrape, and 3 are left after relabeling.
 The job has 8 series where it had 16 before the release: the 3 order counters
 and the 5 series Prometheus adds for every scrape (`up` and four `scrape_*`
@@ -2554,7 +2641,7 @@ rlog 'alert=ScrapeSampleLimitHit'
 
 <!-- gate: output -->
 ```
-t= 1268s route=/ticket firing severity=warning alert=ScrapeSampleLimitHit
+t= 1040s route=/ticket firing severity=warning alert=ScrapeSampleLimitHit
 ```
 
 **Step 11b.** Only the `bookstore` job is down. Every other target is up.
@@ -2579,7 +2666,6 @@ kubectl -n $APP rollout status deploy/catalog --timeout=120s
 <!-- gate: output -->
 ```
 deployment.apps/catalog env updated
-Waiting for deployment spec update to be observed...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "catalog" rollout to finish: 1 old replicas are pending termination...
 deployment "catalog" successfully rolled out
@@ -2630,7 +2716,7 @@ blackbox-dns   kube-dns.kube-system.svc.cluster.local:53                 1
 Both probes succeed. The HTTP probe reaches the catalog's `/healthz`. The DNS
 probe asks the cluster DNS for a name.
 
-This step is deliberate. Delete the policy `allow-blackbox`, which lets the
+**Step 12a (deliberate).** Delete the policy `allow-blackbox`, which lets the
 probe reach the catalog. Then watch what the platform sees:
 
 ```bash
@@ -2658,7 +2744,7 @@ rlog 'alert=BlackboxProbeFailed'
 0
 0
 1
-t= 1343s route=/page firing severity=critical alert=BlackboxProbeFailed
+t= 1100s route=/page firing severity=critical alert=BlackboxProbeFailed
 ```
 
 The probe fails: `probe_success` is 0, and the HTTP status code is 0. The
@@ -2684,11 +2770,11 @@ rlog 'alert=BlackboxProbeFailed'
 
 <!-- gate: output -->
 ```
-t= 1343s route=/page firing severity=critical alert=BlackboxProbeFailed
-t= 1363s route=/page resolved severity=critical alert=BlackboxProbeFailed
+t= 1100s route=/page firing severity=critical alert=BlackboxProbeFailed
+t= 1110s route=/page resolved severity=critical alert=BlackboxProbeFailed
 ```
 
-The alert resolved 20 seconds after the policy came back, by the times the log
+The alert resolved 10 seconds after the policy came back, by the times the log
 prints. The policy manifest is the `allow-blackbox` document from step 4b.
 The [network policy chapter](../02-networking/06-network-policies.md) covers
 the default-deny pattern that an allow policy like this one sits on.
@@ -2715,24 +2801,24 @@ q 'node_nf_conntrack_entries / node_nf_conntrack_entries_limit' '.data.result[0]
 <!-- gate: output -->
 ```
 1
-0.3232
-NOERROR 108
-NXDOMAIN    338
+0.0038
+NOERROR 94
+NXDOMAIN    169
 SERVFAIL    0
-0.74
-0.4445
-1053
-0.008
+0.44
+0.0009
+717
+0.0055
 ```
 
-The DNS probe succeeds, and the lookup took 0.3232 seconds. Over the last 10
-minutes, CoreDNS answered 108 queries with NOERROR, 338 with NXDOMAIN, and
+The DNS probe succeeds, and the lookup took 0.0038 seconds. Over the last 10
+minutes, CoreDNS answered 94 queries with NOERROR, 169 with NXDOMAIN, and
 none with SERVFAIL. The lab does not break down which names drew the NXDOMAIN
 answers, so do not read more into that split than the numbers show. The
-request rate is 0.74 per second, and the 99th percentile of request duration
-is 0.4445 seconds. Both figures come from this one run on a single kind node.
+request rate is 0.44 per second, and the 99th percentile of request duration
+is 0.0009 seconds. Both figures come from this one run on a single kind node.
 Treat them as measurements from this lab, not as targets. The conntrack table
-holds 1053 entries, 0.008 of its limit.
+holds 717 entries, 0.0055 of its limit.
 
 ### Step 13: the footprint
 
@@ -2752,21 +2838,25 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```
-p06-08-mon    330
-p06-08-app    23
-p06-08-nodes  17
-276
-51872
-p06-08-alerts-control-plane 1.165GiB / 7.134GiB
-some avg10=0.00 avg60=0.03 avg300=0.23 total=1377980717
-full avg10=0.00 avg60=0.01 avg300=0.14 total=939312988
+p06-08-mon    246
+p06-08-app    24
+p06-08-nodes  10
+252
+52689
+p06-08-alerts-control-plane 1.079GiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1402973278
+full avg10=0.00 avg60=0.00 avg300=0.00 total=960909421
 ```
 
-At the end, the monitoring namespace holds 330 MiB of working set, and
-Prometheus holds 276 MiB resident. The head block is at 51,872 series, down
-from 56,875 after the release. The node container finished at 1.165 GiB, down
-from the 1.331 GiB peak. The `/proc/pressure/memory` file is host-wide, so
-other work on the lab host can raise it. Here it stayed low.
+At the end, the monitoring namespace holds 246 MiB of working set, and
+Prometheus holds 252 MiB resident. The head block is at 52,689 series, against
+56,518 after the release. Do not read that as the head shrinking after the
+rollback. The data directory is an `emptyDir`, so the restarts in steps 10 and
+11 each started Prometheus with an empty TSDB, and this is a young head with
+the same targets. The node container read 1.079 GiB, against 1.122 GiB after
+the release: two readings, not a peak and a trough. The
+`/proc/pressure/memory` file is host-wide, so other work on the lab host can
+raise it. Here it read 0.00 at the 5-minute average.
 
 The lab ran on a single host with 4 vCPU and about 7 GiB of memory, under
 Ubuntu 26.04.1 LTS and Docker 29.8.2, as the recording header states. The
@@ -2789,11 +2879,11 @@ Deleted nodes: ["p06-08-alerts-control-plane"]
 
 <!-- gate: output -->
 ```
-the lab took 1518 seconds after the cluster was requested; failed checks: 0
+the lab took 1337 seconds after the cluster was requested; failed checks: 0
 ```
 
-The lab took 1518 seconds, about 25 minutes, from the moment the cluster was
-requested. The cluster itself was ready after 80 seconds. The run reports zero
+The lab took 1337 seconds, about 22 minutes, from the moment the cluster was
+requested. The cluster itself was ready after 121 seconds. The run reports zero
 failed checks, and the kind cluster is deleted. The one `check` in the script
 is the unit-test run in step 3b.
 
@@ -2830,8 +2920,21 @@ result.
   rules load and evaluate, but stopping the only etcd takes the API server
   down. The quorum drills are in [11.08][c11-08], on three etcd containers.
   Source: the [etcd mixin][etcd-mixin].
+- **The other critical mixin alerts.** KubeAPIDown, KubeletDown,
+  KubeControllerManagerDown, the three certificate-expiration criticals,
+  KubePersistentVolumeInodesFillingUp and KubePersistentVolumeErrors were
+  loaded and never fired. KubeControllerManagerDown is covered only by the
+  step 3b unit test. Source: the mixin's [alerts directory][mixin-alerts] at
+  the pinned tag.
+- **The node-mixin and the prometheus-mixin.** The lab loads neither.
+  NodeConntrackTableFilling and ScrapeSampleLimitHit are teaching copies of
+  the node-mixin's NodeHighNumberConntrackEntriesUsed and the
+  prometheus-mixin's PrometheusScrapeSampleLimitHit, and production should
+  adopt the upstream ones. Sources: the [node-mixin][node-mixin] at
+  node_exporter v1.13.1 and the [prometheus-mixin][prom-mixin] at Prometheus
+  v3.16.0.
 - **`NodeConntrackTableFilling` and `CoreDNSServfailRatioHigh` firing.** Both
-  rules were loaded and queried (conntrack ratio 0.008, SERVFAIL 0) and never
+  rules were loaded and queried (conntrack ratio 0.0055, SERVFAIL 0) and never
   tripped. Sources: the [node_exporter README][ne-enabled] and the
   [CoreDNS metrics plugin][coredns-metrics].
 - **kube-proxy metrics and sync time.** Nothing scrapes kube-proxy in the
@@ -2882,10 +2985,13 @@ that works also avoids the limit.
 `kube_pod_container_status_waiting_reason` gauge for `CrashLoopBackOff` over
 `[5m]`. A sample from five minutes ago still counts, so the alert stays firing
 for about five minutes after the Pod is gone. In the transcript it fired at
-746 s and resolved at 1056 s. It is working as written.
+579 s and resolved at 849 s. It is working as written.
 
 **The dead man's switch is an age against a limit.** The Watchdog always
-fires, and Alertmanager repeats it every 20 seconds in the lab. `receiver.py`
+fires, and in the lab it reached the receiver every 30 seconds: the route
+repeats at 20 seconds, but Alertmanager sends only on its 10-second
+`group_interval` ticks. The limit must exceed that real cadence, and 45
+seconds is more than 30. `receiver.py`
 stores the time of the last Watchdog it saw, and `/deadman?max=N` answers
 `ok` while that age is at most N seconds and `ALARM` after. With Alertmanager
 scaled to zero, the age grew until it passed the 45-second limit, and it
@@ -2929,6 +3035,17 @@ real cluster differs.
 > a single point of failure for alerting, so decide early whether you need the
 > pair in [13.09][r-1309].
 
+> **In production:** keep Prometheus data on a PersistentVolumeClaim. The lab
+> uses an `emptyDir`, so every restart starts from an empty TSDB and the 6-hour
+> retention keeps nothing across it. Use `volumeClaimTemplates` in the
+> StatefulSet, and size the volume from the head series and the retention you
+> choose.
+
+> **In production:** name the labels that identify the object in every
+> inhibit rule. The lab's `equal` list holds the alertname, the namespace and
+> the claim. With `equal: [alertname]` alone, one critical alert mutes the
+> warning for every other object with that alertname.
+
 > **In production:** route by team, using the routing tree in [13.09][c13]. The
 > lab sends critical alerts to `/page` and everything else to `/ticket`, and
 > that is the smallest design that still separates a page from a ticket.
@@ -2963,11 +3080,12 @@ expression with `prometheusRules` renders the recording rules.
 jsonnet -S -e 'std.manifestYamlDoc((import "mixin.libsonnet").prometheusAlerts)' > kubernetes-alerts.yml
 ```
 
-**Check and test the rules.** `PIPESTATUS` is bash. A lint finding still
-exits 0, so read the output.
+**Check and test the rules.** A lint finding still exits 0, so read the
+output. Read `$?` straight after the command: through a pipe into `head`, the
+exit code can be SIGPIPE's 141.
 
 ```bash
-promtool check rules render/kubernetes-rules.yml 2>&1 | head -6; echo "exit=${PIPESTATUS[0]}"
+lint=$(promtool check rules render/kubernetes-rules.yml 2>&1); rc=$?; echo "$lint" | head -6; echo "exit=$rc"
 promtool test rules platform.test.yaml
 ```
 
@@ -3119,9 +3237,10 @@ and why is 0.0.0.0 not a production setting?
 <details>
 <summary>Answer</summary>
 
-Without a token the request has no identity, so it gets 403. The Prometheus
-ServiceAccount's token has a ClusterRole that allows `get` on `/metrics`, so it
-gets 200. Separately, `0.0.0.0` listens on every interface, so the endpoint
+Without a token the request is treated as `system:anonymous`, which the
+authorizer does not allow on `/metrics`, so it gets 403. The Prometheus
+ServiceAccount's token has a ClusterRole that allows `get` on `/metrics`, so
+it gets 200. Separately, `0.0.0.0` listens on every interface, so the endpoint
 answers on every network the node has. Bind to the node address and restrict
 the port.
 
@@ -3181,6 +3300,8 @@ alert goes.
 - [Prometheus releases][prom-rel], [Alertmanager releases][am-rel] and
   [kube-state-metrics releases][ksm-rel].
 - [go-jsonnet v0.22.0][gojsonnet] and [jsonnet-bundler releases][jb-rel].
+- The [node-mixin][node-mixin] and the [prometheus-mixin][prom-mixin], the
+  maintained alerts for hosts and for Prometheus itself.
 
 [mixin]: https://github.com/kubernetes-sigs/kubernetes-mixin
 [etcd-mixin]: https://github.com/etcd-io/etcd/tree/v3.7.4/contrib/mixin
@@ -3236,6 +3357,8 @@ alert goes.
 [psa]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [kubeadm-flags]: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/control-plane-flags/
 [gojsonnet]: https://github.com/google/go-jsonnet/releases/tag/v0.22.0
+[node-mixin]: https://github.com/prometheus/node_exporter/tree/v1.13.1/docs/node-mixin
+[prom-mixin]: https://github.com/prometheus/prometheus/tree/v3.16.0/documentation/prometheus-mixin
 [jb-rel]: https://github.com/jsonnet-bundler/jsonnet-bundler/releases
 [lt]: ../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md#which-long-term-store
 [mixin-alerts]: https://github.com/kubernetes-sigs/kubernetes-mixin/tree/version-1.6.0/alerts
