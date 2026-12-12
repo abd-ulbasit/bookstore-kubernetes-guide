@@ -505,3 +505,30 @@ exceptions:
     upstream: https://github.com/kubernetes/node-problem-detector/blob/v1.37.0/deployment/node-problem-detector.yaml
     chapter: 08-day-2-operations/03-troubleshooting-playbook.md
     expires: 2027-06-30
+
+  - namespace: p19-04-csi
+    level: privileged
+    reason: >-
+      The 19.04 lab installs csi-driver-host-path. Its plugin container is
+      privileged and bind-mounts under /var/lib/kubelet with Bidirectional mount
+      propagation, which needs a privileged container, and its volumes are host
+      directories mounted as hostPath. Restricted and baseline both forbid
+      those. The namespace holds only the plugin and its three sidecars and keeps
+      audit and warn at restricted. The lab runs on its own kind cluster and
+      deletes the cluster at the end.
+    upstream: https://github.com/kubernetes-csi/csi-driver-host-path/tree/v1.19.0/deploy/kubernetes-1.35/hostpath
+    chapter: 19-running-kubernetes-yourself/04-node-maintenance-and-failure.md
+    expires: 2027-06-30
+
+  - namespace: p19-04-kured
+    level: privileged
+    reason: >-
+      The 19.04 lab runs kured 1.23.0. Its DaemonSet sets hostPID: true and
+      privileged: true so that its reboot command can enter the host's mount
+      namespace with nsenter, and it mounts the node's /var/run as a hostPath
+      for the reboot sentinel. Restricted and baseline both forbid those. The
+      namespace holds only that DaemonSet and keeps audit and warn at restricted.
+      The lab runs on its own kind cluster and deletes the cluster at the end.
+    upstream: https://github.com/kubereboot/kured/releases/download/1.23.0/kured-1.23.0-combined.yaml
+    chapter: 19-running-kubernetes-yourself/04-node-maintenance-and-failure.md
+    expires: 2027-06-30

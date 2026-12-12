@@ -140,7 +140,7 @@ a threat.
 Throttling, cgroups v2 and pressure stall information are the subject of
 chapter [19.02](02-cgroups-throttling-and-pressure.md). The Pod start path and node
 debugging are in 19.03 <!-- link-later: 19.03 -->. Node maintenance and
-failure are in 19.04 <!-- link-later: 19.04 -->.
+failure are in [19.04](04-node-maintenance-and-failure.md).
 
 ## Threats and controls
 
@@ -400,8 +400,8 @@ start, and it keeps restarting. The CPU manager section later in this chapter
 covers the policy and its options.
 
 Drain, graceful node shutdown and node replacement are node maintenance. That
-topic is chapter 19.04, node maintenance and failure
-<!-- link-later: 19.04 -->, and this chapter does not cover it. The four steps
+topic is chapter [19.04](04-node-maintenance-and-failure.md), node maintenance
+and failure, and this chapter does not cover it. The four steps
 above are enough for any change that does not touch the CPU manager.
 
 ## Eviction, OOM and storage
@@ -2375,9 +2375,9 @@ is given for each.
 - **GKE and AKS formulas.** Source: the [GKE node sizing page][r18] and the
   [AKS node resource reservations page][r19]. Reason: nothing in this chapter
   runs on a managed cloud.
-- **Graceful node shutdown.** Source: chapter 19.04,
-  <!-- link-later: 19.04 --> not yet written. Reason: the lab did not shut the
-  node down.
+- **Graceful node shutdown.** Source: chapter
+  [19.04](04-node-maintenance-and-failure.md), which reads the shutdown
+  settings from a kubelet. Reason: the lab did not shut the node down.
 - **The cluster delete on exit.** Source: the lab script. Reason: the
   recording ends before the delete, so its output is not shown.
 
