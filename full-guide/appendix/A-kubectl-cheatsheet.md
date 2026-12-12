@@ -585,6 +585,7 @@ way. Read the chapter; keep this page for the syntax.
 | `debug node` (host namespaces) and the exceptions a debug namespace needs | Part [05.06](../05-security/06-control-plane-and-node-hardening.md), node hardening; [00.08](../00-foundations/08-security-foundations.md), the exceptions registry |
 | Namespaces, ResourceQuota, `create quota` | [08-day-2-operations/04: Multi-tenancy and namespaces](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) |
 | CRDs/operators, `api-resources` for CRD discovery | [08-day-2-operations/05: Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) |
+| Work on the node itself: `crictl`, the kubelet's config and drop-ins, cgroup files, static Pods, the eviction API and etcd snapshots | [Part 19](../19-running-kubernetes-yourself/README.md), starting with [19.03](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md) |
 | The full bootstrap order & `kubectl wait` gating | [09-end-to-end-bookstore/01: Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) |
 
 Node lifecycle (drain/cordon) and `crictl` (data-plane peek inside a kind node):
