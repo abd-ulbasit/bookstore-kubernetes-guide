@@ -60,8 +60,11 @@ Three things every Kubernetes team eventually loses without backups:
 [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md) introduced
 Velero in the abstract: the three state layers (etcd / app desired
 state / PV data), the three corresponding backups, the restore-test
-discipline. That chapter ran Velero against a kind cluster with MinIO
-as the object store. This chapter is the **EKS-specific overlay**:
+discipline. That chapter installed Velero with placeholder credentials
+and no object store, so it ran no backup and no restore; [Part 08
+ch.06](../08-day-2-operations/06-restore-drills-and-cluster-migration.md)
+runs the loop on kind against a Garage store, with data movement and a
+restore into a second cluster. This chapter is the **EKS-specific overlay**:
 IRSA wires Velero to S3 + EBS without a static credential, the AWS
 plugin handles the EBS volume side, and the schedule discipline
 sits alongside the AWS-side billing reality.
