@@ -598,6 +598,30 @@ ch.06](../06-production-readiness/06-capacity-and-cost.md) said this); the
 *efficiency ratio* (usage ÷ request) and the spot/consolidation behaviour are
 real on the managed cluster.
 
+### 5a. Headroom on managed clouds
+
+Karpenter and the Cluster Autoscaler both start a node only after a Pod is
+Pending, and a managed node takes minutes to become available. The EKS best
+practices say that nodes "can take multiple minutes to become available". The
+Cluster Autoscaler FAQ gives the GCE figure: "usually takes 3 to 4 minutes
+from CA request to when pods can be scheduled on newly created nodes". No
+Karpenter figure is given here, because no primary source gave one.
+
+The pause-pod overprovisioner from
+[Part 06 ch.06 section 6][headroom-lab]
+applies to both, and only the Cluster Autoscaler case was run. There, its
+placeholders use priority -10, the lowest priority that triggers a scale-up.
+On Karpenter, preferred affinities are treated as required, so the
+placeholder count becomes a minimum node count.
+
+That lab used kwok fake nodes, so it measured the scheduling path and not a
+cloud's node boot time. Its numbers are not a cloud benchmark. Karpenter, KEDA
+and real cloud nodes were not run there.
+
+Headroom is idle capacity, and you pay for it all day. Raise it before a
+known peak with a CronJob or a KEDA cron scaler, and lower it after the peak,
+rather than leaving a flat overprovisioner sized for the peak.
+
 ### 6. Checking the objects before the CRDs exist
 
 ```sh
@@ -976,9 +1000,17 @@ Cloud production-readiness checklist (each concern → its Part-10 chapter):
   EC2 instance metadata options
   <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html>,
   and Azure Spot VMs <https://learn.microsoft.com/en-us/azure/virtual-machines/spot-vms>.
+- Cited, not run (checked 2026-12-12), for section 5a: the EKS best practices
+  for the Cluster Autoscaler
+  <https://docs.aws.amazon.com/eks/latest/best-practices/cas.html>, the
+  Cluster Autoscaler 1.36.2 FAQ
+  <https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.36.2/cluster-autoscaler/FAQ.md>,
+  and Karpenter scheduling <https://karpenter.sh/docs/concepts/scheduling/>.
 - Cited, not run (checked 2026-11-04): Google Cloud Spot VMs
   <https://docs.cloud.google.com/compute/docs/instances/spot>, GKE Spot VMs
   <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/spot-vms>,
   GKE pricing <https://docs.cloud.google.com/kubernetes-engine/pricing>, and
   the GKE cluster autoscaler
   <https://docs.cloud.google.com/kubernetes-engine/docs/how-to/cluster-autoscaler>.
+
+[headroom-lab]: ../06-production-readiness/06-capacity-and-cost.md#6-headroom-for-fast-scale-up

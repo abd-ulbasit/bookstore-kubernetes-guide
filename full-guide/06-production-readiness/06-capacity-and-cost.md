@@ -4,11 +4,13 @@
 > wastes spend, under-request evicts and OOMs; the CPU-limit throttling debate
 > revisited), the **VPA recommender** as a sizing tool, **ResourceQuota** and
 > **LimitRange** as spend ceilings against denial of wallet, cluster cost
-> visibility with OpenCost and its billing credential, and the **FinOps
+> visibility with OpenCost and its billing credential, **headroom** that lets a
+> burst schedule in seconds instead of waiting for a node, and the **FinOps
 > loop**, applied by deriving right-sized catalog requests from the metrics
 > gathered in [ch.01](01-observability-metrics.md).
 
-**Estimated time:** ~15 min read · ~60 min hands-on **Prerequisites:** [Part
+**Estimated time:** ~15 min read · ~60 min hands-on, plus ~20 min for the
+headroom lab in section 6 **Prerequisites:** [Part
 01 ch.03](../01-core-workloads/03-resources-and-qos.md): requests reserve,
 limits cap, QoS decides eviction · [Part 06
 ch.01](01-observability-metrics.md): usage data drives right-sizing · [Part 06
@@ -18,9 +20,11 @@ without over- or under-provisioning · • use the VPA recommender as a sizing
 tool without enabling auto-updates · • configure ResourceQuota and LimitRange
 as namespace guardrails and as denial-of-wallet controls · • read cluster cost
 with OpenCost and keep its billing credential out of values files · • run the
-FinOps loop on the Bookstore: measure → right-size → save → re-measure
+FinOps loop on the Bookstore: measure → right-size → save → re-measure · •
+reserve headroom with a negative-priority placeholder Deployment, and raise it
+before a known peak with a narrowly scoped CronJob
 
-<!-- tags: cost, finops, autoscaling, quotas, day-2 -->
+<!-- tags: cost, finops, autoscaling, quotas, headroom, day-2 -->
 
 ## Why this exists
 
@@ -110,13 +114,14 @@ A cluster-economics framing on top:
 ## Threats and controls
 
 Cost becomes a security problem when a workload can spend money nobody
-approved. Three threats are specific to this chapter:
+approved. Four threats are specific to this chapter:
 
 | Threat | Control | Goes deeper |
 |---|---|---|
 | Denial of wallet: a runaway or hostile workload asks for more CPU, memory, storage or public load balancers than the budget allows, and the autoscaler buys the nodes to serve it. | A namespace ResourceQuota on requests and on the cloud-billed objects, and a LimitRange per container. A cloud budget alert is a late, detective backstop. | Per-container limits: [01.03](../01-core-workloads/03-resources-and-qos.md). Tenant quotas: [08.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md). |
 | The OpenCost billing credential is read by anything that can read its Secret or its values file. | The key sits in a read-only Secret mount, from a file that never enters Git, under a billing-read role. Where the cloud offers workload identity, there is no key at all. | Secret handling: [03.02](../03-config-and-storage/02-secrets.md). Workload identity: [10.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md). |
 | Cost data reaches people who should not see per-team spend, and the cost tool can read most of the cluster. | A ClusterIP Service, the MCP server and the UI off, a port-forward for the API, and a default-deny NetworkPolicy with explicit allows. Its cluster-wide read is kept in view. | Edge access and rate limiting: [13.07](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md). Network policy: [02.06](../02-networking/06-network-policies.md). |
+| A job that changes the headroom before a peak holds a token that can scale workloads, and a broad role would let it scale or delete any of them. | A ServiceAccount of its own, a Role that names one object (`deployments/scale` of the overprovisioner, `get` and `patch` only), and a token mounted only in the CronJob's Pod. Section 6 shows the refusals. | RBAC: [05.01](../05-security/01-authn-authz-rbac.md). |
 
 Scaling driven by someone else's load is also a cost attack.
 [ch.04](04-autoscaling.md) owns that row. The quota below is the ceiling the
@@ -167,7 +172,8 @@ Save each YAML block under the file name its commands use, for example
 We will: (1) measure catalog's usage under load; (2) derive a right-sized
 block and check that the namespace accepts it; (3) put a spend quota on the
 namespace and watch it refuse a public load balancer; (4) dry-run the VPA
-recommender; (5) install OpenCost with its billing key in a Secret.
+recommender; (5) install OpenCost with its billing key in a Secret; (6) hold
+back headroom for fast scale-up.
 
 The output blocks come from a lab cluster run. That cluster's node names
 differ from yours, and the run used scratch namespaces named after this
@@ -178,6 +184,30 @@ for real the namespaces, their ServiceAccounts and RBAC, the reader's
 reserved CPU, and OpenCost with a stand-in Prometheus. The OpenCost exporter
 started and exited at its Prometheus check (section 5). The VPA recommender
 and the load Job were checked with server-side dry runs only, so neither ran.
+
+> **About section 6.** The headroom lab was recorded later than the rest of
+> this chapter. The script
+> `full-guide/examples/security-lab/labs/06-06-overprov.sh` ran its steps 19a
+> to 19o on the lab host, a four-core laptop, and not on a GitHub Actions
+> runner. It used a local harness that mirrors `lab-on-runner.yml`. The
+> transcript is committed at
+> `full-guide/examples/security-lab/evidence/06-06.txt`. The lab is tier A
+> (kind). Run it only against a cluster you own. It builds a three-node kind
+> cluster of its own, `p06-06-headroom`, and creates a PriorityClass, an
+> overprovisioner Deployment, the Cluster Autoscaler with the kwok provider
+> (fake nodes, no cloud) and a CronJob with a scoped ServiceAccount. The final
+> run took about 15 minutes. It used kind v0.33.0, kubectl v1.37.2,
+> Kubernetes v1.37.0, Cluster Autoscaler v1.36.2 and kwok v0.8.0, each
+> checked against a published SHA-256 or pinned by digest.
+>
+> The first five runs did not give a clean recording. In the first, the
+> namespaces for the two controllers were not found, so neither controller
+> ran. In the second, the API server of the slow lab host timed out on a TLS
+> handshake. In the third, the autoscaler and the kwok controller stayed
+> Pending on a worker, and the script now runs them on the control-plane node.
+> In the fourth, one check failed: both placeholders were not Ready again. In
+> the fifth, the kubectl download failed with "No route to host". The sixth
+> run passed with `checks failed: 0`, and this chapter quotes its transcript.
 
 ### 0. Prerequisites (self-bootstrapping)
 
@@ -1167,6 +1197,910 @@ default-deny        <none>                            11m
 opencost-opencost   app.kubernetes.io/name=opencost   11m
 ```
 
+### 6. Headroom for fast scale-up
+
+#### Why
+
+A new node takes minutes to become ready on a cloud. The Cluster Autoscaler
+FAQ gives the GCE figure: "on GCE it usually takes 3 to 4 minutes from CA
+request to when pods can be scheduled on newly created nodes". The EKS best
+practices say that nodes "can take multiple minutes to become available,
+which can increase pod scheduling latency by an order of magnitude". The
+autoscaler acts only once a Pod is Pending, so a burst that lands on a full
+cluster waits for the whole node boot.
+
+Headroom is idle capacity bought in advance. A placeholder Pod at low
+priority holds CPU on a worker. When real work needs that CPU, the scheduler
+preempts the placeholder and the real Pod starts at once. The placeholder
+then waits as Pending, and that is the signal that adds the next node.
+[ch.04](04-autoscaling.md) covers the HPA side of the same burst.
+
+#### Reserve it
+
+The recorded steps ran in `labs/06-06-overprov.sh`, which builds a
+three-node kind cluster of its own, with Pod Security `restricted` as the
+cluster default. To follow by hand, use a cluster of that shape that you own.
+The commands use these names:
+
+```sh
+CLUSTER=p06-06-headroom
+NS=p06-06-headroom
+AS=p06-06-autoscaler
+KW=p06-06-kwok
+SA=system:serviceaccount:p06-06-headroom:headroom-scaler
+BURST=8
+```
+
+This section saves and applies `workloads.yaml`, `scaler.yaml` and
+`crons.yaml`, and shows each in full, except that the second CronJob in
+`crons.yaml` is described and not shown. The script writes the other files
+(`kind.yaml`, `namespaces.yaml`, `orders.yaml`, `checkout.yaml`,
+`packed.yaml`, `kwok-cluster.yaml`, `kwok-controller.yaml` and
+`autoscaler.yaml`), so read them there. Every workload in them carries the
+baseline, and every image is pinned by digest.
+
+Step 19b built the cluster. Its etcd runs with fsync off. That is safe only
+for a disposable lab cluster, and this one is disposable.
+
+```sh
+kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+kubectl get nodes
+kubectl -n kube-system get pod -l component=etcd -o jsonpath='{.items[0].spec.containers[0].command}' | tr ',' '\n' | grep fsync
+```
+
+<!-- gate: output -->
+```text
+Creating cluster "p06-06-headroom" ...
+Set kubectl context to "kind-p06-06-headroom"
+# ...
+NAME                            STATUS   ROLES           AGE   VERSION
+p06-06-headroom-control-plane   Ready    control-plane   81s   v1.37.0
+p06-06-headroom-worker          Ready    <none>          67s   v1.37.0
+p06-06-headroom-worker2         Ready    <none>          67s   v1.37.0
+# ...
+"--unsafe-no-fsync=true"]
+```
+
+Step 19c created three namespaces, each labelled `restricted` for enforce,
+audit and warn, and then measured the free CPU of each worker. The orders,
+checkout and packed Deployments below are pause Pods like the placeholders,
+at the default priority 0, and they carry the same baseline. The filter that
+measures the free CPU is saved as `free.jq`:
+
+```jq
+def m: if endswith("m") then rtrimstr("m")|tonumber else (tonumber*1000) end;
+.items[] | .metadata.name as $n | (.status.allocatable.cpu|m) as $a |
+([$p[0].items[] | select(.spec.nodeName==$n and (.status.phase=="Running" or .status.phase=="Pending"))
+  | .spec.containers[] | (.resources.requests.cpu // "0m") | m] | add // 0) as $r |
+"\($n) allocatable=\($a)m requested=\($r)m free=\($a-$r)m"
+```
+
+```sh
+kubectl apply -f namespaces.yaml
+kubectl get ns "$NS" "$AS" "$KW" -L pod-security.kubernetes.io/enforce
+kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o json >nodes.json
+kubectl get pods -A -o json >pods.json
+jq -r --slurpfile p pods.json -f free.jq nodes.json
+```
+
+<!-- gate: output -->
+```text
+namespace/p06-06-headroom created
+namespace/p06-06-autoscaler created
+namespace/p06-06-kwok created
+NAME                STATUS   AGE   ENFORCE
+p06-06-headroom     Active   1s    restricted
+p06-06-autoscaler   Active   1s    restricted
+p06-06-kwok         Active   1s    restricted
+# ...
+p06-06-headroom-worker allocatable=4000m requested=100m free=3900m
+p06-06-headroom-worker2 allocatable=4000m requested=100m free=3900m
+```
+
+Each worker has 3900m free. The lab used a unit of 195m, one twentieth of
+that. An orders Pod asks for 11 units (2145m), a placeholder for 7 units
+(1365m) and a checkout Pod for 2 units (390m). A worker therefore holds one
+of each with no CPU left over, and two Pods of one kind never fit on one
+worker.
+
+Step 19d added the PriorityClass, a ServiceAccount and the overprovisioner
+Deployment. The file is `workloads.yaml`, and the pause image is pinned by
+digest:
+
+```yaml
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: headroom-placeholder
+value: -10
+globalDefault: false
+preemptionPolicy: Never
+description: "Placeholder Pods that reserve headroom. Any Pod at priority 0 or higher preempts them."
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: headroom-workload
+  namespace: p06-06-headroom
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: overprovisioner
+  namespace: p06-06-headroom
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: overprovisioner
+  template:
+    metadata:
+      labels:
+        app: overprovisioner
+    spec:
+      priorityClassName: headroom-placeholder
+      serviceAccountName: headroom-workload
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        runAsGroup: 65535
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10.1@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 1365m
+              memory: 16Mi
+            limits:
+              memory: 16Mi
+```
+
+The pause container writes no files, so the Pod mounts no emptyDir for `/tmp`.
+The manifest is the one the lab applied.
+
+```sh
+kubectl apply -f workloads.yaml
+```
+
+<!-- gate: output -->
+```text
+priorityclass.scheduling.k8s.io/headroom-placeholder created
+serviceaccount/headroom-workload created
+deployment.apps/overprovisioner created
+```
+
+```sh
+kubectl apply -f orders.yaml -f checkout.yaml
+kubectl -n "$NS" rollout status deploy/overprovisioner deploy/orders deploy/checkout --timeout=180s 2>&1 | tail -3
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/orders created
+deployment.apps/checkout created
+Waiting for deployment "checkout" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "checkout" rollout to finish: 1 of 2 updated replicas are available...
+deployment "checkout" successfully rolled out
+```
+
+Step 19e checked the reservation. There is one placeholder per worker, and
+the CPU requests on the first worker are at 100%.
+
+```sh
+kubectl get priorityclass headroom-placeholder -o custom-columns=NAME:.metadata.name,VALUE:.value,PREEMPTION:.preemptionPolicy
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priority,NODE:.spec.nodeName,PHASE:.status.phase --sort-by=.metadata.name
+kubectl describe node "$CLUSTER-worker" | grep -A5 'Allocated resources' | grep -E 'Resource|cpu'
+```
+
+<!-- gate: output -->
+```text
+NAME                   VALUE   PREEMPTION
+headroom-placeholder   -10     Never
+# ...
+NAME                              PRIORITY   NODE                      PHASE
+checkout-5fcb645f67-bq9lm         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-sfv54         0          p06-06-headroom-worker    Running
+orders-75cc8c67c6-9hfxs           0          p06-06-headroom-worker    Running
+orders-75cc8c67c6-c6lss           0          p06-06-headroom-worker2   Running
+overprovisioner-b5fbbbf9b-r9f7q   -10        p06-06-headroom-worker2   Running
+overprovisioner-b5fbbbf9b-wzlc6   -10        p06-06-headroom-worker    Running
+# ...
+  Resource           Requests   Limits
+  cpu                4 (100%)   0 (0%)
+# ...
+check: the two placeholders sit on different workers: ok
+check: orders and checkout are Ready: ok
+```
+
+The value is -10, not the -1000 that the Kubernetes task page uses for its
+placeholders. The Cluster Autoscaler FAQ explains the choice: "Priority -10
+will be reserved for overprovisioning pods as it is the lowest priority that
+triggers scaling clusters." The autoscaler's
+`--expendable-pods-priority-cutoff` flag defaults to -10. Pods below that
+cutoff are expendable, and the flag's help says they "don't cause scale up".
+So a placeholder at -1000 would not trigger a scale-up at the default
+setting. That is an inference from those two sources. The lab did not test
+-1000.
+
+The placeholders also set `preemptionPolicy: Never`. A Pod with that policy
+is queued ahead of lower-priority Pods but cannot preempt other Pods. A
+placeholder must never evict anything, so when the workers are full it waits
+as Pending, and the autoscaler sees it.
+
+#### Spend it
+
+Step 19f scaled checkout to `$BURST` replicas, which was 8 in this run. The
+lab's poll saw 8 Ready checkout Pods 103 seconds after the scale command.
+
+```sh
+kubectl -n "$NS" scale deploy/checkout --replicas=$BURST
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/checkout scaled
+```
+
+Eight checkout Pods are Running, and the two placeholders are Pending. The
+checkout Pods have priority 0 and the placeholders -10.
+
+```sh
+kubectl -n "$NS" get pods -l 'app in (checkout,overprovisioner)' -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priority,NODE:.spec.nodeName,PHASE:.status.phase --sort-by=.spec.priority
+```
+
+<!-- gate: output -->
+```text
+NAME                              PRIORITY   NODE                      PHASE
+overprovisioner-b5fbbbf9b-9lldl   -10        <none>                    Pending
+overprovisioner-b5fbbbf9b-b6dvv   -10        <none>                    Pending
+checkout-5fcb645f67-78g59         0          p06-06-headroom-worker    Running
+checkout-5fcb645f67-bq9lm         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-cwxwp         0          p06-06-headroom-worker    Running
+checkout-5fcb645f67-df2tv         0          p06-06-headroom-worker    Running
+checkout-5fcb645f67-gml6x         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-hmj85         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-lr2w5         0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-sfv54         0          p06-06-headroom-worker    Running
+```
+
+The Pods were scheduled by preemption. The events show four `Preempted`
+events, two for each placeholder.
+
+```sh
+kubectl -n "$NS" get events --field-selector reason=Preempted -o custom-columns=REASON:.reason,POD:.involvedObject.name,MESSAGE:.message
+```
+
+<!-- gate: output -->
+```text
+REASON      POD                               MESSAGE
+Preempted   overprovisioner-b5fbbbf9b-r9f7q   Preempted by pod d90b628d-8e79-415b-811d-93f9e1a542e4 on node p06-06-headroom-worker2
+Preempted   overprovisioner-b5fbbbf9b-r9f7q   Preempted by pod f6a0d5c9-11a4-489d-94b8-ee93bd12a2a0 on node p06-06-headroom-worker2
+Preempted   overprovisioner-b5fbbbf9b-wzlc6   Preempted by pod f36cf358-4316-4902-83ff-6b3831aa2399 on node p06-06-headroom-worker
+Preempted   overprovisioner-b5fbbbf9b-wzlc6   Preempted by pod f2e9fbca-8a77-41f6-9bf3-a6aee61dce0b on node p06-06-headroom-worker
+```
+
+The two placeholders are now Pending, and the scheduler records why:
+
+```sh
+kubectl -n "$NS" get pods -l app=overprovisioner -o json | jq -r '.items[] | .metadata.name + " " + (.status.conditions[] | select(.type=="PodScheduled") | .status + " " + .reason + ": " + (.message | .[0:140]))'
+```
+
+<!-- gate: output -->
+```text
+overprovisioner-b5fbbbf9b-9lldl False Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: not eligible due to preemptionPolicy=Never.
+overprovisioner-b5fbbbf9b-b6dvv False Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: not eligible due to preemptionPolicy=Never.
+```
+
+Step 19g ended the burst. Checkout went to 0, and the placeholders came back
+by themselves onto the workers. Checkout then went back to 2.
+
+```sh
+kubectl -n "$NS" scale deploy/checkout --replicas=0
+kubectl -n "$NS" rollout status deploy/overprovisioner --timeout=180s
+kubectl -n "$NS" get pods -l app=overprovisioner -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+kubectl -n "$NS" scale deploy/checkout --replicas=2
+kubectl -n "$NS" rollout status deploy/checkout --timeout=180s
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/checkout scaled
+Waiting for deployment "overprovisioner" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "overprovisioner" rollout to finish: 1 of 2 updated replicas are available...
+deployment "overprovisioner" successfully rolled out
+NAME                              NODE                      PHASE
+overprovisioner-b5fbbbf9b-9lldl   p06-06-headroom-worker    Running
+overprovisioner-b5fbbbf9b-b6dvv   p06-06-headroom-worker2   Running
+# ...
+deployment.apps/checkout scaled
+Waiting for deployment "checkout" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "checkout" rollout to finish: 1 of 2 updated replicas are available...
+deployment "checkout" successfully rolled out
+# ...
+check: both placeholders are Running again: ok
+```
+
+#### Measure it
+
+The `lat` function reads each Pod's `creationTimestamp` and the
+`lastTransitionTime` of its PodScheduled and Ready conditions, and prints the
+difference in seconds. It takes a label selector and a UTC time from before
+the scale command. The lab script sets it with
+`T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)` just before the scale command. The
+function compares it as text with `creationTimestamp`, so it must use the same
+format. Pod timestamps are whole seconds, so every latency here is rounded to
+the second.
+
+```sh
+lat() { # lat SELECTOR SINCE: seconds from creationTimestamp to PodScheduled and to Ready
+  kubectl -n "$NS" get pods -l "$1" -o json | jq -r --arg since "$2" '
+    def t: fromdateiso8601;
+    def secs: if . == null then "never" else "\(.)s" end;
+    [.items[] | select(.metadata.creationTimestamp >= $since)
+      | (.metadata.creationTimestamp|t) as $c
+      | ([.status.conditions[]? | select(.type=="PodScheduled" and .status=="True") | .lastTransitionTime|t][0]) as $s
+      | ([.status.conditions[]? | select(.type=="Ready" and .status=="True") | .lastTransitionTime|t][0]) as $r
+      | {n: .metadata.name, node: (.spec.nodeName // "-"), s: (if $s then $s-$c else null end), r: (if $r then $r-$c else null end)}] as $p
+    | ($p | sort_by(.n)[] | "\(.n)  scheduled after \(.s|secs)  Ready after \(.r|secs)  on \(.node)"),
+      "\($p|length) Pods; slowest scheduled after \([$p[].s]|max|secs), slowest Ready after \([$p[].r]|max|secs); \($p|map(select(.r==null))|length) not Ready"'
+}
+```
+
+```sh
+lat app=checkout "$T0"
+```
+
+<!-- gate: output -->
+```text
+checkout-5fcb645f67-78g59  scheduled after 75s  Ready after 95s  on p06-06-headroom-worker
+checkout-5fcb645f67-cwxwp  scheduled after 75s  Ready after 95s  on p06-06-headroom-worker
+checkout-5fcb645f67-df2tv  scheduled after 75s  Ready after 95s  on p06-06-headroom-worker
+checkout-5fcb645f67-gml6x  scheduled after 75s  Ready after 90s  on p06-06-headroom-worker2
+checkout-5fcb645f67-hmj85  scheduled after 75s  Ready after 87s  on p06-06-headroom-worker2
+checkout-5fcb645f67-lr2w5  scheduled after 75s  Ready after 91s  on p06-06-headroom-worker2
+6 Pods; slowest scheduled after 75s, slowest Ready after 95s; 0 not Ready
+```
+
+The function counts only Pods created after the scale command. The two
+checkout Pods from step 19e were already running, so they are not in this
+output. That is why the output lists 6 Pods while the lab's poll counted 8
+Ready Pods.
+
+The three cases side by side, from the transcript's `lat` output:
+
+| Step | Case | Pods | Scheduled after | Ready after |
+|---|---|---|---|---|
+| 19i | No headroom, fake node added by the autoscaler | 6 | 11 s | 11 s |
+| 19k | Headroom and the autoscaler together | 6 | 3 s | 12 to 13 s |
+| 19f | Headroom, no autoscaler, preempted | 6 | 75 s | 87 to 95 s |
+
+Step 19f's 75 seconds is an outlier, and it is not the measurement to use.
+The image pulls that step 19b started in the background ran until step 19h
+waited for them, so they may explain it. The cause was not isolated. Step 19k
+is the measurement.
+
+Fake nodes boot at once. In step 19i, the 11 seconds is the autoscaler's
+decision time and the scheduling, not a machine starting. On a cloud, the
+same no-headroom case is the node boot time, which the CA FAQ puts at 3 to 4
+minutes on GCE. Ready times include work on the slow lab host, so they are
+not a benchmark. Scheduled latency is the headline metric.
+
+#### The full loop with the Cluster Autoscaler
+
+Step 19a checked the kind, kubectl and kwok downloads against their published
+SHA-256 values before the lab used them.
+
+The Cluster Autoscaler runs with the kwok provider. The provider makes fake
+Node objects, so the lab needs no cloud account. Two parts are kwok-only: the
+fake nodes, and the taint that the kwok README says the provider puts on its
+template nodes by default (`kwok-provider=true:NoSchedule`). The lab sets
+`nodes.skipTaint: true`, so the fake nodes take ordinary Pods. The provider
+does not drain a node it deletes.
+
+The provider is in the 1.36.2 tree of the autoscaler and gone from the
+1.37.0 tree. The removal commit (6de93b94b4) says the clusterapi,
+externalgrpc and kwok providers moved to the kubernetes-sigs/cluster-autoscaler
+repository. The lab runs the v1.36.2 image, pinned by digest, against
+Kubernetes 1.37.0, and the image's `--help` lists `kwok` among the values of
+`--cloud-provider`. The kwok controller is v0.8.0.
+
+Step 19h installed the kwok controller and the autoscaler. Their manifests
+are in the lab script, so only the output is shown here.
+
+```sh
+docker exec "$CLUSTER-control-plane" crictl images 2>&1 | grep -E 'cluster-autoscaler|kwok|curl' | awk '{print $1, $3}'
+kubectl apply --server-side -f kwok-cluster.yaml 2>&1 | grep -c -E 'serverside-applied' | sed 's/^/objects applied: /'
+kubectl apply -f autoscaler.yaml
+kubectl -n "$AS" rollout status deploy/cluster-autoscaler --timeout=300s
+kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -i -E 'kwok|node ?group|cloud provider' | cut -c1-200 | head -8
+kubectl -n "$AS" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName
+kubectl -n "$KW" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName
+```
+
+<!-- gate: output -->
+```text
+registry.k8s.io/autoscaling/cluster-autoscaler 2ea1d0cf77650
+docker.io/curlimages/curl 7551dbeefe0d9
+registry.k8s.io/kwok/kwok 8b980198bbeeb
+# ...
+objects applied: 14
+# ...
+deployment.apps/kwok-controller created
+Waiting for deployment "kwok-controller" rollout to finish: 0 of 1 updated replicas are available...
+deployment "kwok-controller" successfully rolled out
+# ...
+serviceaccount/cluster-autoscaler created
+clusterrole.rbac.authorization.k8s.io/p06-06-cluster-autoscaler created
+clusterrolebinding.rbac.authorization.k8s.io/p06-06-cluster-autoscaler created
+role.rbac.authorization.k8s.io/cluster-autoscaler created
+rolebinding.rbac.authorization.k8s.io/cluster-autoscaler created
+configmap/kwok-provider-config created
+configmap/kwok-provider-templates created
+deployment.apps/cluster-autoscaler created
+Waiting for deployment "cluster-autoscaler" rollout to finish: 0 of 1 updated replicas are available...
+deployment "cluster-autoscaler" successfully rolled out
+# ...
+I1212 04:11:17.221584       1 cloud_provider_builder.go:30] Building kwok cloud provider.
+I1212 04:11:17.221958       1 kwok_config.go:64] env variable 'KWOK_PROVIDER_CONFIGMAP' is empty (defaulting to 'kwok-provider-config')
+I1212 04:11:17.221970       1 kwok_config.go:56] got current pod namespace 'p06-06-autoscaler'
+W1212 04:11:17.224420       1 kwok_config.go:135] nodes.gpuConfig is empty or undefined
+I1212 04:11:17.224440       1 kwok_config.go:56] got current pod namespace 'p06-06-autoscaler'
+I1212 04:11:17.286312       1 node_instances_cache.go:156] Start refreshing cloud provider node instances cache
+I1212 04:11:17.286354       1 node_instances_cache.go:168] Refresh cloud provider node instances cache finished, refresh took 19.023µs
+I1212 04:11:27.287373       1 kwok_provider.go:68] ignoring node 'p06-06-headroom-control-plane' because it is not managed by kwok
+# ...
+NAME                                  PHASE     NODE
+cluster-autoscaler-69cdc65bb4-8prbf   Running   p06-06-headroom-control-plane
+NAME                               PHASE     NODE
+kwok-controller-5fcc9b4678-9jp6x   Running   p06-06-headroom-control-plane
+```
+
+The autoscaler log shows the kwok provider loaded, and both pods run. The lab
+applied 14 objects from kwok's release file, its CRDs, ClusterRole and
+ClusterRoleBinding, with the binding pointed at the lab's own namespace. It
+ran the controller in that restricted namespace, without the upstream
+FlowSchema.
+
+Step 19i removed the headroom and filled the workers with ordinary Pods,
+named `packed`, each asking for the same CPU as a placeholder. The manifest is
+in the lab script. Then checkout scaled up with nowhere to go.
+
+```sh
+kubectl -n "$NS" scale deploy/overprovisioner --replicas=0
+kubectl apply -f packed.yaml
+kubectl -n "$NS" rollout status deploy/packed --timeout=180s
+kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priority,NODE:.spec.nodeName,PHASE:.status.phase --sort-by=.metadata.name | grep -v overprovisioner
+kubectl -n "$NS" scale deploy/checkout --replicas=$BURST
+kubectl -n "$NS" get pods -l app=checkout -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase --sort-by=.metadata.creationTimestamp | tail -6
+kubectl -n "$NS" get pods -l app=checkout --field-selector status.phase=Pending -o json | jq -r '.items[0] | .status.conditions[] | select(.type=="PodScheduled") | .reason + ": " + (.message | .[0:150])'
+kubectl get nodes
+lat app=checkout "$T1"
+kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -E 'Scale-up|scale-up|Expanding Node Group|Final scale-up plan' | cut -c1-220 | head -6
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/overprovisioner scaled
+deployment.apps/packed created
+Waiting for deployment "packed" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "packed" rollout to finish: 1 of 2 updated replicas are available...
+deployment "packed" successfully rolled out
+# ...
+NAME                        PRIORITY   NODE                      PHASE
+checkout-5fcb645f67-dvgw7   0          p06-06-headroom-worker2   Running
+checkout-5fcb645f67-jlfdp   0          p06-06-headroom-worker    Running
+orders-75cc8c67c6-9hfxs     0          p06-06-headroom-worker    Running
+orders-75cc8c67c6-c6lss     0          p06-06-headroom-worker2   Running
+packed-86898fd8d7-5qvnr     0          p06-06-headroom-worker    Running
+packed-86898fd8d7-7hql9     0          p06-06-headroom-worker2   Running
+# ...
+deployment.apps/checkout scaled
+# ...
+checkout-5fcb645f67-88mmm   <none>                    Pending
+checkout-5fcb645f67-bf888   <none>                    Pending
+checkout-5fcb645f67-j25d6   <none>                    Pending
+checkout-5fcb645f67-jmk79   <none>                    Pending
+checkout-5fcb645f67-kzxsq   <none>                    Pending
+checkout-5fcb645f67-lzlz2   <none>                    Pending
+Unschedulable: 0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient cpu. preemption: 0/3 nodes are available: 1 Preemption is not helpful for 
+# ...
+NAME                            STATUS   ROLES           AGE     VERSION
+headroom-7wf5n                  Ready    <none>          1s      fake
+p06-06-headroom-control-plane   Ready    control-plane   5m13s   v1.37.0
+p06-06-headroom-worker          Ready    <none>          4m59s   v1.37.0
+p06-06-headroom-worker2         Ready    <none>          4m59s   v1.37.0
+# ...
+checkout-5fcb645f67-88mmm  scheduled after 11s  Ready after 11s  on headroom-7wf5n
+checkout-5fcb645f67-bf888  scheduled after 11s  Ready after 11s  on headroom-7wf5n
+checkout-5fcb645f67-j25d6  scheduled after 11s  Ready after 11s  on headroom-7wf5n
+checkout-5fcb645f67-jmk79  scheduled after 11s  Ready after 11s  on headroom-7wf5n
+checkout-5fcb645f67-kzxsq  scheduled after 11s  Ready after 11s  on headroom-7wf5n
+checkout-5fcb645f67-lzlz2  scheduled after 11s  Ready after 11s  on headroom-7wf5n
+6 Pods; slowest scheduled after 11s, slowest Ready after 11s; 0 not Ready
+# ...
+I1212 04:11:47.895726       1 waste.go:56] Expanding Node Group headroom would waste 41.50% CPU, 97.66% Memory, 69.58% Blended
+I1212 04:11:47.895842       1 orchestrator.go:177] Final scale-up plan: [{headroom 0->1 (max: 2)}]
+I1212 04:11:47.895893       1 executor.go:166] Scale-up: setting group headroom size to 1
+```
+
+The autoscaler's plan is `headroom 0->1 (max: 2)`, and the new node is named
+`headroom-7wf5n` and reports the version `fake`. By the lab's poll, checkout
+was Ready 11 seconds after the scale command.
+
+Step 19j deleted the burst and watched the node go. The lab's autoscaler
+runs with a 30 second unneeded time. The default is 10 minutes.
+
+```sh
+kubectl -n "$NS" delete deploy/checkout deploy/packed --wait=true
+kubectl get nodes
+kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -i -E 'scale-down|removing node|Scale down' | cut -c1-200 | tail -4
+```
+
+<!-- gate: output -->
+```text
+deployment.apps "checkout" deleted from p06-06-headroom namespace
+deployment.apps "packed" deleted from p06-06-headroom namespace
+# ...
+NAME                            STATUS   ROLES           AGE     VERSION
+p06-06-headroom-control-plane   Ready    control-plane   5m59s   v1.37.0
+p06-06-headroom-worker          Ready    <none>          5m45s   v1.37.0
+p06-06-headroom-worker2         Ready    <none>          5m45s   v1.37.0
+# ...
+I1212 04:12:28.562455       1 actuator.go:176] Scale-down: removing empty node "headroom-7wf5n"
+I1212 04:12:28.562993       1 actuator.go:296] Scale-down: waiting 5s before trying to delete nodes
+I1212 04:12:28.580574       1 trigger.go:142] Autoscaler loop triggered immediately after a scale down
+I1212 04:12:28.590717       1 trigger.go:142] Autoscaler loop triggered immediately after a scale down
+```
+
+The fake node was gone 45 seconds after the Deployments were deleted.
+
+Step 19k ran the full loop. The placeholders came back, the autoscaler
+added a node for them, and then checkout scaled up on the headroom.
+
+```sh
+kubectl -n "$NS" scale deploy/overprovisioner --replicas=2
+kubectl apply -f checkout.yaml
+kubectl -n "$NS" rollout status deploy/overprovisioner deploy/checkout --timeout=180s
+kubectl -n "$NS" scale deploy/checkout --replicas=$BURST
+lat app=checkout "$T3"
+kubectl -n "$NS" get pods -l app=overprovisioner -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+kubectl get nodes --no-headers | wc -l | sed 's/^/nodes: /'
+lat app=overprovisioner "$T3"
+kubectl -n "$AS" logs deploy/cluster-autoscaler | grep -E 'Scale-up|scale-up|Expanding Node Group|Final scale-up plan' | cut -c1-220 | tail -4
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/overprovisioner scaled
+deployment.apps/checkout created
+Waiting for deployment "overprovisioner" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "overprovisioner" rollout to finish: 1 of 2 updated replicas are available...
+deployment "overprovisioner" successfully rolled out
+Waiting for deployment "checkout" rollout to finish: 1 of 2 updated replicas are available...
+deployment "checkout" successfully rolled out
+# ...
+deployment.apps/checkout scaled
+# ...
+checkout-5fcb645f67-4st7f  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker2
+checkout-5fcb645f67-6rzhz  scheduled after 3s  Ready after 12s  on p06-06-headroom-worker2
+checkout-5fcb645f67-kw5lt  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker
+checkout-5fcb645f67-rs6hm  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker2
+checkout-5fcb645f67-t8mx4  scheduled after 3s  Ready after 13s  on p06-06-headroom-worker
+checkout-5fcb645f67-vq7mp  scheduled after 3s  Ready after 12s  on p06-06-headroom-worker
+6 Pods; slowest scheduled after 3s, slowest Ready after 13s; 0 not Ready
+# ...
+NAME                              NODE             PHASE
+overprovisioner-b5fbbbf9b-btwb7   headroom-f68qb   Running
+overprovisioner-b5fbbbf9b-dr8tl   headroom-f68qb   Running
+nodes: 4
+# ...
+overprovisioner-b5fbbbf9b-btwb7  scheduled after 3s  Ready after 3s  on headroom-f68qb
+overprovisioner-b5fbbbf9b-dr8tl  scheduled after 3s  Ready after 3s  on headroom-f68qb
+2 Pods; slowest scheduled after 3s, slowest Ready after 3s; 0 not Ready
+# ...
+I1212 04:11:47.895893       1 executor.go:166] Scale-up: setting group headroom size to 1
+I1212 04:12:45.622894       1 waste.go:56] Expanding Node Group headroom would waste 31.75% CPU, 99.22% Memory, 65.48% Blended
+I1212 04:12:45.623179       1 orchestrator.go:177] Final scale-up plan: [{headroom 0->1 (max: 2)}]
+I1212 04:12:45.623278       1 executor.go:166] Scale-up: setting group headroom size to 1
+```
+
+This is the measurement from the table above. Checkout Pods were scheduled 3
+seconds after they were created and were Ready in 12 to 13 seconds. The
+autoscaler added the node `headroom-f68qb` for the placeholders, and both
+placeholders were Running on it. At that point the cluster had four nodes. The
+six new checkout Pods all landed on the two workers. The transcript shows no
+`Preempted` events for this step, so it does not show a second round of
+preemption. Step 19f is the preemption. Step 19k shows the loop closing: the
+placeholders that headroom keeps in the cluster ask the autoscaler for a node.
+
+#### Raise it before the peak
+
+Step 19l gave the scaling job its own ServiceAccount, in `scaler.yaml`. The
+ServiceAccount does not mount its token by default. Its Role names one object,
+the overprovisioner's `scale` subresource, and grants only `get` and
+`patch`.
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: headroom-scaler
+  namespace: p06-06-headroom
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: headroom-scaler
+  namespace: p06-06-headroom
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["overprovisioner"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: headroom-scaler
+  namespace: p06-06-headroom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: headroom-scaler
+subjects:
+  - kind: ServiceAccount
+    name: headroom-scaler
+    namespace: p06-06-headroom
+```
+
+`crons.yaml` holds two CronJobs. Here is the first, in full. Its Pod is the
+one place that mounts the ServiceAccount token, because it must call the API
+server, and the ServiceAccount is its own. The Pod sends that token to the API
+server and patches the scale subresource, using the curl image pinned by
+digest (curl 8.11.1). It runs on the control-plane node, because the workers
+are full by design.
+
+```yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: headroom-before-peak
+  namespace: p06-06-headroom
+spec:
+  schedule: "*/1 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: headroom-scaler
+          automountServiceAccountToken: true
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: scale
+              image: curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+              command: ["sh", "-c"]
+              args:
+                - |
+                  sa=/var/run/secrets/kubernetes.io/serviceaccount
+                  curl --silent --show-error --cacert $sa/ca.crt \
+                    --header "Authorization: Bearer $(cat $sa/token)" \
+                    --header "Content-Type: application/merge-patch+json" \
+                    --request PATCH --data '{"spec":{"replicas":3}}' \
+                    --output /dev/null --write-out "scale to 3: HTTP %{http_code}\n" \
+                    https://kubernetes.default.svc/apis/apps/v1/namespaces/p06-06-headroom/deployments/overprovisioner/scale
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  memory: 32Mi
+```
+
+The second CronJob, `headroom-after-peak`, is the same manifest with three
+differences: its name, the schedule `30 18 * * 1-5` and a target of 2 replicas
+in the `--data` value and in the message. Both set `timeZone` to `Etc/UTC`.
+Without it, the controller manager's local time zone is used.
+`concurrencyPolicy: Forbid` stops two runs from overlapping, and
+`startingDeadlineSeconds` drops a run that missed its time by more than two
+minutes. The cluster reports the two CronJobs like this:
+
+```sh
+kubectl apply -f scaler.yaml -f crons.yaml
+kubectl -n "$NS" get cronjob -o custom-columns=NAME:.metadata.name,SCHEDULE:.spec.schedule,TIMEZONE:.spec.timeZone,SUSPEND:.spec.suspend
+```
+
+<!-- gate: output -->
+```text
+serviceaccount/headroom-scaler created
+role.rbac.authorization.k8s.io/headroom-scaler created
+rolebinding.rbac.authorization.k8s.io/headroom-scaler created
+cronjob.batch/headroom-before-peak created
+cronjob.batch/headroom-after-peak created
+NAME                   SCHEDULE        TIMEZONE   SUSPEND
+headroom-after-peak    30 18 * * 1-5   Etc/UTC    false
+headroom-before-peak   */1 * * * *     Etc/UTC    false
+```
+
+The before-peak schedule runs every minute here, so the test finishes quickly.
+The script's comment suggests a real peak at 09:00 on weekdays. It would raise
+the headroom at `50 8 * * 1-5` and lower it again at `30 18 * * 1-5`. Set the
+raise early enough for the extra node to be ready, which on a cloud means the
+minutes of node boot time from the start of this section.
+
+Step 19m checked what the ServiceAccount can do. The first four answers are
+the grants. The last command is a refusal the lab expects.
+
+```sh
+kubectl auth can-i patch deployments/overprovisioner --subresource=scale -n "$NS" --as="$SA"
+kubectl auth can-i patch deployments/checkout --subresource=scale -n "$NS" --as="$SA"
+kubectl auth can-i delete pods -n "$NS" --as="$SA"
+kubectl auth can-i get secrets -n "$NS" --as="$SA"
+```
+
+<!-- gate: output -->
+```text
+yes
+no
+no
+no
+```
+
+The deliberate refusal: the same ServiceAccount cannot scale checkout.
+
+```sh
+kubectl -n "$NS" scale deploy/checkout --replicas=0 --as="$SA"
+```
+
+<!-- gate: output -->
+```text
+Error from server (Forbidden): deployments.apps "checkout" is forbidden: User "system:serviceaccount:p06-06-headroom:headroom-scaler" cannot get resource "deployments" in API group "apps" in the namespace "p06-06-headroom"
+```
+
+The message names the first call that failed. `kubectl scale` reads the
+Deployment before it patches the scale subresource, and the Role gives no
+access to the Deployment itself, so it stops at the read.
+
+Step 19n let the CronJob fire. A Job completed 15 seconds after the wait
+began, and the overprovisioner went to 3. Then the lab suspended the
+before-peak CronJob, so it would not fire again, and ran the after-peak one
+by hand.
+
+```sh
+kubectl -n "$NS" get jobs -o custom-columns=NAME:.metadata.name,SUCCEEDED:.status.succeeded,OWNER:.metadata.ownerReferences[0].name
+kubectl -n "$NS" logs job/"$JOB"
+kubectl -n "$NS" get deploy overprovisioner -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas
+```
+
+<!-- gate: output -->
+```text
+NAME                            SUCCEEDED   OWNER
+headroom-before-peak-29950813   1           headroom-before-peak
+scale to 3: HTTP 200
+NAME              REPLICAS
+overprovisioner   3
+```
+
+```sh
+kubectl -n "$NS" patch cronjob headroom-before-peak -p '{"spec":{"suspend":true}}'
+kubectl -n "$NS" create job lower-headroom-now --from=cronjob/headroom-after-peak
+kubectl -n "$NS" wait --for=condition=Complete job/lower-headroom-now --timeout=240s
+kubectl -n "$NS" get deploy overprovisioner -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas
+```
+
+<!-- gate: output -->
+```text
+cronjob.batch/headroom-before-peak patched
+job.batch/lower-headroom-now created
+job.batch/lower-headroom-now condition met
+NAME              REPLICAS
+overprovisioner   2
+```
+
+A CronJob runs a Job on a fixed schedule. KEDA's cron scaler is a
+sourced alternative that was not run here. Its trigger takes an IANA time
+zone, a `start` and an `end` cron expression, and a `desiredReplicas` value,
+and it holds the target at that count between the two. Scale-down after the
+window waits for `cooldownPeriod`. Its page warns that the scaler "is not
+designed to trigger periodic or recurring execution of tasks", so it fits a
+replica count held over a window better than a one-off scale call. For
+off-hours scale-to-zero, the page says to set `minReplicaCount: 0`, and not to
+set `desiredReplicas` to 0.
+
+#### Traps
+
+- Karpenter treats preferred affinities as required. A placeholder
+  Deployment that spreads its replicas across nodes therefore sets a minimum
+  node count, not a preference. The Kubernetes task page notes this, and the
+  Karpenter scheduling docs describe it.
+- Spread constraints and PodDisruptionBudgets on the real workload change
+  where its Pods land, and so where the headroom is needed.
+- Headroom costs its full size all day. A flat placeholder bought for the
+  peak is paid for every hour of the week.
+- Right-size the requests first
+  ([section 2](#2-the-right-sized-block-before-after)). A placeholder
+  reserves whatever the requests say, and oversized requests reserve air.
+
+#### Tear down
+
+Step 19o deleted the lab cluster with `kind delete cluster --name "$CLUSTER"`,
+and the lab's checks ended with `checks failed: 0`.
+
+```sh
+kind delete cluster --name "$CLUSTER"
+kind get clusters 2>&1 | grep -c "^$CLUSTER$" | sed 's/^/clusters named like this one: /'
+```
+
+<!-- gate: output -->
+```text
+Deleting cluster "p06-06-headroom" ...
+Deleted nodes: ["p06-06-headroom-worker2" "p06-06-headroom-worker" "p06-06-headroom-control-plane"]
+clusters named like this one: 0
+```
+
+The final run of this section took about 15 minutes on the lab host, a
+four-core laptop. Pod timestamps are whole seconds, so the latencies above
+are too.
+
+#### Cited, not run
+
+The lab did not run the items below. Each one names the source the section
+relies on instead.
+
+- **The KEDA cron scaler.** The CronJob above does the same job in the lab.
+  The trigger fields and the cooldown behaviour come from the
+  [KEDA cron scaler page][keda-cron].
+- **Karpenter.** The lab ran the Cluster Autoscaler only. The rule that
+  Karpenter treats preferred affinities as required is from the
+  [Karpenter scheduling docs][karpenter-sched] and the Kubernetes
+  [overprovisioning task][k8s-overprov].
+- **A real cloud node.** The lab used no cloud account. The node boot times in
+  the first part of this section come from the Cluster Autoscaler FAQ and the
+  EKS best practices, and the lab did not measure them. See the
+  [FAQ][ca-faq-speed] and the [EKS best practices][eks-cas].
+- **The autoscaler's capacity buffer flags.** Version 1.36.2 lists
+  `capacity-buffer-controller-enabled` and
+  `capacity-buffer-pod-injection-enabled` in its [flag table][ca-faq-flags].
+  They are a newer, native way to reserve headroom, and the lab used the
+  pause-Pod method instead.
+- **A -1000 placeholder.** The lab did not test it. The claim that it never
+  triggers a scale-up is an inference from the FAQ's -10 and from the
+  `--expendable-pods-priority-cutoff` default.
+
 ## How it works under the hood
 
 - **Requests are the cost lever, not usage.** The scheduler's
@@ -1213,6 +2147,16 @@ opencost-opencost   app.kubernetes.io/name=opencost   11m
   label by the resource it reserved, turning the abstract requests-vs-usage
   gap into a currency number a team owns. The model is provider-neutral; only
   the price source differs by cloud.
+- **Preemption and the queue.** A Pending Pod with a higher priority than a
+  running Pod can evict it. The scheduler looks for a node where removing
+  lower-priority Pods would let the new Pod fit, and sets the Pod's
+  `status.nominatedNodeName` to that node. The victims get their graceful
+  termination period, so the new Pod waits for them to exit. Priority also
+  orders the scheduling queue. A Pod with `preemptionPolicy: Never` is queued
+  ahead of lower-priority Pods but never evicts another Pod. In section 6, the
+  Pods at priority 0 preempted the placeholders at -10, and the events carry
+  the reason `Preempted`. The page to read is [Pod priority and
+  preemption][pod-priority].
 
 ## Production notes
 
@@ -1277,6 +2221,15 @@ sum(rate(container_cpu_cfs_throttled_periods_total{container="c"}[5m]))
   / sum(rate(container_cpu_cfs_periods_total{container="c"}[5m]))
 ```
 
+Headroom (section 6). It uses the shell variables `$NS` and `$SA` as in the
+lab, and its `lat` function is in section 6 under "Measure it":
+
+```sh
+kubectl get priorityclass headroom-placeholder -o custom-columns=NAME:.metadata.name,VALUE:.value,PREEMPTION:.preemptionPolicy
+kubectl auth can-i patch deployments/overprovisioner --subresource=scale -n "$NS" --as="$SA"
+kubectl -n "$NS" get events --field-selector reason=Preempted -o custom-columns=REASON:.reason,POD:.involvedObject.name,MESSAGE:.message
+```
+
 Right-size recipe (per container):
 
 ```
@@ -1302,6 +2255,8 @@ Checklist:
 - [ ] Node strategy (autoscaler + spot for stateless) applied **after**
   requests fixed
 - [ ] Right-sizing run as a recurring loop, re-validated after releases
+- [ ] Headroom placeholders at -10 with `preemptionPolicy: Never`, sized after
+  requests are right, and scaled by a job that can patch only their scale
 
 ## Test your understanding
 
@@ -1401,6 +2356,31 @@ Checklist:
 
    </details>
 
+7. **A placeholder PriorityClass at `-1000` never makes the Cluster
+   Autoscaler add a node. Why?**
+   <details><summary>Show answer</summary>
+
+   The autoscaler treats Pods below `--expendable-pods-priority-cutoff` as
+   expendable, and that flag defaults to -10. Pods below the cutoff "don't
+   cause scale up". The Cluster Autoscaler FAQ calls -10 "the lowest priority
+   that triggers scaling clusters". So a -1000 placeholder reserves capacity
+   but never makes the autoscaler add a node. This is an inference from those
+   two sources, and the lab did not test -1000. Use -10, as the FAQ does for
+   overprovisioning. See [section 6](#6-headroom-for-fast-scale-up).
+
+   </details>
+
+8. **The no-headroom scale-up in this lab took 11 seconds. A cloud node takes
+   minutes. Why is the lab number so small?**
+   <details><summary>Show answer</summary>
+
+   The nodes were kwok fake nodes. kwok creates each one as a Node object, and
+   no machine boots. The 11 seconds covers the autoscaler's decision and the
+   scheduling. On a cloud, the same Pods wait for a real node to boot, which
+   the CA FAQ puts at 3 to 4 minutes on GCE.
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.13: Autoscaling** (right-sizing,
@@ -1417,7 +2397,21 @@ Checklist:
   the VPA project
   <https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler>,
   and OpenCost <https://www.opencost.io/docs/>.
+- Headroom (section 6): Kubernetes, [*Overprovision Node Capacity For A
+  Cluster*][k8s-overprov]; Kubernetes, [*Pod Priority and
+  Preemption*][pod-priority]; the Cluster Autoscaler [FAQ][ca-faq], its
+  overprovisioning entry and "How fast is Cluster Autoscaler?"; the [kwok
+  provider README][kwok-readme]; and the [KEDA cron scaler][keda-cron].
 
 [opencost-cloud-costs]: https://www.opencost.io/docs/configuration/#cloud-costs
+[pod-priority]: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/
+[k8s-overprov]: https://kubernetes.io/docs/tasks/administer-cluster/node-overprovisioning/
+[ca-faq]: https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.36.2/cluster-autoscaler/FAQ.md
+[ca-faq-speed]: https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.36.2/cluster-autoscaler/FAQ.md#how-fast-is-hpa-when-combined-with-ca
+[ca-faq-flags]: https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.36.2/cluster-autoscaler/FAQ.md#what-are-the-parameters-to-ca
+[kwok-readme]: https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.36.2/cluster-autoscaler/cloudprovider/kwok/README.md
+[keda-cron]: https://keda.sh/docs/latest/scalers/cron/
+[karpenter-sched]: https://karpenter.sh/docs/concepts/scheduling/
+[eks-cas]: https://docs.aws.amazon.com/eks/latest/best-practices/cas.html
 [pod-qos]: https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
 [catalog-deploy]: ../examples/bookstore/raw-manifests/10-catalog-deploy.yaml
