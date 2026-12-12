@@ -147,9 +147,11 @@ starts "Step 4a to 4k". It ran on a GitHub Actions runner with 16 GiB of
 memory, on a kind cluster with Kubernetes v1.37.0 and kubectl v1.37.2. The
 run URL is in the transcript header:
 <https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48944607784>.
-The script exited 0. The cluster was 3 minutes 20 seconds old when the script
-ended, so the script took less than that. The longest waits are the 20 second
-termination grace periods and the retry back-off. The drain in step 4d cordons
+The script ran to the end. It has no assertions, so its exit status says
+nothing about the results, and the transcript is the evidence. The cluster was
+3 minutes 20 seconds old when the script ended, so the script took less than
+that. The longest waits are the 35 second sampling loop in step 4h, the 20
+second termination grace periods and the retry back-off. The drain in step 4d cordons
 the node while the evicted Pods stop, and the script uncordons it. Step 4j
 measured the node container on the runner at 612.8 MiB, with memory pressure
 (PSI) at 0.00. Those are runner figures, not figures for a small host.
@@ -312,8 +314,9 @@ belong to batch work are these:
 
 - `restartPolicy: Never` keeps each failed attempt as its own Pod with its own
   logs. `OnFailure` restarts the container in place instead.
-- `backoffLimit: 4` allows four failed attempts before the Job is Failed. The
-  default is 6. This migration sets a smaller number on purpose.
+- `backoffLimit: 4` allows four retries, so up to five Pods can fail before the
+  Job is Failed (step 4b shows the same with a limit of 1). The default is 6.
+  This migration sets a smaller number on purpose.
 - `activeDeadlineSeconds: 120` caps the whole Job, counted from its start.
   When the cap passes, the Job's Pods are stopped and the Job is Failed, so a
   hung migration cannot run on indefinitely. The loop that waits for Postgres
@@ -862,11 +865,10 @@ evictions use `TerminationByKubelet`, and
 covers them. Drains and PodDisruptionBudgets are in
 [06.05](../06-production-readiness/05-reliability-and-disruptions.md).
 
-A Pod killed for exceeding its container's memory limit gets no
-`DisruptionTarget` condition. The same docs say why: the Pod caused that
-failure, and a retry would repeat it. An OOM kill therefore still counts
-against `backoffLimit`, even with the `Ignore` rule. This lab does not run an
-OOM case.
+The disruptions docs give no `DisruptionTarget` condition to a Pod that fails
+because of its own limits, and a kernel OOM kill is a container failure, not a
+disruption. By that reading an OOM kill still counts against `backoffLimit`,
+even with the `Ignore` rule. This lab does not run it.
 
 An ignored eviction is not counted, so `backoffLimit` does not bound it. A
 Job whose Pods keep being preempted or evicted can retry without end, and only
@@ -1124,8 +1126,11 @@ from a run.
   [`kubectl drain` reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/)
   describes `--delete-emptydir-data`. An earlier run of the script without
   the flag stopped at that error. That run is not in the transcript.
-- **The OOM kill case** in step 4d comes from the Pod disruption docs linked
-  there.
+- **The OOM kill case** in step 4d. The Pod disruption docs linked there say
+  only that a Pod evicted for exceeding its container limits gets no
+  `DisruptionTarget` condition. They do not name a kernel OOM kill, and the
+  lab did not run one. Treat the outcome as the expected one, not a measured
+  one.
 - **Stable versions.** See the fields table. The v1.34 release post was not
   fetched, and the lab ran on v1.37, so it shows only that the fields work
   there.
@@ -1222,6 +1227,67 @@ Change the name, the image, the command and the schedule. Keep the
 ServiceAccount, the `automountServiceAccountToken: false` line and both
 `securityContext` blocks.
 
+A complete Job that carries the pattern in the checklist below is shown next.
+It has an `Ignore` rule on `DisruptionTarget`, a `FailJob` rule on an exit
+code, a retry budget, a deadline and a TTL. **The lab did not run this
+manifest.** The lab ran one rule per Job, so it never showed two rules in one
+Job, or an `Ignore` rule next to a deadline. The rules are checked in order
+and the first match wins, per the
+[Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/#pod-failure-policy).
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nightly-export
+  namespace: bookstore
+  labels:
+    app: nightly-export
+spec:
+  backoffLimit: 3                    # three retries, so up to four failed Pods
+  activeDeadlineSeconds: 900         # stops the Job even while Ignore keeps the count at zero
+  ttlSecondsAfterFinished: 600
+  podFailurePolicy:
+    rules:
+      - action: Ignore               # a drain or preemption is not the Job's fault
+        onPodConditions:
+          - type: DisruptionTarget
+      - action: FailJob              # exit 42 means bad input, and a retry cannot fix it
+        onExitCodes:
+          containerName: main
+          operator: In
+          values: [42]
+  template:
+    metadata:
+      labels:
+        app: nightly-export
+    spec:
+      restartPolicy: Never           # a podFailurePolicy needs Never
+      serviceAccountName: batch-sa
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: main
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662  # busybox:1.36
+          command: ["/bin/sh", "-c", "echo exporting; sleep 5"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+```
+
+The ServiceAccount `batch-sa` is the one step 4a creates in its own namespace.
+Create it in `bookstore` first, with the token mount off.
+
 Checklist:
 
 - [ ] `restartPolicy` is `Never` or `OnFailure`, never `Always`
@@ -1297,7 +1363,7 @@ Checklist:
 7. **A Job has `backoffLimit: 0` and an `Ignore` rule on `DisruptionTarget`. A node drain evicts its Pod. What does the Job status show? What changes if the Pod is OOM-killed instead?**
    <details><summary>Show answer</summary>
 
-   The eviction sets a `DisruptionTarget` condition with the reason `EvictionByEvictionAPI`. The `Ignore` rule keeps that Pod out of the `backoffLimit` count, so the Job creates a replacement and completes. In step 4d the status showed `succeeded: 1`, no `failed` field, and `Complete/CompletionsReached`. An OOM kill sets no `DisruptionTarget` condition, so the rule does not match. The failure counts, and with `backoffLimit: 0` the Job fails at once (see step 4d).
+   The eviction sets a `DisruptionTarget` condition with the reason `EvictionByEvictionAPI`. The `Ignore` rule keeps that Pod out of the `backoffLimit` count, so the Job creates a replacement and completes. In step 4d the status showed `succeeded: 1`, no `failed` field, and `Complete/CompletionsReached`. An OOM kill is a container failure, not a disruption, so it should set no `DisruptionTarget` condition and the rule should not match. The failure would then count, and with `backoffLimit: 0` the Job would fail at once. Step 4d did not run an OOM case, so this half rests on the Pod disruption docs, not on the lab.
 
    </details>
 
