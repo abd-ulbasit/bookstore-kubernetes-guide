@@ -51,8 +51,8 @@ etcd about 207 MB. Section 9 has the output.
 
 Fake nodes can also advertise capacity the machine does not have. The lab
 gave four fake nodes `nvidia.com/gpu: 8`, so the scheduler placed Pods that
-asked for GPUs on hardware that does not exist. The GPU chapters 12.11
-<!-- link-later: 12.11 --> and [12.16][p-1216] reuse the
+asked for GPUs on hardware that does not exist. The GPU chapters [12.11][p-1211]
+and [12.16][p-1216] reuse the
 method to test GPU placement without a GPU.
 
 A fake Pod proves the scheduler's decision and nothing about the node's
@@ -1180,7 +1180,7 @@ fake node advertises the GPU count it is given and the scheduler counts it.
 Nothing allocates a device, runs a driver or checks that a container could
 use one. This section tests scheduling arithmetic: how many Pods of a size
 fit, and which profile leaves a whole node free. For GPU behaviour, read
-12.11 <!-- link-later: 12.11 --> and [12.16][p-1216], and
+[12.11][p-1211] and [12.16][p-1216], and
 the background in [GPUs and accelerators][p-1202].
 
 ### 8. 3000 Pods on 200 fake nodes
@@ -2663,6 +2663,7 @@ profiles:
 [p-1006]: ../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md
 [p-1109]: ../11-advanced-production-patterns/09-performance-and-scalability.md
 [p-1202]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md
+[p-1211]: ../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation-in-depth.md
 [p-1216]: ../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md
 [run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48957428305
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
