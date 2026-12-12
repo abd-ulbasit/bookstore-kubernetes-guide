@@ -288,11 +288,10 @@ plain. Store snapshots like the Secrets they contain; see
 > same static-Pod manifests in `/etc/kubernetes/manifests` and the same etcd
 > certificates in `/etc/kubernetes/pki/etcd/` as a kubeadm node. The restore
 > sequence above therefore runs on kind: [Part 19 ch.06][ch1906]. On kind,
-> `etcdctl` and `etcdutl` are not on the
-> node's own PATH (checked on the kindest/node v1.37.0 image). They live only
-> inside the etcd image, so reach them with `crictl exec` on the node or a
-> throwaway container of the same image. [Part 19 ch.06][ch1906] shows the
-> commands. The member and quorum steps,
+> `etcdctl` and `etcdutl` are not on the node's own PATH (checked on the
+> kindest/node v1.37.0 image). They live only inside the etcd image.
+> [Part 19 ch.06][ch1906] copies pinned `etcdctl` and `etcdutl` binaries into
+> the node with `docker cp` and runs them there. The member and quorum steps,
 > including a full restore from one snapshot, also run on etcd containers in
 > [Part 11
 > ch.08](../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md),
