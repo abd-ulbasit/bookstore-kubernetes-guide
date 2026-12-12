@@ -320,7 +320,7 @@ deploy() {
       initContainers:
         - name: pip
           image: $PY
-          command: [python, -m, pip, install, --disable-pip-version-check, --no-cache-dir, --only-binary=:all:, --require-hashes, --target, /pylib, -r, /code/requirements.txt]
+          command: [python, -m, pip, install, --disable-pip-version-check, --no-cache-dir, '--only-binary=:all:', --require-hashes, --target, /pylib, -r, /code/requirements.txt]
           env: [{name: HOME, value: /tmp}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
@@ -677,7 +677,7 @@ run <<'CMD'
 lg load $GW:80 "/slow?delay=1" 40 40 $IPS_GOOD
 CMD
 
-echo '## step 21: the migration tool, on 02.04 Ingress (the Traefik one), run on this machine'
+echo '## step 21: the migration tool, on 02.04 Ingress (the Traefik one), run locally'
 run <<'CMD'
 ingress2gateway print --no-color --providers traefik --input-file "$REPO/full-guide/examples/bookstore/raw-manifests/50-ingress-traefik.yaml" 2>&1 | grep -v '^$\|generator\|^status\|parents: \[\]'
 ingress2gateway print --no-color --providers traefik --input-file "$REPO/full-guide/examples/bookstore/raw-manifests/50-ingress-traefik.yaml" 2>/dev/null | grep -c 'URLRewrite\|replacePath'
@@ -689,7 +689,7 @@ run <<'CMD'
 for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker stats --no-stream --format '{{.Name}}  memory {{.MemUsage}}  cpu {{.CPUPerc}}' "$n"; done
 for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do printf 'memory.peak of the node container (includes page cache): '; docker exec "$n" cat /sys/fs/cgroup/memory.peak 2>/dev/null | awk '{printf "%.0f MiB\n", $1/1048576}'; done
 for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Names}}'); do docker exec "$n" crictl stats 2>/dev/null | awk 'NR>1{v=$4; u=v; gsub(/[0-9.]/,"",u); n=v+0; if(u=="kB")n/=1024; else if(u=="B")n/=1048576; else if(u=="GB")n*=1024; s+=n; c++} END{printf "%d containers, working sets add up to about %.0f MiB\n", c, s}'; done
-cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory on this machine"
+cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory here"
 CMD
 
 echo '## step 23: cleanup'
