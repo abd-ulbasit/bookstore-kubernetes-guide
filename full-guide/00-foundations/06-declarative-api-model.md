@@ -849,11 +849,12 @@ team-b Apply | spec.mapList.k:{"name":"n2"}.size
 team-b Apply | spec.setList.v:"s2"
 ```
 
-Keyed lists merge by key: `env`, `ports` and `volumeMounts`, and a set or a
-map in a CRD. Atomic lists are replaced as a whole and owned by one manager:
-`command`, `args`, and an atomic list in a CRD. This CRD declares all three
-types. The docs say that a CRD with no list-type markers merges every list as
-atomic. The recording did not run that case (see "Cited, not run").
+Map lists merge by key (`env`, `ports`, `volumeMounts`, and a map in a CRD),
+and set lists merge by value (`v:"s1"`). Atomic lists are replaced as a whole
+and owned by one manager: `command`, `args`, and an atomic list in a CRD. This
+CRD declares all three types. The docs say that a CRD with no list-type
+markers merges every list as atomic. The recording did not run that case
+(see "Cited, not run").
 
 ### Who owns spec.replicas
 
@@ -1163,17 +1164,21 @@ exit status: 0
 ```
 
 The diff stored nothing: the live value stays 30. Run `kubectl diff
---server-side` in CI before a sync. Exit status 1 means the sync will change
-something, and a conflict shows up as an error before anything is written.
+--server-side` in CI before a sync. The
+[`kubectl diff` reference][kubectl-diff] says exit status 1 means there are
+differences and more than 1 means kubectl or diff failed, so a failed
+server-side merge is not exit status 1. The lab did not run a diff against a
+conflicting file.
 
 ### Controllers apply too
 
 A controller can write the objects it owns with Server-Side Apply, not with a
-read, a change and an update. The docs ask it to use a fixed field manager
-name, so its entries stay the same from one release to the next. It applies
-the whole intent for the fields it owns. The docs also recommend that it
-force conflicts on those objects, as the
-[controller section][controller] describes. The operator in
+read, a change and an update. Give the controller one stable field manager
+name, so its entries stay the same across releases. The
+[controller section][controller] of the docs says the applied object must
+carry every field the controller cares about, and that no prior read or
+`resourceVersion` is needed. It also strongly recommends that a controller
+force conflicts on the objects it owns. The operator in
 [11.02](../11-advanced-production-patterns/02-operator-development.md)
 builds its objects with `CreateOrUpdate` instead. The `client.Apply` call and
 the apply configuration types are taught in 11.14.
@@ -1218,6 +1223,7 @@ chapter relies on.
 [dry-run]: https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run
 [controller]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#using-server-side-apply-in-a-controller
 [kubectl-apply]: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/
+[kubectl-diff]: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/
 [crd-ssa]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#custom-resources-and-server-side-apply
 
 ## etcd as the source of truth
@@ -1506,8 +1512,9 @@ kubectl delete namespace model-demo
   manager owns each field. That's how an HPA can own `spec.replicas` while you
   own the rest of the Deployment via Git, with conflicts surfaced instead of
   silently lost: the technical basis of GitOps coexisting with controllers.
-  An HPA is recorded as the owner only once the field has an owner. Dropping
-  the field from the file before then resets it to 1 (see
+  On v1.37.0 the recording shows the HPA's first write to a field nobody
+  owned left no manager. Dropping the field from the file before the HPA has
+  written it resets it to 1 (see
   [Who owns spec.replicas](#who-owns-specreplicas)).
 - **Selectors are evaluated continuously.** "Service → Pods with `app=catalog`"
   isn't resolved once; the EndpointSlice controller
@@ -1598,7 +1605,7 @@ Declarative-model checklist:
 3. **An HPA owns `spec.replicas` of a Deployment while you keep the rest of the manifest in Git and re-apply it. Why doesn't your `apply` overwrite the HPA's replica count, and what would change if you switched to Server-Side Apply?**
    <details><summary>Show answer</summary>
 
-   Classic `apply` does a 3-way merge with the last-applied annotation, so it only changes fields *you* manage; the replica field set by the HPA is left alone because it isn't in your last-applied. Server-Side Apply makes this explicit via `managedFields`. The HPA becomes the recorded manager of `spec.replicas` once the field has an owner, and if your manifest then tried to set it you'd get a Conflict instead of silent overwrite. Dropping `replicas` from your file before the HPA owns the field resets it to 1, so don't drop it first (see §`kubectl apply`: 3-way merge & server-side apply and §Server-side apply, run, who owns spec.replicas).
+   Classic `apply` does a 3-way merge with the last-applied annotation, so it only changes fields *you* manage; the replica field set by the HPA is left alone because it isn't in your last-applied. Server-Side Apply makes this explicit via `managedFields`. The HPA's writes show up as the recorded manager of `spec.replicas`, and if your manifest then tried to set it you'd get a Conflict instead of silent overwrite. On v1.37.0 the recording showed the HPA's first write to a field nobody owned left no manager, and once the field had an owner the HPA's write was recorded as `kube-controller-manager Update (scale)`. So don't drop `replicas` from your file before the HPA has written it (it resets to 1), or use the docs' handover (see §`kubectl apply`: 3-way merge & server-side apply and §Server-side apply, run, who owns spec.replicas).
 
    </details>
 
