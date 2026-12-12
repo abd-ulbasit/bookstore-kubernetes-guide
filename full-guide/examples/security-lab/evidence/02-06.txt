@@ -1,4 +1,4 @@
-# Transcript for 02-networking/06-network-policies.md, hands-on steps 0 to 6 and the controller request.
+# Transcript for 02-networking/06-network-policies.md, hands-on steps 0 to 6, the controller request and steps 6a to 6h (recorded at the end).
 # Tier A: a kind v0.33.0 cluster on a lab host, one control-plane node on
 # Kubernetes v1.37.0, kindnetd image kindest/kindnetd:v20260820-69b56db7,
 # kubectl v1.37.2. The cluster is shared with other lab workers.
