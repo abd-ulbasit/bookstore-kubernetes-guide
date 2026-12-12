@@ -244,3 +244,538 @@ namespace "p06-finish-pdb" deleted
 $ kubectl get ns | grep -c 'p06-finish-pdb'
 0
 
+
+# Step 5a to 5x, recorded later by running examples/security-lab/labs/06-05-zero-downtime.sh
+# Runner recording: it ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48925516715 (attempt 1)
+# Commit: d0c2685a141224e33714dd128e4f66dd7d0d833e (the harness's temporary commit
+# of this worktree, which held the script as committed with this transcript).
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. The script made its own kind cluster, p06-05-zd (one
+# control plane and two workers), and no cluster of the harness's was used; the
+# "kind cluster of 0 nodes" in the harness header of other transcripts describes
+# the harness's own cluster. Kubernetes v1.37.0 nodes (kindest/node pinned by
+# digest), kind v0.33.0, kubectl v1.37.2, helm v3.22.1, Traefik chart 42.2.0
+# (Traefik v3.7.16), Gateway API v1.6.3 standard channel, fortio 1.77.0 and a
+# Python 3.14.11 image for the app, the watcher and the client. etcd ran with
+# unsafe-no-fsync, as on every lab cluster. The registry caches of the lab host
+# were not in use: a runner pulls from the registries directly. The numbers are
+# one recording. In three earlier runs of earlier versions of the script the
+# counts of the rows with some of the fixes moved a lot from run to run (from 0
+# to 2.4 percent of the fast requests failed), the rows with every fix stayed at
+# zero, and the first roll with no fix failed 4.1 to 9.0 percent of the fast
+# requests every time. The script exited 0 after 21 minutes.
+## step 5a: the tools, the chart and the CRDs, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published value
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published value
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published value
+traefik chart 42.2.0: sha256 03ec772e0caab39f... matches the pin and the published value
+Gateway API v1.6.3 standard-install.yaml: sha256 356c2b8e286a964d... matches the pin and the published value
+
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## step 5b: a kind cluster of its own: one control plane, two workers, etcd without fsync
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p06-05-zd" ...
+Set kubectl context to "kind-p06-05-zd"
+
+kubectl context: kind-p06-05-zd
+
+the cluster was ready after 56 seconds
+
+$ kubectl get nodes
+NAME                      STATUS   ROLES           AGE   VERSION
+p06-05-zd-control-plane   Ready    control-plane   28s   v1.37.0
+p06-05-zd-worker          Ready    <none>          13s   v1.37.0
+p06-05-zd-worker2         Ready    <none>          13s   v1.37.0
+
+$ kubectl version -o json | jq -r '.serverVersion.gitVersion'
+v1.37.0
+
+## step 5c: the edge: Gateway API CRDs, two restricted namespaces and Traefik, with a default-deny ingress policy
+$ kubectl apply -f ns.yaml
+namespace/p06-05-edge created
+namespace/p06-05-app created
+
+$ kubectl apply --server-side -f gateway-crds.yaml | wc -l
+12
+
+$ kubectl get crd httproutes.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/channel}{"\n"}'
+standard
+
+$ kubectl apply -f netpol.yaml
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-edge-and-clients created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-app-namespace created
+
+$ helm install traefik traefik.tgz --namespace "$EDGE" -f traefik-values.yaml --wait --timeout 4m | grep -E '^(NAME|STATUS):'
+NAME: traefik
+STATUS: deployed
+
+$ kubectl -n "$EDGE" get pods
+NAME                       READY   STATUS    RESTARTS   AGE
+traefik-5d94f79576-sn2tl   1/1     Running   0          15s
+
+$ kubectl get ingressclass,gatewayclass
+NAME                                     CONTROLLER                      PARAMETERS   AGE
+ingressclass.networking.k8s.io/traefik   traefik.io/ingress-controller   <none>       15s
+
+NAME                                             CONTROLLER                      ACCEPTED   AGE
+gatewayclass.gateway.networking.k8s.io/traefik   traefik.io/gateway-controller   True       13s
+
+## step 5d: the app: four Pods behind a Service and an Ingress, and a watcher
+$ kubectl apply -f rbac.yaml
+serviceaccount/app created
+serviceaccount/poller created
+role.rbac.authorization.k8s.io/poller created
+rolebinding.rbac.authorization.k8s.io/poller created
+pod/poller created
+
+$ kubectl apply -f web.yaml -f route.yaml
+deployment.apps/web created
+service/web created
+ingress.networking.k8s.io/web created
+
+$ kubectl -n "$NS" rollout status deploy/web --timeout=180s
+Waiting for deployment "web" rollout to finish: 0 of 4 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 4 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 2 of 4 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 3 of 4 updated replicas are available...
+deployment "web" successfully rolled out
+
+$ kubectl -n "$NS" get deploy web -o jsonpath='{.spec.template.spec.securityContext}{"\n"}{.spec.template.spec.containers[0].securityContext}{"\n"}'
+{"runAsGroup":65532,"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}}
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}
+
+$ edge "$HOST" /
+200 web-7f7778c9-hbqc6 (0.0 s)
+
+## step 5e: a rolling restart under load. the negative control: no readiness probe, no preStop, a 2 s grace period
+$ kubectl -n "$NS" get deploy web -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} maxUnavailable={.spec.strategy.rollingUpdate.maxUnavailable} readiness={.spec.template.spec.containers[0].readinessProbe.httpGet.path} preStop={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}{"\n"}'
+grace=2 maxUnavailable=1 readiness= preStop=
+
+$ for r in 1 2; do kubectl -n "$NS" rollout restart deploy/web; kubectl -n "$NS" rollout status deploy/web --timeout=180s | tail -n 1; sleep 8; done
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+
+100 requests per second for 105 s over two rolling restarts, each answered at once (fast):
+Code 200 : 9634 (91.8 %)
+Code 502 : 862 (8.2 %)
+All done 10496 calls (plus 8 warmup)
+
+one request per second, each a 6 s stream (long; Code 204 is a stream cut before its end):
+Code 200 : 88 (86.3 %)
+Code 204 : 8 (7.8 %)
+Code 502 : 6 (5.9 %)
+All done 102 calls (plus 6 warmup)
+
+fewest ready endpoints during the rolls: 3
+slowest Traefik fence: 1585 ms; Pods left the EndpointSlice after 1725 to 2226 ms
+
+## step 5f: a rolling restart under load. fix 1: a readiness probe
+$ diff prev.yaml web.yaml
+22c22
+<           
+---
+>           readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 1}
+
+$ kubectl -n "$NS" get deploy web -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} maxUnavailable={.spec.strategy.rollingUpdate.maxUnavailable} readiness={.spec.template.spec.containers[0].readinessProbe.httpGet.path} preStop={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}{"\n"}'
+grace=2 maxUnavailable=1 readiness=/healthz preStop=
+
+$ for r in 1 2; do kubectl -n "$NS" rollout restart deploy/web; kubectl -n "$NS" rollout status deploy/web --timeout=180s | tail -n 1; sleep 8; done
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+
+100 requests per second for 105 s over two rolling restarts, each answered at once (fast):
+Code  -1 : 13 (0.1 %)
+Code 200 : 10472 (99.8 %)
+Code 502 : 11 (0.1 %)
+All done 10496 calls (plus 8 warmup)
+
+one request per second, each a 6 s stream (long; Code 204 is a stream cut before its end):
+Code  -1 : 4 (4.2 %)
+Code 200 : 90 (93.8 %)
+Code 502 : 2 (2.1 %)
+All done 96 calls (plus 6 warmup)
+
+fewest ready endpoints during the rolls: 3
+slowest Traefik fence: 295 ms; Pods left the EndpointSlice after 201 to 796 ms
+
+## step 5g: a rolling restart under load. fix 2: a 30 s grace period
+$ diff prev.yaml web.yaml
+14c14
+<       terminationGracePeriodSeconds: 2
+---
+>       terminationGracePeriodSeconds: 30
+
+$ kubectl -n "$NS" get deploy web -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} maxUnavailable={.spec.strategy.rollingUpdate.maxUnavailable} readiness={.spec.template.spec.containers[0].readinessProbe.httpGet.path} preStop={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}{"\n"}'
+grace=30 maxUnavailable=1 readiness=/healthz preStop=
+
+$ for r in 1 2; do kubectl -n "$NS" rollout restart deploy/web; kubectl -n "$NS" rollout status deploy/web --timeout=180s | tail -n 1; sleep 8; done
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+
+100 requests per second for 105 s over two rolling restarts, each answered at once (fast):
+Code  -1 : 8 (0.1 %)
+Code 200 : 10488 (99.9 %)
+All done 10496 calls (plus 8 warmup)
+
+one request per second, each a 6 s stream (long; Code 204 is a stream cut before its end):
+Code  -1 : 2 (2.0 %)
+Code 200 : 98 (96.1 %)
+Code 502 : 2 (2.0 %)
+All done 102 calls (plus 6 warmup)
+
+fewest ready endpoints during the rolls: 3
+slowest Traefik fence: 2093 ms; Pods left the EndpointSlice after 419 to 6114 ms
+
+## step 5h: a rolling restart under load. fix 3: a preStop sleep of 5 s
+(deliberate) first the sleep alone, with the 2 s grace period of the earlier steps:
+$ kubectl apply -f refused.yaml
+The Deployment "web" is invalid: spec.template.spec.containers[0].lifecycle.preStop.sleep: Invalid value: 5: must be non-negative and less than terminationGracePeriodSeconds (2)
+
+$ diff prev.yaml web.yaml
+23c23
+<           
+---
+>           lifecycle: {preStop: {sleep: {seconds: 5}}}
+
+$ kubectl -n "$NS" get deploy web -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} maxUnavailable={.spec.strategy.rollingUpdate.maxUnavailable} readiness={.spec.template.spec.containers[0].readinessProbe.httpGet.path} preStop={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}{"\n"}'
+grace=30 maxUnavailable=1 readiness=/healthz preStop=5
+
+$ for r in 1 2; do kubectl -n "$NS" rollout restart deploy/web; kubectl -n "$NS" rollout status deploy/web --timeout=180s | tail -n 1; sleep 8; done
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+
+100 requests per second for 105 s over two rolling restarts, each answered at once (fast):
+Code 200 : 10496 (100.0 %)
+All done 10496 calls (plus 8 warmup)
+
+one request per second, each a 6 s stream (long; Code 204 is a stream cut before its end):
+Code 200 : 102 (100.0 %)
+All done 102 calls (plus 6 warmup)
+
+fewest ready endpoints during the rolls: 3
+slowest Traefik fence: 2151 ms; Pods left the EndpointSlice after 5198 to 8397 ms
+
+## step 5i: a rolling restart under load. fix 4: maxUnavailable 0
+$ diff prev.yaml web.yaml
+7c7
+<   strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 1}}
+---
+>   strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+
+$ kubectl -n "$NS" get deploy web -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} maxUnavailable={.spec.strategy.rollingUpdate.maxUnavailable} readiness={.spec.template.spec.containers[0].readinessProbe.httpGet.path} preStop={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}{"\n"}'
+grace=30 maxUnavailable=0 readiness=/healthz preStop=5
+
+$ for r in 1 2; do kubectl -n "$NS" rollout restart deploy/web; kubectl -n "$NS" rollout status deploy/web --timeout=180s | tail -n 1; sleep 8; done
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+deployment.apps/web restarted
+deployment "web" successfully rolled out
+
+100 requests per second for 105 s over two rolling restarts, each answered at once (fast):
+Code 200 : 10496 (100.0 %)
+All done 10496 calls (plus 8 warmup)
+
+one request per second, each a 6 s stream (long; Code 204 is a stream cut before its end):
+Code 200 : 102 (100.0 %)
+All done 102 calls (plus 6 warmup)
+
+fewest ready endpoints during the rolls: 4
+slowest Traefik fence: 2105 ms; Pods left the EndpointSlice after 5393 to 8387 ms
+
+## step 5j: endpoint propagation: from the delete to the EndpointSlice and to Traefik
+$ for i in 1 2 3; do
+  p=$(kubectl -n "$NS" get pod -l app=web -o jsonpath='{.items[?(@.status.phase=="Running")].metadata.name}' | cut -d' ' -f1)
+  kubectl -n "$NS" delete pod "$p" --wait=false
+  sleep 1
+  [ "$i" = 1 ] && kubectl -n "$NS" get endpointslice -l kubernetes.io/service-name=web -o jsonpath='{range .items[0].endpoints[*]}{.targetRef.name} ready={.conditions.ready} serving={.conditions.serving} terminating={.conditions.terminating}{"\n"}{end}'
+  sleep 13
+done
+pod "web-6889485d8-cnksw" deleted from p06-05-app namespace
+web-6889485d8-mdm4c ready=true serving=true terminating=false
+web-6889485d8-cnksw ready=false serving=true terminating=true
+web-6889485d8-sqhpw ready=true serving=true terminating=false
+web-6889485d8-qz2bs ready=true serving=true terminating=false
+web-6889485d8-2cwjh ready=false serving=false terminating=false
+pod "web-6889485d8-2cwjh" deleted from p06-05-app namespace
+pod "web-6889485d8-7t89n" deleted from p06-05-app namespace
+
+$ kubectl -n "$NS" logs poller --since-time="$since"
+03:45:02.952 web-6889485d8-cnksw deletion requested
+03:45:02.960 web-6889485d8-cnksw EndpointSlice: ready=false after 8 ms
+03:45:02.960 ready endpoints: 3
+03:45:03.063 web-6889485d8-cnksw Traefik: fenced, no new requests after 111 ms
+03:45:08.521 ready endpoints: 4
+03:45:08.669 web-6889485d8-cnksw EndpointSlice: endpoint removed after 5717 ms
+03:45:10.597 web-6889485d8-cnksw Traefik: dropped from the backend list after 7645 ms
+03:45:17.154 web-6889485d8-2cwjh deletion requested
+03:45:17.156 web-6889485d8-2cwjh EndpointSlice: ready=false after 1 ms
+03:45:17.157 ready endpoints: 3
+03:45:17.248 web-6889485d8-2cwjh Traefik: fenced, no new requests after 93 ms
+03:45:22.557 ready endpoints: 4
+03:45:22.717 web-6889485d8-2cwjh EndpointSlice: endpoint removed after 5562 ms
+03:45:24.633 web-6889485d8-2cwjh Traefik: dropped from the backend list after 7478 ms
+03:45:31.285 web-6889485d8-7t89n deletion requested
+03:45:31.297 web-6889485d8-7t89n EndpointSlice: ready=false after 12 ms
+03:45:31.298 ready endpoints: 3
+03:45:31.430 web-6889485d8-7t89n Traefik: fenced, no new requests after 145 ms
+03:45:36.586 ready endpoints: 4
+03:45:36.699 web-6889485d8-7t89n EndpointSlice: endpoint removed after 5413 ms
+03:45:38.709 web-6889485d8-7t89n Traefik: dropped from the backend list after 7423 ms
+
+## step 5k: a node drain under the same load, with all four fixes
+$ kubectl -n "$NS" get pdb web
+NAME   MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+web    N/A             1                 1                     3s
+
+$ kubectl cordon "$NODE"
+node/p06-05-zd-worker2 cordoned
+
+$ kubectl drain "$NODE" --ignore-daemonsets --delete-emptydir-data --timeout=150s
+node/p06-05-zd-worker2 already cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-xf4fp, kube-system/kube-proxy-l54nb
+evicting pod p06-05-app/web-6889485d8-qz2bs
+evicting pod p06-05-app/web-6889485d8-mdm4c
+error when evicting pods/"web-6889485d8-mdm4c" -n "p06-05-app" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+evicting pod p06-05-app/web-6889485d8-mdm4c
+error when evicting pods/"web-6889485d8-mdm4c" -n "p06-05-app" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/web-6889485d8-qz2bs evicted
+evicting pod p06-05-app/web-6889485d8-mdm4c
+pod/web-6889485d8-mdm4c evicted
+node/p06-05-zd-worker2 drained
+
+100 requests per second for 90 s (fast):
+Code 200 : 9000 (100.0 %)
+All done 9000 calls (plus 8 warmup)
+
+one 6 s stream per second (long; Code 204 is a stream cut before its end):
+Code 200 : 90 (100.0 %)
+All done 90 calls (plus 6 warmup)
+
+fewest ready endpoints during the drain: 3
+
+## step 5l: the same drain with the negative control (deliberate: expect failed requests)
+$ kubectl cordon "$NODE"
+node/p06-05-zd-worker cordoned
+
+$ kubectl drain "$NODE" --ignore-daemonsets --delete-emptydir-data --timeout=150s
+node/p06-05-zd-worker already cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-jj7wt, kube-system/kube-proxy-z7qvg
+evicting pod p06-05-app/web-b9678cd79-vqzkj
+evicting pod p06-05-app/web-b9678cd79-6fm7n
+error when evicting pods/"web-b9678cd79-vqzkj" -n "p06-05-app" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.
+pod/web-b9678cd79-6fm7n evicted
+evicting pod p06-05-app/web-b9678cd79-vqzkj
+pod/web-b9678cd79-vqzkj evicted
+node/p06-05-zd-worker drained
+
+100 requests per second for 90 s (fast):
+Code 200 : 8862 (98.5 %)
+Code 502 : 138 (1.5 %)
+All done 9000 calls (plus 8 warmup)
+
+one 6 s stream per second (long; Code 204 is a stream cut before its end):
+Code 200 : 87 (96.7 %)
+Code 204 : 3 (3.3 %)
+All done 90 calls (plus 6 warmup)
+
+fewest ready endpoints during the drain: 3
+
+## step 5m: 404: no router matches the Host header
+$ edge nothing.example.test /
+404 404 page not found (0.0 s)
+
+$ kubectl -n "$NS" get ingress web -o custom-columns=NAME:.metadata.name,HOSTS:.spec.rules[*].host
+NAME   HOSTS
+web    zd.example.test
+
+## step 5n: 503: the router matches and the Service has no ready endpoint (a selector typo)
+$ edge empty.example.test /
+503 no available server (0.0 s)
+
+$ kubectl -n "$NS" get svc empty -o jsonpath='selector={.spec.selector}{"\n"}'
+selector={"app":"wbe"}
+
+$ kubectl -n "$NS" get pod -l app=wbe
+No resources found in p06-05-app namespace.
+
+$ kubectl -n "$NS" get endpointslice -l kubernetes.io/service-name=empty -o jsonpath='{range .items[*]}endpoints={.endpoints}{"\n"}{end}'
+endpoints=null
+
+$ kubectl -n "$NS" describe ingress empty | sed -n '/^Rules/,$p'
+Rules:
+  Host                Path  Backends
+  ----                ----  --------
+  empty.example.test  
+                      /   empty:80 ()
+Annotations:          <none>
+Events:               <none>
+
+## step 5o: 502, first way: the backend closes the connection before it answers
+$ edge "$HOST" /reset
+502 Bad Gateway (0.0 s)
+
+## step 5p: 502, second way: the Service points at a port nothing listens on
+$ edge badport.example.test /
+502 Bad Gateway (0.0 s)
+
+$ kubectl -n "$NS" get endpointslice -l kubernetes.io/service-name=badport -o jsonpath='port={.items[0].ports[0].port} ready={.items[0].endpoints[*].conditions.ready}{"\n"}'
+port=8081 ready=true true true true
+
+$ kubectl -n "$NS" get pod -l app=web -o jsonpath='containerPort={.items[0].spec.containers[0].ports[0].containerPort}{"\n"}'
+containerPort=8080
+
+## step 5q: 504: the backend answers after the proxy gave up (a 2 s header timeout, a 5 s answer)
+$ edge "$HOST" '/slow?s=5'
+504 Gateway Timeout (2.0 s)
+
+## step 5r: Gateway API: the same faults read from the route status
+$ kubectl -n "$NS" get gateway zd -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}){"\n"}{end}'
+Accepted=True (Accepted)
+Programmed=True (Programmed)
+
+$ kubectl -n "$NS" get httproute -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .status.parents[*].conditions[*]}  {.type}={.status} ({.reason}){"\n"}{end}{end}'
+missing-backend
+  Accepted=True (Accepted)
+  ResolvedRefs=False (BackendNotFound)
+ok
+  Accepted=True (Accepted)
+  ResolvedRefs=True (ResolvedRefs)
+wrong-host
+  Accepted=False (NoMatchingListenerHostname)
+  ResolvedRefs=True (ResolvedRefs)
+
+$ edge gw.example.test /
+200 web-6889485d8-vb5gn (0.0 s)
+
+$ edge missing.example.test /
+500  (0.0 s)
+
+$ edge app.other.test /
+404 404 page not found (0.0 s)
+
+## step 5s: who answered: the controller access log for those requests
+$ kubectl -n "$EDGE" logs deploy/traefik --since-time="$TRI" | jq -cR 'fromjson? | select(.DownstreamStatus != null) | {RequestHost, RequestPath, DownstreamStatus, OriginStatus, Router: (.RouterName // "none")}'
+{"RequestHost":"nothing.example.test","RequestPath":"/","DownstreamStatus":404,"OriginStatus":0,"Router":"none"}
+{"RequestHost":"empty.example.test","RequestPath":"/","DownstreamStatus":503,"OriginStatus":0,"Router":"p06-05-app-empty-empty-example-test@kubernetes"}
+{"RequestHost":"zd.example.test","RequestPath":"/reset","DownstreamStatus":502,"OriginStatus":502,"Router":"p06-05-app-web-zd-example-test@kubernetes"}
+{"RequestHost":"badport.example.test","RequestPath":"/","DownstreamStatus":502,"OriginStatus":502,"Router":"p06-05-app-badport-badport-example-test@kubernetes"}
+{"RequestHost":"zd.example.test","RequestPath":"/slow?s=5","DownstreamStatus":504,"OriginStatus":504,"Router":"p06-05-app-web-zd-example-test@kubernetes"}
+{"RequestHost":"missing.example.test","RequestPath":"/","DownstreamStatus":500,"OriginStatus":0,"Router":"httproute-p06-05-app-missing-backend-gw-p06-05-app-zd-ep-web-0-13cfe262fc13a4263c6b@kubernetesgateway"}
+{"RequestHost":"app.other.test","RequestPath":"/","DownstreamStatus":404,"OriginStatus":0,"Router":"none"}
+
+## step 5t: a fake accelerator: one example.com/gpu on each worker, set by a patch to the node status
+$ for n in $(workers); do kubectl patch node "$n" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/example.com~1gpu","value":"1"}]'; done
+node/p06-05-zd-worker patched
+node/p06-05-zd-worker2 patched
+
+$ kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.example\.com/gpu'
+NAME                      GPU
+p06-05-zd-control-plane   <none>
+p06-05-zd-worker          1
+p06-05-zd-worker2         1
+
+## step 5u: maxSurge 1 with no spare accelerator: the surge Pod waits Pending (deliberate)
+$ kubectl -n "$NS" get deploy infer -o jsonpath='maxSurge={.spec.strategy.rollingUpdate.maxSurge} maxUnavailable={.spec.strategy.rollingUpdate.maxUnavailable} gpu={.spec.template.spec.containers[0].resources.limits.example\.com/gpu}{"\n"}'
+maxSurge=1 maxUnavailable=0 gpu=1
+
+$ kubectl -n "$NS" rollout restart deploy/infer
+deployment.apps/infer restarted
+
+$ sleep 20
+
+$ kubectl -n "$NS" get pod -l app=infer -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName'
+NAME                     PHASE     NODE
+infer-5cc98d6b76-fmxzg   Running   p06-05-zd-worker2
+infer-5cc98d6b76-k554d   Running   p06-05-zd-worker
+infer-69cbc44cff-l7bhf   Pending   <none>
+
+$ kubectl -n "$NS" get events --field-selector reason=FailedScheduling -o jsonpath='{.items[-1:].message}{"\n"}'
+0/3 nodes are available: 1 node(s) had untolerated taint(s), 2 Insufficient example.com/gpu. preemption: 0/3 nodes are available: 1 Preemption is not helpful for scheduling, 2 No preemption victims found for incoming pod.
+
+$ kubectl -n "$NS" rollout status deploy/infer --timeout=20s
+Waiting for deployment "infer" rollout to finish: 1 out of 2 new replicas have been updated...
+error: timed out waiting for the condition
+
+## step 5v: maxSurge 0, maxUnavailable 1: the new Pod takes the accelerator the old one frees, and a generation in flight finishes (30 s grace)
+$ kubectl -n "$NS" get deploy infer -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} preStop={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}{"\n"}'
+grace=30 preStop=5
+
+$ kubectl apply -f infer.yaml
+deployment.apps/infer configured
+
+$ kubectl -n "$NS" rollout status deploy/infer --timeout=180s | tail -n 1
+deployment "infer" successfully rolled out
+
+the roll took 34 seconds
+
+two 20 s generations, started before the roll:
+Code 200 : 2 (100.0 %)
+All done 2 calls (plus 0 warmup)
+
+what the old Pods logged (container runtime timestamps):
+[k554d] 2026-12-12T03:51:23.303Z stream start
+[fmxzg] 2026-12-12T03:51:23.304Z stream start
+[k554d] 2026-12-12T03:51:32.054Z SIGTERM: 1 connection(s) open, 1 busy
+[k554d] 2026-12-12T03:51:43.308Z stream done
+[fmxzg] 2026-12-12T03:51:43.309Z stream done
+[k554d] 2026-12-12T03:51:43.692Z drained, exiting
+[fmxzg] 2026-12-12T03:51:54.307Z SIGTERM: 1 connection(s) open, 0 busy
+[fmxzg] 2026-12-12T03:51:54.908Z drained, exiting
+
+## step 5w: the same roll with a 2 s grace period and no preStop: the generations are cut (deliberate)
+$ kubectl -n "$NS" get deploy infer -o jsonpath='grace={.spec.template.spec.terminationGracePeriodSeconds} preStop={.spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds}{"\n"}'
+grace=2 preStop=
+
+$ kubectl -n "$NS" rollout restart deploy/infer
+deployment.apps/infer restarted
+
+$ kubectl -n "$NS" rollout status deploy/infer --timeout=180s | tail -n 1
+deployment "infer" successfully rolled out
+
+the roll took 15 seconds
+
+two 20 s generations, started before the roll:
+Code 204 : 2 (100.0 %)
+All done 2 calls (plus 0 warmup)
+
+what the old Pods logged (container runtime timestamps):
+[qrbbr] 2026-12-12T03:52:26.051Z stream start
+[z7t87] 2026-12-12T03:52:26.052Z stream start
+[qrbbr] 2026-12-12T03:52:29.836Z SIGTERM: 1 connection(s) open, 1 busy
+[z7t87] 2026-12-12T03:52:37.414Z SIGTERM: 1 connection(s) open, 1 busy
+
+## step 5x: the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$CP" "$W1" "$W2"
+NAME                      MEM USAGE / LIMIT     CPU %
+p06-05-zd-control-plane   900.4MiB / 15.61GiB   17.29%
+p06-05-zd-worker          203.7MiB / 15.61GiB   3.52%
+p06-05-zd-worker2         202.8MiB / 15.61GiB   1.94%
+
+$ cat /proc/pressure/memory 2>/dev/null || echo 'no /proc/pressure/memory on this host'
+some avg10=0.00 avg60=0.00 avg300=0.00 total=188
+full avg10=0.00 avg60=0.00 avg300=0.00 total=133
+
+check: the API answers: ok
+check: no worker is left cordoned: ok
+checks failed: 0
+the lab ran for 21 minutes
+
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p06-05-zd" ...
+Deleted nodes: ["p06-05-zd-worker" "p06-05-zd-worker2" "p06-05-zd-control-plane"]
+
