@@ -5,11 +5,17 @@
 > labels/selectors as the glue: applied by writing the first Bookstore
 > manifest.
 
-**Estimated time:** ~15 min read · ~30 min hands-on
+**Estimated time:** ~15 min read · ~45 min hands-on
 **Prerequisites:** [Part 00 ch.03](03-architecture-overview.md): the components that reconcile · [Part 00 ch.04](04-control-plane-deep-dive.md): how reconciliation actually runs
-**You'll know after this:** • distinguish `spec` (desired) from `status` (observed) · • explain what `kubectl apply` does and how server-side apply merges fields · • use labels and selectors as the universal glue between objects · • write a minimal valid Kubernetes manifest by hand · • predict what a controller will do when you change a `spec` · • say why `--dry-run=server` catches what `--dry-run=client` misses
+**You'll know after this:** • distinguish `spec` (desired) from `status` (observed) · • explain what `kubectl apply` does and how server-side apply merges fields · • use labels and selectors as the universal glue between objects · • write a minimal valid Kubernetes manifest by hand · • predict what a controller will do when you change a `spec` · • say why `--dry-run=server` catches what `--dry-run=client` misses · • read a `managedFields` entry · • resolve a field conflict three ways · • say which lists merge by key
 
 <!-- tags: foundations, declarative, spec-status, apply, labels-selectors -->
+
+**Lab:** tier A, a kind cluster you own. The server-side apply steps run
+[`00-06-ssa.sh`](../examples/security-lab/labs/00-06-ssa.sh) and the
+recording is in
+[`evidence/00-06.txt`](../examples/security-lab/evidence/00-06.txt). See
+[Server-side apply, run](#server-side-apply-run).
 
 ## Why this exists
 
@@ -41,7 +47,7 @@ Pods, Deployments, Services, Secrets, your own CRDs: all the same shape.
 
 ## Threats and controls
 
-Declaring state moves the risk to whoever can write the spec. Three threats
+Declaring state moves the risk to whoever can write the spec. Four threats
 follow from that:
 
 | Threat | Control taught here | Goes deeper |
@@ -49,6 +55,7 @@ follow from that:
 | A spec nobody reviewed reaches the cluster as easily as one somebody did. | Keep manifests in Git and apply the reviewed file. Admission checks the rules it is given, not whether a change is a good idea. | [05.01](../05-security/01-authn-authz-rbac.md) |
 | A live edit drifts from the declared state, and the next apply of the file puts the file's values back without a warning. | Apply from files, and run [`kubectl diff`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/) before each apply. It compares the live object with the result of the apply. Never `kubectl edit` an object that Git owns. | [07.04](../07-delivery/04-gitops-argocd.md) |
 | A client-side dry run checks the file on your machine and does not run admission, so it can pass a spec the cluster refuses. | Run `--dry-run=server` in the namespace that enforces Pod Security. The hands-on shows both outcomes. | [05.02](../05-security/02-pod-security.md) |
+| A forced apply (`--force-conflicts`) takes a field from the team that owns it, and the value changes with no review by that team. | Resolve a conflict on purpose. Force only for an applier that owns the field by design, such as a controller. Check with a server dry run first. The lab shows the force, and the dry run. | [Server-side apply, run](#server-side-apply-run) |
 
 ## The reconciliation principle (level-triggered)
 
@@ -181,6 +188,1037 @@ it) from "a controller added this field" (keep it). Mental picture:
 > mixing ad-hoc imperative edits with `apply` on the same objects: that's how
 > "works on the cluster but not in Git" drift starts. Prefer SSA semantics so
 > field ownership is explicit.
+
+[Server-side apply, run](#server-side-apply-run) reads `managedFields`,
+resolves a conflict three ways, shows which lists merge by key, and follows
+an HPA's ownership of `spec.replicas`.
+
+## Server-side apply, run
+
+The section above says that Server-Side Apply records an owner for every
+field. This section runs it: it reads the record, makes two managers fight
+over a field, and leaves an HPA with the replica count. The steps are in the
+lab script and recording named in the header below, and every output block is
+copied from the recording.
+
+### Lab header
+
+- **Tier:** A. Run it only against a kind cluster you own. The script stops
+  unless the `kubectl` context starts with `kind-`.
+- **What ran:** the script
+  [`labs/00-06-ssa.sh`](../examples/security-lab/labs/00-06-ssa.sh), on a
+  kind cluster of one node on Kubernetes v1.37.0 (kind v0.33.0, containerd
+  2.3.4), with kubectl v1.37.2 and jq 1.8.1. The one image is busybox 1.37,
+  pinned by digest. The HPA step needs no metrics-server.
+- **Recording:**
+  [`evidence/00-06.txt`](../examples/security-lab/evidence/00-06.txt), under
+  "Steps 1 to 8". The lines above it record the hands-on further down, and
+  they are an earlier recording. This section calls the new ones "step 1" to
+  "step 8".
+- **Where it ran:** on a GitHub Actions runner with 4 vCPU and about 16 GiB of
+  memory ([the recorded run][run]), not on a small machine. The kind node used
+  about 592 MiB of memory at step 8. The recording says nothing about the
+  footprint of a smaller host, or about the etcd and image-cache settings that
+  a small lab host would use (see "Cited, not run").
+- **What did not work the first time:** the script ran twice before this
+  recording and failed to show what it set out to show. A YAML list held an
+  unquoted `y`, a dry run used a value equal to the live one so it found no
+  conflict, and the HPA step did not show who owned `spec.replicas`. The
+  recording is the third run, and it exited 0.
+- **Size:** the script is 426 lines. Most of the length is the manifests it
+  writes.
+- **Files:** save them in an empty scratch directory. The script edits
+  `web.yaml` between steps. The recording shows the commands and not the
+  edits, so the text below says when to change the file. The manifests are
+  also in the script.
+- **Cleanup:** the script deletes the namespace `p00-06-ssa` and the CRD
+  `widgets.lab.p00-06.example` at the end. Step 8 shows both gone.
+
+Run the steps in order. Each one uses the objects the earlier steps left.
+
+### Read managedFields
+
+Every object carries `metadata.managedFields`. It records which manager wrote
+which fields, and with which operation. `kubectl get` leaves it out. Ask for
+it with `-o json` or `-o yaml`, and add `--show-managed-fields`.
+
+Start with a Deployment made by plain client-side apply. The namespace is
+labelled `restricted`, so the manifest carries the baseline from
+[Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): no privilege
+escalation, a non-root user, a seccomp profile, every capability dropped, a
+read-only root filesystem, and an `emptyDir` for `/tmp`.
+
+```sh
+kubectl create namespace p00-06-ssa
+kubectl label namespace p00-06-ssa pod-security.kubernetes.io/enforce=restricted
+kubectl create serviceaccount web-sa -n p00-06-ssa
+```
+
+<!-- gate: output -->
+```text
+namespace/p00-06-ssa created
+```
+
+<!-- gate: output -->
+```text
+namespace/p00-06-ssa labeled
+```
+
+<!-- gate: output -->
+```text
+serviceaccount/web-sa created
+```
+
+Save this as `web.yaml`. It is the file the recording applies:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: p00-06-ssa
+  labels:
+    app: web
+spec:
+  replicas: 1
+  minReadySeconds: 5
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      serviceAccountName: web-sa
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec  # busybox:1.37
+          command: ["sleep", "3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+```
+
+```sh
+kubectl apply -f web.yaml
+kubectl rollout status deploy/web -n p00-06-ssa --timeout=120s
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web created
+```
+
+<!-- gate: output -->
+```text
+Waiting for deployment "web" rollout to finish: 0 of 1 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web" successfully rolled out
+```
+
+Two shell functions keep the output short for the rest of the section.
+`owners` lists each manager with its operation. `owns` lists the fields that
+match a pattern, with the manager that owns each one.
+
+```sh
+owners() { kubectl get "$1" -n p00-06-ssa -o json --show-managed-fields | jq -r '.metadata.managedFields[] | "\(.manager) \(.operation)\(if .subresource then " (" + .subresource + ")" else "" end)"' | sort; }
+owns() { kubectl get "$1" -n p00-06-ssa -o json --show-managed-fields | jq -r --arg re "$2" '.metadata.managedFields[] | "\(.manager) \(.operation)\(if .subresource then " (" + .subresource + ")" else "" end)" as $who | (.fieldsV1 | [paths(. == {}) | select(last != ".") | map(sub("^f:"; "")) | join(".")] | .[] | select(test($re))) | "\($who) | \(.)"' | sort; }
+```
+
+Now read one entry, without its `fieldsV1` part. The object has two entries,
+and this is the first.
+
+```sh
+kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq '.metadata.managedFields | length, (.[0] | del(.fieldsV1))'
+```
+
+<!-- gate: output -->
+```text
+2
+{
+  "apiVersion": "apps/v1",
+  "fieldsType": "FieldsV1",
+  "manager": "kubectl-client-side-apply",
+  "operation": "Update",
+  "time": "2026-12-12T06:37:36Z"
+}
+```
+
+This is the entry that `kubectl apply` wrote. Its `operation` is `Update`,
+because a client-side apply is a plain write. An entry's `operation` is
+`Apply` only when the last change came from a server-side apply patch. The
+`fieldsV1` part is the set of fields that manager owns. These are its keys
+under `spec`, and the keys of its container list:
+
+```sh
+kubectl get deploy web -n p00-06-ssa -o json --show-managed-fields | jq -c '.metadata.managedFields[0].fieldsV1["f:spec"] | keys, (.["f:template"]["f:spec"]["f:containers"] | keys)'
+```
+
+<!-- gate: output -->
+```text
+["f:minReadySeconds","f:progressDeadlineSeconds","f:replicas","f:revisionHistoryLimit","f:selector","f:strategy","f:template"]
+["k:{\"name\":\"web\"}"]
+```
+
+The keys use two prefixes. `f:` names a field, so `f:spec` is `spec`. `k:`
+names one entry of a keyed list, so `k:{"name":"web"}` is the container whose
+`name` is `web`. You will see `v:` as well, for one value in a list of plain
+values, in the list types subsection.
+
+```sh
+owns deploy/web 'replicas|minReadySeconds|image$'
+kubectl get deploy web -n p00-06-ssa -o json | jq -r '.metadata.annotations | keys[]'
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status) | status.replicas
+kubectl-client-side-apply Update | spec.minReadySeconds
+kubectl-client-side-apply Update | spec.replicas
+kubectl-client-side-apply Update | spec.template.spec.containers.k:{"name":"web"}.image
+```
+
+<!-- gate: output -->
+```text
+deployment.kubernetes.io/revision
+kubectl.kubernetes.io/last-applied-configuration
+```
+
+The `status` entry belongs to kube-controller-manager, and the rest belongs
+to the client-side apply. The `last-applied-configuration` annotation is the
+one that client-side apply writes. The next subsection shows what becomes of
+it.
+
+### From client-side apply to server-side apply
+
+Switching an object to server-side apply moves its ownership without a
+conflict. Apply the same file again, this time with `--server-side`.
+
+```sh
+kubectl apply --server-side -f web.yaml
+owners deploy/web
+owns deploy/web 'replicas|minReadySeconds'
+kubectl get deploy web -n p00-06-ssa -o json | jq -r '.metadata.annotations | keys[]'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status)
+kubectl Apply
+kubectl-last-applied Apply
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status) | status.replicas
+kubectl Apply | spec.minReadySeconds
+kubectl Apply | spec.replicas
+```
+
+<!-- gate: output -->
+```text
+deployment.kubernetes.io/revision
+kubectl.kubernetes.io/last-applied-configuration
+```
+
+The `kubectl-client-side-apply` entry is gone, and its fields now belong to
+`kubectl` with the operation `Apply`. The annotation is still there. kubectl
+keeps it under a second manager, `kubectl-last-applied`, so that the first
+server-side apply does not drop it. A comment in the kubectl source says the
+annotation is kept "for a few releases", so that a downgrade still works. See
+[`apply.go` at v1.37.0][apply-go].
+
+The docs warn about one case. A field that you later change with
+`kubectl scale` is not owned by the client-side manager, so a server-side
+apply of that field does conflict. The
+[upgrade notes][upgrade] describe it, and step 6 below runs a conflict of
+that kind.
+
+### Two managers, one field
+
+A second team can claim a field that `kubectl` owns. Team B's file names
+`minReadySeconds: 30`, and `kubectl` owns that field with the value 5. This
+file is a partial manifest on purpose: it names only the field that team B
+manages. The Deployment already carries the baseline from `web.yaml`. Save
+it as `team-b.yaml`:
+
+<!-- gate: output -->
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: p00-06-ssa
+spec:
+  minReadySeconds: 30
+```
+
+**Deliberate conflict.** Team B applies it under its own field manager:
+
+```sh
+kubectl apply --server-side --field-manager=team-b -f team-b.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+error: Apply failed with 1 conflict: conflict with "kubectl": .spec.minReadySeconds
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+```
+
+<!-- gate: output -->
+```text
+minReadySeconds=5
+```
+
+The apply failed, and it stored nothing: the value is still 5. The error
+lists three ways out. Every conflict prints the same advice, so the later
+blocks cut it with `# ...`. Take the ways out in this order, because each one
+changes what the next one sees.
+
+**Way 1: force.** `--force-conflicts` says that you mean to take the field.
+The value changes, and the field leaves the other manager's entry. Before the
+force, `owns` showed `kubectl Apply | spec.minReadySeconds`, in the previous
+subsection.
+
+```sh
+kubectl apply --server-side --field-manager=team-b --force-conflicts -f team-b.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+owns deploy/web 'minReadySeconds'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+minReadySeconds=30
+```
+
+<!-- gate: output -->
+```text
+team-b Apply | spec.minReadySeconds
+```
+
+Force on purpose. A controller forces conflicts on the objects it owns, and
+the docs recommend it for that case. For a field that another team owns, a
+force changes the value and takes the field from them with no review.
+
+**Deliberate conflict.** `kubectl` applies `web.yaml` again. The file still
+says 5, and the conflict is now with team-b:
+
+```sh
+kubectl apply --server-side -f web.yaml
+```
+
+<!-- gate: output -->
+```text
+error: Apply failed with 1 conflict: conflict with "team-b": .spec.minReadySeconds
+# ...
+```
+
+**Way 2: match the live value.** Edit `web.yaml` and change `minReadySeconds`
+from 5 to 30, the value that is live now. The apply then succeeds, and both
+managers own the field. The recording shows the apply and not the edit.
+
+```sh
+kubectl apply --server-side -f web.yaml
+owns deploy/web 'minReadySeconds'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+kubectl Apply | spec.minReadySeconds
+team-b Apply | spec.minReadySeconds
+```
+
+**Way 3: give the field up.** Team B applies a file that no longer names the
+field. The docs say that a field dropped from an applied config is deleted,
+or reset to its default, only if no other manager owns it. `kubectl` still
+owns this one, so the value stays at 30 and only team B's entry goes.
+
+```sh
+cat > team-b-empty.yaml <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: p00-06-ssa
+YAML
+kubectl apply --server-side --field-manager=team-b -f team-b-empty.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+owns deploy/web 'minReadySeconds'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+minReadySeconds=30
+```
+
+<!-- gate: output -->
+```text
+kubectl Apply | spec.minReadySeconds
+```
+
+Resolve a conflict on purpose. Force only for an applier that owns the field
+by design. If another team owns it, talk to them and use way 2 or way 3.
+
+### List types and merge keys
+
+Whether two managers can share a list depends on the list's type. The marker
+`x-kubernetes-list-type` is `atomic`, `set` or `map`. An atomic list is
+replaced as a whole and has one owner. A set or a map lets managers own
+entries separately, and a map needs `x-kubernetes-list-map-keys` to say which
+fields identify an entry. The API server publishes the type of every built-in
+list in its OpenAPI document. This query reads the `Container` schema:
+
+```sh
+kubectl get --raw /openapi/v3/apis/apps/v1 | jq -r '.components.schemas["io.k8s.api.core.v1.Container"].properties | to_entries[] | select(.key | IN("env","ports","args","command","volumeMounts")) | "\(.key): \(.value["x-kubernetes-list-type"]) \(.value["x-kubernetes-list-map-keys"] // [] | join(","))"'
+```
+
+<!-- gate: output -->
+```text
+args: atomic 
+command: atomic 
+env: map name
+ports: map containerPort,protocol
+volumeMounts: map mountPath
+```
+
+`env`, `ports` and `volumeMounts` are maps, so two managers can own different
+entries of one list. `command` and `args` are atomic: one manager owns the
+whole list.
+
+Team B adds one environment variable. Save this partial manifest as
+`team-b-env.yaml`, shown as the recording printed it. It names only the entry
+it adds, and the live Deployment already carries the baseline:
+
+<!-- gate: output -->
+```text
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: p00-06-ssa
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          env:
+            - name: LOG_LEVEL
+              value: debug
+```
+
+The change is in the Pod template, so it starts a rollout. The command waits
+for it:
+
+```sh
+kubectl apply --server-side --field-manager=team-b -f team-b-env.yaml
+kubectl rollout status deploy/web -n p00-06-ssa --timeout=120s
+owns deploy/web 'containers[.]k:[{]"name":"web"[}][.](env|name|image)'
+kubectl get deploy web -n p00-06-ssa -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}{.spec.template.spec.containers[0].env}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out
+```
+
+<!-- gate: output -->
+```text
+kubectl Apply | spec.template.spec.containers.k:{"name":"web"}.image
+kubectl Apply | spec.template.spec.containers.k:{"name":"web"}.name
+team-b Apply | spec.template.spec.containers.k:{"name":"web"}.env.k:{"name":"LOG_LEVEL"}.name
+team-b Apply | spec.template.spec.containers.k:{"name":"web"}.env.k:{"name":"LOG_LEVEL"}.value
+team-b Apply | spec.template.spec.containers.k:{"name":"web"}.name
+```
+
+<!-- gate: output -->
+```text
+busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+[{"name":"LOG_LEVEL","value":"debug"}]
+```
+
+Team B owns the `LOG_LEVEL` entry, keyed by its `name`. `kubectl` keeps the
+container's image. Both managers list the container's `name`, because each
+file had to name the container to reach it, and that is a shared field with
+the same value. Neither apply conflicted.
+
+Custom resources follow the same rules through their CRD. The next steps use
+a `Widget` CRD that declares one list of each type. Save it as
+`widgets-crd.yaml`:
+
+```yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.lab.p00-06.example
+spec:
+  group: lab.p00-06.example
+  scope: Namespaced
+  names: {plural: widgets, singular: widget, kind: Widget}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                atomicList:
+                  type: array
+                  x-kubernetes-list-type: atomic
+                  items: {type: string}
+                setList:
+                  type: array
+                  x-kubernetes-list-type: set
+                  items: {type: string}
+                mapList:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [name]
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name: {type: string}
+                      size: {type: integer}
+```
+
+Team A and team B each get a Widget file. Save these as `widget-a.yaml` and
+`widget-b.yaml`:
+
+```yaml
+apiVersion: lab.p00-06.example/v1
+kind: Widget
+metadata: {name: w, namespace: p00-06-ssa}
+spec:
+  atomicList: [a1, a2]
+  setList: [s1]
+  mapList: [{name: n1, size: 1}]
+```
+
+```yaml
+apiVersion: lab.p00-06.example/v1
+kind: Widget
+metadata: {name: w, namespace: p00-06-ssa}
+spec:
+  atomicList: [b1]
+  setList: [s2]
+  mapList: [{name: n2, size: 2}]
+```
+
+Team A applies first:
+
+```sh
+kubectl apply -f widgets-crd.yaml
+kubectl wait --for=condition=Established crd/widgets.lab.p00-06.example --timeout=60s
+kubectl apply --server-side --field-manager=team-a -f widget-a.yaml
+kubectl get widget w -n p00-06-ssa -o json | jq -c .spec
+```
+
+<!-- gate: output -->
+```text
+customresourcedefinition.apiextensions.k8s.io/widgets.lab.p00-06.example created
+```
+
+<!-- gate: output -->
+```text
+customresourcedefinition.apiextensions.k8s.io/widgets.lab.p00-06.example condition met
+```
+
+<!-- gate: output -->
+```text
+widget.lab.p00-06.example/w serverside-applied
+```
+
+<!-- gate: output -->
+```text
+{"atomicList":["a1","a2"],"mapList":[{"name":"n1","size":1}],"setList":["s1"]}
+```
+
+**Deliberate conflict.** Team B sends its own atomic list. One manager owns
+an atomic list, so the apply conflicts:
+
+```sh
+kubectl apply --server-side --field-manager=team-b -f widget-b.yaml
+kubectl get widget w -n p00-06-ssa -o json | jq -c .spec
+```
+
+<!-- gate: output -->
+```text
+error: Apply failed with 1 conflict: conflict with "team-a": .spec.atomicList
+# ...
+```
+
+<!-- gate: output -->
+```text
+{"atomicList":["a1","a2"],"mapList":[{"name":"n1","size":1}],"setList":["s1"]}
+```
+
+The failed apply stored nothing, not even the set and map entries that would
+not have conflicted. Forced, team B's apply replaces the atomic list as a
+whole, and it merges the set and the map entry by entry:
+
+```sh
+kubectl apply --server-side --field-manager=team-b --force-conflicts -f widget-b.yaml
+kubectl get widget w -n p00-06-ssa -o json | jq -c .spec
+owns widget.lab.p00-06.example/w 'List'
+```
+
+<!-- gate: output -->
+```text
+widget.lab.p00-06.example/w serverside-applied
+```
+
+<!-- gate: output -->
+```text
+{"atomicList":["b1"],"mapList":[{"name":"n1","size":1},{"name":"n2","size":2}],"setList":["s1","s2"]}
+```
+
+<!-- gate: output -->
+```text
+team-a Apply | spec.mapList.k:{"name":"n1"}.name
+team-a Apply | spec.mapList.k:{"name":"n1"}.size
+team-a Apply | spec.setList.v:"s1"
+team-b Apply | spec.atomicList
+team-b Apply | spec.mapList.k:{"name":"n2"}.name
+team-b Apply | spec.mapList.k:{"name":"n2"}.size
+team-b Apply | spec.setList.v:"s2"
+```
+
+Keyed lists merge by key: `env`, `ports` and `volumeMounts`, and a set or a
+map in a CRD. Atomic lists are replaced as a whole and owned by one manager:
+`command`, `args`, and an atomic list in a CRD. This CRD declares all three
+types. The docs say that a CRD with no list-type markers merges every list as
+atomic. The recording did not run that case (see "Cited, not run").
+
+### Who owns spec.replicas
+
+The HPA writes `spec.replicas`, so this field is the hard case. The steps
+follow the recording in order, from a `kubectl scale` to the point where the
+file drops the line and the HPA keeps the field.
+
+```sh
+kubectl scale deploy web -n p00-06-ssa --replicas=3
+owners deploy/web
+owns deploy/web 'replicas'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web scaled
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status)
+kubectl Apply
+kubectl Update (scale)
+kubectl-last-applied Apply
+team-b Apply
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status) | status.replicas
+kubectl Update (scale) | spec.replicas
+```
+
+`kubectl scale` writes through the scale subresource. The write is recorded
+as `kubectl Update (scale)`, with a different operation and subresource from
+the earlier `kubectl Apply`. An Update does not fail on a conflict. It takes
+the field, and `kubectl Apply` no longer lists `spec.replicas`.
+
+Change `replicas: 1` to `replicas: 2` in `web.yaml`. `minReadySeconds` stays
+30 from way 2.
+
+**Deliberate conflict.** The file says 2, and `kubectl scale` set 3:
+
+```sh
+kubectl apply --server-side -f web.yaml
+```
+
+<!-- gate: output -->
+```text
+error: Apply failed with 1 conflict: conflict with "kubectl" with subresource "scale" using apps/v1: .spec.replicas
+# ...
+```
+
+Force the apply to take the field back at the file's value of 2:
+
+```sh
+kubectl apply --server-side --force-conflicts -f web.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+owns deploy/web 'replicas'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+replicas=2
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status) | status.replicas
+kubectl Apply | spec.replicas
+```
+
+Now the hazard. Delete the `replicas` line from `web.yaml`, and apply. No HPA
+has written the field, and `kubectl` is its only owner. When the last owner
+drops a field, the field goes back to its default, which is 1.
+
+```sh
+kubectl apply --server-side -f web.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+owns deploy/web 'replicas'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+replicas=1
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status) | status.replicas
+```
+
+The Deployment dropped from 2 replicas to 1, and nothing owns `spec.replicas`.
+The docs describe this hazard where they explain how to hand a field to an
+HPA.
+
+Next, create an HPA with `minReplicas: 2`. Save this as `hpa.yaml`:
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+  namespace: p00-06-ssa
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 80}}
+```
+
+The HPA needs no metrics-server for this step. When the current count is
+below `minReplicas`, the controller sets the count to the minimum before it
+reads a metric (see [`horizontal.go` at v1.37.0][hpa-go]). The script waits
+until the value reads 2.
+
+```sh
+kubectl apply -f hpa.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+owns deploy/web 'replicas'
+```
+
+<!-- gate: output -->
+```text
+horizontalpodautoscaler.autoscaling/web created
+```
+
+<!-- gate: output -->
+```text
+replicas=2
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (status) | status.replicas
+```
+
+The HPA wrote 2, and `owns` has no row for `spec.replicas`. On v1.37.0 the
+write went through with no manager recorded. This is observed, not
+documented: a `kubectl scale` on a field that nobody owned did the same in
+scratch runs outside the recording. The cause is not known. The code that maps
+a scale write onto the parent's `managedFields` is
+[`scalehandler.go` at v1.37.0][scale-go], which was read and did not explain
+it. Treat what follows as what v1.37.0 did here.
+
+Put `replicas: 1` back in `web.yaml`, below `spec:`, and apply it. Nobody owns
+the field, so there is no conflict. The recording does not show the value
+between this apply and the HPA's next write, because the script waits for 2.
+
+```sh
+kubectl apply --server-side -f web.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+owns deploy/web 'replicas'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+replicas=2
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (scale) | spec.replicas
+kube-controller-manager Update (status) | status.replicas
+```
+
+The apply succeeded, the HPA wrote 2 again, and this time it is recorded as
+`kube-controller-manager Update (scale)`. The field had an owner, `kubectl`,
+and the HPA's Update took it. So an HPA is a recorded owner of
+`spec.replicas` only once the field has an owner, as observed on v1.37.0.
+
+**Deliberate conflict.** Git still says `replicas: 1`, the HPA wrote 2, and
+the HPA owns the field. Apply the file without changing it:
+
+```sh
+kubectl apply --server-side -f web.yaml
+```
+
+<!-- gate: output -->
+```text
+error: Apply failed with 1 conflict: conflict with "kube-controller-manager" with subresource "scale" using apps/v1: .spec.replicas
+# ...
+```
+
+The way out is to delete the `replicas` line from `web.yaml` again. The HPA
+keeps the field and its value:
+
+```sh
+kubectl apply --server-side -f web.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='replicas={.spec.replicas}{"\n"}'
+owns deploy/web 'replicas'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied
+```
+
+<!-- gate: output -->
+```text
+replicas=2
+```
+
+<!-- gate: output -->
+```text
+kube-controller-manager Update (scale) | spec.replicas
+kube-controller-manager Update (status) | status.replicas
+```
+
+The order that worked here is the reverse of the safe one. The docs describe
+a handover that this recording did not run: a manager named `handover-to-hpa`
+applies only `replicas` first, and a conflict with the HPA controller then
+means it is safe to drop the line from the main manifest. Read
+[Transferring ownership][transfer] before you give a replica count to an HPA.
+
+### Dry runs and diffs
+
+A server dry run goes through admission, validation and the merge, and it
+stores nothing. It reports the conflicts that a real apply would report. See
+the [API concepts page][dry-run].
+
+The file now has no `replicas` line and `minReadySeconds: 30`, which matches
+the live object, so the first dry run passes. For the second, make a file for
+a third manager, team-c, that asks for 60:
+
+```sh
+sed 's/minReadySeconds: 30/minReadySeconds: 60/' team-b.yaml > team-c.yaml
+```
+
+**Deliberate conflict.** The first dry run matches the live object. The
+second is the conflict. Neither stores anything:
+
+```sh
+kubectl apply --server-side --dry-run=server -f web.yaml
+kubectl apply --server-side --dry-run=server --field-manager=team-c -f team-c.yaml
+kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web serverside-applied (server dry run)
+```
+
+<!-- gate: output -->
+```text
+error: Apply failed with 1 conflict: conflict with "kubectl": .spec.minReadySeconds
+# ...
+```
+
+<!-- gate: output -->
+```text
+minReadySeconds=30
+```
+
+The dry run from team-c reports the conflict, and the live value is
+unchanged.
+
+`kubectl diff` shows what an apply would change. Its exit status is 0 for no
+differences, 1 for differences and more than 1 for an error. With
+`--server-side` it asks the server to run the merge. Change `minReadySeconds`
+in `web.yaml` to 45 and run it. Then change it back to 30 and run the last
+command:
+
+```sh
+kubectl diff --server-side -f web.yaml > diff.out; echo "exit status: $?"
+grep -E '^[+-] +minReadySeconds' diff.out
+kubectl get deploy web -n p00-06-ssa -o jsonpath='minReadySeconds={.spec.minReadySeconds}{"\n"}'
+kubectl diff --server-side -f web.yaml; echo "exit status: $?"
+```
+
+<!-- gate: output -->
+```text
+exit status: 1
+```
+
+<!-- gate: output -->
+```text
+-  minReadySeconds: 30
++  minReadySeconds: 45
+```
+
+<!-- gate: output -->
+```text
+minReadySeconds=30
+```
+
+<!-- gate: output -->
+```text
+exit status: 0
+```
+
+The diff stored nothing: the live value stays 30. Run `kubectl diff
+--server-side` in CI before a sync. Exit status 1 means the sync will change
+something, and a conflict shows up as an error before anything is written.
+
+### Controllers apply too
+
+A controller can write the objects it owns with Server-Side Apply, not with a
+read, a change and an update. The docs ask it to use a fixed field manager
+name, so its entries stay the same from one release to the next. It applies
+the whole intent for the fields it owns. The docs also recommend that it
+force conflicts on those objects, as the
+[controller section][controller] describes. The operator in
+[11.02](../11-advanced-production-patterns/02-operator-development.md)
+builds its objects with `CreateOrUpdate` instead. The `client.Apply` call and
+the apply configuration types are taught in 11.14.
+<!-- link-later: 11.14 -->
+
+### Cited, not run
+
+The lab did not run the items below. Each one names the source that the
+chapter relies on.
+
+- **Controller-side apply.** `client.Apply`, `client.FieldOwner`,
+  `client.ForceOwnership` and the generated ApplyConfigurations are cited from
+  the [controller section][controller]. 11.14 owns them.
+  <!-- link-later: 11.14 -->
+- **The `handover-to-hpa` procedure.** It is not run as the docs write it. The
+  lab ran both ends: dropping `replicas` before an HPA owns it resets it to 1,
+  and a conflict follows once the HPA owns it. See [Transferring
+  ownership][transfer].
+- **Argo CD with `ServerSideApply=true`**, `ignoreDifferences` and
+  `RespectIgnoreDifferences`. The lab has no Argo CD.
+  [14.10](../14-eks-in-production-a-to-z/10-gitops-bootstrap-fresh-cluster.md)
+  and [07.04](../07-delivery/04-gitops-argocd.md) own it.
+- **`kubectl apply --subresource`.** Only the flag's text is cited, from the
+  [`kubectl apply` reference][kubectl-apply]. The flag works only with
+  `--server-side`. No status apply was run.
+- **A CRD with no list-type markers.** The docs say every list is merged as
+  atomic. The lab's CRD declares `atomic`, `set` and `map` explicitly. See
+  [Custom resources and Server-Side Apply][crd-ssa].
+- **Why a scale write on an unowned `spec.replicas` records no manager.** It
+  was observed in step 6 and in two scratch runs, on v1.37.0 only. No
+  upstream text explains it, and the chapter claims no cause.
+- **A small host.** The three runs went to a runner. The etcd no-fsync setting
+  and the registry caches that a small lab host uses, and the footprint of
+  such a host, are not in the recording.
+
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48942444088
+[apply-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kubectl/pkg/cmd/apply/apply.go
+[upgrade]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#upgrading-from-client-side-apply-to-server-side-apply
+[hpa-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/podautoscaler/horizontal.go
+[scale-go]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apimachinery/pkg/util/managedfields/scalehandler.go
+[transfer]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#transferring-ownership
+[dry-run]: https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run
+[controller]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#using-server-side-apply-in-a-controller
+[kubectl-apply]: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/
+[crd-ssa]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#custom-resources-and-server-side-apply
 
 ## etcd as the source of truth
 
@@ -468,6 +1506,9 @@ kubectl delete namespace model-demo
   manager owns each field. That's how an HPA can own `spec.replicas` while you
   own the rest of the Deployment via Git, with conflicts surfaced instead of
   silently lost: the technical basis of GitOps coexisting with controllers.
+  An HPA is recorded as the owner only once the field has an owner. Dropping
+  the field from the file before then resets it to 1 (see
+  [Who owns spec.replicas](#who-owns-specreplicas)).
 - **Selectors are evaluated continuously.** "Service → Pods with `app=catalog`"
   isn't resolved once; the EndpointSlice controller
   ([ch.04](04-control-plane-deep-dive.md)) re-evaluates the selector as Pods
@@ -514,6 +1555,11 @@ kubectl get <KIND> <NAME> -o yaml          # see spec AND controller-written sta
 kubectl get pods -l app=catalog            # select by label (the glue in action)
 kubectl get pods --show-labels             # inspect labels
 kubectl diff -f f.yaml                       # what apply *would* change
+kubectl apply --server-side --field-manager=NAME -f f.yaml  # name the owner
+kubectl apply --server-side --force-conflicts -f f.yaml     # take fields, on purpose
+kubectl get <KIND> <NAME> -o yaml --show-managed-fields     # who owns each field
+kubectl apply --server-side --dry-run=server -f f.yaml      # conflicts, stores nothing
+kubectl diff --server-side -f f.yaml                        # exit 1 = differences
 ```
 
 The object skeleton is the tree in the Anatomy section above. You write `spec`,
@@ -528,6 +1574,8 @@ Declarative-model checklist:
 - [ ] Manifests in Git, validated in CI, applied declaratively (GitOps in prod)
 - [ ] Dry runs that matter go to the server, in a Pod Security namespace
 - [ ] Real workloads run under a controller: bare Pods only for learning
+- [ ] Every applier has its own `--field-manager`
+- [ ] A field an HPA owns is not in the file
 
 ## Test your understanding
 
@@ -550,7 +1598,7 @@ Declarative-model checklist:
 3. **An HPA owns `spec.replicas` of a Deployment while you keep the rest of the manifest in Git and re-apply it. Why doesn't your `apply` overwrite the HPA's replica count, and what would change if you switched to Server-Side Apply?**
    <details><summary>Show answer</summary>
 
-   Classic `apply` does a 3-way merge with the last-applied annotation, so it only changes fields *you* manage; the replica field set by the HPA is left alone because it isn't in your last-applied. Server-Side Apply makes this explicit via `managedFields`: the HPA is the recorded manager of `spec.replicas`, and if your manifest tried to set it you'd get a Conflict instead of silent overwrite (see §`kubectl apply`: 3-way merge & server-side apply).
+   Classic `apply` does a 3-way merge with the last-applied annotation, so it only changes fields *you* manage; the replica field set by the HPA is left alone because it isn't in your last-applied. Server-Side Apply makes this explicit via `managedFields`. The HPA becomes the recorded manager of `spec.replicas` once the field has an owner, and if your manifest then tried to set it you'd get a Conflict instead of silent overwrite. Dropping `replicas` from your file before the HPA owns the field resets it to 1, so don't drop it first (see §`kubectl apply`: 3-way merge & server-side apply and §Server-side apply, run, who owns spec.replicas).
 
    </details>
 
@@ -568,6 +1616,53 @@ Declarative-model checklist:
 
    </details>
 
+6. **Team B applies `minReadySeconds` with `--server-side` and gets a conflict
+   with `kubectl`. What did the failed apply store, and what are the three
+   ways out? Team B picks `--force-conflicts`: who owns the field
+   afterwards?**
+   <details><summary>Show answer</summary>
+
+   The failed apply stored nothing, and the live value did not change. The
+   three ways out are to force (`--force-conflicts`), to drop the field from
+   team B's file, and to change team B's value to match the live one, which
+   makes both managers owners. A force changes the value and removes the field
+   from `kubectl`'s entry, so team B owns it alone, and the next apply of
+   `kubectl`'s file conflicts with team-b. Force only for an applier that owns
+   the field by design; for a field another team owns, talk to them first (see
+   §Server-side apply, run, two managers, one field).
+
+   </details>
+
+7. **A CRD declares a list with `x-kubernetes-list-type: atomic`. Team A
+   applies one list to it, and then team B applies a different list to the
+   same field. What happens, and what changes if the list is `map` with a
+   key?**
+   <details><summary>Show answer</summary>
+
+   One manager owns an atomic list, so team B's apply fails with a conflict
+   and stores nothing. Forced, team B replaces the whole list, and team A's
+   entries go with it. With `map` and a key, each manager owns the entries it
+   wrote and the two lists merge, as the Widget CRD in the lab shows. The docs
+   say a CRD with no list-type markers merges every list as atomic. The lab
+   did not run that case (see §Server-side apply, run, list types and merge
+   keys).
+
+   </details>
+
+8. **You delete `replicas` from a Deployment's file before an HPA owns the
+   field, then apply. What value does the Deployment get, and what does the
+   docs' handover do about it?**
+   <details><summary>Show answer</summary>
+
+   The field resets to its default, 1, because no manager owns it any more. In
+   the recording it went from 2 to 1. The docs' handover is a
+   `handover-to-hpa` manager that applies only `replicas` first. A conflict
+   with the HPA controller then means it is safe to drop the line from the
+   main file. The lab did not run that procedure; it ran both ends, the reset
+   and the conflict (see §Server-side apply, run, who owns spec.replicas).
+
+   </details>
+
 ## Further reading
 
 - **Lukša, _Kubernetes in Action_ 2e, ch.4: "Introducing Kubernetes API
@@ -581,3 +1676,14 @@ Declarative-model checklist:
   (objects, spec/status, labels & selectors) and
   <https://kubernetes.io/docs/reference/using-api/server-side-apply/>
   (Server-Side Apply / field management).
+- **kubectl diff** reference:
+  <https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/>
+  (exit statuses and `--server-side`).
+- **kubectl apply** reference:
+  <https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/>
+  (`--server-side`, `--force-conflicts`, `--subresource`).
+- Server-Side Apply, **Transferring ownership**:
+  <https://kubernetes.io/docs/reference/using-api/server-side-apply/#transferring-ownership>
+  (the `handover-to-hpa` procedure).
+- kubectl v1.37.0 `apply.go`, for the `kubectl-last-applied` manager:
+  <https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kubectl/pkg/cmd/apply/apply.go>
