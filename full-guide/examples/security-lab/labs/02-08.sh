@@ -13,8 +13,9 @@
 # Pod among three with retries only and with outlier detection, and a circuit
 # breaker limit. (D) ingress2gateway run on 02.04's Ingress.
 #
-# What it creates. It runs only against a kind cluster that it owns or was
-# given: the kubectl context must start with kind-. It installs Envoy Gateway
+# What it creates. It runs only against a fresh kind cluster that it owns or was
+# given: the kubectl context must start with kind-, and the cluster must hold no
+# Gateway API CRD, no envoy-gateway-system and no p02-08-app (a preflight exits 2). It installs Envoy Gateway
 # v1.10.1 (namespace envoy-gateway-system, labelled restricted first, plus its
 # CRDs and the Gateway API v1.6.1 CRDs that the release bundles) and creates
 # one namespace, p02-08-app, labelled restricted, with a default-deny ingress
@@ -91,6 +92,14 @@ esac
 
 ctx=$(kubectl config current-context 2>/dev/null)
 case "$ctx" in kind-*) ;; *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;; esac
+# Preflight: the lab brings its own Gateway API CRDs (Envoy Gateway's bundled v1.6.1
+# experimental set) and removes them at the end, so it needs a cluster that holds no
+# Gateway API CRD, no envoy-gateway-system and no p02-08-app. A cluster that ran 02.05
+# has v1.7.0 standard CRDs, which the bundle's safe-upgrades policy refuses to replace.
+if kubectl get crd -o name 2>/dev/null | grep -q '\.gateway\.networking\.k8s\.io$'; then echo "refusing to run: Gateway API CRDs already exist on this cluster; use a fresh kind cluster (the lab installs and then deletes its own)" >&2; exit 2; fi
+for n in envoy-gateway-system p02-08-app; do
+  if kubectl get ns "$n" >/dev/null 2>&1; then echo "refusing to run: namespace $n already exists; use a fresh kind cluster" >&2; exit 2; fi
+done
 k() { kubectl -n $NS "$@"; }
 lg() { kubectl -n $NS exec deploy/lg -c app -- python -u /code/lg.py "$@"; }
 
@@ -542,7 +551,7 @@ check 'nginx held a close-delimited body until its end, and X-Accel-Buffering: n
 
 echo '## step 13: delete the backend Pod 5 s into a 30 s stream, for three kinds of server'
 kill_during() { # kill_during DEPLOY: stream through the gateway, delete the Pod at 5 s
-  printf '$ lg sse "http://$GW/%s?n=30&every=1" &  sleep 5; kubectl delete pod -l app=%s --wait=false\n' "$1" "$1"
+  printf '$ lg sse "http://$GW/%s?n=30&every=1" &  sleep 5; k delete pod -l app=%s --wait=false\n' "$1" "$1"
   lg sse "http://$GW/$1?n=30&every=1" > "$work/s.txt" 2>&1 &
   sleep 5; k delete pod -l app=$1 --wait=false >/dev/null; wait; cat "$work/s.txt"; echo
   k rollout status deploy/$1 --timeout=120s >/dev/null 2>&1
