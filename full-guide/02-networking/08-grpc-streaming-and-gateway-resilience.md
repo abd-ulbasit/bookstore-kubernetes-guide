@@ -133,8 +133,8 @@ running. The step numbers refer to the lab transcript.
 |---|---|---|
 | Pinned load: one HTTP/2 connection sends every RPC to one Pod, and an uneven rollout leaves old connections where they were (steps 5, 8) | A GRPCRoute on the gateway balances each call. A server-side maximum connection age makes clients reconnect and balance again | [02.05](05-gateway-api.md) |
 | A stream that stopped early and is taken for a finished one: `done_event=False` on every stopped stream, with `http_end=cut (IncompleteRead)` for some and `http_end=clean` for the deliberate `bye` (steps 9, 13, 14) | Explicit route and idle timers, a bye event from the server before it stops, and a client check on the stream's own final event | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
-| Retry storm: three retries on 5xx turn 400 client requests into 1600 backend requests (step 16) | A retry budget at 20 percent of concurrent requests, which brings it to 483 (step 17) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
-| A bad Pod serves a share of traffic: 178 of the 477 upstream requests went to it (step 18) | Passive health checking ejects a Pod after consecutive 5xx responses; the bad Pod then got 4 of 304 (step 19) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| Retry storm: three retries on 5xx turn 400 client requests into 1600 backend requests (step 16) | A retry budget at 20 percent of concurrent requests, which brings it to 488 (step 17) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
+| A bad Pod serves a share of traffic: 168 of the 468 upstream requests went to it (step 18) | Passive health checking ejects a Pod after consecutive 5xx responses; the bad Pod then got 4 of 304 (step 19) | [06.05](../06-production-readiness/05-reliability-and-disruptions.md) |
 | Unbounded streams hold gateway resources (steps 9 to 11) | Set the route timeout on purpose, and set a stream idle timeout beside it | [02.05](05-gateway-api.md) |
 | Plaintext h2c between gateway and backend (cited, not run) | Declare the protocol with `appProtocol: kubernetes.io/h2c` only where the backend speaks cleartext HTTP/2, and encrypt the hop with BackendTLSPolicy. Not run in this chapter | [Service appProtocol][app-proto] |
 | Any Pod in the namespace reaches the backends | A default-deny ingress policy and one allow for the clients and the proxy Pods. A call from a Pod outside the list timed out (step 3) | [02.06](06-network-policies.md) |
@@ -206,7 +206,7 @@ for each.
                                        ^ the backend takes four times the load
 
    three retries, budget of 20 percent (step 17)
-   client --> gateway --> shop-bad     483 backend requests   1.21 per call
+   client --> gateway --> shop-bad     488 backend requests   1.22 per call
                                        ^ the budget caps the extra load
 ```
 
@@ -280,23 +280,26 @@ recorded transcript.
 The recording ran on the lab host, a 4-core laptop with 7 GiB of memory, not
 on a GitHub Actions runner. The script `examples/security-lab/labs/02-08.sh`
 took about 14 minutes, and its transcript is
-`examples/security-lab/evidence/02-08.txt`. The lab ran ten times; this
-recording is the tenth. The seventh, on a runner ([run 48952544232][lab-run]),
+`examples/security-lab/evidence/02-08.txt`. The lab ran eleven times; this
+recording is the eleventh. The seventh, on a runner ([run 48952544232][lab-run]),
 was the first recording of this chapter. The eighth, on the lab host, replaced
 it after the first review. This one replaces the eighth after the second
 review: the script now reads each stream byte by byte, prints the securityContext
 and grace period of the proxy Pod, shows the NetworkPolicy denying a call, and
-waits for the old `grpc` Pods in step 8 to go. The numbers below are from it.
-Of the nine earlier runs, three were on the lab host and six on runners, and
-their transcripts are not committed.
+waits for the old `grpc` Pods in step 8 to go. The tenth, on the lab host,
+was the first with those changes; the eleventh repeats it after two edits that
+the repository's checks asked for (a quoted pip argument and two output
+phrases), and the numbers below are from the eleventh. Of the ten earlier
+runs, four were on the lab host and six on runners, and their transcripts are
+not committed.
 
 The lab also measured the footprint of the whole run. Three numbers answer
 different questions, so read them separately:
 
 - `docker stats` reports 1.49 GiB for the kind node container.
 - The working sets of the 23 containers in the cluster add up to about
-  1113 MiB.
-- The cgroup `memory.peak` is 2219 MiB. That figure includes page cache, so
+  1135 MiB.
+- The cgroup `memory.peak` is 2751 MiB. That figure includes page cache, so
   it is the peak of everything in the cgroup and not memory the Pods hold.
 
 The `docker stats` figure and the working sets are below the 1.6 GiB that was
@@ -415,7 +418,7 @@ kubectl -n envoy-gateway-system get deploy envoy-gateway
 <!-- gate: output -->
 ```
 NAME            READY   UP-TO-DATE   AVAILABLE   AGE
-envoy-gateway   1/1     1            1           24s
+envoy-gateway   1/1     1            1           11s
 ```
 
 Check which Gateway API release the CRDs came from. The bundle version and
@@ -817,17 +820,17 @@ k get pods -o wide --no-headers | awk '{print $1, $2, $3}'
 
 <!-- gate: output -->
 ```
-grpc-596868d7f4-4hh6z 1/1 Running
-grpc-596868d7f4-kprq5 1/1 Running
-grpc-596868d7f4-xbqrm 1/1 Running
-lg-85bdc6c49b-2ks6g 1/1 Running
-nginx-hop-d9d4b7df6-24lb2 1/1 Running
-shop-bad-6ccd84b8b8-mt4k2 1/1 Running
-shop-good-7b7f88cc5d-2h6r9 1/1 Running
-shop-good-7b7f88cc5d-z88gz 1/1 Running
-sse-bye-5b6bff9f98-vlxv4 1/1 Running
-sse-exit-f6b7d5757-k9j2k 1/1 Running
-sse-ignore-5bb6c9d789-4864w 1/1 Running
+grpc-596868d7f4-gpl6c 1/1 Running
+grpc-596868d7f4-mxbxp 1/1 Running
+grpc-596868d7f4-nf8rr 1/1 Running
+lg-85bdc6c49b-fzk82 1/1 Running
+nginx-hop-d9d4b7df6-4bg2q 1/1 Running
+shop-bad-6ccd84b8b8-mj2jj 1/1 Running
+shop-good-7b7f88cc5d-glc56 1/1 Running
+shop-good-7b7f88cc5d-tn4x2 1/1 Running
+sse-bye-5b6bff9f98-bvnjm 1/1 Running
+sse-exit-f6b7d5757-brbx5 1/1 Running
+sse-ignore-5bb6c9d789-5rchh 1/1 Running
 ```
 
 The lab's setup script then checks that every workload is Ready and prints
@@ -949,8 +952,8 @@ k get gateway gw
 
 <!-- gate: output -->
 ```
-NAME   CLASS       ADDRESS       PROGRAMMED   AGE
-gw     p02-08-eg   10.96.1.156   True         15s
+NAME   CLASS       ADDRESS        PROGRAMMED   AGE
+gw     p02-08-eg   10.96.42.227   True         12s
 ```
 
 The `PROGRAMMED` column reads `True` once Envoy Gateway has programmed the
@@ -1030,7 +1033,7 @@ node is a container, so removing the cluster removes its nodes with it.
 
 ### What did not work the first time
 
-The lab took nine runs to settle, and the tenth is the recording. Each
+The lab took ten runs to settle, and the eleventh is the recording. Each
 failure below is now handled in the script:
 
 - A Service port name built from a wrong shell expansion produced no
@@ -1087,7 +1090,7 @@ lg grpc-one grpc:50051 300
 
 <!-- gate: output -->
 ```
-grpc-596868d7f4-kprq5: 300
+grpc-596868d7f4-nf8rr: 300
 ```
 
 ```bash
@@ -1096,14 +1099,14 @@ lg grpc-many grpc:50051 300
 
 <!-- gate: output -->
 ```
-grpc-596868d7f4-4hh6z: 97, grpc-596868d7f4-kprq5: 108, grpc-596868d7f4-xbqrm: 95
+grpc-596868d7f4-gpl6c: 97, grpc-596868d7f4-mxbxp: 105, grpc-596868d7f4-nf8rr: 98
 ```
 
-All 300 calls on the one channel went to one Pod, `grpc-596868d7f4-kprq5`.
+All 300 calls on the one channel went to one Pod, `grpc-596868d7f4-nf8rr`.
 The lab's check line reads `check: one channel stays on one Pod: ok`.
 
-The 300 new channels spread over the three Pods, with counts of 97, 108 and
-95. The spread comes from kube-proxy. It picks a Pod for each new TCP
+The 300 new channels spread over the three Pods, with counts of 97, 105 and
+98. The spread comes from kube-proxy. It picks a Pod for each new TCP
 connection, not for each call, so a channel that stays open keeps its Pod.
 [02.02](02-services.md) and [02.07](07-service-data-path.md) cover how
 kube-proxy makes that choice, and this section does not repeat it.
@@ -1169,11 +1172,11 @@ lg grpc-one dns:///grpc-headless.p02-08-app.svc.cluster.local:50051 300 rr
 
 <!-- gate: output -->
 ```
-grpc-596868d7f4-4hh6z: 100, grpc-596868d7f4-kprq5: 100, grpc-596868d7f4-xbqrm: 100
+grpc-596868d7f4-gpl6c: 101, grpc-596868d7f4-mxbxp: 100, grpc-596868d7f4-nf8rr: 99
 ```
 
 The lab's check line reads `check: round_robin spreads over three Pods: ok`.
-The split is exactly even in this run: 100, 100 and 100 on one channel, as round_robin over three addresses gives.
+The split is close to even, not exact: 101, 100 and 99 on one channel.
 
 The cost is in the client, and in DNS. Every client that talks to this
 Service must set the target and the policy, in every language it is written
@@ -1262,7 +1265,7 @@ lg grpc-one $GW:80 300
 
 <!-- gate: output -->
 ```
-grpc-596868d7f4-4hh6z: 95, grpc-596868d7f4-kprq5: 101, grpc-596868d7f4-xbqrm: 104
+grpc-596868d7f4-gpl6c: 107, grpc-596868d7f4-mxbxp: 99, grpc-596868d7f4-nf8rr: 94
 ```
 
 The lab's check line reads
@@ -1317,20 +1320,20 @@ lg grpc-age grpc:50051 40
 
 <!-- gate: output -->
 ```
-  0-  5s  grpc-646b7d49fd-s5r4j: 50
-  5- 10s  grpc-646b7d49fd-rnd8g: 2, grpc-646b7d49fd-s5r4j: 47
- 10- 15s  grpc-646b7d49fd-rnd8g: 49
- 15- 20s  grpc-646b7d49fd-rnd8g: 49
- 20- 25s  grpc-646b7d49fd-rnd8g: 1, grpc-646b7d49fd-s5r4j: 49
- 25- 30s  grpc-646b7d49fd-rnd8g: 45, grpc-646b7d49fd-s5r4j: 4
- 30- 35s  grpc-646b7d49fd-s5r4j: 49
- 35- 40s  grpc-646b7d49fd-5lhr4: 47, grpc-646b7d49fd-rnd8g: 1, grpc-646b7d49fd-s5r4j: 1
+  0-  5s  grpc-646b7d49fd-5rhgw: 46
+  5- 10s  grpc-646b7d49fd-5rhgw: 5, grpc-646b7d49fd-wbhh2: 44
+ 10- 15s  grpc-646b7d49fd-wbhh2: 50
+ 15- 20s  grpc-646b7d49fd-wbhh2: 4, grpc-646b7d49fd-zzmb7: 45
+ 20- 25s  grpc-646b7d49fd-5rhgw: 42, grpc-646b7d49fd-zzmb7: 7
+ 25- 30s  grpc-646b7d49fd-5rhgw: 49
+ 30- 35s  grpc-646b7d49fd-5rhgw: 50
+ 35- 40s  grpc-646b7d49fd-5rhgw: 3, grpc-646b7d49fd-wbhh2: 46
 ```
 
-The Pod that takes most of the calls in a window changes five times in 40
-seconds: after 10 s, 20 s, 25 s, 30 s and 35 s. It moves from `s5r4j` to
-`rnd8g`, back to `s5r4j`, to `rnd8g`, to `s5r4j` again and to `5lhr4`. Some
-windows show a few calls on the old Pod while the old connection drains. Each change is the client's new
+The Pod that takes most of the calls in a window changes four times in 40
+seconds: after 5 s, 15 s, 20 s and 35 s. It moves from `5rhgw` to `wbhh2`, to
+`zzmb7`, back to `5rhgw` and to `wbhh2`. Some windows show a few calls on the
+old Pod while the old connection drains. Each change is the client's new
 connection landing on a different Pod. A new connection can also land on the
 same Pod, because the choice is made again for each connection, so a window
 can show no change although the connection was renewed. The client was not
@@ -1502,7 +1505,7 @@ lg sse "http://$GW/sse-bye?n=20&every=1"
 
 <!-- gate: output -->
 ```
-events=20 first=1.0s last=20.0s done_event=True bye_event=False http_end=clean after=20.1s
+events=20 first=1.0s last=20.1s done_event=True bye_event=False http_end=clean after=20.1s
 ```
 
 All 20 events arrived, and the stream ended with `event: done`. The route
@@ -1632,7 +1635,7 @@ lg sse "http://nginx-hop:8080/sse-bye?n=8&every=1"
 
 <!-- gate: output -->
 ```
-events=8 arrivals=[1.1, 2.0, 3.0, 4.1, 5.1, 6.1, 7.1, 8.1] first=1.1s last=8.1s done_event=True bye_event=False http_end=clean after=8.1s
+events=8 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] first=1.0s last=8.0s done_event=True bye_event=False http_end=clean after=8.0s
 ```
 
 The chunked body arrived one event per second.
@@ -1726,12 +1729,12 @@ lg sse "http://$GW/sse-ignore?n=30&every=1" &  sleep 5; k delete pod -l app=sse-
 
 <!-- gate: output -->
 ```
-events=14 first=1.0s last=14.0s done_event=False bye_event=False http_end=cut (IncompleteRead) after=15.6s
+events=14 first=1.0s last=14.1s done_event=False bye_event=False http_end=cut (IncompleteRead) after=15.7s
 ```
 
 This server ignored SIGTERM and kept sending until the grace period ended.
 The delete came at 5 s and the grace period is 10 s, so the stream ended at
-15.6 s with 14 events and no end marker, again with `IncompleteRead`. The
+15.7 s with 14 events and no end marker, again with `IncompleteRead`. The
 kubelet ended the Pod when the grace period ran out.
 
 ```bash
@@ -1741,13 +1744,13 @@ lg sse "http://$GW/sse-bye?n=30&every=1" &  sleep 5; k delete pod -l app=sse-bye
 
 <!-- gate: output -->
 ```
-events=6 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0] first=1.0s last=6.0s done_event=False bye_event=True http_end=clean after=6.8s
+events=6 arrivals=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0] first=1.0s last=6.0s done_event=False bye_event=True http_end=clean after=6.7s
 ```
 
 This server has a 2 s preStop hook. The hook runs first, then SIGTERM
 arrives, and the server sends `event: bye` and ends the stream. The client
 got 6 events of 30, `bye_event=True`, `done_event=False`, and the stream ended
-at 6.8 s, with `http_end=clean`. This is the only one of the three that tells
+at 6.7 s, with `http_end=clean`. This is the only one of the three that tells
 the client the stream stopped on purpose. It did not finish: `bye` means the
 server stopped it and the client has to resume, with `Last-Event-ID`. Only
 `event: done` means the stream is complete.
@@ -1788,10 +1791,10 @@ lg sse "http://$GW/sse-bye?n=40&every=1" &  sleep 5; kubectl -n envoy-gateway-sy
 
 <!-- gate: output -->
 ```
-events=25 first=1.0s last=25.1s done_event=False bye_event=False http_end=cut (IncompleteRead) after=25.5s
+events=25 first=1.0s last=25.1s done_event=False bye_event=False http_end=cut (IncompleteRead) after=25.6s
 ```
 
-The stream got 25 of its 40 events and ended at 25.5 s. The delete was at
+The stream got 25 of its 40 events and ended at 25.6 s. The delete was at
 5 s and the drain is 20 s, so 25 s is where the drain window closed. The
 stream ended with no `event: bye` and no `event: done`. The backend Pod was
 not deleted, so it had no chance to send either one. The reader raised
@@ -1925,7 +1928,7 @@ lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
 <!-- gate: output -->
 ```
 client requests=400 concurrency=40 statuses={503: 400}
-upstream requests=400 (1.00 per client request) by Pod: shop-bad-6ccd84b8b8-mt4k2: 400
+upstream requests=400 (1.00 per client request) by Pod: shop-bad-6ccd84b8b8-mj2jj: 400
 
 check: no retries: one upstream request per client request: ok
 ```
@@ -1992,7 +1995,7 @@ lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
 <!-- gate: output -->
 ```
 client requests=400 concurrency=40 statuses={503: 400}
-upstream requests=1600 (4.00 per client request) by Pod: shop-bad-6ccd84b8b8-mt4k2: 1600
+upstream requests=1600 (4.00 per client request) by Pod: shop-bad-6ccd84b8b8-mj2jj: 1600
 
 check: three retries made the backend take about four times the load: ok
 ```
@@ -2061,12 +2064,12 @@ lg load $GW:80 "/down?delay=0.1" 400 40 $IPS_DOWN
 <!-- gate: output -->
 ```
 client requests=400 concurrency=40 statuses={503: 400}
-upstream requests=483 (1.21 per client request) by Pod: shop-bad-6ccd84b8b8-mt4k2: 483
+upstream requests=488 (1.22 per client request) by Pod: shop-bad-6ccd84b8b8-mj2jj: 488
 
 check: the retry budget kept the backend under twice the client load: ok
 ```
 
-The backend took 483 requests for 400 client requests, 1.21x. That is 83 extra
+The backend took 488 requests for 400 client requests, 1.22x. That is 88 extra
 attempts instead of 1200, and the clients still got 503 on every request. The
 budget did not fix the failure. It kept the retries from multiplying the load
 on the backend, which is the job it has.
@@ -2101,22 +2104,22 @@ lg load $GW:80 "/mixed" 300 30 $IPS_ALL
 
 <!-- gate: output -->
 ```
-client requests=300 concurrency=30 statuses={200: 299, 503: 1}
-upstream requests=477 (1.59 per client request) by Pod: shop-bad-6ccd84b8b8-mt4k2: 178, shop-good-7b7f88cc5d-2h6r9: 149, shop-good-7b7f88cc5d-z88gz: 150
+client requests=300 concurrency=30 statuses={200: 300}
+upstream requests=468 (1.56 per client request) by Pod: shop-bad-6ccd84b8b8-mj2jj: 168, shop-good-7b7f88cc5d-glc56: 153, shop-good-7b7f88cc5d-tn4x2: 147
 ```
 
-The bad Pod took 178 of the 477 upstream requests, a little over a third of
-the traffic. 299 of the 300 client requests returned 200, because a retry landed
-on a good Pod. One request returned 503. Each retry picks a Pod again, and the
-bad Pod is one of three, so all three attempts of one request can reach it.
-The lab did not record which Pods answered that request. An earlier run of
-this step returned 200 for all 300, so the number of failures varies. The
-failure was hidden from almost every client, and the price was 59 percent more
-load: 477 upstream requests for 300 client requests, 1.59x.
+The bad Pod took 168 of the 468 upstream requests, about a third of the
+traffic. All 300 client requests returned 200, because a retry landed on a
+good Pod. Each retry picks a Pod again, and the bad Pod is one of three, so all
+three attempts of one request can reach it and the client then sees a 503. That
+did not happen in this run, and an earlier run of this step returned 299 200s
+and one 503, so the number of failures varies. The failure was hidden from the
+clients, and the price was 56 percent more load: 468 upstream requests for 300
+client requests, 1.56x.
 
-Hiding the failure is what makes this case dangerous. The clients look almost
-healthy, and one 503 in 300 is easy to miss, so nothing on their side raises
-an alarm, and the bad Pod keeps its share of the traffic. Only the counter at
+Hiding the failure is what makes this case dangerous. The clients look healthy,
+or nearly so (an occasional 503 in 300 is easy to miss), so nothing on their
+side raises an alarm, and the bad Pod keeps its share of the traffic. Only the counter at
 the backend shows it.
 
 #### Step 19: passive health checking
@@ -2173,7 +2176,7 @@ lg load $GW:80 "/mixed" 300 30 $IPS_ALL
 <!-- gate: output -->
 ```
 client requests=300 concurrency=30 statuses={200: 300}
-upstream requests=304 (1.01 per client request) by Pod: shop-bad-6ccd84b8b8-mt4k2: 4, shop-good-7b7f88cc5d-2h6r9: 153, shop-good-7b7f88cc5d-z88gz: 147
+upstream requests=305 (1.02 per client request) by Pod: shop-bad-6ccd84b8b8-mj2jj: 5, shop-good-7b7f88cc5d-glc56: 151, shop-good-7b7f88cc5d-tn4x2: 149
 
 check: the bad Pod was ejected after a handful of requests: ok
 ```
@@ -2222,7 +2225,7 @@ lg load $GW:80 "/slow?delay=1" 40 40 $IPS_GOOD
 <!-- gate: output -->
 ```
 client requests=40 concurrency=40 statuses={503: 30, 200: 10}
-upstream requests=10 (0.25 per client request) by Pod: shop-good-7b7f88cc5d-2h6r9: 6, shop-good-7b7f88cc5d-z88gz: 4
+upstream requests=10 (0.25 per client request) by Pod: shop-good-7b7f88cc5d-glc56: 4, shop-good-7b7f88cc5d-tn4x2: 6
 ```
 
 Ten requests were served and 30 were refused with 503 at the gateway. The
@@ -2239,7 +2242,7 @@ lg load $GW:80 "/slow?delay=1" 40 40 $IPS_GOOD
 <!-- gate: output -->
 ```
 client requests=40 concurrency=40 statuses={503: 35, 200: 5}
-upstream requests=5 (0.12 per client request) by Pod: shop-good-7b7f88cc5d-2h6r9: 2, shop-good-7b7f88cc5d-z88gz: 3
+upstream requests=5 (0.12 per client request) by Pod: shop-good-7b7f88cc5d-glc56: 4, shop-good-7b7f88cc5d-tn4x2: 1
 ```
 
 This second run served 5 requests and refused 35. The gateway accepts only as
@@ -2408,7 +2411,7 @@ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Na
 
 <!-- gate: output -->
 ```text
-lab-02-08-control-plane  memory 1.487GiB / 7.134GiB  cpu 23.62%
+lab-02-08-control-plane  memory 1.492GiB / 7.134GiB  cpu 21.67%
 ```
 
 ```bash
@@ -2417,7 +2420,7 @@ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Na
 
 <!-- gate: output -->
 ```text
-memory.peak of the node container (includes page cache): 2219 MiB
+memory.peak of the node container (includes page cache): 2751 MiB
 ```
 
 ```bash
@@ -2426,7 +2429,7 @@ for n in $(docker ps --filter label=io.x-k8s.kind.cluster=$cname --format '{{.Na
 
 <!-- gate: output -->
 ```text
-23 containers, working sets add up to about 1113 MiB
+23 containers, working sets add up to about 1135 MiB
 ```
 
 ```bash
@@ -2435,22 +2438,21 @@ cat /proc/pressure/memory 2>/dev/null || echo "no /proc/pressure/memory here"
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.10 total=1402918833
-full avg10=0.00 avg60=0.00 avg300=0.10 total=960861864
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1404786682
+full avg10=0.00 avg60=0.00 avg300=0.00 total=962414484
 ```
 
 Read the numbers in this order. The node container's own memory is 1.49 GiB
 against a 7.13 GiB limit, which is the host's memory, as `docker stats`
 reports it. The 23 containers inside the node add up to about 1094 MiB of
-working set. The cgroup peak is 2219 MiB, higher than the working sets,
+working set. The cgroup peak is 2751 MiB, higher than the working sets,
 because it counts page cache as well. Use the working set to size a Pod, and
 the peak to see how much the node touched during the run.
 
-The pressure reading needs care. The `avg10` and `avg60` figures are 0.00, so
-the host was not stalling for memory when the lab read them. The `avg300`
-figure is 0.10, so there was a little stalling in the five minutes before. The
+The pressure reading needs care. The `avg10`, `avg60` and `avg300` figures
+are 0.00, so the host was not stalling for memory when the lab read them. The
 `total` figures are counters of the whole host in microseconds since it
-booted: 1402918833 is about 23 minutes. The host runs other labs and the
+booted: 1404786682 is about 23 minutes. The host runs other labs and the
 counters were not read before this one, so they say nothing about this run's
 stall time. This run does not show whether it stalled for memory.
 
@@ -2695,7 +2697,7 @@ in brackets points to the transcript. Where it did not, the callout says so.
 > [Beyer et al., *Site Reliability Engineering*, chapter 22][sre].
 > Pick the layer that retries, put a budget on it, and let the other layers
 > pass errors through. Step 17 shows a budget at work. The same 400 requests
-> made 483 upstream requests, not 1600.
+> made 488 upstream requests, not 1600.
 
 > **In production:** add passive health checking, which is outlier detection,
 > and set `maxEjectionPercent` on purpose. The default is 10 percent, and one
@@ -2955,11 +2957,11 @@ spec:
    accept 6 of 30 events as the full result.
 
 4. **Retry budget arithmetic (steps 16 and 17).** Step 16 makes 1600 upstream
-   requests and step 17 makes 483. Where does each number come from?
+   requests and step 17 makes 488. Where does each number come from?
 
    *Answer:* Each of the 400 client requests gets one attempt and three
-   retries, so 400 times 4 is 1600. With the budget, the upstream count is 483,
-   which is 400 first attempts plus 83 retries. The budget limits concurrent
+   retries, so 400 times 4 is 1600. With the budget, the upstream count is 488,
+   which is 400 first attempts plus 88 retries. The budget limits concurrent
    retries to 20 percent of active requests, with a minimum of 3, so the
    retries are capped rather than eliminated.
 
