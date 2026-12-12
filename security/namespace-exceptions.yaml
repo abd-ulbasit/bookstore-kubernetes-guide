@@ -622,3 +622,33 @@ exceptions:
     upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/#baseline
     chapter: 06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md
     expires: 2027-11-30
+
+  - namespace: p12-12-npd
+    level: privileged
+    reason: >-
+      The 12.12 lab runs node-problem-detector with a custom monitor that reads a
+      log file on the node. The file's directory is mounted as one read-only
+      hostPath volume, which baseline and restricted both forbid. The container
+      itself is not privileged: it runs as a numeric non-root user with every
+      capability dropped and a read-only root filesystem, because reading a file
+      needs none of what reading /dev/kmsg needs (see p08-03-npd). The namespace
+      holds only that DaemonSet and keeps audit and warn at restricted. The lab
+      runs on its own kind cluster and deletes the cluster at the end.
+    upstream: https://github.com/kubernetes/node-problem-detector/tree/v1.37.0/config
+    chapter: 12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md
+    expires: 2027-11-30
+
+  - namespace: p12-12-multus
+    level: privileged
+    reason: >-
+      The 12.12 lab installs Multus v4.3.2 in its thick-plugin form from the
+      project's manifest. Its DaemonSet is privileged, uses hostNetwork and
+      mounts host directories as hostPath volumes, among them the node's root
+      directory (as /hostroot), /run, /etc/cni/net.d and /opt/cni/bin, because it
+      writes the node's CNI configuration and reaches Pod network namespaces.
+      Baseline and restricted both forbid each of these. The namespace holds only
+      the Multus DaemonSet and keeps audit and warn at restricted. The lab runs
+      on its own kind cluster and deletes the cluster at the end.
+    upstream: https://github.com/k8snetworkplumbingwg/multus-cni/blob/v4.3.2/deployments/multus-daemonset-thick.yml
+    chapter: 12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md
+    expires: 2027-11-30

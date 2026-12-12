@@ -1,0 +1,387 @@
+# Local recording for 12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md.
+# It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
+# with a local harness that mirrors the generic job of lab-on-runner.yml.
+# Commit: d1564d7ea2d0f72c7b0b5df181c866427a5b1053 (the worktree had uncommitted changes)
+# No cluster was created for this run.
+# Every kind cluster on the lab host (this one and any the script makes)
+# keeps node images on an SSD and pulls docker.io, registry.k8s.io, quay.io
+# and ghcr.io images through local pull-through caches; digests are
+# checked as usual.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, 4 vCPU, about
+# 7 GiB of memory, Docker 29.8.2.
+# Recorded by running examples/security-lab/labs/12-12.sh from the
+# repository root. Paths of the checkout and temporary directory are written
+# as <repo> and <tmp>. Terminal colour codes are removed, and tabs become
+# spaces (tab stops every 4 columns, as the evidence gate reads a chapter's
+# code blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+promtool 3.16.0: sha256 68727009472a2c02... matches the pin and the published file
+CNI plugins v1.10.0: sha256 ce8603d6a1bd448e... matches the pin and the published file
+
+$ kind version; kubectl version --client | head -1; promtool --version | head -1 | cut -d' ' -f1-3
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+promtool, version 3.16.0
+
+## part 1: the alert rules, proven without a GPU or a cluster
+## step 2: promtool checks the rules
+$ promtool check rules gpu-alerts.rules.yml
+Checking gpu-alerts.rules.yml
+  SUCCESS: 5 rules found
+
+
+## step 3: promtool runs the unit tests: a fatal Xid, the ones that are not, ECC, heat, a missing GPU
+$ grep -E '^  - name:' gpu-alerts.test.yaml | cut -c1-110
+promtool test rules gpu-alerts.test.yaml
+  - name: a fatal Xid on one GPU fires once it has held for a minute
+  - name: Xid 13, 31 and 43 are application faults and do not page
+  - name: one double-bit ECC error fires, and resolves after the window
+  - name: a GPU above 85 C fires only after ten minutes
+  - name: a GPU that drops out of the exporter's series is reported against the node
+  - name: no series at all on nodes that advertise GPUs is its own alert
+Processing test file: gpu-alerts.test.yaml
+  SUCCESS
+
+
+check: the six unit tests pass: ok
+## step 4: deliberate: a test that expects Xid 31 to page, to see a failing test
+$ promtool test rules wrong.test.yaml 2>&1 | head -n 8; echo "exit=${PIPESTATUS[0]}"
+Processing test file: wrong.test.yaml
+  FAILED:
+    name: wrong on purpose, Xid 31 does not page,
+    alertname: GPUXidFatal, time: 5m, 
+        exp:[
+            0:
+              Labels:{alertname="GPUXidFatal", gpu="0", hostname="gpu-a", severity="critical"}
+              Annotations:{}
+exit=1
+
+## part 2: a cluster of its own, one control-plane node and one worker
+## step 5: kind create, Pod Security restricted by default, etcd with fsync off (lab only)
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s > kind-create.log 2>&1; grep -E 'Creating cluster|Set kubectl context' kind-create.log; grep -q 'Set kubectl context' kind-create.log || grep -iE '✗|error|fail|timed out|unhealthy' kind-create.log | cut -c1-240 | head -n 12
+Creating cluster "p12-12-gpu" ...
+Set kubectl context to "kind-p12-12-gpu"
+
+kubectl context: kind-p12-12-gpu
+
+$ kubectl get nodes
+NAME                       STATUS   ROLES           AGE   VERSION
+p12-12-gpu-control-plane   Ready    control-plane   36s   v1.37.0
+p12-12-gpu-worker          Ready    <none>          25s   v1.37.0
+
+## step 6: four namespaces; two stay restricted, the other two are labelled for one component each
+$ kubectl apply -f namespaces.yaml
+kubectl get ns "$GPU" "$NET" "$NPDNS" "$MULTUS" -L pod-security.kubernetes.io/enforce
+namespace/p12-12-gpu created
+namespace/p12-12-net created
+namespace/p12-12-npd created
+namespace/p12-12-multus created
+NAME            STATUS   AGE   ENFORCE
+p12-12-gpu      Active   0s    restricted
+p12-12-net      Active   0s    restricted
+p12-12-npd      Active   0s    privileged
+p12-12-multus   Active   0s    privileged
+
+## step 7: the worker advertises two GPUs it does not have (a status patch, as for any extended resource)
+$ kubectl patch node "$W" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"2"}]' >/dev/null
+kubectl label node "$W" nvidia.com/gpu.present=true
+node/p12-12-gpu-worker labeled
+
+$ kubectl get node "$W" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}{"\n"}'
+2
+
+## step 8: the DCGM exporter stub, applied unchanged into a restricted namespace
+$ kubectl -n "$GPU" apply -f "$EX/dcgm-exporter-stub.yaml"
+kubectl -n "$GPU" rollout status daemonset/dcgm-exporter-stub --timeout=240s
+kubectl -n "$GPU" get pods -l app.kubernetes.io/name=dcgm-exporter-stub -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+serviceaccount/dcgm-exporter-stub created
+configmap/dcgm-exporter-stub created
+daemonset.apps/dcgm-exporter-stub created
+service/dcgm-exporter created
+networkpolicy.networking.k8s.io/dcgm-exporter-stub created
+Waiting for daemon set "dcgm-exporter-stub" rollout to finish: 0 of 1 updated pods are available...
+daemon set "dcgm-exporter-stub" successfully rolled out
+NAME                       STATUS    NODE
+dcgm-exporter-stub-dckz2   Running   p12-12-gpu-worker
+
+## step 9: scrape the stub from the labelled Pod, lint the exposition, check the rules use only names it serves
+$ kubectl -n "$GPU" exec scraper -- wget -qO- -T 5 http://dcgm-exporter:9400/metrics > scrape.txt; grep -c '^DCGM_' scrape.txt
+grep -E '^DCGM_FI_DEV_(XID_ERROR|GPU_TEMP_CELSIUS)\{' scrape.txt | sed -E 's/\{gpu="([0-9])".*hostname="([^"]*)"\}/{gpu="\1",hostname="\2"}/'
+promtool check metrics < scrape.txt 2>&1 | sed -E 's/^[A-Za-z_]+ //' | sort | uniq -c
+for m in $(grep -o 'DCGM_[A-Z_]*' gpu-alerts.rules.yml | sort -u); do grep -q "^$m{" scrape.txt && echo "served: $m" || echo "NOT served: $m"; done
+16
+DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="0",hostname="p12-12-gpu-worker"} 54
+DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="1",hostname="p12-12-gpu-worker"} 61
+DCGM_FI_DEV_XID_ERROR{gpu="0",hostname="p12-12-gpu-worker"} 0
+DCGM_FI_DEV_XID_ERROR{gpu="1",hostname="p12-12-gpu-worker"} 0
+      2 counter metrics should have "_total" suffix
+     16 label names should be written in 'snake_case' not 'camelCase'
+served: DCGM_FI_DEV_ECC_DBE_VOL_TOTAL
+served: DCGM_FI_DEV_GPU_TEMP_CELSIUS
+served: DCGM_FI_DEV_XID_ERROR
+
+## step 10: deliberate: the same scrape from a Pod without the scraper label
+$ kubectl -n "$GPU" exec stranger -- wget -qO- -T 5 http://dcgm-exporter:9400/metrics 2>&1 | head -n 2; echo "exit=${PIPESTATUS[0]}"
+wget: download timed out
+command terminated with exit code 1
+exit=1
+
+## step 10b: a fault through the stub: edit its ConfigMap, and the next scrape carries Xid 79 on GPU 1
+$ kubectl -n "$GPU" get configmap dcgm-exporter-stub -o json | python3 -c 'import json,re,sys; d=json.load(sys.stdin); d["data"]["metrics.txt"]=re.sub(r"(DCGM_FI_DEV_XID_ERROR\{gpu=\"1\"[^\n]*\}) 0", r"\1 79", d["data"]["metrics.txt"]); json.dump(d, sys.stdout)' | kubectl replace -f -
+configmap/dcgm-exporter-stub replaced
+
+the scrape carried Xid 79 after about 50 seconds (the kubelet refreshes mounted ConfigMaps on its sync period)
+
+check: the stub served the fault: ok
+## step 11: the GPU workload: two Pods that each ask for one GPU
+$ kubectl apply -f trainer.yaml
+kubectl -n "$GPU" rollout status deployment/trainer --timeout=120s
+kubectl -n "$GPU" get pods -l app=trainer -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+kubectl describe node "$W" | grep -E '^ +nvidia.com/gpu( |:)' | tr -s ' '
+deployment.apps/trainer created
+Waiting for deployment "trainer" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "trainer" rollout to finish: 1 of 2 updated replicas are available...
+deployment "trainer" successfully rolled out
+NAME                       STATUS    NODE
+trainer-74588df65b-4jfw9   Running   p12-12-gpu-worker
+trainer-74588df65b-jghkl   Running   p12-12-gpu-worker
+ nvidia.com/gpu: 2
+ nvidia.com/gpu: 2
+ nvidia.com/gpu 2 2
+
+## part 3: node health, from a log line to a drained node
+## step 12: deliberate: the NPD DaemonSet checked against a restricted namespace
+$ sed "s/namespace: $NPDNS/namespace: $GPU/" npd.yaml | kubectl apply --dry-run=server -f - 2>&1 | grep 'would violate' | cut -c1-200
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "gpulog" uses restricted volume type "hostPath")
+
+## step 13: the fake kernel log on the worker, then NPD with its custom monitor in the privileged namespace
+$ kubectl apply -f npd.yaml
+kubectl -n "$NPDNS" rollout status daemonset/node-problem-detector --timeout=420s
+kubectl -n "$NPDNS" get pod -l app=node-problem-detector -o jsonpath='{.items[0].spec.containers[0].securityContext}{"\n"}'
+serviceaccount/node-problem-detector created
+clusterrolebinding.rbac.authorization.k8s.io/p12-12-npd created
+configmap/gpu-xid-monitor created
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "gpulog" uses restricted volume type "hostPath")
+daemonset.apps/node-problem-detector created
+Waiting for daemon set "node-problem-detector" rollout to finish: 0 of 1 updated pods are available...
+daemon set "node-problem-detector" successfully rolled out
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}
+
+## step 14: the condition NPD starts with
+$ cond
+GPUFatalXid=False reason=NoFatalXid
+  message: no fatal Xid in the kernel log
+
+## step 15: an application Xid (31) is written: an Event, and the condition stays False
+$ kubectl get events -A --field-selector reason=GPUApplicationXid -o custom-columns=REASON:.reason,SOURCE:.source.component,KIND:.involvedObject.kind,MESSAGE:.message
+cond
+REASON              SOURCE            KIND   MESSAGE
+GPUApplicationXid   gpu-xid-monitor   Node   NVRM: Xid (PCI:0000:86:00): 31, pid=4242, name=python, Ch 00000008, MMU Fault
+GPUFatalXid=False reason=NoFatalXid
+  message: no fatal Xid in the kernel log
+
+## step 16: a fatal Xid (79, the GPU fell off the bus) is written: the condition turns True
+$ docker exec "$W" cat /var/log/gpu-fake/kern.log
+cond
+kubectl get nodes
+Dec 12 18:42:57 gpu-worker kernel: [ 4242.123456] NVRM: Xid (PCI:0000:86:00): 31, pid=4242, name=python, Ch 00000008, MMU Fault
+Dec 12 18:43:01 gpu-worker kernel: [ 4242.123456] NVRM: Xid (PCI:0000:86:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+GPUFatalXid=True reason=XidGPUOffBus
+  message: NVRM: Xid (PCI:0000:86:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+NAME                       STATUS   ROLES           AGE     VERSION
+p12-12-gpu-control-plane   Ready    control-plane   4m49s   v1.37.0
+p12-12-gpu-worker          Ready    <none>          4m38s   v1.37.0
+
+## step 17: the remediation controller is a stand-in: its permissions first, least privilege, then proved
+$ printf 'patch nodes: ';            kubectl auth can-i patch nodes --as="$AS"
+printf 'evict a Pod: ';            kubectl auth can-i create pods --subresource=eviction -n "$GPU" --as="$AS"
+printf 'delete nodes: ';           kubectl auth can-i delete nodes --as="$AS"
+printf 'read Secrets: ';           kubectl auth can-i get secrets -n "$GPU" --as="$AS"
+printf 'create Pods: ';            kubectl auth can-i create pods -n "$GPU" --as="$AS"
+patch nodes: Warning: resource 'nodes' is not namespace scoped
+
+yes
+evict a Pod: yes
+delete nodes: Warning: resource 'nodes' is not namespace scoped
+
+no
+read Secrets: no
+create Pods: no
+
+## step 18: one pass of the remediation script: taint, drain, ticket
+$ AS=$AS GPU=$GPU bash remediate.sh "$W"
+p12-12-gpu-worker: GPUFatalXid is True (XidGPUOffBus)
+node/p12-12-gpu-worker modified
+node/p12-12-gpu-worker cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-kmjcp, kube-system/kube-proxy-f9smd, p12-12-gpu/dcgm-exporter-stub-dckz2, p12-12-npd/node-problem-detector-b2qn6
+evicting pod p12-12-gpu/trainer-74588df65b-4jfw9
+evicting pod p12-12-gpu/trainer-74588df65b-jghkl
+pod/trainer-74588df65b-4jfw9 evicted
+pod/trainer-74588df65b-jghkl evicted
+node/p12-12-gpu-worker drained
+configmap/ticket-p12-12-gpu-worker created
+
+$ kubectl get node "$W" -o jsonpath='{.spec.taints}{"\n"}'
+kubectl -n "$GPU" get configmap "ticket-$W" -o jsonpath='{.data}{"\n"}'
+[{"effect":"NoSchedule","key":"gpu.example.com/unhealthy","value":"XidGPUOffBus"},{"effect":"NoSchedule","key":"node.kubernetes.io/unschedulable","timeAdded":"2026-12-12T18:43:05Z"}]
+{"action":"GPU fell off the bus: replace or reset, then uncordon","node":"p12-12-gpu-worker","reason":"XidGPUOffBus"}
+
+## step 19: the drained GPU Pods go Pending: there is no second GPU node, which is the capacity lesson
+$ kubectl -n "$GPU" get pods -l app=trainer
+kubectl -n "$GPU" get events --field-selector reason=FailedScheduling -o custom-columns=MESSAGE:.message --no-headers | sort -u | head -n 1 | cut -c1-230
+kubectl -n "$GPU" get pods -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+NAME                       READY   STATUS    RESTARTS   AGE
+trainer-74588df65b-ks96t   0/1     Pending   0          11s
+trainer-74588df65b-wztzw   0/1     Pending   0          11s
+0/2 nodes are available: 1 node(s) had untolerated taint(s), 1 node(s) were unschedulable. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+NAME                       STATUS    NODE
+dcgm-exporter-stub-dckz2   Running   p12-12-gpu-worker
+trainer-74588df65b-ks96t   Pending   <none>
+trainer-74588df65b-wztzw   Pending   <none>
+
+## step 20: the repair is a stand-in too: the log is cleared and NPD restarted; the condition clears only then
+$ cond | head -n 1
+GPUFatalXid=True reason=XidGPUOffBus
+
+$ kubectl -n "$NPDNS" delete pod -l app=node-problem-detector --wait=true
+pod "node-problem-detector-b2qn6" deleted from p12-12-npd namespace
+
+$ cond | head -n 1
+kubectl taint node "$W" gpu.example.com/unhealthy- ; kubectl uncordon "$W"
+GPUFatalXid=False reason=NoFatalXid
+node/p12-12-gpu-worker untainted
+node/p12-12-gpu-worker uncordoned
+
+$ kubectl -n "$GPU" get pods -l app=trainer
+NAME                       READY   STATUS    RESTARTS   AGE
+trainer-74588df65b-ks96t   1/1     Running   0          49s
+trainer-74588df65b-wztzw   1/1     Running   0          49s
+
+check: both GPU Pods are Running again: ok
+## part 4: restartPolicyRules, a retriable exit code
+## step 21: exit 42 restarts the container in place; exit 1 does not
+$ for p in rr-retriable rr-fatal; do kubectl -n "$GPU" get pod $p -o jsonpath='{.metadata.name} phase={.status.phase} restarts={.status.containerStatuses[0].restartCount}{"\n"}'; done
+kubectl -n "$GPU" get pod rr-retriable -o jsonpath='first exit code: {.status.containerStatuses[0].lastState.terminated.exitCode}{"\n"}'
+kubectl -n "$GPU" logs rr-retriable
+rr-retriable phase=Succeeded restarts=1
+rr-fatal phase=Failed restarts=0
+first exit code: 42
+second run
+
+## part 5: a second interface, and traffic that leaves the Pod network
+## step 22: the macvlan binary on the worker (kind ships host-local, loopback, portmap and ptp only)
+$ docker exec "$W" ls /opt/cni/bin | tr '\n' ' '; echo
+docker cp bin/macvlan "$W":/opt/cni/bin/macvlan && docker exec "$W" chmod 755 /opt/cni/bin/macvlan
+docker exec "$W" ls /opt/cni/bin | tr '\n' ' '; echo
+host-local loopback portmap ptp 
+host-local loopback macvlan portmap ptp 
+
+## step 23: read the Multus manifest before applying it, then apply it in its own namespace
+multus-daemonset-thick.yml v4.3.2: sha256 5e25393b38293183... matches the pin
+
+$ grep -nE 'privileged|hostNetwork|hostPID|image:|memory:' multus.yml
+grep -nE -B1 'path: (/|/run|/etc/cni/net.d|/opt/cni/bin)$' multus.yml | grep -E 'path:|name:' | tr -s ' '
+157:      hostNetwork: true
+158:      hostPID: true
+168:          image: ghcr.io/k8snetworkplumbingwg/multus-cni:snapshot-thick
+173:              memory: "50Mi"
+176:              memory: "50Mi"
+178:            privileged: true
+215:          image: ghcr.io/k8snetworkplumbingwg/multus-cni:snapshot-thick
+225:              memory: "15Mi"
+227:            privileged: true
+237: path: /etc/cni/net.d
+240: path: /opt/cni/bin
+243: path: /
+252: path: /run
+
+$ kubectl apply -f multus-lab.yml | cut -c1-170
+kubectl -n "$MULTUS" rollout status daemonset/kube-multus-ds --timeout=240s
+docker exec "$W" ls /etc/cni/net.d
+Warning: would violate PodSecurity "restricted:latest": host namespaces (hostNetwork=true, hostPID=true), privileged (containers "install-multus-binary", "kube-multus" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers "install-multus-binary", "kube-multus" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers "install-multus-binary", "kube-multus" must set securityContext.capabilities.drop=["ALL"]), restricted volume types (volumes "cni", "cnibin", "hostroot", "host-run", "host-var-lib-cni-multus", "host-var-lib-kubelet", "host-run-k8s-cni-cncf-io", "host-run-netns", "multus-conf-dir" use restricted volume type "hostPath"), runAsNonRoot != true (pod or containers "install-multus-binary", "kube-multus" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers "install-multus-binary", "kube-multus" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+customresourcedefinition.apiextensions.k8s.io/network-attachment-definitions.k8s.cni.cncf.io created
+clusterrole.rbac.authorization.k8s.io/multus created
+clusterrolebinding.rbac.authorization.k8s.io/multus created
+serviceaccount/multus created
+configmap/multus-daemon-config created
+daemonset.apps/kube-multus-ds created
+Waiting for daemon set "kube-multus-ds" rollout to finish: 0 of 2 updated pods are available...
+error: timed out waiting for the condition
+10-kindnet.conflist
+
+## step 24: a NetworkAttachmentDefinition, the macvlan network the Pods will share
+$ kubectl apply -f nad.yaml
+kubectl -n "$NET" get network-attachment-definitions
+networkattachmentdefinition.k8s.cni.cncf.io/train-net created
+NAME        AGE
+train-net   0s
+
+## step 25: the all-reduce image, built here from a digest-pinned base and hash-pinned wheels
+$ docker build --progress=plain -t "$GLOO" gloo 2>&1 | grep -E 'torch 2\.|ERROR' | sed 's/^#[0-9]* [0-9.]* //'
+docker image inspect "$GLOO" --format '{{.Size}} bytes'
+kind load docker-image "$GLOO" --name "$CLUSTER" --nodes "$W" >/dev/null 2>&1; docker exec "$W" crictl images | grep p12-12/gloo | awk '{print $1":"$2, $4}'
+torch 2.15.0+cpu gloo True
+1403962803 bytes
+
+## step 26: two Pods on the same worker, each with eth0 and net1
+$ kubectl -n "$NET" get pods -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
+kubectl -n "$NET" get pod rank0 -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' | python3 -c 'import json,sys; [print(n["interface"], n["name"], n["ips"]) for n in json.load(sys.stdin)]'
+kubectl -n "$NET" exec rank0 -- sh -c 'ls /sys/class/net | tr "\n" " "; echo; cat /sys/class/net/net1/address'
+NAME    STATUS    NODE
+rank0   Running   p12-12-gpu-worker
+rank1   Running   p12-12-gpu-worker
+eth0 kindnet ['10.244.1.13']
+net1 p12-12-net/train-net ['10.77.0.11']
+eth0 lo net1 
+f2:b8:e7:59:aa:d3
+
+## step 27: the all-reduce over net1, with rank 0 transmit counters before and after
+$ GLOO_SOCKET_IFNAME=net1 python /app/allreduce.py   (two ranks)
+sum ok=True ranks=2 GLOO_SOCKET_IFNAME=net1 20 x 64 MiB in 1.4s
+rank 0 peak RSS 298 MiB
+rank 1 peak RSS 298 MiB
+net1 tx_bytes: 784 -> 1411358754 (+1345 MiB)
+eth0 tx_bytes: 726 -> 2096 (+1 KiB)
+
+check: the data crossed net1 (more than 400 MiB): ok
+check: eth0 carried only the rendezvous (under 1 MiB): ok
+## step 28: the same all-reduce with GLOO_SOCKET_IFNAME=eth0: the traffic moves to the Pod network
+$ GLOO_SOCKET_IFNAME=eth0 python /app/allreduce.py   (two ranks)
+sum ok=True ranks=2 GLOO_SOCKET_IFNAME=eth0 20 x 64 MiB in 1.6s
+rank 0 peak RSS 299 MiB
+rank 1 peak RSS 298 MiB
+net1 tx_bytes: +0 KiB
+eth0 tx_bytes: +1346 MiB
+
+check: the data crossed eth0 this time: ok
+## step 29: a default-deny NetworkPolicy in the namespace does not cover net1
+the intruder is a Pod with no business near the target; both Pods listen on the same port 8080
+$ echo "over eth0 (the Pod network, covered by the policy):"
+kubectl -n "$NET" exec intruder -- wget -qO- -T 4 "http://$T_ETH:8080/" 2>&1 | head -n 2; echo "exit=${PIPESTATUS[0]}"
+echo "over net1 (the macvlan network, not covered):"
+kubectl -n "$NET" exec intruder -- wget -qO- -T 4 "http://$T_NET1:8080/" 2>&1 | head -n 3 | cut -c1-70; echo "exit=${PIPESTATUS[0]}"
+over eth0 (the Pod network, covered by the policy):
+wget: download timed out
+command terminated with exit code 1
+exit=1
+over net1 (the macvlan network, not covered):
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+exit=0
+
+check: the policy stops the intruder on eth0: ok
+check: the intruder still reaches the target on net1: ok
+## step 30: the footprint: the two node containers with everything running, and the host memory pressure
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$CLUSTER-control-plane" "$W"
+cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
+p12-12-gpu-control-plane 683.8MiB / 7.134GiB
+p12-12-gpu-worker 531.7MiB / 7.134GiB
+some avg10=1.04 avg60=0.98 avg300=0.43 total=1426035831
+full avg10=0.89 avg60=0.84 avg300=0.35 total=979831448
+
+## step 31: clean up (the cluster, the image and the work directory go with the script)
+checks failed: 0
