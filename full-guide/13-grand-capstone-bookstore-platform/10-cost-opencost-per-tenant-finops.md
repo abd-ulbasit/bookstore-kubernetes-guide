@@ -186,7 +186,7 @@ Network (egress)   $/GB             cloud billing (CUR)          OpenCost cloud-
 Managed services   $/instance-hr    cloud billing (CUR)          OpenCost cloud-source
 ─────────────────  ───────────────  ───────────────────────────  ──────────────────────────────
 Per-tenant         label join       tenant=<...> on every wl     Grafana tenant variable
-Per-region         label join       region=<...> on every clus   Grafana region variable
+Per-region         per cluster      one OpenCost per cluster     step 7, no dashboard variable
 Per-workload-class label join       class=ml / app / system      Grafana class panel
 ```
 

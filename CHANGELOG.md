@@ -101,12 +101,20 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   storage failures (PR 108), and 08.06 restore drills: Velero, data movement
   and cluster migration (PR 115). The guide now has 151 chapters in 18 Parts
   that hold chapters, 133 of them in Parts 00 to 15.
-- Extensions to 19 existing chapters, each with a lab that ran and a
-  transcript step range (PRs 70 to 77, 92, 94 to 97, 106, 107 and 109 to 112):
+- Extensions to 23 existing chapters, each with a lab that ran and a
+  transcript step range (PRs 70 to 77, 92, 94 to 97, 106, 107, 109 to 112 and
+  116 to 119):
   - 00.02 image hygiene: `.dockerignore`, `COPY` against `ADD`, a deleted file
     recovered from a layer, a naive image against the hardened one, glibc
     against musl, and a base image policy with a digest drift check (steps 1a
     to 7a, PR 73).
+  - 00.06 server-side apply in depth: a `managedFields` entry read field by
+    field, client-side to server-side apply, a conflict between two managers,
+    list types and merge keys, and who owns `spec.replicas` when an HPA scales
+    (steps 1 to 8, PR 117).
+  - 01.07 what a Job's failure rules do, read from the Job status:
+    `podFailurePolicy`, `backoffLimit` counting, per-index limits, a success
+    policy and `podReplacementPolicy` (steps 4a to 4k, PR 116).
   - 02.03 operating CoreDNS: a stub zone, cache counters, the loop plugin, the
     cluster-proportional autoscaler, NodeLocal DNSCache and the conntrack race
     (steps 6a to 6i, PR 97). The same PR corrects the IPVS and nftables text
@@ -131,6 +139,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     06.04.
   - 06.05 rollouts, drains and edge status codes measured through a Traefik
     ingress, and a roll with no spare accelerator (sections 6 to 11, PR 106).
+  - 06.06 headroom for fast scale-up with a low-priority placeholder
+    Deployment, the Cluster Autoscaler on fake nodes, and a CronJob that
+    scales only the placeholder (steps 19a to 19o, PR 119).
   - 07.01 verifying a third-party chart by the route its publisher signs,
     reading its render, scanning, mirroring and pinning it (sections 1c to 1f,
     PR 70).
@@ -138,6 +149,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     verification in Argo CD 3.5.6 (section 6a, steps 10a to 10l, PR 74).
   - 08.03 node-problem-detector, a NotReady-node runbook and managed
     auto-repair (steps 11a to 11m, PR 77).
+  - 08.05 deletion mechanics: three cascade modes, a stuck namespace taken
+    down a ladder of five rungs, and an unavailable APIService that holds
+    namespace deletion (steps 12a to 12n, PR 118).
   - 11.04 one real SVID read from Istio ambient, and the mTLS between two
     workloads (section 2b, steps 9a to 9h, PR 95).
   - 11.08 quorum, member and restore drills on three etcd containers (sections
