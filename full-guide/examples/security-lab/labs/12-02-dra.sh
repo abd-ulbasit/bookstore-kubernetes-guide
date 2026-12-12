@@ -7,7 +7,9 @@
 # selector, gets one device for a Pod through a ResourceClaimTemplate and reads
 # the environment variables the driver injects, shares one claim between two
 # containers, asks for a device that does not exist and reads the scheduler's
-# event, and requests the same device through an extended resource name. No
+# event, uses up every device and reads the same event for a claim that
+# matches but finds no free device, and requests the same device through an
+# extended resource name. No
 # real GPU and no vendor driver is involved: the driver only writes a CDI
 # spec that sets environment variables.
 #
@@ -15,11 +17,16 @@
 # no file of the repository): two namespaces, p12-02-dra-driver, labelled
 # privileged because the driver's kubelet plugin runs a privileged container
 # with hostPath mounts (enforce privileged, audit and warn restricted), and
-# p12-02-dra, labelled restricted, where every workload runs with the section 1
-# baseline. It installs one Helm release in the driver namespace and creates
-# one cluster-scoped DeviceClass, p12-02-large-gpu. It refuses to run unless
-# the kubectl context starts with kind-, and refuses if either namespace
-# exists. It deletes all of it at the end, and again on exit.
+# p12-02-dra, labelled restricted, where the workloads run with the restricted
+# fields of the authoring spec's section 1, their own ServiceAccount (no token
+# mounted) and a default-deny NetworkPolicy. The driver's namespace has no
+# NetworkPolicy: the kubelet plugin talks to the API server, and the lab did
+# not test it under a deny. It installs one Helm release in the driver
+# namespace and creates one cluster-scoped DeviceClass, p12-02-large-gpu. It
+# refuses to run unless the kubectl context starts with kind-, the server is
+# Kubernetes 1.37 or later, neither namespace exists, and neither the class
+# p12-02-large-gpu nor the driver's class gpu.example.com exists. It deletes
+# all of it at the end, and again on exit.
 #
 # Pins. Chart 0.5.0 of the driver, pulled by its OCI digest from registry.k8s.io;
 # the driver image v0.5.0 by index digest; the test image by digest. Nothing is
@@ -29,7 +36,8 @@
 # Without one, only the CDI check in that step is skipped.
 #
 # Needs a cluster on Kubernetes 1.37 or later (the extended-resource step uses
-# DRAExtendedResource, stable in 1.37) and a container runtime with CDI turned
+# DRAExtendedResource, stable in 1.37; the script checks the server's minor
+# version) and a container runtime with CDI turned
 # on. The kind node image for 1.37.0 ships containerd 2.3.4 with CDI on; step
 # 6a prints the setting. Other runtimes may need CDI enabled in their config.
 set +e
@@ -51,6 +59,17 @@ case "$ctx" in
   kind-*) ;;
   *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
 esac
+minor=$(kubectl version -o json 2>/dev/null | jq -r '.serverVersion.minor // empty' | tr -dc '0-9')
+if [ "${minor:-0}" -lt 37 ]; then
+  echo "refusing to run: the server's minor version is '${minor:-unknown}', and the extended-resource step needs 1.37 or later" >&2
+  exit 2
+fi
+for c in "$CLASS" "$DRIVER"; do
+  if kubectl get deviceclass "$c" >/dev/null 2>&1; then
+    echo "refusing to run: DeviceClass $c already exists, and the lab would delete it" >&2
+    exit 2
+  fi
+done
 for n in "$NS" "$NS_DRIVER"; do
   if kubectl get namespace "$n" >/dev/null 2>&1; then
     echo "refusing to run: namespace $n already exists" >&2
@@ -74,7 +93,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Poll a command quietly until it prints something, for up to N seconds.
-until_output() { local t=$1; shift; local i out; for i in $(seq 1 "$t"); do out=$("$@" 2>/dev/null); [ -n "$out" ] && return 0; sleep 1; done; return 1; }
+until_output() { local t=$1; shift; local i out; for i in $(seq 1 "$t"); do out=$("$@" 2>/dev/null); [ -n "$out" ] && return 0; sleep 1; done; echo "timed out after ${t}s waiting for: $*"; return 1; }
 
 echo '## step 6a: the API version, the node runtime and the pins'
 run <<'CMD'
@@ -204,8 +223,8 @@ spec:
           exactly:
             deviceClassName: $CLASS
 YAML
-# One Pod spec, written three times with different claims. The baseline from
-# the authoring spec is in every copy.
+# One Pod spec, written with different claims. The restricted fields and the
+# own ServiceAccount from the authoring spec are in every copy.
 pod() { # name, claim entries (YAML list for spec.resourceClaims), container claim names
   local name=$1 claims=$2; shift 2
   cat <<YAML
@@ -215,6 +234,7 @@ metadata:
   name: $name
   namespace: $NS
 spec:
+  serviceAccountName: dra-lab
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -257,8 +277,31 @@ YAML
 $claims
 YAML
 }
+cat > workload-ns.yaml <<YAML
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dra-lab
+  namespace: $NS
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: $NS
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+YAML
 pod gpu-pod '    - name: gpu
       resourceClaimTemplateName: one-gpu' app:gpu > pod.yaml
+run <<'CMD'
+cat workload-ns.yaml
+kubectl apply -f workload-ns.yaml
+CMD
 run <<'CMD'
 cat template.yaml
 kubectl apply -f template.yaml
@@ -301,7 +344,7 @@ run <<'CMD'
 diff <(kubectl logs shared-pod -n "$NS" -c first) <(kubectl logs shared-pod -n "$NS" -c second) && echo "both containers see the same device"
 CMD
 
-echo '## step 6f: a claim nothing can satisfy stays pending'
+echo '## step 6f: a claim that cannot be allocated stays pending'
 cat > impossible.yaml <<YAML
 apiVersion: resource.k8s.io/v1
 kind: ResourceClaimTemplate
@@ -344,6 +387,65 @@ kubectl delete pod huge-pod -n "$NS" --wait=true
 kubectl get resourceclaim -n "$NS" --no-headers | awk '{print $1, $2}'
 CMD
 
+# The other cause of the same event: a claim whose selectors match, but every
+# matching device is already held by another claim. A claim for all the free
+# devices uses them up, then one more claim finds none.
+held_list() { kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | .metadata.name as $c | .status.allocation.devices.results[]? | "\(.device) held by \($c)"' | sort; }
+free_list() { comm -23 <(kubectl get resourceslices -o json | jq -r '.items[].spec.devices[].name' | sort) <(kubectl get resourceclaim -A -o json | jq -r '.items[].status.allocation.devices.results[]?.device' | sort); }
+export -f held_list free_list
+run <<'CMD'
+held_list
+echo "free:" $(free_list)
+CMD
+free=$(free_list | wc -l | tr -d ' ')
+cat > exhaust.yaml <<YAML
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: rest-of-the-gpus
+  namespace: $NS
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpus
+          exactly:
+            deviceClassName: $CLASS
+            count: $free
+YAML
+pod hog-pod '    - name: gpus
+      resourceClaimTemplateName: rest-of-the-gpus' app:gpus > hog.yaml
+run <<'CMD'
+cat exhaust.yaml
+kubectl apply -f exhaust.yaml -f hog.yaml
+kubectl wait pod/hog-pod -n "$NS" --for=condition=Ready --timeout=120s
+CMD
+run <<'CMD'
+held_list
+echo "free:" $(free_list)
+CMD
+pod late-pod '    - name: gpu
+      resourceClaimTemplateName: one-gpu' app:gpu > late.yaml
+run <<'CMD'
+kubectl apply -f late.yaml
+kubectl wait pod/late-pod -n "$NS" --for=condition=PodScheduled=False --timeout=120s
+kubectl get pod late-pod -n "$NS"
+CMD
+until_output 60 kubectl get events -n "$NS" --field-selector involvedObject.name=late-pod,reason=FailedScheduling -o name
+run <<'CMD'
+kubectl get events -n "$NS" --field-selector involvedObject.name=late-pod,reason=FailedScheduling -o custom-columns='REASON:.reason,MESSAGE:.message'
+kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.ownerReferences[0].name == "late-pod") | "claim \(.metadata.name): allocation \(.status.allocation // "none")"'
+CMD
+run <<'CMD'
+kubectl delete pod hog-pod -n "$NS" --wait=true
+kubectl wait pod/late-pod -n "$NS" --for=condition=Ready --timeout=120s
+kubectl get resourceclaim -n "$NS" -o json | jq -r '.items[] | select(.metadata.ownerReferences[0].name == "late-pod") | "claim \(.metadata.name): device \(.status.allocation.devices.results[0].device)"'
+CMD
+run <<'CMD'
+kubectl delete pod late-pod -n "$NS" --wait=true
+kubectl get resourceclaim -n "$NS" --no-headers | awk '{print $1, $2}'
+CMD
+
 echo '## step 6g: the same device through an extended resource name'
 run <<'CMD'
 kubectl get nodes -o json | jq -c '.items[0].status.allocatable | keys'
@@ -355,6 +457,7 @@ metadata:
   name: extended-pod
   namespace: $NS
 spec:
+  serviceAccountName: dra-lab
   automountServiceAccountToken: false
   securityContext:
     runAsNonRoot: true
@@ -409,7 +512,7 @@ helm uninstall dra-example-driver -n "$NS_DRIVER" --wait
 kubectl delete namespace "$NS_DRIVER" --wait=true
 kubectl delete deviceclass "$CLASS"
 CMD
-until_gone() { local i; for i in $(seq 1 120); do [ -z "$(kubectl get resourceslices --field-selector spec.driver=$DRIVER -o name 2>/dev/null)" ] && return 0; sleep 1; done; return 1; }
+until_gone() { local i; for i in $(seq 1 120); do [ -z "$(kubectl get resourceslices --field-selector spec.driver=$DRIVER -o name 2>/dev/null)" ] && return 0; sleep 1; done; echo "timed out after 120s waiting for the driver's ResourceSlices to go"; return 1; }
 until_gone
 cleaned=1
 run <<'CMD'
