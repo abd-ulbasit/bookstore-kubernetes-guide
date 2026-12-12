@@ -24,7 +24,7 @@
 > the operators' RBAC is read before install, and every training Pod gets its
 > own ServiceAccount.
 
-**Estimated time:** ~60 min read · half-day hands-on
+**Estimated time:** ~75 min read · half-day hands-on
 **Prerequisites:** [Part 12 ch.03](03-batch-and-gang-scheduling.md): gang scheduling that admits these workloads · [Part 03 ch.05](../03-config-and-storage/05-stateful-data-patterns.md): PVC patterns checkpointing uses · [Part 10 ch.03](../10-cloud-and-managed-kubernetes/03-cloud-identity.md): cloud identity for S3/GCS data loading
 **You'll know after this:** • author a Kubeflow PyTorchJob with master + workers + `cleanPodPolicy` + Kueue suspend · • compare PyTorchJob vs RayJob vs raw JobSet for distributed training · • design checkpointing against a PVC or object store for resumable runs · • configure elastic + fault-tolerant training under spot preemption · • load training data via RWX PVC or cloud object store + workload identity · • restrict rank-to-rank traffic with a NetworkPolicy and read the operators' RBAC before you install them · • map Slurm terms (partition, `sbatch`, QOS, fair share) onto Kubernetes, Kueue and JobSet
 
@@ -1158,13 +1158,13 @@ Multi-cluster dispatch (MultiKueue) is left to 12.16
 
 ### Pending and admitted states
 
-The Slurm states PENDING and RUNNING have Kubernetes equivalents, and
+The Slurm states PENDING and COMPLETED have Kubernetes equivalents, and
 [step 3 of ch.03](03-batch-and-gang-scheduling.md#3-the-gang-scheduled-2-worker-training-jobset-cpu-on-kind)
 shows both as captured output. With the ClusterQueue's CPU `nominalQuota` at
 0, the gang's Workload had empty `RESERVED IN` and `ADMITTED` columns, and the
 Pod query printed `No resources found in p12-finish-ml namespace.`
 (evidence/12-03.txt:198-206). In the run before the quota was lowered, the
-same Workload row read `ADMITTED True` and `FINISHED True`
+Workload of the same JobSet read `ADMITTED True` and `FINISHED True`
 (evidence/12-03.txt:185-186). The first state is the `squeue` view of a
 waiting job, and `kueue_pending_workloads` counts it.
 
@@ -1201,10 +1201,10 @@ it: "Bridge jobs use exclusive, whole-node allocations by default", and a
 physical node "must not run native Slurm user workloads and
 Slurm-bridge-managed Kubernetes user workloads simultaneously."
 
-[Soperator](https://github.com/nebius/soperator), from Nebius, is at 5.0.0
-(2026-12-07). One `SlurmCluster` resource builds the cluster, and login and
-worker nodes share one root filesystem, which the project calls the jail. It
-needs GPUs and the NVIDIA GPU Operator. Its
+[Soperator](https://github.com/nebius/soperator), from Nebius, was at 5.0.0
+on 2026-12-12 (released 2026-12-07). One `SlurmCluster` resource builds the
+cluster, and login and worker nodes share one root filesystem, which the
+project calls the jail. It needs GPUs and the NVIDIA GPU Operator. Its
 [limitations file](https://github.com/nebius/soperator/blob/main/docs/limitations.md)
 says splitting a cluster into partitions "isn't supported now", which matters
 for the partition row above. This section did not check whether that file is
@@ -1240,8 +1240,9 @@ Three objects give MPI on Kubernetes, and the chapter's pin ships one of them.
 - **MPI Operator v2beta1**, standalone at v0.8.2, has `Launcher` and `Worker`
   groups, and the launcher runs `mpirun`
   ([repository](https://github.com/kubeflow/mpi-operator)). Kueue lists v0.8.0
-  as its minimum, and the Kubeflow docs file it under Legacy. Trainer's MPIJob
-  option must be off when both run
+  as its minimum, and the Kubeflow docs file it under Legacy. The Training
+  Operator's MPIJob controller (the Kueue page calls it "Trainer") must be
+  disabled when the standalone MPI Operator runs too
   ([Kueue MPIJob page](https://kueue.sigs.k8s.io/docs/tasks/run/kubeflow/mpijobs/)).
 - **Kubeflow Trainer v2.4.0** makes MPI a runtime, not a kind per framework.
   An MPI runtime is a `ClusterTrainingRuntime` with a `launcher` and `node`
@@ -1261,7 +1262,7 @@ training workloads" ([JobSet](https://github.com/kubernetes-sigs/jobset)).
 
 ### Which workloads go where
 
-This is my judgment from the sources above, not a rule from any of them.
+This is a judgment drawn from the sources above, not a rule from any of them.
 
 - **Slurm** suits existing HPC codes and batch scripts, accounting that already
   runs on `sacct`, and multi-node GPU training placed by switch topology on a
@@ -1284,16 +1285,16 @@ This is my judgment from the sources above, not a rule from any of them.
 Nothing here was run. These items are cited from upstream sources only: a Slurm
 cluster, Slinky, Soperator, the MPI Operator, the Trainer MPI runtime, and
 Kueue's fair sharing and Topology Aware Scheduling. Each needs its own install
-before this guide can show it, and no MPIJob server dry run was done. Four
+before this guide can show it, and no MPIJob server dry run was done. Five
 checks were not made, so nothing here claims them:
 
-- Soperator's Pod security context, and whether its limitations file is
-  current for release 5.0.0.
+- Soperator's Pod security context.
+- Whether Soperator's limitations file is current for release 5.0.0.
 - That Kueue has no time-based backfill and no accounting store. The pages read
   do not mention either, and the text says only that.
 - Kueue's page for TrainJob, which was not read.
-- The Further reading link to the Kubeflow Trainer docs, whose page was read
-  only for its redirect.
+- The Further reading link to the Kubeflow Trainer docs, which was checked
+  only for an HTTP 200 and not read.
 
 Until then, read the linked docs for your release.
 
@@ -1533,8 +1534,8 @@ Checklist:
 - **Rosso et al., _Production Kubernetes_, ch.12: "Multitenancy"** and
   **ch.13: "Autoscaling"**: the production context for shared GPU
   clusters running multi-tenant training under Kueue.
-- Official: **Kubeflow Trainer docs** <https://www.kubeflow.org/docs/components/training/>
-  (the link lands on the Trainer v2 docs; the v1 Training Operator pages sit
+- Official: **Kubeflow Trainer docs** <https://www.kubeflow.org/docs/components/trainer/>
+  (the Trainer v2 docs; the v1 Training Operator pages sit
   under Legacy, at <https://trainer.kubeflow.org/en/latest/legacy-v1/>:
   PyTorchJob / TFJob / MPIJob / PaddleJob; elastic; rendezvous);
   **KubeRay** docs <https://docs.ray.io/en/latest/cluster/kubernetes/index.html>
