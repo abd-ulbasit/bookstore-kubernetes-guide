@@ -52,7 +52,7 @@ etcd about 207 MB. Section 9 has the output.
 Fake nodes can also advertise capacity the machine does not have. The lab
 gave four fake nodes `nvidia.com/gpu: 8`, so the scheduler placed Pods that
 asked for GPUs on hardware that does not exist. The GPU chapters 12.11
-<!-- link-later: 12.11 --> and 12.16 <!-- link-later: 12.16 --> reuse the
+<!-- link-later: 12.11 --> and [12.16][p-1216] reuse the
 method to test GPU placement without a GPU.
 
 A fake Pod proves the scheduler's decision and nothing about the node's
@@ -409,8 +409,8 @@ and scores are not. Section 4 raises it.
 ### 2. KWOK in its own restricted namespace
 
 The script installs KWOK from a pinned block, the function `install_kwok` in
-the script. The block is self-contained so that 12.16
-<!-- link-later: 12.16 --> can copy it. It takes the release's own
+the script. The block is self-contained so that [12.16][p-1216]
+can copy it. It takes the release's own
 `kwok.yaml` and `stage-fast.yaml` and lays a kustomize overlay over the
 first. The overlay moves the controller into `p04-04-kwok`, which carries
 the six `restricted` labels shown in the header, and patches the
@@ -1180,7 +1180,7 @@ fake node advertises the GPU count it is given and the scheduler counts it.
 Nothing allocates a device, runs a driver or checks that a container could
 use one. This section tests scheduling arithmetic: how many Pods of a size
 fit, and which profile leaves a whole node free. For GPU behaviour, read
-12.11 <!-- link-later: 12.11 --> and 12.16 <!-- link-later: 12.16 -->, and
+12.11 <!-- link-later: 12.11 --> and [12.16][p-1216], and
 the background in [GPUs and accelerators][p-1202].
 
 ### 8. 3000 Pods on 200 fake nodes
@@ -1408,8 +1408,8 @@ kubelet and runtime would add theirs.
 The scheduler places a Pod when it is created and never comes back to it.
 Duplicates can therefore stay together. The [descheduler][desched-readme]
 looks at running Pods, picks some by its policy, and evicts them, and the
-scheduler places the replacements. It is best effort, and it is a Job or a
-CronJob, not a controller. Its policy API is `descheduler/v1alpha2`, kind
+scheduler places the replacements. It is best effort. The README says it can
+run as a Job, a CronJob or a Deployment, and the lab ran it as a Job. Its policy API is `descheduler/v1alpha2`, kind
 `DeschedulerPolicy`, with plugins of two kinds, `deschedule` and `balance`.
 The plugins are RemoveDuplicates, LowNodeUtilization, HighNodeUtilization,
 RemovePodsViolatingTopologySpreadConstraint,
@@ -2662,6 +2662,7 @@ profiles:
 [p-1006]: ../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md
 [p-1109]: ../11-advanced-production-patterns/09-performance-and-scalability.md
 [p-1202]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md
+[p-1216]: ../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md
 [run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48957428305
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [sched-config]: https://kubernetes.io/docs/reference/scheduling/config/
