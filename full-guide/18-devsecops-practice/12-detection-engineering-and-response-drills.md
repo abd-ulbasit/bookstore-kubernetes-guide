@@ -78,11 +78,13 @@ The lab runs a few steps that look like an attack, and it keeps them harmless:
   inside its own Pod and only its length is printed.
 - The decoy credentials file holds a made-up string.
 
-One part of the lab ran but proved nothing, and the chapter says so where it
-matters. The audit-event rules were written and compiled, but the replay that
-should have shown them firing never ran. They are described under [Cited, not
-run](#cited-not-run), and the six audit rows of the coverage matrix read
-MISSED because of that, not because a rule failed.
+The lab checks its own claims, and the chapter reports each result as the
+transcript shows it. The audit-event rules were replayed twice: eleven
+hand-written events through each version of the rules, and the real audit log
+of a throwaway cluster. The runtime rules got negative tests, and a
+non-blocking connect showed a gap in the pool rule that the chapter then
+closes. Where something stayed out of reach, [Cited, not run](#cited-not-run)
+says so.
 
 ## Mental model
 
@@ -105,7 +107,7 @@ leaves a record, and each one can fail without the others noticing:
   from attack start to alert. MTTR is the time from alert to contained, and
   you must say what counts as contained: the first control that cut the
   attacker off, or the moment a responder confirmed it. The lab's drill has
-  both, 0.22 s apart from 20.49 s (see Part 8). Write them down from the run,
+  both, 0.20 s apart from 20.43 s (see Part 8). Write them down from the run,
   not from memory.
 
 The three tools differ in when they act, and that difference matters more than
@@ -139,18 +141,17 @@ incident will be detected or contained.
 
 The threats here are the techniques the lab detects. The first column is the
 ATT&CK technique, and the control column names the rule or action this chapter
-teaches. The last column says where the topic goes deeper. A rule marked "not
-replayed" was written and compiled, and the run never fired it.
+teaches. The last column says where the topic goes deeper.
 
 | Technique | Threat in a cluster | Control this chapter teaches | Where it goes deeper |
 |---|---|---|---|
-| [T1609 Container Administration Command](https://attack.mitre.org/techniques/T1609/) | Commands run inside a running container through its administration path | Two audit rules on the exec request, split by identity (not replayed) | [Part 14 ch.13][p-14-13] |
-| [T1610 Deploy Container](https://attack.mitre.org/techniques/T1610/) | A new container started in the cluster, such as a miner image | An audit rule on the privileged Pod request (not replayed) | [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md) |
-| [T1611 Escape to Host](https://attack.mitre.org/techniques/T1611/) | A container that reaches the node's own processes, files or namespaces | Pod Security `restricted` refuses the fields that allow it. The same audit rule carries the tag (not replayed) | [Part 05 ch.02](../05-security/02-pod-security.md) |
+| [T1609 Container Administration Command](https://attack.mitre.org/techniques/T1609/) | Commands run inside a running container through its administration path | Two audit rules on the exec request, split by identity | [Part 14 ch.13][p-14-13] |
+| [T1610 Deploy Container](https://attack.mitre.org/techniques/T1610/) | A new container started in the cluster, such as a miner image | An audit rule on the privileged Pod request | [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md) |
+| [T1611 Escape to Host](https://attack.mitre.org/techniques/T1611/) | A container that reaches the node's own processes, files or namespaces | Pod Security `restricted` refuses the fields that allow it. The same audit rule carries the tag | [Part 05 ch.02](../05-security/02-pod-security.md) |
 | [T1552.001 Credentials In Files](https://attack.mitre.org/techniques/T1552/001/) | A credential read from a file inside a Pod | A Falco rule on a decoy file, and a Tetragon policy that kills the reader | [Part 05 ch.08][p-05-08] |
-| [T1552.007 Container API](https://attack.mitre.org/techniques/T1552/007/) | A ServiceAccount token or a Secret read through the API | A Falco rule on the token file, run. Two audit rules on Secret reads (not replayed). RBAC limiting who may read | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
+| [T1552.007 Container API](https://attack.mitre.org/techniques/T1552/007/) | A ServiceAccount token or a Secret read through the API | A Falco rule on the token file, and two audit rules on Secret reads, all run. RBAC limiting who may read | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | [T1496.001 Compute Hijacking](https://attack.mitre.org/techniques/T1496/001/) | A process that uses a node's CPU for work the owner did not start | Falco rules on the process name and on the pool connection, and a Talon rule that cuts egress. A CPU limit or quota ([Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md)) caps what a miner can take. The baseline's memory limit does not, and the baseline sets no CPU limit | [Part 01 ch.03](../01-core-workloads/03-resources-and-qos.md) |
-| [T1098.006 Additional Container Cluster Roles](https://attack.mitre.org/techniques/T1098/006/) | A binding or role added to widen what a ServiceAccount can do | An audit rule on cluster-admin and wildcard grants (not replayed) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
+| [T1098.006 Additional Container Cluster Roles](https://attack.mitre.org/techniques/T1098/006/) | A binding or role added to widen what a ServiceAccount can do | An audit rule on cluster-admin and wildcard grants | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | [T1059.004 Unix Shell](https://attack.mitre.org/techniques/T1059/004/) | A shell started inside a container | A Falco rule on the shell spawn, and a Talon rule that isolates the Pod | [Part 14 ch.13][p-14-13] |
 
 Read the T1059.004 row with care. The ATT&CK page for that technique lists
@@ -189,9 +190,10 @@ Falcosidekick's `talon` output takes an address and a minimum priority. Its
 `debug` setting prints each payload, which is useful when a rule fires and the
 route does not ([Falcosidekick config example][sidekick-config]). Talon's
 documented way to connect is the Talon service address ([Falco Talon and
-Falcosidekick][talon-sidekick]). In the lab the audit-log arrow is cited, not
-run: the Falco in the runtime stack is not given the k8saudit plugin, so it
-reads system calls only.
+Falcosidekick][talon-sidekick]). In the lab the audit-log arrow is an offline
+replay: the Falco in the runtime stack is not given the k8saudit plugin, so it
+reads system calls only, and the audit rules run in a separate Falco that
+reads a file.
 
 Tetragon works on a different path. A policy hooks a kernel function, and the
 hook runs on the call of any process it matches. The policy either reports or
@@ -292,8 +294,15 @@ cat "<tmp>/p1812.m1hpX8/syscall-rules.yaml"
 - macro: p1812_open_read
   condition: (evt.type in (open, openat, openat2) and evt.is_open_read=true and fd.typechar='f' and fd.num>=0)
 
-- macro: p1812_outbound
+# The first version of this macro tested evt.rawres>=0 only, which a blocking
+# connect satisfies and a non-blocking one does not: its connect returns
+# EINPROGRESS (a negative result) while the handshake finishes. Falco's default
+# outbound macro accepts both, and so does this one now.
+- macro: p1812_outbound_blocking_only
   condition: (evt.type=connect and (fd.typechar=4 or fd.typechar=6) and evt.rawres>=0)
+
+- macro: p1812_outbound
+  condition: (evt.type=connect and (fd.typechar=4 or fd.typechar=6) and (evt.rawres>=0 or evt.res=EINPROGRESS))
 
 - macro: p1812_in_app
   condition: (container.id != host and k8s.ns.name in (p1812_app_namespaces))
@@ -473,16 +482,16 @@ docker run --rm --entrypoint falco -v "<tmp>/p1812.m1hpX8/falco-audit:/w:ro" "do
 
 <!-- gate: output -->
 ```
-Fri Dec 11 00:25:52 2026: Falco version: 0.45.2 (x86_64)
-Fri Dec 11 00:25:52 2026: Falco initialized with configuration files:
-Fri Dec 11 00:25:52 2026:    /w/falco.yaml | schema validation: ok
-Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
-Fri Dec 11 00:25:52 2026: Loaded plugin 'k8saudit 0.18.0' from file /w/plugins/libk8saudit.so
-Fri Dec 11 00:25:52 2026: Loaded plugin 'json 0.7.4' from file /w/plugins/libjson.so
-Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
-Fri Dec 11 00:25:52 2026: [libs]: Cannot read host init process proc root: 2
-Fri Dec 11 00:25:52 2026: Validating rules file(s):
-Fri Dec 11 00:25:52 2026:    /w/rules.yaml
+Sat Dec 12 04:03:25 2026: Falco version: 0.45.2 (x86_64)
+Sat Dec 12 04:03:25 2026: Falco initialized with configuration files:
+Sat Dec 12 04:03:25 2026:    /w/falco.yaml | schema validation: ok
+Sat Dec 12 04:03:25 2026: [libs]: Cannot read host init process proc root: 2
+Sat Dec 12 04:03:25 2026: Loaded plugin 'k8saudit 0.18.0' from file /w/plugins/libk8saudit.so
+Sat Dec 12 04:03:25 2026: Loaded plugin 'json 0.7.4' from file /w/plugins/libjson.so
+Sat Dec 12 04:03:25 2026: [libs]: Cannot read host init process proc root: 2
+Sat Dec 12 04:03:25 2026: [libs]: Cannot read host init process proc root: 2
+Sat Dec 12 04:03:25 2026: Validating rules file(s):
+Sat Dec 12 04:03:25 2026:    /w/rules.yaml
 {"falco_load_results":[{"errors":[],"name":"/w/rules.yaml","schema_valid":true,"schema_warnings":[],"successful":true,"warnings":[]}]}
 ```
 
@@ -490,7 +499,8 @@ Fri Dec 11 00:25:52 2026:    /w/rules.yaml
 run loads. The last line reports `schema_valid` true, `successful` true, and
 empty `errors` and `warnings`. It does not check that any rule fires. A rule
 can load cleanly and never match an event. Whether a rule fires is what a
-replay is for, and Part 4 does that for the syscall rules.
+replay is for. Steps 6 and 7 replay the audit rules, below, and Part 4 does
+the same for the syscall rules.
 
 The rules carry a technique tag and a tactic tag. They do not carry an owner
 field, and the lab's file does not have one either. Add one, in the tags or a
@@ -536,34 +546,67 @@ The exception reads as follows:
 
 The rule keeps its `priority`, `source` and `tags`. Only the matching changes.
 
-**The unit test did not run, and the chapter does not claim a result for it.**
-The lab wrote a test for this change in steps 6 and 7 of the transcript. It
-replays eleven audit events through rules v1, then thirteen through rules v2,
-with an expected verdict for each. The run printed `alerts: 0` and a FAIL row
-for every case that expected an alert, because the helper that starts Falco
-for the replay put one option before the image name and Docker rejected it
-(`unknown flag: --disable-source`). The PASS rows (four for v1, five for v2)
-are the cases that expect silence, which zero alerts satisfies. So the
-transcript holds no verdict about either rule set: nothing says v1 fires where
-it should, or that v2 stays quiet on the exception. Treat the change as
-untested until the test runs. Step 5 checked syntax and fields only.
+**The unit test.** The lab wrote a test for this change in steps 6 and 7 of
+the transcript. Each case is one hand-written audit event, written as a JSON
+object, with the rule it must fire or `-` for silence. The k8saudit plugin
+reads the file, which [it reads once from a plain path][k8saudit], and the
+test compares each alert with the expected verdict. It replays eleven events
+through rules v1, then thirteen through rules v2. The thirteen are the eleven
+plus two for the exception: `t12`, the `builder-sync` read in its own
+namespace, which must stay silent, and `t13`, the same identity reading in
+another namespace, which must still alert. The
+silent cases need care, because a replay that fails to start also produces no
+alerts, and `-` would then pass every time. The first six recordings of the lab
+showed that failure: the helper put an option before the image name, Docker
+rejected it, and the `-` rows passed on nothing. This run replayed seven
+alerts for v1, so the silent rows passed on events Falco read.
 
-Method, cited and not run: write each audit event as a JSON object, with the
-rule it should match, and mark the `builder-sync` event as silent. Point the
-k8saudit plugin at the file, which [reads a plain path once][k8saudit].
-Compare each alert from rules v1 with the eleven expected verdicts, then rules
-v2 with the thirteen. The exception case must be silent, and nothing else may
-change. The upstream reference for the exception fields is the [Falco
-exceptions page](https://falco.org/docs/concepts/rules/exceptions/).
+<!-- gate: output -->
+```
+events replayed: 11, alerts: 7
+id   expected                                             got                                                  verdict
+t01  P1812 Exec into pod by a workload identity           P1812 Exec into pod by a workload identity           PASS
+t02  P1812 Exec into pod by a person                      P1812 Exec into pod by a person                      PASS
+t03  P1812 Secret read by an unlisted workload identity   P1812 Secret read by an unlisted workload identity   PASS
+t04  -                                                    -                                                    PASS
+t05  P1812 Secrets listed across all namespaces           P1812 Secrets listed across all namespaces           PASS
+t06  -                                                    -                                                    PASS
+t07  P1812 RBAC grants cluster-admin or a wildcard        P1812 RBAC grants cluster-admin or a wildcard        PASS
+t08  -                                                    -                                                    PASS
+t09  P1812 RBAC grants cluster-admin or a wildcard        P1812 RBAC grants cluster-admin or a wildcard        PASS
+t10  P1812 Privileged pod requested                       P1812 Privileged pod requested                       PASS
+t11  -                                                    -                                                    PASS
+
+unit test, rules v1: 11 passed, 0 failed
+check ok: every audit-rule unit case passes
+```
+
+The same test against rules v2 adds the two exception cases, `t12` and `t13`:
+
+<!-- gate: output -->
+```
+# ...
+t11  -                                                    -                                                    PASS
+t12  -                                                    -                                                    PASS
+t13  P1812 Secret read by an unlisted workload identity   P1812 Secret read by an unlisted workload identity   PASS
+
+unit test, rules v2: 13 passed, 0 failed
+check ok: the tuned rules pass all thirteen cases
+```
+
+Two things are shown: v1 fires where it should, and v2 fires the same way
+and stays silent on the excepted job, while the same identity in another
+namespace still alerts. A hand-written event is a claim about what the API
+server sends, and the next test is the real log. Part 2 below replays one.
 
 An exception also needs an owner and an expiry or review date.
 
 ### Mapping to ATT&CK
 
 Syscall rules see the process. Audit rules see the request. Where an ATT&CK
-page does not name containers, the mapping is by analogy. The audit rules are
-cited here, not run: step 5 checked their schema, and no event fired them in
-this run. ATT&CK content is v20.1, as shown on the site footer when checked on
+page does not name containers, the mapping is by analogy. The audit rules were
+checked by step 5 for their schema, then replayed in steps 6, 7 and 12.
+ATT&CK content is v20.1, as shown on the site footer when checked on
 2026-12-11.
 
 Syscall rules (step 15):
@@ -575,13 +618,14 @@ Syscall rules (step 15):
 - [T1552.007](https://attack.mitre.org/techniques/T1552/007/) Container API,
   Credential Access. The token rule sees the token file opened inside the Pod.
   The tag is a judgment. Its allowlist, `p1812_token_readers`, is an exception
-  mechanism and not a negative test, because no program on it runs in the lab.
+  mechanism, and step 22a tests it: a reader on the list stays silent, and an
+  identical reader off the list alerts.
 - [T1552.001](https://attack.mitre.org/techniques/T1552/001/) Credentials In
   Files, Credential Access. The canary rule.
 - [T1496.001](https://attack.mitre.org/techniques/T1496/001/) Compute
   Hijacking, Impact. The miner and mining pool rules.
 
-Audit rules (step 4, cited, not run):
+Audit rules (step 4, replayed in steps 6, 7 and 12):
 
 - [T1609](https://attack.mitre.org/techniques/T1609/) Container Administration
   Command, Execution. The two exec rules.
@@ -598,9 +642,10 @@ Coverage is more than a tag. Before a rule counts as covered it needs four
 things: an owner who answers for its false positives, a technique tag, a route
 that gets the alert to someone, and a negative test. The lab's rules carry the
 tag. The route is set outside the rule: step 18 of the transcript sends Falco
-alerts through Falcosidekick to a pager stand-in and to Talon. The owner
-lives in your review record. The negative test is a gap: the lab ran none for
-the syscall rules, so write one before you count a rule as covered.
+alerts through Falcosidekick to a pager stand-in and to Talon. The owner lives
+in your review record. The negative test is in step 22a: it aims one test at
+each syscall rule, and each must stay silent. Write one for every rule you
+ship before you count it as covered.
 
 Lists follow the same rule. `p1812_secret_readers` belongs to the workload's
 team, and a change to it is a reviewed pull request, as is a change to a rule.
@@ -611,11 +656,10 @@ team, and a change to it is a reviewed pull request, as is a change to a rule.
 
 ## Hands-on: detect, respond, drill
 
-The lab script has eight parts. This section runs parts 1, 3, 4, 5, 6, 7 and 8
-as the transcript recorded them. Part 2, a throwaway cluster that writes an
-audit log, ran but no alert was read from it, so it appears only under [Cited,
-not run](#cited-not-run), and the part numbers below skip it. Every tool is
-pinned by version and digest, and each download is checked before it runs. A
+The lab script has eight parts, and this section runs all of them as the
+transcript recorded them. Part 2 builds a throwaway cluster whose API server
+writes an audit log, and replays that log through the audit rules. Every tool
+is pinned by version and digest, and each download is checked before it runs. A
 Falco rule in the kernel sees an event, Falcosidekick routes the alert, and
 Falco Talon acts on it.
 
@@ -623,7 +667,7 @@ Falco Talon acts on it.
 
 - **Tier A.** A kind cluster of one node: kind v0.33.0, Kubernetes v1.37.0,
   kubectl v1.37.2 and Helm v3.22.1, on a GitHub Actions runner (Ubuntu 26.04.1
-  LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB, Docker 29.4.2). **Run it
+  LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB, Docker 29.4.2). **Run it
   only against a cluster you own.** The kind node's container name in the
   output is `bookstore-control-plane`, the name this guide gives its cluster.
 - **Versions.** Falco 0.45.2 (chart 9.2.2, `modern_ebpf` driver),
@@ -634,25 +678,26 @@ Falco Talon acts on it.
   against its published SHA-256.
 - **Script and transcript.** `labs/18-12.sh` runs every step below, and
   `evidence/18-12.txt` is its recorded output, in `examples/security-lab/`.
-  The run is [48681173141][run], and it took about 7 minutes. The transcript
-  counts 31 checks passed and 8 failed. All 8 failures read the audit replay
-  that did not run (see Cited, not run). One line of the transcript was edited
-  by hand, as its header says: the plugin name `container@0.7.6` in a Falco
-  log line became `container 0.7.6`, because the leak check read the at sign
-  as an email address.
+  The run is [48928431492][run], and it took about 7 minutes. The transcript
+  counts 59 checks passed and 0 failed. Nothing in it is edited by hand.
 - **Cleanup.** The lab removes its Helm releases, the Tetragon CRDs and the
   `p18-12-*` namespaces, and the transcript ends with 0 namespaces left and 0
   matching ClusterRoles.
 - **A kind node is a container.** It runs on the runner and shares the
   runner's kernel, so Falco and Tetragon see every container on that host.
-- **What did not work the first time.** The lab needed six runs. In run 1
+- **What did not work the first time.** The lab needed seven runs. In run 1
   falcoctl could not create `/etc/falcoctl` as a non-root user, and the Talon
   chart refused an image tag that carries a digest (a label over 63 bytes). In
   run 2 Tetragon with `hostProcPath` set to `/procHost` stayed in
   `ContainerCreating` with a FailedMount. In run 4 the read was killed, but
   the check that Tetragon had logged the kill ran before the event reached its
   export, and the script now retries. Parts 3 and 5 explain each fix. The
-  audit replay failed in all six runs.
+  audit replay failed in all of the first six runs, because its helper put an
+  option before the image name and Docker rejected the command. Run 7, the
+  one this chapter shows, is the first where the replay ran, with the option
+  moved after the image name. It also adds the negative tests of step 22a, the
+  non-blocking connect of step 22b, the stand-alone quarantine test of step
+  28a, and a `kubectl debug` capture read from the container log.
 
 Output blocks are copied from the transcript line for line. A line reading `#
 ...` marks output left out. `<tmp>` is the temporary directory the script
@@ -682,7 +727,7 @@ uname -r; kubectl config current-context; kubectl get nodes -o wide --no-headers
 
 <!-- gate: output -->
 ```
-7.0.0-1020-azure
+7.0.0-1018-aws
 kind-bookstore
 bookstore-control-plane Ready v1.37.0
 ```
@@ -738,8 +783,7 @@ documentation says `dump-secrets` and `create-admin-clusterrole` need no
 warm-up [Kubernetes techniques][stratus-kt]. Stratus has no technique for the
 in-Pod actions the lab needs (a shell, a canary file, a pool connection, a
 miner), so those are short commands written by hand in Part 4. The two Stratus
-techniques ran against the throwaway audit cluster of part 2, and that part is
-under [Cited, not run](#cited-not-run).
+techniques ran against the throwaway audit cluster of Part 2.
 
 Step 3 checks the Falco plugins. They are OCI artifacts with no release files,
 so the registry's published digest is the checksum. The k8saudit
@@ -779,10 +823,10 @@ ls "<tmp>/p1812.m1hpX8/falco-audit/plugins"
 
 <!-- gate: output -->
 ```
-2026-12-11 00:25:51 INFO  Extracting and installing artifact
+2026-12-12 04:03:25 INFO  Extracting and installing artifact
                       ├ type: plugin
                       └ file: json-0.7.4-linux-x86_64.tar.gz
-2026-12-11 00:25:52 INFO  Artifact successfully installed
+2026-12-12 04:03:25 INFO  Artifact successfully installed
                       ├ name: ghcr.io/falcosecurity/plugins/plugin/json@sha256:b867a72796552499e3212f5b7af51cbeb5587348041f72d6f2131c575f6fb312
                       ├ type: plugin
                       ├ digest: sha256:9f898f44312dd433ca507190e759277b34d7558cf4a378f97e9b46d705da5f72
@@ -797,13 +841,95 @@ libk8saudit.so
 
 Step 5 runs `falco -V` on the audit rules with both plugins loaded. Its
 command and output are in [The audit rules](#the-audit-rules), and the last
-line reports a valid schema and no errors. Steps 6 and 7 then tried to replay
-audit events through the rules. They did not work, and they are described
-under [Cited, not run](#cited-not-run).
+line reports a valid schema and no errors. Steps 6 and 7 then replay
+hand-written audit events through the rules, and their output is in [Tuning
+with an exception](#tuning-with-an-exception).
+
+### Part 2: the audit rules on a real API server
+
+A hand-written event is only as good as the author's idea of what the API
+server sends. Part 2 builds a second kind cluster, `p18-12-audit`, with an
+audit policy and a log path on its API server (step 8). The kubeadm manifest
+shows both flags:
+
+<!-- gate: output -->
+```
+43:    - --audit-policy-file=/etc/kubernetes/policies/audit-policy.yaml
+44:    - --audit-log-path=/var/log/kubernetes/kube-apiserver-audit.log
+```
+
+Then it runs one atomic action per audit technique, each tagged with its
+ATT&CK ID. A victim namespace holds two ServiceAccounts, `builder` and `web`,
+and a Secret (step 9). The `builder` identity runs a command in the Pod
+(T1609) and reads the Secret (T1552.007). A binding gives `web` cluster-admin
+(T1098.006). A privileged Pod request, which Pod Security refuses on
+purpose, is still audited (T1610) (step 10). Stratus Red Team detonates
+`dump-secrets` and `create-admin-clusterrole` against the same cluster (step
+11), and `dump-secrets` reports that it dumped 2 secrets.
+
+<!-- gate: output -->
+```
+2026/12/12 04:03:53 Attempting to dump secrets in all namespaces
+2026/12/12 04:03:53 Successfully dumped 2 secrets from the cluster
+```
+
+Step 12 replays the log the API server wrote through the audit rules, and the
+lab checks six detections.
+
+<!-- gate: output -->
+```
+events in the audit log: 1630
+alerts: 6
+```
+
+```bash
+jq -r '[.priority, .rule, .output_fields["ka.user.name"], (.output_fields["ka.target.name"] // .output_fields["ka.target.namespace"] // "-")] | @tsv' "<tmp>/p1812.uj7rfC/falco-audit/audit-alerts.jsonl" | sort | uniq -c | sort -k2,2 -k1,1nr
+```
+
+<!-- gate: output -->
+```
+      1 Critical    P1812 Privileged pod requested  kubernetes-admin    p18-12-evil
+      1 Critical    P1812 RBAC grants cluster-admin or a wildcard   kubernetes-admin    p18-12-web-admin
+      1 Critical    P1812 RBAC grants cluster-admin or a wildcard   kubernetes-admin    stratus-red-team-clusterrole
+      1 Critical    P1812 Secrets listed across all namespaces  kubernetes-admin    -
+      1 Warning P1812 Exec into pod by a workload identity  system:serviceaccount:p18-12-aud:builder    web
+      1 Warning P1812 Secret read by an unlisted workload identity  system:serviceaccount:p18-12-aud:builder    db
+```
+
+Six alerts came out of 1630 events, one for each action, and each names the
+identity that made the request. The second `jq` command in the script looks
+for any alert from a user that is neither `kubernetes-admin` nor a lab
+identity, and it printed nothing, so no other identity fired a rule. Six
+checks passed:
+
+<!-- gate: output -->
+```
+check ok: exec by the builder identity is detected
+check ok: the Secret read by the builder identity is detected
+check ok: the cluster-admin binding is detected
+check ok: the refused privileged Pod request is detected
+check ok: Stratus dump-secrets is detected
+check ok: Stratus create-admin-clusterrole is detected
+```
+
+The refused privileged Pod request alerts too, because the audit log records
+requests the API server refused. One alert per action is a small sample, not
+a rate: the lab ran six actions and counted six alerts. Then the lab deletes
+the throwaway cluster (step 13) before the runtime tools start.
+
+```bash
+kind delete cluster --name p18-12-audit
+```
+
+<!-- gate: output -->
+```
+Deleting cluster "p18-12-audit" ...
+Deleted nodes: ["p18-12-audit-control-plane"]
+```
 
 ### Part 3: Falco, Falcosidekick, Talon and Tetragon
 
-Step 14 applies the lab's namespaces, workloads and NetworkPolicies, 28
+Step 14 applies the lab's namespaces, workloads and NetworkPolicies, 30
 objects in all. Four namespaces enforce `restricted`: `p18-12-app`,
 `p18-12-guarded`, `p18-12-naive` and `p18-12-response`. The two namespaces of
 the agents, `p18-12-falco` and `p18-12-tetragon`, enforce `privileged`, and
@@ -818,7 +944,7 @@ kubectl apply -f "<tmp>/p1812.m1hpX8/lab.yaml" 2>&1 | grep -c created
 
 <!-- gate: output -->
 ```
-28
+30
 ```
 
 ```bash
@@ -836,12 +962,13 @@ p18-12-tetragon   privileged
 ```
 
 ```bash
-kubectl wait --for=condition=Ready pod/web -n p18-12-app --timeout=240s; kubectl wait --for=condition=Ready pod/victim -n p18-12-guarded --timeout=240s; kubectl wait --for=condition=Ready pod/legit -n p18-12-naive --timeout=240s; kubectl wait --for=condition=Ready pod/pager pod/pool -n p18-12-response --timeout=240s
+kubectl wait --for=condition=Ready pod/web pod/nbclient -n p18-12-app --timeout=240s; kubectl wait --for=condition=Ready pod/victim -n p18-12-guarded --timeout=240s; kubectl wait --for=condition=Ready pod/legit -n p18-12-naive --timeout=240s; kubectl wait --for=condition=Ready pod/pager pod/pool -n p18-12-response --timeout=240s
 ```
 
 <!-- gate: output -->
 ```
 pod/web condition met
+pod/nbclient condition met
 pod/victim condition met
 pod/legit condition met
 pod/pager condition met
@@ -853,10 +980,12 @@ numeric non-root user, a read-only root filesystem, no added capabilities, the
 default seccomp profile and a memory limit, with `/tmp` as an `emptyDir`. Its
 ServiceAccount is dedicated and mounts a token on purpose, because Part 4
 reads that token. A default-deny ingress NetworkPolicy sits in the namespace.
-The other lab Pods (`victim`, `legit`, the pager and the pool) have the same
-shape. They are in `labs/18-12.sh`. The image is BusyBox 1.36 pinned by
-digest. The excerpt below is the app namespace and the `web` Pod only.
-The script's `lab.yaml` holds 28 objects, among them `victim`, `legit`, the
+The other lab Pods (`nbclient`, `victim`, `legit`, the pager and the pool)
+have the same shape. `nbclient` runs a pinned `curl` image in the app
+namespace, for the non-blocking connect of step 22b. They are in
+`labs/18-12.sh`. Every image but that one is BusyBox 1.36 pinned by digest.
+The excerpt below is the app namespace and the `web` Pod only. The script's
+`lab.yaml` holds 30 objects, among them `nbclient`, `victim`, `legit`, the
 pager, the pool, their Services and the NetworkPolicies of the response
 namespace. Run the script, and do not hand-apply the excerpt, because the
 later parts need the objects it leaves out.
@@ -944,28 +1073,29 @@ spec:
 Step 15 writes the runtime rules from scratch. The file uses no macro or list
 from Falco's default ruleset, so it loads alone. The lists and macros are at
 the top of [Writing a detection](#lists-macros-priority-and-tags). Here are
-its six rules. Each has the five required fields ([rule fields][falco-fields])
-and a tag that names the ATT&CK technique. Read them for three choices:
+its seven rules, one of them a control. Each has the five required fields
+([rule fields][falco-fields]) and a tag that names the ATT&CK technique. Read
+them for three choices, and for the control rule that comes after them:
 
 - Every rule is scoped by `p1812_in_app`, the hunt rule included, so a
   process in `kube-system` or on the node never matches. The scope is a list of
   namespaces, and a new application namespace has to be added to it.
 - The canary rule has no allowlist, because nothing legitimate reads a decoy.
-  The token rule has one, `p1812_token_readers`, which names a program that
-  never runs in the lab. That list is an exception mechanism, not a test:
-  nothing in the lab exercises it. No negative test ran for any syscall rule.
-  One would be a read of the token by a program on the allowlist, which must
-  stay silent.
+  The token rule has one, `p1812_token_readers`, which names the program
+  `app-client`. An allowlist is an exception mechanism, and an exception is a
+  place a rule goes quiet, so step 22a tests it: `app-client` reads the token
+  and must stay silent, and an identical program with another name must alert.
 - The cryptominer rule matches a process name or a command line. A renamed
   binary with no pool URL passes it. The pool-connection rule is a second
-  line, on the port, and it has a gap: its `p1812_outbound` macro tests
+  line, on the port, and it had a gap. Its `p1812_outbound` macro first tested
   `evt.rawres>=0` only. Falco's default [`outbound` macro][macros] also accepts
   `evt.res = EINPROGRESS`, which a non-blocking connect returns, and it skips
   loopback and 0.0.0.0. Many real clients, and probably most miners, connect
-  with non-blocking sockets, so this rule can miss them. It fired in the lab
-  because BusyBox `nc` connects with a blocking socket. The lab did not test a
-  non-blocking connect. To close the gap, add `or evt.res=EINPROGRESS` to the
-  macro and replay the action.
+  with non-blocking sockets, so the first version could miss them. It fired
+  in the first recordings because BusyBox `nc` connects with a blocking
+  socket. The macro now accepts `evt.res=EINPROGRESS` too, and step 22b
+  replays a non-blocking connect against the fixed rule and against the first
+  version, which is kept as a control.
 
 <!-- gate: output -->
 ```
@@ -1018,6 +1148,17 @@ and a tag that names the ATT&CK technique. Read them for three choices:
   priority: CRITICAL
   tags: [p18-12, container, mitre_impact, T1496.001]
 
+# A control, kept so the lab can show what the first version of the macro missed.
+# It is not a detection to keep: delete it once the fix is verified.
+- rule: P1812 Mining pool connection, blocking connect only
+  desc: The pool rule as first written, with a macro that misses a non-blocking connect.
+  condition: p1812_outbound_blocking_only and p1812_in_app and fd.sport in (p1812_pool_ports)
+  output: >-
+    P1812 Mining pool connection, blocking connect only (cmd=%proc.cmdline dest=%fd.sip:%fd.sport
+    k8s.ns.name=%k8s.ns.name k8s.pod.name=%k8s.pod.name)
+  priority: NOTICE
+  tags: [p18-12, container, mitre_impact, T1496.001, control]
+
 - rule: P1812 Process started in app container
   desc: Every process start in an application namespace. Useful for a hunt, far too noisy to keep.
   condition: p1812_exec and p1812_in_app
@@ -1027,6 +1168,12 @@ and a tag that names the ATT&CK technique. Read them for three choices:
   priority: INFORMATIONAL
   tags: [p18-12, container, hunt]
 ```
+
+The control rule is the pool rule as first written. It sits at NOTICE, which
+is below the pager's Critical floor, so it never pages, and it has the tag
+`control`. The pool rule's name is a prefix of the control's name, so a count
+that searches the pager log for the pool rule must not match the control's
+line. Step 28 anchors its search for that reason.
 
 The shell rule maps to T1059.004 [ATT&CK][attack-shell]. That page lists Linux
 and macOS, not containers, so the tag is the closest fit and not an exact one.
@@ -1171,7 +1318,7 @@ kubectl get deployment falco-talon -n p18-12-response -o jsonpath='{.spec.templa
 <!-- gate: output -->
 ```
 NAME: falco-talon
-LAST DEPLOYED: Fri Dec 11 00:26:56 2026
+LAST DEPLOYED: Sat Dec 12 04:04:22 2026
 NAMESPACE: p18-12-response
 STATUS: deployed
 REVISION: 1
@@ -1276,8 +1423,8 @@ kubectl get pods -n p18-12-falco -o wide --no-headers | awk '{print $1, $2, $3}'
 
 <!-- gate: output -->
 ```
-falco-bfjsc 1/1 Running
-falco-falcosidekick-7bf75b96bf-fk8s4 1/1 Running
+falco-falcosidekick-7bf75b96bf-tbwwt 1/1 Running
+falco-q62hh 1/1 Running
 ```
 
 ```bash
@@ -1286,12 +1433,12 @@ kubectl logs -n p18-12-falco ds/falco -c falco 2>/dev/null | grep -iE 'Falco ver
 
 <!-- gate: output -->
 ```
-Fri Dec 11 00:27:23 2026: Falco version: 0.45.2 (x86_64)
-Fri Dec 11 00:27:23 2026: Loaded plugin 'container 0.7.6' from file /usr/share/falco/plugins/libcontainer.so
-Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'podman' container engine.
-Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'docker' container engine.
-Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'cri' container engine.
-Fri Dec 11 00:27:23 2026: [libs]: container: Enabled 'containerd' container engine.
+Sat Dec 12 04:04:44 2026: Falco version: 0.45.2 (x86_64)
+Sat Dec 12 04:04:44 2026: Loaded plugin 'container 0.7.6' from file /usr/share/falco/plugins/libcontainer.so
+Sat Dec 12 04:04:44 2026: [libs]: container: Enabled 'podman' container engine.
+Sat Dec 12 04:04:44 2026: [libs]: container: Enabled 'docker' container engine.
+Sat Dec 12 04:04:44 2026: [libs]: container: Enabled 'cri' container engine.
+Sat Dec 12 04:04:44 2026: [libs]: container: Enabled 'containerd' container engine.
 ```
 
 Step 19 installs Tetragon 1.8.0 from its own chart into `p18-12-tetragon`. The
@@ -1313,8 +1460,8 @@ chart's values say ([Tetragon values][tetragon-values]).
 
 <!-- gate: output -->
 ```
-I1211 00:27:32.144900   26532 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": forbidden AppArmor profile (container \"tetragon\" must not set AppArmor profile type to \"Unconfined\"), host namespaces (hostNetwork=true), privileged (container \"mount-bpf-fs\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers \"mount-bpf-fs\", \"export-stdout\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers \"mount-bpf-fs\", \"export-stdout\" must set securityContext.capabilities.drop=[\"ALL\"]; container \"tetragon\" must not include \"DAC_OVERRIDE\", \"SYSLOG\", \"SYS_ADMIN\", \"SYS_PTRACE\", \"SYS_RESOURCE\" in securityContext.capabilities.add), restricted volume types (volumes \"cilium-run\", \"tetragon-run\", \"export-logs\", \"bpf-maps\", \"host-proc\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or containers \"mount-bpf-fs\", \"export-stdout\", \"tetragon\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers \"mount-bpf-fs\", \"export-stdout\", \"tetragon\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
-I1211 00:27:32.153404   26532 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": seccompProfile (pod or container \"tetragon-operator\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+I1212 04:04:52.653192   29446 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": forbidden AppArmor profile (container \"tetragon\" must not set AppArmor profile type to \"Unconfined\"), host namespaces (hostNetwork=true), privileged (container \"mount-bpf-fs\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (containers \"mount-bpf-fs\", \"export-stdout\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers \"mount-bpf-fs\", \"export-stdout\" must set securityContext.capabilities.drop=[\"ALL\"]; container \"tetragon\" must not include \"DAC_OVERRIDE\", \"SYSLOG\", \"SYS_ADMIN\", \"SYS_PTRACE\", \"SYS_RESOURCE\" in securityContext.capabilities.add), restricted volume types (volumes \"cilium-run\", \"tetragon-run\", \"export-logs\", \"bpf-maps\", \"host-proc\" use restricted volume type \"hostPath\"), runAsNonRoot != true (pod or containers \"mount-bpf-fs\", \"export-stdout\", \"tetragon\" must set securityContext.runAsNonRoot=true), seccompProfile (pod or containers \"mount-bpf-fs\", \"export-stdout\", \"tetragon\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
+I1212 04:04:52.657979   29446 warnings.go:107] "Warning: would violate PodSecurity \"restricted:latest\": seccompProfile (pod or container \"tetragon-operator\" must set securityContext.seccompProfile.type to \"RuntimeDefault\" or \"Localhost\")"
 # ...
 tetragon ready on 1 of 1 nodes (after 25 seconds)
 ```
@@ -1359,8 +1506,8 @@ kubectl get crd tracingpolicies.cilium.io tracingpoliciesnamespaced.cilium.io --
 
 <!-- gate: output -->
 ```
-tetragon-operator-568c7df57b-4gs9c 1/1 Running
-tetragon-wc5wr 2/2 Running
+tetragon-bsbrk 2/2 Running
+tetragon-operator-568c7df57b-s7t8t 1/1 Running
 ```
 
 <!-- gate: output -->
@@ -1375,13 +1522,13 @@ kubectl logs -n p18-12-response deploy/falco-talon --tail=8 2>&1 | cut -c1-200
 
 <!-- gate: output -->
 ```
-2026-12-11T00:26:59Z INF init category=kubernetes status=success
-2026-12-11T00:26:59Z INF init result="3 rule(s) has/have been successfully loaded"
-2026-12-11T00:26:59Z INF init result="watch of rules enabled"
-2026-12-11T00:26:59Z INF http result="Falco Talon is up and listening on 0.0.0.0:2803"
+2026-12-12T04:04:24Z INF init category=kubernetes status=success
+2026-12-12T04:04:24Z INF init result="3 rule(s) has/have been successfully loaded"
+2026-12-12T04:04:24Z INF init result="watch of rules enabled"
+2026-12-12T04:04:24Z INF http result="Falco Talon is up and listening on 0.0.0.0:2803"
 ```
 
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48681173141
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48928431492
 
 [stratus-rel]: https://github.com/DataDog/stratus-red-team/releases/tag/v2.38.2
 
@@ -1431,9 +1578,8 @@ for a command, you want to know exactly which command it was.
 Stratus Red Team has no technique for a shell in a Pod, a canary file, a pool
 connection or a miner process, so every action here is a short command written
 by hand ([Stratus Kubernetes techniques][stratus-kt]). The API-side rules are
-meant to be checked against the audit log, and that replay did not run. See
-[Cited, not run](#cited-not-run), and [Part 05 ch.08][p-05-08] for the audit
-rules.
+checked against a real audit log in Part 2, and [Part 05 ch.08][p-05-08]
+covers the audit rules.
 
 **Step 20: the default rules are already noisy.** Before any action, the run's
 Falco output already held alerts from the default ruleset. Count them by
@@ -1446,20 +1592,20 @@ jq -r '[.priority, .rule] | @tsv' "<tmp>/p1812.m1hpX8/falco-all.jsonl" | sort | 
 
 <!-- gate: output -->
 ```
-     18 Notice  Redirect STDOUT/STDIN to Network Connection in Container
+     20 Notice  Redirect STDOUT/STDIN to Network Connection in Container
      14 Critical    Drop and execute new binary in container
       2 Notice  Contact K8S API Server From Container
 ```
 
-The run printed `alerts before any action in an application namespace: 34`,
-which is 18 + 14 + 2. The lab had done nothing yet. The lab did not trace any
+The run printed `alerts before any action in an application namespace: 36`,
+which is 20 + 14 + 2. The lab had done nothing yet. The lab did not trace any
 of these alerts to a cause, so the chapter does not call them attacks or
 noise. The point stands without a cause: a default ruleset that fires on a
 quiet cluster needs an owner and a tuning pass before anything wakes a person.
 
 **Step 21: five atomic actions, one per technique.** Each action is a `kubectl
 exec` into the `web` Pod in `p18-12-app`. The line after the command is the
-alert the lab's rule wrote for it. Every alert fired 0.07 to 0.08 seconds
+alert the lab's rule wrote for it. Every alert fired 0.08 seconds
 after the command started.
 
 **T1059.004, a shell in the container.** The ATT&CK page for Unix Shell lists
@@ -1480,7 +1626,7 @@ kubectl exec -n p18-12-app web -- sh -c 'id -u'
 
 <!-- gate: output -->
 ```
--> P1812 Shell spawned in app container fired for web, 0.07 s after the command started
+-> P1812 Shell spawned in app container fired for web, 0.08 s after the command started
 ```
 
 <!-- gate: output -->
@@ -1508,7 +1654,7 @@ kubectl exec -n p18-12-app web -- cat /var/run/secrets/kubernetes.io/serviceacco
 
 <!-- gate: output -->
 ```
--> P1812 Service account token read fired for web, 0.07 s after the command started
+-> P1812 Service account token read fired for web, 0.08 s after the command started
 ```
 
 **T1552.001, read a decoy credentials file.** The file is a canary. Its
@@ -1575,44 +1721,151 @@ exit=127
 
 <!-- gate: output -->
 ```
--> P1812 Cryptominer process started fired for web, 0.07 s after the command started
+-> P1812 Cryptominer process started fired for web, 0.08 s after the command started
 ```
+
+**Step 22a: a negative test for every syscall rule.** A rule that fires on its
+attack has passed half a test. The other half is that it stays silent on what
+looks like the attack and is not. These steps run after step 22 in the
+transcript. Each test below is aimed at one rule, and each must stay silent:
+a command that is not a shell, an ordinary file read and a directory listing,
+a shell in `p18-12-response`, which no rule watches, a connection to the
+pager's port 8080, which is not a pool port, and a command line that mentions
+`xmrig` and starts no miner.
+
+The token rule has an allowlist, so it gets two tests that differ in one
+thing. The lab writes two identical scripts into `web`, `app-client` and
+`app-other`. Each reads the token. Only `app-client` is on
+`p1812_token_readers`:
+
+```bash
+kubectl exec -n p18-12-app web -- sh -c 'printf "#!/bin/sh\nread -r t < /var/run/secrets/kubernetes.io/serviceaccount/token\necho \"read \${#t} characters\"\n" > /tmp/app-client; cp /tmp/app-client /tmp/app-other; chmod 755 /tmp/app-client /tmp/app-other; /tmp/app-client; /tmp/app-other'
+```
+
+<!-- gate: output -->
+```
+read 1162 characters
+read 1162 characters
+```
+
+A silent result is also what a broken pipeline prints, so the lab ends with
+controls. Falco judges events in order, so once a real canary read alerts, the
+events before it have been judged. The control runs once in `web` and once in
+`nbclient`, and each negative is counted only between its own start and the
+control that follows it. The pager's namespace has no rule, so no control can
+run there. The shell-in-the-pager negative leans on the order of events in
+the two controls after it.
+
+<!-- gate: output -->
+```
+control: the canary rule fired 0.08 s after the read in web
+# ...
+control: the canary rule fired 0.11 s after the read in nbclient
+```
+
+<!-- gate: output -->
+```
+silent: the token read by app-client, which is on the allowlist (0 alerts)
+fired:  the token read by app-other, which is not on the allowlist (1 alerts, expected)
+silent: the shell rule, for commands in web that are not a shell (0 alerts)
+silent: the shell rule, for a shell in p18-12-response (0 alerts)
+silent: the canary rule, for an ordinary file read and a directory listing (0 alerts)
+silent: the pool rule, for a connection to port 8080 (0 alerts)
+silent: the miner rule, for a command line that only mentions one (0 alerts)
+```
+
+The allowlisted reader stayed silent and its twin alerted once. Every other
+test stayed silent. All eight checks passed, among them one that the controls
+were detected:
+
+<!-- gate: output -->
+```
+check ok: the control reads were detected, so the silent results are not a late alert
+check ok: the allowlisted reader app-client does not fire the token rule
+check ok: a reader off the allowlist, app-other, fires the token rule
+check ok: a command that is not a shell does not fire the shell rule
+check ok: a shell outside the application namespaces does not fire the shell rule
+check ok: an ordinary file read does not fire the canary rule
+check ok: a connection to a non-pool port does not fire the pool rule
+check ok: a command line that only mentions a miner does not fire the miner rule
+```
+
+Each result is one run of one input. A rule can still alert on a variant that
+none of these tried, and the allowlist matches the process name, so a
+program that takes the name `app-client` also passes. The test shows the
+allowlist works as written, not that it is safe.
+
+**Step 22b: a non-blocking connect.** BusyBox `nc` and `wget` connect with a
+blocking socket. `curl` uses a non-blocking one, so its `connect` returns
+`EINPROGRESS` while the handshake finishes. The step runs `curl` from the
+`nbclient` Pod, against the pool rule as fixed and against the control rule,
+the pool rule as first written:
+
+```bash
+kubectl exec -n p18-12-app nbclient -- sh -c 'curl -s -m 3 telnet://pool.p18-12-response.svc.cluster.local:3333 </dev/null; echo exit=$?'
+```
+
+<!-- gate: output -->
+```
+exit=0
+
+-> P1812 Mining pool connection fired for nbclient, 0.08 s after the command started
+
+the pool rule as fixed, curl (non-blocking): DETECTED
+the pool rule as first written, curl (non-blocking): MISSED
+the pool rule as first written, nc (blocking): DETECTED
+check ok: Falco Talon cut the egress of the Pod that made the non-blocking connect
+```
+
+The fixed rule saw the connect and the first version missed it, which is the
+gap the macro comment describes. The first version still sees a blocking
+`nc`, so the control is not broken. This is one client on one run, and it
+shows that `EINPROGRESS` is the difference, not that every miner is covered.
+The `nbclient` Pod also got a Talon NetworkPolicy, and the lab deletes it
+after the check.
 
 **Step 23: the detection coverage matrix.** The matrix has one row for each
 technique and source. The five `syscall` rows are DETECTED, each with the
-seconds from the command start to the alert. The six `k8s_audit` rows print
-MISSED. They print MISSED because the audit replay of step 12 never ran, so
-nothing was checked, and not because an audit rule was tested and failed.
-**Read those six rows as not run.** The cause is the replay helper's bug,
-described under [Cited, not run](#cited-not-run).
+seconds from the command start to the alert. The six `k8s_audit` rows are
+DETECTED too, from the replay of the real audit log in step 12, and they have
+no latency, because the replay reads a finished log. Two more rows are for the
+non-blocking connect of step 22b, with the rule as fixed and as first
+written.
 
 <!-- gate: output -->
 ```
 technique  source    rule                                       result    seconds
-T1609      k8s_audit P1812 Exec into pod by a workload identity MISSED    -
-T1552.007  k8s_audit P1812 Secret read by an unlisted workload identity MISSED    -
-T1552.007  k8s_audit P1812 Secrets listed across all namespaces (Stratus) MISSED    -
-T1098.006  k8s_audit P1812 RBAC grants cluster-admin (kubectl)  MISSED    -
-T1098.006  k8s_audit P1812 RBAC grants a wildcard (Stratus)     MISSED    -
-T1610      k8s_audit P1812 Privileged pod requested (refused)   MISSED    -
-T1059.004  syscall   P1812 Shell spawned in app container       DETECTED  0.07
+T1609      k8s_audit P1812 Exec into pod by a workload identity DETECTED  -
+T1552.007  k8s_audit P1812 Secret read by an unlisted workload identity DETECTED  -
+T1552.007  k8s_audit P1812 Secrets listed across all namespaces (Stratus) DETECTED  -
+T1098.006  k8s_audit P1812 RBAC grants cluster-admin (kubectl)  DETECTED  -
+T1098.006  k8s_audit P1812 RBAC grants a wildcard (Stratus)     DETECTED  -
+T1610      k8s_audit P1812 Privileged pod requested (refused)   DETECTED  -
+T1059.004  syscall   P1812 Shell spawned in app container       DETECTED  0.08
 check ok: P1812 Shell spawned in app container detects its atomic action
-T1552.007  syscall   P1812 Service account token read           DETECTED  0.07
+T1552.007  syscall   P1812 Service account token read           DETECTED  0.08
 check ok: P1812 Service account token read detects its atomic action
 T1552.001  syscall   P1812 Canary credentials read              DETECTED  0.08
 check ok: P1812 Canary credentials read detects its atomic action
 T1496.001  syscall   P1812 Mining pool connection               DETECTED  0.08
 check ok: P1812 Mining pool connection detects its atomic action
-T1496.001  syscall   P1812 Cryptominer process started          DETECTED  0.07
+T1496.001  syscall   P1812 Cryptominer process started          DETECTED  0.08
 check ok: P1812 Cryptominer process started detects its atomic action
+# a non-blocking connect (curl), against the rule as fixed and as first written
+T1496.001  syscall   P1812 Mining pool connection (curl)        DETECTED  0.08
+T1496.001  syscall   P1812 Mining pool connection, blocking connect only (curl) MISSED    -
+check ok: the fixed pool rule detects a non-blocking connect
+check ok: the pool rule as first written misses the non-blocking connect
+check ok: the pool rule as first written still sees the blocking connect
 ```
 
 A matrix lists what was tested, not what is safe. A DETECTED row says that one
-action fired one rule in one run. The mining pool row, for one, used a
-blocking connect, so it says nothing about the non-blocking connects that the
-macro caveat in Part 3 describes. It says nothing about the variants of that
-technique the lab did not run. A row that reads MISSED because nothing ran is
-a work item, and it is not a verdict on the rule.
+action fired one rule in one run. It says nothing about the variants of that
+technique the lab did not run. The MISSED row is the useful one: it is the
+first version of the pool rule, kept as a control, and it shows the gap that
+the fixed macro closes. A MISSED row means one of three things, a rule that
+failed, a test that did not run, or a test that was wrong, and you find out
+which before you act.
 
 ### Part 5: Tetragon Sigkill against Falco
 
@@ -1637,7 +1890,7 @@ cat /sys/kernel/security/lsm 2>&1; echo
 
 <!-- gate: output -->
 ```
-7.0.0-1020-azure
+7.0.0-1018-aws
 CONFIG_BPF_LSM=y
 CONFIG_DEBUG_INFO_BTF=y
 CONFIG_BPF_KPROBE_OVERRIDE=y
@@ -1799,7 +2052,7 @@ jq -r 'select(.rule == "P1812 Canary credentials read") | [.output_fields["k8s.n
 
 <!-- gate: output -->
 ```
-      3 p18-12-app  web Critical
+      4 p18-12-app  web Critical
       2 p18-12-guarded  victim  Critical
 ```
 
@@ -1904,7 +2157,7 @@ kubectl logs -n p18-12-response deploy/falco-talon --tail=40 | grep -iE 'network
 <!-- gate: output -->
 ```
 # ...
-2026-12-11T00:28:28Z INF notification action="Cut egress" actionner=kubernetes:networkpolicy notifier=k8sevents rule="Isolate on a miner" stage=action status=success trace_id=
+2026-12-12T04:05:49Z INF notification action="Cut egress" actionner=kubernetes:networkpolicy notifier=k8sevents rule="Isolate on a miner" stage=action status=success trace_id=
 ```
 
 Deleting the policy restores the Pod. The transcript does that before the next
@@ -1922,7 +2175,7 @@ networkpolicy.networking.k8s.io "web" deleted from p18-12-app namespace
 
 The second isolation came from the miner-named process, the fifth action of
 Part 4 ([T1496.001](https://attack.mitre.org/techniques/T1496/001/)). The
-"Cryptominer process started" rule fired 0.07 s after the command, and the
+"Cryptominer process started" rule fired 0.08 s after the command, and the
 transcript checks that Talon cut the egress again. The step closes by deleting
 that policy:
 
@@ -2011,10 +2264,10 @@ exit=1
 <!-- gate: output -->
 ```
 check ok: the legitimate Pod lost its egress
-from the command to the outage: about 40.40 s including the checks
+from the command to the outage: about 40.38 s including the checks
 ```
 
-The 40.40 s is the script's wall clock from the maintenance command to the
+The 40.38 s is the script's wall clock from the maintenance command to the
 verified outage. The script polls once a second for the alert and for the
 policy, then retries the lookup, so the figure is a ceiling on how long the
 outage took to appear. It does not measure Talon's speed. What it shows is the
@@ -2082,20 +2335,20 @@ own output. A rule counts as paged when its name appears in that file.
 
 <!-- gate: output -->
 ```
-pages received by the pager stand-in: 22
+pages received by the pager stand-in: 25
 priority    rule                                     in Falco   paged    route
 CRITICAL    P1812 Cryptominer process started        2          2        page
-CRITICAL    P1812 Mining pool connection             1          1        page
-CRITICAL    P1812 Canary credentials read            5          5        page
-WARNING     P1812 Shell spawned in app container     5          0        log
-WARNING     P1812 Service account token read         1          0        log
+CRITICAL    P1812 Mining pool connection             2          2        page
+CRITICAL    P1812 Canary credentials read            7          7        page
+WARNING     P1812 Shell spawned in app container     9          0        log
+WARNING     P1812 Service account token read         2          0        log
 INFO        P1812 Process started in app container   0          0        dropped
 ```
 
 Read the table row by row:
 
 - The three CRITICAL rules paged, and each page matches an alert in Falco (2
-  of 2, 1 of 1, 5 of 5).
+  of 2, 2 of 2, 7 of 7).
 - The two WARNING rules are logged and never paged. They are real signals, but
   weak on their own, and a hunter wants them next to other events.
 - The INFORMATIONAL rule fired 0 times and paged 0 times. It never ran,
@@ -2113,7 +2366,7 @@ The rule the table applies is short: **page what a person must act on now, log
 what a hunt needs, drop the rest.** A route that follows priority is only as
 good as the priority labels.
 
-The pager received 22 pages, and the table accounts for 8 of them. The step
+The pager received 25 pages, and the table accounts for 11 of them. The step
 then counts the alerts that did not come from the lab's rules. The command
 reads the run's Falco output file in the script's scratch directory, so run it
 against your own output:
@@ -2124,16 +2377,17 @@ jq -r 'select(.rule | startswith("P1812") | not) | [.priority, .rule] | @tsv' "<
 
 <!-- gate: output -->
 ```
-     30 Notice  Redirect STDOUT/STDIN to Network Connection in Container
+     28 Notice  Redirect STDOUT/STDIN to Network Connection in Container
      14 Critical    Drop and execute new binary in container
       2 Notice  Contact K8S API Server From Container
 ```
 
-That is 46 alerts from the default ruleset (30 + 14 + 2), and 14 of them are
-Critical. The lab's own rules fired 14 times (the table's "in Falco" column),
-so the file holds 60 alerts, which is what the step's last line reports. The
-numbers also fit together another way: 22 pages is 8 pages from the lab's
-Critical rules plus 14, the count of Critical alerts from the default ruleset,
+That is 44 alerts from the default ruleset (28 + 14 + 2), and 14 of them are
+Critical. The lab's own rules fired 23 times: 22 in the table's "in Falco"
+column, and one from the control rule, which the table leaves out. So the file
+holds 67 alerts, which is what the step's last line reports. The numbers also
+fit together another way: 25 pages is 11 pages from the lab's Critical rules
+plus 14, the count of Critical alerts from the default ruleset,
 and the sidekick floor is `critical`. The transcript does not show a page for
 a default rule, so that is a reading of the arithmetic and not a record. Check
 it in your own run before you rely on it: count the lines of the pager's file
@@ -2142,19 +2396,78 @@ page too, and the route needs a review before anyone is woken by it. The
 script's own comment says nothing here pages on the default ruleset, and the
 count of pages does not support that comment.
 
-The count of default alerts also grew during the run: 34 before any action
-(Part 4, step 20) and 46 here, all 12 of the extra alerts being `Redirect
+The count of default alerts also grew during the run: 36 before any action
+(Part 4, step 20) and 44 here, all 8 of the extra alerts being `Redirect
 STDOUT/STDIN to Network Connection in Container`. The transcript does not say
 why.
 
 ### Part 8: the game day
 
-This game day runs steps 29 and 30. A responder follows the runbook in
+This game day runs steps 28a, 29 and 30. A responder follows the runbook in
 [05.08][p-05-08] and works the drill from the alert to a recovered Pod. The
 responder is a script, so read the timings below with that in mind. Before the
 attack the script deletes every NetworkPolicy in `p18-12-app`, with output
 hidden, so that Talon's policy is the only one the drill sees. The final apply
 of `lab.yaml` puts the others back.
+
+**Step 28a: the quarantine policy on its own.** The drill below runs after
+Talon has cut the same Pod's egress, so its check cannot tell the two policies
+apart. Step 28a runs first, with Talon's policy gone: the script deletes every
+policy in `p18-12-app`, so the quarantine policy is the only one. The egress
+probe goes to the pager on port 8080, which no Talon rule matches, so the probe
+cannot make Talon cut the Pod again. The probe uses the Service's address, so
+a failure is the connection and not the name lookup. A second probe checks
+ingress: a listener in `web`, and a connection to it from `legit` in another
+namespace. The quarantine policy is the YAML shown in the drill below, and
+the Pod meets it in four states: no policy, the policy without the label, the
+label, and the label removed.
+
+<!-- gate: output -->
+```
+no policy: egress to the pager exit=0; a connection into web from another namespace exit=0
+```
+
+<!-- gate: output -->
+```
+policy applied, Pod not labelled: egress exit=0
+```
+
+<!-- gate: output -->
+```
+Pod labelled: egress exit=1; a connection into web from another namespace exit=1
+```
+
+<!-- gate: output -->
+```
+p18-12-quarantine
+```
+
+<!-- gate: output -->
+```
+label removed: egress exit=0; a connection into web from another namespace exit=0
+```
+
+The policy did nothing until the Pod carried the label. With the label, both
+directions failed, and with the label removed both worked again. The listing
+shows the quarantine policy as the only policy in the namespace, so Talon did
+not add one. Seven checks passed:
+
+<!-- gate: output -->
+```
+check ok: no policy is left in the namespace before the first probe
+check ok: with no policy on it, web reaches the pager and accepts a connection
+check ok: the quarantine policy changes nothing until the Pod carries the label
+check ok: the label alone cuts web's egress, with no other policy on the Pod
+check ok: the label alone cuts web's ingress, with no other policy on the Pod
+check ok: Talon did not add a policy of its own: the quarantine policy is the only one
+check ok: removing the label restores both directions
+```
+
+The probe's exit status of 1 is `nc`'s own, and a timeout would also exit
+non-zero, so the checks read "not zero" for the cut. Each probe is one
+connection, and the test did not check a port other than 8080 or a Pod in
+the same namespace. The script deleted `default-deny-ingress` along with the
+rest, and the final apply of `lab.yaml` in the drill puts it back.
 
 The attack has three parts: discovery, a token read, and a miner. The first is
 a user ID check and a look at the canary directory:
@@ -2247,12 +2560,11 @@ pod/web labeled
 ```
 
 The check that follows reports the Pod cannot reach the pool. It does not
-confirm the quarantine. Talon's egress policy for `web` was already in place,
-and it allows egress to loopback only, so the lookup of the pool's service
-name fails on DNS before the quarantine matters. The check would pass with no
-quarantine applied. It shows that `web` was cut off, not which policy cut it.
-A check that isolates the quarantine would delete Talon's policy first, or
-test ingress.
+confirm the quarantine on its own. Talon's egress policy for `web` was already
+in place, and it allows egress to loopback only, so the lookup of the pool's
+service name fails on DNS before the quarantine matters. The check would pass
+with no quarantine applied. It shows that `web` was cut off, not which policy
+cut it. Step 28a above is the check that isolates the quarantine.
 
 <!-- gate: output -->
 ```
@@ -2268,19 +2580,85 @@ evidence directory:
 kubectl get pod web -n p18-12-app -o yaml > "<tmp>/p1812.m1hpX8/evidence/pod.yaml"; kubectl logs web -n p18-12-app > "<tmp>/p1812.m1hpX8/evidence/container.log" 2>&1; kubectl get events -n p18-12-app --sort-by=.lastTimestamp > "<tmp>/p1812.m1hpX8/evidence/events.txt" 2>&1
 ```
 
-Next an ephemeral debug container attaches to the `app` container, so the
-responder can see the process list, the open connections and the dropped file.
-It uses the `restricted` debug profile, the same BusyBox image pinned by
-digest, and a custom file that sets a numeric non-root user (the script's
-`debug-custom.json`, not printed in the transcript):
+Next an ephemeral debug container shares the `app` container's process
+namespace, so the responder can see the process list, the open connections
+and the dropped file. It uses the `restricted` debug profile, the same BusyBox
+image pinned by digest, and a custom file that sets a numeric non-root user
+(the script's `debug-custom.json`, not printed in the transcript):
 
 ```json
 { "securityContext": { "runAsUser": 10001, "runAsGroup": 10001 } }
 ```
 
+The earlier recordings attached to the container with `-i` and wrote an empty
+file. The script now tries that once and records what it got, then tries a
+second way that does not attach: it starts the container, waits for it to
+finish and reads its log.
+
 ```bash
-timeout 120 kubectl debug web -n p18-12-app -i -q --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1
+timeout 90 kubectl debug web -n p18-12-app -i -q -c forensics-attach --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
 ```
+
+<!-- gate: output -->
+```
+exit=0 stdout=0 bytes stderr=0 bytes
+```
+
+The attached command exited 0 and printed nothing: no bytes on stdout, none
+on stderr. The transcript gives no reason, so the chapter gives none. The
+second attempt runs the same commands in a container named `forensics`:
+
+```bash
+kubectl debug web -n p18-12-app -q -c forensics --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
+```
+
+The script polls the container's state every 2 seconds and reads its log into
+`debug.txt`. The script's check fails if that file is empty:
+
+<!-- gate: output -->
+```
+debug container state: Completed (after 2.09 s)
+```
+
+```bash
+kubectl logs web -n p18-12-app -c forensics > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1; wc -c < "<tmp>/p1812.m1hpX8/evidence/debug.txt" | awk '{print $1, "bytes"}'
+```
+
+<!-- gate: output -->
+```
+848 bytes
+check ok: the debug capture is not empty
+```
+
+The file is not empty. Its first lines are what the responder wanted. The
+process list shows `sleep 7200`, the `app` container's own process, as PID 1,
+which confirms the debug container shares its process namespace. The `ls`
+of `/proc/1/root/tmp` reaches the `app` container's `/tmp`, and the dropped
+file is in it:
+
+```bash
+cut -c1-120 "<tmp>/p1812.m1hpX8/evidence/debug.txt" | head -24
+```
+
+<!-- gate: output -->
+```
+PID   USER     TIME  COMMAND
+    1 10001     0:00 sleep 7200
+# ...
+---
+Active Internet connections (w/o servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       
+# ...
+---
+total 1000
+# ...
+-rwxr-xr-x    1 10001    10001      1013320 Dec 12 04:07 xmrig
+```
+
+The connection table lists three sockets in `TIME_WAIT` to port 8080 of one
+ClusterIP, and none to a pool port. Port 8080 is the pager's Service port in
+this lab, so they are most likely the lab's own checks. The transcript does
+not resolve the address, so that is a reading and not a record.
 
 The dropped file is copied out of the container with `kubectl cp`:
 
@@ -2303,10 +2681,10 @@ checked afterwards, so a changed file would fail:
 
 <!-- gate: output -->
 ```
-2b1b3fe36030b0c8... pod.yaml
+dc2dbab128bf0e0a... pod.yaml
 e3b0c44298fc1c14... container.log
-6766f609c93e1f0f... events.txt
-e3b0c44298fc1c14... debug.txt
+52e8bdc1d81130c3... events.txt
+b78c4a29e009ffe7... debug.txt
 f060103f9d9c62ab... xmrig
 pod.yaml: OK
 container.log: OK
@@ -2316,16 +2694,13 @@ xmrig: OK
 ```
 
 The `e3b0c44298fc1c14...` prefix is the SHA-256 of an empty file, so
-`container.log` and `debug.txt` are both empty. An empty `container.log` is
-expected, because the Pod only runs `sleep`. An empty `debug.txt` is a failure
-of the capture: **this run did not capture the process list or the open
-connections from the debug container.** The transcript gives no reason. The
-timeline below puts the responder's check at 20.75 s and the evidence hash at
-21.20 s, and 0.45 s is too short for an ephemeral container to start, which
-fits a debug step that produced nothing. That is an inference. The hashes
-verify an empty file as faithfully as a full one, so a hash proves that
+`container.log` is empty. That is expected, because the Pod only runs `sleep`.
+`debug.txt` has its own hash this time, because the capture worked. The
+hashes verify an empty file as faithfully as a full one, so a hash proves that
 evidence has not changed, and it does not prove the evidence was captured.
-Check that each file is not empty before you trust the hash list.
+That is why the script now checks that `debug.txt` is not empty before it
+hashes the file. Check that each file is not empty before you trust the hash
+list.
 
 **Hash triage.** The dropped file is compared with the BusyBox in the same
 image, read from the `legit` Pod:
@@ -2415,36 +2790,37 @@ for incident response. It is final, dated April 2025, and supersedes Rev. 2
 ```
 event                      t+ (s)    NIST CSF 2.0 function
 attack starts              0.0       -
-Falco alert (Critical)     0.26      Detect
-pager stand-in paged       0.43      Detect
-Talon cut the egress       0.48      Respond (automated)
-responder acknowledges     0.48      Respond
-quarantine verified        20.75     Respond (contain)
-evidence hashed            21.20     Respond (collect)
-replacement Pod serving    54.82     Recover
+Falco alert (Critical)     0.24      Detect
+pager stand-in paged       0.39      Detect
+Talon cut the egress       0.44      Respond (automated)
+responder acknowledges     0.44      Respond
+quarantine verified        20.68     Respond (contain)
+evidence hashed            23.28     Respond (collect)
+replacement Pod serving    56.91     Recover
 
-MTTD  (attack start to alert):               0.26 s
-MTTR  (alert to contained, this drill):      20.49 s
-alert to recovered:                          54.56 s
+MTTD  (attack start to alert):               0.24 s
+MTTR  (alert to contained, this drill):      20.43 s
+alert to recovered:                          56.67 s
 one sample from a scripted responder; a person adds time to read the page and decide
 ```
 
 Read the three figures with their labels. MTTD is the time from the attack to
-the Critical alert, 0.26 s. The transcript labels 20.49 s "MTTR (alert to
+the Critical alert, 0.24 s. The transcript labels 20.43 s "MTTR (alert to
 contained)", but it is the time from the alert to the responder's own check
 that the Pod cannot reach the pool. Call it alert to responder-verified
 containment. By the chapter's own definition of MTTR, alert to contained, the
-drill contained the Pod sooner: Talon cut the egress at 0.48 s, 0.22 s after
-the alert (0.48 minus 0.26). That is the automated containment time. The
-20.49 s covers the scripted responder's steps, and as the note after the
-quarantine says, its check could not tell the quarantine from Talon's policy.
-The last figure, 54.56 s, runs from the alert to the replacement Pod serving
+drill contained the Pod sooner: Talon cut the egress at 0.44 s, 0.20 s after
+the alert (0.44 minus 0.24). That is the automated containment time. The
+20.43 s covers the scripted responder's steps, and as the note after the
+quarantine says, its check could not tell the quarantine from Talon's policy,
+which is why step 28a tests the quarantine on its own. The last figure,
+56.67 s, runs from the alert to the replacement Pod serving
 the pool again. The Falco alert, the page and the Talon cut all came within
 0.5 s of the attack.
 
 These numbers come from one sample, from a scripted responder. A person adds
 time to read the page and decide what to do, so for a human responder the
-20.49 s figure is a lower bound, not an estimate. The 0.22 s of automated
+20.43 s figure is a lower bound, not an estimate. The 0.20 s of automated
 containment holds only while Talon's rule is right, and a false positive turns
 it into an outage. The Falco, pager and Talon
 times do not depend on the responder. One sample has no spread, and a drill
@@ -2511,53 +2887,10 @@ lab namespaces left after 50 seconds: 0
 
 ## Cited, not run
 
-Part 2 of the lab, the audit rules on a real API server, ran, and no alert was
-read from it. The items below are what the run did not show, or showed only in
-part. Nothing in this chapter ran on a cloud account. Each item gives its
-upstream source and the reason it did not run.
+The lab ran every step in this chapter. The items below are what the run did
+not show, or showed only in part. Nothing in this chapter ran on a cloud
+account. Each item gives its upstream source and the reason it did not run.
 
-- **The audit-event unit test of the k8saudit rules, v1 and the tuned v2
-  (steps 6 and 7, eleven and thirteen cases).** The test replays hand-written
-  audit events through each rule set and compares each alert with an expected
-  verdict. It printed `alerts: 0`, because the helper that starts Falco for
-  the replay put a Falco option before the image name, and Docker rejected the
-  command with `unknown flag: --disable-source`. The helper has been corrected
-  and the corrected version was never run, because the sixth run was the last
-  one the lab was allowed. The rule text and the exception diff are shown as
-  text in [Writing a detection](#writing-a-detection), and nothing here claims
-  that v1 fires or that v2 stays quiet. Sources: the [k8saudit
-  plugin](https://github.com/falcosecurity/plugins/tree/main/plugins/k8saudit),
-  which reads audit events from a file when `open_params` has no scheme, and
-  [rule exceptions](https://falco.org/docs/concepts/rules/exceptions/).
-- **The replay of the real audit log (step 12) and the six `k8s_audit` rows of
-  the coverage matrix (step 23).** The cause is the same helper. Part 2 built
-  a second kind cluster, `p18-12-audit`, whose API server writes an audit log,
-  and ran the atomic actions and two Stratus techniques against it. Then the
-  replay read 1674 audit events and produced no alert:
-
-  <!-- gate: output -->
-  ```
-  events in the audit log: 1674
-  alerts: 0
-  unknown flag: --disable-source
-  ```
-
-  The six matrix rows then printed MISSED, and six checks failed. With the two
-  unit-test checks of steps 6 and 7, those are the transcript's 8 failed
-  checks. They fail because nothing was replayed. They are not rule failures,
-  and the chapter does not treat them as such. The six rows are an exec into a
-  Pod by a workload identity, a Secret read by an unlisted identity, a Secret
-  list across all namespaces, a cluster-admin RBAC grant, a wildcard RBAC
-  grant, and a privileged Pod request that Pod Security refused. What did run
-  in part 2, without any alert read from it: the audit cluster with its audit
-  policy and log path (step 8); a victim namespace with two ServiceAccounts
-  and a Secret (step 9); four hand-written actions, an exec, a Secret read, a
-  binding to `cluster-admin` and the privileged Pod, which `restricted`
-  refused on purpose (step 10); and Stratus `dump-secrets`, which reported
-  that it dumped 2 secrets (step 11). Then the cluster was deleted (step 13).
-  The four techniques are T1609, T1552.007, T1098.006 and T1610 in
-  [ATT&CK](https://attack.mitre.org/), and the Stratus catalogue is at
-  [Stratus Kubernetes techniques][stratus-kt].
 - **Stratus `k8s.persistence.create-admin-clusterrole`, to completion (step
   11).** It looks for the ServiceAccount token Secret, type
   `kubernetes.io/service-account-token`, after it creates a ClusterRole, a
@@ -2579,14 +2912,10 @@ upstream source and the reason it did not run.
   `tetragonOperator.containerSecurityContext` ([Tetragon
   values][tetragon-values]). Treat this as an exception in the registry, not
   as a pass.
-- **A non-blocking connect against the mining pool rule, and a test for the
-  syscall rules' allowlist.** The pool rule's macro omits `EINPROGRESS`, and
-  no negative test ran for any syscall rule. Part 3 gives the details.
-- **A quarantine test that stands alone.** The Part 8 check cannot tell the
-  quarantine from Talon's egress cut. A run that deletes Talon's policy
-  first, or tests ingress, was not made.
-- **The `kubectl debug` capture.** The command in the Quick Reference wrote an
-  empty file, and no later run produced output.
+- **The attached `kubectl debug` capture.** The attached command in the Quick
+  Reference exited 0 and wrote no bytes in this run. The capture that worked
+  runs the container to the end and reads its log. The transcript gives no
+  reason for the empty attach, and no further run tried to find one.
 - **Cordoning the node and checkpointing the container during response.** The
   game day skips the cordon, because the cluster has one node. Container
   checkpointing needs the `ContainerCheckpoint` feature gate, which is Beta
@@ -2659,8 +2988,8 @@ not resolve its service name until the policy was deleted (Part 6).
 ## Production notes
 
 > **In production:** Never page on a default ruleset unreviewed. The default
-> rules are broad, and in the lab they raised 34 alerts before any action, 14
-> of them Critical. The pager's count (22 pages against 8 from the lab's
+> rules are broad, and in the lab they raised 36 alerts before any action, 14
+> of them Critical. The pager's count (25 pages against 11 from the lab's
 > rules) suggests those Critical alerts paged. Start with the rules you have
 > tested, route the rest to a log, and promote a rule to a page only after its
 > false positives are known.
@@ -2725,16 +3054,17 @@ not resolve its service name until the policy was deleted (Part 6).
 > **In production:** Keep rule lists in review. A rule is code. It needs an
 > owner, a test that fires it on a replayed event, and a route for its alerts.
 > Remove a rule that nobody owns, and re-test the rules after each Falco,
-> plugin or ruleset upgrade. The lab's audit rules lack the test, which is why
-> this chapter cannot say they fire.
+> plugin or ruleset upgrade. The lab's audit rules have the test, in steps 6
+> and 7, and a second one against a real audit log in step 12.
 
 > **In production:** Hash evidence at capture time, and check that each file
-> holds something. The lab's hash list verified an empty `debug.txt` without
-> complaint. Measure MTTD and MTTR from drills, not from guesses, and say what
-> counts as contained. The lab's timeline gives an MTTD of 0.26 s, automated
-> containment 0.22 s after the alert, and 20.49 s from the alert to the
-> responder's verified containment, for one drill, from a scripted responder. Use the figures to show the pipeline works. They are
-> not a service target.
+> holds something. The hash list of the earlier recordings verified an empty
+> `debug.txt` without complaint, and the script now fails on an empty
+> capture. Measure MTTD and MTTR from drills, not from guesses, and say what
+> counts as contained. The lab's timeline gives an MTTD of 0.24 s, automated
+> containment 0.20 s after the alert, and 20.43 s from the alert to the
+> responder's verified containment, for one drill, from a scripted responder.
+> Use the figures to show the pipeline works. They are not a service target.
 
 ## Quick Reference
 
@@ -2765,18 +3095,20 @@ kubectl get networkpolicy -n p18-12-app --no-headers | awk '{print $1}'
 ```
 
 Debug a Pod with the `restricted` profile, sharing a container's process
-namespace. The lab's Pod is `web`, and the container is `app`. **This exact
-command wrote an empty file in the lab run, and the cause is unknown, so
-treat it as unproven.** It was not re-run. Run it, then confirm the output
-file is not empty with `test -s` before you trust it, and try `-t` if it is
-empty:
+namespace. The lab's Pod is `web`, and the container is `app`. **The attached
+form of this command, with `-i`, exited 0 and wrote no bytes in the lab
+run, and the cause is unknown.** The form that worked starts the container
+without attaching, waits for it to finish and reads its log. Confirm the
+output file is not empty with `test -s` before you trust either form:
 
 ```bash
-timeout 120 kubectl debug web -n p18-12-app -i -q --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp' > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1; test -s "<tmp>/p1812.m1hpX8/evidence/debug.txt" || echo "debug.txt is empty: the capture failed"
+kubectl debug web -n p18-12-app -q -c forensics --image="docker.io/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662" --target=app --profile=restricted --custom="<tmp>/p1812.m1hpX8/debug-custom.json" -- sh -c 'ps; echo ---; netstat -tn; echo ---; ls -l /proc/1/root/tmp'
+# wait until the container has terminated, then:
+kubectl logs web -n p18-12-app -c forensics > "<tmp>/p1812.m1hpX8/evidence/debug.txt" 2>&1; test -s "<tmp>/p1812.m1hpX8/evidence/debug.txt" || echo "debug.txt is empty: the capture failed"
 ```
 
 Hash an evidence folder, and check that no file is empty before you trust the
-list (the lab's `debug.txt` was empty):
+list (an earlier recording's `debug.txt` was empty):
 
 ```bash
 (cd "<tmp>/p1812.m1hpX8/evidence" && sha256sum pod.yaml container.log events.txt debug.txt xmrig > SHA256SUMS && sha256sum -c SHA256SUMS && find . -type f -empty)
@@ -2862,14 +3194,14 @@ basis.
 
 </details>
 
-**3. A rule fired five times in the run and never paged. Is that right?**
+**3. A rule fired nine times in the run and never paged. Is that right?**
 
 <details>
 <summary>Answer</summary>
 
 It is right if the rule is at WARNING priority and the route sends WARNING to
 the log, not to the pager. That is the routing the lab used for the shell
-rule, which fired five times. Five hits from a noisy rule is a tuning question
+rule, which fired nine times. Nine hits from a noisy rule is a tuning question
 for its owner, not a paging question. The check to make is that the rule's
 priority matches what it should do. A CRITICAL rule that fired and did not
 page would be the real failure.
@@ -2889,33 +3221,36 @@ The lab's record makes the same point: it is one sample.
 
 </details>
 
-**5. Six rows of the coverage matrix read MISSED. Do they show six rules that
-do not work?**
+**5. One row of the coverage matrix reads MISSED. Does it show a rule that
+does not work?**
 
 <details>
 <summary>Answer</summary>
 
-No. In this run they read MISSED because the audit replay never ran, so no
-event reached those rules. A MISSED row can mean the rule failed, or the test
-did not run, or the test was wrong. Find out which before you act. The row is
-a work item either way: it names the technique, the rule that should catch it
-and the source it depends on. Keep the rows, mark them open, and re-run the
-matrix after the replay works.
+Not here. The MISSED row is the first version of the pool rule, kept as a
+control, against a non-blocking `curl` connect. It reads MISSED because its
+macro tests `evt.rawres>=0` only, which is the gap the fixed macro closes. The
+fixed rule's row for the same action reads DETECTED. In general a MISSED row
+can mean the rule failed, or the test did not run, or the test was wrong, so
+find out which before you act. The earlier recordings had six MISSED audit
+rows that meant the replay never ran. The row is a work item either way: it
+names the technique, the rule that should catch it and the source it depends
+on.
 
 </details>
 
-**6. The evidence hashes all verified, yet one file was empty. What did the
-hashes prove?**
+**6. The evidence hashes all verified, yet one file was empty in an earlier
+recording. What did the hashes prove?**
 
 <details>
 <summary>Answer</summary>
 
 They proved that the files had not changed since capture, and nothing about
 whether the capture worked. The SHA-256 of an empty file verifies like any
-other. Here the `debug.txt` hash was the empty-file hash, so the process list
+other. There the `debug.txt` hash was the empty-file hash, so the process list
 and connections were never captured. Look at the contents, or at least the
 size, before you rely on the hash list, and treat an empty capture as a failed
-step.
+step. The script now checks that `debug.txt` is not empty.
 
 </details>
 
