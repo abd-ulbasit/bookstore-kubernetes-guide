@@ -36,7 +36,7 @@ storefront → orders → (Postgres + RabbitMQ) → payments-worker. When it is
 slow, "which hop?" is unanswerable from metrics/logs alone. Tracing is the
 third observability pillar; with metrics and logs it completes the
 [Observability](#further-reading) concern from *Production Kubernetes*.
-Profiles are a fourth signal, and [steps 7a to 7g](#profiling-service) add
+Profiles are a fourth signal, and [steps 8a to 8g](#profiling-service) add
 them.
 
 ## Mental model
@@ -165,16 +165,17 @@ mount; (2) deploy **Tempo** and the **OpenTelemetry Collector** with pinned
 charts; (3) lock the namespace down with NetworkPolicies; (4) send spans from a
 service that emits them, and from one that must be refused; (5) check what
 Tempo stores; (6) read the instrumentation the Go services would need, being
-explicit about what is runnable and what is illustrative; (7) take CPU and
-heap profiles of a Go service, scrape them with Alloy into Pyroscope, and read
-a stored profile (steps 7a to 7g).
+explicit about what is runnable and what is illustrative; (7) correlate traces
+with logs and metrics, which is prose only; (8) take CPU and heap profiles of
+a Go service, scrape them with Alloy into Pyroscope, and read a stored profile
+(steps 8a to 8g).
 
 **Tier A.** Run these steps on a kind cluster you own. They create namespaces
 and Secrets, so no shared cluster is safe for them. The output blocks below
 were captured on a lab cluster whose node has a different name, in namespaces
 named with a prefix. The commands here use the names in the text.
 
-Steps 7a to 7g are the exception to that last sentence, and they do not need
+Steps 8a to 8g are the exception to that last sentence, and they do not need
 steps 1 to 6. They use their own namespaces, `p06-03-profiling` and
 `p06-03-prof-probe`, and their commands carry those names, so each output
 line can be read against the text. They were recorded in a separate run, later
@@ -184,9 +185,12 @@ GitHub Actions runner. The transcript is
 `examples/security-lab/evidence/06-03.txt`, and the second header in it lists
 the cluster and the image versions: Pyroscope 2.5.1, Alloy v1.22.1, golang
 1.27.5 for `go tool pprof`, profilecli 2.5.1 and the curl 8.10.1 image from
-step 4. It also lists the problems that five earlier runs of the script
-found. The recording is the sixth run, and it exited 0. The steps need
-`kubectl`, `docker`, `curl`, `jq` and `sha256sum` on your machine.
+step 4. It also lists the problems that six earlier runs of the script
+found. The recording is the seventh run, and it exited 0. The steps need
+`kubectl`, `docker`, `curl`, `jq` and `sha256sum` (or `shasum`) on your
+machine. The script refuses to run unless that machine is Linux on amd64, and
+unless the Docker engine is local, because the `go` helper in step 8c mounts a
+local directory into a container.
 
 ### 0. Prerequisites (self-bootstrapping)
 
@@ -955,7 +959,7 @@ The payoff of one shared `trace_id`:
   p99 and jump to *an actual slow trace*, not just the number. This is the
   metric↔trace bridge.
 
-### 7a. Profiles, the fourth signal {#profiling-service}
+### 8a. Profiles, the fourth signal {#profiling-service}
 
 Metrics say that a service is slow. Logs say what one request did. A trace
 says where that request spent its time across services. None of the three
@@ -975,12 +979,12 @@ notes at the end of this chapter come back to both points.
 
 This step runs Pyroscope 2.5.1 in single-binary mode. Pyroscope is a Go
 program that serves `net/http/pprof`, so it stands in for a Go service that
-exposes pprof. It is also the store: in step 7d, Alloy scrapes the service
+exposes pprof. It is also the store: in step 8d, Alloy scrapes the service
 and Pyroscope keeps the profiles. Here the service and the store are one
 program, which is a lab shortcut. With your own service, only the scrape
 target changes.
 
-Steps 7a to 7g run on a kind cluster you own, like the rest of this chapter's
+Steps 8a to 8g run on a kind cluster you own, like the rest of this chapter's
 hands-on. The lab script refuses any other kubectl context. Its namespaces
 are `p06-03-profiling` and `p06-03-prof-probe`. The output below was recorded
 with those names, and the commands use them too, so each line can be checked
@@ -1107,7 +1111,7 @@ spec:
 declares, with the two `emptyDir` volumes the image needs to write to. The
 image is pinned by digest, with the tag in a comment. The flag
 `-config.file` points at the example file the image ships, in which every
-field is commented out, so Pyroscope runs on its defaults. The flag
+value is commented out, so Pyroscope runs on its defaults. The flag
 `-self-profiling.disable-push=true` stops Pyroscope from pushing its own Go
 profiles into itself, so the store holds only what the scraper sends.
 
@@ -1238,7 +1242,7 @@ kubectl -n p06-03-profiling get deployment pyroscope -o jsonpath='{.spec.templat
 <!-- gate: output -->
 ```
 NAME                        READY   STATUS    RESTARTS   AGE
-pyroscope-869757d89-v7ppd   1/1     Running   0          77s
+pyroscope-869757d89-shwfx   1/1     Running   0          86s
 grafana/pyroscope@sha256:ffa320ec820b7d0b3c4f043d50c322172a7efad3c66a2eb3e2b3d18b9f58ecbd
 ```
 
@@ -1274,12 +1278,12 @@ trace
 > its handlers on the default mux, so they are served on whatever port that
 > mux is served on. Serve pprof on an internal port or a separate mux, and
 > never publish it. The Go pages cited in this step carry no warning about
-> exposure. Step 7f tests the policy that keeps the endpoint internal.
+> exposure. Step 8f tests the policy that keeps the endpoint internal.
 
 
-### 7b. A CPU profile and a heap profile on demand {#profiling-on-demand}
+### 8b. A CPU profile and a heap profile on demand {#profiling-on-demand}
 
-With the port-forward from 7a running, take one CPU profile and one heap
+With the port-forward from 8a running, take one CPU profile and one heap
 profile by hand. A CPU profile of an idle process shows almost nothing, so
 four loops request `/metrics` with gzip for 14 seconds while the 10 second
 CPU profile runs.
@@ -1312,10 +1316,10 @@ both files are gzip: a pprof profile is a gzipped protobuf
 ```
 
 The gzip test is the only check here. A pprof profile is a gzipped protobuf,
-so `go tool pprof` reads both files in step 7c.
+so `go tool pprof` reads both files in step 8c.
 
 
-### 7c. Reading them with go tool pprof {#profiling-pprof}
+### 8c. Reading them with go tool pprof {#profiling-pprof}
 
 `go tool pprof` reads both files. Your machine may not have a Go toolchain,
 and the lab does not need one: a shell function named `go` runs the command
@@ -1360,29 +1364,29 @@ go tool pprof -top -nodecount=10 cpu.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 04:41:54 UTC
-Duration: 10s, Total samples = 12560ms (125.57%)
-Showing nodes accounting for 5880ms, 46.82% of 12560ms total
-Dropped 452 nodes (cum <= 62.80ms)
-Showing top 10 nodes out of 221
+Time: 2026-12-12 05:22:20 UTC
+Duration: 10s, Total samples = 13190ms (131.89%)
+Showing nodes accounting for 6610ms, 50.11% of 13190ms total
+Dropped 516 nodes (cum <= 65.95ms)
+Showing top 10 nodes out of 198
       flat  flat%   sum%        cum   cum%
-    1910ms 15.21% 15.21%     2410ms 19.19%  compress/flate.(*compressor).findMatch
-    1630ms 12.98% 28.18%     5040ms 40.13%  compress/flate.(*compressor).deflate
-     520ms  4.14% 32.32%      600ms  4.78%  github.com/prometheus/common/model.ValidationScheme.IsValidMetricName
-     430ms  3.42% 35.75%      440ms  3.50%  compress/flate.matchLen (inline)
-     350ms  2.79% 38.54%      350ms  2.79%  internal/runtime/syscall/linux.Syscall6
-     260ms  2.07% 40.61%      260ms  2.07%  runtime.memmove
-     220ms  1.75% 42.36%      960ms  7.64%  bufio.(*Writer).WriteString
-     220ms  1.75% 44.11%      490ms  3.90%  strings.(*byteStringReplacer).WriteString
-     180ms  1.43% 45.54%      310ms  2.47%  runtime.tryDeferToSpanScan
-     160ms  1.27% 46.82%      160ms  1.27%  runtime.nextFreeFast
+    2230ms 16.91% 16.91%     2790ms 21.15%  compress/flate.(*compressor).findMatch
+    2050ms 15.54% 32.45%     5770ms 43.75%  compress/flate.(*compressor).deflate
+     530ms  4.02% 36.47%      640ms  4.85%  github.com/prometheus/common/model.ValidationScheme.IsValidMetricName
+     500ms  3.79% 40.26%      500ms  3.79%  compress/flate.matchLen (inline)
+     380ms  2.88% 43.14%      380ms  2.88%  internal/runtime/syscall/linux.Syscall6
+     260ms  1.97% 45.11%      260ms  1.97%  runtime.memmove
+     180ms  1.36% 46.47%      340ms  2.58%  runtime.tryDeferToSpanScan
+     160ms  1.21% 47.69%     1110ms  8.42%  bufio.(*Writer).WriteString
+     160ms  1.21% 48.90%      580ms  4.40%  compress/flate.(*huffmanBitWriter).writeTokens
+     160ms  1.21% 50.11%      160ms  1.21%  runtime.nextFreeFast
 ```
 
 The top of the table is compression. That is the load's doing: asking
 `/metrics` for gzip makes the handler compress its response. The flat column
 is where the time is spent in the function itself. The cum column adds the
 time of the functions it calls. `findMatch` is the hottest leaf. `deflate` is
-on the stack for 40.13% of the samples, but its own flat share is 12.98%, so
+on the stack for 43.75% of the samples, but its own flat share is 15.54%, so
 most of that time is in the functions it calls.
 
 Now the same profile sorted by cum. The `-cum` flag sorts by the cumulative
@@ -1397,20 +1401,20 @@ go tool pprof -top -cum -nodecount=10 cpu.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 04:41:54 UTC
-Duration: 10s, Total samples = 12.56s (125.57%)
-Showing nodes accounting for 0, 0% of 12.56s total
-Dropped 452 nodes (cum <= 0.06s)
-Showing top 10 nodes out of 221
+Time: 2026-12-12 05:22:20 UTC
+Duration: 10s, Total samples = 13.19s (131.89%)
+Showing nodes accounting for 0, 0% of 13.19s total
+Dropped 516 nodes (cum <= 0.07s)
+Showing top 10 nodes out of 198
       flat  flat%   sum%        cum   cum%
-         0     0%     0%     10.36s 82.48%  net/http.(*conn).serve
-         0     0%     0%     10.34s 82.32%  github.com/grafana/pyroscope/v2/pkg/pyroscope.(*Pyroscope).initServer.HTTPMiddleware.func4.1
-         0     0%     0%     10.34s 82.32%  github.com/grafana/pyroscope/v2/pkg/util.init.func1.1
+         0     0%     0%     11.08s 84.00%  net/http.(*conn).serve
+         0     0%     0%     11.04s 83.70%  github.com/grafana/pyroscope/v2/pkg/pyroscope.(*Pyroscope).initServer.HTTPMiddleware.func4.1
+         0     0%     0%     11.04s 83.70%  github.com/grafana/pyroscope/v2/pkg/util.init.func1.1
 # ...
-         0     0%     0%     10.31s 82.09%  github.com/grafana/pyroscope/v2/pkg/util/http.(*Log).Wrap.func1
+         0     0%     0%     10.99s 83.32%  github.com/grafana/pyroscope/v2/pkg/util/http.(*Log).Wrap.func1
 ```
 
-`net/http.(*conn).serve` has a flat value of 0 and a cum of 82.48%. It runs
+`net/http.(*conn).serve` has a flat value of 0 and a cum of 84.00%. It runs
 no code of its own in these samples. It is on the stack of most of them,
 because it calls the handler chain below it. The flat column names the leaf
 that spends the time. The cum column says which path the time went through.
@@ -1427,23 +1431,23 @@ go tool pprof -top -nodecount=8 -sample_index=inuse_space heap.pb.gz
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: inuse_space
-Time: 2026-12-12 04:42:08 UTC
-Showing nodes accounting for 10.57MB, 60.01% of 17.61MB total
-Showing top 8 nodes out of 186
+Time: 2026-12-12 05:22:34 UTC
+Showing nodes accounting for 9968.97kB, 58.15% of 17142.23kB total
+Showing top 8 nodes out of 156
       flat  flat%   sum%        cum   cum%
-    1.76MB 10.01% 10.01%     3.36MB 19.10%  compress/flate.NewWriter
-    1.60MB  9.08% 19.10%     1.60MB  9.08%  compress/flate.(*compressor).initDeflate (inline)
-    1.52MB  8.62% 27.71%     1.52MB  8.62%  github.com/beorn7/perks/quantile.newStream
-    1.50MB  8.52% 36.23%     1.50MB  8.52%  github.com/prometheus/client_golang/prometheus.MakeLabelPairs
-    1.16MB  6.57% 42.80%     1.16MB  6.57%  github.com/grafana/dskit/signals.(*Handler).Loop
-    1.01MB  5.76% 48.56%     1.01MB  5.76%  google.golang.org/protobuf/internal/filedesc.(*File).initDecls
-    1.01MB  5.73% 54.29%     1.01MB  5.73%  runtime.mallocgc
-    1.01MB  5.72% 60.01%     1.01MB  5.72%  regexp.onePassCopy
+ 3610.34kB 21.06% 21.06%  3610.34kB 21.06%  compress/flate.NewWriter
+ 1545.60kB  9.02% 30.08%  1545.60kB  9.02%  runtime.mallocgc
+ 1184.27kB  6.91% 36.99%  1184.27kB  6.91%  github.com/grafana/dskit/signals.(*Handler).Loop
+    1028kB  6.00% 42.98%     1028kB  6.00%  bufio.NewWriterSize
+ 1027.32kB  5.99% 48.98%  1027.32kB  5.99%  regexp.onePassCopy
+  536.37kB  3.13% 52.10%   536.37kB  3.13%  github.com/grafana/dskit/ring.(*Desc).getTokensInfo
+  520.04kB  3.03% 55.14%  1544.11kB  9.01%  github.com/prometheus/client_golang/prometheus.(*Registry).Gather
+  517.02kB  3.02% 58.15%   517.02kB  3.02%  github.com/platinummonkey/go-concurrency-limits/limit/functions.initLog10RootFunc
 ```
 
 The heap table lists `compress/flate.NewWriter` near the top, so the
 compression code holds memory too. The `Total samples` line in the CPU header
-is 125.57% of the 10 second window. The process runs on more than one thread
+is 131.89% of the 10 second window. The process runs on more than one thread
 at a time, and the total adds up the samples from all of them, so it can
 exceed the wall-clock window.
 
@@ -1455,9 +1459,9 @@ The columns, taken from [go.dev/blog/pprof](https://go.dev/blog/pprof):
   either running or waiting for a function it called.
 
 
-### 7d. Pull mode: Alloy scrapes, Pyroscope stores {#profiling-pull}
+### 8d. Pull mode: Alloy scrapes, Pyroscope stores {#profiling-pull}
 
-Step 7b took profiles by hand. Pull mode does the same on a schedule. The
+Step 8b took profiles by hand. Pull mode does the same on a schedule. The
 service exposes pprof and knows nothing about the store. A scraper collects
 the profiles and sends them to Pyroscope. Pyroscope's pull-mode page sets up
 the scraper in [Grafana
@@ -1468,7 +1472,7 @@ pinned by digest.
 `alloy.yaml` holds the scraper's configuration in a ConfigMap. The
 `pyroscope.write` block names the store. The `pyroscope.scrape` block names
 the target and the profiles to take. The Deployment runs as UID 65534, with
-the writable `emptyDir` volumes that Alloy needs. The egress policy from 7a is
+the writable `emptyDir` volumes that Alloy needs. The egress policy from 8a is
 what lets it reach Pyroscope and DNS.
 
 ```yaml
@@ -1624,21 +1628,21 @@ curl -s -H 'Content-Type: application/json' -d @merge.json "localhost:4040/queri
 
 <!-- gate: output -->
 ```
-seconds from the first poll to a stored profile: 157
-names in the flame graph: 514
-total: 920000000 ns of CPU
+seconds from the first poll to a stored profile: 156
+names in the flame graph: 455
+total: 800000000 ns of CPU
 ```
 
-In the recorded run the first stored profile answered 157 seconds after the
+In the recorded run the first stored profile answered 156 seconds after the
 first poll, about two and a half minutes. The scrape interval explains about
 15 seconds of that, and the run did not trace where the rest went. The loop
-waits up to five minutes. The merged query then found 514 names
-in the flame graph and 920000000 ns of CPU, which is 0.92 seconds of CPU
+waits up to five minutes. The merged query then found 455 names
+in the flame graph and 800000000 ns of CPU, which is 0.80 seconds of CPU
 across the stored scrapes. The poll loop needs `jq`, and so does the check
 that follows it.
 
 
-### 7e. A stored profile, read back {#profiling-query}
+### 8e. A stored profile, read back {#profiling-query}
 
 Read the stored profile with `profilecli`, the Pyroscope command-line client.
 The lab downloads the release it was pinned to, 2.5.1, and checks the archive
@@ -1647,10 +1651,11 @@ value against the release's `checksums.txt`. Both files come from the same
 release origin, so this confirms the download was not damaged in transit. It
 does not prove who published the release. That would need a signature, which
 this step does not check. The digest is the one for the `linux_amd64`
-archive. On another system, take the archive and its line in `checksums.txt`
-for your own OS and architecture, named
-`profilecli_<version>_<os>_<arch>.tar.gz`
+archive, and the script stops on any other OS or architecture. To run the
+steps elsewhere, take the archive and its line in `checksums.txt` for your own
+OS and architecture, named `profilecli_<version>_<os>_<arch>.tar.gz`
 ([profilecli](https://grafana.com/docs/pyroscope/latest/view-and-analyze-profile-data/profile-cli/)).
+Where `sha256sum` is missing, `shasum -a 256` does the same check.
 
 ```bash
 curl -fsSL -o profilecli.tar.gz "https://github.com/grafana/pyroscope/releases/download/v2.5.1/profilecli_2.5.1_linux_amd64.tar.gz"
@@ -1697,7 +1702,7 @@ data from pull mode ([profile
 types](https://grafana.com/docs/pyroscope/latest/configure-client/profile-types/)).
 
 Now merge the stored CPU profile over the last hour and read it with
-`go tool pprof`, the same tool as in 7c. The `sed` only removes the time
+`go tool pprof`, the same tool as in 8c. The `sed` only removes the time
 range from the log line, so that the output is the same on each run.
 
 ```bash
@@ -1713,26 +1718,26 @@ level=info msg="query aggregated profile from profile store" url=http://localhos
 File: pyroscope
 Build ID: 30e11ebfcaf433357fe37bdc42a4f8848e978080
 Type: cpu
-Time: 2026-12-12 04:47:51 UTC
-Showing nodes accounting for 360ms, 32.43% of 1110ms total
-Showing top 8 nodes out of 585
+Time: 2026-12-12 05:28:33 UTC
+Showing nodes accounting for 660ms, 44.30% of 1490ms total
+Showing top 8 nodes out of 660
       flat  flat%   sum%        cum   cum%
-     150ms 13.51% 13.51%      150ms 13.51%  internal/runtime/syscall/linux.Syscall6
-      60ms  5.41% 18.92%       60ms  5.41%  runtime.futex
-      40ms  3.60% 22.52%       40ms  3.60%  runtime.memclrNoHeapPointers
-      30ms  2.70% 25.23%       30ms  2.70%  runtime.write1
-      20ms  1.80% 27.03%       20ms  1.80%  github.com/grafana/pyroscope/v2/pkg/scheduler.(*Scheduler).running
-      20ms  1.80% 28.83%       30ms  2.70%  github.com/klauspost/compress/flate.(*decompressor).huffmanBytesReader
-      20ms  1.80% 30.63%       20ms  1.80%  runtime.findObject
-      20ms  1.80% 32.43%       90ms  8.11%  runtime.netpoll
+     230ms 15.44% 15.44%      230ms 15.44%  internal/runtime/syscall/linux.Syscall6
+     190ms 12.75% 28.19%      190ms 12.75%  runtime.futex
+      90ms  6.04% 34.23%      120ms  8.05%  runtime.pcvalue
+      40ms  2.68% 36.91%       40ms  2.68%  runtime.memclrNoHeapPointers
+      30ms  2.01% 38.93%       30ms  2.01%  internal/runtime/maps.probeSeq.next
+      30ms  2.01% 40.94%       30ms  2.01%  runtime.findfunc
+      30ms  2.01% 42.95%       30ms  2.01%  runtime.stkbucket
+      20ms  1.34% 44.30%      110ms  7.38%  runtime.mallocgcSmallScanNoHeader
 ```
 
-The merged profile holds 1110 ms of samples, the sum of the scrapes in the
-window. That is more than the 920 ms in 7d, because the query ran later and
+The merged profile holds 1490 ms of samples, the sum of the scrapes in the
+window. That is more than the 800 ms in 8d, because the query ran later and
 more scrapes had arrived. Its top entries differ from the 10 second profile
-taken by hand in 7c, which covered a different window and a heavier load.
+taken by hand in 8c, which covered a different window and a heavier load.
 
-The HTTP API is the same one the poll in 7d used, through the Connect
+The HTTP API is the same one the poll in 8d used, through the Connect
 endpoint `/querier.v1.QuerierService/SelectMergeStacktraces`. The reference
 also documents `/pyroscope/render`, which this step does not run. The lab
 does not use the `ProfileTypes` call, which returned an empty result in
@@ -1748,11 +1753,11 @@ do not read the number as the size of the heap. The final run reads only the
 CPU profile back.
 
 
-### 7f. Who may reach the pprof endpoint {#profiling-exposure}
+### 8f. Who may reach the pprof endpoint {#profiling-exposure}
 
 The probe is a Pod in its own namespace, `p06-03-prof-probe`, that tries to
 reach the pprof port. It is the same curl image pinned in step 4. Its policy
-is in `policies.yaml` from 7a. The Pod's manifest comes first, then the
+is in `policies.yaml` from 8a. The Pod's manifest comes first, then the
 temporary policy the step adds.
 
 ```yaml
@@ -1868,7 +1873,7 @@ kubectl -n p06-03-prof-probe exec probe -- curl -sS --stderr - -m 8 -o /dev/null
 <!-- gate: output -->
 ```
 networkpolicy.networking.k8s.io "pyroscope-from-probe" deleted from p06-03-profiling namespace
-curl: (28) Connection timed out after 8001 milliseconds
+curl: (28) Connection timed out after 8002 milliseconds
 000
 command terminated with exit code 28
 ```
@@ -1882,7 +1887,7 @@ scraper, and the rest of the cluster is refused. The probe was refused,
 admitted by the one policy, and refused again after that policy was removed.
 
 
-### 7g. Clean up {#profiling-cleanup}
+### 8g. Clean up {#profiling-cleanup}
 
 Stop the port-forward, then delete both namespaces. Deleting a namespace
 removes its policies, Pods and volumes with it.
@@ -1924,7 +1929,8 @@ for them. Each item names the source the chapter relies on instead.
   This was not run because it needs a service built with the Pyroscope Go
   SDK, and a Grafana with Tempo and Pyroscope data sources. The stack in this
   chapter has neither: the Bookstore binaries do not emit spans, and the lab
-  installs no Grafana. Span profiles would close the loop that step 7 starts.
+  installs no Grafana. Span profiles would close the loop that step 7
+  (correlating traces) starts.
   A latency exemplar leads to a slow trace, and a span profile ties CPU
   samples to that span.
 - **eBPF profiling of a whole node.** An eBPF profiler samples every process
@@ -1933,8 +1939,12 @@ for them. Each item names the source the chapter relies on instead.
   setup sets `privileged: true`, `runAsUser: 0` and `hostPID: true`, and it
   needs Linux kernel 4.9 or later. Parca Agent is another eBPF profiler. It
   samples user and kernel stacks 19 times a second per logical CPU and needs
-  kernel 4.18 or later. Its page does not state its privilege needs. Span
-  profiles are not available with eBPF collection. See the [Alloy eBPF
+  kernel 4.18 or later. Its page does not state its privilege needs. No
+  page cited here says whether span profiles work with eBPF collection. This
+  guide's own inference is that they do not: the Tempo page asks for the
+  OpenTelemetry span profiling bridge in the app, which sets
+  `pyroscope.profile.id` on each span, and an eBPF agent does not run in the
+  app. Check the docs for your version. See the [Alloy eBPF
   page](https://grafana.com/docs/pyroscope/latest/configure-client/grafana-alloy/ebpf/),
   the [Kubernetes
   setup](https://grafana.com/docs/pyroscope/latest/configure-client/grafana-alloy/ebpf/setup-kubernetes/)
@@ -1943,7 +1953,7 @@ for them. Each item names the source the chapter relies on instead.
   of this lab refuse.
 - **`/pyroscope/render` and the `ProfileTypes` call.** The [server
   API](https://grafana.com/docs/pyroscope/latest/reference-server-api/)
-  documents both. Step 7e does not use them. `ProfileTypes` returned an empty
+  documents both. Step 8e does not use them. `ProfileTypes` returned an empty
   body in earlier runs that polled with a stale time range, and was not
   retested.
 - **The `godeltaprof` endpoints.** The [pull-mode
@@ -1995,7 +2005,7 @@ section describes.
 - **Profiles are samples, not events.** A CPU profile is a set of stacks taken
   at about 100 stops a second. It is a statistical picture of where the time
   went, not a record of each call. The file is a gzipped protobuf, which is
-  why `gzip -t` checks it in 7b. A **delta** profile covers only the change
+  why `gzip -t` checks it in 8b. A **delta** profile covers only the change
   over a window, such as the 14 second window of the CPU scrape. A
   **cumulative** profile covers the whole life of the process so far. Pull
   mode scrapes profiles from the service, so the service only has to expose
@@ -2041,10 +2051,13 @@ section describes.
 > **In production:** profiling has a cost, and it is bounded by how you use
 > it. The Go diagnostics guide says the CPU profile adds overhead, and that
 > one profile should run at a time
-> ([go.dev/doc/diagnostics](https://go.dev/doc/diagnostics)). Pull mode's
-> scrape interval defaults to 15 seconds, and each CPU scrape is a 14 second
-> delta. Measure the effect on your service before you raise the rate, and
-> take ad hoc profiles with `kubectl port-forward` while you investigate.
+> ([go.dev/doc/diagnostics](https://go.dev/doc/diagnostics)). The lab's Alloy
+> config scrapes the CPU, memory and goroutine profiles on the same 15 second
+> interval. The lab does not test whether those scrapes interfere with each
+> other, so treat it as a demonstration and not as a setting to copy. Pull
+> mode's scrape interval defaults to 15 seconds, and each CPU scrape is a 14
+> second delta. Measure the effect on your service before you raise the rate,
+> and take ad hoc profiles with `kubectl port-forward` while you investigate.
 
 > **In production:** a single-binary Pyroscope with local filesystem storage
 > is a single node with no high availability. The v2 deployment-modes page
@@ -2059,7 +2072,7 @@ section describes.
 
 > **In production:** keep pprof off public paths. Serve it on an internal
 > port, admit only the scraper through a NetworkPolicy, and never put a
-> profile endpoint behind a public Ingress. Step 7f shows the policy and the
+> profile endpoint behind a public Ingress. Step 8f shows the policy and the
 > test that proves it.
 
 ## Quick Reference
@@ -2160,11 +2173,11 @@ Checklist:
    handler?**
    <details><summary>Show answer</summary>
 
-   Answer from the two tables in step 7c. `flat` is the time spent inside the
+   Answer from the two tables in step 8c. `flat` is the time spent inside the
    function itself. `compress/flate.(*compressor).findMatch` has the largest
-   flat share in the table, 15.21%. `cum` counts the time a function is on
+   flat share in the table, 16.91%. `cum` counts the time a function is on
    the stack, including the functions it calls. `net/http.(*conn).serve` has a
-   flat value of 0 and a cum of 82.48%, because it runs no code of its own in
+   flat value of 0 and a cum of 84.00%, because it runs no code of its own in
    those samples and calls the handler chain below it. Read `flat` to find
    the function that spends the time, and `cum` to find the path it went
    through.
@@ -2180,7 +2193,7 @@ Checklist:
    about this, so the rule is the guide's own, not an upstream claim. Admit
    only the scraper to the pprof port with a NetworkPolicy, and let people
    use `kubectl port-forward`, which RBAC controls through the
-   `pods/portforward` permission. Step 7f shows it working. A Pod in another
+   `pods/portforward` permission. Step 8f shows it working. A Pod in another
    namespace timed out against the port. After one extra policy admitted it,
    the same request returned 200. After that policy was deleted, the request
    timed out again. A NetworkPolicy refusal is a silent timeout, not an HTTP

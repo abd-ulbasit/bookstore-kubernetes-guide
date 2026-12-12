@@ -4,20 +4,20 @@
 #
 # Run this ONLY against a kind cluster you own, from any directory. It refuses
 # any kubectl context that is not kind-*. Its output is appended to the
-# chapter's transcript as steps 7a to 7g.
+# chapter's transcript as steps 8a to 8g.
 #
 # What it shows:
-#   7a  a Go service, Grafana Pyroscope 2.5.1 in single-binary mode, which
+#   8a  a Go service, Grafana Pyroscope 2.5.1 in single-binary mode, which
 #       serves net/http/pprof on its own port, run with the baseline
-#   7b  a CPU profile and a heap profile taken on demand through
+#   8b  a CPU profile and a heap profile taken on demand through
 #       kubectl port-forward
-#   7c  both read with go tool pprof -top
-#   7d  Grafana Alloy scraping the service in pull mode and writing to
+#   8c  both read with go tool pprof -top
+#   8d  Grafana Alloy scraping the service in pull mode and writing to
 #       Pyroscope, which stores the profiles
-#   7e  a stored profile read back with profilecli and the HTTP API
-#   7f  who may reach the pprof endpoint: a policy refuses a Pod in another
+#   8e  a stored profile read back with profilecli and the HTTP API
+#   8f  who may reach the pprof endpoint: a policy refuses a Pod in another
 #       namespace
-#   7g  cleanup
+#   8g  cleanup
 #
 # Pyroscope plays two roles here: it is the profile store and, because it is a
 # Go program that serves /debug/pprof, the service that gets profiled. With
@@ -28,9 +28,10 @@
 #
 # It creates two namespaces, p06-03-profiling and p06-03-prof-probe, both
 # labelled restricted, with default-deny NetworkPolicies, and nothing outside
-# them. Needs kubectl, docker, curl, jq and sha256sum on the machine that runs
-# it. go tool pprof runs from the golang image pinned below, because the host
-# need not have Go: the function go() starts that image with no network, a
+# them. Needs kubectl, docker, curl, jq and sha256sum (or shasum) on the
+# machine that runs it, which must be Linux on amd64 with a local Docker
+# engine. go tool pprof runs from the golang image pinned below, because the
+# host need not have Go: the function go() starts that image with no network, a
 # read-only root, no capabilities and the current directory mounted read-only.
 # profilecli is downloaded at a pinned release and checked against its
 # published SHA-256.
@@ -83,6 +84,19 @@ case "$ctx" in
   kind-*) ;;
   *) echo "refusing to run: kubectl context '$ctx' is not a kind cluster" >&2; exit 2 ;;
 esac
+# The pinned profilecli archive and its digest are for Linux on amd64, and go()
+# bind-mounts the work directory, so the Docker engine must run on this machine.
+plat=$(uname -sm)
+[ "$plat" = "Linux x86_64" ] || { echo "refusing to run: this lab is pinned to the linux_amd64 profilecli archive, and this machine is '$plat'" >&2; exit 2; }
+dh=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)}
+case "$dh" in
+  ""|unix://*) ;;
+  *) echo "refusing to run: the Docker engine at '$dh' is not local, and go() mounts a local directory" >&2; exit 2 ;;
+esac
+# Accept shasum -a 256 where sha256sum is missing.
+if ! command -v sha256sum >/dev/null && command -v shasum >/dev/null; then
+  sha256sum() { shasum -a 256 "$@"; }
+fi
 for t in docker curl jq sha256sum tar; do
   command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 2; }
 done
@@ -412,7 +426,7 @@ spec:
       emptyDir: {}
 EOF
 
-# One more policy, applied for a moment in step 7f: the profiling namespace
+# One more policy, applied for a moment in step 8f: the profiling namespace
 # lets the probe namespace reach the pprof port.
 cat > allow-probe.yaml <<'EOF'
 apiVersion: networking.k8s.io/v1
@@ -432,8 +446,8 @@ spec:
         - {protocol: TCP, port: 4040}
 EOF
 
-# ------------------------------------------------------------------ step 7a
-echo '## step 7a: a Go service that serves pprof, with the baseline'
+# ------------------------------------------------------------------ step 8a
+echo '## step 8a: a Go service that serves pprof, with the baseline'
 run <<'CMD'
 kubectl apply -f namespaces.yaml
 kubectl get ns p06-03-profiling p06-03-prof-probe -L pod-security.kubernetes.io/enforce
@@ -457,9 +471,9 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:4040/debug/pprof/
 curl -s localhost:4040/debug/pprof/ | grep -oE "href='[a-z]+\?debug=1'" | sed "s/href='//; s/?debug=1'//" | sort
 CMD
 
-# ------------------------------------------------------------------ step 7b
+# ------------------------------------------------------------------ step 8b
 echo
-echo '## step 7b: a CPU profile and a heap profile, on demand'
+echo '## step 8b: a CPU profile and a heap profile, on demand'
 run <<'CMD'
 pids=""
 for i in 1 2 3 4; do
@@ -473,9 +487,9 @@ ls cpu.pb.gz heap.pb.gz
 gzip -t cpu.pb.gz heap.pb.gz && echo "both files are gzip: a pprof profile is a gzipped protobuf"
 CMD
 
-# ------------------------------------------------------------------ step 7c
+# ------------------------------------------------------------------ step 8c
 echo
-echo '## step 7c: read them with go tool pprof'
+echo '## step 8c: read them with go tool pprof'
 run <<'CMD'
 docker pull -q golang@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 go version
@@ -490,9 +504,9 @@ run <<'CMD'
 go tool pprof -top -nodecount=8 -sample_index=inuse_space heap.pb.gz
 CMD
 
-# ------------------------------------------------------------------ step 7d
+# ------------------------------------------------------------------ step 8d
 echo
-echo '## step 7d: Alloy scrapes the service and Pyroscope stores the profiles'
+echo '## step 8d: Alloy scrapes the service and Pyroscope stores the profiles'
 run <<'CMD'
 kubectl apply -f alloy.yaml
 kubectl -n p06-03-profiling rollout status deployment/alloy --timeout=600s
@@ -515,9 +529,9 @@ curl -s -H 'Content-Type: application/json' -d @merge.json "localhost:4040/queri
   jq -r '"names in the flame graph: \(.flamegraph.names | length)", "total: \(.flamegraph.total) ns of CPU"'
 CMD
 
-# ------------------------------------------------------------------ step 7e
+# ------------------------------------------------------------------ step 8e
 echo
-echo '## step 7e: read a stored profile back'
+echo '## step 8e: read a stored profile back'
 run <<'CMD'
 curl -fsSL -o profilecli.tar.gz "https://github.com/grafana/pyroscope/releases/download/v2.5.1/profilecli_2.5.1_linux_amd64.tar.gz"
 curl -fsSL -o checksums.txt "https://github.com/grafana/pyroscope/releases/download/v2.5.1/checksums.txt"
@@ -537,9 +551,9 @@ run <<'CMD'
 go tool pprof -top -nodecount=8 stored-cpu.pprof
 CMD
 
-# ------------------------------------------------------------------ step 7f
+# ------------------------------------------------------------------ step 8f
 echo
-echo '## step 7f: who may reach the pprof endpoint'
+echo '## step 8f: who may reach the pprof endpoint'
 run <<'CMD'
 kubectl apply -f probe.yaml
 kubectl -n p06-03-prof-probe wait --for=condition=Ready pod/probe --timeout=300s
@@ -558,9 +572,9 @@ sleep 20
 kubectl -n p06-03-prof-probe exec probe -- curl -sS --stderr - -m 8 -o /dev/null -w '%{http_code}\n' http://pyroscope.p06-03-profiling.svc.cluster.local:4040/debug/pprof/
 CMD
 
-# ------------------------------------------------------------------ step 7g
+# ------------------------------------------------------------------ step 8g
 echo
-echo '## step 7g: tear down what the lab created'
+echo '## step 8g: tear down what the lab created'
 run <<'CMD'
 kill "$PF"; PF=""
 kubectl delete ns p06-03-profiling p06-03-prof-probe --wait=true --timeout=300s
