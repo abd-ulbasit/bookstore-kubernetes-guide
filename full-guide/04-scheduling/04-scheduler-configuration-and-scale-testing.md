@@ -5,7 +5,7 @@
 > machine behind them, and learn where that kind of test stops being true.
 
 **Estimated time:** ~40 min read · ~20 min hands-on (the lab script types
-the commands; the recorded job took about 12 minutes)
+the commands; the recorded job took about 13 minutes)
 
 **Prerequisites:**
 
@@ -24,8 +24,8 @@ the commands; the recorded job took about 12 minutes)
 - triage a Pending Pod from its event and the scheduler's metrics
 - run KWOK fake nodes at scale, and say what they cannot prove
 - run the descheduler as a Job with an eviction policy you can defend
-- read Karpenter's KWOK provider, and see exactly where this guide's own
-  run of it stopped
+- run Karpenter's KWOK provider, and watch it make nodes for Pending
+  Pods, stop at a NodePool limit, consolidate, and wait on a budget
 
 <!-- tags: scheduler, kwok, descheduler, karpenter, scale-testing, security -->
 
@@ -44,10 +44,10 @@ v0.8.0 was released on 2026-06-23. A fake node costs memory in the control
 plane only: the API server, etcd, the scheduler and the controllers hold its
 objects, and nothing runs on the node itself.
 
-In the lab run on Kubernetes 1.37, 200 fake nodes were Ready 6 seconds
+In the lab run on Kubernetes 1.37, 200 fake nodes were Ready 7 seconds
 after they were applied, and 3000 Pods of 100m reached Running. While those
 Pods were held, the API server used about 1.0 GB of resident memory and
-etcd about 209 MB. Section 8 has the output.
+etcd about 207 MB. Section 9 has the output.
 
 Fake nodes can also advertise capacity the machine does not have. The lab
 gave four fake nodes `nvidia.com/gpu: 8`, so the scheduler placed Pods that
@@ -64,9 +64,9 @@ The same idea covers autoscalers. Karpenter has a KWOK provider in its
 repository at the v1.15.2 tag, and the Cluster Autoscaler has one on its
 release branches. [10.06][p-1006] says Karpenter runs only on EKS; the KWOK
 provider is how you watch its provisioning loop without a cloud account.
-Section 12 shows how far this guide's own run of it got, which is not all
-the way. For load generation beyond a Deployment scale, see
-[11.09][p-1109].
+Sections 12 and 13 run it: a NodePool turns Pending Pods into fake nodes,
+a limit stops it, and consolidation and a budget take nodes away. For
+load generation beyond a Deployment scale, see [11.09][p-1109].
 
 ## Mental model
 
@@ -81,9 +81,11 @@ same configuration, because the scheduler keeps one pending queue
 ([configuration reference][sched-config]).
 
 **A profile is filter, then score, then bind.** The extension points are
-`queueSort`, `preFilter`, `filter`, `postFilter`, `preScore`, `score`,
-`reserve`, `permit`, `preBind`, `bind` and `postBind`, and `multiPoint` is a
-config-only field that enables a plugin at several of them. Filter plugins
+`preEnqueue`, `queueSort`, `preFilter`, `filter`, `postFilter`, `preScore`,
+`score`, `reserve`, `permit`, `preBind`, `bind` and `postBind`, plus
+PodGroup points that apply only to workload scheduling, and `multiPoint` is
+a config-only field that enables a plugin at several of them. `preEnqueue`
+runs before a Pod enters the active queue and can hold it back. Filter plugins
 drop the nodes that cannot run the Pod. Each score plugin gives every
 remaining node a value, the scheduler multiplies it by the plugin's weight,
 and the node with the highest sum wins. In a profile's `plugins` block,
@@ -174,6 +176,13 @@ its process root on the host, because the socket is the engine's API and the
 engine runs as root. Section 12 uses it on a throwaway local engine only.
 Never mount it on a shared host or on a runner that serves other jobs.
 
+**No NetworkPolicy.** The baseline asks for a default-deny NetworkPolicy
+and explicit allows. This lab applies none. The fake Pods run no process,
+and the two real controllers it adds to the cluster, the KWOK controller
+and the descheduler, reach only the API server. Both clusters are thrown
+away. On a cluster you keep, add a default deny to `p04-04-kwok` and
+`p04-04-desched`, with an egress allow to the API server.
+
 ## Diagram
 
 The diagram follows one Pod from its `schedulerName` to a bind. The fake
@@ -209,32 +218,43 @@ machine you own.
   GitHub Actions runner: Ubuntu 26.04.1, 4 vCPU, about 16 GiB of memory,
   Docker 29.4.2. The transcript header reads like a kind recording with no
   Kubernetes version because the script makes its own clusters. The run is
-  [attempt 1 of run 48950758389][run-url].
+  [attempt 1 of run 48957428305][run-url].
 - **Versions.** Kubernetes 1.37.0 (`kindest/node:v1.37.0`, pinned by
   digest), kind v0.33.0, kubectl v1.37.2, KWOK v0.8.0, descheduler v0.37.0,
   Karpenter v1.15.2, ko v0.19.1, Helm v3.22.1.
-- **Run it.** In the recording Part A's node container peaked at 2913 MiB
-  (section 11) and Part B's build container peaked at 3162 MiB. The runner
-  had 16 GiB, so the recording does not show whether a smaller host fits
-  both. `LAB_PART=A` or `LAB_PART=B` runs one part.
+- **Run it.** The script needs a local Docker engine and
+  `/var/run/docker.sock`, and it refuses a remote engine, for both parts,
+  even with `LAB_PART=A`. In the recording Part A's node container peaked
+  at 2858 MiB (section 11) and Part B's build container peaked at 3146 MiB.
+  The runner had 16 GiB, so the recording does not show whether a smaller
+  host fits both. `LAB_PART=A` or `LAB_PART=B` runs one part.
 
   ```bash
-  full-guide/examples/security-lab/labs/04-04.sh
+  bash full-guide/examples/security-lab/labs/04-04.sh
   ```
 
-- **What did not work.** The lab took seven harness runs before this
-  recording. The first run, on another host, failed at `kind create` while
-  that host was busy, so the script now keeps `create.log`. Part A passed
-  every check in the final run. Part B stopped at a failed start of the
-  Karpenter controller, so the transcript ends with
-  `result: 1 check(s) FAILED`. Section 12 shows the failure and its cause.
-  Section 13 is reading, not evidence.
+- **What did not work.** This is the ninth harness run. Run 4 left no log,
+  and the others failed in turn. The first run patched KWOK's ConfigMap with
+  a kustomize patch that matched nothing (`no resource matches strategic
+  merge patch`). Later runs failed a packing check and a descheduler check
+  in Part A. A Part B check counted a Karpenter Pod in
+  `CrashLoopBackOff` as Available and passed, so the NodePool steps stayed
+  untested for several runs. The seventh run captured the real fault, a
+  controller that panicked at start because the lab's `HELM_OPTS` dropped
+  two feature gates (section 12 has the cause). The eighth run ran every
+  Karpenter step and failed one new check of mine, which asked about
+  `pods/eviction` in a form `kubectl auth can-i` reads as a Pod name. This
+  recording is the ninth, and every check in it passed.
 - **etcd.** A kubeadm patch starts etcd with `unsafe-no-fsync`, so etcd does
   not fsync its writes and a host crash can lose recent writes. That suits a
   throwaway lab cluster and no cluster you keep.
 - **Downloads.** kind and kubectl are checked against pinned SHA-256 values
-  and the published checksum files. The two KWOK files are checked against
-  the pinned values only. Third-party images are pinned by digest.
+  and the published checksum files. The two KWOK files of Part A are checked
+  against the pinned values only. The images the script applies are pinned
+  by digest. Part B is the exception: its KWOK comes from upstream's own
+  `make install-kwok`, which fetches manifests by tag with no checksum and
+  runs the image by tag, as root, in `kube-system`. That is accepted only
+  for a throwaway cluster; section 12 says what to use instead.
 - **Namespaces.** Every namespace the lab creates is named `p04-04-*` and
   carries the `restricted` Pod Security labels, from this manifest:
 
@@ -471,10 +491,10 @@ kubectl -n p04-04-kwok get deploy,pod -o wide | cut -c1-110
 <!-- gate: output -->
 ```text
 NAME                              READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS        IMAGES             
-deployment.apps/kwok-controller   1/1     1            1           20s   kwok-controller   registry.k8s.io/kwo
+deployment.apps/kwok-controller   1/1     1            1           11s   kwok-controller   registry.k8s.io/kwo
 
 NAME                                   READY   STATUS    RESTARTS   AGE   IP           NODE                   
-pod/kwok-controller-5b97cbbb87-t9q65   1/1     Running   0          20s   10.244.0.5   p04-04-sched-control-pl
+pod/kwok-controller-5b97cbbb87-spsrv   1/1     Running   0          11s   10.244.0.5   p04-04-sched-control-pl
 ```
 
 ```bash
@@ -498,11 +518,11 @@ kubectl get stages.kwok.x-k8s.io
 <!-- gate: output -->
 ```text
 NAME                        AGE
-node-heartbeat-with-lease   18s
-node-initialize             18s
-pod-complete                18s
-pod-delete                  18s
-pod-ready                   18s
+node-heartbeat-with-lease   9s
+node-initialize             9s
+pod-complete                9s
+pod-delete                  9s
+pod-ready                   9s
 ```
 
 `node-initialize` gives a fake node its status and `node-heartbeat-with-lease`
@@ -656,8 +676,8 @@ per node is:
 
 <!-- gate: output -->
 ```text
-7 kwok-a-1
-5 kwok-a-2
+7 kwok-a-5
+5 kwok-a-6
 ```
 
 The command lists only nodes that hold Pods, so the other four fake nodes are
@@ -698,13 +718,13 @@ by_node p04-04-pack
 
 <!-- gate: output -->
 ```text
-7 kwok-a-1
-6 kwok-a-2
-1 kwok-a-3
+1 kwok-a-1
+7 kwok-a-5
+6 kwok-a-6
 ```
 
 The count of 14 is the 12 Pods of 3c and the two probes. One probe landed on
-`kwok-a-3` and one on `kwok-a-2`, as the custom columns show:
+`kwok-a-1`, an empty node, and one on `kwok-a-6`, as the custom columns show:
 
 ```bash
 kubectl -n p04-04-pack get pods probe-default probe-binpack -o custom-columns=POD:.metadata.name,SCHEDULER:.spec.schedulerName,NODE:.spec.nodeName
@@ -713,57 +733,79 @@ kubectl -n p04-04-pack get pods probe-default probe-binpack -o custom-columns=PO
 <!-- gate: output -->
 ```text
 POD             SCHEDULER           NODE
-probe-default   default-scheduler   kwok-a-3
-probe-binpack   binpack-scheduler   kwok-a-2
+probe-default   default-scheduler   kwok-a-1
+probe-binpack   binpack-scheduler   kwok-a-6
 ```
 
 Now read the log. Each `Plugin scored node` line is one score plugin's value
 for one node, and each `Calculated node's final score` line is the weighted
-sum over all score plugins. The script filters the log to the probe and
-rewrites each line to its fields; the default profile first:
+sum over all score plugins. The raw log has these lines for every plugin
+and every node, in klog's format, so the pipeline below does four things:
+the first `grep` keeps the probe's lines, the second keeps the final scores
+and NodeResourcesFit's scores, `sed` rewrites each line to its fields, and
+`sort | uniq` drops repeats. The scheduler Pod is named
+`kube-scheduler-<cluster>-control-plane`; here the cluster is
+`p04-04-sched`. The default profile first:
 
 ```bash
-kubectl -n kube-system logs kube-scheduler-p04-04-sched-control-plane | grep 'probe-default'   # final scores, then NodeResourcesFit
+kubectl -n kube-system logs kube-scheduler-p04-04-sched-control-plane \
+  --since=300s | grep "p04-04-pack/probe-default" \
+  | grep -E 'final score|plugin="NodeResourcesFit"' \
+  | sed -E 's/^.*"(Calculated node.s final score|Plugin scored node) for pod" pod="[^"]*" (plugin="[^"]*" )?node="([^"]*)" score=([0-9]+).*/\1 \2\3 score=\4/' \
+  | sort | uniq
 ```
 
 <!-- gate: output -->
 ```text
-Calculated node's final score kwok-a-2 score=429
+Calculated node's final score kwok-a-1 score=461
+Calculated node's final score kwok-a-2 score=461
 Calculated node's final score kwok-a-3 score=461
 Calculated node's final score kwok-a-4 score=461
-Calculated node's final score kwok-a-5 score=461
-Calculated node's final score kwok-a-6 score=461
-Plugin scored node plugin="NodeResourcesFit" kwok-a-2 score=57
+Calculated node's final score kwok-a-6 score=429
+Plugin scored node plugin="NodeResourcesFit" kwok-a-1 score=89
+Plugin scored node plugin="NodeResourcesFit" kwok-a-2 score=89
 Plugin scored node plugin="NodeResourcesFit" kwok-a-3 score=89
 Plugin scored node plugin="NodeResourcesFit" kwok-a-4 score=89
-Plugin scored node plugin="NodeResourcesFit" kwok-a-5 score=89
-Plugin scored node plugin="NodeResourcesFit" kwok-a-6 score=89
+Plugin scored node plugin="NodeResourcesFit" kwok-a-6 score=57
 ```
 
-`kwok-a-1` is missing because it is full: it holds seven Pods and has no
-room for another 500m. The busy node, `kwok-a-2`, scores 57 for
+`kwok-a-5` is missing because it is full: it holds seven Pods and has no
+room for another 500m. The busy node, `kwok-a-6`, scores 57 for
 NodeResourcesFit under `LeastAllocated` and each empty node scores 89. The
 final scores are 429 against 461. Four empty nodes tie at 461, and the
-scheduler picked `kwok-a-3`. The placement follows from the log.
+scheduler picked `kwok-a-1`. The placement follows from the log. The gap
+between the final scores, 461 minus 429, is 32, the same as the gap between
+the two NodeResourcesFit scores, 89 minus 57. For this bare probe Pod every
+other score plugin tied, so the log does not show BalancedAllocation or the
+spread plugin pulling it anywhere. The Deployment of section 3 behaved
+differently because its Pods belong to a ReplicaSet, which gives them the
+default spread constraints of PodTopologySpread; those constraints, more
+than BalancedAllocation, explain its spread. The chapter has not measured
+how much each plugin contributes.
 
-The same probe through the packing profile:
+The same probe through the packing profile, the same pipeline with
+`probe-binpack` in the first `grep`:
 
 ```bash
-kubectl -n kube-system logs kube-scheduler-p04-04-sched-control-plane | grep 'probe-binpack'   # final scores, then NodeResourcesFit
+kubectl -n kube-system logs kube-scheduler-p04-04-sched-control-plane \
+  --since=300s | grep "p04-04-pack/probe-binpack" \
+  | grep -E 'final score|plugin="NodeResourcesFit"' \
+  | sed -E 's/^.*"(Calculated node.s final score|Plugin scored node) for pod" pod="[^"]*" (plugin="[^"]*" )?node="([^"]*)" score=([0-9]+).*/\1 \2\3 score=\4/' \
+  | sort | uniq
 ```
 
 <!-- gate: output -->
 ```text
-Calculated node's final score kwok-a-2 score=342
-Calculated node's final score kwok-a-3 score=316
+Calculated node's final score kwok-a-1 score=316
+Calculated node's final score kwok-a-2 score=310
+Calculated node's final score kwok-a-3 score=310
 Calculated node's final score kwok-a-4 score=310
-Calculated node's final score kwok-a-5 score=310
-Calculated node's final score kwok-a-6 score=310
-Plugin scored node plugin="NodeResourcesFit" kwok-a-2 score=42
-Plugin scored node plugin="NodeResourcesFit" kwok-a-3 score=16
+Calculated node's final score kwok-a-6 score=342
+Plugin scored node plugin="NodeResourcesFit" kwok-a-1 score=16
+Plugin scored node plugin="NodeResourcesFit" kwok-a-2 score=10
+Plugin scored node plugin="NodeResourcesFit" kwok-a-3 score=10
 Plugin scored node plugin="NodeResourcesFit" kwok-a-4 score=10
-Plugin scored node plugin="NodeResourcesFit" kwok-a-5 score=10
-Plugin scored node plugin="NodeResourcesFit" kwok-a-6 score=10
+Plugin scored node plugin="NodeResourcesFit" kwok-a-6 score=42
 ```
 
 Under `MostAllocated`, NodeResourcesFit reverses the order: the busy node
@@ -845,8 +887,33 @@ subjects: [{kind: ServiceAccount, name: p04-04-metrics, namespace: p04-04-ops}]
 
 The helper runs `curl -k` from inside the node container, so the request
 skips certificate verification, which is acceptable on a throwaway cluster
-and not otherwise. The script does not try the same token on another URL,
-so this chapter shows the grant working and does not show a refusal.
+and not otherwise. A control that limits a token should be shown limiting
+it, so the script asks the API server what the ServiceAccount may do, with
+`kubectl auth can-i` and `--as`. The grant allows `/metrics`:
+
+```bash
+kubectl auth can-i get /metrics --as=system:serviceaccount:p04-04-ops:p04-04-metrics
+```
+
+<!-- gate: output -->
+```text
+yes
+```
+
+and refuses `/configz`, another path the same secure port serves:
+
+```bash
+kubectl auth can-i get /configz --as=system:serviceaccount:p04-04-ops:p04-04-metrics
+```
+
+<!-- gate: output -->
+```text
+no
+```
+
+This asks the authorizer. It does not send the token to `/configz`, but the
+answer is the one the API server would give for that request. Now the
+metrics, read with that token:
 
 ```bash
 smetrics | grep -E '^scheduler_(pending_pods|unschedulable_pods)\{'
@@ -872,7 +939,7 @@ for more than any node has. `scheduler_pending_pods` is stable at v1.37.0.
 `scheduler_unschedulable_pods` is beta, so check its stability label before a
 dashboard depends on it ([`metrics.go`][metrics-src]).
 
-#### QueueingHint: a new node wakes the Pod
+#### What wakes a Pending Pod
 
 The scheduler does not poll for new capacity. It reacts to cluster events.
 When one arrives, each plugin's queueing hint decides whether the Pod might
@@ -899,13 +966,36 @@ POD       NODE         PHASE
 too-big   kwok-big-1   Running
 ```
 
-The Pod landed on the new node two seconds after it was applied. The run
-shows the effect and not the callback: the lab also asked for the hint's own
-metric, `scheduler_queueing_hint_execution_duration_seconds_count`, and the
-grep printed nothing, so this chapter reports no value for it. The metric is
-alpha at v1.37.0, so its name and labels may still change. The run does not
-time a Pod without the hint, so it makes no claim about how long that would
-take.
+The Pod landed on the new node two seconds after it was applied. This run
+shows a requeue and does not isolate QueueingHint. Before hints existed the
+scheduler also moved unschedulable Pods back to the queue when a Node was
+added. The feature-gate page says hints "reduce the useless requeuing", so
+a hint's job is to skip the events that cannot help a Pod, and this run
+sent an event that can. A fast wake-up shows that the scheduler
+reacts to a new node. It does not show a hint skipping anything, and the run
+does not time a Pod without hints.
+
+The scheduler's own counter shows that the callback ran. The lab asks for
+the hint metric of NodeResourcesFit:
+
+```bash
+smetrics | grep -E '^scheduler_queueing_hint_execution_duration_seconds_count\{.*NodeResourcesFit' | head -3
+```
+
+<!-- gate: output -->
+```text
+scheduler_queueing_hint_execution_duration_seconds_count{event="NodeAdd",hint="Queue",plugin="NodeResourcesFit"} 1
+```
+
+The plugin's hint for a `NodeAdd` event ran once and answered `Queue`. The
+metric is alpha at v1.37.0, so its name and labels may still change. The
+events in section 6 hold a detail that this section does not explain
+fully: `too-big` has a second `FailedScheduling` event, at 8 nodes, which
+says `1 node(s) had untolerated taint(s)`. The new node was probably not
+Ready yet and carried a not-ready taint, so the add event woke the Pod, the
+retry failed, and a later update of the same node woke it again. The run
+does not print the node's taints, so that reading is an inference from the
+event text.
 
 ### 6. Preemption and its metrics
 
@@ -921,7 +1011,7 @@ kubectl -n p04-04-pack get pods low high
 <!-- gate: output -->
 ```text
 NAME   READY   STATUS    RESTARTS   AGE
-high   1/1     Running   0          1s
+high   1/1     Running   0          0s
 Error from server (NotFound): pods "low" not found
 ```
 
@@ -937,7 +1027,7 @@ kubectl -n p04-04-pack get events --sort-by=.lastTimestamp -o custom-columns=REA
 ```text
 Scheduled           high                           Successfully assigned p04-04-pack/high to kwok-pre-1
 Scheduled           low                            Successfully assigned p04-04-pack/low to kwok-pre-1
-Preempted           low                            Preempted by pod 80f828e9-15c3-4267-b20c-69d9d26096c8 on node kwok-pre-1
+Preempted           low                            Preempted by pod 3a4ebf3d-45ab-484a-8465-87d44da426f7 on node kwok-pre-1
 FailedScheduling    too-big                        0/7 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 6 Insufficient cpu. preemption: 0/7 nodes are available: 7 Preemption i
 FailedScheduling    too-big                        0/8 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 1 node(s) had untolerated taint(s), 6 Insufficient cpu. preemption: 0/8
 FailedScheduling    high                           0/9 nodes are available: 1 Insufficient cpu, 8 node(s) didn't match Pod's node affinity/selector. preemption: found a potential placement for pod on 
@@ -1077,7 +1167,7 @@ nodes of 32 CPU and 128 GiB, with the label `group=scale`, in one go:
 
 <!-- gate: output -->
 ```text
-200 fake nodes were applied and Ready after 6 seconds
+200 fake nodes were applied and Ready after 7 seconds
 ```
 
 Then a Deployment `load` in `p04-04-scale`, written like the one in
@@ -1102,13 +1192,13 @@ scheduler_pending_pods{queue="gated"} 0
 scheduler_pending_pods{queue="incomplete"} 0
 scheduler_pending_pods{queue="pending"} 0
 scheduler_pending_pods{queue="unschedulable"} 0
-scheduler_schedule_attempts_total{profile="default-scheduler",result="scheduled"} 413
+scheduler_schedule_attempts_total{profile="default-scheduler",result="scheduled"} 425
 scheduler_schedule_attempts_total{profile="default-scheduler",result="unschedulable"} 4
-scheduler_scheduling_attempt_duration_seconds_sum{profile="default-scheduler",result="scheduled"} 37.146843997
-scheduler_scheduling_attempt_duration_seconds_count{profile="default-scheduler",result="scheduled"} 413
+scheduler_scheduling_attempt_duration_seconds_sum{profile="default-scheduler",result="scheduled"} 21.698071507
+scheduler_scheduling_attempt_duration_seconds_count{profile="default-scheduler",result="scheduled"} 425
 ```
 
-The 413 scheduled attempts come from the earlier sections, and so do the 4
+The 425 scheduled attempts come from the earlier sections, and so do the 4
 unschedulable ones, which the run does not break down. They stay at 4, so
 the scale adds none. Now scale the
 Deployment to 3000 and time it. `scale_to` runs `kubectl scale`, waits for
@@ -1137,11 +1227,11 @@ scheduler_pending_pods{queue="pending"} 0
 scheduler_pending_pods{queue="unschedulable"} 0
 scheduler_schedule_attempts_total{profile="default-scheduler",result="scheduled"} 3425
 scheduler_schedule_attempts_total{profile="default-scheduler",result="unschedulable"} 4
-scheduler_scheduling_attempt_duration_seconds_sum{profile="default-scheduler",result="scheduled"} 50279.05477932203
+scheduler_scheduling_attempt_duration_seconds_sum{profile="default-scheduler",result="scheduled"} 49491.50309284688
 scheduler_scheduling_attempt_duration_seconds_count{profile="default-scheduler",result="scheduled"} 3425
 ```
 
-The scheduled count went from 413 to 3425 and every queue is empty. The mean
+The scheduled count went from 425 to 3425 and every queue is empty. The mean
 attempt time is the duration sum divided by the count:
 
 ```bash
@@ -1150,13 +1240,13 @@ mean_attempt
 
 <!-- gate: output -->
 ```text
-mean scheduling attempt: 14.68 s over 3425 Pods
+mean scheduling attempt: 14.45 s over 3425 Pods
 ```
 
 That mean is high, and section 9 says why. Two cautions about it. It is
 cumulative over every scheduled attempt since the scheduler started, so it
-includes the 413 early attempts, which averaged 0.09 s (37.15 s over 413).
-Taking those out, the 3012 attempts of the scale run averaged 16.7 s.
+includes the 425 early attempts, which averaged 0.05 s (21.70 s over 425).
+Taking those out, the 3000 attempts of the scale run averaged 16.5 s.
 Second, `scheduler_scheduling_attempt_duration_seconds` is defined as the
 scheduling attempt latency including the binding ([`metrics.go`][metrics-src]).
 The mean therefore measures how long attempts took to finish, not how long
@@ -1186,7 +1276,7 @@ v1.37.0 the defaults are `clientConnection.qps` 50 and `burst` 100
 name, goes through that limiter. Three thousand binds at 50 per second is
 60 seconds, and the run took 61. An attempt that waits for the limiter
 reports a long duration even though its scoring was quick, which is why the
-mean reads 14.68 s.
+mean reads 14.45 s.
 
 The test is to raise the limit and run again. The lab scales the Deployment
 to 0, rewrites the scheduler's file with two more lines, and restarts the
@@ -1213,13 +1303,13 @@ clientConnection:
 ```
 
 The scale-down to 0 prints one line first, and it reads
-`0 Pods Running after 30 seconds`. The helper's wait is "no ready replicas",
-so this is the scale-down of 3000 Pods taking 30 seconds, not a result about
+`0 Pods Running after 29 seconds`. The helper's wait is "no ready replicas",
+so this is the scale-down of 3000 Pods taking 29 seconds, not a result about
 scheduling:
 
 <!-- gate: output -->
 ```text
-0 Pods Running after 30 seconds
+0 Pods Running after 29 seconds
 ```
 
 Then the scale again, and the mean:
@@ -1230,7 +1320,7 @@ scale_to "$PODS"
 
 <!-- gate: output -->
 ```text
-3000 Pods Running after 30 seconds
+3000 Pods Running after 29 seconds
 ```
 
 ```bash
@@ -1239,20 +1329,20 @@ mean_attempt
 
 <!-- gate: output -->
 ```text
-mean scheduling attempt: 0.02 s over 3000 Pods
+mean scheduling attempt: 0.01 s over 3000 Pods
 ```
 
-The same 3000 Pods ran in 30 seconds instead of 61, and the mean attempt
-fell from 14.68 s to 0.02 s. This is one run, so it is a measured result and
+The same 3000 Pods ran in 29 seconds instead of 61, and the mean attempt
+fell from 14.45 s to 0.01 s. This is one run, so it is a measured result and
 not a rule. It supports the hypothesis that the default client limit held
 back the binds. Because the lab raised `qps` and `burst` together, the run
 cannot say which of the two mattered.
 
 It also leaves a question. At 300 binds per second the scheduler's limit
-alone would allow 10 seconds, and the run took 30. Something else was the
+alone would allow 10 seconds, and the run took 29. Something else was the
 next bottleneck. The lab's kubeadm patch sets the controller manager to
 `kube-api-qps: 100` and `kube-api-burst: 200`, and 3000 Pod creations at 100
-per second is also 30 seconds. That fits, and the run did not test it.
+per second is 30 seconds. That is close, and the run did not test it.
 
 While the second 3000 Pods were still held, the script measured the control
 plane. It reads each process's resident set size from `/proc` inside the node
@@ -1264,15 +1354,15 @@ docker exec "$CP" sh -c 'for d in /proc/[0-9]*; do c=$(cat $d/comm 2>/dev/null);
 
 <!-- gate: output -->
 ```text
-kube-scheduler 123876 kB
-kube-apiserver 1010544 kB
-kube-controller 186164 kB
-etcd 208992 kB
-kubelet 94676 kB
+kube-scheduler 126036 kB
+kube-apiserver 1046224 kB
+kube-controller 190052 kB
+etcd 207044 kB
+kubelet 94516 kB
 ```
 
-`VmRSS` is in kB. Rounded, the API server holds about 1.0 GB, etcd about 209
-MB, the scheduler about 124 MB and the controller manager about 186 MB.
+`VmRSS` is in kB. Rounded, the API server holds about 1.0 GB, etcd about 207
+MB, the scheduler about 126 MB and the controller manager about 190 MB.
 
 ```bash
 footprint "$CP"
@@ -1280,11 +1370,11 @@ footprint "$CP"
 
 <!-- gate: output -->
 ```text
-p04-04-sched-control-plane: 1.489GiB / 15.61GiB
-PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+p04-04-sched-control-plane: 1.522GiB / 15.61GiB
+PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=2
 ```
 
-The container used 1.49 GiB of the runner's 15.61 GiB. The memory pressure
+The container used 1.52 GiB of the runner's 15.61 GiB. The memory pressure
 stall information (PSI) averages for `some` are all zero, which means no
 process stalled waiting for memory in the windows they measure. This is a
 control-plane cost. The fake nodes ran no workload, and a real node's
@@ -1421,7 +1511,29 @@ adds three points of its own:
 
 The role grants reading nodes, namespaces, Pods and PVCs, creating evictions
 and events, and the leader Lease. It grants no `delete` on Pods: evictions go
-through `pods/eviction`, so a PodDisruptionBudget is honoured.
+through `pods/eviction`, so a PodDisruptionBudget is honoured. The script
+checks both sides of that, as the metrics grant was checked. The role may
+create an eviction, which is the subresource `eviction` of Pods:
+
+```bash
+kubectl auth can-i create pods --subresource=eviction -n p04-04-dup --as=system:serviceaccount:p04-04-desched:descheduler
+```
+
+<!-- gate: output -->
+```text
+yes
+```
+
+and it may not delete a Pod:
+
+```bash
+kubectl auth can-i delete pods -n p04-04-dup --as=system:serviceaccount:p04-04-desched:descheduler
+```
+
+<!-- gate: output -->
+```text
+no
+```
 
 The first run evicted nothing. The helper `dlog` shows the last lines of the
 Job's log, and `by_node` the Pods:
@@ -1482,19 +1594,22 @@ dlog evict-emptydir 8
 profile.go:417] "Total number of evictions/requests" extension point="Balance" evictedPods=6 evictionRequests=0
 descheduler.go:252] "Number of evictions/requests" totalEvicted=6 evictionRequests=0
 # ...
-reflector.go:434] "Stopping reflector" type="*v1.Pod" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
-reflector.go:434] "Stopping reflector" type="*v1.PersistentVolumeClaim" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
-reflector.go:434] "Stopping reflector" type="*v1.Node" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
 tlsconfig.go:258] "Shutting down DynamicServingCertificateController"
-secure_serving.go:262] Stopped listening on [::]:10258
+reflector.go:434] "Stopping reflector" type="*v1.Pod" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+reflector.go:434] "Stopping reflector" type="*v1.Node" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
+reflector.go:434] "Stopping reflector" type="*v1.PersistentVolumeClaim" resyncPeriod="0s" reflector="k8s.io/client-go/informers/factory.go:178"
 ```
 
-The log reports six evictions, `evictedPods=6`. The README describes
-RemoveDuplicates as keeping one Pod of an owner per node. The plugin also
-computes an average per node (`removeduplicates.go` in v0.37.0 takes the
-ceiling of the Pod count over the node count), and the run ended with two on
-each of four nodes. This chapter does not explain why the count is six and
-not seven.
+The log reports six evictions, `evictedPods=6`. The README's one-line
+description, one Pod of an owner per node, is not what the plugin does: it
+spreads Pods up to the ceiling of the average. The source explains the six
+([`removeduplicates.go`][removedup] at v0.37.0, the loop around lines 207 to
+216). Eight Pods over four target nodes gives `upperAvg = ceil(8/4) = 2`.
+The plugin builds, for each node, a list of the duplicates, and the first
+Pod it meets on a node is the original and is left out of that list, so the
+crowded node's list holds seven. It evicts from `pods[upperAvg-1:]`, which
+is index 1 onward, so six Pods go and two stay on that node. Each of the
+other three nodes then receives two replacements from the scheduler.
 
 ```bash
 by_node p04-04-dup
@@ -1536,8 +1651,8 @@ footprint "$CP"
 
 <!-- gate: output -->
 ```text
-p04-04-sched-control-plane: 1.667GiB / 15.61GiB
-PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+p04-04-sched-control-plane: 1.616GiB / 15.61GiB
+PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=2
 ```
 
 ```bash
@@ -1546,35 +1661,38 @@ echo "peak of the node container since it started: $(( $(docker exec "$CP" cat /
 
 <!-- gate: output -->
 ```text
-peak of the node container since it started: 2913 MiB
+peak of the node container since it started: 2858 MiB
 ```
 
-The container was at 1.67 GiB at the end, up from the 1.49 GiB of section 9,
-and it peaked at 2913 MiB. PSI memory stayed at zero. Part A ended with
-every check passing.
+The container was at 1.62 GiB at the end, up from the 1.52 GiB of section 9,
+and it peaked at 2858 MiB. The PSI memory averages stayed at zero. Part A
+ended with every check passing.
 
 ## Hands-on: Karpenter's KWOK provider
 
 Part A used the scheduler's own profiles. Part B uses Karpenter, the node
 autoscaler, with its KWOK provider, which creates and removes fake nodes the
-way Karpenter handles real ones. **This part stopped early.** The Karpenter
-controller never became Ready, so sections 12 and 13 split into what ran and
-what did not. Section 12 is evidence. Section 13 is reading, and says so.
+way Karpenter handles real ones. Every step of Part B ran in the final
+recording, and the script ended with `result: every check passed`. Section
+12 builds and installs it, and section 13 shows NodeClaims, a NodePool
+limit, consolidation and a disruption budget.
 
-### 12. Build, install and the failure
+### 12. Build and install
 
-The provider's CRDs and controller are the fake-node variant, and a real
-Karpenter in the same cluster would be a second owner of the same kinds
-([README][karp-kwok]). So Part B uses a second cluster, `p04-04-karp`,
-created fresh, and checks that no Karpenter exists in it before anything is
-installed:
+The provider's CRDs and controller are the fake-node variant. The README
+says to make sure no Karpenter is installed in the cluster
+([README][karp-kwok]). The reason below is this chapter's inference: a real
+Karpenter in the same cluster would own the same kinds as the build, and
+the two would act on each other's nodes. So Part B uses a second cluster,
+`p04-04-karp`, created fresh, and checks that no Karpenter exists in it
+before anything is installed:
 
 <!-- gate: output -->
 ```text
 Creating cluster "p04-04-karp" ...
 Set kubectl context to "kind-p04-04-karp"
 kubectl context: kind-p04-04-karp
-the cluster was ready after 28 seconds
+the cluster was ready after 29 seconds
 ```
 
 ```bash
@@ -1661,9 +1779,16 @@ ko v0.19.1: sha256 635ac6ea3fd376c9... matches the pin and the published file
 helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
 ```
 
+The script stops here if the clone or the golang image fails its check,
+before anything is built, and it deletes a download that fails its
+checksum.
+
 **The build container, and the Docker socket.** Karpenter's Makefile builds
 with `ko`, which loads the image into the kind node. The script runs `make`
-inside the pinned golang container. Read the second line of the `docker run`
+inside the pinned golang container. This block is an excerpt of the script's
+`mk` function, not a command to paste: the `make ...` stands for the command
+the script passes, and the script also sets git's `safe.directory` so git
+accepts the mounted clone. Read the second line of the `docker run`
 carefully:
 
 ```bash
@@ -1693,6 +1818,13 @@ as root there, with the release manifest's own settings, and `kube-system`
 is exempt from Pod Security on the lab cluster, so it is admitted. That
 exemption belongs to the cluster's configuration; it is not a label this
 guide sets, and it is the opposite of the restricted block of section 2.
+It is also not pinned the way section 2's KWOK is. The script fetches
+KWOK's `deployment.yaml`, `service.yaml` and `kwok.yaml` with `curl` from
+`raw.githubusercontent.com` at the tag, with no checksum, builds them with
+remote kustomize bases at `?ref=v0.8.0`, and sets the image by tag
+(`newTag: v0.8.0`), not by digest. This guide accepts that only because the
+cluster is thrown away. If you want it pinned, use the recipe of section 2
+instead.
 
 ```bash
 make install-kwok
@@ -1703,7 +1835,7 @@ make install-kwok
 exit=0
 stage.kwok.x-k8s.io/pod-delete configured
 stage.kwok.x-k8s.io/pod-unhealthy created
-container memory peak: 57 MiB
+container memory peak: 58 MiB
 ```
 
 **The build and the install.** `make apply` depends on `verify` (`go mod
@@ -1726,25 +1858,23 @@ make -o verify KARPENTER_NAMESPACE=p04-04-karpenter IMG_DIGEST= apply
 <!-- gate: output -->
 ```text
 exit=0
-2026/12/12 08:19:26 Loading kind.local/kwok:693c6c76fd470473551466205139a67590ad20351cda69ccd2fcae87329712e5
-2026/12/12 08:19:29 Loaded kind.local/kwok:693c6c76fd470473551466205139a67590ad20351cda69ccd2fcae87329712e5
+2026/12/12 09:33:12 Loading kind.local/kwok:693c6c76fd470473551466205139a67590ad20351cda69ccd2fcae87329712e5
+2026/12/12 09:33:16 Loaded kind.local/kwok:693c6c76fd470473551466205139a67590ad20351cda69ccd2fcae87329712e5
     --set controller.image.repository=kind.local/kwok \
 Release "karpenter" does not exist. Installing it now.
 STATUS: deployed
-make apply took 128 seconds
-container memory peak: 3162 MiB
+make apply took 131 seconds
+container memory peak: 3146 MiB
 ```
 
-`apply` took 128 seconds, and the build container's cgroup memory peak was
-3162 MiB. The chart goes to `p04-04-karpenter`, a namespace labelled
-`restricted`. The next two lines come from the script's rollout waits. The
-first is the Karpenter Deployment giving up after 180 seconds. The second
-is the KWOK controller `kwok-controller-a` in `kube-system`, which rolled
-out:
+`apply` took 131 seconds, and the build container's cgroup memory peak was
+3146 MiB. The chart goes to `p04-04-karpenter`, a namespace labelled
+`restricted`. The script's rollout waits report the Karpenter Deployment
+and the KWOK controller `kwok-controller-a` in `kube-system`:
 
 <!-- gate: output -->
 ```text
-error: timed out waiting for the condition
+deployment "karpenter" successfully rolled out
 deployment "kwok-controller-a" successfully rolled out
 ```
 
@@ -1754,15 +1884,15 @@ kubectl -n p04-04-karpenter get deploy,pod -o wide | cut -c1-120
 
 <!-- gate: output -->
 ```text
-NAME                        READY   UP-TO-DATE   AVAILABLE   AGE    CONTAINERS   IMAGES                                 
-deployment.apps/karpenter   0/1     1            0           3m3s   controller   kind.local/kwok:693c6c76fd4704735514662
+NAME                        READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                  
+deployment.apps/karpenter   1/1     1            1           12s   controller   kind.local/kwok:693c6c76fd47047355146620
 
-NAME                            READY   STATUS             RESTARTS     AGE    IP           NODE                        
-pod/karpenter-fbf59b55c-6fv9m   0/1     CrashLoopBackOff   5 (5s ago)   3m3s   10.244.0.6   p04-04-karp-control-plane   
+NAME                             READY   STATUS    RESTARTS   AGE   IP           NODE                        NOMINATED N
+pod/karpenter-6c5f98d775-v8qm6   1/1     Running   0          12s   10.244.0.6   p04-04-karp-control-plane   <none>     
 ```
 
-The Karpenter Pod was admitted under `restricted` and is in
-`CrashLoopBackOff`. The KWOK controller and the four CRDs are there:
+The Karpenter Pod was admitted under `restricted` and is Running. The KWOK
+controller and the four CRDs are there too:
 
 ```bash
 kubectl -n kube-system get deploy | grep -E 'kwok|NAME'
@@ -1771,7 +1901,7 @@ kubectl -n kube-system get deploy | grep -E 'kwok|NAME'
 <!-- gate: output -->
 ```text
 NAME                READY   UP-TO-DATE   AVAILABLE   AGE
-kwok-controller-a   1/1     1            1           5m12s
+kwok-controller-a   1/1     1            1           2m23s
 ```
 
 ```bash
@@ -1787,53 +1917,34 @@ nodeoverlays.karpenter.sh              Cluster      v1alpha1(storage)   2026-12-
 nodepools.karpenter.sh                 Cluster      v1(storage)         2026-12-
 ```
 
-**The failure.** The script's readiness check failed, and it printed the
-last log lines of the previous container. This block is a result and not a
-deliberate step:
+The script's readiness checks passed:
 
 <!-- gate: output -->
 ```text
-check: the Karpenter controller is Ready: FAILED
+check: the Karpenter controller is Ready: ok
 check: the KWOK controller of the recipe is Ready: ok
-Karpenter did not become Ready: its last log lines and the Pod's state
-panic: parsing feature gates, invalid value of StaticCapacity: , err: strconv.ParseBool: parsing "": invalid syntax
 ```
 
-The panic is followed by a Go stack that ends in the KWOK provider's
-`main.go`, and the Pod's last state is exit code 2. The script then stopped:
+**The chart values.** The script sets `HELM_OPTS` to lab-sized values: 250m
+of CPU and 512Mi of memory requested, and a 1Gi memory limit. Setting
+`HELM_OPTS` replaces the Makefile's default, which asks for more and also
+sets three feature gates to `true`: `nodeRepair`, `capacityBuffer` and
+`staticCapacity` ([Makefile][karp-makefile]). The chart's `values.yaml`
+gives a default to only `spotToSpotConsolidation`, `nodeRepair` and
+`podDeletionCostManagement`, and its Deployment template renders
+`StaticCapacity={{ .Values.settings.featureGates.staticCapacity }}`
+([`values.yaml`][karp-values], [Deployment template][karp-deploy]). With no
+value the template renders an empty string, and the controller panics at
+start with `invalid value of StaticCapacity` because it cannot parse
+the empty string as a boolean. An earlier version of this lab left both
+gates out and its controller crashed at start. The script now adds
+`settings.featureGates.staticCapacity=false` and
+`settings.featureGates.capacityBuffer=false`. If you pass your own
+`HELM_OPTS`, keep the gates that the chart does not default.
 
-<!-- gate: output -->
-```text
-part B stopped early
+### 13. What the controller does with Pending Pods
 
-result: 1 check(s) FAILED
-```
-
-**The cause.** After `make install-kwok`, the script set `HELM_OPTS` to its
-own values, which replaces the Makefile's default `HELM_OPTS`:
-
-```bash
-export HELM_OPTS="--set logLevel=info --set controller.resources.requests.cpu=250m --set controller.resources.requests.memory=512Mi --set controller.resources.limits.memory=1Gi"
-```
-
-The Makefile's default sets `settings.featureGates.nodeRepair`,
-`capacityBuffer` and `staticCapacity` to `true`, besides larger resource
-requests. Replacing the variable dropped those three lines. The panic
-names `StaticCapacity` with an empty value, which fits a feature gate left
-unset ([Makefile][karp-makefile]). The cause is the Makefile text and the
-panic together. The fix was not run: the script's `KNOWN FAULT` comment
-records it as adding `settings.featureGates.staticCapacity=false` and
-`settings.featureGates.capacityBuffer=false` to `HELM_OPTS`, or the
-Makefile's three settings set to `true`. If you rebuild this, keep the
-feature-gate settings in whatever `HELM_OPTS` you pass. The run does not say
-whether `nodeRepair` also lacks a chart default.
-
-### 13. What the controller does with Pending Pods (reading, not run)
-
-**Nothing in this section ran.** The controller crashed at start, so the
-NodePool, the NodeClaims, the consolidation and the budget below are the
-lab script's untested steps 13 to 16, shown so you can read them against
-the sources. Check each field against the
+This section ran. Check each field against the
 [NodePool CRD at v1.15.2][karp-crd] and the [disruption docs][karp-disruption]
 before you rely on it.
 
@@ -1850,7 +1961,7 @@ on-demand, priced linearly by CPU and memory
 `instance-cpu`. A real Karpenter has none of them, so a NodePool that selects
 on them does not move to a cloud unchanged.
 
-This is the NodePool and `KWOKNodeClass` the script would apply:
+This is the NodePool and `KWOKNodeClass` the script applies:
 
 ```yaml
 apiVersion: karpenter.sh/v1
@@ -1893,25 +2004,227 @@ Read the fields this way:
   reasons, such as `Underutilized`, `Empty` or `Drifted`, and take a
   `schedule` with a `duration`.
 
-The script's steps then did the following, none of which ran:
+**NodeClaims for Pending Pods.** The script applies the NodePool, then a
+Deployment of 5 Pods that ask for 1 CPU each:
 
-- Step 13: apply the NodePool and a Deployment of 5 Pods asking 1 CPU each,
-  and look for NodeClaims and fake nodes.
-- Step 14: scale to 20 Pods against `limits.cpu: "16"`, a deliberate test of
-  the limit.
-- Step 15: scale to 1 Pod and watch empty nodes go after `consolidateAfter`.
-- Step 16: patch the budget to `nodes: "0"`, scale to 0, and look for the
-  `DisruptionBlocked` event, then patch it back to `100%`.
+<!-- gate: output -->
+```text
+5 Pods Running on 2 Karpenter nodes 5 seconds after the Deployment was applied
+```
+
+Five seconds after the Deployment, the Pods were Running on two fake nodes
+that two NodeClaims made. Each node has 3900m of allocatable CPU, so three
+Pods of 1 CPU fit on it and the fourth and fifth need a second node:
+
+```bash
+kubectl get nodeclaims -o custom-columns='NAME:.metadata.name,TYPE:.metadata.labels.node\.kubernetes\.io/instance-type,CAPACITY:.metadata.labels.karpenter\.sh/capacity-type,READY:.status.conditions[?(@.type=="Ready")].status'
+```
+
+<!-- gate: output -->
+```text
+NAME            TYPE               CAPACITY    READY
+default-p8tlg   s-4x-amd64-linux   on-demand   True
+default-rk7mt   s-4x-amd64-linux   on-demand   True
+```
+
+```bash
+kubectl get nodes -l karpenter.sh/nodepool=default -o custom-columns='NAME:.metadata.name,CPU:.status.allocatable.cpu,PODS:.status.allocatable.pods,ZONE:.metadata.labels.topology\.kubernetes\.io/zone'
+```
+
+<!-- gate: output -->
+```text
+NAME                                                      CPU     PODS   ZONE
+kwok-default-p8tlg-guardiannight-2-rgeqewfbrx-533820713   3900m   64     test-zone-a
+kwok-default-rk7mt-armstone-1-hfstlkinqm-2863775343       3900m   64     test-zone-b
+```
+
+The NodePool asked for the `s` family at 4 CPU, and the NodeClaims are of
+type `s-4x-amd64-linux`, on-demand, in two of the provider's zones. The
+script's check agrees:
+
+<!-- gate: output -->
+```text
+check: 5 Pods run on fake nodes Karpenter made: ok
+```
+
+**A NodePool limit (deliberate).** The script scales the Deployment to 20
+Pods, against `limits.cpu: "16"`, and waits 45 seconds. The Pods split into
+Running and Pending:
+
+```bash
+kubectl -n p04-04-app get pods --no-headers | awk '{c[$3]++} END{for(k in c) print c[k], k}'
+```
+
+<!-- gate: output -->
+```text
+15 Running
+5 Pending
+```
+
+The NodePool's status shows what Karpenter counts, and the last
+`FailedScheduling` event of the namespace says why the other five wait:
+
+```bash
+kubectl get nodepool default -o jsonpath='{.status.resources}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+{"cpu":"14500m","ephemeral-storage":"0","memory":"1146Mi","nodes":"5","pods":"24"}
+```
+
+```bash
+kubectl -n p04-04-app get events --field-selector reason=FailedScheduling -o jsonpath='{.items[-1:].message}{"\n"}' | cut -c1-230
+```
+
+<!-- gate: output -->
+```text
+Failed to schedule pod, all available instance types exceed limits for nodepool (NodePool=default)
+```
+
+Karpenter stopped at five nodes and made no more, and the event names the
+limit. Do not read the limit as an exact sum of node sizes: five nodes
+of 3900m allocatable would be 19500m, not the 14500m the status shows, and
+this run does not say how Karpenter counts. What the run shows is that a
+NodePool limit leaves Pods Pending, with an event on the Pod that names the
+NodePool.
+
+**Consolidation.** The script scales the Deployment to 1 Pod and prints the
+node count every 10 seconds. The empty nodes go after `consolidateAfter`,
+which is 10 seconds:
+
+<!-- gate: output -->
+```text
+after   0 s: 5 Karpenter nodes, 5 NodeClaims
+after  11 s: 5 Karpenter nodes, 5 NodeClaims
+after  21 s: 4 Karpenter nodes, 4 NodeClaims
+after  31 s: 4 Karpenter nodes, 4 NodeClaims
+after  41 s: 1 Karpenter nodes, 1 NodeClaims
+after  51 s: 1 Karpenter nodes, 1 NodeClaims
+```
+
+Four of the five nodes were removed within about 41 seconds, and one is
+left, holding the one Pod. The reason is in the events:
+
+```bash
+kubectl get events -A --field-selector reason=DisruptionTerminating -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message | head -5 | cut -c1-200
+```
+
+<!-- gate: output -->
+```text
+REASON                  OBJECT                                                    MESSAGE
+DisruptionTerminating   default-p8tlg                                             Disrupting NodeClaim: Empty
+DisruptionTerminating   default-pmt6d                                             Disrupting NodeClaim: Empty
+DisruptionTerminating   default-qwsh6                                             Disrupting NodeClaim: Empty
+DisruptionTerminating   default-rj6qp                                             Disrupting NodeClaim: Empty
+```
+
+Each says `Disrupting NodeClaim: Empty`: these nodes held no workload Pods.
+The surviving NodeClaim shows the condition Karpenter checks before it
+consolidates a node:
+
+```bash
+kubectl get nodeclaims -o custom-columns='NAME:.metadata.name,CONSOLIDATABLE:.status.conditions[?(@.type=="Consolidatable")].status'
+```
+
+<!-- gate: output -->
+```text
+NAME            CONSOLIDATABLE
+default-rk7mt   True
+```
+
+<!-- gate: output -->
+```text
+check: consolidation left fewer nodes than the limit allowed: ok
+```
+
+**A disruption budget.** The script patches the budget to `nodes: "0"`,
+scales the Deployment to 0 and waits 60 seconds. The node that held the last
+Pod is now empty, and `consolidateAfter` passed long ago, so without a budget
+it would be removed:
+
+```bash
+kubectl get nodes -l karpenter.sh/nodepool=default --no-headers | wc -l
+```
+
+<!-- gate: output -->
+```text
+1
+```
+
+The node is still there after a minute, and its NodeClaim is
+`Consolidatable`. The events say why:
+
+```bash
+kubectl get events -A --field-selector reason=DisruptionBlocked -o custom-columns=REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message | head -3 | cut -c1-200
+```
+
+<!-- gate: output -->
+```text
+REASON              OBJECT                                                MESSAGE
+DisruptionBlocked   default-rj6qp                                         Node is nominated for a pending pod
+DisruptionBlocked   default                                               No allowed disruptions for disruption reason Underutilized due to blocking budget
+```
+
+The second line is the budget: `No allowed disruptions for disruption reason
+Underutilized due to blocking budget`. The first line is an earlier block
+of another kind, a node nominated for a Pod that was still pending, and is
+not the budget. The script's check passes: the budget kept an empty node
+for a minute.
+
+<!-- gate: output -->
+```text
+check: the budget kept an empty node for a minute: ok
+```
+
+Then the script patches the budget back to `100%`:
+
+<!-- gate: output -->
+```text
+the budget was set to 100% and the last node was gone 31 seconds later
+check: the empty node went once the budget allowed it: ok
+```
+
+The empty node stayed for a minute under a budget of 0 and went 31 seconds
+after the budget allowed it. The event names the reason `Underutilized`
+for a node that held no Pod by then. The run does not settle which reason
+Karpenter gives such a node, and budgets can target reasons, so read the
+event's reason before you tune a budget.
 
 A Pod can keep its node out of consolidation with the annotation
 `karpenter.sh/do-not-disrupt: "true"`, and a PodDisruptionBudget that blocks a
 voluntary disruption can stop a node being removed
-([disruption docs][karp-disruption]). The chart's controller container
-already sets `runAsNonRoot`, UID 65536, the `RuntimeDefault` seccomp profile,
-no privilege escalation, `drop: ALL` and a read-only root filesystem
-([Deployment template][karp-deploy]), which is why it was admitted under
-`restricted`. Remember that KWOK shows control-plane load only: a Pod on a
-fake node proves nothing about a real one.
+([disruption docs][karp-disruption]). The run did not use either. The
+chart's controller container already sets `runAsNonRoot`, UID 65536, the
+`RuntimeDefault` seccomp profile, no privilege escalation, `drop: ALL` and a
+read-only root filesystem ([Deployment template][karp-deploy]), which is why
+it was admitted under `restricted`. Part B's footprint is below. Remember
+that KWOK shows control-plane load only: a Pod on a fake node proves nothing
+about a real one.
+
+```bash
+footprint "$CP"
+```
+
+<!-- gate: output -->
+```text
+p04-04-karp-control-plane: 788.5MiB / 15.61GiB
+PSI memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=14
+```
+
+```bash
+echo "peak of the node container since it started: $(( $(docker exec "$CP" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0) / 1048576 )) MiB"
+```
+
+<!-- gate: output -->
+```text
+peak of the node container since it started: 1621 MiB
+```
+
+The second cluster held 788.5 MiB at the end and peaked at 1621 MiB. The
+build container peaked at 3146 MiB on top of that, as section 12 showed, so
+Part B needs the larger of the two at build time. The PSI averages stayed at
+zero.
 
 ### 14. Autoscaling triage
 
@@ -1975,12 +2288,12 @@ changes that might make it schedulable. Each plugin registers the cluster
 events it cares about, and its QueueingHint callback answers whether the Pod
 goes to the active queue or the backoff queue. A Pod that NodeResourcesFit
 rejected is therefore woken by the events that plugin registers, not by every
-change in the cluster. Section 5 saw that with a Node add. The related gates
-are `SchedulerAsyncPreemption` (section 6), `SchedulerAsyncAPICalls`, beta
-and on from 1.34, which keeps blocking API calls out of the scheduling
-cycle, and `OpportunisticBatching`, beta and on from 1.35, which reuses
-scheduling results for equivalent Pods. The lab did not isolate the effect
-of either.
+change in the cluster. Section 5 saw a requeue after a Node add, and the
+hint's counter for it. The related gates are `SchedulerAsyncPreemption`
+(section 6), `SchedulerAsyncAPICalls`, beta and on from 1.34, which keeps
+blocking API calls out of the scheduling cycle, and `OpportunisticBatching`,
+beta and on from 1.35, which reuses scheduling results for equivalent Pods.
+The lab did not isolate the effect of either.
 
 ### What makes a node fake
 
@@ -2014,7 +2327,9 @@ runs stays Pending.
 **In production:** never run KWOK, or a Karpenter build with its KWOK
 provider, in a production cluster, and never beside a real autoscaler. The
 Karpenter build here came from a pinned clone and is for the lab. A build
-that mounts the Docker socket stays on a throwaway engine.
+that mounts the Docker socket stays on a throwaway engine. Its KWOK came from
+upstream's install script by tag, unverified, which a lab cluster tolerates
+and a cluster you keep should not.
 
 **In production:** run the descheduler as a CronJob, not a one-off Job, with
 a policy that respects PodDisruptionBudgets and sets `nodeFit: true`, which
@@ -2025,7 +2340,7 @@ unless you have checked that losing `emptyDir` data is acceptable. Section
 
 **In production:** a scale test of 3000 Pods measures the control plane and
 not the kubelet. The lab held 3000 fake Pods with the API server at about
-1.0 GB and etcd at about 209 MB, and those are the control plane's costs, not
+1.0 GB and etcd at about 207 MB, and those are the control plane's costs, not
 a real node's. A node that lists thousands of Pods has its own costs.
 
 **In production:** etcd without fsync is lab only. A crash can lose writes the
@@ -2034,15 +2349,9 @@ how a team records and reviews exceptions.
 
 ## Cited, not run
 
-The recording ran Part A in full. These parts of the plan rest on sources
-you can read, and the recording did not run them:
+The recording ran Part A and Part B in full. These parts of the plan rest
+on sources you can read, and the recording did not run them:
 
-- **Karpenter steps 13 to 16.** NodeClaims for Pending Pods, `limits.cpu`
-  refusing more nodes, consolidation after `consolidateAfter`, and a budget of
-  0 refusing a disruption. The controller crashed at start (section 12), so
-  none ran. Sources: [Karpenter's KWOK directory][karp-kwok-dir] (README,
-  chart values, Makefile `HELM_OPTS`), [NodePool limits][karp-nodepools] and
-  the [disruption docs][karp-disruption].
 - **The Cluster Autoscaler KWOK provider.** Cited, not run. Source:
   [`cloudprovider/kwok`][ca-kwok-src] on the release branches.
 - **LowNodeUtilization and topology spread violations in the descheduler.**
@@ -2057,8 +2366,15 @@ you can read, and the recording did not run them:
   `apiserver_storage_objects` and `etcd_db_total_size_in_bytes`, and it
   printed nothing, so the chapter reports no object counts or database size.
   Control-plane memory comes from `/proc` and `docker stats` instead.
-- **The QueueingHint execution metric.** The grep for
-  `scheduler_queueing_hint_execution_duration_seconds_count` printed nothing.
+- **QueueingHint skipping an event.** The run shows one `NodeAdd` hint that
+  answered `Queue`. It has no event that a hint would skip, and no run
+  without hints, so it does not show what the hints save.
+- **Karpenter disruption reasons.** The run shows a budget of 0 holding an
+  empty node and a `DisruptionBlocked` event that names `Underutilized`.
+  It does not try per-reason budgets, `schedule` with `duration`,
+  `do-not-disrupt` or a blocking PodDisruptionBudget.
+- **How Karpenter counts a limit.** The NodePool status shows 14500m of CPU
+  for five nodes, and the chapter does not derive it.
 - **A second run of the client-rate result.** One run, so section 9 reports
   a measured result and not a rule, and the `qps` and `burst` values moved
   together.
@@ -2081,7 +2397,8 @@ Why a Pod did not schedule, from its event:
 kubectl -n NAMESPACE get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}{"\n"}'
 ```
 
-Pods per node, from `by_node` in section 3's helper block:
+Pods per node, from `by_node` in the helper block at the top of the
+hands-on part:
 
 ```bash
 kubectl -n NAMESPACE get pods -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort | uniq -c
@@ -2198,17 +2515,17 @@ profiles:
 
    </details>
 
-5. **The attempt histogram ended with a sum of 50279.05 seconds over 3425
-   attempts. Why is the mean 14.68 s, and why does that not mean the
-   scheduler takes 14.68 s to decide a Pod?**
+5. **The attempt histogram ended with a sum of 49491.50 seconds over 3425
+   attempts. Why is the mean 14.45 s, and why does that not mean the
+   scheduler takes 14.45 s to decide a Pod?**
    <details><summary>Show answer</summary>
 
-   50279.05 divided by 3425 is 14.68, cumulative since the scheduler
-   started and including 413 early attempts that added 37.15 s. Each
+   49491.50 divided by 3425 is 14.45, cumulative since the scheduler
+   started and including 425 early attempts that added 21.70 s. Each
    attempt's duration includes the bind, and the bind waited on the client's
    rate limit, 50 per second by default. The mean measures the wait at the
    bind, not filter and score. In one run, raising `qps` to 300 with `burst`
-   600 brought the mean to 0.02 s and 3000 Pods to 30 s. That is one run, so
+   600 brought the mean to 0.01 s and 3000 Pods to 29 s. That is one run, so
    treat it as a strong hypothesis.
 
    </details>
@@ -2222,7 +2539,8 @@ profiles:
    protects the Pod, so nothing was evictable. The transcript does not print
    that reason, so it comes from the evictor's source. Switching off
    `PodsWithLocalStorage` for the evictor evicted six Pods and left two on
-   each of four nodes. The cost is that a Pod's `emptyDir` data is lost when
+   each of four nodes: the plugin spreads to the ceiling of the average,
+   `ceil(8/4) = 2`, and evicts the Pods beyond the second on a node. The cost is that a Pod's `emptyDir` data is lost when
    it is evicted, which is acceptable only for scratch space you have
    checked, so scope the exception to the namespace as the lab does.
 
@@ -2268,7 +2586,7 @@ profiles:
 [p-1006]: ../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md
 [p-1109]: ../11-advanced-production-patterns/09-performance-and-scalability.md
 [p-1202]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48950758389
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48957428305
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [sched-config]: https://kubernetes.io/docs/reference/scheduling/config/
 [kubeadm-flags]: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/control-plane-flags/
@@ -2288,6 +2606,7 @@ profiles:
 [kwok-yaml]: https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/kwok.yaml
 [kwok-yaml-src]: https://github.com/kubernetes-sigs/kwok/blob/v0.8.0/kustomize/kwok/kwok.yaml
 [desched-readme]: https://github.com/kubernetes-sigs/descheduler/blob/v0.37.0/README.md
+[removedup]: https://github.com/kubernetes-sigs/descheduler/blob/v0.37.0/pkg/framework/plugins/removeduplicates/removeduplicates.go
 [desched-evict]: https://github.com/kubernetes-sigs/descheduler/blob/v0.37.0/README.md#pod-evictions
 [desched-k8s]: https://github.com/kubernetes-sigs/descheduler/tree/v0.37.0/kubernetes
 [defaultevictor]: https://github.com/kubernetes-sigs/descheduler/blob/v0.37.0/pkg/framework/plugins/defaultevictor/defaultevictor.go
@@ -2298,6 +2617,7 @@ profiles:
 [karp-makefile]: https://github.com/kubernetes-sigs/karpenter/blob/v1.15.2/Makefile
 [karp-gen]: https://github.com/kubernetes-sigs/karpenter/blob/v1.15.2/kwok/tools/gen_instance_types.go
 [karp-crd]: https://github.com/kubernetes-sigs/karpenter/blob/v1.15.2/kwok/charts/crds/karpenter.sh_nodepools.yaml
+[karp-values]: https://github.com/kubernetes-sigs/karpenter/blob/v1.15.2/kwok/charts/values.yaml
 [karp-deploy]: https://github.com/kubernetes-sigs/karpenter/blob/v1.15.2/kwok/charts/templates/deployment.yaml
 [karp-disruption]: https://karpenter.sh/docs/concepts/disruption/
 [karp-nodepools]: https://karpenter.sh/docs/concepts/nodepools/
