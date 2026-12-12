@@ -138,7 +138,7 @@ reports what they gave to each Pod. Both are covered below where they bear on
 a threat.
 
 Throttling, cgroups v2 and pressure stall information are the subject of
-chapter 19.02 <!-- link-later: 19.02 -->. The Pod start path and node
+chapter [19.02](02-cgroups-throttling-and-pressure.md). The Pod start path and node
 debugging are in 19.03 <!-- link-later: 19.03 -->. Node maintenance and
 failure are in 19.04 <!-- link-later: 19.04 -->.
 
@@ -2470,8 +2470,9 @@ a real host prints `global_oom` where `oom_memcg` would be. The node's
 kill at a container's limit counts at the node too, and `oom_kill` was already
 2 before `oom-node` ran. The `SystemOOM` event did not appear, which fits the
 rule that the kubelet records it only for an OOM not scoped to a cgroup. A
-global OOM would raise it even for a container victim. The full tree, with the knobs at each level, is in chapter 19.02
-<!-- link-later: 19.02 -->.
+global OOM would raise it even for a container victim. The full tree, with the
+knobs at each level, is in chapter
+[19.02](02-cgroups-throttling-and-pressure.md).
 
 **The CPU manager checkpoint.** The static policy writes its state to
 `/var/lib/kubelet/cpu_manager_state`. The file holds the policy name, the

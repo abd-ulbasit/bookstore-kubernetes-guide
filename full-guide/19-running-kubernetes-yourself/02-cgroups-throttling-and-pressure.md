@@ -9,7 +9,7 @@
 the recorded runner job took about 4 minutes)
 **Prerequisites:** [01.03, resources and QoS][ch0103] ·
 [06.06, capacity and cost][ch0606] ·
-19.01 <!-- link-later: 19.01 -->
+[19.01](01-kubelet-configuration-and-eviction.md)
 
 **You'll know after this:**
 
@@ -649,7 +649,7 @@ The highest score is killed first, so BestEffort goes first and Guaranteed
 goes last. The ranking, and why each class lands where it does, is in
 [01.03](../01-core-workloads/03-resources-and-qos.md). Whether a killed
 container shows as `OOMKilled` or the Pod shows as `Evicted` is a separate
-question, covered in chapter 19.01 <!-- link-later: 19.01 -->.
+question, covered in chapter [19.01](01-kubelet-configuration-and-eviction.md).
 
 On a real node you would read the same files over SSH, or with
 `kubectl debug node/NODE`. That Pod needs access to the node, so it follows
@@ -1596,8 +1596,7 @@ finished.
 Step 7c is a **lab-only change**. It appends two lines to the kubelet
 configuration file on the node and restarts the kubelet. It is the one
 kubelet edit in the lab. A real node should take such a change through a
-configuration drop-in, a canary and a planned restart, which chapter 19.01
-<!-- link-later: 19.01 --> covers.
+configuration drop-in, a canary and a planned restart, which chapter [19.01](01-kubelet-configuration-and-eviction.md) covers.
 
 ```bash
 docker exec "$NODE" sh -c "printf 'memoryThrottlingFactor: 0.5\nmemoryReservationPolicy: TieredReservation\n' >> /var/lib/kubelet/config.yaml && systemctl restart kubelet"; sleep 15; kubectl wait --for=condition=Ready "node/$NODE" --timeout=120s
@@ -1748,8 +1747,7 @@ The kernel's cgroup v2 documentation says `memory.high` throttles
 processes and puts them under heavy reclaim, and it never invokes the
 OOM killer ([cgroup v2][kcg]). The kill comes from `memory.max`, which
 is 64 MiB here. Chapter [01.03](../01-core-workloads/03-resources-and-qos.md)
-covers how requests and limits set those values. Chapter 19.01
-<!-- link-later: 19.01 --> covers the kubelet side.
+covers how requests and limits set those values. Chapter [19.01](01-kubelet-configuration-and-eviction.md) covers the kubelet side.
 
 The cAdvisor endpoint reports the same wait as a counter. The command
 below filters the memory pressure counters for the `app` container of
@@ -1909,7 +1907,7 @@ equal to its request, so a CPU limit is also the price of that class. See the
 The last row is the static CPU manager policy: only a container in a
 Guaranteed Pod with an integer CPU request gets exclusive CPUs, and every
 other container runs on the shared pool ([CPU management policies][cpupol]).
-Chapter 19.01 <!-- link-later: 19.01 --> covers it.
+Chapter [19.01](01-kubelet-configuration-and-eviction.md) covers it.
 
 A limit costs throttling latency, because a throttled Pod waits for the next
 period. It also costs idle CPU: a Pod with a limit cannot use spare CPU above
