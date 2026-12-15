@@ -587,13 +587,18 @@ exceptions:
     level: privileged
     reason: >-
       The 12.11 lab installs the Kubernetes example DRA driver, whose kubelet
-      plugin runs one privileged container and mounts three hostPath volumes: the
-      kubelet's plugin registry directory, its plugins directory and /var/run/cdi.
-      Baseline forbids privileged containers and hostPath volumes, so only
-      privileged admits it. The namespace holds only that DaemonSet, audit and
-      warn stay at restricted, and the workloads that ask for a device run in a
-      separate restricted namespace. The lab runs on its own kind cluster and
-      deletes it at the end.
+      plugin runs as root and mounts three hostPath volumes: the kubelet's plugin
+      registry directory, its plugins directory and /var/run/cdi. Baseline
+      forbids hostPath volumes and restricted forbids them and root, so only
+      privileged admits it. The chart's default runs the plugin container
+      privileged; the lab sets that off, turns allowPrivilegeEscalation off,
+      drops every capability and uses the RuntimeDefault seccomp profile, and
+      the driver registered with those values (step 9). The namespace has no
+      default-deny NetworkPolicy, because the plugin must reach the API server
+      and the lab did not test an egress allow. The namespace holds only that
+      DaemonSet, audit and warn stay at restricted, and the workloads that ask
+      for a device run in a separate restricted namespace. The lab runs on its
+      own kind cluster and deletes it at the end.
     upstream: https://github.com/kubernetes-sigs/dra-example-driver/blob/v0.5.0/deployments/helm/dra-example-driver/values.yaml
     chapter: 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
     expires: 2027-11-30
