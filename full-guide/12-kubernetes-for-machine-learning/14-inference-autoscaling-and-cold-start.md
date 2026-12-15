@@ -159,7 +159,7 @@ threats belong to the serving system as a whole, not to one container.
 | A monitoring outage changes the replica count | `fallback` holds 3 replicas, and the HPA holds its count | [Part A, 5](#part-a-5-deliberate-prometheus-stops) |
 | Weights as a volume are code-adjacent data | Reference by digest, `readOnly: true`, namespace stays `restricted` | [12.09][c12-09] |
 | An open `/metrics` endpoint that the adapter and KEDA read | A NetworkPolicy that admits only Prometheus, the k6 Pods and the front | [Part A, 1](#part-a-1-the-cluster-the-namespaces-and-the-tools) (step 4a shows a Pod refused), [12.13][c12-13] |
-| A pre-pull DaemonSet and placeholder Pods hold capacity others want | A low priority class | [04.03][c04-03], [06.06][headroom] |
+| A pre-pull DaemonSet and placeholder Pods hold capacity others want | A low priority class (cited, not run in this lab) | [04.03][c04-03], [06.06][headroom] |
 | A registry that every node pulls from at once | Pre-pull and peer-to-peer | [The thundering herd, sized](#the-thundering-herd-sized) |
 
 **Request floods.** Autoscaling is a cost control and a cost leak at once.
@@ -457,9 +457,9 @@ spec][keda-spec]).
 The front is a stand-in for a product that does the same job. The KEDA
 HTTP add-on puts an interceptor in front of the workload, and the interceptor
 holds the request ([HTTP add-on][http-addon], latest release v0.16.1 on
-2026-12-11). Knative's activator takes requests while a service scales up from
-zero, and its `scale-to-zero-grace-period` defaults to 30 s ([Knative scale to
-zero][knative]). The lab runs neither. They are cited so that you can read how
+2026-12-11). Knative scales a service to zero and back, and 12.06 step 4 shows the
+`InferenceService` that uses it ([KServe and Knative in 12.06][c12-06-kserve];
+[Knative scale to zero][knative]). The lab runs neither. They are cited so that you can read how
 they hold a request before you pick one.
 
 ### What the first user waits for
@@ -537,7 +537,8 @@ per detected event ([KEDA scaling jobs][keda-jobs]).
 In the lab (Part A, 6) the ScaledJob has `maxReplicaCount: 3` and one trigger,
 `sum(front_batch_pending) or vector(0)` with threshold "1". Each Job takes one
 item from the front and posts one request to the engine. A backlog of 3 gave
-3 Jobs, and all three were Complete in 6 to 8 s.
+3 Jobs. Each Job ran for 5 s, and all three were Complete 6 s after the
+backlog was queued.
 
 The two objects differ in three ways:
 
@@ -690,7 +691,7 @@ different levels.
 - containerd's content store opens one writer per reference and retries while
   the reference is locked, so a second fetch of the same blob waits for the
   first instead of starting its own. This is reasoned from the code
-  ([`OpenWriter`][containerdhelpers], lines 147 to 180). It protects pulls
+  ([`OpenWriter`][containerdhelpers], lines 147 to 182). It protects pulls
   that run in parallel, which is what `maxParallelImagePulls` allows. With the
   default of serialized pulls the lock is probably never contended, and the
   lab did not run parallel pulls, so it did not test it.
@@ -724,7 +725,7 @@ the pull times say little about a laptop or a network. There is one recording
 of each step, and it is the one that is committed. The single pull took
 3,640 ms and 2,590 ms in it. Earlier recordings, which are not kept, ran from
 1.2 s to 3.2 s, so the milliseconds are indicative. The byte counts are the
-finding. They differ by 2 bytes between recordings (335,646,907 and
+finding. They differ by a few bytes between recordings (335,646,904 to
 335,646,909) and are the same within one.
 
 ### The arithmetic for N nodes
@@ -829,7 +830,12 @@ come up, as [06.06][c06-06] does for its load lab.
 
 ### Lab header
 
-- **Tier:** A. Nothing here reaches a cloud account.
+- **Tier:** A. Run it only against clusters you own: the script builds its own
+  two kind clusters and a registry container, and deletes them at the end.
+  Nothing here reaches a cloud account. It needs a local Docker engine (it
+  refuses a remote one), `jq`, `curl`, `python3`, `awk`, `envsubst` and a free
+  `127.0.0.1:5001`. It builds the local image tag `localhost:5001/weights:v1`
+  and removes it at the end, so do not keep an image of that name.
 - **Pins:** Kubernetes v1.37.0 on the nodes (kind v0.33.0, with the node image
   pinned by digest), kubectl v1.37.2, containerd://2.3.4 (printed in steps 2
   and 10) and Helm v4.3.3. The script downloads kind, kubectl and Helm itself,
@@ -1295,7 +1301,10 @@ Events:
   Normal  SuccessfulRescale  38s    horizontal-pod-autoscaler  New size: 1; reason: All metrics below target
 ```
 
-The first two events scale up on the queue. The last three scale down once
+The events say "external metric" even though the HPA uses an Object metric
+on the custom metrics API. That is the controller's event text for the metric
+types it reads through the metrics APIs, and the HPA spec at step 5 is the
+source of truth. The first two events scale up on the queue. The last three scale down once
 the metric is below target. The scale-up step is bounded by the HPA's default
 policy, which adds at most 4 Pods or 100 percent of the running replicas every
 15 seconds. The [HPA reference][hpa-ref]
@@ -1584,16 +1593,17 @@ The registry is a container named `p12-14-registry`, started from `registry:3`
 (distribution v3.1.2), pinned by index digest, on the kind network. The
 cluster has one control plane and two workers, and the lab's `mkcluster`
 helper builds it. The script then labels the namespace `p12-14-weights` as
-`restricted`, writes a `hosts.toml` into each worker, and starts the registry:
-
-```bash
-kubectl create namespace p12-14-weights
-kubectl label namespace p12-14-weights pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
-docker run -d --name p12-14-registry --network kind -p 127.0.0.1:5001:5000 registry:3@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
-```
+`restricted`, starts the registry, and writes a `hosts.toml` into each worker:
 
 ```bash
 mkcluster p12-14-b 2
+kubectl create namespace p12-14-weights
+kubectl label namespace p12-14-weights pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+docker run -d --name p12-14-registry --network kind -p 127.0.0.1:5001:5000 registry:3@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
+for n in p12-14-b-worker p12-14-b-worker2; do
+  docker exec $n mkdir -p /etc/containerd/certs.d/localhost:5001
+  printf '[host."http://p12-14-registry:5000"]\n  capabilities = ["pull", "resolve"]\n' | docker exec -i $n sh -c 'cat >/etc/containerd/certs.d/localhost:5001/hosts.toml'
+done
 kubectl get nodes -o custom-columns=NAME:.metadata.name,RUNTIME:.status.nodeInfo.containerRuntimeVersion
 docker exec p12-14-b-worker cat /etc/containerd/certs.d/localhost:5001/hosts.toml
 ```
@@ -1623,6 +1633,8 @@ directory named `weights/`, with a `Dockerfile` that is `FROM scratch` and
 copies the file, so the image is one layer.
 
 ```bash
+mkdir weights && dd if=/dev/urandom of=weights/model.safetensors bs=1M count=320
+printf 'FROM scratch\nCOPY model.safetensors /model.safetensors\n' >weights/Dockerfile
 docker build -q --provenance=false --sbom=false -t localhost:5001/weights:v1 weights/ >/dev/null && docker push localhost:5001/weights:v1 2>&1 | tee push.txt | tail -1
 jq -c '{layers: [.layers[] | {size, digest}]}' <<<"$MANIFEST"
 ```
@@ -1677,7 +1689,7 @@ spec:
       volumeMounts: [{name: weights, mountPath: /weights, readOnly: true}, {name: tmp, mountPath: /tmp}]
   volumes:
     - name: weights
-      image: {reference: "localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9", pullPolicy: IfNotPresent}
+      image: {reference: "localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412", pullPolicy: IfNotPresent}
     - {name: tmp, emptyDir: {}}
 ```
 
@@ -1713,7 +1725,7 @@ The Pod was admitted by a `restricted` namespace, with an image volume in its
 spec, and no exception was needed. The first pull took 3,640 ms from apply to
 Ready, and the registry served the layer in 3 requests. The `ls` output shows
 a file of 335,544,320 bytes, which is the 320 MiB that the build made. The
-layer is 102,587 bytes larger than the file. The `cut -c1-170` at the end of
+layer is 102,589 bytes larger than the file. The `cut -c1-170` at the end of
 the events command is why the `Pulled` lines stop where they do. The kubelet's
 event reports 3.076 s for the pull, and the lab's clock reports 3,640 ms from
 before the apply to Ready. The 564 ms between them is scheduling, the mount,
@@ -1799,7 +1811,7 @@ ask the registry again.
 
 ```bash
 BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
-WREF=localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9
+WREF=localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412
 kubectl apply -f - <<YAML
 apiVersion: apps/v1
 kind: DaemonSet
@@ -1890,7 +1902,7 @@ spec:
       volumeMounts: [{name: weights, mountPath: /weights, readOnly: true}, {name: tmp, mountPath: /tmp}]
   volumes:
     - name: weights
-      image: {reference: "localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9", pullPolicy: IfNotPresent}
+      image: {reference: "localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412", pullPolicy: IfNotPresent}
     - {name: tmp, emptyDir: {}}
 ```
 
@@ -2064,9 +2076,12 @@ source. None of them was run, so the lab's numbers do not describe them.
 - **KEDA HTTP add-on.** An interceptor holds an HTTP request while the workload
   scales up from zero. The latest release is [v0.16.1][httpaddon]. Cited, not
   run.
-- **Knative activator.** Knative holds requests for a workload at zero. Its
-  scale-to-zero grace period, 30 s by default, bounds how long the last
-  replica is kept before removal ([Knative scale to zero][knative]).
+- **Knative scale to zero.** `scale-to-zero-grace-period` (30 s by default) is
+  how long the system waits for the scale-from-zero machinery to be in the
+  request path before it removes the last replica. How long the last replica
+  stays after traffic ends is set by `scale-to-zero-pod-retention-period`
+  ([Knative scale to zero][knative]). Step 4 of [12.06][c12-06-kserve] shows
+  the `InferenceService` that uses this.
 - **Spegel, Dragonfly and Fluid.** Each one moves image or data bytes closer
   to the node that needs them. Spegel is "a stateless cluster local OCI
   registry mirror that enables nodes to bypass upstream registries by pulling
@@ -2262,13 +2277,22 @@ spec:
 
 Commands. Each one is copied from the lab's transcript:
 
-| To see | Command |
-|---|---|
-| Which provider serves each metrics API | `kubectl get apiservice v1beta1.external.metrics.k8s.io v1beta1.custom.metrics.k8s.io -o custom-columns=NAME:.metadata.name,SERVICE:.spec.service.namespace,AVAILABLE:.status.conditions[0].status` |
-| The ScaledObject, its activity and its fallback | `kubectl -n p12-14-infer get scaledobject sim-keda` |
-| The HPA's conditions, such as `ScalingActive` | `kubectl -n p12-14-infer get hpa sim-hpa -o jsonpath='{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'` |
-| The weights image on a worker | `docker exec p12-14-b-worker2 crictl images 2>/dev/null \| grep -E 'IMAGE\|weights'` |
-| A probe kill, from the Pod's events | `kubectl -n p12-14-weights get events --field-selector involvedObject.name=guess -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers \| grep -E 'Unhealthy\|Killing'` |
+```bash
+# Which provider serves each metrics API
+kubectl get apiservice v1beta1.external.metrics.k8s.io v1beta1.custom.metrics.k8s.io -o custom-columns=NAME:.metadata.name,SERVICE:.spec.service.namespace,AVAILABLE:.status.conditions[0].status
+
+# The ScaledObject, its activity and its fallback
+kubectl -n p12-14-infer get scaledobject sim-keda
+
+# The HPA's conditions, such as ScalingActive
+kubectl -n p12-14-infer get hpa sim-hpa -o jsonpath='{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'
+
+# The weights image on a worker
+docker exec p12-14-b-worker2 crictl images 2>/dev/null | grep -E 'IMAGE|weights'
+
+# A probe kill, from the Pod's events
+kubectl -n p12-14-weights get events --field-selector involvedObject.name=guess -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers | grep -E 'Unhealthy|Killing'
+```
 
 On your own node, `crictl images` runs on the node, and the Pod's events show
 the `Pulled ... in` line for a pull.
@@ -2400,6 +2424,7 @@ the `Pulled ... in` line for a pull.
 [probes]: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
 [c12-15]: 15-inference-routing-and-multi-host-serving.md
 [c12-06-ceiling]: 06-model-serving-and-inference.md#3-the-cost-ceiling-a-quota-and-a-request-cap
+[c12-06-kserve]: 06-model-serving-and-inference.md#4-the-kserve-inferenceservice-pinned-and-checked-from-its-crd
 [c12-09]: 09-securing-llm-serving-and-model-supply-chain.md
 [headroom]: ../06-production-readiness/06-capacity-and-cost.md#6-headroom-for-fast-scale-up
 [iv]: https://kubernetes.io/docs/tasks/configure-pod-container/image-volumes/
