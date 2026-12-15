@@ -50,8 +50,12 @@ empty or full, and whether it holds the prefix or not.
 [12.06][ref-1206] installs the picker and shows its three results in
 section 7: the requests spread across replicas, the queue is avoided, and
 LoRA adapters find the replica that already has them. Its section on
-[why a Service balances LLM replicas badly][ref-1206-why] gives the numbers
-for the plain-Service side. This chapter does not repeat those results. It
+[why a Service balances LLM replicas badly][ref-1206-why] explains the Service
+behaviour in prose, without numbers. The numbers in 12.06 are on the picker
+side, in its subsection "The picker spreads requests": the spread across
+replicas, and the queued replica that received none of ten requests. This
+chapter's plain-Service numbers are the cache counters in step 10. This
+chapter does not repeat 12.06's results. It
 covers the parts that a platform team has to decide before traffic arrives.
 Those are who is refused when the pool is full, what a picker outage does to
 the traffic, and how a model that does not fit in one host is run.
@@ -299,12 +303,17 @@ cluster runs LeaderWorkerSet with CPU stubs.
   the Docker context points at a remote engine. The two clusters run etcd with
   `unsafe-no-fsync`, which is only for a disposable cluster: never set it on
   one whose data you need.
-- **Size.** The script is heavy, so it ran on a runner. It is meant to fit a
-  laptop with about 4.4 GiB free. Steps 16 and 23 record the footprint:
+- **Size.** The script is heavy, so it ran on a runner. No laptop run was made, so
+  this chapter gives no laptop figure. Steps 16 and 23 record the footprint:
   cluster A's node used 1.157 GiB, and cluster B's three node containers used
   761.9, 190.5 and 146.2 MiB, about 1.1 GiB. Those numbers
-  come from a 16 GiB runner. A laptop has less headroom, so check yours
-  before you run it.
+  come from `docker stats` on a 16 GiB runner and leave out the Docker engine
+  and the host, so check your own headroom before you run it. The lab holds
+  about 1.2 GiB of node memory per cluster, and it was never run anywhere
+  else. The lab also port-forwards to fixed localhost ports (18080, 18101 to
+  18103, 19090 and 15000) and does not check that they are free. If another
+  process listens on one of them, the lab's requests, and the 10-minute
+  metrics token sent to 19090, go to that process. Check the ports first.
 - **Where the files come from.** The script writes every file it applies.
   The chapter shows the manifests in full, one by one: the model servers and
   their policies in step 4, the objectives in step 5, the Gateway and route
@@ -766,6 +775,8 @@ decisions from that log. The chart cannot add an `emptyDir`, so the picker
 has no `/tmp`, and it ran without one.
 
 ```yaml
+router:
+  epp:
     resources:
       requests:
         cpu: 100m
@@ -788,10 +799,20 @@ has no `/tmp`, and it ran without one.
 ```
 
 The rest of the values file sets the plugin list and the fields the later
-parts change. This is a fragment of the file, not a manifest. The plugin list
+parts change. This is a fragment of the file, not a manifest, and the
+fragments are not the whole file. The script also writes three keys that this
+chapter does not repeat, as in 12.06's `epp-values.yaml`. They are the image
+pin `router.epp.image.tag:
+v1.1.0@sha256:66cac0fba6de24a582e3cc8b1bd5d4b803da8dbfcb78aec08fb1192faff60940`,
+`provider.name: istio` (the chart adds its DestinationRule only with that
+value) and `router.modelServers.matchLabels` (`app: vllm-sim`, which is what
+makes the pool select the model servers). Without them the picker is unpinned
+and the pool selects nothing. The first fragment below sits under
+`router.epp`. The plugin list
 holds the three scorers and the two plugins that read the replicas' metrics.
 The `insecureSkipVerify` parameter does nothing here, because the scheme is
-`http`. The picker's failure mode is `router.inferencePool.failureMode`. The
+`http`. It is a TLS-skip flag kept to match 12.06: if you switch the scheme to
+`https`, give the picker the CA and remove this flag. The picker's failure mode is `router.inferencePool.failureMode`. The
 chart default is `FailOpen`, and Part A3 changes it. The picker's replica
 count, `haMode`, rollout strategy and PodDisruptionBudget are `router.epp`
 fields, and Part A4 sets them.
@@ -1007,9 +1028,12 @@ Waiting for deployment "gateway-istio" rollout to finish: 0 of 1 updated replica
 deployment "gateway-istio" successfully rolled out
 ```
 
-The Gateway reports its conditions. On kind there is no load balancer, so the
-Gateway is Accepted but not Programmed: it has no address to serve on. The
-manifest asks for a `ClusterIP` Service. The lab reaches the
+The Gateway reports its conditions. They read Accepted=True and
+Programmed=False with the reason AddressNotAssigned. The lab did not read the
+type of the generated `gateway-istio` Service, so it does not show why no
+address was assigned. The manifest asks for a `ClusterIP` Service, and Istio
+marks the annotation that does this as deprecated on a Gateway, so whether it
+took effect is unknown. The lab reaches the
 Gateway on port 18080 and each model server on 18101 to 18103 through
 port-forwards on localhost instead. A port-forward does not pass through a
 NetworkPolicy, so the lab can read each replica's own counters.
@@ -1203,7 +1227,7 @@ were not refused, because a request with priority 10 is not sheddable. They
 waited, and with flow control off the wait was not in the picker. There is no
 picker queue in this configuration. The utilization detector is also added to
 the profile as a filter, and it keeps every endpoint when it would remove all
-of them ([architecture notes][arch], lines 363 to 366). The pool was
+of them ([architecture notes][arch], lines 361 to 366). The pool was
 saturated, so every replica was over the threshold and none was removed. The
 picker named a replica, and the request waited in that replica's own queue.
 That is the SLO point of this part. A 200 that waited 27.6 seconds is a
@@ -1268,12 +1292,18 @@ that already holds it? The lab sends the same traffic three ways and counts
 the cache hits on each replica.
 
 The traffic comes from `send-prompts.sh`, which the lab script writes to its
-working directory. It has three system prompts. Each one is 40 rules, about
-580 tokens, and 36 cache blocks. The script sends each prompt 12 times, and
-each time the question changes. A replica's cache holds 60 blocks. That is
-room for one of these prompts, not two, because two would need 72 blocks. So
+working directory. It has three system prompts. Each one is 40 rules. The
+counters in Part A2 measure its size: a request is about 650 tokens (652 from
+the counters, 7824 queries for 12 requests), and a repeat of a prompt is
+served 640 tokens from the cache (7040 hits over 11 repeat sends). The
+simulator's cache block is 16 tokens, so that is 40 blocks a prompt. The
+script sends each prompt 12 times, and each time the question changes. A
+replica's cache holds 60 blocks. That is room for one of these prompts, not
+two, because two would need about 80 blocks. So
 a replica can keep one prompt at a time, and where the picker sends each
-prompt decides whether it hits. That is why the effect is easy to see here.
+prompt decides whether it hits. That is why the effect is easy to see here. The script's own comment, shown in
+the output below, says 580 tokens and 36 blocks. That was an estimate made
+when the script was written, and the counters are the evidence.
 
 ```bash
 cat send-prompts.sh
@@ -2093,8 +2123,11 @@ The same page says that a request whose ext_proc stream fails after the body
 was sent fails with 500, but it writes that for the standalone Envoy mode,
 and the lab ran the Gateway mode, so that note is a second possible cause
 that the lab did not test. The lab therefore does not show what leader
-election costs in requests. It shows a handover of a few seconds in which no
-picker scores traffic. To measure the cost, read `failure-mode` after the
+election costs in requests. The lab's helper timed only when the Lease
+changed hands, 2 to 5 s. It did not time when the standby turned Ready or began
+serving, so the lab does not show how long no picker scored traffic. Plan for
+the project's documented window of 10 to 30 s ([the operations notes][ops]).
+To measure the cost, read `failure-mode` after the
 pool is back at `FailOpen` and again before the leader is deleted, and use
 that run.
 
@@ -3152,8 +3185,9 @@ replica the chart turns on leader election: one replica serves and the others
 are warm standbys, held by a `coordination.k8s.io` Lease. `haMode: all-active`
 turns it off. The project documents a default lease duration of 15 seconds
 and a window of 10 to 30 seconds after the leader dies in which no picker
-serves ([operations guide][ops]). Part A4 measured a handover of 2 to 5
-seconds, and a standby that is not Ready cannot take traffic or count for a
+serves ([operations guide][ops]). In Part A4 the Lease changed hands in 2 to 5
+seconds, and the lab did not measure when the standby began serving. A
+standby that is not Ready cannot take traffic or count for a
 PodDisruptionBudget, which is why the budget allowed no disruption.
 
 ### Groups with LeaderWorkerSet
@@ -3183,9 +3217,11 @@ choices. The lab tested only the default.
 > **In production:** run two picker replicas and set `haMode` on purpose. Keep
 > a PodDisruptionBudget that can be satisfied. With leader election, a
 > `minAvailable: 1` budget and a standby that is not Ready allow no voluntary
-> disruption at all (step 12), so a node drain stalls on the picker. Expect a
-> handover of a few seconds in which no picker scores traffic, and measure
-> what it costs in your own cluster. The lab's 42 and 45 failed requests came
+> disruption at all (step 12), so a node drain stalls on the picker. In the lab the
+> Lease changed hands in 2 to 5 s, but the lab did not measure when the standby
+> began serving. Plan for the project's documented 10 to 30 s window in which
+> no picker serves, and measure it in your own cluster, for example by polling
+> the standby's readiness after you delete the leader. The lab's 42 and 45 failed requests came
 > only from recordings with a stale `FailClose` in play, so they do not
 > show the cost of leader election.
 
