@@ -31,7 +31,7 @@
 #
 # Tools. kind, kubectl and helm are downloaded at a pinned release and checked against
 # the SHA-256 the project publishes. The Kueue chart is the release asset, checked
-# against the digest GitHub shows for it. The KWOK manifests and the ProvisioningRequest
+# against the pin, and against the GitHub digest when the API provides one. The KWOK manifests and the ProvisioningRequest
 # CRD are checked against pinned SHA-256 values. Images are pinned by digest.
 #
 # KWOK's stage-fast.yaml completes every Pod that a Job owns at once. The script deletes
