@@ -46,6 +46,7 @@ Y"*, derived from the Bookstore's own data.
 | `train/` | the real CPU training Job + model artifact | ch.04 |
 | `serve/` | the recommendations serving Deployment (or KServe) | ch.06 |
 | `pipeline/` | the whole loop as a pipeline | ch.07 |
+| `gpu-health/` | GPU alert rules with `promtool` tests, and a stub DCGM exporter (no GPU needed) | ch.12 |
 
 ## The namespace contract (read this before applying anything)
 
