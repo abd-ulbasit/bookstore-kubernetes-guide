@@ -2,7 +2,7 @@
 # set of DCGM-style series on port 9400 at /metrics, for two GPUs per node, on
 # every node that carries the label nvidia.com/gpu.present=true. The names are
 # those of dcgm-exporter 4.9.0 and later (the default counters file of 4.10.0,
-# plus the four opt-in ECC counters). The values are made up. It measures
+# plus the two opt-in ECC counters). The values are made up. It measures
 # nothing; use it to wire scrapes, rules, dashboards and cost queries.
 #
 # Apply it into a namespace you have labelled at Pod Security restricted:
