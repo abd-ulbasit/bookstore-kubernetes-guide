@@ -268,6 +268,103 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only `tenant`, and the cost dashboard's titles use parentheses where they had
   an escaped em dash. The Part 19 overview's three bullets are one bullet
   each again, and 08.01 points to 19.08.
+- Round 4: six chapters and an extension to 12.08 (PRs 130 to 136), each
+  written after its lab ran. The guide now has 162 chapters in 18 Parts that
+  hold chapters, 143 of them in Parts 00 to 15.
+  - 12.11 Dynamic Resource Allocation in depth and the device plugin API (PR
+    134): a fake device plugin written in Go and the kubelet's side of
+    Register, ListAndWatch and Allocate, integer-only extended resources, an
+    Unhealthy device (allocatable falls, capacity does not), the plugin
+    disappearing, and a Pod bound by name that fails admission with
+    `UnexpectedAdmissionError`. Then the kubernetes-sigs dra-example-driver
+    v0.5.0 operated: an install without a privileged plugin container, a
+    claim's status through a Pod's life, the driver going away, admin access,
+    device taints, partitionable devices, consumable capacity and the
+    pod-resources API for a DRA Pod.
+  - 12.12 GPU fleet operations: node health, multi-NIC Pods and all-reduce (PR
+    133): the dcgm-exporter 4.9.0 metric names and alert rules proved with
+    promtool against a stub exporter, a node-problem-detector condition that
+    leads to a taint and a drain, `restartPolicyRules` on a retriable exit
+    code, and a second network with Multus and a macvlan
+    NetworkAttachmentDefinition, a gloo all-reduce over it, and a default-deny
+    NetworkPolicy that does not cover `net1`. No GPU is used: the exporter is
+    a stub and the kernel log is a file.
+  - 12.13 Operating an inference engine: vLLM, its metrics and load tests (PR
+    132): slots (`max-num-seqs`) and KV cache blocks, the memory arithmetic,
+    the knobs and their v0.35.0 defaults, the metrics an operator reads, a
+    time-to-first-token burn-rate alert, a closed-model sweep on a simulated
+    engine that finds the knee and checks it with Little's law, a CI baseline
+    gate, and a real vLLM on CPU.
+  - 12.14 Autoscaling and cold start for inference (PR 136): an engine scaled
+    on its queue with an HPA through the custom metrics API and with KEDA
+    through the external one, a scale target sized from the knee, scale to
+    zero and what the first user waits for, a ScaledJob for batch inference,
+    and a cold start timed by phase with weights as an image volume, a
+    pre-pull and a `startupProbe` sized from the measured start.
+  - 12.15 Inference routing under load and multi-host serving (PR 131): who is
+    refused when an inference pool is saturated, what a picker outage does
+    under `FailOpen` and `FailClose`, cache counters with the endpoint
+    picker's scorer, without it and through a plain Service, picker high
+    availability with leader election, and a model replica that is a group of
+    Pods under LeaderWorkerSet.
+  - 12.16 Sharing a GPU fleet: Kueue fair sharing, preemption and MultiKueue
+    (PR 130): cohorts and borrowing, `reclaimWithinCohort`, classic preemption
+    against fair sharing with a weight, a ProvisioningRequest admission check,
+    and MultiKueue on a manager and a worker cluster, including a worker lost
+    on purpose. KWOK stands in for the GPU nodes.
+  - Extension: 12.08 cost per million tokens, OpenCost on a made-up GPU and
+    the spot retry rule (PR 135, steps 13a to 13j): a script that takes every
+    input as an argument and computes the cost of a million output tokens from
+    a dated price and a dated throughput, OpenCost 1.121.3 charging a kind
+    node that advertises two `nvidia.com/gpu` with the 12.12 stub exporter,
+    one bullet each for buying capacity (not run), and why a spot eviction
+    counts against `backoffLimit` unless a `podFailurePolicy` rule ignores
+    `DisruptionTarget` (cited, not run).
+  - Corrections in other chapters. PR 133 changed 12.02 and 13.10 to the
+    dcgm-exporter 4.9.0 metric names (`DCGM_FI_DEV_GPU_UTIL_RATIO` and the
+    others), with the earlier names noted. PR 131 changed 02.08, which in one
+    place gave the load with a retry budget as 1.21 times: it is 1.22 times,
+    as its step 17 shows. PR 130 changed 04.04, which said the descheduler is
+    a Job or a CronJob and not a controller: its README says it can run as a
+    Job, a CronJob or a Deployment, and the lab ran it as a Job. The PRs also
+    turned the link-later markers that pointed at these chapters into links,
+    in 02.08, 03.06, 04.04, 06.04, 12.04, 12.12, 12.13 and 12.15.
+  - Lab recordings. 12.11 and 12.12 were recorded on the lab host, and 12.14,
+    12.15 and 12.16 on a GitHub runner (12.16 on two kind clusters). 12.13 was
+    recorded in two parts, the simulated engine on the lab host and the vLLM
+    on CPU on a runner. 12.08's steps 13a to 13j were recorded on the lab host
+    after the second review changed the script, and every changed number was
+    updated. 12.11 was recorded again after the fake plugin's dependencies
+    were bumped and its image changed to run as a non-root user by default.
+  - Gates and exceptions. 12.11 registers the namespaces `p12-11-plugin` and
+    `p12-11-dra-driver`, and 12.12 registers `p12-12-npd` and `p12-12-multus`,
+    each expiring 2027-11-30, with a matching Trivy ignore for the fake device
+    plugin. The gitleaks configuration allows the one line in 12.15 that
+    prints a stub LeaderWorkerSet group-key label, a hash and not a secret.
+    The static gate's list of kinds it cannot evaluate gains the kind cluster
+    configuration of 12.12, LeaderWorkerSet and the KEDA ScaledJob.
+- Integration pass for round 4. The guide contents lists 12.11 to 12.16; Part
+  12 has no overview page, so that listing is its Part contents, and the site
+  navigation is generated. The counts in the README, the about page, Appendix
+  B, Appendix F and 15.12 are 162 chapters, 143 of them in Parts 00 to 15, and
+  the Part 17 outline says Part 12 is 16 chapters and 236,549 words, counted
+  with `cat` and `wc -w`. That outline's note on what Part 12 covers now says
+  what 12.03, 12.04, 12.06 and 12.13 ran and what they only explain, instead
+  of saying the guide already covers the Training Operator, KServe and Ray.
+  Appendix B has 21 more terms and four rows that link the new chapters.
+  Appendix F's tag index has 128 tags that span two or more chapters (123
+  before) and 336 single-chapter tags. Appendix D lists 12.11 to 12.16, using
+  only the books and URLs each chapter cites, and Appendix E places them after
+  Part 19 in the Platform/SRE/ops track, with the five Part 12 chapters they
+  assume named. 12.04 said `c10d` is `torchrun`'s default rendezvous backend:
+  the default is `static`, which also hosts a TCPStore, and `c10d` is the
+  backend that lets membership change. PyTorch's elastic documentation for
+  2.15 recommends `c10d` for elastic jobs, calls the `etcd` backend legacy and
+  still supports `etcd-v2`, and 12.04 now says so. 12.04 also listed
+  `torch.cuda.empty_cache()` as a way to prevent an `OOMKilled` container. It
+  releases cached GPU memory, not the host memory the container's limit
+  counts, so the answer now names the container limit, data loader workers and
+  pinned memory.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
