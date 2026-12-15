@@ -1,7 +1,7 @@
 # Inference routing under load and multi-host serving
 
-> Round robin spreads requests evenly, and it knows nothing about what each
-> model server is holding. This chapter covers the picker that chooses by
+> A plain Service spreads connections without looking at what each model
+> server is holding. This chapter covers the picker that chooses by
 > queue and cache, what happens to traffic when the picker fails, and how a
 > model that needs several Pods is run as one unit.
 
@@ -13,15 +13,17 @@ script took 10 minutes on a runner)
 - [12.06](06-model-serving-and-inference.md): the inference pool and the
   picker install, whose section 7 this chapter builds on
 - [02.05](../02-networking/05-gateway-api.md): Gateway API routes
-- [05.02](../05-security/02-pod-security.md): the baseline and the
+- [01.01](../01-core-workloads/01-pods.md#baseline): the baseline fields
+- [05.02](../05-security/02-pod-security.md): Pod Security and the
   `restricted` level
 
 **You'll know after this:**
 
-- say why round robin is the wrong rule for an LLM server, and what the
-  picker scores instead
+- say why a plain Service is the wrong balancer for an LLM server, and what
+  the picker scores instead
 - set an InferenceObjective priority and say which requests are refused first
-  under saturation
+  under saturation, and what the lab's setup does not do with a positive
+  priority
 - read per-replica prefix-cache counters and say what the prefix scorer
   changed, and what the lab cannot show about a real engine
 - say what `FailOpen` and `FailClose` do to traffic when the picker is down,
@@ -34,31 +36,33 @@ script took 10 minutes on a runner)
 
 ## Why this exists
 
-A Kubernetes Service picks a Pod with round robin or a similar rule. That is
-fine when every request costs about the same and every backend can take the
-next one. An LLM server breaks both assumptions. A request holds a slot and
-memory on the server for as long as it generates tokens. The server also
-keeps a cache of prompt prefixes, so a request whose prompt starts the same
-way as an earlier one is cheaper on the server that already holds that
-prefix. Round robin knows none of this. It sends the next request to the next
-Pod, whether that Pod's queue is empty or full, and whether it holds the
-prefix or not.
+A Kubernetes Service balances connections. In iptables and nftables mode,
+kube-proxy picks a backend at random, and only IPVS mode offers round robin
+([12.06][ref-1206-why] has the detail). That is fine when every request costs
+about the same and every backend can take the next one. An LLM server breaks
+both assumptions. A request holds a slot and memory on the server for as long
+as it generates tokens. The server also keeps a cache of prompt prefixes, so
+a request whose prompt starts the same way as an earlier one is cheaper on
+the server that already holds that prefix. A plain Service knows none of
+this. It sends the next connection to a backend whether that Pod's queue is
+empty or full, and whether it holds the prefix or not.
 
 [12.06][ref-1206] installs the picker and shows its three results in
 section 7: the requests spread across replicas, the queue is avoided, and
-LoRA adapters find the replica that already has them. This chapter does not
-repeat those results. It covers the parts that
-a platform team has to decide before traffic arrives. Those are who waits
-and who is refused when the pool is full, what a picker outage does to the
-traffic, and how a model that does not fit in one host is run.
+LoRA adapters find the replica that already has them. Its section on
+[why a Service balances LLM replicas badly][ref-1206-why] gives the numbers
+for the plain-Service side. This chapter does not repeat those results. It
+covers the parts that a platform team has to decide before traffic arrives.
+Those are who is refused when the pool is full, what a picker outage does to
+the traffic, and how a model that does not fit in one host is run.
 
 Each of these is also a security question. Priority decides which tenant is
-served and which is refused, so it is a policy with a victim. A fail mode
+refused first, so it is a policy with a victim. A fail mode
 decides whether a broken component is a slow path or an outage. A group
 decides what a single failure takes down with it. The controls are plain
 Kubernetes fields and the baseline from
-[05.02](../05-security/02-pod-security.md), and nothing here needs a GPU or a
-privileged Pod.
+[01.01](../01-core-workloads/01-pods.md#baseline), and nothing here needs a
+GPU or a privileged Pod.
 
 Retries make overload worse. A client that retries a refused request adds
 load to a pool that has just refused it, and that can turn a short spike into
@@ -73,9 +77,11 @@ counters, `llm_d_epp_request_total` and `llm_d_epp_request_error_total`,
 which the lab reads in its saturation step. Check them before you change a
 threshold.
 
-Start from a known baseline. [05.02](../05-security/02-pod-security.md) sets
-the fields every workload here carries. A picker, a model server and a group
-member all run under it, and this chapter does not loosen any field.
+Start from a known baseline. [01.01](../01-core-workloads/01-pods.md#baseline)
+explains the fields every workload here carries, and
+[05.02](../05-security/02-pod-security.md) covers the `restricted` level that
+enforces them. A picker, a model server and a group member all run under the
+baseline, and this chapter does not loosen any field.
 
 ## Mental model
 
@@ -91,13 +97,21 @@ header, and the gateway sends the request there. The decision is made once
 per request, beside the gateway. The InferencePool is the object that names
 the picker and the backends. It takes the place of a Service in the HTTPRoute.
 
-**Priority decides who waits and who is refused.** Each request names an
-objective in the `x-llm-d-inference-objective` header. The InferenceObjective
-with that name carries a `priority`, an int32. Higher is served first, 0 is
-the value used when no objective applies, and a negative value is served
-after 0. A request is sheddable when its priority is below zero. When the
-pool is saturated, a sheddable request is dropped with 429 Too Many Requests
-and the response header `x-llm-d-request-dropped-reason: rejected-saturated`.
+**Priority decides who is refused, and with one more switch, who waits.**
+Each request names an objective in the `x-llm-d-inference-objective` header.
+The InferenceObjective with that name carries a `priority`, an int32. 0 is the
+value used when no objective applies. A request is sheddable when its
+priority is below zero. In the lab's configuration, priority has one effect:
+when the pool is saturated, a sheddable request is dropped with 429 Too Many
+Requests and the response header `x-llm-d-request-dropped-reason:
+rejected-saturated`. A priority of 10 and a priority of 0 behave the same
+there. Neither is refused, and neither is moved ahead of anything.
+
+Ordering by priority belongs to the picker's flow-control layer, which is off
+by default at v1.1.0 and which the lab never turns on. It is enabled with
+`featureGates: ["flowControl"]` ([architecture notes][arch]). Part A1 and the
+"Cited, not run" section say what it adds.
+
 Saturation is judged from queue depth and KV-cache use. The default detector
 uses a queue depth threshold of 5 and a KV-cache threshold of 0.8, and a
 stale endpoint counts as fully saturated unless you change that.
@@ -133,15 +147,15 @@ lab shows, with the control for each and the place that goes deeper.
 
 | Threat | Control | Where it goes deeper |
 |---|---|---|
-| A low-priority tenant starves interactive traffic | Set `priority` on each InferenceObjective. A negative priority is sheddable, so those requests are refused first when the pool saturates | The mental model above, and lab step 7 (batch and interactive requests under saturation) |
+| A low-priority tenant starves interactive traffic | Set `priority` on each InferenceObjective. A negative priority is sheddable, so those requests are refused with 429 when the pool saturates. The lab shows only this refusal: it does not turn on flow control, so no priority reorders a queue | The mental model above, and lab step 7 (batch and interactive requests under saturation) |
 | The picker is a single point of failure | `failureMode` set to `FailOpen` or `FailClose` on purpose, two picker replicas with leader election, and a PodDisruptionBudget | Lab steps 11 to 13 (picker scaled to zero, two replicas, all-active) |
 | A pool whose `failureMode` says one thing while the gateway does another | Read `failure_mode_allow` in the gateway's own configuration after every change, not the InferencePool alone | Lab step 11, and the check in Part A3 |
 | A client chooses its objective by header | None in this lab. The picker reads the header from the request and this lab does not authenticate it. The control at the gateway is untested here, so this chapter claims no mechanism | Treat the header as client input. The gateway that carries it is covered in [02.05](../02-networking/05-gateway-api.md) |
-| The picker's metrics path is readable by more than it needs | A ServiceAccount whose only permission is `get` on `/metrics` (step 6) | Chapter 12.13 <!-- link-later: 12.13 --> |
+| The picker's metrics path is readable by more than it needs | A ServiceAccount whose only permission is `get` on `/metrics` (step 6). The lab creates it and scrapes with its token. It does not run a refused call, so it shows the grant and not a denial | Chapter 12.13 <!-- link-later: 12.13 --> |
 | The chart's default picker asks for 8 CPU and 8 GiB of memory | Set requests from measurement, with a memory limit, as [01.03](../01-core-workloads/03-resources-and-qos.md) teaches. The lab sets 100m and 256Mi, with a 512Mi limit. Do not take the chart default as a size | [01.03](../01-core-workloads/03-resources-and-qos.md) |
 | The picker writes where a read-only root forbids it | The lab runs the picker at `restricted` with a read-only root. The chart cannot add an emptyDir, so the picker has no `/tmp`, and it ran | [05.02](../05-security/02-pod-security.md) |
 | A group member fails and the group runs one Pod short with no alert | `restartPolicy: RecreateGroupOnPodRestart`. One failed Pod recreates the whole group, so the group does not run one member short | Lab step 21 (one member killed, and the whole group is recreated) |
-| The `lws-system` namespace has no NetworkPolicy | None in that namespace. The lab script's header says the API server calls the controller's webhook from an address a NetworkPolicy cannot select by label, so this chapter adds no policy there | [02.06](../02-networking/06-network-policies.md) for the policies the other namespaces get |
+| The `lws-system` and `p12-15-istio` namespaces have no NetworkPolicy | None in those namespaces. The lab script's header says the API server calls the LWS controller's webhook from an address a NetworkPolicy cannot select by label, and the lab did not test that claim. The [NetworkPolicy docs][netpol] list the selectors a rule can use (pods, namespaces and IP blocks). The `p12-15-istio` namespace holds only the mesh control plane, and the lab adds no policy there | [02.06](../02-networking/06-network-policies.md) for the policies the other namespaces get |
 
 Before you rely on any row, check three things in your own cluster:
 
@@ -333,8 +347,9 @@ to the script below. Each fix is in the script now.
 - A `FailClose` patched onto the pool was not honoured by the gateway in the
   recordings that tried it. Part A3 shows what each recording did.
 - The leader-failover step gave no errors in four recordings and 42 and 45
-  HTTP 500s in the last two. Part A4 gives the counts. The step is not
-  repeatable, and this chapter treats it that way.
+  HTTP 500s in the last two. Those are the two recordings that restarted
+  istiod under `FailClose`, and the lab never re-read the gateway's mode
+  afterwards. Part A4 gives the counts and the likely confound.
 
 ### The install, reused from 12.06
 
@@ -619,7 +634,9 @@ The policies are default-deny for ingress in the pool and gateway namespaces,
 with an allow for each path the route needs. The gateway and the picker may
 reach the model servers on 8000, because the picker also scrapes their
 metrics there. Only the gateway may reach the picker, on its ext_proc port
-9002. Step 10 adds the client path.
+9002. The lab applies these policies and does not send a request that they
+should refuse, so it shows that the gateway path works and not that the
+others are blocked. Step 10 adds the client path.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -769,6 +786,47 @@ has no `/tmp`, and it ran without one.
     flags:
       v: 4
 ```
+
+The rest of the values file sets the plugin list and the fields the later
+parts change. This is a fragment of the file, not a manifest. The plugin list
+holds the three scorers and the two plugins that read the replicas' metrics.
+The `insecureSkipVerify` parameter does nothing here, because the scheme is
+`http`. The picker's failure mode is `router.inferencePool.failureMode`. The
+chart default is `FailOpen`, and Part A3 changes it. The picker's replica
+count, `haMode`, rollout strategy and PodDisruptionBudget are `router.epp`
+fields, and Part A4 sets them.
+
+```yaml
+router:
+  inferencePool:
+    failureMode: FailOpen
+  epp:
+    replicas: 1
+    pluginsConfigFile: lab-plugins.yaml
+    pluginsCustomConfig:
+      lab-plugins.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        plugins:
+        - type: queue-scorer
+        - type: kv-cache-utilization-scorer
+        - type: prefix-cache-scorer
+        - type: metrics-data-source
+          parameters: {scheme: "http", path: "/metrics", insecureSkipVerify: true}
+        - type: core-metrics-extractor
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: queue-scorer
+            weight: 2
+          - pluginRef: kv-cache-utilization-scorer
+            weight: 2
+          - pluginRef: prefix-cache-scorer
+            weight: 3
+```
+
+The lab sets no `featureGates`, so the picker's flow-control layer is off.
+Part A1 explains what that means for priority.
 
 ```bash
 epp_install 3 1 ""   # helm upgrade --install vllm-sim ... with the three scorers at 2, 2 and 3
@@ -982,6 +1040,12 @@ ClusterRole and binding that allow it one verb, `get`, on the `/metrics` path.
 The ServiceAccount is named `epp-metrics-reader`. The lab mints a short token
 for it with `kubectl create token` for each scrape and never prints it.
 
+```bash
+kubectl create serviceaccount epp-metrics-reader -n p12-15-pool
+kubectl create clusterrole p12-15-epp-metrics-reader --verb=get --non-resource-url=/metrics
+kubectl create clusterrolebinding p12-15-epp-metrics-reader --clusterrole=p12-15-epp-metrics-reader --serviceaccount=p12-15-pool:epp-metrics-reader
+```
+
 <!-- gate: output -->
 ```text
 serviceaccount/epp-metrics-reader created
@@ -991,11 +1055,8 @@ clusterrole.rbac.authorization.k8s.io/p12-15-epp-metrics-reader created
 clusterrolebinding.rbac.authorization.k8s.io/p12-15-epp-metrics-reader created
 ```
 
-```bash
-kubectl create serviceaccount epp-metrics-reader -n p12-15-pool
-kubectl create clusterrole p12-15-epp-metrics-reader --verb=get --non-resource-url=/metrics
-kubectl create clusterrolebinding p12-15-epp-metrics-reader --clusterrole=p12-15-epp-metrics-reader --serviceaccount=p12-15-pool:epp-metrics-reader
-```
+The lab does not run `kubectl auth can-i` or a refused call against this
+account, so the chapter shows the grant and does not show a denial.
 
 Before the load test, the lab checks that the route answers for both
 objectives.
@@ -1019,7 +1080,7 @@ interactive 200
 batch 200
 ```
 
-### Part A1: a saturated pool sheds batch traffic and keeps interactive
+### Part A1: a saturated pool sheds batch traffic
 
 Part A1 fills the pool on purpose. Each simulator replica runs two requests at
 a time (`--max-num-seqs 2`), takes 100 ms for its first token, and 50 ms for
@@ -1058,9 +1119,18 @@ in the [utilization saturation detector][ref7] at v1.1.0, and its
 of 0.8.
 
 The priority rule decides what a saturated pool does with each request. A
-priority below zero is sheddable. Zero is the default, and higher numbers are
-served first. The [InferenceObjective types][ref8] define the field. The
-client picks its objective with the `x-llm-d-inference-objective` header.
+priority below zero is sheddable, and zero is the default. The
+[InferenceObjective types][ref8] define the field. The client picks its
+objective with the `x-llm-d-inference-objective` header.
+
+The lab does not set `featureGates: ["flowControl"]`, and the layer is off by
+default at v1.1.0 ([architecture notes][arch], lines 354 to 357). With it off,
+the picker admits a request through the
+[legacy admission controller][admission], which does one thing. It refuses a
+sheddable request when the pool's saturation is 1.0 or more, and it lets
+every other request through. So in this lab a priority of 10 and a priority
+of 0 behave the same, and nothing is queued or reordered in the picker. The
+test below shows the refusal, and it cannot show any ordering.
 
 Batch traffic goes first. Ten batch requests, priority -1, all get refused:
 
@@ -1129,12 +1199,18 @@ slowest 27.623357s
 ```
 
 All ten interactive requests get 200. The slowest one took 27.6 seconds. They
-were not refused: they waited, and the transcript does not say whether the
-wait was in the picker or in a replica's queue. That is the SLO point of this
-part. A 200 that waited 27.6 seconds is a success on the status code, and can
-still miss a latency target. An SLO for interactive traffic has to count the
-time spent waiting, or the 200s will hide the wait. Priority 10 only means
-"served first" and "never shed"; it does not make a full pool fast.
+were not refused, because a request with priority 10 is not sheddable. They
+waited, and with flow control off the wait was not in the picker. There is no
+picker queue in this configuration. The utilization detector is also added to
+the profile as a filter, and it keeps every endpoint when it would remove all
+of them ([architecture notes][arch], lines 363 to 366). The pool was
+saturated, so every replica was over the threshold and none was removed. The
+picker named a replica, and the request waited in that replica's own queue.
+That is the SLO point of this part. A 200 that waited 27.6 seconds is a
+success on the status code, and can still miss a latency target. An SLO for
+interactive traffic has to count the time spent waiting, or the 200s will
+hide the wait. In this setup priority 10 means only "not sheddable". It does
+not move a request ahead of any other, and it does not make a full pool fast.
 
 The picker's counters show the same split. The step prints the request and
 error series, by priority:
@@ -1174,8 +1250,9 @@ for i in 1 2 3; do curl -s -o /dev/null -w '%{http_code} ' localhost:18080/v1/ch
 ```
 
 In this test, batch requests are refused while the pool is saturated and
-return 200 afterwards. Interactive requests are not refused. They wait, and
-the wait is what you have to measure.
+return 200 afterwards. Interactive requests are not refused. They wait in the
+replicas' queues, and the wait is what you have to measure. The lab shows
+shedding and does not show ordering.
 
 The priority is read from the `x-llm-d-inference-objective` header, and the
 client sets it. The `batch` client here sent its own header, and nothing in the
@@ -1515,14 +1592,16 @@ Step 8 gives 90 percent: 21120 hits of 23472 queries. Each replica received
 7824 queries and hit 7040 of them, so the three replicas were loaded alike and
 hit alike. The prefix scorer is the difference between this step and step 9.
 Its score pointed the picker at the replica that held each prompt. The same
-split, 21120 of 23472, came out in all six recordings of the final script.
+split, 21120 of 23472, came out in all six recordings of the lab (runs 2 to
+7). The script changed between them in the failure-mode step, and not in this
+one.
 Each replica received 7824 queries, which is 12 requests of 652 tokens, as
 if each replica took the 12 sends of one prompt.
 
 Step 9 gives about a third, and the share varies from run to run. The final
 recording shows 35 percent, 8320 hits of 23472 queries. Across the six
-recordings of the final script the share ran from 14 percent to 57 percent
-(29, 44, 14, 22, 57 and 35). Report it as "about a third, and it moves
+recordings of the lab the share ran from 14 percent to 57 percent (29, 44,
+14, 22, 57 and 35). Report it as "about a third, and it moves
 between runs." The queries per replica were uneven here too: 9780, 3912 and
 9780. With no prefix signal in the profile, nothing steers a prompt to the
 replica that holds it.
@@ -1535,10 +1614,11 @@ Steps 9 and 10 both scatter prompts. Neither has any affinity, so each prompt
 lands on a replica by chance. The 14 to 57 percent spread in step 9 is that
 chance at work. It is not a ranking of the two paths, so do not read step 10
 as better or worse than step 9 from one recording. The plain Service is also
-not a measure of round robin as a policy: the lab never checked which rule
-the Service's proxy used to pick an endpoint.
+not a measure of any one balancing rule: the lab never checked which rule the
+Service's proxy used to pick an endpoint. [12.06][ref-1206-why] says iptables
+and nftables modes choose at random and only IPVS offers round robin.
 
-Three limits apply to all three results.
+Four limits apply to all three results.
 
 - The simulator's cache is simulated. The counters prove the routing decision:
   which replica each prompt reached, and whether its prefix was in the index.
@@ -1780,9 +1860,9 @@ answer was the one that did not match the source.
 Here is what the recordings did, and the chapter does not know why:
 
 - Recordings 2 to 5: the pool read `FailClose`, the gateway still read
-  `failure_mode_allow` true, and the six requests returned 200. Recordings 3
-  and 4 also touched the HTTPRoute (an annotation) and the gateway still did
-  not change.
+  `failure_mode_allow` true, and the six requests returned 200. Recording 4
+  also annotated the HTTPRoute and the gateway did not change. Recording 3
+  tried the same annotation in the wrong namespace, and it failed.
 - Recording 6: the same istiod restart as above. After 15 s the gateway
   still read true, and the six requests returned 200.
 - Recording 7, the one above: the same restart, and the gateway read false.
@@ -1861,18 +1941,33 @@ the same thing. The PodDisruptionBudget governs evictions, such as a node drain.
 It does not govern a Pod that is deleted or that crashes.
 
 With `router.epp.replicas` above 1, the chart turns on leader election by
-default. One replica serves and the others are warm standbys. Leader
-coordination uses a `coordination.k8s.io` Lease, and the default lease
-duration is 15 s ([the chart README][chart-readme]).
+default ([the chart README][chart-readme]). One replica serves and the others
+are warm standbys. Leader coordination uses a `coordination.k8s.io` Lease,
+and the default lease duration is 15 s ([the operations guide][ops]).
 
 Step 12 installs two pickers with a PodDisruptionBudget. The third argument,
-empty here, is `haMode`, and the chart default applies. Four more helpers
-make the step readable: `epp_leader` prints the Pod that holds the Lease,
-`evict` posts an Eviction for a Pod and prints the API's answer, `failover`
-deletes the leader at once and times the standby taking the Lease, and
-`traffic_start` and `traffic_stop` run three background clients through the
-gateway and count the status codes they got. Each client sends a request,
-waits 0.2 s and sends the next.
+empty here, is `haMode`, and the chart default applies. The values that the
+helper writes for this step are below, as a fragment of the values file and
+not a manifest. The PodDisruptionBudget the chapter relies on is the
+`podDisruptionBudget` field here, and `kubectl get pdb` below shows it.
+
+```yaml
+router:
+  inferencePool:
+    failureMode: FailOpen
+  epp:
+    replicas: 2
+    haMode: ""
+    deploymentStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1, maxSurge: 0}}
+    podDisruptionBudget: {enabled: true, minAvailable: 1}
+```
+
+Four more helpers make the step readable: `epp_leader` prints the Pod that
+holds the Lease, `evict` posts an Eviction for a Pod and prints the API's
+answer, `failover` deletes the leader at once and times the standby taking
+the Lease, and `traffic_start` and `traffic_stop` run three background
+clients through the gateway and count the status codes they got. Each client
+sends a request, waits 0.2 s and sends the next.
 
 ```bash
 epp_leader() { kubectl get lease -n "$NS_POOL" -o jsonpath='{.items[0].spec.holderIdentity}' | cut -d_ -f1; }
@@ -1975,18 +2070,33 @@ traffic_stop leader-kill.codes
 
 The standby took the Lease 4 s after the delete. Across the recordings the
 handover took 2 to 5 s. In the final recording 45 of 123 requests failed with
-500. Four earlier recordings (2 to 5) had no errors at all, and recording 6
-had 42, so the step is not repeatable, and the count depends on something
-the lab does not control. The operations notes say that in Gateway mode with
-`FailOpen` the gateway bypasses an unreachable picker during a leader change
-and routes without scoring ([the operations notes][ops]). Most of the
-recordings agree: no errors. The 500s do not. The same page says that a
-request whose ext_proc stream fails after the body was sent fails with 500
-instead, but it writes that for the standalone Envoy mode, and the lab ran the
-Gateway mode. So that note may explain the 500s, and the lab did not confirm
-it. The cost of default leader election is a handover of a few seconds in
-which no picker scores traffic, and in some runs a share of requests fail
-outright. If you cannot afford that, use `all-active`.
+500. Recordings 2 to 5 had no errors at all, and recording 6 had 42.
+
+Read that split against Part A3 before you draw a conclusion from it. The
+500s appear only in recordings 6 and 7, the two that restarted istiod while
+the pool said `FailClose`. Recordings 2 to 5 never restarted istiod, the
+gateway stayed at `failure_mode_allow` true, and they had zero errors. After
+step 11 the script returns the pool to `FailOpen` with `epp_install` and
+never reads `failure_mode_allow` again. The lab did not read it between
+step 11 and this step. Part A3 found that the gateway does not follow pool
+changes reliably. So the most likely reading is that the gateway was still
+running `failure_mode_allow` false when the leader died with the standby not
+Ready. Then these 500s are the `FailClose` of step 11, left over, and not the
+cost of leader election. That is a reading and not a result. In recording 6
+the value was still true 15 s after the restart, and the lab did not read it
+again, so it may have changed afterwards.
+
+The operations notes say that in Gateway mode with `FailOpen` the gateway
+bypasses an unreachable picker during a leader change and routes without
+scoring ([the operations notes][ops]). Recordings 2 to 5 agree: no errors.
+The same page says that a request whose ext_proc stream fails after the body
+was sent fails with 500, but it writes that for the standalone Envoy mode,
+and the lab ran the Gateway mode, so that note is a second possible cause
+that the lab did not test. The lab therefore does not show what leader
+election costs in requests. It shows a handover of a few seconds in which no
+picker scores traffic. To measure the cost, read `failure-mode` after the
+pool is back at `FailOpen` and again before the leader is deleted, and use
+that run.
 
 Step 13 repeats the test with `haMode` set to `all-active`, where every replica
 serves.
@@ -2075,13 +2185,14 @@ Part A4 covered the picker. The model servers are the second set of Pods
 behind the pool, and the pool must keep routing while they change. Step 14
 rolls them under traffic, with the default surge and unavailable values and no
 `preStop` hook. The traffic helper takes an optional second argument for the
-maximum token count, 60 here. The transcript's comment says the requests take
-about 3 seconds each, but the slowest answer was 0.53 s: the simulator runs in
-echo mode, so a short prompt gets a short answer, whatever the cap. Treat the
-comment as wrong.
+maximum token count, 60 here. The requests were expected to take about 3
+seconds each, but the slowest answer was 0.53 s: the simulator runs in echo
+mode, so a short prompt gets a short answer, whatever the cap. The
+transcript's own comment on this step says "about 3 seconds per request", and
+that comment is wrong. The block below leaves it out.
 
 ```bash
-traffic_start restart.codes 60   # about 3 seconds per request
+traffic_start restart.codes 60
 sleep 4
 kubectl rollout restart deployment/vllm-sim -n p12-15-pool
 kubectl rollout status deployment/vllm-sim -n p12-15-pool --timeout=240s | tail -n 1
@@ -2201,7 +2312,7 @@ The node used 1.157 GiB of its 15.61 GiB and ran at 29.93% CPU when it was
 measured. The memory pressure averages read 0.00 over 10, 60 and 300 s. The
 `total` is the stall time since boot in microseconds, 40 here, and it covers
 the whole runner and not one container. The same line in the six recordings
-of the final script read from 5 to 1230, so the runner was never short of
+of the lab (runs 2 to 7) read from 5 to 1230, so the runner was never short of
 memory in any of them. A laptop with less headroom may be. Next, count the
 Pods and read the node's allocated resources.
 
@@ -2276,7 +2387,7 @@ ServiceAccount token, a non-root UID, a read-only root filesystem, dropped
 capabilities and the RuntimeDefault seccomp profile. The namespaces are
 labelled `restricted`, and a default-deny NetworkPolicy covers the group's
 namespace. `lws-system` has no NetworkPolicy, for the reason the threat table
-gives.
+gives, and the lab did not test that reason.
 
 The model servers are stubs. Each Pod runs the curl image, pinned by digest,
 with `sleep` as its process. A stub stands in for a shard, so that placement,
@@ -2728,6 +2839,7 @@ back as a unit. Chapter 12.14 <!-- link-later: 12.14 --> covers the cold
 start, and this section does not repeat it. Group 1 kept the Pods it had, so
 the replica it forms was never part of the loss. The lab sent no traffic to
 the stubs, so it does not show what a client of group 0 saw.
+
 #### A rolling update by group
 
 The rollout strategy is set in the manifest. `maxUnavailable` and `maxSurge`
@@ -2865,9 +2977,9 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=78
 
 The three node containers used 761.9, 190.5 and 146.2 MiB, about 1.1 GiB, on
 a 16 GiB runner. The memory pressure `total` for "some" read 86 here, and
-between 86 and 3033 in the six recordings. These numbers describe the stub
-cluster and say nothing about a model server. The lab ran for 10 minutes in
-total.
+between 86 and 3033 in the six recordings of the lab. These numbers describe
+the stub cluster and say nothing about a model server. The lab ran for 10
+minutes in total.
 
 Delete the cluster.
 
@@ -2940,6 +3052,18 @@ ran in the lab.
   routing decision and not time to first token or GPU eviction. llm-d's "3x
   output throughput and 2x faster TTFT vs round-robin on 4x MI300X" is cited
   only, from the [llm-d README][llm-d].
+- **The picker's flow-control layer, and priority as an ordering.** The lab
+  never sets `featureGates: ["flowControl"]`, so nothing was queued or
+  reordered in the picker. With the layer on, requests that cannot dispatch
+  under saturation wait in a picker-side queue ordered by priority. The
+  queue is bounded by `defaultRequestTTL` (60 s by default at v1.1.0) and by
+  the per-band `maxRequests` (5000) and `maxBytes` limits. A queued request
+  can still be refused: an expired TTL returns 429 with
+  `x-llm-d-request-dropped-reason: rejected-ttl-expired`, so a non-sheddable
+  request is not "never shed" there either. Sources: the
+  [architecture notes][arch] (lines 354 to 357), the [operations
+  guide][ops] (lines 23 to 32) and the [release notes][release-notes] (the
+  entries for `defaultRequestTTL` and for the 429 on TTL expiry).
 - **Setting or checking the InferenceObjective header at the gateway, so
   that a tenant cannot claim priority 10.** The lab sets the header from the
   client and tests no gateway control. The header is read from the request:
@@ -3000,18 +3124,24 @@ headroom of 0. For each endpoint it takes the larger of queue depth divided by
 5 and KV-cache usage divided by 0.8. The pool's saturation is the average over
 the endpoints ([`config.go`][sat-config] and [`detector.go`][ref7]). The
 interface's own comment says that at 1.0 or more dispatch stops and requests
-are buffered ([`plugins.go`][sat-iface]). A stale endpoint counts as fully
+are buffered ([`plugins.go`][sat-iface]), which is the behavior of the
+flow-control layer. A stale endpoint counts as fully
 saturated by default, and the detector's source comment says a fleet-wide
 metrics failure halts dispatch entirely rather than admitting blind. A picker
 that cannot scrape its replicas therefore looks like a saturated pool. If
 you see 429s with an idle pool, look at the picker's scrape first.
 
 A request is sheddable when its priority is below zero
-([`sheddable.go`][sheddable]). Higher priority is served first, and 0 is the
-value when no objective applies ([the objective types][ref8]). Step 7 shows
-the sheddable side. The buffering comment fits the 27.6 s wait of the
-interactive requests, but the transcript does not say whether they waited in
-the picker or in a replica.
+([`sheddable.go`][sheddable]), and 0 is the value when no objective applies
+([the objective types][ref8]). Step 7 shows the sheddable side. Without
+`featureGates: ["flowControl"]`, which the lab does not set, the
+[legacy admission controller][admission] refuses a sheddable request at
+saturation 1.0 or more and passes the rest, so a priority above 0 changes
+nothing. The interface comment about buffering at 1.0 describes the
+flow-control layer, which was off. The 27.6 s wait of the interactive requests
+was therefore spent in the model servers' own queues: the pool was saturated,
+and the utilization filter keeps all endpoints when every one is over its
+threshold.
 
 ### Failure mode and leader election
 
@@ -3054,17 +3184,20 @@ choices. The lab tested only the default.
 > a PodDisruptionBudget that can be satisfied. With leader election, a
 > `minAvailable: 1` budget and a standby that is not Ready allow no voluntary
 > disruption at all (step 12), so a node drain stalls on the picker. Expect a
-> handover of a few seconds in which requests may fail, and measure it in
-> your own cluster, because the lab's count went from 0 to 45 between runs.
+> handover of a few seconds in which no picker scores traffic, and measure
+> what it costs in your own cluster. The lab's 42 and 45 failed requests came
+> only from recordings with a stale `FailClose` in play, so they do not
+> show the cost of leader election.
 
 > **In production:** do not take the chart's picker size. The chart asks for 8
 > CPU and 8 GiB of memory. Size from measurement, and keep the memory limit.
 
 > **In production:** the objective header must be set or checked at the
 > gateway, and not trusted from clients. The lab did not test this. Anything
-> that can send `x-llm-d-inference-objective` can ask for priority 10, and
-> nothing in the lab stops it. Treat an untrusted tenant's priority as a
-> policy you have to build, and test it with the 429 you saw in step 7.
+> that can send `x-llm-d-inference-objective` can ask for priority 10 and
+> escape shedding, and nothing in the lab stops it. Treat an untrusted
+> tenant's priority as a policy you have to build, and test it with the 429
+> you saw in step 7.
 
 > **In production:** drain each model server for longer than the longest
 > generation it may run, or a response is cut off partway. The lab's rollout
@@ -3188,15 +3321,16 @@ Checklist:
    </details>
 
 3. **The plain-Service run reported 44 percent prefix hits. Why is that not
-   a measure of round robin?**
+   a measure of a balancing rule?**
    <details><summary>Show answer</summary>
 
    It is one run, and the other five recordings of the same step gave 37, 37,
    23, 45 and 41 percent. The prompts scatter by chance, the per-replica query
    counts were uneven, and the lab never checked which rule the Service used.
-   The number describes that path in that run. It does not isolate round
-   robin as a policy, and it is not a clean comparison with the picker's 90
-   percent, which was the same in every recording.
+   A plain Service balances connections, at random in iptables and nftables
+   mode ([12.06][ref-1206-why]). The number describes that path in that run.
+   It does not isolate one balancing rule, and it is not a clean comparison
+   with the picker's 90 percent, which was the same in every recording.
 
    </details>
 
@@ -3228,10 +3362,13 @@ Checklist:
    Anything that can reach the gateway with the header can claim priority 10,
    and nothing in the lab stops it. The picker reads the header from the
    request ([`consts.go`][objective-consts]), and the lab sets it from the
-   client. Such a tenant is never shed and is served first, which starves the
-   others. The control belongs at the gateway: strip the header from untrusted
-   sources, or set it from the caller's verified identity. This chapter did
-   not test that control.
+   client. Such a tenant escapes shedding: its requests are not refused at
+   saturation, while honest batch clients get 429. Ordering by priority
+   exists only with `featureGates: ["flowControl"]`, which the lab did not
+   enable, so the lab did not show that the tenant is also served first. The
+   control belongs at the gateway: strip the header from untrusted sources,
+   or set it from the caller's verified identity. This chapter did not test
+   that control.
 
    </details>
 
@@ -3255,7 +3392,9 @@ Checklist:
   HTTPRoute objects.
 - Lab files: [the lab script][ref1] and [the recorded evidence][ref-evidence].
 
+[netpol]: https://kubernetes.io/docs/concepts/services-networking/network-policies/
 [ref-1206]: 06-model-serving-and-inference.md#7-route-to-a-pool-of-model-servers-with-the-gateway-api-inference-extension
+[ref-1206-why]: 06-model-serving-and-inference.md#why-a-service-balances-llm-replicas-badly
 [ref1]: ../examples/security-lab/labs/12-15.sh
 [ref-evidence]: ../examples/security-lab/evidence/12-15.txt
 [ref2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49010893843
@@ -3278,6 +3417,9 @@ Checklist:
 [ipt]: https://github.com/kubernetes-sigs/gateway-api-inference-extension/blob/v1.6.2/api/v1/inferencepool_types.go
 [values]: https://github.com/llm-d/llm-d-router/blob/v1.1.0/config/charts/routerlib/values.yaml
 [ops]: https://github.com/llm-d/llm-d-router/blob/v1.1.0/docs/operations.md
+[arch]: https://github.com/llm-d/llm-d-router/blob/v1.1.0/docs/architecture.md
+[release-notes]: https://github.com/llm-d/llm-d-router/blob/v1.1.0/RELEASE-NOTES.md
+[admission]: https://github.com/llm-d/llm-d-router/blob/v1.1.0/pkg/epp/requestcontrol/admission.go
 [chart-readme]: https://github.com/llm-d/llm-d-router/blob/v1.1.0/config/charts/README.md
 [istio-route]: https://github.com/istio/istio/blob/1.32.1/pilot/pkg/config/kube/gateway/route_collections.go
 [istio-route-build]: https://github.com/istio/istio/blob/1.32.1/pilot/pkg/networking/core/route/route.go
