@@ -158,7 +158,7 @@ threats belong to the serving system as a whole, not to one container.
 | A request flood buys replicas | `maxReplicaCount` 4, `maxReplicas` 6, a quota, the cost ceiling | [12.06 step 3][c12-06-ceiling] |
 | A monitoring outage changes the replica count | `fallback` holds 3 replicas, and the HPA holds its count | [Part A, 5](#part-a-5-deliberate-prometheus-stops) |
 | Weights as a volume are code-adjacent data | Reference by digest, `readOnly: true`, namespace stays `restricted` | [12.09][c12-09] |
-| An open `/metrics` endpoint that the adapter and KEDA read | A NetworkPolicy that admits only Prometheus, the k6 Pods and the front | [Part A, 1](#part-a-1-the-cluster-the-namespaces-and-the-tools), [12.13][c12-13] |
+| An open `/metrics` endpoint that the adapter and KEDA read | A NetworkPolicy that admits only Prometheus, the k6 Pods and the front | [Part A, 1](#part-a-1-the-cluster-the-namespaces-and-the-tools) (step 4a shows a Pod refused), [12.13][c12-13] |
 | A pre-pull DaemonSet and placeholder Pods hold capacity others want | A low priority class | [04.03][c04-03], [06.06][headroom] |
 | A registry that every node pulls from at once | Pre-pull and peer-to-peer | [The thundering herd, sized](#the-thundering-herd-sized) |
 
@@ -196,7 +196,8 @@ When the page and the code disagree, say so in your own review.
 **Open metrics.** The scaler reads the engine's `/metrics` endpoint. Any Pod
 that can reach that endpoint can read the queue, and a flood can be timed
 against it. A NetworkPolicy that admits only the scraper closes the path.
-The lab applies that policy in Part A, 1. [12.13][c12-13] and
+The lab applies that policy in Part A, 1, and shows a Pod that is not on the
+list being refused. [12.13][c12-13] and
 [12.09][c12-09] cover the endpoint itself.
 
 **Pre-pull and shared capacity.** A DaemonSet that pre-pulls the engine image
@@ -246,17 +247,17 @@ across columns. A phase that the lab did not run says "cited".
 ```text
 Part B: weights on one node            Part A: an engine back from zero
 -----------------------------------    -----------------------------------
-schedule   599 ms to Ready, with the   t=+0 s    request held, no engine Pod
-           image already on the node   t=+5 s    replicas 1 (polling 5 s)
+schedule   860 ms to Ready, with the   t=+0 s    request held, no engine Pod
+           image already on the node   t=+7 s    replicas 1 (polling 5 s)
 node       cited, not run              t=+17 s   Ready (the engine's own
-pull       2,989 ms to Ready, cold               10 s start is configured)
-weights    in the same pull            t=20.14 s first answer, 20,140 ms
-load       1 s to read the volume
+pull       3,640 ms to Ready, cold               10 s start is configured)
+weights    in the same pull            t=20.27 s first answer, 20,270 ms
+load       under 1 s to read it
 warm-up    20 s, configured
-total      25,354 ms to Ready
+total      25,330 ms to Ready
 ```
 
-The lab does not split the 20,140 ms of Part A into these phases, because the
+The lab does not split the 20,270 ms of Part A into these phases, because the
 simulator has no weights to pull. Part B times the phases that a pull and a
 read add, with a stand-in for the engine. The phase list shows where the time
 goes so that you can measure your own engine the same way.
@@ -340,8 +341,8 @@ evaluation, in the opposite direction. At c = 5 the rule asks for 2 replicas,
 and at c = 3 it asks for 6. So a real ramp does not settle at 4. This is
 derived from the formula, and the lab does not isolate it.
 
-The lab's ramp went 1, 5, 4, 6 and back to 1 replicas (Part A, 3). Four things
-shaped the path:
+The lab's ramp went 1, 5, 6, 4, 3 and back to 1 replicas (Part A, 3). Four
+things shaped the path:
 
 - **Imbalance.** A user on a keep-alive connection stays on the replica it
   reached first, so a new replica gets only the users that connect after it
@@ -357,9 +358,10 @@ shaped the path:
   cannot say that 6 replicas are more than 24 users need.
 - **The stabilization window of 45 seconds.** The lab shortens the scale-down
   window from its default of 300 seconds (a comment in the manifest says so).
-  The waiting total reached 0 at about 125 s and the count stayed at 6 until
-  about 145 s, then fell to 4 and to 1 by 166 s. That fits a window of this
-  length, but the lab does not isolate it.
+  The waiting total reached 0 at about 125 s. The count stayed at 6 until
+  then, fell to 4 by 135 s and to 3 by 155 s, and reached 1 by 166 s. The
+  last sample above the target was at 94 s, so the first fall came about 40 s
+  later. That fits a window of this length, but the lab does not isolate it.
 
 The signal has a limit that matters for the next section. Queue depth says
 nothing below the knee, and it says nothing at all when no engine runs. A
@@ -446,7 +448,9 @@ KEDA activates the Deployment from zero only when a trigger is "greater than"
 its value, not "greater than or equal to" ([KEDA scaling
 deployments][keda-deploy]). The ScaledObject sets no `activationThreshold`.
 The Prometheus scaler's default is 0 ([KEDA Prometheus scaler][keda-prom]), so
-a single request in flight activates it. After that the HPA that KEDA manages
+a single request in flight activates it. The threshold belongs to each
+trigger, so a trigger that reads the engine's queue cannot wake an engine
+that does not exist. After that the HPA that KEDA manages
 scales from 1 to N, and KEDA moves only between 0 and 1 ([ScaledObject
 spec][keda-spec]).
 
@@ -461,11 +465,11 @@ they hold a request before you pick one.
 ### What the first user waits for
 
 The lab sent one request to the front with no engine running (Part A, 4). The
-replica count went from 0 to 1 at +5 s, and the Pod was Ready at +17 s. The
-request was held until then, and the first answer took 20,140 ms. A second
-request, with an engine running, took 633 ms.
+replica count went from 0 to 1 at +7 s, and the Pod was Ready at +17 s. The
+request was held until then, and the first answer took 20,270 ms. A second
+request, with an engine running, took 631 ms.
 
-The 5 s is the lab's `pollingInterval`, and the default is 30 s: with the
+The lab's `pollingInterval` is 5 s, and the default is 30 s: with the
 default, the replica could have appeared up to 30 s later ([ScaledObject
 spec][keda-spec]). The lab also sets `cooldownPeriod` to 20 s, and the default
 is 300 s. The cooldown applies only when KEDA scales to zero, so it does not
@@ -478,7 +482,7 @@ measured load time. A real first request pays for more: the node may need
 to be provisioned, the image and the weights pulled, the weights loaded and
 the engine warmed up. The next section measures those phases one at a time. The
 lab also does not split the 3 s between the Pod being Ready at +17 s and the
-answer at 20.1 s.
+answer at 20.3 s.
 
 ### When it is worth it
 
@@ -556,17 +560,21 @@ across a real network.
 
 | Phase | What the lab saw | Fix for the phase |
 |---|---|---|
-| Schedule | A second Pod, with the image already on its node, was Ready 599 ms after the apply | Spare capacity, so a node is free when the Pod arrives |
+| Schedule plus start, image present | A second Pod, with the image already on its node, was Ready 860 ms after the apply, so this is the floor for everything but the pull and the engine's own start | Spare capacity, so a node is free when the Pod arrives |
 | Node provisioning | Not run: Karpenter and the Cluster Autoscaler add a node before anything else | Warm nodes, or placeholder Pods ([06.06 section 6][headroom]) |
-| Image pull | 2,989 ms to Ready for a cold pull, and 3.274 s in the kubelet's event | A pre-pulled image, and a node-local cache or peer-to-peer |
-| Weight download | The same pull: one layer of 335,646,907 bytes | Fewer bytes (quantization, [12.13][c12-13]), a local mirror, or peers that hold the layer |
-| Load | 1 s to read the volume in the stand-in; a real engine's load is its own number | Measure the engine's own startup log, then a faster volume or a smaller artifact |
+| Image pull | 3,640 ms to Ready for a cold pull, and 3.076 s in the kubelet's event | A pre-pulled image, and a node-local cache or peer-to-peer |
+| Weight download | The same pull: one layer of 335,646,909 bytes | Fewer bytes (quantization, [12.13][c12-13]), a local mirror, or peers that hold the layer |
+| Load | Under 1 s to read the volume in the stand-in; a real engine's load is its own number | Measure the engine's own startup log, then a faster volume or a smaller artifact |
 | Warm-up | 20 s, configured in the stand-in: it stands in for compiling and capturing graphs | A persistent compile cache (named, not run) |
-| Probes | 25,354 ms to Ready for the whole stand-in start | A `startupProbe` sized to the measured start |
+| Probes | 25,330 ms to Ready for the whole stand-in start | A `startupProbe` sized to the measured start |
 
-The kubelet's event says the pull took 3.274 s, and the lab's own clock says
-the Pod was Ready 2,989 ms after the apply. The two clocks differ by 285 ms,
-and the lab does not explain the gap. Read both as about 3 s.
+The kubelet's event says the pull took 3.076 s, and the lab's own clock says
+the Pod was Ready 3,640 ms after the apply. The two spans differ, and they fit
+together: the lab's clock starts before `kubectl apply` and stops at Ready, so
+it also holds scheduling, the volume mount, the container start and the
+readiness check. The 564 ms left over is those steps. Take the 3,640 ms as
+apply to Ready, and the event's figure as the kubelet's own count of the pull.
+The lab does not split the 564 ms any further.
 
 The stand-in's load and warm-up are not what a real engine does, so only the
 pull and its byte count carry over to your own system. The rest is yours to
@@ -623,9 +631,9 @@ baseline on the Pod. The volume is the part that is new:
 
 The kubelet pulls the volume's image the way it pulls a container image, and
 mounts the result read-only at `/weights`. On a cold node the first Pod was
-Ready 2,989 ms after the apply, and the registry served the layer in 3
+Ready 3,640 ms after the apply, and the registry served the layer in 3
 requests. A second Pod on the same node, with the image present, did not pull
-and was Ready after 599 ms. The mounted file was the one that the lab built:
+and was Ready after 860 ms. The mounted file was the one that the lab built:
 the check compares its size and its sha256.
 
 A restricted namespace admitted the Pod, so the lab needed no namespace
@@ -638,8 +646,8 @@ code and the page disagree, and the lab sides with the code because it ran.
 A pre-pull moves the weight download off the start path. A DaemonSet mounts
 the same weights image on every node, so each node holds the layer before a
 serving Pod needs it. In the lab (Part B, 2) the DaemonSet was Ready on both
-workers 4,807 ms after the apply. A Pod that then mounted the weights was
-Ready in 604 ms, against 2,989 ms for the cold pull. The pre-pull pays the
+workers 4,540 ms after the apply. A Pod that then mounted the weights was
+Ready in 570 ms, against 3,640 ms for the cold pull. The pre-pull pays the
 download once, on the node, before any user waits.
 
 The DaemonSet holds one small Pod per node, and it takes capacity that serving
@@ -670,40 +678,54 @@ source. The bytes still have to move, but they stop all crossing one link.
 
 ## The thundering herd, sized
 
-The herd is per node, not per Pod. Two pieces of code explain why, and the
-lab's counts agree with them.
+The herd is per node, not per Pod. The lab shows that, and it does not isolate
+the mechanism. Two pieces of code are the likely cause, and they work at
+different levels.
 
+- The kubelet's `serializeImagePulls` defaults to `true`, so a node pulls one
+  image at a time ([kubelet configuration types][kubelettypes], lines 561 to
+  573). The field also rules out `maxParallelImagePulls`. Three Pods that name
+  the same image reach the runtime one after another, and the later ones find
+  the content already on the node.
 - containerd's content store opens one writer per reference and retries while
   the reference is locked, so a second fetch of the same blob waits for the
   first instead of starting its own. This is reasoned from the code
-  ([`OpenWriter`][containerdhelpers], lines 147 to 180), and the lab counts
-  the registry's requests to check it.
-- The kubelet's `serializeImagePulls` defaults to `true`, so a node pulls one
-  image at a time ([kubelet configuration types][kubelettypes], lines 561 to
-  573). The field also rules out `maxParallelImagePulls`.
+  ([`OpenWriter`][containerdhelpers], lines 147 to 180). It protects pulls
+  that run in parallel, which is what `maxParallelImagePulls` allows. With the
+  default of serialized pulls the lock is probably never contended, and the
+  lab did not run parallel pulls, so it did not test it.
 
-### What containerd does with three Pods on one node
+### Three Pods on one node
 
-The lab removed the weights image from the worker first, so no copy was on
-the node when the three Pods were created (Part B, 2). The three Pods were
-Ready 3,075 ms after the apply, against 2,989 ms for one Pod on a cold node.
-The registry served 335,646,907 bytes in 3 requests, which is the count for
+The lab removed the weights image from the worker first. Before the Pods
+started it listed the images on the node with `crictl images`, and the
+listing held busybox and no weights image. That listing is the check: the
+count of weights images was 0, and busybox shows that the listing works. Then
+it created three Pods on that worker (Part B, 2). They were Ready 3,390 ms
+after the apply, against 3,640 ms for one Pod on a cold node. The registry
+served 335,646,909 bytes in 3 requests, which is the count and the bytes of
 one pull. The registry log counts 3 requests per pull, so the check compares
-with one pull and does not expect one request. containerd fetched the layer
-once, and the other two Pods waited on that fetch.
+with one pull and does not expect one request.
+
+That is what the lab observed: one pull's bytes and request count for three
+Pods on a node. It does not tell the kubelet's queue from containerd's lock.
+The likely cause is the serialized pull queue plus the runtime finding the
+content already present for the second and third Pod.
 
 ### Two nodes at once
 
 Two workers pulled the same image at the same time. The registry served
-671,293,814 bytes in 6 requests, which is twice the bytes of one pull. Each
-node was Ready in about 5.3 s (5,357 and 5,333 ms), against about 3.0 s for
-one node alone (2,989 and 3,121 ms). The herd is per node, not per Pod.
+671,293,818 bytes in 6 requests, which is twice the bytes of one pull. Each
+node was Ready in about 4.6 s (4,610 and 4,570 ms), against 3,640 and
+2,590 ms for one node alone. The herd is per node, not per Pod.
 
 State the limits plainly. The registry and the nodes share one machine, so
 the pull times say little about a laptop or a network. There is one recording
-of each step. The single pull ranged from 1.3 s to 3.2 s across the lab's
-recordings, so the milliseconds are indicative. The byte counts are the
-finding, and they did not vary.
+of each step, and it is the one that is committed. The single pull took
+3,640 ms and 2,590 ms in it. Earlier recordings, which are not kept, ran from
+1.2 s to 3.2 s, so the milliseconds are indicative. The byte counts are the
+finding. They differ by 2 bytes between recordings (335,646,907 and
+335,646,909) and are the same within one.
 
 ### The arithmetic for N nodes
 
@@ -714,9 +736,9 @@ takes its own copy of the bytes, so:
 time to pull everywhere = bytes x nodes / registry egress
 ```
 
-The two-node run moved 671,293,814 bytes in 5.333 to 5.357 s, which is about
-125 to 126 MB/s of aggregate egress. So N nodes of this 335.6 MB image would
-take about N x 2.7 s. That is an extrapolation from two nodes on one machine,
+The two-node run moved 671,293,818 bytes in 4.570 to 4.610 s, which is about
+146 to 147 MB/s of aggregate egress. So N nodes of this 335.6 MB image would
+take about N x 2.3 s. That is an extrapolation from two nodes on one machine,
 and not a measurement of a production registry. Keep the label on any number
 that comes from it.
 
@@ -757,24 +779,24 @@ the chapter's output leaves that line out.
 
 The stand-in engine reads the whole weights file with `sha256sum`, waits a
 configured 20 s of warm-up, and then serves `/health`. Measured with a
-generous probe, it was Ready 25,354 ms after the apply. The volume read took
-1 s, and the warm-up is a setting, so the 20 s is configured and not
-measured. The weights image was already on that node from the pre-pull, so
-this start holds no pull. The rest of the 25 s is scheduling, the container
-start and the probe periods.
+generous probe, it was Ready 25,330 ms after the apply. The volume read took
+under 1 s (the script prints whole seconds and printed 0). The warm-up is a
+setting, so the 20 s is configured and not measured. The weights image was
+already on that node from the pre-pull, so this start holds no pull. The rest
+of the 25 s is scheduling, the container start and the probe periods.
 
 The sizing rule used here is twice the measured start, divided by the period,
-rounded up. Twice 25.354 s is 50.7 s. Divided by a period of 5 s, that is
-10.14, and rounded up it is `failureThreshold` 11, a budget of 55 s. The
+rounded up. Twice 25.330 s is 50.7 s. Divided by a period of 5 s, that is
+10.13, and rounded up it is `failureThreshold` 11, a budget of 55 s. The
 printed line says "2 x 25 s" because the shell shows whole seconds, and the
-arithmetic uses 25.354 s. The rule is this chapter's choice and not a
+arithmetic uses 25.330 s. The rule is this chapter's choice and not a
 Kubernetes rule. The sized Pod had 0 restarts.
 
 ```yaml
       startupProbe:
         httpGet: {path: /health, port: 8000}
         periodSeconds: 5
-        failureThreshold: 11        # budget 55 s: 2 x 25.354 s, over 5 s, rounded up
+        failureThreshold: 11        # budget 55 s: 2 x 25.330 s, over 5 s, rounded up
 ```
 
 Apply the rule to your own engine: start it once with a generous probe, read
@@ -790,7 +812,7 @@ workers, with a registry container. It covers the weights image, the herd, the
 pre-pull and the `startupProbe`.
 
 The subsections are the chapter's, and each one names the transcript steps it
-covers. Part A, 1 is steps 1 to 3, Part A, 2 is step 4, and Part A, 3 is
+covers. Part A, 1 is steps 1 to 3 and 4a, Part A, 2 is step 4, and Part A, 3 is
 step 5. Part A, 4 to 6 are steps 6 to 8, and the footprint is step 9. In
 Part B, subsection 1 is steps 10 to 12, subsection 2 is steps 13 to 15, and
 subsection 3 is step 16. Step 17 is the footprint and the cleanup.
@@ -817,24 +839,25 @@ come up, as [06.06][c06-06] does for its load lab.
   makes its own clusters. The versions above come from steps 1, 2 and 10.
 - **Recorded on:** a GitHub Actions runner, Ubuntu 26.04.1 LTS, kernel
   7.0.0-1020-azure, 4 vCPU, about 16 GiB of memory and Docker 29.4.2. The run
-  is [actions/runs/49625148101][s4r1]. No other host recorded these numbers.
+  is [actions/runs/49638858781][s4r1]. No other host recorded these numbers.
 - **Timings:** the pull timings come from a runner whose registry shares the
   machine with the nodes. A laptop or a network will differ. The byte counts
   are the finding, and the milliseconds are indicative.
-- **Script and transcript:** [labs/12-14.sh][lab] (909 lines: it builds two
-  clusters and six workloads) and [evidence/12-14.txt][ev1214] (431 lines,
-  the runner's recording, unchanged). The script has 17 steps and 16 checks,
-  and all 16 passed.
+- **Script and transcript:** [labs/12-14.sh][lab] (953 lines: it builds two
+  clusters and six workloads) and [evidence/12-14.txt][ev1214] (453 lines,
+  the runner's recording, unchanged). The script has 17 numbered steps, a
+  step 4a, and 21 checks, and all 21 passed.
 - **Memory, measured with `docker stats` on the runner:** the Part A node
-  container held 1.019 GiB at the 24-user plateau and 962.5 MiB at the end. In
-  Part B the three nodes held 572.1, 132.7 and 139 MiB, and the registry
-  20.9 MiB, which is 864.7 MiB together. Both parts used less than the 1.6
+  container held 1.034 GiB at the 24-user plateau and 963 MiB at the end. In
+  Part B the three nodes held 575.9, 131.4 and 138.4 MiB, and the registry
+  21.8 MiB, which is 867.5 MiB together. Both parts used less than the 1.6
   and 2.2 GiB that the lab was planned for.
 - **Cleanup:** steps 9 and 17 delete both clusters and the registry
   container. `kind get clusters | grep -c '^p12-14'` prints 0 at the end.
 
-Five things did not work the first time. The lab made six recordings on the
-runner and one debugging pass on a lab host before the final one:
+Six things did not work the first time. The lab made six recordings on the
+runner and one debugging pass on a lab host before the first final one, and
+the review added two more:
 
 - **The engines exited at start.** With `--enable-kvcache` the simulator needs
   `POD_IP` in its environment, and without it the process exits with "IP should
@@ -852,10 +875,15 @@ runner and one debugging pass on a lab host before the final one:
   on, each of the 24 users stayed on the replica that existed when it
   connected. Six replicas ran, the queue stayed at 20, and the ramp finished
   583 requests with p50 5,709 ms and p95 5,724 ms. The lab now sets
-  `noConnectionReuse`, and the final ramp finished 1,841 requests with p50
-  1,029 ms and p95 3,076 ms.
+  `noConnectionReuse`, and the final ramp finished 1,978 requests with p50
+  955 ms and p95 2,856 ms.
 - **The registry log counts 3 requests per pull.** The check compares with one
   pull instead of expecting one request.
+- **A second Pod was timed at minus 62 ms.** The script read the wall clock,
+  and the clock stepped back during the run (probably time sync on the
+  runner, which the lab did not check). The script now
+  reads the machine's uptime, which does not step, so every duration in Part B
+  is from the new recording.
 
 ### Part A, 1: the cluster, the namespaces and the tools
 
@@ -909,7 +937,7 @@ kubectl context: kind-p12-14-a
 
 <!-- gate: output -->
 ```text
-the cluster was ready after 45 seconds
+the cluster was ready after 44 seconds
 ```
 
 The node reports the Kubernetes version and the containerd version the
@@ -932,9 +960,9 @@ needs are there: the adapter, the inference namespace and KEDA.
 <!-- gate: output -->
 ```text
 NAME             STATUS   AGE
-p12-14-adapter   Active   0s
+p12-14-adapter   Active   1s
 p12-14-infer     Active   1s
-p12-14-keda      Active   0s
+p12-14-keda      Active   1s
 ```
 
 Step 3 applies the NetworkPolicy file `netpol.yaml`. The lab starts from
@@ -1006,9 +1034,37 @@ ingress to the engines and the front from those same three. The last one lets
 only the KEDA and adapter namespaces reach Prometheus on its port. That is the
 control for the open `/metrics` endpoint: the engines accept connections only
 from the Pods that read them. Each allow is a separate object, so a reader can
-remove one and see which connection breaks. This lab shows the allowed path
-working (Prometheus scrapes the engines in Part A, 2) and does not show a
-refused request.
+remove one and see which connection breaks.
+
+The lab then shows the control working, in step 4a, once the engines run. The
+step is labelled deliberate. A Pod in a separate namespace, `p12-14-probe`,
+has no policy of its own, so its egress and DNS are open. It resolves the
+engine's Service name and asks for `/metrics` with a 3 second timeout.
+`workloads-ingress` admits only the k6, Prometheus and front Pods of
+`p12-14-infer`, so the request is refused and `wget` times out. As a control,
+Prometheus, which is on the list, reads the same endpoint from the same
+Service:
+
+<!-- gate: output -->
+```text
+Name:   sim-hpa.p12-14-infer.svc.cluster.local
+# ...
+wget: download timed out
+command terminated with exit code 1
+probe: wget exit code 1
+vllm:num_requests_waiting{model_name="chat-sim"} 0
+
+check: the probe Pod resolves the engine's Service name: ok
+check: the probe Pod's request for /metrics is refused (times out): ok
+check: Prometheus, which is on the list, gets the same /metrics: ok
+```
+
+The probe resolves the name (the chapter leaves out the address line) and then
+gets no answer. A timeout does not name its cause by itself, and the control
+shows that the endpoint is up and answers a listed Pod. The test covers one
+unlisted Pod in another namespace. It does not cover every source, and it does
+not cover an unlisted Pod inside `p12-14-infer`, which `default-deny` would
+also stop on egress.
 
 ### Part A, 2: KEDA, the adapter and the engines
 
@@ -1078,10 +1134,10 @@ The script then lists the Pods in the inference namespace. Each is Ready:
 <!-- gate: output -->
 ```text
 NAME                        READY
-front-7cb8f5b9d-h8jrn       true
-prom-575489447d-r9wmq       true
-sim-hpa-86bb7fddf-sjwqd     true
-sim-keda-58ccbdc764-7cw69   true
+front-7cb8f5b9d-74gdg       true
+prom-575489447d-j69n7       true
+sim-hpa-86bb7fddf-v5ktf     true
+sim-keda-58ccbdc764-59vnh   true
 ```
 
 The last check reads the queue metric through the aggregated API, for the
@@ -1170,43 +1226,44 @@ queue, the queue per replica and the desired count:
 ```text
 t=  0s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 t= 10s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
-t= 21s replicas=1 ready=1 waiting_total=9 waiting_per_replica=0 desired=1
-t= 31s replicas=5 ready=5 waiting_total=18 waiting_per_replica=19 desired=5
-t= 41s replicas=5 ready=5 waiting_total=8 waiting_per_replica=1600m desired=5
-t= 52s replicas=5 ready=5 waiting_total=5 waiting_per_replica=1600m desired=5
-t= 62s replicas=5 ready=5 waiting_total=8 waiting_per_replica=800m desired=5
-t= 72s replicas=4 ready=4 waiting_total=9 waiting_per_replica=800m desired=4
-t= 83s replicas=4 ready=4 waiting_total=7 waiting_per_replica=800m desired=4
-t= 94s replicas=4 ready=4 waiting_total=13 waiting_per_replica=1750m desired=4
-t=104s replicas=6 ready=6 waiting_total=8 waiting_per_replica=3250m desired=6
-t=114s replicas=6 ready=6 waiting_total=7 waiting_per_replica=3250m desired=6
-t=125s replicas=6 ready=6 waiting_total=0 waiting_per_replica=1167m desired=6
-t=135s replicas=6 ready=6 waiting_total=0 waiting_per_replica=0 desired=6
-t=145s replicas=6 ready=6 waiting_total=0 waiting_per_replica=0 desired=6
-t=156s replicas=4 ready=4 waiting_total=0 waiting_per_replica=0 desired=4
+t= 21s replicas=1 ready=1 waiting_total=5 waiting_per_replica=0 desired=1
+t= 31s replicas=5 ready=5 waiting_total=20 waiting_per_replica=15 desired=5
+t= 41s replicas=5 ready=5 waiting_total=11 waiting_per_replica=2200m desired=5
+t= 52s replicas=5 ready=5 waiting_total=3 waiting_per_replica=2200m desired=5
+t= 62s replicas=5 ready=5 waiting_total=3 waiting_per_replica=2 desired=5
+t= 72s replicas=5 ready=5 waiting_total=10 waiting_per_replica=2 desired=5
+t= 84s replicas=5 ready=5 waiting_total=8 waiting_per_replica=2 desired=5
+t= 94s replicas=6 ready=6 waiting_total=4 waiting_per_replica=2400m desired=6
+t=104s replicas=6 ready=6 waiting_total=7 waiting_per_replica=1334m desired=6
+t=114s replicas=6 ready=6 waiting_total=3 waiting_per_replica=1334m desired=6
+t=125s replicas=6 ready=6 waiting_total=0 waiting_per_replica=1 desired=6
+t=135s replicas=4 ready=4 waiting_total=0 waiting_per_replica=0 desired=4
+t=145s replicas=4 ready=4 waiting_total=0 waiting_per_replica=0 desired=4
+t=155s replicas=3 ready=3 waiting_total=0 waiting_per_replica=0 desired=3
 t=166s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 t=176s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 t=186s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 ```
 
-The replica count goes 1, 5, 4, 6 and then 1. Each change is a rescale in the
+The replica count goes 1, 5, 6, 4, 3 and then 1. Each change is a rescale in the
 events further down. Read the table from the top:
 
-- The queue formed at t=21 s, with 9 waiting. The HPA jumped to 5 replicas at
+- The queue formed at t=21 s, with 5 waiting. The HPA jumped to 5 replicas at
   t=31 s. The default scale-up policies add at most 4 Pods or 100 percent of
   the running replicas every 15 seconds ([HPA page][hpa-ref]), and 1 plus 4 is
   5.
-- It settled at 4 to 6 replicas while the waiting total hovered at 5 to 13.
-  The per-replica column reads above the target of 2 at three samples: 19 at
-  31 s, and 3250m at 104 s and 114 s. The HPA acts on its own sync period, not
-  on each k6 sample.
+- It settled at 5 to 6 replicas while the waiting total fell from 20 to
+  between 3 and 11. The per-replica column reads above the target of 2 at
+  four samples: 15 at 31 s, 2200m at 41 s and 52 s, and 2400m at 94 s, the
+  sample at which the sixth replica appears. The HPA acts on its own sync
+  period, not on each k6 sample.
 - The load dropped to 2 users at about t=120 s. The queue emptied, and the
-  count stayed at 6 until about 145 s, then fell to 4 and to 1.
+  count stayed at 6 until about 125 s, then fell to 4, to 3 and to 1.
 
 [Signals and targets](#where-the-stable-point-sits) says why the path is not
 smooth. Keep-alive is the trap to avoid: with k6's connection reuse on, the
 same ramp pinned the users to the first replica, and 6 replicas ran with a
-queue of 20 (see "Five things did not work the first time" above).
+queue of 20 (see "Six things did not work the first time" above).
 
 The k6 run finished with its summary line:
 
@@ -1216,7 +1273,7 @@ grep '^LOAD' ramp.log
 
 <!-- gate: output -->
 ```text
-LOAD requests=1841 p50_ms=1029 p95_ms=3076 failed=0
+LOAD requests=1978 p50_ms=955 p95_ms=2856 failed=0
 ```
 
 The p95 is a closed-model number. It measures the configured engine latencies
@@ -1229,16 +1286,17 @@ The HPA's own events record each change. The script prints them with the
 <!-- gate: output -->
 ```text
 Events:
-  Type    Reason             Age                 From                       Message
-  ----    ------             ----                ----                       -------
-  Normal  SuccessfulRescale  2m51s               horizontal-pod-autoscaler  New size: 5; reason: external metric vllm_num_requests_waiting(nil) above 
-  Normal  SuccessfulRescale  96s                 horizontal-pod-autoscaler  New size: 6; reason: external metric vllm_num_requests_waiting(nil) above 
-  Normal  SuccessfulRescale  51s (x2 over 2m6s)  horizontal-pod-autoscaler  New size: 4; reason: All metrics below target
-  Normal  SuccessfulRescale  36s                 horizontal-pod-autoscaler  New size: 1; reason: All metrics below target
+  Type    Reason             Age    From                       Message
+  ----    ------             ----   ----                       -------
+  Normal  SuccessfulRescale  2m53s  horizontal-pod-autoscaler  New size: 5; reason: external metric vllm_num_requests_waiting(nil) above target
+  Normal  SuccessfulRescale  113s   horizontal-pod-autoscaler  New size: 6; reason: external metric vllm_num_requests_waiting(nil) above target
+  Normal  SuccessfulRescale  68s    horizontal-pod-autoscaler  New size: 4; reason: All metrics below target
+  Normal  SuccessfulRescale  53s    horizontal-pod-autoscaler  New size: 3; reason: All metrics below target
+  Normal  SuccessfulRescale  38s    horizontal-pod-autoscaler  New size: 1; reason: All metrics below target
 ```
 
-The first two events scale up on the queue. The last two scale down once the
-metric is below target. The scale-up step is bounded by the HPA's default
+The first two events scale up on the queue. The last three scale down once
+the metric is below target. The scale-up step is bounded by the HPA's default
 policy, which adds at most 4 Pods or 100 percent of the running replicas every
 15 seconds. The [HPA reference][hpa-ref]
 lists the default. A target that asks for a larger jump takes more than one
@@ -1309,7 +1367,7 @@ kubectl -n p12-14-infer get deploy sim-keda
 NAME       SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE    FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
 sim-keda   apps/v1.Deployment   sim-keda          0     4     True    Unknown   Unknown    False    prometheus                     2s
 NAME       READY   UP-TO-DATE   AVAILABLE   AGE
-sim-keda   0/0     0            0           4m45s
+sim-keda   0/0     0            0           4m57s
 
 check: KEDA took the idle engine to zero: ok
 ```
@@ -1321,11 +1379,11 @@ back. The poll is a script step, so the transcript shows its output only.
 <!-- gate: output -->
 ```text
 t=+0s replicas=0 ready=
-t=+5s replicas=1 ready=
+t=+7s replicas=1 ready=
 t=+17s replicas=1 ready=1
 ```
 
-The replica was Ready at 17 s, and the answer came at 20.1 s, so the first
+The replica was Ready at 17 s, and the answer came at 20.3 s, so the first
 request waited for the Pod as well as for KEDA. The second request, sent
 while the engine was running, did not wait.
 
@@ -1335,7 +1393,7 @@ sed -n 's/.*msg="\(FIRST [^"]*\)".*/first request after zero: \1/p' first.log
 
 <!-- gate: output -->
 ```text
-first request after zero: FIRST ms=20140 status=200
+first request after zero: FIRST ms=20270 status=200
 ```
 
 ```bash
@@ -1344,7 +1402,7 @@ sed -n 's/.*msg="\(FIRST [^"]*\)".*/second request, an engine running:  \1/p' wa
 
 <!-- gate: output -->
 ```text
-second request, an engine running:  FIRST ms=633 status=200
+second request, an engine running:  FIRST ms=631 status=200
 ```
 
 <!-- gate: output -->
@@ -1389,9 +1447,9 @@ kubectl -n p12-14-infer get scaledobject sim-keda -o jsonpath='{range .status.co
 <!-- gate: output -->
 ```text
 NAME       SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-sim-keda   apps/v1.Deployment   sim-keda          0     4     True    True     True       False    prometheus                     83s
+sim-keda   apps/v1.Deployment   sim-keda          0     4     True    True     True       False    prometheus                     77s
 NAME       READY   UP-TO-DATE   AVAILABLE   AGE
-sim-keda   1/3     3            1           6m6s
+sim-keda   1/3     3            1           6m12s
 Ready True ScaledObjectReady
 Active True ScalerActive
 Fallback True FallbackExists
@@ -1431,7 +1489,7 @@ kubectl -n p12-14-infer get deploy sim-keda
 deployment.apps/prom scaled
 # ...
 NAME       SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-sim-keda   apps/v1.Deployment   sim-keda          0     4     True    False    False      False    prometheus                     107s
+sim-keda   apps/v1.Deployment   sim-keda          0     4     True    False    False      False    prometheus                     95s
 NAME       READY   UP-TO-DATE   AVAILABLE   AGE
 sim-keda   0/0     0            0           6m30s
 ```
@@ -1504,9 +1562,9 @@ kubectl -n p12-14-infer logs -l scaledjob.keda.sh/name=batch --tail=1 | sort | u
 <!-- gate: output -->
 ```text
 NAME          STATUS     COMPLETIONS   DURATION   AGE
-batch-66g8n   Complete   1/1           6s         8s
-batch-k94xx   Complete   1/1           6s         8s
-batch-qj588   Complete   1/1           6s         8s
+batch-6f4fc   Complete   1/1           5s         6s
+batch-l9ngl   Complete   1/1           5s         6s
+batch-p4qxx   Complete   1/1           5s         6s
       3 done
 ```
 
@@ -1546,7 +1604,7 @@ Creating cluster "p12-14-b" ...
 Set kubectl context to "kind-p12-14-b"
 kubectl context: kind-p12-14-b
 
-the cluster was ready after 41 seconds
+the cluster was ready after 39 seconds
 # ...
 NAME                     RUNTIME
 p12-14-b-control-plane   containerd://2.3.4
@@ -1575,19 +1633,32 @@ on, and not by the `v1` tag.
 
 <!-- gate: output -->
 ```text
-v1: digest: sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9 size: 504
+v1: digest: sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412 size: 504
 # ...
-{"layers":[{"size":335646907,"digest":"sha256:31fa6560c58ccfdf974aa1a04018a8f24d7c7d8c74e5f70acd1a01202abf5917"}]}
+{"layers":[{"size":335646909,"digest":"sha256:113fc3d654e1e5099cbbce18f5e13f438dbc128b7f30b6205c54ed9ca24c9787"}]}
 
 check: the registry holds a one-layer image of about 320 MiB: ok
-weights reference: localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9
+weights reference: localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412
 ```
 
 The loader Pod mounts the image as a volume. The script's `mkpod` helper
 writes it, once for each Pod that the lab times, and this is the manifest for
 `loader-1` on the first worker. The Pod runs the baseline, and its `/weights`
 mount is read-only. A default-deny NetworkPolicy covers the namespace, and the
-kubelet pulls the image from outside the Pod, so the pull needs no rule.
+kubelet pulls the image from outside the Pod, so the pull needs no rule. Step
+10 of the script applies it, and so it is not in the commands above. The
+policy is these lines:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: p12-14-weights}
+spec: {podSelector: {}, policyTypes: ["Ingress", "Egress"]}
+```
+
+Step 10 also writes the `hosts.toml` that the transcript prints, and it
+pre-pulls busybox on each worker, so that the timings below do not include
+that image.
 
 ```yaml
 apiVersion: v1
@@ -1622,14 +1693,14 @@ kubectl -n p12-14-weights get events --field-selector involvedObject.name=loader
 
 <!-- gate: output -->
 ```text
-Pod Ready 2989 ms after the apply; the layer is 335646907 bytes; the registry served 335646907 bytes in 3 requests
+Pod Ready 3640 ms after the apply; the layer is 335646909 bytes; the registry served 335646909 bytes in 3 requests
 NAME       PHASE     NODE
 loader-1   Running   p12-14-b-worker
 total 327680
--rw-r--r--    1 root     root     335544320 Dec 15 19:25 model.safetensors
+-rw-r--r--    1 root     root     335544320 Dec 15 20:32 model.safetensors
 Scheduled   Successfully assigned p12-14-weights/loader-1 to p12-14-b-worker
-Pulling     Pulling image "localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9"
-Pulled      Successfully pulled image "localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9" in 3.274s (3.274s including waiting
+Pulling     Pulling image "localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412"
+Pulled      Successfully pulled image "localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412" in 3.076s (3.076s including waiting
 Pulled      Container image "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028" already present on machine and can be accessed by the
 Created     Container created
 Started     Container started
@@ -1639,40 +1710,63 @@ check: the mounted file is the file that was built (sha256): ok
 ```
 
 The Pod was admitted by a `restricted` namespace, with an image volume in its
-spec, and no exception was needed. The first pull took 2,989 ms from apply to
+spec, and no exception was needed. The first pull took 3,640 ms from apply to
 Ready, and the registry served the layer in 3 requests. The `ls` output shows
 a file of 335,544,320 bytes, which is the 320 MiB that the build made. The
 layer is 102,587 bytes larger than the file. The `cut -c1-170` at the end of
 the events command is why the `Pulled` lines stop where they do. The kubelet's
-event reports 3.274 s for the pull, and the lab's clock reports 2,989 ms to
-Ready. The lab does not explain the 285 ms between them.
+event reports 3.076 s for the pull, and the lab's clock reports 3,640 ms from
+before the apply to Ready. The 564 ms between them is scheduling, the mount,
+the container start and the readiness check, which the lab does not split.
 
 A second Pod, on the same worker with the image already present, was Ready
-after 599 ms.
+after 860 ms.
 
 <!-- gate: output -->
 ```text
-Pod Ready 599 ms after the apply (the first took 2989 ms)
+Pod Ready 860 ms after the apply (the first took 3640 ms)
 ```
 
 ### Part B, 2: three Pods, two nodes, a pre-pull
 
-Three Pods on one node should cost one pull, not three, if containerd
-shares the fetch. Before the Pods start, the lab checks that no weights
-image is left on the worker.
+Three Pods on one node should cost one pull, not three. The lab evicts the
+weights image first, then counts the images on the node before any Pod
+exists. `imgs` is the script's helper for `docker exec <node> crictl images`.
+Busybox is the control: it was pre-pulled, so a listing that shows it and no
+weights image is a listing that works.
 
 ```bash
-echo "weights images left on the worker after the eviction, before the Pods: 0"
+imgs $W1 | grep -E 'IMAGE|busybox|weights'
+echo "weights images on worker 1 after the eviction, before the Pods: $(imgs $W1 | grep -c weights)"
+```
+
+<!-- gate: output -->
+```text
+IMAGE                                           TAG                  IMAGE ID            SIZE
+docker.io/library/busybox                       <none>               6829467b9c16a       2.22MB
+weights images on worker 1 after the eviction, before the Pods: 0
+
+check: busybox is listed on worker 1 (the listing works): ok
+check: no weights image is left on worker 1 before the Pods start: ok
+```
+
+Then the three Pods are created on that worker, and the registry's counters
+are read when they are all Ready.
+
+```bash
 echo "three Pods on one node, all Ready $THREE_MS ms after the apply; the registry served $((B1 - B0)) bytes in $((G1 - G0)) requests (one pull: $ONE_GETS requests)"
 ```
 
 <!-- gate: output -->
 ```text
-weights images left on the worker after the eviction, before the Pods: 0
-three Pods on one node, all Ready 3075 ms after the apply; the registry served 335646907 bytes in 3 requests (one pull: 3 requests)
+three Pods on one node, all Ready 3390 ms after the apply; the registry served 335646909 bytes in 3 requests (one pull: 3 requests)
 
 check: three Pods on one node cost the registry one pull, not three: ok
 ```
+
+The registry saw the bytes and the request count of one pull for three Pods.
+That the kubelet queued the pulls, or that containerd shared one fetch, is
+the likely reading and not something this step separates.
 
 Two nodes that pull at once are a different case. Each node has its own
 containerd, so each one fetches the layer.
@@ -1684,8 +1778,8 @@ echo "one node alone (step 12): $ONE_MS ms; one node, three Pods (step 13): $THR
 
 <!-- gate: output -->
 ```text
-two nodes pulling at once: worker 1 Ready 5357 ms, worker 2 Ready 5333 ms after the apply; the registry served 671293814 bytes in 6 requests
-one node alone (step 12): 2989 ms; one node, three Pods (step 13): 3075 ms
+two nodes pulling at once: worker 1 Ready 4610 ms, worker 2 Ready 4570 ms after the apply; the registry served 671293818 bytes in 6 requests
+one node alone (step 12): 3640 ms; one node, three Pods (step 13): 3390 ms
 
 check: two nodes cost the registry two pulls: ok
 ```
@@ -1695,7 +1789,7 @@ two recordings of the same thing.
 
 <!-- gate: output -->
 ```text
-one node alone, a second time: 3121 ms (the first time: 2989 ms)
+one node alone, a second time: 2590 ms (the first time: 3640 ms)
 ```
 
 A pre-pull DaemonSet puts the image on every worker before a Pod needs it.
@@ -1746,17 +1840,17 @@ docker exec p12-14-b-worker2 crictl images 2>/dev/null | grep -E 'IMAGE|weights'
 
 <!-- gate: output -->
 ```text
-DaemonSet Ready on both workers after 4807 ms; a Pod that mounts the weights then took 604 ms (a cold pull took 2989 ms)
+DaemonSet Ready on both workers after 4540 ms; a Pod that mounts the weights then took 570 ms (a cold pull took 3640 ms)
 IMAGE                                           TAG                  IMAGE ID            SIZE
-localhost:5001/weights                          <none>               d0a10d47b48f7       336MB
+localhost:5001/weights                          <none>               e26fbf9289040       336MB
 
 check: the pre-pulled Pod started faster than the cold pull: ok
 ```
 
 Three Pods on one node cost the registry one pull, and two nodes cost two.
-The DaemonSet was Ready on both workers 4,807 ms after the apply, since the
+The DaemonSet was Ready on both workers 4,540 ms after the apply, since the
 two nodes pulled at once, and a Pod that then mounted the weights was Ready in
-604 ms. The `crictl images` line shows the layer on the node (336MB). The
+570 ms. The `crictl images` line shows the layer on the node (336MB). The
 DaemonSet sets no `priorityClassName`, which is what the lab ran. Add a low
 one before you use the pattern on a shared cluster
 ([04.03][c04-03]). Part B, 2 is the evidence for the arithmetic in
@@ -1832,14 +1926,14 @@ echo "sizing: 2 x $((MEAS_MS / 1000)) s, divided by a 5 s period, rounded up: fa
 
 <!-- gate: output -->
 ```text
-load_s=1
+load_s=0
 warm_s=20
-Ready 25354 ms after the apply, of which the volume read took 1s and the configured warm-up 20 s
+Ready 25330 ms after the apply, of which the volume read took 0s and the configured warm-up 20 s
 sizing: 2 x 25 s, divided by a 5 s period, rounded up: failureThreshold 11
 ```
 
 The line says "2 x 25 s" because the shell prints whole seconds. The script
-works with 25.354 s: twice that is 50.7 s, over a 5 s period is 10.14, and
+works with 25.330 s: twice that is 50.7 s, over a 5 s period is 10.13, and
 rounded up it is 11. The weights were already on that node from the pre-pull,
 so the 25 s holds no pull. The sized Pod then started with no restart, and
 the second command reads back the probe it was given:
@@ -1877,25 +1971,25 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-p12-14-adapter       prometheus-adapter-785fd987fb-k2f7r                true
-p12-14-infer         front-7cb8f5b9d-h8jrn                              true
-p12-14-infer         prom-575489447d-wnp7z                              true
-p12-14-infer         sim-hpa-86bb7fddf-sjwqd                            true
-p12-14-keda          keda-admission-webhooks-5d7f56c58c-478m8           true
-p12-14-keda          keda-operator-7c967788cb-wfn5g                     true
-p12-14-keda          keda-operator-metrics-apiserver-64795d6889-sl2tp   true
-node container memory at the 24-user plateau, 2 engines, KEDA, adapter and Prometheus up: 1.019GiB / 15.61GiB
+p12-14-adapter       prometheus-adapter-785fd987fb-lfzr4                true
+p12-14-infer         front-7cb8f5b9d-74gdg                              true
+p12-14-infer         prom-575489447d-zdzpv                              true
+p12-14-infer         sim-hpa-86bb7fddf-v5ktf                            true
+p12-14-keda          keda-admission-webhooks-5d7f56c58c-7rqzl           true
+p12-14-keda          keda-operator-7c967788cb-j2mzn                     true
+p12-14-keda          keda-operator-metrics-apiserver-64795d6889-mtpx8   true
+node container memory at the 24-user plateau, 2 engines, KEDA, adapter and Prometheus up: 1.034GiB / 15.61GiB
 ```
 
 <!-- gate: output -->
 ```text
 NAME                     CPU %     MEM USAGE / LIMIT
-p12-14-a-control-plane   10.58%    962.5MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3124
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+p12-14-a-control-plane   10.13%    963MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=252
+full avg10=0.00 avg60=0.00 avg300=0.00 total=44
 ```
 
-The node container used 1.019 GiB at the plateau and 962.5 MiB at the end
+The node container used 1.034 GiB at the plateau and 963 MiB at the end
 of Part A. Part B's reading, taken with the registry and both workers up,
 is below. The lab's runner showed `some avg60=0.00` in both parts, so there
 was no memory pressure to report.
@@ -1908,16 +2002,16 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```text
 NAME                     CPU %     MEM USAGE / LIMIT
-p12-14-b-control-plane   7.85%     572.1MiB / 15.61GiB
-p12-14-b-worker          1.37%     132.7MiB / 15.61GiB
-p12-14-b-worker2         1.22%     139MiB / 15.61GiB
-p12-14-registry          0.00%     20.91MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3688
-full avg10=0.00 avg60=0.00 avg300=0.00 total=259
+p12-14-b-control-plane   7.90%     575.9MiB / 15.61GiB
+p12-14-b-worker          1.12%     131.4MiB / 15.61GiB
+p12-14-b-worker2         1.66%     138.4MiB / 15.61GiB
+p12-14-registry          0.01%     21.8MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1079
+full avg10=0.00 avg60=0.00 avg300=0.00 total=251
 ```
 
-Part B's control plane used 572.1 MiB, its two workers 132.7 MiB and 139 MiB,
-and the registry 20.91 MiB. The `docker stats` figures do not include the
+Part B's control plane used 575.9 MiB, its two workers 131.4 MiB and 138.4 MiB,
+and the registry 21.8 MiB. The `docker stats` figures do not include the
 page cache that the 320 MiB image occupies on a node. This chapter gives no
 number for that cache.
 
@@ -1949,7 +2043,7 @@ kind get clusters 2>/dev/null | grep -c '^p12-14' || true
 <!-- gate: output -->
 ```text
 Deleting cluster "p12-14-b" ...
-Deleted nodes: ["p12-14-b-worker2" "p12-14-b-control-plane" "p12-14-b-worker"]
+Deleted nodes: ["p12-14-b-control-plane" "p12-14-b-worker2" "p12-14-b-worker"]
 p12-14-registry
 0
 
@@ -2036,10 +2130,13 @@ the volume's `reference` with the same rules as `image` on a container, pulls
 it, and mounts the result where the Pod asks ([image volumes][imagevol]). The
 runtime has to support the feature.
 
-Two pieces of code make the cost per node and not per Pod. The kubelet
-serializes pulls by default ([kubelet config types][kubelettypes]), and
-containerd's content store makes a second fetch of the same blob wait for the
-first ([containerd content helpers][containerdhelpers]). [The thundering herd,
+The lab saw the cost per node and not per Pod: three Pods on a node cost one
+pull's bytes and requests. Two pieces of code are the likely reason. The
+kubelet serializes pulls by default ([kubelet config types][kubelettypes]), so
+the later Pods find the content already on the node. containerd's content
+store makes a second fetch of the same blob wait for the first
+([containerd content helpers][containerdhelpers]), which matters only when
+pulls run in parallel, and the lab did not test that. [The thundering herd,
 sized][herd] gives the lines, and Part B, 2 gives the registry's counts: 3
 requests for one pull and for three Pods, and 6 requests for two nodes.
 
@@ -2102,7 +2199,11 @@ spec:
 ```
 
 ScaledObject with a fallback and an activation threshold, the spec only. KEDA
-creates the HPA for it, so do not add an HPA to the same Deployment:
+creates the HPA for it, so do not add an HPA to the same Deployment. At zero
+there is no engine, so the engine's own queue cannot wake it. The first
+trigger reads something that stays up, the front or gateway that holds
+requests, and the engine queue is the second. `activationThreshold` applies
+to each trigger on its own:
 
 ```yaml
 spec:
@@ -2112,16 +2213,22 @@ spec:
   cooldownPeriod: 300               # the default; applies at scale to zero
   fallback: {failureThreshold: 3, replicas: 3}   # a capacity decision
   triggers:
-    - type: prometheus
+    - type: prometheus              # 1: exists at zero, wakes the engine
       metadata:
         serverAddress: http://prom.<ns>.svc:9090   # in-cluster Prometheus
+        query: sum(front_inflight_requests) or vector(0)
+        threshold: "4"              # one replica per 4 requests in flight
+        activationThreshold: "0"    # activates only when the value is above 0
+    - type: prometheus              # 2: the engines' queue, 1 to N
+      metadata:
+        serverAddress: http://prom.<ns>.svc:9090
         query: sum(vllm:num_requests_waiting{job="<engine>"}) or vector(0)
         threshold: "2"
-        activationThreshold: "0"    # activates only when the value is above 0
+        activationThreshold: "0"
 ```
 
 Image volume for the weights, the Pod spec only. The rest of the Pod carries
-the baseline from [05.02][c0502]:
+the baseline from [01.01][b0101]:
 
 ```yaml
 spec:
@@ -2140,7 +2247,7 @@ spec:
 
 Startup probe sizing. Measure the time to Ready once, with a generous probe.
 Then set `periodSeconds` and `failureThreshold` so the budget is at least twice
-that time, rounded up to whole periods. The lab measured 25.354 s and used 5 s
+that time, rounded up to whole periods. The lab measured 25.330 s and used 5 s
 with 11 failures, a 55 s budget. This rule is the chapter's, not Kubernetes's:
 
 ```yaml
@@ -2150,7 +2257,7 @@ spec:
       startupProbe:
         httpGet: {path: /health, port: 8000}
         periodSeconds: 5
-        failureThreshold: 11        # budget 55 s, above 2 x 25.354 s measured
+        failureThreshold: 11        # budget 55 s, above 2 x 25.330 s measured
 ```
 
 Commands. Each one is copied from the lab's transcript:
@@ -2201,10 +2308,10 @@ the `Pulled ... in` line for a pull.
    <details><summary>Show answer</summary>
 
    It waits for the scale from zero to finish, then for the engine to report
-   ready. The lab measured the first request at 20,140 ms, with the replica
-   present at about +5 s and Ready at about +17 s. The engine's
+   ready. The lab measured the first request at 20,270 ms, with the replica
+   present at about +7 s and Ready at about +17 s. The engine's
    `startup-duration` of 10 s is inside that wait. The second request took
-   633 ms, because the engine was already running.
+   631 ms, because the engine was already running.
 
    </details>
 
@@ -2212,10 +2319,11 @@ the `Pulled ... in` line for a pull.
    once?**
    <details><summary>Show answer</summary>
 
-   The kubelet pulls one image at a time by default, and containerd's content
-   store makes a second fetch of the same blob wait for the first. The
-   later Pods reuse the result. The lab measured three Pods on one node at
-   3,075 ms and 335,646,907 bytes in 3 requests, which is the same request
+   The kubelet pulls one image at a time by default, so the later Pods find the
+   content already on the node. If pulls ran in parallel, containerd's content
+   store would make a second fetch of the same blob wait for the first, but the
+   lab did not test that. The lab measured three Pods on one node at
+   3,390 ms and 335,646,909 bytes in 3 requests, which is the same request
    count as one pull.
 
    </details>
@@ -2303,6 +2411,7 @@ the `Pulled ... in` line for a pull.
 [s605]: ../06-production-readiness/04-autoscaling.md#5-serve-a-prometheus-query-to-the-hpa
 [s606]: ../06-production-readiness/04-autoscaling.md#6-kedas-prometheus-scaler
 [keda-prom]: https://keda.sh/docs/2.21/scalers/prometheus/
+[keda-deploy]: https://keda.sh/docs/2.21/concepts/scaling-deployments/
 [keda-spec]: https://keda.sh/docs/2.21/reference/scaledobject-spec/
 [http-addon]: https://github.com/kedacore/http-add-on
 [sim-config]: https://raw.githubusercontent.com/llm-d/llm-d-inference-sim/v1.1.0/docs/configuration.md
@@ -2312,7 +2421,7 @@ the `Pulled ... in` line for a pull.
 [dragonfly]: https://d7y.io/docs/
 [fluid]: https://fluid-cloudnative.github.io/
 [kubelettypes]: https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.0/staging/src/k8s.io/kubelet/config/v1beta1/types.go
-[s4r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49625148101
+[s4r1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49638858781
 [lab]: ../examples/security-lab/labs/12-14.sh
 [ev1214]: ../examples/security-lab/evidence/12-14.txt
 [kind-cfg]: ../examples/security-lab/kind/cluster-restricted-default.yaml

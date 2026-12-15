@@ -1,7 +1,7 @@
-# Runner recording for 12-kubernetes-for-machine-learning/14-autoscaling-and-cold-start-for-inference.md.
+# Runner recording for 12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49625148101 (attempt 1)
-# Commit: e139869976bf2376ca46dfa497beb8e61c363f16
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49638858781 (attempt 1)
+# Commit: ba623b209d6e8fb35d6f9ea20f8398a0409e9f0a
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -29,16 +29,16 @@ Creating cluster "p12-14-a" ...
 Set kubectl context to "kind-p12-14-a"
 kubectl context: kind-p12-14-a
 
-the cluster was ready after 45 seconds
+the cluster was ready after 44 seconds
 
 $ kubectl get nodes -o custom-columns=NAME:.metadata.name,KUBELET:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
 kubectl get namespaces -l pod-security.kubernetes.io/enforce=restricted
 NAME                     KUBELET   RUNTIME
 p12-14-a-control-plane   v1.37.0   containerd://2.3.4
 NAME             STATUS   AGE
-p12-14-adapter   Active   0s
+p12-14-adapter   Active   1s
 p12-14-infer     Active   1s
-p12-14-keda      Active   0s
+p12-14-keda      Active   1s
 
 ## part A, step 3: the workload namespace, with default-deny and the connections the lab needs
 $ kubectl apply -f netpol.yaml
@@ -70,11 +70,26 @@ NAME                              SERVICE          AVAILABLE
 v1beta1.external.metrics.k8s.io   p12-14-keda      True
 v1beta1.custom.metrics.k8s.io     p12-14-adapter   True
 NAME                        READY
-front-7cb8f5b9d-h8jrn       true
-prom-575489447d-r9wmq       true
-sim-hpa-86bb7fddf-sjwqd     true
-sim-keda-58ccbdc764-7cw69   true
+front-7cb8f5b9d-74gdg       true
+prom-575489447d-j69n7       true
+sim-hpa-86bb7fddf-v5ktf     true
+sim-keda-58ccbdc764-59vnh   true
 {"describedObject":"sim-hpa","metricName":"vllm_num_requests_waiting","value":"0"}
+
+## part A, step 4a (deliberate): a Pod that is not on the list asks an engine for /metrics
+$ kubectl -n p12-14-probe exec probe -- nslookup sim-hpa.p12-14-infer.svc.cluster.local | grep -A1 '^Name'
+kubectl -n p12-14-probe exec probe -- wget -T3 -qO- http://sim-hpa.p12-14-infer.svc.cluster.local:8000/metrics | head -2; echo "probe: wget exit code ${PIPESTATUS[0]:-$?}"
+kubectl -n p12-14-infer exec deploy/prom -- wget -T3 -qO- http://sim-hpa:8000/metrics | grep -m1 '^vllm:num_requests_waiting'
+Name:   sim-hpa.p12-14-infer.svc.cluster.local
+Address: 10.96.19.176
+wget: download timed out
+command terminated with exit code 1
+probe: wget exit code 1
+vllm:num_requests_waiting{model_name="chat-sim"} 0
+
+check: the probe Pod resolves the engine's Service name: ok
+check: the probe Pod's request for /metrics is refused (times out): ok
+check: Prometheus, which is on the list, gets the same /metrics: ok
 
 ## part A, step 5: an HPA on the engine queue, and a k6 ramp from 1 to 24 users
 $ kubectl apply -f - <<'YAML'
@@ -103,34 +118,35 @@ sim-hpa   Deployment/sim-hpa   0/2 (avg)   1         6         1          0s
 $ k6 ramp: 15 s to 4 users, 10 s to 24, 90 s at 24, 5 s to 2, 75 s at 2; sampled every 10 s
 t=  0s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 t= 10s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
-t= 21s replicas=1 ready=1 waiting_total=9 waiting_per_replica=0 desired=1
-t= 31s replicas=5 ready=5 waiting_total=18 waiting_per_replica=19 desired=5
-t= 41s replicas=5 ready=5 waiting_total=8 waiting_per_replica=1600m desired=5
-t= 52s replicas=5 ready=5 waiting_total=5 waiting_per_replica=1600m desired=5
-t= 62s replicas=5 ready=5 waiting_total=8 waiting_per_replica=800m desired=5
-t= 72s replicas=4 ready=4 waiting_total=9 waiting_per_replica=800m desired=4
-t= 83s replicas=4 ready=4 waiting_total=7 waiting_per_replica=800m desired=4
-t= 94s replicas=4 ready=4 waiting_total=13 waiting_per_replica=1750m desired=4
-t=104s replicas=6 ready=6 waiting_total=8 waiting_per_replica=3250m desired=6
-t=114s replicas=6 ready=6 waiting_total=7 waiting_per_replica=3250m desired=6
-t=125s replicas=6 ready=6 waiting_total=0 waiting_per_replica=1167m desired=6
-t=135s replicas=6 ready=6 waiting_total=0 waiting_per_replica=0 desired=6
-t=145s replicas=6 ready=6 waiting_total=0 waiting_per_replica=0 desired=6
-t=156s replicas=4 ready=4 waiting_total=0 waiting_per_replica=0 desired=4
+t= 21s replicas=1 ready=1 waiting_total=5 waiting_per_replica=0 desired=1
+t= 31s replicas=5 ready=5 waiting_total=20 waiting_per_replica=15 desired=5
+t= 41s replicas=5 ready=5 waiting_total=11 waiting_per_replica=2200m desired=5
+t= 52s replicas=5 ready=5 waiting_total=3 waiting_per_replica=2200m desired=5
+t= 62s replicas=5 ready=5 waiting_total=3 waiting_per_replica=2 desired=5
+t= 72s replicas=5 ready=5 waiting_total=10 waiting_per_replica=2 desired=5
+t= 84s replicas=5 ready=5 waiting_total=8 waiting_per_replica=2 desired=5
+t= 94s replicas=6 ready=6 waiting_total=4 waiting_per_replica=2400m desired=6
+t=104s replicas=6 ready=6 waiting_total=7 waiting_per_replica=1334m desired=6
+t=114s replicas=6 ready=6 waiting_total=3 waiting_per_replica=1334m desired=6
+t=125s replicas=6 ready=6 waiting_total=0 waiting_per_replica=1 desired=6
+t=135s replicas=4 ready=4 waiting_total=0 waiting_per_replica=0 desired=4
+t=145s replicas=4 ready=4 waiting_total=0 waiting_per_replica=0 desired=4
+t=155s replicas=3 ready=3 waiting_total=0 waiting_per_replica=0 desired=3
 t=166s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 t=176s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 t=186s replicas=1 ready=1 waiting_total=0 waiting_per_replica=0 desired=1
 
 $ grep '^LOAD' ramp.log
 kubectl -n p12-14-infer describe hpa sim-hpa | sed -n '/^Events:/,$p' | cut -c1-150
-LOAD requests=1841 p50_ms=1029 p95_ms=3076 failed=0
+LOAD requests=1978 p50_ms=955 p95_ms=2856 failed=0
 Events:
-  Type    Reason             Age                 From                       Message
-  ----    ------             ----                ----                       -------
-  Normal  SuccessfulRescale  2m51s               horizontal-pod-autoscaler  New size: 5; reason: external metric vllm_num_requests_waiting(nil) above 
-  Normal  SuccessfulRescale  96s                 horizontal-pod-autoscaler  New size: 6; reason: external metric vllm_num_requests_waiting(nil) above 
-  Normal  SuccessfulRescale  51s (x2 over 2m6s)  horizontal-pod-autoscaler  New size: 4; reason: All metrics below target
-  Normal  SuccessfulRescale  36s                 horizontal-pod-autoscaler  New size: 1; reason: All metrics below target
+  Type    Reason             Age    From                       Message
+  ----    ------             ----   ----                       -------
+  Normal  SuccessfulRescale  2m53s  horizontal-pod-autoscaler  New size: 5; reason: external metric vllm_num_requests_waiting(nil) above target
+  Normal  SuccessfulRescale  113s   horizontal-pod-autoscaler  New size: 6; reason: external metric vllm_num_requests_waiting(nil) above target
+  Normal  SuccessfulRescale  68s    horizontal-pod-autoscaler  New size: 4; reason: All metrics below target
+  Normal  SuccessfulRescale  53s    horizontal-pod-autoscaler  New size: 3; reason: All metrics below target
+  Normal  SuccessfulRescale  38s    horizontal-pod-autoscaler  New size: 1; reason: All metrics below target
 
 check: the HPA grew the Deployment past one replica under the ramp: ok
 check: the HPA went back to one replica once the queue emptied: ok
@@ -165,19 +181,19 @@ kubectl -n p12-14-infer get deploy sim-keda
 NAME       SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE    FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
 sim-keda   apps/v1.Deployment   sim-keda          0     4     True    Unknown   Unknown    False    prometheus                     2s
 NAME       READY   UP-TO-DATE   AVAILABLE   AGE
-sim-keda   0/0     0            0           4m45s
+sim-keda   0/0     0            0           4m57s
 
 check: KEDA took the idle engine to zero: ok
 $ one request to the front with no engine running; replicas and readiness each second until the answer
 t=+0s replicas=0 ready=
-t=+5s replicas=1 ready=
+t=+7s replicas=1 ready=
 t=+17s replicas=1 ready=1
 
 $ sed -n 's/.*msg="\(FIRST [^"]*\)".*/first request after zero: \1/p' first.log
-first request after zero: FIRST ms=20140 status=200
+first request after zero: FIRST ms=20270 status=200
 
 $ sed -n 's/.*msg="\(FIRST [^"]*\)".*/second request, an engine running:  \1/p' warm.log
-second request, an engine running:  FIRST ms=633 status=200
+second request, an engine running:  FIRST ms=631 status=200
 
 check: the first request waited longer than the 10 s the engine takes to load: ok
 check: the second request did not wait: ok
@@ -193,9 +209,9 @@ $ kubectl -n p12-14-infer get scaledobject sim-keda
 kubectl -n p12-14-infer get deploy sim-keda
 kubectl -n p12-14-infer get scaledobject sim-keda -o jsonpath='{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'
 NAME       SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-sim-keda   apps/v1.Deployment   sim-keda          0     4     True    True     True       False    prometheus                     83s
+sim-keda   apps/v1.Deployment   sim-keda          0     4     True    True     True       False    prometheus                     77s
 NAME       READY   UP-TO-DATE   AVAILABLE   AGE
-sim-keda   1/3     3            1           6m6s
+sim-keda   1/3     3            1           6m12s
 Ready True ScaledObjectReady
 Active True ScalerActive
 Fallback True FallbackExists
@@ -215,7 +231,7 @@ deployment.apps/prom scaled
 $ kubectl -n p12-14-infer get scaledobject sim-keda
 kubectl -n p12-14-infer get deploy sim-keda
 NAME       SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
-sim-keda   apps/v1.Deployment   sim-keda          0     4     True    False    False      False    prometheus                     107s
+sim-keda   apps/v1.Deployment   sim-keda          0     4     True    False    False      False    prometheus                     95s
 NAME       READY   UP-TO-DATE   AVAILABLE   AGE
 sim-keda   0/0     0            0           6m30s
 
@@ -258,9 +274,9 @@ $ kubectl -n p12-14-infer exec deploy/front -- python -c "import urllib.request 
 $ kubectl -n p12-14-infer get jobs -l scaledjob.keda.sh/name=batch
 kubectl -n p12-14-infer logs -l scaledjob.keda.sh/name=batch --tail=1 | sort | uniq -c
 NAME          STATUS     COMPLETIONS   DURATION   AGE
-batch-66g8n   Complete   1/1           6s         8s
-batch-k94xx   Complete   1/1           6s         8s
-batch-qj588   Complete   1/1           6s         8s
+batch-6f4fc   Complete   1/1           5s         6s
+batch-l9ngl   Complete   1/1           5s         6s
+batch-p4qxx   Complete   1/1           5s         6s
       3 done
 
 check: the ScaledJob ran three Jobs for three items: ok
@@ -269,18 +285,18 @@ $ kubectl get pods -A --no-headers --field-selector=status.phase=Running -o cust
 echo "node container memory at the 24-user plateau, 2 engines, KEDA, adapter and Prometheus up: $(cat ramp-stats.txt)"
 docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' p12-14-a-control-plane
 cat /proc/pressure/memory
-p12-14-adapter       prometheus-adapter-785fd987fb-k2f7r                true
-p12-14-infer         front-7cb8f5b9d-h8jrn                              true
-p12-14-infer         prom-575489447d-wnp7z                              true
-p12-14-infer         sim-hpa-86bb7fddf-sjwqd                            true
-p12-14-keda          keda-admission-webhooks-5d7f56c58c-478m8           true
-p12-14-keda          keda-operator-7c967788cb-wfn5g                     true
-p12-14-keda          keda-operator-metrics-apiserver-64795d6889-sl2tp   true
-node container memory at the 24-user plateau, 2 engines, KEDA, adapter and Prometheus up: 1.019GiB / 15.61GiB
+p12-14-adapter       prometheus-adapter-785fd987fb-lfzr4                true
+p12-14-infer         front-7cb8f5b9d-74gdg                              true
+p12-14-infer         prom-575489447d-zdzpv                              true
+p12-14-infer         sim-hpa-86bb7fddf-v5ktf                            true
+p12-14-keda          keda-admission-webhooks-5d7f56c58c-7rqzl           true
+p12-14-keda          keda-operator-7c967788cb-j2mzn                     true
+p12-14-keda          keda-operator-metrics-apiserver-64795d6889-mtpx8   true
+node container memory at the 24-user plateau, 2 engines, KEDA, adapter and Prometheus up: 1.034GiB / 15.61GiB
 NAME                     CPU %     MEM USAGE / LIMIT
-p12-14-a-control-plane   10.58%    962.5MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3124
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+p12-14-a-control-plane   10.13%    963MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=252
+full avg10=0.00 avg60=0.00 avg300=0.00 total=44
 
 $ kind delete cluster --name p12-14-a
 Deleting cluster "p12-14-a" ...
@@ -292,7 +308,7 @@ Creating cluster "p12-14-b" ...
 Set kubectl context to "kind-p12-14-b"
 kubectl context: kind-p12-14-b
 
-the cluster was ready after 41 seconds
+the cluster was ready after 39 seconds
 
 $ kubectl get nodes -o custom-columns=NAME:.metadata.name,RUNTIME:.status.nodeInfo.containerRuntimeVersion
 docker exec p12-14-b-worker cat /etc/containerd/certs.d/localhost:5001/hosts.toml
@@ -305,27 +321,27 @@ p12-14-b-worker2         containerd://2.3.4
 
 ## part B, step 11: 320 MiB of random bytes as an image with one layer, pushed to the registry
 $ docker build -q --provenance=false --sbom=false -t localhost:5001/weights:v1 weights/ >/dev/null && docker push localhost:5001/weights:v1 2>&1 | tee push.txt | tail -1
-v1: digest: sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9 size: 504
+v1: digest: sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412 size: 504
 
 $ jq -c '{layers: [.layers[] | {size, digest}]}' <<<"$MANIFEST"
-{"layers":[{"size":335646907,"digest":"sha256:31fa6560c58ccfdf974aa1a04018a8f24d7c7d8c74e5f70acd1a01202abf5917"}]}
+{"layers":[{"size":335646909,"digest":"sha256:113fc3d654e1e5099cbbce18f5e13f438dbc128b7f30b6205c54ed9ca24c9787"}]}
 
 check: the registry holds a one-layer image of about 320 MiB: ok
-weights reference: localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9
+weights reference: localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412
 
 ## part B, step 12: one Pod mounts the weights as an image volume; the first pull, timed
 $ echo "Pod Ready $ONE_MS ms after the apply; the layer is $LSIZE bytes; the registry served $((B1 - B0)) bytes in $ONE_GETS requests"
 kubectl -n p12-14-weights get pod loader-1 -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName
 kubectl -n p12-14-weights logs loader-1
 kubectl -n p12-14-weights get events --field-selector involvedObject.name=loader-1 -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers | cut -c1-170
-Pod Ready 2989 ms after the apply; the layer is 335646907 bytes; the registry served 335646907 bytes in 3 requests
+Pod Ready 3640 ms after the apply; the layer is 335646909 bytes; the registry served 335646909 bytes in 3 requests
 NAME       PHASE     NODE
 loader-1   Running   p12-14-b-worker
 total 327680
--rw-r--r--    1 root     root     335544320 Dec 15 19:25 model.safetensors
+-rw-r--r--    1 root     root     335544320 Dec 15 20:32 model.safetensors
 Scheduled   Successfully assigned p12-14-weights/loader-1 to p12-14-b-worker
-Pulling     Pulling image "localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9"
-Pulled      Successfully pulled image "localhost:5001/weights@sha256:616dce39224bbd6f41dd85e9dc7400784c38cabe83a7020113f50d0395e3bcc9" in 3.274s (3.274s including waiting
+Pulling     Pulling image "localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412"
+Pulled      Successfully pulled image "localhost:5001/weights@sha256:38fa65bbe401f223498ff23d30d680c56f1ffc72584bd30d1b5a25a630c87412" in 3.076s (3.076s including waiting
 Pulled      Container image "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028" already present on machine and can be accessed by the
 Created     Container created
 Started     Container started
@@ -333,24 +349,30 @@ Started     Container started
 check: the Pod mounted the 320 MiB file from the image volume: ok
 check: the mounted file is the file that was built (sha256): ok
 $ a second Pod on the same node, image present: no pull
-Pod Ready 599 ms after the apply (the first took 2989 ms)
+Pod Ready 860 ms after the apply (the first took 3640 ms)
 
 ## part B, step 13: three Pods at once on one node, the image evicted first: does containerd fetch once?
-$ echo "weights images left on the worker after the eviction, before the Pods: 0"
-echo "three Pods on one node, all Ready $THREE_MS ms after the apply; the registry served $((B1 - B0)) bytes in $((G1 - G0)) requests (one pull: $ONE_GETS requests)"
-weights images left on the worker after the eviction, before the Pods: 0
-three Pods on one node, all Ready 3075 ms after the apply; the registry served 335646907 bytes in 3 requests (one pull: 3 requests)
+$ imgs $W1 | grep -E 'IMAGE|busybox|weights'
+echo "weights images on worker 1 after the eviction, before the Pods: $(imgs $W1 | grep -c weights)"
+IMAGE                                           TAG                  IMAGE ID            SIZE
+docker.io/library/busybox                       <none>               6829467b9c16a       2.22MB
+weights images on worker 1 after the eviction, before the Pods: 0
+
+check: busybox is listed on worker 1 (the listing works): ok
+check: no weights image is left on worker 1 before the Pods start: ok
+$ echo "three Pods on one node, all Ready $THREE_MS ms after the apply; the registry served $((B1 - B0)) bytes in $((G1 - G0)) requests (one pull: $ONE_GETS requests)"
+three Pods on one node, all Ready 3390 ms after the apply; the registry served 335646909 bytes in 3 requests (one pull: 3 requests)
 
 check: three Pods on one node cost the registry one pull, not three: ok
 ## part B, step 14: two nodes pull the same image at once
 $ echo "two nodes pulling at once: worker 1 Ready $M1 ms, worker 2 Ready $M2 ms after the apply; the registry served $((B1 - B0)) bytes in $((G1 - G0)) requests"
 echo "one node alone (step 12): $ONE_MS ms; one node, three Pods (step 13): $THREE_MS ms"
-two nodes pulling at once: worker 1 Ready 5357 ms, worker 2 Ready 5333 ms after the apply; the registry served 671293814 bytes in 6 requests
-one node alone (step 12): 2989 ms; one node, three Pods (step 13): 3075 ms
+two nodes pulling at once: worker 1 Ready 4610 ms, worker 2 Ready 4570 ms after the apply; the registry served 671293818 bytes in 6 requests
+one node alone (step 12): 3640 ms; one node, three Pods (step 13): 3390 ms
 
 check: two nodes cost the registry two pulls: ok
 $ the single pull again, for the spread between two recordings of the same thing
-one node alone, a second time: 3121 ms (the first time: 2989 ms)
+one node alone, a second time: 2590 ms (the first time: 3640 ms)
 
 ## part B, step 15: a pre-pull DaemonSet, then the Pod that needs the weights
 $ kubectl apply -f - <<YAML
@@ -379,9 +401,9 @@ daemonset.apps/prepull created
 
 $ echo "DaemonSet Ready on both workers after $DS_MS ms; a Pod that mounts the weights then took $AFTER_MS ms (a cold pull took $ONE_MS ms)"
 docker exec p12-14-b-worker2 crictl images 2>/dev/null | grep -E 'IMAGE|weights'
-DaemonSet Ready on both workers after 4807 ms; a Pod that mounts the weights then took 604 ms (a cold pull took 2989 ms)
+DaemonSet Ready on both workers after 4540 ms; a Pod that mounts the weights then took 570 ms (a cold pull took 3640 ms)
 IMAGE                                           TAG                  IMAGE ID            SIZE
-localhost:5001/weights                          <none>               d0a10d47b48f7       336MB
+localhost:5001/weights                          <none>               e26fbf9289040       336MB
 
 check: the pre-pulled Pod started faster than the cold pull: ok
 ## part B, step 16: a startupProbe sized from the measured load time
@@ -389,7 +411,7 @@ $ (deliberate) a guess: startupProbe every 1 s, 3 failures allowed, so the conta
 $ kubectl -n p12-14-weights get pod guess -o jsonpath='restarts={.status.containerStatuses[0].restartCount} ready={.status.containerStatuses[0].ready}{"\n"}'
 kubectl -n p12-14-weights get events --field-selector involvedObject.name=guess -o custom-columns=REASON:.reason,MESSAGE:.message --no-headers | grep -E 'Unhealthy|Killing' | head -3 | cut -c1-150
 restarts=1 ready=false
-Unhealthy   Startup probe failed: Get "http://10.244.3.6:8000/health": dial tcp 10.244.3.6:8000: connect: connection refused
+Unhealthy   Startup probe failed: Get "http://10.244.2.6:8000/health": dial tcp 10.244.2.6:8000: connect: connection refused
 Killing     Container engine failed startup probe, will be restarted
 
 check: the guessed startupProbe killed the container before it could serve: ok
@@ -397,9 +419,9 @@ $ measure once with a generous probe (a start that takes as long as it takes)
 $ kubectl -n p12-14-weights logs measured
 echo "Ready $MEAS_MS ms after the apply, of which the volume read took ${LOAD_S}s and the configured warm-up 20 s"
 echo "sizing: 2 x $((MEAS_MS / 1000)) s, divided by a 5 s period, rounded up: failureThreshold $FAILS_NEEDED"
-load_s=1
+load_s=0
 warm_s=20
-Ready 25354 ms after the apply, of which the volume read took 1s and the configured warm-up 20 s
+Ready 25330 ms after the apply, of which the volume read took 0s and the configured warm-up 20 s
 sizing: 2 x 25 s, divided by a 5 s period, rounded up: failureThreshold 11
 
 $ kubectl -n p12-14-weights get pod sized -o jsonpath='restarts={.status.containerStatuses[0].restartCount} ready={.status.containerStatuses[0].ready}{"\n"}'
@@ -412,18 +434,18 @@ check: the sized startupProbe let the engine start with no restart: ok
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' p12-14-b-control-plane p12-14-b-worker p12-14-b-worker2 p12-14-registry
 cat /proc/pressure/memory
 NAME                     CPU %     MEM USAGE / LIMIT
-p12-14-b-control-plane   7.85%     572.1MiB / 15.61GiB
-p12-14-b-worker          1.37%     132.7MiB / 15.61GiB
-p12-14-b-worker2         1.22%     139MiB / 15.61GiB
-p12-14-registry          0.00%     20.91MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3688
-full avg10=0.00 avg60=0.00 avg300=0.00 total=259
+p12-14-b-control-plane   7.90%     575.9MiB / 15.61GiB
+p12-14-b-worker          1.12%     131.4MiB / 15.61GiB
+p12-14-b-worker2         1.66%     138.4MiB / 15.61GiB
+p12-14-registry          0.01%     21.8MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1079
+full avg10=0.00 avg60=0.00 avg300=0.00 total=251
 
 $ kind delete cluster --name p12-14-b
 docker rm -f p12-14-registry
 kind get clusters 2>/dev/null | grep -c '^p12-14' || true
 Deleting cluster "p12-14-b" ...
-Deleted nodes: ["p12-14-b-worker2" "p12-14-b-control-plane" "p12-14-b-worker"]
+Deleted nodes: ["p12-14-b-control-plane" "p12-14-b-worker2" "p12-14-b-worker"]
 p12-14-registry
 0
 

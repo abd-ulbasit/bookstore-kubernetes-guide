@@ -7,7 +7,8 @@
 # vllm:num_requests_waiting of a simulated vLLM server under a k6 ramp, with a
 # target worked from 12.13's knee; scale to zero and the latency of the first
 # request; the fallback when Prometheus stops; a ScaledJob that runs one Job
-# per batch item. Part B (1 control plane and 2 workers, and a registry
+# per batch item; a Pod outside the NetworkPolicy list refused on /metrics.
+# Part B (1 control plane and 2 workers, and a registry
 # container): weights shipped as an image volume with the pull timed; the same
 # image pulled by two nodes at once; three Pods on one node; a pre-pull
 # DaemonSet; a startupProbe sized from the measured start.
@@ -48,7 +49,9 @@ wait_until() { local limit=$1 t0=$SECONDS; shift; until "$@" >/dev/null 2>&1; do
 need() { "$@" >/dev/null 2>&1 || { echo "stopping: $* failed" >&2; diag; exit 3; }; }
 # diag: what a failed step leaves behind, for the transcript's reader.
 diag() { kubectl -n p12-14-infer exec deploy/prom -- wget -qO- http://localhost:9090/api/v1/targets 2>/dev/null | jq -c '.data.activeTargets[] | {job: .labels.job, health, lastError}' 2>/dev/null | head -6; kubectl -n p12-14-infer logs deploy/prom --tail=400 2>&1 | grep -i -m4 'dns\|error' | cut -c1-260; kubectl -n p12-14-infer exec deploy/prom -- nslookup sim-hpa-pods.p12-14-infer.svc.cluster.local 2>&1 | tail -4; kubectl -n p12-14-infer get endpoints sim-hpa-pods 2>&1 | cut -c1-120; kubectl get pods -A --no-headers 2>&1 | grep -E 'p12-14|Pending|Error|CrashLoop' | head -20; kubectl get events -A --sort-by=.lastTimestamp 2>&1 | grep -E 'Warning' | tail -8 | cut -c1-220; }
-now_ms() { local t; t=$(date +%s%3N); case "$t" in *N) python3 -c 'import time; print(int(time.time()*1000))' ;; *) echo "$t" ;; esac; }
+# now_ms: a monotonic clock in milliseconds (the machine's uptime, 10 ms steps). A wall clock can be
+# stepped by time sync during a run, and a first recording once printed a negative duration.
+now_ms() { local up _; if [ -r /proc/uptime ]; then read -r up _ </proc/uptime; echo "${up/./}0"; else python3 -c 'import time; print(time.monotonic_ns() // 1000000)'; fi; }
 
 KIND_V=v0.33.0 KUBECTL_V=v1.37.2 HELM_V=v4.3.3
 NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
@@ -68,6 +71,7 @@ case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker 
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 for t in jq curl python3 envsubst awk; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 
+docker inspect p12-14-registry >/dev/null 2>&1 && { echo "refusing to run: a container named p12-14-registry already exists; remove it first" >&2; exit 2; }
 work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin policies
 export PATH="$work/bin:$PATH"
@@ -497,6 +501,37 @@ kubectl -n p12-14-infer get pods -o custom-columns=NAME:.metadata.name,READY:.st
 kubectl get --raw /apis/custom.metrics.k8s.io/v1beta1/namespaces/p12-14-infer/services/sim-hpa/vllm_num_requests_waiting | jq -c '.items[] | {describedObject: .describedObject.name, metricName, value}'
 CMD
 
+echo '## part A, step 4a (deliberate): a Pod that is not on the list asks an engine for /metrics'
+# The probe runs in its own namespace, which has no policy, so its own egress is open and DNS works.
+# The only thing that can stop it is the engines' ingress policy (workloads-ingress), which admits
+# only k6, prom and front Pods of p12-14-infer. The control is Prometheus, which is on the list.
+mkns p12-14-probe
+kubectl apply -f - <<YAML >/dev/null
+apiVersion: v1
+kind: Pod
+metadata: {name: probe, namespace: p12-14-probe}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: $BUSYBOX
+      command: ["sleep", "600"]
+      resources: {requests: {cpu: 10m, memory: 8Mi}, limits: {memory: 32Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+YAML
+kubectl -n p12-14-probe wait --for=condition=Ready pod/probe --timeout=180s >/dev/null 2>&1
+run <<'CMD'
+kubectl -n p12-14-probe exec probe -- nslookup sim-hpa.p12-14-infer.svc.cluster.local | grep -A1 '^Name'
+kubectl -n p12-14-probe exec probe -- wget -T3 -qO- http://sim-hpa.p12-14-infer.svc.cluster.local:8000/metrics | head -2; echo "probe: wget exit code ${PIPESTATUS[0]:-$?}"
+kubectl -n p12-14-infer exec deploy/prom -- wget -T3 -qO- http://sim-hpa:8000/metrics | grep -m1 '^vllm:num_requests_waiting'
+CMD
+check "the probe Pod resolves the engine's Service name" sh -c "kubectl -n p12-14-probe exec probe -- nslookup sim-hpa.p12-14-infer.svc.cluster.local | grep -q '^Name'"
+check "the probe Pod's request for /metrics is refused (times out)" sh -c "! kubectl -n p12-14-probe exec probe -- wget -T3 -qO- http://sim-hpa.p12-14-infer.svc.cluster.local:8000/metrics"
+check "Prometheus, which is on the list, gets the same /metrics" sh -c "kubectl -n p12-14-infer exec deploy/prom -- wget -T3 -qO- http://sim-hpa:8000/metrics | grep -q '^vllm:num_requests_waiting'"
+kubectl delete namespace p12-14-probe --wait=false >/dev/null 2>&1
+echo
+
 echo '## part A, step 5: an HPA on the engine queue, and a k6 ramp from 1 to 24 users'
 # The target. 12.13's sweep put the knee at 4 users per replica (max-num-seqs 4): with 8 users
 # the queue held 4 and p95 doubled. A target of 2 waiting requests per replica holds the queue at
@@ -777,12 +812,21 @@ T=$(now_ms); mkpod loader-2 $W1; MS=$(ready_ms loader-2 $T)
 echo "Pod Ready $MS ms after the apply (the first took $ONE_MS ms)"
 echo
 echo '## part B, step 13: three Pods at once on one node, the image evicted first: does containerd fetch once?'
-evict; G0=$(blob_gets); B0=$(blob_bytes); T=$(now_ms)
+evict
+# Count the images on the node itself, before any Pod exists. busybox is the positive control:
+# if crictl printed nothing, busybox would be missing too and the check would fail.
+imgs() { docker exec "$1" crictl images 2>/dev/null; }
+run <<'CMD'
+imgs $W1 | grep -E 'IMAGE|busybox|weights'
+echo "weights images on worker 1 after the eviction, before the Pods: $(imgs $W1 | grep -c weights)"
+CMD
+check "busybox is listed on worker 1 (the listing works)" sh -c "docker exec $W1 crictl images | grep -q busybox"
+check "no weights image is left on worker 1 before the Pods start" sh -c "! docker exec $W1 crictl images | grep -q weights"
+G0=$(blob_gets); B0=$(blob_bytes); T=$(now_ms)
 for p in a b c; do mkpod loader-$p $W1; done
 for p in a b c; do kubectl -n $NS wait --for=condition=Ready pod/loader-$p --timeout=300s >/dev/null 2>&1; done
 THREE_MS=$(( $(now_ms) - T )); G1=$(blob_gets); B1=$(blob_bytes)
 run <<'CMD'
-echo "weights images left on the worker after the eviction, before the Pods: 0"
 echo "three Pods on one node, all Ready $THREE_MS ms after the apply; the registry served $((B1 - B0)) bytes in $((G1 - G0)) requests (one pull: $ONE_GETS requests)"
 CMD
 check "three Pods on one node cost the registry one pull, not three" test "$((G1 - G0))" = "$ONE_GETS"
