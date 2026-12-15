@@ -261,15 +261,6 @@ echo '## part A: the device plugin API'
 echo '## step 4: the plugin registers example.com/gpu and the node reports it'
 cat >plugin.yaml <<YAML
 apiVersion: v1
-kind: Namespace
-metadata:
-  name: $NSP
-  labels:
-    pod-security.kubernetes.io/enforce: privileged
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/warn: restricted
----
-apiVersion: v1
 kind: ServiceAccount
 metadata: {name: fake-gpu, namespace: $NSP}
 automountServiceAccountToken: false
@@ -351,6 +342,12 @@ spec:
         - name: pod-resources
           hostPath: {path: /var/lib/kubelet/pod-resources, type: Directory}
 YAML
+run <<'CMD'
+kubectl create namespace p12-11-plugin && kubectl label namespace p12-11-plugin \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted --overwrite
+CMD
 run <<'CMD'
 cat plugin.yaml
 kubectl apply -f plugin.yaml
@@ -459,16 +456,13 @@ kubectl apply -f - >/dev/null <<YAML
 $(ns_yaml "$NS")
 ---
 $(ns_yaml "$NSA" 'resource.kubernetes.io/admin-access: "true"')
----
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: $NSD
-  labels:
-    pod-security.kubernetes.io/enforce: privileged
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/warn: restricted
 YAML
+run <<'CMD'
+kubectl create namespace p12-11-dra-driver && kubectl label namespace p12-11-dra-driver \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted --overwrite
+CMD
 run <<'CMD'
 helm install dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" \
   --set image.tag="$DRIVER_IMAGE_TAG" --set kubeletPlugin.numDevices=2 \
