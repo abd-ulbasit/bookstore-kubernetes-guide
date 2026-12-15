@@ -1154,15 +1154,15 @@ The Slurm side comes from the [sbatch](https://slurm.schedmd.com/sbatch.html),
 | `squeue`, `sinfo` | `kubectl get workloads.kueue.x-k8s.io` and the `kueue_pending_workloads` metric ([metrics](https://kueue.sigs.k8s.io/docs/reference/metrics/)) | `sinfo` reports nodes. The Workload view reports queues and quota. |
 | account, association | LocalQueue in a namespace, then ClusterQueue, then Cohort; cohorts can nest ([Cohort](https://kueue.sigs.k8s.io/docs/concepts/cohort/)) | A Slurm association also names the cluster and the partition ([accounting](https://slurm.schedmd.com/accounting.html)). |
 | QOS | [`WorkloadPriorityClass`](https://kueue.sigs.k8s.io/docs/concepts/workload_priority_class/), the ClusterQueue preemption policy, and a ResourceQuota ([ch.03 step 4](03-batch-and-gang-scheduling.md#4-multi-tenant-gpu-quota-the-fair-share-fence)) | A [QOS](https://slurm.schedmd.com/qos.html) bundles priority, preemption and limits in one named object. Kubernetes uses three objects. |
-| fair share | Admission Fair Sharing orders LocalQueues by decayed past usage ([docs](https://kueue.sigs.k8s.io/docs/concepts/admission_fair_sharing/)); see 12.16 <!-- link-later: 12.16 --> | Slurm weighs [fair share](https://slurm.schedmd.com/priority_multifactor.html) inside one priority sum. Kueue's version is a separate feature. |
-| preemption | Preemption-based fair sharing by ClusterQueue weight ([docs](https://kueue.sigs.k8s.io/docs/concepts/preemption/), [04.03](../04-scheduling/03-priority-and-preemption.md)); see 12.16 <!-- link-later: 12.16 --> | Neither turns preemption on by default. Slurm's `PreemptType` is "Unset by default" ([slurm.conf](https://slurm.schedmd.com/slurm.conf.html)), and Kueue's `withinClusterQueue` is `Never` ([ClusterQueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/#preemption)). |
+| fair share | Admission Fair Sharing orders LocalQueues by decayed past usage ([docs](https://kueue.sigs.k8s.io/docs/concepts/admission_fair_sharing/)); see [12.16](16-sharing-a-gpu-fleet.md) | Slurm weighs [fair share](https://slurm.schedmd.com/priority_multifactor.html) inside one priority sum. Kueue's version is a separate feature. |
+| preemption | Preemption-based fair sharing by ClusterQueue weight ([docs](https://kueue.sigs.k8s.io/docs/concepts/preemption/), [04.03](../04-scheduling/03-priority-and-preemption.md)); see [12.16](16-sharing-a-gpu-fleet.md) | Neither turns preemption on by default. Slurm's `PreemptType` is "Unset by default" ([slurm.conf](https://slurm.schedmd.com/slurm.conf.html)), and Kueue's `withinClusterQueue` is `Never` ([ClusterQueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/#preemption)). |
 | `sacct`, `sshare`, `sreport` | The Workload object and Prometheus metrics such as `kueue_cluster_queue_resource_usage` | The sources read show no accounting database and no chargeback report. |
 | `topology/tree`, `topology/block` | Topology Aware Scheduling, with `kueue.x-k8s.io/podset-required-topology` or `kueue.x-k8s.io/podset-preferred-topology` on the PodTemplate ([docs](https://kueue.sigs.k8s.io/docs/concepts/topology_aware_scheduling/)) | Slurm reads the switch tree itself. Kueue reads the node labels you set. |
 | `slurmctld`, `slurmd`, `slurmdbd` | kube-scheduler with Kueue, and the kubelet on each node | Several components, and no job database among them. |
 | `srun --mpi`, `mpirun` | An MPIJob, or a Trainer MPI runtime (see [MPI jobs](#mpi-jobs-three-paths)) | The launch and wire-up differ by path. |
 
-Multi-cluster dispatch (MultiKueue) is left to 12.16
-<!-- link-later: 12.16 -->.
+Multi-cluster dispatch (MultiKueue) is left to
+[12.16](16-sharing-a-gpu-fleet.md).
 
 ### Pending and admitted states
 
