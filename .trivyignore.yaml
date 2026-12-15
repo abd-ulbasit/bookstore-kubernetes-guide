@@ -231,3 +231,11 @@ misconfigurations:
       - full-guide/06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md
     statement: "The node-exporter DaemonSet sets hostNetwork: true so that its conntrack collector reads the node's own table and its network collectors report the node's interfaces, as the node_exporter README describes for running it in a container (--net=host). The Pod Security baseline forbids hostNetwork, so the Pod runs in the registered namespace p06-08-nodes, which holds nothing else and keeps audit and warn at restricted. It mounts no hostPath volume, shares no host PID namespace, runs as UID 65534, drops every capability and has a read-only root filesystem (chapter 06.08, step 5)."
     expired_at: 2027-11-30
+  # The fake device plugin DaemonSet in chapter 12.11 (step 4). One Pod, one
+  # container that runs as root and mounts the kubelet's device-plugins
+  # directory, in the registered namespace p12-11-plugin.
+  - id: KSV-0012
+    paths:
+      - full-guide/12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
+    statement: "The fake device plugin sets runAsUser: 0 and no runAsNonRoot, because it creates its socket in the kubelet's device-plugins directory, mounted from a hostPath volume, and the lab runs it as root to write there. The device plugin page says that path is hardcoded. The chapter says in step 4 that this is the one manifest that does not carry the baseline in full. Accepted for the one DaemonSet in the registered namespace p12-11-plugin, which keeps audit and warn at restricted."
+    expired_at: 2027-11-30
