@@ -93,7 +93,7 @@ skip them if you're going to production).
 
 ---
 
-## Path 3 - Platform / SRE / Ops track (Parts 04–08 emphasis, then 19)
+## Path 3 - Platform / SRE / Ops track (Parts 04–08 emphasis, then 19 and 12.11 to 12.16)
 
 For engineers who already run apps and need the *operate-at-scale* skills:
 scheduling, security posture, observability, delivery automation, and day-2.
@@ -102,6 +102,16 @@ Assumes Parts 00–03 fluency (skim them; do not skip
 hangs off it). The three chapters from Parts 02 and 03 that the table lists,
 02.07, 02.08 and 03.06, are the operate-side ones: how a Service reaches a
 Pod, what a gateway does to streams and retries, and the storage failures.
+The last six chapters before the finish, 12.11 to 12.16, are for a platform
+team that runs GPU nodes and inference. They are operate-side too, and they
+assume five chapters of Part 12 that this track does not list:
+[12.02](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md),
+[12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md),
+[12.04](../12-kubernetes-for-machine-learning/04-distributed-training.md),
+[12.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md)
+and
+[12.09](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md).
+Read those first, or skip the six.
 
 | # | Chapter | Why here |
 |---|---|---|
@@ -147,15 +157,23 @@ Pod, what a gateway does to streams and retries, and the storage failures.
 | 40 | [19.05: Control-plane failure drills](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md) | If you run the control plane: triage when `kubectl` does not answer |
 | 41 | [19.06: etcd backup, restore and rebuild](../19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md) | If you run the control plane: the state you cannot lose |
 | 42 | [19.07: Upgrades you run](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) | If you run the control plane: kubeadm, certificates, skew, removed APIs |
-| 43 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
+| 43 | [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) | What the kubelet does with a device registration, and what a node driver is trusted to do |
+| 44 | [12.12: GPU fleet operations](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) | Find a faulty GPU node, take it out of scheduling, and attach a second network |
+| 45 | [12.13: Operating an inference engine](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) | An engine's metrics under load, and a load test that is not the outage |
+| 46 | [12.14: Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, scale to zero, and time a cold start by phase |
+| 47 | [12.15: Inference routing and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Routing by queue and cache, the picker's failure mode, and a model that spans Pods |
+| 48 | [12.16: Sharing a GPU fleet](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) | Cohorts, fair sharing, admission checks and a second cluster |
+| 49 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
 
 **Why this order:** internals and the Service path → storage failures →
 placement → security floor → observability, SLOs and alerting →
 scale/reliability/cost → delivery automation → day-2 and restores → the layer
-under the API → compose it all.
+under the API → GPU nodes and inference → compose it all.
 **Skips (be honest):** application-author depth (multi-container patterns,
 Jobs/CronJobs detail, app config ergonomics). That is Path 1; this track
 assumes you can already write a workload and focuses on running fleets of them.
+It also skips the model side of Part 12 (training, notebooks, pipelines and
+MLOps): only the six operate-side chapters are here.
 
 **Going down a layer.** Items 36 to 42 are [Part
 19](../19-running-kubernetes-yourself/README.md), which works on the kubelet,
@@ -164,6 +182,12 @@ restores and upgrades, on kind nodes. The Part's overview says the nodes are
 yours on a managed service too, so 19.01 to 19.04 apply there. 19.05 to 19.07
 are for a control plane you run yourself. Read them after the day-2 chapters
 and before the end-to-end Bookstore.
+
+**GPU nodes and inference.** Items 43 to 48 are chapters 11 to 16 of Part 12.
+Read them after Part 19, the layer under the API, because 12.11 is about what
+the kubelet does with a device registration. Their labs use no
+GPU, and each chapter says what it only cites. Take them if your platform runs
+GPUs.
 
 ---
 
