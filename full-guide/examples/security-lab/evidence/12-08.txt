@@ -141,39 +141,39 @@ namespace "p12-cve-store" deleted
 
 
 # Steps 13a to 13j, recorded later by running examples/security-lab/labs/12-08-cost.sh
-# from the repository root on a GitHub Actions runner, not on the lab host (the
-# harness sends a lab to a runner when the lab host stays full for two
-# minutes). Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49613133811
-# (attempt 1). The commit the runner checked out is a temporary commit of the
-# lab files on top of 135dfa36, the main branch at the time; the script is on
-# the branch platform/ext-12-08-cost. Tier A: a kind cluster of one node,
-# Kubernetes v1.37.0, kind v0.33.0, node image pinned by digest in
-# examples/security-lab/kind, node runtime containerd 2.3.4, kubectl v1.37.2,
-# Helm v3.22.1, Python 3.14.4, jq 1.8.1. The runner has 4 vCPU and about 16 GiB
-# of memory, so the footprint in step 13i is not the footprint on a 7 GiB
-# laptop. This cluster has no etcd fsync patch and no registry cache: the
-# runner builds the kind cluster from cluster-restricted-default.yaml as it
-# is, and pulls from the registries. The script exited 0.
+# from the repository root on the lab host, a 4-core laptop with about 7 GiB of
+# memory, using a local harness that mirrors the generic job of lab-on-runner.yml.
+# No cloud account was used. The harness checked out a copy of the branch
+# platform/ext-12-08-cost at commit 7c7c4467, with the later edits of the script
+# (an exit trap that undoes the cluster changes, input checks in the cost
+# script, and the chart pinned by the SHA-256 of its archive) as uncommitted
+# changes. Tier A: a kind cluster of one node, Kubernetes v1.37.0, kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind, node runtime
+# containerd 2.3.4, kubectl v1.37.2, Helm v3.22.1, Python 3.14.4, jq 1.8.1. The
+# cluster has etcd with --unsafe-no-fsync because the host disk is slow, and
+# its images come through the host's local pull-through caches; digests are
+# checked as usual. The script exited 0. Another lab may have shared the host
+# during the run, so the numbers in step 13i are a size on a shared 7 GiB host,
+# not a limit.
 # The lab used its own namespaces, p12-08-prom, p12-08-opencost, p12-08-team-a
 # and p12-08-team-b, all restricted. The chapter's OpenCost manifests name the
 # namespaces opencost and prometheus-system; the lab applies the same manifests
 # with those two names replaced by p12-08-opencost and p12-08-prom.
-# Charts and images: opencost/opencost 2.5.33 (OpenCost 1.121.3), Prometheus
-# v3.16.0, kube-state-metrics v2.21.0, python 3.12-slim for the two GPU Pods,
-# all pinned by digest in the script. The stub DCGM exporter is the manifest
-# of 12.12's lab, examples/bookstore/ml/gpu-health/dcgm-exporter-stub.yaml,
-# applied unchanged. Its values are made up.
+# Charts and images: opencost/opencost 2.5.33 (OpenCost 1.121.3, chart archive
+# checked against its SHA-256 in step 13f), Prometheus v3.16.0,
+# kube-state-metrics v2.21.0, python 3.12-slim for the two GPU Pods, all pinned
+# by digest in the script. The stub DCGM exporter is the manifest of 12.12's lab,
+# examples/bookstore/ml/gpu-health/dcgm-exporter-stub.yaml, applied unchanged.
+# Its values are made up.
 # The inputs of step 13b were read on 2026-12-15 from the pages the script names.
-# What did not work before this recording: on the lab host the first run did
+# What did not work before this recording: on the lab host an earlier run did
 # not roll Prometheus out within the 240 second wait, and the queries after it
-# printed nothing (the cause was not established; the next run on the same
-# host rolled out at once), so the wait is 420 seconds now. A run on a runner
-# asked OpenCost 3 minutes after its start and got a window that ended before
-# it began (minutes -0.2116 for each team); the lab now waits 360 seconds. In
-# the three recordings that printed the time of OpenCost's first node cost
-# sample, OpenCost counted the Pods only from the next five-minute mark after
-# it; step 13g shows the times for this run.
+# printed nothing (the cause was not established), so the wait is 420 seconds
+# now. A run on a runner asked OpenCost 3 minutes after its start and got a
+# window that ended before it began (minutes -0.2116 for each team); the lab now
+# waits 360 seconds. In the four recordings that printed the time of OpenCost's
+# first node cost sample, OpenCost counted the Pods only from the next
+# five-minute mark after it; step 13g shows the times for this run.
 ## step 13a: versions, and the pins that the rest of the lab uses
 $ kubectl version --client | head -1
 helm version --short
@@ -185,7 +185,7 @@ Client Version: v1.37.2
 v3.22.1+gd6c1a0e
 Python 3.14.4
 jq-1.8.1
-bookstore-control-plane v1.37.0
+lab-12-08-cost-control-plane v1.37.0
 appVersion: 1.121.3
 version: 2.5.33
 
@@ -227,8 +227,8 @@ exit code: 2
 $ kubectl label node "$NODE" nvidia.com/gpu.present=true
 kubectl patch node "$NODE" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"2"},{"op":"add","path":"/status/allocatable/nvidia.com~1gpu","value":"2"}]' | head -1
 kubectl get node "$NODE" -o jsonpath='capacity {.status.capacity.nvidia\.com/gpu}, allocatable {.status.allocatable.nvidia\.com/gpu}{"\n"}'
-node/bookstore-control-plane labeled
-node/bookstore-control-plane patched
+node/lab-12-08-cost-control-plane labeled
+node/lab-12-08-cost-control-plane patched
 capacity 2, allocatable 2
 
 ## step 13d: four restricted namespaces and the two teams that hold a GPU each
@@ -279,17 +279,20 @@ pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu"}' '.data.resu
 cadvisor up: 1
 dcgm-exporter up: 1
 kube-state-metrics up: 1
-gpu 0 on bookstore-control-plane: 0.92
-gpu 1 on bookstore-control-plane: 0.35
-p12-08-team-a/gpu-a requests 1 nvidia_com_gpu on node "bookstore-control-plane"
-p12-08-team-b/gpu-b requests 1 nvidia_com_gpu on node "bookstore-control-plane"
+gpu 0 on lab-12-08-cost-control-plane: 0.92
+gpu 1 on lab-12-08-cost-control-plane: 0.35
+p12-08-team-a/gpu-a requests 1 nvidia_com_gpu on node "lab-12-08-cost-control-plane"
 p12-08-team-b/gpu-b2 requests 1 nvidia_com_gpu on node "none"
+p12-08-team-b/gpu-b requests 1 nvidia_com_gpu on node "lab-12-08-cost-control-plane"
 
 ## step 13f: OpenCost from the chapter's chart and values, with the GPU price from step 13b
-$ kubectl apply -f opencost-netpol.yaml
-helm install opencost opencost/opencost --version 2.5.33 -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
+$ helm pull opencost/opencost --version 2.5.33
+echo 'b5f9599dd8952fd0421632a035a3e2d8f01ea9583140043760eaeeaabe5f610f  opencost-2.5.33.tgz' | sha256sum -c - || { echo 'checksum mismatch, nothing was installed' >&2; exit 1; }
+kubectl apply -f opencost-netpol.yaml
+helm install opencost ./opencost-2.5.33.tgz -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
 kubectl rollout status deployment/opencost -n "$OC" --timeout=300s
 kubectl get deployment opencost -n "$OC" -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+opencost-2.5.33.tgz: OK
 networkpolicy.networking.k8s.io/default-deny created
 networkpolicy.networking.k8s.io/opencost-api-and-prometheus created
 NAME: opencost
@@ -308,15 +311,15 @@ node_gpu_count 2
 node_gpu_hourly_cost 4.79
 p12-08-team-a/gpu-a requests 1
 p12-08-team-b/gpu-b requests 1
-p12-08-team-a: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
-p12-08-team-b: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-a: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-b: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
 
 $ kubectl get pod gpu-a -n "$TA" -o jsonpath='gpu-a started {.status.startTime}{"\n"}'
 curl -sS "$OCQ" | jq -r '.data[0]["p12-08-team-a"] | "OpenCost counts gpu-a from \(.start) to \(.end)"'
 pq 'min_over_time(timestamp(node_gpu_hourly_cost)[1h:15s])' '"first node_gpu_hourly_cost sample at \(.data.result[0].value[1] | tonumber | todate)"'
-gpu-a started 2026-12-15T18:19:51Z
-OpenCost counts gpu-a from 2026-12-15T18:25:00Z to 2026-12-15T18:27:15Z
-first node_gpu_hourly_cost sample at 2026-12-15T18:21:15Z
+gpu-a started 2026-12-15T19:01:31Z
+OpenCost counts gpu-a from 2026-12-15T19:05:00Z to 2026-12-15T19:08:59Z
+first node_gpu_hourly_cost sample at 2026-12-15T19:02:51Z
 
 ## step 13h: the stub gets a pod mapping, as a stand-in for dcgm-exporter's own
 $ tail -12 prometheus.yml
@@ -349,12 +352,12 @@ $ pq 'sum by (namespace) (container_memory_working_set_bytes{namespace=~"p12-08-
 docker stats --no-stream --format '{{.Name}} cpu {{.CPUPerc}} memory {{.MemUsage}}' "$(kubectl config current-context | sed 's/^kind-//')-control-plane"
 cat /proc/pressure/memory
 p12-08-opencost 48 MiB
-p12-08-prom 79 MiB
+p12-08-prom 91 MiB
 p12-08-team-a 4 MiB
 p12-08-team-b 4 MiB
-bookstore-control-plane cpu 15.90% memory 807.6MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=431
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+lab-12-08-cost-control-plane cpu 13.16% memory 896.6MiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1492635568
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1039962741
 
 ## step 13j: cleanup
 $ helm uninstall opencost -n "$OC" | head -1
@@ -368,8 +371,8 @@ namespace "p12-08-opencost" deleted
 namespace "p12-08-prom" deleted
 namespace "p12-08-team-a" deleted
 namespace "p12-08-team-b" deleted
-node/bookstore-control-plane patched
-node/bookstore-control-plane unlabeled
+node/lab-12-08-cost-control-plane patched
+node/lab-12-08-cost-control-plane unlabeled
 clusterrolebinding.rbac.authorization.k8s.io "p12-08-prometheus" deleted
 clusterrolebinding.rbac.authorization.k8s.io "p12-08-kube-state-metrics" deleted
 clusterrole.rbac.authorization.k8s.io "p12-08-prometheus" deleted

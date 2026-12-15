@@ -322,11 +322,11 @@ capstone exercise that composes every piece together.
 
 ### Lab header
 
-**Lab tier:** A (kind). Sections 1a to 1c come from a script,
+**Lab tier:** A (kind). Sections 1a and 1b come from a script,
 [`labs/12-08-cost.sh`][lab-script], and its recording is steps 13a to 13j of
-[evidence/12-08.txt][lab-evidence]. It is a runner recording, not the lab
-host: [run 49613133811][run-url], on a GitHub Actions runner with 4 vCPU and
-about 16 GiB of memory, not the 7 GiB laptop. The script exited 0.
+[evidence/12-08.txt][lab-evidence]. It ran on the lab host, a 4-core laptop
+with about 7 GiB of memory, with the local harness that mirrors the
+repository's runner job. No cloud account was used. The script exited 0.
 
 - Steps 0 to 5 of the same transcript are the dry-run path for sections 1 and
   2: no chart installed and no Pod started. Section 1b is the run that
@@ -335,7 +335,9 @@ about 16 GiB of memory, not the 7 GiB laptop. The script exited 0.
   `cluster-restricted-default.yaml`. kubectl v1.37.2, Helm v3.22.1, Python
   3.14.4 and jq 1.8.1. The chart is `opencost/opencost` 2.5.33, which ships
   OpenCost 1.121.3. Prometheus is v3.16.0 and kube-state-metrics v2.21.0.
-  Every image is pinned by digest in the script.
+  Every image is pinned by digest in the script, and the chart by the SHA-256
+  of its archive. The harness supplies the tools, and the script does not pin
+  them.
 - No GPU and no cloud account. The node advertises two `nvidia.com/gpu` that
   do not exist, and the DCGM exporter is a stub with fixed, made-up values.
   Nothing in 1b measures a card.
@@ -349,17 +351,16 @@ about 16 GiB of memory, not the 7 GiB laptop. The script exited 0.
   values file and the scrape job the lab adds are shown below. The stub
   exporter is a file in the tree, linked in 1b.
 - Cost: nothing. The footprint, measured before cleanup, is in 1b. It is the
-  footprint on a 16 GiB runner. It does not show that the lab fits a host that
-  is already loaded.
+  footprint on a 7 GiB host that another lab may have shared during the run,
+  so it is a size and not a limit.
 
 What did not work on the way. On the lab host the first run did not roll
 Prometheus out within 240 seconds and the queries after it printed nothing;
 the cause was not established, and the script now waits 420 seconds. On a
 runner, asking OpenCost three minutes after its start returned a window that
 ended before it began (`minutes -0.2116` for each team), so the script waits
-360 seconds. The recording is the later run. An earlier run on the lab host
-measured the footprint too, but it is not in the transcript, so nothing from
-it is quoted.
+360 seconds. The recording is a later run on the lab host. Earlier runs are
+not in the transcript, so nothing from them is quoted.
 
 ### 1. Cost visibility: OpenCost, installed with hardened values
 
@@ -588,9 +589,9 @@ cost per million tokens =
 
 The note above says not to bake prices into a guide, so the script takes every
 input as an argument. It has no defaults and exits with an error when one is
-missing, because a price or a throughput typed from memory looks as plausible
-as a sourced one. Its output repeats each input, so a reader can see what went
-in. Save it as `cost_per_mtok.py`:
+missing or cannot be right, because a price or a throughput typed from memory
+looks as plausible as a sourced one. Its output repeats each input, so a
+reader can see what went in. Save it as `cost_per_mtok.py`:
 
 ```python
 #!/usr/bin/env python3
@@ -606,6 +607,8 @@ p.add_argument("--utilisation", type=float, required=True, help="share of that t
 a = p.parse_args()
 if not 0 < a.utilisation <= 1:
     sys.exit("utilisation must be above 0 and at most 1")
+if a.tokens_per_second <= 0 or a.gpus < 1 or a.usd_per_gpu_hour < 0:
+    sys.exit("tokens per second must be above 0, GPUs at least 1 and the price not negative")
 usd_per_hour = a.usd_per_gpu_hour * a.gpus
 tokens_per_hour = a.tokens_per_second * a.utilisation * 3600
 print(f"{a.label}: {a.usd_per_gpu_hour} USD x {a.gpus} GPU = {usd_per_hour:.2f} USD/h; "
@@ -750,7 +753,9 @@ bash examples/security-lab/labs/12-08-cost.sh
 
 The variables in the commands below (`NODE`, `PROM`, `OC`, `TA`, `TB`) are set
 by the script. The Prometheus and kube-state-metrics manifests are script-only,
-as the lab header says. Everything else the lab applies is shown here.
+as the lab header says. The lab's Prometheus does not verify the kubelet
+certificate, which is self-signed on kind. Everything else the lab applies is
+shown here.
 
 **The node gets a GPU it does not have.** The lab labels the node and patches
 two fields of its status, so that the scheduler sees the extended resource
@@ -769,8 +774,8 @@ kubectl get node "$NODE" -o jsonpath='capacity {.status.capacity.nvidia\.com/gpu
 
 <!-- gate: output -->
 ```
-node/bookstore-control-plane labeled
-node/bookstore-control-plane patched
+node/lab-12-08-cost-control-plane labeled
+node/lab-12-08-cost-control-plane patched
 capacity 2, allocatable 2
 ```
 
@@ -895,11 +900,11 @@ pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu"}' '.data.resu
 cadvisor up: 1
 dcgm-exporter up: 1
 kube-state-metrics up: 1
-gpu 0 on bookstore-control-plane: 0.92
-gpu 1 on bookstore-control-plane: 0.35
-p12-08-team-a/gpu-a requests 1 nvidia_com_gpu on node "bookstore-control-plane"
-p12-08-team-b/gpu-b requests 1 nvidia_com_gpu on node "bookstore-control-plane"
+gpu 0 on lab-12-08-cost-control-plane: 0.92
+gpu 1 on lab-12-08-cost-control-plane: 0.35
+p12-08-team-a/gpu-a requests 1 nvidia_com_gpu on node "lab-12-08-cost-control-plane"
 p12-08-team-b/gpu-b2 requests 1 nvidia_com_gpu on node "none"
+p12-08-team-b/gpu-b requests 1 nvidia_com_gpu on node "lab-12-08-cost-control-plane"
 ```
 
 The two `DCGM_FI_DEV_GPU_UTIL_RATIO` values are the stub's, not a GPU's. The
@@ -934,18 +939,23 @@ opencost:
       storage: 0.00005479452
 ```
 
-The install command differs from section 1's by the second `-f`, and the
-namespace is `$OC`, which holds `p12-08-opencost` in the lab:
+The lab pulls the chart, checks the SHA-256 of the archive against the digest
+in the chart repository's index, and installs from the file. The install
+command differs from section 1's by the second `-f`, and the namespace is
+`$OC`, which holds `p12-08-opencost` in the lab:
 
 ```sh
+helm pull opencost/opencost --version 2.5.33
+echo 'b5f9599dd8952fd0421632a035a3e2d8f01ea9583140043760eaeeaabe5f610f  opencost-2.5.33.tgz' | sha256sum -c - || { echo 'checksum mismatch, nothing was installed' >&2; exit 1; }
 kubectl apply -f opencost-netpol.yaml
-helm install opencost opencost/opencost --version 2.5.33 -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
+helm install opencost ./opencost-2.5.33.tgz -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
 kubectl rollout status deployment/opencost -n "$OC" --timeout=300s
 kubectl get deployment opencost -n "$OC" -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 ```
 
 <!-- gate: output -->
 ```
+opencost-2.5.33.tgz: OK
 networkpolicy.networking.k8s.io/default-deny created
 networkpolicy.networking.k8s.io/opencost-api-and-prometheus created
 NAME: opencost
@@ -977,8 +987,8 @@ node_gpu_count 2
 node_gpu_hourly_cost 4.79
 p12-08-team-a/gpu-a requests 1
 p12-08-team-b/gpu-b requests 1
-p12-08-team-a: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
-p12-08-team-b: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-a: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-b: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
 ```
 
 Read it in three parts.
@@ -1011,15 +1021,16 @@ pq 'min_over_time(timestamp(node_gpu_hourly_cost)[1h:15s])' '"first node_gpu_hou
 
 <!-- gate: output -->
 ```
-gpu-a started 2026-12-15T18:19:51Z
-OpenCost counts gpu-a from 2026-12-15T18:25:00Z to 2026-12-15T18:27:15Z
-first node_gpu_hourly_cost sample at 2026-12-15T18:21:15Z
+gpu-a started 2026-12-15T19:01:31Z
+OpenCost counts gpu-a from 2026-12-15T19:05:00Z to 2026-12-15T19:08:59Z
+first node_gpu_hourly_cost sample at 2026-12-15T19:02:51Z
 ```
 
-The Pod had run for about seven minutes, and OpenCost counted 2.26 of them
-(the `minutes 2.25682` above). Counting began at the five-minute mark after
-OpenCost's first node-cost sample. The same thing happened in the three
-recordings that printed the first sample, but the lab did not establish why.
+The Pod had run for about seven and a half minutes, and OpenCost counted
+about 4 of them (the `minutes 3.9896` above). Counting began at the five-minute
+mark after OpenCost's first node-cost sample. The same thing happened in the
+four recordings that printed the first sample, but the lab did not establish
+why.
 So the safe reading is narrow: OpenCost counts a Pod for the time it has all
 its inputs for, and it makes no promise about when that starts.
 
@@ -1088,10 +1099,25 @@ team that holds the idle GPU. A real dcgm-exporter adds the three labels
 itself, with its Kubernetes pod mapping. This lab did not run that path (see
 *Cited, not run*).
 
+One more thing a reader on a current exporter must know. dcgm-exporter 4.9.0
+renamed the profiling series to `DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO`. Its 4.8.4
+default counters file has `DCGM_FI_PROF_GR_ENGINE_ACTIVE`, and the file of
+4.9.0 and of 4.10.0 has only the new name. OpenCost v1.121.3 and v1.121.5 still
+query the old one. So on a current exporter next to those versions, the usage
+fields stay empty and efficiency stays 0, with every label right. One way out
+is a relabel rule that renames the series, like the lab's. Another is a custom
+counters file. The 4.9.0 notes say a field's new name and its old aliases
+select the same field, but not which series name the exporter then prints, so
+that one is unchecked. No exporter-side fix was run here. The lab's rename
+acts on a stub (see *Cited, not run*).
+
 **The footprint.** Before cleanup, the script measures what the stack uses.
-The four namespaces held 135 MiB of Pod working set together (48, 79, 4 and
-4), and the node's container used 808 MiB, on a runner with 16 GiB. The last
-two lines are the memory pressure of that host:
+The four namespaces held 147 MiB of Pod working set together (48, 91, 4 and
+4), and the node's container used 897 MiB, on a host with 7 GiB. The last two
+lines are the memory pressure of that host. The `avg` values are the share of
+the last 10, 60 and 300 seconds in which tasks stalled on memory, and `total`
+is the stall time in microseconds since the host booted, so it says nothing
+about this run:
 
 ```sh
 pq 'sum by (namespace) (container_memory_working_set_bytes{namespace=~"p12-08-.*", container!=""}) / 1048576' '.data.result[] | "\(.metric.namespace) \(.value[1] | tonumber | floor) MiB"' | sort
@@ -1102,56 +1128,34 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```
 p12-08-opencost 48 MiB
-p12-08-prom 79 MiB
+p12-08-prom 91 MiB
 p12-08-team-a 4 MiB
 p12-08-team-b 4 MiB
-bookstore-control-plane cpu 15.90% memory 807.6MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=431
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+lab-12-08-cost-control-plane cpu 13.16% memory 896.6MiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1492635568
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1039962741
 ```
 
-That is a size for the stack on an idle runner. It is not a sizing rule for a
+That is a size for the stack on a 7 GiB host. It is not a sizing rule for a
 host that already runs other work. Step 13j then deletes the release, the four
 namespaces, the two ClusterRoles and their bindings, and the node patch.
 
 #### 1c. Buying the capacity
 
-The price in 1a depends on how the capacity is bought. Each line below is
-cited from the provider's page, and none was run.
-[12.16](16-sharing-a-gpu-fleet.md#where-the-gpus-come-from) puts the same
-sources in a table and says where Kueue fits.
+The price in 1a depends on how the capacity is bought. None of these was run.
+[12.16](16-sharing-a-gpu-fleet.md#where-the-gpus-come-from) has the sources in
+a table and says where Kueue fits.
 
-- **Reserved capacity.** The Lambda pricing page says "Contact us for reserved
-  capacity at our lowest prices" (<https://lambda.com/pricing>). EC2 Capacity
-  Blocks for ML reserve GPU instances for a future date, start up to 8 weeks
-  ahead, and do not allow cancellation
-  ([EC2
-  guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html)).
-- **Flex-start.** GKE flex-start provisions GPUs for up to seven days, not
-  bounded to a start time and without a long-term reservation, at a discount
-  of up to 53 percent. It suits work that can wait
-  ([GKE
-  concept](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dws)).
-- **Spot.** Compute Engine Spot VMs cost up to 91 percent less than on-demand
-  and can be preempted at any time, so Google recommends them only for
-  fault-tolerant work
-  ([GPU pricing](https://cloud.google.com/compute/gpus-pricing)). What a Job
-  needs to survive that is in [How it works under the
-  hood](#how-it-works-under-the-hood): an eviction counts against
-  `backoffLimit` unless a `podFailurePolicy` ignores it.
-- **SkyPilot.** One interface over Kubernetes clusters, Slurm clusters, clouds
-  and on-prem machines. A service's replicas can span clouds, clusters and
-  pricing models
-  ([overview](https://docs.skypilot.ai/en/latest/overview.html)).
-  The cluster side of placement is in
-  [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md),
-  [ch.03](03-batch-and-gang-scheduling.md) and
-  [04.04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md).
-
-Each lever changes one input of the 1a formula. A reservation or a flex-start
-discount changes the price per GPU-hour, so it moves the top of the formula
-and nothing else. Spot changes the price the same way, and it adds the risk of
-an eviction that no column in the tables shows.
+- **Reserved capacity** gets "our lowest prices" on request at Lambda
+  (<https://lambda.com/pricing>). It changes the price per GPU-hour.
+- **Flex-start** on GKE gives a discount of up to 53 percent for work that can
+  wait ([GKE concept](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dws)).
+  It changes the price per GPU-hour.
+- **Spot** Compute Engine VMs cost up to 91 percent less and can be preempted
+  at any time ([GPU pricing](https://cloud.google.com/compute/gpus-pricing)).
+  It changes the price too, and adds an eviction risk that no table here
+  shows. [How it works under the hood](#how-it-works-under-the-hood) has the
+  retry rule.
 
 ### 2. Cap the spend: a job count, a run deadline and retries
 
@@ -1266,8 +1270,9 @@ fields under `spec`:
 - `backoffLimit` is the number of retries before the Job is marked failed.
   Each retry asks for GPUs again, so a retry storm multiplies the bill. Keep
   it low. On spot capacity an eviction uses a retry too, unless a
-  `podFailurePolicy` ignores it (see [How it works under the
-  hood](#how-it-works-under-the-hood)).
+  `podFailurePolicy` ignores it. An ignored eviction is not counted, so the
+  deadline below is then the only bound on those retries (see [How it works
+  under the hood](#how-it-works-under-the-hood)).
 - `activeDeadlineSeconds` is a wall-clock limit that starts when the Job runs.
   When it passes, the Job's Pods are stopped and the Job fails. The value above
   is an example of six hours, not a recommendation. Set it from the longest run
@@ -1593,7 +1598,7 @@ install and one set of manifests; no migration.
 > finally collaborate.** In the design of section 5, a new ML team requests a
 > `bookstore-ml`-shaped namespace via the Backstage scaffolder ([Part 11
 > ch.10](../11-advanced-production-patterns/10-platform-engineering.md));
-> the scaffolder commits a PR; the loop closes by itself.
+> the scaffolder publishes a repository; the loop closes by itself.
 
 ### 5. The IDP touch-point: a Backstage template for "create a new ML project"
 
@@ -1652,9 +1657,16 @@ The lab did not run these. Each rests on the source named.
   <!-- link-later: 12.13 --> is not in the tree.
 - **A real dcgm-exporter and its Pod mapping on a real GPU.** The stub's
   values are made up. The usage series and its labels are read from the
-  OpenCost v1.121.3 source: `modules/prometheus-source/pkg/prom/metricsquerier.go`
-  and `core/pkg/source/decoders.go`, at
-  <https://github.com/opencost/opencost/tree/v1.121.3>.
+  OpenCost v1.121.3 source, in
+  `modules/prometheus-source/pkg/prom/metricsquerier.go` and
+  `core/pkg/source/decoders.go`, at
+  <https://github.com/opencost/opencost/tree/v1.121.3>. The rename of the
+  profiling series in 4.9.0 is read from the
+  [4.9.0 release notes](https://github.com/NVIDIA/dcgm-exporter/releases/tag/4.9.0)
+  and from the default counters files at tags
+  [4.8.4](https://github.com/NVIDIA/dcgm-exporter/blob/4.8.4/etc/default-counters.csv)
+  and [4.9.0](https://github.com/NVIDIA/dcgm-exporter/blob/4.9.0/etc/default-counters.csv).
+  OpenCost v1.121.5 still queries the old name. No exporter-side fix was run.
 - **Reserved capacity, GKE flex-start, EC2 Capacity Blocks, Spot and
   SkyPilot.** No cloud or cloud account was used. Sources:
   [Capacity Blocks](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html),
@@ -1668,6 +1680,11 @@ The lab did not run these. Each rests on the source named.
   [Pod disruption conditions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions).
   The drain case, which sets the same condition, is run in
   [01.07 section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
+- **The JobSet restart budget under spot evictions.** That an
+  eviction-driven restart counts toward `failurePolicy.maxRestarts` unless a
+  rule with action `RestartJobSetAndIgnoreMaxRestarts` matches it is read from
+  [`jobset_types.go`](https://github.com/kubernetes-sigs/jobset/blob/main/api/jobset/v1alpha2/jobset_types.go)
+  (the comments on `FailurePolicyAction`). No JobSet was evicted.
 - **The Backstage template.** There is no Backstage instance in the lab and
   no `skeleton` directory in the tree, so nobody has run
   [`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml).
@@ -1689,32 +1706,30 @@ The lab did not run these. Each rests on the source named.
   workload, per-label cost is just an aggregation. Adding
   `ml.bookstore/workflow=<WF>` to workflow Pods makes per-pipeline-run
   cost queryable.
-- **Spot for training is safe when the retry rules are set.** A training Job
-  has `backoffLimit` ([ch.04](04-distributed-training.md)). A spot eviction is
-  a Pod failure, and by default every Pod failure counts against
-  `backoffLimit`. A Job whose spot Pods are evicted three times therefore
-  fails with `backoffLimit: 2`, even though no code of its own went wrong. A
+- **Spot for training is safe when the retry rules are set.** A spot eviction
+  is a Pod failure, and by default every Pod failure counts against
+  `backoffLimit` ([ch.04](04-distributed-training.md)). A Job evicted three
+  times fails with `backoffLimit: 2`, though no code of its own went wrong. A
   `podFailurePolicy` rule with action `Ignore` on the `DisruptionTarget`
   condition keeps the eviction out of the count and starts a replacement. The
-  Job's Pod template needs `restartPolicy: Never` for a `podFailurePolicy` to
-  be accepted, and the field is stable since Kubernetes 1.31. The rule matches
-  only a Pod that carries the condition. Which evictions set it depends on how
-  the node goes away. A graceful node shutdown gives `TerminationByKubelet`,
-  and a Pod bound to a node that no longer exists gets `DeletionByPodGC`. A
-  Pod evicted for exceeding its own container limits gets no
-  `DisruptionTarget`, because it would fail the same way on retry, so it
-  still counts. Part 01 teaches the
+  Pod template needs `restartPolicy: Never` for it. An ignored eviction is not
+  counted at all, so `backoffLimit` no longer bounds those retries: keep
+  `activeDeadlineSeconds` on every Job with an `Ignore` rule. Part 01 runs the
   rule with a drain in
   [01.07, section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
   This chapter did not run a spot eviction against a Job (see *Cited, not
-  run*). A JobSet restarts the whole set under `failurePolicy.maxRestarts`.
-  Its `successPolicy` only decides when the set counts as succeeded.
-  KubeRay and PyTorchJob restart from a checkpoint. A spot node going away
-  mid-train is then a retry, not a lost run, *provided* the training code
-  checkpoints. Karpenter NodePool `disruption.budgets` / `consolidationPolicy: WhenEmpty`
-  / a `karpenter.sh/do-not-disrupt: "true"` annotation on the
-  serving Pods (which live on a separate, on-demand NodePool) keeps
-  the policy correct: training spot, serving on-demand.
+  run*). A JobSet restarts the whole set under `failurePolicy.maxRestarts`,
+  and its `successPolicy` only decides when the set counts as succeeded. A
+  restart caused by an evicted Pod counts toward `maxRestarts` unless a
+  `failurePolicy` rule with action `RestartJobSetAndIgnoreMaxRestarts` matches
+  it, so the same trap is there (the API is in *Further reading*, and this too
+  was not run). KubeRay and PyTorchJob restart from a checkpoint. A spot node
+  going away mid-train is then a retry, not a lost run, *provided* the
+  training code checkpoints and the retry budget is not spent. Karpenter
+  NodePool `disruption.budgets`, `consolidationPolicy: WhenEmpty` and a
+  `karpenter.sh/do-not-disrupt: "true"` annotation on the serving Pods (which
+  live on a separate, on-demand NodePool) keep the policy correct: training
+  spot, serving on-demand.
 - **Scale-to-zero is *only* free when cold-start fits the SLO.** A
   Knative cold-start = (Pod schedule) + (container start) + (model load).
   For a small CPU recommender it is short; for a large language model it is
@@ -1837,9 +1852,10 @@ The lab did not run these. Each rests on the source named.
 > every other team. The guide ships the template file
 > ([`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml)),
 > not its skeleton, and no Backstage instance has run it. (b) **Kubeflow vs
-> a-la-carte decision** is documented; the team isn't accidentally running both. (c) **The "what
-> we did not build" list** is the team's prioritised backlog, not a
-> surprise. Each is a quarterly review item, not an oncall runbook.
+> a-la-carte decision** is documented; the team isn't accidentally running
+> both. (c) **The "what we did not build" list** is the team's prioritised
+> backlog, not a surprise. Each is a quarterly review item, not an oncall
+> runbook.
 
 ## What we did not build
 
@@ -1884,7 +1900,8 @@ where it fits.
 - **Real DCGM with the Kubernetes pod mapping, on a real GPU.** Section 1b
   maps a stub's series to Pods with a Prometheus relabel job. A real
   dcgm-exporter adds those labels itself, and this chapter did not test that
-  path on a GPU node.
+  path on a GPU node. From 4.9.0 the usage series has a new name that OpenCost
+  v1.121.3 does not query (see 1b).
 - **OpenCost's inference metrics (`llm_cost_per_million_tokens`).** OpenCost
   1.121.0 computes them from a vLLM engine's token counters. This chapter ran
   no engine. 12.13 <!-- link-later: 12.13 --> is the chapter for the engine.
@@ -1989,6 +2006,7 @@ curl -sS 'http://127.0.0.1:19003/allocation?window=30m&aggregate=namespace&accum
 # the Pod template needs restartPolicy: Never)
 spec:
   backoffLimit: 2
+  activeDeadlineSeconds: 21600   # required: ignored evictions are not counted
   podFailurePolicy:
     rules:
       - action: Ignore
@@ -2033,7 +2051,7 @@ Checklist:
 - [ ] **A model registry** is in use (MLflow / KFP / OCI), *not* a ConfigMap in prod
 - [ ] **Lineage** = dataset URI + image SHA + hyperparameters recorded per pipeline run
 - [ ] **GitOps wires it all**: pipeline manifests, serving manifests, NodePools, Helm releases all in Git, reconciled by Argo CD
-- [ ] **Spend capped**: a GPU ceiling from ch.03, a job count cap, `backoffLimit` and `activeDeadlineSeconds` on every GPU Job, and a `podFailurePolicy` that ignores `DisruptionTarget` on spot Jobs
+- [ ] **Spend capped**: a GPU ceiling from ch.03, a job count cap, `backoffLimit` and `activeDeadlineSeconds` on every GPU Job, and on spot Jobs a `podFailurePolicy` that ignores `DisruptionTarget`, always paired with `activeDeadlineSeconds`
 - [ ] **Tracker authenticated**: `--app-name basic-auth`, admin password from a Secret, ClusterIP only, default-deny ingress
 - [ ] **Scaffolder holds no cluster credentials**, and the team name is pattern-checked before any step runs
 
@@ -2133,6 +2151,12 @@ Checklist:
     mapping. In the lab, a second scrape job mapped the stub's values to the
     two Pods, and the fields filled in with the stub's made-up 0.92 and 0.35.
 
+    A current exporter has a second cause. dcgm-exporter 4.9.0 and later names
+    the series `DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO`, and OpenCost v1.121.3
+    still queries the old name, so usage stays empty with the labels right. A
+    relabel rule that renames the series fixes it, as in the lab. That fix was
+    not run on a real exporter.
+
     </details>
 
 11. **Security and cost: a spot Job with `backoffLimit: 2` lost three Pods to
@@ -2145,7 +2169,9 @@ Checklist:
     `DisruptionTarget` condition, with `restartPolicy: Never` in the Pod
     template. Evictions then do not use up the budget, and a failure that
     carries no such condition still counts, so a Pod that keeps exceeding its
-    own limits still ends the Job. The rule is taught with a drain in
+    own limits still ends the Job. An ignored eviction is not counted, so
+    `backoffLimit` no longer bounds the retries, and `activeDeadlineSeconds`
+    must stay on the Job. The rule is taught with a drain in
     [01.07 section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
 
     </details>
@@ -2215,4 +2241,3 @@ Checklist:
 
 [lab-script]: ../examples/security-lab/labs/12-08-cost.sh
 [lab-evidence]: ../examples/security-lab/evidence/12-08.txt
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49613133811

@@ -20,7 +20,8 @@
 # nvidia.com/gpu.present=true and adds nvidia.com/gpu to its capacity, and it
 # removes both at the end. It runs only against a kind cluster (the kubectl
 # context must start with kind-); the harness or you create that cluster, and
-# it is deleted afterwards. Nothing here reaches a cloud account.
+# it is deleted afterwards. If the run is interrupted, an exit trap removes
+# what it added to the cluster. Nothing here reaches a cloud account.
 #
 # Inputs. The GPU price and the throughputs are not measured here. Each is
 # printed with the page it comes from, read on 2026-12-15. The utilisation is a
@@ -28,7 +29,9 @@
 # are made up and are not used for any cost.
 #
 # Run it from the guide's full-guide/ directory or from the repository root.
-# Needs kubectl, helm, curl, jq, python3 and docker (for the footprint step).
+# Needs kubectl, helm, curl, jq, python3, sha256sum and docker (for the footprint
+# step). The harness supplies the tools and this script does not pin them; the
+# OpenCost chart is pinned by version and by the SHA-256 of its archive.
 set +e
 
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
@@ -63,11 +66,29 @@ LABS_FULL=$(pwd)
 export LABS_FULL
 work=$(mktemp -d) && cd "$work" || exit 2
 pf_pids=""
+# The commands of step 13j, run quietly and once. The EXIT trap calls this, so
+# an interrupted run still removes the release, the namespaces, the cluster
+# roles, the node label and the made-up GPU capacity from the cluster.
+cleaned=0
+undo_cluster() {
+  [ "$cleaned" = 1 ] && return
+  cleaned=1
+  helm uninstall opencost -n "$OC" >/dev/null 2>&1
+  kubectl delete namespace "$OC" "$PROM" "$TA" "$TB" --ignore-not-found --wait=true --timeout=180s >/dev/null 2>&1
+  if [ -n "${NODE:-}" ]; then
+    kubectl patch node "$NODE" --subresource=status --type=json -p '[{"op":"remove","path":"/status/capacity/nvidia.com~1gpu"},{"op":"remove","path":"/status/allocatable/nvidia.com~1gpu"}]' >/dev/null 2>&1
+    kubectl label node "$NODE" nvidia.com/gpu.present- >/dev/null 2>&1
+  fi
+  kubectl delete clusterrolebinding p12-08-prometheus p12-08-kube-state-metrics --ignore-not-found >/dev/null 2>&1
+  kubectl delete clusterrole p12-08-prometheus p12-08-kube-state-metrics --ignore-not-found >/dev/null 2>&1
+}
 cleanup() {
   for p in $pf_pids; do kill "$p" 2>/dev/null; done
-  rm -rf "$work"
+  undo_cluster
+  cd / && rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 echo '## step 13a: versions, and the pins that the rest of the lab uses'
 run <<'CMD'
@@ -94,6 +115,8 @@ p.add_argument("--utilisation", type=float, required=True, help="share of that t
 a = p.parse_args()
 if not 0 < a.utilisation <= 1:
     sys.exit("utilisation must be above 0 and at most 1")
+if a.tokens_per_second <= 0 or a.gpus < 1 or a.usd_per_gpu_hour < 0:
+    sys.exit("tokens per second must be above 0, GPUs at least 1 and the price not negative")
 usd_per_hour = a.usd_per_gpu_hour * a.gpus
 tokens_per_hour = a.tokens_per_second * a.utilisation * 3600
 print(f"{a.label}: {a.usd_per_gpu_hour} USD x {a.gpus} GPU = {usd_per_hour:.2f} USD/h; "
@@ -421,8 +444,10 @@ spec:
       ports: [{protocol: TCP, port: 9090}]
 YAML
 run <<'CMD'
+helm pull opencost/opencost --version 2.5.33
+echo 'b5f9599dd8952fd0421632a035a3e2d8f01ea9583140043760eaeeaabe5f610f  opencost-2.5.33.tgz' | sha256sum -c - || { echo 'checksum mismatch, nothing was installed' >&2; exit 1; }
 kubectl apply -f opencost-netpol.yaml
-helm install opencost opencost/opencost --version 2.5.33 -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
+helm install opencost ./opencost-2.5.33.tgz -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
 kubectl rollout status deployment/opencost -n "$OC" --timeout=300s
 kubectl get deployment opencost -n "$OC" -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 CMD
@@ -496,4 +521,5 @@ kubectl label node "$NODE" nvidia.com/gpu.present-
 kubectl delete clusterrolebinding p12-08-prometheus p12-08-kube-state-metrics
 kubectl delete clusterrole p12-08-prometheus p12-08-kube-state-metrics
 CMD
+cleaned=1
 echo '## done'
