@@ -31,8 +31,8 @@ runner job took about 11 minutes)
   weighted share
 - put a `ProvisioningRequest` admission check on a queue, and say what Kueue
   does when the request fails
-- set up MultiKueue with a scoped worker credential, and say what the
-  manager reports when the worker is lost
+- set up MultiKueue with a worker credential limited to the verbs it needs,
+  and say what the manager reports when the worker is lost
 - choose between reserved, on-demand, spot and queued GPU capacity
 
 <!-- tags: gpu, kueue, scheduling, preemption, fair-sharing, multikueue,
@@ -69,8 +69,10 @@ Three questions, asked in order, decide whether a Job gets cards.
 
 - **Does it fit my queue's nominal quota?** Each ClusterQueue owns a nominal
   quota of GPUs. A Workload that fits it is admitted. Cohort reclaim takes
-  only Workloads that run above their own nominal quota, so this work is safe
-  from it.
+  Workloads only from queues that use more than their nominal quota, and only
+  enough to bring those queues back to it. Which Job in such a queue goes is
+  decided by the candidate order, so a Job that fits the nominal quota by
+  itself can be the one evicted (step 7 evicted `a1`).
 - **May it borrow idle quota?** ClusterQueues in one cohort lend each other
   the quota they do not use. `borrowingLimit` caps the borrowing for each
   resource. When it is empty, a queue may borrow up to the sum of the cohort's
@@ -104,7 +106,7 @@ a credential reaches further than it should.
 |---|---|---|
 | A tenant floods the cohort and borrows every card | A reclaim policy the owner can use, which the lab runs, and `borrowingLimit` on each queue, which is cited and not run | Lab steps 5 to 7, 10 and 12; [preemption][kq-pre] |
 | A team sets a high priority to push others out | Fair sharing compares shares, not priority, with `reclaimWithinCohort: Any` as in the lab. With `LowerPriority` a victim must also have lower priority. Only the platform team writes `ClusterQueue` and `WorkloadPriorityClass`, both cluster-scoped | Lab steps 8 and 12; [04.03][c04-03], [05.01][c05-01] |
-| The manager's credential opens every worker | A worker ServiceAccount with only the verbs MultiKueue needs, tested with `kubectl auth can-i` | Lab step 18 |
+| The manager's credential opens every worker | A worker ServiceAccount with only the verbs MultiKueue needs, tested with `kubectl auth can-i`. The lab binds it cluster-wide, so the worker's own admission policy and Pod Security default are the limit on what its Pods may do | Lab step 18; [RBAC][k8s-rbac] |
 | A check reports capacity that is not there | A `ProvisioningRequest` check that admits only on `Provisioned=true`, and `waitForPodsReady` | Lab steps 14 to 17; [ProvisioningRequest][kq-pr] |
 | A preempted Job loses its work | A Job that checkpoints and resumes | [12.04][c12-04] |
 | A lost worker keeps a Workload's check Ready, and its quota may stay reserved | `workerLostTimeout` bounds how long the check stays Ready. The lab did not see the quota released within 91 seconds, so verify that on your install | Lab step 22; [MultiKueue][kq-mk], [v0.21.1 notes][kq-rel] |
@@ -112,9 +114,12 @@ a credential reaches further than it should.
 
 The credential row is the one to test first. Lab step 18 asks the worker what
 the manager's ServiceAccount may do, before the manager gets a kubeconfig.
-Part 4 shows the answers: yes for Jobs and Workloads in the team namespace,
-and no for Secrets, ClusterRoles and Nodes. Run the same five checks against
-your own worker, and treat a yes where the answer should be no as a finding.
+Part 4 shows the answers: yes for Jobs and Workloads, and no for Secrets,
+ClusterRoles and Nodes. The lab binds the role with a ClusterRoleBinding, so
+the account has create on Jobs and Workloads in every namespace, and read on
+the queues. The checks name the team namespace and cannot show a namespace
+limit, because the binding gives none. Run the same five checks against your
+own worker, and treat a yes where the answer should be no as a finding.
 
 The priority row has a limit. A Job names its priority class in a label, so a
 team that can create Jobs can name any class, and step 8 shows a priority 1000
@@ -180,13 +185,20 @@ Job evicts the priority 100 Job running in the same queue (step 8).
 **`borrowWithinCohort`** asks a narrower question. It takes a `policy`, which
 is `Never` (the default) or `LowerPriority`, and a `maxPriorityThreshold`. It
 needs `reclaimWithinCohort` set to something other than `Never`, and it works
-with classic preemption only. The lab did not build a case where the incoming
-Workload has to borrow, so this field is cited and not run. See
-[preemption][kq-pre].
+with classic preemption only. Step 10 shows the `Never` behaviour: team-b
+already holds its nominal 2 when `cb2` to `cb4` arrive, so each of them has to
+borrow, and Kueue does not preempt for a Workload that has to borrow. They
+wait. The `LowerPriority` value with `maxPriorityThreshold` is not run, so it
+is cited. See [preemption][kq-pre].
 
 Classic preemption sorts the Workloads it could evict in a fixed order:
 Workloads in queues that are borrowing first, then the lowest priority, then
 the most recently admitted. The next section covers the alternative.
+
+Recency is the `QuotaReserved` timestamp, in whole seconds, so Jobs admitted
+in the same second tie and Kueue falls back to the Workload UID. That is why
+the lab evicts `a1`, `ca3` and `fa2` rather than the newest Job. The lab did
+not record admission times.
 
 ## Fair sharing against strict priority
 
@@ -231,13 +243,16 @@ the status tables of steps 10, 12 and 13.
 | Fair sharing, equal weights | 4 | 4 |
 | Fair sharing, weight 3 on team-b | 2 | 6 |
 
-Classic order rewards whoever took quota first, until priority or recency
-changes the result. Fair sharing compares shares, so a team that arrives late
-still gets a claim on the cohort, and the weight is the dial for a team that
-should hold more than its peer without touching anyone's nominal quota. For a
-fleet of teams of equal standing, that is the easier policy to explain. For a
-fleet where some Jobs must always win, strict priority with
-`withinClusterQueue` is the simpler tool.
+Under classic preemption, reclaim fires only when the incoming Workload fits
+its own nominal quota. Whoever took quota first keeps what it borrowed, and a
+late team that is back at its nominal quota has to borrow for the rest, which
+`borrowWithinCohort: Never` does not let it do. Fair sharing compares shares
+instead, so a queue below its fair share can take quota above its nominal
+quota. A team that arrives late still gets a claim on the cohort, and the
+weight is the dial for a team that should hold more than its peer without
+touching anyone's nominal quota. For a fleet of teams of equal standing, that
+is the easier policy to explain. For a fleet where some Jobs must always win,
+strict priority with `withinClusterQueue` is the simpler tool.
 
 Fair sharing does not make priority irrelevant. The lab used
 `reclaimWithinCohort: Any`, which ignores priority when it picks a victim.
@@ -504,7 +519,7 @@ here was run, no cloud account was used, and the table carries no prices.
 | Source | What you get | What happens at the end | Where Kueue fits |
 |---|---|---|---|
 | Reserved | AWS Capacity Blocks for ML reserve GPU instances for a future date: start up to 8 weeks ahead, up to 64 instances per block and 256 across blocks. Instances must target the reservation ID ([EC2 guide][ec2-cb]) | A block cannot be cancelled. Termination begins at 11:00 UTC on the final day and the block ends at 11:30 UTC | Size the ClusterQueue's nominal quota to the reservation |
-| On demand | Capacity requested when the Job needs it. Nothing is promised, so a Job can wait for nodes | The provider's own terms | A ProvisioningRequest check, with a provisioner that answers it |
+| On demand | Capacity requested when the Job needs it. Nothing is promised, so a Job can wait for nodes (general behaviour, no source cited for this row) | The provider's own terms | A ProvisioningRequest check, with a provisioner that answers it |
 | Spot | Capacity the provider can take back. AWS sends a two-minute interruption notice before it stops or terminates a Spot instance, and the notice is best effort ([AWS][aws-spot]) | The Job must survive a sudden stop | None in this chapter. Checkpoint the Job ([12.04][c12-04]) |
 | Queued | GKE flex-start in queued provisioning mode allocates all the requested nodes at once, in one zone. GPUs need GKE 1.32.2-gke.1652000 or later ([concept][gke-dws]) | Check the provider's page | The GKE [how-to][gke-pr] pairs it with Kueue and a ProvisioningRequest |
 
@@ -547,6 +562,8 @@ here.
 **Lab tier:** A (kind). **Recording:** a runner recording, not the lab host:
 [run 49011729524][run-url].
 
+- The recording header reads "0 nodes" because the runner job gave the script
+  no cluster. The script builds its own two kind clusters.
 - kind v0.33.0, kubectl v1.37.2 and helm v3.22.1, each checked against the
   project's published SHA-256 (step 1 of the recording).
 - Node image `kindest/node:v1.37.0`, pinned by digest
@@ -571,8 +588,8 @@ here.
   `unsafe-no-fsync`, because the clusters are disposable. A crash can lose its
   latest writes. Never copy that setting to a cluster that keeps state.
 
-The recording is run 6 of 6, and it passed all nine checks. What did not work
-on the way:
+The recording is run 6 of 6, and it passed all nine checks, one of them weaker
+than the check planned (the last bullet). What did not work on the way:
 
 - Run 1 created the worker beside the manager. Its Kueue install ended with
   `Error: context deadline exceeded`, and the Job applies that followed were
@@ -590,6 +607,13 @@ on the way:
 - The first watch of the lost worker read the Workload of a Job that had
   finished, so the check seemed never to leave Ready. The watch now reads the
   right Workload.
+- The check that changed. Run 5 asked whether the worker's quota is released
+  once the worker has been gone for longer than `workerLostTimeout`. It
+  failed: the queue still showed 2 reserved at 91 seconds. Run 6 replaced it
+  with a check that the Workload leaves Ready, because the lab did not observe
+  the quota being released. The nine checks in the recording include that
+  weaker one, which is not the check the lab planned. Step 22 gives the
+  numbers.
 
 ### Setup, steps 1 to 3
 
@@ -611,6 +635,12 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/warn-version: latest
 ```
+
+The chart's own defaults for the controller carry the baseline
+(`controllerManager.manager.podSecurityContext` and
+`containerSecurityContext` in its `values.yaml`: `runAsNonRoot`,
+`RuntimeDefault`, a read-only root filesystem, no privilege escalation and all
+capabilities dropped), so the values below change neither.
 
 The Kueue chart is installed with these values. The Job integration is the
 only one on, `excludeResourcePrefixes` is the fix from run 2, and
@@ -844,7 +874,7 @@ check: team-b reclaimed its 4 GPUs: ok
 check: team-a is back at its quota of 4: ok
 ```
 
-Kueue evicted `a1`, the Job that held the borrowed GPUs, with the reason
+Kueue evicted `a1`, one of team-a's three equal Jobs, with the reason
 `InCohortReclamation`. team-a is back at its quota of 4 and team-b runs `b1`.
 The message at the end of the `a1:` line is the record of the decision: it
 names the preemptor's Workload UID and JobUID, and the two queue paths. `a1`
@@ -971,7 +1001,9 @@ classic result: team-a 6 GPUs, team-b 2 GPUs
 
 team-b got back its nominal 2 and no more. `ca3` was evicted with
 `InCohortReclamation`, and team-a keeps 6 GPUs, 4 of them borrowed, while
-three of team-b's Jobs wait.
+three of team-b's Jobs wait. team-b was at 2 after one reclaim. `cb2` to `cb4`
+would each need to borrow, and `borrowWithinCohort` is `Never`, so they wait.
+The victim order is not why team-b stopped at 2.
 
 **Step 11.** Fair sharing is one stanza of the Kueue configuration. The script
 turns it on by adding one line to the chart values and upgrading the release,
@@ -1002,6 +1034,7 @@ and `fb1` to `fb4`. The script samples both shares while the cohort settles.
 `t0` is the start of the sampling loop.
 
 ```bash
+t0=$SECONDS
 for i in 1 2 3 4 5 6; do printf 't+%ss ' $((SECONDS-t0)); kubectl get clusterqueue p12-16-fair-a p12-16-fair-b -o jsonpath='{range .items[*]}{.metadata.name}{" reserved="}{.status.flavorsReservation[0].resources[0].total}{" share="}{.status.fairSharing.weightedShare}{"  "}{end}{"\n"}'; sleep 8; done
 kubectl get clusterqueue -o custom-columns-file=cq.cols
 kubectl get workloads -A -o custom-columns-file=wl.cols
@@ -1049,6 +1082,7 @@ no share. The definition is from the
 
 ```bash
 kubectl patch clusterqueue p12-16-fair-b --type=merge -p '{"spec":{"fairSharing":{"weight":"3"}}}'
+t0=$SECONDS
 for i in 1 2 3 4 5; do printf 't+%ss ' $((SECONDS-t0)); kubectl get clusterqueue p12-16-fair-a p12-16-fair-b -o jsonpath='{range .items[*]}{.metadata.name}{" reserved="}{.status.flavorsReservation[0].resources[0].total}{" share="}{.status.fairSharing.weightedShare}{"  "}{end}{"\n"}'; sleep 10; done
 kubectl get workloads -A -o custom-columns-file=wl.cols
 ```
@@ -1083,7 +1117,8 @@ team's nominal quota.
 
 The numbers fit the definition again. Team-b's weight is 3, so at 4 GPUs its
 250 becomes 250 / 3, which reads 84. At 6 GPUs it is 4 above nominal, 4 of 8
-is 500, and 500 / 3 reads 167. Team-a at 2 GPUs is at its nominal quota and
+is 500, and 500 / 3 reads 167. Kueue rounds the share up, so 83.33 reads 84
+and 166.67 reads 167. Team-a at 2 GPUs is at its nominal quota and
 reads 0.
 
 ### Part 3: an admission check that waits for capacity
@@ -1173,7 +1208,10 @@ Job is still suspended and no Pod exists.
 **Step 16.** The status patch plays the autoscaler. It writes a `Provisioned`
 condition into the request's status subresource, which is why the flag
 `--subresource=status` is there. A real autoscaler writes the same condition
-once it has the nodes.
+once it has the nodes. The request names in the `patch_pr` calls
+(`job-g1-a8581-...` here and `job-g2-c2c73-...` in step 17) are generated for
+each run. Use the request name your own listing shows, because the suffix
+differs.
 
 ```bash
 patch_pr() { # NAME TYPE REASON
@@ -1341,13 +1379,29 @@ no
 check: the worker credential cannot read Secrets: ok
 ```
 
-The credential can create Jobs and Workloads in the team namespace. It cannot
-read Secrets there, create ClusterRoles or delete Nodes. The Secrets answer
+The credential can create Jobs and Workloads. The role is bound with a
+ClusterRoleBinding, which applies in every namespace
+([RBAC][k8s-rbac]), so this is cluster-wide create on Jobs and Workloads and
+read on the queues. The five checks use the team namespace or cluster-scoped
+kinds, so none of them tests another namespace. The lab did not run
+`kubectl auth can-i create jobs.batch -n kube-system` with the same account.
+A binding that is cluster-wide answers yes there, and you can run it against
+your own worker. A Job create is code execution on the worker: whoever holds
+the kubeconfig can run arbitrary Pods in any namespace that the Pod Security
+default does not cover. The upstream MultiKueue setup page also uses a
+ClusterRoleBinding. The credential cannot read Secrets, create ClusterRoles or
+delete Nodes. The Secrets answer
 matters most: a credential that can read Secrets on the worker can read
 whatever other credentials the worker holds. kubectl warns for ClusterRoles
 and Nodes because they are cluster-scoped. Those two answers show that the
 account has no cluster-wide write on those kinds. They do not list its full
 rights, and `kubectl auth can-i --list` would do that.
+
+In production, to narrow the credential, bind `jobs` and `workloads` with a
+RoleBinding in each team namespace, and keep the ClusterRoleBinding for
+reading the queues only. The lab did not test that split. MultiKueue watches
+Jobs and Workloads, and a namespaced grant may not be enough for those
+watches, so try it on a test worker before you rely on it.
 
 **Step 19.** On the manager: the Secret, the `MultiKueueCluster`, the
 `MultiKueueConfig`, the check and a queue that lists it. The `p12-16-remote`
@@ -1504,6 +1558,7 @@ runs on it, then samples the manager every 10 seconds, with
 
 ```bash
 kind delete cluster --name p12-16-wrk
+t0=$SECONDS
 for i in 1 2 3 4 5 6 7 8 9 10; do printf 't+%ss ' $((SECONDS-t0)); kubectl get multikueuecluster p12-16-worker -o jsonpath='active={.status.conditions[?(@.type=="Active")].status}'; kubectl -n p12-16-team-a get workloads -o jsonpath='{range .items[*]}{"  "}{.metadata.ownerReferences[0].name}{": admitted="}{.status.conditions[?(@.type=="Admitted")].status}{" check="}{.status.admissionChecks[0].state}{end}'; kubectl get clusterqueue p12-16-mk -o jsonpath='  reserved={.status.flavorsReservation[0].resources[0].total}{"\n"}'; sleep 10; done
 ```
 
@@ -1574,10 +1629,11 @@ the script deletes the manager cluster on exit; checks failed: 0
 The lab did not run the items below. Each has its source, so you can read the
 details there.
 
-- **`borrowWithinCohort` with `maxPriorityThreshold`.** The lab built no case
-  in which the incoming Workload has to borrow. Source: the
-  [ClusterQueue page][kq-cq]. It works with classic preemption only and needs
-  `reclaimWithinCohort` other than `Never`.
+- **`borrowWithinCohort: LowerPriority` with `maxPriorityThreshold`.** Step 10
+  ran the default `Never`, where Workloads that have to borrow wait. The
+  `LowerPriority` value was not run. Source: the [ClusterQueue page][kq-cq].
+  It works with classic preemption only and needs `reclaimWithinCohort` other
+  than `Never`.
 - **`Provisioned` and `Failed` conditions on an admitted Workload.** The
   Kueue page says Kueue ignores them once the Workload is admitted. No step
   patches a condition onto an admitted Workload's request. Source: the
@@ -1647,10 +1703,12 @@ its Pods stay Pending.
 prefix is left out of quota accounting for every queue in the installation.
 The lab excludes `cpu` and `memory`, so the queues meter only GPUs.
 
-**A Deployment can be Ready before its webhook answers.** The rollout can
-finish before the webhook endpoint serves, and then the first apply is
-refused, as in run 1. The script waits until a server-side dry run of a
-`ResourceFlavor` succeeds. Use the same probe in your own installs.
+**An install that is not ready refuses every apply.** Run 1 shows what that
+costs: Helm timed out, the controller Pod was not ready, and the webhook
+refused every apply. The script now waits until a server-side dry run of a
+`ResourceFlavor` succeeds before it applies anything. It is a guard, and no
+recording shows it triggering after a Ready rollout. Use the same probe in
+your own installs.
 
 **MultiKueue.** The manager copies the Workload to the workers in the
 `MultiKueueConfig`, all of them with `AllAtOnce`. A worker that reserves quota
@@ -1758,8 +1816,10 @@ spec:
 - Teams can read the `Preempted` reason of their own Workloads, and alerts
   fire on it.
 - Long Jobs checkpoint and resume.
-- The worker credential is a scoped ServiceAccount, short-lived and rotated,
-  and `auth can-i get secrets` answers no.
+- The worker credential is a ServiceAccount with only the verbs MultiKueue
+  needs, short-lived and rotated, and `auth can-i get secrets` answers no.
+  Remember that a cluster-wide Job create runs Pods in any namespace, so the
+  worker's admission policy is part of the control.
 - `workerLostTimeout` is set against the longest outage you accept.
 - Every namespace is `restricted` and every Pod carries the baseline.
 
@@ -1784,11 +1844,13 @@ fell back to 4 and `b1` was admitted.
 <details>
 <summary>Answer</summary>
 
-Classic preemption evicts in a fixed order, and in the lab it stopped once
-team-b had its own nominal 2 back. Fair sharing compares the queues' weighted
-shares, and the recording shows it settling at 250 each, so team-b got a claim
-on the cohort although it arrived late. A weight of 3 on team-b moved the
-allocation to 2 and 6 without touching either nominal quota.
+Under classic preemption, reclaim fires only when the incoming Workload fits
+its own nominal quota. team-b was at 2 after one reclaim, the rest would need
+to borrow, and `borrowWithinCohort` is `Never`, so they waited. Fair sharing
+compares the queues' weighted shares, and the recording shows it settling at
+250 each, so team-b got a claim on the cohort although it arrived late. A
+weight of 3 on team-b moved the allocation to 2 and 6 without touching either
+nominal quota.
 
 </details>
 
@@ -1812,12 +1874,16 @@ them does nothing.
 <details>
 <summary>Answer</summary>
 
-The ServiceAccount may create Jobs and Workloads in the team namespace and read
-the queue objects. `kubectl auth can-i` answered yes for Jobs and Workloads and
-no for Secrets, ClusterRoles and Nodes. A leaked kubeconfig lets its holder
-create and delete Jobs and Workloads on that worker until the one hour token
-expires, and it reaches no other cluster. The manager's Secret namespace holds
-one such credential for every worker, so it needs the same care.
+The ServiceAccount may create and delete Jobs and Workloads and read the queue
+objects, cluster-wide, because the lab binds the role with a
+ClusterRoleBinding. `kubectl auth can-i` answered yes for Jobs and Workloads in
+the team namespace and no for Secrets, ClusterRoles and Nodes. A leaked
+kubeconfig lets its holder run Pods on that worker, in any namespace that its
+admission policy and Pod Security default do not cover, until the one hour
+token expires. The worker's admission policy and Pod Security default are the
+limit, and the credential reaches no other cluster. The manager's Secret
+namespace holds one such credential for every worker, so it needs the same
+care.
 
 </details>
 
@@ -1864,6 +1930,7 @@ measure the behaviour on your own installation.
 [gke-cb]: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/configure-capacity-buffer
 [gke-dws]: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dws
 [gke-pr]: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/provisioningrequest
+[k8s-rbac]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding
 [job-managedby]: https://kubernetes.io/docs/concepts/workloads/controllers/job/#delegation-of-managing-a-job-object-to-external-controller
 [karmada]: https://www.cncf.io/announcements/2026/09/07/cloud-native-computing-foundation-announces-karmada-graduation/
 [karp-cb]: https://karpenter.sh/docs/concepts/capacitybuffers/
