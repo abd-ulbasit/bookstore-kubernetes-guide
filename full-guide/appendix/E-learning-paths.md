@@ -93,7 +93,7 @@ skip them if you're going to production).
 
 ---
 
-## Path 3 - Platform / SRE / Ops track (Parts 04–08 emphasis, then 19 and 12.11 to 12.16)
+## Path 3 - Platform / SRE / Ops track (Parts 04–08, then 19 and 12.11 to 12.16)
 
 For engineers who already run apps and need the *operate-at-scale* skills:
 scheduling, security posture, observability, delivery automation, and day-2.
