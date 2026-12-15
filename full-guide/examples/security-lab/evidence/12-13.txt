@@ -1,7 +1,7 @@
 # Local recording for 12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md.
 # It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
 # with a local harness that mirrors the generic job of lab-on-runner.yml.
-# Commit: d1564d7ea2d0f72c7b0b5df181c866427a5b1053 (the worktree had uncommitted changes)
+# Commit: a016556ab0942462915fe60ae9b400c08bf20c7c (the worktree had uncommitted changes)
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind
 # v0.33.0, node image pinned by digest in
 # examples/security-lab/kind, etcd with --unsafe-no-fsync because the host
@@ -33,12 +33,21 @@ networkpolicy.networking.k8s.io/engines-from-clients created
 NAME           STATUS   AGE   ENFORCE
 p12-13-infer   Active   0s    restricted
 NAME                   POD-SELECTOR       AGE
-allow-dns              <none>             0s
-clients-to-engines     app in (k6,prom)   0s
-default-deny           <none>             0s
-engines-from-clients   app=sim            0s
+allow-dns              <none>             1s
+clients-to-engines     app in (k6,prom)   1s
+default-deny           <none>             1s
+engines-from-clients   app=sim            1s
 
 ## step 2: two simulated engines with a low max-num-seqs, and one Prometheus
+$ cat prometheus.yml
+global: {scrape_interval: 1s, evaluation_interval: 1s}
+rule_files: [/etc/prometheus/rules.yml]
+scrape_configs:
+  - job_name: sim-a
+    static_configs: [{targets: ["sim-a:8000"]}]
+  - job_name: sim-b
+    static_configs: [{targets: ["sim-b:8000"]}]
+
 $ cat rules.yml
 groups:
   - name: llm-sli
@@ -87,8 +96,8 @@ service/sim-b created
 deployment.apps/prom created
 Waiting for deployment "sim-a" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-a" successfully rolled out
+Waiting for deployment "sim-b" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-b" successfully rolled out
-Waiting for deployment "prom" rollout to finish: 0 of 1 updated replicas are available...
 deployment "prom" successfully rolled out
 
 check: the engines and Prometheus are ready: ok
@@ -96,9 +105,9 @@ $ kubectl -n "$NS" get deploy sim-a -o jsonpath='{.spec.template.spec.containers
 kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,SIM:.metadata.labels.sim,READY:.status.containerStatuses[0].ready,PHASE:.status.phase
 ["--model=chat-sim","--port=8000","--max-num-seqs=4","--max-model-len=1024","--latency-calculator=per-token","--prefill-overhead=30ms","--prefill-time-per-token=2ms","--inter-token-latency=25ms","--time-factor-under-load=1.5","--enable-kvcache","--kv-cache-size=64","--block-size=16"]
 NAME                     SIM      READY   PHASE
-prom-575489447d-bq6z5    <none>   true    Running
-sim-a-8546dbc96f-6f9mk   sim-a    true    Running
-sim-b-5b8ddc46b8-zwjng   sim-b    true    Running
+prom-575489447d-8sm4d    <none>   true    Running
+sim-a-8546dbc96f-xjphb   sim-a    true    Running
+sim-b-5b8ddc46b8-55wxc   sim-b    true    Running
 
 ## step 3: one request, and the metric names the engine serves
 $ kubectl -n "$NS" exec deploy/prom -- wget -qO- --header 'Content-Type: application/json' \
@@ -139,6 +148,36 @@ echo "num_requests_waiting_by_reason series on the engine: $(grep -c num_request
 gpu_cache_usage_perc series on the engine: 0
 num_requests_waiting_by_reason series on the engine: 0
 
+## step 3b: the policies at work, one request denied and one allowed
+$ NAME=other APP=other envsubst '$NAME $APP $PROM_IMAGE' <probe.yaml | kubectl apply -f -
+NAME=k6-probe APP=k6 envsubst '$NAME $APP $PROM_IMAGE' <probe.yaml | kubectl apply -f -
+kubectl -n "$NS" wait --for=condition=Ready pod/other pod/k6-probe --timeout=120s
+sleep 5
+kubectl -n "$NS" get pods -l 'app in (other,k6)' -L app
+pod/other created
+pod/k6-probe created
+pod/other condition met
+pod/k6-probe condition met
+NAME       READY   STATUS    RESTARTS   AGE   APP
+k6-probe   1/1     Running   0          6s    k6
+other      1/1     Running   0          6s    other
+
+$ probe deploy/prom http://sim-a:8000/metrics
+probe k6-probe http://sim-a:8000/metrics
+probe other http://sim-a:8000/metrics
+probe k6-probe http://kubernetes.default.svc.cluster.local.:443/
+deploy/prom -> http://sim-a:8000/metrics: # HELP process_cpu_seconds_total Total user and system CPU time spent  (0 s)
+k6-probe -> http://sim-a:8000/metrics: # HELP process_cpu_seconds_total Total user and system CPU time spent  (0 s)
+other -> http://sim-a:8000/metrics: wget: download timed out (4 s)
+k6-probe -> http://kubernetes.default.svc.cluster.local.:443/: wget: download timed out (3 s)
+
+check: Prometheus reaches the engine: ok
+check: a Pod labelled app=k6 reaches the engine: ok
+check: a Pod with no allow rule cannot reach the engine: ok
+check: a Pod labelled app=k6 cannot reach anything but the engines: ok
+$ kubectl -n "$NS" delete pod other k6-probe --wait=true >/dev/null && echo "probe Pods removed"
+probe Pods removed
+
 $ cat load.js
 import http from 'k6/http';
 
@@ -170,7 +209,8 @@ if (__ENV.GATE_RPS) thresholds.iterations = [`rate>=${__ENV.GATE_RPS}`];
 export const options = { scenarios, thresholds, summaryTrendStats: ['avg', 'med', 'p(95)', 'p(99)', 'max'] };
 
 // A unique first token changes every block hash after it, so these prompts miss the prefix cache.
-export function closed() { ask(`u${__VU}x${__ITER} ${tail}`); }
+// The run name is part of it, so a later run does not reuse an earlier run's blocks.
+export function closed() { ask(`${__ENV.RUN}u${__VU}x${__ITER} ${tail}`); }
 export function prefix() {
   const res = ask(__ITER < 5 ? longA : longB);
   console.log(`PREFIX n=${__ITER + 1} prompt=${__ITER < 5 ? 'A' : 'B'} ms=${res.timings.duration.toFixed(0)}`);
@@ -188,21 +228,21 @@ export function handleSummary(data) {
 
 ## step 4: a closed-model concurrency sweep, 1 to 16 virtual users against max-num-seqs 4
 $ for c in 1 2 4 8 16; do sweep_point $c sim-a "sw$c"; done
-c=1: LOAD vus=1 thr_per_s=1.42 requests=29 avg_ms=705 p50_ms=705 p95_ms=706 p99_ms=707 max_ms=707 failed=0
-c=2: LOAD vus=2 thr_per_s=2.43 requests=50 avg_ms=819 p50_ms=825 p95_ms=831 p99_ms=836 max_ms=838 failed=0
-c=4: LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1059 p50_ms=1060 p95_ms=1063 p99_ms=1067 max_ms=1067 failed=0
-c=8: LOAD vus=8 thr_per_s=3.78 requests=80 avg_ms=2062 p50_ms=2118 p95_ms=2123 p99_ms=2128 max_ms=2128 failed=0
-c=16: LOAD vus=16 thr_per_s=3.77 requests=88 avg_ms=3946 p50_ms=4238 p95_ms=4256 p99_ms=4264 max_ms=4268 failed=0
+c=1: LOAD vus=1 thr_per_s=1.42 requests=29 avg_ms=706 p50_ms=706 p95_ms=708 p99_ms=709 max_ms=709 failed=0
+c=2: LOAD vus=2 thr_per_s=2.42 requests=50 avg_ms=827 p50_ms=827 p95_ms=831 p99_ms=831 max_ms=832 failed=0
+c=4: LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1060 p50_ms=1062 p95_ms=1065 p99_ms=1067 max_ms=1068 failed=0
+c=8: LOAD vus=8 thr_per_s=3.77 requests=80 avg_ms=2064 p50_ms=2120 p95_ms=2125 p99_ms=2125 max_ms=2126 failed=0
+c=16: LOAD vus=16 thr_per_s=3.77 requests=88 avg_ms=3949 p50_ms=4244 p95_ms=4250 p99_ms=4252 max_ms=4255 failed=0
 
 ## step 5: the sweep as a table, the queue and the cache under it
 $ awk -F'\t' 'BEGIN{printf "%4s %9s %8s %8s %8s %8s %7s %12s %11s\n","vus","thr/s","avg_ms","p95_ms","running","waiting","kv","ttft_p95_ms","tokens/s"}
   {printf "%4d %9.2f %8d %8d %8.2f %8.2f %7.3f %12.0f %11.1f\n",$1,$2,$3,$4,$5,$6,$7,$8*1000,$10}' sweep.tsv
  vus     thr/s   avg_ms   p95_ms  running  waiting      kv  ttft_p95_ms    tokens/s
-   1      1.42      705      706     1.00     0.00   0.031          242        28.3
-   2      2.43      819      831     2.00     0.00   0.062          242        40.0
-   4      3.77     1059     1063     4.00     0.00   0.125          242        79.3
-   8      3.78     2062     2123     4.00     4.00   0.125         2425        73.0
-  16      3.77     3946     4256     4.00    12.00   0.125         4855        78.2
+   1      1.42      706      708     1.00     0.00   0.031          242        28.3
+   2      2.42      827      831     2.00     0.00   0.062          242        52.2
+   4      3.77     1060     1065     4.00     0.00   0.125          242        79.3
+   8      3.77     2064     2125     4.00     4.00   0.125         2421        76.8
+  16      3.77     3949     4250     4.00    12.00   0.125         4855        78.2
 
 check: no queue at or below max-num-seqs: ok
 check: a queue of several requests at 8 and 16 users: ok
@@ -211,7 +251,7 @@ check: running requests stop at max-num-seqs: ok
 $ WORDS=200 sweep_point 4 sim-a long long.tsv; unset WORDS
 echo "4 users, 40-word prompts (step 5):  $(awk -F'\t' '$1==4 {printf "kv_cache_usage_perc %.3f, TTFT p95 %.0f ms, %.2f requests per second", $7, $8*1000, $2}' sweep.tsv)"
 echo "4 users, 200-word prompts:           $(awk -F'\t' '{printf "kv_cache_usage_perc %.3f, TTFT p95 %.0f ms, %.2f requests per second", $7, $8*1000, $2}' long.tsv)"
-c=4: LOAD vus=4 thr_per_s=2.57 requests=55 avg_ms=1527 p50_ms=1540 p95_ms=1545 p99_ms=1547 max_ms=1547 failed=0
+c=4: LOAD vus=4 thr_per_s=2.57 requests=55 avg_ms=1528 p50_ms=1541 p95_ms=1544 p99_ms=1545 max_ms=1546 failed=0
 4 users, 40-word prompts (step 5):  kv_cache_usage_perc 0.125, TTFT p95 242 ms, 3.77 requests per second
 4 users, 200-word prompts:           kv_cache_usage_perc 0.750, TTFT p95 738 ms, 2.57 requests per second
 
@@ -227,12 +267,12 @@ $ awk -F'\t' '{thr[$1]=$2; avg[$1]=$3; p95[$1]=$4; run[$1]=$5; wait[$1]=$6; e2e[
       printf "Little: vus=%2d  thr x avg latency (k6) = %5.2f   running+waiting (engine) = %5.2f   thr x e2e (engine) = %5.2f\n", c, thr[c]*avg[c]/1000, run[c]+wait[c], thr[c]*e2e[c]}
   }' sweep.tsv
 knee: the smallest concurrency whose doubling adds under 10% throughput: 4
-floor: p95 706 ms at 1 user; at the knee p95 is 1063 ms (1.5 times the floor)
+floor: p95 708 ms at 1 user; at the knee p95 is 1065 ms (1.5 times the floor)
 Little: vus= 1  thr x avg latency (k6) =  1.00   running+waiting (engine) =  1.00   thr x e2e (engine) =  1.00
-Little: vus= 2  thr x avg latency (k6) =  1.99   running+waiting (engine) =  2.00   thr x e2e (engine) =  1.99
-Little: vus= 4  thr x avg latency (k6) =  3.99   running+waiting (engine) =  4.00   thr x e2e (engine) =  3.99
-Little: vus= 8  thr x avg latency (k6) =  7.79   running+waiting (engine) =  8.00   thr x e2e (engine) =  8.00
-Little: vus=16  thr x avg latency (k6) = 14.88   running+waiting (engine) = 16.00   thr x e2e (engine) = 14.87
+Little: vus= 2  thr x avg latency (k6) =  2.00   running+waiting (engine) =  2.00   thr x e2e (engine) =  2.00
+Little: vus= 4  thr x avg latency (k6) =  4.00   running+waiting (engine) =  4.00   thr x e2e (engine) =  4.00
+Little: vus= 8  thr x avg latency (k6) =  7.78   running+waiting (engine) =  8.00   thr x e2e (engine) =  7.78
+Little: vus=16  thr x avg latency (k6) = 14.89   running+waiting (engine) = 16.00   thr x e2e (engine) = 14.89
 
 check: the knee is at max-num-seqs (4): ok
 check: Little's law holds on the k6 numbers within 10 percent: ok
@@ -246,9 +286,9 @@ grep '^LOAD' raw.log
 vllm:kv_cache_usage_perc{model_name="chat-sim"} 0.125
 vllm:num_requests_running{model_name="chat-sim"} 4
 vllm:num_requests_waiting{model_name="chat-sim"} 8
-vllm:prefix_cache_hits_total{model_name="chat-sim"} 128
+vllm:prefix_cache_hits_total{model_name="chat-sim"} 0
 vllm:prefix_cache_queries_total{model_name="chat-sim"} 27856
-LOAD vus=12 thr_per_s=3.78 requests=84 avg_ms=3021 p50_ms=3176 p95_ms=3190 p99_ms=3199 max_ms=3210 failed=0
+LOAD vus=12 thr_per_s=3.77 requests=84 avg_ms=3026 p50_ms=3180 p95_ms=3189 p99_ms=3190 max_ms=3190 failed=0
 
 ## step 8: prefix caching, the same 200-word prompt five times, then another
 $ H0=$(engine sim-a /metrics | sed -n 's/^vllm:prefix_cache_hits_total{[^}]*} //p')
@@ -259,12 +299,12 @@ sed -n 's/.*msg="\(PREFIX [^"]*\)".*/\1/p' prefix.log
 H1=$(engine sim-a /metrics | sed -n 's/^vllm:prefix_cache_hits_total{[^}]*} //p')
 Q1=$(engine sim-a /metrics | sed -n 's/^vllm:prefix_cache_queries_total{[^}]*} //p')
 echo "prefix cache over the run: hits +$((H1 - H0)) tokens of +$((Q1 - Q0)) queried"
-PREFIX n=1 prompt=A ms=1037
-PREFIX n=2 prompt=A ms=638
-PREFIX n=3 prompt=A ms=638
-PREFIX n=4 prompt=A ms=638
-PREFIX n=5 prompt=A ms=639
-PREFIX n=6 prompt=B ms=1024
+PREFIX n=1 prompt=A ms=1024
+PREFIX n=2 prompt=A ms=639
+PREFIX n=3 prompt=A ms=641
+PREFIX n=4 prompt=A ms=642
+PREFIX n=5 prompt=A ms=641
+PREFIX n=6 prompt=B ms=1025
 prefix cache over the run: hits +768 tokens of +1230 queried
 
 check: the repeats are faster than the first request: ok
@@ -278,11 +318,11 @@ grep '^LOAD' gatea.log
 echo "gate on sim-a (the baseline configuration): k6 exit code $EXIT"
 {
   "users": 4,
-  "p95_ms": 1063,
+  "p95_ms": 1065,
   "throughput_per_s": 3.77
 }
-gate: p(95) < 1329 ms and iterations rate >= 3.02 per second, at 4 users for 20 s
-LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1058 p50_ms=1059 p95_ms=1064 p99_ms=1068 max_ms=1079 failed=0
+gate: p(95) < 1331 ms and iterations rate >= 3.02 per second, at 4 users for 20 s
+LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1059 p50_ms=1061 p95_ms=1064 p99_ms=1065 max_ms=1065 failed=0
 gate on sim-a (the baseline configuration): k6 exit code 0
 
 $ echo "deliberate: sim-b decodes at 45 ms per token instead of 25 ms; the same gate on it must fail"
@@ -292,7 +332,7 @@ grep '^LOAD' gateb.log
 grep -o 'thresholds on metrics.*' gateb.log
 echo "gate on sim-b (the slower configuration): k6 exit code $EXIT"
 deliberate: sim-b decodes at 45 ms per token instead of 25 ms; the same gate on it must fail
-LOAD vus=4 thr_per_s=2.28 requests=48 avg_ms=1750 p50_ms=1750 p95_ms=1753 p99_ms=1763 max_ms=1765 failed=0
+LOAD vus=4 thr_per_s=2.28 requests=48 avg_ms=1750 p50_ms=1752 p95_ms=1756 p99_ms=1756 max_ms=1757 failed=0
 thresholds on metrics 'http_req_duration, iterations' have been crossed"
 gate on sim-b (the slower configuration): k6 exit code 99
 
@@ -303,18 +343,18 @@ $ kubectl -n "$NS" exec deploy/prom -- wget -qO- http://localhost:9090/api/v1/ru
 LLMTTFTBudgetBurnPage state=inactive health=ok
 
 $ (every 10 s) ttft_bad is the share of first tokens later than 0.5 s over 1 m and over 5 s, then the alert
-t= 10s load=running ttft_bad_1m=0.31  ttft_bad_5s=1.00  ttft_p95_30s=4.79   alert=no
-t= 21s load=running ttft_bad_1m=0.69  ttft_bad_5s=1.00  ttft_p95_30s=4.84   alert=firing
+t= 10s load=running ttft_bad_1m=0.30  ttft_bad_5s=1.00  ttft_p95_30s=4.82   alert=no
+t= 21s load=running ttft_bad_1m=0.69  ttft_bad_5s=1.00  ttft_p95_30s=4.85   alert=firing
 t= 33s load=running ttft_bad_1m=0.97  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
 t= 44s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
-t= 57s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
-t= 68s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
-t= 80s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 56s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 67s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 79s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
 t= 90s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=4.88   alert=no
 t=101s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=4.88   alert=no
-t=112s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
-t=123s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
-t=134s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=122s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=133s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=144s load=ended   ttft_bad_1m=NaN   ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
 alert first firing at t=21s, gone at t=90s; the 80 s of load had ended by t=90s
 
 check: the burn-rate alert fired under overload: ok
@@ -322,24 +362,24 @@ check: the alert cleared after the load ended: ok
 check: the alert did not fire for the idle engine: ok
 ## step 11: the other SLI recording rules, read 40 s into the overload
 $ cat sli.txt
-llm:itl:mean_30s{job="sim-a"} = 0.03749833798685955
-llm:tokens_per_second:rate30s{job="sim-a"} = 91.86206896551724
+llm:itl:mean_30s{job="sim-a"} = 0.03749834721660342
+llm:tokens_per_second:rate30s{job="sim-a"} = 89.37931034482759
 llm:prefix_cache_hit:ratio_rate30s{job="sim-a"} = 0
 
 ## step 12: the footprint, with every workload of the lab still running
 $ kubectl -n "$NS" get pods --field-selector=status.phase=Running -o custom-columns=NAME:.metadata.name,CPU_REQ:.spec.containers[0].resources.requests.cpu,MEM_REQ:.spec.containers[0].resources.requests.memory,MEM_LIMIT:.spec.containers[0].resources.limits.memory
 echo "node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): $(tr '\n' ' ' <alert-stats.txt)"
 docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
-cat /proc/pressure/memory
+if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo 'no PSI on this host'; fi
 NAME                     CPU_REQ   MEM_REQ   MEM_LIMIT
-prom-575489447d-bq6z5    100m      128Mi     256Mi
-sim-a-8546dbc96f-6f9mk   100m      64Mi      128Mi
-sim-b-5b8ddc46b8-zwjng   100m      64Mi      128Mi
-node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): 811.7MiB / 7.134GiB 827MiB / 7.134GiB 824.9MiB / 7.134GiB 
+prom-575489447d-8sm4d    100m      128Mi     256Mi
+sim-a-8546dbc96f-xjphb   100m      64Mi      128Mi
+sim-b-5b8ddc46b8-55wxc   100m      64Mi      128Mi
+node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): 1.059GiB / 7.134GiB 1.063GiB / 7.134GiB 1.092GiB / 7.134GiB 
 NAME                      CPU %     MEM USAGE / LIMIT
-lab-12-13-control-plane   15.03%    809.4MiB / 7.134GiB
-some avg10=0.00 avg60=0.11 avg300=1.08 total=1422352074
-full avg10=0.00 avg60=0.07 avg300=0.81 total=976664213
+lab-12-13-control-plane   16.61%    742.1MiB / 7.134GiB
+some avg10=0.19 avg60=0.22 avg300=0.08 total=1490801393
+full avg10=0.19 avg60=0.15 avg300=0.05 total=1038327639
 
 ## step 13: tear down
 $ kubectl delete ns "$NS" --wait=true --timeout=180s
