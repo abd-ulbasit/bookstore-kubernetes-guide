@@ -364,7 +364,10 @@ Markdown source is authoritative.
 > *Running ML on the same Kubernetes the Bookstore runs on.* The ML workload
 > taxonomy mapped to primitives the guide already built, GPUs and accelerators,
 > gang scheduling, distributed training, notebooks, online serving (KServe),
-> pipelines (Argo Workflows / Kubeflow Pipelines), and the cost/MLOps capstone.
+> pipelines (Argo Workflows / Kubeflow Pipelines), and the cost/MLOps capstone,
+> then, in 12.11 to 12.16, DRA and the device plugin API, GPU fleet operations,
+> running an inference engine, inference autoscaling and routing, and sharing
+> a fleet with Kueue.
 > Every chapter runs CPU-only on kind. The GPU path is cited from upstream and
 > marked not run, and the GPU Operator's privileged namespace is a registered
 > exception ([12.02](12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md)).
