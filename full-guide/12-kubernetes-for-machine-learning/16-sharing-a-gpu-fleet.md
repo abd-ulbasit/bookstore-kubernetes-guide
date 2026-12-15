@@ -1343,16 +1343,12 @@ The kubeconfig for the manager uses the worker's address on the kind network
 written with mode 600:
 
 ```bash
-ca=$(kubectl --context kind-p12-16-wrk config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+kubectl --context kind-p12-16-wrk config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d >worker-ca.crt
 tok=$(kubectl --context kind-p12-16-wrk -n p12-16-kueue create token multikueue-sa --duration 1h)
-cat >worker.kubeconfig <<YAML
-apiVersion: v1
-kind: Config
-clusters: [{name: worker, cluster: {server: "https://p12-16-wrk-control-plane:6443", certificate-authority-data: $ca}}]
-users: [{name: multikueue-sa, user: {token: $tok}}]
-contexts: [{name: worker, context: {cluster: worker, user: multikueue-sa}}]
-current-context: worker
-YAML
+kubectl config --kubeconfig=worker.kubeconfig set-cluster worker --server="https://p12-16-wrk-control-plane:6443" --certificate-authority=worker-ca.crt --embed-certs=true
+kubectl config --kubeconfig=worker.kubeconfig set-credentials multikueue-sa --token="$tok"
+kubectl config --kubeconfig=worker.kubeconfig set-context worker --cluster=worker --user=multikueue-sa
+kubectl config --kubeconfig=worker.kubeconfig use-context worker
 chmod 600 worker.kubeconfig
 ```
 
