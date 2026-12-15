@@ -38,7 +38,7 @@
 
 **Estimated time:** ~60 min read · half-day hands-on
 **Prerequisites:** [Part 12 ch.02-07](02-gpus-and-accelerators.md): all Part 12 capabilities this capstone assembles · [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): Karpenter + spot economics underneath ML cost · [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md): IDP shape the ML platform plugs into
-**You'll know after this:** • place a team on the MLOps maturity ladder (L0 → L3) and name the next rung · • assemble the full ML stack (compute + data + train + notebook + serve + orchestrate + track + register + monitor) on K8s · • model GPU $/hr economics with on-demand vs spot vs MIG slice + sharing levers · • compare Kubeflow-the-distribution vs the a-la-carte stack this part built · • design a Backstage software-template for a new ML project (namespace + queue + WorkflowTemplate) · • cap GPU spend, job count and tracker access with the controls this chapter adds
+**You'll know after this:** • place a team on the MLOps maturity ladder (L0 → L3) and name the next rung · • assemble the full ML stack (compute + data + train + notebook + serve + orchestrate + track + register + monitor) on K8s · • model GPU $/hr economics with on-demand vs spot vs MIG slice + sharing levers · • compare Kubeflow-the-distribution vs the a-la-carte stack this part built · • design a Backstage software-template for a new ML project (namespace + queue + WorkflowTemplate) · • cap GPU spend, job count and tracker access with the controls this chapter adds · • compute a cost per million tokens from sourced inputs, and say which input a script must refuse to guess · • read per-namespace GPU cost in OpenCost on a made-up GPU, and say which input it ignores
 
 <!-- tags: ml, mlops, cost, finops, platform-engineering, gpu -->
 
@@ -156,16 +156,18 @@ explicit cost levers and a clear maturity ladder**.**
 - **The internal developer platform for ML is the same paved-road
   pattern as [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md),
   with ML knobs.** A Backstage scaffolder template "Create a new ML
-  project" *produces* the standard ML-team artifacts: a PSA-`restricted`
-  namespace, a Kueue `LocalQueue`, an Argo Workflows `WorkflowTemplate`
-  scaffold (train/eval/register/promote, the
+  project" is meant to *produce* the standard ML-team artifacts: a
+  PSA-`restricted` namespace, a Kueue `LocalQueue`, an Argo Workflows
+  `WorkflowTemplate` scaffold (train/eval/register/promote, the
   [ch.07](07-ml-pipelines-and-workflows.md) shape), a KServe
   `InferenceService` scaffold, a per-team `ResourceQuota` ([Part 08
   ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)).
-  Same Backstage `Template` shape as the existing one in
-  [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml);
-  the guide does **not** modify that file, and the ML template is the
-  parallel artifact a real platform team would author next.
+  The Backstage `Template` has the same shape as the existing one in
+  [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml),
+  and the guide does **not** modify that file. The ML template is a second
+  file beside it, [`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml).
+  Its skeleton directory is not in the tree and no Backstage ran it (section
+  5 says what that means).
 - **GitOps wires everything.** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md)'s
   Argo CD reconciles the cluster from Git. For ML that means: every
   ML CRD is a manifest in Git, including the `WorkflowTemplate`, the
@@ -200,6 +202,7 @@ and the one registered exception, the GPU stack, from [ch.02](02-gpus-and-accele
 | Anyone who reaches the tracker can register, overwrite or promote a model | Tracker authentication on (`--app-name basic-auth`), an admin password from a Secret, ClusterIP only, and a default-deny ingress policy that admits only the `bookstore-ml` namespace | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md); mTLS in [Part 11 ch.04](../11-advanced-production-patterns/04-service-mesh.md) |
 | The tracker's bundled database and object store ship with their own defaults | Neither is deployed. The backing database and the artifact bucket are external, and their URIs and keys live only in a Secret | [Part 03 ch.02](../03-config-and-storage/02-secrets.md) |
 | Cost data shows spend and cluster shape to anyone who can reach OpenCost's API | ClusterIP only, the MCP server and UI off, and an exporter whose ClusterRole grants get, list and watch and nothing else | [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) |
+| A price or a throughput typed from memory into a cost model | The cost script has no defaults and refuses a missing input. Its output repeats each input it was given, and the text beside it names each source (section 1a) | [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) |
 | A scaffolder with cluster credentials can create anything its form asks for | The scaffolder holds no cluster credentials. It writes to Git and Argo CD applies. The team name is pattern-checked before any step runs | [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md), [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md) |
 | A run's lineage points at an image tag someone re-pushed | The model's SHA-256 is recorded with the run (ch.07). The images are named by tag in this tree, and recording their digests from the Pod's `imageID` is the production step | [Part 05 ch.03](../05-security/03-supply-chain.md) |
 
@@ -316,6 +319,47 @@ prereqs are the namespaces and images from earlier Part 12 chapters; this
 chapter installs the *cost* and *tracking* slices and adds the spend caps,
 then walks the
 capstone exercise that composes every piece together.
+
+### Lab header
+
+**Lab tier:** A (kind). Sections 1a to 1c come from a script,
+[`labs/12-08-cost.sh`][lab-script], and its recording is steps 13a to 13j of
+[evidence/12-08.txt][lab-evidence]. It is a runner recording, not the lab
+host: [run 49613133811][run-url], on a GitHub Actions runner with 4 vCPU and
+about 16 GiB of memory, not the 7 GiB laptop. The script exited 0.
+
+- Steps 0 to 5 of the same transcript are the dry-run path for sections 1 and
+  2: no chart installed and no Pod started. Section 1b is the run that
+  installs OpenCost.
+- Cluster: one kind node, Kubernetes v1.37.0, containerd 2.3.4, built from
+  `cluster-restricted-default.yaml`. kubectl v1.37.2, Helm v3.22.1, Python
+  3.14.4 and jq 1.8.1. The chart is `opencost/opencost` 2.5.33, which ships
+  OpenCost 1.121.3. Prometheus is v3.16.0 and kube-state-metrics v2.21.0.
+  Every image is pinned by digest in the script.
+- No GPU and no cloud account. The node advertises two `nvidia.com/gpu` that
+  do not exist, and the DCGM exporter is a stub with fixed, made-up values.
+  Nothing in 1b measures a card.
+- The lab's namespaces are `p12-08-prom`, `p12-08-opencost`,
+  `p12-08-team-a` and `p12-08-team-b`, all `restricted`. The OpenCost
+  manifests of section 1 are applied with `opencost` and `prometheus-system`
+  replaced by the first two names.
+- A recorded exception, as in [12.16](16-sharing-a-gpu-fleet.md): the
+  Prometheus and kube-state-metrics manifests stay in the script, which holds
+  them with the baseline and a default-deny policy. The GPU Pod, the second
+  values file and the scrape job the lab adds are shown below. The stub
+  exporter is a file in the tree, linked in 1b.
+- Cost: nothing. The footprint, measured before cleanup, is in 1b. It is the
+  footprint on a 16 GiB runner. It does not show that the lab fits a host that
+  is already loaded.
+
+What did not work on the way. On the lab host the first run did not roll
+Prometheus out within 240 seconds and the queries after it printed nothing;
+the cause was not established, and the script now waits 420 seconds. On a
+runner, asking OpenCost three minutes after its start returned a window that
+ended before it began (`minutes -0.2116` for each team), so the script waits
+360 seconds. The recording is the later run. An earlier run on the lab host
+measured the footprint too, but it is not in the transcript, so nothing from
+it is quoted.
 
 ### 1. Cost visibility: OpenCost, installed with hardened values
 
@@ -492,7 +536,8 @@ image: ghcr.io/opencost/opencost:1.121.3@sha256:4cdd173253e5abba048dfe2cfa968707
 ```
 
 The allocation numbers come from Prometheus, which the values point at as
-`prometheus-server` in `prometheus-system`. This chapter does not install it.
+`prometheus-server` in `prometheus-system`. This chapter does not install a
+production one. Section 1b installs a small one for the lab's made-up GPU.
 
 ```sh
 # OpenCost reads kube-state-metrics + cAdvisor + node prices to compute
@@ -513,7 +558,7 @@ The six concrete levers, mapped to manifests already in the guide:
 | Lever | Where it lives | What it saves |
 |---|---|---|
 | **Accelerator sharing**: time-slice / MPS / **MIG** | [ch.02](02-gpus-and-accelerators.md) GPU Operator config | 1 GPU serves many small jobs/models; MIG = isolated slices on A100/H100 |
-| **Spot for training** | [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) + [`../examples/bookstore/cloud/karpenter-nodepool.yaml`](../examples/bookstore/cloud/karpenter-nodepool.yaml) (GPU NodePool tagged spot) | The provider's spot discount; safe because training jobs checkpoint and Kueue gang-admit retries |
+| **Spot for training** | [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md) + [`../examples/bookstore/cloud/karpenter-nodepool.yaml`](../examples/bookstore/cloud/karpenter-nodepool.yaml) (GPU NodePool tagged spot) | The provider's spot discount; safe because training jobs checkpoint and a `podFailurePolicy` keeps an eviction from using up `backoffLimit` (see *How it works*) |
 | **On-demand for inference** | A second NodePool, non-spot, taint-/tolerated by `InferenceService` Pods | predictability >> price for user-facing requests |
 | **Right-size training Pods** | `VerticalPodAutoscaler` in `recommendation` mode on training Pods ([Part 06 ch.04](../06-production-readiness/04-autoscaling.md)) | catches "asked for 4 GPUs, used 1" + "asked for 32Gi, peaked at 8Gi" |
 | **Scale-to-zero for inference** | KServe + Knative ([ch.06](06-model-serving-and-inference.md)) or KEDA `minReplicaCount: 0` | spiky endpoints cost zero when idle |
@@ -527,6 +572,586 @@ The six concrete levers, mapped to manifests already in the guide:
 > models**, **spot whole-GPU for training**, **on-demand whole-GPU for
 > latency-critical inference**. Specific prices: read your cloud's
 > page on the day; do not bake numbers into a guide.
+
+#### 1a. Cost per million tokens, from inputs you can cite
+
+An hourly GPU price says what the server costs. It does not say what a request
+costs. Two more numbers get you there: how many tokens the server produces per
+second at full load, and what share of that capacity the traffic uses. The
+formula is arithmetic, not a source:
+
+```text
+cost per million tokens =
+    (price per GPU-hour x GPUs) / (tokens per second x utilisation x 3600)
+    x 1,000,000
+```
+
+The note above says not to bake prices into a guide, so the script takes every
+input as an argument. It has no defaults and exits with an error when one is
+missing, because a price or a throughput typed from memory looks as plausible
+as a sourced one. Its output repeats each input, so a reader can see what went
+in. Save it as `cost_per_mtok.py`:
+
+```python
+#!/usr/bin/env python3
+"""Cost per million output tokens from a GPU price, a throughput and a utilisation."""
+import argparse, sys
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--label", required=True, help="what is being priced")
+p.add_argument("--usd-per-gpu-hour", type=float, required=True, help="price of one GPU for one hour")
+p.add_argument("--gpus", type=int, required=True, help="GPUs the model server holds")
+p.add_argument("--tokens-per-second", type=float, required=True, help="output tokens per second at full load")
+p.add_argument("--utilisation", type=float, required=True, help="share of that throughput the traffic uses, above 0 and at most 1")
+a = p.parse_args()
+if not 0 < a.utilisation <= 1:
+    sys.exit("utilisation must be above 0 and at most 1")
+usd_per_hour = a.usd_per_gpu_hour * a.gpus
+tokens_per_hour = a.tokens_per_second * a.utilisation * 3600
+print(f"{a.label}: {a.usd_per_gpu_hour} USD x {a.gpus} GPU = {usd_per_hour:.2f} USD/h; "
+      f"{a.tokens_per_second:,.2f} tok/s x {a.utilisation:g} = {tokens_per_hour:,.0f} tok/h; "
+      f"{usd_per_hour / tokens_per_hour * 1e6:.4f} USD per million tokens")
+```
+
+The lab read its inputs on 2026-12-15 and the script prints them as comments
+above its results:
+
+- **Price.** 4.79 USD per GPU-hour, the on-demand price in the 2x tab of the
+  Lambda pricing page for H100 SXM 80 GB (<https://lambda.com/pricing>). The
+  page shows no effective date, so read it as a dated reading. The 1x tab
+  lists 4.89, so the one-GPU rows below are about 2 percent under that
+  instance's price.
+- **Throughput, 8B model.** 14,991.62 output tokens per second for Llama 3.1
+  8B in FP8 on one H100 (tensor parallel size 1), with 1000 input and 1000
+  output tokens. It comes from the NVIDIA TensorRT-LLM performance overview
+  (<https://nvidia.github.io/TensorRT-LLM/performance/perf-overview.html>).
+- **Throughput, 70B model.** 4,181.06 output tokens per second for Llama 3.3
+  70B in FP8 on two H100s (tensor parallel size 2), the same lengths, the
+  same page. It is the total across the two GPUs.
+
+Utilisation is in none of those sources. It is a what-if input, and nothing
+here claims a measured value for it. Set `GPU_PRICE=4.79` and run both models
+at four utilisation levels:
+
+```sh
+for u in 1 0.5 0.25 0.1; do
+  python3 -I cost_per_mtok.py --label "8B FP8, 1 GPU, utilisation $u" --usd-per-gpu-hour "$GPU_PRICE" --gpus 1 --tokens-per-second 14991.62 --utilisation "$u"
+done
+for u in 1 0.5 0.25 0.1; do
+  python3 -I cost_per_mtok.py --label "70B FP8, 2 GPU, utilisation $u" --usd-per-gpu-hour "$GPU_PRICE" --gpus 2 --tokens-per-second 4181.06 --utilisation "$u"
+done
+```
+
+`-I` runs Python in isolated mode, so the script does not import a module that
+happens to sit in the directory you run it from. The first loop printed this:
+
+<!-- gate: output -->
+```
+8B FP8, 1 GPU, utilisation 1: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 1 = 53,969,832 tok/h; 0.0888 USD per million tokens
+8B FP8, 1 GPU, utilisation 0.5: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 0.5 = 26,984,916 tok/h; 0.1775 USD per million tokens
+8B FP8, 1 GPU, utilisation 0.25: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 0.25 = 13,492,458 tok/h; 0.3550 USD per million tokens
+8B FP8, 1 GPU, utilisation 0.1: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 0.1 = 5,396,983 tok/h; 0.8875 USD per million tokens
+```
+
+The second loop printed this:
+
+<!-- gate: output -->
+```
+70B FP8, 2 GPU, utilisation 1: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 1 = 15,051,816 tok/h; 0.6365 USD per million tokens
+70B FP8, 2 GPU, utilisation 0.5: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 0.5 = 7,525,908 tok/h; 1.2729 USD per million tokens
+70B FP8, 2 GPU, utilisation 0.25: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 0.25 = 3,762,954 tok/h; 2.5459 USD per million tokens
+70B FP8, 2 GPU, utilisation 0.1: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 0.1 = 1,505,182 tok/h; 6.3647 USD per million tokens
+```
+
+Two things in the tables are worth reading slowly.
+
+- The price is the same in every row, yet the 8B model's cost moves by a
+  factor of ten. At full load it is 0.0888 USD per million tokens, and at 10
+  percent utilisation it is 0.8875 USD. An idle card costs what a busy one
+  does, so the cost per token is mostly a question of how busy the card is.
+- The 70B model costs 0.6365 USD per million tokens at full load, about seven
+  times the 8B model's 0.0888. It holds two GPUs, so the hourly cost doubles,
+  and it produces about 28 percent as many tokens per second. The model's
+  size decides the cost more than the price per hour does.
+
+What the tables do not say:
+
+- The throughputs are maximum-load numbers. The NVIDIA page measures with a
+  client that sends requests at an infinite rate, so each is an upper bound
+  for that model on that setup. Traffic below that load produces fewer tokens
+  per second, which is what the utilisation input stands in for.
+- They count output tokens only. Input tokens use GPU time too, and the tables
+  do not price them.
+- Nothing sets a latency target. A cheap token that arrives after the user has
+  left is not a saving.
+- Both models are FP8 weights, so both rows are already the quantised case.
+  The tables do not show what quantising saved.
+- The NVIDIA page was last updated on 15 September 2025, from the
+  TensorRT-LLM 1.1.0rc5 docs, and the price page has no date. These are
+  dated references. No throughput from this guide's own engine is used:
+  12.13 <!-- link-later: 12.13 --> is not in the tree yet.
+
+When the cost per million tokens is too high, there are three levers, and each
+one is a row of the tables, so you can test it with the same script before you
+buy anything:
+
+- **Share the GPU.** More traffic on the same card raises utilisation. Moving
+  from 10 percent to 50 percent takes the 8B model from 0.8875 to 0.1775 USD.
+  The sharing options are in [ch.02](02-gpus-and-accelerators.md).
+- **Use a smaller or a quantised model.** At full load the 8B row costs about
+  a seventh of the 70B row, and it holds one GPU instead of two. Check that
+  the smaller model is good enough before you read the saving.
+- **Buy a different SKU.** A new SKU brings a new price and a new throughput,
+  and the script needs both for the same model. A lower price alone moves only
+  the top of the formula.
+
+OpenCost 1.121.0 computes this itself. It added `llm_cost_per_million_tokens`
+and `llm_total_hourly_cost`, which it derives from the token counters of a
+vLLM engine (the
+[release post](https://www.cncf.io/blog/2026/08/05/opencost-1-121-0/) and the
+[inference cost note](https://opencost.io/blog/opencost-llmd-inference-cost/)).
+This lab ran no engine, so those two metrics are cited, not run (see *Cited,
+not run*).
+[13.10](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md)
+has the per-tenant view with one $/GPU-hour line. This part adds the per-token
+view.
+
+The last check in the lab is a deliberate action: leave out one input. The
+script has to refuse, not guess:
+
+```sh
+python3 -I cost_per_mtok.py --label "no throughput" --usd-per-gpu-hour "$GPU_PRICE" --gpus 1 --utilisation 0.5; echo "exit code: $?"
+```
+
+<!-- gate: output -->
+```
+usage: cost_per_mtok.py [-h] --label LABEL --usd-per-gpu-hour USD_PER_GPU_HOUR
+                        --gpus GPUS --tokens-per-second TOKENS_PER_SECOND
+                        --utilisation UTILISATION
+cost_per_mtok.py: error: the following arguments are required: --tokens-per-second
+exit code: 2
+```
+
+It printed no cost. A number that cannot be traced should not reach a
+dashboard.
+
+#### 1b. OpenCost on a made-up GPU: per-namespace GPU cost
+
+Section 1 installed OpenCost on a cluster with no GPU, so it had no GPU to
+charge for. This part gives the lab's kind node a GPU that does not exist,
+puts two teams on it, and reads what OpenCost charges each of them. Every
+number below belongs to the stand-in, not to a card. The lab is
+[`12-08-cost.sh`][lab-script]. Run it from `full-guide/`, against a kind
+cluster you can throw away (it refuses any other context):
+
+```sh
+bash examples/security-lab/labs/12-08-cost.sh
+```
+
+The variables in the commands below (`NODE`, `PROM`, `OC`, `TA`, `TB`) are set
+by the script. The Prometheus and kube-state-metrics manifests are script-only,
+as the lab header says. Everything else the lab applies is shown here.
+
+**The node gets a GPU it does not have.** The lab labels the node and patches
+two fields of its status, so that the scheduler sees the extended resource
+`nvidia.com/gpu`. Kubernetes documents the mechanism in the task
+[Advertise extended resources for a Node](https://kubernetes.io/docs/tasks/administer-cluster/extended-resource-node/):
+the patch goes to the `status` subresource, `/` in the resource name is
+written `~1`, and the value must be an integer. No device plugin runs and
+nothing runs on a GPU. The scheduler counts the integer, and that is enough
+here.
+
+```sh
+kubectl label node "$NODE" nvidia.com/gpu.present=true
+kubectl patch node "$NODE" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"2"},{"op":"add","path":"/status/allocatable/nvidia.com~1gpu","value":"2"}]' | head -1
+kubectl get node "$NODE" -o jsonpath='capacity {.status.capacity.nvidia\.com/gpu}, allocatable {.status.allocatable.nvidia\.com/gpu}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+node/bookstore-control-plane labeled
+node/bookstore-control-plane patched
+capacity 2, allocatable 2
+```
+
+The script removes both at the end, in step 13j.
+
+**Two teams hold one GPU each.** The script creates four namespaces, each
+labelled `restricted`, and one Pod per team. This is `gpu-a`, in
+`p12-08-team-a`. It carries the baseline from
+[01.01](../01-core-workloads/01-pods.md#baseline) and requests one GPU. An
+extended resource needs a limit equal to its request. The image is
+`python:3.12-slim`, pinned by digest, and it only sleeps. `gpu-b` is the same
+Pod named `gpu-b` in `p12-08-team-b`:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-a
+  namespace: p12-08-team-a
+  labels:
+    app.kubernetes.io/name: gpu-a
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: server
+      # python:3.12-slim
+      image: python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+      command: ["python", "-B", "-c", "import time; time.sleep(86400)"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+          nvidia.com/gpu: "1"
+        limits:
+          memory: 32Mi
+          nvidia.com/gpu: "1"
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: tmp
+      emptyDir: {}
+```
+
+The script writes the Pod in YAML flow style from one shell function, with
+the same fields. It creates the namespaces and the two Pods:
+
+```sh
+for ns in "$PROM" "$OC" "$TA" "$TB"; do
+  kubectl create namespace "$ns" && kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted >/dev/null
+done
+kubectl apply -f gpu-pods.yaml
+kubectl wait pod/gpu-a -n "$TA" --for=condition=Ready --timeout=120s
+kubectl wait pod/gpu-b -n "$TB" --for=condition=Ready --timeout=120s
+```
+
+<!-- gate: output -->
+```
+namespace/p12-08-prom created
+namespace/p12-08-opencost created
+namespace/p12-08-team-a created
+namespace/p12-08-team-b created
+pod/gpu-a created
+pod/gpu-b created
+pod/gpu-a condition met
+pod/gpu-b condition met
+```
+
+The next step is a deliberate action. A third Pod, `gpu-b2`, asks team B for a
+second GPU. The node advertises two and both are taken, so it has to wait:
+
+```sh
+kubectl apply -f gpu-b2.yaml
+sleep 8
+kubectl get pod gpu-b2 -n "$TB" -o jsonpath='{.status.phase}: {.status.conditions[?(@.type=="PodScheduled")].message}{"\n"}' | sed 's/^\(.\{0,200\}\).*/\1/'
+```
+
+<!-- gate: output -->
+```
+pod/gpu-b2 created
+Pending: 0/1 nodes are available: 1 Insufficient nvidia.com/gpu. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.
+```
+
+**A stub exporter and Prometheus.** The DCGM exporter is the stub from 12.12
+<!-- link-later: 12.12 -->, kept in the tree as
+[`dcgm-exporter-stub.yaml`](../examples/bookstore/ml/gpu-health/dcgm-exporter-stub.yaml)
+and applied unchanged. Its values are fixed and made up, it exports no series
+that names a Pod, and it has no `DCGM_FI_PROF_GR_ENGINE_ACTIVE`. That decides
+what OpenCost can show, and the end of this part comes back to it. Its
+NetworkPolicy admits ingress only from Pods in its own namespace that carry
+`app.kubernetes.io/component=metrics-scraper`, so the lab's Prometheus carries
+that label. Prometheus and kube-state-metrics run under default-deny with
+explicit allows, as in
+[06.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md),
+which explains how such a stack works. This part needs two things from it:
+the stub's scrape job, and the per-Pod request metric that kube-state-metrics
+exports. The helper `pq` sends a PromQL query to the lab's Prometheus through a
+port-forward and prints what a jq filter selects (the lab's version also has a
+default filter). Three queries show the stack is up:
+
+```sh
+kubectl -n "$PROM" port-forward svc/prometheus-server 19091:80 &
+pq() { curl -sS --get http://127.0.0.1:19091/api/v1/query --data-urlencode "query=$1" | jq -r "$2"; }
+pq 'count by (job) (up == 1)' '.data.result[] | "\(.metric.job) up: \(.value[1])"' | sort
+pq 'DCGM_FI_DEV_GPU_UTIL_RATIO' '.data.result[] | "gpu \(.metric.gpu) on \(.metric.hostname): \(.value[1])"'
+pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu"}' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) requests \(.value[1]) \(.metric.resource) on node \"\(.metric.node // "none")\""' | sort
+```
+
+<!-- gate: output -->
+```
+cadvisor up: 1
+dcgm-exporter up: 1
+kube-state-metrics up: 1
+gpu 0 on bookstore-control-plane: 0.92
+gpu 1 on bookstore-control-plane: 0.35
+p12-08-team-a/gpu-a requests 1 nvidia_com_gpu on node "bookstore-control-plane"
+p12-08-team-b/gpu-b requests 1 nvidia_com_gpu on node "bookstore-control-plane"
+p12-08-team-b/gpu-b2 requests 1 nvidia_com_gpu on node "none"
+```
+
+The two `DCGM_FI_DEV_GPU_UTIL_RATIO` values are the stub's, not a GPU's. The
+Pending Pod's request is exported with no node, which the lab's filter prints
+as `none`.
+
+**OpenCost, with the GPU price.** The install repeats section 1's chart and
+values and adds a second values file. It points OpenCost at the lab's
+Prometheus and turns on custom pricing, with the GPU at the 4.79 USD of
+section 1a. CPU and RAM keep OpenCost's on-prem defaults
+([on-prem pricing](https://opencost.io/docs/configuration/on-prem)). The
+policies are section 1's, with the two names replaced. Save the second file as
+`opencost-lab-values.yaml`:
+
+```yaml
+opencost:
+  prometheus:
+    internal:
+      serviceName: prometheus-server
+      namespaceName: p12-08-prom
+      port: 80
+  customPricing:
+    enabled: true
+    provider: custom
+    costModel:
+      description: p12-08 lab, GPU price from the Lambda page, CPU and RAM from the OpenCost on-prem defaults
+      CPU: 0.031611
+      spotCPU: 0.006655
+      RAM: 0.004237
+      spotRAM: 0.000892
+      GPU: 4.79
+      storage: 0.00005479452
+```
+
+The install command differs from section 1's by the second `-f`, and the
+namespace is `$OC`, which holds `p12-08-opencost` in the lab:
+
+```sh
+kubectl apply -f opencost-netpol.yaml
+helm install opencost opencost/opencost --version 2.5.33 -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
+kubectl rollout status deployment/opencost -n "$OC" --timeout=300s
+kubectl get deployment opencost -n "$OC" -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/opencost-api-and-prometheus created
+NAME: opencost
+STATUS: deployed
+REVISION: 1
+Waiting for deployment "opencost" rollout to finish: 0 of 1 updated replicas are available...
+deployment "opencost" successfully rolled out
+ghcr.io/opencost/opencost:1.121.3@sha256:4cdd173253e5abba048dfe2cfa968707a5b59d774157d5356940d0d923a6c281
+```
+
+**The allocation.** OpenCost answers for a window of time and needs minutes
+of samples first, so the script waits 360 seconds. It then asks for the
+last 30 minutes, grouped by namespace, through a port-forward to the API on
+9003, and prints the GPU fields of each team next to the metrics it was built
+from:
+
+```sh
+kubectl -n "$OC" port-forward svc/opencost 19003:9003 &
+OCQ='http://127.0.0.1:19003/allocation?window=30m&aggregate=namespace&accumulate=true'
+pq 'node_gpu_count' '.data.result[] | "node_gpu_count \(.value[1])"'
+pq 'node_gpu_hourly_cost' '.data.result[] | "node_gpu_hourly_cost \(.value[1])"'
+pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu", node!=""}' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) requests \(.value[1])"' | sort
+curl -sS "$OCQ" | jq -r '.data[0] | to_entries[] | select(.key | startswith("p12-08-team")) | .key as $ns | .value | "\($ns): gpuCount \(.gpuCount), minutes \(.minutes), gpuHours \(.gpuHours), gpuCost \(.gpuCost), gpuCost / gpuHours \(.gpuCost / .gpuHours | . * 100 | round / 100), usage \(.gpuAllocation.gpuUsageAverage), efficiency \(.gpuEfficiency)"' | sort
+```
+
+<!-- gate: output -->
+```
+node_gpu_count 2
+node_gpu_hourly_cost 4.79
+p12-08-team-a/gpu-a requests 1
+p12-08-team-b/gpu-b requests 1
+p12-08-team-a: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-b: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
+```
+
+Read it in three parts.
+
+- **Cost follows the request, not the use.** Each team has one GPU, one count
+  and the same cost. Dividing `gpuCost` by `gpuHours` gives 4.79, the price
+  that was set. In the v1.121.3 code the GPU hours of an allocation are the
+  request times the hours it covers, and the code comment calls that the full
+  reserved GPU allocation (`pkg/costmodel/allocation_helpers.go`, lines 927 to
+  929). The cost is those hours times the node's GPU price (line 1929). The
+  file is at
+  <https://github.com/opencost/opencost/blob/v1.121.3/pkg/costmodel/allocation_helpers.go>.
+  The request side reads `kube_pod_container_resource_requests` for
+  `nvidia_com_gpu`, in `modules/prometheus-source/pkg/prom/metricsquerier.go`
+  of the same tag.
+- **A Pending Pod is not charged.** Team B asked for two GPUs and holds one.
+  Only `gpu-b` appears in the last `requests` line, and team B is charged for
+  one GPU. The query that OpenCost uses keeps only series that have a node,
+  and the Pending Pod has none.
+- **The usage fields are empty.** `usage null` and `efficiency 0` come from
+  the input, not from a fault. The next part says why.
+
+The times show when OpenCost starts to count:
+
+```sh
+kubectl get pod gpu-a -n "$TA" -o jsonpath='gpu-a started {.status.startTime}{"\n"}'
+curl -sS "$OCQ" | jq -r '.data[0]["p12-08-team-a"] | "OpenCost counts gpu-a from \(.start) to \(.end)"'
+pq 'min_over_time(timestamp(node_gpu_hourly_cost)[1h:15s])' '"first node_gpu_hourly_cost sample at \(.data.result[0].value[1] | tonumber | todate)"'
+```
+
+<!-- gate: output -->
+```
+gpu-a started 2026-12-15T18:19:51Z
+OpenCost counts gpu-a from 2026-12-15T18:25:00Z to 2026-12-15T18:27:15Z
+first node_gpu_hourly_cost sample at 2026-12-15T18:21:15Z
+```
+
+The Pod had run for about seven minutes, and OpenCost counted 2.26 of them
+(the `minutes 2.25682` above). Counting began at the five-minute mark after
+OpenCost's first node-cost sample. The same thing happened in the three
+recordings that printed the first sample, but the lab did not establish why.
+So the safe reading is narrow: OpenCost counts a Pod for the time it has all
+its inputs for, and it makes no promise about when that starts.
+
+**Usage is empty because the stub carries no Pod.** OpenCost reads usage from
+a series named `DCGM_FI_PROF_GR_ENGINE_ACTIVE` that has `namespace`, `pod` and
+`container` labels (`DecodeGPUsUsageAvgResult` in `core/pkg/source/decoders.go`
+at the same tag). The OpenCost code also notes that without the DCGM
+exporter's usage metrics the GPU efficiency is always zero
+(`core/pkg/opencost/allocation.go`, the comment above `GPUEfficiency`). The
+stub has neither the metric nor the labels, so usage is null and efficiency is
+0. The cost is still charged, because it needs only the request.
+
+To see the fields fill in, the lab then adds a second scrape job, as a
+stand-in for what a real exporter does itself. It renames the stub's
+utilisation series and attaches a Pod to each GPU, GPU 0 to `gpu-a` and GPU 1
+to `gpu-b`. The mapping is the lab's. It is not a real exporter's output, and
+the values are still the stub's. The end of the lab's `prometheus.yml` shows
+it, and the script reloads Prometheus after it:
+
+```sh
+tail -12 prometheus.yml
+kubectl create configmap prometheus-config -n "$PROM" --from-file=prometheus.yml --dry-run=client -o yaml | kubectl apply -f -
+for i in $(seq 1 30); do kubectl exec -n "$PROM" deploy/prometheus-server -- grep -q dcgm-exporter-mapped /etc/prometheus/prometheus.yml 2>/dev/null && break; sleep 5; done
+kubectl exec -n "$PROM" deploy/prometheus-server -- kill -HUP 1
+```
+
+<!-- gate: output -->
+```
+  - job_name: dcgm-exporter
+    static_configs: [{targets: ['dcgm-exporter:9400']}]
+  - job_name: dcgm-exporter-mapped
+    static_configs: [{targets: ['dcgm-exporter:9400']}]
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: DCGM_FI_DEV_GPU_UTIL_RATIO, action: keep}
+      - {source_labels: [__name__], regex: DCGM_FI_DEV_GPU_UTIL_RATIO, target_label: __name__, replacement: DCGM_FI_PROF_GR_ENGINE_ACTIVE}
+      - {source_labels: [gpu], regex: "0", target_label: namespace, replacement: p12-08-team-a}
+      - {source_labels: [gpu], regex: "0", target_label: pod, replacement: gpu-a}
+      - {source_labels: [gpu], regex: "1", target_label: namespace, replacement: p12-08-team-b}
+      - {source_labels: [gpu], regex: "1", target_label: pod, replacement: gpu-b}
+      - {target_label: container, replacement: server}
+configmap/prometheus-config configured
+```
+
+After the script waits 150 seconds, the series has its labels and OpenCost
+fills in the usage fields:
+
+```sh
+pq 'DCGM_FI_PROF_GR_ENGINE_ACTIVE' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) \(.metric.container): \(.value[1])"' | sort
+curl -sS "$OCQ" | jq -r '.data[0] | to_entries[] | select(.key | startswith("p12-08-team")) | .key as $ns | .value | "\($ns): minutes \(.minutes), gpuHours \(.gpuHours), gpuCost \(.gpuCost), usage \(.gpuAllocation.gpuUsageAverage), request \(.gpuAllocation.gpuRequestAverage), efficiency \(.gpuEfficiency)"' | sort
+```
+
+<!-- gate: output -->
+```
+p12-08-team-a/gpu-a server: 0.92
+p12-08-team-b/gpu-b server: 0.35
+p12-08-team-a: minutes 5, gpuHours 0.08333, gpuCost 0.39917, usage 0.92, request 1, efficiency 0.92
+p12-08-team-b: minutes 5, gpuHours 0.08333, gpuCost 0.39917, usage 0.35, request 1, efficiency 0.35
+```
+
+The efficiency values, 0.92 and 0.35, are the stub's made-up numbers, so they
+show that the wiring works and nothing about a workload. The cost lines show
+the same point as before: both teams are charged the same for one GPU each,
+so the GPU that is 35 percent busy costs as much as the one that is 92
+percent busy. That gap is what a per-namespace report is for. It tells the
+team that holds the idle GPU. A real dcgm-exporter adds the three labels
+itself, with its Kubernetes pod mapping. This lab did not run that path (see
+*Cited, not run*).
+
+**The footprint.** Before cleanup, the script measures what the stack uses.
+The four namespaces held 135 MiB of Pod working set together (48, 79, 4 and
+4), and the node's container used 808 MiB, on a runner with 16 GiB. The last
+two lines are the memory pressure of that host:
+
+```sh
+pq 'sum by (namespace) (container_memory_working_set_bytes{namespace=~"p12-08-.*", container!=""}) / 1048576' '.data.result[] | "\(.metric.namespace) \(.value[1] | tonumber | floor) MiB"' | sort
+docker stats --no-stream --format '{{.Name}} cpu {{.CPUPerc}} memory {{.MemUsage}}' "$(kubectl config current-context | sed 's/^kind-//')-control-plane"
+cat /proc/pressure/memory
+```
+
+<!-- gate: output -->
+```
+p12-08-opencost 48 MiB
+p12-08-prom 79 MiB
+p12-08-team-a 4 MiB
+p12-08-team-b 4 MiB
+bookstore-control-plane cpu 15.90% memory 807.6MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=431
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+```
+
+That is a size for the stack on an idle runner. It is not a sizing rule for a
+host that already runs other work. Step 13j then deletes the release, the four
+namespaces, the two ClusterRoles and their bindings, and the node patch.
+
+#### 1c. Buying the capacity
+
+The price in 1a depends on how the capacity is bought. Each line below is
+cited from the provider's page, and none was run.
+[12.16](16-sharing-a-gpu-fleet.md#where-the-gpus-come-from) puts the same
+sources in a table and says where Kueue fits.
+
+- **Reserved capacity.** The Lambda pricing page says "Contact us for reserved
+  capacity at our lowest prices" (<https://lambda.com/pricing>). EC2 Capacity
+  Blocks for ML reserve GPU instances for a future date, start up to 8 weeks
+  ahead, and do not allow cancellation
+  ([EC2
+  guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html)).
+- **Flex-start.** GKE flex-start provisions GPUs for up to seven days, not
+  bounded to a start time and without a long-term reservation, at a discount
+  of up to 53 percent. It suits work that can wait
+  ([GKE
+  concept](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dws)).
+- **Spot.** Compute Engine Spot VMs cost up to 91 percent less than on-demand
+  and can be preempted at any time, so Google recommends them only for
+  fault-tolerant work
+  ([GPU pricing](https://cloud.google.com/compute/gpus-pricing)). What a Job
+  needs to survive that is in [How it works under the
+  hood](#how-it-works-under-the-hood): an eviction counts against
+  `backoffLimit` unless a `podFailurePolicy` ignores it.
+- **SkyPilot.** One interface over Kubernetes clusters, Slurm clusters, clouds
+  and on-prem machines. A service's replicas can span clouds, clusters and
+  pricing models
+  ([overview](https://docs.skypilot.ai/en/latest/overview.html)).
+  The cluster side of placement is in
+  [Part 10 ch.06](../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md),
+  [ch.03](03-batch-and-gang-scheduling.md) and
+  [04.04](../04-scheduling/04-scheduler-configuration-and-scale-testing.md).
+
+Each lever changes one input of the 1a formula. A reservation or a flex-start
+discount changes the price per GPU-hour, so it moves the top of the formula
+and nothing else. Spot changes the price the same way, and it adds the risk of
+an eviction that no column in the tables shows.
 
 ### 2. Cap the spend: a job count, a run deadline and retries
 
@@ -640,7 +1265,9 @@ fields under `spec`:
 
 - `backoffLimit` is the number of retries before the Job is marked failed.
   Each retry asks for GPUs again, so a retry storm multiplies the bill. Keep
-  it low.
+  it low. On spot capacity an eviction uses a retry too, unless a
+  `podFailurePolicy` ignores it (see [How it works under the
+  hood](#how-it-works-under-the-hood)).
 - `activeDeadlineSeconds` is a wall-clock limit that starts when the Job runs.
   When it passes, the Job's Pods are stopped and the Job fails. The value above
   is an example of six hours, not a recommendation. Set it from the longest run
@@ -963,8 +1590,9 @@ install and one set of manifests; no migration.
 > commits the manifests; Argo CD reconciles the cluster; Argo Workflows
 > reconciles the pipeline runs; Karpenter reconciles the nodes; KServe
 > reconciles the model traffic split. **All the Argos of the guide
-> finally collaborate.** A new ML team requests a `bookstore-ml`-shaped
-> namespace via the Backstage scaffolder ([Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md));
+> finally collaborate.** In the design of section 5, a new ML team requests a
+> `bookstore-ml`-shaped namespace via the Backstage scaffolder ([Part 11
+> ch.10](../11-advanced-production-patterns/10-platform-engineering.md));
 > the scaffolder commits a PR; the loop closes by itself.
 
 ### 5. The IDP touch-point: a Backstage template for "create a new ML project"
@@ -973,15 +1601,24 @@ The existing
 [`examples/bookstore/platform/backstage-template.yaml`](../examples/bookstore/platform/backstage-template.yaml)
 ([Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md))
 is a Backstage scaffolder for "an app environment": namespace + RBAC +
-Quota + NetworkPolicy. The parallel **ML** template would produce: an
+Quota + NetworkPolicy. The parallel **ML** template is a second file,
+[`examples/bookstore/ml/platform/ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml).
+It takes three parameters (`team`, with a pattern; `size`; `gpuCeiling`) and
+has three steps: `fetch:template`, `publish:github` and `catalog:register`.
+The `fetch:template` step renders `./skeleton`, which is meant to hold an
 **ML namespace** (`<TEAM>-ml`, PSA `enforce: restricted`), a **Kueue
 `LocalQueue`** pointing at a shared `ClusterQueue` ([ch.03](03-batch-and-gang-scheduling.md)),
 a starter **`WorkflowTemplate`** scaffold (train/eval/register/promote: the
 [ch.07](07-ml-pipelines-and-workflows.md) shape), a starter
-**`InferenceService`** scaffold ([ch.06](06-model-serving-and-inference.md)),
-a per-team `ResourceQuota` ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)),
-and Argo CD `Application` glue. The result: a new ML team self-services
-the *whole stack* in minutes, bounded by the platform's guardrails.
+**`InferenceService`** scaffold ([ch.06](06-model-serving-and-inference.md))
+and a per-team `ResourceQuota` ([Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md)).
+
+What is built and what is not. The template file exists and the Quick
+Reference shows its parameter schema. The `skeleton` directory it points at is
+not in the tree, and no Backstage instance has run the template. So the
+artifacts above are the design the template is for, not output anyone has
+produced. When the skeleton exists, a new ML team self-services the *whole
+stack* in minutes, bounded by the platform's guardrails.
 
 The scaffolder is where a developer's form input reaches the platform first,
 so it gets the least privilege. In the design this section describes, it
@@ -995,9 +1632,45 @@ An earlier draft asked for GPU hours, which a ResourceQuota cannot enforce, so
 the template takes the one number a quota can hold.
 
 The guide does not mutate the existing
-`examples/bookstore/platform/backstage-template.yaml`; the ML template is
-the **next** template a real platform team would author, with exactly the
-same `scaffolder.backstage.io/v1beta3` shape.
+`examples/bookstore/platform/backstage-template.yaml`. The ML template sits
+beside it with exactly the same `scaffolder.backstage.io/v1beta3` shape, and a
+platform team still has to write its skeleton before the template can run.
+
+### Cited, not run
+
+The lab did not run these. Each rests on the source named.
+
+- **OpenCost's `llm_cost_per_million_tokens` and `llm_total_hourly_cost`**,
+  added in OpenCost 1.121.0. They are computed from a vLLM engine's token
+  counters, and the lab had no engine. Sources: the
+  [release post](https://www.cncf.io/blog/2026/08/05/opencost-1-121-0/) and
+  the [inference cost note](https://opencost.io/blog/opencost-llmd-inference-cost/).
+- **The throughput inputs of 1a.** They are NVIDIA's H100 maximum-load
+  numbers from the
+  [TensorRT-LLM performance overview](https://nvidia.github.io/TensorRT-LLM/performance/perf-overview.html),
+  not measured here. No CPU tokens-per-second figure is used, because 12.13
+  <!-- link-later: 12.13 --> is not in the tree.
+- **A real dcgm-exporter and its Pod mapping on a real GPU.** The stub's
+  values are made up. The usage series and its labels are read from the
+  OpenCost v1.121.3 source: `modules/prometheus-source/pkg/prom/metricsquerier.go`
+  and `core/pkg/source/decoders.go`, at
+  <https://github.com/opencost/opencost/tree/v1.121.3>.
+- **Reserved capacity, GKE flex-start, EC2 Capacity Blocks, Spot and
+  SkyPilot.** No cloud or cloud account was used. Sources:
+  [Capacity Blocks](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html),
+  [flex-start](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dws),
+  [Spot pricing](https://cloud.google.com/compute/gpus-pricing) and the
+  [SkyPilot overview](https://docs.skypilot.ai/en/latest/overview.html).
+- **A real spot eviction against a Job with a `podFailurePolicy`.** The
+  chapter's claim rests on the Kubernetes docs: the
+  [Job pod failure policy](https://kubernetes.io/docs/concepts/workloads/controllers/job/#pod-failure-policy)
+  and the
+  [Pod disruption conditions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions).
+  The drain case, which sets the same condition, is run in
+  [01.07 section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
+- **The Backstage template.** There is no Backstage instance in the lab and
+  no `skeleton` directory in the tree, so nobody has run
+  [`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml).
 
 ## How it works under the hood
 
@@ -1016,12 +1689,29 @@ same `scaffolder.backstage.io/v1beta3` shape.
   workload, per-label cost is just an aggregation. Adding
   `ml.bookstore/workflow=<WF>` to workflow Pods makes per-pipeline-run
   cost queryable.
-- **Spot for training is safe because training is bounded + restartable.**
-  A training Job has `backoffLimit` ([ch.04](04-distributed-training.md));
-  a JobSet has `successPolicy` + restart on spot eviction; KubeRay /
-  PyTorchJob restart from checkpoint. A spot node going away mid-train
-  = a retry, not a lost run, *provided* the training code checkpoints.
-  Karpenter NodePool `disruption.budgets` / `consolidationPolicy: WhenEmpty`
+- **Spot for training is safe when the retry rules are set.** A training Job
+  has `backoffLimit` ([ch.04](04-distributed-training.md)). A spot eviction is
+  a Pod failure, and by default every Pod failure counts against
+  `backoffLimit`. A Job whose spot Pods are evicted three times therefore
+  fails with `backoffLimit: 2`, even though no code of its own went wrong. A
+  `podFailurePolicy` rule with action `Ignore` on the `DisruptionTarget`
+  condition keeps the eviction out of the count and starts a replacement. The
+  Job's Pod template needs `restartPolicy: Never` for a `podFailurePolicy` to
+  be accepted, and the field is stable since Kubernetes 1.31. The rule matches
+  only a Pod that carries the condition. Which evictions set it depends on how
+  the node goes away. A graceful node shutdown gives `TerminationByKubelet`,
+  and a Pod bound to a node that no longer exists gets `DeletionByPodGC`. A
+  Pod evicted for exceeding its own container limits gets no
+  `DisruptionTarget`, because it would fail the same way on retry, so it
+  still counts. Part 01 teaches the
+  rule with a drain in
+  [01.07, section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
+  This chapter did not run a spot eviction against a Job (see *Cited, not
+  run*). A JobSet restarts the whole set under `failurePolicy.maxRestarts`.
+  Its `successPolicy` only decides when the set counts as succeeded.
+  KubeRay and PyTorchJob restart from a checkpoint. A spot node going away
+  mid-train is then a retry, not a lost run, *provided* the training code
+  checkpoints. Karpenter NodePool `disruption.budgets` / `consolidationPolicy: WhenEmpty`
   / a `karpenter.sh/do-not-disrupt: "true"` annotation on the
   serving Pods (which live on a separate, on-demand NodePool) keeps
   the policy correct: training spot, serving on-demand.
@@ -1060,7 +1750,9 @@ same `scaffolder.backstage.io/v1beta3` shape.
 - **The IDP for ML is Backstage scaffolder + Crossplane Composition.**
   [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)'s
   pattern applies unchanged: a Backstage `Template` (`scaffolder.backstage.io/v1beta3`)
-  for "create an ML project" -> a Crossplane `BookstoreEnvironment`-style
+  for "create an ML project" (the repository holds its parameter schema and
+  steps in [`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml),
+  without the skeleton) -> a Crossplane `BookstoreEnvironment`-style
   XR -> a Composition that expands into the namespace + Kueue queue +
   Argo Workflow scaffold + InferenceService scaffold + Quota +
   NetworkPolicy + Argo CD `Application`. The developer fills in three
@@ -1142,8 +1834,10 @@ same `scaffolder.backstage.io/v1beta3` shape.
 > **In production:** the platform-design backlog is its own discipline,
 > not a 3am SRE checklist. (a) **IDP for ML**: a Backstage template (or
 > Crossplane XR) produces "an ML project" with the same guardrails as
-> every other team. (b) **Kubeflow vs a-la-carte decision** is
-> documented; the team isn't accidentally running both. (c) **The "what
+> every other team. The guide ships the template file
+> ([`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml)),
+> not its skeleton, and no Backstage instance has run it. (b) **Kubeflow vs
+> a-la-carte decision** is documented; the team isn't accidentally running both. (c) **The "what
 > we did not build" list** is the team's prioritised backlog, not a
 > surprise. Each is a quarterly review item, not an oncall runbook.
 
@@ -1187,6 +1881,13 @@ where it fits.
   not installed. The honest tradeoff is documented; install it if you
   want the batteries-included alternative to compare with the a-la-
   carte stack the guide taught.
+- **Real DCGM with the Kubernetes pod mapping, on a real GPU.** Section 1b
+  maps a stub's series to Pods with a Prometheus relabel job. A real
+  dcgm-exporter adds those labels itself, and this chapter did not test that
+  path on a GPU node.
+- **OpenCost's inference metrics (`llm_cost_per_million_tokens`).** OpenCost
+  1.121.0 computes them from a vLLM engine's token counters. This chapter ran
+  no engine. 12.13 <!-- link-later: 12.13 --> is the chapter for the engine.
 
 This is **not** "stuff we forgot"; it is **stuff with deliberate scope
 boundaries**. Each line is a real next chapter for the platform team
@@ -1271,6 +1972,30 @@ kubectl get configmap -n bookstore-ml \
   -l app.kubernetes.io/component=recommender-model-registry
 ```
 
+```sh
+# Cost per million tokens and OpenCost on a made-up GPU (sections 1a and 1b)
+python3 -I cost_per_mtok.py --label "8B FP8, 1 GPU, utilisation 0.25" \
+  --usd-per-gpu-hour "$GPU_PRICE" --gpus 1 --tokens-per-second 14991.62 \
+  --utilisation 0.25
+kubectl label node "$NODE" nvidia.com/gpu.present=true
+kubectl patch node "$NODE" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"2"},{"op":"add","path":"/status/allocatable/nvidia.com~1gpu","value":"2"}]'
+helm install opencost opencost/opencost --version 2.5.33 -n "$OC" \
+  -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m
+curl -sS 'http://127.0.0.1:19003/allocation?window=30m&aggregate=namespace&accumulate=true'
+```
+
+```yaml
+# Spot Jobs: an eviction does not use up backoffLimit (a fragment of a Job spec;
+# the Pod template needs restartPolicy: Never)
+spec:
+  backoffLimit: 2
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+```
+
 The parameter schema of an ML project (a Backstage scaffolder `Template`,
 the IDP touch-point parallel to `examples/bookstore/platform/backstage-template.yaml`):
 
@@ -1308,7 +2033,7 @@ Checklist:
 - [ ] **A model registry** is in use (MLflow / KFP / OCI), *not* a ConfigMap in prod
 - [ ] **Lineage** = dataset URI + image SHA + hyperparameters recorded per pipeline run
 - [ ] **GitOps wires it all**: pipeline manifests, serving manifests, NodePools, Helm releases all in Git, reconciled by Argo CD
-- [ ] **Spend capped**: a GPU ceiling from ch.03, a job count cap, and `backoffLimit` and `activeDeadlineSeconds` on every GPU Job
+- [ ] **Spend capped**: a GPU ceiling from ch.03, a job count cap, `backoffLimit` and `activeDeadlineSeconds` on every GPU Job, and a `podFailurePolicy` that ignores `DisruptionTarget` on spot Jobs
 - [ ] **Tracker authenticated**: `--app-name basic-auth`, admin password from a Secret, ClusterIP only, default-deny ingress
 - [ ] **Scaffolder holds no cluster credentials**, and the team name is pattern-checked before any step runs
 
@@ -1380,6 +2105,51 @@ Checklist:
 
    </details>
 
+9. **At 25 percent utilisation, what does a million tokens cost for the 8B
+   model on one GPU at 4.79 USD an hour, and what does halving the price do?**
+   <details><summary>Show answer</summary>
+
+   0.3550 USD per million tokens, the result for utilisation 0.25 in section
+   1a. Halving the price halves the cost, to about 0.1775 USD, because the
+   price is the top of the formula and nothing else changes. That is also the
+   limit of the answer: the 14,991.62 tokens per second are a maximum-load
+   figure from NVIDIA's page, and the 25 percent is a what-if, so the result
+   is a dated estimate and not a measurement. The script refuses to run
+   without any of its inputs, which is how a typed-from-memory number gets
+   caught.
+
+   </details>
+
+10. **OpenCost shows `efficiency 0` for a GPU Pod while a DCGM exporter runs.
+    Why, and what must the exporter's series carry?**
+    <details><summary>Show answer</summary>
+
+    OpenCost reads usage from a series named `DCGM_FI_PROF_GR_ENGINE_ACTIVE`
+    that carries `namespace`, `pod` and `container` labels. The stub in 1b
+    exports neither the metric nor the labels, so usage is null and
+    efficiency is 0. The cost is still charged, because OpenCost's GPU cost
+    follows the request: the GPU count times the hours times the price. A
+    real dcgm-exporter adds the labels itself through its Kubernetes pod
+    mapping. In the lab, a second scrape job mapped the stub's values to the
+    two Pods, and the fields filled in with the stub's made-up 0.92 and 0.35.
+
+    </details>
+
+11. **Security and cost: a spot Job with `backoffLimit: 2` lost three Pods to
+    evictions and failed. Why, and what is the fix?**
+    <details><summary>Show answer</summary>
+
+    Each eviction is a Pod failure, and with no `podFailurePolicy` every Pod
+    failure counts against `backoffLimit`. Three failures exceed a limit of 2.
+    The fix is a `podFailurePolicy` rule with action `Ignore` on the
+    `DisruptionTarget` condition, with `restartPolicy: Never` in the Pod
+    template. Evictions then do not use up the budget, and a failure that
+    carries no such condition still counts, so a Pod that keeps exceeding its
+    own limits still ends the Job. The rule is taught with a drain in
+    [01.07 section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.13 "Capacity Planning"**:
@@ -1413,9 +2183,36 @@ Checklist:
   3.17.2 release.
 - **Karpenter disruption** (the `karpenter.sh/do-not-disrupt` annotation and
   NodePool budgets) <https://karpenter.sh/docs/concepts/disruption/>.
+- **OpenCost on-prem pricing and metrics**: the configuration page
+  <https://opencost.io/docs/configuration/on-prem> and the metrics page
+  <https://opencost.io/docs/integrations/metrics> (`node_gpu_hourly_cost`,
+  `node_gpu_count` and `container_gpu_allocation`).
+- **OpenCost 1.121.0 inference cost**: the release post
+  <https://www.cncf.io/blog/2026/08/05/opencost-1-121-0/> and the inference
+  cost note <https://opencost.io/blog/opencost-llmd-inference-cost/>.
+- **NVIDIA TensorRT-LLM performance overview**, the source of the throughputs
+  in section 1a, last updated September 2025
+  <https://nvidia.github.io/TensorRT-LLM/performance/perf-overview.html>.
+  **Lambda pricing**, read on the day you need a price because the page has
+  no date <https://lambda.com/pricing>.
+- **Kubernetes Jobs, pod failure policy**
+  <https://kubernetes.io/docs/concepts/workloads/controllers/job/#pod-failure-policy>
+  and **Pod disruption conditions**
+  <https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions>:
+  the rule that keeps a spot eviction out of `backoffLimit`.
+- **Buying GPU capacity**: EC2 Capacity Blocks for ML
+  <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html>,
+  GKE flex-start <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dws>
+  and the SkyPilot overview <https://docs.skypilot.ai/en/latest/overview.html>.
+- **JobSet API** (v1alpha2), with `successPolicy` and `failurePolicy`
+  <https://github.com/kubernetes-sigs/jobset/blob/main/api/jobset/v1alpha2/jobset_types.go>.
 - Official: **Argo Workflows** <https://argo-workflows.readthedocs.io/>;
   **KServe** <https://kserve.github.io/website/>; **MLflow**
   <https://mlflow.org/docs/latest/>; **OpenCost**
   <https://www.opencost.io/docs/>; **Karpenter**
   <https://karpenter.sh/docs/>; **Backstage**
   <https://backstage.io/docs/>.
+
+[lab-script]: ../examples/security-lab/labs/12-08-cost.sh
+[lab-evidence]: ../examples/security-lab/evidence/12-08.txt
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49613133811
