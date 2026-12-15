@@ -75,11 +75,11 @@ a retry storm.
 covers the retry storm and the stream timers that bound a long answer, and it
 links back to this chapter. Read it before you set client retry limits.
 
-The metrics that show saturation and picker decisions are covered in chapter
-12.13 <!-- link-later: 12.13 -->. Until you have them, read the picker's own
-counters, `llm_d_epp_request_total` and `llm_d_epp_request_error_total`,
-which the lab reads in its saturation step. Check them before you change a
-threshold.
+The engine's own metrics, which show its saturation, are covered in chapter
+[12.13](13-operating-an-inference-engine.md). They do not include the
+picker's. Read the picker's own counters, `llm_d_epp_request_total` and
+`llm_d_epp_request_error_total`, which the lab reads in its saturation step.
+Check them before you change a threshold.
 
 Start from a known baseline. [01.01](../01-core-workloads/01-pods.md#baseline)
 explains the fields every workload here carries, and
@@ -155,7 +155,7 @@ lab shows, with the control for each and the place that goes deeper.
 | The picker is a single point of failure | `failureMode` set to `FailOpen` or `FailClose` on purpose, two picker replicas with leader election, and a PodDisruptionBudget | Lab steps 11 to 13 (picker scaled to zero, two replicas, all-active) |
 | A pool whose `failureMode` says one thing while the gateway does another | Read `failure_mode_allow` in the gateway's own configuration after every change, not the InferencePool alone | Lab step 11, and the check in Part A3 |
 | A client chooses its objective by header | None in this lab. The picker reads the header from the request and this lab does not authenticate it. The control at the gateway is untested here, so this chapter claims no mechanism | Treat the header as client input. The gateway that carries it is covered in [02.05](../02-networking/05-gateway-api.md) |
-| The picker's metrics path is readable by more than it needs | A ServiceAccount whose only permission is `get` on `/metrics` (step 6). The lab creates it and scrapes with its token. It does not run a refused call, so it shows the grant and not a denial | Chapter 12.13 <!-- link-later: 12.13 --> |
+| The picker's metrics path is readable by more than it needs | A ServiceAccount whose only permission is `get` on `/metrics` (step 6). The lab creates it and scrapes with its token. It does not run a refused call, so it shows the grant and not a denial | Chapter [12.13](13-operating-an-inference-engine.md) |
 | The chart's default picker asks for 8 CPU and 8 GiB of memory | Set requests from measurement, with a memory limit, as [01.03](../01-core-workloads/03-resources-and-qos.md) teaches. The lab sets 100m and 256Mi, with a 512Mi limit. Do not take the chart default as a size | [01.03](../01-core-workloads/03-resources-and-qos.md) |
 | The picker writes where a read-only root forbids it | The lab runs the picker at `restricted` with a read-only root. The chart cannot add an emptyDir, so the picker has no `/tmp`, and it ran | [05.02](../05-security/02-pod-security.md) |
 | A group member fails and the group runs one Pod short with no alert | `restartPolicy: RecreateGroupOnPodRestart`. One failed Pod recreates the whole group, so the group does not run one member short | Lab step 21 (one member killed, and the whole group is recreated) |
