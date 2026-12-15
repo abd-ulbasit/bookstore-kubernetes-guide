@@ -81,8 +81,8 @@ Three questions, asked in order, decide whether a Job gets cards.
   `Never` (the default, so the owner waits), `LowerPriority` and `Any`.
   Classic preemption then picks victims in a fixed order. Fair sharing
   replaces that order with a share number for each queue. The
-  [fair sharing page][kq-fair] calls the number a Dominant Resource Share and
-  gives no formula.
+  [fair sharing page][kq-fair] calls the number a Dominant Resource Share,
+  and the [metrics reference][kq-metrics] defines it.
 
 Two more parts sit around those three questions.
 
@@ -102,12 +102,12 @@ a credential reaches further than it should.
 
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
-| A tenant floods the cohort and borrows every card | `borrowingLimit` on each queue, and a reclaim policy the owner can use | Lab steps 5 to 7, 10 and 12; [preemption][kq-pre] |
-| A team sets a high priority to push others out | Fair sharing compares shares, not priority. Only the platform team writes `ClusterQueue` and `WorkloadPriorityClass`, both cluster-scoped | Lab steps 8 and 12; [04.03][c04-03], [05.01][c05-01] |
+| A tenant floods the cohort and borrows every card | A reclaim policy the owner can use, which the lab runs, and `borrowingLimit` on each queue, which is cited and not run | Lab steps 5 to 7, 10 and 12; [preemption][kq-pre] |
+| A team sets a high priority to push others out | Fair sharing compares shares, not priority, with `reclaimWithinCohort: Any` as in the lab. With `LowerPriority` a victim must also have lower priority. Only the platform team writes `ClusterQueue` and `WorkloadPriorityClass`, both cluster-scoped | Lab steps 8 and 12; [04.03][c04-03], [05.01][c05-01] |
 | The manager's credential opens every worker | A worker ServiceAccount with only the verbs MultiKueue needs, tested with `kubectl auth can-i` | Lab step 18 |
 | A check reports capacity that is not there | A `ProvisioningRequest` check that admits only on `Provisioned=true`, and `waitForPodsReady` | Lab steps 14 to 17; [ProvisioningRequest][kq-pr] |
 | A preempted Job loses its work | A Job that checkpoints and resumes | [12.04][c12-04] |
-| A lost worker keeps holding quota | `workerLostTimeout`, tested by deleting the worker | Lab step 22; [MultiKueue][kq-mk] |
+| A lost worker keeps a Workload's check Ready, and its quota may stay reserved | `workerLostTimeout` bounds how long the check stays Ready. The lab did not see the quota released within 91 seconds, so verify that on your install | Lab step 22; [MultiKueue][kq-mk], [v0.21.1 notes][kq-rel] |
 | A Pod runs in a namespace without the baseline | `restricted` Pod Security labels on every namespace and the baseline on every Pod | [01.01][c01-01]; [05.02][c05-02] |
 
 The credential row is the one to test first. Lab step 18 asks the worker what
@@ -207,9 +207,15 @@ with `borrowWithinCohort`. Each ClusterQueue's share is weighted by
 metrics `kueue_cluster_queue_weighted_share` for a queue and
 `kueue_cohort_weighted_share` for a cohort. See [fair sharing][kq-fair].
 
-The concept page speaks of Dominant Resource Shares, gives no formula and
-points to the design proposal. This chapter does not derive one. Read the
-number Kueue reports, as the lab does, and compare it between queues.
+The concept page speaks of Dominant Resource Shares and points to the design
+proposal. The [metrics reference][kq-metrics] gives the definition: the
+maximum of the ratios of usage above nominal quota to the lendable resources
+in the cohort, among the resources the queue provides, divided by the weight.
+Zero means the queue is at or under its nominal quota. The lab numbers fit
+it with a ratio scaled by 1000, so the share is a per mille of the cohort's
+lendable GPUs. Steps 12 and 13 show the arithmetic. The lab does not rely on
+the formula: it reads the number Kueue reports and compares it between
+queues.
 
 Do not confuse this with Admission Fair Sharing. That feature orders pending
 Workloads by each LocalQueue's past usage. It has been beta since v0.15 and on
@@ -233,6 +239,12 @@ fleet of teams of equal standing, that is the easier policy to explain. For a
 fleet where some Jobs must always win, strict priority with
 `withinClusterQueue` is the simpler tool.
 
+Fair sharing does not make priority irrelevant. The lab used
+`reclaimWithinCohort: Any`, which ignores priority when it picks a victim.
+With `LowerPriority` a victim must also have lower priority than the
+incoming Workload, on top of passing the strategy test. Priority also still
+orders Workloads inside one queue.
+
 Changing a weight moves GPUs: in the lab the allocation moved within 10
 seconds, with evictions on the Workload conditions.
 
@@ -244,9 +256,11 @@ signal is in the Workload's conditions, and the platform team should make
 sure it reaches the owner.
 
 - The Workload has an `Evicted` condition with the reason `Preempted`.
-- It also has a `Preempted` condition. Its reason is one of
-  `InCohortReclamation`, `InClusterQueue` or `InCohortFairSharing`, and the
-  lab saw all three.
+- It also has a `Preempted` condition. The lab saw three reasons for it,
+  `InCohortReclamation`, `InClusterQueue` and `InCohortFairSharing`. A
+  fourth, `InCohortReclaimWhileBorrowing`, comes from `borrowWithinCohort`,
+  which the lab did not run. The [Kueue API types][kq-wtypes] list all
+  four, so an alert on this reason should not match only the three.
 - The `Preempted` message names the preemptor. It carries the preemptor
   Workload's UID and its JobUID, and the queue paths of both sides.
 
@@ -349,8 +363,9 @@ The request's conditions drive the check, per the [Kueue page][kq-pr]:
 - Both conditions affect only Workloads that are not yet admitted. Once a
   Workload is admitted they are ignored.
 
-Part 3 of the lab walks through all three cases, with a hand-written status
-patch in place of the autoscaler.
+Part 3 of the lab walks through the first two cases, with a hand-written
+status patch in place of the autoscaler. The third rests on the Kueue page
+alone, and no step patches a condition onto an admitted Workload.
 
 ### CapacityBuffer, for Karpenter (reading)
 
@@ -361,9 +376,10 @@ the release or by installing the Helm chart with `enableAlphaAPIs=true`.
 Karpenter is the supported autoscaler, and Karpenter documents capacity
 buffers as `autoscaling.x-k8s.io/v1alpha1`, also alpha. The Cluster
 Autoscaler's condition does not yet make the check Ready. The check does not
-support MultiKueue, ConcurrentAdmission, Dynamic Resource Allocation or
-PersistentVolumeClaims. GKE documents `autoscaling.x-k8s.io/v1beta1` for
-capacity buffers, so the version you write depends on your provider.
+support MultiKueue, ConcurrentAdmission, Elastic Jobs, Dynamic Resource
+Allocation or PersistentVolumeClaims. GKE documents
+`autoscaling.x-k8s.io/v1beta1` for capacity buffers, so the version you write
+depends on your provider.
 
 This is reading only. The lab does not run the check and needs Karpenter and a
 cloud for it. Treat it as a feature to watch, not a control to build on, until
@@ -555,7 +571,7 @@ here.
   `unsafe-no-fsync`, because the clusters are disposable. A crash can lose its
   latest writes. Never copy that setting to a cluster that keeps state.
 
-The recording is run 6 of 7, and it passed all nine checks. What did not work
+The recording is run 6 of 6, and it passed all nine checks. What did not work
 on the way:
 
 - Run 1 created the worker beside the manager. Its Kueue install ended with
@@ -839,8 +855,13 @@ running.
 to `LowerPriority` on team-b, then team-b submits `b2` with the priority class
 `p12-16-high` (1000), which needs all 4 of its GPUs.
 
+The script deletes team-a's `a3` first and does not print the deletion. It
+frees 2 of team-a's GPUs, so what happens to team-a's evicted `a1` later
+matches the recording only if you delete `a3` as well.
+
 ```bash
 kubectl patch clusterqueue p12-16-team-b --type=merge -p '{"spec":{"preemption":{"withinClusterQueue":"LowerPriority"}}}'
+kubectl delete job a3 -n p12-16-team-a
 kubectl apply -f job-b2.yaml
 kubectl get workloads -n p12-16-team-b -o custom-columns-file=wl.cols
 kubectl -n p12-16-team-b get workloads -o jsonpath='{range .items[*]}{.metadata.ownerReferences[0].name}{": "}{.status.conditions[?(@.type=="Preempted")].message}{"\n"}{end}'
@@ -964,6 +985,7 @@ kubectl -n p12-16-kueue get configmap kueue-manager-config -o jsonpath='{.data.c
 
 <!-- gate: output -->
 ```
+# ...
 REVISION: 2
 the Kueue webhooks answer on kind-p12-16-mgr
 # ...
@@ -1015,9 +1037,13 @@ for team-b, which holds none. By the 9 second sample both read 250 and each
 holds 4 GPUs, and the number holds to the end of the window. Under fair
 sharing each team ends with 4 where classic preemption left team-b with 2.
 Two of team-a's Jobs were evicted: `fa2` with `InCohortFairSharing` and `fa3`
-with `InCohortReclamation`. The share is a bare integer with no unit in the
-output, and the docs give no formula, so read it as a comparison between
-queues in one run.
+with `InCohortReclamation`. The share is a bare integer in the
+output, and it fits the definition. The two fair queues have a nominal 2 each,
+and a pool queue with no Jobs adds 4, so the cohort lends 8 GPUs. At the
+first sample team-a holds 8, which is 6 above nominal, and 6 of 8 is 750. At
+4 GPUs it is 2 above nominal, and 2 of 8 is 250. Team-b held none and reads
+no share. The definition is from the
+[metrics reference][kq-metrics], and the arithmetic is the lab's reading of it.
 
 **Step 13.** A weight of 3 on team-b, set while team-b still has Jobs waiting.
 
@@ -1054,6 +1080,11 @@ team-b holds 6 and reads 167, and both stay put to the last sample at 40
 seconds. `fa1` and `fa2` were evicted with `InCohortFairSharing`, and team-b
 now runs `fb1`, `fb2` and `fb4`. The weight moved GPUs without touching either
 team's nominal quota.
+
+The numbers fit the definition again. Team-b's weight is 3, so at 4 GPUs its
+250 becomes 250 / 3, which reads 84. At 6 GPUs it is 4 above nominal, 4 of 8
+is 500, and 500 / 3 reads 167. Team-a at 2 GPUs is at its nominal quota and
+reads 0.
 
 ### Part 3: an admission check that waits for capacity
 
@@ -1314,8 +1345,9 @@ The credential can create Jobs and Workloads in the team namespace. It cannot
 read Secrets there, create ClusterRoles or delete Nodes. The Secrets answer
 matters most: a credential that can read Secrets on the worker can read
 whatever other credentials the worker holds. kubectl warns for ClusterRoles
-and Nodes because they are cluster-scoped, so those two answers cover the
-whole worker.
+and Nodes because they are cluster-scoped. Those two answers show that the
+account has no cluster-wide write on those kinds. They do not list its full
+rights, and `kubectl auth can-i --list` would do that.
 
 **Step 19.** On the manager: the Secret, the `MultiKueueCluster`, the
 `MultiKueueConfig`, the check and a queue that lists it. The `p12-16-remote`
@@ -1546,6 +1578,16 @@ details there.
   in which the incoming Workload has to borrow. Source: the
   [ClusterQueue page][kq-cq]. It works with classic preemption only and needs
   `reclaimWithinCohort` other than `Never`.
+- **`Provisioned` and `Failed` conditions on an admitted Workload.** The
+  Kueue page says Kueue ignores them once the Workload is admitted. No step
+  patches a condition onto an admitted Workload's request. Source: the
+  [Kueue page][kq-pr].
+- **`borrowingLimit` and `lendingLimit`.** The lab sets neither. Flood
+  containment in steps 10 to 13 came from nominal quotas and reclaim. Source:
+  the [ClusterQueue page][kq-cq]. `lendingLimit` has been stable since
+  v0.17.
+- **A NetworkPolicy on the Kueue namespace.** The lab applied none. See
+  Production notes. Source: [02.06][c02-06].
 - **The CapacityBuffer admission check.** Alpha since Kueue v0.21, behind the
   `CapacityBufferACC` gate, and it needs Karpenter and a cloud. Sources: the
   [Kueue page][kq-capbuf] and the [Kubernetes post][capbuf].
@@ -1635,6 +1677,13 @@ namespace is a read of every worker's kubeconfig. Keep that namespace
 the smallest RBAC that runs the queues it serves. The manager must also reach
 each worker's API server, and a worker it cannot reach looks like a lost one.
 
+**Add a NetworkPolicy to the Kueue namespace.** The lab applied none, and the
+namespace holds the worker kubeconfig Secret. In production give
+the Kueue namespace a default-deny policy with an explicit egress
+allow to each worker's API server and an ingress allow for the webhook
+([02.06][c02-06]). The path from the manager to the workers is the weak point
+of MultiKueue, so it should be the one path the policy opens.
+
 **Fair sharing is a setting of the whole installation.** The strategies live in
 the Kueue configuration, so they apply to every cohort. The docs say they work
 with `withinClusterQueue` and `reclaimWithinCohort` and not with
@@ -1644,16 +1693,22 @@ with `withinClusterQueue` and `reclaimWithinCohort` and not with
 **Checkpoint long Jobs.** A preempted Job, or a Job on a lost worker, loses
 the work since its last checkpoint. [12.04][c12-04] covers checkpointing.
 
-**Set `workerLostTimeout` against the outage you accept.** The 15 minute
-default keeps quota reserved on a dead worker for a long time. A short value
-releases quota sooner and churns when a link drops for seconds. Pick it from
-the longest outage you accept, and measure what happens after it on your own
-setup, because the recording stops at 91 seconds.
+**Set `workerLostTimeout` against the outage you accept.** The timeout sets
+how long a Workload's check stays Ready after the worker is lost. The 15
+minute default keeps the check Ready on a dead worker for a long time, and a
+very short value makes the check flip when a link drops for seconds. The lab
+did not observe the quota being released: at 91 seconds, with the timeout at
+30 seconds, the queue still reserved 2 GPUs. Pick the value from the longest
+outage you accept, and measure what happens to the quota after it on your own
+setup (step 22).
 
 **Watch the shares.** `kueue_cluster_queue_weighted_share` and
 `kueue_cohort_weighted_share` show whether fair sharing is doing what you set.
-A queue that sits far from its weight for a long time has Jobs waiting for a
-reason other than fairness.
+The queue metric is optional: Kueue exports it only when the configuration
+sets `metrics.enableClusterQueueResources: true`, while the cohort metric does
+not need that setting ([metrics reference][kq-metrics]). A queue that sits far
+from its weight for a long time has Jobs waiting for a reason other than
+fairness.
 
 **Limit who creates cluster-scoped queues.** Whoever can create a
 `ClusterQueue` can claim quota in its cohort, and whoever can create a
@@ -1733,8 +1788,7 @@ Classic preemption evicts in a fixed order, and in the lab it stopped once
 team-b had its own nominal 2 back. Fair sharing compares the queues' weighted
 shares, and the recording shows it settling at 250 each, so team-b got a claim
 on the cohort although it arrived late. A weight of 3 on team-b moved the
-allocation to 2 and
-6 without touching either nominal quota.
+allocation to 2 and 6 without touching either nominal quota.
 
 </details>
 
@@ -1821,6 +1875,9 @@ measure the behaviour on your own installation.
 [kq-pr]: https://kueue.sigs.k8s.io/docs/concepts/admission_check/provisioning_request/
 [kq-pre]: https://kueue.sigs.k8s.io/docs/concepts/preemption/
 [kq-rel]: https://github.com/kubernetes-sigs/kueue/releases/tag/v0.21.1
+[kq-metrics]: https://kueue.sigs.k8s.io/docs/reference/metrics/
+[kq-wtypes]: https://github.com/kubernetes-sigs/kueue/blob/v0.21.1/apis/kueue/v1beta2/workload_types.go
+[c02-06]: ../02-networking/06-network-policies.md
 [lab-evidence]: ../examples/security-lab/evidence/12-16.txt
 [lab-script]: ../examples/security-lab/labs/12-16.sh
 [ocm]: https://www.cncf.io/projects/open-cluster-management/

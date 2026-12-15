@@ -1409,8 +1409,9 @@ The scheduler places a Pod when it is created and never comes back to it.
 Duplicates can therefore stay together. The [descheduler][desched-readme]
 looks at running Pods, picks some by its policy, and evicts them, and the
 scheduler places the replacements. It is best effort. The README says it can
-run as a Job, a CronJob or a Deployment, and the lab ran it as a Job. Its policy API is `descheduler/v1alpha2`, kind
-`DeschedulerPolicy`, with plugins of two kinds, `deschedule` and `balance`.
+run as a Job, a CronJob or a Deployment, and the lab ran it as a Job.
+Its policy API is `descheduler/v1alpha2`, kind `DeschedulerPolicy`, with
+plugins of two kinds, `deschedule` and `balance`.
 The plugins are RemoveDuplicates, LowNodeUtilization, HighNodeUtilization,
 RemovePodsViolatingTopologySpreadConstraint,
 RemovePodsViolatingInterPodAntiAffinity, RemovePodsViolatingNodeAffinity,
