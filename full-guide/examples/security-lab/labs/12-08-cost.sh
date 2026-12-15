@@ -150,6 +150,10 @@ python3 -I cost_per_mtok.py --label "no throughput" --usd-per-gpu-hour "$GPU_PRI
 CMD
 
 echo '## step 13c: a made-up GPU on the node'
+# Refuse a node that already advertises a GPU: the patch below would overwrite
+# a real device plugin's advertisement, and the cleanup would then delete it.
+# NODE is set only after this check, so the EXIT trap leaves such a node alone.
+[ -z "$(kubectl get nodes -o jsonpath='{.items[0].status.capacity.nvidia\.com/gpu}')" ] || { echo 'refusing: the node already advertises nvidia.com/gpu' >&2; exit 2; }
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 API_IP=$(kubectl get endpoints kubernetes -n default -o jsonpath='{.subsets[0].addresses[0].ip}')
 NODE_IP=$(kubectl get node "$NODE" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')

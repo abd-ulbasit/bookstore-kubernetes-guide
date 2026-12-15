@@ -144,10 +144,9 @@ namespace "p12-cve-store" deleted
 # from the repository root on the lab host, a 4-core laptop with about 7 GiB of
 # memory, using a local harness that mirrors the generic job of lab-on-runner.yml.
 # No cloud account was used. The harness checked out a copy of the branch
-# platform/ext-12-08-cost at commit 7c7c4467, with the later edits of the script
-# (an exit trap that undoes the cluster changes, input checks in the cost
-# script, and the chart pinned by the SHA-256 of its archive) as uncommitted
-# changes. Tier A: a kind cluster of one node, Kubernetes v1.37.0, kind v0.33.0,
+# platform/ext-12-08-cost at commit ec2d1946, with one later edit of the script
+# (a check that refuses a node that already advertises nvidia.com/gpu, before the
+# made-up GPU is added) as an uncommitted change. Tier A: a kind cluster of one node, Kubernetes v1.37.0, kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind, node runtime
 # containerd 2.3.4, kubectl v1.37.2, Helm v3.22.1, Python 3.14.4, jq 1.8.1. The
 # cluster has etcd with --unsafe-no-fsync because the host disk is slow, and
@@ -311,15 +310,15 @@ node_gpu_count 2
 node_gpu_hourly_cost 4.79
 p12-08-team-a/gpu-a requests 1
 p12-08-team-b/gpu-b requests 1
-p12-08-team-a: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
-p12-08-team-b: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-a: gpuCount 1, minutes 3.90357, gpuHours 0.06506, gpuCost 0.31164, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-b: gpuCount 1, minutes 3.90357, gpuHours 0.06506, gpuCost 0.31164, gpuCost / gpuHours 4.79, usage null, efficiency 0
 
 $ kubectl get pod gpu-a -n "$TA" -o jsonpath='gpu-a started {.status.startTime}{"\n"}'
 curl -sS "$OCQ" | jq -r '.data[0]["p12-08-team-a"] | "OpenCost counts gpu-a from \(.start) to \(.end)"'
 pq 'min_over_time(timestamp(node_gpu_hourly_cost)[1h:15s])' '"first node_gpu_hourly_cost sample at \(.data.result[0].value[1] | tonumber | todate)"'
-gpu-a started 2026-12-15T19:01:31Z
-OpenCost counts gpu-a from 2026-12-15T19:05:00Z to 2026-12-15T19:08:59Z
-first node_gpu_hourly_cost sample at 2026-12-15T19:02:51Z
+gpu-a started 2026-12-15T19:31:12Z
+OpenCost counts gpu-a from 2026-12-15T19:35:00Z to 2026-12-15T19:38:54Z
+first node_gpu_hourly_cost sample at 2026-12-15T19:32:47Z
 
 ## step 13h: the stub gets a pod mapping, as a stand-in for dcgm-exporter's own
 $ tail -12 prometheus.yml
@@ -351,13 +350,13 @@ p12-08-team-b: minutes 5, gpuHours 0.08333, gpuCost 0.39917, usage 0.35, request
 $ pq 'sum by (namespace) (container_memory_working_set_bytes{namespace=~"p12-08-.*", container!=""}) / 1048576' '.data.result[] | "\(.metric.namespace) \(.value[1] | tonumber | floor) MiB"' | sort
 docker stats --no-stream --format '{{.Name}} cpu {{.CPUPerc}} memory {{.MemUsage}}' "$(kubectl config current-context | sed 's/^kind-//')-control-plane"
 cat /proc/pressure/memory
-p12-08-opencost 48 MiB
-p12-08-prom 91 MiB
+p12-08-opencost 49 MiB
+p12-08-prom 81 MiB
 p12-08-team-a 4 MiB
 p12-08-team-b 4 MiB
-lab-12-08-cost-control-plane cpu 13.16% memory 896.6MiB / 7.134GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1492635568
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1039962741
+lab-12-08-cost-control-plane cpu 20.19% memory 795.2MiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.11 total=1495095797
+full avg10=0.00 avg60=0.00 avg300=0.07 total=1041944001
 
 ## step 13j: cleanup
 $ helm uninstall opencost -n "$OC" | head -1
