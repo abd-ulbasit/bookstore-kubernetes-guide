@@ -335,8 +335,8 @@ Distributed training itself, with its job shape, gang scheduling and
 checkpoints, is the subject of [Part 12 ch.04][p12-04]. The GPU device model
 that the Pods request is covered in [Part 12 ch.02][p12-02]. Device taints,
 which can mark a single device as unhealthy for the scheduler without a node
-taint, are the subject of 12.11
-<!-- link-later: 12.11 -->. In Kubernetes 1.37, the DRA device taint features
+taint, are the subject of
+[12.11](11-dynamic-resource-allocation.md). In Kubernetes 1.37, the DRA device taint features
 are Stable ([feature gates][gates]). This chapter uses the node taint, which
 needs no DRA feature gate, and leaves device-level taints to that chapter.
 
@@ -2615,7 +2615,7 @@ to `/status/capacity/<domain>~1<name>` on the Node's status subresource. For
 
 Something has to publish that count. In most clusters it is the device plugin.
 Clusters that use DRA publish devices through ResourceSlices instead, which
-chapter 12.11 covers <!-- link-later: 12.11 -->. The lab advertises its two
+chapter [12.11](11-dynamic-resource-allocation.md) covers. The lab advertises its two
 GPUs with a plain status patch. That is the same write a plugin makes, but
 nothing sits behind the number. A device plugin can report a device as
 unhealthy, and a hand-made patch cannot. So the count can say two while the
@@ -2865,8 +2865,8 @@ says why.
   IMEX. The controller creates a DaemonSet per domain that runs `nvidia-imex`
   and a ResourceClaimTemplate per channel, and the kubelet plugin injects the
   IMEX channel devices into the Pod. Why not run: it needs a GB200 NVL72 or an
-  H100 NVLink system with IMEX. For DRA in general, see 12.11
-  <!-- link-later: 12.11 -->.
+  H100 NVLink system with IMEX. For DRA in general, see
+  [12.11](11-dynamic-resource-allocation.md).
 - **GPU Operator driver upgrades and canary waves.** Source: the [GPU driver
   upgrades page][gpuop]. Why not run: the upgrade controller needs GPU nodes
   with a containerised driver (the page's status commands list them with

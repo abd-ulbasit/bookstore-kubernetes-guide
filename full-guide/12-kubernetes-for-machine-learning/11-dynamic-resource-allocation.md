@@ -2716,7 +2716,7 @@ spec:
 
 [04.04][c04-04] simulates GPU nodes with KWOK. This chapter is the other
 half: what the kubelet does with a real device registration. The queueing of
-GPU work on top is 12.16 <!-- link-later: 12.16 -->.
+GPU work on top is [12.16][c12-16].
 
 [r01-03]: ../01-core-workloads/03-resources-and-qos.md
 [r05-02]: ../05-security/02-pod-security.md
@@ -2760,3 +2760,4 @@ GPU work on top is 12.16 <!-- link-later: 12.16 -->.
 [rollingupdate]: https://pkg.go.dev/k8s.io/dynamic-resource-allocation/kubeletplugin#RollingUpdate
 [blog]: https://kubernetes.io/blog/2026/09/03/kubernetes-v1-37-dra-updates/
 [c04-04]: ../04-scheduling/04-scheduler-configuration-and-scale-testing.md
+[c12-16]: 16-sharing-a-gpu-fleet.md
