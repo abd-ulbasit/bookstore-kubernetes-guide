@@ -5,10 +5,11 @@
 # chapter (06.08); these rules only name severities.
 #
 # Two things about the inputs. DCGM_FI_DEV_XID_ERROR holds the value of the LAST
-# Xid the GPU raised, so it stays set after the fault until the driver reloads
-# or another Xid replaces it; the alert says "had", and the remediation loop
-# acts once. (The reset is an inference; the exporter's help text says only
-# "last XID error encountered". Check it on your driver.) The GPU-missing rule
+# Xid the GPU raised, so it stays set after the fault until another Xid
+# replaces it (whether a driver reload clears it is not documented; the
+# exporter's help text says only "last XID error encountered", so check your
+# driver); the alert says "had", and the remediation loop acts once. The
+# GPU-missing rule
 # joins the exporter's series to kube-state-metrics' count of GPUs the node
 # advertises (kube_node_status_capacity{resource="nvidia_com_gpu"}), and the
 # exporter's `hostname` label must equal the node name (the stub's does).
@@ -53,8 +54,10 @@ groups:
       - alert: GPUMissingFromExporter
         # Two branches. The first catches a node that reports fewer series than
         # the GPUs it advertises. The second catches a node that reports none
-        # at all while other nodes still do, which the first cannot see (a
-        # comparison needs a series on both sides).
+        # at all, which the first cannot see (a comparison needs a series on
+        # both sides). It does not check that other nodes report: in a
+        # whole-cluster outage it fires once per GPU node, alongside
+        # GPUExporterAbsent.
         expr: |
           (
             max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"})

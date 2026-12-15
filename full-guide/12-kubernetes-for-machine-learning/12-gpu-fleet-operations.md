@@ -8,7 +8,7 @@
 > the kernel log is a file, and the chapter says so wherever it matters.
 
 **Estimated time:** about 50 min read, about 45 min hands-on (the recorded
-lab run took about 30 min)
+lab run took about 25 min)
 **Tier:** A, a kind cluster that the lab script creates and deletes. No GPU
 is needed or used. Run it only on a machine you own.
 **Prerequisites:**
@@ -98,8 +98,8 @@ Some faults do not show up as Xid lines at all. A GPU can drop out of the
 DCGM exporter's series. A series that disappears looks like no problem to a
 dashboard that only plots what is present. The GPUMissingFromExporter alert
 reports a GPU that vanishes from the series against its node, and a node whose
-series have all vanished while other nodes still report. GPUExporterAbsent
-covers the cluster-wide case: nodes advertise GPUs and no node reports a series.
+series have all vanished. GPUExporterAbsent covers the cluster-wide case:
+nodes advertise GPUs and no node reports a series.
 
 The scheduler does not see any of this on its own. A GPU is an extended
 resource, and it stays advertised on the Node until something changes that. A
@@ -186,7 +186,7 @@ and the chapter does not repeat its fields.
 |---|---|---|
 | A GPU with a fatal fault keeps taking new Pods | NPD sets a node condition from the kernel log. The remediation taints the node, cordons it and drains it | [Part 08 ch.03][p08-03], where `labs/08-03-nodes.sh` installs NPD |
 | A non-fatal app fault pages on-call for a node that needs no repair | The alert rule is an allowlist that leaves Xid 13, 31, 43 and 63 out. The rule test fails if any of them pages | [Part 06 ch.08][c0608], for routing, inhibition and rule tests |
-| A GPU drops out of the exporter's series and nobody is told | GPUMissingFromExporter reports the gap against the node, including a node whose series are all gone. GPUExporterAbsent covers the case where no node reports a series | [Part 06 ch.08][c0608] |
+| A GPU drops out of the exporter's series and nobody is told | GPUMissingFromExporter reports the gap against the node, including a node whose series are all gone (in a whole-cluster outage it fires per node). GPUExporterAbsent says that no node reports a series | [Part 06 ch.08][c0608] |
 | NPD reads the kernel log through a hostPath, which the baseline forbids | NPD runs in its own namespace labelled `privileged`, for NPD alone. The exception is recorded in `security/namespace-exceptions.yaml` with its reason, its chapter and an expiry | [Part 05 ch.02][p05-02] for the baseline, [Part 05 ch.09][p05-09] for the registry and its expiry |
 | The Multus DaemonSet is privileged, uses hostNetwork and mounts hostPath | Multus gets its own namespace labelled `privileged`, for Multus alone. The manifest is read before it is applied (step 23) | [Part 05 ch.02][p05-02], [Part 05 ch.09][p05-09] |
 | The remediation identity can do more than taint and drain | The RBAC is least privilege. Step 17 tests what the identity is not allowed to do | [Part 05 ch.01][p05-01] |
@@ -225,8 +225,9 @@ secondary network has to be a control you add on purpose.
 
 The Multus manifest needs the same reading. The thick DaemonSet is privileged,
 uses hostNetwork, requests and limits 100m CPU and 50Mi memory in its main
-container, and mounts the host's `/` as `/hostroot`, along with `/run`,
-`/etc/cni/net.d`, `/opt/cni/bin`, `/var/lib/kubelet` and `/run/netns`. Its
+container, and mounts the host's `/` as `/hostroot`, along with, among
+others, `/run`, `/etc/cni/net.d`, `/opt/cni/bin`, `/var/lib/kubelet` and
+`/run/netns` (nine hostPath volumes in all). Its
 default namespace is kube-system, which the lab does not use: step 23 reads
 the manifest and applies it in its own namespace. The file is the [v4.3.2
 thick manifest][multus-yml].
@@ -371,8 +372,8 @@ exporter before 4.9.0.
 
 The ECC counters are opt-in. `DCGM_FI_DEV_ECC_DBE_VOL_TOTAL` is commented out
 in the shipped default counters file, in 4.8.4 and in 4.10.0. A real exporter
-serves it only after you enable it. The stub in Part 2 serves it, so the rule
-can be tested.
+serves it only after you enable it. The stub in lab Part 2 serves it, so the
+rule can be tested.
 
 The GPU Operator release v26.7.3 is the newest as of 2026-12-12, and its chart
 pins a 4.9 exporter. That exporter emits the 4.9 names. The 4.10.0 exporter
@@ -445,8 +446,10 @@ groups:
       - alert: GPUMissingFromExporter
         # Two branches. The first catches a node that reports fewer series than
         # the GPUs it advertises. The second catches a node that reports none
-        # at all while other nodes still do, which the first cannot see (a
-        # comparison needs a series on both sides).
+        # at all, which the first cannot see (a comparison needs a series on
+        # both sides). It does not check that other nodes report: in a
+        # whole-cluster outage it fires once per GPU node, alongside
+        # GPUExporterAbsent.
         expr: |
           (
             max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"})
@@ -478,8 +481,8 @@ groups:
 Here is what each alert does:
 
 - `GPUXidFatal` keeps a series whose last Xid is 79, 48, 64, 95, 119 or 120,
-  the codes the NPD monitor in Part 3 treats as fatal. It is an allowlist, so
-  Xid 13, 31, 43 and 63 do not page, and neither does a code nobody listed,
+  the codes the NPD monitor in lab Part 3 treats as fatal. It is an allowlist,
+  so Xid 13, 31, 43 and 63 do not page, and neither does a code nobody listed,
   such as 74 (an NVLink error, which the triage table handles by hand). The
   alert fires once the series has held for one minute.
 - `GPUDoubleBitECC` fires when the counter rises in a 15 minute window. It has
@@ -489,12 +492,15 @@ Here is what each alert does:
 - `GPUMissingFromExporter` compares the GPUs a node advertises with the series
   the exporter reports for that node. It fires after five minutes of mismatch.
   The expression has two branches. The first compares the counts. The second
-  catches a node with no series at all while other nodes still report, which
-  the first cannot see, because a comparison needs a series on both sides.
-  The test file has a case for each.
+  catches a node with no series at all, which the first cannot see, because a
+  comparison needs a series on both sides. The second branch does not check
+  that other nodes report, so in a whole-cluster outage it fires once per GPU
+  node, alongside `GPUExporterAbsent`. The test file has a case for each, and
+  the case for `GPUExporterAbsent` asserts that the node alert fires with it.
 - `GPUExporterAbsent` fires when nodes advertise GPUs and no node reports a
-  temperature series, and it has held for ten minutes. It is cluster-wide.
-  One node's silent exporter is the job of `GPUMissingFromExporter`.
+  temperature series, and it has held for ten minutes. It is cluster-wide, and
+  it is the one alert that says the exporter is gone everywhere. One node's
+  silent exporter is the job of `GPUMissingFromExporter`.
 
 Routing, inhibition and the promtool workflow for alerts like these are in
 [06.08][c0608]. This chapter does not repeat them.
@@ -520,7 +526,7 @@ row, and its path is steps 16 to 20 of the hands-on.
 | Xid 95 (uncontained memory error) | A memory error the GPU could not contain | Reset the GPU before restarting applications |
 | Temperature alert (`DCGM_FI_DEV_GPU_TEMP_CELSIUS` over your threshold) | Cooling is not keeping up, or the GPU is throttling | Check the node's cooling, and the DCGM thermal watch (`t`) |
 | GPU missing from the series (other GPUs on the node still report) | The exporter, the driver or PCIe, for that one GPU | Check the exporter's view of that GPU, `nvidia-smi` on the node, and the PCIe watch (`p`) |
-| No series from a GPU node | The exporter is down or not scraped | Check the dcgm-exporter Pod on that node, then `curl --fail http://localhost:9400/metrics` through a port-forward. `GPUMissingFromExporter` fires when other nodes still report, and `GPUExporterAbsent` when none does |
+| No series from a GPU node | The exporter is down or not scraped | Check the dcgm-exporter Pod on that node, then `curl --fail http://localhost:9400/metrics` through a port-forward. `GPUMissingFromExporter` fires for every GPU node with no series, whether or not other nodes report, and `GPUExporterAbsent` fires when none reports |
 
 The DCGM health flags (`n`, `t`, `p`) are the watches from DCGM's health
 module, documented in the [DCGM health monitoring guide][dcgm-watch].
@@ -603,9 +609,9 @@ something are shown in full.
 - Run 6: the Multus rollout printed `error: timed out waiting for the
   condition` at its 240 s limit. The Pods came up afterwards and every later
   step passed.
-- Run 7: the Multus wait was raised to 480 s. The `rank0` and `rank1` Pods
-  were still Pending at 240 s on a loaded host, so steps 26 to 29 failed
-  (three checks). The 480 s change was reverted.
+- Run 7: the Multus wait was already 480 s and the rollout finished, but the
+  rank Pods were still Pending at their 240 s wait on a loaded host, so steps
+  26 to 29 failed (three checks). Run 9 raised the rank wait to 480 s too.
 - Run 8: after the alert rules, the default-deny policies and the ticket text
   were changed, step 5 failed on the lab host while another lab was running:
   `kubeadm init` stopped with `unable to create ClusterRoleBinding: client
@@ -754,8 +760,11 @@ node and one worker. The stub runs unchanged in a restricted namespace.
 The script writes four manifests in this part, and each is shown where it is
 used: the kind config in step 5, the Namespaces and their default-deny
 policy in step 6, the throwaway `scraper` Pod in step 9, and the GPU
-workload in step 11. The stub is a file in the repository,
-[`dcgm-exporter-stub.yaml`][stub], and step 8 applies it as it is.
+workload in step 11. A Pod that differs from a shown template only in name,
+label or command (`stranger`) is written by the script, in the function
+`scraper` of `labs/12-12.sh`; the chapter shows the difference. The stub is a
+file in the repository, [`dcgm-exporter-stub.yaml`][stub], and step 8 applies
+it as it is.
 
 #### Step 5: kind create, with etcd's fsync off
 
@@ -1279,7 +1288,7 @@ others.
 
 The manifests of this part are shown where they are used: the NPD manifest
 here in full, the remediation RBAC in step 17, the ticket (a ConfigMap that
-the script's last command creates) in step 18, and the Pods of Part 4 in
+the script's last command creates) in step 18, and the Pods of lab Part 4 in
 step 21.
 
 #### Step 12 (deliberate): the DaemonSet against a restricted namespace
@@ -1793,7 +1802,9 @@ a GPU, and a restart does not either. What the step shows is where the
 condition lives. NPD holds it in its own process, not on the Node. When the
 process starts, it sets every condition it declares to `False`, then rebuilds
 the state from the part of the log inside the monitor's `lookback`, which is
-five minutes here ([NPD v1.37.0 source][npd-logmon]). So the condition reads
+five minutes here ([NPD v1.37.0 source][npd-logmon]; the lookback is applied
+by [`GetStartTime`][npd-start]). An empty `lookback` replays nothing, and the
+window never reaches back past the node's boot. So the condition reads
 `True` right after the log is emptied, because the running process has not
 looked again, and reads `False` after the restart. First the log is emptied:
 
@@ -1866,7 +1877,10 @@ default. This lab does not use it. See the
 
 Part 3 handled a fault from outside the container. Part 4 handles a fault the
 container itself reports, through its exit code. The application chooses the
-code, and the Pod spec says what the kubelet does with it.
+code, and the Pod spec says what the kubelet does with it. The Pods that differ
+from a shown template only in name or command (`rr-fatal`) are written by the
+script, in the function `rpod` of `labs/12-12.sh`; the chapter shows the
+difference.
 
 `restartPolicyRules` is Beta since v1.35, and it is on by default under the
 `ContainerRestartRules` feature gate. Each rule has an action and a
@@ -1967,7 +1981,10 @@ CNI plugin makes. This part uses that to give two Pods a second interface on a
 network of their own. It then runs an all-reduce between them, with gloo on
 CPU, over that interface and over the Pod network, and counts the bytes on
 each. Last, it shows that a default-deny NetworkPolicy does not cover the
-second interface.
+second interface. The Pods that differ from a shown template only in name,
+label or command (`rank1`, `target`, `intruder`) are written by the script, in
+the function `pod` of `labs/12-12.sh`; the chapter shows the
+difference.
 
 The one manifest this part reads and does not reproduce is Multus's, which is
 the project's own file (step 23). The NetworkAttachmentDefinition, the image
@@ -2014,8 +2031,9 @@ host-local loopback macvlan portmap ptp
 Multus ships a thin plugin and a thick one. The thick plugin runs a
 multus-daemon next to a shim, so it uses more resources. Upstream recommends
 the thick plugin in most environments and the thin one for resource-constrained
-ones ([Multus v4.3.2][multus-rel]). The lab uses the thick plugin. The
-how-to for attaching networks is in the [Multus how-to][multus-howto].
+ones ([Multus v4.3.2 README][multus-thick], [release][multus-rel]). The lab
+uses the thick plugin. The how-to for attaching networks is in the [Multus
+how-to][multus-howto].
 
 The manifest is the project's own file, `multus-daemonset-thick.yml` at the
 v4.3.2 tag ([the file][multus-yml]). It is long, so the chapter does not
@@ -2057,17 +2075,19 @@ grep -nE -B1 'path: (/|/run|/etc/cni/net.d|/opt/cni/bin)$' multus.yml | grep -E 
 Read that output before you apply the file. The DaemonSet uses the host's
 network and PID namespaces. Its init container `install-multus-binary` and its
 container `kube-multus` are both privileged. It mounts the host's `/` (as
-`/hostroot`), `/run`, `/etc/cni/net.d`, `/opt/cni/bin`, `/var/lib/kubelet` and
-`/run/netns` (the last two are read from the file, and the grep above shows
-four of the paths). Its ClusterRole grants access to the `k8s.cni.cncf.io`
-resources with every verb, to pods (get, list, update and watch) and
-pods/status, to resourceclaims and resourceslices in `resource.k8s.io` (get
-and list), and to events (create, patch and update). The pod template also
-tolerates every `NoSchedule` and `NoExecute` taint (`operator: Exists`), so
-the lab's `gpu.example.com/unhealthy` taint does not keep Multus off a drained
-node. A container that mounts the host's root and runs privileged can do
-anything the node can do, so this is the reason the namespace is `privileged`
-and holds nothing else.
+`/hostroot`), and among others `/run`, `/etc/cni/net.d`, `/opt/cni/bin`,
+`/var/lib/kubelet` and `/run/netns`. It has nine hostPath volumes in all; the
+rest include `/var/lib/cni/multus`, `/run/k8s.cni.cncf.io` and
+`/etc/cni/multus/net.d`. The grep above shows four of the paths. Its
+ClusterRole grants access to the `k8s.cni.cncf.io` resources with every verb,
+to pods (get, list, update and watch) and pods/status, to resourceclaims and
+resourceslices in `resource.k8s.io` (get and list), and to events (create,
+patch and update). The pod template also tolerates every `NoSchedule` and
+`NoExecute` taint (`operator: Exists`), so the lab's
+`gpu.example.com/unhealthy` taint does not keep Multus off a drained node. A
+container that mounts the host's root and runs privileged can do anything the
+node can do, so this is the reason the namespace is `privileged` and holds
+nothing else.
 
 The image in both containers is
 `ghcr.io/k8snetworkplumbingwg/multus-cni:snapshot-thick`, a moving tag. The
@@ -2530,7 +2550,7 @@ you apply the file.
 
 ## How it works under the hood
 
-Five mechanisms sit under this chapter. Each one is easy to trust without
+Six mechanisms sit under this chapter. Each one is easy to trust without
 knowing how it works, and each one fails quietly when it is misread. The
 sections below follow a GPU fault in the order it travels: from the kernel
 log, to a Node condition, to the scheduler, to the exporter's metric, and
@@ -2566,10 +2586,13 @@ Step 20 shows a part that is easy to miss. The condition is not stored in the
 log, and it is not stored on the Node either. It lives in the NPD process. At
 start, `initializeStatus()` sets every declared condition to `False`, whatever
 the Node shows at that moment, and the monitor then replays the log lines
-inside `lookback` (five minutes in the lab) and sets the conditions those
-lines match ([source][npd-logmon]). In the lab the condition read True right
-after the log was emptied, because the process had not looked again, and read
-False after the restart.
+inside `lookback` (five minutes in the lab) and sets the conditions those lines
+match. The initial `False` is in [`log_monitor.go`][npd-logmon]. The window is
+computed by [`GetStartTime`][npd-start] in `pkg/util/helpers.go`, as the later
+of the boot time and now minus `lookback`, and the file watcher drops older
+lines; an empty `lookback` replays nothing. In the lab the condition read True
+right after the log was emptied, because the process had not looked again, and
+read False after the restart.
 
 Two things follow. A fix to the GPU alone leaves the condition True until NPD
 reads the log again. And a restart clears the condition without any repair, once
@@ -2616,8 +2639,9 @@ on your driver.
 Version matters for the name. Release 4.9.0 renamed the metric from
 `DCGM_FI_DEV_XID_ERRORS` to `DCGM_FI_DEV_XID_ERROR`, so a rule written for one
 name matches nothing on the other. The
-[exporter release notes][rel490]
-list the renames.
+[4.9.0 release][rel490] says the default metrics were renamed and some units
+changed; the default counters files at tags [4.8.4][ctr484] and
+[4.9.0][ctr490] show which names.
 
 Because the gauge keeps its last value, a rule that pages on any non-zero
 value would page for ever after one application fault. There are two ways to
@@ -2726,7 +2750,9 @@ has to be installed on the node before any Pod can use it.
 > `spec.upgradePolicy`, with `spec.version` and a `spec.nodeSelector`. Create
 > one NVIDIADriver per node pool, so each pool has its own selector and its
 > own pace. With a ClusterPolicy, the policy is `spec.driver.upgradePolicy`
-> instead. The controller selects nodes that carry `nvidia.com/gpu.present`.
+> instead. The page's status commands list GPU nodes with
+> `kubectl get node -l nvidia.com/gpu.present`; which nodes are upgraded is set
+> by the NVIDIADriver `spec.nodeSelector` or the ClusterPolicy driver nodes.
 > The fields to set are `autoUpgrade`, `maxParallelUpgrades` (default 1),
 > `maxUnavailable` (default 25%), `waitForCompletion`, `podDeletion`
 > (NVIDIADriver) or `gpuPodDeletion` (ClusterPolicy), and `drain`. Drain is
@@ -2814,16 +2840,23 @@ says why.
   [Xid catalog][xid] and [working with Xid errors][xid-work]. Why not run: the
   lab writes a fake line to a file on the worker, not to the kernel log, so the
   path from the driver to the log is not tested.
-- **NCCL_DEBUG output and NCCL transports.** Source: the
-  [NCCL environment variables][nccl-env]. The levels are `VERSION` (prints the
-  NCCL version at start), `WARN` (error messages when a call returns an
-  error), `ATTN` (informational notices on top of `WARN`, since NCCL 2.32),
-  `INFO` (debug information) and `TRACE` (replayable trace information on
-  every call). `NCCL_DEBUG_SUBSYS` filters the `INFO` output by subsystem, and
-  its default is `INIT,BOOTSTRAP,ENV`. `NCCL_SOCKET_IFNAME` filters the
-  interfaces NCCL uses, which is the setting that corresponds to the lab's
+- **NCCL_DEBUG output and NCCL transports.** Source: the [NCCL environment
+  variables][nccl-env]. The levels are `VERSION` (prints the NCCL version at
+  start), `WARN` (error messages when a call returns an error), `ATTN`
+  (informational notices on top of `WARN`, since NCCL 2.32), `INFO` (debug
+  information) and `TRACE` (replayable trace information on every call).
+  `NCCL_DEBUG_SUBSYS` filters the `INFO` output by subsystem, and its default
+  is `INIT,BOOTSTRAP,ENV`. `NCCL_SOCKET_IFNAME` filters the interfaces NCCL
+  uses, which is the setting that corresponds to the lab's
   `GLOO_SOCKET_IFNAME`. Why not run: NCCL needs NVIDIA GPUs, so the lab ran
-  gloo on CPU. The chapter shows no NCCL output because none was captured.
+  gloo on CPU. The chapter shows no NCCL output because none was captured, and
+  annotated sample output is not included, because the docs cited here carry
+  none. What they do say is where to look: `NCCL_DEBUG=INFO` with
+  `NCCL_DEBUG_SUBSYS=NET` limits the log to the network subsystem, and the
+  transports are named `IB` (generic IB verbs) and `Socket` (TCP/IP sockets) on
+  Linux, so the lines to read first on a real run say which of the two NCCL
+  chose and which interface it bound. Confirm the exact wording on your NCCL
+  version.
 - **DRA ComputeDomain for multi-node NVLink.** Source: the
   [k8s-dra-driver-gpu project][dra-gpu], its
   [ComputeDomain concept page][compute-domain] and NVIDIA's
@@ -2834,10 +2867,13 @@ says why.
   IMEX channel devices into the Pod. Why not run: it needs a GB200 NVL72 or an
   H100 NVLink system with IMEX. For DRA in general, see 12.11
   <!-- link-later: 12.11 -->.
-- **GPU Operator driver upgrades and canary waves.** Source: the
-  [GPU driver upgrades page][gpuop]. Why not run: the upgrade controller acts on
-  GPU nodes that carry `nvidia.com/gpu.present` and a containerised driver,
-  and the lab has neither. A canary wave also needs a second pool to widen to.
+- **GPU Operator driver upgrades and canary waves.** Source: the [GPU driver
+  upgrades page][gpuop]. Why not run: the upgrade controller needs GPU nodes
+  with a containerised driver (the page's status commands list them with
+  `kubectl get node -l nvidia.com/gpu.present`; the NVIDIADriver
+  `spec.nodeSelector` or the ClusterPolicy driver nodes choose which are
+  upgraded), and the lab has neither. A canary wave also needs a second pool to
+  widen to.
 - **InfiniBand, RoCE and GPUDirect RDMA.** Source: the
   [NCCL environment variables][nccl-env] (`NCCL_IB_DISABLE`,
   `NCCL_NET_GDR_LEVEL`). Why not run: the lab has no RDMA hardware.
@@ -2874,7 +2910,8 @@ for m in $(grep -o 'DCGM_[A-Z_]*' gpu-alerts.rules.yml | sort -u); do grep -q "^
 ```
 
 **Names that changed in dcgm-exporter 4.9.0.** A rule with an old name matches
-nothing:
+nothing. Each pair below comes from diffing `etc/default-counters.csv` at tags
+[4.8.4][ctr484] and [4.9.0][ctr490]:
 
 | Before 4.9.0 | From 4.9.0 |
 |---|---|
@@ -2917,7 +2954,7 @@ kubectl taint node "$W" gpu.example.com/unhealthy- ; kubectl uncordon "$W"
 ```
 
 **Restart a container in place on an exit code.** These are the container-level
-fields. The rest of the Pod is the baseline, and the complete Pod is in
+fields. The rest of the Pod is the baseline, and the complete Pod is in lab
 Part 4. Set the container's `restartPolicy` as well, or the rules are refused:
 
 ```yaml
@@ -3132,11 +3169,13 @@ Chapters in this guide:
 [macvlan]: https://www.cni.dev/plugins/current/main/macvlan/
 [mnp]: https://github.com/k8snetworkplumbingwg/multi-networkpolicy
 [multus-howto]: https://github.com/k8snetworkplumbingwg/multus-cni/blob/v4.3.2/docs/how-to-use.md
+[multus-thick]: https://github.com/k8snetworkplumbingwg/multus-cni/blob/v4.3.2/README.md#thin-plugin-vs-thick-plugin
 [multus-rel]: https://github.com/k8snetworkplumbingwg/multus-cni/releases/tag/v4.3.2
 [multus-repo]: https://github.com/k8snetworkplumbingwg/multus-cni
 [multus-yml]: https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/v4.3.2/deployments/multus-daemonset-thick.yml
 [nccl-env]: https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html
 [npd-logmon]: https://github.com/kubernetes/node-problem-detector/blob/v1.37.0/pkg/systemlogmonitor/log_monitor.go
+[npd-start]: https://github.com/kubernetes/node-problem-detector/blob/v1.37.0/pkg/util/helpers.go
 [npd-readme]: https://github.com/kubernetes/node-problem-detector#problem-daemon
 [nvlink-blog]: https://developer.nvidia.com/blog/enabling-multi-node-nvlink-on-kubernetes-for-gb200-and-beyond/
 [p05-01]: ../05-security/01-authn-authz-rbac.md
@@ -3149,6 +3188,8 @@ Chapters in this guide:
 [promtool]: https://github.com/prometheus/prometheus/releases/tag/v3.16.0
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [rel410]: https://github.com/NVIDIA/dcgm-exporter/releases/tag/4.10.0
+[ctr484]: https://raw.githubusercontent.com/NVIDIA/dcgm-exporter/4.8.4/etc/default-counters.csv
+[ctr490]: https://raw.githubusercontent.com/NVIDIA/dcgm-exporter/4.9.0/etc/default-counters.csv
 [rel490]: https://github.com/NVIDIA/dcgm-exporter/releases/tag/4.9.0
 [reqs]: ../examples/security-lab/labs/12-12-requirements.txt
 [rules]: ../examples/bookstore/ml/gpu-health/gpu-alerts.rules.yml
