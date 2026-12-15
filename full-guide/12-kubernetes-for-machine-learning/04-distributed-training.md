@@ -1034,14 +1034,22 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   score of 9.8 in NVD, published 2023-11-28. The vendor disputes the report,
   saying Ray is meant for tightly controlled networks. The pinned release
   predates the optional token authentication the vendor names.
-- **Rendezvous: `c10d` / `etcd-v2`.** PyTorch's distributed runtime needs a
-  rendezvous backend so workers can find each other. The default (`c10d`,
-  TCPStore-based) is fine for static membership: the master process is the
-  TCPStore, workers connect, world size is known up front. For
-  **elastic** training (`torchrun --rdzv-backend etcd-v2`), an external
-  etcd lets the world *change size*: a worker dying removes it from the
-  group, a new one rejoining adds it (under `min`/`max-nodes`). The
-  PyTorchJob `elasticPolicy` CRD field exposes this declaratively. The
+- **Rendezvous: `static`, `c10d` and `etcd-v2`.** PyTorch's distributed
+  runtime needs a rendezvous so workers can find each other. `torchrun`
+  defaults to `--rdzv-backend static` (`torch/distributed/run.py` at v2.15.0).
+  With `static` you give each node its rank and the master's address, the
+  world size is fixed, and the agent with rank 0 hosts a TCPStore that the
+  others connect to. That suits a job whose size never changes. `c10d` also
+  uses a TCPStore, hosted at `--rdzv-endpoint`, but there it holds the
+  rendezvous state, so workers can join and leave while the job runs. The
+  PyTorch elastic docs for that release recommend `c10d` and give an elastic
+  example with `--rdzv-backend=c10d --nnodes=1:4`: at least one node, at
+  most four, and up to three membership changes or failures tolerated.
+  `etcd-v2` keeps the state in an
+  external etcd instead and is still supported. The docs call the older
+  `etcd` backend legacy and say `etcd-v2` is the one to use if you want etcd.
+  Either etcd backend needs etcd's v2 API enabled. The PyTorchJob
+  `elasticPolicy` CRD field exposes elastic training declaratively. The
   Bookstore example does not exercise this (the recommender is one CPU
   invocation), but the shape is identical.
 - **Pod Security for training Pods.** The Training Operator does not set a
@@ -1471,7 +1479,25 @@ Checklist:
 2. **Your training job OOM'd at hour 6 of an 8-hour run. What do you check, in what order, and how do you prevent it next time?**
    <details><summary>Show answer</summary>
 
-   (1) `kubectl describe pod`: was it OOMKilled (exit code 137, reason `OOMKilled`)? Container memory limit hit. (2) `kubectl top pod` / Prometheus `container_memory_working_set_bytes` time series: was usage steady or growing? Growing = memory leak (e.g. accumulating tensors in a list, not detaching gradients). Steady = limit was too low. (3) The training data: did batch 6 have larger samples (variable-length sequences)? (4) Were you accumulating gradients across micro-batches without `optimizer.zero_grad()`? Prevention: enable PyTorch's `torch.cuda.empty_cache()` between epochs, use `pin_memory=True` carefully, set memory limit ≥ peak observed + 20% headroom, and **checkpoint every epoch to durable storage** so an OOM costs you 30 min, not 6 hours. The checkpoint is the difference between "incident" and "minor annoyance."
+   (1) `kubectl describe pod`: was it OOMKilled (exit code 137, reason
+   `OOMKilled`)? Container memory limit hit. (2) `kubectl top pod` /
+   Prometheus `container_memory_working_set_bytes` time series: was usage
+   steady or growing? Growing = memory leak (e.g. accumulating tensors in a
+   list, not detaching gradients). Steady = limit was too low. (3) The
+   training data: did batch 6 have larger samples (variable-length sequences)?
+   (4) Were you accumulating gradients across micro-batches without
+   `optimizer.zero_grad()`? Prevention is about host memory, because that is
+   what the container's limit counts: set the memory limit ≥ peak observed +
+   20% headroom, remember that each data loader worker (`num_workers`) is a
+   process of its own, and use `pin_memory=True` carefully, because pinned
+   memory is host memory too. `torch.cuda.empty_cache()` is not a fix: it
+   releases cached GPU memory so that other GPU applications and `nvidia-smi`
+   see it as free, and PyTorch's docs say it does not increase the memory
+   available to PyTorch. It does not lower the host memory that the cgroup
+   limit counts, and a CUDA out-of-memory error is a different failure from
+   `OOMKilled`. Then **checkpoint every epoch to durable storage** so an OOM
+   costs you 30 min, not 6 hours. The checkpoint is the difference between
+   "incident" and "minor annoyance."
 
    </details>
 
