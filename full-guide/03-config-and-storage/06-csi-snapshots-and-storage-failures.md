@@ -3013,7 +3013,7 @@ nothing here was checked on a cluster in this chapter.
   the SELinux volume mount is GA in 1.37 ([1.37 release post][v137]).
 - **Model-weight patterns on a cluster.** An image volume, a ReadOnlyMany
   claim and a node-local cache. Image volumes are stable since 1.36
-  ([image volumes][imgvol]). Chapter 12.14 <!-- link-later: 12.14 --> owns
+  ([image volumes][imgvol]). Chapter [12.14][c12-14] owns
   the cold-start run.
 - **Volume health monitoring.** New in csi-driver-host-path v1.19.0
   ([changelog][hp-changelog], [Kubernetes page][health]). The lab did not
@@ -3181,7 +3181,7 @@ node loss.
 A node-local cache on a local PV keeps one copy of the weights on each node, on
 a static local volume. A lost node takes only its own cache, which can be
 rebuilt from the source. The cache is not shared, so each node fills its own
-copy. The cold-start numbers belong to chapter 12.14 <!-- link-later: 12.14 -->.
+copy. The cold-start numbers belong to chapter [12.14][c12-14].
 
 ### VolumeGroupSnapshot
 
@@ -3595,3 +3595,4 @@ check the names against your release.
 [pvc-src]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/controller/volume/persistentvolume/pv_controller.go
 [prov-rbac]: https://github.com/kubernetes-csi/external-provisioner/blob/v6.4.1/deploy/kubernetes/rbac.yaml
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48932167509
+[c12-14]: ../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md

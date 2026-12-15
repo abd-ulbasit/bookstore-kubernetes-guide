@@ -62,7 +62,7 @@ GitHub Actions runner, and its output is labelled as runner output. The
 chapter says which is which wherever a number could be read as a measurement.
 
 The next two chapters carry the work on from here: autoscaling on these
-signals in 12.14 <!-- link-later: 12.14 --> and routing across engines in
+signals in [12.14][c12-14] and routing across engines in
 [12.15](15-inference-routing-and-multi-host-serving.md). This chapter names
 them and does not teach them.
 
@@ -2285,7 +2285,7 @@ checks failed: 0
 
 ### The block 12.14 copies
 
-12.14 <!-- link-later: 12.14 --> takes its scaling targets from this chapter,
+[12.14][c12-14] takes its scaling targets from this chapter,
 so the values it needs are listed here once, and they stay as they are. Two
 parts of the block are shown earlier and are not repeated: the rules file
 `rules.yml`, in the metrics section, and the k6 script `load.js`, in Part 2.
@@ -2527,7 +2527,7 @@ the bounds before you trust a threshold.
 
 > **In production:** scale out by adding engines, one engine per GPU or per
 > set of GPUs, and let a router spread requests across them. Autoscaling the
-> engine count is covered in 12.14 <!-- link-later: 12.14 -->, and routing
+> engine count is covered in [12.14][c12-14], and routing
 > across engines in [12.15](15-inference-routing-and-multi-host-serving.md).
 > The picker's own `llm_d_epp_*` series are covered there, not here. > Tensor
 > parallelism splits one model across several GPUs. This chapter cites it and
@@ -2873,3 +2873,4 @@ the environment of the running container and the last lines of its log.
 [lab]: ../examples/security-lab/labs/12-13.sh
 [s6progress]: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#progress-deadline-seconds
 [s6env]: https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables
+[c12-14]: 14-inference-autoscaling-and-cold-start.md

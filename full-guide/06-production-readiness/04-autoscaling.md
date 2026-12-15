@@ -2145,7 +2145,7 @@ states it:
   [HPA page](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#tolerance)
   gives both fields.
 - KEDA's `ScaledJob` and real inference-engine metrics, such as waiting
-  requests and KV cache use. 12.14 <!-- link-later: 12.14 --> applies this
+  requests and KV cache use. [12.14][c12-14] applies this
   chapter's metric pipeline to inference. The
   [ScaledJob spec](https://keda.sh/docs/2.21/reference/scaledjob-spec/) is
   the reference.
@@ -2275,7 +2275,7 @@ states it:
 > **In production:** in-place resize avoids recreating the Pod, but it does not
 > reload what a process read at start. A memory change under
 > `RestartContainer` restarts the container, which reloads such things as
-> model weights (12.14 <!-- link-later: 12.14 -->). Plan for that restart
+> model weights ([12.14][c12-14]). Plan for that restart
 > before you set the policy ([step 8](#8-in-place-pod-resize)).
 
 ## Quick Reference
@@ -2509,3 +2509,5 @@ Checklist:
 - KEDA Prometheus scaler and ScaledObject spec (fallback, activation):
   <https://keda.sh/docs/2.21/scalers/prometheus/> and
   <https://keda.sh/docs/2.21/reference/scaledobject-spec/>
+
+[c12-14]: ../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md
