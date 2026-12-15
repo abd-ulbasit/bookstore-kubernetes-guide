@@ -24,11 +24,11 @@ tests:
             exp_annotations:
               summary: GPU 1 on gpu-a raised Xid 79.
               runbook: Cordon the node, drain it and open a ticket; Xid 79 means the GPU fell off the bus.
-  - name: Xid 13, 31 and 43 are application faults and do not page
+  - name: Xid 13, 31 and 43 are application faults and 63 is a deferred reset, so none page
     interval: 1m
     input_series:
       - series: 'DCGM_FI_DEV_XID_ERROR{gpu="0",hostname="gpu-a"}'
-        values: '0x2 13x5 31x5 43x5'
+        values: '0x2 13x5 31x5 43x5 63x5'
     alert_rule_test:
       - eval_time: 7m
         alertname: GPUXidFatal
@@ -37,6 +37,9 @@ tests:
         alertname: GPUXidFatal
         exp_alerts: []
       - eval_time: 16m
+        alertname: GPUXidFatal
+        exp_alerts: []
+      - eval_time: 21m
         alertname: GPUXidFatal
         exp_alerts: []
   - name: one double-bit ECC error fires, and resolves after the window
@@ -98,7 +101,7 @@ tests:
               node: gpu-a
             exp_annotations:
               summary: Node gpu-a advertises more GPUs than the exporter reports series for.
-              runbook: A GPU that fell off the bus disappears from the exporter; compare nvidia-smi -L with the kubelet's count.
+              runbook: A GPU that fell off the bus disappears from the exporter, and so does a node whose exporter Pod died; compare nvidia-smi -L with the kubelet's count and check the exporter Pod on the node.
   - name: no series at all on nodes that advertise GPUs is its own alert
     interval: 1m
     input_series:
@@ -116,3 +119,27 @@ tests:
             exp_annotations:
               summary: Nodes advertise GPUs and no DCGM series arrives at all.
               runbook: The exporter DaemonSet or the scrape is down; every other GPU alert is blind until it is back.
+  - name: a node whose series are all gone is reported while another node still reports
+    interval: 1m
+    input_series:
+      - series: 'kube_node_status_capacity{node="gpu-a",resource="nvidia_com_gpu",unit="integer"}'
+        values: '1x20'
+      - series: 'kube_node_status_capacity{node="gpu-b",resource="nvidia_com_gpu",unit="integer"}'
+        values: '1x20'
+      - series: 'DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="0",hostname="gpu-a"}'
+        values: '60x5 _x15'
+      - series: 'DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu="0",hostname="gpu-b"}'
+        values: '60x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GPUMissingFromExporter
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GPUMissingFromExporter
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: gpu-a
+            exp_annotations:
+              summary: Node gpu-a advertises more GPUs than the exporter reports series for.
+              runbook: A GPU that fell off the bus disappears from the exporter, and so does a node whose exporter Pod died; compare nvidia-smi -L with the kubelet's count and check the exporter Pod on the node.

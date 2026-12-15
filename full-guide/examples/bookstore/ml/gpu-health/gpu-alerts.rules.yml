@@ -7,17 +7,26 @@
 # Two things about the inputs. DCGM_FI_DEV_XID_ERROR holds the value of the LAST
 # Xid the GPU raised, so it stays set after the fault until the driver reloads
 # or another Xid replaces it; the alert says "had", and the remediation loop
-# acts once. The GPU-missing rule joins the exporter's series to
-# kube-state-metrics' count of GPUs the node advertises
-# (kube_node_status_capacity{resource="nvidia_com_gpu"}), and the exporter's
-# `hostname` label must equal the node name (the stub's does).
+# acts once. (The reset is an inference; the exporter's help text says only
+# "last XID error encountered". Check it on your driver.) The GPU-missing rule
+# joins the exporter's series to kube-state-metrics' count of GPUs the node
+# advertises (kube_node_status_capacity{resource="nvidia_com_gpu"}), and the
+# exporter's `hostname` label must equal the node name (the stub's does).
 groups:
   - name: gpu-health
     rules:
       - alert: GPUXidFatal
-        # 13 and 31 are usually an application fault and 43 leaves the GPU
-        # healthy (NVIDIA's Xid catalog), so they do not page.
-        expr: (DCGM_FI_DEV_XID_ERROR > 0) != 13 != 31 != 43
+        # An allowlist: the codes the lab treats as taking a node out of
+        # service (79 off the bus, 48 double-bit ECC, 64 row-remap failure,
+        # 95 uncontained memory error, 119 and 120 GSP errors). Any other code
+        # does not page: 13 and 31 are usually an application fault, 43 leaves
+        # the GPU healthy and 63 asks for a reset at the next opportunity
+        # (NVIDIA's Xid catalog). The same set is the NPD monitor's permanent
+        # rules in the lab.
+        expr: |
+          (DCGM_FI_DEV_XID_ERROR == 79) or (DCGM_FI_DEV_XID_ERROR == 48)
+          or (DCGM_FI_DEV_XID_ERROR == 64) or (DCGM_FI_DEV_XID_ERROR == 95)
+          or (DCGM_FI_DEV_XID_ERROR == 119) or (DCGM_FI_DEV_XID_ERROR == 120)
         for: 1m
         labels:
           severity: critical
@@ -42,16 +51,28 @@ groups:
           summary: GPU {{ $labels.gpu }} on {{ $labels.hostname }} has been above 85 C for 10 minutes.
           runbook: Check airflow and the node's fans; a throttled GPU trains slower, then faults.
       - alert: GPUMissingFromExporter
+        # Two branches. The first catches a node that reports fewer series than
+        # the GPUs it advertises. The second catches a node that reports none
+        # at all while other nodes still do, which the first cannot see (a
+        # comparison needs a series on both sides).
         expr: |
-          max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"})
-            > on (node)
-          count by (node) (label_replace(DCGM_FI_DEV_GPU_TEMP_CELSIUS, "node", "$1", "hostname", "(.*)"))
+          (
+            max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"})
+              > on (node)
+            count by (node) (label_replace(DCGM_FI_DEV_GPU_TEMP_CELSIUS, "node", "$1", "hostname", "(.*)"))
+          )
+          or
+          (
+            max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"} > 0)
+              unless on (node)
+            count by (node) (label_replace(DCGM_FI_DEV_GPU_TEMP_CELSIUS, "node", "$1", "hostname", "(.*)"))
+          )
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: Node {{ $labels.node }} advertises more GPUs than the exporter reports series for.
-          runbook: A GPU that fell off the bus disappears from the exporter; compare nvidia-smi -L with the kubelet's count.
+          runbook: A GPU that fell off the bus disappears from the exporter, and so does a node whose exporter Pod died; compare nvidia-smi -L with the kubelet's count and check the exporter Pod on the node.
       - alert: GPUExporterAbsent
         expr: count(kube_node_status_capacity{resource="nvidia_com_gpu"} > 0) > 0 and absent(DCGM_FI_DEV_GPU_TEMP_CELSIUS)
         for: 10m

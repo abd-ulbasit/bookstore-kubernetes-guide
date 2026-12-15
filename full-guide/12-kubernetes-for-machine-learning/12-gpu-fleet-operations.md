@@ -73,15 +73,21 @@ remediation care about.
 - **Xid 74.** An NVLink error. It matters on nodes where GPUs talk over NVLink.
 - **Xid 94 and 95.** A contained memory error (94) and an uncontained one
   (95). For 95 the catalog says to reset the GPU before restarting
-  applications.
+  applications. For 94 it asks for an application restart and a GPU reset
+  when convenient, so the lab's monitor records 94 as an Event and not as a
+  fatal condition.
 
 Three codes are usually not the hardware's fault. Xid 13 is a graphics engine
 exception and Xid 31 is a GPU memory page fault. Both are most often a bug in
 the job. Xid 43 says the GPU stopped processing, and the GPU itself is healthy.
 A page for any of them sends an on-call engineer to a node that needs no
-repair. The alert rules therefore leave 13, 31 and 43 out. The alert test file
-checks that: its case for those three codes expects no alert at any of the
-three evaluation times.
+repair. The alert rule is therefore an allowlist of the codes that take a node
+out of service: 79, 48, 64, 95, 119 and 120. Codes 13, 31 and 43 never page,
+and neither does 63, which the catalog handles with a reset at the next
+opportunity. The cost of an allowlist is that a code nobody listed does not
+page either, so check the list against the catalog when the driver changes.
+The alert test file checks the four codes the rule leaves out: its case
+expects no alert at any of the four evaluation times.
 
 Thermal throttling is a second kind of fault. A GPU that runs hot lowers its
 clocks, and the work on it slows. A log full of Xid lines will not show that.
@@ -91,8 +97,9 @@ The rule GPUTemperatureHigh fires when `DCGM_FI_DEV_GPU_TEMP_CELSIUS` is above
 Some faults do not show up as Xid lines at all. A GPU can drop out of the
 DCGM exporter's series. A series that disappears looks like no problem to a
 dashboard that only plots what is present. The GPUMissingFromExporter alert
-reports a GPU that vanishes from the series against its node. GPUExporterAbsent
-covers the other case, a node that advertises GPUs and has no series at all.
+reports a GPU that vanishes from the series against its node, and a node whose
+series have all vanished while other nodes still report. GPUExporterAbsent
+covers the cluster-wide case: nodes advertise GPUs and no node reports a series.
 
 The scheduler does not see any of this on its own. A GPU is an extended
 resource, and it stays advertised on the Node until something changes that. A
@@ -123,10 +130,11 @@ next one reads.
 
 1. **Signal.** The GPU raises an Xid. The driver writes it to the kernel log,
    and the DCGM exporter exposes the last Xid as the gauge
-   `DCGM_FI_DEV_XID_ERROR`. That value stays set after the fault. The rules
-   file says so in its own comment: the value holds the last Xid until the
-   driver reloads or another Xid replaces it. An alert that reads it says the
-   GPU "had" an Xid, not that it "has" one.
+   `DCGM_FI_DEV_XID_ERROR`. That value stays set after the fault: it holds
+   the last Xid, and a newer Xid replaces it. Whether it also resets when the
+   driver reloads is not in the exporter's documentation, so check that on
+   your driver. An alert that reads it says the GPU "had" an Xid, not that it
+   "has" one.
 2. **Node condition.** The node problem detector (NPD) reads the kernel log.
    A permanent problem becomes a Node Condition, and a temporary problem
    becomes an Event. NPD reports both through the Kubernetes API
@@ -144,10 +152,13 @@ next one reads.
    anyone looks at the node. The alert on the DCGM series carries the same
    runbook: cordon the node, drain it and open a ticket. How those alerts are
    routed, inhibited and tested is the subject of [Part 06 ch.08][c0608].
-5. **Repair.** A person or a job repairs the GPU, the kernel log is cleared,
-   and NPD is restarted. The condition clears only then (step 20). The point
-   of that order is that the node's condition comes from the log, not from
-   someone's note that the repair is done.
+5. **Repair.** A person or a job repairs the GPU, with a driver reload or a
+   reboot, and checks it with `nvidia-smi` or `dcgmi diag`. Only then does
+   the node return. In the lab the repair is an emptied log and a restarted
+   NPD (step 20). The condition lives in the NPD process, and a restart
+   rebuilds it from the last few minutes of the log. So clearing the
+   condition is a verification step, and it is not a side effect of
+   restarting NPD.
 
 The remediation step in the lab is a stand-in script, not a controller. One
 pass of it runs when you call it (step 18). It reads the fault, taints and
@@ -174,8 +185,8 @@ and the chapter does not repeat its fields.
 | Threat | Control | Where it goes deeper |
 |---|---|---|
 | A GPU with a fatal fault keeps taking new Pods | NPD sets a node condition from the kernel log. The remediation taints the node, cordons it and drains it | [Part 08 ch.03][p08-03], where `labs/08-03-nodes.sh` installs NPD |
-| A non-fatal app fault pages on-call for a node that needs no repair | Alert rules leave Xid 13, 31 and 43 out. The rule test fails if any of them pages | [Part 06 ch.08][c0608], for routing, inhibition and rule tests |
-| A GPU drops out of the exporter's series and nobody is told | GPUMissingFromExporter reports the gap against the node. GPUExporterAbsent covers a node with no series at all | [Part 06 ch.08][c0608] |
+| A non-fatal app fault pages on-call for a node that needs no repair | The alert rule is an allowlist that leaves Xid 13, 31, 43 and 63 out. The rule test fails if any of them pages | [Part 06 ch.08][c0608], for routing, inhibition and rule tests |
+| A GPU drops out of the exporter's series and nobody is told | GPUMissingFromExporter reports the gap against the node, including a node whose series are all gone. GPUExporterAbsent covers the case where no node reports a series | [Part 06 ch.08][c0608] |
 | NPD reads the kernel log through a hostPath, which the baseline forbids | NPD runs in its own namespace labelled `privileged`, for NPD alone. The exception is recorded in `security/namespace-exceptions.yaml` with its reason, its chapter and an expiry | [Part 05 ch.02][p05-02] for the baseline, [Part 05 ch.09][p05-09] for the registry and its expiry |
 | The Multus DaemonSet is privileged, uses hostNetwork and mounts hostPath | Multus gets its own namespace labelled `privileged`, for Multus alone. The manifest is read before it is applied (step 23) | [Part 05 ch.02][p05-02], [Part 05 ch.09][p05-09] |
 | The remediation identity can do more than taint and drain | The RBAC is least privilege. Step 17 tests what the identity is not allowed to do | [Part 05 ch.01][p05-01] |
@@ -198,6 +209,9 @@ Step 12 checks the same NPD DaemonSet against a `restricted` namespace, on
 purpose, to show why NPD cannot run there and needs a namespace of its own.
 Step 13 then runs NPD with its custom monitor in the `privileged` namespace.
 
+Every namespace in the lab starts with a default-deny ingress policy (step 6),
+and the allows come with the workloads that need them, as the baseline says.
+
 The NetworkPolicy row needs more than a line. A Kubernetes NetworkPolicy
 selects Pods and governs traffic on the Pod network, which is the interface
 called eth0. A Multus interface is a second interface on the same Pod, and the
@@ -210,11 +224,12 @@ eth0 and leaves net1 open. Step 29 shows exactly that. Any control for the
 secondary network has to be a control you add on purpose.
 
 The Multus manifest needs the same reading. The thick DaemonSet is privileged,
-uses hostNetwork, requests and limits 100m CPU and 50Mi memory, and mounts the
-host's `/` as `/hostroot`, along with `/run`, `/etc/cni/net.d`, `/opt/cni/bin`,
-`/var/lib/kubelet` and `/run/netns`. Its default namespace is kube-system,
-which the lab does not use: step 23 reads the manifest and applies it in its
-own namespace. The file is the [v4.3.2 thick manifest][multus-yml].
+uses hostNetwork, requests and limits 100m CPU and 50Mi memory in its main
+container, and mounts the host's `/` as `/hostroot`, along with `/run`,
+`/etc/cni/net.d`, `/opt/cni/bin`, `/var/lib/kubelet` and `/run/netns`. Its
+default namespace is kube-system, which the lab does not use: step 23 reads
+the manifest and applies it in its own namespace. The file is the [v4.3.2
+thick manifest][multus-yml].
 
 The stub exporter is the last control in the table. A scrape of the GPU
 metrics shows which GPUs a node has and how hot they run, so the stub accepts
@@ -235,8 +250,9 @@ The first diagram shows how a fault moves from the GPU to a ticket and back.
 The kernel log and the DCGM exporter are two signals. NPD turns the kernel log
 into a node condition. The alert turns the DCGM series into a page with a
 runbook. The stand-in remediation reads the condition, taints and drains, and
-both paths end in a ticket. The repair clears the log, and the condition clears
-with it.
+both paths end in a ticket. A verified repair comes before the node returns.
+In the lab, an emptied log and a restarted NPD stand in for it, and the
+condition clears with them.
 
 ```mermaid
 flowchart LR
@@ -246,9 +262,9 @@ flowchart LR
   C --> TD["Remediation stand-in<br/>taint, cordon, drain"]
   TD --> TK["Ticket"]
   AL --> TK
-  TK --> RP["Repair: clear the log,<br/>restart NPD"]
+  TK --> RP["Repair, then verify:<br/>driver reload or reboot, nvidia-smi"]
   RP --> K
-  RP --> C2["Condition clears<br/>only when the log is clean"]
+  RP --> C2["Condition clears when NPD<br/>re-reads a clean log"]
 ```
 
 Training traffic does not have to share the Pod network. An all-reduce moves
@@ -309,9 +325,10 @@ all-reduce over net1, with the transmit counters of rank 0 read before and
 after. The counter that moves is the evidence that the bytes used the
 secondary interface. Step 28 repeats the run with `GLOO_SOCKET_IFNAME=eth0`,
 and the traffic moves to the Pod network. Step 29 is the NetworkPolicy check:
-a default-deny policy in the namespace does not cover net1. Those three steps
-together are the test for multi-NIC traffic. Without the counter check, an
-all-reduce that quietly ran on eth0 would look like a success.
+a default-deny policy that is in force in the namespace does not cover net1.
+Those three steps together are the test for multi-NIC traffic. Without the
+counter check, an all-reduce that quietly ran on eth0 would look like a
+success.
 
 Distributed training itself, with its job shape, gang scheduling and
 checkpoints, is the subject of [Part 12 ch.04][p12-04]. The GPU device model
@@ -345,6 +362,12 @@ the old ones. These are the names the current default counters use:
   was `DCGM_FI_DEV_GPU_TEMP`.
 - `DCGM_FI_DEV_GPU_UTIL_RATIO`, utilisation as a ratio from 0 to 1. It replaced
   the percent counter `DCGM_FI_DEV_GPU_UTIL`.
+- `DCGM_FI_DEV_FB_USED_BYTES` and `DCGM_FI_DEV_BOARD_POWER_WATTS`. They
+  replaced `DCGM_FI_DEV_FB_USED` (MiB) and `DCGM_FI_DEV_POWER_USAGE`.
+
+[12.02][p12-02] and [13.10][c1310] use the same current names. An older
+write-up or dashboard that still says `DCGM_FI_DEV_GPU_UTIL` was written for an
+exporter before 4.9.0.
 
 The ECC counters are opt-in. `DCGM_FI_DEV_ECC_DBE_VOL_TOTAL` is commented out
 in the shipped default counters file, in 4.8.4 and in 4.10.0. A real exporter
@@ -376,17 +399,26 @@ the file's own.
 # Two things about the inputs. DCGM_FI_DEV_XID_ERROR holds the value of the LAST
 # Xid the GPU raised, so it stays set after the fault until the driver reloads
 # or another Xid replaces it; the alert says "had", and the remediation loop
-# acts once. The GPU-missing rule joins the exporter's series to
-# kube-state-metrics' count of GPUs the node advertises
-# (kube_node_status_capacity{resource="nvidia_com_gpu"}), and the exporter's
-# `hostname` label must equal the node name (the stub's does).
+# acts once. (The reset is an inference; the exporter's help text says only
+# "last XID error encountered". Check it on your driver.) The GPU-missing rule
+# joins the exporter's series to kube-state-metrics' count of GPUs the node
+# advertises (kube_node_status_capacity{resource="nvidia_com_gpu"}), and the
+# exporter's `hostname` label must equal the node name (the stub's does).
 groups:
   - name: gpu-health
     rules:
       - alert: GPUXidFatal
-        # 13 and 31 are usually an application fault and 43 leaves the GPU
-        # healthy (NVIDIA's Xid catalog), so they do not page.
-        expr: (DCGM_FI_DEV_XID_ERROR > 0) != 13 != 31 != 43
+        # An allowlist: the codes the lab treats as taking a node out of
+        # service (79 off the bus, 48 double-bit ECC, 64 row-remap failure,
+        # 95 uncontained memory error, 119 and 120 GSP errors). Any other code
+        # does not page: 13 and 31 are usually an application fault, 43 leaves
+        # the GPU healthy and 63 asks for a reset at the next opportunity
+        # (NVIDIA's Xid catalog). The same set is the NPD monitor's permanent
+        # rules in the lab.
+        expr: |
+          (DCGM_FI_DEV_XID_ERROR == 79) or (DCGM_FI_DEV_XID_ERROR == 48)
+          or (DCGM_FI_DEV_XID_ERROR == 64) or (DCGM_FI_DEV_XID_ERROR == 95)
+          or (DCGM_FI_DEV_XID_ERROR == 119) or (DCGM_FI_DEV_XID_ERROR == 120)
         for: 1m
         labels:
           severity: critical
@@ -411,16 +443,28 @@ groups:
           summary: GPU {{ $labels.gpu }} on {{ $labels.hostname }} has been above 85 C for 10 minutes.
           runbook: Check airflow and the node's fans; a throttled GPU trains slower, then faults.
       - alert: GPUMissingFromExporter
+        # Two branches. The first catches a node that reports fewer series than
+        # the GPUs it advertises. The second catches a node that reports none
+        # at all while other nodes still do, which the first cannot see (a
+        # comparison needs a series on both sides).
         expr: |
-          max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"})
-            > on (node)
-          count by (node) (label_replace(DCGM_FI_DEV_GPU_TEMP_CELSIUS, "node", "$1", "hostname", "(.*)"))
+          (
+            max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"})
+              > on (node)
+            count by (node) (label_replace(DCGM_FI_DEV_GPU_TEMP_CELSIUS, "node", "$1", "hostname", "(.*)"))
+          )
+          or
+          (
+            max by (node) (kube_node_status_capacity{resource="nvidia_com_gpu"} > 0)
+              unless on (node)
+            count by (node) (label_replace(DCGM_FI_DEV_GPU_TEMP_CELSIUS, "node", "$1", "hostname", "(.*)"))
+          )
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: Node {{ $labels.node }} advertises more GPUs than the exporter reports series for.
-          runbook: A GPU that fell off the bus disappears from the exporter; compare nvidia-smi -L with the kubelet's count.
+          runbook: A GPU that fell off the bus disappears from the exporter, and so does a node whose exporter Pod died; compare nvidia-smi -L with the kubelet's count and check the exporter Pod on the node.
       - alert: GPUExporterAbsent
         expr: count(kube_node_status_capacity{resource="nvidia_com_gpu"} > 0) > 0 and absent(DCGM_FI_DEV_GPU_TEMP_CELSIUS)
         for: 10m
@@ -433,17 +477,24 @@ groups:
 
 Here is what each alert does:
 
-- `GPUXidFatal` keeps a series whose last Xid is above zero. The two `!=`
-  comparisons drop the series whose value is 13, 31 or 43. The alert fires
-  once the series has held for one minute.
+- `GPUXidFatal` keeps a series whose last Xid is 79, 48, 64, 95, 119 or 120,
+  the codes the NPD monitor in Part 3 treats as fatal. It is an allowlist, so
+  Xid 13, 31, 43 and 63 do not page, and neither does a code nobody listed,
+  such as 74 (an NVLink error, which the triage table handles by hand). The
+  alert fires once the series has held for one minute.
 - `GPUDoubleBitECC` fires when the counter rises in a 15 minute window. It has
   no `for:`, so it fires on the first increase.
 - `GPUTemperatureHigh` fires after ten minutes above 85 C. The comment in the
   file says the real threshold is the GPU's own slowdown temperature.
 - `GPUMissingFromExporter` compares the GPUs a node advertises with the series
   the exporter reports for that node. It fires after five minutes of mismatch.
-- `GPUExporterAbsent` fires when a node advertises GPUs and no temperature
-  series exists at all, and it has held for ten minutes.
+  The expression has two branches. The first compares the counts. The second
+  catches a node with no series at all while other nodes still report, which
+  the first cannot see, because a comparison needs a series on both sides.
+  The test file has a case for each.
+- `GPUExporterAbsent` fires when nodes advertise GPUs and no node reports a
+  temperature series, and it has held for ten minutes. It is cluster-wide.
+  One node's silent exporter is the job of `GPUMissingFromExporter`.
 
 Routing, inhibition and the promtool workflow for alerts like these are in
 [06.08][c0608]. This chapter does not repeat them.
@@ -452,7 +503,9 @@ Routing, inhibition and the promtool workflow for alerts like these are in
 
 Use the table when a signal fires. Each row names the signal and the action to
 take first. The Xid rows follow the [NVIDIA Xid catalog][xid]. The rows are a
-first look, not a full runbook. The fault the lab walks through is the Xid 79
+first look, not a full runbook. The alert rule pages only on 79, 48, 64, 95,
+119 and 120, so the other Xid rows are for the engineer who finds the line
+in the log or in an NPD Event. The fault the lab walks through is the Xid 79
 row, and its path is steps 16 to 20 of the hands-on.
 
 | Signal | What it usually means | Action |
@@ -467,7 +520,7 @@ row, and its path is steps 16 to 20 of the hands-on.
 | Xid 95 (uncontained memory error) | A memory error the GPU could not contain | Reset the GPU before restarting applications |
 | Temperature alert (`DCGM_FI_DEV_GPU_TEMP_CELSIUS` over your threshold) | Cooling is not keeping up, or the GPU is throttling | Check the node's cooling, and the DCGM thermal watch (`t`) |
 | GPU missing from the series (other GPUs on the node still report) | The exporter, the driver or PCIe, for that one GPU | Check the exporter's view of that GPU, `nvidia-smi` on the node, and the PCIe watch (`p`) |
-| No series from a GPU node | The exporter is down or not scraped | Check the dcgm-exporter Pod on that node, then `curl --fail http://localhost:9400/metrics` through a port-forward |
+| No series from a GPU node | The exporter is down or not scraped | Check the dcgm-exporter Pod on that node, then `curl --fail http://localhost:9400/metrics` through a port-forward. `GPUMissingFromExporter` fires when other nodes still report, and `GPUExporterAbsent` when none does |
 
 The DCGM health flags (`n`, `t`, `p`) are the watches from DCGM's health
 module, documented in the [DCGM health monitoring guide][dcgm-watch].
@@ -475,7 +528,7 @@ The temperature series name is the one dcgm-exporter 4.9.0 and later emit.
 
 ## Hands-on: a GPU fleet on a laptop
 
-The lab has five parts. Part 1 checks the alert rules with promtool and six
+The lab has five parts. Part 1 checks the alert rules with promtool and seven
 unit tests, and needs no cluster. Part 2 builds a kind cluster with one
 control-plane node and one worker. The worker claims two GPUs it does not
 have, and a stub exporter reports on them. Part 3 turns a fake Xid line into
@@ -500,13 +553,13 @@ their published SHA-256 files:
 - node-problem-detector v1.37.0, and Python 3.12 with torch 2.15.0 (CPU)
 
 **Recorded on:** the lab host, which has 4 vCPU, about 7 GiB of memory and
-Docker 29.8.2. The recording is a local harness run, `run-12-12-20261212232735`,
+Docker 29.8.2. The recording is a local harness run, `run-12-12-20261215231126`,
 not a GitHub Actions runner. Its transcript is [`evidence/12-12.txt`][evid],
 the script is [`labs/12-12.sh`][labs], and you run the script from the
 repository root.
 
 **Footprint:** at step 30, with everything running, the control-plane node
-used 683.8 MiB and the worker used 531.7 MiB (step 30 shows the full reading).
+used 741.6 MiB and the worker used 387.4 MiB (step 30 shows the full reading).
 
 **Cleanup:** the script deletes the cluster `p12-12-gpu`, removes the image
 `p12-12/gloo:dev` and deletes its temporary work directory.
@@ -537,7 +590,7 @@ appear. The script holds the manifests that are long and the same in every
 run, and the chapter says so at the start of each part. The ones that teach
 something are shown in full.
 
-**What did not work the first time.** The script went through seven runs.
+**What did not work the first time.** The script went through nine runs.
 
 - Run 3: `kind create` failed on the lab host and the script's `grep` hid the
   error. Run 4 showed a kubeadm init failure. Run 5 created the cluster
@@ -547,23 +600,29 @@ something are shown in full.
   the host, because of a slow image pull. It had passed on a GitHub Actions
   runner in run 2. The script now waits 420 s and prints Pod diagnostics if
   the DaemonSet is still not ready.
-- Run 6, the recording kept here: the Multus rollout printed `error: timed out
-  waiting for the condition` at its 240 s limit. The Pods came up afterwards
-  and every later step passed. The error is in the transcript, and step 23
-  shows it.
-- Run 7, the last allowed: the Multus wait was raised to 480 s. The `rank0` and
-  `rank1` Pods were still Pending at 240 s on a loaded host, so steps 26 to 29
-  failed (three checks). The 480 s change was reverted, so the shipped script
-  is the one run 6 recorded, and run 6 is the evidence.
+- Run 6: the Multus rollout printed `error: timed out waiting for the
+  condition` at its 240 s limit. The Pods came up afterwards and every later
+  step passed.
+- Run 7: the Multus wait was raised to 480 s. The `rank0` and `rank1` Pods
+  were still Pending at 240 s on a loaded host, so steps 26 to 29 failed
+  (three checks). The 480 s change was reverted.
+- Run 8: after the alert rules, the default-deny policies and the ticket text
+  were changed, step 5 failed on the lab host while another lab was running:
+  `kubeadm init` stopped with `unable to create ClusterRoleBinding: client
+  rate limiter Wait returned an error`, the same family of failure as runs 3
+  and 4. The script exited at its context check.
+- Run 9, the recording kept here: both waits (the Multus rollout and the rank
+  Pods) are 480 s, and all eight checks pass. The rollout did not time out.
 
-That leaves a known flake. On a loaded host the Multus rollout (step 23) and
-the rank Pods (step 26) can take longer than their 240 s waits. A reader on a
-small machine may need to rerun, or to raise those two waits. When a run
+That leaves a known flake. On a loaded host the cluster can fail to come up
+(step 5), and the Multus rollout (step 23) and the rank Pods (step 26) can
+take longer than their waits, which are 480 s in the shipped script. A reader
+on a small machine may need to rerun, or to raise those waits. When a run
 fails on a wait and not on an assertion, look at host load first.
 
 ### Part 1: the alert rules, proven without a GPU or a cluster
 
-Part 1 runs promtool on the rules file and on a test file with six unit
+Part 1 runs promtool on the rules file and on a test file with seven unit
 tests. Each test feeds recorded series into the rules and checks which alerts
 fire, and when.
 
@@ -610,7 +669,7 @@ Checking gpu-alerts.rules.yml
 
 ```
 
-#### Step 3: the six unit tests
+#### Step 3: the seven unit tests
 
 The first command lists the test names, and the second runs the tests. The
 test file is [`gpu-alerts.test.yaml`][tests].
@@ -623,25 +682,27 @@ promtool test rules gpu-alerts.test.yaml
 <!-- gate: output -->
 ```text
   - name: a fatal Xid on one GPU fires once it has held for a minute
-  - name: Xid 13, 31 and 43 are application faults and do not page
+  - name: Xid 13, 31 and 43 are application faults and 63 is a deferred reset, so none page
   - name: one double-bit ECC error fires, and resolves after the window
   - name: a GPU above 85 C fires only after ten minutes
   - name: a GPU that drops out of the exporter's series is reported against the node
   - name: no series at all on nodes that advertise GPUs is its own alert
+  - name: a node whose series are all gone is reported while another node still reports
 Processing test file: gpu-alerts.test.yaml
   SUCCESS
 
 
-check: the six unit tests pass: ok
+check: the seven unit tests pass: ok
 ```
 
 Each test pins one behaviour of the rules. The first one checks that
 `GPUXidFatal` waits its minute. The second checks that the application
-faults 13, 31 and 43 never reach the pager. The third checks that one
-double-bit ECC error fires, then resolves once the 15 minute window passes.
-The fourth checks the ten-minute hold on heat. The last two check the two
-alerts for a GPU that goes missing, one against the node and one for a node
-with no series at all.
+faults 13, 31 and 43 and the deferred reset 63 never reach the pager. The
+third checks that one double-bit ECC error fires, then resolves once the 15
+minute window passes. The fourth checks the ten-minute hold on heat. The last
+three check the alerts for a GPU that goes missing: one GPU on a node, a whole
+node with no series while another node still reports, and no series from any
+node.
 
 #### Step 4: deliberate: a test that expects Xid 31 to page
 
@@ -690,13 +751,10 @@ exit=1
 Part 2 builds the cluster and runs the stub. The cluster has one control-plane
 node and one worker. The stub runs unchanged in a restricted namespace.
 
-Script-only in this part: the kind cluster config (`kind.yaml`) and the two
-throwaway Pods `scraper` and `stranger`, which `labs/12-12.sh` writes. The two
-Pods are the trainer's shape in step 11 (the baseline in full, a busybox
-container that sleeps), and they differ in one label: the scraper carries
-`app.kubernetes.io/component: metrics-scraper` and the stranger carries
-`other`. The privileged Namespaces (step 6) and the GPU workload (step 11) are
-shown in full. The stub is a file in the repository,
+The script writes four manifests in this part, and each is shown where it is
+used: the kind config in step 5, the Namespaces and their default-deny
+policy in step 6, the throwaway `scraper` Pod in step 9, and the GPU
+workload in step 11. The stub is a file in the repository,
 [`dcgm-exporter-stub.yaml`][stub], and step 8 applies it as it is.
 
 #### Step 5: kind create, with etcd's fsync off
@@ -704,8 +762,50 @@ shown in full. The stub is a file in the repository,
 The script creates the cluster `p12-12-gpu` from `kind.yaml`. The cluster
 uses the guide's Pod Security admission configuration, which makes `restricted`
 the default for every namespace, and sets etcd's `unsafe-no-fsync` flag. The
-command prints the error lines when the cluster does not report success, so a
-failure does not stay hidden.
+file is below. `WORKDIR` stands for the script's temporary work directory,
+where it copied the admission configuration. The control-plane node mounts
+that file and points the API server at it. Both nodes use the node image
+pinned by digest.
+
+```yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: p12-12-gpu
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: WORKDIR/policies/pod-security-admission.yaml
+        containerPath: /etc/kubernetes/policies/pod-security-admission.yaml
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        etcd:
+          local:
+            extraArgs:
+              - name: unsafe-no-fsync
+                value: "true"
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: admission-control-config-file
+              value: /etc/kubernetes/policies/pod-security-admission.yaml
+          extraVolumes:
+            - name: pod-security-config
+              hostPath: /etc/kubernetes/policies
+              mountPath: /etc/kubernetes/policies
+              readOnly: true
+              pathType: DirectoryOrCreate
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+```
+
+The create command prints the error lines when the cluster does not report
+success, so a failure does not stay hidden.
 
 ```bash
 kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 180s > kind-create.log 2>&1; grep -E 'Creating cluster|Set kubectl context' kind-create.log; grep -q 'Set kubectl context' kind-create.log || grep -iE '✗|error|fail|timed out|unhealthy' kind-create.log | cut -c1-240 | head -n 12
@@ -724,11 +824,11 @@ kubectl get nodes
 <!-- gate: output -->
 ```text
 NAME                       STATUS   ROLES           AGE   VERSION
-p12-12-gpu-control-plane   Ready    control-plane   36s   v1.37.0
-p12-12-gpu-worker          Ready    <none>          25s   v1.37.0
+p12-12-gpu-control-plane   Ready    control-plane   76s   v1.37.0
+p12-12-gpu-worker          Ready    <none>          64s   v1.37.0
 ```
 
-#### Step 6: four namespaces
+#### Step 6: four namespaces, each with a default-deny policy
 
 Two stay restricted, and two are privileged for one component each. Each
 privileged namespace holds one component that the restricted level does not
@@ -743,11 +843,26 @@ Baseline level, and `restricted` keeps that rule.
 - `p12-12-multus` is privileged for Multus. Its DaemonSet is privileged, uses
   `hostNetwork` and mounts host paths.
 
-The script writes all four from one template. These are the two privileged
-ones. Only `enforce` is relaxed. `audit` and `warn` stay at `restricted`, so
-every apply into them still prints what the restricted level would have said.
-The two restricted namespaces carry the same labels with `enforce` set to
-`restricted`. Both privileged levels are recorded in
+The script writes all four from one template. A restricted one is
+`p12-12-gpu`, and `p12-12-net` is the same with its own name:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p12-12-gpu
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+```
+
+These are the two privileged ones. Only `enforce` is relaxed. `audit` and
+`warn` stay at `restricted`, so every apply into them still prints what the
+restricted level would have said. Both privileged levels are recorded in
 `security/namespace-exceptions.yaml`, with a reason and an expiry.
 
 ```yaml
@@ -798,6 +913,38 @@ p12-12-npd      Active   0s    privileged
 p12-12-multus   Active   0s    privileged
 ```
 
+Each namespace also gets a default-deny ingress policy, so no Pod accepts
+traffic that a later policy has not allowed. The script writes the same policy
+into all four namespaces. This is the one for `p12-12-gpu`:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p12-12-gpu}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+```
+
+```bash
+kubectl apply -f default-deny.yaml
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+```
+
+One line per namespace, four in all.
+
+The allows come with the workloads that need them: the stub's own policy in
+step 8, and a policy for the two ranks in step 26. The privileged namespaces
+have no ingress to allow, because NPD serves nothing and the Multus DaemonSet
+uses the host network, which a NetworkPolicy does not select.
+
 #### Step 7: the worker advertises two GPUs it does not have
 
 Kubernetes treats a GPU as an extended resource. A node advertises one by a
@@ -834,7 +981,8 @@ hand, because the cluster has no GPU Operator.
 The stub is the file linked above, and the step applies it as written. It has
 its own ServiceAccount with no token mounted, a ConfigMap of metrics, a
 DaemonSet that selects nodes labelled `nvidia.com/gpu.present`, a Service and
-a NetworkPolicy. Its image is pinned by digest and it carries the baseline, so
+a NetworkPolicy that adds the one allow the default-deny policy of step 6
+leaves out. Its image is pinned by digest and it carries the baseline, so
 it runs in a `restricted` namespace without a warning. The NetworkPolicy lets
 only Pods labelled `app.kubernetes.io/component: metrics-scraper` reach port
 9400, which step 10 tests.
@@ -863,7 +1011,7 @@ daemon set "dcgm-exporter-stub" successfully rolled out
 <!-- gate: output -->
 ```text
 NAME                       STATUS    NODE
-dcgm-exporter-stub-dckz2   Running   p12-12-gpu-worker
+dcgm-exporter-stub-dvhdd   Running   p12-12-gpu-worker
 ```
 
 The rollout waits up to 240 s. On a loaded host that wait can time out, and
@@ -873,8 +1021,45 @@ the manifest.
 
 #### Step 9: scrape the stub, lint the exposition, check the rule names
 
-The script creates a Pod named `scraper` with the scraper label. The first
-command scrapes the stub from that Pod and counts the DCGM series.
+The script creates a Pod named `scraper` with the scraper label. It is the
+trainer's shape from step 11, a busybox container that sleeps, with the
+baseline in full:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: scraper
+  namespace: p12-12-gpu
+  labels:
+    app.kubernetes.io/component: metrics-scraper
+spec:
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 2
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: app
+      # busybox 1.36, pinned by digest
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+```
+
+The first command scrapes the stub from that Pod and counts the DCGM series.
 
 ```bash
 kubectl -n "$GPU" exec scraper -- wget -qO- -T 5 http://dcgm-exporter:9400/metrics > scrape.txt; grep -c '^DCGM_' scrape.txt
@@ -937,8 +1122,10 @@ something to match. A real exporter needs that counter enabled first.
 
 #### Step 10: deliberate: the same scrape from a Pod without the scraper label
 
-The script creates a Pod named `stranger` with no scraper label. Its request
-to the stub times out under the NetworkPolicy that step 8 applies.
+The script creates a Pod named `stranger`. It is the `scraper` above with
+the name `stranger` and the label value `other` in place of `metrics-scraper`,
+so it has no scraper label. Its request to the stub times out under the
+NetworkPolicy that step 8 applies.
 
 ```bash
 kubectl -n "$GPU" exec stranger -- wget -qO- -T 5 http://dcgm-exporter:9400/metrics 2>&1 | head -n 2; echo "exit=${PIPESTATUS[0]}"
@@ -966,13 +1153,13 @@ kubectl -n "$GPU" get configmap dcgm-exporter-stub -o json | python3 -c 'import 
 ```text
 configmap/dcgm-exporter-stub replaced
 
-the scrape carried Xid 79 after about 50 seconds (the kubelet refreshes mounted ConfigMaps on its sync period)
+the scrape carried Xid 79 after about 40 seconds (the kubelet refreshes mounted ConfigMaps on its sync period)
 
 check: the stub served the fault: ok
 ```
 
 The kubelet refreshes a mounted ConfigMap on its sync period, so the new
-value reaches the stub's files after a delay. The lab measured about 50
+value reaches the stub's files after a delay. The lab measured about 40
 seconds.
 
 #### Step 11: the GPU workload
@@ -1040,8 +1227,8 @@ deployment "trainer" successfully rolled out
 <!-- gate: output -->
 ```text
 NAME                       STATUS    NODE
-trainer-74588df65b-4jfw9   Running   p12-12-gpu-worker
-trainer-74588df65b-jghkl   Running   p12-12-gpu-worker
+trainer-74588df65b-78jsk   Running   p12-12-gpu-worker
+trainer-74588df65b-rq9cq   Running   p12-12-gpu-worker
 ```
 
 <!-- gate: output -->
@@ -1081,15 +1268,19 @@ the state it starts in.
 
 The lab's monitor reads a file on the worker, `/var/log/gpu-fake/kern.log`,
 not the kernel log itself, and the lines have the same shape as kernel Xid
-lines. Its rules treat Xid 13, 31 and 43 as temporary, which makes an Event.
-They treat 79, 48, 94, 95, 64, 119 and 120 as permanent, which sets the
-`GPUFatalXid` condition, with a reason for each group (`XidGPUOffBus`,
-`XidMemoryError`, `XidRowRemapFailure` and `XidGSPError`). The lab tests
-79 and 31. It does not write the others.
+lines. Its rules treat Xid 13, 31 and 43 as temporary, which makes an Event, and
+94 as a temporary rule of its own (`GPUContainedMemoryXid`), because the
+catalog asks for an application restart and a GPU reset when convenient. They
+treat 79, 48, 95, 64, 119 and 120 as permanent, which sets the `GPUFatalXid`
+condition, with a reason for each group (`XidGPUOffBus`, `XidMemoryError`,
+`XidRowRemapFailure` and `XidGSPError`). These are the same six codes the
+`GPUXidFatal` alert pages on. The lab tests 79 and 31. It does not write the
+others.
 
-Script-only manifests in this part: the remediation RBAC (step 17) is shown
-there, the ticket is a ConfigMap the script creates, and the two Pods of
-Part 4 are shown in step 21. The NPD manifest is shown here in full.
+The manifests of this part are shown where they are used: the NPD manifest
+here in full, the remediation RBAC in step 17, the ticket (a ConfigMap that
+the script's last command creates) in step 18, and the Pods of Part 4 in
+step 21.
 
 #### Step 12 (deliberate): the DaemonSet against a restricted namespace
 
@@ -1146,8 +1337,9 @@ data:
       ],
       "rules": [
         {"type": "temporary", "reason": "GPUApplicationXid", "pattern": "NVRM: Xid \\((PCI:)?[0-9a-fA-F:.]+\\): (13|31|43),.*"},
+        {"type": "temporary", "reason": "GPUContainedMemoryXid", "pattern": "NVRM: Xid \\((PCI:)?[0-9a-fA-F:.]+\\): 94,.*"},
         {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidGPUOffBus", "pattern": "NVRM: Xid \\((PCI:)?[0-9a-fA-F:.]+\\): 79,.*"},
-        {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidMemoryError", "pattern": "NVRM: Xid \\((PCI:)?[0-9a-fA-F:.]+\\): (48|94|95),.*"},
+        {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidMemoryError", "pattern": "NVRM: Xid \\((PCI:)?[0-9a-fA-F:.]+\\): (48|95),.*"},
         {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidRowRemapFailure", "pattern": "NVRM: Xid \\((PCI:)?[0-9a-fA-F:.]+\\): 64,.*"},
         {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidGSPError", "pattern": "NVRM: Xid \\((PCI:)?[0-9a-fA-F:.]+\\): (119|120),.*"}
       ]
@@ -1342,8 +1534,8 @@ kubectl get nodes
 
 <!-- gate: output -->
 ```text
-Dec 12 18:42:57 gpu-worker kernel: [ 4242.123456] NVRM: Xid (PCI:0000:86:00): 31, pid=4242, name=python, Ch 00000008, MMU Fault
-Dec 12 18:43:01 gpu-worker kernel: [ 4242.123456] NVRM: Xid (PCI:0000:86:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+Dec 15 18:22:49 gpu-worker kernel: [ 4242.123456] NVRM: Xid (PCI:0000:86:00): 31, pid=4242, name=python, Ch 00000008, MMU Fault
+Dec 15 18:22:52 gpu-worker kernel: [ 4242.123456] NVRM: Xid (PCI:0000:86:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
 ```
 
 <!-- gate: output -->
@@ -1355,8 +1547,8 @@ GPUFatalXid=True reason=XidGPUOffBus
 <!-- gate: output -->
 ```text
 NAME                       STATUS   ROLES           AGE     VERSION
-p12-12-gpu-control-plane   Ready    control-plane   4m49s   v1.37.0
-p12-12-gpu-worker          Ready    <none>          4m38s   v1.37.0
+p12-12-gpu-control-plane   Ready    control-plane   5m34s   v1.37.0
+p12-12-gpu-worker          Ready    <none>          5m22s   v1.37.0
 ```
 
 The last output is the lesson of this step. The condition says the GPU is
@@ -1484,8 +1676,19 @@ reason=$($K get node "$NODE" -o jsonpath='{.status.conditions[?(@.type=="GPUFata
 echo "$NODE: GPUFatalXid is True ($reason)"
 $K taint node "$NODE" "gpu.example.com/unhealthy=$reason:NoSchedule" --overwrite
 $K drain "$NODE" --ignore-daemonsets --delete-emptydir-data --timeout=120s
-$K -n "$GPU" create configmap "ticket-$NODE" --from-literal=node="$NODE" --from-literal=reason="$reason" --from-literal=action="GPU fell off the bus: replace or reset, then uncordon"
+case "$reason" in
+  XidGPUOffBus)       action="GPU fell off the bus: replace or reset, then uncordon" ;;
+  XidMemoryError)     action="GPU memory error: follow the Xid catalog (usually a GPU reset), then uncordon" ;;
+  XidRowRemapFailure) action="row remap failed: reset the GPU and contact support, then uncordon" ;;
+  XidGSPError)        action="GSP error: reset the GPU as the Xid catalog says, then uncordon" ;;
+  *)                  action="read the Xid catalog entry for this reason, repair or reset, then uncordon" ;;
+esac
+$K -n "$GPU" create configmap "ticket-$NODE" --from-literal=node="$NODE" --from-literal=reason="$reason" --from-literal=action="$action"
 ```
+
+The ticket's action follows the reason, because each group of codes has a
+different repair in the catalog. The lab only exercises the first branch, for
+Xid 79.
 
 The lab runs it once:
 
@@ -1498,11 +1701,11 @@ AS=$AS GPU=$GPU bash remediate.sh "$W"
 p12-12-gpu-worker: GPUFatalXid is True (XidGPUOffBus)
 node/p12-12-gpu-worker modified
 node/p12-12-gpu-worker cordoned
-Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-kmjcp, kube-system/kube-proxy-f9smd, p12-12-gpu/dcgm-exporter-stub-dckz2, p12-12-npd/node-problem-detector-b2qn6
-evicting pod p12-12-gpu/trainer-74588df65b-4jfw9
-evicting pod p12-12-gpu/trainer-74588df65b-jghkl
-pod/trainer-74588df65b-4jfw9 evicted
-pod/trainer-74588df65b-jghkl evicted
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-7vl66, kube-system/kube-proxy-55zlz, p12-12-gpu/dcgm-exporter-stub-dvhdd, p12-12-npd/node-problem-detector-qwl9p
+evicting pod p12-12-gpu/trainer-74588df65b-rq9cq
+evicting pod p12-12-gpu/trainer-74588df65b-78jsk
+pod/trainer-74588df65b-78jsk evicted
+pod/trainer-74588df65b-rq9cq evicted
 node/p12-12-gpu-worker drained
 configmap/ticket-p12-12-gpu-worker created
 ```
@@ -1523,7 +1726,7 @@ kubectl -n "$GPU" get configmap "ticket-$W" -o jsonpath='{.data}{"\n"}'
 
 <!-- gate: output -->
 ```text
-[{"effect":"NoSchedule","key":"gpu.example.com/unhealthy","value":"XidGPUOffBus"},{"effect":"NoSchedule","key":"node.kubernetes.io/unschedulable","timeAdded":"2026-12-12T18:43:05Z"}]
+[{"effect":"NoSchedule","key":"gpu.example.com/unhealthy","value":"XidGPUOffBus"},{"effect":"NoSchedule","key":"node.kubernetes.io/unschedulable","timeAdded":"2026-12-15T18:22:57Z"}]
 {"action":"GPU fell off the bus: replace or reset, then uncordon","node":"p12-12-gpu-worker","reason":"XidGPUOffBus"}
 ```
 
@@ -1537,8 +1740,8 @@ not remove Pods that are already running. The drain did that job. A
 `kubectl uncordon`: the node stays closed to GPU Pods until someone removes the
 taint on purpose, and step 20 does.
 
-The ticket names the action a person must take: replace or reset the GPU,
-then uncordon. The script does not do that work. It only records it.
+The ticket names the action a person must take: for Xid 79, replace or reset
+the GPU, then uncordon. The script does not do that work. It only records it.
 
 #### Step 19: the drained GPU Pods go Pending: the capacity lesson
 
@@ -1554,8 +1757,8 @@ kubectl -n "$GPU" get pods -o custom-columns=NAME:.metadata.name,STATUS:.status.
 <!-- gate: output -->
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-trainer-74588df65b-ks96t   0/1     Pending   0          11s
-trainer-74588df65b-wztzw   0/1     Pending   0          11s
+trainer-74588df65b-jwks2   0/1     Pending   0          10s
+trainer-74588df65b-qh9zg   0/1     Pending   0          10s
 ```
 
 <!-- gate: output -->
@@ -1566,9 +1769,9 @@ trainer-74588df65b-wztzw   0/1     Pending   0          11s
 <!-- gate: output -->
 ```text
 NAME                       STATUS    NODE
-dcgm-exporter-stub-dckz2   Running   p12-12-gpu-worker
-trainer-74588df65b-ks96t   Pending   <none>
-trainer-74588df65b-wztzw   Pending   <none>
+dcgm-exporter-stub-dvhdd   Running   p12-12-gpu-worker
+trainer-74588df65b-jwks2   Pending   <none>
+trainer-74588df65b-qh9zg   Pending   <none>
 ```
 
 The scheduler says `0/2 nodes are available: 1 node(s) had untolerated
@@ -1584,10 +1787,15 @@ ignores DaemonSet Pods.
 
 #### Step 20: the repair is a stand-in too
 
-The repair is also a stand-in. The lab clears the fake log, restarts NPD,
-then removes the taint and uncordons the node. Clearing the log does not
-repair a GPU. The point is the order: the condition clears only after NPD
-restarts. First the log is emptied:
+The repair is also a stand-in. The lab empties the fake log, restarts NPD,
+then removes the taint and uncordons the node. Emptying a file does not repair
+a GPU, and a restart does not either. What the step shows is where the
+condition lives. NPD holds it in its own process, not on the Node. When the
+process starts, it sets every condition it declares to `False`, then rebuilds
+the state from the part of the log inside the monitor's `lookback`, which is
+five minutes here ([NPD v1.37.0 source][npd-logmon]). So the condition reads
+`True` right after the log is emptied, because the running process has not
+looked again, and reads `False` after the restart. First the log is emptied:
 
 ```bash
 docker exec "$W" sh -c ': > /var/log/gpu-fake/kern.log'
@@ -1611,7 +1819,7 @@ GPUFatalXid=True reason=XidGPUOffBus
 
 <!-- gate: output -->
 ```text
-pod "node-problem-detector-b2qn6" deleted from p12-12-npd namespace
+pod "node-problem-detector-qwl9p" deleted from p12-12-npd namespace
 ```
 
 <!-- gate: output -->
@@ -1628,8 +1836,8 @@ node/p12-12-gpu-worker uncordoned
 <!-- gate: output -->
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-trainer-74588df65b-ks96t   1/1     Running   0          49s
-trainer-74588df65b-wztzw   1/1     Running   0          49s
+trainer-74588df65b-jwks2   1/1     Running   0          49s
+trainer-74588df65b-qh9zg   1/1     Running   0          49s
 ```
 
 <!-- gate: output -->
@@ -1638,9 +1846,17 @@ check: both GPU Pods are Running again: ok
 ```
 
 The first check reads True, and the check after the NPD restart reads False.
-The trailing `-` on the taint key removes it. The uncordon comes after, so
-the node takes Pods again only once its condition is clear. The DaemonSet
-recreates the NPD Pod, and the two trainer Pods are Running again.
+The trailing `-` on the taint key removes it. The DaemonSet recreates the NPD
+Pod, and the two trainer Pods are Running again.
+
+Do not copy the order of this step to a real node. A restart of NPD more than
+five minutes after a fatal Xid also reads `False`, whatever state the GPU is
+in: an out-of-memory kill at the 96Mi limit, a rolling upgrade or a reboot of
+the node does the same. The lab does not run that case, and the source above
+is the reason to expect it. For a permanent fault, either set a `lookback`
+long enough to cover the repair window, or treat the taint and the ticket as
+the record, and remove the taint only after the repair is verified with a
+driver reload or a reboot and a check with `nvidia-smi` or `dcgmi diag`.
 
 The feature gate NodeLifecycleConditions is Alpha in v1.37 and off by
 default. This lab does not use it. See the
@@ -1669,8 +1885,8 @@ on `ContainerRestartRules` and `NodeDeclaredFeatures`. This part uses only
 The shape is the container-level fields below. The script writes two Pods
 from one template that differ only in the command, and the first is shown in
 full. `rr-retriable` touches a marker file on its first run and exits 42, and
-on the rerun it finds the marker and exits 0. `rr-fatal` prints `fatal` and
-exits 1.
+on the rerun it finds the marker and exits 0. `rr-fatal` is the same Pod with
+the name `rr-fatal` and the command `["sh", "-c", "echo fatal; exit 1"]`.
 
 ```yaml
 apiVersion: v1
@@ -1753,11 +1969,10 @@ CPU, over that interface and over the Pod network, and counts the bytes on
 each. Last, it shows that a default-deny NetworkPolicy does not cover the
 second interface.
 
-Script-only in this part: the Multus manifest, which is the project's file and
-is read, not reproduced (step 23), and the two Pods `target` and `intruder` of
-step 29, which are built from the `rank0` template of step 26 with the
-differences stated there. The NetworkAttachmentDefinition, the image sources,
-`rank0` and the two NetworkPolicies are shown in full.
+The one manifest this part reads and does not reproduce is Multus's, which is
+the project's own file (step 23). The NetworkAttachmentDefinition, the image
+sources, `rank0`, the rank policy and the deltas of the two probe Pods of step
+29 are shown in full.
 
 #### Step 22: the macvlan binary on the worker
 
@@ -1840,16 +2055,19 @@ grep -nE -B1 'path: (/|/run|/etc/cni/net.d|/opt/cni/bin)$' multus.yml | grep -E 
 ```
 
 Read that output before you apply the file. The DaemonSet uses the host's
-network and PID namespaces. Both of its containers, `install-multus-binary`
-and `kube-multus`, are privileged. It mounts the host's `/` (as `/hostroot`),
-`/run`, `/etc/cni/net.d`, `/opt/cni/bin`, `/var/lib/kubelet` and `/run/netns`
-(the last two are read from the file, and the grep above shows four of the
-paths). Its ClusterRole grants access to the `k8s.cni.cncf.io` resources with
-every verb, to pods (get, list, update and watch) and pods/status, to
-resourceclaims and resourceslices in `resource.k8s.io` (get and list), and to
-events (create, patch and update). A container that mounts the host's root and
-runs privileged can do anything the node can do, so this is the reason the
-namespace is `privileged` and holds nothing else.
+network and PID namespaces. Its init container `install-multus-binary` and its
+container `kube-multus` are both privileged. It mounts the host's `/` (as
+`/hostroot`), `/run`, `/etc/cni/net.d`, `/opt/cni/bin`, `/var/lib/kubelet` and
+`/run/netns` (the last two are read from the file, and the grep above shows
+four of the paths). Its ClusterRole grants access to the `k8s.cni.cncf.io`
+resources with every verb, to pods (get, list, update and watch) and
+pods/status, to resourceclaims and resourceslices in `resource.k8s.io` (get
+and list), and to events (create, patch and update). The pod template also
+tolerates every `NoSchedule` and `NoExecute` taint (`operator: Exists`), so
+the lab's `gpu.example.com/unhealthy` taint does not keep Multus off a drained
+node. A container that mounts the host's root and runs privileged can do
+anything the node can do, so this is the reason the namespace is `privileged`
+and holds nothing else.
 
 The image in both containers is
 `ghcr.io/k8snetworkplumbingwg/multus-cni:snapshot-thick`, a moving tag. The
@@ -1863,12 +2081,12 @@ copy is `multus-lab.yml`:
 sed -e "s#namespace: kube-system#namespace: $MULTUS#" -e "s#image: ghcr.io/k8snetworkplumbingwg/multus-cni:snapshot-thick#image: $MULTUS_IMAGE#" multus.yml > multus-lab.yml
 ```
 
-Then the lab applies it, waits for the DaemonSet with a `240s` timeout, and
+Then the lab applies it, waits for the DaemonSet with a `480s` timeout, and
 lists the worker's CNI configuration directory:
 
 ```bash
 kubectl apply -f multus-lab.yml | cut -c1-170
-kubectl -n "$MULTUS" rollout status daemonset/kube-multus-ds --timeout=240s
+kubectl -n "$MULTUS" rollout status daemonset/kube-multus-ds --timeout=480s
 docker exec "$W" ls /etc/cni/net.d
 ```
 
@@ -1882,7 +2100,9 @@ serviceaccount/multus created
 configmap/multus-daemon-config created
 daemonset.apps/kube-multus-ds created
 Waiting for daemon set "kube-multus-ds" rollout to finish: 0 of 2 updated pods are available...
-error: timed out waiting for the condition
+Waiting for daemon set "kube-multus-ds" rollout to finish: 1 of 2 updated pods are available...
+daemon set "kube-multus-ds" successfully rolled out
+00-multus.conf
 10-kindnet.conflist
 ```
 
@@ -1891,14 +2111,15 @@ rule the DaemonSet breaks, and the lab keeps `warn` at `restricted` so that it
 is printed on every apply. The warning goes to standard error, so the
 `cut -c1-170` in the command, which trims the other lines, does not shorten it.
 
-**The error in the output is real.** The rollout did not finish within 240 s on
-this host, and `/etc/cni/net.d` still held only the kindnet file when the lab
-listed it. The script does not stop on that, and the Pods came up afterwards,
-so every later step passed. Other runs on the same host did not all match this
-one. In another run, the rank Pods were still Pending after 240 s, and steps 26
-to 29 failed. Those runs differed in host load, and the manifest did not change
-between them. If your rollout times out, check the host's load before you
-change the manifest, and raise the wait only after that.
+The rollout finished inside its wait in this recording, and the worker's CNI
+directory now holds `00-multus.conf`, the configuration Multus installs, next
+to the kindnet file. An earlier recording of this lab, with a
+240 s wait, printed `error: timed out waiting for the condition` here and the
+Pods came up afterwards. Another earlier run on the same host left the rank
+Pods Pending at 240 s, and steps 26 to 29 failed. Those runs differed in host
+load, and the manifest did not change between them. If your rollout times out,
+check the host's load before you change the manifest, and raise the wait only
+after that.
 
 #### Step 24: a NetworkAttachmentDefinition for the shared network
 
@@ -1990,34 +2211,62 @@ print(f"rank {rank} peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 dist.destroy_process_group()
 ```
 
-The build prints a check line that names the torch version and says gloo is
-available, and then the lab prints the image size and loads the image into the
-worker:
+On a first build, the Dockerfile's last check prints a line that names the
+torch version and says gloo is available (`torch 2.15.0+cpu gloo True`). In
+this recording the lab host's build cache already held every layer, so that
+line did not print, and only the image size shows. Then the lab loads the
+image into the worker:
 
 ```bash
 docker build --progress=plain -t "$GLOO" gloo 2>&1 | grep -E 'torch 2\.|ERROR' | sed 's/^#[0-9]* [0-9.]* //'
 docker image inspect "$GLOO" --format '{{.Size}} bytes'
-kind load docker-image "$GLOO" --name "$CLUSTER" --nodes "$W" >/dev/null 2>&1; docker exec "$W" crictl images | grep p12-12/gloo | awk '{print $1":"$2, $4}'
+kind load docker-image "$GLOO" --name "$CLUSTER" --nodes "$W" >/dev/null 2>&1
 ```
 
 <!-- gate: output -->
 ```text
-torch 2.15.0+cpu gloo True
 1403962803 bytes
 ```
 
-The image is about 1.4 GB. The third command is meant to list the image in the
-worker's runtime, and it printed nothing in the recording. The check that the
-load worked is step 26: the rank Pods start from the image. Gloo is the
+The image is about 1.4 GB. The load command prints nothing. The check that it
+worked is step 26: the rank Pods start from the image. Gloo is the
 collective backend that runs on CPU. [12.04][p12-04] explains the all-reduce
 itself, and a GPU job would use NCCL here.
 
 #### Step 26: two Pods on one worker, each with eth0 and net1
 
-The lab runs two Pods, `rank0` and `rank1`, on the same worker. Each carries
-the annotation `k8s.v1.cni.cncf.io/networks: train-net`, so each gets `eth0`
-from the Pod network and `net1` from `train-net`. The Pods carry the baseline
-in full. This is `rank0`, and `rank1` is the same with another name:
+First the namespace gets the allow that its default-deny policy (step 6)
+leaves out. The two ranks must reach each other on the rendezvous port and on
+the ports gloo picks for its data connections, so the policy admits ingress
+to the rank Pods from the rank Pods, on any port. Nothing else may reach them:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-ranks, namespace: p12-12-net}
+spec:
+  podSelector:
+    matchExpressions: [{key: app, operator: In, values: [rank0, rank1]}]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions: [{key: app, operator: In, values: [rank0, rank1]}]
+```
+
+```bash
+kubectl apply -f allow-ranks.yaml
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/allow-ranks created
+```
+
+Then the lab runs two Pods, `rank0` and `rank1`, on the same worker. Each
+carries the annotation `k8s.v1.cni.cncf.io/networks: train-net`, so each gets
+`eth0` from the Pod network and `net1` from `train-net`. The Pods carry the
+baseline in full. This is `rank0`, and `rank1` is the same with another name:
 
 ```yaml
 apiVersion: v1
@@ -2056,7 +2305,7 @@ spec:
 
 The image is the guide's own, built locally, so it carries a tag and no
 digest. The Pod only sleeps. The lab starts the all-reduce in it by hand in
-steps 27 and 28. The lab waits for both Pods to be Ready (up to 240 s, the
+steps 27 and 28. The lab waits for both Pods to be Ready (up to 480 s, the
 second wait that can run out on a loaded host), and then reads their state.
 The first command lists the Pods, the second reads the
 `k8s.v1.cni.cncf.io/network-status` annotation that Multus writes, with each
@@ -2075,7 +2324,7 @@ NAME    STATUS    NODE
 rank0   Running   p12-12-gpu-worker
 rank1   Running   p12-12-gpu-worker
 eth0 kindnet ['10.244.1.13']
-net1 p12-12-net/train-net ['10.77.0.11']
+net1 p12-12-net/train-net ['10.77.0.10']
 eth0 lo net1 
 ```
 
@@ -2106,22 +2355,23 @@ The recording prints the command as `GLOO_SOCKET_IFNAME=net1 python
 
 <!-- gate: output -->
 ```text
-sum ok=True ranks=2 GLOO_SOCKET_IFNAME=net1 20 x 64 MiB in 1.4s
-rank 0 peak RSS 298 MiB
 rank 1 peak RSS 298 MiB
-net1 tx_bytes: 784 -> 1411358754 (+1345 MiB)
-eth0 tx_bytes: 726 -> 2096 (+1 KiB)
+sum ok=True ranks=2 GLOO_SOCKET_IFNAME=net1 20 x 64 MiB in 2.2s
+rank 0 peak RSS 299 MiB
+net1 tx_bytes: 784 -> 1411347446 (+1345 MiB)
+eth0 tx_bytes: 656 -> 2026 (+1 KiB)
 
 check: the data crossed net1 (more than 400 MiB): ok
 check: eth0 carried only the rendezvous (under 1 MiB): ok
 ```
 
 The sum is correct on both ranks. Rank 0 sent about 1345 MiB over `net1` and
-about 1 KiB over `eth0`. That is the size of 21 all-reduces of a 64 MiB
-tensor (the one that checks the sum and the 20 timed ones), 1344 MiB, so each
+about 1 KiB over `eth0`. That is the size of 21 all-reduces of a 64 MiB tensor
+(the one that checks the sum and the 20 timed ones), 1344 MiB, so each
 all-reduce put about one tensor's worth of bytes on the wire from rank 0. The
 1 KiB on `eth0` is the rendezvous, which uses rank 0's Pod address. Each rank
-peaked at about 298 MiB of resident memory. The variable is documented in the
+peaked at about 298 or 299 MiB of resident memory. The variable is documented
+in the
 [PyTorch distributed docs][torch-dist]. A comma-separated list is used
 round-robin, and every process must list the same number of interfaces.
 
@@ -2140,7 +2390,7 @@ sum ok=True ranks=2 GLOO_SOCKET_IFNAME=eth0 20 x 64 MiB in 1.6s
 rank 0 peak RSS 299 MiB
 rank 1 peak RSS 298 MiB
 net1 tx_bytes: +0 KiB
-eth0 tx_bytes: +1346 MiB
+eth0 tx_bytes: +1345 MiB
 
 check: the data crossed eth0 this time: ok
 ```
@@ -2148,46 +2398,52 @@ check: the data crossed eth0 this time: ok
 The same bytes now leave through `eth0`. The counter on `net1` did not move in
 this run. The traffic path is set by one environment variable, and the
 counters show which path it took. Anything you audit has to read the counters
-for every interface the Pod has, not only `eth0`. The times, 1.4 s and 1.6 s,
+for every interface the Pod has, not only `eth0`. The times, 2.2 s and 1.6 s,
 come from one run on a laptop with both Pods on one worker, and the chapter
 draws no conclusion from the difference: this is a test of which path the
 bytes took, not of how fast either path is.
 
-#### Step 29: a NetworkPolicy does not cover net1
+#### Step 29 (deliberate): a NetworkPolicy does not cover net1
 
-The lab puts a default-deny ingress policy in `p12-12-net`. It selects every
-Pod in the namespace and allows no ingress, and a second policy lets `rank1`
-reach `rank0` on the rendezvous port. Both are in the script's `netpol.yaml`:
+The namespace already has its policies, and they have been in force since
+before the first all-reduce: the default-deny ingress policy of step 6, which
+selects every Pod and allows no ingress, and the `allow-ranks` policy of step
+26, which admits only the two ranks. The all-reduce in step 28 ran over `eth0`
+under them, so they let the ranks through. This step checks that they also
+stop a stranger. The lab lists them:
 
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: default-deny-ingress, namespace: p12-12-net}
-spec:
-  podSelector: {}
-  policyTypes: ["Ingress"]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-rendezvous, namespace: p12-12-net}
-spec:
-  podSelector:
-    matchLabels: {app: rank0}
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels: {app: rank1}
-      ports: [{port: 29500, protocol: TCP}]
+```bash
+kubectl -n "$NET" get networkpolicy
 ```
 
-Then the lab starts two more Pods from the `rank0` template. `target` runs the
-all-reduce image's Python as a web server on port 8080 (`python -m
-http.server 8080 -d /tmp`), so it listens on both of its interfaces.
-`intruder` is a busybox Pod, pinned by digest, that sleeps. Both carry the
-`train-net` annotation, so both have a `net1`. The intruder has no reason to
-talk to the target and no rule allows it, so it tries each of the target's
-addresses in turn. This is a deliberate request that should be refused:
+<!-- gate: output -->
+```text
+NAME                   POD-SELECTOR           AGE
+allow-ranks            app in (rank0,rank1)   58s
+default-deny-ingress   <none>                 15m
+```
+
+Then the lab starts two more Pods, built from the `rank0` template of step 26
+with these differences and nothing else. Both carry the `train-net`
+annotation, so both have a `net1`, and neither matches `allow-ranks`.
+
+```yaml
+# target: labels {app: target}
+    - name: app
+      image: p12-12/gloo:dev # the all-reduce image, so Python is there
+      command: ["python", "-m", "http.server", "8080", "-d", "/tmp"]
+# intruder: labels {app: intruder}
+    - name: app
+      # busybox 1.36, pinned by digest
+      image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+      command: ["sleep", "3600"]
+```
+
+`target` runs Python as a web server on port 8080 (`-d /tmp` serves its
+`emptyDir`), so it listens on both of its interfaces. `intruder` sleeps. The
+intruder has no reason to talk to the target and no rule allows it, so it tries
+each of the target's addresses in turn. This is a deliberate request that
+should be refused:
 
 ```bash
 echo "over eth0 (the Pod network, covered by the policy):"
@@ -2212,7 +2468,8 @@ check: the policy stops the intruder on eth0: ok
 check: the intruder still reaches the target on net1: ok
 ```
 
-The timeout on `eth0` is the policy working. The request over `net1` succeeds,
+The timeout on `eth0` is the policy working: the intruder matches no allow, and
+the default-deny policy drops it. The request over `net1` succeeds,
 and that is the finding: the two checks are `the policy stops the intruder on
 eth0` and `the intruder still reaches the target on net1`, and both passed.
 
@@ -2241,16 +2498,15 @@ cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this
 
 <!-- gate: output -->
 ```text
-p12-12-gpu-control-plane 683.8MiB / 7.134GiB
-p12-12-gpu-worker 531.7MiB / 7.134GiB
-some avg10=1.04 avg60=0.98 avg300=0.43 total=1426035831
-full avg10=0.89 avg60=0.84 avg300=0.35 total=979831448
+p12-12-gpu-control-plane 741.6MiB / 7.134GiB
+p12-12-gpu-worker 387.4MiB / 7.134GiB
+some avg10=0.14 avg60=0.33 avg300=0.19 total=1492401884
+full avg10=0.08 avg60=0.27 avg300=0.17 total=1039756406
 ```
 
-The control-plane node used 683.8 MiB and the worker 531.7 MiB. The pressure
-lines are the host's, read from `/proc/pressure/memory`, and the host was
-also running another lab when this was read, with `some avg60=0.98
-avg300=0.43`. In run 7, with a third lab on the host, the same step read 845.3
+The control-plane node used 741.6 MiB and the worker 387.4 MiB. The pressure
+lines are the host's, read from `/proc/pressure/memory`, with `some avg60=0.33
+avg300=0.19`. In run 7, with a third lab on the host, the same step read 845.3
 MiB and 405.9 MiB for the two nodes, and its `some` line read `avg300=7.35`.
 Treat these as one host's numbers: your figures will depend on what else the
 machine is running. The all-reduce image adds about 1.4 GB of disk.
@@ -2298,20 +2554,29 @@ rule's `type`:
   no state on the Node changes. An application fault belongs here: the GPU is
   still usable, and the Event tells you something happened.
 - A `permanent` rule sets its `condition` on the Node to True, with the reason
-  and message from the rule. The condition stays True until the fault is gone
-  from the log. A fatal Xid, one that takes the GPU out of service, belongs
-  here.
+  and message from the rule. A fatal Xid, one that takes the GPU out of
+  service, belongs here.
 
 Each condition is declared once in `conditions[]`, with its type, reason and
 message. The scheduler does not read conditions. Your automation does. A
 controller, or a person, watches `GPUFatalXid` and decides what to do next.
 The remediation stand-in in step 18 works that way.
 
-Step 20 shows a part that is easy to miss. The condition clears only after the
-log is cleared and NPD restarts, and in the lab the condition read True right
-after the log was emptied. A fix to the GPU alone leaves the condition True.
-Wait for the condition to clear before you remove the taint and uncordon the
-node, or the node returns to service on stale data.
+Step 20 shows a part that is easy to miss. The condition is not stored in the
+log, and it is not stored on the Node either. It lives in the NPD process. At
+start, `initializeStatus()` sets every declared condition to `False`, whatever
+the Node shows at that moment, and the monitor then replays the log lines
+inside `lookback` (five minutes in the lab) and sets the conditions those
+lines match ([source][npd-logmon]). In the lab the condition read True right
+after the log was emptied, because the process had not looked again, and read
+False after the restart.
+
+Two things follow. A fix to the GPU alone leaves the condition True until NPD
+reads the log again. And a restart clears the condition without any repair, once
+the fault is older than `lookback`. So do not use "the condition cleared" as the
+signal to uncordon. Clearing is the outcome of a repair you have verified with
+a driver reload or a reboot and a check with `nvidia-smi` or `dcgmi diag`, and
+the taint and the ticket stay as the record until then.
 
 ### Extended resources: the scheduler counts, it does not know GPUs
 
@@ -2345,6 +2610,8 @@ The DCGM exporter's `DCGM_FI_DEV_XID_ERROR` is a gauge. Its help text in the
 4.10.0 default counters is "Value of the last XID error encountered". A gauge
 keeps its last value. The exporter does not zero it when the fault passes.
 After one Xid, the metric reports that code until a newer Xid replaces it.
+Whether it also resets when the driver reloads is not documented, so check it
+on your driver.
 
 Version matters for the name. Release 4.9.0 renamed the metric from
 `DCGM_FI_DEV_XID_ERRORS` to `DCGM_FI_DEV_XID_ERROR`, so a rule written for one
@@ -2353,26 +2620,32 @@ name matches nothing on the other. The
 list the renames.
 
 Because the gauge keeps its last value, a rule that pages on any non-zero
-value would page for ever after one application fault. The rules filter the
-value through a chain of `!=` comparisons, one per code: `!= 13`, then
-`!= 31`, then `!= 43`. A value passes only when it is none of those three.
-The comment at the top of the lab's `gpu-alerts.rules.yml` explains the chain
-next to the expression. Read it there.
+value would page for ever after one application fault. There are two ways to
+filter. A denylist drops the codes you know are harmless, one `!=` per code,
+and pages on everything else, so a code you never heard of pages. The lab's
+rule is the other way, an allowlist. It names the codes that take a node out of
+service with `==`, joined by `or`, and pages on nothing else. The comment at
+the top of the lab's `gpu-alerts.rules.yml` lists the set next to the
+expression.
 
-The three codes come from the Xid catalog. Codes 13 (a graphics engine
-exception) and 31 (a GPU memory page fault) are usually application faults.
-Code 43 ("GPU stopped processing") means the GPU is healthy. The codes the
-rule should page on are the ones the catalog marks as hardware or driver
-faults, such as 79 (the GPU has fallen off the bus) and 48 (a double-bit ECC
-error). The
-[Xid catalog][xid]
-has the full list.
+The choice has a cost either way, and the lab states it. A denylist would page
+on Xid 63, a row-remapping event that the catalog says to handle with a reset
+at the next opportunity and no job kill, and on any code that is not an
+outage. The allowlist does not page on 63, 74 or a code added in a later driver,
+so the list needs a review against the [Xid catalog][xid] when the driver
+changes. The codes on the list are the ones the catalog marks as hardware or
+driver faults: 79 (the GPU has fallen off the bus), 48 (a double-bit ECC
+error), 64 (a row-remapping failure), 95 (an uncontained memory error) and 119
+and 120 (GSP errors). Codes 13 (a graphics engine exception) and 31 (a GPU
+memory page fault) are usually application faults, and code 43 ("GPU stopped
+processing") means the GPU is healthy.
 
 The design has a gap you should know about. The gauge holds one value. If a
 fatal Xid is followed by an application fault, the 13 replaces the 79, and
 the rule stays quiet while the GPU is still off the bus. NPD reads the kernel
 log, not the gauge, so the permanent condition still records the fatal line.
-Treat the condition as the record for a fatal Xid, and the gauge as a view.
+Treat the condition as the record for a fatal Xid while NPD runs, and the
+taint and the ticket as the record after that, and the gauge as a view.
 The exporter also has opt-in counters that do not have this gap:
 `DCGM_EXP_XID_ERRORS_COUNT`, grouped by the `xid` label over a window, and
 `DCGM_EXP_XID_ERRORS_TOTAL`. Both are commented out in the shipped counter
@@ -2386,7 +2659,8 @@ background. `dcgmi health --set` turns watches on. Each watch carries a flag:
 `n` for NVLink. `--fetch` and `--check` read the results back.
 
 Passive watches sample on their own. The default sampling interval is 30
-seconds, and the default retention is 600 seconds. A passive watch reads only
+seconds, and the default retention is 600 seconds
+([`dcgmi health` reference][dcgm-health]). A passive watch reads only
 what the driver already reports. An active test is a different kind of check.
 `dcgmi diag` runs a test on the GPU, so it is not a passive read. The
 [DCGM health monitoring guide][dcgm-watch] covers the watches, and the
@@ -2450,17 +2724,17 @@ has to be installed on the node before any Pod can use it.
 > upgrade controller is enabled by default. For drivers that the operator runs
 > as containers, the policy lives in the NVIDIADriver resource's
 > `spec.upgradePolicy`, with `spec.version` and a `spec.nodeSelector`. Create
-> one NVIDIADriver per node pool, so each pool has its own selector and its own
-> pace. With a ClusterPolicy, the policy is `spec.driver.upgradePolicy`
+> one NVIDIADriver per node pool, so each pool has its own selector and its
+> own pace. With a ClusterPolicy, the policy is `spec.driver.upgradePolicy`
 > instead. The controller selects nodes that carry `nvidia.com/gpu.present`.
 > The fields to set are `autoUpgrade`, `maxParallelUpgrades` (default 1),
-> `maxUnavailable` (default 25%), `waitForCompletion`, `podDeletion` and
-> `drain`. Drain is off by default. A node labelled
-> `nvidia.com/gpu-driver-upgrade.skip=true` is left alone, and a driver
-> installed on the host is not managed at all. The node label
-> `nvidia.com/gpu-driver-upgrade-state` shows where each node is in the wave.
-> This is from the [GPU driver upgrades page][gpuop], and the lab ran none of
-> it.
+> `maxUnavailable` (default 25%), `waitForCompletion`, `podDeletion`
+> (NVIDIADriver) or `gpuPodDeletion` (ClusterPolicy), and `drain`. Drain is
+> off by default. A node labelled `nvidia.com/gpu-driver-upgrade.skip=true` is
+> left alone, and a driver installed on the host is not managed at all. The
+> node label `nvidia.com/gpu-driver-upgrade-state` shows where each node is in
+> the wave. This is from the [GPU driver upgrades page][gpuop], and the lab
+> ran none of it.
 
 Start with one pool, the canary, and let it finish and settle before you widen
 the selector to the next. Work out how many nodes `maxUnavailable` lets out at
@@ -2507,15 +2781,16 @@ arithmetic with one node.
 > guide for the device itself.
 
 > **In production:** the Multus thick plugin costs memory and CPU on every node.
-> The DaemonSet requests and limits 100m CPU and 50Mi memory, runs privileged on
-> the host network, and mounts the host's root. That is the price of the
+> The `kube-multus` container requests and limits 100m CPU and 50Mi memory,
+> and the init container requests 10m and 15Mi. The Pods run privileged on
+> the host network and mount the host's root. That is the price of the
 > daemon, and upstream recommends the thick plugin in most environments. On
 > small nodes, or where the host runs many agents, measure the thin plugin
 > before you choose. Whichever you choose, pin the image by digest and read the
 > DaemonSet's host mounts before you apply it, as step 23 does.
 
 > **In production:** NetworkPolicy does not cover a secondary network. In the
-> lab, a default-deny policy in the namespace stopped the intruder on `eth0`
+> lab, the namespace's default-deny policy stopped the intruder on `eth0`
 > and not on `net1` (step 29). Treat every Pod that can attach the network as
 > able to reach every address on it. Keep the network to the Pods that need
 > it, put training on a segment of its own, and use a separate enforcer for
@@ -2632,7 +2907,8 @@ kubectl auth can-i create pods -n "$GPU" --as="$AS"
 ```
 
 **Take a node out, and bring it back.** Taint, drain, ticket; then, after the
-condition is `False` again, remove the taint and uncordon:
+repair is verified (`nvidia-smi` or `dcgmi diag` on the node), remove the
+taint and uncordon:
 
 ```bash
 kubectl taint node "$W" gpu.example.com/unhealthy=XidGPUOffBus:NoSchedule --overwrite
@@ -2681,7 +2957,11 @@ Checklist, for the GPU health section of a platform's runbook:
   before they ship.
 - Every metric name a rule uses is served by the exporter in use. Check it
   against a live scrape after each exporter upgrade.
-- A fatal Xid pages. An application Xid does not page, and its test says so.
+- A fatal Xid, one on the rule's allowlist, pages. An application Xid does
+  not page, and its test says so. A code nobody listed does not page either,
+  so review the list against the catalog when the driver changes.
+- A node returns to service after a verified repair, not because the NPD
+  condition cleared. A restart of NPD can clear it with the fault still there.
 - The NPD namespace is the only non-restricted namespace for that component,
   and its exception has a registry entry with an expiry date.
 - The remediation identity passes the `auth can-i` checks above, and nothing
@@ -2745,7 +3025,9 @@ Checklist, for the GPU health section of a platform's runbook:
 3. Xid 31 is a GPU memory page fault, which the NVIDIA catalog marks as
    usually an application fault. The lab wrote it and got an Event, and the
    condition stayed `False`. Xid 79 means the GPU has fallen off the bus, so the
-   node cannot run GPU work and the Pods on it must move. A page means a person
+   node cannot run GPU work and the Pods on it must move. The rule is an
+   allowlist of such codes, so 31 stays quiet because it is not on the list,
+   and so does a code nobody listed. A page means a person
    must act now. A page for an application fault sends the on-call engineer to a
    node that needs no repair, and teaches them to doubt the next page. The rule
    test in step 4 checks the other side: a test that expects Xid 31 to page
@@ -2761,7 +3043,7 @@ Checklist, for the GPU health section of a platform's runbook:
 5. `GLOO_SOCKET_IFNAME` tells gloo which interface to use for its socket
    traffic. The lab ran the same all-reduce twice. With `net1`, rank 0's
    transmit counter grew by 1345 MiB on `net1` and about 1 KiB on `eth0`. With
-   `eth0`, the same job moved 1346 MiB on `eth0` and nothing on `net1`. The
+   `eth0`, the same job moved 1345 MiB on `eth0` and nothing on `net1`. The
    counters prove which path carried the data. The check that the sum is
    correct proves only that the arithmetic worked, and it passes on either
    interface. The PyTorch documentation also says that every process must list
@@ -2829,9 +3111,11 @@ Chapters in this guide:
   registry.
 
 [c0608]: ../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md
+[c1310]: ../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md
 [cni]: https://github.com/containernetworking/plugins/releases/tag/v1.10.0
 [compute-domain]: https://dra-driver-nvidia-gpu.sigs.k8s.io/docs/concepts/compute-domains/
 [dcgm-diag]: https://docs.nvidia.com/datacenter/dcgm/latest/reference/command-line-reference/dcgmi/dcgmi-diag.html
+[dcgm-health]: https://docs.nvidia.com/datacenter/dcgm/latest/reference/command-line-reference/dcgmi/dcgmi-health.html
 [dcgm-metrics]: https://docs.nvidia.com/datacenter/dcgm/latest/reference/dcgm-exporter-metrics.html
 [dcgm-rel]: https://github.com/NVIDIA/dcgm-exporter/releases
 [dcgm-watch]: https://docs.nvidia.com/datacenter/dcgm/latest/learn/modules/health-monitoring.html
@@ -2852,6 +3136,7 @@ Chapters in this guide:
 [multus-repo]: https://github.com/k8snetworkplumbingwg/multus-cni
 [multus-yml]: https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/v4.3.2/deployments/multus-daemonset-thick.yml
 [nccl-env]: https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html
+[npd-logmon]: https://github.com/kubernetes/node-problem-detector/blob/v1.37.0/pkg/systemlogmonitor/log_monitor.go
 [npd-readme]: https://github.com/kubernetes/node-problem-detector#problem-daemon
 [nvlink-blog]: https://developer.nvidia.com/blog/enabling-multi-node-nvlink-on-kubernetes-for-gb200-and-beyond/
 [p05-01]: ../05-security/01-authn-authz-rbac.md

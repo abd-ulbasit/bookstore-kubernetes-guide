@@ -11,7 +11,9 @@
 # Pods go Pending (no second GPU node); then the repair and the way back. Part 4:
 # a Pod's restartPolicyRules. Part 5: Multus and a macvlan second interface net1,
 # a gloo all-reduce between two Pods over net1 with the interface counters before
-# and after, and a default-deny NetworkPolicy that does not cover net1.
+# and after, and a default-deny NetworkPolicy that does not cover net1. Every
+# namespace gets a default-deny ingress policy in step 6; p12-12-net adds an allow
+# for its two ranks before the all-reduce, so step 29 tests a policy in force.
 #
 # What it creates. Its own kind cluster, p12-12-gpu (one control-plane node and one
 # worker), in its own kubeconfig file, so no cluster of yours is touched. It refuses
@@ -125,12 +127,12 @@ echo '## step 2: promtool checks the rules'
 run <<'CMD'
 promtool check rules gpu-alerts.rules.yml
 CMD
-echo '## step 3: promtool runs the unit tests: a fatal Xid, the ones that are not, ECC, heat, a missing GPU'
+echo '## step 3: promtool runs the unit tests: a fatal Xid, the ones that are not, ECC, heat, a missing GPU, a missing node'
 run <<'CMD'
 grep -E '^  - name:' gpu-alerts.test.yaml | cut -c1-110
 promtool test rules gpu-alerts.test.yaml
 CMD
-check "the six unit tests pass" promtool test rules gpu-alerts.test.yaml
+check "the seven unit tests pass" promtool test rules gpu-alerts.test.yaml
 
 echo '## step 4: deliberate: a test that expects Xid 31 to page, to see a failing test'
 cat >wrong.test.yaml <<'YAML'
@@ -227,9 +229,25 @@ metadata:
 ---
 YAML
 done >namespaces.yaml
+# A default-deny ingress policy in each namespace, from one template. The
+# explicit allows come later: the stub's own policy (step 8) and the ranks' (step 26).
+for ns in "$GPU" "$NET" "$NPDNS" "$MULTUS"; do
+  cat <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: $ns}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+YAML
+done >default-deny.yaml
 run <<'CMD'
 kubectl apply -f namespaces.yaml
 kubectl get ns "$GPU" "$NET" "$NPDNS" "$MULTUS" -L pod-security.kubernetes.io/enforce
+CMD
+run <<'CMD'
+kubectl apply -f default-deny.yaml
 CMD
 
 echo '## step 7: the worker advertises two GPUs it does not have (a status patch, as for any extended resource)'
@@ -370,8 +388,9 @@ data:
       ],
       "rules": [
         {"type": "temporary", "reason": "GPUApplicationXid", "pattern": "NVRM: Xid \\\\((PCI:)?[0-9a-fA-F:.]+\\\\): (13|31|43),.*"},
+        {"type": "temporary", "reason": "GPUContainedMemoryXid", "pattern": "NVRM: Xid \\\\((PCI:)?[0-9a-fA-F:.]+\\\\): 94,.*"},
         {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidGPUOffBus", "pattern": "NVRM: Xid \\\\((PCI:)?[0-9a-fA-F:.]+\\\\): 79,.*"},
-        {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidMemoryError", "pattern": "NVRM: Xid \\\\((PCI:)?[0-9a-fA-F:.]+\\\\): (48|94|95),.*"},
+        {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidMemoryError", "pattern": "NVRM: Xid \\\\((PCI:)?[0-9a-fA-F:.]+\\\\): (48|95),.*"},
         {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidRowRemapFailure", "pattern": "NVRM: Xid \\\\((PCI:)?[0-9a-fA-F:.]+\\\\): 64,.*"},
         {"type": "permanent", "condition": "GPUFatalXid", "reason": "XidGSPError", "pattern": "NVRM: Xid \\\\((PCI:)?[0-9a-fA-F:.]+\\\\): (119|120),.*"}
       ]
@@ -529,7 +548,14 @@ reason=$($K get node "$NODE" -o jsonpath='{.status.conditions[?(@.type=="GPUFata
 echo "$NODE: GPUFatalXid is True ($reason)"
 $K taint node "$NODE" "gpu.example.com/unhealthy=$reason:NoSchedule" --overwrite
 $K drain "$NODE" --ignore-daemonsets --delete-emptydir-data --timeout=120s
-$K -n "$GPU" create configmap "ticket-$NODE" --from-literal=node="$NODE" --from-literal=reason="$reason" --from-literal=action="GPU fell off the bus: replace or reset, then uncordon"
+case "$reason" in
+  XidGPUOffBus)       action="GPU fell off the bus: replace or reset, then uncordon" ;;
+  XidMemoryError)     action="GPU memory error: follow the Xid catalog (usually a GPU reset), then uncordon" ;;
+  XidRowRemapFailure) action="row remap failed: reset the GPU and contact support, then uncordon" ;;
+  XidGSPError)        action="GSP error: reset the GPU as the Xid catalog says, then uncordon" ;;
+  *)                  action="read the Xid catalog entry for this reason, repair or reset, then uncordon" ;;
+esac
+$K -n "$GPU" create configmap "ticket-$NODE" --from-literal=node="$NODE" --from-literal=reason="$reason" --from-literal=action="$action"
 SH
 echo '## step 18: one pass of the remediation script: taint, drain, ticket'
 run <<'CMD'
@@ -548,7 +574,7 @@ kubectl -n "$GPU" get events --field-selector reason=FailedScheduling -o custom-
 kubectl -n "$GPU" get pods -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
 CMD
 
-echo '## step 20: the repair is a stand-in too: the log is cleared and NPD restarted; the condition clears only then'
+echo '## step 20: the repair is a stand-in too: the log is emptied and NPD restarted, and in the lab that is what clears the condition'
 docker exec "$W" sh -c ': > /var/log/gpu-fake/kern.log'
 run <<'CMD'
 cond | head -n 1
@@ -624,7 +650,7 @@ CMD
 sed -e "s#namespace: kube-system#namespace: $MULTUS#" -e "s#image: ghcr.io/k8snetworkplumbingwg/multus-cni:snapshot-thick#image: $MULTUS_IMAGE#" multus.yml > multus-lab.yml
 run <<'CMD'
 kubectl apply -f multus-lab.yml | cut -c1-170
-kubectl -n "$MULTUS" rollout status daemonset/kube-multus-ds --timeout=240s
+kubectl -n "$MULTUS" rollout status daemonset/kube-multus-ds --timeout=480s
 docker exec "$W" ls /etc/cni/net.d
 CMD
 
@@ -674,7 +700,7 @@ DOCKER
 run <<'CMD'
 docker build --progress=plain -t "$GLOO" gloo 2>&1 | grep -E 'torch 2\.|ERROR' | sed 's/^#[0-9]* [0-9.]* //'
 docker image inspect "$GLOO" --format '{{.Size}} bytes'
-kind load docker-image "$GLOO" --name "$CLUSTER" --nodes "$W" >/dev/null 2>&1; docker exec "$W" crictl images | grep p12-12/gloo | awk '{print $1":"$2, $4}'
+kind load docker-image "$GLOO" --name "$CLUSTER" --nodes "$W" >/dev/null 2>&1
 CMD
 
 pod() { # pod NAME IMAGE NETWORKS-ANNOTATION-OR-EMPTY ARGS-JSON
@@ -704,9 +730,25 @@ spec:
 YAML
 }
 { pod rank0 "$GLOO" train-net '["sleep","3600"]'; echo ---; pod rank1 "$GLOO" train-net '["sleep","3600"]'; } >ranks.yaml
-echo '## step 26: two Pods on the same worker, each with eth0 and net1'
+echo '## step 26: a policy that admits the two ranks, then two Pods on the same worker, each with eth0 and net1'
+cat >allow-ranks.yaml <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-ranks, namespace: $NET}
+spec:
+  podSelector:
+    matchExpressions: [{key: app, operator: In, values: [rank0, rank1]}]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions: [{key: app, operator: In, values: [rank0, rank1]}]
+YAML
+run <<'CMD'
+kubectl apply -f allow-ranks.yaml
+CMD
 kubectl apply -f ranks.yaml >/dev/null
-kubectl -n "$NET" wait --for=condition=Ready pod/rank0 pod/rank1 --timeout=240s >/dev/null 2>&1
+kubectl -n "$NET" wait --for=condition=Ready pod/rank0 pod/rank1 --timeout=480s >/dev/null 2>&1
 run <<'CMD'
 kubectl -n "$NET" get pods -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName
 kubectl -n "$NET" get pod rank0 -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' | python3 -c 'import json,sys; [print(n["interface"], n["name"], n["ips"]) for n in json.load(sys.stdin)]'
@@ -740,34 +782,16 @@ echo "eth0 tx_bytes: +$(( (a0-b0)/1048576 )) MiB"
 echo
 check "the data crossed eth0 this time" test $(( a0-b0 )) -gt 419430400
 
-echo '## step 29: a default-deny NetworkPolicy in the namespace does not cover net1'
-cat >netpol.yaml <<YAML
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: default-deny-ingress, namespace: $NET}
-spec:
-  podSelector: {}
-  policyTypes: ["Ingress"]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-rendezvous, namespace: $NET}
-spec:
-  podSelector:
-    matchLabels: {app: rank0}
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels: {app: rank1}
-      ports: [{port: 29500, protocol: TCP}]
-YAML
+echo '## step 29 (deliberate): a NetworkPolicy does not cover net1'
 { pod target "$GLOO" train-net '["python","-m","http.server","8080","-d","/tmp"]'; echo ---; pod intruder "$BUSYBOX" train-net '["sleep","3600"]'; } >probe.yaml
-kubectl apply -f netpol.yaml -f probe.yaml >/dev/null
+kubectl apply -f probe.yaml >/dev/null
 kubectl -n "$NET" wait --for=condition=Ready pod/target pod/intruder --timeout=180s >/dev/null 2>&1
 T_ETH=$(kubectl -n "$NET" get pod target -o jsonpath='{.status.podIP}')
 T_NET1=$(kubectl -n "$NET" get pod target -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' | python3 -c 'import json,sys; print([n["ips"][0] for n in json.load(sys.stdin) if n["interface"]=="net1"][0])')
 echo 'the intruder is a Pod with no business near the target; both Pods listen on the same port 8080'
+run <<'CMD'
+kubectl -n "$NET" get networkpolicy
+CMD
 run <<'CMD'
 echo "over eth0 (the Pod network, covered by the policy):"
 kubectl -n "$NET" exec intruder -- wget -qO- -T 4 "http://$T_ETH:8080/" 2>&1 | head -n 2; echo "exit=${PIPESTATUS[0]}"

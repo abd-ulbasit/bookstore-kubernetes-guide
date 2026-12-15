@@ -604,10 +604,12 @@ pipeline (a `ServiceMonitor`/scrape config), then alert/dashboard on idle:
 
 ```sh
 # Metric names from the exporter's default counters file (etc/default-counters.csv
-# in NVIDIA/dcgm-exporter); the values come from a GPU node:
-#   DCGM_FI_DEV_GPU_UTIL        GPU utilisation %      (the headline cost signal)
-#   DCGM_FI_DEV_FB_USED         framebuffer (VRAM) MiB used
-#   DCGM_FI_DEV_POWER_USAGE     watts
+# in NVIDIA/dcgm-exporter, dcgm-exporter 4.9.0 and later; before 4.9.0 they were
+# DCGM_FI_DEV_GPU_UTIL, DCGM_FI_DEV_FB_USED and DCGM_FI_DEV_POWER_USAGE). The
+# values come from a GPU node:
+#   DCGM_FI_DEV_GPU_UTIL_RATIO    GPU utilisation, 0 to 1  (the headline cost signal)
+#   DCGM_FI_DEV_FB_USED_BYTES     framebuffer (VRAM) bytes used
+#   DCGM_FI_DEV_BOARD_POWER_WATTS watts
 # Wire them into Prometheus exactly like Part 06 ch.01 (ServiceMonitor / scrape
 # config) and alert on GPUs allocated-but-idle = paying for nothing.
 kubectl get svc -n gpu-operator -l app=nvidia-dcgm-exporter
@@ -1855,8 +1857,9 @@ relies on instead.
   a fence. The required form plus the toleration is the recipe from that
   chapter, now protecting real money.
 - **Utilisation, mechanically, is just Part 06 ch.01.** DCGM exporter is a
-  normal Prometheus target; `DCGM_FI_DEV_GPU_UTIL` and friends flow through the
-  *same* metrics pipeline you built in
+  normal Prometheus target; `DCGM_FI_DEV_GPU_UTIL_RATIO` (a 0 to 1 ratio from
+  dcgm-exporter 4.9.0, `DCGM_FI_DEV_GPU_UTIL` in percent before it) and friends
+  flow through the *same* metrics pipeline you built in
   [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md). The
   only ML-specific insight is *what to alert on*: a GPU that is **allocated but
   near-0% utilised** is the cost smell: it is the GPU equivalent of an
