@@ -172,8 +172,9 @@ under the API → GPU nodes and inference → compose it all.
 **Skips (be honest):** application-author depth (multi-container patterns,
 Jobs/CronJobs detail, app config ergonomics). That is Path 1; this track
 assumes you can already write a workload and focuses on running fleets of them.
-It also skips the model side of Part 12 (training, notebooks, pipelines and
-MLOps): only the six operate-side chapters are here.
+It also skips most of the model side of Part 12 (training, notebooks,
+pipelines and MLOps) apart from the five chapters named above, which the last
+six assume.
 
 **Going down a layer.** Items 36 to 42 are [Part
 19](../19-running-kubernetes-yourself/README.md), which works on the kubelet,

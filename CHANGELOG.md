@@ -282,10 +282,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     device taints, partitionable devices, consumable capacity and the
     pod-resources API for a DRA Pod.
   - 12.12 GPU fleet operations: node health, multi-NIC Pods and all-reduce (PR
-    133): the dcgm-exporter 4.9.0 metric names and alert rules proved with
-    promtool against a stub exporter, a node-problem-detector condition that
-    leads to a taint and a drain, `restartPolicyRules` on a retriable exit
-    code, and a second network with Multus and a macvlan
+    133): the dcgm-exporter 4.9.0 metric names, with alert rules checked by
+    `promtool check rules` and seven `promtool test rules` unit tests, a stub
+    exporter on a kind node that claims two GPUs, a node-problem-detector
+    condition that leads to a taint and a drain, `restartPolicyRules` on a
+    retriable exit code, and a second network with Multus and a macvlan
     NetworkAttachmentDefinition, a gloo all-reduce over it, and a default-deny
     NetworkPolicy that does not cover `net1`. No GPU is used: the exporter is
     a stub and the kernel log is a file.
@@ -347,7 +348,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   12 has no overview page, so that listing is its Part contents, and the site
   navigation is generated. The counts in the README, the about page, Appendix
   B, Appendix F and 15.12 are 162 chapters, 143 of them in Parts 00 to 15, and
-  the Part 17 outline says Part 12 is 16 chapters and 236,549 words, counted
+  the Part 17 outline says Part 12 is 16 chapters and 236,771 words, counted
   with `cat` and `wc -w`. That outline's note on what Part 12 covers now says
   what 12.03, 12.04, 12.06 and 12.13 ran and what they only explain, instead
   of saying the guide already covers the Training Operator, KServe and Ray.

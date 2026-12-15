@@ -212,11 +212,12 @@ flowchart TB
 the PSA-`restricted` `bookstore-ml` namespace and its default-deny
 NetworkPolicy from [ch.01](01-why-ml-on-kubernetes.md), and the Kueue
 capacity/queue from [ch.03](03-batch-and-gang-scheduling.md). This chapter
-installs the **Kubeflow Training Operator** and **KubeRay** (pinned, own
-namespaces), adds the CPU training image and manifests under
-[`examples/bookstore/ml/train/`](../examples/bookstore/ml/train/), and proves
-the train -> joblib loop end-to-end on kind. The serving side comes in
-[ch.06](06-model-serving-and-inference.md).
+shows how to install the **Kubeflow Training Operator** and **KubeRay**
+(pinned, own namespaces) and what the pinned release renders, and adds the
+CPU training image and manifests under
+[`examples/bookstore/ml/train/`](../examples/bookstore/ml/train/). The
+install and the training run were not performed (see the note below). The
+serving side comes in [ch.06](06-model-serving-and-inference.md).
 
 > **What was run here, and what was not.** The captured output in this
 > chapter came from a lab cluster whose node has a different name from the
@@ -1045,9 +1046,11 @@ For a PyTorch `.pt` file that is a pickle, pass `weights_only=True` to
   PyTorch elastic docs for that release recommend `c10d` and give an elastic
   example with `--rdzv-backend=c10d --nnodes=1:4`: at least one node, at
   most four, and up to three membership changes or failures tolerated.
-  `etcd-v2` keeps the state in an
-  external etcd instead and is still supported. The docs call the older
-  `etcd` backend legacy and say `etcd-v2` is the one to use if you want etcd.
+  `etcd-v2` keeps the state in an external etcd instead and is still
+  supported. The docs call the older `etcd` backend legacy and say `etcd-v2`
+  is the one to use if you want etcd. One wrinkle for a single-node reader:
+  with `--nnodes=1` and no endpoint, `run.py` switches a `static` run to a
+  local `c10d` rendezvous at `localhost:0`, so `c10d` appears in the logs.
   Either etcd backend needs etcd's v2 API enabled. The PyTorchJob
   `elasticPolicy` CRD field exposes elastic training declaratively. The
   Bookstore example does not exercise this (the recommender is one CPU
