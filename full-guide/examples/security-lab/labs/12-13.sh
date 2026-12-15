@@ -2,7 +2,9 @@
 # Chapter 12.13: operating an inference engine, its metrics and its load tests.
 # Tier A (kind).
 #
-# What it shows. A simulated vLLM server under a closed-model concurrency sweep:
+# What it shows. The NetworkPolicies at work (a Pod with no allow rule is
+# timed out, and so is a Pod labelled like k6 when it asks for anything but an
+# engine), then a simulated vLLM server under a closed-model concurrency sweep:
 # the queue that forms when concurrency passes max-num-seqs (num_requests_waiting
 # against num_requests_running), KV-cache usage under the sweep, the knee from
 # the sweep, Little's law as a check on the numbers, prefix-cache hit counters
@@ -21,7 +23,7 @@
 # more than restricted, so there is no exception. The namespace has a
 # default-deny NetworkPolicy, one allow for DNS and an allow for each connection
 # a step needs (k6 to the simulators, Prometheus to the simulators). It runs
-# four workloads with the guide's baseline: two simulators (sim-a, the baseline
+# four workloads with the guide's baseline (and, for step 3b only, two probe Pods): two simulators (sim-a, the baseline
 # configuration, and sim-b, deliberately slower), one Prometheus, and k6 (a Job
 # per run). It deletes the namespace at the end. Nothing here reaches a cloud.
 #
@@ -235,6 +237,9 @@ groups:
           and llm:ttft_bad:ratio_rate5s > (14.4 * 0.05)
         labels: {severity: page}
 YAML
+# A [5s] range window needs at least two samples, so the scrape interval must be
+# 2 s or less. The lab scrapes every 1 s. With a default 15 s scrape the 5 s ratio has
+# no value, and the alert never fires.
 cat >prometheus.yml <<'YAML'
 global: {scrape_interval: 1s, evaluation_interval: 1s}
 rule_files: [/etc/prometheus/rules.yml]
@@ -290,6 +295,9 @@ spec:
         - {name: tmp, emptyDir: {}}
 YAML
 run <<'CMD'
+cat prometheus.yml
+CMD
+run <<'CMD'
 cat rules.yml
 CMD
 run <<'CMD'
@@ -333,6 +341,65 @@ echo "gpu_cache_usage_perc series on the engine: $(grep -c gpu_cache_usage_perc 
 echo "num_requests_waiting_by_reason series on the engine: $(grep -c num_requests_waiting_by_reason metrics0.txt)"
 CMD
 
+echo '## step 3b: the policies at work, one request denied and one allowed'
+# Two throwaway Pods from the Prometheus image (busybox wget). other has no
+# allow rule. k6-probe carries the label app=k6, so it gets the same egress
+# allow as the k6 Job: the engines only. Both are deleted at the end of the step.
+cat >probe.yaml <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: "${NAME}", namespace: p12-13-infer, labels: {app: "${APP}"}}
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: probe
+      image: ${PROM_IMAGE}
+      command: ["sleep", "600"]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+YAML
+# probe POD URL: one GET with a 3 s timeout, the first line of the reply or the error, and the time taken.
+probe() {
+  local s e out
+  s=$(date +%s)
+  out=$(kubectl -n "$NS" exec "$1" -- wget -T3 -qO- "$2" 2>&1 | head -n 1 | cut -c1-70)
+  e=$(date +%s)
+  echo "$1 -> $2: ${out:-no reply} ($((e - s)) s)"
+}
+run <<'CMD'
+NAME=other APP=other envsubst '$NAME $APP $PROM_IMAGE' <probe.yaml | kubectl apply -f -
+NAME=k6-probe APP=k6 envsubst '$NAME $APP $PROM_IMAGE' <probe.yaml | kubectl apply -f -
+kubectl -n "$NS" wait --for=condition=Ready pod/other pod/k6-probe --timeout=120s
+sleep 5
+kubectl -n "$NS" get pods -l 'app in (other,k6)' -L app
+CMD
+run <<'CMD'
+probe deploy/prom http://sim-a:8000/metrics
+probe k6-probe http://sim-a:8000/metrics
+probe other http://sim-a:8000/metrics
+probe k6-probe http://kubernetes.default.svc.cluster.local.:443/
+CMD
+check "Prometheus reaches the engine" kubectl -n "$NS" exec deploy/prom -- wget -T3 -qO- http://sim-a:8000/metrics
+check "a Pod labelled app=k6 reaches the engine" kubectl -n "$NS" exec k6-probe -- wget -T3 -qO- http://sim-a:8000/metrics
+# blocked POD URL: true when the GET timed out, which is how a dropped packet looks.
+blocked() { kubectl -n "$NS" exec "$1" -- wget -T3 -qO- "$2" 2>&1 | grep -q 'timed out'; }
+check "a Pod with no allow rule cannot reach the engine" blocked other http://sim-a:8000/metrics
+check "a Pod labelled app=k6 cannot reach anything but the engines" blocked k6-probe http://kubernetes.default.svc.cluster.local.:443/
+run <<'CMD'
+kubectl -n "$NS" delete pod other k6-probe --wait=true >/dev/null && echo "probe Pods removed"
+CMD
+
 # The k6 script. MODE closed: VUS virtual users, each waiting for its last answer,
 # for DURATION. MODE prefix: one user, the same long prompt five times, then a
 # different long prompt. GATE_P95 and GATE_RPS (when set) become thresholds.
@@ -367,7 +434,8 @@ if (__ENV.GATE_RPS) thresholds.iterations = [`rate>=${__ENV.GATE_RPS}`];
 export const options = { scenarios, thresholds, summaryTrendStats: ['avg', 'med', 'p(95)', 'p(99)', 'max'] };
 
 // A unique first token changes every block hash after it, so these prompts miss the prefix cache.
-export function closed() { ask(`u${__VU}x${__ITER} ${tail}`); }
+// The run name is part of it, so a later run does not reuse an earlier run's blocks.
+export function closed() { ask(`${__ENV.RUN}u${__VU}x${__ITER} ${tail}`); }
 export function prefix() {
   const res = ask(__ITER < 5 ? longA : longB);
   console.log(`PREFIX n=${__ITER + 1} prompt=${__ITER < 5 ? 'A' : 'B'} ms=${res.timings.duration.toFixed(0)}`);
@@ -415,6 +483,7 @@ spec:
             - {name: VUS, value: "${VUS}"}
             - {name: DURATION, value: "${DURATION}"}
             - {name: TARGET, value: "${TARGET}"}
+            - {name: RUN, value: "${RUN}"}
             - {name: WORDS, value: "${WORDS}"}
             - {name: GATE_P95, value: "${GATE_P95}"}
             - {name: GATE_RPS, value: "${GATE_RPS}"}
@@ -624,7 +693,7 @@ run <<'CMD'
 kubectl -n "$NS" get pods --field-selector=status.phase=Running -o custom-columns=NAME:.metadata.name,CPU_REQ:.spec.containers[0].resources.requests.cpu,MEM_REQ:.spec.containers[0].resources.requests.memory,MEM_LIMIT:.spec.containers[0].resources.limits.memory
 echo "node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): $(tr '\n' ' ' <alert-stats.txt)"
 docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
-cat /proc/pressure/memory
+if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo 'no PSI on this host'; fi
 CMD
 
 echo '## step 13: tear down'

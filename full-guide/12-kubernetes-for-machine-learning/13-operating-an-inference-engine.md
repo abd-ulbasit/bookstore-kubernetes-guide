@@ -112,9 +112,10 @@ not measure it. Treat it as a citation, not as a result.
 **Prefix caching.** Each KV block is hashed from its own tokens and from the
 prefix before it. Two requests that begin with the same tokens therefore find
 the same blocks, and the engine can skip prefill for those blocks. The hash is
-sha256 by default since v0.11. Prefix caching is on by default in v0.35.0,
-because `enable_prefix_caching` defaults to `True` in [cache.py][cache]. The
-design note is [prefix_caching.md][prefix].
+sha256 by default since v0.11. Prefix caching is on by default for ordinary
+generative models in v0.35.0. The command line default is `None`, and
+[arg_utils.py][s2r12] resolves it from the model, so some models, and RISC-V
+CPUs, turn it off. The design note is [prefix_caching.md][prefix].
 
 A shared prefix is cheap for the second request. That is good for users and
 bad for a benchmark that repeats one prompt. Part 3 of the hands-on comes back
@@ -162,8 +163,8 @@ being logged.
 | Threat | Control here | More in |
 |---|---|---|
 | Long prompts fill the cache | `--max-model-len`, gateway cap | [12.09][ch09] |
-| Open `/metrics` | Default-deny, explicit allows | [02.06][ch0206] |
-| A load test that runs on | Job deadline, k6 reaches engines only | Here |
+| Open `/metrics` | Default-deny, explicit allows | Step 3b, [02.06][ch0206] |
+| A load test that runs on | Job deadline, k6 reaches engines only | Step 3b |
 | Misleading benchmark | Unique prompts, Little's law | [06.06][ch0606] |
 | Unpinned image, telemetry | Digest pin, usage stats off | [01.01][ch0101] |
 
@@ -187,15 +188,16 @@ runs it, and to anyone else who can reach it. The lab places the namespace
 under a default-deny NetworkPolicy. It then adds `allow-dns`,
 `clients-to-engines` and `engines-from-clients`. The engines accept traffic
 only from the load client and the Prometheus scraper, and they answer only
-those two. Step 1 of the lab applies the four policies and lists them. This
-lab does not capture a denied request. [02.06][ch0206] explains default-deny
-and the allow rules and shows denied requests, and [12.09][ch09] shows a
-denied `/metrics` request against vLLM itself.
+those two. Step 1 of the lab applies the four policies and lists them, and
+step 3b sends a request that they must refuse and one that they must allow.
+[02.06][ch0206] explains default-deny and the allow rules, and [12.09][ch09]
+shows a denied `/metrics` request against vLLM itself.
 
 **Runaway load test.** A load test is a workload that sends traffic on
 purpose. The lab runs k6 as a Job with `activeDeadlineSeconds`. The Job stops
 when the deadline passes, whether or not the test has finished. k6 can reach
-only the engines, so a bad script cannot load a neighbouring service. The lab
+only the engines. Step 3b shows a Pod with k6's label timing out when it asks
+for the API server, so a bad script cannot load a neighbouring service. The lab
 deletes the namespace after the run, which also removes the Job and its
 policies. Cleanup that depends on a person remembering it is not cleanup.
 
@@ -251,15 +253,19 @@ blocks go back to the free pool for the next request.
 
 The engine keeps the KV cache in blocks of a fixed number of tokens. The
 block size is part of the cache config. vLLM v0.35.0 sets
-`DEFAULT_BLOCK_SIZE` to 64 in [vllm/config/cache.py][s2r1], and the lab's
-vLLM run does not override it. A sequence holds a list of blocks, and the
+`DEFAULT_BLOCK_SIZE` to 64 in [vllm/config/cache.py][cache], and a platform
+may change an unset size. The CPU platform does: in
+[vllm/platforms/cpu.py][s2r10] an unset block size becomes 128, because the CPU
+attention backend accepts any multiple of 32. The lab's CPU run set no block
+size, so it most likely used blocks of 128. The simulator part uses 16. A
+sequence holds a list of blocks, and the
 blocks do not have to sit next to each other in GPU memory. The
 PagedAttention paper describes the idea as "inspired by the classical
 virtual memory and paging techniques in operating systems"
-([arXiv 2309.06180][s2r2]).
+([arXiv 2309.06180][paged]).
 
 ```
-one sequence of 300 tokens, blocks of 64
+an illustration: one sequence of 300 tokens, blocks of 64
 
  block 1    block 2    block 3    block 4    block 5
 +--------+ +--------+ +--------+ +--------+ +--------+
@@ -277,7 +283,7 @@ Prefix caching reuses blocks across requests. A full block is keyed by its own
 tokens and the prefix before it, so a second request that starts with the same
 tokens can use the same blocks instead of computing them again. The vLLM
 design note on
-[prefix caching][s2r3]
+[prefix caching][prefix]
 describes the hash. The next section counts memory before any of this runs.
 
 ## Memory arithmetic before you choose a GPU
@@ -333,7 +339,8 @@ is 576 / 9 = 64. The weights are bfloat16, but the lab serves the model with
 `--dtype float32`, so each value takes 4 bytes. The bytes per token are
 2 x 30 x 3 x 64 x 4 = 46,080.
 
-The lab sets `VLLM_CPU_KVCACHE_SPACE=1`, which is one GiB of cache. The
+The lab sets `VLLM_CPU_KVCACHE_SPACE=1`, which is one GiB of cache. That is
+the legacy variable, and the knobs section says why the lab uses it. The
 output below is step 5 of the runner part, which Part 6 of the hands-on
 describes. It is runner output, not reproducible on a small host, because the
 vLLM server needs more memory and disk than a small host has. The first block
@@ -368,12 +375,15 @@ VLLM_CPU_KVCACHE_SPACE=1 (GiB) holds 1073741824 / 46080 = 23302 tokens
 ```
 
 The formula predicts 1,073,741,824 / 46,080 = 23,301.7 tokens. The awk line
-rounds that to 23302. The log reports 23,296 tokens, which is 364 blocks of
-64. In blocks, the formula's figure is 364.09, and the engine allocates whole
-blocks, so the six-token gap is the remainder. The log does not print the
-block size, so that reading rests on the default of 64 in the source. The
-concurrency line agrees with the same count: 23,296 tokens divided by 512
-tokens per request is 45.50.
+rounds that to 23302. The log reports 23,296 tokens. The log does not print
+the block size, so this reading rests on the source: the CPU platform
+replaces an unset block size with 128, so the run most likely used blocks of
+128. In blocks, the formula's figure is 23,301.7 / 128 = 182.04, and the
+engine allocates whole blocks. 182 whole blocks hold 182 x 128 = 23,296
+tokens, so the six-token gap is the remainder. A block size of 64 would give
+364.09 blocks and the same 23,296 tokens, so the log cannot tell the two
+apart. The concurrency line agrees with the same count: 23,296 tokens
+divided by 512 tokens per request is 45.50.
 
 ### What is left for the cache
 
@@ -434,8 +444,9 @@ says so, and you should set the value yourself.
 | `--max-num-seqs` | most sequences in one step | 128 |
 | `--max-model-len` | prompt plus output, in tokens | not pinned here |
 | `--gpu-memory-utilization` | share of GPU memory used | see below |
-| `VLLM_CPU_KVCACHE_SPACE` | CPU KV cache size, in GiB | 4 GB if unset |
-| `--enable-prefix-caching` | reuse of cached prefix blocks | on |
+| `VLLM_CPU_KVCACHE_SPACE` | CPU KV cache size, in GiB (legacy) | unset: no override |
+| `--enable-prefix-caching` | reuse of cached prefix blocks | on for most models |
+| `--no-enable-prefix-caching` | turns that reuse off | not set |
 | `--kv-cache-dtype` | data type of cached keys and values | not pinned here |
 | `--quantization` | weight quantization method | not pinned here |
 | `--tensor-parallel-size` | GPUs that split one model | not run here |
@@ -460,17 +471,26 @@ The sources for the defaults, and what each setting means in practice:
   and ROCm. Otherwise the default is 0.92. The rules are in
   [vllm/config/cache.py lines 186 and 220 to 236][s2r9].
   The 0.90 in the arithmetic above is a choice, not this default.
-- `VLLM_CPU_KVCACHE_SPACE` sets the CPU KV cache in GiB. The code comment in
-  [vllm/envs.py][s2r10]
-  gives 4 GB when it is unset, and the CPU install guide says a larger setting
-  lets vLLM run more requests in parallel. The lab sets it to 1, which gives
-  the 23,296-token cache shown above.
-- Prefix caching is on by default. The default is `enable_prefix_caching`
-  set to True in
-  [vllm/config/cache.py line 271][s2r11].
-  The flag itself is defined in
-  [vllm/engine/arg_utils.py line 1419][s2r12],
-  where it has no default of its own, so the cache config decides.
+- `VLLM_CPU_KVCACHE_SPACE` sets the CPU KV cache in GiB, and it is a legacy
+  setting. The CPU install guide lists its default as `0`, which means vLLM
+  does not override the KV cache size through it, and says to use
+  `--kv-cache-memory-bytes` instead. [vllm/platforms/cpu.py][s2r10] marks it
+  `# Legacy setting` and applies it only when the variable is present. A
+  comment in `vllm/envs.py` mentions 4 GB, and the code does not do that. The
+  guide also says a larger value lets vLLM run more requests in parallel. The
+  lab sets the variable to 1 because [12.09][ch09] does, and that gives the
+  23,296-token cache shown above. On a new setup, prefer
+  `--kv-cache-memory-bytes`.
+- Prefix caching is on by default for ordinary generative models, and the
+  default depends on the model and the platform. The flag
+  `--enable-prefix-caching` has a command line default of `None`.
+  `_set_default_chunked_prefill_and_prefix_caching_args` in
+  [vllm/engine/arg_utils.py lines 3107 to 3150][s2r12] sets it to the model's
+  `is_prefix_caching_supported`, and the same file forces it off on RISC-V
+  CPUs. The `enable_prefix_caching: bool = True` in
+  [vllm/config/cache.py line 271][s2r11] is not what decides it. To turn the
+  cache off, for a benchmark that repeats one prompt, pass
+  `--no-enable-prefix-caching`.
 - `--kv-cache-dtype` sets the type of the cached keys and values. It is the
   only knob here that changes the 2-byte value in the per-token formula.
 - `--quantization` names the quantization method, for example FP8 or INT4,
@@ -534,8 +554,11 @@ them, and the table above names the ten an operator reads first.
 ### Names that changed
 
 `gpu_cache_usage_perc` is gone. vLLM v0.35.0 has no name of that form in
-`vllm/v1/metrics/loggers.py` ([source][loggers]). It was renamed to
-`vllm:kv_cache_usage_perc` ([PR 27133][pr27133]). A dashboard or alert that
+`vllm/v1/metrics/loggers.py` ([source][loggers]). The
+metric is `vllm:kv_cache_usage_perc` now. A later vLLM change that fixes the
+project's own Grafana dashboard ([PR 27133][pr27133]) confirms that the old
+name is outdated. That change edits dashboard JSON, and it is not the rename
+itself. A dashboard or alert that
 still queries the old name shows no data and raises no error. An empty panel
 is the only sign, so check the names after an upgrade.
 
@@ -672,6 +695,31 @@ The windows are 1 minute and 5 seconds. They are not the longer windows of
 to read and its windows short enough to fire inside it. Choose windows that
 match your own budget period when you copy the rule to a real service.
 
+A `[5s]` window holds samples only if Prometheus scrapes often enough.
+`rate()` needs at least two samples inside the range, so a 5 second window
+needs a scrape interval of 2 seconds or less. The lab's `prometheus.yml` sets
+1 second for both scraping and rule evaluation:
+
+```bash
+cat prometheus.yml
+```
+
+<!-- gate: output -->
+```text
+global: {scrape_interval: 1s, evaluation_interval: 1s}
+rule_files: [/etc/prometheus/rules.yml]
+scrape_configs:
+  - job_name: sim-a
+    static_configs: [{targets: ["sim-a:8000"]}]
+  - job_name: sim-b
+    static_configs: [{targets: ["sim-b:8000"]}]
+```
+
+With the default 15 second scrape, the 5 second ratio has no value, the
+`and` is never true, and the page never fires, with no error. If you copy
+the rules to a real Prometheus, scale the windows with your own scrape
+interval: each window must hold two or more samples.
+
 The rule needs a bucket with `le="0.5"`. If the histogram has no bucket at
 that boundary, the expression returns no series and the alert never fires,
 with no error. Check the engine's `/metrics` for the bucket before you copy
@@ -723,12 +771,12 @@ cache from Prometheus, and checks the results with Little's law.
   kubectl v1.37.2 and kind v0.33.0.
 
 - **Scripts and evidence:** two scripts and one evidence file. The lab script
-  is [12-13.sh](../examples/security-lab/labs/12-13.sh), with 13 steps, and
-  it runs the simulator. The second script,
+  is [12-13.sh](../examples/security-lab/labs/12-13.sh), with 13 numbered
+  steps, and it runs the simulator. The second script,
   [12-13-vllm.sh](../examples/security-lab/labs/12-13-vllm.sh), has 10 steps
   and runs real vLLM on CPU. The evidence file,
   [12-13.txt](../examples/security-lab/evidence/12-13.txt), holds both
-  recordings. Steps 1 to 6 of the main part are quoted in Parts 1 and 2.
+  recordings. Steps 1 to 13 are quoted in Parts 1 to 5.
 
 - **Main part:** recorded as "Local recording" on the lab host, which runs
   Ubuntu 26.04.1 LTS with kernel 7.0.0-38-generic, 4 vCPU, about 7 GiB of
@@ -741,8 +789,8 @@ cache from Prometheus, and checks the results with Little's law.
   ([release][s4r2]), k6 2.4.0 ([release][s4r3]) and Prometheus v3.17.0
   ([release][s4r4]). The digests are on lines 41 to 43 of the lab script.
 
-- **Memory:** the engine's node container used 809 to 827 MiB during the
-  16-user run, under 1 GiB. An earlier estimate of 1.2 GiB was too high.
+- **Memory:** the engine's node container used 1.06 to 1.09 GiB during the
+  16-user run, and 742 MiB after the load ended.
 
 - **Cleanup:** the lab ends by removing the namespace p12-13-infer.
 
@@ -751,8 +799,7 @@ cache from Prometheus, and checks the results with Little's law.
   now, and it read the SLI rules at rest in step 11. Step 11 now reads them
   40 seconds into the overload, because the 30 second rates have no value
   when the engine is idle. The runner part took three runs, and the first two
-  never got a ready server. Part 6 tells that story. This chapter records
-  nothing more about the earlier recordings.
+  never got a ready server. Part 6 tells that story.
 
 ### Part 1: two engines, one Prometheus, and the metric names
 
@@ -841,10 +888,10 @@ networkpolicy.networking.k8s.io/engines-from-clients created
 NAME           STATUS   AGE   ENFORCE
 p12-13-infer   Active   0s    restricted
 NAME                   POD-SELECTOR       AGE
-allow-dns              <none>             0s
-clients-to-engines     app in (k6,prom)   0s
-default-deny           <none>             0s
-engines-from-clients   app=sim            0s
+allow-dns              <none>             1s
+clients-to-engines     app in (k6,prom)   1s
+default-deny           <none>             1s
+engines-from-clients   app=sim            1s
 ```
 
 **Step 2.** Two engines run the same manifest, `sim.yaml`, with one value
@@ -954,8 +1001,8 @@ service/sim-b created
 deployment.apps/prom created
 Waiting for deployment "sim-a" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-a" successfully rolled out
+Waiting for deployment "sim-b" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-b" successfully rolled out
-Waiting for deployment "prom" rollout to finish: 0 of 1 updated replicas are available...
 deployment "prom" successfully rolled out
 
 check: the engines and Prometheus are ready: ok
@@ -981,16 +1028,15 @@ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,SIM:.metadata.la
 <!-- gate: output -->
 ```
 NAME                     SIM      READY   PHASE
-prom-575489447d-bq6z5    <none>   true    Running
-sim-a-8546dbc96f-6f9mk   sim-a    true    Running
-sim-b-5b8ddc46b8-zwjng   sim-b    true    Running
+prom-575489447d-8sm4d    <none>   true    Running
+sim-a-8546dbc96f-xjphb   sim-a    true    Running
+sim-b-5b8ddc46b8-55wxc   sim-b    true    Running
 ```
 
 The Prometheus Deployment (`prom.yaml`), its `prometheus.yml` and the k6 Job
 (`k6-job.yaml`) are script-only. They are in the [lab
 script](../examples/security-lab/labs/12-13.sh) and are not repeated here.
-The authoring spec allows output without the manifests where they are long,
-and [06.06](../06-production-readiness/06-capacity-and-cost.md) does the same
+[06.06](../06-production-readiness/06-capacity-and-cost.md) does the same
 for its load lab. Both carry the same baseline as `sim.yaml`. The k6 Job also
 sets `activeDeadlineSeconds: 300` and `backoffLimit: 0`, so a hung test ends
 by itself, and its Pod runs as a numeric non-root user with its own
@@ -1018,7 +1064,8 @@ kubectl -n "$NS" exec deploy/prom -- wget -qO- --header 'Content-Type: applicati
 
 Next, the metric names the engine serves. The check compares them with the
 names the rules read. The simulator's metric list is in its [metrics
-reference][s4r6], and vLLM's own list is in its [metrics design document][s4r7].
+reference][simmetrics], and vLLM's own list is in its [metrics design
+document][vmetrics].
 
 ```bash
 engine sim-a /metrics | grep -E '^# TYPE vllm:' | sed 's/^# TYPE //' | sort | head -40
@@ -1072,6 +1119,75 @@ gpu_cache_usage_perc series on the engine: 0
 num_requests_waiting_by_reason series on the engine: 0
 ```
 
+**Step 3b.** The policies from step 1 should refuse some requests and allow
+others, and until now nothing has tested them. The step starts two throwaway
+Pods from the Prometheus image, which has a BusyBox `wget`. `other` carries
+the label `app=other`, so no allow rule selects it. `k6-probe` carries
+`app=k6`, the label of the k6 Job's Pod, so it gets the same egress rule as
+k6. Both run under the `restricted` baseline.
+
+```bash
+NAME=other APP=other envsubst '$NAME $APP $PROM_IMAGE' <probe.yaml | kubectl apply -f -
+NAME=k6-probe APP=k6 envsubst '$NAME $APP $PROM_IMAGE' <probe.yaml | kubectl apply -f -
+kubectl -n "$NS" wait --for=condition=Ready pod/other pod/k6-probe --timeout=120s
+sleep 5
+kubectl -n "$NS" get pods -l 'app in (other,k6)' -L app
+```
+
+<!-- gate: output -->
+```
+pod/other created
+pod/k6-probe created
+pod/other condition met
+pod/k6-probe condition met
+NAME       READY   STATUS    RESTARTS   AGE   APP
+k6-probe   1/1     Running   0          6s    k6
+other      1/1     Running   0          6s    other
+```
+
+The `probe` helper runs one `wget` with a 3 second timeout from the named Pod
+and prints the first line of the reply, or the error, and the time it took.
+Four requests follow: Prometheus to an engine, `k6-probe` to an engine, `other`
+to an engine, and `k6-probe` to the API server by name.
+
+```bash
+probe deploy/prom http://sim-a:8000/metrics
+probe k6-probe http://sim-a:8000/metrics
+probe other http://sim-a:8000/metrics
+probe k6-probe http://kubernetes.default.svc.cluster.local.:443/
+```
+
+<!-- gate: output -->
+```
+deploy/prom -> http://sim-a:8000/metrics: # HELP process_cpu_seconds_total Total user and system CPU time spent  (0 s)
+k6-probe -> http://sim-a:8000/metrics: # HELP process_cpu_seconds_total Total user and system CPU time spent  (0 s)
+other -> http://sim-a:8000/metrics: wget: download timed out (4 s)
+k6-probe -> http://kubernetes.default.svc.cluster.local.:443/: wget: download timed out (3 s)
+```
+
+Prometheus and the Pod labelled `app=k6` get the metrics page. `other` gets a
+timeout, which is how a dropped packet looks: nothing answers, and `wget`
+gives up after its 3 seconds. Two policies stop it, the default deny on its
+egress and the missing ingress allow on the engine, and the test does not say
+which one dropped the packet. The last request shows that a client with k6's
+label cannot reach the API server either. The default deny blocks it, and the
+`clients-to-engines` egress rule names only Pods labelled `app=sim`. The
+request resolves the name, because `allow-dns` lets the Pod reach DNS, and
+then the connection times out. This lab does not repeat that request with the
+policy removed, so the timeout shows that the request is dropped, not what a
+reachable API server would have answered.
+
+The lab turns each line into a check, and then removes the probe Pods so that
+the footprint in step 12 counts only the engines and Prometheus:
+
+<!-- gate: output -->
+```
+check: Prometheus reaches the engine: ok
+check: a Pod labelled app=k6 reaches the engine: ok
+check: a Pod with no allow rule cannot reach the engine: ok
+check: a Pod labelled app=k6 cannot reach anything but the engines: ok
+```
+
 ### Part 2: a closed-model sweep, the queue and the knee
 
 The load script, `load.js`, is shown here in full. It reads its settings from
@@ -1088,7 +1204,9 @@ closed models and coordinated omission.
 
 The prompts start with a unique token, so each one misses the prefix cache.
 The script's comment says that a unique first token changes every block hash
-after it.
+after it. The token is the run's name plus the user and iteration numbers,
+for example `sw4u1x0`, so a later run does not repeat a prompt that an
+earlier run sent, and find its blocks still in the cache.
 
 ```javascript
 import http from 'k6/http';
@@ -1121,7 +1239,8 @@ if (__ENV.GATE_RPS) thresholds.iterations = [`rate>=${__ENV.GATE_RPS}`];
 export const options = { scenarios, thresholds, summaryTrendStats: ['avg', 'med', 'p(95)', 'p(99)', 'max'] };
 
 // A unique first token changes every block hash after it, so these prompts miss the prefix cache.
-export function closed() { ask(`u${__VU}x${__ITER} ${tail}`); }
+// The run name is part of it, so a later run does not reuse an earlier run's blocks.
+export function closed() { ask(`${__ENV.RUN}u${__VU}x${__ITER} ${tail}`); }
 export function prefix() {
   const res = ask(__ITER < 5 ? longA : longB);
   console.log(`PREFIX n=${__ITER + 1} prompt=${__ITER < 5 ? 'A' : 'B'} ms=${res.timings.duration.toFixed(0)}`);
@@ -1161,16 +1280,15 @@ for c in 1 2 4 8 16; do sweep_point $c sim-a "sw$c"; done
 
 <!-- gate: output -->
 ```
-c=1: LOAD vus=1 thr_per_s=1.42 requests=29 avg_ms=705 p50_ms=705 p95_ms=706 p99_ms=707 max_ms=707 failed=0
-c=2: LOAD vus=2 thr_per_s=2.43 requests=50 avg_ms=819 p50_ms=825 p95_ms=831 p99_ms=836 max_ms=838 failed=0
-c=4: LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1059 p50_ms=1060 p95_ms=1063 p99_ms=1067 max_ms=1067 failed=0
-c=8: LOAD vus=8 thr_per_s=3.78 requests=80 avg_ms=2062 p50_ms=2118 p95_ms=2123 p99_ms=2128 max_ms=2128 failed=0
-c=16: LOAD vus=16 thr_per_s=3.77 requests=88 avg_ms=3946 p50_ms=4238 p95_ms=4256 p99_ms=4264 max_ms=4268 failed=0
+c=1: LOAD vus=1 thr_per_s=1.42 requests=29 avg_ms=706 p50_ms=706 p95_ms=708 p99_ms=709 max_ms=709 failed=0
+c=2: LOAD vus=2 thr_per_s=2.42 requests=50 avg_ms=827 p50_ms=827 p95_ms=831 p99_ms=831 max_ms=832 failed=0
+c=4: LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1060 p50_ms=1062 p95_ms=1065 p99_ms=1067 max_ms=1068 failed=0
+c=8: LOAD vus=8 thr_per_s=3.77 requests=80 avg_ms=2064 p50_ms=2120 p95_ms=2125 p99_ms=2125 max_ms=2126 failed=0
+c=16: LOAD vus=16 thr_per_s=3.77 requests=88 avg_ms=3949 p50_ms=4244 p95_ms=4250 p99_ms=4252 max_ms=4255 failed=0
 ```
 
 Throughput stops rising at four users. From four to sixteen users it stays
-between 3.77 and 3.78 requests per second, while p95 latency rises from 1063
-ms to 4256 ms.
+at 3.77 requests per second, while p95 latency rises from 1065 ms to 4250 ms.
 
 **Step 5.** The awk program joins the sweep file into one table: throughput,
 average and p95 latency, the engine's running and waiting counts, KV cache
@@ -1184,11 +1302,11 @@ awk -F'\t' 'BEGIN{printf "%4s %9s %8s %8s %8s %8s %7s %12s %11s\n","vus","thr/s"
 <!-- gate: output -->
 ```
  vus     thr/s   avg_ms   p95_ms  running  waiting      kv  ttft_p95_ms    tokens/s
-   1      1.42      705      706     1.00     0.00   0.031          242        28.3
-   2      2.43      819      831     2.00     0.00   0.062          242        40.0
-   4      3.77     1059     1063     4.00     0.00   0.125          242        79.3
-   8      3.78     2062     2123     4.00     4.00   0.125         2425        73.0
-  16      3.77     3946     4256     4.00    12.00   0.125         4855        78.2
+   1      1.42      706      708     1.00     0.00   0.031          242        28.3
+   2      2.42      827      831     2.00     0.00   0.062          242        52.2
+   4      3.77     1060     1065     4.00     0.00   0.125          242        79.3
+   8      3.77     2064     2125     4.00     4.00   0.125         2421        76.8
+  16      3.77     3949     4250     4.00    12.00   0.125         4855        78.2
 
 check: no queue at or below max-num-seqs: ok
 check: a queue of several requests at 8 and 16 users: ok
@@ -1197,7 +1315,7 @@ check: running requests stop at max-num-seqs: ok
 
 Up to four users nothing waits. At eight users four requests wait, and at
 sixteen users twelve wait. KV cache usage reaches 0.125 at four users and
-stays there. TTFT p95 is 242 ms up to four users, then 2425 ms at eight and
+stays there. TTFT p95 is 242 ms up to four users, then 2421 ms at eight and
 4855 ms at sixteen.
 
 **Step 5b.** Four users again, this time with 200-word prompts instead of
@@ -1212,7 +1330,7 @@ echo "4 users, 200-word prompts:           $(awk -F'\t' '{printf "kv_cache_usage
 
 <!-- gate: output -->
 ```
-c=4: LOAD vus=4 thr_per_s=2.57 requests=55 avg_ms=1527 p50_ms=1540 p95_ms=1545 p99_ms=1547 max_ms=1547 failed=0
+c=4: LOAD vus=4 thr_per_s=2.57 requests=55 avg_ms=1528 p50_ms=1541 p95_ms=1544 p99_ms=1545 max_ms=1546 failed=0
 4 users, 40-word prompts (step 5):  kv_cache_usage_perc 0.125, TTFT p95 242 ms, 3.77 requests per second
 4 users, 200-word prompts:           kv_cache_usage_perc 0.750, TTFT p95 738 ms, 2.57 requests per second
 
@@ -1246,20 +1364,27 @@ awk -F'\t' '{thr[$1]=$2; avg[$1]=$3; p95[$1]=$4; run[$1]=$5; wait[$1]=$6; e2e[$1
 <!-- gate: output -->
 ```
 knee: the smallest concurrency whose doubling adds under 10% throughput: 4
-floor: p95 706 ms at 1 user; at the knee p95 is 1063 ms (1.5 times the floor)
+floor: p95 708 ms at 1 user; at the knee p95 is 1065 ms (1.5 times the floor)
 Little: vus= 1  thr x avg latency (k6) =  1.00   running+waiting (engine) =  1.00   thr x e2e (engine) =  1.00
-Little: vus= 2  thr x avg latency (k6) =  1.99   running+waiting (engine) =  2.00   thr x e2e (engine) =  1.99
-Little: vus= 4  thr x avg latency (k6) =  3.99   running+waiting (engine) =  4.00   thr x e2e (engine) =  3.99
-Little: vus= 8  thr x avg latency (k6) =  7.79   running+waiting (engine) =  8.00   thr x e2e (engine) =  8.00
-Little: vus=16  thr x avg latency (k6) = 14.88   running+waiting (engine) = 16.00   thr x e2e (engine) = 14.87
+Little: vus= 2  thr x avg latency (k6) =  2.00   running+waiting (engine) =  2.00   thr x e2e (engine) =  2.00
+Little: vus= 4  thr x avg latency (k6) =  4.00   running+waiting (engine) =  4.00   thr x e2e (engine) =  4.00
+Little: vus= 8  thr x avg latency (k6) =  7.78   running+waiting (engine) =  8.00   thr x e2e (engine) =  7.78
+Little: vus=16  thr x avg latency (k6) = 14.89   running+waiting (engine) = 16.00   thr x e2e (engine) = 14.89
 
 check: the knee is at max-num-seqs (4): ok
 check: Little's law holds on the k6 numbers within 10 percent: ok
 check: Little's law holds on the engine's numbers within 15 percent: ok
 ```
 
-The knee is at 4 users, the same as `--max-num-seqs`. The p95 there is 1063
-ms, which is 1.5 times the floor of 706 ms. Little's law holds on the k6
+The knee is at 4 users, the same as `--max-num-seqs`. The p95 there is 1065
+ms, which is 1.5 times the floor of 708 ms. That 1.5 is the configured
+`--time-factor-under-load=1.5`: the simulator multiplies time by 1.5 when
+`max-num-seqs` requests run, and 708 x 1.5 = 1062 is close to 1065. So the
+ratio is a property of the simulator, not a result about engines. The flat
+throughput past 4 users is built in as well, and a real engine often keeps
+gaining throughput as the batch grows toward its limit before it plateaus.
+Read the method from this table: find where throughput stops rising and
+latency leaves its floor. Do not read the ratio. Little's law holds on the k6
 numbers and on the engine's numbers. Each check prints ok in the transcript:
 within 10 percent on the k6 numbers and within 15 percent on the engine's.
 A sweep that fails this check has a measurement problem, such as a harness
@@ -1294,19 +1419,21 @@ grep '^LOAD' raw.log
 vllm:kv_cache_usage_perc{model_name="chat-sim"} 0.125
 vllm:num_requests_running{model_name="chat-sim"} 4
 vllm:num_requests_waiting{model_name="chat-sim"} 8
-vllm:prefix_cache_hits_total{model_name="chat-sim"} 128
+vllm:prefix_cache_hits_total{model_name="chat-sim"} 0
 vllm:prefix_cache_queries_total{model_name="chat-sim"} 27856
-LOAD vus=12 thr_per_s=3.78 requests=84 avg_ms=3021 p50_ms=3176 p95_ms=3190 p99_ms=3199 max_ms=3210 failed=0
+LOAD vus=12 thr_per_s=3.77 requests=84 avg_ms=3026 p50_ms=3180 p95_ms=3189 p99_ms=3190 max_ms=3190 failed=0
 ```
 
-The 12 users fill the four slots, so `vllm:num_requests_running` is 4.
+The counters are cumulative since the engine started, and they read 0 hits
+here because every prompt of every run so far was unique. The 12 users fill
+the four slots, so `vllm:num_requests_running` is 4.
 The other eight wait, so `vllm:num_requests_waiting` is 8. The KV cache is
 0.125 full. `vllm:kv_cache_usage_perc` is a fraction from 0 to 1, not a
 percentage, and the [vLLM metrics design][vmetrics] document describes it
 that way.
 
-The run finished at 3.78 requests per second. The 4-user run in Part 2
-finished at 3.77. Eight extra users bought a longer queue and no more
+The run finished at 3.77 requests per second. The 4-user run in Part 2
+finished at 3.77 too. Eight extra users bought a longer queue and no more
 throughput. The limit here is the slots, so every user past four waits.
 The queue is where the extra users go, and the client's latency numbers
 grow with it. [Little's law][l06] explains why the two numbers move
@@ -1316,15 +1443,16 @@ Two names to keep straight when you build a dashboard, both covered in the
 metrics section. `vllm:num_requests_waiting_by_reason` splits the queue in
 vLLM v0.35.0, and the simulator does not serve it, so a panel on it shows no
 data against the lab engine. `gpu_cache_usage_perc` is the older name of the
-KV cache gauge, and a query on it returns no series ([PR 27133][pr27133]).
+KV cache gauge, and a query on it returns no series. The project's own
+dashboard fix ([PR 27133][pr27133]) treats the old name as outdated.
 Check the names against the live `/metrics` before you write a rule, as step
 3 did.
 
 **The prefix cache.** The mental model section described it: vLLM hashes
 each KV block from its own tokens and the prefix before it, so two requests
 that start with the same text can share the blocks for that text
-([design][vprefix], and `enable_prefix_caching` is True by default in the
-v0.35.0 [cache config][vcache]). The simulator follows the same idea. A cache
+([design][prefix]). In v0.35.0 the engine turns it on for ordinary generative
+models, as the knobs section says. The simulator follows the same idea. A cache
 hit is not prefilled, and with a prefill time per token set, a hit lowers the
 simulated time to first token ([kv-cache docs][simkv]).
 
@@ -1344,19 +1472,19 @@ echo "prefix cache over the run: hits +$((H1 - H0)) tokens of +$((Q1 - Q0)) quer
 
 <!-- gate: output -->
 ```
-PREFIX n=1 prompt=A ms=1037
-PREFIX n=2 prompt=A ms=638
-PREFIX n=3 prompt=A ms=638
-PREFIX n=4 prompt=A ms=638
-PREFIX n=5 prompt=A ms=639
-PREFIX n=6 prompt=B ms=1024
+PREFIX n=1 prompt=A ms=1024
+PREFIX n=2 prompt=A ms=639
+PREFIX n=3 prompt=A ms=641
+PREFIX n=4 prompt=A ms=642
+PREFIX n=5 prompt=A ms=641
+PREFIX n=6 prompt=B ms=1025
 prefix cache over the run: hits +768 tokens of +1230 queried
 ```
 
-The first request takes 1037 ms. The four repeats take 638 or 639 ms, about
-400 ms less. That is the prefill the cache skips: the run queried 1,230 prompt
+The first request takes 1024 ms. The four repeats take 639 to 642 ms, about
+385 ms less. That is the prefill the cache skips: the run queried 1,230 prompt
 tokens over six requests, about 205 per prompt, and the simulator charges 2 ms
-per uncached token. The sixth request, with a new prompt, takes 1024 ms
+per uncached token. The sixth request, with a new prompt, takes 1025 ms
 again, so the cache does not help a prompt it has not seen. The check lines
 in the lab's output say the same thing:
 
@@ -1374,8 +1502,9 @@ This matters for benchmarks. A load that repeats one prompt measures the
 cache, not the engine. The latency it reports is the latency the cache
 earned. Step 11 reads the prefix hit ratio 40 s into the overload and gets
 0, because the prompts in that load are unique. If a load test sends one
-prompt from every user, turn the cache off for the test, or make every
-prompt different, and say which one you did.
+prompt from every user, turn the cache off for the test with
+`--no-enable-prefix-caching`, or make every prompt different, and say which
+one you did.
 
 ### Part 4: a baseline gate for CI
 
@@ -1392,7 +1521,7 @@ cat baseline.json
 ```
 {
   "users": 4,
-  "p95_ms": 1063,
+  "p95_ms": 1065,
   "throughput_per_s": 3.77
 }
 ```
@@ -1401,7 +1530,7 @@ The gate reruns the same closed model at 4 users for 20 s. It holds the run
 to two bounds, and each bound is a k6 threshold:
 
 - The p95 of `http_req_duration` must be under 1.25 times the baseline p95.
-  That is 1.25 x 1063 = 1328.75, which the gate states as 1329 ms.
+  That is 1.25 x 1065 = 1331.25, which the gate states as 1331 ms.
 - The rate of `iterations` must be at least 0.8 times the baseline
   throughput. That is 0.8 x 3.77 = 3.016, which the gate states as 3.02 per
   second.
@@ -1427,8 +1556,8 @@ echo "gate on sim-a (the baseline configuration): k6 exit code $EXIT"
 
 <!-- gate: output -->
 ```
-gate: p(95) < 1329 ms and iterations rate >= 3.02 per second, at 4 users for 20 s
-LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1058 p50_ms=1059 p95_ms=1064 p99_ms=1068 max_ms=1079 failed=0
+gate: p(95) < 1331 ms and iterations rate >= 3.02 per second, at 4 users for 20 s
+LOAD vus=4 thr_per_s=3.77 requests=76 avg_ms=1059 p50_ms=1061 p95_ms=1064 p99_ms=1065 max_ms=1065 failed=0
 gate on sim-a (the baseline configuration): k6 exit code 0
 ```
 
@@ -1452,12 +1581,12 @@ echo "gate on sim-b (the slower configuration): k6 exit code $EXIT"
 <!-- gate: output -->
 ```
 deliberate: sim-b decodes at 45 ms per token instead of 25 ms; the same gate on it must fail
-LOAD vus=4 thr_per_s=2.28 requests=48 avg_ms=1750 p50_ms=1750 p95_ms=1753 p99_ms=1763 max_ms=1765 failed=0
+LOAD vus=4 thr_per_s=2.28 requests=48 avg_ms=1750 p50_ms=1752 p95_ms=1756 p99_ms=1756 max_ms=1757 failed=0
 thresholds on metrics 'http_req_duration, iterations' have been crossed"
 gate on sim-b (the slower configuration): k6 exit code 99
 ```
 
-The throughput fell to 2.28 per second and the p95 rose to 1753 ms. Both
+The throughput fell to 2.28 per second and the p95 rose to 1756 ms. Both
 thresholds are crossed, and k6 names the two metrics in its message. The
 trailing quote in that message is in the captured output. The lab checks
 both halves of the step:
@@ -1517,23 +1646,23 @@ count(ALERTS{alertname="LLMTTFTBudgetBurnPage",alertstate="firing"})
 
 <!-- gate: output -->
 ```
-t= 10s load=running ttft_bad_1m=0.31  ttft_bad_5s=1.00  ttft_p95_30s=4.79   alert=no
-t= 21s load=running ttft_bad_1m=0.69  ttft_bad_5s=1.00  ttft_p95_30s=4.84   alert=firing
+t= 10s load=running ttft_bad_1m=0.30  ttft_bad_5s=1.00  ttft_p95_30s=4.82   alert=no
+t= 21s load=running ttft_bad_1m=0.69  ttft_bad_5s=1.00  ttft_p95_30s=4.85   alert=firing
 t= 33s load=running ttft_bad_1m=0.97  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
 t= 44s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
-t= 57s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
-t= 68s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
-t= 80s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 56s load=running ttft_bad_1m=0.98  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 67s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
+t= 79s load=running ttft_bad_1m=1.00  ttft_bad_5s=1.00  ttft_p95_30s=4.88   alert=firing
 t= 90s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=4.88   alert=no
 t=101s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=4.88   alert=no
-t=112s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
-t=123s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
-t=134s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=122s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=133s load=ended   ttft_bad_1m=1.00  ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
+t=144s load=ended   ttft_bad_1m=NaN   ttft_bad_5s=NaN   ttft_p95_30s=NaN    alert=no
 alert first firing at t=21s, gone at t=90s; the 80 s of load had ended by t=90s
 ```
 
 Read the 1 m column first. It climbs as the slow requests fill the window:
-0.31 at 10 s, 0.69 at 21 s, 0.97 at 33 s, and 1.00 from 68 s on. The 5 s
+0.30 at 10 s, 0.69 at 21 s, 0.97 at 33 s, and 1.00 from 67 s on. The 5 s
 column is 1.00 from the first sample. Under this load, every first token in
 that short window is late.
 
@@ -1570,15 +1699,15 @@ cat sli.txt
 
 <!-- gate: output -->
 ```
-llm:itl:mean_30s{job="sim-a"} = 0.03749833798685955
-llm:tokens_per_second:rate30s{job="sim-a"} = 91.86206896551724
+llm:itl:mean_30s{job="sim-a"} = 0.03749834721660342
+llm:tokens_per_second:rate30s{job="sim-a"} = 89.37931034482759
 llm:prefix_cache_hit:ratio_rate30s{job="sim-a"} = 0
 ```
 
 The mean inter-token latency is 0.0375 s, which is 37.5 ms. That is the
 25 ms per token of `sim-a` times a load factor of 1.5 that the lab applies
 under load. The simulator's time factor under load is documented in the
-[configuration docs][simcfg]. The engine emits 91.9 tokens per second. The
+[configuration docs][s4r5]. The engine emits 89.4 tokens per second. The
 prefix hit ratio is 0, for the unique prompts described in Part 3.
 
 ### The footprint
@@ -1593,9 +1722,9 @@ kubectl -n "$NS" get pods --field-selector=status.phase=Running -o custom-column
 <!-- gate: output -->
 ```
 NAME                     CPU_REQ   MEM_REQ   MEM_LIMIT
-prom-575489447d-bq6z5    100m      128Mi     256Mi
-sim-a-8546dbc96f-6f9mk   100m      64Mi      128Mi
-sim-b-5b8ddc46b8-zwjng   100m      64Mi      128Mi
+prom-575489447d-8sm4d    100m      128Mi     256Mi
+sim-a-8546dbc96f-xjphb   100m      64Mi      128Mi
+sim-b-5b8ddc46b8-55wxc   100m      64Mi      128Mi
 ```
 
 Each simulator asks for 100m of CPU and 64Mi of memory, with a 128Mi limit.
@@ -1608,29 +1737,33 @@ Prometheus are up:
 
 <!-- gate: output -->
 ```
-node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): 811.7MiB / 7.134GiB 827MiB / 7.134GiB 824.9MiB / 7.134GiB 
+node container memory at 20, 40 and 60 s into the 16-user run (k6, both engines and Prometheus up): 1.059GiB / 7.134GiB 1.063GiB / 7.134GiB 1.092GiB / 7.134GiB 
 ```
 
-The samples are 811.7, 827 and 824.9 MiB. The node's own view, from a
-single `docker stats` read at the end of the step, agrees:
+The samples are 1.059, 1.063 and 1.092 GiB. A single `docker stats` read at
+the end of the step comes after the load has ended and k6 is gone, and it
+reads lower:
 
 <!-- gate: output -->
 ```
 NAME                      CPU %     MEM USAGE / LIMIT
-lab-12-13-control-plane   15.03%    809.4MiB / 7.134GiB
+lab-12-13-control-plane   16.61%    742.1MiB / 7.134GiB
 ```
 
-The node container uses 809.4 MiB, against the 7.134 GiB that `docker stats`
-reports as its limit. Memory pressure stayed low through the run. The
-kernel's memory pressure file reads:
+The node container uses 742.1 MiB, against the 7.134 GiB that `docker stats`
+reports as its limit. The step also reads `/proc/pressure/memory`, the
+kernel's memory pressure file. That file exists only on a Linux host with
+pressure stall information, and the lines below come from the lab host. On
+another host the script prints `no PSI on this host` instead. Memory
+pressure stayed low through the run:
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.11 avg300=1.08 total=1422352074
-full avg10=0.00 avg60=0.07 avg300=0.81 total=976664213
+some avg10=0.19 avg60=0.22 avg300=0.08 total=1490801393
+full avg10=0.19 avg60=0.15 avg300=0.05 total=1038327639
 ```
 
-The whole lab, the load generator included, stayed under 1 GiB of node
+The whole lab, the load generator included, stayed under 1.1 GiB of node
 memory in this run. That is the figure to compare against when you rerun the
 lab on other hardware. This footprint does not tell you what a real vLLM
 server would need. That server loads a model, and the model sets the cost.
@@ -1694,7 +1827,7 @@ reader must not leave out, is shown in full below. The namespace, the loader
 Pod, Prometheus and the k6 Job are script-only. They are in
 [`labs/12-13-vllm.sh`](../examples/security-lab/labs/12-13-vllm.sh), they have
 the same baseline as the simulator's manifests, and this part shows their
-output. The authoring spec allows that for long lab output.
+output.
 
 The model is SmolLM2-135M-Instruct at commit
 `12fd25f77366fa6b3b4b768ec3050bf629380bac`. Its
@@ -1886,7 +2019,7 @@ Services of a namespace into every Pod in it, and for a Service named `vllm`
 that includes `VLLM_PORT=tcp://...` ([Service environment
 variables][s6env]). vLLM reads `VLLM_PORT` as its own port setting, and its
 `get_vllm_port` in
-[`vllm/envs.py`](https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/envs.py)
+[`vllm/envs.py`](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/envs.py)
 refuses a URI. The engine core then fails to start.
 
 The first two runs' logs did not keep the line that names the cause. This
@@ -1966,7 +2099,7 @@ Read the table in four places. The queue is close to empty up to two users
 (0.30 waiting at two) and grows from four: 0.70 at four users, then 4.00 at
 eight and 12.00 at sixteen. Throughput stops rising at four users, by the same
 rule as in Part 2: doubling from 4 to 8 users takes throughput from 1.49 to
-1.56 requests per second, under 10 percent, so the knee is 4, the slot count.
+1.56 requests per second, under 10 percent, so the knee is 4.
 The KV gauge peaks at 0.0442, so the cache does not limit this run. Time to
 first token goes from 227 ms to 7673 ms across the sweep, and inter-token
 latency goes from 45.7 to 64.4 ms. The last column is the whole engine's
@@ -1974,8 +2107,16 @@ output in tokens per second, 17.1 at one user and 47.7 at sixteen. Little's
 law holds within 15 percent, and 14.47 against 16 users is the loosest row.
 
 What matches the simulator is the shape: the knee at 4, the queue at 8 and 16
-users with 4 and 12 waiting, and a cache that is nearly empty. What does not
-match is the speed. The latencies here are measured on a shared CPU, and the
+users with 4 and 12 waiting, and a cache that is nearly empty. The knee
+coincides with `--max-num-seqs 4`, and this run cannot say why. The server
+asks for 2 CPUs on a shared 4 vCPU runner, so a plateau at about 1.5 requests
+per second could be the slot limit or CPU saturation. The gauges point
+away from a clean slot story: the running count averages 3.30 and 3.40, not
+4, and 0.70 requests wait at 4 users. Telling the two apart needs another
+point, for example a second run with `--max-num-seqs 8` to see whether the
+knee moves, and this chapter did not run it. In the simulator the cause is
+known, because the slot limit and the time factor are configured. What does
+not match is the speed. The latencies here are measured on a shared CPU, and the
 simulator's are configured, so the two cannot be compared as speeds. The
 average running count at 8 and 16 users is 3.30 and 3.40, under the 4 slots.
 The gauges are 8 second averages, and this chapter did not investigate why
@@ -1984,8 +2125,8 @@ they sit under 4.
 **Runner step 8: prefix caching.** The same 150-word prompt is sent four
 times, and the prefix cache counters are read before and after. vLLM hashes
 each KV block by its tokens and the blocks before it, and the
-[cache config](https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/config/cache.py)
-turns prefix caching on by default.
+engine arguments turn prefix caching on by default for an ordinary generative
+model (see [arg_utils.py][s2r12]).
 
 ```bash
 H0=$(prom_q 'sum(vllm:prefix_cache_hits_total{job="vllm"})'); Q0=$(prom_q 'sum(vllm:prefix_cache_queries_total{job="vllm"})')
@@ -2126,8 +2267,8 @@ The gate numbers and the knee, at 4 users for 20 seconds on `sim-a`:
 | Value | Number |
 |---|---|
 | Knee, the user count where doubling adds under 10 percent throughput | 4 |
-| Baseline p95 at the knee | 1063 ms |
-| Gate: p95 under 1.25 times the baseline | 1329 ms |
+| Baseline p95 at the knee | 1065 ms |
+| Gate: p95 under 1.25 times the baseline | 1331 ms |
 | Baseline throughput at the knee | 3.77 requests per second |
 | Gate: throughput at least 0.8 times the baseline | 3.02 requests per second |
 
@@ -2142,23 +2283,23 @@ None of the following was run. No output from them appears above.
 
 - **GPU behaviour.** The runner had no GPU. vLLM's default
   `gpu_memory_utilization` depends on the platform. The
-  [cache config](https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/config/cache.py)
+  [cache config](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py)
   sets it to 1.0 with the extensible KV cache on CUDA and ROCm, and to 0.92
   otherwise. Nothing here shows GPU behaviour: tensor parallelism, FP8 and
   INT4 throughput and the Qwen2.5-7B-Instruct memory arithmetic are formulas
   and citations only. The sources are the
   [model card](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct), the
   [quantization study](https://arxiv.org/abs/2411.02355) and vLLM's
-  [quantization page](https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/docs/features/quantization/README.md).
+  [quantization page](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/quantization/README.md).
 - **`vllm:num_requests_waiting_by_reason`.** vLLM v0.35.0 splits the waiting
   count into `capacity` and `deferred`, and the reasons sum to
   `vllm:num_requests_waiting`, per the
-  [logger source](https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/v1/metrics/loggers.py).
+  [logger source](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/metrics/loggers.py).
   The simulator does not serve it, and the CPU run did not print it, so the
   chapter reads only the total.
 - **Speculative decoding.** The vLLM README describes it as a way to "reduce
   inter-token latency under medium-to-low QPS, memory-bound workloads". See the
-  [speculative decoding README](https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/docs/features/speculative_decoding/README.md).
+  [speculative decoding README](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/README.md).
   No number here measures it.
 - **llama.cpp and GGUF.** An optional part of the plan that was dropped for
   size and not tried. A llama.cpp server would carry over the lessons on
@@ -2167,6 +2308,10 @@ None of the following was run. No output from them appears above.
 - **SGLang and TensorRT-LLM.** Not run. See the
   [SGLang](https://github.com/sgl-project/sglang) and
   [TensorRT-LLM](https://github.com/NVIDIA/TensorRT-LLM) repositories.
+- **What sets the knee on CPU.** The real-vLLM sweep has a knee at 4 users,
+  the same as `--max-num-seqs`. The run does not separate the slot limit from
+  CPU saturation on a shared runner. A run with `--max-num-seqs 8` would
+  show whether the knee moves, and it was not made.
 - **`vllm bench serve`, guidellm and genai-perf.** Named, not run. The load in
   this chapter came from k6, which the guide already teaches.
 
@@ -2195,7 +2340,7 @@ in step 5.
 
 Up to 4 users nothing waits. From 8 users the waiting count is the number
 of users minus the 4 slots: 8 minus 4 is 4, and 16 minus 4 is 12. Throughput
-stays at 3.77 to 3.78 requests per second from 4 users on. That point is the
+stays at 3.77 requests per second from 4 users on. That point is the
 knee. Past it, extra users add queue time and no extra completions.
 
 The cache is not the limit in this sweep. The requests carry 40-word prompts,
@@ -2206,8 +2351,8 @@ Raising the cache size will not shorten that queue.
 Little's law is the check on these numbers. With no think time, the number of
 requests in flight, N, equals throughput, X, times the time each request
 spends in the system, R. So R is N divided by X. For the five rows of the
-sweep, N divided by X gives 704, 823, 1061, 2116 and 4244 ms. The k6 averages
-in step 4 are 705, 819, 1059, 2062 and 3946 ms. The two agree at the low end
+sweep, N divided by X gives 704, 826, 1061, 2122 and 4244 ms. The k6 averages
+in step 4 are 706, 827, 1060, 2064 and 3949 ms. The two agree at the low end
 and drift apart at 16 users, where the gap is the largest. The check in step 6
 accepts that, and a gap much wider than this one would mean something in the
 measurement is wrong. The law is taught with the capacity model in
@@ -2223,8 +2368,11 @@ sequence keeps a block table. The table maps the sequence's logical token
 positions to physical KV blocks, and the scheduler takes new blocks from a
 shared pool as the sequence grows. A block holds a fixed number of tokens.
 
-The block size is set per engine. vLLM v0.35.0 defaults to 64 tokens, and the
-CPU run did not override it. The simulator's lab run uses blocks of 16 tokens.
+The block size is set per engine. The config default in vLLM v0.35.0 is 64
+tokens, a platform can change an unset size, and the CPU platform sets 128.
+The CPU run did not set one, and its log does not print the size, so it most
+likely used 128. Keep 64 as the config default that other backends may also
+change. The simulator's lab run uses blocks of 16 tokens.
 The simulator accepts 8, 16, 32, 64 and 128 for `block-size`, as its
 [configuration
 reference](https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/configuration.md)
@@ -2235,12 +2383,15 @@ Prefix caching shares blocks between requests. vLLM hashes each block from
 its own tokens and the prefix before it. The hash uses sha256 by default
 since v0.11. Two requests that start with the same prefix map to the same
 physical blocks, so the second request does not prefill those tokens again.
-`enable_prefix_caching` defaults to True at v0.35.0, per the
-[prefix caching design](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/prefix_caching.md).
+Prefix caching is on by default for ordinary generative models at v0.35.0
+(see [arg_utils.py][s2r12]). The [prefix caching
+design][prefix] describes the hash.
 
 The simulator follows the same idea. It tracks resident token blocks, and a
 cache hit is not prefilled. With `prefill-time-per-token` set, a hit lowers
-the simulated time to first token, as the [KV cache notes](https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/kv-cache.md) describe.
+the simulated time to first token, as the
+[KV cache notes](https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/kv-cache.md)
+describe.
 
 Preemption is what the engine does when the cache runs out of blocks while
 requests are running. The vLLM metrics document says that in v1 the strategy
@@ -2261,17 +2412,17 @@ lab's step 10 shows it. An alert that compares against the series sees a value
 that is never above the threshold.
 
 Step 10 of the lab shows the effect. The load ran for 80 seconds with 16
-users. The 1-minute bad-TTFT share rose from 0.31 at 10 seconds to 1.00 at
-68 seconds, and the alert went to firing at 21 seconds. The load had ended
+users. The 1-minute bad-TTFT share rose from 0.30 at 10 seconds to 1.00 at
+67 seconds, and the alert went to firing at 21 seconds. The load had ended
 by 90 seconds. The 5-second share read `NaN` from that point on, because
 its window held no first tokens, and the alert cleared. The 1-minute share
 stayed at 1.00 for a while longer, because its window still held the slow
-requests. The 30-second p95 read `NaN` from 112 seconds. The alert did not
+requests. The 30-second p95 read `NaN` from 122 seconds. The alert did not
 fire for the idle engine.
 
 Step 11 reads the other service-level recording rules 40 seconds into the
-overload. The values were `llm:itl:mean_30s` at 0.03749833798685955,
-`llm:tokens_per_second:rate30s` at 91.86206896551724, and
+overload. The values were `llm:itl:mean_30s` at 0.03749834721660342,
+`llm:tokens_per_second:rate30s` at 89.37931034482759, and
 `llm:prefix_cache_hit:ratio_rate30s` at 0. The prefix hit ratio is zero there
 because the overload requests did not repeat a prefix.
 
@@ -2296,9 +2447,9 @@ the bounds before you trust a threshold.
 
 > **In production:** an engine upgrade can rename a metric. The vLLM logger
 > at v0.35.0 has no `gpu_cache_usage_perc`. The name became
-> `kv_cache_usage_perc`, see [vLLM PR 27133][pr27133].
-> A dashboard built on the old name shows no data after the upgrade, and no
-> alert fires, because the series is absent. Pin the engine by digest, read
+> `kv_cache_usage_perc`. The project's own dashboard fix, [PR 27133][pr27133],
+> treats the old name as outdated. A dashboard built on the old name shows no
+> data after the upgrade, and no alert fires, because the series is absent. Pin the engine by digest, read
 > the release notes before each upgrade, and check every dashboard query
 > against `/metrics` on the new version.
 
@@ -2405,7 +2556,7 @@ baseline p95 and 0.8 times the baseline throughput):
 export const options = {
   thresholds: {
     http_req_failed: ['rate<0.01'],
-    http_req_duration: ['p(95)<1329'],
+    http_req_duration: ['p(95)<1331'],
     iterations: ['rate>=3.02'],
   },
 };
@@ -2451,7 +2602,7 @@ the slot count and the waiting reasons before you touch the cache.
 The engine runs 4 sequences at once, because `max-num-seqs` is 4. Up to that
 point every user has a slot, and the waiting count is 0. From 8 users the
 waiting count is the user count minus 4. The extra users add queue time, and
-throughput stays near 3.77 to 3.78 requests per second.
+throughput stays near 3.77 requests per second.
 
 </details>
 
@@ -2596,27 +2747,24 @@ the environment of the running container and the last lines of its log.
 [ch0607]: ../06-production-readiness/07-slos-and-error-budgets.md
 [sim]: https://github.com/llm-d/llm-d-inference-sim/releases/tag/v1.1.0
 [paged]: https://arxiv.org/abs/2309.06180
-[prefix]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/docs/design/prefix_caching.md
-[sched]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/config/scheduler.py
-[cache]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/config/cache.py
-[loggers]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/v1/metrics/loggers.py
-[vmetrics]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/docs/design/metrics.md
-[s2r1]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py
-[s2r2]: https://arxiv.org/abs/2309.06180
-[s2r3]: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/prefix_caching.md
+[prefix]: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/prefix_caching.md
+[sched]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py
+[cache]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py
+[loggers]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/metrics/loggers.py
+[vmetrics]: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/design/metrics.md
 [s2r4]: https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
 [s2r5]: https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/raw/12fd25f77366fa6b3b4b768ec3050bf629380bac/config.json
 [s2r6]: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/quantization/README.md
 [s2r7]: https://arxiv.org/abs/2411.02355
 [s2r8]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py#L42
 [s2r9]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py#L186
-[s2r10]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/envs.py
+[s2r10]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/platforms/cpu.py
 [s2r11]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py#L271
-[s2r12]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L1419
+[s2r12]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3107
 [s2r13]: https://github.com/sgl-project/sglang
 [s2r14]: https://github.com/NVIDIA/TensorRT-LLM
 [s2r15]: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/speculative_decoding/README.md
-[simmetrics]: https://raw.githubusercontent.com/llm-d/llm-d-inference-sim/v1.1.0/docs/metrics.md
+[simmetrics]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/metrics.md
 [pr27133]: https://github.com/vllm-project/vllm/pull/27133
 [k6thr]: https://grafana.com/docs/k6/latest/using-k6/thresholds/
 [burn-rate]: ../06-production-readiness/07-slos-and-error-budgets.md#burn-rate
@@ -2625,14 +2773,9 @@ the environment of the running container and the last lines of its log.
 [s4r2]: https://github.com/llm-d/llm-d-inference-sim/releases/tag/v1.1.0
 [s4r3]: https://github.com/grafana/k6/releases/tag/v2.4.0
 [s4r4]: https://github.com/prometheus/prometheus/releases/tag/v3.17.0
-[s4r5]: https://raw.githubusercontent.com/llm-d/llm-d-inference-sim/v1.1.0/docs/configuration.md
-[s4r6]: https://raw.githubusercontent.com/llm-d/llm-d-inference-sim/v1.1.0/docs/metrics.md
-[s4r7]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/docs/design/metrics.md
-[vprefix]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/docs/design/prefix_caching.md
-[vcache]: https://raw.githubusercontent.com/vllm-project/vllm/v0.35.0/vllm/config/cache.py
-[simkv]: https://raw.githubusercontent.com/llm-d/llm-d-inference-sim/v1.1.0/docs/kv-cache.md
-[simcfg]: https://raw.githubusercontent.com/llm-d/llm-d-inference-sim/v1.1.0/docs/configuration.md
-[k6codes]: https://raw.githubusercontent.com/grafana/k6/v2.4.0/errext/exitcodes/codes.go
+[s4r5]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/configuration.md
+[simkv]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/kv-cache.md
+[k6codes]: https://github.com/grafana/k6/blob/v2.4.0/errext/exitcodes/codes.go
 [l06]: ../06-production-readiness/06-capacity-and-cost.md
 [l07]: ../06-production-readiness/07-slos-and-error-budgets.md
 [lab]: ../examples/security-lab/labs/12-13.sh
