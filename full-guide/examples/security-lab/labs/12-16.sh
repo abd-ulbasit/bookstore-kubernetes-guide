@@ -31,8 +31,9 @@
 #
 # Tools. kind, kubectl and helm are downloaded at a pinned release and checked against
 # the SHA-256 the project publishes. The Kueue chart is the release asset, checked
-# against the pin, and against the GitHub digest when the API provides one. The KWOK manifests and the ProvisioningRequest
-# CRD are checked against pinned SHA-256 values. Images are pinned by digest.
+# against a pinned SHA-256 (the value equals the digest GitHub shows for the asset). The
+# KWOK manifests and the ProvisioningRequest CRD are checked against pinned SHA-256
+# values. Images are pinned by digest.
 #
 # KWOK's stage-fast.yaml completes every Pod that a Job owns at once. The script deletes
 # that one Stage where a Job has to keep its GPUs, and says so. The steps that fail
@@ -285,7 +286,8 @@ $( [ "$1" = fair ] && printf '    fairSharing: {preemptionStrategies: [LessThanO
 YAML
 }
 # kueue_install CONTEXT [fair]: label the namespace, install the pinned chart, then wait until the webhooks answer
-# (a Deployment can be Ready a moment before the webhook endpoint serves, and then the first apply is refused).
+# (while a webhook cannot be called, every apply of a Kueue object is refused; a server-side dry run of a ResourceFlavor
+# succeeds only once the webhooks answer).
 kueue_install() {
   ns_yaml "$KQ" | kubectl --context "$1" apply -f - >/dev/null
   kueue_values $2 >values.yaml
@@ -303,11 +305,10 @@ get "kubectl $KUBECTL_V" "https://dl.k8s.io/release/$KUBECTL_V/bin/$os/$arch/kub
 get "helm $HELM_V" "https://get.helm.sh/helm-$HELM_V-$os-$arch.tar.gz" "$HELM_SHA" "https://get.helm.sh/helm-$HELM_V-$os-$arch.tar.gz.sha256sum" helm.tgz || exit 2
 tar -xzf helm.tgz -C . "$os-$arch/helm" && mv "$os-$arch/helm" bin/helm
 chmod +x bin/kind bin/kubectl bin/helm
-# The chart is the release asset; GitHub shows the SHA-256 of each asset in the release's API record.
-pub=$(curl -fsSL "https://api.github.com/repos/kubernetes-sigs/kueue/releases/tags/v$KUEUE_V" | grep -A2 "\"name\": \"kueue-$KUEUE_V.tgz\"" | grep -o 'sha256:[0-9a-f]*' | head -1)
+# The chart is the release asset, checked against the pinned SHA-256.
 curl -fsSL -o "kueue-$KUEUE_V.tgz" "https://github.com/kubernetes-sigs/kueue/releases/download/v$KUEUE_V/kueue-$KUEUE_V.tgz"
-if [ "$(sha256_of kueue-$KUEUE_V.tgz)" = "$KUEUE_CHART_SHA" ] && { [ -z "$pub" ] || [ "$pub" = "sha256:$KUEUE_CHART_SHA" ]; }; then
-  echo "kueue chart $KUEUE_V: sha256 ${KUEUE_CHART_SHA:0:16}... matches the pin${pub:+ and the digest GitHub shows for the asset}"
+if [ "$(sha256_of kueue-$KUEUE_V.tgz)" = "$KUEUE_CHART_SHA" ]; then
+  echo "kueue chart $KUEUE_V: sha256 ${KUEUE_CHART_SHA:0:16}... matches the pin"
 else echo "kueue chart: CHECKSUM MISMATCH"; exit 2; fi
 get "ProvisioningRequest CRD (autoscaler 1.37.0)" "$PR_CRD_URL" "$PR_CRD_SHA" - pr-crd.yaml || exit 2
 for c in $M $W; do kind get clusters 2>/dev/null | grep -qx "$c" && { echo "refusing to run: a kind cluster named $c already exists; delete it first" >&2; exit 2; }; done
