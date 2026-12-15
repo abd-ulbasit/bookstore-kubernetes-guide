@@ -28,7 +28,7 @@
 > vs the a-la-carte stack** the guide built piece by piece (Argo
 > Workflows + KServe + MLflow + Karpenter + Kueue): a fair tradeoff;
 > **the internal developer platform for ML** (Backstage scaffolder that
-> creates a new ML project namespace + Kueue queue + Argo WorkflowTemplate
+> is meant to create a new ML project namespace + Kueue queue + Argo WorkflowTemplate
 > scaffold: cross-ref to [Part 11 ch.10](../11-advanced-production-patterns/10-platform-engineering.md)
 > and [`examples/bookstore/platform/`](../examples/bookstore/platform/));
 > the **capstone exercise** end-to-end on kind; an honest **"what we did
@@ -333,7 +333,9 @@ repository's runner job. No cloud account was used. The script exited 0.
   installs OpenCost.
 - Cluster: one kind node, Kubernetes v1.37.0, containerd 2.3.4, built from
   `cluster-restricted-default.yaml`. kubectl v1.37.2, Helm v3.22.1, Python
-  3.14.4 and jq 1.8.1. The chart is `opencost/opencost` 2.5.33, which ships
+  3.14.4 and jq 1.8.1. Steps 0 to 5 ran with Helm v4.1.4 and steps 13a to 13j
+  with Helm v3.22.1, so a reader who runs both parts with one Helm may see
+  small differences, such as in `--wait`. The chart is `opencost/opencost` 2.5.33, which ships
   OpenCost 1.121.3. Prometheus is v3.16.0 and kube-state-metrics v2.21.0.
   Every image is pinned by digest in the script, and the chart by the SHA-256
   of its archive. The harness supplies the tools, and the script does not pin
@@ -630,7 +632,8 @@ above its results:
   (<https://nvidia.github.io/TensorRT-LLM/performance/perf-overview.html>).
 - **Throughput, 70B model.** 4,181.06 output tokens per second for Llama 3.3
   70B in FP8 on two H100s (tensor parallel size 2), the same lengths, the
-  same page. It is the total across the two GPUs.
+  same page. The page names the metric Total Output Throughput, and the
+  figure is read here as the total across both GPUs.
 
 Utilisation is in none of those sources. It is a what-if input, and nothing
 here claims a measured value for it. Set `GPU_PRICE=4.79` and run both models
@@ -683,16 +686,23 @@ What the tables do not say:
   client that sends requests at an infinite rate, so each is an upper bound
   for that model on that setup. Traffic below that load produces fewer tokens
   per second, which is what the utilisation input stands in for.
-- They count output tokens only. Input tokens use GPU time too, and the tables
-  do not price them.
+- The figures are per output token for one request shape, 1000 input and 1000
+  output tokens. Prefill time for the 1000 input tokens is already inside the
+  tokens-per-second figure, so do not add an input cost on top. A prompt that
+  is longer or shorter relative to the output gives a different tokens per
+  second, so read the table row for your shape or measure your own.
 - Nothing sets a latency target. A cheap token that arrives after the user has
   left is not a saving.
 - Both models are FP8 weights, so both rows are already the quantised case.
   The tables do not show what quantising saved.
 - The NVIDIA page was last updated on 15 September 2025, from the
-  TensorRT-LLM 1.1.0rc5 docs, and the price page has no date. These are
-  dated references. No throughput from this guide's own engine is used:
-  12.13 <!-- link-later: 12.13 --> is not in the tree yet.
+  TensorRT-LLM 1.1.0rc5 docs build, and the page says its tables were collected
+  for the v0.21 benchmarks. The price page has no date. These are dated
+  references. No throughput from this guide's own engine is used. To replace
+  NVIDIA's reference throughput with your own, read the measured output tokens
+  per second from `vllm:generation_tokens_total`, as
+  [12.13](13-operating-an-inference-engine.md#the-metrics-an-operator-reads)
+  does for its engine.
 
 When the cost per million tokens is too high, there are three levers, and each
 one is a row of the tables, so you can test it with the same script before you
@@ -708,13 +718,16 @@ buy anything:
   and the script needs both for the same model. A lower price alone moves only
   the top of the formula.
 
-OpenCost 1.121.0 computes this itself. It added `llm_cost_per_million_tokens`
-and `llm_total_hourly_cost`, which it derives from the token counters of a
-vLLM engine (the
+OpenCost 1.121.0 has its own version of this. It added
+`llm_cost_per_million_tokens` and `llm_total_hourly_cost`, which it derives
+from the token counters of a vLLM engine (the
 [release post](https://www.cncf.io/blog/2026/08/05/opencost-1-121-0/) and the
 [inference cost note](https://opencost.io/blog/opencost-llmd-inference-cost/)).
-This lab ran no engine, so those two metrics are cited, not run (see *Cited,
-not run*).
+Its metric is a blended cost per million tokens, with separate input and
+output cost labels and a basis label that says whether the cost comes from
+usage or from allocation. It is not the same quantity as this script's
+figure, which is per output token for one request shape. This lab ran no
+engine, so those two metrics are cited, not run (see *Cited, not run*).
 [13.10](../13-grand-capstone-bookstore-platform/10-cost-opencost-per-tenant-finops.md)
 has the per-tenant view with one $/GPU-hour line. This part adds the per-token
 view.
@@ -870,8 +883,8 @@ pod/gpu-b2 created
 Pending: 0/1 nodes are available: 1 Insufficient nvidia.com/gpu. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.
 ```
 
-**A stub exporter and Prometheus.** The DCGM exporter is the stub from 12.12
-<!-- link-later: 12.12 -->, kept in the tree as
+**A stub exporter and Prometheus.** The DCGM exporter is the stub from
+[12.12](12-gpu-fleet-operations.md), kept in the tree as
 [`dcgm-exporter-stub.yaml`](../examples/bookstore/ml/gpu-health/dcgm-exporter-stub.yaml)
 and applied unchanged. Its values are fixed and made up, it exports no series
 that names a Pod, and it has no `DCGM_FI_PROF_GR_ENGINE_ACTIVE`. That decides
@@ -987,8 +1000,8 @@ node_gpu_count 2
 node_gpu_hourly_cost 4.79
 p12-08-team-a/gpu-a requests 1
 p12-08-team-b/gpu-b requests 1
-p12-08-team-a: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
-p12-08-team-b: gpuCount 1, minutes 3.9896, gpuHours 0.06649, gpuCost 0.3185, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-a: gpuCount 1, minutes 3.90357, gpuHours 0.06506, gpuCost 0.31164, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-b: gpuCount 1, minutes 3.90357, gpuHours 0.06506, gpuCost 0.31164, gpuCost / gpuHours 4.79, usage null, efficiency 0
 ```
 
 Read it in three parts.
@@ -1021,13 +1034,13 @@ pq 'min_over_time(timestamp(node_gpu_hourly_cost)[1h:15s])' '"first node_gpu_hou
 
 <!-- gate: output -->
 ```
-gpu-a started 2026-12-15T19:01:31Z
-OpenCost counts gpu-a from 2026-12-15T19:05:00Z to 2026-12-15T19:08:59Z
-first node_gpu_hourly_cost sample at 2026-12-15T19:02:51Z
+gpu-a started 2026-12-15T19:31:12Z
+OpenCost counts gpu-a from 2026-12-15T19:35:00Z to 2026-12-15T19:38:54Z
+first node_gpu_hourly_cost sample at 2026-12-15T19:32:47Z
 ```
 
 The Pod had run for about seven and a half minutes, and OpenCost counted
-about 4 of them (the `minutes 3.9896` above). Counting began at the five-minute
+about 4 of them (the `minutes 3.90357` above). Counting began at the five-minute
 mark after OpenCost's first node-cost sample. The same thing happened in the
 four recordings that printed the first sample, but the lab did not establish
 why.
@@ -1104,7 +1117,10 @@ renamed the profiling series to `DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO`. Its 4.8.4
 default counters file has `DCGM_FI_PROF_GR_ENGINE_ACTIVE`, and the file of
 4.9.0 and of 4.10.0 has only the new name. OpenCost v1.121.3 and v1.121.5 still
 query the old one. So on a current exporter next to those versions, the usage
-fields stay empty and efficiency stays 0, with every label right. One way out
+fields stay empty and efficiency stays 0, with every label right. The
+device-info query reads `DCGM_FI_DEV_DEC_UTIL`, which 4.9.0 renamed to
+`DCGM_FI_DEV_DEC_UTIL_RATIO`, so the GPU model and device details can be
+empty too (not run). One way out
 is a relabel rule that renames the series, like the lab's. Another is a custom
 counters file. The 4.9.0 notes say a field's new name and its old aliases
 select the same field, but not which series name the exporter then prints, so
@@ -1112,8 +1128,8 @@ that one is unchecked. No exporter-side fix was run here. The lab's rename
 acts on a stub (see *Cited, not run*).
 
 **The footprint.** Before cleanup, the script measures what the stack uses.
-The four namespaces held 147 MiB of Pod working set together (48, 91, 4 and
-4), and the node's container used 897 MiB, on a host with 7 GiB. The last two
+The four namespaces held 138 MiB of Pod working set together (49, 81, 4 and
+4), and the node's container used 795 MiB, on a host with 7 GiB. The last two
 lines are the memory pressure of that host. The `avg` values are the share of
 the last 10, 60 and 300 seconds in which tasks stalled on memory, and `total`
 is the stall time in microseconds since the host booted, so it says nothing
@@ -1127,13 +1143,13 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```
-p12-08-opencost 48 MiB
-p12-08-prom 91 MiB
+p12-08-opencost 49 MiB
+p12-08-prom 81 MiB
 p12-08-team-a 4 MiB
 p12-08-team-b 4 MiB
-lab-12-08-cost-control-plane cpu 13.16% memory 896.6MiB / 7.134GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1492635568
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1039962741
+lab-12-08-cost-control-plane cpu 20.19% memory 795.2MiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.11 total=1495095797
+full avg10=0.00 avg60=0.00 avg300=0.07 total=1041944001
 ```
 
 That is a size for the stack on a 7 GiB host. It is not a sizing rule for a
@@ -1147,7 +1163,12 @@ The price in 1a depends on how the capacity is bought. None of these was run.
 a table and says where Kueue fits.
 
 - **Reserved capacity** gets "our lowest prices" on request at Lambda
-  (<https://lambda.com/pricing>). It changes the price per GPU-hour.
+  (<https://lambda.com/pricing>). EC2 Capacity Blocks for ML reserve GPU
+  instances for a future date, with a start up to 8 weeks ahead, and a block
+  cannot be cancelled
+  ([EC2 guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html);
+  the [12.16](16-sharing-a-gpu-fleet.md#where-the-gpus-come-from) table has the
+  row). It changes the price per GPU-hour.
 - **Flex-start** on GKE gives a discount of up to 53 percent for work that can
   wait ([GKE concept](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dws)).
   It changes the price per GPU-hour.
@@ -1156,6 +1177,11 @@ a table and says where Kueue fits.
   It changes the price too, and adds an eviction risk that no table here
   shows. [How it works under the hood](#how-it-works-under-the-hood) has the
   retry rule.
+- **SkyPilot** is one interface over Kubernetes clusters, Slurm clusters,
+  clouds and on-prem machines, and a service's replicas can span regions,
+  clouds, clusters and pricing models, on-demand and spot
+  ([overview](https://docs.skypilot.ai/en/latest/overview.html)). It changes
+  where the price comes from, not the formula of 1a.
 
 ### 2. Cap the spend: a job count, a run deadline and retries
 
@@ -1653,8 +1679,10 @@ The lab did not run these. Each rests on the source named.
 - **The throughput inputs of 1a.** They are NVIDIA's H100 maximum-load
   numbers from the
   [TensorRT-LLM performance overview](https://nvidia.github.io/TensorRT-LLM/performance/perf-overview.html),
-  not measured here. No CPU tokens-per-second figure is used, because 12.13
-  <!-- link-later: 12.13 --> is not in the tree.
+  not measured here. No CPU tokens-per-second figure is used. Measure your own
+  from `vllm:generation_tokens_total`, as
+  [12.13](13-operating-an-inference-engine.md#the-metrics-an-operator-reads)
+  does for its engine.
 - **A real dcgm-exporter and its Pod mapping on a real GPU.** The stub's
   values are made up. The usage series and its labels are read from the
   OpenCost v1.121.3 source, in
@@ -1680,11 +1708,14 @@ The lab did not run these. Each rests on the source named.
   [Pod disruption conditions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions).
   The drain case, which sets the same condition, is run in
   [01.07 section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
-- **The JobSet restart budget under spot evictions.** That an
-  eviction-driven restart counts toward `failurePolicy.maxRestarts` unless a
-  rule with action `RestartJobSetAndIgnoreMaxRestarts` matches it is read from
+- **The JobSet restart budget under spot evictions.** That a failed child Job
+  counts toward `failurePolicy.maxRestarts`, and that a `failurePolicy` rule
+  matches only on a Job failure reason or message, are read from
   [`jobset_types.go`](https://github.com/kubernetes-sigs/jobset/blob/main/api/jobset/v1alpha2/jobset_types.go)
-  (the comments on `FailurePolicyAction`). No JobSet was evicted.
+  (`FailurePolicyRule`, `onJobFailureReasons` and `onJobFailureMessagePatterns`).
+  That a `podFailurePolicy` in the replicated job's Job template keeps the
+  child Job alive is the Job rule applied to that template, and is also
+  unrun. No JobSet was evicted.
 - **The Backstage template.** There is no Backstage instance in the lab and
   no `skeleton` directory in the tree, so nobody has run
   [`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml).
@@ -1718,12 +1749,36 @@ The lab did not run these. Each rests on the source named.
   rule with a drain in
   [01.07, section 4d](../01-core-workloads/07-jobs-and-cronjobs.md#4d-a-drain-does-not-use-up-the-budget).
   This chapter did not run a spot eviction against a Job (see *Cited, not
-  run*). A JobSet restarts the whole set under `failurePolicy.maxRestarts`,
-  and its `successPolicy` only decides when the set counts as succeeded. A
-  restart caused by an evicted Pod counts toward `maxRestarts` unless a
-  `failurePolicy` rule with action `RestartJobSetAndIgnoreMaxRestarts` matches
-  it, so the same trap is there (the API is in *Further reading*, and this too
-  was not run). KubeRay and PyTorchJob restart from a checkpoint. A spot node
+  run*).
+
+  Whether an interruption carries `DisruptionTarget` depends on the path, and
+  the condition's reason says which. The
+  [Pod disruption conditions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/#pod-disruption-conditions)
+  list these: `EvictionByEvictionAPI` for a drain or a Karpenter eviction (the
+  case 01.07 runs), `TerminationByKubelet` for a graceful node shutdown,
+  `DeletionByTaintManager` for a `NoExecute` taint the Pod does not tolerate,
+  and `DeletionByPodGC` for a Pod bound to a Node that no longer exists. An
+  abrupt spot reclaim on a node without graceful node shutdown sets the
+  condition only through the taint or the Pod garbage collection path, once
+  the Node is tainted or gone. After a real interruption, check
+  `kubectl get pod POD -o jsonpath='{.status.conditions}'` before you trust
+  the rule. AWS's two-minute notice is best effort (see
+  [12.16](16-sharing-a-gpu-fleet.md#where-the-gpus-come-from)).
+
+  A JobSet restarts the whole set under `failurePolicy.maxRestarts`, and its
+  `successPolicy` only decides when the set counts as succeeded. The trap runs
+  through the child Job. An eviction fails a child Job once its own
+  `backoffLimit` is spent, and that is often 0 in JobSet examples. That Job
+  failure is what counts toward `maxRestarts`. A `failurePolicy` rule sees only
+  a Job failure reason or message, so it cannot tell an eviction from a bug,
+  and `RestartJobSetAndIgnoreMaxRestarts` aimed at a whole reason such as
+  `BackoffLimitExceeded` would uncap real bugs too. The fix is the same
+  `podFailurePolicy` rule with action `Ignore` on `DisruptionTarget`, placed in
+  the replicated job's Job template, so the child Job does not fail at all
+  (`FailurePolicyRule` is in the API in *Further reading*, and this too was not
+  run).
+
+  KubeRay and PyTorchJob restart from a checkpoint. A spot node
   going away mid-train is then a retry, not a lost run, *provided* the
   training code checkpoints and the retry budget is not spent. Karpenter
   NodePool `disruption.budgets`, `consolidationPolicy: WhenEmpty` and a
@@ -1767,12 +1822,15 @@ The lab did not run these. Each rests on the source named.
   pattern applies unchanged: a Backstage `Template` (`scaffolder.backstage.io/v1beta3`)
   for "create an ML project" (the repository holds its parameter schema and
   steps in [`ml-project-template.yaml`](../examples/bookstore/ml/platform/ml-project-template.yaml),
-  without the skeleton) -> a Crossplane `BookstoreEnvironment`-style
-  XR -> a Composition that expands into the namespace + Kueue queue +
-  Argo Workflow scaffold + InferenceService scaffold + Quota +
-  NetworkPolicy + Argo CD `Application`. The developer fills in three
-  fields (team name, namespace size, GPU ceiling); the road builds
-  the rest.
+  without the skeleton). The template as written has three steps: it
+  renders a skeleton into a new repository, publishes it, and registers it in
+  the catalog, and Argo CD applies what the repository holds (section 5). A
+  Crossplane `BookstoreEnvironment`-style XR and a Composition behind the form
+  are the alternative: the Composition would expand into the namespace +
+  Kueue queue + Argo Workflow scaffold + InferenceService scaffold + Quota +
+  NetworkPolicy + Argo CD `Application`. Neither the ML XR and Composition nor
+  the skeleton exists in the tree. Either way the developer fills in three
+  fields (team name, namespace size, GPU ceiling); the road builds the rest.
 - **GitOps for ML works the same as for apps, with one wrinkle.** The
   *model artifact* itself is **not in Git**; it is too big, and Git's
   semantics are wrong for a binary blob. The model's *storage URI* and
@@ -1904,7 +1962,7 @@ where it fits.
   v1.121.3 does not query (see 1b).
 - **OpenCost's inference metrics (`llm_cost_per_million_tokens`).** OpenCost
   1.121.0 computes them from a vLLM engine's token counters. This chapter ran
-  no engine. 12.13 <!-- link-later: 12.13 --> is the chapter for the engine.
+  no engine. [12.13](13-operating-an-inference-engine.md) is the chapter for the engine.
 
 This is **not** "stuff we forgot"; it is **stuff with deliberate scope
 boundaries**. Each line is a real next chapter for the platform team
@@ -2083,7 +2141,7 @@ Checklist:
 4. **Why "spot for training, on-demand for inference": what would go wrong if you reversed it?**
    <details><summary>Show answer</summary>
 
-   Training is a long-running batch workload that can checkpoint and resume; a spot interruption costs you a few minutes of recompute. Inference is request-response with an SLO; a spot interruption mid-request causes errors, and cold-start of a new pod takes 5-30s during which SLO is breached. Spot for inference: when AWS reclaims a serving node, you fail open requests and your error budget burns. On-demand for training: you're paying 3-4x more for stability you don't need (the trainer doesn't care if it gets evicted; the checkpointer handles it). Reversed = worst-of-both: more cost AND worse availability. Use Karpenter `NodePool`s with capacity-type taints to enforce this split.
+   Training is a long-running batch workload that can checkpoint and resume; a spot interruption costs you a few minutes of recompute. Inference is request-response with an SLO; a spot interruption mid-request causes errors, and cold-start of a new pod takes 5-30s during which SLO is breached. Spot for inference: when AWS reclaims a serving node, you fail open requests and your error budget burns. On-demand for training: you're paying 3-4x more for stability you don't need (the trainer doesn't care if it gets evicted; the checkpointer handles it, provided the Job's `podFailurePolicy` ignores the eviction, see the how-it-works note). Reversed = worst-of-both: more cost AND worse availability. Use Karpenter `NodePool`s with capacity-type taints to enforce this split.
 
    </details>
 
@@ -2153,7 +2211,9 @@ Checklist:
 
     A current exporter has a second cause. dcgm-exporter 4.9.0 and later names
     the series `DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO`, and OpenCost v1.121.3
-    still queries the old name, so usage stays empty with the labels right. A
+    still queries the old name, so usage stays empty with the labels right. The
+    device-info query has the same problem with `DCGM_FI_DEV_DEC_UTIL`, which
+    4.9.0 renamed to `DCGM_FI_DEV_DEC_UTIL_RATIO` (not run). A
     relabel rule that renames the series fixes it, as in the lab. That fix was
     not run on a real exporter.
 
@@ -2167,7 +2227,9 @@ Checklist:
     failure counts against `backoffLimit`. Three failures exceed a limit of 2.
     The fix is a `podFailurePolicy` rule with action `Ignore` on the
     `DisruptionTarget` condition, with `restartPolicy: Never` in the Pod
-    template. Evictions then do not use up the budget, and a failure that
+    template. Check that your interruption path sets the condition: a drain
+    does, and an abrupt spot reclaim does only once the taint or the Pod
+    garbage collection path runs. Evictions then do not use up the budget, and a failure that
     carries no such condition still counts, so a Pod that keeps exceeding its
     own limits still ends the Job. An ignored eviction is not counted, so
     `backoffLimit` no longer bounds the retries, and `activeDeadlineSeconds`
