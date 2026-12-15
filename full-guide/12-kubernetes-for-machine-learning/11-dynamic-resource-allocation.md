@@ -235,7 +235,7 @@ the plugin and one for the workloads.
   laptop with 7 GiB of memory, by a local harness that mirrors the generic job
   of the runner workflow. The script refuses a remote Docker engine, because
   it builds an image and runs `docker exec` on the kind nodes. The cluster was
-  ready after 99 seconds.
+  ready after 119 seconds.
 - **Tools:** kind v0.33.0, kubectl v1.37.2 and helm v3.22.1. Each one is
   checked against the SHA-256 its project publishes (step 1).
 - **Node image:** kindest/node v1.37.0, pinned by digest,
@@ -256,8 +256,8 @@ the plugin and one for the workloads.
   `p12-11-dra-driver`, which is also privileged, because its kubelet plugin
   mounts three `hostPath` directories and runs as root.
 - **Memory:** at the end of the recorded run the control plane used
-  565.7 MiB and the worker 165.8 MiB. Earlier recordings of this lab read
-  between 590.1 and 789.8 MiB for the control plane and between 179.6 and
+  699.6 MiB and the worker 207.9 MiB. Earlier recordings of this lab read
+  between 565.7 and 789.8 MiB for the control plane and between 165.8 and
   285.7 MiB for the worker.
 - **What did not work the first time.** The first recording of this lab
   hit three problems, and the script now handles each one. The recording
@@ -351,8 +351,7 @@ v3.22.1+gd6c1a0e
 #### Step 2: a kind cluster of its own, one control plane and one worker
 
 The cluster is `p12-11-dp`, and its kubectl context is `kind-p12-11-dp`. It
-was ready after 99 seconds. The first node listing, taken before the worker
-had finished starting, shows the worker NotReady. Each node's Kubernetes
+was ready after 119 seconds. Both nodes are Ready, and each one's Kubernetes
 version is v1.37.0, the same as the node image.
 
 ```bash
@@ -361,9 +360,9 @@ kubectl get nodes
 
 <!-- gate: output -->
 ```text
-NAME                      STATUS     ROLES           AGE   VERSION
-p12-11-dp-control-plane   Ready      control-plane   28s   v1.37.0
-p12-11-dp-worker          NotReady   <none>          17s   v1.37.0
+NAME                      STATUS   ROLES           AGE   VERSION
+p12-11-dp-control-plane   Ready    control-plane   49s   v1.37.0
+p12-11-dp-worker          Ready    <none>          37s   v1.37.0
 ```
 
 The next command reads the API server's metrics, which report the state of
@@ -411,7 +410,7 @@ docker build -q -t "$IMG" "$SRC" && docker save "$IMG" -o fakegpu.tar && kind lo
 
 <!-- gate: output -->
 ```text
-sha256:e9c01ff69b3ce1095f719794346f3cf4902e70df6081d2afae22eb233616a814
+sha256:6227998b03e42278052ed3fdc0fc4ec376b68107845350b1c18c5634b0a3267d
 ```
 
 #### Step 4: the plugin registers example.com/gpu and the node reports it
@@ -515,12 +514,13 @@ kubectl -n "$NSP" logs ds/fake-gpu
 
 <!-- gate: output -->
 ```text
+Waiting for daemon set spec update to be observed...
 Waiting for daemon set "fake-gpu" rollout to finish: 0 of 1 updated pods are available...
 daemon set "fake-gpu" successfully rolled out
-2026/12/15 18:52:15 GetDevicePluginOptions called
-2026/12/15 18:52:15 Register: kubelet accepted example.com/gpu (API v1beta1, endpoint fake-gpu.sock)
-2026/12/15 18:52:15 ListAndWatch: stream opened
-2026/12/15 18:52:15 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
+2026/12/15 19:34:25 GetDevicePluginOptions called
+2026/12/15 19:34:25 Register: kubelet accepted example.com/gpu (API v1beta1, endpoint fake-gpu.sock)
+2026/12/15 19:34:25 ListAndWatch: stream opened
+2026/12/15 19:34:25 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
 ```
 
 The warning is the API server telling you what `restricted` would have
@@ -539,9 +539,9 @@ docker exec "$W" ls -l /var/lib/kubelet/device-plugins
 <!-- gate: output -->
 ```text
 total 4
-srwxr-xr-x 1 root root   0 Dec 15 18:52 fake-gpu.sock
-srwxr-xr-x 1 root root   0 Dec 15 18:50 kubelet.sock
--rw------- 1 root root 129 Dec 15 18:52 kubelet_internal_checkpoint
+srwxr-xr-x 1 root root   0 Dec 15 19:34 fake-gpu.sock
+srwxr-xr-x 1 root root   0 Dec 15 19:28 kubelet.sock
+-rw------- 1 root root 130 Dec 15 19:34 kubelet_internal_checkpoint
 ```
 
 The plugin's socket sits next to the kubelet's own. The
@@ -630,13 +630,13 @@ kubectl -n "$NSP" logs ds/fake-gpu | grep Allocate
 
 <!-- gate: output -->
 ```text
-FAKE_GPU_VISIBLE_DEVICES=gpu-0,gpu-1
-2026/12/15 18:52:18 Allocate: container asks for [gpu-0 gpu-1]
+FAKE_GPU_VISIBLE_DEVICES=gpu-1,gpu-2
+2026/12/15 19:34:28 Allocate: container asks for [gpu-1 gpu-2]
 ```
 
 The kubelet passed the Pod two device IDs, and the plugin returned them in
 the `FAKE_GPU_VISIBLE_DEVICES` environment variable. The device IDs are the
-ones the plugin advertised in step 4. The Pod holds gpu-0 and gpu-1, and the
+ones the plugin advertised in step 4. The Pod holds gpu-1 and gpu-2, and the
 rest of the node's devices are free. The kubelet chooses which two, so a run
 of your own can name others.
 
@@ -712,13 +712,13 @@ kubectl -n "$NSP" logs job/podres | jq -c '.allocatable.devices'
 Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "pod-resources" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "podres" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 job.batch/podres created
 job.batch/podres condition met
-{"name":"gpu-pod","namespace":"p12-11-work","containers":[{"name":"app","devices":[{"resourceName":"example.com/gpu","deviceIds":["gpu-0"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]}]}]}
-[{"resourceName":"example.com/gpu","deviceIds":["gpu-0"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-3"]}]
+{"name":"gpu-pod","namespace":"p12-11-work","containers":[{"name":"app","devices":[{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]}]}]}
+[{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-3"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-0"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]}]
 ```
 
 The Job needs the host's pod-resources directory, so it runs in the same
-privileged namespace as the plugin and gets the same warning. The List answer names gpu-0
-and gpu-1 for `gpu-pod`, the same two `Allocate` gave it. The allocatable
+privileged namespace as the plugin and gets the same warning. The List answer names gpu-1
+and gpu-2 for `gpu-pod`, the same two `Allocate` gave it. The allocatable
 answer names all four devices, which matches the node's count of 4. The
 pod-resources API is covered on the [device plugin
 page][dp]
@@ -786,8 +786,8 @@ kubectl get pod gpu-pod -n "$NSW" -o jsonpath='{.status.phase}{"\n"}'
 <!-- gate: output -->
 ```text
 {"capacity":"4","allocatable":"3"}
-2026/12/15 18:52:15 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
-2026/12/15 18:52:35 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Unhealthy
+2026/12/15 19:34:25 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
+2026/12/15 19:34:50 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Unhealthy
 Running
 ```
 
@@ -795,7 +795,7 @@ Allocatable drops to 3 and capacity stays at 4. That is the kubelet's rule
 for an Unhealthy device: it stops offering the device for new Pods, while
 the capacity figure still counts it. The plugin's log records the new state
 in its `ListAndWatch` stream, and the kubelet acted on it. `gpu-pod` holds
-`gpu-0` and `gpu-1`, so it is untouched and stays Running. A Pod that
+`gpu-1` and `gpu-2`, so it is untouched and stays Running. A Pod that
 already holds a device keeps it.
 
 Clear the marker when you are done:
@@ -1099,7 +1099,7 @@ kubectl get pods -n "$NSD" -o wide --no-headers | awk '{print $1, $2, $3, $7}'
 <!-- gate: output -->
 
 ```text
-dra-example-driver-kubeletplugin-5w7hx 1/1 Running p12-11-dp-worker
+dra-example-driver-kubeletplugin-sfblf 1/1 Running p12-11-dp-worker
 ```
 
 There is one kubelet plugin Pod, on the worker, and it is ready. The
@@ -1117,10 +1117,10 @@ docker exec "$W" ls /var/lib/kubelet/plugins_registry /var/lib/kubelet/plugins/$
 
 ```text
 /var/lib/kubelet/plugins/gpu.example.com:
-dra-1ceebd16-469c-4dea-a6c5-e86617e07c72.sock
+dra-15d664b7-54b6-4079-8e72-7b5d6448c228.sock
 
 /var/lib/kubelet/plugins_registry:
-gpu.example.com-1ceebd16-469c-4dea-a6c5-e86617e07c72-reg.sock
+gpu.example.com-15d664b7-54b6-4079-8e72-7b5d6448c228-reg.sock
 ```
 
 The kubelet reads the registration socket in `plugins_registry` and
@@ -1263,7 +1263,7 @@ pod/claim-pod created
 pod/claim-pod condition met
 {
   "allocation": {
-    "allocationTimestamp": "2026-12-15T18:55:07Z",
+    "allocationTimestamp": "2026-12-15T19:36:35Z",
     "devices": {
       "results": [
         {
@@ -1294,7 +1294,7 @@ pod/claim-pod condition met
     {
       "name": "claim-pod",
       "resource": "pods",
-      "uid": "20e71335-17b4-42f2-baa8-e3e3084b2a0a"
+      "uid": "22239de8-5051-42e8-9b61-0024db9938c8"
     }
   ]
 }
@@ -1303,7 +1303,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_0=gpu-0
 GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=0772bead-627d-4dc4-9b09-3b0bef576ae7
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=ed683ad5-2eff-4f15-9603-1cc12c8b7067
 ```
 
 Once the Pod runs, the claim's status is no longer empty. Read the block
@@ -1338,13 +1338,13 @@ kubectl get resourceclaim one-gpu -n "$NS" -o json | jq -c '{allocated: (.status
 
 ```text
 pod "claim-pod" deleted from p12-11-dra namespace
-the delete took 8.846s
+the delete took 8.472s
 {"allocated":false,"reservedFor":null}
 ```
 
 The claim is released. It is not allocated and it has no reservation. The
 claim object itself still exists, and only the allocation and the
-reservation were cleared. With the driver running, the delete took 8.8
+reservation were cleared. With the driver running, the delete took 8.5
 seconds. Keep that number for step 11.
 
 The claim object is not needed again, so delete it. The script does this as
@@ -1457,7 +1457,8 @@ The wait timed out. Forty-five seconds after the delete, past the 30 second
 grace period, the Pod is still `Running` and has a deletion timestamp. The
 API server has accepted the delete, but the Pod has not gone. The claim is
 still allocated and still reserved for `held-pod`. In step 10 the same kind
-of delete finished in 8.8 seconds with the driver running. The lab did not read the kubelet's log at this point, so the
+of delete finished in 8.5 seconds with the driver running. The lab did not
+read the kubelet's log at this point, so the
 cause is inferred from the state: the Pod's teardown is probably waiting on
 the node for a driver that is not there to unprepare the claim. The lab did
 not rule out another cause.
@@ -1632,7 +1633,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_0=gpu-0
 GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=166cd54f-658f-48fb-933d-ade70655fc5d
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=23a65713-ca7b-4faa-ad2b-eb49e5b3642d
 ```
 
 The worker's log shows one device, `gpu-0`, and `DRA_ADMIN_ACCESS=false`.
@@ -1699,8 +1700,8 @@ GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
 GPU_DEVICE_1=gpu-1
 GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=a7f69afa-1eba-435d-8cec-be964c990c9a
-GPU_DEVICE_GPU_1_RESOURCE_CLAIM=a7f69afa-1eba-435d-8cec-be964c990c9a
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=02bb921b-6718-47c0-a0e0-fe12f73b4dcf
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=02bb921b-6718-47c0-a0e0-fe12f73b4dcf
 ```
 
 <!-- gate: output -->
@@ -1856,13 +1857,14 @@ kubectl get devicetaintrule p12-11-maintenance -o json | jq -c '.status.conditio
 ```text
 devicetaintrule.resource.k8s.io/p12-11-maintenance patched
 pod/worker condition met
+pod/tolerant condition met
 devicetaintrule.resource.k8s.io/p12-11-maintenance condition met
 {"type":"EvictionInProgress","status":"False","reason":"Completed","message":"2 pods evicted since starting the controller."}
 ```
 
-Both Pods were evicted. `kubectl wait` printed a line for `worker` only, but
-the rule's status counts two evictions, and the listing in the next command
-shows that no Pod is left. The `tolerant` Pod was not protected, because its
+Both Pods were evicted: `kubectl wait` reported each one, the rule's status
+counts two evictions, and the listing in the next command shows that no Pod
+is left. The `tolerant` Pod was not protected, because its
 toleration was limited to `NoSchedule`. A toleration that covers `NoExecute`
 names that effect, and it can delay the eviction with `tolerationSeconds`.
 This one was not run:
@@ -2050,7 +2052,7 @@ kubectl -n "$NSP" logs job/podres | jq -c '.list.podResources[] | select(.name =
 Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "pod-resources" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "podres" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 job.batch/podres created
 job.batch/podres condition met
-{"name":"part-pod","containers":[{"name":"app","dynamicResources":[{"claimName":"part","claimNamespace":"p12-11-dra","claimResources":[{"cdiDevices":[{"name":"k8s.gpu.example.com/gpu=common"},{"name":"k8s.gpu.example.com/gpu=dc5885f3-4e99-4bf5-a928-1e32728bdfa9-gpu-0-partition-0"}],"driverName":"gpu.example.com","poolName":"p12-11-dp-worker","deviceName":"gpu-0-partition-0"}]}]}]}
+{"name":"part-pod","containers":[{"name":"app","dynamicResources":[{"claimName":"part","claimNamespace":"p12-11-dra","claimResources":[{"cdiDevices":[{"name":"k8s.gpu.example.com/gpu=common"},{"name":"k8s.gpu.example.com/gpu=4446b431-ffa2-44d1-abac-7d6a73b361b9-gpu-0-partition-0"}],"driverName":"gpu.example.com","poolName":"p12-11-dp-worker","deviceName":"gpu-0-partition-0"}]}]}]}
 ```
 
 The warning does not stop the Job. It reports what the Job would violate
@@ -2168,14 +2170,15 @@ head -n 1 /proc/pressure/memory 2>/dev/null || echo 'PSI memory: not available o
 
 <!-- gate: output -->
 ```text
-p12-11-dp-control-plane: 565.7MiB / 7.134GiB
-p12-11-dp-worker: 165.8MiB / 7.134GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1492441554
+p12-11-dp-control-plane: 699.6MiB / 7.134GiB
+p12-11-dp-worker: 207.9MiB / 7.134GiB
+some avg10=0.00 avg60=0.03 avg300=0.23 total=1495080705
 ```
 
-The control plane uses 565.7 MiB and the worker 165.8 MiB, about 730 MiB
+The control plane uses 699.6 MiB and the worker 207.9 MiB, about 910 MiB
 together. The `avg` fields show the share of time tasks stalled on memory
-over 10, 60 and 300 seconds, and all three read zero here. `total` is the
+over 10, 60 and 300 seconds. They read 0.00, 0.03 and 0.23 here, so memory
+stalls were rare on this host during the run. `total` is the
 cumulative stall time since boot, in microseconds, so compare two readings
 rather than trust one.
 
@@ -2188,7 +2191,6 @@ kind get clusters | grep -c "$C"; docker ps -a --format '{{.Names}}' | grep -c "
 
 <!-- gate: output -->
 ```text
-No kind clusters found.
 0
 0
 ```
