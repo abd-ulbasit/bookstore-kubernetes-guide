@@ -23,7 +23,7 @@
 # and p12-11-admin (restricted, with a ServiceAccount, no token mounted, and a default-deny
 # NetworkPolicy). p12-11-admin also carries resource.kubernetes.io/admin-access=true, the label the
 # API server requires before it accepts adminAccess. Cluster-scoped: one DeviceTaintRule, deleted in
-# step 15. Workloads carry the authoring spec's section 1 baseline. The cluster, the built image and the
+# step 13. Workloads carry the authoring spec's section 1 baseline. The cluster, the built image and the
 # work directory are removed at the end, and again on exit. Nothing here reaches a cloud account.
 #
 # The cluster. etcd runs with unsafe-no-fsync: the lab clusters are disposable and the lab host's disk
@@ -417,9 +417,11 @@ run <<'CMD'
 docker exec "$W" rm /var/lib/kubelet/device-plugins/fake-gpu.unhealthy
 CMD
 wait_until 60 alloc_is 4
-kubectl delete pod gpu-big -n "$NSW" --wait=false >/dev/null 2>&1
 
 echo '## step 8: the plugin disappears'
+run <<'CMD'
+kubectl delete pod gpu-big -n "$NSW" --wait=false
+CMD
 run <<'CMD'
 kubectl -n "$NSP" delete daemonset fake-gpu --wait=true
 CMD
@@ -448,7 +450,9 @@ kubectl apply -f plugin.yaml >/dev/null && kubectl -n "$NSP" rollout status ds/f
 kubectl wait pod/gpu-late -n "$NSW" --for=condition=Ready --timeout=120s
 kubectl get pods -n "$NSW" --no-headers | awk '{print $1, $2, $3}'
 CMD
-kubectl delete pod gpu-pod gpu-late gpu-orphan -n "$NSW" --wait=false >/dev/null 2>&1
+run <<'CMD'
+kubectl delete pod gpu-pod gpu-late gpu-orphan -n "$NSW" --wait=false
+CMD
 
 echo '## part B: operating a DRA driver'
 echo '## step 9: the driver installs and registers with the kubelet'
@@ -466,6 +470,10 @@ CMD
 run <<'CMD'
 helm install dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" \
   --set image.tag="$DRIVER_IMAGE_TAG" --set kubeletPlugin.numDevices=2 \
+  --set kubeletPlugin.containers.plugin.securityContext.privileged=false \
+  --set kubeletPlugin.containers.plugin.securityContext.allowPrivilegeEscalation=false \
+  --set 'kubeletPlugin.containers.plugin.securityContext.capabilities.drop={ALL}' \
+  --set kubeletPlugin.podSecurityContext.seccompProfile.type=RuntimeDefault \
   --wait --timeout 300s 2>&1 | grep -E '^(NAME|STATUS|REVISION|Error)'
 CMD
 kubectl -n "$NSD" rollout status ds/dra-example-driver-kubeletplugin --timeout=300s >/dev/null 2>&1
@@ -494,10 +502,12 @@ kubectl get resourceclaim one-gpu -n "$NS" -o json | jq '.status'
 kubectl logs claim-pod -n "$NS"
 CMD
 run <<'CMD'
-kubectl delete pod claim-pod -n "$NS" --wait=true
+TIMEFORMAT='the delete took %Rs'; time kubectl delete pod claim-pod -n "$NS" --wait=true
 kubectl get resourceclaim one-gpu -n "$NS" -o json | jq -c '{allocated: (.status.allocation != null), reservedFor: .status.reservedFor}'
 CMD
-kubectl delete resourceclaim one-gpu -n "$NS" --wait=true >/dev/null 2>&1
+run <<'CMD'
+kubectl delete resourceclaim one-gpu -n "$NS" --wait=true
+CMD
 
 echo '## step 11: the driver goes away: slices stay, a new Pod cannot start, and a delete blocks on the node'
 OFF='{"spec":{"template":{"spec":{"nodeSelector":{"p12-11/driver":"off"}}}}}'
@@ -515,7 +525,7 @@ CMD
 echo '## step 11 (deliberate): delete the running Pod while no driver can unprepare its claim'
 run <<'CMD'
 kubectl delete pod held-pod -n "$NS" --wait=false
-sleep 15
+kubectl wait --for=delete pod/held-pod -n "$NS" --timeout=45s
 kubectl get pod held-pod -n "$NS" -o json | jq -c '{phase: .status.phase, deletionTimestamp: (.metadata.deletionTimestamp != null)}'
 kubectl get resourceclaim held-gpu -n "$NS" -o json | jq -c '{allocated: (.status.allocation != null), reservedFor: [.status.reservedFor[]? | .name]}'
 CMD
@@ -533,7 +543,9 @@ run <<'CMD'
 kubectl get resourceclaim held-gpu -n "$NS" -o json | jq -c '{allocated: (.status.allocation != null), reservedFor: [.status.reservedFor[]? | .name]}'
 kubectl get resourceslices -o json | jq -c '.items | map({pool: .spec.pool.name, generation: .spec.pool.generation, devices: (.spec.devices | length)})'
 CMD
-kubectl delete resourceclaim held-gpu -n "$NS" --wait=true >/dev/null 2>&1
+run <<'CMD'
+kubectl delete resourceclaim held-gpu -n "$NS" --wait=true
+CMD
 
 echo '## step 12: admin access: a monitoring Pod sees devices that are in use'
 tmpl_yaml one-gpu "$NS" >tmpl.yaml
@@ -556,7 +568,9 @@ kubectl apply -f admin-tmpl.yaml -f monitor.yaml && kubectl wait pod/monitor -n 
 kubectl logs monitor -n "$NSA"
 kubectl get resourceclaim -n "$NSA" -o json | jq -c '.items[] | {adminAccess: [.status.allocation.devices.results[] | {device, adminAccess}]}'
 CMD
-kubectl delete pod monitor -n "$NSA" --wait=true >/dev/null 2>&1
+run <<'CMD'
+kubectl delete pod monitor -n "$NSA" --wait=true
+CMD
 
 echo '## step 13: device taints: a DeviceTaintRule with effect None, then NoSchedule, then NoExecute'
 cat >taint.yaml <<YAML
@@ -595,14 +609,16 @@ cat tolerant-tmpl.yaml
 kubectl apply -f tolerant-tmpl.yaml -f tolerant.yaml && kubectl wait pod/tolerant -n "$NS" --for=condition=Ready --timeout=120s
 kubectl get pods -n "$NS" --no-headers | awk '{print $1, $2, $3}'
 CMD
-kubectl delete pod blocked tolerant -n "$NS" --wait=false >/dev/null 2>&1
 run <<'CMD'
 kubectl patch devicetaintrule p12-11-maintenance --type=merge -p '{"spec":{"taint":{"effect":"NoExecute"}}}'
-kubectl wait pod/worker -n "$NS" --for=delete --timeout=90s
-kubectl get devicetaintrule p12-11-maintenance -o jsonpath='{.status.conditions[0].message}{"\n"}'
+kubectl wait pod/worker pod/tolerant -n "$NS" --for=delete --timeout=90s
+kubectl wait --for=condition=EvictionInProgress=false devicetaintrule/p12-11-maintenance --timeout=90s
+kubectl get devicetaintrule p12-11-maintenance -o json | jq -c '.status.conditions[] | select(.type == "EvictionInProgress") | {type, status, reason, message}'
 CMD
 run <<'CMD'
+kubectl delete pod blocked -n "$NS" --wait=false
 kubectl delete devicetaintrule p12-11-maintenance
+kubectl get pods -n "$NS" --no-headers | awk '{print $1, $2, $3}'
 CMD
 
 echo '## step 14: partitionable devices, then consumable capacity (the driver is upgraded twice)'
@@ -636,7 +652,7 @@ YAML
 CCL=gpu PCL='{name: gpu, resourceClaimName: part}' wpod part-pod "$NS" >part-pod.yaml
 CCL=gpu PCL='{name: gpu, resourceClaimName: whole}' wpod whole-pod "$NS" >whole-pod.yaml
 run <<'CMD'
-helm upgrade dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" --reuse-values --set kubeletPlugin.gpuPartitions=2 --wait --timeout 240s 2>&1 | grep -E '^(STATUS|REVISION)'
+helm upgrade dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" --reuse-values --set kubeletPlugin.gpuPartitions=2 --wait --timeout 240s 2>&1 | grep -E '^(STATUS|REVISION|Error)'
 CMD
 sleep 10
 run <<'CMD'
@@ -658,13 +674,17 @@ kubectl delete pod whole-pod -n "$NS" --wait=false
 kubectl get resourceclaim -n "$NS" --no-headers | awk '{print $1, $2}'
 CMD
 echo '## step 14: pod-resources lists the DRA claim of the running Pod'
-kubectl -n "$NSP" delete job podres --wait=true >/dev/null 2>&1
+run <<'CMD'
+kubectl -n "$NSP" delete job podres --wait=true
+CMD
 run <<'CMD'
 kubectl apply -f podres.yaml && kubectl -n "$NSP" wait --for=condition=complete job/podres --timeout=90s
 kubectl -n "$NSP" logs job/podres | jq -c '.list.podResources[] | select(.name == "part-pod") | {name, containers: [.containers[] | {name, dynamicResources}]}'
 CMD
-kubectl delete pod part-pod -n "$NS" --wait=true >/dev/null 2>&1
-kubectl delete resourceclaim part whole -n "$NS" --wait=true >/dev/null 2>&1
+run <<'CMD'
+kubectl delete pod part-pod -n "$NS" --wait=true
+kubectl delete resourceclaim part whole -n "$NS" --wait=true
+CMD
 cat >shared.yaml <<YAML
 apiVersion: resource.k8s.io/v1
 kind: ResourceClaim
@@ -685,7 +705,7 @@ sed 's/share-a/share-b/' shared.yaml >shared-b.yaml
 CCL=gpu PCL='{name: gpu, resourceClaimName: share-a}' wpod share-a "$NS" >share-a-pod.yaml
 CCL=gpu PCL='{name: gpu, resourceClaimName: share-b}' wpod share-b "$NS" >share-b-pod.yaml
 run <<'CMD'
-helm upgrade dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" --reuse-values --set kubeletPlugin.gpuPartitions=0 --set gpuAllowMultipleAllocations=true --wait --timeout 240s 2>&1 | grep -E '^(STATUS|REVISION)'
+helm upgrade dra-example-driver "$CHART@$CHART_DIGEST" -n "$NSD" --reuse-values --set kubeletPlugin.gpuPartitions=0 --set gpuAllowMultipleAllocations=true --wait --timeout 240s 2>&1 | grep -E '^(STATUS|REVISION|Error)'
 CMD
 sleep 10
 run <<'CMD'
