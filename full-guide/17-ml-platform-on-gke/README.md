@@ -2,8 +2,8 @@
 
 [Part 12](../12-kubernetes-for-machine-learning/) teaches the ML platform on
 Kubernetes: the device-plugin model, Kueue and JobSet, the Kubeflow Training
-Operator, KServe, Argo Workflows, and the MLOps maturity ladder. It is 10
-chapters and 118,235 words, and it is thorough.
+Operator, KServe, Argo Workflows, and the MLOps maturity ladder. It is 16
+chapters and 236,549 words, and it is thorough.
 
 **None of it has been run on a GPU.** Part 17 is where it gets run.
 
@@ -118,25 +118,47 @@ on decode" from something you read into something you measured.
 platform and a cluster with GPUs in it, and almost nobody outside the field
 can explain why the default scheduler deadlocks a multi-worker job.
 
-## What Part 12 already covers, and the three things it does not
+## What Part 12 explains, what it ran, and what is left for G6
 
-Part 12 is more complete than a quick skim suggests. It already covers MIG and
-time-slicing, Kueue and JobSet, the Kubeflow Training Operator, KServe with
-Triton and TensorRT, vLLM and continuous batching, Ray, and spot and
-preemption handling.
+Part 12 explains a great deal: MIG and time-slicing, Kueue and JobSet, the
+Kubeflow Training Operator and KubeRay, KServe with Triton and TensorRT, the
+Kueue fair-sharing and MultiKueue path, vLLM with continuous batching, the KV
+cache and quantization, inference autoscaling and routing, and spot and
+preemption handling. Explaining a thing is not the same as running it, and
+the chapters say which is which:
 
-Three gaps, all narrow and all in serving rather than platform:
+- [12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md)
+  installed Kueue and JobSet on kind and ran a two-worker gang. No GPU was
+  involved.
+- [12.04](../12-kubernetes-for-machine-learning/04-distributed-training.md)
+  did not install the Kubeflow Training Operator or KubeRay in its lab. Its
+  operator checks were dry runs against a cluster and renders of the pinned
+  release, and no training Pod ran. The `RayJob` path is marked not run.
+- [12.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md)
+  ran the plain Deployment serving path. It checked the KServe schema from
+  the release's CRD chart, and it ran no serverless install and no canary.
+  The canary is illustrative.
+- [12.13](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md)
+  ran a simulated engine under a load sweep, and a real vLLM on CPU on a
+  runner. No chapter in Part 12 ran vLLM on a GPU.
 
-1. **PagedAttention by name.** Part 12 covers continuous batching; the
-   KV-cache-as-virtual-memory mechanism underneath it is not named.
-2. **The KV cache as the binding memory constraint.** Why batch size is
-   limited by cache growth (sequence length times batch) rather than by model
-   weights.
-3. **Quantization.** int8 and int4, what they cost in quality and buy in
-   memory and throughput.
+Everything Part 12 ran, it ran without a GPU, and its GPU paths are cited
+from upstream and marked not run. That is the gap Part 17 closes. G4 and G5
+are where the Training Operator and KServe are installed and run, and G6 is
+the first time an engine is measured on an accelerator.
+
+Three narrow gaps remain on the serving side, and 12.13 explains each of them
+without measuring it on a GPU:
+
+1. **PagedAttention by name.** 12.13 names it and describes the block table.
+2. **The KV cache as the binding memory constraint.** 12.13 sizes the cache
+   by formula and reads it from a CPU engine's log. G6 reads it from a GPU
+   engine under load.
+3. **Quantization.** 12.13 describes what it trades. G6 is where you measure
+   what it costs in quality and buys in memory and throughput.
 
 All three are serving-side LLM specifics that postdate most of the MLOps
-canon. Fill them in G6.
+canon. Measure them in G6.
 
 ## What this Part is evidence of, and what it is not
 
