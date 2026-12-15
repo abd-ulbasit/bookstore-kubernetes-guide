@@ -240,3 +240,20 @@ regexes = [
   '''(?m)^the API server presents: serial=\.\.\.[0-9A-F]{8}$''',
   '''(?m)^kube-apiserver sha256:[0-9a-f]{64} CONTAINER_RUNNING$''',
 ]
+
+[[allowlists]]
+description = """12.15 prints the labels of a stub LeaderWorkerSet pod. The \
+leaderworkerset.sigs.k8s.io/group-key label holds a SHA-1 hash of the group \
+name and uid, which the controller sets on every pod and any reader of the Pod \
+can see. generic-api-key reads it as a key. It is not a secret. Pinned to the \
+rule, the lab transcript and the chapter, and the one exact line."""
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^full-guide/examples/security-lab/evidence/12-15\.txt$''',
+  '''^full-guide/12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving\.md$''',
+]
+regexTarget = "line"
+regexes = [
+  '''(?m)^\{"leaderworkerset\.sigs\.k8s\.io/group-index":"0","leaderworkerset\.sigs\.k8s\.io/group-key":"1031666798fed65ea25af8fa33ca4176f3cf7346","leaderworkerset\.sigs\.k8s\.io/name":"stub","leaderworkerset\.sigs\.k8s\.io/template-revision-hash":"78767d54db","leaderworkerset\.sigs\.k8s\.io/worker-index":"0"\}$''',
+]
