@@ -705,16 +705,12 @@ subjects: [{kind: ServiceAccount, name: multikueue-sa, namespace: $KQ}]
 YAML
 kubectl --context "kind-$W" apply -f worker.yaml >/dev/null
 # The kubeconfig for the manager: the worker's address on the kind network, its CA, and a one-hour token.
-ca=$(kubectl --context "kind-$W" config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+kubectl --context "kind-$W" config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d >worker-ca.crt
 tok=$(kubectl --context "kind-$W" -n $KQ create token multikueue-sa --duration 1h)
-cat >worker.kubeconfig <<YAML
-apiVersion: v1
-kind: Config
-clusters: [{name: worker, cluster: {server: "https://$W-control-plane:6443", certificate-authority-data: $ca}}]
-users: [{name: multikueue-sa, user: {token: $tok}}]
-contexts: [{name: worker, context: {cluster: worker, user: multikueue-sa}}]
-current-context: worker
-YAML
+kubectl config --kubeconfig=worker.kubeconfig set-cluster worker --server="https://$W-control-plane:6443" --certificate-authority=worker-ca.crt --embed-certs=true >/dev/null
+kubectl config --kubeconfig=worker.kubeconfig set-credentials multikueue-sa --token="$tok" >/dev/null
+kubectl config --kubeconfig=worker.kubeconfig set-context worker --cluster=worker --user=multikueue-sa >/dev/null
+kubectl config --kubeconfig=worker.kubeconfig use-context worker >/dev/null
 chmod 600 worker.kubeconfig
 run <<'CMD'
 kubectl --context kind-p12-16-wrk auth can-i create jobs.batch -n p12-16-team-a --as system:serviceaccount:p12-16-kueue:multikueue-sa
