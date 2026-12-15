@@ -2663,7 +2663,7 @@ profiles:
 [p-1006]: ../10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md
 [p-1109]: ../11-advanced-production-patterns/09-performance-and-scalability.md
 [p-1202]: ../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md
-[p-1211]: ../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation-in-depth.md
+[p-1211]: ../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
 [p-1216]: ../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md
 [run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/48957428305
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/

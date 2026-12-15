@@ -132,8 +132,8 @@ model for the cluster belongs in [Part 00 ch.08][r00-08].
 | The plugin or driver runs privileged, and its Pod mounts kubelet directories through `hostPath` | Label the driver's namespace at the lowest Pod Security level the driver works under. Keep every workload namespace at `restricted`. Turn off any optional feature that needs privilege. | [Part 05 ch.02](../05-security/02-pod-security.md). The example driver's chart runs a privileged plugin container: [values.yaml](https://github.com/kubernetes-sigs/dra-example-driver/blob/v0.5.0/deployments/helm/dra-example-driver/values.yaml) |
 | A workload Pod mounts the pod-resources socket and reads every device assignment on the node | Mount the pod-resources directory, not the socket file, and only in one monitoring Pod in its own namespace. The API needs privileged access, so the Pod is not a restricted workload. | [Device plugin API, monitoring](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/) |
 | A claim sets `adminAccess: true` and sees devices other claims are using | Only users allowed to create claims in a namespace labelled `resource.kubernetes.io/admin-access: "true"` can use the field. Keep that label off workload namespaces. The label was `resource.k8s.io/admin-access` before v1.34, so check any policy that matches the old name. | [DRA API](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/dra-api/) |
-| The plugin disappears, and admission fails with `UnexpectedAdmissionError` | Run the plugin as a DaemonSet, and write it to register again after a kubelet restart (cited, not run). Alert when a node's allocatable count for the resource drops to zero. Do not use `nodeName` to get around the scheduler: a Pod named onto a node whose devices are all unhealthy fails at admission (step 8), and the kubelet source notes that a hand-bound Pod is not failed for a resource the node lacks entirely. | [kubelet device manager](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/cm/devicemanager/manager.go) and [predicate](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/lifecycle/predicate.go) |
-| A Pod is force deleted while its driver is gone, so nothing confirms the claim was unprepared on the node | Restore the driver before you delete a Pod that holds a claim, then delete the Pod normally. Treat a stuck delete on a GPU node as a driver incident, not as a reason to force it. | [How DRA works](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/how-dra-works/) |
+| The plugin disappears, and admission fails with `UnexpectedAdmissionError` | Run the plugin as a DaemonSet, and write it to register again after a kubelet restart (cited, not run). Alert when a node's allocatable count for the resource drops to zero. Do not use `nodeName` to get around the scheduler: a Pod named onto a node whose devices are all unhealthy fails at admission (step 8), and the kubelet source notes that a hand-bound Pod is not failed for a resource the node lacks entirely. | [kubelet device manager](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/cm/devicemanager/manager.go), [admission errors](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/cm/admission/errors.go) and [predicate](https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/lifecycle/predicate.go) |
+| A Pod is force deleted while its driver is gone, so nothing confirms the claim was unprepared on the node | Restore the driver before you delete a Pod that holds a claim, then delete the Pod normally (reasoned from the stuck delete in step 11, not run). Treat a stuck delete on a GPU node as a driver incident, not as a reason to force it. | [How DRA works](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/how-dra-works/) |
 | A device must come out of service while Pods are running on it | Use a DeviceTaintRule. Start with effect `None` to see how many devices and Pods it would touch, then `NoSchedule`, then `NoExecute`. Tolerations sit on the claim's request. Admin access is not exempt from taints. | [Device taints](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/device-taints/) |
 
 The taint row is the maintenance control. Under `NoExecute`, the taint can
@@ -213,11 +213,12 @@ the plugin and one for the workloads.
 ### Lab header
 
 - **Tier:** A.
-- **Local recording.** This transcript was recorded on a Linux host with four
-  vCPUs and about 7 GiB of memory, with a local harness, not on a GitHub
-  Actions runner. The script refuses a remote Docker engine, because it builds
-  an image and runs `docker exec` on the kind nodes. The cluster was ready
-  after 100 seconds.
+- **Runner recording.** This transcript was recorded on a GitHub Actions
+  runner with four vCPUs and about 16 GiB of memory. The lab host, a 4-core
+  laptop with 7 GiB, was busy with other labs, and its cluster did not start
+  in time, so the lab ran on the runner. The script refuses a remote Docker
+  engine, because it builds an image and runs `docker exec` on the kind
+  nodes. The cluster was ready after 45 seconds.
 - **Tools:** kind v0.33.0, kubectl v1.37.2 and helm v3.22.1. Each one is
   checked against the SHA-256 its project publishes (step 1).
 - **Node image:** kindest/node v1.37.0, pinned by digest,
@@ -238,8 +239,9 @@ the plugin and one for the workloads.
   `p12-11-dra-driver`, which is also privileged, because its kubelet plugin
   is a privileged container.
 - **Memory:** at the end of the recorded run the control plane used
-  641.4 MiB and the worker 199.2 MiB. The first run read 789.8 MiB and
-  285.7 MiB.
+  590.1 MiB and the worker 179.6 MiB. An earlier recording on the 7 GiB lab
+  host read 641.4 MiB and 199.2 MiB, and the first run there read 789.8 MiB
+  and 285.7 MiB.
 - **What did not work the first time.** The first recording of this lab
   hit three problems, and the script now handles each one.
   - In step 9 the `helm install` printed nothing, because the `grep` that
@@ -257,7 +259,11 @@ the plugin and one for the workloads.
 The steps use shell variables the script sets. `$C` is the kind cluster
 name, `$W` the worker node, `$NSP` the plugin namespace and `$NSW` the Part A
 workload namespace. Part B adds `$NSD`, the driver namespace, `$NS`, the
-namespace for claims and Pods, and `$NSA`, the admin-access namespace.
+namespace for claims and Pods, and `$NSA`, the admin-access namespace. The
+other variables are `$IMG`, the plugin image `p12-11/fakegpu:lab`, `$SRC`,
+the [fake-device-plugin][fdp] directory that step 3 builds, `$D`, the
+driver name `gpu.example.com`, `$OFF`, the patch step 11 uses to take the
+driver off the node, and `$CHART` and `$CHART_DIGEST`, the chart and its pin.
 
 **Manifests the chapter does not repeat.** The script,
 [`labs/12-11.sh`][lab], holds every manifest. This chapter shows each one
@@ -324,7 +330,7 @@ v3.22.1+gd6c1a0e
 #### Step 2: a kind cluster of its own, one control plane and one worker
 
 The cluster is `p12-11-dp`, and its kubectl context is `kind-p12-11-dp`. It
-was ready after 100 seconds. The first node listing, taken before the worker
+was ready after 45 seconds. The first node listing, taken before the worker
 had finished starting, shows the worker NotReady. Each node's Kubernetes
 version is v1.37.0, the same as the node image.
 
@@ -335,8 +341,8 @@ kubectl get nodes
 <!-- gate: output -->
 ```text
 NAME                      STATUS     ROLES           AGE   VERSION
-p12-11-dp-control-plane   Ready      control-plane   28s   v1.37.0
-p12-11-dp-worker          NotReady   <none>          13s   v1.37.0
+p12-11-dp-control-plane   Ready      control-plane   20s   v1.37.0
+p12-11-dp-worker          NotReady   <none>          6s    v1.37.0
 ```
 
 The next command reads the feature gates the control plane exposes as
@@ -364,14 +370,15 @@ kubectl get --raw /metrics | grep -E '^kubernetes_feature_enabled\{name="(Dynami
 {name="ResourceHealthStatus",stage="BETA"} 1
 ```
 
-The `stage` label is set only on beta gates. The others show an empty stage.
+The stage label is empty for Stable gates and reads `BETA` for beta gates.
 The gate list is on the [feature gates
 page][gates].
 
 #### Step 3: build the fake device plugin and load it into the nodes
 
-The plugin is a small Go program. The image is built on the lab host and
-saved to a tar file, and `kind load` copies it into the cluster's nodes.
+The plugin is a small Go program. The image is built on the machine that runs
+the script and saved to a tar file, and `kind load` copies it into the
+cluster's nodes.
 Because the image is already on the nodes, the DaemonSet in step 4 sets
 `imagePullPolicy: Never` and never asks a registry for it.
 
@@ -381,12 +388,28 @@ docker build -q -t "$IMG" "$SRC" && docker save "$IMG" -o fakegpu.tar && kind lo
 
 <!-- gate: output -->
 ```text
-sha256:6933b18c23a5068166d9a17f4967e1de971e2b221ff89bb188c88e906a844a14
+sha256:0f1d697b59e4ef5e0471e6337d5243520123763612b986ffc3cfe9f6282611f0
 ```
 
 #### Step 4: the plugin registers example.com/gpu and the node reports it
 
-The manifest is one file with a Namespace, a ServiceAccount, a default-deny
+The namespace comes first. It is created and labelled on its own, with the
+name written out, so the namespace registry can find the label:
+
+```bash
+kubectl create namespace p12-11-plugin && kubectl label namespace p12-11-plugin \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted --overwrite
+```
+
+<!-- gate: output -->
+```text
+namespace/p12-11-plugin created
+namespace/p12-11-plugin labeled
+```
+
+The manifest is one file with a ServiceAccount, a default-deny
 NetworkPolicy and the DaemonSet. Read the DaemonSet with care. It is the one
 manifest in this part that does not carry the full baseline from
 [01.01][c01]. It sets `runAsUser: 0`, it has no
@@ -398,15 +421,6 @@ capabilities, the root filesystem is read-only, and the seccomp profile is
 `RuntimeDefault`.
 
 ```yaml
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: p12-11-plugin
-  labels:
-    pod-security.kubernetes.io/enforce: privileged
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/warn: restricted
----
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: fake-gpu, namespace: p12-11-plugin}
@@ -463,7 +477,6 @@ kubectl apply -f plugin.yaml
 
 <!-- gate: output -->
 ```text
-namespace/p12-11-plugin created
 serviceaccount/fake-gpu created
 networkpolicy.networking.k8s.io/default-deny created
 Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
@@ -481,10 +494,10 @@ kubectl -n "$NSP" logs ds/fake-gpu
 ```text
 Waiting for daemon set "fake-gpu" rollout to finish: 0 of 1 updated pods are available...
 daemon set "fake-gpu" successfully rolled out
-2026/12/12 18:10:43 GetDevicePluginOptions called
-2026/12/12 18:10:43 Register: kubelet accepted example.com/gpu (API v1beta1, endpoint fake-gpu.sock)
-2026/12/12 18:10:43 ListAndWatch: stream opened
-2026/12/12 18:10:43 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
+2026/12/15 18:12:34 GetDevicePluginOptions called
+2026/12/15 18:12:34 Register: kubelet accepted example.com/gpu (API v1beta1, endpoint fake-gpu.sock)
+2026/12/15 18:12:34 ListAndWatch: stream opened
+2026/12/15 18:12:34 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
 ```
 
 The warning is the API server telling you what `restricted` would have
@@ -503,9 +516,9 @@ docker exec "$W" ls -l /var/lib/kubelet/device-plugins
 <!-- gate: output -->
 ```text
 total 4
-srwxr-xr-x 1 root root   0 Dec 12 18:10 fake-gpu.sock
-srwxr-xr-x 1 root root   0 Dec 12 18:08 kubelet.sock
--rw------- 1 root root 130 Dec 12 18:10 kubelet_internal_checkpoint
+srwxr-xr-x 1 root root   0 Dec 15 18:12 fake-gpu.sock
+srwxr-xr-x 1 root root   0 Dec 15 18:11 kubelet.sock
+-rw------- 1 root root 130 Dec 15 18:12 kubelet_internal_checkpoint
 ```
 
 The plugin's socket sits next to the kubelet's own. The
@@ -595,7 +608,7 @@ kubectl -n "$NSP" logs ds/fake-gpu | grep Allocate
 <!-- gate: output -->
 ```text
 FAKE_GPU_VISIBLE_DEVICES=gpu-1,gpu-2
-2026/12/12 18:10:54 Allocate: container asks for [gpu-1 gpu-2]
+2026/12/15 18:12:42 Allocate: container asks for [gpu-1 gpu-2]
 ```
 
 The kubelet passed the Pod two device IDs, and the plugin returned them in
@@ -634,7 +647,7 @@ Warning: would violate PodSecurity "restricted:latest": restricted volume types 
 job.batch/podres created
 job.batch/podres condition met
 {"name":"gpu-pod","namespace":"p12-11-work","containers":[{"name":"app","devices":[{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]}]}]}
-[{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-3"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-0"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]}]
+[{"resourceName":"example.com/gpu","deviceIds":["gpu-3"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-0"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-1"]},{"resourceName":"example.com/gpu","deviceIds":["gpu-2"]}]
 ```
 
 The Job needs the host's pod-resources directory, so it runs in the same
@@ -666,9 +679,9 @@ The Pod "half" is invalid:
 * spec.containers[0].resources.requests[example.com/gpu]: Invalid value: "500m": must be an integer
 ```
 
-The message names both the limit and the request, because extended resources
-need the two to match. Half a device has no meaning for the plugin, so the
-API server refuses it at admission.
+Both fields fail the same integer check, so the message names both. The API
+server refuses the object in validation, before any scheduler or kubelet
+sees it. Half a device has no meaning for the plugin.
 
 **Deliberate: three devices are asked for and two are free.** `gpu-pod`
 holds two of the four devices, so two are free. This Pod asks for three:
@@ -707,8 +720,8 @@ kubectl get pod gpu-pod -n "$NSW" -o jsonpath='{.status.phase}{"\n"}'
 <!-- gate: output -->
 ```text
 {"capacity":"4","allocatable":"3"}
-2026/12/12 18:10:43 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
-2026/12/12 18:11:33 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Unhealthy
+2026/12/15 18:12:34 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Healthy
+2026/12/15 18:12:48 ListAndWatch: sent gpu-0=Healthy,gpu-1=Healthy,gpu-2=Healthy,gpu-3=Unhealthy
 Running
 ```
 
@@ -792,9 +805,12 @@ not hand out an unhealthy one. The kubelet source has the same error. Its
 comment says the error can appear after a node reboot, and in steady state
 it means the scheduler was bypassed. The
 [manager.go][mgr]
-file has the strings, and
-[predicate.go][predicate]
-turns the error into the reason shown here.
+file has the strings. During admission the topology manager's scope calls
+the device manager's `Allocate`, and
+[errors.go][adm-errors]
+wraps a failure as `Allocate failed due to <err>, which is unexpected` with
+the reason `UnexpectedAdmissionError`. The kubelet adds the `Pod was
+rejected: ` prefix.
 
 **The same situation for a Pod the scheduler places.** A Pod with no
 `nodeName` goes through the scheduler, which does not know about any healthy
@@ -885,19 +901,26 @@ container that mounts three `hostPath` directories from the node: the
 kubelet's plugin registry, its plugins directory and `/var/run/cdi`, where
 the driver writes CDI specs. The namespace therefore enforces `privileged`
 and still audits and warns at `restricted`, and its entry in the exceptions
-registry gives the reason. The claims and the Pods that use them live in a
-separate namespace at `restricted`:
+registry gives the reason. As in step 4, it is created and labelled with its
+name written out:
+
+```bash
+kubectl create namespace p12-11-dra-driver && kubectl label namespace p12-11-dra-driver \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=restricted \
+  pod-security.kubernetes.io/warn=restricted --overwrite
+```
+
+<!-- gate: output -->
+```text
+namespace/p12-11-dra-driver created
+namespace/p12-11-dra-driver labeled
+```
+
+The claims and the Pods that use them live in a separate namespace at
+`restricted`:
 
 ```yaml
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: p12-11-dra-driver
-  labels:
-    pod-security.kubernetes.io/enforce: privileged
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/warn: restricted
----
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -960,7 +983,7 @@ kubectl get pods -n "$NSD" -o wide --no-headers | awk '{print $1, $2, $3, $7}'
 <!-- gate: output -->
 
 ```text
-dra-example-driver-kubeletplugin-29zrs 1/1 Running p12-11-dp-worker
+dra-example-driver-kubeletplugin-vdkw2 1/1 Running p12-11-dp-worker
 ```
 
 There is one kubelet plugin Pod, on the worker, and it is ready. The
@@ -978,10 +1001,10 @@ docker exec "$W" ls /var/lib/kubelet/plugins_registry /var/lib/kubelet/plugins/$
 
 ```text
 /var/lib/kubelet/plugins/gpu.example.com:
-dra-6ccbf085-b663-451a-a768-63f3d0f005fe.sock
+dra-c9f10431-5338-490f-b4c9-a2ecb3cf8115.sock
 
 /var/lib/kubelet/plugins_registry:
-gpu.example.com-6ccbf085-b663-451a-a768-63f3d0f005fe-reg.sock
+gpu.example.com-c9f10431-5338-490f-b4c9-a2ecb3cf8115-reg.sock
 ```
 
 The kubelet reads the registration socket in `plugins_registry` and
@@ -1124,7 +1147,7 @@ pod/claim-pod created
 pod/claim-pod condition met
 {
   "allocation": {
-    "allocationTimestamp": "2026-12-12T18:15:05Z",
+    "allocationTimestamp": "2026-12-15T18:13:28Z",
     "devices": {
       "results": [
         {
@@ -1155,7 +1178,7 @@ pod/claim-pod condition met
     {
       "name": "claim-pod",
       "resource": "pods",
-      "uid": "92085b76-3238-425f-89f3-eb08946dc00c"
+      "uid": "5eb766c7-c17a-4c82-8d64-e41347ed1761"
     }
   ]
 }
@@ -1164,7 +1187,7 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_0=gpu-0
 GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=a5c7912e-6824-4d8f-97a9-c87cc5162fb8
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=037868ad-9f7e-4b52-8a1f-49878e3d3fdb
 ```
 
 Once the Pod runs, the claim's status is no longer empty. Read the block
@@ -1455,28 +1478,25 @@ DRA_RESOURCE_DRIVER_NAME=gpu.example.com
 GPU_DEVICE_0=gpu-0
 GPU_DEVICE_0_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=fa7258e4-66ed-4c42-afa4-cbbca9783594
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=d6c86742-c5f5-425e-b4b3-501e4bfb4952
 ```
 
 The worker's log shows one device, `gpu-0`, and `DRA_ADMIN_ACCESS=false`.
 
-The next claim template is refused in a namespace without the label. It has
-no Pod spec, so the [baseline][baseline] applies to the Pods that use it
-rather than to the template.
+**Deliberate: adminAccess in a namespace without the label is refused.**
+The next claim template, named `all-gpus` and created in `p12-11-dra`, is
+refused because that namespace has no admin-access label. It has no Pod
+spec, so the [baseline][baseline] applies to the Pods that use it rather
+than to the template. This is the part of it that matters, the request
+under `spec.spec.devices`:
 
 ```yaml
-apiVersion: resource.k8s.io/v1
-kind: ResourceClaimTemplate
-metadata: {name: all-gpus, namespace: p12-11-dra}
-spec:
-  spec:
-    devices:
-      requests:
-        - name: gpu
-          exactly:
-            deviceClassName: gpu.example.com
-            allocationMode: All
-            adminAccess: true
+requests:
+  - name: gpu
+    exactly:
+      deviceClassName: gpu.example.com
+      allocationMode: All
+      adminAccess: true
 ```
 
 A server-side dry run asks the API server to check the object without saving
@@ -1525,8 +1545,8 @@ GPU_DEVICE_0_TIMESLICE_INTERVAL=Default
 GPU_DEVICE_1=gpu-1
 GPU_DEVICE_1_SHARING_STRATEGY=TimeSlicing
 GPU_DEVICE_1_TIMESLICE_INTERVAL=Default
-GPU_DEVICE_GPU_0_RESOURCE_CLAIM=224ed5fa-8594-416c-8568-4a0496dfddf9
-GPU_DEVICE_GPU_1_RESOURCE_CLAIM=224ed5fa-8594-416c-8568-4a0496dfddf9
+GPU_DEVICE_GPU_0_RESOURCE_CLAIM=13331145-7a17-43a0-a634-ead00b7b6548
+GPU_DEVICE_GPU_1_RESOURCE_CLAIM=13331145-7a17-43a0-a634-ead00b7b6548
 ```
 
 <!-- gate: output -->
@@ -1816,7 +1836,7 @@ kubectl -n "$NSP" logs job/podres | jq -c '.list.podResources[] | select(.name =
 Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "pod-resources" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "podres" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 job.batch/podres created
 job.batch/podres condition met
-{"name":"part-pod","containers":[{"name":"app","dynamicResources":[{"claimName":"part","claimNamespace":"p12-11-dra","claimResources":[{"cdiDevices":[{"name":"k8s.gpu.example.com/gpu=common"},{"name":"k8s.gpu.example.com/gpu=22ea096e-aaa9-460c-9f91-82ad59ef1cbf-gpu-0-partition-0"}],"driverName":"gpu.example.com","poolName":"p12-11-dp-worker","deviceName":"gpu-0-partition-0"}]}]}]}
+{"name":"part-pod","containers":[{"name":"app","dynamicResources":[{"claimName":"part","claimNamespace":"p12-11-dra","claimResources":[{"cdiDevices":[{"name":"k8s.gpu.example.com/gpu=common"},{"name":"k8s.gpu.example.com/gpu=33bdf15f-fe85-4ff1-a68c-154d68bfe3be-gpu-0-partition-0"}],"driverName":"gpu.example.com","poolName":"p12-11-dp-worker","deviceName":"gpu-0-partition-0"}]}]}]}
 ```
 
 The warning does not stop the Job. It reports what the Job would violate
@@ -1907,7 +1927,8 @@ repository.
 #### Step 15: footprint and cleanup
 
 Before cleanup, the lab reads the memory use of both kind nodes and the
-kernel's memory pressure file on the lab host. These are single readings:
+kernel's memory pressure file on the machine that runs it. These are single
+readings:
 
 ```bash
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' "$C-control-plane" "$W"
@@ -1916,12 +1937,12 @@ head -n 1 /proc/pressure/memory 2>/dev/null || echo 'PSI memory: not available o
 
 <!-- gate: output -->
 ```text
-p12-11-dp-control-plane: 641.4MiB / 7.134GiB
-p12-11-dp-worker: 199.2MiB / 7.134GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1423220193
+p12-11-dp-control-plane: 590.1MiB / 15.61GiB
+p12-11-dp-worker: 179.6MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=66
 ```
 
-The control plane uses 641.4 MiB and the worker 199.2 MiB, about 841 MiB
+The control plane uses 590.1 MiB and the worker 179.6 MiB, about 770 MiB
 together. The `avg` fields show the share of time tasks stalled on memory
 over 10, 60 and 300 seconds, and all three read zero here. `total` is the
 cumulative stall time since boot, in microseconds, so compare two readings
@@ -2193,13 +2214,18 @@ these errors come up after a node reboot, when the kubelet starts a
 container before the plugin registers again, and, at steady state, when the
 scheduler is bypassed.
 
-The admission predicate turns that error into a Pod with reason
-`UnexpectedAdmissionError`. Its message is `Update plugin resources failed
-due to <err>, which is unexpected.` ([predicate.go][predicate]) The lab
-cluster printed its own wording for the same failure, `Pod was rejected:
-Allocate failed due to no healthy devices present; cannot allocate unhealthy
-devices example.com/gpu, which is unexpected`, so match on the reason, not
-on the message.
+During admission the topology manager's scope calls the device manager's
+`Allocate`. The admission package wraps the error as `Allocate failed due to
+<err>, which is unexpected`, with the reason `UnexpectedAdmissionError`
+([errors.go][adm-errors]), and the kubelet adds `Pod was rejected: ` in
+front. The lab printed `Pod was rejected: Allocate failed due to no healthy
+devices present; cannot allocate unhealthy devices example.com/gpu, which is
+unexpected`. Match on the reason, because the text after it varies with the
+cause.
+
+The predicate in [predicate.go][predicate] is where the kubelet declines to
+fail a Pod that was bound by hand to a node that lacks an extended resource
+entirely, so that case is not an admission failure.
 
 A Pod that goes through the scheduler does not fail at admission. In step 8
 `gpu-late` asks for the resource while the node has none allocatable, and
@@ -2426,7 +2452,8 @@ spec:
 - [Kubernetes v1.37 DRA updates][blog] is the release post for the stages
   used here.
 - Kubelet source at v1.37.0: [devicemanager/manager.go][mgr],
-  [devicemanager/types.go][types] and [lifecycle/predicate.go][predicate].
+  [devicemanager/types.go][types], [admission/errors.go][adm-errors] and
+  [lifecycle/predicate.go][predicate].
 
 [04.04][c04-04] simulates GPU nodes with KWOK. This chapter is the other
 half: what the kubelet does with a real device registration. The queueing of
@@ -2446,6 +2473,7 @@ GPU work on top is 12.16 <!-- link-later: 12.16 -->.
 [types]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/cm/devicemanager/types.go
 [mgr]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/cm/devicemanager/manager.go
 [predicate]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/lifecycle/predicate.go
+[adm-errors]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/pkg/kubelet/cm/admission/errors.go
 [hdw]: https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/how-dra-works/
 [api]: https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/dra-api/
 [baseline]: ../01-core-workloads/01-pods.md#baseline
