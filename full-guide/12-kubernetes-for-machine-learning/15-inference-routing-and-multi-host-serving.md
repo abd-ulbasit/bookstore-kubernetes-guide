@@ -2868,7 +2868,7 @@ All three group-0 Pods have new UIDs. You deleted one Pod, and the controller
 recreated its group. The three group-1 Pods keep the UIDs they had before.
 
 One member's loss costs the whole group its load time, because the group comes
-back as a unit. Chapter 12.14 <!-- link-later: 12.14 --> covers the cold
+back as a unit. Chapter [12.14][c12-14] covers the cold
 start, and this section does not repeat it. Group 1 kept the Pods it had, so
 the replica it forms was never part of the loss. The lab sent no traffic to
 the stubs, so it does not show what a client of group 0 saw.
@@ -3470,3 +3470,4 @@ Checklist:
 [lws-values]: https://github.com/kubernetes-sigs/lws/blob/v1.1.0/charts/lws/values.yaml
 [lws-types]: https://github.com/kubernetes-sigs/lws/blob/v1.1.0/api/leaderworkerset/v1/leaderworkerset_types.go
 [lws-readme]: https://github.com/kubernetes-sigs/lws/blob/v1.1.0/README.md
+[c12-14]: 14-inference-autoscaling-and-cold-start.md
