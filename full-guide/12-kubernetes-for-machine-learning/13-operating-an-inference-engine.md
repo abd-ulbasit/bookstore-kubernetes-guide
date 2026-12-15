@@ -63,8 +63,8 @@ chapter says which is which wherever a number could be read as a measurement.
 
 The next two chapters carry the work on from here: autoscaling on these
 signals in 12.14 <!-- link-later: 12.14 --> and routing across engines in
-12.15 <!-- link-later: 12.15 -->. This chapter names them and does not teach
-them.
+[12.15](15-inference-routing-and-multi-host-serving.md). This chapter names
+them and does not teach them.
 
 ## Mental model
 
@@ -87,15 +87,22 @@ slow each request's tokens, even when nothing is waiting in a queue.
 **Continuous batching.** The engine does not hold a batch until every request
 in it has finished. New requests join the running set between steps, as soon
 as a slot is free, and finished requests leave it. The running set never grows
-past `max-num-seqs`, which is the slot count. vLLM v0.35.0 defaults that
-setting to 128 (`DEFAULT_MAX_NUM_SEQS`, in [scheduler.py][sched]). The lab
-sets it to 4, so the limit is easy to see in the numbers.
+past `max-num-seqs`, which is the slot count. Left unset, vLLM v0.35.0 picks
+the value from the hardware, in `EngineArgs.get_batch_defaults`
+([arg_utils.py][s2r8]): 1024 on GPUs of 70 GiB or more other than A100 and
+GB10, 256 on other GPUs, and 128 times the world size on CPU for the API
+server. The 128 in [scheduler.py][sched] is only a fallback. Set the value
+explicitly, and read the effective one from the startup log of the version you
+run. The lab sets it to 4, so the limit is easy to see in the numbers.
 
 **KV cache and PagedAttention.** While a request runs, the engine keeps the
 keys and values of its tokens in the KV cache. The cache is a pool of blocks,
 and each block holds a fixed number of tokens. The engine sizes the pool at
 startup from the memory it is allowed to use. The setting is
-`gpu_memory_utilization`, in [cache.py][cache].
+`gpu_memory_utilization`, in [cache.py][cache]. On CUDA and ROCm, v0.35.0 by
+default measures the memory actually free after warm-up and CUDA graph
+capture, instead of estimating it. Setting `--kv-cache-memory-bytes` turns
+that off and fixes the cache size.
 
 PagedAttention gives each request a block table. The table maps the request's
 token positions to physical blocks, and the blocks do not need to sit next to
@@ -119,15 +126,19 @@ CPUs, turn it off. The design note is [prefix_caching.md][prefix].
 
 A shared prefix is cheap for the second request. That is good for users and
 bad for a benchmark that repeats one prompt. Part 3 of the hands-on comes back
-to this.
+to this. Routing requests to the engine that already holds their prefix is
+covered in [12.15](15-inference-routing-and-multi-host-serving.md).
 
-**Why the queue starts early.** The engine has two hard limits. One is slots,
-set by `max-num-seqs`. The other is cache blocks. Neither is a count of
-floating-point operations. When the slots are full, a request waiting for one
-does no work at all, even if the accelerator has compute to spare. When the
-cache has no free block for the next token, the request must wait. So
-queueing starts when the running set reaches the slot count, or when the cache
-runs out of blocks. It can start long before the accelerator is full.
+**Why the queue starts early.** The engine has two limits that this chapter
+measures. One is slots, set by `max-num-seqs`. The other is cache blocks. A
+third, the per-step token budget set by `max-num-batched-tokens`, also gates
+what the scheduler admits in a step, and this chapter does not vary it. None
+of them is a count of floating-point operations. When the slots are full, a
+request waiting for one does no work at all, even if the accelerator has
+compute to spare. When the cache has no free block for the next token, the
+request must wait. So queueing starts when the running set reaches the slot
+count, or when the cache runs out of blocks. It can start long before the
+accelerator is full.
 
 Step 5 of the lab shows the first limit. At 8 users, the engine reports 4
 running requests and 4 waiting, and `vllm:kv_cache_usage_perc` is 0.125. The
@@ -171,8 +182,12 @@ being logged.
 **Long prompts.** Step 5b repeats the four-user run with 200-word prompts
 instead of 40-word prompts. The cache reading rises from 0.125 to 0.750. TTFT
 p95 rises from 242 ms to 738 ms, and throughput falls from 3.77 to 2.57
-requests per second. The run had no failed requests. The engine simply had
-less room, and every user paid for it. A long prompt is not an error, so
+requests per second. The run had no failed requests. Longer prompts hold six
+times as much cache (0.750), and they cost more prefill, which the simulator
+charges at 2 ms per uncached prompt token. So latency rises and throughput
+falls. The cache is not full at 0.750. With enough long prompts it would be,
+and then requests would wait for blocks. This run shows the cache use rising,
+and it does not show the cache limiting. A long prompt is not an error, so
 nothing alerts on it by default.
 
 Two controls bound this. `--max-model-len` caps prompt and output together,
@@ -376,14 +391,15 @@ VLLM_CPU_KVCACHE_SPACE=1 (GiB) holds 1073741824 / 46080 = 23302 tokens
 
 The formula predicts 1,073,741,824 / 46,080 = 23,301.7 tokens. The awk line
 rounds that to 23302. The log reports 23,296 tokens. The log does not print
-the block size, so this reading rests on the source: the CPU platform
-replaces an unset block size with 128, so the run most likely used blocks of
-128. In blocks, the formula's figure is 23,301.7 / 128 = 182.04, and the
-engine allocates whole blocks. 182 whole blocks hold 182 x 128 = 23,296
-tokens, so the six-token gap is the remainder. A block size of 64 would give
-364.09 blocks and the same 23,296 tokens, so the log cannot tell the two
-apart. The concurrency line agrees with the same count: 23,296 tokens
-divided by 512 tokens per request is 45.50.
+the block size, so this reading rests on the source: the CPU platform replaces
+an unset block size with 128, so the run most likely used blocks of 128. In
+blocks, the formula's figure is 23,301.7 / 128 = 182.04, and the engine
+allocates whole blocks. 182 whole blocks hold 182 x 128 = 23,296 tokens, so
+the six-token gap is the remainder. A block size of 64 would give 364.09
+blocks and the same 23,296 tokens, so the log cannot tell the two apart. The
+prefix counters in Part 6 can, as runner step 8 shows. The concurrency line
+agrees with the same count: 23,296 tokens divided by 512 tokens per request is
+45.50.
 
 ### What is left for the cache
 
@@ -391,7 +407,9 @@ The weights load first. The engine then takes a share of the card's memory
 set by `--gpu-memory-utilization`, and whatever the weights do not use is left
 for the KV cache. On an illustrative 24 GiB card at 0.90, the engine's share is
 21.6 GiB. That setting is one you choose. It is not the default, and the knobs
-below give the default.
+below give the default. The table is the arithmetic for an explicit setting.
+The default on CUDA is measured and not estimated, and
+`--kv-cache-memory-bytes` overrides both.
 
 | Weights | Left for cache | Tokens in cache | Full 32,768-token sequences |
 |---|---|---|---|
@@ -441,7 +459,8 @@ says so, and you should set the value yourself.
 
 | Setting | Sets | Default |
 |---|---|---|
-| `--max-num-seqs` | most sequences in one step | 128 |
+| `--max-num-seqs` | most sequences in one step | by hardware, see below |
+| `--max-num-batched-tokens` | most tokens scheduled in one step | by hardware, see below |
 | `--max-model-len` | prompt plus output, in tokens | not pinned here |
 | `--gpu-memory-utilization` | share of GPU memory used | see below |
 | `VLLM_CPU_KVCACHE_SPACE` | CPU KV cache size, in GiB (legacy) | unset: no override |
@@ -453,14 +472,26 @@ says so, and you should set the value yourself.
 
 The sources for the defaults, and what each setting means in practice:
 
-- `--max-num-seqs` is the concurrency limit the scheduler enforces. The
-  default is `DEFAULT_MAX_NUM_SEQS = 128`, at
-  [vllm/config/scheduler.py line 42][s2r8].
+- `--max-num-seqs` is the concurrency limit the scheduler enforces. Unset,
+  the engine fills it in by hardware, in `EngineArgs.get_batch_defaults`
+  ([vllm/engine/arg_utils.py lines 3006 to 3105][s2r8]). The value is 1024 on
+  GPUs of 70 GiB or more other than A100 and GB10, so an H100 or H200 gets
+  1024. Other GPUs get 256. On CPU, the API server gets 128 times the world
+  size, and `performance_mode=throughput` doubles an unset value. The 128 in
+  `scheduler.py` is only a fallback, and its own docstring says it is mainly
+  for testing. Do not size a GPU from 128. Set the value explicitly. The
+  lab's runs set it, so they never show the unset default being picked.
   The lab sets it to 4, on both engines, and that moves the queue: the sweep
   in Part 2 shows waiting requests only above 4 users. Chapter
   [12.09](09-securing-llm-serving-and-model-supply-chain.md) explains its own
   value of 4 for the CPU run and why that value is a sizing choice, not a
   security control.
+- `--max-num-batched-tokens` caps the tokens the scheduler puts in one step,
+  which includes the prompt tokens of requests still in prefill. Unset, it
+  also comes from `get_batch_defaults`: 2048 for the API server on most GPUs,
+  8192 on 70 GiB and larger non-A100 GPUs, and 2048 times the world size on
+  CPU. It is a third scheduling limit next to slots and cache blocks. This
+  chapter does not vary it and does not measure it.
 - `--max-model-len` caps the prompt and the output together. Set it to the
   longest context you will serve. Each sequence that reaches the longer
   length takes more cache, as the per-token formula shows. The simulator
@@ -468,9 +499,9 @@ The sources for the defaults, and what each setting means in practice:
   prompts do to the cache under the same limit.
 - `--gpu-memory-utilization` takes a value in (0, 1]. When it is unset, the
   default is 1.0 with the extensible KV cache, which is on by default on CUDA
-  and ROCm. Otherwise the default is 0.92. The rules are in
-  [vllm/config/cache.py lines 186 and 220 to 236][s2r9].
-  The 0.90 in the arithmetic above is a choice, not this default.
+  and ROCm unless `--kv-cache-memory-bytes` is set. Otherwise the default is
+  0.92. The rules are in [vllm/config/cache.py lines 186 and 220 to
+  236][s2r9]. The 0.90 in the arithmetic above is a choice, not this default.
 - `VLLM_CPU_KVCACHE_SPACE` sets the CPU KV cache in GiB, and it is a legacy
   setting. The CPU install guide lists its default as `0`, which means vLLM
   does not override the KV cache size through it, and says to use
@@ -496,8 +527,8 @@ The sources for the defaults, and what each setting means in practice:
 - `--quantization` names the quantization method, for example FP8 or INT4,
   for the model you load.
 - `--tensor-parallel-size` splits one model across GPUs. This chapter names it
-  and does not run it. Multi-host serving belongs to 12.15
-  <!-- link-later: 12.15 -->.
+  and does not run it. Multi-host serving belongs to
+  [12.15](15-inference-routing-and-multi-host-serving.md).
 
 Other engines and techniques are worth reading about once these arithmetic
 checks are clear to you. SGLang is an open-source inference framework under
@@ -776,7 +807,8 @@ cache from Prometheus, and checks the results with Little's law.
   [12-13-vllm.sh](../examples/security-lab/labs/12-13-vllm.sh), has 10 steps
   and runs real vLLM on CPU. The evidence file,
   [12-13.txt](../examples/security-lab/evidence/12-13.txt), holds both
-  recordings. Steps 1 to 13 are quoted in Parts 1 to 5.
+  recordings. Steps 1 to 13 are quoted in Parts 1 to 5, The footprint
+  and Cleanup.
 
 - **Main part:** recorded as "Local recording" on the lab host, which runs
   Ubuntu 26.04.1 LTS with kernel 7.0.0-38-generic, 4 vCPU, about 7 GiB of
@@ -787,7 +819,7 @@ cache from Prometheus, and checks the results with Little's law.
 
 - **Images:** each is pinned by digest: llm-d-inference-sim v1.1.0
   ([release][s4r2]), k6 2.4.0 ([release][s4r3]) and Prometheus v3.17.0
-  ([release][s4r4]). The digests are on lines 41 to 43 of the lab script.
+  ([release][s4r4]). The digests are on lines 43 to 45 of the lab script.
 
 - **Memory:** the engine's node container used 1.06 to 1.09 GiB during the
   16-user run, and 742 MiB after the load ended.
@@ -1033,13 +1065,13 @@ sim-a-8546dbc96f-xjphb   sim-a    true    Running
 sim-b-5b8ddc46b8-55wxc   sim-b    true    Running
 ```
 
-The Prometheus Deployment (`prom.yaml`), its `prometheus.yml` and the k6 Job
-(`k6-job.yaml`) are script-only. They are in the [lab
-script](../examples/security-lab/labs/12-13.sh) and are not repeated here.
-[06.06](../06-production-readiness/06-capacity-and-cost.md) does the same
-for its load lab. Both carry the same baseline as `sim.yaml`. The k6 Job also
-sets `activeDeadlineSeconds: 300` and `backoffLimit: 0`, so a hung test ends
-by itself, and its Pod runs as a numeric non-root user with its own
+The Prometheus Deployment (`prom.yaml`), its `prometheus.yml`, the k6 Job
+(`k6-job.yaml`) and the probe Pod (`probe.yaml`) are script-only. They are in
+the [lab script](../examples/security-lab/labs/12-13.sh) and are not repeated
+here. [06.06](../06-production-readiness/06-capacity-and-cost.md) does the
+same for its load lab. Both carry the same baseline as `sim.yaml`. The k6 Job
+also sets `activeDeadlineSeconds: 300` and `backoffLimit: 0`, so a hung test
+ends by itself, and its Pod runs as a numeric non-root user with its own
 ServiceAccount and no token.
 
 Two helpers of the script appear in the commands below. `engine NAME PATH`
@@ -1124,7 +1156,9 @@ others, and until now nothing has tested them. The step starts two throwaway
 Pods from the Prometheus image, which has a BusyBox `wget`. `other` carries
 the label `app=other`, so no allow rule selects it. `k6-probe` carries
 `app=k6`, the label of the k6 Job's Pod, so it gets the same egress rule as
-k6. Both run under the `restricted` baseline.
+k6. Both run under the `restricted` baseline. `probe.yaml` is script-only: it
+is in the lab script, and it carries the baseline, with
+`enableServiceLinks: false`, a `sleep 600` command and the label from `APP`.
 
 ```bash
 NAME=other APP=other envsubst '$NAME $APP $PROM_IMAGE' <probe.yaml | kubectl apply -f -
@@ -1148,7 +1182,8 @@ other      1/1     Running   0          6s    other
 The `probe` helper runs one `wget` with a 3 second timeout from the named Pod
 and prints the first line of the reply, or the error, and the time it took.
 Four requests follow: Prometheus to an engine, `k6-probe` to an engine, `other`
-to an engine, and `k6-probe` to the API server by name.
+to an engine, and `k6-probe` to the API server by name. The last two are
+deliberate denials: each is expected to fail.
 
 ```bash
 probe deploy/prom http://sim-a:8000/metrics
@@ -1167,15 +1202,16 @@ k6-probe -> http://kubernetes.default.svc.cluster.local.:443/: wget: download ti
 
 Prometheus and the Pod labelled `app=k6` get the metrics page. `other` gets a
 timeout, which is how a dropped packet looks: nothing answers, and `wget`
-gives up after its 3 seconds. Two policies stop it, the default deny on its
-egress and the missing ingress allow on the engine, and the test does not say
-which one dropped the packet. The last request shows that a client with k6's
-label cannot reach the API server either. The default deny blocks it, and the
-`clients-to-engines` egress rule names only Pods labelled `app=sim`. The
-request resolves the name, because `allow-dns` lets the Pod reach DNS, and
-then the connection times out. This lab does not repeat that request with the
-policy removed, so the timeout shows that the request is dropped, not what a
-reachable API server would have answered.
+gives up after its 3 seconds. The `(4 s)` is the clock difference in whole
+seconds, rounded, and it includes the `exec` overhead. Two policies stop it,
+the default deny on its egress and the missing ingress allow on the engine,
+and the test does not say which one dropped the packet. The last request shows
+that a client with k6's label cannot reach the API server either. The default
+deny blocks it, and the `clients-to-engines` egress rule names only Pods
+labelled `app=sim`. The request resolves the name, because `allow-dns` lets
+the Pod reach DNS, and then the connection times out. This lab does not repeat
+that request with the policy removed, so the timeout shows that the request is
+dropped, not what a reachable API server would have answered.
 
 The lab turns each line into a check, and then removes the probe Pods so that
 the footprint in step 12 counts only the engines and Prometheus:
@@ -1389,6 +1425,18 @@ numbers and on the engine's numbers. Each check prints ok in the transcript:
 within 10 percent on the k6 numbers and within 15 percent on the engine's.
 A sweep that fails this check has a measurement problem, such as a harness
 limit or a dropped request. It is not a finding about the engine.
+
+This knee rule is not the one [06.06][ch0606] uses, and the two answer
+different questions. Here the controlled variable is concurrency, the engine
+is slot-limited, and the rule looks for the throughput plateau. 06.06 finds
+the knee on an open-rate sweep: the first rate whose p95 is above three times
+the p95 at the lowest rate. Its remark that a closed run cannot find the knee
+is about one fixed-N run, which measures latency at the arrival rate that N
+happens to produce and not at a rate you chose. The two rules also disagree on
+this table. 3 x 708 = 2124 ms, and the p95 at 8 users is 2125 ms, so 06.06's
+p95 rule, applied by analogy, gives 8 users and not 4. Use this rule to find
+how many concurrent requests one engine can usefully hold. When you size
+replicas by request rate, use 06.06's open sweep and its rule.
 
 ### Part 3: the engine's own metrics under load, and the prefix cache
 
@@ -1680,6 +1728,16 @@ window is what clears the alert. That is the job of the second window in the
 method [06.07][l07] describes. A long window alone would keep the page open
 for as long as the slow requests stayed in it, after the burn had stopped.
 
+The same mechanism makes the alert blind in one case. TTFT is observed only
+when a first token is emitted. If an engine wedges, or every request hangs
+before its first token, no observations arrive. Both rates are 0, the ratio is
+NaN, and the alert is false exactly when users are worst off. It also cannot
+see requests that are still queued and have not yet received a token. So this
+alert covers slow first tokens on a live engine, and nothing else. Pair it
+with a second rule that fires on `vllm:num_requests_waiting > 0` while
+`rate(vllm:generation_tokens_total[1m]) == 0`, and with an `up == 0` or
+`absent()` rule. This chapter does not show or run that rule.
+
 The idle engine did not fire. The lab checks both halves of the alert:
 
 <!-- gate: output -->
@@ -1774,6 +1832,7 @@ Step 13 deletes the lab namespace and then checks that it is gone:
 
 ```bash
 kubectl delete ns "$NS" --wait=true --timeout=180s
+kubectl get ns "$NS" 2>&1 | head -2
 ```
 
 <!-- gate: output -->
@@ -2043,8 +2102,23 @@ tokens per request.
 **Runner steps 6 and 7: a closed-model sweep.** Step 6 sends one warm-up
 request, then runs k6 at 1, 2, 4, 8 and 16 virtual users against the server.
 A closed model means each user waits for an answer before sending the next
-request. The helper `sweep_point` is the one the simulator part used, with
-the queries from Part 2 and the job label `vllm`.
+request. The helper `sweep_point` is a variant of the simulator part's. It
+runs k6 for 30 s, not 20 s. It waits 18 s, not 11 s, before it reads the
+gauges, and it averages them over 10 s, not 8 s. It reports the mean time to
+first token and the mean inter-token latency over the run, from the `_sum` and
+`_count` series, and not a p95. It has no end-to-end column. The changed
+queries are the two latency ones below, with `N` as the run length in seconds,
+and the 10 s window on the three gauge queries:
+
+```promql
+increase(vllm:time_to_first_token_seconds_sum{job="vllm"}[Ns]) / increase(vllm:time_to_first_token_seconds_count{job="vllm"}[Ns])
+increase(vllm:inter_token_latency_seconds_sum{job="vllm"}[Ns]) / increase(vllm:inter_token_latency_seconds_count{job="vllm"}[Ns])
+avg_over_time(vllm:num_requests_running{job="vllm"}[10s])
+```
+
+The third line is one of the three gauge queries, and the job label is `vllm`.
+The `ttft_ms` column below is therefore a mean, and it cannot be compared with
+the `ttft_p95_ms` column of Part 2.
 
 ```bash
 kubectl -n "$NS" exec deploy/prom -- wget -qO- --header 'Content-Type: application/json' --post-data '{"model":"smollm2","prompt":"warm up","max_tokens":4}' http://vllm:8000/v1/completions | jq -c '{model, usage}'
@@ -2099,12 +2173,13 @@ Read the table in four places. The queue is close to empty up to two users
 (0.30 waiting at two) and grows from four: 0.70 at four users, then 4.00 at
 eight and 12.00 at sixteen. Throughput stops rising at four users, by the same
 rule as in Part 2: doubling from 4 to 8 users takes throughput from 1.49 to
-1.56 requests per second, under 10 percent, so the knee is 4.
-The KV gauge peaks at 0.0442, so the cache does not limit this run. Time to
-first token goes from 227 ms to 7673 ms across the sweep, and inter-token
-latency goes from 45.7 to 64.4 ms. The last column is the whole engine's
-output in tokens per second, 17.1 at one user and 47.7 at sixteen. Little's
-law holds within 15 percent, and 14.47 against 16 users is the loosest row.
+1.56 requests per second, under 10 percent, so the knee is 4. The KV gauge
+peaks at 0.0442, so the cache does not limit this run. Mean time to first
+token goes from 227 ms to 7673 ms across the sweep, and inter-token latency
+goes from 45.7 to 64.4 ms. Both are means, not p95. The last column is the
+whole engine's output in tokens per second, 17.1 at one user and 47.7 at
+sixteen. Little's law holds within 15 percent, and 14.47 against 16 users is
+the loosest row.
 
 What matches the simulator is the shape: the knee at 4, the queue at 8 and 16
 users with 4 and 12 waiting, and a cache that is nearly empty. The knee
@@ -2119,8 +2194,10 @@ known, because the slot limit and the time factor are configured. What does
 not match is the speed. The latencies here are measured on a shared CPU, and the
 simulator's are configured, so the two cannot be compared as speeds. The
 average running count at 8 and 16 users is 3.30 and 3.40, under the 4 slots.
-The gauges are 8 second averages, and this chapter did not investigate why
-they sit under 4.
+The gauges are 10 second averages, and this chapter did not investigate why
+they sit under 4. One plausible reason, untested here, is the gap between a
+request's arrival and the next scheduler step: a sample can see a free slot and
+a waiting request together. The per-step token budget is another candidate.
 
 **Runner step 8: prefix caching.** The same 150-word prompt is sent four
 times, and the prefix cache counters are read before and after. vLLM hashes
@@ -2152,6 +2229,13 @@ prefix cache over the run: hits +1152 tokens of +1960 queried
 The first request took 1963 ms. The next three took 1252, 1254 and 1262 ms,
 within 10 ms of each other. Over the run the counters show 1,152 hits out of
 1,960 queried tokens, so most of the repeated prompt came from the cache.
+
+The counters also support the block size of 128. Each prompt is 1,960 / 4 =
+490 tokens. vLLM caches only whole blocks, and not the final token, so at most
+489 tokens can hit. With 128-token blocks that is 3 x 128 = 384 per repeat, and
+three repeats give 1,152, which is the observed count. With 64-token blocks it
+would be 7 x 64 = 448 per repeat, and 1,344 in all. The simulator part shows
+the same whole-block pattern: 768 = 4 x 12 x 16.
 
 **Runner step 9: the footprint.** The step reads what the lab holds while
 everything still runs. The Pod table shows the requests the scheduler reads.
@@ -2308,6 +2392,10 @@ None of the following was run. No output from them appears above.
 - **SGLang and TensorRT-LLM.** Not run. See the
   [SGLang](https://github.com/sgl-project/sglang) and
   [TensorRT-LLM](https://github.com/NVIDIA/TensorRT-LLM) repositories.
+- **Flags recommended and not run.** `--no-enable-prefix-caching`,
+  `--kv-cache-dtype`, `--kv-cache-memory-bytes` and `--quantization` are named
+  in the knobs section. No run here sets them, and the chapter shows no output
+  from them.
 - **What sets the knee on CPU.** The real-vLLM sweep has a knee at 4 users,
   the same as `--max-num-seqs`. The run does not separate the slot limit from
   CPU saturation on a shared runner. A run with `--max-num-seqs 8` would
@@ -2409,7 +2497,8 @@ A rate is computed over the samples in a window. When the engine is idle, its
 counters stop rising, and the rate over the window is 0. A ratio of two such
 rates is 0 over 0, which is `NaN`, and a comparison with `NaN` is false. The
 lab's step 10 shows it. An alert that compares against the series sees a value
-that is never above the threshold.
+that is never above the threshold. That is also the alert's blind spot, which
+the step 10 discussion in Part 5 describes.
 
 Step 10 of the lab shows the effect. The load ran for 80 seconds with 16
 users. The 1-minute bad-TTFT share rose from 0.30 at 10 seconds to 1.00 at
@@ -2437,21 +2526,21 @@ the bounds before you trust a threshold.
 ## Production notes
 
 > **In production:** scale out by adding engines, one engine per GPU or per
-> set of GPUs, and let a router spread requests across them. Autoscaling
-> the engine count is covered in 12.14 <!-- link-later: 12.14 -->, and
-> routing across engines in 12.15 <!-- link-later: 12.15 -->.
->
-> Tensor parallelism splits one model across several GPUs. This chapter
-> cites it and does not run it. Add it only after one engine passes its gate
-> on one GPU, and measure the change with the same gate.
+> set of GPUs, and let a router spread requests across them. Autoscaling the
+> engine count is covered in 12.14 <!-- link-later: 12.14 -->, and routing
+> across engines in [12.15](15-inference-routing-and-multi-host-serving.md).
+> The picker's own `llm_d_epp_*` series are covered there, not here. > Tensor
+> parallelism splits one model across several GPUs. This chapter cites it and
+> does not run it. Add it only after one engine passes its gate on one GPU,
+> and measure the change with the same gate.
 
 > **In production:** an engine upgrade can rename a metric. The vLLM logger
 > at v0.35.0 has no `gpu_cache_usage_perc`. The name became
 > `kv_cache_usage_perc`. The project's own dashboard fix, [PR 27133][pr27133],
 > treats the old name as outdated. A dashboard built on the old name shows no
-> data after the upgrade, and no alert fires, because the series is absent. Pin the engine by digest, read
-> the release notes before each upgrade, and check every dashboard query
-> against `/metrics` on the new version.
+> data after the upgrade, and no alert fires, because the series is absent.
+> Pin the engine by digest, read the release notes before each upgrade, and
+> check every dashboard query against `/metrics` on the new version.
 
 > **In production:** keep a gate baseline for each hardware SKU and each model
 > revision. A baseline recorded on one GPU type says nothing about another.
@@ -2508,6 +2597,9 @@ spec:
     - name: engine
       image: vllm/vllm-openai-cpu@sha256:5af55dea0e78377c16e1c54d328e6a39134d62ea6c88374fd6bebe2918977a35 # v0.35.0-x86_64
       args: ["--max-num-seqs", "4"]    # model and port flags: see the lab
+      env:
+        - {name: VLLM_NO_USAGE_STATS, value: "1"}
+        - {name: DO_NOT_TRACK, value: "1"}
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -2756,7 +2848,7 @@ the environment of the running container and the last lines of its log.
 [s2r5]: https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/raw/12fd25f77366fa6b3b4b768ec3050bf629380bac/config.json
 [s2r6]: https://github.com/vllm-project/vllm/blob/v0.35.0/docs/features/quantization/README.md
 [s2r7]: https://arxiv.org/abs/2411.02355
-[s2r8]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/scheduler.py#L42
+[s2r8]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/engine/arg_utils.py#L3006
 [s2r9]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py#L186
 [s2r10]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/platforms/cpu.py
 [s2r11]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py#L271
