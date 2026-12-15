@@ -138,3 +138,241 @@ $ kubectl delete namespace p12-cve-mlflow p12-cve-ml p12-cve-store --wait=false
 namespace "p12-cve-mlflow" deleted
 namespace "p12-cve-ml" deleted
 namespace "p12-cve-store" deleted
+
+
+# Steps 13a to 13j, recorded later by running examples/security-lab/labs/12-08-cost.sh
+# from the repository root on a GitHub Actions runner, not on the lab host (the
+# harness sends a lab to a runner when the lab host stays full for two
+# minutes). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49613133811
+# (attempt 1). The commit the runner checked out is a temporary commit of the
+# lab files on top of 135dfa36, the main branch at the time; the script is on
+# the branch platform/ext-12-08-cost. Tier A: a kind cluster of one node,
+# Kubernetes v1.37.0, kind v0.33.0, node image pinned by digest in
+# examples/security-lab/kind, node runtime containerd 2.3.4, kubectl v1.37.2,
+# Helm v3.22.1, Python 3.14.4, jq 1.8.1. The runner has 4 vCPU and about 16 GiB
+# of memory, so the footprint in step 13i is not the footprint on a 7 GiB
+# laptop. This cluster has no etcd fsync patch and no registry cache: the
+# runner builds the kind cluster from cluster-restricted-default.yaml as it
+# is, and pulls from the registries. The script exited 0.
+# The lab used its own namespaces, p12-08-prom, p12-08-opencost, p12-08-team-a
+# and p12-08-team-b, all restricted. The chapter's OpenCost manifests name the
+# namespaces opencost and prometheus-system; the lab applies the same manifests
+# with those two names replaced by p12-08-opencost and p12-08-prom.
+# Charts and images: opencost/opencost 2.5.33 (OpenCost 1.121.3), Prometheus
+# v3.16.0, kube-state-metrics v2.21.0, python 3.12-slim for the two GPU Pods,
+# all pinned by digest in the script. The stub DCGM exporter is the manifest
+# of 12.12's lab, examples/bookstore/ml/gpu-health/dcgm-exporter-stub.yaml,
+# applied unchanged. Its values are made up.
+# The inputs of step 13b were read on 2026-12-15 from the pages the script names.
+# What did not work before this recording: on the lab host the first run did
+# not roll Prometheus out within the 240 second wait, and the queries after it
+# printed nothing (the cause was not established; the next run on the same
+# host rolled out at once), so the wait is 420 seconds now. A run on a runner
+# asked OpenCost 3 minutes after its start and got a window that ended before
+# it began (minutes -0.2116 for each team); the lab now waits 360 seconds. In
+# the three recordings that printed the time of OpenCost's first node cost
+# sample, OpenCost counted the Pods only from the next five-minute mark after
+# it; step 13g shows the times for this run.
+## step 13a: versions, and the pins that the rest of the lab uses
+$ kubectl version --client | head -1
+helm version --short
+python3 --version; jq --version
+kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion}{"\n"}{end}'
+helm repo add opencost https://opencost.github.io/opencost-helm-chart >/dev/null 2>&1; helm repo update opencost >/dev/null 2>&1
+helm show chart opencost/opencost --version 2.5.33 | grep -E '^(version|appVersion):'
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+Python 3.14.4
+jq-1.8.1
+bookstore-control-plane v1.37.0
+appVersion: 1.121.3
+version: 2.5.33
+
+## step 13b: cost per million tokens, with no cluster
+# Inputs, each read on 2026-12-15:
+# price: 4.79 USD per GPU-hour, Lambda on-demand, 2x H100 SXM 80 GB, https://lambda.com/pricing
+# 8B model: Llama 3.1 8B FP8, TP 1, H100, input 1000 and output 1000 tokens,
+#   14991.62 output tokens/s at maximum load, NVIDIA TensorRT-LLM performance overview
+# 70B model: Llama 3.3 70B FP8, TP 2, H100, input 1000 and output 1000 tokens,
+#   4181.06 output tokens/s at maximum load (two GPUs), same page
+#   https://nvidia.github.io/TensorRT-LLM/performance/perf-overview.html
+# utilisation: a what-if, not a measurement
+
+$ for u in 1 0.5 0.25 0.1; do
+  python3 -I cost_per_mtok.py --label "8B FP8, 1 GPU, utilisation $u" --usd-per-gpu-hour "$GPU_PRICE" --gpus 1 --tokens-per-second 14991.62 --utilisation "$u"
+done
+8B FP8, 1 GPU, utilisation 1: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 1 = 53,969,832 tok/h; 0.0888 USD per million tokens
+8B FP8, 1 GPU, utilisation 0.5: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 0.5 = 26,984,916 tok/h; 0.1775 USD per million tokens
+8B FP8, 1 GPU, utilisation 0.25: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 0.25 = 13,492,458 tok/h; 0.3550 USD per million tokens
+8B FP8, 1 GPU, utilisation 0.1: 4.79 USD x 1 GPU = 4.79 USD/h; 14,991.62 tok/s x 0.1 = 5,396,983 tok/h; 0.8875 USD per million tokens
+
+$ for u in 1 0.5 0.25 0.1; do
+  python3 -I cost_per_mtok.py --label "70B FP8, 2 GPU, utilisation $u" --usd-per-gpu-hour "$GPU_PRICE" --gpus 2 --tokens-per-second 4181.06 --utilisation "$u"
+done
+70B FP8, 2 GPU, utilisation 1: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 1 = 15,051,816 tok/h; 0.6365 USD per million tokens
+70B FP8, 2 GPU, utilisation 0.5: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 0.5 = 7,525,908 tok/h; 1.2729 USD per million tokens
+70B FP8, 2 GPU, utilisation 0.25: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 0.25 = 3,762,954 tok/h; 2.5459 USD per million tokens
+70B FP8, 2 GPU, utilisation 0.1: 4.79 USD x 2 GPU = 9.58 USD/h; 4,181.06 tok/s x 0.1 = 1,505,182 tok/h; 6.3647 USD per million tokens
+
+## step 13b deliberate: a missing throughput is refused, not guessed
+$ python3 -I cost_per_mtok.py --label "no throughput" --usd-per-gpu-hour "$GPU_PRICE" --gpus 1 --utilisation 0.5; echo "exit code: $?"
+usage: cost_per_mtok.py [-h] --label LABEL --usd-per-gpu-hour USD_PER_GPU_HOUR
+                        --gpus GPUS --tokens-per-second TOKENS_PER_SECOND
+                        --utilisation UTILISATION
+cost_per_mtok.py: error: the following arguments are required: --tokens-per-second
+exit code: 2
+
+## step 13c: a made-up GPU on the node
+$ kubectl label node "$NODE" nvidia.com/gpu.present=true
+kubectl patch node "$NODE" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"2"},{"op":"add","path":"/status/allocatable/nvidia.com~1gpu","value":"2"}]' | head -1
+kubectl get node "$NODE" -o jsonpath='capacity {.status.capacity.nvidia\.com/gpu}, allocatable {.status.allocatable.nvidia\.com/gpu}{"\n"}'
+node/bookstore-control-plane labeled
+node/bookstore-control-plane patched
+capacity 2, allocatable 2
+
+## step 13d: four restricted namespaces and the two teams that hold a GPU each
+$ for ns in "$PROM" "$OC" "$TA" "$TB"; do
+  kubectl create namespace "$ns" && kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted >/dev/null
+done
+kubectl apply -f gpu-pods.yaml
+kubectl wait pod/gpu-a -n "$TA" --for=condition=Ready --timeout=120s
+kubectl wait pod/gpu-b -n "$TB" --for=condition=Ready --timeout=120s
+namespace/p12-08-prom created
+namespace/p12-08-opencost created
+namespace/p12-08-team-a created
+namespace/p12-08-team-b created
+pod/gpu-a created
+pod/gpu-b created
+pod/gpu-a condition met
+pod/gpu-b condition met
+
+## step 13d deliberate: a third GPU request finds no capacity
+$ kubectl apply -f gpu-b2.yaml
+sleep 8
+kubectl get pod gpu-b2 -n "$TB" -o jsonpath='{.status.phase}: {.status.conditions[?(@.type=="PodScheduled")].message}{"\n"}' | sed 's/^\(.\{0,200\}\).*/\1/'
+pod/gpu-b2 created
+Pending: 0/1 nodes are available: 1 Insufficient nvidia.com/gpu. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.
+
+## step 13e: Prometheus, kube-state-metrics and the stub exporter, under default-deny
+$ kubectl create configmap prometheus-config -n "$PROM" --from-file=prometheus.yml --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f monitoring.yaml | sed 's/ created//' | wc -l
+kubectl apply -n "$PROM" -f "$LABS_FULL/examples/bookstore/ml/gpu-health/dcgm-exporter-stub.yaml" | sed 's/ created//'
+kubectl rollout status deployment/prometheus-server deployment/kube-state-metrics -n "$PROM" --timeout=420s
+kubectl rollout status daemonset/dcgm-exporter-stub -n "$PROM" --timeout=240s
+configmap/prometheus-config created
+13
+serviceaccount/dcgm-exporter-stub
+configmap/dcgm-exporter-stub
+daemonset.apps/dcgm-exporter-stub
+service/dcgm-exporter
+networkpolicy.networking.k8s.io/dcgm-exporter-stub
+Waiting for deployment "prometheus-server" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prometheus-server" successfully rolled out
+Waiting for deployment "kube-state-metrics" rollout to finish: 0 of 1 updated replicas are available...
+deployment "kube-state-metrics" successfully rolled out
+daemon set "dcgm-exporter-stub" successfully rolled out
+
+$ pq 'count by (job) (up == 1)' '.data.result[] | "\(.metric.job) up: \(.value[1])"' | sort
+pq 'DCGM_FI_DEV_GPU_UTIL_RATIO' '.data.result[] | "gpu \(.metric.gpu) on \(.metric.hostname): \(.value[1])"'
+pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu"}' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) requests \(.value[1]) \(.metric.resource) on node \"\(.metric.node // "none")\""' | sort
+cadvisor up: 1
+dcgm-exporter up: 1
+kube-state-metrics up: 1
+gpu 0 on bookstore-control-plane: 0.92
+gpu 1 on bookstore-control-plane: 0.35
+p12-08-team-a/gpu-a requests 1 nvidia_com_gpu on node "bookstore-control-plane"
+p12-08-team-b/gpu-b requests 1 nvidia_com_gpu on node "bookstore-control-plane"
+p12-08-team-b/gpu-b2 requests 1 nvidia_com_gpu on node "none"
+
+## step 13f: OpenCost from the chapter's chart and values, with the GPU price from step 13b
+$ kubectl apply -f opencost-netpol.yaml
+helm install opencost opencost/opencost --version 2.5.33 -n "$OC" -f opencost-values.yaml -f opencost-lab-values.yaml --wait --timeout 5m | grep -E '^(NAME|STATUS|REVISION):'
+kubectl rollout status deployment/opencost -n "$OC" --timeout=300s
+kubectl get deployment opencost -n "$OC" -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/opencost-api-and-prometheus created
+NAME: opencost
+STATUS: deployed
+REVISION: 1
+Waiting for deployment "opencost" rollout to finish: 0 of 1 updated replicas are available...
+deployment "opencost" successfully rolled out
+ghcr.io/opencost/opencost:1.121.3@sha256:4cdd173253e5abba048dfe2cfa968707a5b59d774157d5356940d0d923a6c281
+
+## step 13g: the Pods run a few minutes, then OpenCost is asked who holds the GPUs
+$ pq 'node_gpu_count' '.data.result[] | "node_gpu_count \(.value[1])"'
+pq 'node_gpu_hourly_cost' '.data.result[] | "node_gpu_hourly_cost \(.value[1])"'
+pq 'kube_pod_container_resource_requests{resource="nvidia_com_gpu", node!=""}' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) requests \(.value[1])"' | sort
+curl -sS "$OCQ" | jq -r '.data[0] | to_entries[] | select(.key | startswith("p12-08-team")) | .key as $ns | .value | "\($ns): gpuCount \(.gpuCount), minutes \(.minutes), gpuHours \(.gpuHours), gpuCost \(.gpuCost), gpuCost / gpuHours \(.gpuCost / .gpuHours | . * 100 | round / 100), usage \(.gpuAllocation.gpuUsageAverage), efficiency \(.gpuEfficiency)"' | sort
+node_gpu_count 2
+node_gpu_hourly_cost 4.79
+p12-08-team-a/gpu-a requests 1
+p12-08-team-b/gpu-b requests 1
+p12-08-team-a: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
+p12-08-team-b: gpuCount 1, minutes 2.25682, gpuHours 0.03761, gpuCost 0.18017, gpuCost / gpuHours 4.79, usage null, efficiency 0
+
+$ kubectl get pod gpu-a -n "$TA" -o jsonpath='gpu-a started {.status.startTime}{"\n"}'
+curl -sS "$OCQ" | jq -r '.data[0]["p12-08-team-a"] | "OpenCost counts gpu-a from \(.start) to \(.end)"'
+pq 'min_over_time(timestamp(node_gpu_hourly_cost)[1h:15s])' '"first node_gpu_hourly_cost sample at \(.data.result[0].value[1] | tonumber | todate)"'
+gpu-a started 2026-12-15T18:19:51Z
+OpenCost counts gpu-a from 2026-12-15T18:25:00Z to 2026-12-15T18:27:15Z
+first node_gpu_hourly_cost sample at 2026-12-15T18:21:15Z
+
+## step 13h: the stub gets a pod mapping, as a stand-in for dcgm-exporter's own
+$ tail -12 prometheus.yml
+kubectl create configmap prometheus-config -n "$PROM" --from-file=prometheus.yml --dry-run=client -o yaml | kubectl apply -f -
+for i in $(seq 1 30); do kubectl exec -n "$PROM" deploy/prometheus-server -- grep -q dcgm-exporter-mapped /etc/prometheus/prometheus.yml 2>/dev/null && break; sleep 5; done
+kubectl exec -n "$PROM" deploy/prometheus-server -- kill -HUP 1
+  - job_name: dcgm-exporter
+    static_configs: [{targets: ['dcgm-exporter:9400']}]
+  - job_name: dcgm-exporter-mapped
+    static_configs: [{targets: ['dcgm-exporter:9400']}]
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: DCGM_FI_DEV_GPU_UTIL_RATIO, action: keep}
+      - {source_labels: [__name__], regex: DCGM_FI_DEV_GPU_UTIL_RATIO, target_label: __name__, replacement: DCGM_FI_PROF_GR_ENGINE_ACTIVE}
+      - {source_labels: [gpu], regex: "0", target_label: namespace, replacement: p12-08-team-a}
+      - {source_labels: [gpu], regex: "0", target_label: pod, replacement: gpu-a}
+      - {source_labels: [gpu], regex: "1", target_label: namespace, replacement: p12-08-team-b}
+      - {source_labels: [gpu], regex: "1", target_label: pod, replacement: gpu-b}
+      - {target_label: container, replacement: server}
+configmap/prometheus-config configured
+
+$ pq 'DCGM_FI_PROF_GR_ENGINE_ACTIVE' '.data.result[] | "\(.metric.namespace)/\(.metric.pod) \(.metric.container): \(.value[1])"' | sort
+curl -sS "$OCQ" | jq -r '.data[0] | to_entries[] | select(.key | startswith("p12-08-team")) | .key as $ns | .value | "\($ns): minutes \(.minutes), gpuHours \(.gpuHours), gpuCost \(.gpuCost), usage \(.gpuAllocation.gpuUsageAverage), request \(.gpuAllocation.gpuRequestAverage), efficiency \(.gpuEfficiency)"' | sort
+p12-08-team-a/gpu-a server: 0.92
+p12-08-team-b/gpu-b server: 0.35
+p12-08-team-a: minutes 5, gpuHours 0.08333, gpuCost 0.39917, usage 0.92, request 1, efficiency 0.92
+p12-08-team-b: minutes 5, gpuHours 0.08333, gpuCost 0.39917, usage 0.35, request 1, efficiency 0.35
+
+## step 13i: the footprint, before the cleanup
+$ pq 'sum by (namespace) (container_memory_working_set_bytes{namespace=~"p12-08-.*", container!=""}) / 1048576' '.data.result[] | "\(.metric.namespace) \(.value[1] | tonumber | floor) MiB"' | sort
+docker stats --no-stream --format '{{.Name}} cpu {{.CPUPerc}} memory {{.MemUsage}}' "$(kubectl config current-context | sed 's/^kind-//')-control-plane"
+cat /proc/pressure/memory
+p12-08-opencost 48 MiB
+p12-08-prom 79 MiB
+p12-08-team-a 4 MiB
+p12-08-team-b 4 MiB
+bookstore-control-plane cpu 15.90% memory 807.6MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=431
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+
+## step 13j: cleanup
+$ helm uninstall opencost -n "$OC" | head -1
+kubectl delete namespace "$OC" "$PROM" "$TA" "$TB" --wait=true --timeout=180s
+kubectl patch node "$NODE" --subresource=status --type=json -p '[{"op":"remove","path":"/status/capacity/nvidia.com~1gpu"},{"op":"remove","path":"/status/allocatable/nvidia.com~1gpu"}]' | head -1
+kubectl label node "$NODE" nvidia.com/gpu.present-
+kubectl delete clusterrolebinding p12-08-prometheus p12-08-kube-state-metrics
+kubectl delete clusterrole p12-08-prometheus p12-08-kube-state-metrics
+release "opencost" uninstalled
+namespace "p12-08-opencost" deleted
+namespace "p12-08-prom" deleted
+namespace "p12-08-team-a" deleted
+namespace "p12-08-team-b" deleted
+node/bookstore-control-plane patched
+node/bookstore-control-plane unlabeled
+clusterrolebinding.rbac.authorization.k8s.io "p12-08-prometheus" deleted
+clusterrolebinding.rbac.authorization.k8s.io "p12-08-kube-state-metrics" deleted
+clusterrole.rbac.authorization.k8s.io "p12-08-prometheus" deleted
+clusterrole.rbac.authorization.k8s.io "p12-08-kube-state-metrics" deleted
+
+## done
