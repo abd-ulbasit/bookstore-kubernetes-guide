@@ -119,6 +119,15 @@ tests:
             exp_annotations:
               summary: Nodes advertise GPUs and no DCGM series arrives at all.
               runbook: The exporter DaemonSet or the scrape is down; every other GPU alert is blind until it is back.
+      - eval_time: 12m
+        alertname: GPUMissingFromExporter
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              node: gpu-a
+            exp_annotations:
+              summary: Node gpu-a advertises more GPUs than the exporter reports series for.
+              runbook: A GPU that fell off the bus disappears from the exporter, and so does a node whose exporter Pod died; compare nvidia-smi -L with the kubelet's count and check the exporter Pod on the node.
   - name: a node whose series are all gone is reported while another node still reports
     interval: 1m
     input_series:
