@@ -540,7 +540,9 @@ Apache-2.0, with its code at
 [github.com/sgl-project/sglang][s2r13].
 TensorRT-LLM is NVIDIA's open-source library for LLM inference on NVIDIA GPUs,
 mostly under Apache 2.0 with some parts under the NVIDIA Software License, at
-[github.com/NVIDIA/TensorRT-LLM][s2r14].
+[github.com/NVIDIA/TensorRT-LLM][s2r14]. The
+[engine table in 12.19](19-planning-an-llm-serving-fleet.md#engine-table)
+sets their metric names beside the vLLM series used here.
 Speculative decoding is aimed at a different problem. The vLLM design note
 says it helps reduce inter-token latency under medium-to-low request rates
 and memory-bound workloads, and it names EAGLE, MTP and draft models as the
