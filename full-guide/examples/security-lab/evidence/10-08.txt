@@ -335,6 +335,10 @@ $ kubectl get crd -o name | grep -c metallb.io
 # all 7 of its checks passed. Paths of the checkout and temporary directory are
 # written as <repo> and <tmp>; colour codes are removed and tabs become spaces,
 # as in the transcript above. Nothing else is edited.
+# One edit was made after the run: the "kubectl label namespace" command of
+# step 27d now names p10-08-bgp-metallb, where the run printed "$NS_LB" (the
+# same value), in the script and here, so that the registry gate can read the
+# namespace. Its output is unchanged.
 ## part A: BGP, with an FRR router on the kind network, and kube-vip
 ## step 27a: the tools, each at a pinned release
 $ kind version; kubectl version --client | head -1; helm version --short
@@ -419,7 +423,7 @@ published digest:      96667a810bdf9b9d1e6d320af16a4e66c63ba56301bc21005e645cd7a
 metallb-0.16.2.tgz: OK
 
 $ kubectl create namespace "$NS_LB"
-kubectl label namespace "$NS_LB" pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/enforce-version=v1.37 pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=v1.37 pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=v1.37
+kubectl label namespace p10-08-bgp-metallb pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/enforce-version=v1.37 pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=v1.37 pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=v1.37
 namespace/p10-08-bgp-metallb created
 namespace/p10-08-bgp-metallb labeled
 
