@@ -183,8 +183,9 @@ kubectl api-versions                                          # every served gro
 `--recursive` prints every field under the type you name, so a deep type
 gives a long answer. On kubectl 1.37.2 against Kubernetes 1.37.0, `kubectl
 explain deploy.spec --recursive` printed 1,287 lines. Kubernetes 1.37 added
-`--max-depth N` to cap the recursion (CHANGELOG-1.37, PR 138809), and `-R`
-is the short form of `--recursive`. `--max-depth` needs `--recursive`.
+`--max-depth N` to cap the recursion (CHANGELOG-1.37, PR 138809). `-R`,
+available since 1.36, is the short form of `--recursive`. `--max-depth`
+needs `--recursive`.
 Before 1.37, `--recursive` had no cap. Its help text, "Currently only 1
 level deep", was stale (PR 138809). A client older than 1.37 rejects
 `--max-depth` as an unknown flag.
@@ -498,6 +499,11 @@ KYAML is an output format for kubectl. It was alpha in 1.34 and beta in
 the API server is not changed. Every KYAML document is valid YAML, so
 kubectl reads it back.
 
+A typical use is generating or pasting manifests where indentation can be
+lost, such as `kubectl create --dry-run=client -o kyaml`. The key order is
+not guaranteed to follow the order of the type (KEP-5295), so do not diff
+KYAML against `-o yaml` output.
+
 The rules: each document starts with `---`, every string value is
 double-quoted, maps are written as `{}` and lists as `[]`, and every entry
 ends with a comma. Because braces and brackets carry the structure,
@@ -581,7 +587,7 @@ kubectl get configmap demo -n "$NS" -o kyaml | kubectl replace --dry-run=server 
 configmap/demo replaced (server dry run)
 ```
 
-The `KUBECTL_KYAML` variable of 1.34 and 1.35 no longer does anything.
+The `KUBECTL_KYAML` variable of 1.34 to 1.36 no longer does anything.
 Setting it to `false` leaves the output unchanged in 1.37:
 
 ```sh
@@ -920,11 +926,12 @@ the `demo` ConfigMap of section 3.
 
 kuberc is a preferences file. It has been Beta since 1.34. Its API is
 `kubectl.config.k8s.io/v1beta1`, and the stable version is targeted for
-1.38, so check your version before you rely on it. The default file is
-`~/.kube/kuberc`. `--kuberc` or the `KUBERC` variable picks another file,
-and `KUBERC=off` turns the file off. The flag and `KUBERC=off` cannot be
-used together: kubectl stops with "mutually exclusive". `kubectl kuberc set`
-writes the file and `kubectl kuberc view` prints it.
+1.38 with a `v1` API, so check your version before you rely on it. The
+default file is `~/.kube/kuberc`. `--kuberc` or the `KUBERC` variable picks
+another file, and `KUBERC=off` turns the file off. The flag and
+`KUBERC=off` cannot be used together: kubectl stops with "mutually
+exclusive". `kubectl kuberc set` writes the file and `kubectl kuberc view`
+prints it.
 
 The lab wrote the two header lines of a new file with `printf`, then set an
 alias and a default. The alias `podsx` runs `get pods` with wide output in
@@ -1012,6 +1019,12 @@ error: unknown command "podsx" for "kubectl"
 exit 1
 ```
 
+kuberc applies to every kubectl run, scripts and CI included. The
+interactive-delete default above would make a script's `kubectl delete`
+prompt and cancel, and a default `-o wide` would change what a parser
+reads. Set `KUBERC=off` (or point `KUBERC` at a file the pipeline owns) in
+scripts and pipelines, and pass flags explicitly there.
+
 A built-in command beats an alias with the same name, and nothing warns
 you. The lab's second file holds an alias named `get` that runs `describe`.
 The command still ran `get`:
@@ -1034,6 +1047,8 @@ credentials, and the program runs as you. A kubeconfig you did not write can
 name any program there. The `credentialPluginPolicy` in kuberc decides which
 programs may run. The values are `AllowAll`, `DenyAll` and `Allowlist`, and
 an empty policy means `AllowAll`. An `Allowlist` takes entries by `command`.
+Write `command`, not `name`: `name` has been deprecated since 1.36, and the
+`v1` API that 1.38 is expected to bring with stable kuberc does not have it.
 The policy is Beta since 1.35. The oidc-login entry in
 [05.06](../05-security/06-control-plane-and-node-hardening.md) is an `exec`
 entry of this kind.
