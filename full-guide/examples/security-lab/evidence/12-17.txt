@@ -1,0 +1,335 @@
+# Runner recording for 12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49837859549 (attempt 1)
+# Commit: 873698c6d007c069154d1dcff5faa7111afc875f
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-17.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part A: the serving calculators, no cluster
+## step 1: the calculators and their tests, each against a published worked example
+$ python3 --version
+python3 -I -m unittest discover -s "$CALCDIR" 2>&1 | tail -4
+Python 3.14.4
+----------------------------------------------------------------------
+Ran 24 tests in 0.001s
+
+OK
+
+check: the calculator tests pass: ok
+## step 2: which tensor-parallel degrees a model accepts (the rule, in one function)
+$ $calc tp qwen2.5-7b --limit 8
+$calc tp llama-3.1-70b --limit 16 | grep -v refused
+qwen2.5-7b: 28 attention heads, 4 KV heads
+  tp=1  ok      4 KV heads per rank
+  tp=2  ok      2 KV heads per rank
+  tp=3  refused 28 attention heads are not divisible by 3
+  tp=4  ok      one KV head per rank
+  tp=5  refused 28 attention heads are not divisible by 5
+  tp=6  refused 28 attention heads are not divisible by 6
+  tp=7  refused 7 is not a multiple of the 4 KV heads
+  tp=8  refused 28 attention heads are not divisible by 8
+llama-3.1-70b: 64 attention heads, 8 KV heads
+  tp=1  ok      8 KV heads per rank
+  tp=2  ok      4 KV heads per rank
+  tp=4  ok      2 KV heads per rank
+  tp=8  ok      one KV head per rank
+  tp=16 ok      each KV head is replicated on 2 ranks
+
+## step 3: Llama 3.1 70B in BF16 on 80 GiB cards: weights and KV cache per GPU over the degree
+$ for t in 1 2 4 8; do echo "tp=$t"; $calc report llama-3.1-70b --tp $t | sed -n '3,7p'; done
+tp=1
+  weights per GPU          130.39 GiB
+  KV bytes per token/GPU   327680
+  left for the KV cache      0.00 GiB per GPU
+  tokens in the cache           0  (0.0 sequences of 8192)
+  serves max-model-len   NO
+tp=2
+  weights per GPU           65.19 GiB
+  KV bytes per token/GPU   163840
+  left for the KV cache      6.81 GiB per GPU
+  tokens in the cache       44613  (5.4 sequences of 8192)
+  serves max-model-len   yes
+tp=4
+  weights per GPU           32.60 GiB
+  KV bytes per token/GPU    81920
+  left for the KV cache     39.40 GiB per GPU
+  tokens in the cache      516472  (63.0 sequences of 8192)
+  serves max-model-len   yes
+tp=8
+  weights per GPU           16.30 GiB
+  KV bytes per token/GPU    40960
+  left for the KV cache     55.70 GiB per GPU
+  tokens in the cache     1460190  (178.2 sequences of 8192)
+  serves max-model-len   yes
+
+## step 4: the same formulas on 12.13's card, a 24 GiB GPU at 0.90 (12.13 has 7.41 GiB and 138,839 tokens)
+$ $calc report qwen2.5-7b --gpu-gib 24 --max-model-len 32768 | sed -n '3,6p'
+  weights per GPU           14.19 GiB
+  KV bytes per token/GPU    57344
+  left for the KV cache      7.41 GiB per GPU
+  tokens in the cache      138839  (4.2 sequences of 32768)
+
+check: 12.13's figure of 138,839 tokens is reproduced: ok
+## step 5: the 405B model: one node of 8 cards in FP8, then BF16 on one and on two nodes
+$ echo "FP8, tp=8"; $calc report llama-3.1-405b --dtype fp8 --tp 8 | sed -n '3,7p'
+echo "BF16, tp=8"; $calc report llama-3.1-405b --tp 8 | sed -n '3,7p'
+echo "BF16, tp=8 x pp=2"; $calc report llama-3.1-405b --tp 8 --pp 2 | sed -n '3,7p'
+FP8, tp=8
+  weights per GPU           47.15 GiB
+  KV bytes per token/GPU    64512
+  left for the KV cache     24.85 GiB per GPU
+  tokens in the cache      413634  (50.5 sequences of 8192)
+  serves max-model-len   yes
+BF16, tp=8
+  weights per GPU           94.30 GiB
+  KV bytes per token/GPU    64512
+  left for the KV cache      0.00 GiB per GPU
+  tokens in the cache           0  (0.0 sequences of 8192)
+  serves max-model-len   NO
+BF16, tp=8 x pp=2
+  weights per GPU           47.15 GiB
+  KV bytes per token/GPU    32256
+  left for the KV cache     24.85 GiB per GPU
+  tokens in the cache      827269  (101.0 sequences of 8192)
+  serves max-model-len   yes
+
+## step 6: the decode ceiling from memory bandwidth, batch 1, 8,192 tokens of context
+$ for t in 2 4 8; do echo "70B BF16, H100 SXM, tp=$t"; $calc report llama-3.1-70b --tp $t | tail -1; done
+echo "70B BF16, A100 80GB SXM, tp=8"; $calc report llama-3.1-70b --tp 8 --gpu "A100 80GB SXM" | tail -1
+70B BF16, H100 SXM, tp=2
+  decode ceiling, batch 1, context 8192: 21.30 ms/step, 47 tokens/s per sequence, 47 in total
+70B BF16, H100 SXM, tp=4
+  decode ceiling, batch 1, context 8192: 10.65 ms/step, 94 tokens/s per sequence, 94 in total
+70B BF16, H100 SXM, tp=8
+  decode ceiling, batch 1, context 8192: 5.32 ms/step, 188 tokens/s per sequence, 188 in total
+70B BF16, A100 80GB SXM, tp=8
+  decode ceiling, batch 1, context 8192: 8.75 ms/step, 114 tokens/s per sequence, 114 in total
+
+## step 7: what the two splits put on a link in one decode step (payload only)
+$ $calc wire llama-3.1-70b --batch 32 --pp 2
+llama-3.1-70b, batch 32, bf16 activations
+  tensor parallel: 160 all-reduces per step, 83.9 MB of messages
+  pipeline parallel, 2 stages: 0.52 MB handed over per step
+  payload over NVLink (H100 SXM)   0.093 ms (tensor),  0.001 ms (pipeline)
+  payload over PCIe Gen5           0.655 ms (tensor),  0.004 ms (pipeline)
+  payload over 400 Gb/s NIC        1.678 ms (tensor),  0.010 ms (pipeline)
+
+## part B: a Pod whose memory limit is below its working set, on a kind cluster
+## step 8: the cluster is a kind cluster, and one restricted namespace with default-deny
+kubectl context: kind-bookstore
+
+$ kubectl apply -f namespace.yaml
+kubectl get ns "$NS" -L pod-security.kubernetes.io/enforce
+namespace/p12-17-oom created
+networkpolicy.networking.k8s.io/default-deny created
+serviceaccount/loader created
+NAME         STATUS   AGE   ENFORCE
+p12-17-oom   Active   0s    restricted
+
+## step 9: DELIBERATE FAILURE: a 256 MiB load under a 128Mi memory limit
+$ grep -A3 'resources:' load-small.yaml
+kubectl apply -f load-small.yaml
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {memory: 128Mi}
+      volumeMounts:
+pod/load-small created
+
+$ kubectl -n "$NS" get pod load-small
+kubectl -n "$NS" get pod load-small -o json | jq -c '.status.containerStatuses[0] | {restartCount, lastState: (.lastState.terminated | {reason, exitCode})}'
+kubectl -n "$NS" logs load-small --previous
+echo "(the log is empty: the kernel killed the process before it printed)"
+podmem load-small
+NAME         READY   STATUS    RESTARTS     AGE
+load-small   1/1     Running   1 (2s ago)   4s
+{"restartCount":1,"lastState":{"reason":"OOMKilled","exitCode":137}}
+unable to retrieve container logs for containerd://1e95dc9bdfd9c566533018df869a794b95e503fb375b51edf449fd8f7e0bb065(the log is empty: the kernel killed the process before it printed)
+memory.max: 134217728
+memory.peak: 134217728
+oom_kill 4
+
+check: the container was OOMKilled with exit code 137: ok
+## step 10: the Pod events show a back-off, not the cause; the status named it in step 9
+$ kubectl -n "$NS" get events --field-selector involvedObject.name=load-small -o custom-columns=TYPE:.type,REASON:.reason,MESSAGE:.message --no-headers | cut -c1-110
+Normal    Scheduled   Successfully assigned p12-17-oom/load-small to bookstore-control-plane
+Normal    Pulling     Pulling image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789
+Normal    Pulled      Successfully pulled image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a20
+Normal    Created     Container created
+Normal    Started     Container started
+Normal    Pulled      Container image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee7
+Warning   BackOff     Back-off restarting failed container loader in pod load-small_p12-17-oom(c9ea8bc6-422d-4
+
+## step 11: the same load with a 512Mi limit completes
+$ kubectl apply -f load-large.yaml
+pod/load-large created
+
+$ kubectl -n "$NS" get pod load-large
+kubectl -n "$NS" get pod load-large -o json | jq -c '.status.containerStatuses[0].state.terminated | {reason, exitCode}'
+kubectl -n "$NS" logs load-large
+podmem load-large
+NAME         READY   STATUS      RESTARTS   AGE
+load-large   0/1     Completed   0          2s
+{"reason":"Completed","exitCode":0}
+loaded 256 MiB
+memory.max: 536870912
+memory.peak: 273920000
+oom_kill 0
+
+check: the larger limit completes: ok
+## step 12: the footprint of the cluster for this part
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
+cat /proc/pressure/memory 2>&1
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   10.34%    550.5MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1328
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1307
+
+## step 13: tear down
+$ kubectl delete ns "$NS" --wait=true --timeout=180s
+kubectl get ns "$NS" 2>&1 | head -2
+namespace "p12-17-oom" deleted
+Error from server (NotFound): namespaces "p12-17-oom" not found
+
+checks failed: 0
+## done
+
+# Part C, steps 1 to 9, recorded by running
+# examples/security-lab/labs/12-17-vllm.sh on a GitHub Actions runner through the
+# local harness that mirrors lab-on-runner.yml with cluster=kind. Runner, not
+# reproducible on the laptop: the vLLM server requests 2 CPU and 3Gi with a 6Gi
+# limit and the lab needs about 6 GiB of free disk. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49838421833 (attempt 1).
+# Commit: the harness runs the worktree on a temporary branch,
+# 8d961f9a2a14802aa1c6ddff1cdf3ed37de917c5. Host: Ubuntu 26.04.1 LTS, kernel
+# 7.0.0-1020-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. Tier A: one
+# kind cluster node, Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2. The
+# script exited 0.
+#
+# What did not work the first time:
+# - The server started and refused as expected in all four runs of this script
+#   (actions/runs/49831875188, 49836336178, 49838208838 and 49838421833). What
+#   changed was how the log is printed. The first run cut the engine's error
+#   at 420 characters, so the sentence that names the fix was missing, and it
+#   printed the error twice (the engine's ERROR line and the traceback line).
+#   The second wrapped the line but left a trailing space on each wrapped line.
+#   The third stripped them. The fourth renamed the steps "part C, step N" so
+#   they do not repeat the numbers of Parts A and B.
+#
+## part C, step 1: the cluster is a kind cluster, and one restricted namespace with default-deny
+kubectl context: kind-bookstore
+
+$ kubectl apply -f namespace.yaml
+kubectl get ns "$NS" -L pod-security.kubernetes.io/enforce
+namespace/p12-17-vllm created
+networkpolicy.networking.k8s.io/default-deny created
+serviceaccount/loader created
+serviceaccount/vllm created
+NAME          STATUS   AGE   ENFORCE
+p12-17-vllm   Active   0s    restricted
+
+## part C, step 2: the model, at commit 12fd25f77366fa6b3b4b768ec3050bf629380bac, every file checked against its SHA-256
+$ for f in $(awk '{print $2}' model.sha256); do curl -fsSL --retry 3 -o model/$f "https://huggingface.co/$REPO/resolve/$REV/$f" || echo "download failed: $f"; done; (cd model && sha256sum -c ../model.sha256)
+du -sh model | cut -f1
+config.json: OK
+generation_config.json: OK
+merges.txt: OK
+model.safetensors: OK
+special_tokens_map.json: OK
+tokenizer.json: OK
+tokenizer_config.json: OK
+vocab.json: OK
+260M
+
+check: every model file matches its pinned SHA-256: ok
+## part C, step 3: a volume for the model, a loader Pod, and the model copied in
+$ kubectl apply -f loader.yaml | grep -E 'pod|persistentvolumeclaim'
+kubectl -n "$NS" wait --for=condition=Ready pod/loader --timeout=300s
+kubectl -n "$NS" exec loader -- mkdir -p /models/smollm2 && tar -C model -cf - . | kubectl -n "$NS" exec -i loader -- tar -xf - -C /models/smollm2 --no-same-owner
+kubectl -n "$NS" exec loader -- du -sh /models/smollm2
+kubectl -n "$NS" delete pod loader --wait=true >/dev/null && echo "loader removed; the volume stays"
+persistentvolumeclaim/models created
+pod/loader created
+pod/loader condition met
+260M    /models/smollm2
+loader removed; the volume stays
+
+## part C, step 4: the arithmetic for this model: 46,080 bytes per token in float32, and what 8,192 tokens need
+$ awk 'BEGIN{b=2*30*3*64*4; need=8192*b; have=134217728; printf "KV bytes per token = 2 x 30 x 3 x 64 x 4 = %d\n", b; printf "8192 tokens need %d bytes = %.3f GiB\n", need, need/1073741824; printf "a cache of %d bytes holds %d tokens = %.3f GiB\n", have, have/b, have/1073741824}'
+KV bytes per token = 2 x 30 x 3 x 64 x 4 = 46080
+8192 tokens need 377487360 bytes = 0.352 GiB
+a cache of 134217728 bytes holds 2912 tokens = 0.125 GiB
+
+## part C, step 5: DELIBERATE FAILURE: --max-model-len 8192 with a 128 MiB KV cache (134217728 bytes)
+$ kubectl apply -f vllm-refused.yaml
+pod/vllm-refused created
+
+$ kubectl -n "$NS" get pod vllm-refused
+kubectl -n "$NS" get pod vllm-refused -o json | jq -c '.status.containerStatuses[0].state.terminated | {reason, exitCode}'
+verdict vllm-refused "^ValueError|^RuntimeError"
+NAME           READY   STATUS   RESTARTS   AGE
+vllm-refused   0/1     Error    0          2m26s
+{"reason":"Error","exitCode":1}
+ValueError: To serve at least one request with the model's max seq len (8192), (0.35 GiB KV cache
+is needed, which is larger than the available KV cache memory (0.12 GiB). Based on the available
+memory, the estimated maximum model length is 2688. Try increasing `gpu_memory_utilization` when
+initializing the engine (this flag also controls CPU memory reservation on the CPU backend, despite
+its name). Decreasing `max_model_len` also reduces what is needed. See
+https://docs.vllm.ai/en/latest/configuration/conserving_memory/ for more details.
+RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+
+check: the engine refused to start and the Pod was not OOMKilled: ok
+check: the log names the KV cache as the cause: ok
+
+## part C, step 6: fix 1, keep the cache and lower --max-model-len to what fits (2048)
+$ kubectl apply -f vllm-short.yaml
+kubectl -n "$NS" wait --for=condition=Ready pod/vllm-short --timeout=1200s
+verdict vllm-short "KV cache size"
+kubectl -n "$NS" exec -i vllm-short -- python3 - < ask.py
+pod/vllm-short created
+pod/vllm-short condition met
+(EngineCore pid=47) INFO 12-16 15:58:51 [kv_cache_utils.py:1218] CPU KV cache size: 2,816 tokens,
+Maximum concurrency for 2,048 tokens per request: 1.38x
+{"model": "smollm2", "completion_tokens": 8}
+
+check: a 2048-token context starts in the 128 MiB cache: ok
+## part C, step 7: fix 2, keep --max-model-len 8192 and raise the cache to 512 MiB (536870912 bytes)
+$ kubectl apply -f vllm-large.yaml
+kubectl -n "$NS" wait --for=condition=Ready pod/vllm-large --timeout=1200s
+verdict vllm-large "KV cache size"
+kubectl -n "$NS" exec -i vllm-large -- python3 - < ask.py
+pod/vllm-large created
+pod/vllm-large condition met
+(EngineCore pid=47) INFO 12-16 16:00:57 [kv_cache_utils.py:1218] CPU KV cache size: 11,648 tokens,
+Maximum concurrency for 8,192 tokens per request: 1.42x
+{"model": "smollm2", "completion_tokens": 8}
+
+check: a 8192-token context starts in the 512 MiB cache: ok
+## part C, step 8: the footprint, with the last server still running
+$ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,CPU_REQ:.spec.containers[0].resources.requests.cpu,MEM_REQ:.spec.containers[0].resources.requests.memory,MEM_LIMIT:.spec.containers[0].resources.limits.memory
+docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
+cat /proc/pressure/memory 2>&1
+nproc
+NAME         CPU_REQ   MEM_REQ   MEM_LIMIT
+vllm-large   2         3Gi       6Gi
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   81.36%    4.427GiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2073
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2054
+4
+
+## part C, step 9: tear down
+$ kubectl delete ns "$NS" --wait=true --timeout=300s
+kubectl get ns "$NS" 2>&1 | head -2
+namespace "p12-17-vllm" deleted
+Error from server (NotFound): namespaces "p12-17-vllm" not found
+
+checks failed: 0
+## done
