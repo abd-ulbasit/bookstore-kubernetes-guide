@@ -320,8 +320,11 @@ $ kubectl get crd -o name | grep -c metallb.io
 # on the lab host, a 4-core laptop (Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic,
 # about 7 GiB of memory, Docker 29.8.2), with the local harness that mirrors the
 # generic job of lab-on-runner.yml; it was not a GitHub Actions runner. The
-# script is commit ed8b7d11 on branch platform/ext-10-08-bgp, run from the
-# repository root. It makes its own clusters, so the harness made none. Part A
+# script is the one on branch platform/ext-10-08-bgp, run from an uncommitted
+# working tree and committed unchanged afterwards (git hash-object gives
+# a6304fbe461404e6c2b328f61ebb84ec2043a372; a commit id would not survive the
+# rebase onto main). It was run from the repository root. It makes its own
+# clusters, so the harness made none. Part A
 # is a kind cluster of 2 nodes (kind v0.33.0, Kubernetes v1.37.0 from the node
 # image pinned by digest, containerd 2.3.4, kubectl v1.37.2, Helm v3.22.1) with
 # MetalLB 0.16.2 in native BGP mode, FRR 10.7.1 as the router and kube-vip
@@ -330,8 +333,9 @@ $ kubectl get crd -o name | grep -c metallb.io
 # (the script's kind config sets it, with a comment: lab clusters are
 # disposable). The harness pulls images on the host through local pull-through
 # caches for docker.io, registry.k8s.io, quay.io and ghcr.io and keeps kind
-# node images on an SSD; digests are checked as usual. k3d pulls its images
-# directly. Steps 27a to 27w were recorded in one run. The script exited 0 and
+# node images on an SSD; digests are checked as usual. k3d and the k3s node
+# pull some images themselves, by tag: k3d-tools and the k3s add-ons. Steps
+# 27a to 27w were recorded in one run. The script exited 0 and
 # all 7 of its checks passed. Paths of the checkout and temporary directory are
 # written as <repo> and <tmp>; colour codes are removed and tabs become spaces,
 # as in the transcript above. Nothing else is edited.
@@ -349,12 +353,12 @@ Set kubectl context to "kind-p10-08-bgp"
 
 kubectl context: kind-p10-08-bgp
 
-the cluster was ready after 71 seconds
+the cluster was ready after 76 seconds
 
 $ kubectl get nodes -o wide
 NAME                       STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION             CONTAINER-RUNTIME
-p10-08-bgp-control-plane   Ready    control-plane   26s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
-p10-08-bgp-worker          Ready    <none>          14s   v1.37.0   172.18.0.7    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
+p10-08-bgp-control-plane   Ready    control-plane   32s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
+p10-08-bgp-worker          Ready    <none>          17s   v1.37.0   172.18.0.7    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
 
 $ echo "kind network $subnet; control plane $cp_ip; worker $wk_ip"
 kind network 172.18.0.0/16; control plane 172.18.0.3; worker 172.18.0.7
@@ -363,7 +367,7 @@ kind network 172.18.0.0/16; control plane 172.18.0.3; worker 172.18.0.7
 $ docker run -d --name "$FRR" --network kind --cap-add NET_ADMIN --cap-add SYS_ADMIN \
   --sysctl net.ipv4.fib_multipath_hash_policy=1 --memory 128m --entrypoint /bin/sh "$FRR_IMAGE" \
   -c 'sed -i s/^bgpd=no/bgpd=yes/ /etc/frr/daemons && touch /etc/frr/frr.conf /etc/frr/vtysh.conf && chown frr:frr /etc/frr/frr.conf /etc/frr/vtysh.conf && exec /sbin/tini -- /usr/lib/frr/docker-start'
-f66d11c19b8ee2cb59e9487ebfead560b73575258619ce5b856075ec7a0e8d33
+d5a86f062d94654193ff68901445aff564f199d05e5d8bcaac50be00bf278352
 
 $ cat frr.vty
 log file /tmp/frr.log informational
@@ -394,15 +398,15 @@ docker exec "$FRR" sysctl net.ipv4.fib_multipath_hash_policy
 [81|mgmtd] sending configuration
 [82|zebra] sending configuration
 [88|bgpd] sending configuration
-[82|zebra] done
 [97|staticd] sending configuration
 Waiting for children to finish applying config...
 [102|watchfrr] sending configuration
 [97|staticd] done
-[81|mgmtd] done
+[82|zebra] done
 [102|watchfrr] done
+[81|mgmtd] done
 [88|bgpd] done
-FRRouting 10.7.1_git (f66d11c19b8e) on Linux(7.0.0-38-generic).
+FRRouting 10.7.1_git (d5a86f062d94) on Linux(7.0.0-38-generic).
 net.ipv4.fib_multipath_hash_policy = 1
 
 $ docker exec "$FRR" vtysh -c 'show bgp summary'
@@ -424,7 +428,7 @@ namespace/p10-08-bgp-metallb created
 namespace/p10-08-bgp-metallb labeled
 
 $ helm install metallb metallb-0.16.2.tgz -n "$NS_LB" -f metallb-values.yaml --wait --timeout 5m 2>&1 | grep -v -E '^(NAME|LAST DEPLOYED|NAMESPACE|STATUS|REVISION|TEST SUITE|NOTES)' | head -20
-I1216 22:47:15.419673 1234036 warnings.go:107] "Warning: would violate PodSecurity \"restricted:v1.37\": host namespaces (hostNetwork=true), probe or lifecycle host (container \"speaker\" uses probe or lifecycle host \"127.0.0.1\"), unrestricted capabilities (container \"speaker\" must not include \"NET_RAW\" in securityContext.capabilities.add), runAsNonRoot != true (pod or container \"speaker\" must set securityContext.runAsNonRoot=true)"
+I1216 23:39:12.835847 1310559 warnings.go:107] "Warning: would violate PodSecurity \"restricted:v1.37\": host namespaces (hostNetwork=true), probe or lifecycle host (container \"speaker\" uses probe or lifecycle host \"127.0.0.1\"), unrestricted capabilities (container \"speaker\" must not include \"NET_RAW\" in securityContext.capabilities.add), runAsNonRoot != true (pod or container \"speaker\" must set securityContext.runAsNonRoot=true)"
 MetalLB is now running in the cluster.
 
 Now you can configure it via its CRs. Please refer to the metallb official docs
@@ -432,10 +436,10 @@ on how to use the CRs.
 
 $ kubectl -n "$NS_LB" get deployment,daemonset
 NAME                                 READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/metallb-controller   1/1     1            1           25s
+deployment.apps/metallb-controller   1/1     1            1           27s
 
 NAME                             DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
-daemonset.apps/metallb-speaker   2         2         2       2            2           kubernetes.io/os=linux   25s
+daemonset.apps/metallb-speaker   2         2         2       2            2           kubernetes.io/os=linux   27s
 
 ## step 27e: a pool, a peer and an advertisement
 $ cat bgp.yaml
@@ -477,7 +481,7 @@ bgppeer.metallb.io/p10-08-bgp-router created
 bgpadvertisement.metallb.io/p10-08-bgp-adv created
 
 ## step 27f: both nodes peer with the router, and the router sees two sessions
-two sessions Established after 0 seconds
+two sessions Established after 1 seconds
 
 $ docker exec "$FRR" vtysh -c 'show bgp summary'
 
@@ -489,16 +493,16 @@ Peers 2, using 46 KiB of memory
 Peer groups 1, using 72 bytes of memory
 
 Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
-*172.18.0.3     4      64513         2         2        0    0    0 00:00:00            0        0 N/A
-*172.18.0.7     4      64513         2         2        0    0    0 00:00:00            0        0 N/A
+*172.18.0.3     4      64513         2         2        0    0    0 00:00:01            0        0 N/A
+*172.18.0.7     4      64513         2         2        0    0    0 00:00:01            0        0 N/A
 
 Total number of neighbors 2
 * - dynamic neighbor
 2 dynamic neighbor(s), limit 4
 
 $ kubectl -n "$NS_LB" logs -l app.kubernetes.io/component=speaker --tail=-1 --prefix 2>/dev/null | grep -i 'BGP session established' | sed -E 's/"ts":"[^"]*",?//' | cut -c1-200
-[pod/metallb-speaker-pf64q/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
-[pod/metallb-speaker-b8nzc/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
+[pod/metallb-speaker-52vh5/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
+[pod/metallb-speaker-6z9gm/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
 
 check: two BGP sessions are Established: ok
 
@@ -520,14 +524,14 @@ Waiting for deployment "web-everywhere" rollout to finish: 1 of 2 updated replic
 deployment "web-everywhere" successfully rolled out
 deployment "web-pinned" successfully rolled out
 NAME                              READY   STATUS    RESTARTS   AGE   IP           NODE                       NOMINATED NODE   READINESS GATES
-web-everywhere-6b8cb9b9c6-scp6b   1/1     Running   0          8s    10.244.0.5   p10-08-bgp-control-plane   <none>           <none>
-web-everywhere-6b8cb9b9c6-xlszb   1/1     Running   0          8s    10.244.1.4   p10-08-bgp-worker          <none>           <none>
-web-pinned-65d9dd9f66-ds7dt       1/1     Running   0          8s    10.244.1.3   p10-08-bgp-worker          <none>           <none>
+web-everywhere-6b8cb9b9c6-7dmvb   1/1     Running   0          6s    10.244.1.3   p10-08-bgp-worker          <none>           <none>
+web-everywhere-6b8cb9b9c6-rn25w   1/1     Running   0          6s    10.244.0.5   p10-08-bgp-control-plane   <none>           <none>
+web-pinned-65d9dd9f66-sdwvp       1/1     Running   0          6s    10.244.1.4   p10-08-bgp-worker          <none>           <none>
 
 $ kubectl -n "$NS_APP" get svc
 NAME             TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
-web-everywhere   LoadBalancer   10.96.212.242   10.200.0.0    80:30164/TCP   8s
-web-pinned       LoadBalancer   10.96.253.114   10.200.0.1    80:30215/TCP   8s
+web-everywhere   LoadBalancer   10.96.164.237   10.200.0.0    80:30649/TCP   6s
+web-pinned       LoadBalancer   10.96.119.126   10.200.0.1    80:32728/TCP   6s
 
 ## step 27h: the route table on the router: one route per Service address, one next hop per announcing node
 $ echo "web-everywhere $A (externalTrafficPolicy Cluster); web-pinned $B (Local); nodes $cp_ip $wk_ip"
@@ -541,9 +545,9 @@ Codes: K - kernel route, C - connected, L - local, S - static,
        t - trapped, o - offload failure
 
 IPv4 unicast VRF default:
-B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:02
-  *                      via 172.18.0.7, eth0, weight 1, 00:00:02
-B>* 10.200.0.1/32 [20/0] via 172.18.0.7, eth0, weight 1, 00:00:02
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:01
+  *                      via 172.18.0.7, eth0, weight 1, 00:00:01
+B>* 10.200.0.1/32 [20/0] via 172.18.0.7, eth0, weight 1, 00:00:01
 
 $ docker exec "$FRR" vtysh -c 'show bgp ipv4 unicast'
 BGP table version is 2, local router ID is 172.18.0.8, vrf id 0
@@ -562,10 +566,10 @@ RPKI validation codes: V valid, I invalid, N Not found
 Displayed 2 routes and 3 total paths
 
 $ docker exec "$FRR" ip route show proto bgp
-10.200.0.0 nhid 15 metric 20 
-    nexthop via 172.18.0.7 dev eth0 weight 1 
+10.200.0.0 nhid 13 metric 20 
     nexthop via 172.18.0.3 dev eth0 weight 1 
-10.200.0.1 nhid 11 via 172.18.0.7 dev eth0 metric 20 
+    nexthop via 172.18.0.7 dev eth0 weight 1 
+10.200.0.1 nhid 15 via 172.18.0.7 dev eth0 metric 20 
 
 check: the Cluster address has 2 next hops and the Local address 1: ok
 
@@ -573,33 +577,33 @@ check: the Cluster address has 2 next hops and the Local address 1: ok
 $ for port in $(seq 40000 40015); do
   docker exec "$FRR" ip route get "$A" ipproto tcp sport $port dport 80 | awk 'NR==1 {print $3}'
 done | sort | uniq -c | awk '{print $1 " of 16 connections go via " $2}'
-5 of 16 connections go via 172.18.0.3
-11 of 16 connections go via 172.18.0.7
+11 of 16 connections go via 172.18.0.3
+5 of 16 connections go via 172.18.0.7
 
 $ for i in 1 2 3 4 5 6; do docker exec "$FRR" wget -qO- -T 3 "http://$A/hostname"; echo; done | sort | uniq -c
 docker exec "$FRR" wget -qO- -T 3 "http://$B/hostname"; echo
-      3 web-everywhere-6b8cb9b9c6-scp6b
-      3 web-everywhere-6b8cb9b9c6-xlszb
-web-pinned-65d9dd9f66-ds7dt
+      4 web-everywhere-6b8cb9b9c6-7dmvb
+      2 web-everywhere-6b8cb9b9c6-rn25w
+web-pinned-65d9dd9f66-sdwvp
 
 ## step 27j: deliberate: a wrong local AS number leaves the address assigned and not routed
 $ kubectl -n "$NS_LB" patch bgppeer p10-08-bgp-router --type merge -p '{"spec":{"myASN":64999}}'
 bgppeer.metallb.io/p10-08-bgp-router patched
 
-no session Established 1 seconds after the change
+no session Established 0 seconds after the change
 
 $ docker exec "$FRR" vtysh -c 'show bgp summary'
 docker exec "$FRR" vtysh -c 'show ip route bgp'
 % No BGP neighbors found in VRF default
 
 $ docker exec "$FRR" grep 'OPEN receipt failed' /tmp/frr.log | tail -2 | cut -c1-200
-2026/12/16 17:47:53 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.7(Incoming)
-2026/12/16 17:47:53 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.7(Incoming)
+2026/12/16 18:39:52 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.3(Incoming)
+2026/12/16 18:39:52 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.3(Incoming)
 
 $ kubectl -n "$NS_APP" get svc
 NAME             TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
-web-everywhere   LoadBalancer   10.96.212.242   10.200.0.0    80:30164/TCP   12s
-web-pinned       LoadBalancer   10.96.253.114   10.200.0.1    80:30215/TCP   12s
+web-everywhere   LoadBalancer   10.96.164.237   10.200.0.0    80:30649/TCP   10s
+web-pinned       LoadBalancer   10.96.119.126   10.200.0.1    80:32728/TCP   10s
 
 $ docker exec "$FRR" wget -qO- -T 3 "http://$A/hostname" || echo "no route to $A: the connection fails"
 wget: download timed out
@@ -610,7 +614,7 @@ check: with the wrong AS there is no session and no route: ok
 $ kubectl -n "$NS_LB" patch bgppeer p10-08-bgp-router --type merge -p '{"spec":{"myASN":'"$NODE_ASN"'}}'
 bgppeer.metallb.io/p10-08-bgp-router patched
 
-sessions and routes are back after 1 seconds
+sessions and routes are back after 0 seconds
 
 check: after the fix the routes are back: ok
 
@@ -621,20 +625,22 @@ p10-08-bgp-worker
 the route to 10.200.0.1 (only the worker announced it) was withdrawn 9 seconds after the pause; the hold time is 9 seconds
 
 $ docker exec "$FRR" ip route show proto bgp
-10.200.0.0 nhid 16 via 172.18.0.3 dev eth0 metric 20 
+10.200.0.0 nhid 14 via 172.18.0.3 dev eth0 metric 20 
 
 check: the pinned address lost its route and the other address kept one next hop: ok
 
 $ docker unpause "$WK"
 p10-08-bgp-worker
 
-both addresses have their routes back 1 seconds after the unpause
+both addresses have their routes back 0 seconds after the unpause
 
-## step 27l: a stopped node: its routes go at once, its Pods stay in the endpoints for a while
+## step 27l: a stopped node: its routes go when its connection closes, its Pods stay in the endpoints for a while
 $ docker stop "$WK"
 p10-08-bgp-worker
 
-the route to 10.200.0.1 was withdrawn 31 seconds after the stop
+docker stop took 4 seconds
+
+the route to 10.200.0.1 was withdrawn 0 seconds after docker stop returned
 
 $ docker exec "$FRR" vtysh -c 'show ip route bgp'
 docker exec "$FRR" vtysh -c 'show bgp summary'
@@ -646,7 +652,7 @@ Codes: K - kernel route, C - connected, L - local, S - static,
        t - trapped, o - offload failure
 
 IPv4 unicast VRF default:
-B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:30
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:04
 
 IPv4 Unicast Summary:
 BGP router identifier 172.18.0.8, local AS number 64512 VRF default vrf-id 0
@@ -656,39 +662,39 @@ Peers 1, using 23 KiB of memory
 Peer groups 1, using 72 bytes of memory
 
 Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
-*172.18.0.3     4      64513        16        16        9    0    0 00:00:42            1        0 N/A
+*172.18.0.3     4      64513         7         7        9    0    0 00:00:15            1        0 N/A
 
 Total number of neighbors 1
 * - dynamic neighbor
 1 dynamic neighbor(s), limit 4
 
-requests answered out of 6, right after the stop: 3
+requests answered out of 6, right after the stop: 4
 
-all 6 requests answered 15 seconds later
+all 6 requests answered 45 seconds later
 
 $ kubectl get nodes
 kubectl -n "$NS_APP" get endpointslices -l kubernetes.io/service-name=web-everywhere -o jsonpath='{range .items[*].endpoints[*]}{.nodeName}{" ready="}{.conditions.ready}{"\n"}{end}'
 NAME                       STATUS     ROLES           AGE     VERSION
-p10-08-bgp-control-plane   Ready      control-plane   2m20s   v1.37.0
-p10-08-bgp-worker          NotReady   <none>          2m8s    v1.37.0
-p10-08-bgp-control-plane ready=true
+p10-08-bgp-control-plane   Ready      control-plane   2m27s   v1.37.0
+p10-08-bgp-worker          NotReady   <none>          2m12s   v1.37.0
 p10-08-bgp-worker ready=false
+p10-08-bgp-control-plane ready=true
 
 ## step 27m: the node comes back and announces again
 $ docker start "$WK"
 p10-08-bgp-worker
 
-both addresses have their routes back 39 seconds after the start
+both addresses have their routes back 49 seconds after the start
 
 $ kubectl get nodes
 docker exec "$FRR" ip route show proto bgp
 NAME                       STATUS   ROLES           AGE     VERSION
-p10-08-bgp-control-plane   Ready    control-plane   2m59s   v1.37.0
-p10-08-bgp-worker          Ready    <none>          2m47s   v1.37.0
-10.200.0.0 nhid 15 metric 20 
-    nexthop via 172.18.0.7 dev eth0 weight 1 
+p10-08-bgp-control-plane   Ready    control-plane   3m17s   v1.37.0
+p10-08-bgp-worker          Ready    <none>          3m2s    v1.37.0
+10.200.0.0 nhid 13 metric 20 
     nexthop via 172.18.0.3 dev eth0 weight 1 
-10.200.0.1 nhid 11 via 172.18.0.7 dev eth0 metric 20 
+    nexthop via 172.18.0.7 dev eth0 weight 1 
+10.200.0.1 nhid 15 via 172.18.0.7 dev eth0 metric 20 
 
 check: the routes came back after the node started: ok
 
@@ -799,7 +805,7 @@ $ kubectl --server "https://$VIP:6443" --tls-server-name kubernetes get --raw=/v
 }
 $ docker exec "$CP" rm /etc/kubernetes/manifests/kube-vip.yaml
 
-the address was off the interface 1 seconds after the manifest was removed
+the address was off the interface 0 seconds after the manifest was removed
 
 $ docker exec "$CP" ip -4 -o addr show dev eth0
 2: eth0    inet 172.18.0.3/16 brd 172.18.255.255 scope global eth0\       valid_lft forever preferred_lft forever
@@ -808,17 +814,17 @@ $ docker exec "$CP" ip -4 -o addr show dev eth0
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$CP" "$WK" "$FRR"
 cat /proc/pressure/memory
 NAME                       MEM USAGE / LIMIT     CPU %
-p10-08-bgp-control-plane   785.4MiB / 7.134GiB   16.06%
-p10-08-bgp-worker          228.4MiB / 7.134GiB   88.08%
-p10-08-bgp-frr             31.59MiB / 128MiB     0.01%
-some avg10=0.00 avg60=0.02 avg300=0.08 total=1578378004
-full avg10=0.00 avg60=0.02 avg300=0.07 total=1111958415
+p10-08-bgp-control-plane   946.4MiB / 7.134GiB   29.46%
+p10-08-bgp-worker          235.3MiB / 7.134GiB   2.66%
+p10-08-bgp-frr             24.27MiB / 128MiB     0.04%
+some avg10=0.00 avg60=0.05 avg300=0.08 total=1579526185
+full avg10=0.00 avg60=0.04 avg300=0.06 total=1112945704
 
 $ docker rm -f "$FRR"
 kind delete cluster --name "$CLUSTER"
 p10-08-bgp-frr
 Deleting cluster "p10-08-bgp" ...
-Deleted nodes: ["p10-08-bgp-worker" "p10-08-bgp-control-plane"]
+Deleted nodes: ["p10-08-bgp-control-plane" "p10-08-bgp-worker"]
 
 $ kind get clusters 2>&1 | grep -c "^$CLUSTER$"
 docker ps -a --format '{{.Names}}' | grep -c "^$FRR$"
@@ -842,27 +848,27 @@ $ k3d cluster create "$K3D_CLUSTER" --servers 1 --agents 0 --no-lb --image "$K3S
   --volume "$work/psa.yaml:/var/lib/rancher/k3s/server/psa.yaml@server:0" \
   --k3s-arg "--kube-apiserver-arg=admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml@server:0" \
   --wait --timeout 300s 2>&1 | grep -E 'created successfully'
-INFO[0019] Cluster 'p10-08-k3d' created successfully!   
+INFO[0016] Cluster 'p10-08-k3d' created successfully!   
 
 kubectl context: k3d-p10-08-k3d
 
 $ kubectl get nodes -o wide
 NAME                      STATUS   ROLES           AGE     VERSION        INTERNAL-IP   EXTERNAL-IP   OS-IMAGE           KERNEL-VERSION             CONTAINER-RUNTIME
-k3d-p10-08-k3d-server-0   Ready    control-plane   2m27s   v1.37.3+k3s1   172.20.0.2    <none>        K3s v1.37.3+k3s1   7.0.0-38-generic (amd64)   containerd://2.3.7-k3s1
+k3d-p10-08-k3d-server-0   Ready    control-plane   2m26s   v1.37.3+k3s1   172.20.0.2    <none>        K3s v1.37.3+k3s1   7.0.0-38-generic (amd64)   containerd://2.3.7-k3s1
 
 ## step 27s: probe 1, the datastore: no etcd, kine over SQLite
 $ docker exec "$K3S_NODE" ls -l /var/lib/rancher/k3s/server/db
-total 35876
--rw-r--r-- 1 root root 12824576 Dec 16 17:53 state.db
--rw-r--r-- 1 root root    32768 Dec 16 17:53 state.db-shm
--rw-r--r-- 1 root root 16059792 Dec 16 17:53 state.db-wal
+total 28816
+-rw-r--r-- 1 root root 12697600 Dec 16 18:44 state.db
+-rw-r--r-- 1 root root    32768 Dec 16 18:44 state.db-shm
+-rw-r--r-- 1 root root 12413592 Dec 16 18:45 state.db-wal
 
 $ docker exec "$K3S_NODE" ls /var/lib/rancher/k3s/server/db/etcd 2>&1 | head -1
 docker logs "$K3S_NODE" 2>&1 | grep -iE 'kine|sqlite' | head -3 | cut -c1-200
 ls: cannot access '/var/lib/rancher/k3s/server/db/etcd': No such file or directory
-time="2026-12-16T17:50:26Z" level=info msg="Configuring sqlite3 database connection pooling: maxIdle=20, maxOpen=0, maxLifetime=0s, maxIdleTime=2m0s"
-time="2026-12-16T17:50:26Z" level=info msg="Kine built with sqlite from github.com/mattn/go-sqlite3 version 3.53.4"
-time="2026-12-16T17:50:26Z" level=info msg="Kine available at unix://kine.sock"
+time="2026-12-16T18:42:34Z" level=info msg="Configuring sqlite3 database connection pooling: maxIdle=20, maxOpen=0, maxLifetime=0s, maxIdleTime=2m0s"
+time="2026-12-16T18:42:34Z" level=info msg="Kine built with sqlite from github.com/mattn/go-sqlite3 version 3.53.4"
+time="2026-12-16T18:42:35Z" level=info msg="Kine available at unix://kine.sock"
 
 $ kubectl get --raw '/readyz?verbose' | grep etcd
 [+]etcd ok
@@ -871,14 +877,14 @@ $ kubectl get --raw '/readyz?verbose' | grep etcd
 ## step 27t: probe 2, the CNI: Flannel runs inside the k3s process, so there is no CNI Pod
 $ kubectl -n kube-system get pods
 NAME                                      READY   STATUS      RESTARTS      AGE
-coredns-b665f9f77-js2ff                   1/1     Running     0             2m21s
-helm-install-gateway-api-crd-26pm4        0/1     Completed   0             2m21s
-helm-install-traefik-6pd8p                0/1     Completed   1 (65s ago)   2m21s
-helm-install-traefik-crd-kh6zn            0/1     Completed   0             2m21s
-local-path-provisioner-56c6584955-4m4qn   1/1     Running     0             2m21s
-metrics-server-7ff696777f-j799f           1/1     Running     0             2m21s
-svclb-traefik-0f269185-qv9pl              2/2     Running     0             52s
-traefik-587fc9b5d6-5nsbc                  1/1     Running     0             52s
+coredns-b665f9f77-2z6x4                   1/1     Running     0             2m20s
+helm-install-gateway-api-crd-f46lf        0/1     Completed   0             2m20s
+helm-install-traefik-crd-lnh8n            0/1     Completed   0             2m20s
+helm-install-traefik-mts45                0/1     Completed   1 (58s ago)   2m20s
+local-path-provisioner-56c6584955-tfgh2   1/1     Running     0             2m20s
+metrics-server-7ff696777f-4xqfv           1/1     Running     0             2m20s
+svclb-traefik-ecf2dd9c-qb6sh              2/2     Running     0             49s
+traefik-587fc9b5d6-xgj87                  1/1     Running     0             49s
 
 $ docker exec "$K3S_NODE" ls /var/lib/rancher/k3s/agent/etc/cni/net.d
 docker exec "$K3S_NODE" cat /var/lib/rancher/k3s/agent/etc/flannel/net-conf.json
@@ -896,7 +902,7 @@ docker exec "$K3S_NODE" ip -d link show flannel.1 | head -3
     }
 }
 3: flannel.1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1450 qdisc noqueue state UNKNOWN mode DEFAULT group default 
-    link/ether 6a:6a:28:45:21:1d brd ff:ff:ff:ff:ff:ff promiscuity 0 allmulti 0 minmtu 68 maxmtu 65535 
+    link/ether 7a:fa:e3:da:3c:45 brd ff:ff:ff:ff:ff:ff promiscuity 0 allmulti 0 minmtu 68 maxmtu 65535 
     vxlan id 1 local 172.20.0.2 dev eth0 srcport 0 0 dstport 8472 ttl auto ageing 300 reserved_bits 0xf7ffffff000000ff nolearning addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536 gso_ipv4_max_size 65536 gro_ipv4_max_size 65536 
 
 $ ls_pkg='/var/lib/rancher/k3s/server/manifests'
@@ -927,8 +933,8 @@ PID   USER     COMMAND
     1 root     /sbin/docker-init -- /bin/k3d-entrypoint.sh server --kube-apiserver-arg=admission-control-confi
     7 root     {k3d-entrypoint.} /bin/sh /bin/k3d-entrypoint.sh server --kube-apiserver-arg=admission-control-
    87 root     /bin/k3s server
-  114 root     containerd 
-  798 root     /bin/containerd-shim-runc-v2 -namespace k8s.io -id 1c3a64e43f440bea2cf023137f865f38fe03452c205a
+  126 root     containerd 
+  882 root     /bin/containerd-shim-runc-v2 -namespace k8s.io -id 7d262bdfb6f17ca67a3ad3a5abcaa959380fff17af65
 
 $ docker image inspect "$K3S_TAG" --format 'image size: {{.Size}} bytes'
 image size: 378282551 bytes
@@ -944,14 +950,14 @@ namespace "p10-08-k3d-app" deleted
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$K3S_NODE"
 cat /proc/pressure/memory
 NAME                      MEM USAGE / LIMIT     CPU %
-k3d-p10-08-k3d-server-0   925.7MiB / 7.134GiB   6.11%
-some avg10=0.00 avg60=0.00 avg300=0.03 total=1578411586
-full avg10=0.00 avg60=0.00 avg300=0.02 total=1111991591
+k3d-p10-08-k3d-server-0   805.9MiB / 7.134GiB   6.80%
+some avg10=0.00 avg60=0.00 avg300=0.02 total=1579526262
+full avg10=0.00 avg60=0.00 avg300=0.01 total=1112945779
 
 $ k3d cluster delete "$K3D_CLUSTER"
 INFO[0000] Deleting cluster 'p10-08-k3d'                
 INFO[0004] Deleting cluster network 'k3d-p10-08-k3d'    
-INFO[0004] Deleting 1 attached volumes...               
+INFO[0005] Deleting 1 attached volumes...               
 INFO[0005] Removing cluster details from default kubeconfig... 
 INFO[0005] Removing standalone kubeconfig file (if there is one)... 
 INFO[0005] Successfully deleted cluster p10-08-k3d!     
