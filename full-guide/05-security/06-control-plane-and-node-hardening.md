@@ -1653,9 +1653,10 @@ kubelogin is a kubectl plugin that does the browser step. Install it with
 `kubectl krew install oidc-login` or `brew install kubelogin` (its README).
 Krew plugins are not audited for security ([appendix A, section
 9](../appendix/A-kubectl-cheatsheet.md#9-your-own-kubectl-kuberc-plugins-krew)).
-Its setup page sets up the kubeconfig user with an exec entry. The entry
-below is a fragment. It has no `kind:` line, because it belongs in a
-kubeconfig's `users` list.
+Its setup page sets up the kubeconfig user with an exec entry. An exec
+credential plugin runs as you, and the kuberc policy in appendix A section 9
+limits which ones may run. The entry below is a fragment. It has no `kind:`
+line, because it belongs in a kubeconfig's `users` list.
 
 ```yaml
 # Not run. A kubeconfig user that runs kubelogin for a browser login.

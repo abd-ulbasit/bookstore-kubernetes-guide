@@ -146,24 +146,28 @@ Error from server (NotFound): namespaces "lab-ns-a" not found
 # Step 11a to 11i, recorded later by running
 # examples/security-lab/labs/a-kubectl.sh from the repository root. Paths of
 # the checkout and the temporary directory are written as <repo> and <tmp>.
-# It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
-# with a local harness that mirrors the generic job of lab-on-runner.yml.
-# Commit: a1e0a6690c4a0e3db00766b71d71e53f63a5db83 (the commit that holds the
-# script; the worktree was clean).
+# Runner recording: it ran on a GitHub Actions runner, not on the lab host,
+# because the lab host was full (the harness sends such a lab to a runner).
+# Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49832941449
+# (attempt 1). Commit: 2c8e91b439e1c732a59ebf00441e047dfded827f, a temporary
+# commit of the worktree built on 3e08e54b2344c90a87dd7bd07745d13ae81c8607
+# plus the script change below; the temporary branch is not kept.
+# This recording replaces an earlier one made on the lab host. The script now
+# sets KUBERC=off, so the reader's own ~/.kube/kuberc is not read; the earlier
+# one only unset KUBERC. The kuberc steps that need a file set KUBERC to a file
+# of their own, and "kubectl kuberc set" takes it from that variable, because
+# --kuberc and KUBERC=off cannot be used together.
 # Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node
-# image pinned by digest in examples/security-lab/kind, etcd with
-# --unsafe-no-fsync because the host disk is slow), kubectl v1.37.2, jq 1.8.1.
+# image pinned by digest in examples/security-lab/kind), kubectl v1.37.2.
 # Node runtime: containerd://2.3.4.
-# Every kind cluster on the lab host keeps node images on an SSD and pulls
-# docker.io, registry.k8s.io, quay.io and ghcr.io images through local
-# pull-through caches; digests are checked as usual.
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, 4 vCPU, about 7 GiB of
-# memory, Docker 29.8.2.
-# The cluster is a new one named lab-a-kubectl, not the chapter's bookstore
-# cluster, and the scratch namespace is pa-kubectl. Steps 11a to 11i do not
-# use steps 1 to 11 above. Nothing was downloaded: no krew, no plugin from an
-# index. The kuberc files and the plugins are in a temporary directory, so no
-# real ~/.kube/kuberc was read or written. The script exited 0.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2.
+# The cluster is the runner harness's kind cluster named bookstore, and the
+# scratch namespace is pa-kubectl. Steps 11a to 11i do not use steps 1 to 11
+# above. Nothing was downloaded: no krew, no plugin from an index. The kuberc
+# files and the plugins are in a temporary directory, and KUBERC=off kept any
+# ~/.kube/kuberc from being read. The script exited 0.
 ## step 11a: the client, and a namespace with one small Deployment
 $ kubectl version --client -o json | jq -r '.clientVersion.gitVersion'
 kubectl config current-context | sed 's/^kind-.*/kind-<lab cluster>/'
@@ -257,11 +261,11 @@ kind: ConfigMap
   },
   kind: "ConfigMap",
   metadata: {
-    creationTimestamp: "2026-12-16T14:54:53Z",
+    creationTimestamp: "2026-12-16T15:29:10Z",
     name: "demo",
     namespace: "pa-kubectl",
-    resourceVersion: "589",
-    uid: "fb5eebd0-e29c-421e-b554-a9ccc28aac17",
+    resourceVersion: "612",
+    uid: "09fd60e4-9492-42c9-8d64-1f2532e52f15",
   },
 }
 
@@ -278,14 +282,14 @@ kyaml 121 lines
     annotations: {
       deployment.kubernetes.io/revision: "1",
     },
-    creationTimestamp: "2026-12-16T14:54:52Z",
+    creationTimestamp: "2026-12-16T15:29:08Z",
     generation: 1,
     labels: {
       app: "web",
     },
     name: "web",
     namespace: "pa-kubectl",
-    resourceVersion: "588",
+    resourceVersion: "611",
 
 $ # KYAML is valid YAML: the API server accepts it back unchanged
 kubectl get configmap demo -n "$NS" -o kyaml | kubectl replace --dry-run=server -f -
@@ -310,8 +314,8 @@ web-<hash>-<id>   Running   Burstable   65534       true
 $ kubectl get pod -n "$NS" -l app=web -o jsonpath='{range .items[*]}{.status.containerStatuses[0].ready}{"\t"}{.spec.nodeName}{"\n"}{end}' | sort | uniq -c
 kubectl get nodes -o jsonpath='{.items[0].metadata.labels.kubernetes\.io/hostname}{"\n"}'
 kubectl get deploy web -n "$NS" -o jsonpath-as-json='{.spec.template.spec.containers[*].securityContext.capabilities}'
-      2 true    lab-a-kubectl-control-plane
-lab-a-kubectl-control-plane
+      2 true    bookstore-control-plane
+bookstore-control-plane
 [
     {
         "drop": [
@@ -362,8 +366,8 @@ $ export KUBERC="$work/kuberc"
 kubectl podsx | sed -E 's/web-[a-z0-9]+-[a-z0-9]+/web-<hash>-<id>/' | awk '{print $1, $2, $3, $7}'
 kubectl podsx -o name | sed -E 's/web-[a-z0-9]+-[a-z0-9]+/web-<hash>-<id>/'
 NAME READY STATUS NODE
-web-<hash>-<id> 1/1 Running lab-a-kubectl-control-plane
-web-<hash>-<id> 1/1 Running lab-a-kubectl-control-plane
+web-<hash>-<id> 1/1 Running bookstore-control-plane
+web-<hash>-<id> 1/1 Running bookstore-control-plane
 pod/web-<hash>-<id>
 pod/web-<hash>-<id>
 
@@ -385,10 +389,10 @@ namespace/pa-kubectl
 exit 0
 
 ## step 11f: kuberc, the credential-plugin policy
-$ kubectl kuberc set --kuberc "$work/kuberc-deny" --section credentialplugin --policy DenyAll | sed "s#$work#<tmp>#"
-kubectl kuberc set --kuberc "$work/kuberc-allow" --section credentialplugin --policy Allowlist --allowlist-entry command=cloud-credential-helper | sed "s#$work#<tmp>#"
-kubectl kuberc set --kuberc "$work/kuberc-allow-false" --section credentialplugin --policy Allowlist --allowlist-entry command=false | sed "s#$work#<tmp>#"
-kubectl kuberc view --kuberc "$work/kuberc-allow"
+$ KUBERC="$work/kuberc-deny" kubectl kuberc set --section credentialplugin --policy DenyAll | sed "s#$work#<tmp>#"
+KUBERC="$work/kuberc-allow" kubectl kuberc set --section credentialplugin --policy Allowlist --allowlist-entry command=cloud-credential-helper | sed "s#$work#<tmp>#"
+KUBERC="$work/kuberc-allow-false" kubectl kuberc set --section credentialplugin --policy Allowlist --allowlist-entry command=false | sed "s#$work#<tmp>#"
+KUBERC="$work/kuberc-allow" kubectl kuberc view
 Updated <tmp>/kuberc-deny
 Updated <tmp>/kuberc-allow
 Updated <tmp>/kuberc-allow-false
@@ -425,6 +429,7 @@ error: 2 plugin warnings were found
 exit 1
 
 $ export PATH="$work/bin:/usr/bin:/bin"
+export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"  # a plugin inherits the environment
 kubectl whoami-ns "$NS"
 kubectl version --client | head -n 1
 context:    kind-<lab cluster>
@@ -435,10 +440,10 @@ Client Version: v1.37.2
 ## step 11h: the footprint of this lab
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "${ctx#kind-}-control-plane"
 cat /proc/pressure/memory
-NAME                          CPU %     MEM USAGE / LIMIT
-lab-a-kubectl-control-plane   10.58%    589.9MiB / 7.134GiB
-some avg10=0.00 avg60=0.00 avg300=0.28 total=1503449453
-full avg10=0.00 avg60=0.00 avg300=0.26 total=1049754847
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   9.35%     548.2MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=2
+full avg10=0.00 avg60=0.00 avg300=0.00 total=2
 
 ## step 11i: tear down what the lab created
 $ kubectl delete namespace "$NS" --wait=true --timeout=120s

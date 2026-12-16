@@ -10,9 +10,10 @@
 # (Pod Security restricted), one ServiceAccount, one small busybox Deployment
 # and one ConfigMap. The kuberc files and the plugins it writes live in a
 # temporary directory and are reached through the KUBERC variable and PATH,
-# so your own ~/.kube/kuberc and your PATH are never touched. Everything it
-# made is deleted at the end. Nothing reaches a cloud account, and nothing is
-# downloaded: krew is not installed (the appendix cites it instead).
+# so your own PATH is never touched, and KUBERC=off keeps your own
+# ~/.kube/kuberc from being read. Everything it made is deleted at the end.
+# Nothing reaches a cloud account, and nothing is downloaded: krew is not
+# installed (the appendix cites it instead).
 #
 # Run it from the guide's full-guide/ directory. Its output is appended to the
 # chapter's transcript as steps 11a to 11i. The image is busybox, pinned by
@@ -46,8 +47,10 @@ work=$(mktemp -d) || exit 1
 export work
 cleanup() { kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1; rm -rf "$work"; }
 trap cleanup EXIT
-# Nothing in this lab may read or write the real kuberc file.
-unset KUBERC
+# Nothing in this lab may read or write the real kuberc file. Unset, kubectl
+# 1.37 reads $HOME/.kube/kuberc on every command, so turn the file off. The
+# steps that need a kuberc file set KUBERC to their own.
+export KUBERC=off
 
 echo '## step 11a: the client, and a namespace with one small Deployment'
 run <<'CMD'
@@ -211,10 +214,10 @@ printf 'apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n' > "$work/
 printf 'apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n' > "$work/kuberc-allow"
 printf 'apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n' > "$work/kuberc-allow-false"
 run <<'CMD'
-kubectl kuberc set --kuberc "$work/kuberc-deny" --section credentialplugin --policy DenyAll | sed "s#$work#<tmp>#"
-kubectl kuberc set --kuberc "$work/kuberc-allow" --section credentialplugin --policy Allowlist --allowlist-entry command=cloud-credential-helper | sed "s#$work#<tmp>#"
-kubectl kuberc set --kuberc "$work/kuberc-allow-false" --section credentialplugin --policy Allowlist --allowlist-entry command=false | sed "s#$work#<tmp>#"
-kubectl kuberc view --kuberc "$work/kuberc-allow"
+KUBERC="$work/kuberc-deny" kubectl kuberc set --section credentialplugin --policy DenyAll | sed "s#$work#<tmp>#"
+KUBERC="$work/kuberc-allow" kubectl kuberc set --section credentialplugin --policy Allowlist --allowlist-entry command=cloud-credential-helper | sed "s#$work#<tmp>#"
+KUBERC="$work/kuberc-allow-false" kubectl kuberc set --section credentialplugin --policy Allowlist --allowlist-entry command=false | sed "s#$work#<tmp>#"
+KUBERC="$work/kuberc-allow" kubectl kuberc view
 CMD
 run <<'CMD'
 # the kubeconfig names an exec plugin, "false"; the server address does not resolve
@@ -246,6 +249,7 @@ kubectl plugin list 2>&1 | sed "s#$work#<tmp>#"; echo "exit ${PIPESTATUS[0]}"
 CMD
 run <<'CMD'
 export PATH="$work/bin:/usr/bin:/bin"
+export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"  # a plugin inherits the environment
 kubectl whoami-ns "$NS"
 kubectl version --client | head -n 1
 CMD
