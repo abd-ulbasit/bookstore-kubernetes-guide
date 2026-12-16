@@ -26,7 +26,8 @@
 # p12-19-fleet, labelled restricted for enforce, audit and warn. Nothing needs
 # more than restricted, so there is no exception. The namespace has a
 # default-deny NetworkPolicy, one allow for DNS and one allow each for k6 and
-# Prometheus to reach the engines. It runs five engines, one Prometheus and k6
+# Prometheus to reach the engines, and a Pod outside those allows is shown to
+# get no answer from an engine. It runs five engines, one Prometheus and k6
 # Jobs, all with the guide's baseline, and one python container outside the
 # cluster (docker run, no network, read-only, non-root). It deletes the
 # namespace at the end. Nothing here reaches a cloud.
@@ -49,9 +50,10 @@ PROM_IMAGE=quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503
 PY_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 # 3.12-slim, index digest
 export NS SIM_IMAGE K6_IMAGE PROM_IMAGE
 
-docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
+docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
+SCRIPT_T0=$(date +%s)
 for t in kubectl jq envsubst awk; do command -v "$t" >/dev/null 2>&1 || { echo "$t is needed" >&2; exit 2; }; done
 
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
@@ -336,9 +338,9 @@ MEMS=
 
 echo '## step 2: five simulated engines and one Prometheus'
 # sim-short and sim-mix take the sweeps. sim-p, sim-d25 and sim-d5 are the P/D run.
-# The decode engines' transfer time per token comes from the capacity script in
-# step 6 (the pd command), so this step starts only the sweep engines, and step 7
-# starts the rest.
+# The decode engines' transfer time per token comes from the capacity script
+# (the pd command, in step 9), so this step starts only the sweep engines, and
+# step 9 starts the rest.
 run <<'CMD'
 kubectl -n "$NS" create configmap prom-config --from-file=prometheus.yml
 kubectl -n "$NS" create configmap k6-script --from-file=load.js
@@ -350,6 +352,37 @@ check "the engines and Prometheus are ready" kubectl -n "$NS" wait --for=conditi
 run <<'CMD'
 kubectl -n "$NS" get deploy sim-mix -o jsonpath='{.spec.template.spec.containers[0].args}' | jq -c .
 CMD
+
+# The control working: a Pod without the allowed labels asks an engine for its
+# readiness page and gets no answer, while the Prometheus Pod gets one. The
+# first request below is the deliberate failure of this step. The intruder Pod
+# is restricted too, and uses the Prometheus image only for its wget.
+cat >intruder.yaml <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: intruder, namespace: p12-19-fleet, labels: {app: intruder}}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: intruder
+      image: ${PROM_IMAGE}
+      command: ["sh", "-c", "if wget -q -T 5 -O /dev/null http://sim-short:8000/health/ready; then echo 'reached sim-short:8000'; else echo 'no answer from sim-short:8000 in 5 s'; fi"]
+      resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+YAML
+run <<'CMD'
+echo "a Pod labelled app=intruder, which no allow rule names (deliberate: this request must get no answer):"
+envsubst '$PROM_IMAGE' <intruder.yaml | kubectl apply -f -
+kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Succeeded pod/intruder --timeout=90s
+kubectl -n "$NS" logs intruder
+echo "the Prometheus Pod, labelled app=prom, which clients-to-engines and engines-from-clients name:"
+kubectl -n "$NS" exec deploy/prom -- sh -c "if wget -q -T 5 -O /dev/null http://sim-short:8000/health/ready; then echo 'reached sim-short:8000'; else echo 'no answer from sim-short:8000 in 5 s'; fi"
+CMD
+check "a Pod without the allowed labels gets no answer from an engine" bash -c "kubectl -n $NS logs intruder | grep -q 'no answer'"
+check "the Prometheus Pod reaches the same engine" bash -c "kubectl -n $NS exec deploy/prom -- sh -c 'wget -q -T 5 -O /dev/null http://sim-short:8000/health/ready'"
+kubectl -n "$NS" delete pod intruder --wait=false >/dev/null 2>&1
 
 echo '## step 3: the token-length mix, and the one-request check that prefill follows prompt length'
 run <<'CMD'
@@ -516,7 +549,7 @@ awk '{n[$1]++; p[$1]+=$2; f[$1]+=$3; s[$1]+=$4}
       for (k in n) printf "%6d %12.0f %16.0f %16.0f %12.0f + %4.0f ms %12.0f + %4.0f ms\n",k,p[k]/n[k],f[k]/n[k],s[k]/n[k],p[k]/n[k],f[k]/n[k],p[k]/n[k],s[k]/n[k]}' pd.txt | sort -n
 CMD
 check "every P/D request returned 200 on all three hops" test "$(wc -l <pd.txt | tr -d ' ')" = 9
-check "the 5 Gbit/s transfer takes longer than the 25 Gbit/s one at 3,000 tokens" awk '$1==3000 && $4 > 3*$3 {ok=1} END{exit !ok}' pd.txt
+check "the 5 Gbit/s transfer takes more than 3 times as long as the 25 Gbit/s one at 3,000 tokens" awk '$1==3000 && $4 > 3*$3 {ok=1} END{exit !ok}' pd.txt
 echo
 run <<'CMD'
 kubectl -n "$NS" exec deploy/prom -- wget -qO- http://sim-d25:8000/metrics | grep -E '^vllm:prompt_tokens_by_source_total'
@@ -545,5 +578,6 @@ kubectl get ns "$NS" 2>&1 | head -2
 CMD
 have_ns=0
 echo "checks failed: $FAILS"
+echo "script run time: $(( $(date +%s) - SCRIPT_T0 )) s"
 echo '## done'
 exit $((FAILS > 0))
