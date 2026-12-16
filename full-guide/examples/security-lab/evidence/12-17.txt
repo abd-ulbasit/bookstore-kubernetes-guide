@@ -1,11 +1,11 @@
 # Runner recording for 12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49837859549 (attempt 1)
-# Commit: 873698c6d007c069154d1dcff5faa7111afc875f
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49853207003 (attempt 1)
+# Commit: ed2c95522f8cd279478046e03b77aed6eb4e9990
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/12-17.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -14,12 +14,12 @@
 # blocks). Nothing else is edited.
 #
 ## part A: the serving calculators, no cluster
-## step 1: the calculators and their tests, each against a published worked example
+## step 1: the calculators and their tests, most against a published figure
 $ python3 --version
 python3 -I -m unittest discover -s "$CALCDIR" 2>&1 | tail -4
 Python 3.14.4
 ----------------------------------------------------------------------
-Ran 24 tests in 0.001s
+Ran 25 tests in 0.002s
 
 OK
 
@@ -143,15 +143,18 @@ kubectl apply -f load-small.yaml
       volumeMounts:
 pod/load-small created
 
+$ kubectl -n "$NS" logs load-small --previous >previous.log 2>&1; rc=$?
+echo "kubectl logs --previous: exit status $rc, $(wc -c <previous.log | tr -d ' ') bytes"
+cat previous.log; echo
+kubectl logs --previous: exit status 0, 0 bytes
+
+
 $ kubectl -n "$NS" get pod load-small
 kubectl -n "$NS" get pod load-small -o json | jq -c '.status.containerStatuses[0] | {restartCount, lastState: (.lastState.terminated | {reason, exitCode})}'
-kubectl -n "$NS" logs load-small --previous
-echo "(the log is empty: the kernel killed the process before it printed)"
 podmem load-small
 NAME         READY   STATUS    RESTARTS     AGE
-load-small   1/1     Running   1 (2s ago)   4s
+load-small   1/1     Running   1 (1s ago)   3s
 {"restartCount":1,"lastState":{"reason":"OOMKilled","exitCode":137}}
-unable to retrieve container logs for containerd://1e95dc9bdfd9c566533018df869a794b95e503fb375b51edf449fd8f7e0bb065(the log is empty: the kernel killed the process before it printed)
 memory.max: 134217728
 memory.peak: 134217728
 oom_kill 4
@@ -159,38 +162,41 @@ oom_kill 4
 check: the container was OOMKilled with exit code 137: ok
 ## step 10: the Pod events show a back-off, not the cause; the status named it in step 9
 $ kubectl -n "$NS" get events --field-selector involvedObject.name=load-small -o custom-columns=TYPE:.type,REASON:.reason,MESSAGE:.message --no-headers | cut -c1-110
-Normal    Scheduled   Successfully assigned p12-17-oom/load-small to bookstore-control-plane
-Normal    Pulling     Pulling image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789
-Normal    Pulled      Successfully pulled image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a20
-Normal    Created     Container created
-Normal    Started     Container started
-Normal    Pulled      Container image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee7
-Warning   BackOff     Back-off restarting failed container loader in pod load-small_p12-17-oom(c9ea8bc6-422d-4
+Normal   Scheduled   Successfully assigned p12-17-oom/load-small to bookstore-control-plane
+Normal   Pulling     Pulling image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c
+Normal   Pulled      Successfully pulled image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206
+Normal   Created     Container created
+Normal   Started     Container started
+Normal   Pulled      Container image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee78
 
 ## step 11: the same load with a 512Mi limit completes
 $ kubectl apply -f load-large.yaml
 pod/load-large created
 
 $ kubectl -n "$NS" get pod load-large
+podmem load-large
+NAME         READY   STATUS    RESTARTS   AGE
+load-large   1/1     Running   0          1s
+memory.max: 536870912
+memory.peak: 274092032
+oom_kill 0
+
+$ kubectl -n "$NS" get pod load-large
 kubectl -n "$NS" get pod load-large -o json | jq -c '.status.containerStatuses[0].state.terminated | {reason, exitCode}'
 kubectl -n "$NS" logs load-large
-podmem load-large
 NAME         READY   STATUS      RESTARTS   AGE
-load-large   0/1     Completed   0          2s
+load-large   0/1     Completed   0          23s
 {"reason":"Completed","exitCode":0}
 loaded 256 MiB
-memory.max: 536870912
-memory.peak: 273920000
-oom_kill 0
 
 check: the larger limit completes: ok
 ## step 12: the footprint of the cluster for this part
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
 cat /proc/pressure/memory 2>&1
 NAME                      CPU %     MEM USAGE / LIMIT
-bookstore-control-plane   10.34%    550.5MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1328
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1307
+bookstore-control-plane   22.38%    552.8MiB / 15.33GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1552
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1171
 
 ## step 13: tear down
 $ kubectl delete ns "$NS" --wait=true --timeout=180s

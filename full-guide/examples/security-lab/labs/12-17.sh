@@ -6,7 +6,8 @@
 # examples/serving-calc and their tests: weights per GPU over the tensor-parallel
 # degree, the KV heads that must divide it, KV cache per GPU and what is left,
 # the decode ceiling from memory bandwidth, and the bytes the two splits put on
-# a link. Each test checks a published worked example (the chapter names them).
+# a link. Most tests reproduce a published figure (the chapter names them); the
+# rest check invariants.
 #
 # Part B runs only against a kind cluster you own: the kubectl context must
 # start with kind-. It creates one namespace, p12-17-oom, labelled restricted for
@@ -55,7 +56,7 @@ trap cleanup EXIT
 
 echo '## part A: the serving calculators, no cluster'
 
-echo '## step 1: the calculators and their tests, each against a published worked example'
+echo '## step 1: the calculators and their tests, most against a published figure'
 run <<'CMD'
 python3 --version
 python3 -I -m unittest discover -s "$CALCDIR" 2>&1 | tail -4
@@ -139,8 +140,9 @@ CMD
 have_ns=1
 
 # A loader Pod: it reads a "checkpoint" of MIB mebibytes into memory, the way a naive
-# loader stages weights in host memory before they go to the GPU. NAME, LIMIT, MIB,
-# RESTART (the Pod's restartPolicy).
+# loader stages weights in host memory before they go to the GPU, then holds it for 20
+# seconds so the Pod's cgroup can be read while it runs (the kubelet removes the cgroup
+# of a finished Pod soon after). NAME, LIMIT, MIB, RESTART (the Pod's restartPolicy).
 mkpod() {
   cat <<YAML
 apiVersion: v1
@@ -158,7 +160,7 @@ spec:
   containers:
     - name: loader
       image: ${PY_IMAGE}
-      command: ["python3", "-c", "b = b'x' * ($3 * 1024 * 1024); print('loaded', len(b) // 1048576, 'MiB')"]
+      command: ["python3", "-c", "import time; b = b'x' * ($3 * 1024 * 1024); print('loaded', len(b) // 1048576, 'MiB', flush=True); time.sleep(20)"]
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -177,6 +179,14 @@ await_kill() { # POD SECONDS
   local i
   for i in $(seq 1 "$2"); do
     [ -n "$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.status.containerStatuses[0].lastState.terminated.reason}' 2>/dev/null)" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+await_log() { # POD TEXT SECONDS
+  local i
+  for i in $(seq 1 "$3"); do
+    kubectl -n "$NS" logs "$1" 2>/dev/null | grep -q "$2" && return 0
     sleep 1
   done
   return 1
@@ -207,11 +217,17 @@ grep -A3 'resources:' load-small.yaml
 kubectl apply -f load-small.yaml
 CMD
 await_kill load-small 180
+# The previous container's log first: the kubelet can remove a dead container
+# once the next one has started, and then kubectl cannot read its log. Print the
+# exit status and the byte count so a failure shows as a failure.
+run <<'CMD'
+kubectl -n "$NS" logs load-small --previous >previous.log 2>&1; rc=$?
+echo "kubectl logs --previous: exit status $rc, $(wc -c <previous.log | tr -d ' ') bytes"
+cat previous.log; echo
+CMD
 run <<'CMD'
 kubectl -n "$NS" get pod load-small
 kubectl -n "$NS" get pod load-small -o json | jq -c '.status.containerStatuses[0] | {restartCount, lastState: (.lastState.terminated | {reason, exitCode})}'
-kubectl -n "$NS" logs load-small --previous
-echo "(the log is empty: the kernel killed the process before it printed)"
 podmem load-small
 CMD
 check "the container was OOMKilled with exit code 137" bash -c "kubectl -n $NS get pod load-small -o json | jq -e '.status.containerStatuses[0].lastState.terminated | .reason == \"OOMKilled\" and .exitCode == 137'"
@@ -226,12 +242,16 @@ mkpod load-large 512Mi 256 Never >load-large.yaml
 run <<'CMD'
 kubectl apply -f load-large.yaml
 CMD
+await_log load-large loaded 180
+run <<'CMD'
+kubectl -n "$NS" get pod load-large
+podmem load-large
+CMD
 await load-large Succeeded 180
 run <<'CMD'
 kubectl -n "$NS" get pod load-large
 kubectl -n "$NS" get pod load-large -o json | jq -c '.status.containerStatuses[0].state.terminated | {reason, exitCode}'
 kubectl -n "$NS" logs load-large
-podmem load-large
 CMD
 check "the larger limit completes" bash -c "kubectl -n $NS get pod load-large -o json | jq -e '.status.containerStatuses[0].state.terminated | .reason == \"Completed\" and .exitCode == 0'"
 

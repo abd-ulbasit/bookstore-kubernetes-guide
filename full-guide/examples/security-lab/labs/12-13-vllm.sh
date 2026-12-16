@@ -148,6 +148,7 @@ for f in $(awk '{print $2}' model.sha256); do curl -fsSL --retry 3 -o model/$f "
 du -sh model | cut -f1
 CMD
 check "every model file matches its pinned SHA-256" bash -c 'cd model && sha256sum -c ../model.sha256'
+[ "$FAILS" -eq 0 ] || { echo 'model checksum mismatch, stopping' >&2; exit 2; }
 
 echo '## step 3: a volume for the model, a loader Pod, and the model copied in'
 cat >loader.yaml <<'YAML'
