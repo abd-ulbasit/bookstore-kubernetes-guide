@@ -274,8 +274,12 @@ for label, pods, node_mask in (("IPv4", "10.244.0.0/16", 24), ("IPv6", "fd00:10:
     print(f"{label} pods {pods}: {2**(node_mask-p.prefixlen)} node ranges of /{node_mask}, {2**(p.max_prefixlen-node_mask)} addresses each")
 for svc in ("10.96.0.0/28", "fd00:10:96::/112"):
     print(f"services {svc}: {ip.ip_network(svc).num_addresses} addresses")
+# Each plan is (Pod range, Service range, node network). The node network is
+# the Docker network of kind here, a VPC or host subnet elsewhere.
+plan = {"a": ("10.244.0.0/16", "10.96.0.0/16", "172.18.0.0/16"), "b": ("10.244.0.0/16", "10.96.0.0/16", "172.18.0.0/16"), "c": ("10.245.0.0/16", "10.97.0.0/16", "172.19.0.0/16")}
+own = [ip.ip_network(r) for r in plan["a"]]
+print("cluster a, its own three ranges:", "overlap" if any(p.overlaps(q) for i, p in enumerate(own) for q in own[i+1:]) else "no overlap")
 # Two clusters that both keep the defaults cannot be joined; a plan with room can.
-plan = {"a": ("10.244.0.0/16", "10.96.0.0/16"), "b": ("10.244.0.0/16", "10.96.0.0/16"), "c": ("10.245.0.0/16", "10.97.0.0/16")}
 for x, y in (("a", "b"), ("a", "c")):
     clash = [ip.ip_network(p).overlaps(ip.ip_network(q)) for p in plan[x] for q in plan[y]]
     print(f"clusters {x} and {y}: {'overlap' if any(clash) else 'no overlap'}")
@@ -400,7 +404,7 @@ CMD
 
 step 'a zone with no Pod falls back to every zone; PreferClose is the old name of PreferSameZone'
 dist web '"PreferSameZone"' >/dev/null
-wait_hints web forZones 1
+wait_hints web forNodes 0
 kubectl -n $NS scale deploy web-b --replicas=0 >/dev/null
 wait_until 60 sh -c "[ \$(kubectl -n $NS get pods -l place=b --no-headers 2>/dev/null | wc -l) = 0 ]"
 sleep 8
@@ -411,6 +415,10 @@ tally client-b web
 CMD
 kubectl -n $NS scale deploy web-b --replicas=1 >/dev/null
 kubectl -n $NS wait --for=condition=Ready pod -l place=b --timeout=120s >/dev/null 2>&1
+# Clear the field first, so that the hints go away and come back: that is the
+# condition to wait for, not a fixed sleep.
+dist web null >/dev/null
+wait_hints web forZones 0
 run <<'CMD'
 kubectl -n p02-02-ds patch svc web --type merge -p '{"spec":{"trafficDistribution":"PreferClose"}}'
 kubectl -n p02-02-ds get svc web -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
