@@ -12,12 +12,23 @@
 > span clusters: [Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md));
 > fleet observability/policy: applied with **two kind clusters**, Argo CD on
 > a hub, and an `ApplicationSet` that syncs the Bookstore to both with a
-> per-cluster overlay.
+> per-cluster overlay. Sections 6 to 9 then join two kind clusters with a
+> Cilium ClusterMesh: a global Service with a measured failover, and a policy
+> that names the cluster.
 
 **Estimated time:** ~60 min read · ~120 min hands-on
 **Prerequisites:** [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): App-of-Apps this chapter scales to ApplicationSet · [Part 08 ch.04](../08-day-2-operations/04-multi-tenancy-and-namespaces.md): single-cluster tenancy this chapter contrasts with · [Part 11 ch.04](04-service-mesh.md): mesh federated for cross-cluster
-**You'll know after this:** • choose between single-cluster + namespaces and a fleet for a given driver (blast / region / tenancy / regulatory) · • author an Argo CD ApplicationSet with a cluster generator to roll one config across N clusters · • compare Karmada / Cluster API / Argo CD as fleet-management models · • design cross-cluster service discovery via mesh federation or MCS API · • plan a failover where data-gravity (Postgres) gates the fleet topology · • scope the credential a hub holds for each member, and keep the hub from becoming the fleet's weakest point
-**Lab tier:** A (kind). Run it only against clusters you own.
+**You'll know after this:** • choose between single-cluster + namespaces and a fleet for a given driver (blast / region / tenancy / regulatory) · • author an Argo CD ApplicationSet with a cluster generator to roll one config across N clusters · • compare Karmada / Cluster API / Argo CD as fleet-management models · • design cross-cluster service discovery via mesh federation or MCS API · • plan a failover where data-gravity (Postgres) gates the fleet topology · • scope the credential a hub holds for each member, and keep the hub from becoming the fleet's weakest point · • connect two clusters with ClusterMesh, fail a global Service over, and write a policy that names the cluster
+**Lab tier:** A (kind). Run it only against clusters you own. Sections 0 to
+5 ran against one kind cluster on the lab host. Sections 6 to 8 are a second
+recording, steps 7a to 7q of the transcript, made by the script
+[`11-06-clustermesh.sh`](../examples/security-lab/labs/11-06-clustermesh.sh).
+They ran on a GitHub-hosted runner (4 vCPU, about 16 GiB), not on the lab
+host, so the memory figures are the runner's. They use two single-node kind
+clusters with Cilium. They need a Linux host with a local Docker engine and
+about 3 to 4 GiB of memory (an estimate, not measured on a laptop), and they
+should run alone. Section 9 is concepts only. [Cited, not run](#cited-not-run)
+lists what the labs left out.
 
 <!-- tags: multi-cluster, gitops, argo-cd, platform-engineering, dr -->
 
@@ -96,7 +107,8 @@ tools own each; don't conflate them.**
   clusters, you replicate/failover it deliberately ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)).
   **Cross-cluster service discovery is not free**: a Service in cluster A is
   *not* reachable from B without a multi-cluster mesh / Submariner / the MCS
-  API.
+  API. [Section 6](#6-two-clusters-one-mesh-cilium-clustermesh-on-kind) runs
+  the Cilium mesh path on two kind clusters.
 - **The hub holds a key to every member.** In a hub-spoke fleet the hub's
   controller stores a credential for each member. That makes the hub the most
   valuable target in the fleet. The hands-on scopes each member's credential
@@ -112,12 +124,21 @@ and the network designed first.
 ## Threats and controls
 
 A fleet adds one threat that a single cluster does not have: a credential on
-the hub that reaches every member.
+the hub that reaches every member. Joining two clusters in a mesh adds a
+second, the row for S3 below.
 
 | ID | Threat | Control taught here | Deeper |
 |----|--------|---------------------|--------|
 | S8 | The hub's token reaches every member, so one stolen Secret opens the whole fleet | A ServiceAccount per member, a Role in the `bookstore` namespace only, and a token that lasts 24 hours ([Fleet credentials](#fleet-credentials-the-hub-is-the-target)) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) for RBAC |
 | TB10 | A token crosses from the hub into a member's API server | The member identity holds nothing cluster-scoped, so the crossing buys one namespace, not the cluster (step 2) | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
+| S3 | Once two clusters share a mesh, a Pod in the other cluster passes as a local client | `clustermesh.policyDefaultLocalCluster` stays true, and a CiliumNetworkPolicy in each cluster names the cluster of the client it admits ([section 8](#8-policy-across-the-mesh), steps 7m and 7n) | [Part 02 ch.06](../02-networking/06-network-policies.md), [14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md), [11.04](04-service-mesh.md) |
+
+The `clustermesh-apiserver` of each cluster is a new network endpoint that
+holds the mesh state, and no existing row names it. Section 6 shows the connect
+step exchanging the clusters' certificates and refusing a CA mismatch until
+you accept the other CA with a flag (steps 7h and 7i). It also says that a
+NodePort is the lab's form and an internal load balancer is production's. The
+setup page is in [Further reading](#further-reading).
 
 Two existing rows apply as well. I2 applies because the hub's cluster Secrets
 are readable by anyone who can read Secrets in the `argocd` namespace. E4
@@ -204,7 +225,10 @@ We will: (0) the two-cluster requirement; (1) Argo CD on the hub, in a
 `restricted` namespace; (2) scope each member's identity before the hub holds
 one; (3) register the members with Secrets written by hand; (4) one
 **ApplicationSet** that delivers the Bookstore to both, with a per-cluster
-overlay; (5) the cross-cluster networking and data gravity reality, honestly.
+overlay; (5) the cross-cluster networking and data gravity reality, honestly;
+(6) two clusters joined by a Cilium ClusterMesh; (7) a global Service, affinity
+and a measured failover; (8) a policy across the mesh; (9) the MCS API as
+concepts.
 
 > **The honest setup story (read first).** Multi-cluster needs at least two
 > clusters. The lab for this chapter had one kind cluster, so the captured run
@@ -213,17 +237,20 @@ overlay; (5) the cross-cluster networking and data gravity reality, honestly.
 > cluster: the member identity was created in its own namespace, its rights
 > were checked with impersonation and with its own token, and the hub's
 > Secrets were applied as server dry runs. Steps 0, 1 (the install), 4 and 5
-> were not run. The Argo CD controllers were not started, because the lab
-> schedules heavy installs one at a time and the lock was taken. The
+> were not run in that recording. The Argo CD controllers were not started,
+> because the lab schedules heavy installs one at a time and the lock was
+> taken. The
 > ApplicationSet and AppProject were checked against the CRD schema that the
 > pinned chart renders, not against a live controller. The captured output
 > came from a lab cluster with a different name from the one this chapter
 > prints, and the lab used its own namespace names. The transcript is
-> `full-guide/examples/security-lab/evidence/11-06.txt`. The cross-cluster
-> networking is explained, not reproduced. A later review pass added
-> read-only checks: the chart render with digest pins, the controller's
-> ClusterRole, and the internal kind address. They are the last steps of the
-> transcript.
+> `full-guide/examples/security-lab/evidence/11-06.txt`. Section 5's
+> cross-cluster networking is explained, not reproduced. A later review pass
+> added read-only checks: the chart render with digest pins, the controller's
+> ClusterRole, and the internal kind address. Sections 6 to 8 were run later
+> still, on two kind clusters (steps 7a to 7q, recorded on a GitHub-hosted
+> runner), and they close the transcript. Section 9 covers the MCS API as
+> concepts only, and Submariner is not run.
 
 ### 0. The two-cluster requirement (honest, reproducible)
 
@@ -791,9 +818,11 @@ The Bookstore now runs on **two clusters**, but each cluster's `catalog`
 cluster-local; cross-cluster discovery needs a **multi-cluster mesh**
 ([ch.04](04-service-mesh.md), with a shared trust domain) or **Submariner** /
 the **MCS API** (`ServiceExport`/`ServiceImport`), all of which require
-**non-overlapping pod CIDRs + a tunnel** between clusters: *not reproduced on
-kind here* (called out, not faked; the `00-` topology file documents why and
-the distinct-CIDR kind config you'd need):
+**non-overlapping pod CIDRs + a tunnel** between clusters. The Cilium path is
+reproduced in [section 6](#6-two-clusters-one-mesh-cilium-clustermesh-on-kind),
+and Submariner and the MCS API are not (the `00-` topology file documents the
+distinct-CIDR kind config you would need). For the Bookstore itself, nothing
+crosses a cluster yet:
 
 ```sh
 # Each cluster's Bookstore is self-contained: hub's catalog → hub's postgres,
@@ -822,6 +851,786 @@ kubectl delete namespace argocd
 kind delete cluster --name bookstore-hub
 kind delete cluster --name bookstore-east
 ```
+
+### 6. Two clusters, one mesh: Cilium ClusterMesh on kind
+
+Section 5 said that a Service in one cluster is not reachable from another
+cluster on its own. Cilium's answer is ClusterMesh. Sections 6 to 8 run it on
+two kind clusters, and section 9 covers the MCS API as concepts only. The
+recording of these sections (steps 7a to 7q of the transcript) was made on a
+GitHub Actions runner, not on the lab host: the [transcript
+header](../examples/security-lab/evidence/11-06.txt) gives the runner (Ubuntu
+26.04.1 LTS, 4 vCPU, about 16 GiB) and its run number, 49828041648.
+
+Among other things, Cilium's setup page requires this of the clusters of a
+mesh:
+
+- each cluster has a unique name (lowercase letters and digits at both ends,
+  dashes inside, 32 characters at most) and a unique numeric id from 1 to
+  255;
+- the Pod CIDRs do not overlap across clusters or nodes;
+- the nodes of all clusters reach each other on their InternalIP.
+
+The Service CIDRs are not on that list. The lab keeps them apart as well, so a
+ClusterIP never names two things. That part is the lab's own choice. The two
+kind nodes are containers on one Docker network, which gives the node-to-node
+reachability.
+
+The commands below use `A` and `B` for the two kube contexts, `CA` and `CB`
+for the two cluster names and `NS` for the namespace. The script sets them, and
+you set them to follow along:
+
+```bash
+CA=p11-06-a CB=p11-06-b A=kind-$CA B=kind-$CB NS=p11-06-app
+```
+
+Cluster A's kind configuration follows. `<repo>` stands for your checkout of
+the guide. It is the Cilium cluster of
+[02.07](../02-networking/07-service-data-path.md) (no default CNI, no
+kube-proxy, the restricted Pod Security default, a throwaway etcd without
+fsync), with a cluster name and two address ranges of its own:
+
+```yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: p11-06-a
+networking:
+  kubeProxyMode: "none"
+  disableDefaultCNI: true
+  podSubnet: "10.10.0.0/16"
+  serviceSubnet: "10.11.0.0/16"
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: <repo>/full-guide/examples/security-lab/kind/pod-security-admission.yaml
+        containerPath: /etc/kubernetes/policies/pod-security-admission.yaml
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        apiVersion: kubeadm.k8s.io/v1beta4
+        kind: ClusterConfiguration
+        etcd:
+          local:
+            extraArgs:
+              - name: unsafe-no-fsync   # lab clusters are disposable
+                value: "true"
+        apiServer:
+          extraArgs:
+            - name: admission-control-config-file
+              value: /etc/kubernetes/policies/pod-security-admission.yaml
+          extraVolumes:
+            - name: pod-security-config
+              hostPath: /etc/kubernetes/policies
+              mountPath: /etc/kubernetes/policies
+              readOnly: true
+              pathType: DirectoryOrCreate
+```
+
+`unsafe-no-fsync` is safe only for a cluster you throw away, and these are
+deleted at the end of the section. Cluster B's file is the same with the name
+`p11-06-b`, `podSubnet: "10.20.0.0/16"` and `serviceSubnet: "10.21.0.0/16"`.
+Step 7c prints the four ranges:
+
+```bash
+grep -A6 '^networking' kind-$CA.yaml kind-$CB.yaml | grep -E 'Subnet'
+```
+
+<!-- gate: output -->
+```text
+kind-p11-06-a.yaml-  podSubnet: "10.10.0.0/16"
+kind-p11-06-a.yaml-  serviceSubnet: "10.11.0.0/16"
+kind-p11-06-b.yaml-  podSubnet: "10.20.0.0/16"
+kind-p11-06-b.yaml-  serviceSubnet: "10.21.0.0/16"
+```
+
+Create both clusters with `kind create cluster --config kind-$CA.yaml` and the
+same for `$CB`. Both nodes sit on the Docker network `kind`:
+
+```bash
+docker network inspect kind -f '{{range .Containers}}{{.Name}} {{end}}' | tr ' ' '\n' | grep '^p11-06-' | sort
+```
+
+<!-- gate: output -->
+```text
+p11-06-a-control-plane
+p11-06-b-control-plane
+```
+
+Cilium is installed from the chart as in 02.07: version 1.20.5, kube-proxy
+replacement on, Hubble off. The script downloads the chart as `cilium.tgz`
+and checks it against the digest in Cilium's repository index. The two new
+values are the cluster name and id, shown here for cluster A (step 7d). Cluster
+B takes `cluster.name=p11-06-b`, `cluster.id=2` and its own control-plane
+name:
+
+```bash
+helm --kube-context kind-p11-06-a install cilium cilium.tgz --namespace kube-system --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost=p11-06-a-control-plane --set k8sServicePort=6443 --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 --set cluster.name=p11-06-a --set cluster.id=1
+```
+
+Wait for the DaemonSet, the operator and CoreDNS to roll out in each cluster.
+Then read the name and id back from the `cilium-config` ConfigMap:
+
+```bash
+for c in $A $B; do echo "$c: $(kubectl --context $c -n kube-system get cm cilium-config -o jsonpath='cluster-name={.data.cluster-name} cluster-id={.data.cluster-id}')"; done
+```
+
+<!-- gate: output -->
+```text
+kind-p11-06-a: cluster-name=p11-06-a cluster-id=1
+kind-p11-06-b: cluster-name=p11-06-b cluster-id=2
+```
+
+Each node takes its Pod CIDR from its own cluster's range, so the two ranges
+do not overlap, and the API Service of each cluster sits in its own Service
+range:
+
+```bash
+for c in $A $B; do echo "$c: node podCIDR $(kubectl --context $c get nodes -o jsonpath='{.items[0].spec.podCIDR}'), API Service IP $(kubectl --context $c get svc kubernetes -o jsonpath='{.spec.clusterIP}')"; done
+```
+
+<!-- gate: output -->
+```text
+kind-p11-06-a: node podCIDR 10.10.0.0/24, API Service IP 10.11.0.1
+kind-p11-06-b: node podCIDR 10.20.0.0/24, API Service IP 10.21.0.1
+```
+
+Each cluster now runs a `clustermesh-apiserver`, and the other cluster has to
+reach it. In a cloud, a LoadBalancer Service gives it an address. kind has no
+load-balancer controller, so the lab uses a NodePort. The chart default is
+also NodePort, on port 32379. A NodePort ties the mesh to node addresses, and
+the CLI warns about it as it enables the mesh (step 7g):
+
+```bash
+cilium clustermesh enable --context $A --service-type NodePort 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+cilium clustermesh enable --context $B --service-type NodePort 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+```
+
+<!-- gate: output -->
+```text
+Using service type NodePort may fail when nodes are removed from the cluster!
+Using service type NodePort may fail when nodes are removed from the cluster!
+```
+
+The Service exposes 2379 on node port 32379, and its Pod holds three
+containers, `etcd`, `apiserver` and `kvstoremesh`:
+
+```bash
+kubectl --context $A -n kube-system get svc clustermesh-apiserver
+kubectl --context $A -n kube-system get pods -l k8s-app=clustermesh-apiserver -o jsonpath='{range .items[*].spec.containers[*]}{.name}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```text
+NAME                    TYPE       CLUSTER-IP      EXTERNAL-IP   PORT(S)          AGE
+clustermesh-apiserver   NodePort   10.11.214.144   <none>        2379:32379/TCP   40s
+etcd
+apiserver
+kvstoremesh
+```
+
+A production mesh gives this Service an internal load balancer instead of a
+node port. The lab does not test that. The clustermesh-apiserver holds the
+state of its cluster (Services, endpoints, identities) for the other cluster
+to read, so treat it as a network endpoint that needs a boundary of its own:
+reachable from the other cluster's nodes only, and over TLS with the
+certificates that the connect step exchanges.
+
+Connecting the clusters exchanges their CA certificates. Each cluster here
+has its own CA, so the first connect is refused (step 7h, a deliberate
+step):
+
+```bash
+cilium clustermesh connect --context $A --destination-context $B 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+```
+
+<!-- gate: output -->
+```text
+Extracting access information of cluster p11-06-a...
+Extracting secrets from cluster p11-06-a...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+# ...
+Extracting access information of cluster p11-06-b...
+Extracting secrets from cluster p11-06-b...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+# ...
+Error: Unable to connect cluster: Cilium CA certificates do not match between clusters p11-06-a and p11-06-b. Use --allow-mismatching-ca to allow this by adding remote CAs to the CA bundle
+```
+
+The refusal is the default, and `--allow-mismatching-ca` is the explicit
+choice to accept it. It adds each remote CA to the CA bundle of the other
+cluster (step 7i):
+
+```bash
+cilium clustermesh connect --context $A --destination-context $B --allow-mismatching-ca 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+```
+
+<!-- gate: output -->
+```text
+Extracting access information of cluster p11-06-a...
+Extracting secrets from cluster p11-06-a...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+# ...
+Extracting access information of cluster p11-06-b...
+Extracting secrets from cluster p11-06-b...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+# ...
+Cilium CA certificates do not match between clusters p11-06-a and p11-06-b. Remote cluster CA will be trusted in the CA bundle
+Configuring Cilium in cluster kind-p11-06-a to connect to cluster kind-p11-06-b
+# ...
+Configuring Cilium in cluster kind-p11-06-b to connect to cluster kind-p11-06-a
+# ...
+Connected cluster kind-p11-06-a <=> kind-p11-06-b!
+```
+
+Each cluster keeps its own CA and now also trusts the other one's. The two
+CAs stay different, which is a smaller change than copying one CA into both
+clusters. It is still a decision to trust, and the mesh is one trust domain
+afterwards: section 8 shows what that means for policy. Ask for the status:
+
+```bash
+cilium clustermesh status --context $A --wait 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+```
+
+<!-- gate: output -->
+```text
+All 1 nodes are connected to all clusters [min:1 / avg:1.0 / max:1]
+All 1 KVStoreMesh replicas are connected to all clusters [min:1 / avg:1.0 / max:1]
+# ...
+Cluster Connections:
+p11-06-b: 1/1 configured, 1/1 connected - KVStoreMesh: 1/1 configured, 1/1 connected
+```
+
+The footprint was measured in the same run (step 7p). The two node containers
+used 1.059 GiB and 1.096 GiB, and the host's memory pressure stayed at zero
+(`some avg10=0.00`). The limit column is the runner's memory, not what the lab
+needs:
+
+```bash
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
+```
+
+<!-- gate: output -->
+```text
+NAME                     MEM USAGE / LIMIT
+p11-06-b-control-plane   1.059GiB / 15.61GiB
+p11-06-a-control-plane   1.096GiB / 15.61GiB
+```
+
+The lab needs about 3 to 4 GiB on a laptop. That figure is an estimate, not a
+measurement: it adds the two node containers, the Docker daemon and the page
+cache. Nobody has run the lab on a laptop, so run it alone, with nothing
+else large open.
+
+### 7. A global Service, affinity and a measured failover
+
+The workloads follow the baseline of [01.01](../01-core-workloads/01-pods.md):
+a namespace at `restricted`, an agnhost 2.56 image pinned by digest, a
+ServiceAccount for each workload with no token mounted, a non-root user, a
+read-only root filesystem, no capabilities, a memory limit and an `emptyDir`
+at `/tmp`. The script writes one file for each cluster. This is cluster A's:
+the namespace, the two ServiceAccounts, the Service `web`, the backend
+`web-a` and a `client` that the section uses to send requests. agnhost's
+`netexec` answers `/hostname` with the Pod name, and the client image has
+`curl`.
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-06-app
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: web, namespace: p11-06-app}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: client, namespace: p11-06-app}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: p11-06-app}
+spec:
+  selector: {app: web}
+  ports:
+    - {name: http, port: 80, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web-a, namespace: p11-06-app}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: web, name: web-a}
+  template:
+    metadata:
+      labels: {app: web, name: web-a}
+    spec:
+      serviceAccountName: web
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          # registry.k8s.io/e2e-test-images/agnhost:2.56
+          image: registry.k8s.io/e2e-test-images/agnhost@sha256:352a050380078cb2a1c246357a0dfa2fcf243ee416b92ff28b44a01d1b4b0294
+          args: ["netexec", "--http-port=8080", "--udp-port=8081"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: client, namespace: p11-06-app}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: client, name: client}
+  template:
+    metadata:
+      labels: {app: client, name: client}
+    spec:
+      serviceAccountName: client
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          # registry.k8s.io/e2e-test-images/agnhost:2.56
+          image: registry.k8s.io/e2e-test-images/agnhost@sha256:352a050380078cb2a1c246357a0dfa2fcf243ee416b92ff28b44a01d1b4b0294
+          args: ["pause"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+```
+
+Save it as `app-a.yaml`. Cluster B gets the same file with the backend named
+`web-b`. The labels `app: web` and `app: client` are what the Service and, in
+section 8, the policy select on. The namespace has no default-deny
+NetworkPolicy of its own, as [02.06](../02-networking/06-network-policies.md)
+adds to a real one: this lab needs only the one policy of section 8.
+
+```bash
+sed 's/web-a/web-b/g' app-a.yaml > app-b.yaml
+kubectl --context $A apply -f app-a.yaml
+kubectl --context $B apply -f app-b.yaml
+```
+
+<!-- gate: output -->
+```text
+namespace/p11-06-app created
+serviceaccount/web created
+serviceaccount/client created
+service/web created
+deployment.apps/web-a created
+deployment.apps/client created
+namespace/p11-06-app created
+serviceaccount/web created
+serviceaccount/client created
+service/web created
+deployment.apps/web-b created
+deployment.apps/client created
+```
+
+Wait for the rollouts in both clusters:
+
+```bash
+for c in $A $B; do kubectl --context $c -n $NS rollout status deployment --timeout=300s 2>&1 | tail -2; done
+```
+
+<!-- gate: output -->
+```text
+deployment "client" successfully rolled out
+deployment "web-a" successfully rolled out
+deployment "client" successfully rolled out
+deployment "web-b" successfully rolled out
+```
+
+The helper `hits` sends the given number of requests from the client Pod of a
+cluster and counts the backend names that answer, with the Pod's hash suffix
+removed (step 7e):
+
+```bash
+hits() { kubectl --context "$1" -n $NS exec deploy/client -- sh -c 'for i in $(seq 1 '"$2"'); do curl -s -m 2 http://web/hostname || echo fail; echo; done' | sed -E 's/-[a-z0-9]+-[a-z0-9]+$//' | grep . | sort | uniq -c; }
+echo "20 requests from the client in A:"; hits $A 20
+echo "20 requests from the client in B:"; hits $B 20
+```
+
+<!-- gate: output -->
+```text
+20 requests from the client in A:
+     20 web-a
+20 requests from the client in B:
+      9 fail
+     11 web-b
+```
+
+The Service is cluster-local. A reaches only `web-a` and B only `web-b`, and no
+request crossed over. The run does not explain the nine failures from B, and
+this chapter does not guess at a cause. They do not recur in later steps.
+Scaling A's backend to zero shows what a cluster-local Service does without
+a backend (step 7f, a deliberate step). The command also scales it back:
+
+```bash
+kubectl --context $A -n $NS scale deployment web-a --replicas=0 && kubectl --context $A -n $NS wait --for=delete pod -l name=web-a --timeout=60s
+hits $A 5
+kubectl --context $A -n $NS scale deployment web-a --replicas=1 && kubectl --context $A -n $NS rollout status deployment/web-a --timeout=120s
+```
+
+<!-- gate: output -->
+```text
+# ...
+      5 fail
+deployment.apps/web-a scaled
+Waiting for deployment "web-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web-a" successfully rolled out
+```
+
+All five requests failed, although B has a healthy backend. That is the gap a
+global Service closes. A global Service is the Service of the same name and
+namespace in each cluster, with the annotation `service.cilium.io/global` set
+to `"true"` on each copy. Cilium then load-balances across the backends of
+every cluster that carries it, and a global Service shares its own backends by
+default. Step 7j annotates both copies and asks again:
+
+```bash
+for c in $A $B; do kubectl --context $c -n $NS annotate service web service.cilium.io/global=true; done
+sleep 5
+echo "20 requests from the client in A:"; hits $A 20
+echo "20 requests from the client in B:"; hits $B 20
+```
+
+<!-- gate: output -->
+```text
+service/web annotated
+service/web annotated
+20 requests from the client in A:
+      7 web-a
+     13 web-b
+20 requests from the client in B:
+      9 web-a
+     11 web-b
+```
+
+Both clients now get answers from both clusters. The split is not fixed: the
+run gave A seven answers from `web-a` and thirteen from `web-b`, and a second
+run would give other numbers. Cilium's service list shows one backend from
+each cluster's Pod CIDR under the same ClusterIP, which is the point of a
+global Service (same step):
+
+```bash
+CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
+kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
+```
+
+<!-- gate: output -->
+```text
+5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active)
+                                             2 => 10.20.0.50:8080/TCP (active)
+```
+
+Often you want the local backends first and the remote ones only as a spare.
+That is what `service.cilium.io/affinity: local` says. By the affinity page,
+remote endpoints are used if and only if all of the local backends are not
+available or unhealthy (step 7k):
+
+```bash
+for c in $A $B; do kubectl --context $c -n $NS annotate service web service.cilium.io/affinity=local; done
+sleep 5
+echo "20 requests from the client in A:"; hits $A 20
+echo "20 requests from the client in B:"; hits $B 20
+CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
+kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list --clustermesh-affinity | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
+```
+
+<!-- gate: output -->
+```text
+service/web annotated
+service/web annotated
+20 requests from the client in A:
+     20 web-a
+20 requests from the client in B:
+     20 web-b
+# ...
+5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active) (preferred)
+```
+
+Each client stays in its own cluster. The `(preferred)` marker of
+`--clustermesh-affinity` shows which backend the cluster uses first: here, the
+backend in A.
+
+Now the failover (step 7l). The client in A makes 80 requests, 0.25 seconds
+apart. Six seconds in, the backends in A are scaled to zero. The run-length
+counts of the answers are the result:
+
+```bash
+kubectl --context $A -n $NS exec deploy/client -- sh -c 'for i in $(seq 1 80); do echo "$(curl -s -m 1 http://web/hostname || echo fail)"; sleep 0.25; done' > loop.txt &
+sleep 6
+kubectl --context $A -n $NS scale deployment web-a --replicas=0
+wait
+sed -E 's/-[a-z0-9]+-[a-z0-9]+$//' loop.txt | grep . | uniq -c
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web-a scaled
+     24 web-a
+      1 fail
+     55 web-b
+```
+
+Afterwards the service list shows only the backend in B, marked preferred,
+and the client in A reaches `web-b` every time (same step):
+
+```bash
+CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
+kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list --clustermesh-affinity | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
+echo "20 requests from the client in A:"; hits $A 20
+```
+
+<!-- gate: output -->
+```text
+5    10.11.171.43:80/TCP      ClusterIP      1 => 10.20.0.50:8080/TCP (active) (preferred)
+20 requests from the client in A:
+     20 web-b
+```
+
+Read the result for what it is. In 80 requests, 24 were answered by `web-a`,
+one failed and 55 were answered by `web-b`. It is one run, and the failed
+request is what this run saw, not a rate. The run did not time the switch:
+the recovery is read from the counts, not from a clock. Scaling to zero also
+removes the endpoints in an orderly way. A cluster that disappears is a
+different failure, and the lab did not test one (see
+[Cited, not run](#cited-not-run)). Leave `web-a` at zero: section 8 needs a
+client whose only backend is in B, and it scales `web-a` back at the end.
+
+The annotation used throughout is `service.cilium.io/global`, the name in the
+1.20 docs. The older name `io.cilium/global-service` is still defined as an
+alias in the 1.20.5 source, and this chapter uses the documented name. A
+second annotation,
+`service.cilium.io/global-sync-endpoint-slices`, also synchronises the
+remote endpoints as EndpointSlices. The 1.20 docs mark it Beta, and the lab
+did not run it.
+
+### 8. Policy across the mesh
+
+A mesh is one trust domain. Once two clusters are connected, a client in one
+can reach a backend in the other, and the only thing that says whether it may
+is policy. Three rules from the Cilium 1.20 docs and chart shape that
+decision:
+
+- A policy selects the endpoints of its own cluster only, unless it names a
+  cluster. In Cilium 1.18 and lower a policy selected the endpoints of all
+  clusters. The chart value is `clustermesh.policyDefaultLocalCluster`, and it
+  defaults to true.
+- Policies are not distributed. A policy in B does nothing for A, so apply
+  the policy in every cluster that needs it.
+- Cross-cluster traffic needs both namespaces to be global, and a global
+  Service has to live in a global namespace. The chart value is
+  `clustermesh.defaultGlobalNamespace`, and it defaults to true.
+
+Step 7m applies a policy in B that admits only clients labelled `app: client`,
+on port 8080. A policy that selects `web` admits only what its rules list, so
+the Pods of `web` in B now refuse everything else. The client in A is a
+client in another cluster, and with the default above the policy does not see
+it as one of its own. A has no backend at this point (section 7 left `web-a` at
+zero), so its requests go to B. This is a deliberate step: A is refused and
+B's own client is allowed.
+
+```bash
+kubectl --context $B apply -f - <<'YAML'
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-from-local-clients, namespace: p11-06-app}
+spec:
+  endpointSelector:
+    matchLabels: {app: web}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: client}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+YAML
+sleep 5
+echo "10 requests from the client in A, whose only backend is now in B:"; hits $A 10
+echo "10 requests from the client in B:"; hits $B 10
+```
+
+<!-- gate: output -->
+```text
+ciliumnetworkpolicy.cilium.io/web-from-local-clients created
+10 requests from the client in A, whose only backend is now in B:
+     10 fail
+10 requests from the client in B:
+     10 web-b
+```
+
+Step 7n names the cluster of the client that should be allowed. The label is
+`io.cilium.k8s.policy.cluster`, and its value is the cluster name of the
+client:
+
+```bash
+kubectl --context $B apply -f - <<'YAML'
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-from-cluster-a, namespace: p11-06-app}
+spec:
+  endpointSelector:
+    matchLabels: {app: web}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: client
+            io.cilium.k8s.policy.cluster: p11-06-a
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+YAML
+sleep 5
+echo "10 requests from the client in A:"; hits $A 10
+```
+
+<!-- gate: output -->
+```text
+ciliumnetworkpolicy.cilium.io/web-from-cluster-a created
+10 requests from the client in A:
+     10 web-b
+```
+
+Both policies stay in B, and their allow rules add up: the first still admits
+the local client, and the second admits the client from A. The policy is the
+trust boundary of the mesh now, so write it in every cluster that holds
+something worth protecting.
+
+Namespaces are the other limit. A namespace annotated
+`clustermesh.cilium.io/global=false` stays out of the mesh, and the chart's
+comments say that cross-cluster policy does not work for the Pods of such a
+namespace. The lab left both settings at their defaults, so it did not test
+that case (see [Cited, not run](#cited-not-run)).
+
+For the policy rules themselves, read
+[02.06](../02-networking/06-network-policies.md). For the identity that a
+service mesh adds on top, read [11.04](04-service-mesh.md); this section adds
+no second explanation of either.
+
+Scale `web-a` back and the traffic returns to A, because the affinity is
+still `local` (step 7o):
+
+```bash
+kubectl --context $A -n $NS scale deployment web-a --replicas=1 && kubectl --context $A -n $NS rollout status deployment/web-a --timeout=120s
+sleep 5
+echo "20 requests from the client in A:"; hits $A 20
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/web-a scaled
+Waiting for deployment "web-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web-a" successfully rolled out
+20 requests from the client in A:
+     20 web-a
+```
+
+Now delete the two clusters and check the host. The check is the one from
+[02.07](../02-networking/07-service-data-path.md): Cilium attaches socket
+programs to the node's cgroup, and a `kind delete` should leave none behind.
+With both clusters up, step 7p counted 22 Cilium socket programs on the host.
+Step 7q deletes the clusters and counts again. `HAVE_BPF` is 1 when `sudo` and
+`bpftool` work on the host, and `CIDA` and `CIDB` are the container ids of the
+two nodes, taken before the delete:
+
+```bash
+kind delete cluster --name $CA 2>&1 | grep -E 'Deleted|Deleting'
+kind delete cluster --name $CB 2>&1 | grep -E 'Deleted|Deleting'
+echo "programs under the old nodes' cgroups:                $(if [ "$HAVE_BPF" = 1 ]; then sudo -n bpftool cgroup tree 2>/dev/null | grep -cE "docker-($CIDA|$CIDB)"; else echo 'not checked, no bpftool'; fi)"
+echo "Cilium socket programs attached on the host:          $(if [ "$HAVE_BPF" = 1 ]; then sudo -n bpftool cgroup tree 2>/dev/null | grep -c 'cil_'; else echo 'not checked, no bpftool'; fi)"
+echo "Cilium network devices on the host:                   $(ip -br link | grep -cE 'cilium|lxc')"
+echo "node containers left:                                 $(docker ps -a --format '{{.Names}}' | grep -c '^p11-06-')"
+echo "clusters of this lab left:                            $(kind get clusters 2>/dev/null | grep -c '^p11-06-')"
+```
+
+<!-- gate: output -->
+```text
+Deleting cluster "p11-06-a" ...
+Deleted nodes: ["p11-06-a-control-plane"]
+Deleting cluster "p11-06-b" ...
+Deleted nodes: ["p11-06-b-control-plane"]
+# ...
+programs under the old nodes' cgroups:                0
+Cilium socket programs attached on the host:          0
+Cilium network devices on the host:                   0
+node containers left:                                 0
+clusters of this lab left:                            0
+```
+
+All five lines read zero. Without `bpftool` the first two checks print "not
+checked, no bpftool", and the other three still run.
+
+### 9. The Multi-Cluster Services API, as concepts
+
+Nothing in this section was run. It says what the sources say, so that you can
+read it against section 7.
+
+The Multi-Cluster Services API (MCS API, KEP-1645) lets a Service in one
+cluster be used by the others. It has two objects:
+
+- `ServiceExport` marks a Service in its own cluster for export.
+- `ServiceImport` appears in every cluster of the ClusterSet that has the
+  same namespace. This rests on namespace sameness: the namespace has the same
+  name everywhere.
+
+A consumer reaches an imported Service at `<svc>.<ns>.svc.clusterset.local`.
+
+The two sources do not agree on the API group and version. The KEP's README on
+its main branch describes `multicluster.k8s.io/v1alpha1`. Cilium's 1.20 page
+uses `multicluster.x-k8s.io/v1beta1`. This chapter does not decide which is
+current and claims nothing about the API's maturity. Read the CRDs that your
+implementation installs, and check them against the version you run.
+
+Cilium implements the API on top of its global-service machinery. It is
+switched on with `clustermesh.mcsapi.enabled`, and the chart installs its CRDs
+by default (`installCRDs`). The optional `corednsAutoConfigure.enabled` needs
+CoreDNS 1.12.2 or later, and the docs say CoreDNS at that version is installed
+by default from Kubernetes 1.35. Cilium's name has no per-cluster part: there
+is no `<cluster>.<svc>.<ns>.svc.clusterset.local`.
+
+| Option | How a Service is named across clusters | What decides trust and policy | In this chapter |
+|--------|----------------------------------------|-------------------------------|-----------------|
+| Global Service annotation | Same name and namespace in each cluster | The Cilium mesh and CiliumNetworkPolicy | Run, sections 6 to 8 |
+| MCS API | `<svc>.<ns>.svc.clusterset.local` | The implementation that is installed | Concepts, this section |
+| Mesh multi-cluster | The mesh's own identities and routing | The mesh's trust domain, with L7 as well | Named in section 5, not run; see [11.04](04-service-mesh.md) |
+
+Submariner is the other option that section 5 names: an L3 tunnel with its
+own DNS across clusters ([submariner.io](https://submariner.io/)). It is not
+run here.
 
 ## How it works under the hood
 
@@ -869,10 +1678,13 @@ kind delete cluster --name bookstore-east
   **Submariner** (an L3 tunnel + Lighthouse DNS across clusters), or the
   **Multi-Cluster Services (MCS) API** (`ServiceExport`/`ServiceImport`,
   `clusterset.local`). All require **non-overlapping pod/Service CIDRs** and a
-  network path between clusters, which is exactly why it is *not* a kind
-  one-liner and is called out, not faked, here. The mesh's mTLS identity from
-  [ch.04](04-service-mesh.md) is what makes cross-cluster calls *trustable*,
-  not just *reachable*. Plan the CIDRs before the second cluster, since
+  network path between clusters, which is why the Cilium path needs the
+  two-cluster setup of
+  [section 6](#6-two-clusters-one-mesh-cilium-clustermesh-on-kind) and why the
+  MCS API is covered as concepts in
+  [section 9](#9-the-multi-cluster-services-api-as-concepts). The mesh's mTLS
+  identity from [ch.04](04-service-mesh.md) is what makes cross-cluster calls
+  *trustable*, not just *reachable*. Plan the CIDRs before the second cluster, since
   retrofitting them is painful. Treat the link between clusters as a security
   boundary: encrypt it and police it with policy
   ([Part 02 ch.06](../02-networking/06-network-policies.md)).
@@ -972,6 +1784,53 @@ constantly. Four rules keep one leak from becoming a fleet-wide compromise.
 > Bookstore's overlays are portable across providers. The provisioning, the
 > membership and the managed data tier are provider-specific.
 
+> **In production: a mesh joins trust domains, so design it before you connect
+> it.** Every cluster in a ClusterMesh needs a unique name and a numeric id
+> (1 to 255 by default), Pod CIDRs that do not overlap, and the same datapath
+> mode, and the Cilium versions may differ by at most one minor release. The
+> limit of 255 connected clusters can be raised to 511 with
+> `clustermesh.maxConnectedClusters`, which lowers the cluster-local identities
+> from 65535 to 32767; it must match across the mesh and is set at install
+> time. Give the `clustermesh-apiserver` an internal load balancer, not a node
+> port, and apply the policy that names the cluster in every cluster
+> ([section 8](#8-policy-across-the-mesh)). These limits are from Cilium's
+> setup page, and the lab ran none of them.
+
+## Cited, not run
+
+The labs did not run the following. Each item names what is missing and where
+the evidence is.
+
+- **The Multi-Cluster Services API.** `ServiceExport`, `ServiceImport` and the
+  `clusterset.local` name are concepts only, from the
+  [Cilium MCS-API page][cilium-mcs] and [KEP-1645][kep-1645]. The two sources
+  disagree on the API group and version (`multicluster.k8s.io` `v1alpha1` in
+  the KEP README, `multicluster.x-k8s.io` `v1beta1` on Cilium's page), so
+  section 9 states both and claims no maturity.
+- **Submariner.** It is named as an alternative and not run
+  ([submariner.io](https://submariner.io/)).
+- **The loss of a whole cluster.** Section 7 scales a Deployment to zero, which
+  removes the endpoints in an orderly way. A step that stopped B's
+  `clustermesh-apiserver` to show that A keeps its cached remote endpoints was
+  tried in a second run and dropped: Cilium's status still reported 1/1
+  connected ten seconds after the stop, so it proved nothing. The documented
+  behaviour is `clustermesh.cacheTTL`. At the default `0s` the cache of an
+  unreachable cluster is never revoked, and above 0 it is revoked once the
+  cluster stays unreachable past the TTL ([global services page][cilium-gs]).
+  Neither case was timed.
+- **EndpointSlice synchronisation and a namespace opt-out.** The annotation
+  `service.cilium.io/global-sync-endpoint-slices` is Beta in the 1.20 docs
+  ([global services page][cilium-gs]). The annotation
+  `clustermesh.cilium.io/global=false` on a namespace, and the chart value
+  `clustermesh.defaultGlobalNamespace`, are described in the chart values of
+  cilium-1.20.5. The lab ran neither.
+- **A laptop run.** The ClusterMesh recording is from a GitHub-hosted runner
+  (4 vCPU, about 16 GiB). The 3 to 4 GiB figure for a laptop is an estimate.
+
+[cilium-mcs]: https://docs.cilium.io/en/v1.20/network/clustermesh/mcsapi/
+[kep-1645]: https://github.com/kubernetes/enhancements/blob/master/keps/sig-multicluster/1645-multi-cluster-services-api/README.md
+[cilium-gs]: https://docs.cilium.io/en/v1.20/network/clustermesh/global-services/
+
 ## Quick Reference
 
 ```sh
@@ -1000,6 +1859,23 @@ kubectl apply -n argocd -f examples/bookstore/multicluster/10-applicationset-clu
 kubectl get applicationset,applications -n argocd
 ```
 
+```sh
+# ClusterMesh on two kind clusters (sections 6 to 8)
+# kind: one pair of ranges per cluster, and a name and id for Cilium
+#   kind-p11-06-a: podSubnet 10.10.0.0/16, serviceSubnet 10.11.0.0/16
+#   kind-p11-06-b: podSubnet 10.20.0.0/16, serviceSubnet 10.21.0.0/16
+#   helm install cilium ... --set cluster.name=p11-06-a --set cluster.id=1
+cilium clustermesh enable --context $A --service-type NodePort
+# --allow-mismatching-ca trusts the other cluster's CA: use it on purpose
+cilium clustermesh connect --context $A --destination-context $B --allow-mismatching-ca
+cilium clustermesh status --context $A --wait
+# a global Service: annotate the Service of that name in each cluster
+kubectl --context $A -n $NS annotate service web service.cilium.io/global=true
+kubectl --context $A -n $NS annotate service web service.cilium.io/affinity=local
+# policy in every cluster, naming the cluster of the allowed client
+#   matchLabels: {app: client, io.cilium.k8s.policy.cluster: p11-06-a}
+```
+
 Checklist:
 
 - [ ] Multi-cluster adopted for a **forcing function** (blast radius / region
@@ -1023,7 +1899,12 @@ Checklist:
 - [ ] **Pull** where members can reconcile themselves; the hub holds no member
       credential it does not need
 - [ ] Cross-cluster traffic = **mesh (shared trust domain) / MCS / Submariner**
-      with non-overlapping CIDRs ([ch.04](04-service-mesh.md), [Part 02 ch.06](../02-networking/06-network-policies.md))
+      with non-overlapping CIDRs ([ch.04](04-service-mesh.md), [Part 02 ch.06](../02-networking/06-network-policies.md)).
+      Sections 6 to 9 run the Cilium path on two kind clusters and cover the
+      MCS API as concepts
+- [ ] A mesh has **a policy in every cluster that names the client's
+      cluster**, and a connect step that accepted another cluster's CA on
+      purpose ([section 8](#8-policy-across-the-mesh))
 - [ ] Fleet **observability + policy** aggregated/uniform across members;
       every CRD manifest carries the **CRD-intrinsic** dry-run note
 
@@ -1048,7 +1929,7 @@ Checklist:
 3. **You have two clusters that both run a `catalog` Service in namespace `bookstore`. How do you make `storefront` in cluster A call `catalog` in cluster B?**
    <details><summary>Show answer</summary>
 
-   Three layers: (a) **Reachability**: non-overlapping Pod/Service CIDRs and a cross-cluster L3 path (Submariner with IPsec/VXLAN, cloud-native VPC peering, or a mesh gateway). (b) **Identity**: the two clusters need a shared trust domain so mTLS works; either both mesh into the same Istio multi-cluster mesh (primary-remote or multi-primary), or you stitch via external CA. (c) **Discovery**: the Kubernetes MCS API gives you `ServiceImport`/`ServiceExport`, or the mesh provides remote-Service auto-discovery. Pick a stack: simple is "Istio multi-primary with shared root CA": Service `catalog.bookstore.svc.cluster.local` resolves transparently across clusters.
+   Three layers: (a) **Reachability**: non-overlapping Pod/Service CIDRs and a cross-cluster L3 path (Submariner with IPsec/VXLAN, cloud-native VPC peering, or a mesh gateway). (b) **Identity**: the two clusters need a shared trust domain so mTLS works; either both mesh into the same Istio multi-cluster mesh (primary-remote or multi-primary), or you stitch via external CA. (c) **Discovery**: the Kubernetes MCS API gives you `ServiceImport`/`ServiceExport`, or the mesh provides remote-Service auto-discovery. Pick a stack: simple is "Istio multi-primary with shared root CA": Service `catalog.bookstore.svc.cluster.local` resolves transparently across clusters. Sections 6 to 8 of this chapter run the Cilium path on two kind clusters, and section 9 covers the MCS API as concepts.
 
    </details>
 
@@ -1070,6 +1951,20 @@ Checklist:
    <details><summary>Show answer</summary>
 
    (1) Inside `bookstore` on that member only: create, change and delete the objects the Role lists, and read every Secret in that namespace. It cannot read other namespaces (the lab's `kube-system` read was refused), list Namespaces, or create PriorityClasses, which are cluster-scoped. (2) It works until its expiry, 24 hours here, because the duration was set explicitly. (3) Containment: delete the `fleet-argocd` ServiceAccount. A TokenRequest token is bound to it, so the token stops working. Deleting only the RoleBinding `fleet-deployer` is not enough, because the token can create RoleBindings and Secrets. After you delete the ServiceAccount, list the RoleBindings and Secrets in `bookstore`, remove any the fleet did not create, and rebuild the identity before you mint a new token. The Secrets the namespace holds are the real exposure, which is why the credentials that matter stay out of Git.
+
+   </details>
+
+7. **Security: in a ClusterMesh, a client in cluster A is refused by B's policy while B's own client is allowed. Name the default that caused it, the label that fixes it, and what a mesh does to the trust boundary.**
+   <details><summary>Show answer</summary>
+
+   The default is `clustermesh.policyDefaultLocalCluster`, true in the chart: in 1.20 a policy selects the endpoints of its own cluster only, unless it names a cluster (in 1.18 and lower it selected all clusters). The label is `io.cilium.k8s.policy.cluster`, set to the cluster name of the client (`p11-06-a` in step 7n). Step 7m refused the client in A and admitted B's own, and step 7n admitted the client from A. A mesh makes the connected clusters one trust domain, so a Pod in one cluster is a Pod on the network of the other, and policy is the boundary. Policies are not distributed, so each cluster needs its own copy.
+
+   </details>
+
+8. **Hands-on: with `service.cilium.io/affinity: local` on a global Service, scale the local backend to zero while a client keeps sending requests, and read the counts. What should you see, and what does the result not tell you?**
+   <details><summary>What you should see</summary>
+
+   The requests move to the backend in the other cluster, with at most a few failed requests while the local endpoint leaves the table. The recorded run (step 7l) had 24 answers from `web-a`, one failure and 55 from `web-b` in 80 requests. The counts give no switch time, one run gives no failure rate, and scaling to zero is an orderly removal, not a lost cluster. Do not take a timing, a rate or a guarantee from it.
 
    </details>
 
@@ -1096,3 +1991,13 @@ Checklist:
   <https://cluster-api.sigs.k8s.io/>, and the Multi-Cluster Services API
   <https://multicluster.sigs.k8s.io/concepts/multicluster-services-api/> (with
   Submariner <https://submariner.io/>).
+- Cilium ClusterMesh, v1.20 pages: [setup][cilium-setup],
+  [global services][cilium-gs], [affinity][cilium-aff],
+  [policy][cilium-pol] and [MCS API][cilium-mcs]; the
+  [cilium-cli v0.20.3 release][cilium-cli]; and
+  [KEP-1645, Multi-Cluster Services API][kep-1645].
+
+[cilium-setup]: https://docs.cilium.io/en/v1.20/network/clustermesh/setup/index.html
+[cilium-aff]: https://docs.cilium.io/en/v1.20/network/clustermesh/affinity/
+[cilium-pol]: https://docs.cilium.io/en/v1.20/network/clustermesh/policy/
+[cilium-cli]: https://github.com/cilium/cilium-cli/releases/tag/v0.20.3
