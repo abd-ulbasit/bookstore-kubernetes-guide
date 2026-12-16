@@ -104,13 +104,14 @@ four lanes:
 
 - **Address.** A Service of type `LoadBalancer` needs an IP from a pool you
   configure, and a way to announce that IP on the network so that traffic
-  reaches a node. The lab uses MetalLB in layer 2 mode for this, and in BGP mode in Part 4.
+  reaches a node. The lab uses MetalLB in layer 2 mode for this, and in BGP
+  mode in Part 4.
 - **Storage.** Volume data replicated across nodes, through a CSI driver you
   install and operate. The chapter cites Longhorn and Rook for this lane and
   does not run either.
-- **Node OS.** The image every node boots, how it is patched, and how one node
-  is replaced at a time without losing etcd quorum. The lab runs Talos Linux
-  in Docker for this lane.
+- **Node OS.** The image every node boots, how it is patched, and how one
+  node is replaced at a time without losing etcd quorum. The lab runs Talos
+  Linux in Docker for this lane.
 - **Cluster lifecycle.** Creating the cluster, upgrading it, and keeping a
   stable endpoint for the API server. The control-plane endpoint belongs to
   this lane even though it is a separate job from the other four.
@@ -1843,10 +1844,10 @@ The router is not a Pod. It is an FRR container on the kind network, with
 BGP switched on and nothing else. The image is FRR 10.7.1, pinned by digest
 (`sha256:e995beaa50fdc9edb35eadcfefa29b7f062cc06f2b812613789b68fa541554d2`).
 The run command adds two capabilities beyond Docker's defaults. `NET_ADMIN`
-lets FRR's zebra install routes in the container's network namespace. `SYS_ADMIN` is,
-in the script's words, kept by zebra's own privilege setup. The `--sysctl`
-sets layer 4 hashing in the container's network namespace, so that
-connections differ by port.
+lets FRR's zebra install routes in the container's network namespace.
+`SYS_ADMIN` is, in the script's words, kept by zebra's own privilege setup.
+The `--sysctl` sets layer 4 hashing in the container's network namespace, so
+that connections differ by port.
 
 ```bash
 docker run -d --name "$FRR" --network kind --cap-add NET_ADMIN --cap-add SYS_ADMIN \
@@ -2490,11 +2491,11 @@ baseline: a `RuntimeDefault` seccomp profile, no privilege escalation, a
 read-only root file system, `ALL` dropped before those two are added, and
 requests and limits.
 
-The `hostAliases` entry maps the name `kubernetes` to `127.0.0.1` inside
-the Pod. It is copied from what the image's generator prints, and the
-kube-vip static Pod page carries the same entry in its examples. Neither
-says what it is for, and the lab never ran without it, so this chapter does not say whether it
-is needed; leave it as generated.
+The `hostAliases` entry maps the name `kubernetes` to `127.0.0.1` inside the
+Pod. It is copied from what the image's generator prints, and the kube-vip
+static Pod page carries the same entry in its examples. Neither says what it
+is for, and the lab never ran without it, so this chapter does not say whether
+it is needed; leave it as generated.
 
 This order is not the order for a new cluster. The lab started kube-vip
 on a cluster that was already up, so `admin.conf` worked. On a fresh
@@ -3245,17 +3246,17 @@ components and will run the control plane yourself, as
 [19.01](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
 through
 [19.07](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md)
-describe. Pick k3s for the single binary and the packaged add-ons. The lab shows no large saving: its one k3s server, with Traefik and metrics-server,
-used about 0.90 GiB, a little less than the 0.99 GiB of the kind control
-plane and worker together. Pick RKE2 when the CIS profile and the
-restricted default are the starting point. Pick k0s when you want one
-binary with nothing on the host but the kernel. Pick Talos when you want no
-shell on the node at all.
+describe. Pick k3s for the single binary and the packaged add-ons. The lab
+shows no large saving: its one k3s server, with Traefik and metrics-server,
+used about 0.90 GiB, close to the 0.99 GiB of the kind control plane and
+worker together. Pick RKE2 when the CIS profile and the restricted default are
+the starting point. Pick k0s when you want one binary with nothing on the host
+but the kernel. Pick Talos when you want no shell on the node at all.
 
-The k3s upgrade was not run. The lab built one k3d server and did not install the
-system-upgrade-controller, so the upgrade path in
-the table is cited from the [k3s upgrade page][k3s-upgrades]. The RKE2 and
-k0s upgrade paths are cited the same way, from their pages above.
+The k3s upgrade was not run. The lab built one k3d server and did not install
+the system-upgrade-controller, so the upgrade path in the table is cited from
+the [k3s upgrade page][k3s-upgrades]. The RKE2 and k0s upgrade paths are cited
+the same way, from their pages above.
 
 KubeEdge and OpenYurt are cited, not run. KubeEdge is a CNCF graduated
 project with a cloud part and an edge part. Edge nodes keep running when the
@@ -3975,8 +3976,8 @@ and which become yours on a rack?**
 <details><summary>Show answer</summary>
 
 The five jobs are an address for a `LoadBalancer` Service, replicated block
-storage, the node image and its patching, cluster and node creation and replacement, and a
-stable control-plane endpoint. The matrix in
+storage, the node image and its patching, cluster and node creation and
+replacement, and a stable control-plane endpoint. The matrix in
 [10.01](01-managed-kubernetes-model.md) puts the control plane and etcd with
 the provider on EKS, GKE or AKS, and node pools and their upgrades with you.
 In Diagram B of this chapter the provider owns the load balancer address, the
@@ -3999,9 +4000,9 @@ hops for `10.200.0.0`, one per node (step 27h). The Local policy announces
 only from the node that runs a Pod of the Service, so `10.200.0.1` has one
 next hop, the worker.
 
-When the worker stops, the route through the worker goes, 31 seconds
-after the stop command in the recording (step 27l). The first address is left with one route, through the control
-plane node, and the second address has none.
+When the worker stops, the route through the worker goes, 31 seconds after the
+stop command in the recording (step 27l). The first address is left with one
+route, through the control plane node, and the second address has none.
 
 ```bash
 docker exec "$FRR" vtysh -c 'show ip route bgp'
