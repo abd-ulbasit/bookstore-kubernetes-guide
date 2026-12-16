@@ -160,8 +160,8 @@ sends TERM, then SIGKILL when the grace period ends, and the default
 The table is not a threat model for an LLM service. Prompt injection, model
 extraction and the content of answers belong to other chapters. Two lab
 choices also have a gap that is stated, not hidden: the adapter list has no
-signer, and the gateway namespaces have no NetworkPolicy (the reason is in
-Part B).
+signer, and the gateway namespaces have no NetworkPolicy (Part B says which
+traffic paths the lab left without allow rules).
 
 ## Diagrams
 
@@ -221,6 +221,12 @@ and a memory limit.
   seventh and last run of the lab, and every output below comes from it. The
   transcript header names the lab host's commit, `d49093f6`, which a later
   rebase rewrote. The script file is byte for byte the same.
+  The header also says "No cluster was created for this run". That line is
+  the harness's own cluster setting for the run, and it is not about the
+  script: the script makes both kind clusters itself, as the next item says.
+- **Tools.** kind, kubectl, Helm, Docker with a local engine, curl, jq, tar,
+  openssl and xxd. The script refuses to start if Docker is remote or if curl,
+  jq, tar, openssl or xxd is missing.
 - **Two clusters, one after the other.** Cluster A, `p12-18-release`, has one
   node and carries Part A. Cluster B, `p12-18-meter`, has one node and carries
   Part B. The script deletes A before it creates B, so the two never run at the
@@ -650,17 +656,26 @@ At this point all traffic goes to v1. The weight of v2 is 0.
 
 Argo Rollouts, with its Gateway API traffic-router plugin, is one way to run a
 canary on Gateway API. [07.05][d705] covers how Rollouts and AnalysisTemplates
-work. This lab does not use them, for a reason that comes from the plugin's
-source.
+work. This lab does not use them. Nothing was installed and nothing was tried:
+the reason below comes from reading the sources, not from a run.
 
-The plugin finds the HTTPRoute backendRefs whose names match the Rollout's
-stable and canary Services, and it writes their weights. Its quick start uses
-backendRefs of kind Service. In this lab each backendRef is an InferencePool,
-which is not a Service. Argo Rollouts also retargets a Service selector with a
-`pod-template-hash` label, and an InferencePool has a selector of its own that
-has no such label. As far as the plugin's source shows, it does not fit a
-split between two InferencePools. The lab did not try a later plugin release,
-and this text does not say that one cannot work.
+The plugin is not the obstacle. At v0.18.0 its weight-setting function finds
+the HTTPRoute rules that hold both the canary and the stable backendRef, then
+matches each backendRef by its name with a `switch` on `Name`, and never
+looks at the kind ([`httproute.go`][rollouts-plugin-src], lines 36 to 48). A
+backendRef of kind InferencePool that has the same name as the Rollout's
+Service would get a weight written to it.
+
+The obstacle is how Rollouts itself works. A Rollout manages one pod
+template. To move traffic it points the stable Service and the canary
+Service at different ReplicaSets of that Rollout, by changing the
+`rollouts-pod-template-hash` label in each Service's selector
+([`rollout/service.go`][rollouts-svc] at Argo Rollouts v1.11.0). In this lab
+v1 and v2 are two separate Deployments with two InferencePools, and each pool
+has a fixed selector of its own. A pool's selector cannot follow a hash that
+Rollouts moves between ReplicaSets, so the Rollouts model and the two-pool
+model do not line up. The lab did not try a later release of either project,
+and this text does not say that a workaround cannot exist.
 
 Istio 1.32.1 does accept several weighted InferencePool backendRefs in one
 rule. Its route code says that a rule "may weight traffic across several pools,
@@ -854,9 +869,17 @@ httproute.gateway.networking.k8s.io/inference patched
 ```
 
 The 300 requests at 10 percent gave the gate 29 samples on v2. That is above
-the 15 the gate needs. The p95 of 2425 ms is about five times the 500 ms
-limit. There were no 5xx responses, so the failure is latency alone. A check
-on error rate alone would have promoted this version.
+the 15 the gate needs. The p95 of 2425 ms is over the 500 ms limit. There
+were no 5xx responses, so the failure is latency alone. A check on error rate
+alone would have promoted this version.
+
+Read the 2425 ms as a sign, not as a measurement. The slowest whole request in
+the same run took 1.60 s, and a first token cannot arrive later than the
+whole answer, so the true p95 cannot be above about 1.6 s. The 2425 ms comes
+from interpolating inside the 1 to 2.5 s bucket, which is 1.5 s wide (see
+"How p95 comes from buckets" under the hood). The real p95 is near v2's
+configured first token of 1,500 ms, about three times the limit. The gate
+decision is the same either way.
 
 The gate failed, so the release rolled back. The `release` function stops at
 the first failing gate, so the 50 percent step never ran. Check the weights
@@ -1353,7 +1376,8 @@ deliberate: the adapter is not on model-v2-64d6cbb668-zss7t, so a request that r
 Error from server (NotFound): the server could not find the requested resource
 ```
 
-The API server returns NotFound for the model path on that replica. Routing
+The simulator answers 404 for a model it has not loaded, and the API server
+proxy relays that status as NotFound. Routing
 keeps adapter requests on the replica that holds the adapter, and a request
 that reaches the other one fails, so the adapter has to be loaded on every
 replica that may be picked.
@@ -1478,8 +1502,17 @@ then `[DONE]`. The default grace period in Kubernetes is 30 seconds
 ([Pod termination][r14]).
 The stream finished within the 20 seconds, so the default of 30 would cover a
 stream of this size. A longer answer needs a longer grace period, and the
-lab did not test one. The rule to take is that the grace period has to cover
-the longest generation you expect, plus any `preStop` wait.
+lab did not test one.
+
+The lab's own Deployments set `terminationGracePeriodSeconds: 10`, and the
+Quick Reference copies that value. `kubectl delete --grace-period=N` overrides
+the Pod's value for that one delete, which is how the 2 and 20 second runs
+were made. A rollout, a node drain or an ordinary `kubectl delete` uses the 10
+seconds in the spec. A 10 second grace period was not tested. This stream
+takes about 9 seconds (450 tokens at 20 ms each), so 10 seconds leaves little
+room, and a longer answer would be cut. Set the value in your own Deployment
+against your longest generation. The rule to take is that the grace period
+has to cover the longest generation you expect, plus any `preStop` wait.
 
 The simulator finishes in-flight streams on SIGTERM, which is why 20 seconds
 was enough. Real vLLM was not tested under SIGTERM, so do not assume its
@@ -1544,6 +1577,15 @@ channel, as [02.08][ref2] observed for v1.10.1), and the lab does not mix them
 with the v1.7.0 CRDs that Part A used. That is why Part B has its own
 cluster.
 
+You may ask why Part A uses Istio and Part B uses Envoy Gateway, when one
+gateway could serve both. Envoy AI Gateway v1.3.0 documents InferencePool as a
+backend, both through its own `AIGatewayRoute` ([guide][eai-inf-route]) and
+through a plain `HTTPRoute` ([guide][eai-inf-http]). The lab did not try
+either, so it does not say whether they work with the pins above. Part A
+reuses the Istio install that [12.15][c15] already pinned, and Part B adds the
+gateway that has the token metering. That is the reason the chapter has two
+gateways and two clusters.
+
 ```bash
 kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion
 ```
@@ -1569,8 +1611,9 @@ The versions are these:
   lab is the only evidence here that the pair runs: every step in this part
   ran ([compatibility][ref6]).
 
-The three charts are pulled by digest. The lab's `pull_pinned` helper pulls
-each one and checks what it received against the pin:
+The three charts are pulled by tag and checked against a pinned digest before
+install. The lab's `pull_pinned` helper pulls each one and compares what it
+received with the pin:
 
 ```bash
 pull_pinned oci://docker.io/envoyproxy/gateway-helm v1.10.1 sha256:5f9c690878489c3560d841a73a9d1228ed6616bbb4e40844aee9a853e0fdee9a || exit 1
@@ -1656,12 +1699,15 @@ redis-system redis-597685964-h5kcv 1/1 Running
 ```
 
 The two Envoy namespaces have no NetworkPolicy in this lab, unlike
-`p12-18-meter` and `redis-system`. The reason is the AI Gateway controller's
-admission webhook, which adds the `ai-gateway-extproc` container to each proxy
-Pod when the Pod is created, so the API server calls into the controller on
-that path. A default-deny ingress policy in those namespaces would have to
-admit that call, and the lab writes no such policy. This is a gap, and the
-namespaces are `restricted`.
+`p12-18-meter` and `redis-system`. Several paths cross them. The AI Gateway
+controller's admission webhook adds the `ai-gateway-extproc` container to each
+proxy Pod when the Pod is created, so the API server calls into the
+controller. The proxies read their configuration from Envoy Gateway over xDS.
+Envoy Gateway calls the AI Gateway controller as an extension server. The
+proxies also call the rate limit service. A default-deny ingress policy in
+those namespaces would have to admit every one of these paths, and the lab
+wrote no allow rules for the webhook, xDS, extension-server or rate-limit
+traffic. This is a gap, and the namespaces are `restricted`.
 
 #### Tokens, not requests (steps 16 and 17)
 
@@ -1834,6 +1880,9 @@ x-ratelimit-remaining: 20
 
 #### A `max_tokens` cap (step 18)
 
+The tenant here is still the client's own header. Step 19 shows why that is
+not enough, and it re-runs the cap with a checked token.
+
 A token budget limits what a tenant can spend in total. It does not limit what
 one reply can spend, since one reply can use the whole remaining budget. A cap
 on `max_tokens` limits a single reply. In this lab the cap is a `bodyMutation`
@@ -1987,8 +2036,12 @@ the header alone: 401
 ```
 
 A request with a token for `mallory` and a header that names `bystander` is
-charged to `mallory`. The evidence is the next request: `bystander`, with its
-own token, is served with its whole budget of 200 left.
+no longer charged to `bystander`. The evidence is the next request:
+`bystander`, with its own token, is served with its whole budget of 200 left.
+The lab did not send a second request with mallory's token, so it does not
+show mallory's own budget running out. The 205 tokens of this request were
+counted against whichever tenant the claim names, and the evidence only shows
+that it was not `bystander`.
 
 ```bash
 LONGP=$(rep 20 'alpha beta gamma delta epsilon')
@@ -2260,10 +2313,20 @@ tested result.
   Rollouts v1.11.0 ([release][argo-rollouts]) was published on 2026-12-09, and
   the plugin v0.18.0 ([plugin][rollouts-plugin]) on 2026-11-18. Together they
   move weights between a stable and a canary Service and can run the gate as
-  an analysis. The source was read and nothing was installed. The plugin
-  rewrites the weights of the HTTPRoute backendRefs whose names match the
-  Rollout's two Services, and a backendRef that is an InferencePool is not a
-  Service. Whether a later plugin version handles one was not tried.
+  an analysis. The source was read and nothing was installed or tried. The
+  plugin matches HTTPRoute backendRefs by name only and never checks the
+  kind ([`httproute.go`][rollouts-plugin-src], lines 36 to 48, at v0.18.0).
+  Rollouts retargets the stable and canary Services at ReplicaSets of one
+  Rollout, by changing the `rollouts-pod-template-hash` label in their
+  selectors ([`rollout/service.go`][rollouts-svc], v1.11.0), and an
+  InferencePool has a fixed selector of its own that cannot follow it.
+  Whether a later version handles this was not tried.
+- **Envoy AI Gateway in front of an InferencePool.** The v1.3.0 tree
+  documents InferencePool backends on an `AIGatewayRoute`
+  ([guide][eai-inf-route]) and on an `HTTPRoute` ([guide][eai-inf-http]), so
+  one gateway could serve both parts. The lab did not install or try either
+  form. Part A reuses the Istio install from [12.15][c15], and Part B meters
+  tokens in front of simulator backends.
 - **QuotaPolicy.** A token budget scoped to a backend and a model in Envoy AI
   Gateway ([quota policy][quota-policy]). It needs Redis and a dedicated rate
   limit service on the controller's xDS server, which the Helm chart does not
@@ -2302,8 +2365,8 @@ tested result.
 
 | | Meters | Limits live in | Packaging |
 |---|---|---|---|
-| LiteLLM | tokens, requests, budget | key, user, team | Helm chart, no DB |
-| Kong AI Gateway | tokens or cost | plugin, per window | Konnect only |
+| LiteLLM | tokens, requests, budget | key, user, team | Helm chart; bring your own PostgreSQL |
+| Kong AI Gateway | tokens or cost | plugin, per window | Enterprise plugin; `kong-ai-gateway` chart is Konnect-only |
 | Envoy AI Gateway | input, output, total | route policy, Redis | Helm, Redis |
 
 LiteLLM sets `max_budget` with a `budget_duration` such as `1d`, and
@@ -2368,19 +2431,22 @@ snapshots, finds the bucket that holds it, and interpolates linearly between
 that bucket's two bounds. When the rank falls in `+Inf` it returns the last
 finite bound.
 
-So every p95 in this chapter is an estimate inside one bucket. The
-simulator's bounds, in seconds, run 0.001, 0.005, 0.01, 0.02, 0.04, 0.06,
-0.08, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 20, 40, 80 and on
-([source at v1.1.0][sim-buckets]). The 99 ms of the stable version lies in
-the bucket above 0.08 s, and 95 of its 100 requests put the estimate at 0.08 +
-0.02 x 0.95. The 242 ms lies in the 0.1 to 0.25 s bucket, the 2,425 ms in the
-1 to 2.5 s bucket, which is 1.5 s wide, and the 18,333 ms in the 10 to 20 s
-bucket. Two numbers in neighbouring buckets can differ by a lot for a small
-difference in speed, and a wide bucket hides a real spread. The lab's 500 ms
-limit is the top edge of the 0.25 to 0.5 s bucket, so any estimate inside that
-bucket passes, and it is a coarse line. That is
-also why the lab does not say v1.1.0 is slower than v1.0.2, although the new
-engine read 242 ms and the old one 99 ms on the same configuration.
+So every p95 in this chapter is an estimate inside one bucket. The simulator's
+bounds, in seconds, run 0.001, 0.005, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.25,
+0.5, 0.75, 1, 2.5, 5, 7.5, 10, 20, 40, 80 and on ([source at
+v1.1.0][sim-buckets]). The 99 ms of the stable version lies in the bucket
+above 0.08 s, and 95 of its 100 requests put the estimate at 0.08 + 0.02 x
+0.95. The 242 ms lies in the 0.1 to 0.25 s bucket, the 2,425 ms in the 1 to
+2.5 s bucket, which is 1.5 s wide, and the 18,333 ms in the 10 to 20 s bucket.
+Two numbers in neighbouring buckets can differ by a lot for a small difference
+in speed, and a wide bucket hides a real spread. An estimate can also land
+above anything that was observed: step 7 prints 2425 ms, while the slowest
+whole request in that run took 1.60 s, because interpolation assumes the
+requests spread evenly across the 1.5 s width and these did not. The lab's 500
+ms limit is the top edge of the 0.25 to 0.5 s bucket, so any estimate inside
+that bucket passes, and it is a coarse line. That is also why the lab does not
+say v1.1.0 is slower than v1.0.2, although the new engine read 242 ms and the
+old one 99 ms on the same configuration.
 
 **The AI Gateway external processor.** Envoy AI Gateway keeps its logic in a
 separate process. Its controller injects an `ai-gateway-extproc` container
@@ -2582,8 +2648,9 @@ spec:
 ```
 
 The token limit of step 16. One policy on the route holds the limit and the
-retry. It keys on `x-tenant-id`, which the `SecurityPolicy` of step 19 fills
-from a checked token, and the cost of a response is its total token count:
+retry. It keys on `x-tenant-id`, which the `SecurityPolicy` shown after it
+fills from a checked token (step 19), and the cost of a response is its total
+token count:
 
 ```yaml
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -2629,9 +2696,44 @@ spec:
       triggers: [connect-failure, retriable-status-codes]
 ```
 
+The `SecurityPolicy` that protects that limit. Without it, `x-tenant-id` is
+whatever the client sends, and the policy above can be spent by anyone who
+names someone else. The lab's key set is a ConfigMap it minted itself. In a
+real deployment, point the provider at the issuer's JWKS URL:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: tenant-jwt
+  namespace: p12-18-meter
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: chat
+  jwt:
+    providers:
+      - name: lab
+        issuer: https://tenants.lab.invalid
+        recomputeRoute: true
+        claimToHeaders:
+          - claim: tenant
+            header: x-tenant-id
+        localJWKS:
+          type: ValueRef
+          valueRef:
+            group: ""
+            kind: ConfigMap
+            name: tenant-jwks
+```
+
 A model version at the baseline: the Deployment of v2 as the script renders it
 for the new engine, in a namespace labelled `restricted`. The image is pinned
-by digest, with its tag in a comment:
+by digest, with its tag in a comment. Its `terminationGracePeriodSeconds` is
+10, a value the lab did not test: the drain runs of step 12 used 2 and 20
+seconds through `kubectl delete --grace-period`, which overrides it. Set it
+against your longest generation:
 
 ```yaml
 apiVersion: v1
@@ -2784,9 +2886,12 @@ Checklist for a release of a metered LLM service:
    The first line is the stable version's baseline and decides nothing. The
    second is the gate's reading of the canary: its p95 of 2425 ms is over the
    500 ms limit, so the gate failed it and the release rolled back to weights
-   of 100 and 0. The gate compares a version with a fixed limit and not with
-   the other version. The 5xx share was 0, so the failure came from latency
-   alone, and a gate that checked errors only would have passed v2.
+   of 100 and 0. The 2425 ms is an interpolation inside a 1.5 s wide bucket.
+   The slowest whole request in that run took 1.60 s, so the real p95 is
+   lower, near the configured 1.5 s, and still about three times the limit.
+   The gate compares a version with a fixed limit and not with the other
+   version. The 5xx share was 0, so the failure came from latency alone, and a
+   gate that checked errors only would have passed v2.
 
    </details>
 
@@ -2872,6 +2977,8 @@ Checklist for a release of a metered LLM service:
 [d208]: ../02-networking/08-grpc-streaming-and-gateway-resilience.md
 [d705]: ../07-delivery/05-progressive-delivery.md
 [eai]: https://github.com/envoyproxy/ai-gateway/releases/tag/v1.3.0
+[eai-inf-route]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/site/docs/capabilities/inference/aigatewayroute-inferencepool.md
+[eai-inf-http]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/site/docs/capabilities/inference/httproute-inferencepool.md
 [eg]: https://github.com/envoyproxy/gateway/releases/tag/v1.10.1
 [evidence]: ../examples/security-lab/evidence/12-18.txt
 [fallback]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/site/docs/capabilities/traffic/provider-fallback.md
@@ -2911,6 +3018,8 @@ Checklist for a release of a metered LLM service:
 [ref8]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/site/docs/capabilities/traffic/header-body-mutations.md
 [rewrite]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/internal/endpointspec/endpointspec.go
 [rollouts-plugin]: https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+[rollouts-plugin-src]: https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/blob/v0.18.0/pkg/plugin/httproute.go
+[rollouts-svc]: https://github.com/argoproj/argo-rollouts/blob/v1.11.0/rollout/service.go
 [script]: ../examples/security-lab/labs/12-18.sh
 [sim]: https://github.com/llm-d/llm-d-inference-sim/releases
 [sim-buckets]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/pkg/common/utils.go
