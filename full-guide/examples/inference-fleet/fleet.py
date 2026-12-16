@@ -8,8 +8,10 @@ GIB = 1024 ** 3
 
 def gpus_per_replica(params, bytes_per_param, kv_bytes_per_token, kv_heads,
                      tokens_in_flight, gpu_gib, usable):
-    """The rule: the smallest tensor-parallel degree that divides the KV heads
-    and keeps weights plus KV cache per GPU within usable x GPU memory."""
+    """The rule: the smallest tensor-parallel degree, up to the KV heads, that
+    divides the KV heads and keeps weights plus KV cache per GPU within usable
+    x GPU memory. It does not check the attention heads or try degrees above
+    the KV heads (12.17)."""
     total = params * bytes_per_param + kv_bytes_per_token * tokens_in_flight
     for tp in range(1, kv_heads + 1):
         if kv_heads % tp == 0 and total / tp <= usable * gpu_gib * GIB:
@@ -116,7 +118,7 @@ def main():
         tp, per = gpus_per_replica(v["params"], v["bytes_per_param"], v["kv_bytes_per_token"], int(v["kv_heads"]),
                                    v["tokens_in_flight"], v["gpu_gib"], v["usable"])
         if tp is None:
-            print("no tensor-parallel degree that divides the KV heads fits")
+            print("no tensor-parallel degree up to the KV heads fits")
         else:
             room = cache_tokens(v["params"], v["bytes_per_param"], v["kv_bytes_per_token"], v["gpu_gib"], v["usable"], tp)
             print(f"tensor-parallel {tp}: {per:.1f} GiB per GPU of {v['usable'] * v['gpu_gib']:.1f} usable; "
