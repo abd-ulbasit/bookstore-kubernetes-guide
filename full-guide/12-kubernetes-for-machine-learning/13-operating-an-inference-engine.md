@@ -430,6 +430,10 @@ more sequences than the full-length count suggests. A cap such as
 `--max-num-seqs` limits the batch by count, and the cache limits it by
 tokens. Check both before you pick a GPU or a context length.
 
+[12.17](17-serving-a-model-on-several-gpus.md) carries this arithmetic to a model
+split over several GPUs: the weights and the cache each card holds, and which
+tensor-parallel degrees the model accepts.
+
 ### What quantization trades
 
 Quantization stores weights, and sometimes activations, in fewer bits. Two

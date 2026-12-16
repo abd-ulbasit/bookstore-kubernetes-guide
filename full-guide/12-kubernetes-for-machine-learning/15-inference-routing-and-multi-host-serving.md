@@ -3035,6 +3035,8 @@ Tensor and pipeline parallelism are the two splits described above. The vLLM
 page says a model that fits one node with several GPUs uses tensor
 parallelism, and that pipeline parallelism splits by layers and allows uneven
 splits. A model too large for one node combines the two ([vLLM][vllm-par]).
+[12.17](17-serving-a-model-on-several-gpus.md) puts numbers on both splits: the
+weights and cache each GPU holds, and what each split sends per decode step.
 
 Mixture-of-experts (MoE) models split differently. The same vLLM page says
 that for MoE models vLLM combines data-parallel attention with expert or
