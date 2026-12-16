@@ -105,19 +105,21 @@ of that per-token cost. When the tensor degree is larger than the KV head
 count, each KV head is replicated across ranks instead of split. The vLLM code
 that handles this is in linear.py at v0.35.0 ([linear.py][vllm-linear]).
 
-A worked example makes the budget concrete. Take 70B on 80 GB cards at a
-utilisation of 0.92, so each card may use 73.6 GB. The tables later in the
-chapter use 0.90, the setting 12.13 uses.
+A worked example makes the budget concrete. Take 70B on 80 GiB cards at a
+utilisation of 0.92, so each card may use 73.6 GiB. The page gives the weights
+as 140 GB, which is 130.4 GiB. The tables later in the chapter use 0.90, the
+setting 12.13 uses.
 
-- Two GPUs, tensor parallel 2: 140 / 2 = 70 GB of weights per card. That leaves
-  3.6 GB per card before overhead, which is too little for a useful cache.
-- Four GPUs, tensor parallel 4: 140 / 4 = 35 GB of weights per card. That
-  leaves 38.6 GB per card before overhead, which is room for a useful cache.
+- Two GPUs, tensor parallel 2: 130.4 / 2 = 65.2 GiB of weights per card. That
+  leaves 8.4 GiB per card before overhead. Whether that is enough depends on
+  the overhead you measure and on the context length you need.
+- Four GPUs, tensor parallel 4: 130.4 / 4 = 32.6 GiB of weights per card. That
+  leaves 41.0 GiB per card before overhead, which is room for a large cache.
 
-The figures are approximate. The 140 GB is the page's number, the 0.92 is
-vLLM's default, and the overhead is not subtracted here. The arithmetic shows
-the order of magnitude. The engine's own startup log gives the real cache
-size once it runs.
+The figures are approximate. The 140 GB is the page's number, and 0.92 is the
+default without the extensible KV cache (on CUDA it is 1.0). The overhead is
+not subtracted here. The arithmetic shows the order of magnitude. The engine's
+own startup log gives the real cache size once it runs.
 
 Next, the split has to run at all. These rules come from the engine's source
 and the model's config, not from the budget.
@@ -380,7 +382,9 @@ model parallelism can be used to scale up to larger models across servers"
 vLLM's page says what tensor parallelism needs when it does cross nodes:
 "Efficient tensor parallelism requires fast internode communication,
 preferably through high-speed network adapters such as InfiniBand"
-([parallelism docs][vllm-parallel]). Its common practice is the split above:
+([parallelism docs][vllm-parallel]). The same page's InfiniBand setup adds
+`--privileged`, which no Pod Security level below privileged admits; this
+chapter does not run it. Its common practice is the split above:
 tensor parallel size equal to the GPUs in a node, pipeline parallel size equal
 to the number of nodes.
 
@@ -417,9 +421,12 @@ fragment shows only that limit. It is not applied on its own.
 Kubernetes names GPUs as a count of an extended resource. GPUs are "only
 supposed to be specified in the limits section" ([Scheduling GPUs][k8s-gpu]).
 
-The node's interconnect, the NVLink or PCIe path between its GPUs, must be
-proven before a replica runs there. That proof is the job of chapter
-[12.20][c1220].
+The node's interconnect, the NVLink or PCIe path between its GPUs, should be
+checked before a replica runs there. Chapter [12.20][c1220] builds the
+acceptance gate for a node and cites the real suite (`dcgmi diag`,
+`nvbandwidth` and `nccl-tests`) that would show whether the GPUs reach each
+other at NVLink speed. Reading the topology with `nvidia-smi topo -m` is cited
+in this chapter and was not run.
 
 A replica that spans nodes is a group of Pods. LeaderWorkerSet owns that
 group. See [12.15][c1215] for how it is built, and this chapter does not
@@ -499,10 +506,13 @@ a card could hold. The real cache is smaller by the overhead you measure. The
 same default makes its memory requirements the least a deployment needs, so
 treat its answers as bounds, not as predictions.
 
-In the lab, `$calc` is the calculator, set like this:
+In the lab, `$calc` is the calculator and `$CALCDIR` is the folder that holds
+its tests. Set them like this, from the `full-guide/` folder of the
+repository, because both paths start there:
 
 ```bash
-calc="python3 -I examples/serving-calc/serving_calc.py"
+CALCDIR=examples/serving-calc
+calc="python3 -I $CALCDIR/serving_calc.py"
 ```
 
 Before any figure below is used, step 1 runs the calculators' 25 unit tests.
@@ -881,9 +891,9 @@ Where to see each, and what each is not:
   `exitCode` 137. It is not GPU memory, and the GPU may be idle. The fix is a
   higher `limits.memory`, from the measured peak.
 - **GPU memory, inside the process.** The container log, mid-run, with
-  `CUDA out of memory. Tried to allocate`. It is not a kill: the reason is
-  `Error` and the exit code is not 137. The fix is the allocator hint, then
-  less work or more VRAM.
+  `CUDA out of memory. Tried to allocate`. It is not a kill by the kernel, so
+  expect reason `Error` and a non-zero exit code, which this chapter does not
+  show. The fix is the allocator hint, then less work or more VRAM.
 - **KV cache, at engine start.** The Pod status and the log, before the first
   request, with `To serve at least one request with the model's max seq len`.
   It is not a kill either: the reason is `Error`, the exit code is 1, and the
@@ -920,9 +930,11 @@ framebuffer bytes in use on the card. [12.12][c1212] lists it in place of the
 MiB metric `DCGM_FI_DEV_FB_USED`, which that chapter says was replaced. Use it
 for row two, where the question is whether the card was full.
 
-Read the exit code first. Exit 137 against exit 1 is the cheapest way to tell
-host RAM from an engine or process failure. The Pod events do not separate
-them, as the OOMKilled section shows.
+Read the exit code first. Reason `OOMKilled` with exit 137 is the cheapest way
+to tell host RAM from an engine or process failure. With several rank
+processes in one container, though, the exit code alone can mislead, because it
+depends on which process dies first. Read the log too: it names the memory. The
+Pod events do not separate the cases, as the OOMKilled section shows.
 
 ### OOMKilled: the host memory limit
 
@@ -1027,10 +1039,12 @@ reserved by PyTorch but unallocated. If R is large, the message suggests
 R and F before you set it. A small R means the hint will not help, and you
 need less work in the process or a card with more VRAM.
 
-The Pod side differs from the host RAM case. The reason is `Error` and the exit
-code is not 137. If `lastState` shows 137 with reason `OOMKilled`, the problem
-is host RAM and the first row applies. If it shows `Error` with another code,
-and the log holds the CUDA message, this is the case. The DCGM framebuffer
+The Pod side differs from the host RAM case. Expect reason `Error` and a
+non-zero exit code, which was not shown here. If `lastState` shows 137 with
+reason `OOMKilled`, the problem is host RAM and the first row applies. If it
+shows `Error` with another code, and the log holds the CUDA message, this is
+the case. With several rank processes, the log, not the exit code alone, names
+the memory. The DCGM framebuffer
 metric shows how full the card was.
 
 ### The KV cache that cannot be allocated: the engine, at start
@@ -1038,11 +1052,13 @@ metric shows how full the card was.
 The engine sizes its KV cache before it serves anything. It takes the memory
 budget and the context length you set, and checks that the cache can hold one
 request at full length. If it cannot, it stops. In vLLM v0.35.0 the check is
-in `vllm/v1/core/kv_cache_planning.py` at lines 99 to 137. Line 109 holds
-`No available memory for the cache blocks.` The CUDA variant of the startup
-check is in `vllm/v1/worker/gpu_worker.py` at line 1216, which reports the free
-memory on the device at startup. Both are cited from the v0.35.0 source and not
-run here ([kv_cache_planning.py][vllm-kvplan], [gpu_worker.py][vllm-worker]).
+in `vllm/v1/core/kv_cache_planning.py` at lines 99 to 137. Line 109 holds `No
+available memory for the cache blocks.` The caller that subtracts the null
+block from the budget before the check is at lines 1410 to 1420. The CUDA
+variant of the startup check is in `vllm/v1/worker/gpu_worker.py` at line
+1216, which reports the free memory on the device at startup. Both are cited
+from the v0.35.0 source and not run here ([kv_cache_planning.py][vllm-kvplan],
+[gpu_worker.py][vllm-worker]).
 
 Part C runs the CPU version. The lab sets a 128 MiB cache with
 `--kv-cache-memory-bytes` and asks for `--max-model-len 8192`. The manifest
@@ -1302,7 +1318,8 @@ check: the calculator tests pass: ok
 ```
 
 All 25 tests pass on the recorded run. The `check:` line is the lab's own
-assertion over the same command.
+assertion over the same command. If your run prints `Ran 0 tests` and `OK`,
+`$CALCDIR` is unset or wrong, and nothing was tested.
 
 Steps 2 to 7 run the calculators. Each output is quoted where its
 explanation sits, so it is not repeated here:
@@ -1327,6 +1344,10 @@ steps 8 to 13 of `labs/12-17.sh`. It needs no GPU. A loader that stages a
 checkpoint in host memory before it moves the weights to the card hits a
 memory limit the same way, so a plain load stands in for it. Every block in
 this part is a Runner recording.
+
+[19.01][c1901] owns the OOMKilled mechanism, and this part reuses it only to
+measure `memory.peak` for sizing a limit, and to set that kill against the
+engine's KV-cache error in Part C.
 
 **Step 8. The namespace and its policy.** The script refuses to continue
 unless the kubectl context starts with `kind-`, and refuses if the namespace
@@ -1422,7 +1443,19 @@ spec:
 This is the failure the part is about. The Pod is expected to be OOMKilled.
 The `podmem` function in the script finds the Pod's cgroup by its UID on the
 node and prints `memory.max`, `memory.peak` and the `oom_kill` count from
-`memory.events`.
+`memory.events`. This is the function, so you can read the same numbers on
+your own kind cluster. `$NODE` is the name of the kind node's container, and
+the `find` matches the systemd and the cgroupfs naming of a Pod's folder:
+
+```bash
+podmem() {
+  local u; u=$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.metadata.uid}')
+  docker exec "$NODE" sh -c "d=\$(find /sys/fs/cgroup -type d \\( -name '*pod${u//-/_}.slice' -o -name 'pod$u' \\) | head -1); echo memory.max: \$(cat \$d/memory.max); echo memory.peak: \$(cat \$d/memory.peak); grep -E '^oom_kill ' \$d/memory.events"
+}
+```
+
+Read the cgroup while the Pod is fresh, because the kubelet removes the folder
+of a finished Pod soon after. The step itself runs these commands:
 
 ```bash
 grep -A3 'resources:' load-small.yaml
@@ -1493,8 +1526,6 @@ six, so the list can differ in length between runs.
 **Step 11. The same load with a 512Mi limit completes.** `load-large` is the
 same manifest with three values changed: its name, `memory: 512Mi` in the
 request and the limit, and `restartPolicy: Never`. The script waits until the
-log shows `loaded`, reads the cgroup while the Pod is still holding the
-buffer, and then waits for the Pod to finish. The script waits until the
 log shows `loaded`, reads the cgroup while the Pod is still holding the
 buffer, and then waits for the Pod to finish.
 
@@ -1784,8 +1815,10 @@ the root filesystem is read-only. `/dev/shm` is a memory `emptyDir` of 1Gi,
 the form the Threats and controls table named, and it is charged to the
 Pod's memory. The server requests 3Gi and is limited to 6Gi, so that charge
 fits. The script builds this manifest from one function. The two later Pods,
-`vllm-short` and `vllm-large`, are the same manifest with three values
-changed: the name, `--max-model-len` and `--kv-cache-memory-bytes`.
+`vllm-short` and `vllm-large`, are the same manifest with the name and one
+argument changed each. `vllm-short` has `--max-model-len 2048` and keeps
+`--kv-cache-memory-bytes 134217728`. `vllm-large` keeps `--max-model-len 8192`
+and has `--kv-cache-memory-bytes 536870912`. Steps 6 and 7 repeat these values.
 
 ```yaml
 apiVersion: v1
@@ -1836,7 +1869,12 @@ spec:
 cache.** Runner, not reproducible on a small host. The step applies the Pod
 above, waits for it to fail, then reads the status and the lines of the log
 that carry the verdict. `verdict` is a function in the script: it greps the
-log for the lines you give it and wraps them at 100 columns.
+log for the lines you give it and wraps them at 100 columns. Its whole
+definition is one line:
+
+```bash
+verdict() { kubectl -n "$NS" logs "$1" 2>&1 | grep -E "$2" | fold -s -w 100 | sed 's/[[:space:]]*$//'; }
+```
 
 ```bash
 kubectl apply -f vllm-refused.yaml
@@ -1873,10 +1911,10 @@ maximum length of 2688.
 The 2688 comes from the block size. With 128-token blocks, 22 blocks fit in
 128 MiB, which is 2,816 tokens. That is the figure the next run prints. The
 planner holds one block back, the null block that the block pool always keeps
-([kv_cache_planning.py][vllm-kvplan] reserves it, and the comment in the
-source names it). So 21 blocks remain, and 21 x 128 = 2,688. [12.13][c1213]
-reads the CPU block size as 128 from the source, and these numbers agree with
-that. The chapter claims no more than the arithmetic.
+([kv_cache_planning.py, lines 1410-1420][vllm-nullblock] reserves it, and the
+comment in the source names it). So 21 blocks remain, and 21 x 128 = 2,688.
+[12.13][c1213] reads the CPU block size as 128 from the source, and these
+numbers agree with that. The chapter claims no more than the arithmetic.
 
 The message still says to increase `gpu_memory_utilization`, though the
 cache was set with `--kv-cache-memory-bytes`, which ignores that setting. The
@@ -2058,7 +2096,9 @@ None of the following was run. No output from them appears above.
 - **A MIG slice serving a model.** The `nvidia.com/mig-*` names are from the
   [GPU Operator MIG page][mig-op]. No MIG device was created here.
 - **Preemption under real GPU load, and chunked-prefill timing.** The runner
-  showed the CPU path only, and [12.13][c1213] shows preemption on CPU.
+  showed the CPU path only, and no lab in this guide shows a preemption.
+  [12.13][c1213] explains recompute and names the
+  `vllm:num_preemptions_total` counter.
 - **Quantisation accuracy.** The trade-offs are from [arXiv
   2411.02355][x-arxiv-2411-02355], as cited in [12.13][c1213]. Nothing
   measured an accuracy number.
@@ -2124,10 +2164,11 @@ and 0.92 otherwise. The source says "A lower value takes memory away from the
 KV cache" ([cache.py, lines 220-236][vllm-cache]). Set `kv_cache_memory_bytes`
 and the utilisation is ignored ([cache.py, lines 382-389][vllm-cache-bytes]).
 
-The planning check is in [kv_cache_planning.py, lines 99-137][vllm-kvplan]. It
-subtracts one block's bytes from the budget before it compares. On the runner
-that block is the pool's null block. The check raises the ValueError that
-names the longest context the budget can serve. The runner set the cache to
+The planning check is in [kv_cache_planning.py, lines 99-137][vllm-kvplan]. The
+caller that builds the budget it compares ([lines 1410-1420][vllm-nullblock])
+subtracts one block's bytes first. On the runner that block is the pool's null
+block. The check raises the ValueError that names the longest context the
+budget can serve. The runner set the cache to
 128 MiB with `--kv-cache-memory-bytes`. The engine said 0.35 GiB was needed
 for 8,192 tokens and 0.12 GiB was available, and the longest it could serve
 was 2,688 tokens.
@@ -2195,8 +2236,9 @@ was set in bytes on CPU. Read the numbers in the message, not the hint.
 
 > **In production:** check the node's NVLink before the replica lands. A
 > tensor-parallel group on cards without NVLink pays for every all-reduce over
-> PCIe or the network. Chapter [12.20][c1220] covers that
-> node check.
+> PCIe or the network. Chapter [12.20][c1220] builds the acceptance gate and
+> cites the suite (`dcgmi diag`, `nvbandwidth`, `nccl-tests`) that shows
+> whether the GPUs reach each other at NVLink speed.
 
 > **In production:** a lower `--gpu-memory-utilization` is a deliberate margin
 > for something else on the card. It is not a fix for an out-of-memory error.
@@ -2208,10 +2250,12 @@ was set in bytes on CPU. Read the numbers in the message, not the hint.
 
 ## Quick Reference
 
-In the commands below, `$calc` is set as in the lab:
+In the commands below, `$calc` is set as in the lab, from the `full-guide/`
+folder:
 
 ```bash
-calc="python3 -I examples/serving-calc/serving_calc.py"
+CALCDIR=examples/serving-calc
+calc="python3 -I $CALCDIR/serving_calc.py"
 ```
 
 Print the memory and decode ceiling for one setup:
@@ -2297,7 +2341,8 @@ Checklist before a multi-GPU replica is applied:
 - The memory limit comes from a measured `memory.peak`, with a margin.
 - The Pod has the baseline, no `hostIPC`, and `/dev/shm` as a sized memory
   volume.
-- The node's NVLink was checked, and the group is one object.
+- The node's GPU links were checked (`nvidia-smi topo -m`, and the suite 12.20
+  cites), and the group is one object.
 
 ## Test your understanding
 
@@ -2329,7 +2374,8 @@ Checklist before a multi-GPU replica is applied:
 
 1. Degree 1 leaves no room: the weights are 130.39 GiB on one card, and the
    cache gets 0.00 GiB. Degrees 2, 4 and 8 serve it, and so does 16, but 16
-   gains weight room only (question 5). Degree 2 is the smallest, with 6.81
+   gains weight room only (question 5). Degrees 32 and 64 also pass the head
+   rules and are not useful here. Degree 2 is the smallest, with 6.81
    GiB per GPU and 5.4 sequences of 8,192 tokens. Degree 3 is refused
    because the model has 64 attention heads, and 64 is not divisible by 3
    ([model.py, line 1687][vllm-model]).
@@ -2414,6 +2460,7 @@ Checklist before a multi-GPU replica is applied:
 [c1901]: ../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md
 [k8s-gpu]: https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/
 [vllm-kvplan]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/kv_cache_planning.py#L99-L137
+[vllm-nullblock]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/kv_cache_planning.py#L1410-L1420
 [pytorch-alloc]: https://github.com/pytorch/pytorch/blob/v2.15.0/c10/cuda/CUDACachingAllocator.cpp#L2065
 [vllm-maxlen]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/model.py#L2920-L2949
 [pss]: https://kubernetes.io/docs/concepts/security/pod-security-standards/
