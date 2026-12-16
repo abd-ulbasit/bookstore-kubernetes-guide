@@ -1,11 +1,11 @@
 # Runner recording for 12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49849312801 (attempt 1)
-# Commit: 22df2de149a003cfa34138948fd883da25afe21e
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49870111372 (attempt 1)
+# Commit: 3aeef8b74cd63b5386cc6d1fa06434698aaf1e6f
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/12-20.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -42,13 +42,14 @@ $ python3 show.py cfg/*.json
 $ python3 -m unittest -v test_matrix 2>&1 | tail -n 12
 test_branch_clause_is_an_or (test_matrix.T.test_branch_clause_is_an_or) ... ok
 test_cve_rules (test_matrix.T.test_cve_rules) ... ok
+test_cve_rules_of_2025_and_2026 (test_matrix.T.test_cve_rules_of_2025_and_2026) ... ok
 test_native_first_clause (test_matrix.T.test_native_first_clause) ... ok
 test_terms_in_a_clause_are_an_and (test_matrix.T.test_terms_in_a_clause_are_an_and) ... ok
 test_unreadable_term_is_an_error (test_matrix.T.test_unreadable_term_is_an_error) ... ok
 test_versions_compare_as_numbers (test_matrix.T.test_versions_compare_as_numbers) ... ok
 
 ----------------------------------------------------------------------
-Ran 6 tests in 0.000s
+Ran 7 tests in 0.000s
 
 OK
 
@@ -64,12 +65,12 @@ exit=1
 
 check: gpu-a (branch 535) passes the 13.5.1 image through a branch clause and gpu-b (branch 550) is blocked: ok
 check: the GeForce node is blocked for the 12.9.1 and 13.5.1 images: ok
-## step 4: the toolkit versions of the inventory against the three container-toolkit CVEs
+## step 4: the toolkit versions of the inventory against the five container-toolkit CVEs
 $ python3 matrix.py toolkit inventory.csv; echo "exit=$?"
-gpu-a    toolkit 1.16.1  legacy EXPOSED CVE-2024-0132 CVE-2025-23359 CVE-2025-23266
-gpu-b    toolkit 1.17.4  cdi    EXPOSED CVE-2025-23266
-gpu-c    toolkit 1.17.7  legacy EXPOSED CVE-2025-23266
-gpu-d    toolkit 1.20.1  legacy no listed CVE applies
+gpu-a    toolkit 1.16.1  legacy EXPOSED CVE-2024-0132 CVE-2025-23359 CVE-2025-23266 CVE-2025-23267 CVE-2026-24260
+gpu-b    toolkit 1.17.4  cdi    EXPOSED CVE-2025-23266 CVE-2025-23267 CVE-2026-24260
+gpu-c    toolkit 1.17.7  legacy EXPOSED CVE-2025-23266 CVE-2025-23267 CVE-2026-24260
+gpu-d    toolkit 1.18.2  cdi    EXPOSED CVE-2026-24260
 dev-e    toolkit 1.20.1  cdi    no listed CVE applies
 exit=1
 
@@ -77,7 +78,7 @@ exit=1
 $ (cd mutant && python3 -m unittest test_matrix 2>&1 | grep -E '^(FAIL|Ran|FAILED|OK)')
 FAIL: test_branch_clause_is_an_or (test_matrix.T.test_branch_clause_is_an_or)
 FAIL: test_native_first_clause (test_matrix.T.test_native_first_clause)
-Ran 6 tests in 0.001s
+Ran 7 tests in 0.001s
 FAILED (failures=2)
 
 ## step 6: the smallest MIG profile that holds a model (12.13's arithmetic), as a script
@@ -100,14 +101,14 @@ built p12-20/fakegpu:lab
 torch 2.15.0+cpu gloo True
 
 kubectl context: kind-p12-20-node
-the cluster was ready after 41 seconds
+the cluster was ready after 47 seconds
 
 $ kubectl get nodes
 kubectl get node "$W" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect}{"\n"}{end}'
 kubectl get node "$W" --show-labels | tr ',' '\n' | grep expected-gpus
 NAME                        STATUS   ROLES           AGE   VERSION
-p12-20-node-control-plane   Ready    control-plane   32s   v1.37.0
-p12-20-node-worker          Ready    <none>          18s   v1.37.0
+p12-20-node-control-plane   Ready    control-plane   37s   v1.37.0
+p12-20-node-worker          Ready    <none>          23s   v1.37.0
 gpu.example.com/unvalidated=true:NoSchedule
 gpu.example.com/expected-gpus=3
 
@@ -178,33 +179,33 @@ $ kubectl -n "$NSV" get workload -o custom-columns=NAME:.metadata.name,QUEUE:.sp
 kubectl -n "$NSV" get pods -l app=val -o jsonpath='{range .items[*]}{.spec.nodeName}{" tolerates "}{.spec.tolerations[?(@.key=="gpu.example.com/unvalidated")].key}{"\n"}{end}'
 kubectl -n "$NSV" logs -l job-name=val-baseline --tail=-1 --prefix=false | grep -E '^(size|gate)'
 NAME                     QUEUE        ADMITTED
-job-val-baseline-53ab3   validation   p12-20-validation
+job-val-baseline-df3fe   validation   p12-20-validation
 p12-20-node-worker tolerates gpu.example.com/unvalidated
 p12-20-node-worker tolerates gpu.example.com/unvalidated
-size   1 MiB  time      3.2 ms  algbw  0.329 GB/s  busbw  0.493 GB/s
-size   4 MiB  time      4.4 ms  algbw  0.953 GB/s  busbw  1.429 GB/s
-size  16 MiB  time     19.1 ms  algbw  0.877 GB/s  busbw  1.315 GB/s
-size  64 MiB  time     69.6 ms  algbw  0.964 GB/s  busbw  1.446 GB/s
-gate: ranks=4 sum_ok=True busbw_64MiB=1.446 GB/s min=0.000 GB/s -> pass
+size   1 MiB  time      2.7 ms  algbw  0.385 GB/s  busbw  0.578 GB/s
+size   4 MiB  time      4.3 ms  algbw  0.966 GB/s  busbw  1.449 GB/s
+size  16 MiB  time     16.7 ms  algbw  1.002 GB/s  busbw  1.504 GB/s
+size  64 MiB  time     59.5 ms  algbw  1.128 GB/s  busbw  1.692 GB/s
+gate: ranks=4 sum_ok=True busbw_64MiB=1.692 GB/s min=0.000 GB/s -> pass
 
-baseline busbw 1.446 GB/s; the pass threshold is half of it (0.723) and the failing threshold is four times it (5.784)
+baseline busbw 1.692 GB/s; the pass threshold is half of it (0.846) and the failing threshold is four times it (6.768)
 
 ## step 15: the gated run passes, the controller untaints and labels the node
 $ kubectl -n "$NSV" logs -l job-name=val-gate --tail=-1 --prefix=false | grep -E '^(size|gate|rank)' | sort
 bash accept-node.sh "$W" val-gate
 kubectl get node "$W" -o jsonpath='taints: {.spec.taints}{"\n"}validated-on: {.metadata.labels.gpu\.example\.com/validated-on}{"\n"}'
-gate: ranks=4 sum_ok=True busbw_64MiB=1.496 GB/s min=0.723 GB/s -> pass
+gate: ranks=4 sum_ok=True busbw_64MiB=1.595 GB/s min=0.846 GB/s -> pass
 rank 0 peak RSS 303 MiB
 rank 1 peak RSS 303 MiB
 rank 2 peak RSS 303 MiB
 rank 3 peak RSS 303 MiB
-size   1 MiB  time      1.6 ms  algbw  0.660 GB/s  busbw  0.990 GB/s
-size   4 MiB  time      3.7 ms  algbw  1.135 GB/s  busbw  1.703 GB/s
-size  16 MiB  time     15.2 ms  algbw  1.101 GB/s  busbw  1.651 GB/s
-size  64 MiB  time     67.3 ms  algbw  0.997 GB/s  busbw  1.496 GB/s
+size   1 MiB  time      2.2 ms  algbw  0.485 GB/s  busbw  0.728 GB/s
+size   4 MiB  time      6.2 ms  algbw  0.674 GB/s  busbw  1.011 GB/s
+size  16 MiB  time     22.3 ms  algbw  0.753 GB/s  busbw  1.129 GB/s
+size  64 MiB  time     63.1 ms  algbw  1.063 GB/s  busbw  1.595 GB/s
 node/p12-20-node-worker untainted
 node/p12-20-node-worker labeled
-p12-20-node-worker: validated (gate: ranks=4 sum_ok=True busbw_64MiB=1.496 GB/s min=0.723 GB/s -> pass)
+p12-20-node-worker: validated (gate: ranks=4 sum_ok=True busbw_64MiB=1.595 GB/s min=0.846 GB/s -> pass)
 taints: 
 validated-on: 2026-12-16
 
@@ -218,7 +219,7 @@ NAME    NODE                 PHASE
 nogpu   p12-20-node-worker   Running
 plain   p12-20-node-worker   Running
 0
-FAKE_GPU_VISIBLE_DEVICES=gpu-0
+FAKE_GPU_VISIBLE_DEVICES=gpu-1
 0
 
 on this node the second count is 0 because there is no GPU at all; the check means something only on a real GPU node
@@ -242,7 +243,7 @@ $ kubectl cordon "$W"
 kubectl drain "$W" --ignore-daemonsets --delete-emptydir-data --timeout=120s 2>&1 | tail -n 2
 kubectl apply -f plugin-sliced.yaml
 node/p12-20-node-worker cordoned
-pod/val-gate-0-bqkh4 evicted
+pod/val-gate-1-g78f6 evicted
 node/p12-20-node-worker drained
 Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 daemonset.apps/fake-gpu configured
@@ -314,30 +315,30 @@ kubectl -n "$NSV" get job val-fail -o jsonpath='{.status.conditions[?(@.status==
 bash accept-node.sh "$W" val-fail
 kubectl get node "$W" -o jsonpath='unschedulable={.spec.unschedulable}{"\n"}'
 kubectl get events --field-selector involvedObject.name="$W",reason=AcceptanceFailed -o custom-columns=TYPE:.type,REASON:.reason,MESSAGE:.message
-gate: ranks=4 sum_ok=True busbw_64MiB=1.460 GB/s min=5.784 GB/s -> FAIL
+gate: ranks=4 sum_ok=True busbw_64MiB=1.339 GB/s min=6.768 GB/s -> FAIL
 FailureTarget Failed
 node/p12-20-node-worker cordoned
-event/acceptance-xwwqv created
-p12-20-node-worker: cordoned (gate: ranks=4 sum_ok=True busbw_64MiB=1.460 GB/s min=5.784 GB/s -> FAIL)
+event/acceptance-l4mqj created
+p12-20-node-worker: cordoned (gate: ranks=4 sum_ok=True busbw_64MiB=1.339 GB/s min=6.768 GB/s -> FAIL)
 unschedulable=true
 TYPE      REASON             MESSAGE
-Warning   AcceptanceFailed   gate: ranks=4 sum_ok=True busbw_64MiB=1.460 GB/s min=5.784 GB/s -> FAIL
+Warning   AcceptanceFailed   gate: ranks=4 sum_ok=True busbw_64MiB=1.339 GB/s min=6.768 GB/s -> FAIL
 
 check: the failing run cordoned the node: ok
 check: an Event records the failure: ok
 check: the acceptance identity cannot delete the node: ok
 ## step 23: the footprint: the node containers at their peak during the validation Jobs, then now, and the host memory pressure
 $ python3 peak.py mem.samples
-peak p12-20-node-control-plane: 774.5 MiB
-peak p12-20-node-worker: 799.7 MiB
-peak of the two nodes added: 1574.2 MiB (maxima may fall at different moments)
+peak p12-20-node-control-plane: 805.2 MiB
+peak p12-20-node-worker: 500.2 MiB
+peak of the two nodes added: 1305.4 MiB (maxima may fall at different moments)
 
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$CP" "$W"
 cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
-p12-20-node-control-plane 797.9MiB / 15.33GiB
-p12-20-node-worker 221MiB / 15.33GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=30
-full avg10=0.00 avg60=0.00 avg300=0.00 total=29
+p12-20-node-control-plane 793.3MiB / 15.61GiB
+p12-20-node-worker 221.3MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=6278
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6052
 
 ## step 24: clean up (the cluster, the images and the work directory go with the script)
 checks failed: 0

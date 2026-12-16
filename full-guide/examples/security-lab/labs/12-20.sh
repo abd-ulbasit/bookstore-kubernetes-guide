@@ -4,7 +4,7 @@
 # What it shows. Part A needs no cluster. crane (pinned, checked against the checksum the release
 # publishes) reads the configs of three nvidia/cuda tags, config only, no layer is pulled. A version
 # matrix script evaluates each image's NVIDIA_REQUIRE_CUDA against a made-up fleet inventory, a second
-# check flags toolkit versions affected by CVE-2024-0132, CVE-2025-23359 and CVE-2025-23266, and a
+# check flags toolkit versions affected by five published CVEs (a selection, from NVIDIA's bulletins), and a
 # sizing script picks the smallest MIG profile that holds a model. All three have unit tests, and one
 # step breaks the matrix script on purpose to show the tests notice. Part B builds a kind cluster of
 # its own, p12-20-node (one control plane, one worker). The worker joins with the taint
@@ -166,8 +166,9 @@ def check(req, node):
             return "native" if i == 0 else "branch"
     return "BLOCKED"
 
-# CVE: (fixed in, applies in CDI mode?). Read from the bulletins' CNA records: CVE-2024-0132 and CVE-2025-23359
-# do not touch CDI mode; CVE-2025-23266 touches CDI mode only before 1.17.5.
+# Ranges are from NVIDIA's bulletins (github.com/NVIDIA/product-security: a_id 5582, 5659 and 5850) and, for
+# CVE-2025-23359, its CNA record. CVE-2024-0132 and CVE-2025-23359 do not touch CDI mode; CVE-2025-23266 and
+# CVE-2025-23267 touch CDI mode only before 1.17.5; CVE-2026-24260 has no CDI exemption.
 def exposed(cve, tk, mode):
     v = ver(tk)
     if cve == "CVE-2024-0132":
@@ -176,9 +177,13 @@ def exposed(cve, tk, mode):
         return v <= ver("1.17.3") and mode != "cdi"
     if cve == "CVE-2025-23266":
         return v <= ver("1.17.7") and (mode != "cdi" or v < ver("1.17.5"))
+    if cve == "CVE-2025-23267":
+        return v <= ver("1.17.7") and (mode != "cdi" or v < ver("1.17.5"))
+    if cve == "CVE-2026-24260":
+        return v <= ver("1.19.0")
     raise ValueError(cve)
 
-CVES = ("CVE-2024-0132", "CVE-2025-23359", "CVE-2025-23266")
+CVES = ("CVE-2024-0132", "CVE-2025-23359", "CVE-2025-23266", "CVE-2025-23267", "CVE-2026-24260")
 
 def main(argv):
     if argv[0] == "images":
@@ -234,6 +239,14 @@ class T(unittest.TestCase):
         self.assertTrue(exposed("CVE-2025-23266", "1.17.4", "cdi"))
         self.assertFalse(exposed("CVE-2025-23266", "1.17.5", "cdi"))
         self.assertFalse(exposed("CVE-2025-23266", "1.17.8", "legacy"))
+    def test_cve_rules_of_2025_and_2026(self):
+        self.assertTrue(exposed("CVE-2025-23267", "1.17.7", "legacy"))
+        self.assertFalse(exposed("CVE-2025-23267", "1.17.5", "cdi"))
+        self.assertFalse(exposed("CVE-2025-23267", "1.17.8", "legacy"))
+        self.assertTrue(exposed("CVE-2026-24260", "1.19.0", "cdi"))
+        self.assertTrue(exposed("CVE-2026-24260", "1.17.8", "legacy"))
+        self.assertFalse(exposed("CVE-2026-24260", "1.19.1", "legacy"))
+        self.assertFalse(exposed("CVE-2026-24260", "1.20.1", "cdi"))
 
 if __name__ == "__main__":
     unittest.main()
@@ -243,7 +256,7 @@ node,driver,cuda,brand,toolkit,mode
 gpu-a,535.104.05,12.2,tesla,1.16.1,legacy
 gpu-b,550.54.15,12.4,tesla,1.17.4,cdi
 gpu-c,570.124.06,12.8,tesla,1.17.7,legacy
-gpu-d,575.57.08,12.9,tesla,1.20.1,legacy
+gpu-d,575.57.08,12.9,tesla,1.18.2,cdi
 dev-e,535.104.05,12.2,geforce,1.20.1,cdi
 CSV
 run <<'CMD'
@@ -256,7 +269,7 @@ CMD
 check "gpu-a (branch 535) passes the 13.5.1 image through a branch clause and gpu-b (branch 550) is blocked" bash -c "python3 matrix.py images cfg inventory.csv | awk '\$1==\"gpu-a\"{a=\$NF} \$1==\"gpu-b\"{b=\$NF} END{exit !(a==\"branch\" && b==\"BLOCKED\")}'"
 check "the GeForce node is blocked for the 12.9.1 and 13.5.1 images" bash -c "python3 matrix.py images cfg inventory.csv | grep -E '^dev-e ' | grep -o BLOCKED | wc -l | grep -qx 2"
 
-echo '## step 4: the toolkit versions of the inventory against the three container-toolkit CVEs'
+echo '## step 4: the toolkit versions of the inventory against the five container-toolkit CVEs'
 run <<'CMD'
 python3 matrix.py toolkit inventory.csv; echo "exit=$?"
 CMD
