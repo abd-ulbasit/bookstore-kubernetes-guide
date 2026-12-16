@@ -418,8 +418,8 @@ Kubernetes names GPUs as a count of an extended resource. GPUs are "only
 supposed to be specified in the limits section" ([Scheduling GPUs][k8s-gpu]).
 
 The node's interconnect, the NVLink or PCIe path between its GPUs, must be
-proven before a replica runs there. That proof is the job of chapter 12.20
-<!-- link-later: 12.20 -->.
+proven before a replica runs there. That proof is the job of chapter
+[12.20][c1220].
 
 A replica that spans nodes is a group of Pods. LeaderWorkerSet owns that
 group. See [12.15][c1215] for how it is built, and this chapter does not
@@ -844,7 +844,7 @@ Quantisation is the other lever, and it works on the weights only. The FP8 row
 above showed that. The cache is a separate budget, and 12.13 covers what
 changes it.
 
-Fleet planning, chapter 12.19 <!-- link-later: 12.19 -->, reuses the rule
+Fleet planning, chapter [12.19][c1219], reuses the rule
 for valid degrees and the figures in this section.
 
 ## Three failures that all say out of memory
@@ -2179,7 +2179,7 @@ was set in bytes on CPU. Read the numbers in the message, not the hint.
 
 > **In production:** put the tensor-parallel rule in the capacity script, so a
 > degree that fails the divisibility or KV head test is refused before a
-> Deployment is applied. Chapter 12.19 <!-- link-later: 12.19 --> plans fleet
+> Deployment is applied. Chapter [12.19][c1219] plans fleet
 > capacity and reuses the rule.
 
 > **In production:** do not plan 16-way tensor parallelism for a model with 8
@@ -2195,7 +2195,7 @@ was set in bytes on CPU. Read the numbers in the message, not the hint.
 
 > **In production:** check the node's NVLink before the replica lands. A
 > tensor-parallel group on cards without NVLink pays for every all-reduce over
-> PCIe or the network. Chapter 12.20 <!-- link-later: 12.20 --> covers that
+> PCIe or the network. Chapter [12.20][c1220] covers that
 > node check.
 
 > **In production:** a lower `--gpu-memory-utilization` is a deliberate margin
@@ -2425,6 +2425,8 @@ Checklist before a multi-GPU replica is applied:
 [c0502]: ../05-security/02-pod-security.md
 [c0509]: ../05-security/09-running-security-on-a-platform-team.md
 [c1216]: 16-sharing-a-gpu-fleet.md
+[c1219]: 19-planning-an-llm-serving-fleet.md
+[c1220]: 20-bringing-a-gpu-node-into-service.md
 [c0206]: ../02-networking/06-network-policies.md
 [vllm-cache-bytes]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/config/cache.py#L382-L389
 [vllm-hint]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/kv_cache_planning.py#L64-L95
