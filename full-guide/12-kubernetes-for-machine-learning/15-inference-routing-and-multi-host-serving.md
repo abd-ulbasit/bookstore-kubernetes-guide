@@ -3045,6 +3045,8 @@ Prefill/decode disaggregation runs the prompt phase and the token phase on
 separate sets of replicas. The [LWS README][lws-readme] names a second API in
 the same repository, DisaggregatedSet, built on LWS for disaggregated prefill
 and decode deployments. This chapter names it and does not use it.
+[12.19](19-planning-an-llm-serving-fleet.md#disaggregation) sizes the KV
+transfer between the two sets and says when the split does not pay.
 
 llm-d packages the serving stack around these ideas. Its [project page][llm-d]
 lists prefill/decode disaggregation and wide expert parallelism over fast
