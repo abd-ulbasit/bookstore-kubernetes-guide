@@ -12,8 +12,9 @@
 # PreferSameNode and the deprecated PreferClose: the hints in the
 # EndpointSlices, where 60 requests from each of two clients land, the hot spot
 # a zone with one Pod gets, and the fallback when a zone has no Pod. (5)
-# internalTrafficPolicy: Local on the same layout, where a node with no
-# endpoint gets none (deliberate).
+# internalTrafficPolicy: Local on the same layout, answered on the node that
+# has an endpoint, against PreferSameNode, which also answers a client whose
+# node has none (the Local timeout itself is chapter 02.07, step 7c).
 #
 # What it creates. Its own kind cluster, p02-02-ds (one control plane, two
 # workers labelled zone-a and zone-b by hand, since kind has no zones), in its
@@ -282,8 +283,7 @@ PY
 CMD
 run <<'CMD'
 kubectl get servicecidr
-kubectl get ipaddress -o name | wc -l
-kubectl get ipaddress 10.96.0.1
+kubectl get ipaddress
 CMD
 
 step 'a restricted namespace, three servers in two zones, two clients, and Services with one or both families'
@@ -420,17 +420,16 @@ run <<'CMD'
 hints web
 CMD
 
-step 'internalTrafficPolicy: Local is a rule (deliberate: a node with no endpoint gets none), trafficDistribution a preference'
+step 'internalTrafficPolicy: Local is a rule, trafficDistribution a preference'
 svc_yaml web-a-only 'app: web, place: a' '  internalTrafficPolicy: Local' | kubectl apply -f - >/dev/null
 sleep 6
 run <<'CMD'
 kubectl -n p02-02-ds get svc web-a-only -o jsonpath='internalTrafficPolicy={.spec.internalTrafficPolicy}{"\n"}'
 tally client-a web-a-only
 CMD
-# client-b runs on a node with no web-a Pod, so Local leaves it no endpoint.
-run <<'CMD'
-kubectl -n p02-02-ds exec client-b -- sh -c 'curl -sS -m 5 http://web-a-only/hostname; echo " (curl exit $?)"'
-CMD
+# client-b runs on a node with no web-a Pod, so under Local it would get no
+# answer (chapter 02.07, step 7c, records that timeout); the switch below gives
+# it one.
 kubectl -n $NS patch svc web-a-only --type merge -p '{"spec":{"internalTrafficPolicy":"Cluster","trafficDistribution":"PreferSameNode"}}' >/dev/null
 wait_hints web-a-only forNodes 1
 run <<'CMD'

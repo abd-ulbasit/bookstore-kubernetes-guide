@@ -1419,8 +1419,8 @@ such as the same zone or the same node. This lab does not run it.
 [02.02 step 6i](02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land)
 does: the EndpointSlice hints and where 60 requests from each client land.
 Kubernetes 1.37 accepts `PreferSameZone`, `PreferSameNode` and `PreferClose`,
-and `PreferClose` is a deprecated alias. The [Service page][traffic-distribution]
-describes the field.
+and `PreferClose` is a deprecated alias. The
+[Service page][traffic-distribution] describes the field.
 
 ### Step 8: conntrack for a TCP flow and a UDP flow
 
