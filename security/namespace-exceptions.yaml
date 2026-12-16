@@ -583,6 +583,21 @@ exceptions:
     chapter: 12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
     expires: 2027-11-30
 
+  - namespace: p12-20-plugin
+    level: privileged
+    reason: >-
+      The 12.20 lab's fake device plugin (the 12.11 build) runs as root and
+      mounts the kubelet's device-plugins directory from the host, because the
+      device plugin API fixes that path for its socket and for kubelet.sock.
+      Baseline forbids hostPath volumes and restricted forbids them and root, so
+      only privileged admits it. The namespace holds only that DaemonSet, audit
+      and warn stay at restricted, and every Pod that asks for a device runs in a
+      separate restricted namespace. The lab runs on its own kind cluster and
+      deletes it at the end.
+    upstream: https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/
+    chapter: 12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md
+    expires: 2027-11-30
+
   - namespace: p12-11-dra-driver
     level: privileged
     reason: >-

@@ -1,0 +1,343 @@
+# Runner recording for 12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49835455938 (attempt 1)
+# Commit: 28bc3106ccd8ab8265f0c2c8a9beef365f18806f
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-20.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## part A: no cluster. Images, drivers and toolkit versions, read as data
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+crane v0.22.1: sha256 0ab7a1d6932a213a... matches the pin and the published file
+kueue chart 0.21.1: sha256 10041fa9d285d08f... matches the pin
+$ kind version; kubectl version --client | head -1; helm version --short; crane version
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+0.22.1
+
+## step 2: crane reads the config of three nvidia/cuda images, by index digest, without pulling a layer
+$ python3 show.py cfg/*.json
+12.4.1-base-ubuntu22.04
+  CUDA_VERSION=12.4.1 NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility User=(root)
+  NVIDIA_REQUIRE_CUDA: 31 clauses; first cuda>=12.4; second brand=tesla,driver>=470,driver<471
+12.9.1-base-ubuntu24.04
+  CUDA_VERSION=12.9.1 NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility User=(root)
+  NVIDIA_REQUIRE_CUDA: 61 clauses; first cuda>=12.9; second brand=unknown,driver>=535,driver<536
+13.5.1-base-ubuntu24.04
+  CUDA_VERSION=13.5.1 NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility User=(root)
+  NVIDIA_REQUIRE_CUDA: 61 clauses; first cuda>=13.5; second brand=unknown,driver>=535,driver<536
+
+## step 3: the version matrix script, and its tests
+$ python3 -m unittest -v test_matrix 2>&1 | tail -n 12
+test_branch_clause_is_an_or (test_matrix.T.test_branch_clause_is_an_or) ... ok
+test_cve_rules (test_matrix.T.test_cve_rules) ... ok
+test_native_first_clause (test_matrix.T.test_native_first_clause) ... ok
+test_terms_in_a_clause_are_an_and (test_matrix.T.test_terms_in_a_clause_are_an_and) ... ok
+test_unreadable_term_is_an_error (test_matrix.T.test_unreadable_term_is_an_error) ... ok
+test_versions_compare_as_numbers (test_matrix.T.test_versions_compare_as_numbers) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.000s
+
+OK
+
+the inventory is made up: the driver and its CUDA version follow the CUDA release notes (Table 4), the rest is an input
+$ python3 matrix.py images cfg inventory.csv; echo "exit=$?"
+node     driver      cuda  brand    image 12.4.1  image 12.9.1  image 13.5.1 
+gpu-a    535.104.05  12.2  tesla    branch        branch        branch       
+gpu-b    550.54.15   12.4  tesla    native        branch        BLOCKED      
+gpu-c    570.124.06  12.8  tesla    native        branch        BLOCKED      
+gpu-d    575.57.08   12.9  tesla    native        native        BLOCKED      
+dev-e    535.104.05  12.2  geforce  branch        BLOCKED       BLOCKED      
+exit=1
+
+check: gpu-a (branch 535) passes the 13.5.1 image through a branch clause and gpu-b (branch 550) is blocked: ok
+check: the GeForce node is blocked for the 12.9.1 and 13.5.1 images: ok
+## step 4: the toolkit versions of the inventory against the three container-toolkit CVEs
+$ python3 matrix.py toolkit inventory.csv; echo "exit=$?"
+gpu-a    toolkit 1.16.1  legacy EXPOSED CVE-2024-0132 CVE-2025-23359 CVE-2025-23266
+gpu-b    toolkit 1.17.4  cdi    EXPOSED CVE-2025-23266
+gpu-c    toolkit 1.17.7  legacy EXPOSED CVE-2025-23266
+gpu-d    toolkit 1.20.1  legacy no listed CVE applies
+dev-e    toolkit 1.20.1  cdi    no listed CVE applies
+exit=1
+
+## step 5 (deliberate): a matrix script that ANDs the clauses instead of ORing them fails its own tests
+$ (cd mutant && python3 -m unittest test_matrix 2>&1 | grep -E '^(FAIL|Ran|FAILED|OK)')
+FAIL: test_branch_clause_is_an_or (test_matrix.T.test_branch_clause_is_an_or)
+FAIL: test_native_first_clause (test_matrix.T.test_native_first_clause)
+Ran 6 tests in 0.001s
+FAILED (failures=2)
+
+## step 6: the smallest MIG profile that holds a model (12.13's arithmetic), as a script
+$ python3 fit.py --params 7615616512 --bytes-per-param 1 --layers 28 --kv-heads 4 --head-dim 128 --tokens 8192
+python3 fit.py --params 7615616512 --bytes-per-param 2 --layers 28 --kv-heads 4 --head-dim 128 --tokens 8192 | head -n 1
+needs 8.28 GiB with a 10% margin -> smallest profile: 1g.10gb
+  1g.5gb    5 GB too small
+  1g.10gb  10 GB fits
+  2g.10gb  10 GB fits
+  3g.20gb  20 GB fits
+  4g.20gb  20 GB fits
+  7g.40gb  40 GB fits
+needs 16.08 GiB with a 10% margin -> smallest profile: 3g.20gb
+
+## part B: one control plane and one worker; the worker joins unvalidated
+## step 7: build the fake device plugin and the torch image, then create the cluster
+$ docker build -q -t "$FAKE" "$SRC" >/dev/null && echo "built $FAKE"
+docker build --progress=plain -t "$GLOO" gloo 2>&1 | grep -E 'torch 2\.|ERROR' | sed 's/^#[0-9]* [0-9.]* //'
+built p12-20/fakegpu:lab
+torch 2.15.0+cpu gloo True
+
+kubectl context: kind-p12-20-node
+the cluster was ready after 46 seconds
+
+$ kubectl get nodes
+kubectl get node "$W" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect}{"\n"}{end}'
+kubectl get node "$W" --show-labels | tr ',' '\n' | grep expected-gpus
+NAME                        STATUS   ROLES           AGE   VERSION
+p12-20-node-control-plane   Ready    control-plane   38s   v1.37.0
+p12-20-node-worker          Ready    <none>          23s   v1.37.0
+gpu.example.com/unvalidated=true:NoSchedule
+gpu.example.com/expected-gpus=3
+
+## step 8: five namespaces: the plugin one is privileged and registered, the others are restricted
+$ kubectl apply -f namespaces.yaml
+namespace/p12-20-val created
+serviceaccount/lab created
+networkpolicy.networking.k8s.io/default-deny created
+namespace/p12-20-team-a created
+serviceaccount/lab created
+networkpolicy.networking.k8s.io/default-deny created
+namespace/p12-20-team-b created
+serviceaccount/lab created
+networkpolicy.networking.k8s.io/default-deny created
+namespace/p12-20-kueue created
+namespace/p12-20-plugin created
+serviceaccount/lab created
+networkpolicy.networking.k8s.io/default-deny created
+
+## step 9: the fake plugin advertises three GPUs; the DaemonSet tolerates the unvalidated taint, nothing else does
+$ kubectl apply -f plugin.yaml
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+daemonset.apps/fake-gpu created
+
+$ kubectl get node "$W" -o jsonpath='capacity {.status.capacity.nvidia\.com/gpu}, allocatable {.status.allocatable.nvidia\.com/gpu}{"\n"}'
+capacity 3, allocatable 3
+
+## step 10 (deliberate): a Pod with no toleration cannot land on the unvalidated node
+$ kubectl -n "$NSA" get pod plain
+kubectl -n "$NSA" get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}' | cut -c1-210; echo
+NAME    READY   STATUS    RESTARTS   AGE
+plain   0/1     Pending   0          0s
+0/2 nodes are available: 2 node(s) had untolerated taint(s). preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+
+
+## step 11: Kueue, and a flavor that carries the toleration, so only the validation queue can reach the node
+NAME: kueue
+NAMESPACE: p12-20-kueue
+STATUS: deployed
+REVISION: 1
+the Kueue webhooks answer
+$ kubectl apply -f validation-queue.yaml
+resourceflavor.kueue.x-k8s.io/p12-20-unvalidated created
+clusterqueue.kueue.x-k8s.io/p12-20-validation created
+localqueue.kueue.x-k8s.io/validation created
+
+## step 12: the acceptance identity, and the stand-in for the controller
+$ kubectl apply -f accept-rbac.yaml
+kubectl auth can-i patch nodes --as=system:serviceaccount:$NSV:acceptance 2>/dev/null
+kubectl auth can-i delete nodes --as=system:serviceaccount:$NSV:acceptance 2>/dev/null
+kubectl auth can-i create pods -n $NSV --as=system:serviceaccount:$NSV:acceptance
+serviceaccount/acceptance created
+clusterrole.rbac.authorization.k8s.io/p12-20-acceptance created
+clusterrolebinding.rbac.authorization.k8s.io/p12-20-acceptance created
+role.rbac.authorization.k8s.io/acceptance created
+rolebinding.rbac.authorization.k8s.io/acceptance created
+yes
+no
+no
+
+## step 13: the validation Job: four ranks, two Pods with two processes each, a service and a policy for them
+$ kubectl apply -f val-net.yaml
+service/val created
+networkpolicy.networking.k8s.io/allow-ranks created
+
+## step 14: a first run with no threshold records this node's busbw, which stands in for the fleet's baseline for the node class
+$ kubectl -n "$NSV" get workload -o custom-columns=NAME:.metadata.name,QUEUE:.spec.queueName,ADMITTED:.status.admission.clusterQueue
+kubectl -n "$NSV" get pods -l app=val -o jsonpath='{range .items[*]}{.spec.nodeName}{" tolerates "}{.spec.tolerations[?(@.key=="gpu.example.com/unvalidated")].key}{"\n"}{end}'
+kubectl -n "$NSV" logs -l job-name=val-baseline --tail=-1 --prefix=false | grep -E '^(size|gate)'
+NAME                     QUEUE        ADMITTED
+job-val-baseline-2f6f3   validation   p12-20-validation
+p12-20-node-worker tolerates gpu.example.com/unvalidated
+p12-20-node-worker tolerates gpu.example.com/unvalidated
+size   1 MiB  time      2.8 ms  algbw  0.378 GB/s  busbw  0.566 GB/s
+size   4 MiB  time      5.3 ms  algbw  0.792 GB/s  busbw  1.188 GB/s
+size  16 MiB  time     16.6 ms  algbw  1.012 GB/s  busbw  1.518 GB/s
+size  64 MiB  time     63.0 ms  algbw  1.064 GB/s  busbw  1.597 GB/s
+gate: ranks=4 sum_ok=True busbw_64MiB=1.597 GB/s min=0.000 GB/s -> pass
+
+baseline busbw 1.597 GB/s; the pass threshold is half of it (0.798) and the failing threshold is four times it (6.388)
+
+## step 15: the gated run passes, the controller untaints and labels the node
+$ kubectl -n "$NSV" logs -l job-name=val-gate --tail=-1 --prefix=false | grep -E '^(size|gate|rank)' | sort
+bash accept-node.sh "$W" val-gate
+kubectl get node "$W" -o jsonpath='taints: {.spec.taints}{"\n"}validated-on: {.metadata.labels.gpu\.example\.com/validated-on}{"\n"}'
+gate: ranks=4 sum_ok=True busbw_64MiB=1.607 GB/s min=0.798 GB/s -> pass
+rank 0 peak RSS 303 MiB
+rank 1 peak RSS 303 MiB
+rank 2 peak RSS 303 MiB
+rank 3 peak RSS 303 MiB
+size   1 MiB  time      3.5 ms  algbw  0.302 GB/s  busbw  0.453 GB/s
+size   4 MiB  time      4.7 ms  algbw  0.884 GB/s  busbw  1.326 GB/s
+size  16 MiB  time     17.3 ms  algbw  0.971 GB/s  busbw  1.456 GB/s
+size  64 MiB  time     62.6 ms  algbw  1.071 GB/s  busbw  1.607 GB/s
+node/p12-20-node-worker untainted
+node/p12-20-node-worker labeled
+p12-20-node-worker: validated (gate: ranks=4 sum_ok=True busbw_64MiB=1.607 GB/s min=0.798 GB/s -> pass)
+taints: 
+validated-on: 2026-12-16
+
+check: the validation Job passed: ok
+check: the node has no unvalidated taint left: ok
+## step 16: the node takes work: the plain Pod from step 10 schedules, and a Pod with no GPU request sees no /dev/nvidia*
+$ kubectl -n "$NSA" get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+kubectl -n "$NSA" logs plain
+kubectl -n "$NSA" exec nogpu -- sh -c 'ls /dev | grep -c nvidia || true'
+NAME    NODE                 PHASE
+nogpu   p12-20-node-worker   Running
+plain   p12-20-node-worker   Running
+0
+FAKE_GPU_VISIBLE_DEVICES=gpu-2
+0
+
+on this node the second count is 0 because there is no GPU at all; the check means something only on a real GPU node
+## step 17: sharing. The device plugin config (the real schema) says 4 replicas; the fake plugin advertises what that config would
+$ cat cfg/time-slicing.yaml cfg/layout.txt
+version: v1
+sharing:
+  timeSlicing:
+    renameByDefault: false
+    failRequestsGreaterThanOne: true
+    resources:
+      - name: nvidia.com/gpu
+        replicas: 4
+the node is stood in for as three A100-40GB cards, migStrategy: mixed
+  GPU 0   whole, time-sliced by the config above      -> nvidia.com/gpu          1 x 4 replicas = 4
+  GPU 1   MIG, seven 1g.5gb instances (documented max) -> nvidia.com/mig-1g.5gb   7
+  GPU 2   MIG, two 3g.20gb instances (documented max)  -> nvidia.com/mig-3g.20gb  2
+
+## step 18: a layout change needs a free GPU: cordon and drain, change the advertisement, uncordon (the MIG manager does the same dance on a real node)
+$ kubectl cordon "$W"
+kubectl drain "$W" --ignore-daemonsets --delete-emptydir-data --timeout=120s 2>&1 | tail -n 2
+kubectl apply -f plugin-sliced.yaml
+node/p12-20-node-worker cordoned
+pod/val-gate-1-75xsm evicted
+node/p12-20-node-worker drained
+Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
+daemonset.apps/fake-gpu configured
+
+$ kubectl uncordon "$W"
+kubectl get node "$W" -o json | python3 -c 'import json,sys; a=json.load(sys.stdin)["status"]["allocatable"]; [print(k, a[k]) for k in sorted(a) if k.startswith("nvidia.com")]'
+node/p12-20-node-worker uncordoned
+nvidia.com/gpu 4
+nvidia.com/mig-1g.5gb 7
+nvidia.com/mig-3g.20gb 2
+
+a changed layout is a changed node: it goes back through validation (the lifecycle in the chapter), which this lab does in step 22
+## step 19: Kueue flavors and quotas over the advertised names, one ClusterQueue per tenant
+$ kubectl apply -f sharing-queues.yaml
+kubectl apply -f tenant-jobs.yaml
+resourceflavor.kueue.x-k8s.io/p12-20-timesliced created
+resourceflavor.kueue.x-k8s.io/p12-20-mig-mixed created
+clusterqueue.kueue.x-k8s.io/p12-20-team-a created
+clusterqueue.kueue.x-k8s.io/p12-20-team-b created
+localqueue.kueue.x-k8s.io/shared created
+localqueue.kueue.x-k8s.io/shared created
+job.batch/a-sliced created
+job.batch/a-extra created
+job.batch/a-mig1 created
+job.batch/a-mig3 created
+job.batch/b-sliced created
+job.batch/b-mig1 created
+job.batch/b-mig3 created
+
+## step 20: who was admitted: the quotas count names, and a name a queue does not cover is not admitted (deliberate: a-extra and a-mig3)
+$ kubectl get workloads -A -o custom-columns=NS:.metadata.namespace,JOB:.metadata.ownerReferences[0].name,ADMITTED:.status.admission.clusterQueue
+kubectl -n "$NSA" get workload -o jsonpath='{range .items[?(@.metadata.ownerReferences[0].name=="a-mig3")]}{.status.conditions[0].message}{"\n"}{end}' | cut -c1-200
+kubectl -n "$NSA" get workload -o jsonpath='{range .items[?(@.metadata.ownerReferences[0].name=="a-extra")]}{.status.conditions[0].message}{"\n"}{end}' | cut -c1-200
+kubectl get pods -A -l job-name --field-selector status.phase=Running -o custom-columns=NS:.metadata.namespace,POD:.metadata.generateName,SELECTOR:.spec.nodeSelector
+NS              JOB            ADMITTED
+p12-20-team-a   a-extra        <none>
+p12-20-team-a   a-mig1         p12-20-team-a
+p12-20-team-a   a-mig3         <none>
+p12-20-team-a   a-sliced       p12-20-team-a
+p12-20-team-b   b-mig1         p12-20-team-b
+p12-20-team-b   b-mig3         p12-20-team-b
+p12-20-team-b   b-sliced       p12-20-team-b
+p12-20-val      val-baseline   p12-20-validation
+p12-20-val      val-gate       p12-20-validation
+couldn't assign flavors to pod set main: resource nvidia.com/mig-3g.20gb unavailable in ClusterQueue
+couldn't assign flavors to pod set main: insufficient unused quota for nvidia.com/gpu in flavor p12-20-timesliced, 1 more needed
+NS              POD         SELECTOR
+p12-20-team-a   a-mig1-     map[gpu.example.com/mig-strategy:mixed]
+p12-20-team-a   a-sliced-   map[gpu.example.com/sharing:time-slicing]
+p12-20-team-b   b-mig1-     map[gpu.example.com/mig-strategy:mixed]
+p12-20-team-b   b-mig3-     map[gpu.example.com/mig-strategy:mixed]
+p12-20-team-b   b-sliced-   map[gpu.example.com/sharing:time-slicing]
+
+## step 21: fractional GPUs as a cost per tenant: a script over the running Pods and a stated price
+$ kubectl get pods -A -l job-name -o json | python3 chargeback.py 1.00
+p12-20-team-a      1.071 USD/h
+p12-20-team-b      1.536 USD/h
+platform           0.393 USD/h  (idle replicas and slices, and the 1/7 the two 3g.20gb instances leave unusable)
+node total         3.000 USD/h  (3 cards at 1.00)
+
+## step 22: the repaired node goes back to unvalidated, and a run that cannot meet its threshold cordons it with an Event
+$ kubectl taint node "$W" gpu.example.com/unvalidated=true:NoSchedule --overwrite
+kubectl label node "$W" gpu.example.com/validated-on-
+node/p12-20-node-worker modified
+node/p12-20-node-worker unlabeled
+
+$ kubectl -n "$NSV" logs -l job-name=val-fail --tail=-1 --prefix=false | grep -E '^gate'
+kubectl -n "$NSV" get job val-fail -o jsonpath='{.status.conditions[?(@.status=="True")].type}{"\n"}'
+bash accept-node.sh "$W" val-fail
+kubectl get node "$W" -o jsonpath='unschedulable={.spec.unschedulable}{"\n"}'
+kubectl get events --field-selector involvedObject.name="$W",reason=AcceptanceFailed -o custom-columns=TYPE:.type,REASON:.reason,MESSAGE:.message
+gate: ranks=4 sum_ok=True busbw_64MiB=1.565 GB/s min=6.388 GB/s -> FAIL
+FailureTarget Failed
+node/p12-20-node-worker cordoned
+event/acceptance-nbg85 created
+p12-20-node-worker: cordoned (gate: ranks=4 sum_ok=True busbw_64MiB=1.565 GB/s min=6.388 GB/s -> FAIL)
+unschedulable=true
+TYPE      REASON             MESSAGE
+Warning   AcceptanceFailed   gate: ranks=4 sum_ok=True busbw_64MiB=1.565 GB/s min=6.388 GB/s -> FAIL
+
+check: the failing run cordoned the node: ok
+check: an Event records the failure: ok
+check: the acceptance identity cannot delete the node: ok
+## step 23: the footprint: the node containers at their peak during the validation Jobs, then now, and the host memory pressure
+$ python3 peak.py mem.samples
+peak p12-20-node-control-plane: 767.0 MiB
+peak p12-20-node-worker: 878.2 MiB
+peak of the two nodes added: 1645.2 MiB (maxima may fall at different moments)
+
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$CP" "$W"
+cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
+p12-20-node-control-plane 787.2MiB / 15.61GiB
+p12-20-node-worker 221.8MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4474
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4054
+
+## step 24: clean up (the cluster, the images and the work directory go with the script)
+checks failed: 0
