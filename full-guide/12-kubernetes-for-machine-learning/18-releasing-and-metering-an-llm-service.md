@@ -95,9 +95,9 @@ The rename that does this is the one in
 
 A mirror copies traffic to a new version and drops the answers. It loads the
 new version with real requests and the client never sees it. It does not give
-the gate what it needs. In the lab the mirrored copies reached the new pool
-and its picker did not score them, so a mirror shows how a pool copes with
-requests, not how the picker would route them.
+the gate what it needs. In the lab the picker of the mirrored pool logged no
+scoring lines for the copies. Read a mirror as a load test of the pool, and
+check separately whether copies go through the picker.
 
 **The metering loop.** Before a request is forwarded, the gateway reads the
 tokens the tenant has already been charged in the current window. If the
@@ -131,21 +131,32 @@ that goes deeper.
 |---|---|---|---|
 | A slower or worse model is Ready | Gate on TTFT p95 and 5xx | 6, 7, 9 | [07.05][d705] |
 | An engine renames a metric | Refuse when a series is missing | 10 | [12.13][c13] |
-| An adapter file is swapped | Pin by SHA-256, refuse a mismatch | 11 | [12.09][c09] |
+| An adapter file is swapped | Pin by SHA-256 where the engine reads the file, refuse a mismatch (the lab checked a different copy) | 11 | [12.09][c09] |
 | A client header drains a tenant | Take the tenant from a token claim | 19 | [12.09][c09] |
 | One tenant exhausts everyone | Meter tokens per tenant | 17 | [13.07][d1307] |
-| A large `max_tokens` spends it | Set a per-tenant `max_tokens` | 18 | [12.09][c09] |
+| A large `max_tokens` spends it | Set a per-tenant `max_tokens`, and `max_completion_tokens` too (not run) | 18 | [12.09][c09] |
+| The rate limit service or Redis is down or slow | Decide `failClosed`, alert on both (not run) | 15 | [Envoy Gateway][eg-types] |
 | A provider or pool outage | Priority fallback to a second pool | 20 | [AI Gateway][fallback] |
 | A stream is charged at its end | Size the limit for the largest stream | 21 | [02.08][d208] |
 | A Pod is killed mid-generation | Grace period over the longest stream | 12 | [02.08][d208] |
 
-Three rows need a note.
+Four rows need a note.
 
 The budget in the lab is the gateway's rate limit, reading token usage. The
 quota policy, which scopes a budget to a backend and a model, needs a
 dedicated rate limit service that the Helm chart does not deploy, and by
 default its checks fail open when that service is absent. The lab does not use
-it, and the chapter lists it under "Cited, not run".
+it, and the chapter lists it under "Cited, not run". The control the lab does
+use, Envoy Gateway's global rate limit, also fails open by default. Its
+`rateLimit.failClosed` is false unless it is set, and the proxy waits 20 ms for
+the rate limit service ([`envoygateway_types.go` at v1.10.1][eg-types]). The
+lab's Redis runs with `--save ""` and `--appendonly no`, so a Redis restart
+resets every tenant's budget. The lab never stopped Redis or the rate limit
+Pod, so none of this was run.
+
+The `max_tokens` row has a gap. The lab capped only `max_tokens`, and the
+chat schema also carries `max_completion_tokens`, which the engine reads first.
+Step 18 says what that means and that it was not run.
 
 The stream row is a limit of the metering loop. The budget learns the size of
 a stream only when the stream ends, and an admitted stream is not cut when it
@@ -158,10 +169,12 @@ sends TERM, then SIGKILL when the grace period ends, and the default
 `terminationGracePeriodSeconds` is 30 seconds ([Pod termination][r14]).
 
 The table is not a threat model for an LLM service. Prompt injection, model
-extraction and the content of answers belong to other chapters. Two lab
+extraction and the content of answers belong to other chapters. Three lab
 choices also have a gap that is stated, not hidden: the adapter list has no
-signer, and the gateway namespaces have no NetworkPolicy (Part B says which
-traffic paths the lab left without allow rules).
+signer, the adapter digest is checked on a different copy of the file than the
+one the server would load (step 11), and the gateway namespaces have no
+NetworkPolicy (Part B says which traffic paths the lab left without allow
+rules).
 
 ## Diagrams
 
@@ -207,11 +220,15 @@ speed or quality of a real model.
 captured output, not the manifests, as the load lab in
 [06.06](../06-production-readiness/06-capacity-and-cost.md) does. The Quick
 Reference shows the ones you would edit: the weighted and mirrored route, the
-token-limit policy and a model Deployment. Every Pod the script creates
-carries the baseline from [01.01](../01-core-workloads/01-pods.md): a
-non-root user, a `RuntimeDefault` seccomp profile, no privilege escalation, a
-read-only root filesystem, all capabilities dropped, no service account token,
-and a memory limit.
+token-limit policy and a model Deployment. Every Pod built from the script's
+own manifests (the model servers, the simulators and Redis) carries the
+baseline from [01.01](../01-core-workloads/01-pods.md): a non-root user, a
+`RuntimeDefault` seccomp profile, no privilege escalation, a read-only root
+filesystem, all capabilities dropped, no service account token, and a memory
+limit. Pods that charts and controllers create run under the chart's own
+security context, in a namespace labelled `restricted`, so admission refused
+anything weaker than the restricted profile. The picker keeps a service
+account token because it calls the API.
 
 ### Lab header
 
@@ -247,8 +264,9 @@ and a memory limit.
   `redis-system` in cluster B. Each is labelled `restricted` before anything
   is installed in it.
 - **Script and recording.** [`labs/12-18.sh`][script] runs every step. It is
-  1,024 lines, over the 300 to 700 lines the lab set out to write. Its
-  recorded output is [`evidence/12-18.txt`][evidence].
+  1,024 lines, over the 300 to 700 lines the lab set out to write, and this
+  chapter is about 2,900 lines, over the 1,200 to 1,800 it set out to write.
+  Its recorded output is [`evidence/12-18.txt`][evidence].
 - **Guards.** The script refuses to start when the Docker CLI points at a
   remote engine (it checks `DOCKER_HOST` and the Docker context). The kind
   config runs etcd with `unsafe-no-fsync`, which
@@ -288,199 +306,31 @@ then it runs the gate against a canary that is configured to be slow.
 
 #### Install and two versions behind one route (steps 1 to 4)
 
-The install is the one in the hands-on section of [12.15][c15], with its
-pins. Every download is checked against a SHA-256 before anything is applied,
-and the picker chart is checked against its digest before it is installed.
-This part lists only what differs.
+Steps 1 to 3 are the install of [12.15][c15] with its pins, so they are not
+repeated here: a one-node kind cluster, every download checked against a
+SHA-256 before anything is applied (the Gateway API v1.7.0 CRDs, the GIE and
+llm-d-router manifests, the Istio base and istiod charts), and istiod
+installed with the Inference Extension switched on. The commands and their
+output for this run are in [`evidence/12-18.txt`][evidence]. Only what
+differs is listed below.
 
+- The cluster is `p12-18-release`, and the namespaces are `p12-18-istio`,
+  `p12-18-igw` and `p12-18-pool`, each labelled `restricted` first.
 - Each version has its own picker and its own InferencePool. Version v1 runs
   llm-d-inference-sim v1.0.2 in two Pods. Version v2 runs v1.1.0, and it has
   an InferencePool and a picker but no Pods until step 6.
 - The gateway is not given an address on kind. kind has no load balancer, so
   the gateway reports `Programmed=False` with the reason `AddressNotAssigned`.
-  The lab reaches the gateway with a port-forward.
+  The lab reaches the gateway with a port-forward from `localhost:18080` to
+  the Istio gateway Service in cluster A, which the script starts.
 - The route sends traffic by weight to the two pools. Its first rule starts at
   100 percent for v1.
 
 The commands below are the ones the script runs, with the output it printed.
-
-Check the tools first. The first block is the script's SHA-256 check of kind,
-kubectl and Helm against their pins, and the command after it prints their
-versions.
-
-<!-- gate: output -->
-
-```text
-kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
-kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
-helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
-```
-
-```bash
-kind version; kubectl version --client | head -1; helm version --short
-```
-
-<!-- gate: output -->
-
-```text
-kind v0.33.0 go1.26.7 linux/amd64
-Client Version: v1.37.2
-v3.22.1+gd6c1a0e
-```
-
-Create cluster A, one node, restricted by default. The kind config names the
-cluster `p12-18-release`.
-
-```bash
-kind create cluster --config p12-18-release.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
-```
-
-<!-- gate: output -->
-
-```text
-Creating cluster "p12-18-release" ...
-Set kubectl context to "kind-p12-18-release"
-```
-
-```bash
-kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
-```
-
-<!-- gate: output -->
-
-```text
-NAME                           VERSION   RUNTIME
-p12-18-release-control-plane   v1.37.0   containerd://2.3.4
-```
-
-Next come the CRDs and Istio. Each download is pinned to a release, and each
-one is checked against its SHA-256 before anything is applied. The check
-stops the run with `checksum mismatch, nothing was applied` if a file differs.
-
-```bash
-curl -fsSL --retry 5 --retry-all-errors -o gateway-api-v1.7.0-standard-install.yaml https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
-curl -fsSL --retry 5 --retry-all-errors -o gie-v1.6.2-v1-manifests.yaml https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/v1-manifests.yaml
-curl -fsSL --retry 5 --retry-all-errors -o llm-d-router-v1.1.0-manifests.yaml https://github.com/llm-d/llm-d-router/releases/download/v1.1.0/manifests.yaml
-curl -fsSL --retry 5 --retry-all-errors -o base-1.32.1.tgz https://blob.istio.io/istio-release/charts/base-1.32.1.tgz
-curl -fsSL --retry 5 --retry-all-errors -o istiod-1.32.1.tgz https://blob.istio.io/istio-release/charts/istiod-1.32.1.tgz
-sha256sum -c - <<'SUMS' || { echo 'checksum mismatch, nothing was applied' >&2; exit 1; }
-4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1  gateway-api-v1.7.0-standard-install.yaml
-f410dfca474608c02903087b47f1ac081706dfb6dfe7f83d00a7cc7e00c4ad0d  gie-v1.6.2-v1-manifests.yaml
-e0959091420547a6cce7b883eff3480346ae58599c8f04eda48c1273c97e766e  llm-d-router-v1.1.0-manifests.yaml
-0e0086f92ce212d2ec0268eaefbc79ffab0b794efe2b52fb649f4ec915814ff7  base-1.32.1.tgz
-2ce2c49f69991fb6aa613fb3d1fafe573ef73ee48793d2cba1878c97c3c28ee9  istiod-1.32.1.tgz
-SUMS
-```
-
-<!-- gate: output -->
-
-```text
-gateway-api-v1.7.0-standard-install.yaml: OK
-gie-v1.6.2-v1-manifests.yaml: OK
-llm-d-router-v1.1.0-manifests.yaml: OK
-base-1.32.1.tgz: OK
-istiod-1.32.1.tgz: OK
-```
-
-```bash
-kubectl apply --server-side -f gateway-api-v1.7.0-standard-install.yaml | wc -l
-```
-
-<!-- gate: output -->
-
-```text
-12
-```
-
-```bash
-kubectl apply --server-side -f gie-v1.6.2-v1-manifests.yaml | wc -l
-```
-
-<!-- gate: output -->
-
-```text
-1
-```
-
-```bash
-kubectl apply --server-side -f llm-d-router-v1.1.0-manifests.yaml | wc -l
-```
-
-<!-- gate: output -->
-
-```text
-2
-```
-
-Check that the two InferencePool and InferenceObjective CRDs are served. The
-InferencePool is served as `v1`. The InferenceObjective keeps `v1alpha2` as
-its storage version.
-
-```bash
-kubectl get crd inferencepools.inference.networking.k8s.io inferenceobjectives.llm-d.ai -o jsonpath='{range .items[*]}{.metadata.name}{": "}{range .spec.versions[*]}{.name}{" served="}{.served}{" storage="}{.storage}{"; "}{end}{"\n"}{end}'
-```
-
-<!-- gate: output -->
-
-```text
-inferencepools.inference.networking.k8s.io: v1 served=true storage=true; 
-inferenceobjectives.llm-d.ai: v1 served=true storage=false; v1alpha2 served=true storage=true; 
-```
-
-Before the charts go in, the lab prints the Istio namespace's label check:
-
-<!-- gate: output -->
-
-```text
-namespace p12-18-istio: restricted
-```
-
-```bash
-helm install istio-base base-1.32.1.tgz -n p12-18-istio --set defaultRevision=default --set global.istioNamespace=p12-18-istio -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
-```
-
-<!-- gate: output -->
-
-```text
-istio-base deployed base-1.32.1
-```
-
-```bash
-helm install istiod istiod-1.32.1.tgz -n p12-18-istio --wait --timeout 5m \
-  --set global.istioNamespace=p12-18-istio \
-  --set global.proxy.image=docker.io/istio/proxyv2@sha256:1fff279f1949f8739496a194dd7ea73745303f6d20d0abff5d7fdb7ce5411384 \
-  --set image=docker.io/istio/pilot@sha256:7ab71cdb23ece0dfb2af6a517e370f1d78499c28325248131e72dbd009cc636f \
-  --set autoscaleEnabled=false \
-  --set seccompProfile.type=RuntimeDefault \
-  --set resources.requests.cpu=100m --set resources.requests.memory=256Mi \
-  --set global.proxy.resources.requests.cpu=50m --set global.proxy.resources.requests.memory=64Mi \
-  --set global.proxy.resources.limits.memory=256Mi \
-  --set gateways.seccompProfile.type=RuntimeDefault \
-  --set meshConfig.rootNamespace=p12-18-istio \
-  --set meshConfig.accessLogFile=/dev/stdout \
-  --set env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true \
-  --set env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
-```
-
-<!-- gate: output -->
-
-```text
-istiod deployed istiod-1.32.1
-```
-
-```bash
-kubectl wait --for=condition=Accepted gatewayclass/istio --timeout=120s
-```
-
-<!-- gate: output -->
-
-```text
-gatewayclass.gateway.networking.k8s.io/istio condition met
-```
-
-The install sets the seccomp profile to `RuntimeDefault` for istiod and for
-the gateway. It also turns the autoscaler off, which keeps the lab's Pod
-count fixed.
+They are the script's transcript, not a tutorial to paste. They rely on helper
+functions, request files and two port-forwards (`localhost:18080` to the Istio
+gateway in cluster A, `localhost:18081` to the Envoy proxy in cluster B) that
+the script sets up. Run the script to follow along.
 
 Now the two model versions. Version v1 is the stable version. Its Deployment
 and ServiceAccount go in first. Then the NetworkPolicies default-deny ingress
@@ -522,33 +372,10 @@ Waiting for deployment "model-v1" rollout to finish: 1 of 2 updated replicas are
 deployment "model-v1" successfully rolled out
 ```
 
-The picker chart is pulled by digest, and the digest is compared with the pin
-before anything is installed. A mismatch stops the run.
-
-```bash
-helm pull oci://ghcr.io/llm-d/charts/llm-d-router-gateway --version v1.1.0 2>&1 | tee helm-pull.txt
-```
-
-<!-- gate: output -->
-
-```text
-Pulled: ghcr.io/llm-d/charts/llm-d-router-gateway:v1.1.0
-Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6
-```
-
-```bash
-grep -q 'Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6' helm-pull.txt || { echo 'chart digest mismatch, nothing was installed' >&2; exit 1; }
-echo "chart digest matches the pin"
-```
-
-<!-- gate: output -->
-
-```text
-chart digest matches the pin
-```
-
-The script's `epp_install` function installs one picker and one InferencePool
-per version. The v2 pool is installed now, with no Pods behind it yet.
+The picker chart is pulled by digest and checked against its pin before
+anything is installed, as in [12.15][c15]. The script's `epp_install`
+function installs one picker and one InferencePool per version. The v2 pool
+is installed now, with no Pods behind it yet.
 
 ```bash
 epp_install v1   # helm upgrade --install pool-v1 ...: one picker and one InferencePool for version v1
@@ -1152,6 +979,12 @@ the series is gone, and the gate has to check each name it reads.
 [12.13][r5] covers the rename itself and a CI gate for it. That gate catches
 only the names it was told about, and so does the check above.
 
+A rename is one thing an engine upgrade can break. It can also change
+defaults (the scheduler, the context length, sampling, the cache sizing),
+which no check of metric names sees, so compare the effective configuration or
+the startup flags of the old and the new engine. The lab did not do this, and
+it states no specific default change.
+
 Now a deliberate fault in the new engine. The simulator answers 30 percent of
 requests with a 503. Set the failure rate with the simulator's admin endpoint,
 send the canary 10 percent of the traffic, and run the gate:
@@ -1355,8 +1188,11 @@ model-v2-64d6cbb668-zss7t requests=111 adapters=bookstore-sim,base-warm
 The replica that holds `book-tone` now counts 7 requests: the long one that
 was sent to it directly and the six that came through the gateway. The other
 replica still counts 111, the number it had before the load, so the picker
-sent none of the six there. All six returned 200. The lab did not print the
-picker's scores, so it shows where the requests went and not why.
+sent none of the six there. All six returned 200. In this run all six went to
+the replica that holds `book-tone`. The lab's picker adds the affinity score
+(weight 3) to the queue score and the KV-cache score (weight 2 each), so
+affinity favours that replica but does not pin requests to it. The lab did not
+print the picker's scores, so it shows where the requests went and not why.
 
 Next, send a request straight to the other replica, the one without the
 adapter. It does not get through:
@@ -1377,9 +1213,9 @@ Error from server (NotFound): the server could not find the requested resource
 ```
 
 The simulator answers 404 for a model it has not loaded, and the API server
-proxy relays that status as NotFound. Routing
-keeps adapter requests on the replica that holds the adapter, and a request
-that reaches the other one fails, so the adapter has to be loaded on every
+proxy relays that status as NotFound. A request that reaches a replica
+without the adapter fails, and routing favours the replica that holds the
+adapter without guaranteeing it, so the adapter has to be loaded on every
 replica that may be picked.
 
 The lock file is the check on the file itself. Change `sql-helper` after its
@@ -1402,7 +1238,13 @@ sha256sum: WARNING: 1 computed checksum did NOT match
 refusing to load sql-helper: the file does not match its pinned digest
 ```
 
-The changed file is not loaded. This check is weaker than a signature:
+The changed file is not loaded. The file checked is the one on the machine
+that runs the script. The path sent to the server, `/adapters/<name>.bin`, is a
+different one, and the simulator reads neither. In production the digest has to
+be checked where the engine reads the file (an init container, or the volume
+the adapter is mounted from, read-only to the server), and the adapter loaded
+by that digest, or the file can change between the check and the load. This
+check is also weaker than a signature:
 nothing signs the list, so whoever writes `adapters.lock` decides what it
 says, and a digest shows that a file did not change, not who made it.
 [12.09][r10] covers provenance, with signed models.
@@ -1437,10 +1279,14 @@ that cuts an answer. [02.08][r11] covers streams through a gateway, and
 [Part A5 of 12.15][r12] covers rolling and deleting model servers under
 traffic. This section adds only what is specific to an LLM.
 
-The simulator stops work when no one reads the response. Its metrics page
-says a streamed request is aborted "at the first failed write to the client",
-and that an aborted request "stops at once" and releases its KV cache blocks
-([metrics at v1.1.0][r13]).
+The simulator aborts a streamed request when a write to the client fails. Its
+metrics page says a streamed request is aborted "at the first failed write to
+the client", and that an aborted request "stops at once" and releases its KV
+cache blocks ([metrics at v1.1.0][r13]). The same page says a non-streamed
+request runs to completion even if its client disconnects, so only streamed
+requests are shown to stop here. A real engine must be checked for both.
+The helpers `running` and `drain` and the request files `stream-short.json`
+and `stream.json` are defined in the script, outside the blocks below.
 Two streams start here, and one client leaves at 1.5 s:
 
 ```bash
@@ -1468,7 +1314,9 @@ the other client finished: 0
 ```
 
 The count went from 2 to 1 when the client left, and to 0 when the other
-stream ended. The abandoned request did not keep running.
+stream ended. The abandoned streamed request did not keep running. The first
+label says 0.8 s, but the script sleeps 1 s before that reading, so read it as
+about 1 s; the figure is not supported.
 
 Now the harder case. The next command deletes the Pod that is serving a
 long stream. The grace period is the time the kubelet waits after SIGTERM
@@ -1791,7 +1639,8 @@ The script defines three helpers for the requests that follow. `chat` sends
 one chat completion with an `x-tenant-id` header and a `max_tokens` value, and
 writes the response headers and body to files. `usage` prints the usage object
 of the last body, and `remaining` prints the remaining-budget header. The
-script prints their definitions in step 16.
+script prints their definitions in step 16. They send to `localhost:18081`, a
+port-forward from the script to the Envoy proxy Service in cluster B.
 
 One request from the tenant `alpha` costs 15 tokens. The check reads the usage
 already charged, and the response's own usage is charged after the response
@@ -1808,6 +1657,10 @@ alpha asks once: 200
 {"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}
 ```
 
+The first alpha response carried no `x-ratelimit-remaining` header in this
+recording, so `remaining` printed nothing. Other runs printed
+`x-ratelimit-remaining: 200` there, and the cause was not isolated.
+
 The tenant `reader` sends 12 small requests, and the tenant `writer` sends 4
 large ones. The long prompt is the sentence repeated 20 times.
 
@@ -1823,6 +1676,10 @@ reader, 12 small requests: 200 200 200 200 200 200 200 200 200 200 200 200
 {"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}
 x-ratelimit-remaining: 35
 ```
+
+The check reads usage already charged, so the remaining header on a response
+is the budget before that request's own charge. The 12th reader response shows
+35 = 200 - 11 x 15, and the next one shows 20.
 
 ```bash
 echo "writer, 4 large requests: $(for i in 1 2 3 4; do chat writer 150 "$LONGP"; echo -n ' '; done)"
@@ -1938,6 +1795,21 @@ tenant free asks for 5 tokens: 200
 
 The tenant `pro` is not capped in this lab. Its reply used 23 completion
 tokens.
+
+The lab capped `max_tokens` only, and that is not the whole control. The
+OpenAI chat schema also carries `max_completion_tokens`, and an engine reads
+it first. The simulator's `GetMaxCompletionTokens()` returns
+`MaxCompletionTokens` when it is set and falls back to `MaxTokens` only
+otherwise ([`request.go` at v1.1.0][sim-request], used in
+`pkg/endpoint/request.go` line 247). vLLM's chat request does the same: its
+`build_tok_params` takes `max_completion_tokens` first
+([`protocol.py` on main][vllm-protocol]). So a free-tier client that sends
+`max_completion_tokens: 5000` goes past the 20-token cap. The lab never sent
+that field. A cap has to set both fields, or remove `max_completion_tokens`
+with `bodyMutation` `remove`, which the same documentation page lists
+([header and body mutations][ref8]), and this was not run. The engine's own
+context limit, `--max-model-len` in [12.09][c09], is the backstop that holds
+whatever the gateway does.
 
 #### Tenant identity (step 19, deliberate)
 
@@ -2228,10 +2100,13 @@ after the stream and one more small request: x-ratelimit-remaining: 160
 ```
 
 The stream's usage chunk reported 25 total tokens: 15 prompt and 10
-completion. The budget went from 200 to 160 across the stream and one more
-small request, 40 tokens in all, and the stream's 25 is part of that. The
-lab reads only the two budget values and not the usage of the small request,
-so it does not split the 40 between the two.
+completion. The `remaining` header on a response is the budget before that
+request's own charge. The first reading, 200, comes from a small request whose
+own tokens were not yet counted. The second reading, 160, comes from the next
+small request, after the first small request and the stream were charged:
+200 - 15 - 25 = 160. The 25 is the usage the stream reported. The 15 is what
+is left by subtraction, and it matches the small request of step 16. The lab
+did not print the first small request's own usage.
 
 A stream is held open for as long as the client reads it, and how long
 that can be is a timeout question. Chapter
@@ -2353,6 +2228,20 @@ tested result.
 - **Signed adapters and provenance.** The lab pins adapter files by SHA-256
   and nothing more. Signing, signers and what they prove are
   [12.09][c09]'s subject.
+- **`max_completion_tokens` bypass of the cap.** The lab capped `max_tokens`
+  only. The simulator and vLLM read `max_completion_tokens` first (step 18),
+  and no request in the lab sent it.
+- **The rate limit service or Redis down, slow or restarted.** Envoy Gateway's
+  `rateLimit.failClosed` is false by default and the timeout is 20 ms
+  ([`envoygateway_types.go` at v1.10.1][eg-types]), so the metered path would
+  fail open, and the lab's Redis keeps no data across a restart. The lab
+  never stopped either.
+- **A non-streamed request whose client disconnects.** The simulator's
+  documents say it runs to completion ([metrics][sim-metrics]). The lab
+  showed streams only.
+- **Engine default changes, and inter-token latency as a gate input.** An
+  upgrade can change defaults that no metric-name check sees, and the gate
+  does not read inter-token latency. [12.13][c13]'s SLIs name it.
 - **A real provider for fallback.** The fallback pool is a second simulator.
   Envoy AI Gateway expresses fallback as a priority on each backendRef and a
   retry policy ([provider fallback][fallback]), and the lab used that form
@@ -2368,6 +2257,9 @@ tested result.
 | LiteLLM | tokens, requests, budget | key, user, team | Helm chart; bring your own PostgreSQL |
 | Kong AI Gateway | tokens or cost | plugin, per window | Enterprise plugin; `kong-ai-gateway` chart is Konnect-only |
 | Envoy AI Gateway | input, output, total | route policy, Redis | Helm, Redis |
+
+Read from the sources linked above on 2026-12-16 (LiteLLM main at commit
+`69f3fa76`, `kong-ai-gateway` chart 0.4.1).
 
 LiteLLM sets `max_budget` with a `budget_duration` such as `1d`, and
 `tpm_limit` and `rpm_limit`, per key, user, team or budget id. Its Helm chart
@@ -2483,12 +2375,13 @@ taken from the prompt before the call misses the output tokens, which exist
 only after the call. The `usage` object is what the server reports for the
 tokens it processed, so the meter follows what the model did and not what the
 client asked for. On a stream the usage arrives at the end, so the cost is
-known only then. In step 21 the budget read 200 before a stream whose usage
-chunk said 25 tokens, and 160 after the stream and one more small request.
-A small request like the one in step 16 cost 15 tokens, which would make 25
-and 15 the 40 that left the budget. The lab did not read the usage of that
-second request, so the split is an inference. An admitted stream is not cut
-when it passes the limit, and only the next request is refused.
+known only then. The remaining header on a response is the budget before that
+request's own charge. In step 21 the first small request's response read 200,
+before its own tokens were counted. The stream's usage chunk said 25 tokens,
+and the response to the second small request read 160, so 160 = 200 - 15 (the
+first small request, the same cost as the one in step 16, by subtraction) - 25
+(the stream). An admitted stream is not cut when it passes the limit, and only
+the next request is refused.
 
 One caveat covers every number here. The simulator counts prompt tokens its
 own way and not with a real tokenizer, so the counts show how the meter works
@@ -2554,6 +2447,14 @@ and not what a real model would bill.
 > `false` by default. Check that the service runs, and alert when it stops,
 > before you count on a quota.
 
+> **In production:** The usage-based limit fails open too, and its budgets live
+> in Redis memory. When the rate limit service or Redis is down or slow
+> (`rateLimit.failClosed` defaults to false, and the timeout to 20 ms; see
+> [`envoygateway_types.go` at v1.10.1][eg-types]), requests pass uncounted. The
+> lab's Redis keeps nothing across a restart, so every tenant's budget resets.
+> Decide `failClosed` (it returns 500) against availability, and alert on the
+> rate limit Pod and on Redis. This was not run.
+
 > **In production:** Take the tenant from an issuer, never from a header the
 > client sends. Put the tenant in a signed token and let the gateway copy the
 > claim into the header the limit reads, as the lab's `SecurityPolicy` does. A
@@ -2562,8 +2463,7 @@ and not what a real model would bill.
 
 ## Quick Reference
 
-Commands. The helper `buckets` and the function `release` are defined in the
-lab script, in step 5, and run only after the script has loaded them.
+Commands. The commands below are plain `kubectl` and need no helpers.
 
 ```bash
 kubectl get inferencepool -n p12-18-pool
@@ -2936,7 +2836,10 @@ Checklist for a release of a metered LLM service:
    The cap sets the value. It does not take the lower of the client's number
    and its own. A clamp would have returned at most 5 completion tokens. A set
    is simple to reason about, but it can give a client more output than it
-   asked for, so check `finish_reason` and the usage on responses.
+   asked for, so check `finish_reason` and the usage on responses. The cap
+   also covers `max_tokens` only. An engine reads `max_completion_tokens`
+   first, so a client that sends it passes the cap unless the policy sets or
+   removes that field too.
 
    </details>
 
@@ -3016,6 +2919,9 @@ Checklist for a release of a metered LLM service:
 [ref6]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/site/docs/compatibility.md
 [ref7]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/site/docs/capabilities/traffic/usage-based-ratelimiting.md
 [ref8]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/site/docs/capabilities/traffic/header-body-mutations.md
+[sim-request]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/pkg/api/request.go
+[vllm-protocol]: https://github.com/vllm-project/vllm/blob/main/vllm/entrypoints/openai/chat_completion/protocol.py
+[eg-types]: https://github.com/envoyproxy/gateway/blob/v1.10.1/api/v1alpha1/envoygateway_types.go
 [rewrite]: https://github.com/envoyproxy/ai-gateway/blob/v1.3.0/internal/endpointspec/endpointspec.go
 [rollouts-plugin]: https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
 [rollouts-plugin-src]: https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/blob/v0.18.0/pkg/plugin/httproute.go
