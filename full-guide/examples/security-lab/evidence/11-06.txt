@@ -265,3 +265,392 @@ X509v3 Subject Alternative Name:
 $ helm template argocd argo/argo-cd --version 10.11.6 --namespace argocd | python3 -c 'import sys,yaml; [print(d["metadata"]["name"], d["rules"]) for d in yaml.safe_load_all(sys.stdin) if d and d.get("kind")=="ClusterRole" and "application-controller" in d["metadata"]["name"]]'
 argocd-application-controller [{'apiGroups': ['*'], 'resources': ['*'], 'verbs': ['*']}, {'nonResourceURLs': ['*'], 'verbs': ['*']}]
 [exit=0]
+
+
+# Step 7a to 7q, recorded later by running examples/security-lab/labs/11-06-clustermesh.sh
+# from the repository root. Where it ran: a GitHub Actions runner (Ubuntu
+# 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of memory, Docker
+# 29.4.2), not the lab host, through the workflow lab-on-runner.yml. The harness
+# header reads "Runner recording" and gives the run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49828041648 (attempt 1).
+# The script is the one committed as eed1fc08 on the branch
+# platform/ext-11-06-clustermesh; the runner committed the same files on a
+# temporary branch that is deleted after the run. Two kind clusters, p11-06-a
+# and p11-06-b, one control-plane node each, kind v0.33.0, node image
+# kindest/node:v1.37.0 pinned by digest (Kubernetes v1.37.0), kubectl v1.37.2,
+# Helm v3.22.1, cilium CLI v0.20.3, Cilium chart and images 1.20.5. The etcd of
+# each cluster ran with unsafe-no-fsync (the clusters are disposable). The runner
+# has no registry cache: images came from their registries. Both clusters hold
+# the PodSecurity admission config of the guide's restricted default. The
+# lab-on-runner.yml harness header says "a kind cluster of 0 nodes" because
+# this lab makes its own clusters. The script exited 0. Every address below is
+# private: the kind network, the Pod ranges and the Service ranges of the lab.
+## step 7a: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+cilium CLI v0.20.3: sha256 b987ad0d195310d3... matches the pin and the published file
+cilium chart 1.20.5: sha256 0c7592eb75179ecf... matches the pin and the digest in the repository index
+
+$ kind version; helm version --short; kubectl version --client | head -1; cilium version --client
+kind v0.33.0 go1.26.7 linux/amd64
+v3.22.1+gd6c1a0e
+Client Version: v1.37.2
+cilium-cli: v0.20.3 compiled with go1.27.3 on linux/amd64
+cilium image (default): v1.20.3
+cilium image (stable): v1.20.5
+
+## step 7b: what the host has before the clusters exist
+$ echo "Cilium socket programs attached to a cgroup on the host: $(if [ "$HAVE_BPF" = 1 ]; then sudo -n bpftool cgroup tree 2>/dev/null | grep -c 'cil_'; else echo 'not checked, no bpftool'; fi)"
+echo "Cilium network devices on the host: $(ip -br link | grep -cE 'cilium|lxc')"
+Cilium socket programs attached to a cgroup on the host: 0
+Cilium network devices on the host: 0
+
+## step 7c: two clusters with address plans that do not overlap
+$ grep -A6 '^networking' kind-$CA.yaml kind-$CB.yaml | grep -E 'Subnet'
+kind-p11-06-a.yaml-  podSubnet: "10.10.0.0/16"
+kind-p11-06-a.yaml-  serviceSubnet: "10.11.0.0/16"
+kind-p11-06-b.yaml-  podSubnet: "10.20.0.0/16"
+kind-p11-06-b.yaml-  serviceSubnet: "10.21.0.0/16"
+
+$ kind create cluster --config kind-p11-06-a.yaml
+Creating cluster "p11-06-a" ...
+Set kubectl context to "kind-p11-06-a"
+kubectl context: kind-p11-06-a
+
+$ kind create cluster --config kind-p11-06-b.yaml
+Creating cluster "p11-06-b" ...
+Set kubectl context to "kind-p11-06-b"
+kubectl context: kind-p11-06-b
+
+$ kubectl config get-contexts -o name
+kind-p11-06-a
+kind-p11-06-b
+
+$ docker network inspect kind -f '{{range .Containers}}{{.Name}} {{end}}' | tr ' ' '\n' | grep '^p11-06-' | sort
+p11-06-a-control-plane
+p11-06-b-control-plane
+
+## step 7d: Cilium in each cluster, with its own cluster name and id
+$ helm template cilium cilium.tgz --namespace kube-system --set kubeProxyReplacement=true --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 --set k8sServiceHost=$CA-control-plane --set k8sServicePort=6443 --set ipam.mode=kubernetes | grep -o 'image: "[^"]*"' | sed 's/@sha256:\([0-9a-f]\{12\}\)[0-9a-f]*/@sha256:\1.../' | sort -u
+image: "quay.io/cilium/cilium:v1.20.5@sha256:aa72499f075a..."
+image: "quay.io/cilium/operator-generic:v1.20.5@sha256:c6e7de6665aa..."
+
+$ helm --kube-context kind-p11-06-a install cilium cilium.tgz --namespace kube-system --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost=p11-06-a-control-plane --set k8sServicePort=6443 --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 --set cluster.name=p11-06-a --set cluster.id=1 2>&1 | head -3
+NAME: cilium
+LAST DEPLOYED: Wed Dec 16 15:07:12 2026
+NAMESPACE: kube-system
+
+$ helm --kube-context kind-p11-06-b install cilium cilium.tgz --namespace kube-system --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost=p11-06-b-control-plane --set k8sServicePort=6443 --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 --set cluster.name=p11-06-b --set cluster.id=2 2>&1 | head -3
+NAME: cilium
+LAST DEPLOYED: Wed Dec 16 15:07:12 2026
+NAMESPACE: kube-system
+
+$ for c in $A $B; do
+  kubectl --context $c -n kube-system rollout status daemonset/cilium --timeout=300s
+  kubectl --context $c -n kube-system rollout status deployment/cilium-operator --timeout=300s
+  kubectl --context $c wait --for=condition=Ready nodes --all --timeout=300s
+  kubectl --context $c -n kube-system rollout status deployment/coredns --timeout=300s
+done
+Waiting for daemon set "cilium" rollout to finish: 0 of 1 updated pods are available...
+daemon set "cilium" successfully rolled out
+deployment "cilium-operator" successfully rolled out
+node/p11-06-a-control-plane condition met
+Waiting for deployment "coredns" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "coredns" rollout to finish: 1 of 2 updated replicas are available...
+deployment "coredns" successfully rolled out
+Waiting for daemon set "cilium" rollout to finish: 0 of 1 updated pods are available...
+daemon set "cilium" successfully rolled out
+deployment "cilium-operator" successfully rolled out
+node/p11-06-b-control-plane condition met
+Waiting for deployment "coredns" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "coredns" rollout to finish: 1 of 2 updated replicas are available...
+deployment "coredns" successfully rolled out
+
+$ for c in $A $B; do echo "$c: $(kubectl --context $c -n kube-system get cm cilium-config -o jsonpath='cluster-name={.data.cluster-name} cluster-id={.data.cluster-id}')"; done
+kind-p11-06-a: cluster-name=p11-06-a cluster-id=1
+kind-p11-06-b: cluster-name=p11-06-b cluster-id=2
+
+$ for c in $A $B; do echo "$c: node podCIDR $(kubectl --context $c get nodes -o jsonpath='{.items[0].spec.podCIDR}'), API Service IP $(kubectl --context $c get svc kubernetes -o jsonpath='{.spec.clusterIP}')"; done
+kind-p11-06-a: node podCIDR 10.10.0.0/24, API Service IP 10.11.0.1
+kind-p11-06-b: node podCIDR 10.20.0.0/24, API Service IP 10.21.0.1
+
+## step 7e: the same Service in both clusters, still cluster-local
+$ kubectl --context $A apply -f app-a.yaml
+kubectl --context $B apply -f app-b.yaml
+namespace/p11-06-app created
+serviceaccount/web created
+serviceaccount/client created
+service/web created
+deployment.apps/web-a created
+deployment.apps/client created
+namespace/p11-06-app created
+serviceaccount/web created
+serviceaccount/client created
+service/web created
+deployment.apps/web-b created
+deployment.apps/client created
+
+$ for c in $A $B; do kubectl --context $c -n $NS rollout status deployment --timeout=300s 2>&1 | tail -2; done
+deployment "client" successfully rolled out
+deployment "web-a" successfully rolled out
+deployment "client" successfully rolled out
+deployment "web-b" successfully rolled out
+
+$ hits() { kubectl --context "$1" -n $NS exec deploy/client -- sh -c 'for i in $(seq 1 '"$2"'); do curl -s -m 2 http://web/hostname || echo fail; echo; done' | sed -E 's/-[a-z0-9]+-[a-z0-9]+$//' | grep . | sort | uniq -c; }
+echo "20 requests from the client in A:"; hits $A 20
+echo "20 requests from the client in B:"; hits $B 20
+20 requests from the client in A:
+     20 web-a
+20 requests from the client in B:
+      9 fail
+     11 web-b
+
+## step 7f (deliberate): with no backend in A, the cluster-local Service has nothing to answer
+$ kubectl --context $A -n $NS scale deployment web-a --replicas=0 && kubectl --context $A -n $NS wait --for=delete pod -l name=web-a --timeout=60s
+hits $A 5
+kubectl --context $A -n $NS scale deployment web-a --replicas=1 && kubectl --context $A -n $NS rollout status deployment/web-a --timeout=120s
+deployment.apps/web-a scaled
+pod/web-a-68f5c7fbcf-lrks5 condition met
+      5 fail
+deployment.apps/web-a scaled
+Waiting for deployment "web-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web-a" successfully rolled out
+
+## step 7g: enable ClusterMesh in each cluster, the apiserver as a NodePort
+$ cilium clustermesh enable --context $A --service-type NodePort 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+cilium clustermesh enable --context $B --service-type NodePort 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+Using service type NodePort may fail when nodes are removed from the cluster!
+Using service type NodePort may fail when nodes are removed from the cluster!
+
+$ cilium clustermesh status --context $A --wait 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+Service "clustermesh-apiserver" of type "NodePort" found
+Cluster access information is available:
+172.18.0.2:32379
+Waiting (0s) for deployment clustermesh-apiserver to become ready: only 0 of 1 replicas are available
+Waiting (10s) for deployment clustermesh-apiserver to become ready: only 0 of 1 replicas are available
+Deployment clustermesh-apiserver is ready
+KVStoreMesh is enabled
+
+
+No cluster connected
+
+
+$ kubectl --context $A -n kube-system get svc clustermesh-apiserver
+kubectl --context $A -n kube-system get pods -l k8s-app=clustermesh-apiserver -o jsonpath='{range .items[*].spec.containers[*]}{.name}{"\n"}{end}'
+NAME                    TYPE       CLUSTER-IP      EXTERNAL-IP   PORT(S)          AGE
+clustermesh-apiserver   NodePort   10.11.214.144   <none>        2379:32379/TCP   40s
+etcd
+apiserver
+kvstoremesh
+
+## step 7h (deliberate): connect with each cluster holding its own CA
+$ cilium clustermesh connect --context $A --destination-context $B 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+Extracting access information of cluster p11-06-a...
+Extracting secrets from cluster p11-06-a...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+Found ClusterMesh service IPs: [172.18.0.2]
+Extracting access information of cluster p11-06-b...
+Extracting secrets from cluster p11-06-b...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+Found ClusterMesh service IPs: [172.18.0.3]
+
+Error: Unable to connect cluster: Cilium CA certificates do not match between clusters p11-06-a and p11-06-b. Use --allow-mismatching-ca to allow this by adding remote CAs to the CA bundle
+
+## step 7i: connect, adding each remote CA to the bundle of the other
+$ cilium clustermesh connect --context $A --destination-context $B --allow-mismatching-ca 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+Extracting access information of cluster p11-06-a...
+Extracting secrets from cluster p11-06-a...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+Found ClusterMesh service IPs: [172.18.0.2]
+Extracting access information of cluster p11-06-b...
+Extracting secrets from cluster p11-06-b...
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+Found ClusterMesh service IPs: [172.18.0.3]
+Cilium CA certificates do not match between clusters p11-06-a and p11-06-b. Remote cluster CA will be trusted in the CA bundle
+Configuring Cilium in cluster kind-p11-06-a to connect to cluster kind-p11-06-b
+2026/12/16 15:08:53 warning: destination for cilium.clustermesh.config.clusters is a table. Ignoring non-table value ([])
+Configuring Cilium in cluster kind-p11-06-b to connect to cluster kind-p11-06-a
+2026/12/16 15:08:54 warning: destination for cilium.clustermesh.config.clusters is a table. Ignoring non-table value ([])
+Connected cluster kind-p11-06-a <=> kind-p11-06-b!
+
+$ cilium clustermesh status --context $A --wait 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
+cilium clustermesh status --context $B --wait 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name' | tail -3
+Service type NodePort detected! Service may fail when nodes are removed from the cluster!
+Service "clustermesh-apiserver" of type "NodePort" found
+Cluster access information is available:
+172.18.0.2:32379
+Waiting (0s) for deployment clustermesh-apiserver to become ready: only 1 of 2 replicas are available
+Waiting (10s) for deployment clustermesh-apiserver to become ready: only 1 of 2 replicas are available
+Waiting (20s) for deployment clustermesh-apiserver to become ready: only 1 of 2 replicas are available
+Waiting (30s) for deployment clustermesh-apiserver to become ready: only 1 of 2 replicas are available
+Deployment clustermesh-apiserver is ready
+KVStoreMesh is enabled
+Waiting (0s) for clusters to be connected: 2 KVStoreMesh replicas are not ready
+Waiting (10s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
+Waiting (21s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
+Waiting (32s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
+Waiting (43s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
+Waiting (54s) for clusters to be connected: 1 nodes are not ready
+
+All 1 nodes are connected to all clusters [min:1 / avg:1.0 / max:1]
+All 1 KVStoreMesh replicas are connected to all clusters [min:1 / avg:1.0 / max:1]
+
+Cluster Connections:
+p11-06-b: 1/1 configured, 1/1 connected - KVStoreMesh: 1/1 configured, 1/1 connected
+
+Cluster Connections:
+p11-06-a: 1/1 configured, 1/1 connected - KVStoreMesh: 1/1 configured, 1/1 connected
+
+
+$ kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg troubleshoot clustermesh 2>&1 | sed -E 's/[^ -~]+ ?//g' | head -8
+Found 1 cluster configurations
+
+Cluster "p11-06-b":
+Configuration path: /var/lib/cilium/clustermesh/p11-06-b
+
+Endpoints:
+   - https://clustermesh-apiserver.kube-system.svc:2379
+     Hostname resolved to: 10.11.214.144
+
+## step 7j: a global Service, load-balanced across both clusters
+$ for c in $A $B; do kubectl --context $c -n $NS annotate service web service.cilium.io/global=true; done
+sleep 5
+echo "20 requests from the client in A:"; hits $A 20
+echo "20 requests from the client in B:"; hits $B 20
+service/web annotated
+service/web annotated
+20 requests from the client in A:
+      7 web-a
+     13 web-b
+20 requests from the client in B:
+      9 web-a
+     11 web-b
+
+$ CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
+kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
+5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active)    
+                                             2 => 10.20.0.50:8080/TCP (active)    
+
+## step 7k: affinity local keeps traffic in the cluster that has healthy backends
+$ for c in $A $B; do kubectl --context $c -n $NS annotate service web service.cilium.io/affinity=local; done
+sleep 5
+echo "20 requests from the client in A:"; hits $A 20
+echo "20 requests from the client in B:"; hits $B 20
+service/web annotated
+service/web annotated
+20 requests from the client in A:
+     20 web-a
+20 requests from the client in B:
+     20 web-b
+
+$ CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
+kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list --clustermesh-affinity | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
+5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active) (preferred)    
+
+## step 7l: failover, measured: the backends in A are scaled to zero while the client in A keeps asking
+$ kubectl --context $A -n $NS exec deploy/client -- sh -c 'for i in $(seq 1 80); do echo "$(curl -s -m 1 http://web/hostname || echo fail)"; sleep 0.25; done' > loop.txt &
+sleep 6
+kubectl --context $A -n $NS scale deployment web-a --replicas=0
+wait
+sed -E 's/-[a-z0-9]+-[a-z0-9]+$//' loop.txt | grep . | uniq -c
+deployment.apps/web-a scaled
+     24 web-a
+      1 fail
+     55 web-b
+
+$ CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
+kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list --clustermesh-affinity | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
+echo "20 requests from the client in A:"; hits $A 20
+5    10.11.171.43:80/TCP      ClusterIP      1 => 10.20.0.50:8080/TCP (active) (preferred)    
+20 requests from the client in A:
+     20 web-b
+
+## step 7m (deliberate): a policy in B that admits only clients of its own cluster
+$ kubectl --context $B apply -f - <<'YAML'
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-from-local-clients, namespace: p11-06-app}
+spec:
+  endpointSelector:
+    matchLabels: {app: web}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: client}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+YAML
+sleep 5
+echo "10 requests from the client in A, whose only backend is now in B:"; hits $A 10
+echo "10 requests from the client in B:"; hits $B 10
+ciliumnetworkpolicy.cilium.io/web-from-local-clients created
+10 requests from the client in A, whose only backend is now in B:
+     10 fail
+10 requests from the client in B:
+     10 web-b
+
+## step 7n: the same policy with the cluster named
+$ kubectl --context $B apply -f - <<'YAML'
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-from-cluster-a, namespace: p11-06-app}
+spec:
+  endpointSelector:
+    matchLabels: {app: web}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: client
+            io.cilium.k8s.policy.cluster: p11-06-a
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+YAML
+sleep 5
+echo "10 requests from the client in A:"; hits $A 10
+ciliumnetworkpolicy.cilium.io/web-from-cluster-a created
+10 requests from the client in A:
+     10 web-b
+
+## step 7o: the backends return to A, and so does the traffic
+$ kubectl --context $A -n $NS scale deployment web-a --replicas=1 && kubectl --context $A -n $NS rollout status deployment/web-a --timeout=120s
+sleep 5
+echo "20 requests from the client in A:"; hits $A 20
+deployment.apps/web-a scaled
+Waiting for deployment "web-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "web-a" successfully rolled out
+20 requests from the client in A:
+     20 web-a
+
+## step 7p: the footprint of both clusters
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
+NAME                     MEM USAGE / LIMIT
+p11-06-b-control-plane   1.059GiB / 15.61GiB
+p11-06-a-control-plane   1.096GiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=24
+full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+
+$ echo "Cilium socket programs attached on the host, clusters up: $(if [ "$HAVE_BPF" = 1 ]; then sudo -n bpftool cgroup tree 2>/dev/null | grep -c 'cil_'; else echo 'not checked, no bpftool'; fi)"
+Cilium socket programs attached on the host, clusters up: 22
+
+## step 7q: delete both clusters, then check the host for what they left behind
+$ kind delete cluster --name $CA 2>&1 | grep -E 'Deleted|Deleting'
+kind delete cluster --name $CB 2>&1 | grep -E 'Deleted|Deleting'
+Deleting cluster "p11-06-a" ...
+Deleted nodes: ["p11-06-a-control-plane"]
+Deleting cluster "p11-06-b" ...
+Deleted nodes: ["p11-06-b-control-plane"]
+
+$ echo "programs under the old nodes' cgroups:                $(if [ "$HAVE_BPF" = 1 ]; then sudo -n bpftool cgroup tree 2>/dev/null | grep -cE "docker-($CIDA|$CIDB)"; else echo 'not checked, no bpftool'; fi)"
+echo "Cilium socket programs attached on the host:          $(if [ "$HAVE_BPF" = 1 ]; then sudo -n bpftool cgroup tree 2>/dev/null | grep -c 'cil_'; else echo 'not checked, no bpftool'; fi)"
+echo "Cilium network devices on the host:                   $(ip -br link | grep -cE 'cilium|lxc')"
+echo "node containers left:                                 $(docker ps -a --format '{{.Names}}' | grep -c '^p11-06-')"
+echo "clusters of this lab left:                            $(kind get clusters 2>/dev/null | grep -c '^p11-06-')"
+programs under the old nodes' cgroups:                0
+Cilium socket programs attached on the host:          0
+Cilium network devices on the host:                   0
+node containers left:                                 0
+clusters of this lab left:                            0
+
