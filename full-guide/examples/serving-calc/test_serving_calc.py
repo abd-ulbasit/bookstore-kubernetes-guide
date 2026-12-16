@@ -1,7 +1,10 @@
-"""Tests for serving_calc.py. Each expected value comes from a published
-worked example or from a source file, named in the test. Run with
+"""Tests for serving_calc.py. Most expected values come from a published
+worked example or from a source file, named in the test; the rest check
+invariants. Run with
     python3 -I -m unittest -v test_serving_calc
 from this directory."""
+import contextlib
+import io
 import unittest
 
 import serving_calc as sc
@@ -134,6 +137,18 @@ class Decode(unittest.TestCase):
         one = sc.decode_step_seconds(140e9, 0, 1, 3.35e12, gpus=2)
         two = sc.decode_step_seconds(140e9, 0, 1, 3.35e12, gpus=8)
         self.assertAlmostEqual(one / two, 4)
+
+    def test_pipeline_stages_add_no_bandwidth(self):
+        # One sequence runs the stages one after another: tp=8 x pp=2 has the
+        # same decode ceiling as tp=8.
+        args = ["report", "llama-3.1-405b", "--tp", "8"]
+        lines = []
+        for extra in ([], ["--pp", "2"]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                sc.main(args + extra)
+            lines.append([l for l in buf.getvalue().splitlines() if "decode ceiling" in l][0])
+        self.assertEqual(lines[0], lines[1])
 
 
 class Wire(unittest.TestCase):

@@ -135,8 +135,10 @@ def plan(model, gpu_gib, tp=1, pp=1, dtype="bf16", kv_dtype="bf16", utilization=
 def decode_step_seconds(param_bytes, kv_bytes_per_seq, batch, bandwidth_bytes_per_s, gpus=1):
     """Lower bound on one decode step: every weight and every cached token is
     read once per step. The JAX Scaling Book's form: (batch x KV size +
-    parameter size) / total memory bandwidth. Leaves out collectives, kernel
-    launches and compute, so a real step is slower."""
+    parameter size) / total memory bandwidth. Pass the tensor-parallel degree
+    as `gpus`: pipeline stages run one after another for a single sequence, so
+    they add no bandwidth. Leaves out collectives, kernel launches and compute,
+    so a real step is slower."""
     return (batch * kv_bytes_per_seq + param_bytes) / (gpus * bandwidth_bytes_per_s)
 
 
@@ -168,6 +170,8 @@ def pp_payload_bytes_per_step(hidden, batch, pp, act_bytes=2):
 # Link figures in GB/s, from the vendor pages read on 2026-12-16: H100 SXM
 # NVLink, a PCIe Gen5 slot (H100 page), and one 400 Gb/s ConnectX-7 port
 # (400 / 8 = 50 GB/s).
+# The NVLink and PCIe figures are the vendor's bidirectional totals; the NIC
+# figure is one direction, so the rows are not like for like.
 LINKS = {"NVLink (H100 SXM)": 900, "PCIe Gen5": 128, "400 Gb/s NIC": 50}
 
 
@@ -186,7 +190,9 @@ def _report(a):
              a.overhead_gib, a.max_model_len)
     pb = m["params"] * DTYPE_BYTES[a.dtype]
     kv_seq = kv_bytes_per_token(m["layers"], m["kv_heads"], head_dim(m), DTYPE_BYTES[a.kv_dtype]) * a.context
-    step = decode_step_seconds(pb, kv_seq, a.batch, bw * 1e9, a.tp * a.pp)
+    # One sequence passes the pipeline stages one after another, so a stage adds
+    # no memory bandwidth to its step: only the tensor-parallel degree divides it.
+    step = decode_step_seconds(pb, kv_seq, a.batch, bw * 1e9, a.tp)
     per_seq, total = decode_ceiling_tokens_per_s(step, a.batch)
     print(f"{a.model} {a.dtype} on {a.tp * a.pp} x {name} (tp={a.tp}, pp={a.pp}), "
           f"{gib:g} GiB each, utilization {a.util}, overhead {a.overhead_gib} GiB")

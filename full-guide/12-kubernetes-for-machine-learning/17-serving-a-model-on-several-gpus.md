@@ -58,6 +58,11 @@ server on CPU, and was recorded on a runner because it needs about 6 GiB of
 free disk. What only a GPU would show is cited from sources and listed under
 Cited, not run.
 
+This chapter covers the serving half only: memory, the parallelism rule and
+the three out-of-memory failures. The training half of multi-GPU work, and the
+cluster network it needs, is neither taught nor run here. Cited, not run lists
+it with upstream sources.
+
 The card figures in this chapter come from vendor pages that were checked on
 2026-12-16 and were not measured. If a page changes, the chapter's number does
 not: the table is dated, and the link is the source to check.
@@ -206,9 +211,9 @@ table give the detail and the source for each row.
 3. **A GPUDirect RDMA Pod adds the `IPC_LOCK` capability.** It is not in the
    Baseline level's allowed capabilities, so Baseline refuses it ([Pod
    Security Standards][pss]). This chapter cites that example and does not run
-   it. A workload that needs the capability needs a namespace above
-   `restricted`, which takes a registry entry with a reason and an expiry, as
-   [05.09][c0509] sets out.
+   it. A workload that needs the capability needs a `privileged` namespace,
+   which takes a registry entry with a reason and an expiry, as [05.09][c0509]
+   sets out.
 4. **Tenants share one card, and nothing separates their memory.**
    Kubernetes sees a count of GPUs, not their memory ([Scheduling
    GPUs][k8s-gpu]), so isolation of memory comes from MIG, which splits the
@@ -316,6 +321,10 @@ llama-3.1-70b, batch 32, bf16 activations
   payload over 400 Gb/s NIC        1.678 ms (tensor),  0.010 ms (pipeline)
 ```
 
+The NVLink and PCIe figures are the vendor's bidirectional totals, and the NIC
+figure is one direction, so the three rows are not like for like. PCIe is
+flattered by about 2x against the NIC.
+
 These times are a floor. Each one is the payload divided by the link's
 bandwidth, so they leave out the ring factor of the all-reduce, the latency of
 each message and contention on the link. Real time is higher. The floor is
@@ -394,10 +403,10 @@ NVLink. That is why the tensor split stays inside the node.
 
 ### What the platform must give a replica
 
-Every tensor-parallel rank of a replica must sit on one node. Request the
-node's GPUs in one limit, so the scheduler places the Pod only on a node with
-that many free GPUs. This fragment shows only that limit. It is not applied
-on its own.
+Keep every tensor-parallel rank of a replica on one node, unless the network
+between nodes is InfiniBand-class. Request the node's GPUs in one limit, so
+the scheduler places the Pod only on a node with that many free GPUs. This
+fragment shows only that limit. It is not applied on its own.
 
 ```yaml
     resources:
@@ -496,10 +505,11 @@ In the lab, `$calc` is the calculator, set like this:
 calc="python3 -I examples/serving-calc/serving_calc.py"
 ```
 
-Before any figure below is used, step 1 runs the calculators' 24 unit tests,
-each against a published worked example. Part A of the hands-on section lists
-them and shows the run. The output blocks below are quoted from the Runner
-recording of `labs/12-17.sh`, steps 2 to 7, and each says which step it is.
+Before any figure below is used, step 1 runs the calculators' 25 unit tests.
+Most reproduce a published figure, and the rest check invariants. Part A of
+the hands-on section lists them and shows the run. The output blocks below are
+quoted from the Runner recording of `labs/12-17.sh`, steps 2 to 7, and each
+says which step it is.
 
 The weight figures come from the [Llama 3.1 post on Hugging Face][hf-llama31].
 The post gives weights only. The 70B model is 140 GB in FP16, 70 GB in FP8 and
@@ -508,7 +518,9 @@ exclude the torch reserved space.
 
 These are decimal gigabytes. The tables in this section use GiB, so 140 GB
 is 130.39 GiB. The arithmetic is 140 x 10^9 bytes divided by 2^30 bytes per
-GiB.
+GiB. The card's "80GB" is taken as 80 GiB, and `nvidia-smi` shows a little
+less on a real H100 (about 79.6 GiB), so every "left for the KV cache" figure
+here is slightly optimistic. That is one more reason to treat them as floors.
 
 ### Weights over the degree
 
@@ -568,7 +580,7 @@ budget, so every GiB the weights give up goes to the cache. The KV bytes per
 token also halve, because each card holds fewer KV heads.
 
 Weights are the first thing tensor parallelism buys. The next section shows
-that the buy stops at a point, and that the point depends on the KV heads.
+where the gain flattens, and that the point depends on the KV heads.
 
 ### KV heads and the tensor-parallel rule
 
@@ -655,12 +667,16 @@ Past the point where the degree reaches the number of KV heads, the cache
 per GPU stops shrinking. At tp=8 each rank keeps one KV head of the 70B
 model, which is 40,960 bytes per token in the step 3 output above. At tp=16
 each rank still keeps one KV head, so the per-GPU figure does not change.
-The copies of each KV head are spread over more ranks, and the total cache
-across the cluster grows, but no single card holds less of it.
+The copies of each KV head are spread over more ranks, and no single card
+holds less of it.
 
-So more tensor parallelism buys weight room, not cache room, once the degree
-passes the KV heads. For models with few KV heads, the degree that helps the
-cache most is the largest one that still divides the KV heads.
+So past the KV heads, the bytes per token on each GPU stop falling, and an
+extra GPU adds cache room only through the weights it frees. That still counts
+for something. Doubling the 70B model from 8 to 16 GPUs takes the weights from
+16.30 to 8.15 GiB per card, and the cache from 1,460,190 to 1,673,813 tokens,
+about 15% more, for twice the hardware and with each KV head stored on two
+ranks. That is a poor trade next to the step from 4 to 8, which nearly tripled
+the cache. For a model with few KV heads, add replicas before you add ranks.
 
 ### KV cache per GPU, and what is left
 
@@ -791,9 +807,12 @@ one 8,192-token sequence is 327,680 bytes per token times 8,192 tokens, about
 divided by 6.7 TB/s, or 21.30 ms. That gives about 47 tokens per second for
 the one sequence.
 
-Each doubling of the GPUs halves the step time, because the bytes are read in
-parallel. The A100 row uses 2,039 GB/s per card, so the same eight-way split
-on A100 takes 8.75 ms, against 5.32 ms on H100.
+Each doubling of the tensor-parallel degree halves the step time, because the
+bytes are read in parallel. Pipeline stages do not do this for one sequence:
+the stages run one after another, so a second stage adds no memory bandwidth
+to the step, and the calculator divides the bandwidth by the tensor-parallel
+degree only. The A100 row uses 2,039 GB/s per card, so the same eight-way
+split on A100 takes 8.75 ms, against 5.32 ms on H100.
 
 The formula is a lower bound on step time. It counts the bytes read per step
 and nothing else. It leaves out the 160 all-reduces a 70B model runs per step,
@@ -882,8 +901,8 @@ lab script's own function: it finds the Pod's cgroup on the node and prints
 `memory.max`, `memory.peak` and the `oom_kill` count.
 
 ```bash
-kubectl -n "$NS" get pod load-small -o json | jq -c '.status.containerStatuses[0] | {restartCount, lastState: (.lastState.terminated | {reason, exitCode})}'
 kubectl -n "$NS" logs load-small --previous
+kubectl -n "$NS" get pod load-small -o json | jq -c '.status.containerStatuses[0] | {restartCount, lastState: (.lastState.terminated | {reason, exitCode})}'
 podmem load-small
 ```
 
@@ -891,7 +910,10 @@ The `jq` line reads the last termination of the container: its reason and its
 exit code. Reason `OOMKilled` with exit 137 means the kernel killed the
 process for going over its cgroup limit. Reason `Error` with another code
 means the process ended itself. The `--previous` log shows what the process
-printed before it ended. `podmem` shows whether the kernel counted a kill.
+printed before it ended, if the node still has it. Run it first: once the
+container restarts, the kubelet can remove the dead one, and then the log is
+gone or `kubectl` shows an `unable to retrieve container logs` line in its
+place. `podmem` shows whether the kernel counted a kill.
 
 The fourth check is a metric. Query `DCGM_FI_DEV_FB_USED_BYTES` for the
 framebuffer bytes in use on the card. [12.12][c1212] lists it in place of the
@@ -909,48 +931,67 @@ becomes a candidate for termination, and the Pod reports `OOMKilled` with exit
 code 137 ([assign memory resources][k8s-memory]). Part B reproduces it with a
 256 MiB load under a 128Mi limit, on a Pod that restarts so its cgroup stays
 readable. The manifests and the other steps are in Part B. This is the
-evidence from step 9, read with the commands above:
+evidence from step 9, read with the commands above. The recorded run printed
+the previous log first, with its exit status and size, and then the rest:
 
 ```bash
+kubectl -n "$NS" logs load-small --previous
 kubectl -n "$NS" get pod load-small
 kubectl -n "$NS" get pod load-small -o json | jq -c '.status.containerStatuses[0] | {restartCount, lastState: (.lastState.terminated | {reason, exitCode})}'
-kubectl -n "$NS" logs load-small --previous
 podmem load-small
 ```
 
 <!-- gate: output -->
 ```text
-NAME         READY   STATUS    RESTARTS     AGE
-load-small   1/1     Running   1 (2s ago)   4s
-{"restartCount":1,"lastState":{"reason":"OOMKilled","exitCode":137}}
+kubectl logs --previous: exit status 0, 0 bytes
 # ...
+NAME         READY   STATUS    RESTARTS     AGE
+load-small   1/1     Running   1 (1s ago)   3s
+{"restartCount":1,"lastState":{"reason":"OOMKilled","exitCode":137}}
 memory.max: 134217728
 memory.peak: 134217728
 oom_kill 4
 ```
 
-The `logs` line is skipped above. The container printed nothing, because the
-kernel killed it first. The `lastState` block is the evidence: reason
+The `--previous` log was empty in this recording: `kubectl` exited 0 and
+printed 0 bytes. That fits a process that was killed before it printed, but
+the log does not prove it, and the log is not a reliable check. In an earlier
+recording of the same step ([run 49852232522][run-b6]) the kubelet no longer
+had the dead container, and the body of the log was `unable to retrieve
+container logs for containerd://` followed by the container ID, while
+`kubectl` still exited 0. Read an empty log as a hint, and an `unable to
+retrieve` line as no log at all. The `lastState` block is the evidence: reason
 `OOMKilled`, exit code 137. The peak equals the limit, 134217728 bytes (128
 MiB), so the process hit the wall. The `oom_kill` count reads 4 against a
 `restartCount` of 1. This chapter does not trace why the two differ, and the
 transcript records only the values. Read a non-zero count as the signal.
 
 The GPU can sit idle during this failure, because the limit is on host RAM.
-The events say nothing useful about the cause. Step 10 lists seven events for
-the Pod: Scheduled, Pulling, Pulled, Created, Started, a second Pulled, and a
-Warning `BackOff` that says the container is restarting. No event names an
-OOM. The cause is in the status, so check the status first.
+The events say nothing useful about the cause. Step 10 lists six events for
+the Pod: Scheduled, Pulling, Pulled, Created, Started and a second Pulled. An
+earlier recording also had a seventh, a Warning `BackOff` that says the
+container is restarting. No event names an OOM. The cause is in the status, so
+check the status first.
 
 The fix is a higher memory limit, sized from what the load measures. Step 11
 runs the same load under 512Mi. The Pod ends `Completed` with exit 0,
-`oom_kill` is 0, and `memory.peak` is 273,920,000 bytes, about half the 512
+`oom_kill` is 0, and `memory.peak` is 274,092,032 bytes, about half the 512
 MiB limit. That measured peak is the number to size from. Set `limits.memory`
 above the peak you measure for your real load, and leave room for spikes you
 did not measure. The lab gives no margin, so choose one for your workload and
 measure again after the change. A loader that does not hold the whole
 checkpoint in host memory is the other fix, and it needs less limit to begin
 with.
+
+A multi-GPU Pod adds a cause this lab does not show. The vLLM page on
+conserving memory says that with tensor parallelism "each process will read
+the whole model and split it into chunks" ([vLLM: conserving
+memory][vllm-conserve]). The Pod's memory limit covers every rank process
+plus any memory-backed `emptyDir`, such as the `/dev/shm` volume above. So
+the single-process peak this lab measured understates it. Measure
+`memory.peak` with your real tensor-parallel degree, and size from that. The
+page speaks of disk reading time. That each rank also stages the model in host
+RAM is the reading to measure, not a figure this chapter recorded.
 
 In the Pod spec the change is the `resources` block of the baseline in
 [01.03][c0103]. The request and the limit move together, as in Part B:
@@ -1127,42 +1168,47 @@ kept apart on purpose.
   Both digests were checked against the registry on 2026-12-16.
 - **Model.** SmolLM2-135M-Instruct at commit
   `12fd25f77366fa6b3b4b768ec3050bf629380bac`. Every file is checked against
-  its SHA-256 before it is used. The list is the one in
-  [`labs/12-13-vllm.sh`][lab-1213], which [12.13][c1213] verified.
+  its SHA-256 before it is used, and the script stops if one does not match.
+  The list is the one in [`labs/12-13-vllm.sh`][lab-1213], which
+  [12.13][c1213] verified.
 - **Calculators.** Python 3.9 or later, standard library only. The recording
   ran Python 3.14.4.
 - **Scripts and evidence.** [`labs/12-17.sh`][lab-1217] has 13 steps and holds
-  Parts A and B. [`labs/12-17-vllm.sh`][lab-1217v] has 9 steps, named
-  `part C, step N`, and holds Part C. [`evidence/12-17.txt`][evidence] is the
+  Parts A and B. [`labs/12-17-vllm.sh`][lab-1217v] has 9 steps, named `part C,
+  step N`, and holds Part C. [`evidence/12-17.txt`][evidence] is the
   transcript this chapter quotes, with Part C under a comment header. The
   calculator code is in [`examples/serving-calc/`][calc].
 - **Where it was recorded.** Both scripts are "Runner recording"s, made on
-  GitHub Actions runners with 4 vCPU, about 16 GiB of memory, Ubuntu 26.04.1
-  LTS, kernel 7.0.0-1020-azure and Docker 29.4.2. `12-17.sh` is [run
-  49837859549][run-b5]. The lab host stayed full for 2 minutes, so the harness
-  sent that run to a runner. `12-17-vllm.sh` is [run 49838421833][run-c4]. It
-  is heavy: the server requests 3Gi of memory and the lab needs about 6 GiB of
-  free disk, so Part C does not fit the lab host that 12.13 describes (4 vCPU,
-  about 7 GiB of memory). Every block below was recorded on a runner.
-- **Memory, measured.** In Parts A and B the kind node container used 550.5
-  MiB. The load Pod peaked at 273,920,000 bytes, about 261 MiB. In Part C the
+  GitHub Actions runners with 4 vCPU, Ubuntu 26.04.1 LTS and Docker 29.4.2.
+  `12-17-vllm.sh` ran with about 16 GiB of memory and kernel 7.0.0-1020-azure.
+  `12-17.sh` ran with about 15 GiB and kernel 7.0.0-1018-aws, as its header
+  says, and is [run 49853207003][run-b7]. The lab host stayed full for 2
+  minutes, so the harness sent that run to a runner. `12-17-vllm.sh` is [run
+  49838421833][run-c4]. It is heavy: the server requests 3Gi of memory and the
+  lab needs about 6 GiB of free disk, so Part C does not fit the lab host that
+  12.13 describes (4 vCPU, about 7 GiB of memory). Every block below was
+  recorded on a runner.
+- **Memory, measured.** In Parts A and B the kind node container used 552.8
+  MiB. The load Pod peaked at 274,092,032 bytes, about 261 MiB. In Part C the
   node container used 4.427 GiB with the last server up, and 4.524, 5.583 and
-  5.643 GiB in the three earlier recordings. Each figure is a single
-  `docker stats` sample, not a peak. The footprint section has the pressure
-  counters.
+  5.643 GiB in the three earlier recordings. Each figure is a single `docker
+  stats` sample, not a peak. The footprint section has the pressure counters.
 - **Cleanup.** The scripts delete the namespaces `p12-17-oom` and
   `p12-17-vllm` at the end. Nothing reaches a cloud. They require a kubectl
   context whose name starts with `kind-`, and they refuse a remote Docker
   engine.
-- **First attempts.** Part A passed 24 of 24 tests on the first run. Part B
-  took five recordings and Part C took four. What did not work the first time
-  has the details.
+- **First attempts.** Part A passed all of its tests (24, then 25 after the
+  review) on the first run. Part B took seven recordings and Part C took four.
+  What did not work the first time has the details.
 
 ### Part A: the calculators and their tests
 
 Part A is arithmetic only. The calculators take a model's published
-hyperparameters and print what each parallel split leaves on each GPU. The
-tests check each figure against a published worked example.
+hyperparameters and print what each parallel split leaves on each GPU. Most of
+the 25 tests reproduce a published figure, listed below. The rest check
+invariants: the budget never goes below zero, the overhead comes off the
+budget, an invalid degree is flagged, and pipeline stages leave the decode
+ceiling unchanged.
 
 Every figure is a formula over published hyperparameters. The Llama 3
 paper's [Table 3][llama3] gives the 70B, 8B and 405B shapes, and the
@@ -1206,10 +1252,11 @@ These are the bodies without their docstrings. The first divides the
 parameter bytes over both degrees. The second counts the layers of the
 largest pipeline stage and the KV heads one rank keeps. The third is the
 budget identity from the mental model, floored at zero. The fourth is the JAX
-Scaling Book's lower bound. `overhead_gib` defaults to 0, so every answer is a
-floor.
+Scaling Book's lower bound, where `gpus` is the tensor-parallel degree:
+pipeline stages add no bandwidth for one sequence. `overhead_gib` defaults to
+0, so every answer is a floor.
 
-#### The tests, each against a published example
+#### The published figures the tests reproduce
 
 Each row is a published figure that a test reproduces. The link is the source
 to open.
@@ -1236,7 +1283,7 @@ to open.
 - **12.13.** The one-card arithmetic for Qwen2.5-7B-Instruct on a 24 GiB GPU
   at 0.90, which gives 7.41 GiB and 138,839 tokens ([12.13][c1213]).
 
-Step 1 of the lab runs the 24 tests. Runner recording:
+Step 1 of the lab runs the 25 tests. Runner recording:
 
 ```bash
 python3 --version
@@ -1247,14 +1294,14 @@ python3 -I -m unittest discover -s "$CALCDIR" 2>&1 | tail -4
 ```text
 Python 3.14.4
 ----------------------------------------------------------------------
-Ran 24 tests in 0.001s
+Ran 25 tests in 0.002s
 
 OK
 
 check: the calculator tests pass: ok
 ```
 
-All 24 tests pass on the recorded run. The `check:` line is the lab's own
+All 25 tests pass on the recorded run. The `check:` line is the lab's own
 assertion over the same command.
 
 Steps 2 to 7 run the calculators. Each output is quoted where its
@@ -1331,8 +1378,9 @@ p12-17-oom   Active   0s    restricted
 ```
 
 The two Pods are `load-small` and `load-large`. Both run the same image, and
-both read a 256 MiB buffer into memory and print its size, the way a naive
-loader stages weights in host memory. Both carry the baseline from
+both read a 256 MiB buffer into memory, print its size and hold it for 20
+seconds, the way a naive loader stages weights in host memory. The hold keeps
+the Pod's cgroup readable while the Pod runs. Both carry the baseline from
 [01.01][c0101b], with the memory request equal to the limit, as [01.03][c0103]
 sets out. The image is pinned by digest, with the tag in a comment.
 `readOnlyRootFilesystem` and the `/tmp` volume are explained in 01.01 and not
@@ -1356,7 +1404,7 @@ spec:
   containers:
     - name: loader
       image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 # 3.12-slim
-      command: ["python3", "-c", "b = b'x' * (256 * 1024 * 1024); print('loaded', len(b) // 1048576, 'MiB')"]
+      command: ["python3", "-c", "import time; b = b'x' * (256 * 1024 * 1024); print('loaded', len(b) // 1048576, 'MiB', flush=True); time.sleep(20)"]
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -1379,11 +1427,16 @@ node and prints `memory.max`, `memory.peak` and the `oom_kill` count from
 ```bash
 grep -A3 'resources:' load-small.yaml
 kubectl apply -f load-small.yaml
+kubectl -n "$NS" logs load-small --previous >previous.log 2>&1; rc=$?
+echo "kubectl logs --previous: exit status $rc, $(wc -c <previous.log | tr -d ' ') bytes"
+cat previous.log; echo
 kubectl -n "$NS" get pod load-small
 kubectl -n "$NS" get pod load-small -o json | jq -c '.status.containerStatuses[0] | {restartCount, lastState: (.lastState.terminated | {reason, exitCode})}'
-kubectl -n "$NS" logs load-small --previous
 podmem load-small
 ```
+
+The script reads the previous log first, as soon as the first kill shows in
+the status, because that is the check most likely to disappear.
 
 <!-- gate: output -->
 ```text
@@ -1393,10 +1446,11 @@ podmem load-small
       volumeMounts:
 pod/load-small created
 # ...
-NAME         READY   STATUS    RESTARTS     AGE
-load-small   1/1     Running   1 (2s ago)   4s
-{"restartCount":1,"lastState":{"reason":"OOMKilled","exitCode":137}}
+kubectl logs --previous: exit status 0, 0 bytes
 # ...
+NAME         READY   STATUS    RESTARTS     AGE
+load-small   1/1     Running   1 (1s ago)   3s
+{"restartCount":1,"lastState":{"reason":"OOMKilled","exitCode":137}}
 memory.max: 134217728
 memory.peak: 134217728
 oom_kill 4
@@ -1406,8 +1460,9 @@ check: the container was OOMKilled with exit code 137: ok
 
 The status is the first place the cause shows. `restartCount` is 1, and
 `lastState` names `OOMKilled` with exit code 137. The `--previous` log is
-empty, because the kernel stopped the process before it printed anything, so
-the recording shows no line for it. `memory.max` and `memory.peak` are both
+empty: exit status 0 and 0 bytes. The kernel may have stopped the process
+before it printed, but that is a reading of the empty log, not something the
+log shows. `memory.max` and `memory.peak` are both
 134217728 bytes, which is the 128 MiB limit. `oom_kill` is 4 in the same
 reading. This chapter did not trace why that count is higher than the restart
 count. Read a non-zero `oom_kill` as the signal, and do not read its value as
@@ -1422,21 +1477,26 @@ kubectl -n "$NS" get events --field-selector involvedObject.name=load-small -o c
 
 <!-- gate: output -->
 ```text
-Normal    Scheduled   Successfully assigned p12-17-oom/load-small to bookstore-control-plane
-Normal    Pulling     Pulling image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789
-Normal    Pulled      Successfully pulled image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a20
-Normal    Created     Container created
-Normal    Started     Container started
-Normal    Pulled      Container image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee7
-Warning   BackOff     Back-off restarting failed container loader in pod load-small_p12-17-oom(c9ea8bc6-422d-4
+Normal   Scheduled   Successfully assigned p12-17-oom/load-small to bookstore-control-plane
+Normal   Pulling     Pulling image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c
+Normal   Pulled      Successfully pulled image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206
+Normal   Created     Container created
+Normal   Started     Container started
+Normal   Pulled      Container image "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee78
 ```
 
-The events have a `BackOff` warning and no event that names an OOM. The
-reason is in the container status, so read that first.
+No event names an OOM. The reason is in the container status, so read that
+first. An earlier recording of the same step ended with a seventh event, a
+Warning `BackOff` that says the container is restarting. This recording shows
+six, so the list can differ in length between runs.
 
 **Step 11. The same load with a 512Mi limit completes.** `load-large` is the
 same manifest with three values changed: its name, `memory: 512Mi` in the
-request and the limit, and `restartPolicy: Never`.
+request and the limit, and `restartPolicy: Never`. The script waits until the
+log shows `loaded`, reads the cgroup while the Pod is still holding the
+buffer, and then waits for the Pod to finish. The script waits until the
+log shows `loaded`, reads the cgroup while the Pod is still holding the
+buffer, and then waits for the Pod to finish.
 
 ```yaml
 apiVersion: v1
@@ -1454,7 +1514,7 @@ spec:
   containers:
     - name: loader
       image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 # 3.12-slim
-      command: ["python3", "-c", "b = b'x' * (256 * 1024 * 1024); print('loaded', len(b) // 1048576, 'MiB')"]
+      command: ["python3", "-c", "import time; b = b'x' * (256 * 1024 * 1024); print('loaded', len(b) // 1048576, 'MiB', flush=True); time.sleep(20)"]
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -1471,30 +1531,36 @@ spec:
 ```bash
 kubectl apply -f load-large.yaml
 kubectl -n "$NS" get pod load-large
+podmem load-large
+kubectl -n "$NS" get pod load-large
 kubectl -n "$NS" get pod load-large -o json | jq -c '.status.containerStatuses[0].state.terminated | {reason, exitCode}'
 kubectl -n "$NS" logs load-large
-podmem load-large
 ```
 
 <!-- gate: output -->
 ```text
 pod/load-large created
 # ...
+NAME         READY   STATUS    RESTARTS   AGE
+load-large   1/1     Running   0          1s
+memory.max: 536870912
+memory.peak: 274092032
+oom_kill 0
+# ...
 NAME         READY   STATUS      RESTARTS   AGE
-load-large   0/1     Completed   0          2s
+load-large   0/1     Completed   0          23s
 {"reason":"Completed","exitCode":0}
 loaded 256 MiB
-memory.max: 536870912
-memory.peak: 273920000
-oom_kill 0
 
 check: the larger limit completes: ok
 ```
 
-The container exits with `Completed` and exit code 0. Its `memory.peak` is
-273920000 bytes, which is under the 536870912-byte limit, and `oom_kill` is 0.
+While it ran, the cgroup's `memory.peak` was 274,092,032 bytes, which is under
+the 536,870,912-byte limit, and `oom_kill` was 0. The Pod then ended
+`Completed` with exit code 0, 23 seconds after it was created: the 20-second
+hold is most of that.
 
-**Why `load-small` restarts.** The first two recordings gave it
+**Why `load-small` restarts.** Recordings 2 and 3 gave it
 `restartPolicy: Never`. They found the cgroup of the Completed Pod but none
 for the OOMKilled one, so there was nothing to read. A Pod that restarts keeps
 its cgroup, so its counters can be read after the kill. That is what happened
@@ -1510,9 +1576,9 @@ cat /proc/pressure/memory 2>&1
 <!-- gate: output -->
 ```text
 NAME                      CPU %     MEM USAGE / LIMIT
-bookstore-control-plane   10.34%    550.5MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=1328
-full avg10=0.00 avg60=0.00 avg300=0.00 total=1307
+bookstore-control-plane   22.38%    552.8MiB / 15.33GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1552
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1171
 ```
 
 **Step 13. Tear down.**
@@ -1917,13 +1983,14 @@ checks failed: 0
 | Part | Node memory | Pressure |
 |---|---|---|
 | A | none, no cluster | none |
-| B | 550.5MiB (step 12) | `some` 1328, `full` 1307 |
+| B | 552.8MiB (step 12) | `some` 1552, `full` 1171 |
 | C | 4.427GiB (step 8) | `some` 2073, `full` 2054 |
 
-Part A is calculators only and ran no cluster. Parts B and C ran on a kind
-node of 15.61GiB. The pressure figures are the cumulative `total` counters of
-`/proc/pressure/memory`, in microseconds. Each memory figure is one
-`docker stats` sample, and Part C's was taken with the last server up.
+Part A is calculators only and ran no cluster. Parts B and C ran on kind nodes
+whose limit was the runner's memory, 15.33GiB for B and 15.61GiB for C. The
+pressure figures are the cumulative `total` counters of
+`/proc/pressure/memory`, in microseconds. Each memory figure is one `docker
+stats` sample, and Part C's was taken with the last server up.
 
 The runner has 4 CPUs (`nproc` printed 4). Part C is the heavy part. The
 server requests 2 CPU and 3Gi with a 6Gi limit. The memory figure is a single
@@ -1940,7 +2007,7 @@ kept for the three server Pods that follow.
 
 ### What did not work the first time
 
-Part B took four runs before the final one. Part C took four runs, and only
+Part B took six runs before the final one. Part C took four runs, and only
 the log printing changed between them.
 
 - **Part B, run 1** ([run 1][run-b1]). The script read the cgroup at
@@ -1952,8 +2019,17 @@ the log printing changed between them.
 - **Part B, run 4** ([run 4][run-b4]). `load-small` used
   `restartPolicy: Always`. The restarting Pod kept its cgroup, so its counters
   could be read after the kill. This is the change the final run kept.
-- **Part B, final run** ([run][run-b5]). The same script, after a rename of the
-  step titles. This is the recording in the steps above.
+- **Part B, run 5** ([run 5][run-b5]). The same script, after a rename of the
+  step titles. Its `--previous` log held the line `unable to retrieve
+  container logs for containerd://` and the ID, glued to the script's next
+  `echo`, which hid it behind `# ...` in the chapter.
+- **Part B, run 6** ([run 6][run-b6]). The script printed the previous log
+  first, with its exit status. The log body was again the `unable to retrieve`
+  line, with exit status 0. In step 11 the cgroup of the finished `load-large`
+  Pod was already gone, so `podmem` printed an empty `memory.max`.
+- **Part B, final run** ([run 7][run-b7]). Both loaders hold their buffer for
+  20 seconds, and the script reads `load-large`'s cgroup while it runs. The
+  previous log was empty this time. This is the recording in the steps above.
 - **Part C, four runs** ([run 1][run-c1], [run 2][run-c2], [run 3][run-c3],
   [run 4][run-c4]). The server refused as expected in all four. Only the log
   printing changed. The first run cut the engine's error at 420 characters, so
@@ -1990,6 +2066,34 @@ None of the following was run. No output from them appears above.
   `/dev/shm`, `nvidia.com/gpu: 8`) and the Docker side (`--ipc=host`) are from
   the [vLLM parallelism page at v0.35.0][vllm-parallel]. The lab applied
   neither.
+- **Collective cost models and bus bandwidth.** The ring and tree cost of an
+  all-reduce, and the `busbw` figure that `nccl-tests` prints, are neither
+  run nor taught here. The wire floor above is payload over link speed and
+  nothing more. The upstream notes are the [nccl-tests performance
+  page][x-nccl-perf].
+- **Training parallelism and its arithmetic.** FSDP and ZeRO sharding,
+  sequence and expert parallelism, bytes on the wire per training step, and
+  training memory and MFU sizing were not run and are not taught here. The
+  upstream sources are the [ZeRO paper][x-zero], the [PyTorch FSDP
+  paper][x-fsdp], the [sequence-parallelism paper][x-seqpar] and the
+  [GShard paper][x-gshard] for expert parallelism.
+- **The RDMA device plugins and network operators.** The SR-IOV and RDMA
+  device plugins, the NVIDIA Network Operator and the AWS Elastic Fabric
+  Adapter were neither run nor taught here. No `rdma/hca` resource was
+  advertised or requested. The upstream sources are the [SR-IOV device
+  plugin][x-sriov], the [RDMA shared device plugin][x-rdma-plugin], the
+  [Network Operator docs][x-netop] and the [EFA page for EKS][x-efa].
+- **`hostNetwork` and locked memory.** Admission of a Pod that uses
+  `hostNetwork` or raises the locked-memory limit for RDMA was not run here.
+  The `IPC_LOCK` capability is cited above and nothing more.
+- **NCCL environment variables and the topology dump.** The variables that
+  steer NCCL, and `nvidia-smi topo -m` to read how the cards connect, were
+  not run. The upstream source is the [NCCL environment variables
+  page][x-nccl-env].
+- **RoCE prerequisites.** What a RoCE fabric needs before RDMA works, such as
+  the GID index NCCL uses, was neither run nor taught here. The
+  `NCCL_IB_GID_INDEX` entry on the [NCCL environment variables
+  page][x-nccl-env] is the upstream starting point.
 - **The refusal of `hostIPC`.** The Baseline rule is cited from the [Pod
   Security Standards][pss]. No admission controller refused a Pod for it in
   this lab.
@@ -2042,9 +2146,10 @@ be a multiple of them.
 For 70B there are 8 KV heads. At degree 8 each rank holds one head and 40,960
 bytes of cache per token, as the table above shows. At degree 16 each rank
 still holds one head, so the bytes per token per GPU stay at 40,960, and the
-two ranks that share a head hold copies of it. The cache stops shrinking. The
-extra cards add all-reduce traffic over 16 ranks and buy only the weight
-savings.
+two ranks that share a head hold copies of it. The bytes per token stop
+shrinking. The extra cards add all-reduce traffic over 16 ranks and buy only
+the weight savings, which raise the 70B cache from 1,460,190 to 1,673,813
+tokens (about 15%).
 
 ### Where the engine checks its cache
 
@@ -2063,9 +2168,10 @@ was set in bytes on CPU. Read the numbers in the message, not the hint.
 ## Production notes
 
 > **In production:** size the loader's `limits.memory` from the measured
-> `memory.peak` of its cgroup, plus a margin, and alert on `oom_kill`. A
-> loader killed while the GPU is nearly empty is a host memory problem. The
-> cgroup files are in [19.02][c1902].
+> `memory.peak` of its cgroup, plus a margin, and alert on `oom_kill`. Measure
+> it at the tensor-parallel degree you will run, because every rank reads the
+> model. A loader killed while the GPU is nearly empty is a host memory
+> problem. The cgroup files are in [19.02][c1902].
 
 > **In production:** set `--max-model-len` to the longest context you serve,
 > not the model's maximum. The cache is sized for that setting, so headroom
@@ -2078,7 +2184,9 @@ was set in bytes on CPU. Read the numbers in the message, not the hint.
 
 > **In production:** do not plan 16-way tensor parallelism for a model with 8
 > KV heads to gain cache. Past the KV head count the bytes per token per GPU
-> stop falling, and each extra rank adds collectives. Use the degree that fits
+> stop falling, so each extra rank adds cache only through the weights it
+> frees: 16 GPUs instead of 8 gave the 70B model about 15% more tokens for
+> twice the hardware, and each rank adds collectives. Use the degree that fits
 > the weights, then add replicas.
 
 > **In production:** request whole nodes' worth of GPUs for tensor parallelism,
@@ -2146,6 +2254,8 @@ spec:
     - name: engine
       image: <image pinned by digest>
       args:
+        - --tensor-parallel-size
+        - "2"
         - --max-model-len
         - "8192"
       securityContext:
@@ -2245,7 +2355,8 @@ Checklist before a multi-GPU replica is applied:
 
 5. The 8 KV heads each keep one rank. At degree 16 two ranks hold each head, so
    the bytes per token per GPU stay at 40,960, the same as at degree 8. The
-   extra cards add collectives and only the weight savings.
+   extra cards add collectives and only the weight savings: the cache grows
+   from 1,460,190 to 1,673,813 tokens, about 15%, for twice the hardware.
 
 6. The ceiling counts memory traffic only: (4 x 819.2e6 + 30e9) / (16 x 8.2e11)
    is 2.54 ms. It leaves out compute, collective latency, kernel launches and
@@ -2330,6 +2441,16 @@ Checklist before a multi-GPU replica is applied:
 [k8s-emptydir]: https://kubernetes.io/docs/reference/storage/volume-types/#emptydir
 [vllm-worker]: https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/worker/gpu_worker.py#L1216
 [vllm-conserve]: https://docs.vllm.ai/en/latest/configuration/conserving_memory/
+[x-nccl-perf]: https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md
+[x-zero]: https://arxiv.org/abs/1910.02054
+[x-fsdp]: https://arxiv.org/abs/2304.11277
+[x-seqpar]: https://arxiv.org/abs/2205.05198
+[x-gshard]: https://arxiv.org/abs/2006.16668
+[x-sriov]: https://github.com/k8snetworkplumbingwg/sriov-network-device-plugin
+[x-rdma-plugin]: https://github.com/Mellanox/k8s-rdma-shared-dev-plugin
+[x-netop]: https://docs.nvidia.com/networking/display/cokan10/network+operator
+[x-efa]: https://docs.aws.amazon.com/eks/latest/userguide/node-efa.html
+[x-nccl-env]: https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html
 [mig-op]: https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-operator-mig.html
 [lab-1213]: ../examples/security-lab/labs/12-13-vllm.sh
 [lab-1217]: ../examples/security-lab/labs/12-17.sh
@@ -2344,6 +2465,8 @@ Checklist before a multi-GPU replica is applied:
 [run-b3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49832878227
 [run-b4]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49836792004
 [run-b5]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49837859549
+[run-b6]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49852232522
+[run-b7]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49853207003
 [run-c1]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49831875188
 [run-c2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49836336178
 [run-c3]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49838208838
