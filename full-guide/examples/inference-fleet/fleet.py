@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """Fleet arithmetic for chapter 12.19. Standard library only. No defaults: every
-number is an argument, so a figure typed from memory cannot slip in."""
+number is an argument, so a figure typed from memory cannot slip in. The
+tensor-parallel rule is serving_calc.py from examples/serving-calc (12.17),
+which must sit next to this file; the lab copies both."""
 import argparse, math
+
+import serving_calc
 
 GIB = 1024 ** 3
 
 
-def gpus_per_replica(params, bytes_per_param, kv_bytes_per_token, kv_heads,
-                     tokens_in_flight, gpu_gib, usable):
-    """The rule: the smallest tensor-parallel degree, up to the KV heads, that
-    divides the KV heads and keeps weights plus KV cache per GPU within usable
-    x GPU memory. It does not check the attention heads or try degrees above
-    the KV heads (12.17)."""
+def gpus_per_replica(params, bytes_per_param, kv_bytes_per_token, attention_heads,
+                     kv_heads, tokens_in_flight, gpu_gib, usable, limit=64):
+    """The rule: the smallest tensor-parallel degree that serving_calc accepts for
+    the model (it divides the attention heads, and it divides the KV heads or is
+    a multiple of them) and keeps weights plus KV cache per GPU within usable x
+    GPU memory. Degrees up to `limit` are tried. A degree above the KV heads
+    replicates each KV head, so the per-GPU figure here is then optimistic for
+    the cache (12.17)."""
     total = params * bytes_per_param + kv_bytes_per_token * tokens_in_flight
-    for tp in range(1, kv_heads + 1):
-        if kv_heads % tp == 0 and total / tp <= usable * gpu_gib * GIB:
+    for tp in serving_calc.tensor_parallel_choices(attention_heads, kv_heads, limit):
+        if total / tp <= usable * gpu_gib * GIB:
             return tp, total / tp / GIB
     return None, None
 
@@ -103,7 +109,7 @@ def main():
         for f in flags:
             s.add_argument("--" + f, required=True, type=(str if f in ("sweep", "profile") else float))
         return s
-    add("gpus", "params", "bytes-per-param", "kv-bytes-per-token", "kv-heads", "tokens-in-flight", "gpu-gib", "usable")
+    add("gpus", "params", "bytes-per-param", "kv-bytes-per-token", "attention-heads", "kv-heads", "tokens-in-flight", "gpu-gib", "usable")
     add("plan", "sweep", "slo-ttft-s", "peak-rps")
     add("zones", "replicas", "gpus-per-replica", "gpus-per-node", "zones")
     add("regions", "peak-replicas", "regions", "ttft-s", "rtt-ms")
@@ -115,10 +121,10 @@ def main():
     a = p.parse_args()
     v = {k: x for k, x in vars(a).items() if k != "cmd"}
     if a.cmd == "gpus":
-        tp, per = gpus_per_replica(v["params"], v["bytes_per_param"], v["kv_bytes_per_token"], int(v["kv_heads"]),
+        tp, per = gpus_per_replica(v["params"], v["bytes_per_param"], v["kv_bytes_per_token"], int(v["attention_heads"]), int(v["kv_heads"]),
                                    v["tokens_in_flight"], v["gpu_gib"], v["usable"])
         if tp is None:
-            print("no tensor-parallel degree up to the KV heads fits")
+            print("no valid tensor-parallel degree up to 64 fits")
         else:
             room = cache_tokens(v["params"], v["bytes_per_param"], v["kv_bytes_per_token"], v["gpu_gib"], v["usable"], tp)
             print(f"tensor-parallel {tp}: {per:.1f} GiB per GPU of {v['usable'] * v['gpu_gib']:.1f} usable; "

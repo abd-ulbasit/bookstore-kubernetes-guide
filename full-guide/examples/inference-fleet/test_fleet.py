@@ -1,8 +1,9 @@
 import os, tempfile, unittest
 import fleet
+import serving_calc
 
-QWEN7 = dict(params=7_615_616_512, bytes_per_param=2, kv_bytes_per_token=57_344, kv_heads=4)
-QWEN32 = dict(params=32_763_876_352, bytes_per_param=2, kv_bytes_per_token=262_144, kv_heads=8)
+QWEN7 = dict(params=7_615_616_512, bytes_per_param=2, kv_bytes_per_token=57_344, attention_heads=28, kv_heads=4)
+QWEN32 = dict(params=32_763_876_352, bytes_per_param=2, kv_bytes_per_token=262_144, attention_heads=40, kv_heads=8)
 
 
 class Rule(unittest.TestCase):
@@ -20,11 +21,20 @@ class Rule(unittest.TestCase):
         self.assertEqual(fleet.gpus_per_replica(tokens_in_flight=32 * 32768, gpu_gib=80, usable=0.9, **QWEN32)[0], 8)
 
     def test_none_when_nothing_fits(self):
-        self.assertEqual(fleet.gpus_per_replica(tokens_in_flight=10 ** 7, gpu_gib=80, usable=0.9, **QWEN7), (None, None))
+        self.assertEqual(fleet.gpus_per_replica(tokens_in_flight=10 ** 9, gpu_gib=80, usable=0.9, **QWEN7), (None, None))
 
     def test_smallest_dividing_degree_that_fits(self):
         self.assertEqual(fleet.gpus_per_replica(params=10 * 10 ** 9, bytes_per_param=2, kv_bytes_per_token=1000,
-                                                kv_heads=6, tokens_in_flight=1, gpu_gib=9, usable=1.0)[0], 3)
+                                                attention_heads=12, kv_heads=6, tokens_in_flight=1, gpu_gib=9, usable=1.0)[0], 3)
+
+    def test_degree_above_the_kv_heads_when_8_gpus_do_not_fit(self):
+        tp, _ = fleet.gpus_per_replica(tokens_in_flight=3_000_000, gpu_gib=80, usable=0.9, **QWEN32)
+        self.assertEqual(tp, 40)
+
+    def test_every_degree_is_valid_for_the_model(self):
+        for tokens in (262_144, 1_048_576, 3_000_000):
+            tp, _ = fleet.gpus_per_replica(tokens_in_flight=tokens, gpu_gib=80, usable=0.9, **QWEN32)
+            self.assertTrue(serving_calc.tensor_parallel_is_valid(40, 8, tp)[0])
 
 
 class Sweep(unittest.TestCase):
