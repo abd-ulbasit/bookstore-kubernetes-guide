@@ -49,10 +49,11 @@
 #
 #   NON-LOCALLY-TRIVIAL BIT (called out, not faked): cross-cluster SERVICE
 #   discovery/networking (a Service in cluster A reachable from B) needs a
-#   multi-cluster mesh / Submariner / the MCS API — NOT shown end-to-end on
-#   kind here (it needs non-overlapping pod CIDRs + a tunnel). The chapter
-#   explains it conceptually; the runnable lab is fleet DELIVERY (above),
-#   which is fully reproducible with two kind clusters.
+#   multi-cluster mesh / Submariner / the MCS API. A Cilium ClusterMesh between
+#   two kind clusters is run in 11.06 sections 6 to 8 (its own lab,
+#   11-06-clustermesh.sh); Submariner and the MCS API are not shown. The
+#   runnable lab here is fleet DELIVERY (above), which is fully reproducible
+#   with two kind clusters.
 #
 # ── kind configs the commands reference ────────────────────────────────────
 #   # /tmp/kind-hub.yaml

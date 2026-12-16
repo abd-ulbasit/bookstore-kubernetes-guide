@@ -861,7 +861,7 @@ recording of these sections (steps 7a to 7q of the transcript) was made on a
 GitHub Actions runner, not on the lab host: the
 [header of steps 7a to 7q](../examples/security-lab/evidence/11-06.txt) gives
 the runner (Ubuntu 26.04.1 LTS, 4 vCPU, about 16 GiB) and its run number,
-49828041648.
+49841194322.
 
 Among other things, Cilium's setup page requires this of the clusters of a
 mesh:
@@ -871,16 +871,25 @@ mesh:
   255;
 - the Pod CIDRs do not overlap across clusters or nodes;
 - the nodes of all clusters reach each other on their InternalIP;
-- the network between the clusters allows Pod-to-Pod traffic on any port the
-  Pods use, and with a native-routed datapath the native routing CIDR covers
-  the Pod CIDRs of every cluster.
+- with a native-routed datapath only, the network between the clusters allows
+  Pod-to-Pod traffic on any port the Pods use, and the native routing CIDR
+  covers the Pod CIDRs of every cluster.
 
 The last item is the one to check first on EKS, where
 [14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md) recommends
 native routing and security groups sit between the nodes. The lab set no
-routing mode and so ran the chart's default; the transcript does not record
-which datapath that was, and the lab did not test native routing or a
-firewall between the nodes.
+routing mode, so it ran the chart's default, which `values.yaml` of chart
+1.20.5 gives as `tunnel` (VXLAN). That is read from the chart, not from the
+cluster: the transcript does not read the datapath back, and the lab did not
+test native routing or a firewall between the nodes.
+
+In tunnel mode the rule that matters between the clusters' nodes is not
+Pod-to-Pod traffic but the tunnel itself. Cilium's
+[system requirements](https://docs.cilium.io/en/v1.20/operations/system_requirements/)
+list UDP 8472 for VXLAN (UDP 6081 for Geneve), TCP 4240 or ICMP for
+`cilium-health`, and UDP 51871 if WireGuard is on. The other cluster must also
+reach the `clustermesh-apiserver`: port 2379 behind a LoadBalancer, or 32379
+for the NodePort the lab uses.
 
 The Service CIDRs are not on that list. The lab keeps them apart as well, so a
 ClusterIP never names two things. That part is the lab's own choice. The two
@@ -895,11 +904,14 @@ you set them to follow along:
 CA=p11-06-a CB=p11-06-b A=kind-$CA B=kind-$CB NS=p11-06-app
 ```
 
-Cluster A's kind configuration follows. `<repo>` stands for your checkout of
-the guide. It is the Cilium cluster of
-[02.07](../02-networking/07-service-data-path.md) (no default CNI, no
-kube-proxy, the restricted Pod Security default, a throwaway etcd without
-fsync), with a cluster name and two address ranges of its own:
+Each cluster is the Cilium cluster of
+[02.07](../02-networking/07-service-data-path.md): no default CNI, no
+kube-proxy, the restricted Pod Security default mounted into the node, and a
+throwaway etcd without fsync. Its `nodes:` part is written out by the
+`mkconfig` function of the script, in the same shape as that chapter's file,
+with the node image pinned by digest. What this lab adds is a cluster name and
+two address ranges of its own. Cluster A's file starts like this, and `<repo>`
+below stands for your checkout of the guide:
 
 ```yaml
 kind: Cluster
@@ -910,32 +922,8 @@ networking:
   disableDefaultCNI: true
   podSubnet: "10.10.0.0/16"
   serviceSubnet: "10.11.0.0/16"
-nodes:
-  - role: control-plane
-    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
-    extraMounts:
-      - hostPath: <repo>/full-guide/examples/security-lab/kind/pod-security-admission.yaml
-        containerPath: /etc/kubernetes/policies/pod-security-admission.yaml
-        readOnly: true
-    kubeadmConfigPatches:
-      - |
-        apiVersion: kubeadm.k8s.io/v1beta4
-        kind: ClusterConfiguration
-        etcd:
-          local:
-            extraArgs:
-              - name: unsafe-no-fsync   # lab clusters are disposable
-                value: "true"
-        apiServer:
-          extraArgs:
-            - name: admission-control-config-file
-              value: /etc/kubernetes/policies/pod-security-admission.yaml
-          extraVolumes:
-            - name: pod-security-config
-              hostPath: /etc/kubernetes/policies
-              mountPath: /etc/kubernetes/policies
-              readOnly: true
-              pathType: DirectoryOrCreate
+# nodes: one control-plane node as in 02.07, with the kubeadm patch
+# (unsafe-no-fsync on etcd, the admission config file mounted from <repo>)
 ```
 
 `unsafe-no-fsync` is safe only for a cluster you throw away, and these are
@@ -1034,7 +1022,7 @@ kubectl --context $A -n kube-system get pods -l k8s-app=clustermesh-apiserver -o
 <!-- gate: output -->
 ```text
 NAME                    TYPE       CLUSTER-IP      EXTERNAL-IP   PORT(S)          AGE
-clustermesh-apiserver   NodePort   10.11.214.144   <none>        2379:32379/TCP   40s
+clustermesh-apiserver   NodePort   10.11.162.249   <none>        2379:32379/TCP   26s
 etcd
 apiserver
 kvstoremesh
@@ -1120,11 +1108,17 @@ Cluster Connections:
 p11-06-b: 1/1 configured, 1/1 connected - KVStoreMesh: 1/1 configured, 1/1 connected
 ```
 
-If a mesh stays at 0 of 1 connected, ask an agent to check the link. Cilium's
-troubleshooting page says the command checks DNS resolution, network
-connectivity and TLS authentication, among other things. The lab's mesh needed
-no repair, so this is the healthy output (step 7i), where `sed` strips the
-symbols that are not ASCII and `head` keeps eight lines:
+If a mesh stays at 0 of 1 connected, test the link to the other cluster.
+With KVStoreMesh enabled, which is the default and is running here (the
+`kvstoremesh` container of the first `get pods` above), Cilium's
+[troubleshooting page](https://docs.cilium.io/en/v1.20/operations/troubleshooting/#troubleshooting-clustermesh-automatic-verification)
+says that `cilium-dbg troubleshoot clustermesh` in a Cilium agent checks only
+the connections from the agents to the local cache, and that its output is
+expected to be the same for all the clusters. It is not the check of the link
+to the remote cluster, and a healthy result from it does not show that the
+link works. Step 7i ran it in cluster A's agent, and the address it printed is
+the ClusterIP of A's own `clustermesh-apiserver`, the one in the `get svc`
+output of section 6:
 
 ```bash
 kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg troubleshoot clustermesh 2>&1 | sed -E 's/[^ -~]+ ?//g' | head -8
@@ -1139,12 +1133,46 @@ Configuration path: /var/lib/cilium/clustermesh/p11-06-b
 
 Endpoints:
    - https://clustermesh-apiserver.kube-system.svc:2379
-     Hostname resolved to: 10.11.214.144
+     Hostname resolved to: 10.11.162.249
 # ...
 ```
 
+The check of the link to the other cluster runs in the `kvstoremesh`
+container of the local `clustermesh-apiserver`, and the troubleshooting page
+gives that command. The same step 7i ran it. Here the endpoint is cluster B's
+(`p11-06-b.mesh.cilium.io` on node port 32379, resolved to a node address on
+the kind network) and the check reports the TCP connection, the TLS handshake
+and the certificate B presented. `head` keeps fourteen lines, so the output
+is cut off in the middle of the certificate details:
+
+```bash
+kubectl --context $A -n kube-system exec deploy/clustermesh-apiserver -c kvstoremesh -- clustermesh-apiserver kvstoremesh-dbg troubleshoot 2>&1 | sed -E 's/[^ -~]+ ?//g' | head -14
+```
+
+<!-- gate: output -->
+```text
+Found 1 cluster configurations
+
+Cluster "p11-06-b":
+Configuration path: /var/lib/cilium/clustermesh/p11-06-b
+
+Endpoints:
+   - https://p11-06-b.mesh.cilium.io:32379
+     Hostname resolved to: 172.18.0.3
+     TCP connection successfully established to 172.18.0.3:32379
+     TLS connection successfully established to 172.18.0.3:32379
+      Negotiated TLS version: TLS 1.3, ciphersuite TLS_AES_128_GCM_SHA256
+      TLS certificates presented by the server:
+        - Serial number:       1a:83:d9:86:d6:cf:0e:ad:50:f2:70:7a:bf:e5:5f:88:4b:a7:90:a6
+          Subject:             CN=clustermesh-apiserver.kube-system.svc
+```
+
+The lab's mesh needed no repair, so both outputs are the healthy case. The
+lab did not break the link on purpose, so what either command prints for a
+broken one is not shown here.
+
 The footprint was measured in the same run (step 7p). The two node containers
-used 1.059 GiB and 1.096 GiB, and the host's memory pressure stayed at zero
+used 1.095 GiB and 1.082 GiB, and the host's memory pressure stayed at zero
 (`some avg10=0.00`). The limit column is the runner's memory, not what the lab
 needs:
 
@@ -1155,8 +1183,8 @@ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps -
 <!-- gate: output -->
 ```text
 NAME                     MEM USAGE / LIMIT
-p11-06-b-control-plane   1.059GiB / 15.61GiB
-p11-06-a-control-plane   1.096GiB / 15.61GiB
+p11-06-b-control-plane   1.095GiB / 15.61GiB
+p11-06-a-control-plane   1.082GiB / 15.61GiB
 ```
 
 The lab needs about 3 to 4 GiB on a laptop. That figure is an estimate, not a
@@ -1170,8 +1198,7 @@ The workloads follow the baseline of [01.01](../01-core-workloads/01-pods.md):
 a namespace at `restricted`, an agnhost 2.56 image pinned by digest, a
 ServiceAccount for each workload with no token mounted, a non-root user, a
 read-only root filesystem, no capabilities, a memory limit and an `emptyDir`
-at `/tmp`, except that the lab's `emptyDir` has no `sizeLimit`, which 01.01
-asks for on every `emptyDir`. Add one in a manifest you keep. The script
+at `/tmp` capped by a `sizeLimit`. The script
 writes one file for each cluster. This is cluster A's: the namespace, the two
 ServiceAccounts, the Service `web`, the backend `web-a` and a `client` that
 the section uses to send requests. agnhost's `netexec` answers `/hostname`
@@ -1238,7 +1265,7 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
       volumes:
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -1273,7 +1300,7 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
       volumes:
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
 ```
 
 Save it as `app-a.yaml`. Cluster B gets the same file with the backend named
@@ -1314,7 +1341,7 @@ for c in $A $B; do kubectl --context $c -n $NS rollout status deployment --timeo
 ```text
 deployment "client" successfully rolled out
 deployment "web-a" successfully rolled out
-deployment "client" successfully rolled out
+Waiting for deployment "web-b" rollout to finish: 0 of 1 updated replicas are available...
 deployment "web-b" successfully rolled out
 ```
 
@@ -1333,13 +1360,14 @@ echo "20 requests from the client in B:"; hits $B 20
 20 requests from the client in A:
      20 web-a
 20 requests from the client in B:
-      9 fail
-     11 web-b
+     20 web-b
 ```
 
 The Service is cluster-local. A reaches only `web-a` and B only `web-b`, and no
-request crossed over. The run does not explain the nine failures from B, and
-this chapter does not guess at a cause. They do not recur in later steps.
+request crossed over. All forty requests were answered. An
+earlier run of the same script had nine failed requests from B's client in
+this first batch. This chapter does not explain them and does not guess at a
+cause, so do not expect the batch to be clean every time.
 Scaling A's backend to zero shows what a cluster-local Service does without
 a backend (step 7f, a deliberate step). The command also scales it back:
 
@@ -1377,15 +1405,15 @@ echo "20 requests from the client in B:"; hits $B 20
 service/web annotated
 service/web annotated
 20 requests from the client in A:
-      7 web-a
-     13 web-b
+      8 web-a
+     12 web-b
 20 requests from the client in B:
-      9 web-a
-     11 web-b
+     10 web-a
+     10 web-b
 ```
 
 Both clients now get answers from both clusters. The split is not fixed: the
-run gave A seven answers from `web-a` and thirteen from `web-b`, and a second
+run gave A eight answers from `web-a` and twelve from `web-b`, and a second
 run would give other numbers. Cilium's service list shows one backend from
 each cluster's Pod CIDR under the same ClusterIP, which is the point of a
 global Service (same step):
@@ -1397,8 +1425,8 @@ kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg
 
 <!-- gate: output -->
 ```text
-5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active)
-                                             2 => 10.20.0.50:8080/TCP (active)
+5    10.11.237.119:80/TCP     ClusterIP      1 => 10.10.0.181:8080/TCP (active)
+                                             2 => 10.20.0.141:8080/TCP (active)
 ```
 
 Often you want the local backends first and the remote ones only as a spare.
@@ -1424,7 +1452,7 @@ service/web annotated
 20 requests from the client in B:
      20 web-b
 # ...
-5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active) (preferred)
+5    10.11.237.119:80/TCP     ClusterIP      1 => 10.10.0.181:8080/TCP (active) (preferred)
 ```
 
 Each client stays in its own cluster. The `(preferred)` marker of
@@ -1462,7 +1490,7 @@ echo "20 requests from the client in A:"; hits $A 20
 
 <!-- gate: output -->
 ```text
-5    10.11.171.43:80/TCP      ClusterIP      1 => 10.20.0.50:8080/TCP (active) (preferred)
+5    10.11.237.119:80/TCP     ClusterIP      1 => 10.20.0.141:8080/TCP (active) (preferred)
 20 requests from the client in A:
      20 web-b
 ```
@@ -1662,8 +1690,12 @@ Cilium implements the API on top of its global-service machinery. It is
 switched on with `clustermesh.mcsapi.enabled`, and the chart installs its CRDs
 by default (`installCRDs`). The optional `corednsAutoConfigure.enabled` needs
 CoreDNS 1.12.2 or later, and the docs say CoreDNS at that version is installed
-by default from Kubernetes 1.35. Cilium's name has no per-cluster part: there
-is no `<cluster>.<svc>.<ns>.svc.clusterset.local`.
+by default from Kubernetes 1.35. For a Service, Cilium's name has no
+per-cluster part: there is no `<cluster>.<svc>.<ns>.svc.clusterset.local`.
+A Pod with a hostname (a StatefulSet's) does carry the cluster name, as
+`<hostname>.<clustername>.<svc>.<ns>.svc.clusterset.local`, which Cilium's
+[MCS API page](https://docs.cilium.io/en/v1.20/network/clustermesh/mcsapi/)
+describes.
 
 | Option | How a Service is named across clusters | What decides trust and policy | In this chapter |
 |--------|----------------------------------------|-------------------------------|-----------------|
@@ -1836,9 +1868,14 @@ constantly. Four rules keep one leak from becoming a fleet-wide compromise.
 > from 65535 to 32767; it must match across the mesh and is set at install
 > time. Give the `clustermesh-apiserver` an internal load balancer, not a node
 > port, and apply the policy that names the cluster in every cluster
-> ([section 8](#8-policy-across-the-mesh)). Open the firewall for Pod-to-Pod
-> traffic between the clusters, and with native routing give every cluster's
-> Pod CIDRs a route. Certificates that Helm generates are not renewed
+> ([section 8](#8-policy-across-the-mesh)). Write the firewall rules between
+> the clusters' nodes for the datapath you chose. For tunnel mode, which is
+> the chart default, that is UDP 8472 (VXLAN) or UDP 6081 (Geneve), TCP 4240
+> or ICMP for health checks, and UDP 51871 with WireGuard. Add the port of the
+> `clustermesh-apiserver` the other cluster reaches: 2379 behind the load
+> balancer, 32379 for a NodePort. With native routing, allow Pod-to-Pod
+> traffic on any port the Pods use and give every cluster's Pod CIDRs a
+> route. Certificates that Helm generates are not renewed
 > automatically, so give them a renewal owner and a date before they expire.
 > These limits and duties are from Cilium's setup page, and the lab ran none of
 > them.
@@ -2002,17 +2039,35 @@ Checklist:
 
    </details>
 
-7. **Security: in a ClusterMesh, a client in cluster A is refused by B's policy while B's own client is allowed. Name the default that caused it, the label that fixes it, and what a mesh does to the trust boundary.**
+7. **Security: in a ClusterMesh, a client in cluster A is refused by B's
+   policy while B's own client is allowed. Name the default that caused it,
+   the label that fixes it, and what a mesh does to the trust boundary.**
    <details><summary>Show answer</summary>
 
-   The default is `clustermesh.policyDefaultLocalCluster`, true in the chart: in 1.20 a policy selects the endpoints of its own cluster only, unless it names a cluster (in 1.18 and lower it selected all clusters). The label is `io.cilium.k8s.policy.cluster`, set to the cluster name of the client (`p11-06-a` in step 7n). Step 7m refused the client in A and admitted B's own, and step 7n admitted the client from A. A mesh makes the connected clusters one trust domain, so a Pod in one cluster is a Pod on the network of the other, and policy is the boundary. Policies are not distributed, so each cluster needs its own copy.
+      The default is `clustermesh.policyDefaultLocalCluster`, true in the chart:
+   in 1.20 a policy selects the endpoints of its own cluster only, unless it
+   names a cluster (in 1.18 and lower it selected all clusters). The label is
+   `io.cilium.k8s.policy.cluster`, set to the cluster name of the client
+   (`p11-06-a` in step 7n). Step 7m refused the client in A and admitted B's
+   own, and step 7n admitted the client from A. A mesh makes the connected
+   clusters one trust domain, so a Pod in one cluster is a Pod on the network of
+   the other, and policy is the boundary. Policies are not distributed, so each
+   cluster needs its own copy.
 
    </details>
 
-8. **Hands-on: with `service.cilium.io/affinity: local` on a global Service, scale the local backend to zero while a client keeps sending requests, and read the counts. What should you see, and what does the result not tell you?**
+8. **Hands-on: with `service.cilium.io/affinity: local` on a global Service,
+   scale the local backend to zero while a client keeps sending requests, and
+   read the counts. What should you see, and what does the result not tell
+   you?**
    <details><summary>What you should see</summary>
 
-   The requests move to the backend in the other cluster while the local endpoint leaves the table. The recorded run (step 7l) had 24 answers from `web-a`, one failure and 55 from `web-b` in 80 requests. The counts give no switch time, one run gives no failure rate, and scaling to zero is an orderly removal, not a lost cluster. Do not take a timing, a rate or a guarantee from it.
+      The requests move to the backend in the other cluster while the local
+   endpoint leaves the table. The recorded run (step 7l) had 24 answers from
+   `web-a`, one failure and 55 from `web-b` in 80 requests. The counts give no
+   switch time, one run gives no failure rate, and scaling to zero is an orderly
+   removal, not a lost cluster. Do not take a timing, a rate or a guarantee from
+   it.
 
    </details>
 
