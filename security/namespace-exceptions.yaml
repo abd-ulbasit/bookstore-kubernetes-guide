@@ -449,6 +449,20 @@ exceptions:
     chapter: 10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
     expires: 2027-10-31
 
+  - namespace: p10-08-bgp-metallb
+    level: privileged
+    reason: >-
+      The MetalLB speaker in BGP mode runs with hostNetwork and adds the
+      NET_RAW capability, as it does in layer 2 mode. The baseline level
+      forbids host namespaces, so only privileged admits the speaker. The lab
+      sets enforce to privileged and leaves audit and warn at restricted, so
+      the speaker's violations are still reported. The controller in the same
+      namespace meets restricted. The chart's default-deny NetworkPolicy is
+      on, and the lab deletes the namespace at the end.
+    upstream: https://metallb.universe.tf/installation/
+    chapter: 10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
+    expires: 2027-10-31
+
   - namespace: p18-12-falco
     level: privileged
     reason: >-

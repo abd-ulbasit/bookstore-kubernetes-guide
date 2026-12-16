@@ -3,12 +3,14 @@
 > The three things a cloud does for a cluster that a rack does not: an
 > address for a Service of type LoadBalancer, replicated storage, and a node
 > OS that someone patches and replaces. The lab gives a kind cluster a MetalLB
-> address and runs Talos Linux as Docker containers. The chapter cites
-> Longhorn, Rook-Ceph, Cilium, kube-vip, Flatcar and Cluster API, which the
-> lab does not run.
+> address and runs Talos Linux as Docker containers. A later part peers
+> MetalLB with a router over BGP, gives the control plane a kube-vip address
+> and probes k3s. The chapter cites Longhorn, Rook-Ceph, Cilium, Flatcar and
+> Cluster API, which the lab does not run.
 
 **Estimated time:** ~40 min read · ~20 min hands-on (the lab is scripted; its
-script step took about 3.5 minutes on a runner)
+script step took about 3.5 minutes on a runner, and Part 4's script took
+about 10 minutes on the lab host)
 
 **Lab:** tier A, a kind cluster plus Docker on a Linux host. Run it only
 against clusters you own.
@@ -38,8 +40,12 @@ against clusters you own.
   Pod Security default to `restricted`
 - describe the node-image rotation workflow on Talos and on Flatcar, and say
   what the lab did not run
+- read the route table of a router that MetalLB peers with, and say what a
+  paused node and a stopped node each do to it
+- say what k3s changes against kubeadm: the datastore, the network add-on and
+  the node image
 
-<!-- tags: bare-metal, self-managed, metallb, load-balancer, talos, immutable-os, cluster-api, kube-vip, longhorn, rook, platform -->
+<!-- tags: bare-metal, self-managed, metallb, load-balancer, talos, immutable-os, cluster-api, kube-vip, longhorn, rook, platform, bgp, frr, k3s, k3d -->
 
 ## Why this exists
 
@@ -321,7 +327,7 @@ replacement and the beta status is acceptable to you.
 and it also announces addresses for Services of type `LoadBalancer`, though a
 separate controller such as the kube-vip cloud provider must allocate them
 ([docs][link-10]). The latest release is v1.3.2, published
-2026-11-20.
+2026-11-20. Part 4 runs its control-plane VIP in ARP mode.
 
 In ARP mode, leader election picks the node that holds the VIP. Other hosts
 can keep the old address mapping until their ARP entry expires, which is
@@ -386,9 +392,64 @@ elected node, wait for the speaker DaemonSet to roll out again, then check
 that the address answers from a host on the same segment. The address may
 be announced by a different node while the speaker is gone.
 
-The lab uses layer 2. This chapter does not cover BGP peering, which needs
-routers that peer with the nodes.
+The lab uses layer 2 in Part 1. BGP mode is the next section, and
+[Part 4](#part-4-bgp-kube-vip-and-k3s-recorded-later) runs it.
 
+### BGP: a route per address
+
+In BGP mode each node opens a session with a router and announces each
+Service address as a `/32` route. The router learns one route per
+address, and each route names the nodes that announce it as next hops.
+The MetalLB concepts page describes the same model: a node receives the
+traffic, and kube-proxy routes it to a Pod ([BGP concepts][metallb-bgp]).
+
+The Service's `externalTrafficPolicy` decides which nodes announce. With
+`Cluster`, every node announces the address. The router then has several
+equal next hops, and kube-proxy may forward a connection to a Pod on
+another node, which may add a hop and hides the client address. With
+`Local`, only the nodes that run a Pod of the Service announce, and the
+client address reaches the Pod ([usage][metallb-usage], and the
+[Kubernetes load balancer page][k8s-lb]).
+
+Equal routes are balanced by ECMP. Linux hashes each connection, not each
+packet, so one TCP or UDP session stays on one node. The hash policy is a
+kernel setting. The default, `fib_multipath_hash_policy = 0`, is layer 3:
+it hashes the addresses only, so every connection from one client goes to
+one node. Policy 1 hashes the ports as well
+([kernel ip-sysctl][kernel-sysctl]). Part 4 sets the router to policy 1.
+
+The cost shows at a change, not in a steady state. When the set of next
+hops changes, the hash can move existing connections to another node, and
+they break once. MetalLB's BGP page says so and lists the mitigations:
+resilient ECMP, pinning, and making changes when traffic is low
+([BGP concepts][metallb-bgp]). Layer 2 has no hash to move, but one elected
+node carries each address, and the address cannot cross a router.
+
+MetalLB has three speaker backends. FRR-K8s is the chart default and the
+recommended one. It supports BFD, which signals a dead peer faster than
+the hold timer, and IPv6. Native mode is lightweight and has neither BFD
+nor IPv6 BGP. The FRR mode is deprecated ([installation][metallb-install],
+[BGP concepts][metallb-bgp]). Part 4 runs native mode, so BFD is cited
+and not run. Cilium has its own BGP control plane, also cited and not run
+([Cilium BGP][cilium-bgp]).
+
+The router decides what is accepted. FRR's `ebgp-requires-policy`
+(RFC 8212) accepts and announces no eBGP route without an inbound and an
+outbound policy ([FRR BGP][frr-bgp]). The lab's router accepts only the
+pool's prefixes, and it announces nothing. A listen range lets a node
+peer from any address on the kind network, so a node that comes back
+with a different address needs no router change. A password on the session
+is a `passwordSecret` field of the BGPPeer ([API reference][metallb-apis]).
+It is cited, not run.
+
+[metallb-bgp]: https://metallb.io/concepts/bgp/
+[metallb-usage]: https://metallb.io/usage/
+[metallb-install]: https://metallb.io/installation/
+[metallb-apis]: https://metallb.io/apis/
+[k8s-lb]: https://kubernetes.io/docs/tasks/access-application-cluster/create-external-load-balancer/
+[kernel-sysctl]: https://docs.kernel.org/networking/ip-sysctl.html
+[frr-bgp]: https://docs.frrouting.org/en/latest/bgp.html
+[cilium-bgp]: https://docs.cilium.io/en/stable/network/bgp-control-plane/bgp-control-plane/
 [link-1]: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/
 [link-2]: https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/lifecycle-management/upgrading-talos
 [link-3]: https://github.com/flatcar/flatcar-linux-update-operator
@@ -414,10 +475,12 @@ address column. This section fills that gap with MetalLB, which hands out
 addresses from a pool you define and announces one of them on the local
 network.
 
-The lab has two parts. Part 1, below, runs MetalLB in layer 2 mode on kind.
+The lab has three parts, and a fourth that was recorded later. Part 1,
+below, runs MetalLB in layer 2 mode on kind.
 Part 2 runs Talos Linux, a node OS with no shell and no SSH, as Docker
 containers, and reads it through its API. Part 1 is the address side of a
-cluster. Part 2 is the node side.
+cluster. Part 2 is the node side. Part 3 shows what the Talos cluster
+refuses. Part 4 adds BGP, kube-vip and k3s.
 
 ### Lab header
 
@@ -448,9 +511,9 @@ cluster. Part 2 is the node side.
   kubectl context that does not start with `kind-`. Part 2 writes its
   kubeconfig, talosconfig and state under one working directory and passes
   them by flag or variable, so it never changes your kubectl context.
-- **A kind node is a container.** It shares the host's kernel. The one
-  privileged namespace in the lab is `p10-08-metallb`, and it has a registry
-  entry.
+- **A kind node is a container.** It shares the host's kernel. The
+  privileged namespaces in the lab are `p10-08-metallb` and, in Part 4,
+  `p10-08-bgp-metallb`. Each has a registry entry.
 - **Cloud.** Nothing reaches a cloud. The addresses come from the Docker
   network that kind creates on your host, and the only network use besides
   that is pulling images and downloading the pinned releases.
@@ -459,8 +522,33 @@ cluster. Part 2 is the node side.
   containers and network. Use the lab's cleanup (step 27, and step 26 for
   Talos) rather than deleting pieces by hand.
 - **Not shown.** The default-deny NetworkPolicy shows only the allowed path.
-  The one-node cluster shows the speaker recovering, not failover to another
-  node.
+  The one-node cluster of Part 1 shows the speaker recovering, not failover
+  to another node. Part 4 shows node loss with two nodes, in BGP mode (steps
+  27k to 27m).
+- **Part 4, recorded later.** A second script ran on the lab host's local
+  harness, not on the GitHub Actions runner of Parts 1 to 3. It is tier A:
+  a kind cluster with one control plane and one worker, an FRR container as
+  the router, and then a k3d cluster, all on one Linux host with Docker.
+- **Versions, Part 4.** kind v0.33.0 with Kubernetes v1.37.0, kubectl
+  v1.37.2 and Helm v3.22.1. MetalLB chart 0.16.2 in native mode. FRR 10.7.1
+  and kube-vip v1.3.2, both pinned by digest. k3d v5.9.0, checked against
+  its checksums. k3s v1.37.3+k3s1, pinned by digest.
+- **Script and transcript, Part 4.**
+  [`labs/10-08-bgp.sh`](../examples/security-lab/labs/10-08-bgp.sh) runs
+  steps 27a to 27w, and its output is appended to
+  [`evidence/10-08.txt`](../examples/security-lab/evidence/10-08.txt).
+- **Run, Part 4.** The fifth run of the script, which took about 10
+  minutes. It exited with code 0, and all 7 of the script's checks passed.
+  The transcript ends with `## done: 0 check(s) failed`.
+- **Footprint, Part 4.** About 1 GiB for the kind cluster and the FRR
+  container together (0.98 GiB, step 27p), and 0.96 GiB for the k3d server
+  (step 27w). PSI `some avg10` was 0.00 at both points.
+- **Privilege, Part 4.** The MetalLB namespace `p10-08-bgp-metallb` is
+  `privileged` at enforce. The kube-vip Pod runs as root with `NET_ADMIN`
+  and `NET_RAW`, host networking and the admin kubeconfig mounted. The FRR
+  container runs with `NET_ADMIN` and `SYS_ADMIN`.
+- **Cleanup, Part 4.** Steps 27p and 27w remove the FRR container, the kind
+  cluster and the k3d cluster, and the transcript lists none left.
 
 #### What did not work the first time
 
@@ -1091,7 +1179,9 @@ Be clear about what this shows. The cluster has one node, so no other node
 can take over. The drill proves speaker recovery: the DaemonSet replaced the
 pod, and the address answered on the first probe. It does not prove failover.
 Failover needs a second node that can take the address when the first one
-stops. Run that test on a cluster with more than one node.
+stops. Run that test on a cluster with more than one node. For node loss in
+BGP mode, see steps 27k to 27m in
+[Part 4](#part-4-bgp-kube-vip-and-k3s-recorded-later).
 
 #### Registry entry for the MetalLB namespace
 
@@ -1109,6 +1199,10 @@ in the file:
   chapter: 10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
   expires: 2027-10-31
 ```
+
+Part 4 uses a second namespace, `p10-08-bgp-metallb`, for the same component
+in BGP mode, at the same level and for the same reason. It has its own entry
+in the file.
 
 How exceptions are reviewed and expire is covered in
 [chapter 05.09](../05-security/09-running-security-on-a-platform-team.md).
@@ -1628,6 +1722,1111 @@ kubectl get crd -o name | grep -c metallb.io
 0
 ```
 
+### Part 4: BGP, kube-vip and k3s, recorded later
+
+Part 4 was recorded after Parts 1 to 3, by a second script. The script
+[`labs/10-08-bgp.sh`](../examples/security-lab/labs/10-08-bgp.sh) ran on the
+lab host with Docker, not on the GitHub Actions runner of Parts 1 to 3. It
+builds its own kind cluster, and later a k3d cluster. The steps are numbered
+27a to 27w, after step 27. Each output block below is copied line for line
+from [`evidence/10-08.txt`](../examples/security-lab/evidence/10-08.txt), and
+the evidence gate checks it there. The Part 1 to 3 run is unchanged.
+
+The commands keep the script's shell variables. `$FRR` is the router
+container `p10-08-bgp-frr`, `$CP` and `$WK` are the kind control plane and
+worker, `$NS_LB` is the namespace `p10-08-bgp-metallb`, `$NS_APP` is
+`p10-08-bgp-app`, `$A` and `$B` are the Service addresses `10.200.0.0` and
+`10.200.0.1`, and `$VIP` is `172.18.255.100`. Image references are pinned by
+digest in the script. Four manifests are long and are not shown, because the
+script holds them: the kind config, the MetalLB values, the test app and the
+privileged Pod of step 27v. The router config, the three BGP objects and the
+kube-vip Pod are shown in full.
+
+#### Steps 27a and 27b: tools and the cluster
+
+The tools are pinned, and the kind cluster has one control plane and one
+worker. Its config sets etcd to `unsafe-no-fsync`, because the lab host's
+disk is slow and the cluster is disposable. Never set it on a cluster whose
+data you need.
+
+```bash
+kind version; kubectl version --client | head -1; helm version --short
+```
+
+<!-- gate: output -->
+```
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+```
+
+```bash
+kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+```
+
+<!-- gate: output -->
+```
+Creating cluster "p10-08-bgp" ...
+Set kubectl context to "kind-p10-08-bgp"
+```
+
+<!-- gate: output -->
+```
+kubectl context: kind-p10-08-bgp
+```
+
+<!-- gate: output -->
+```
+the cluster was ready after 158 seconds
+```
+
+```bash
+kubectl get nodes -o wide
+```
+
+<!-- gate: output -->
+```
+NAME                       STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION             CONTAINER-RUNTIME
+p10-08-bgp-control-plane   Ready    control-plane   43s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
+p10-08-bgp-worker          Ready    <none>          15s   v1.37.0   172.18.0.7    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
+```
+
+#### Step 27c: the router is an FRR container
+
+The router is not a Pod. It is an FRR container on the kind network, with
+BGP switched on and nothing else. The image is FRR 10.7.1, pinned by digest
+(`sha256:e995beaa50fdc9edb35eadcfefa29b7f062cc06f2b812613789b68fa541554d2`).
+The run command adds two capabilities beyond Docker's defaults. `NET_ADMIN`
+lets FRR's zebra install routes in the container's kernel. `SYS_ADMIN` is,
+in the script's words, kept by zebra's own privilege setup. The `--sysctl`
+sets layer 4 hashing for the container's kernel, so that connections differ
+by port.
+
+```bash
+docker run -d --name "$FRR" --network kind --cap-add NET_ADMIN --cap-add SYS_ADMIN \
+  --sysctl net.ipv4.fib_multipath_hash_policy=1 --memory 128m --entrypoint /bin/sh "$FRR_IMAGE" \
+  -c 'sed -i s/^bgpd=no/bgpd=yes/ /etc/frr/daemons && touch /etc/frr/frr.conf /etc/frr/vtysh.conf && chown frr:frr /etc/frr/frr.conf /etc/frr/vtysh.conf && exec /sbin/tini -- /usr/lib/frr/docker-start'
+```
+
+The config is written to a file first. A listen range accepts any peer on
+the kind network, and `maximum-paths 4` lets the router keep up to four
+next hops for one route. The inbound route-map admits only the pool's
+prefix, and the outbound route-map denies everything.
+
+```bash
+cat frr.vty
+```
+
+<!-- gate: output -->
+```
+log file /tmp/frr.log informational
+! Accept routes only inside the pool, announce nothing (RFC 8212: eBGP needs
+! a policy in both directions).
+ip prefix-list LB-POOL seq 5 permit 10.200.0.0/28 le 32
+route-map FROM-NODES permit 10
+ match ip address prefix-list LB-POOL
+exit
+route-map TO-NODES deny 10
+exit
+router bgp 64512
+ bgp router-id 172.18.0.8
+ ! Any node on the kind network may peer, up to 4 sessions.
+ neighbor NODES peer-group
+ neighbor NODES remote-as 64513
+ bgp listen range 172.18.0.0/16 peer-group NODES
+ bgp listen limit 4
+ address-family ipv4 unicast
+  neighbor NODES route-map FROM-NODES in
+  neighbor NODES route-map TO-NODES out
+  maximum-paths 4
+ exit-address-family
+```
+
+```bash
+docker exec "$FRR" sysctl net.ipv4.fib_multipath_hash_policy
+docker exec "$FRR" vtysh -c 'show bgp summary'
+```
+
+<!-- gate: output -->
+```
+net.ipv4.fib_multipath_hash_policy = 1
+```
+
+<!-- gate: output -->
+```
+% No BGP neighbors found in VRF default
+```
+
+#### Step 27d: MetalLB in native mode
+
+The chart is the same one as in step 3, checked against its published
+SHA-256 before the install. The install is in native mode: the chart's
+`speaker.frr.enabled` and `frrk8s.enabled` are both false
+([installation][metallb-install]), so the speaker runs BGP without FRR.
+Step 5 has the install command, and it is not repeated here. The values
+file is in the script.
+
+```bash
+echo "pinned in this script: $METALLB_CHART_SHA"
+awk -v v="$METALLB_CHART_VERSION" '/^    digest: /{d=$2} $0 == "    version: " v {print "published digest:      " d; exit}' index.yaml
+echo "$METALLB_CHART_SHA  metallb-$METALLB_CHART_VERSION.tgz" | sha256sum -c -
+```
+
+<!-- gate: output -->
+```
+pinned in this script: 96667a810bdf9b9d1e6d320af16a4e66c63ba56301bc21005e645cd7a1c298a4
+published digest:      96667a810bdf9b9d1e6d320af16a4e66c63ba56301bc21005e645cd7a1c298a4
+metallb-0.16.2.tgz: OK
+```
+
+The namespace is labelled before the install, as in Part 1. Only `enforce`
+is `privileged`, and the speaker needs that level for the same reason as
+in Part 1. The namespace has its own entry in the
+[registry](#registry-entry-for-the-metallb-namespace).
+
+```bash
+kubectl create namespace p10-08-bgp-metallb
+kubectl label namespace p10-08-bgp-metallb pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/enforce-version=v1.37 pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/audit-version=v1.37 pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/warn-version=v1.37
+```
+
+<!-- gate: output -->
+```
+namespace/p10-08-bgp-metallb created
+namespace/p10-08-bgp-metallb labeled
+```
+
+```bash
+kubectl -n "$NS_LB" get deployment,daemonset
+```
+
+<!-- gate: output -->
+```
+NAME                                 READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/metallb-controller   1/1     1            1           25s
+```
+
+<!-- gate: output -->
+```
+NAME                             DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
+daemonset.apps/metallb-speaker   2         2         2       2            2           kubernetes.io/os=linux   25s
+```
+
+The values file sets `speaker.ignoreExcludeLB: true`. A kind control-plane
+node carries the exclude-from-external-load-balancers label, and without the
+setting the speaker on that node stays silent, so only the worker would
+announce. The setting is in the chart's values ([chart archive][link-8]).
+
+#### Steps 27e and 27f: a pool, a peer, an advertisement, and two sessions
+
+The three objects are applied together. The hold time is set to 9 seconds
+so that the pause in step 27k is short. Native mode takes no
+`keepaliveTime`: the BGPPeer webhook refuses one with the error
+`has keepalive-time set on native bgp mode`. The docs do not give a default
+hold time, so the value here is the lab's choice.
+
+```bash
+cat bgp.yaml
+```
+
+<!-- gate: output -->
+```
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: p10-08-bgp-pool
+  namespace: p10-08-bgp-metallb
+spec:
+  addresses:
+    - 10.200.0.0/28
+  autoAssign: true
+---
+apiVersion: metallb.io/v1beta2
+kind: BGPPeer
+metadata:
+  name: p10-08-bgp-router
+  namespace: p10-08-bgp-metallb
+spec:
+  myASN: 64513
+  peerASN: 64512
+  peerAddress: 172.18.0.8
+  # A short hold time, so the pause in step 27k does not take minutes. Native
+  # mode takes no keepaliveTime: its webhook refuses one.
+  holdTime: 9s
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  name: p10-08-bgp-adv
+  namespace: p10-08-bgp-metallb
+spec:
+  ipAddressPools:
+    - p10-08-bgp-pool
+```
+
+```bash
+for i in 1 2 3 4 5 6 7 8 9 10; do kubectl apply -f bgp.yaml && break; sleep 3; done
+docker exec "$FRR" vtysh -c 'show bgp summary'
+```
+
+<!-- gate: output -->
+```
+ipaddresspool.metallb.io/p10-08-bgp-pool created
+bgppeer.metallb.io/p10-08-bgp-router created
+bgpadvertisement.metallb.io/p10-08-bgp-adv created
+```
+
+<!-- gate: output -->
+```
+two sessions Established after 1 seconds
+```
+
+<!-- gate: output -->
+```
+IPv4 Unicast Summary:
+BGP router identifier 172.18.0.8, local AS number 64512 VRF default vrf-id 0
+BGP table version 0
+RIB entries 0, using 0 bytes of memory
+Peers 2, using 46 KiB of memory
+Peer groups 1, using 72 bytes of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+*172.18.0.3     4      64513         2         2        0    0    0 00:00:01            0        0 N/A
+*172.18.0.7     4      64513         2         2        0    0    0 00:00:01            0        0 N/A
+
+Total number of neighbors 2
+* - dynamic neighbor
+2 dynamic neighbor(s), limit 4
+```
+
+The speaker logs show each node establishing its session.
+
+```bash
+kubectl -n "$NS_LB" logs -l app.kubernetes.io/component=speaker --tail=-1 --prefix 2>/dev/null | grep -i 'BGP session established' | sed -E 's/"ts":"[^"]*",?//' | cut -c1-200
+```
+
+<!-- gate: output -->
+```
+[pod/metallb-speaker-d69mt/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
+[pod/metallb-speaker-rwd4n/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
+```
+
+<!-- gate: output -->
+```
+check: two BGP sessions are Established: ok
+```
+
+#### Steps 27g and 27h: two Services, one route each
+
+The first Service has the Cluster policy, and every node announces it. The
+second has the Local policy, and only the node with its Pod announces it.
+The app has a default-deny NetworkPolicy and one allow rule, as in Part 1.
+
+```bash
+kubectl apply -f app.yaml
+kubectl -n "$NS_APP" get svc
+kubectl -n "$NS_APP" get pods -o wide
+```
+
+<!-- gate: output -->
+```
+namespace/p10-08-bgp-app created
+serviceaccount/web created
+deployment.apps/web-everywhere created
+deployment.apps/web-pinned created
+service/web-everywhere created
+service/web-pinned created
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-http-from-the-kind-network created
+```
+
+<!-- gate: output -->
+```
+NAME             TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
+web-everywhere   LoadBalancer   10.96.185.252   10.200.0.0    80:32045/TCP   7s
+web-pinned       LoadBalancer   10.96.91.146    10.200.0.1    80:30179/TCP   6s
+```
+
+<!-- gate: output -->
+```
+NAME                              READY   STATUS    RESTARTS   AGE   IP           NODE                       NOMINATED NODE   READINESS GATES
+web-everywhere-6b8cb9b9c6-m77l8   1/1     Running   0          6s    10.244.0.5   p10-08-bgp-control-plane   <none>           <none>
+web-everywhere-6b8cb9b9c6-rcktw   1/1     Running   0          6s    10.244.1.3   p10-08-bgp-worker          <none>           <none>
+web-pinned-65d9dd9f66-mjcrj       1/1     Running   0          6s    10.244.1.4   p10-08-bgp-worker          <none>           <none>
+```
+
+Step 27h reads the router's table. The Cluster address has two next hops,
+one for each node. The Local address has one, the worker that runs its Pod.
+
+```bash
+docker exec "$FRR" vtysh -c 'show ip route bgp'
+docker exec "$FRR" vtysh -c 'show bgp ipv4 unicast'
+```
+
+<!-- gate: output -->
+```
+web-everywhere 10.200.0.0 (externalTrafficPolicy Cluster); web-pinned 10.200.0.1 (Local); nodes 172.18.0.3 172.18.0.7
+# ...
+IPv4 unicast VRF default:
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:01
+  *                      via 172.18.0.7, eth0, weight 1, 00:00:01
+B>* 10.200.0.1/32 [20/0] via 172.18.0.7, eth0, weight 1, 00:00:01
+```
+
+<!-- gate: output -->
+```
+BGP table version is 2, local router ID is 172.18.0.8, vrf id 0
+# ...
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>  10.200.0.0/32    172.18.0.3                             0 64513 i
+ *=                   172.18.0.7                             0 64513 i
+ *>  10.200.0.1/32    172.18.0.7                             0 64513 i
+
+Displayed 2 routes and 3 total paths
+```
+
+The `=` mark on the second path shows the router treats both next hops as
+equal (multipath). The script's own check line confirms the count.
+
+<!-- gate: output -->
+```
+check: the Cluster address has 2 next hops and the Local address 1: ok
+```
+
+#### Step 27i: ECMP
+
+The router spreads connections over both next hops. The loop below sends
+16 source ports to the Cluster address and counts the next hop for each.
+The split is uneven, which is what one run of 16 ports gives.
+
+```bash
+for port in $(seq 40000 40015); do
+  docker exec "$FRR" ip route get "$A" ipproto tcp sport $port dport 80 | awk 'NR==1 {print $3}'
+done | sort | uniq -c | awk '{print $1 " of 16 connections go via " $2}'
+```
+
+<!-- gate: output -->
+```
+11 of 16 connections go via 172.18.0.3
+5 of 16 connections go via 172.18.0.7
+```
+
+Six requests then reach both Pods on the Cluster address, and the Local
+address reaches only its own Pod.
+
+```bash
+for i in 1 2 3 4 5 6; do docker exec "$FRR" wget -qO- -T 3 "http://$A/hostname"; echo; done | sort | uniq -c
+docker exec "$FRR" wget -qO- -T 3 "http://$B/hostname"; echo
+```
+
+<!-- gate: output -->
+```
+      4 web-everywhere-6b8cb9b9c6-m77l8
+      2 web-everywhere-6b8cb9b9c6-rcktw
+web-pinned-65d9dd9f66-mjcrj
+```
+
+#### Step 27j: deliberate: a wrong AS number
+
+The step sets the local AS number to a value the router does not expect.
+The session fails, and the route goes. The address stays assigned, because
+assignment and announcement are separate steps. The fix is applied at once.
+
+```bash
+kubectl -n "$NS_LB" patch bgppeer p10-08-bgp-router --type merge -p '{"spec":{"myASN":64999}}'
+docker exec "$FRR" vtysh -c 'show bgp summary'
+docker exec "$FRR" vtysh -c 'show ip route bgp'
+docker exec "$FRR" grep 'OPEN receipt failed' /tmp/frr.log | tail -2 | cut -c1-200
+kubectl -n "$NS_APP" get svc
+docker exec "$FRR" wget -qO- -T 3 "http://$A/hostname" || echo "no route to $A: the connection fails"
+```
+
+<!-- gate: output -->
+```
+bgppeer.metallb.io/p10-08-bgp-router patched
+```
+
+<!-- gate: output -->
+```
+no session Established 0 seconds after the change
+```
+
+<!-- gate: output -->
+```
+% No BGP neighbors found in VRF default
+```
+
+<!-- gate: output -->
+```
+2026/12/16 16:22:52 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.3(Incoming)
+2026/12/16 16:22:52 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.3(Incoming)
+```
+
+<!-- gate: output -->
+```
+NAME             TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
+web-everywhere   LoadBalancer   10.96.185.252   10.200.0.0    80:32045/TCP   11s
+web-pinned       LoadBalancer   10.96.91.146    10.200.0.1    80:30179/TCP   10s
+```
+
+<!-- gate: output -->
+```
+wget: download timed out
+no route to 10.200.0.0: the connection fails
+```
+
+The session comes back once the AS number is restored.
+
+```bash
+kubectl -n "$NS_LB" patch bgppeer p10-08-bgp-router --type merge -p '{"spec":{"myASN":'"$NODE_ASN"'}}'
+```
+
+<!-- gate: output -->
+```
+bgppeer.metallb.io/p10-08-bgp-router patched
+
+sessions and routes are back after 0 seconds
+
+check: after the fix the routes are back: ok
+```
+
+#### Steps 27k to 27m: a hung node, a stopped node, and the node back
+
+A pause and a stop both silence the worker, but the router sees them
+differently. A paused node keeps its TCP connection open and sends nothing,
+so the router waits for the hold timer. A stopped node closes its
+connection, so the router can drop its routes without waiting. The two
+timings below fit that reading.
+
+Step 27k pauses the worker. Its route to `10.200.0.1` goes after the hold
+timer, and the route to `10.200.0.0` stays on the other node.
+
+```bash
+docker pause "$WK"
+docker exec "$FRR" ip route show proto bgp
+docker unpause "$WK"
+```
+
+<!-- gate: output -->
+```
+p10-08-bgp-worker
+```
+
+<!-- gate: output -->
+```
+the route to 10.200.0.1 (only the worker announced it) was withdrawn 9 seconds after the pause; the hold time is 9 seconds
+```
+
+<!-- gate: output -->
+```
+10.200.0.0 nhid 13 via 172.18.0.3 dev eth0 metric 20 
+```
+
+<!-- gate: output -->
+```
+check: the pinned address lost its route and the other address kept one next hop: ok
+```
+
+<!-- gate: output -->
+```
+both addresses have their routes back 0 seconds after the unpause
+```
+
+Step 27l stops the worker instead. The route goes after 3 seconds, far
+sooner than the hold timer. The router now sends everything to the control
+plane node, but that node's kube-proxy still lists the worker's Pod as a
+backend, so right after the stop only 3 of 6 requests were answered.
+Kubernetes later marks the node NotReady, and the EndpointSlice shows the
+worker's Pod with `ready=false`.
+
+```bash
+docker stop "$WK"
+docker exec "$FRR" vtysh -c 'show ip route bgp'
+docker exec "$FRR" vtysh -c 'show bgp summary'
+kubectl get nodes
+kubectl -n "$NS_APP" get endpointslices -l kubernetes.io/service-name=web-everywhere -o jsonpath='{range .items[*].endpoints[*]}{.nodeName}{" ready="}{.conditions.ready}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```
+the route to 10.200.0.1 was withdrawn 3 seconds after the stop
+```
+
+<!-- gate: output -->
+```
+Codes: K - kernel route, C - connected, L - local, S - static,
+# ...
+IPv4 unicast VRF default:
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:02
+```
+
+<!-- gate: output -->
+```
+IPv4 Unicast Summary:
+BGP router identifier 172.18.0.8, local AS number 64512 VRF default vrf-id 0
+BGP table version 10
+RIB entries 1, using 160 bytes of memory
+Peers 1, using 23 KiB of memory
+Peer groups 1, using 72 bytes of memory
+
+Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
+*172.18.0.3     4      64513         7         7        9    0    0 00:00:13            1        0 N/A
+
+Total number of neighbors 1
+* - dynamic neighbor
+1 dynamic neighbor(s), limit 4
+```
+
+<!-- gate: output -->
+```
+requests answered out of 6, right after the stop: 3
+```
+
+<!-- gate: output -->
+```
+all 6 requests answered 49 seconds later
+```
+
+<!-- gate: output -->
+```
+NAME                       STATUS     ROLES           AGE     VERSION
+p10-08-bgp-control-plane   Ready      control-plane   3m14s   v1.37.0
+p10-08-bgp-worker          NotReady   <none>          2m46s   v1.37.0
+p10-08-bgp-worker ready=false
+p10-08-bgp-control-plane ready=true
+```
+
+All 6 requests were answered 49 seconds after the stop. That is one
+measurement from one run, not a rule, and the transcript does not time the
+NotReady change on its own. The NotReady runbook in [08.03][ch-08-03]
+covers what the cluster does while a node is down.
+
+Step 27m starts the worker again. Both routes come back, and the router
+has the same two next hops as before.
+
+```bash
+docker start "$WK"
+kubectl get nodes
+docker exec "$FRR" ip route show proto bgp
+```
+
+<!-- gate: output -->
+```
+p10-08-bgp-worker
+```
+
+<!-- gate: output -->
+```
+both addresses have their routes back 51 seconds after the start
+```
+
+<!-- gate: output -->
+```
+NAME                       STATUS   ROLES           AGE     VERSION
+p10-08-bgp-control-plane   Ready    control-plane   4m6s    v1.37.0
+p10-08-bgp-worker          Ready    <none>          3m38s   v1.37.0
+10.200.0.0 nhid 12 metric 20 
+    nexthop via 172.18.0.3 dev eth0 weight 1 
+    nexthop via 172.18.0.7 dev eth0 weight 1 
+10.200.0.1 nhid 14 via 172.18.0.7 dev eth0 metric 20 
+```
+
+<!-- gate: output -->
+```
+check: the routes came back after the node started: ok
+```
+
+#### Steps 27n and 27o: kube-vip for the control-plane address
+
+kube-vip runs as a static Pod on the control-plane node, and it holds a
+virtual IP for the API server on that node's `eth0`. The generator in the
+pinned image asks for exactly two capabilities, `NET_ADMIN` and `NET_RAW`,
+and the grep below shows them.
+
+```bash
+docker run --rm "$KUBEVIP_IMAGE" manifest pod --interface eth0 --address "$VIP" --controlplane --arp --leaderElection >gen.yaml 2>&1; grep -A4 'capabilities:' gen.yaml || head -5 gen.yaml
+```
+
+<!-- gate: output -->
+```
+      capabilities:
+        add:
+        - NET_ADMIN
+        - NET_RAW
+        drop:
+```
+
+The lab's manifest is its own file, and the generator's output is used only
+to check the capabilities. The manifest's comment gives the reason for root:
+a non-root process has no effective capabilities. The Pod uses host
+networking so that the address lands on the node's interface.
+
+```bash
+cat kube-vip.yaml
+```
+
+<!-- gate: output -->
+```
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kube-vip
+  namespace: kube-system
+spec:
+  hostNetwork: true
+  hostAliases:
+    - ip: 127.0.0.1
+      hostnames: ["kubernetes"]
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: kube-vip
+      # ghcr.io/kube-vip/kube-vip:v1.3.2
+      image: ghcr.io/kube-vip/kube-vip@sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade
+      args: ["manager"]
+      env:
+        - {name: vip_arp, value: "true"}
+        - {name: port, value: "6443"}
+        - name: vip_nodename
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        - {name: vip_interface, value: eth0}
+        - {name: vip_subnet, value: "32"}
+        - {name: cp_enable, value: "true"}
+        - {name: cp_namespace, value: kube-system}
+        - {name: vip_leaderelection, value: "true"}
+        - {name: vip_leasename, value: plndr-cp-lock}
+        - {name: vip_leaseduration, value: "15"}
+        - {name: vip_renewdeadline, value: "10"}
+        - {name: vip_retryperiod, value: "2"}
+        - {name: address, value: "172.18.255.100"}
+      securityContext:
+        # Root, because a non-root process has no effective capabilities.
+        # Exactly the two capabilities the generator asks for.
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          add: ["NET_ADMIN", "NET_RAW"]
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
+      volumeMounts:
+        - name: kubeconfig
+          mountPath: /etc/kubernetes/admin.conf
+          readOnly: true
+  volumes:
+    - name: kubeconfig
+      hostPath:
+        path: /etc/kubernetes/admin.conf
+        type: File
+```
+
+The manifest departs from the Pod baseline in three places, and the lab
+does not hide them. It runs as root, so `runAsNonRoot` is not set. It mounts
+the admin kubeconfig from the node, and it uses host networking. The Pod
+runs in `kube-system`, which the cluster-wide default exempts, so Pod
+Security does not refuse it there. It keeps the rest of the baseline: a
+`RuntimeDefault` seccomp profile, no privilege escalation, a read-only root
+file system, `ALL` dropped, and requests and limits.
+
+```bash
+docker cp kube-vip.yaml "$CP":/etc/kubernetes/manifests/kube-vip.yaml
+kubectl -n kube-system get pod "kube-vip-$CP"
+docker exec "$CP" ip -4 -o addr show dev eth0
+kubectl -n kube-system get lease plndr-cp-lock -o jsonpath='{.spec.holderIdentity}{"\n"}'
+docker exec "$WK" curl -s --max-time 5 --cacert /etc/kubernetes/pki/ca.crt --resolve "kubernetes:6443:$VIP" https://kubernetes:6443/version | grep gitVersion
+```
+
+<!-- gate: output -->
+```
+NAME                                READY   STATUS    RESTARTS   AGE
+kube-vip-p10-08-bgp-control-plane   1/1     Running   0          2s
+2: eth0    inet 172.18.0.3/16 brd 172.18.255.255 scope global eth0\       valid_lft forever preferred_lft forever
+2: eth0    inet 172.18.255.100/32 scope global deprecated proto 0xf8 eth0\       valid_lft forever preferred_lft forever
+```
+
+<!-- gate: output -->
+```
+p10-08-bgp-control-plane
+```
+
+<!-- gate: output -->
+```
+  "gitVersion": "v1.37.0",
+```
+
+<!-- gate: output -->
+```
+check: the virtual IP is on the control plane and answers: ok
+```
+
+The address is a `/32` on the control plane's `eth0`. The leader lease
+`plndr-cp-lock` names the node that holds it. Only the leader answers for
+the VIP, and with one control plane there is no second node to take it. The
+lab therefore shows the address moving onto the node, not a failover.
+
+Step 27o is deliberate. The API server certificate does not name the VIP,
+so a client that connects to the VIP by IP is refused. There are two fixes.
+The certificate can name the VIP: `kubeadm init --apiserver-cert-extra-sans`
+adds names to the serving certificate ([kubeadm init][kubeadm-init]). Or the
+client can check a name the certificate does cover. The lab did not rebuild
+the cluster, so it takes the second: `--tls-server-name kubernetes` checks
+that name, and the call succeeds. The last command removes the manifest, and
+the address leaves the interface.
+
+```bash
+kubectl --server "https://$VIP:6443" get --raw=/version
+kubectl --server "https://$VIP:6443" --tls-server-name kubernetes get --raw=/version
+docker exec "$CP" rm /etc/kubernetes/manifests/kube-vip.yaml
+docker exec "$CP" ip -4 -o addr show dev eth0
+```
+
+<!-- gate: output -->
+```
+Unable to connect to the server: tls: failed to verify certificate: x509: certificate is valid for 10.96.0.1, 172.18.0.3, 127.0.0.1, not 172.18.255.100
+```
+
+<!-- gate: output -->
+```
+{
+  "major": "1",
+  "minor": "37",
+  "emulationMajor": "1",
+  "emulationMinor": "37",
+  "minCompatibilityMajor": "1",
+  "minCompatibilityMinor": "36",
+  "gitVersion": "v1.37.0",
+  "gitCommit": "f54c212e3a2f75d674b717a9b29052b20b60aefc",
+  "gitTreeState": "clean",
+  "buildDate": "2026-08-26T10:44:25Z",
+  "goVersion": "go1.26.6",
+  "compiler": "gc",
+  "platform": "linux/amd64"
+}
+```
+
+<!-- gate: output -->
+```
+the address was off the interface 0 seconds after the manifest was removed
+```
+
+<!-- gate: output -->
+```
+2: eth0    inet 172.18.0.3/16 brd 172.18.255.255 scope global eth0\       valid_lft forever preferred_lft forever
+```
+
+#### Step 27p: footprint
+
+The footprint is measured before the cluster and the router are deleted.
+
+```bash
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$CP" "$WK" "$FRR"
+docker rm -f "$FRR"
+kind delete cluster --name "$CLUSTER"
+kind get clusters 2>&1 | grep -c "^$CLUSTER$"
+docker ps -a --format '{{.Names}}' | grep -c "^$FRR$"
+```
+
+<!-- gate: output -->
+```
+cat /proc/pressure/memory
+NAME                       MEM USAGE / LIMIT     CPU %
+p10-08-bgp-control-plane   761.7MiB / 7.134GiB   20.52%
+p10-08-bgp-worker          197.9MiB / 7.134GiB   2.62%
+p10-08-bgp-frr             44.77MiB / 128MiB     0.17%
+some avg10=0.00 avg60=0.23 avg300=3.29 total=1575136831
+full avg10=0.00 avg60=0.20 avg300=2.90 total=1109117147
+```
+
+<!-- gate: output -->
+```
+p10-08-bgp-frr
+Deleting cluster "p10-08-bgp" ...
+Deleted nodes: ["p10-08-bgp-control-plane" "p10-08-bgp-worker"]
+```
+
+<!-- gate: output -->
+```
+0
+0
+```
+
+The three containers used about 0.98 GiB together. Pressure stayed at
+zero on the 10-second average.
+
+#### Steps 27q and 27r: k3d and the image digest
+
+k3s runs here inside k3d, which runs it in Docker. The script downloads
+k3d v5.9.0 and checks it against the release's published checksums.
+
+<!-- gate: output -->
+```
+k3d v5.9.0: sha256 06d8f25bc3a971c4... matches the pin and the published file
+```
+
+k3d has its own default k3s, which is older than the one the lab uses, so
+the script names the image and pins it by digest.
+
+```bash
+k3d version
+```
+
+<!-- gate: output -->
+```
+k3d version v5.9.0
+k3s version v1.35.5-k3s1 (default)
+```
+
+```bash
+docker pull -q "$K3S_IMAGE_REF" >/dev/null && docker tag "$K3S_IMAGE_REF" "$K3S_TAG"
+docker image inspect "$K3S_TAG" --format '{{index .RepoDigests 0}}'
+k3d cluster create "$K3D_CLUSTER" --servers 1 --agents 0 --no-lb --image "$K3S_TAG" \
+  --kubeconfig-update-default=false --kubeconfig-switch-context=false \
+  --volume "$work/psa.yaml:/var/lib/rancher/k3s/server/psa.yaml@server:0" \
+  --k3s-arg "--kube-apiserver-arg=admission-control-config-file=/var/lib/rancher/k3s/server/psa.yaml@server:0" \
+  --wait --timeout 300s 2>&1 | grep -E 'created successfully'
+kubectl get nodes -o wide
+```
+
+<!-- gate: output -->
+```
+rancher/k3s@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956
+```
+
+<!-- gate: output -->
+```
+INFO[0017] Cluster 'p10-08-k3d' created successfully!   
+```
+
+<!-- gate: output -->
+```
+kubectl context: k3d-p10-08-k3d
+```
+
+<!-- gate: output -->
+```
+NAME                      STATUS   ROLES           AGE     VERSION        INTERNAL-IP   EXTERNAL-IP   OS-IMAGE           KERNEL-VERSION             CONTAINER-RUNTIME
+k3d-p10-08-k3d-server-0   Ready    control-plane   2m22s   v1.37.3+k3s1   172.20.0.2    <none>        K3s v1.37.3+k3s1   7.0.0-38-generic (amd64)   containerd://2.3.7-k3s1
+```
+
+The server is one node with no load balancer. The guide's Pod Security
+default comes from an admission configuration file passed to the API server
+as an argument, which is the k3s form of the setting
+([hardening][k3s-hardening]).
+
+#### Steps 27s to 27u: three probes into k3s
+
+Three probes check what k3s changes. The first is the datastore. The state
+is in one SQLite file, served through kine, and there is no etcd directory.
+The `etcd ok` lines in the readiness check come from kine, which answers
+with an etcd-compatible API over SQL ([kine][kine]).
+
+```bash
+docker exec "$K3S_NODE" ls -l /var/lib/rancher/k3s/server/db
+docker exec "$K3S_NODE" ls /var/lib/rancher/k3s/server/db/etcd 2>&1 | head -1
+docker logs "$K3S_NODE" 2>&1 | grep -iE 'kine|sqlite' | head -3 | cut -c1-200
+kubectl get --raw '/readyz?verbose' | grep etcd
+```
+
+<!-- gate: output -->
+```
+total 26384
+-rw-r--r-- 1 root root 12472320 Dec 16 16:27 state.db
+-rw-r--r-- 1 root root    32768 Dec 16 16:27 state.db-shm
+-rw-r--r-- 1 root root 14510672 Dec 16 16:28 state.db-wal
+```
+
+<!-- gate: output -->
+```
+ls: cannot access '/var/lib/rancher/k3s/server/db/etcd': No such file or directory
+```
+
+<!-- gate: output -->
+```
+time="2026-12-16T16:25:41Z" level=info msg="Configuring sqlite3 database connection pooling: maxIdle=20, maxOpen=0, maxLifetime=0s, maxIdleTime=2m0s"
+time="2026-12-16T16:25:41Z" level=info msg="Kine built with sqlite from github.com/mattn/go-sqlite3 version 3.53.4"
+time="2026-12-16T16:25:41Z" level=info msg="Kine available at unix://kine.sock"
+```
+
+<!-- gate: output -->
+```
+[+]etcd ok
+[+]etcd-readiness ok
+```
+
+The second probe is the network. Flannel runs inside the k3s process, so
+no CNI Pod is listed in `kube-system`. The config is vxlan.
+
+```bash
+kubectl -n kube-system get pods
+docker exec "$K3S_NODE" ls /var/lib/rancher/k3s/agent/etc/cni/net.d
+docker exec "$K3S_NODE" cat /var/lib/rancher/k3s/agent/etc/flannel/net-conf.json
+docker exec "$K3S_NODE" ip -d link show flannel.1 | head -3
+```
+
+<!-- gate: output -->
+```
+NAME                                      READY   STATUS      RESTARTS      AGE
+coredns-b665f9f77-qx6mn                   1/1     Running     0             2m16s
+helm-install-gateway-api-crd-9ccdd        0/1     Completed   0             2m16s
+helm-install-traefik-5vq5h                0/1     Completed   1 (61s ago)   2m16s
+helm-install-traefik-crd-42gmd            0/1     Completed   0             2m16s
+local-path-provisioner-56c6584955-fztld   1/1     Running     0             2m16s
+metrics-server-7ff696777f-qfcts           1/1     Running     0             2m16s
+svclb-traefik-aee335ec-4k6bp              2/2     Running     0             46s
+traefik-587fc9b5d6-drmjm                  1/1     Running     0             46s
+```
+
+<!-- gate: output -->
+```
+10-flannel.conflist
+{
+    "Network": "10.42.0.0/16",
+    "EnableIPv6": false,
+    "EnableIPv4": true,
+    "IPv6Network": "::/0",
+    "Backend": {
+        "Type": "vxlan",
+        "VNI": 1,
+        "Port": 8472
+    }
+}
+3: flannel.1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1450 qdisc noqueue state UNKNOWN mode DEFAULT group default 
+    link/ether 6a:19:99:2d:d4:0e brd ff:ff:ff:ff:ff:ff promiscuity 0 allmulti 0 minmtu 68 maxmtu 65535 
+    vxlan id 1 local 172.20.0.2 dev eth0 srcport 0 0 dstport 8472 ttl auto ageing 300 reserved_bits 0xf7ffffff000000ff nolearning addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536 gso_ipv4_max_size 65536 gro_ipv4_max_size 65536 
+```
+
+The third probe is the node image. The packaged add-ons are plain manifests
+in the server's manifests directory, and the binary provides the other
+tools as symlinks.
+
+```bash
+docker exec "$K3S_NODE" ls /var/lib/rancher/k3s/server/manifests
+docker exec "$K3S_NODE" cat /etc/os-release | head -3
+docker exec "$K3S_NODE" ls -l /bin/k3s /bin/kubectl /bin/crictl /bin/ctr
+docker exec "$K3S_NODE" k3s --version
+docker exec "$K3S_NODE" ps | head -6 | cut -c1-110
+docker image inspect "$K3S_TAG" --format 'image size: {{.Size}} bytes'
+```
+
+<!-- gate: output -->
+```
+ccm.yaml
+coredns.yaml
+gateway-api-crd.yaml
+local-storage.yaml
+metrics-server
+rolebindings.yaml
+runtimes.yaml
+traefik.yaml
+```
+
+<!-- gate: output -->
+```
+PRETTY_NAME="K3s v1.37.3+k3s1"
+lrwxrwxrwx 1 root root         3 Dec  2 20:30 /bin/crictl -> k3s
+lrwxrwxrwx 1 root root         3 Dec  2 20:30 /bin/ctr -> k3s
+-rwxr-xr-x 1 root root 244352856 Jan  1  1970 /bin/k3s
+lrwxrwxrwx 1 root root         3 Dec  2 20:30 /bin/kubectl -> k3s
+k3s version v1.37.3+k3s1 (77c47460)
+go version go1.26.11
+```
+
+<!-- gate: output -->
+```
+PID   USER     COMMAND
+    1 root     /sbin/docker-init -- /bin/k3d-entrypoint.sh server --kube-apiserver-arg=admission-control-confi
+    7 root     {k3d-entrypoint.} /bin/sh /bin/k3d-entrypoint.sh server --kube-apiserver-arg=admission-control-
+   87 root     /bin/k3s server
+  115 root     containerd 
+  881 root     /bin/containerd-shim-runc-v2 -namespace k8s.io -id d01ec1a4ed526968ae70ac95820a7128d0069cf06f8a
+```
+
+<!-- gate: output -->
+```
+image size: 378282551 bytes
+```
+
+The node image has one binary of 244352856 bytes. The `/bin/` symlinks
+for `kubectl`, `crictl` and `ctr` all point at `k3s`, and `ps` shows the
+server as a plain process under `k3d-entrypoint`.
+
+#### Step 27v: deliberate: a privileged Pod is refused
+
+The guide's Pod Security default applies to k3s as it does to kind and
+Talos. A privileged Pod is refused by the API server.
+
+```bash
+kubectl apply -f priv.yaml
+kubectl delete namespace p10-08-k3d-app --wait=false
+```
+
+<!-- gate: output -->
+```
+Error from server (Forbidden): error when creating "priv.yaml": pods "privileged" is forbidden: violates PodSecurity "restricted:latest": privileged (container "app" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "app" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "app" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "app" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "app" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+```
+
+<!-- gate: output -->
+```
+namespace "p10-08-k3d-app" deleted
+```
+
+#### Step 27w: footprint and cleanup
+
+```bash
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' "$K3S_NODE"
+k3d cluster delete "$K3D_CLUSTER"
+k3d cluster list
+```
+
+<!-- gate: output -->
+```
+cat /proc/pressure/memory
+NAME                      MEM USAGE / LIMIT     CPU %
+k3d-p10-08-k3d-server-0   979.6MiB / 7.134GiB   5.17%
+some avg10=0.00 avg60=0.02 avg300=1.77 total=1575444505
+full avg10=0.00 avg60=0.02 avg300=1.56 total=1109384384
+```
+
+<!-- gate: output -->
+```
+INFO[0000] Deleting cluster 'p10-08-k3d'                
+INFO[0005] Deleting cluster network 'k3d-p10-08-k3d'    
+INFO[0005] Deleting 1 attached volumes...               
+INFO[0005] Removing cluster details from default kubeconfig... 
+INFO[0005] Removing standalone kubeconfig file (if there is one)... 
+INFO[0005] Successfully deleted cluster p10-08-k3d!     
+```
+
+<!-- gate: output -->
+```
+NAME   SERVERS   AGENTS   LOADBALANCER
+```
+
+<!-- gate: output -->
+```
+## done: 0 check(s) failed
+```
+
+#### What did not work the first time in Part 4
+
+The script ran five times in all, and the last three runs exited 0. The
+fifth run is the one quoted above.
+
+- **Run 1.** The BGPPeer webhook refused `keepaliveTime` in native mode, so
+  the sessions never came up and the later checks failed.
+- **Run 2.** The Cluster address had one next hop, because the speaker on
+  the control plane node was silent. The script now sets
+  `speaker.ignoreExcludeLB`. The privileged Pod of step 27v was also
+  refused for a missing `default` ServiceAccount, not for Pod Security, so
+  the script now waits for the account.
+- **Runs 3 and 4.** Both exited 0.
+
 [talos-overview]: https://docs.siderolabs.com/talos/v1.14/overview/what-is-talos
 [talos-docker]: https://docs.siderolabs.com/talos/v1.14/platform-specific-installations/local-platforms/docker
 [talos-release]: https://github.com/siderolabs/talos/releases/tag/v1.14.8
@@ -1644,8 +2843,9 @@ kubectl get crd -o name | grep -c metallb.io
 
 ## Cited, not run
 
-The lab ran MetalLB on a kind cluster and Talos as containers. Everything
-below is cited and was not run. Each bullet gives its source and the reason.
+The lab ran MetalLB on a kind cluster and Talos as containers, and in Part 4
+MetalLB in BGP mode, kube-vip and k3s. Everything below is cited and was not
+run. Each bullet gives its source and the reason.
 
 - **Longhorn v1.13.0 and its failure drills.** Source: the
   [Longhorn 1.13 install page](https://longhorn.io/docs/1.13.0/deploy/install/).
@@ -1664,17 +2864,50 @@ below is cited and was not run. Each bullet gives its source and the reason.
   page](https://docs.cilium.io/en/stable/network/l2-announcements/).
   The feature is beta in the 1.20.5 docs, and one node announces an address,
   with failover of 10 to 20 seconds at the default lease timings. Not run: the
-  lab has one node, no router, and did not install Cilium. Cilium BGP is not covered.
+  lab has one node, no router, and did not install Cilium. The Cilium BGP
+  control plane is cited below.
 - **kube-vip, v1.3.2.** Sources: the
   [kube-vip docs](https://kube-vip.io/docs/) and its
   [architecture page](https://kube-vip.io/docs/about/architecture/). The
   control-plane VIP uses ARP leader election, with an ARP expiry of about 30
-  seconds, and a controller (typically the kube-vip cloud provider) allocates the addresses for Services of type `LoadBalancer`. Not run: no
-  virtual IP or Service address was set up with it.
-- **MetalLB BGP mode and multi-node layer 2 failover.** Source: the
-  [advanced L2 configuration
+  seconds, and a controller (typically the kube-vip cloud provider) allocates
+  the addresses for Services of type `LoadBalancer`. The control-plane VIP in
+  ARP mode ran on one control plane node (Part 4). Not run: BGP mode,
+  Service addresses, and VIP failover across three control planes. The
+  [kubeadm high availability
+  considerations](https://github.com/kubernetes/kubeadm/blob/main/docs/ha-considerations.md)
+  describe that setup.
+- **Multi-node layer 2 failover.** Source: the [advanced L2 configuration
   page](https://metallb.universe.tf/configuration/_advanced_l2_configuration/).
-  Not run: the lab cluster has one node and no router to peer with.
+  Not run: Part 1 has one node, and Part 4 covers BGP failover only, so layer
+  2 failover across nodes is still unrun.
+- **MetalLB FRR-K8s mode and BFD.** Sources: the MetalLB
+  [installation page](https://metallb.io/installation/) and its
+  [BGP concepts page](https://metallb.io/concepts/bgp/). FRR-K8s is the
+  chart's default and supports BFD and IPv6 BGP. Not run: the lab ran native
+  mode, which has neither.
+- **Cilium BGP control plane.** Source: the [Cilium BGP control plane
+  page][cilium-bgp]. It advertises routes to connected routers over BGP. Not
+  run: the lab has no Cilium.
+- **Cilium egress gateway and its failover.** Sources: the [Cilium egress
+  gateway page][cilium-egress] and the [Isovalent high availability
+  page][isovalent-egress]. Not run: the lab has no Cilium.
+- **KubeEdge and OpenYurt.** Sources: the
+  [KubeEdge repository](https://github.com/kubeedge/kubeedge), the
+  [OpenYurt documentation](https://openyurt.io/docs/) and the
+  [CNCF OpenYurt page](https://www.cncf.io/projects/openyurt/). Not run: no
+  edge cluster was built.
+- **k3s upgrade.** Source: the [k3s upgrade page][k3s-upgrades]. It names a
+  manual path and the system-upgrade-controller. Not run: k3d has no
+  in-place upgrade.
+- **RKE2 and k0s clusters, and their upgrades.** Sources: the [RKE2
+  automated upgrades page][rke2-upgrades] and the [k0s Autopilot
+  page][k0s-autopilot]. Not run: RKE2 needs systemd hosts, so both are read
+  from their docs only.
+- **BGP against a physical router, ECMP on switches, and BGP session
+  passwords.** Source: the [MetalLB API reference][metallb-apis]
+  (`passwordSecret`). Not run: these need hardware, or secrets handling,
+  beyond the lab.
 - **Talos upgrade and rollback on a node.** Source: the
   [Talos upgrade
   guide](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/lifecycle-management/upgrading-talos).
@@ -1897,6 +3130,79 @@ shows pinning a reviewed AMI alias and rolling it on purpose. On bare metal no
 cloud API creates a replacement machine for you, so each step above is a
 command you or a controller runs.
 
+### Distributions: what each one changes
+
+The lab built kubeadm-style nodes with kind, ran Talos in Part 2, and ran
+k3s in k3d in Part 4. The RKE2 and k0s rows are cited, not run. Each row
+says where the cluster keeps its state, how its parts ship, what runs under
+them, and how it upgrades.
+
+| Distribution | Datastore | How it ships | Node OS | Upgrade path |
+|---|---|---|---|---|
+| kubeadm | etcd, stacked on the control plane machines or external ([kubeadm HA][link-1]) | The control plane is static Pod files on the node ([19.05](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md#static-pods-the-control-plane-is-files)) | Yours to patch, as the section above says | `kubeadm upgrade plan`, then `apply` on the first control plane node, then the others, then workers, one node at a time ([kubeadm][kubeadm-upgrade]) |
+| k3s | SQLite through kine by default; embedded etcd when the cluster starts with it; or external etcd, MySQL, MariaDB or PostgreSQL ([datastore][k3s-datastore], [kine][kine]) | One binary with containerd, Flannel on vxlan, CoreDNS, Traefik, local-path and metrics-server ([packaged][k3s-packaged], [network][k3s-network]) | Most modern Linux systems ([requirements][k3s-req]) | Manual, or automated with the system-upgrade-controller ([k3s upgrades][k3s-upgrades]) |
+| RKE2 | etcd on the server nodes; the control plane runs as static Pods ([architecture][rke2-arch]). Three servers are recommended for HA ([HA][rke2-ha]) | containerd, a CIS profile that enforces the restricted Pod Security level ([hardening][rke2-hardening]), and Canal as the default CNI ([network][rke2-net]) | Linux with systemd and iptables or nftables; Windows for agents ([requirements][rke2-req]) | system-upgrade-controller Plans, one for servers and one for agents, servers first ([upgrades][rke2-upgrades]) |
+| k0s | SQLite on one node by default, etcd on several; MySQL and PostgreSQL also work ([k0s][k0s]) | One binary. kube-router is the default CNI, and Konnectivity is included ([k0s][k0s]) | The kernel is the only host dependency ([k0s][k0s]) | An Autopilot Plan named `autopilot`, applied with kubectl. Controllers update first, one at a time, then workers ([autopilot][k0s-autopilot]) |
+| Talos | etcd, run by the control plane nodes ([overview][talos-overview]) | The OS is the distribution: an immutable file system and one declarative API, with no shell and no SSH ([Part 2](#part-2-talos-linux-as-docker-containers)) | Talos itself, with an A-B image scheme ([upgrade][talos-upgrade]) | `talosctl upgrade --image` on one control plane node at a time, with rollback to the previous image. `talosctl upgrade-k8s` upgrades Kubernetes ([CLI][talos-cli]) |
+
+On Talos the OS and Kubernetes upgrade separately: a Talos OS upgrade does
+not upgrade Kubernetes, and Talos checks etcd quorum before it upgrades a
+control plane node ([upgrade][talos-upgrade]).
+
+Advice, not a docs fact: pick kubeadm when you want the upstream
+components and will run the control plane yourself, as
+[19.01](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
+through
+[19.07](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md)
+describe. Pick k3s when the footprint matters: the lab's k3s server with
+its add-ons used about 0.96 GiB. Pick RKE2 when the CIS profile and the
+restricted default are the starting point. Pick k0s when you want one
+binary with nothing on the host but the kernel. Pick Talos when you want no
+shell on the node at all.
+
+The k3s upgrade was not run. A k3d cluster has no in-place upgrade, and the
+lab did not exercise the system-upgrade-controller, so the upgrade path in
+the table is cited from the [k3s upgrade page][k3s-upgrades]. The RKE2 and
+k0s upgrade paths are cited the same way, from their pages above.
+
+KubeEdge and OpenYurt are cited, not run. KubeEdge is a CNCF graduated
+project with a cloud part and an edge part. Edge nodes keep running when the
+cloud-edge network is unstable or when the edge restarts
+([KubeEdge][kubeedge]). OpenYurt has been a CNCF incubating project since
+2025-01-10. Its YurtHub proxy on each node caches the state of the cloud API
+server, so the kubelet, kube-proxy and Pods keep working when the connection
+drops ([OpenYurt][openyurt]). Without either, a node that loses the API
+server goes NotReady, and its Pods are evicted after the default toleration
+that the NotReady runbook in [08.03][ch-08-03] shows.
+
+Cluster API creates workload clusters from a management cluster. The
+chapter's Cluster API section above covers the bare metal case, and the
+workload cluster lifecycle is in 19.08 <!-- link-later: 19.08 -->.
+
+[kubeadm-upgrade]: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+[kubeadm-init]: https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-init/
+[k3s-datastore]: https://docs.k3s.io/datastore
+[kine]: https://github.com/k3s-io/kine
+[k3s-packaged]: https://docs.k3s.io/installation/packaged-components
+[k3s-network]: https://docs.k3s.io/networking/basic-network-options
+[k3s-upgrades]: https://docs.k3s.io/upgrades
+[k3s-req]: https://docs.k3s.io/installation/requirements
+[k3s-hardening]: https://docs.k3s.io/security/hardening-guide
+[rke2-arch]: https://docs.rke2.io/architecture
+[rke2-ha]: https://docs.rke2.io/install/ha
+[rke2-hardening]: https://docs.rke2.io/security/hardening_guide
+[rke2-net]: https://docs.rke2.io/networking/basic_network_options
+[rke2-req]: https://docs.rke2.io/install/requirements
+[rke2-upgrades]: https://docs.rke2.io/upgrades/automated
+[k0s]: https://docs.k0sproject.io/stable/
+[k0s-autopilot]: https://docs.k0sproject.io/stable/autopilot/
+[talos-cli]: https://docs.siderolabs.com/talos/v1.15/reference/cli
+[kubeedge]: https://github.com/kubeedge/kubeedge
+[openyurt]: https://www.cncf.io/projects/openyurt/
+[ch-08-03]: ../08-day-2-operations/03-troubleshooting-playbook.md#a-notready-node-the-runbook
+[ch-11-08]: ../11-advanced-production-patterns/08-ha-control-plane-and-etcd.md
+[ch-19-05]: ../19-running-kubernetes-yourself/05-control-plane-failure-drills.md
+
 ### Cluster API on bare metal
 
 Cluster API, usually shortened to CAPI, describes machines as Kubernetes
@@ -1992,6 +3298,19 @@ keep the old ARP mapping until it expires, which typically takes within
 30 seconds. Expect a short gap at each failover, and test it before you
 depend on it.
 
+The lab ran the control-plane VIP in ARP mode on one control plane node
+(Part 4, steps 27n and 27o). The static Pod set `172.18.255.100` as a `/32`
+on that node's `eth0`, and the lease `plndr-cp-lock` named the node as its
+holder. A client that checks the API server certificate was refused at the
+VIP, because the certificate does not name it. A call that checked the name
+`kubernetes` instead was answered. The Pod needs `NET_ADMIN` and `NET_RAW`,
+and it runs as root with host networking and a mount of the admin
+kubeconfig. The lab's manifest drops `ALL` and adds only those two
+capabilities. The lab did not show failover. That needs three control
+planes, so that a second node takes the VIP when the leader stops.
+[19.05][ch-19-05] covers the failure drills, and [11.08][ch-11-08] covers
+HA control planes and etcd.
+
 For Services, a controller (typically the kube-vip cloud provider, a
 separate component) picks the address and writes it to the
 `kube-vip.io/loadbalancerIPs` annotation on the Service. The kube-vip Pods
@@ -2068,7 +3387,25 @@ All traffic for that address enters through the one elected node. ARP does
 not cross a router, so an L2 address is reachable only on the segment where
 its announcing node sits. If clients sit behind a router, use BGP. kube-vip
 also offers a BGP mode next to its ARP mode
-([kube-vip docs](https://kube-vip.io/docs/)).
+([kube-vip docs](https://kube-vip.io/docs/)). Part 4 runs MetalLB's BGP mode
+with a router in steps 27e to 27m, and the
+[BGP section](#bgp-a-route-per-address) says what it costs.
+
+> **Egress with a stable source address.** Cited, not run: the lab has no
+> Cilium. Cilium's egress gateway sends the traffic of selected Pods to
+> chosen external CIDRs through gateway nodes, and it masquerades that
+> traffic with a predictable address ([Cilium egress gateway][cilium-egress]).
+> It needs `egressGateway.enabled`, `bpf.masquerade` and kube-proxy
+> replacement. The `egressGateways` list takes more than one gateway node.
+> Changing the gateway node breaks the existing egress connections, so plan
+> the change for a quiet window. High availability with health checks across
+> a gateway group is an Isovalent Enterprise feature
+> ([Isovalent][isovalent-egress]). The open-source page does not describe
+> failover, so for open source plan an egress proxy, or accept that a
+> gateway failover drops connections.
+
+[cilium-egress]: https://docs.cilium.io/en/stable/network/egress-gateway/egress-gateway/
+[isovalent-egress]: https://isovalent.com/resources/egress-gateway-high-availability/
 
 > **In production:** set a fixed cadence for node OS upgrades, and upgrade one
 > node at a time.
@@ -2214,6 +3551,76 @@ cluster:
 printf '%s\n' 'apiVersion: v1alpha1' 'kind: KubeAdmissionControlConfig' 'name: PodSecurity' 'configuration:' '  defaults:' '    enforce: restricted' '    enforce-version: latest' > pss.yaml
 ```
 
+### BGP: peer, pool and advertisement
+
+Three objects set the BGP side of MetalLB. The pool is the range the
+addresses come from. The peer is the router, and the advertisement ties the
+pool to the peer's announcements. They are not workloads, so the Pod
+baseline adds nothing to them. Replace the addresses and AS numbers with
+the values your network uses.
+
+```yaml
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: p10-08-bgp-pool
+  namespace: p10-08-bgp-metallb
+spec:
+  addresses:
+    - 10.200.0.0/28
+  autoAssign: true
+---
+apiVersion: metallb.io/v1beta2
+kind: BGPPeer
+metadata:
+  name: p10-08-bgp-router
+  namespace: p10-08-bgp-metallb
+spec:
+  myASN: 64513
+  peerASN: 64512
+  peerAddress: 172.18.0.8
+  holdTime: 9s
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  name: p10-08-bgp-adv
+  namespace: p10-08-bgp-metallb
+spec:
+  ipAddressPools:
+    - p10-08-bgp-pool
+```
+
+Three read commands on the router show the state. Run them against the FRR
+container, or against your router's own CLI.
+
+```bash
+docker exec "$FRR" vtysh -c 'show bgp summary'
+docker exec "$FRR" vtysh -c 'show ip route bgp'
+docker exec "$FRR" vtysh -c 'show bgp ipv4 unicast'
+```
+
+A route with two next hops has two nodes announcing it. A `=` mark in the
+unicast table means the path is part of the multipath set.
+
+### kube-vip control-plane VIP
+
+The static Pod is in `kube-system` and runs with these privileges. The
+capability list is what the image's own generator asks for.
+
+- `hostNetwork: true`, so the address lands on the node's interface.
+- `NET_ADMIN` and `NET_RAW` added, and `ALL` dropped.
+- Root, because a non-root process has no effective capabilities.
+- The admin kubeconfig mounted read-only from `/etc/kubernetes/admin.conf`.
+
+A client that reaches the VIP by IP is refused unless the certificate names
+the VIP. A client that checks a name the certificate covers can connect with
+that name passed explicitly:
+
+```bash
+kubectl --server "https://$VIP:6443" --tls-server-name kubernetes get --raw=/version
+```
+
 ### Checklist
 
 - [ ] The MetalLB namespace is labelled before the chart installs.
@@ -2229,11 +3636,17 @@ printf '%s\n' 'apiVersion: v1alpha1' 'kind: KubeAdmissionControlConfig' 'name: P
 - [ ] etcd backups run on a schedule, and a restore has been tested.
 - [ ] The Talos Cluster API provider status is checked.
 - [ ] Storage drills run on a dedicated VM or cluster, not a shared host.
+- [ ] The router filters routes in and out, and accepts only the pool's
+      prefixes.
+- [ ] The control-plane VIP is in the API server certificate, or clients
+      check a name the certificate covers.
+- [ ] The hold timer or BFD bounds how long a silent node failure keeps its
+      routes.
 
 ## Test your understanding
 
 Each question has an answer in a drawer. Try the question before you open
-it. Questions 2, 4 and 5 cover security.
+it. Questions 2, 4, 5 and 10 cover security.
 
 **1. A Service of type `LoadBalancer` sits at `<pending>` on kind. What does
 MetalLB add, and why does a second Service stay pending in this lab?**
@@ -2476,6 +3889,69 @@ below, and the rack owns the choice and the operation of each one.
 
 </details>
 
+**8. Why does one Service address have two routes on the router, and the
+other only one? What happens to each when the worker stops?**
+
+<details><summary>Show answer</summary>
+
+The Cluster policy announces from every node, so the router has two next
+hops for `10.200.0.0`, one per node (step 27h). The Local policy announces
+only from the node that runs a Pod of the Service, so `10.200.0.1` has one
+next hop, the worker.
+
+When the worker stops, the route through the worker goes after 3 seconds
+(step 27l). The first address is left with one route, through the control
+plane node, and the second address has none.
+
+```bash
+docker exec "$FRR" vtysh -c 'show ip route bgp'
+```
+
+<!-- gate: output -->
+```
+# ...
+IPv4 unicast VRF default:
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:02
+```
+
+</details>
+
+**9. A pause and a stop of the same node look different from the router.
+Why, and how long does each route stay?**
+
+<details><summary>Show answer</summary>
+
+A paused node sends nothing, but its TCP connection stays open. The router
+waits for the 9-second hold timer, and the route goes 9 seconds after the
+pause (step 27k). A stopped node closes its connection, so the route goes 3
+seconds after the stop (step 27l). Kubernetes is slower than the router:
+the Pods on the stopped node stay in the endpoints until the node is
+NotReady, so right after the stop only 3 of 6 requests were answered. All 6
+were answered 49 seconds later, one measurement from one run.
+
+</details>
+
+**10. Why does kube-vip need `NET_ADMIN` and `NET_RAW`, and why does it run
+as root? Why did the API client get refused at the VIP?**
+
+<details><summary>Show answer</summary>
+
+The script's comment gives the reasons. `NET_ADMIN` lets the Pod add the
+address to the node's interface, and `NET_RAW` lets it send ARP. The image's
+generator asks for exactly these two (step 27n), and the manifest drops
+everything else. Root is needed because a non-root process has no effective
+capabilities in a container.
+
+The client was refused because the API server certificate names `10.96.0.1`,
+`172.18.0.3` and `127.0.0.1`, and not the VIP `172.18.255.100` (step 27o).
+The TLS check failed before any request was sent. The VIP is a second
+address for the API server, so the certificate has to cover it, or the
+client has to check a name it covers. Treat the kube-vip Pod as privileged
+code on the control plane: it mounts the admin kubeconfig, which gives it
+admin access to the cluster.
+
+</details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.2, Deployment Models.** Managed
@@ -2500,3 +3976,21 @@ below, and the rack owns the choice and the operation of each one.
   management](https://rook.io/docs/rook/latest-release/Storage-Configuration/Advanced/ceph-osd-mgmt/).
 - [Creating a highly available cluster with
   kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/).
+- [MetalLB BGP concepts](https://metallb.io/concepts/bgp/) and the
+  [BGP API reference](https://metallb.io/apis/).
+- [FRR BGP documentation](https://docs.frrouting.org/en/latest/bgp.html).
+- [kube-vip static Pod installation][kube-vip-static] and the [kubeadm high
+  availability
+  considerations](https://github.com/kubernetes/kubeadm/blob/main/docs/ha-considerations.md).
+- [k3s datastore](https://docs.k3s.io/datastore), with
+  [kine](https://github.com/k3s-io/kine), and the [k3d create
+  command][k3d-create].
+- [RKE2 documentation](https://docs.rke2.io/) and the
+  [k0s documentation](https://docs.k0sproject.io/stable/).
+- [Cilium BGP control plane][cilium-bgp] and [Cilium egress
+  gateway][cilium-egress].
+- [KubeEdge](https://github.com/kubeedge/kubeedge) and
+  [OpenYurt](https://openyurt.io/docs/).
+
+[kube-vip-static]: https://kube-vip.io/docs/installation/static/
+[k3d-create]: https://k3d.io/stable/usage/commands/k3d_cluster_create/
