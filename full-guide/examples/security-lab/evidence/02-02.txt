@@ -339,8 +339,10 @@ error: timed out waiting for the condition on namespaces/p02-finish-svc
 # examples/security-lab/labs/02-02-dualstack.sh from the repository root, on the
 # lab host (a 4-core, 7 GiB Linux laptop, Ubuntu 26.04.1 LTS, Docker 29.8.2)
 # through the local lab harness, not on a GitHub Actions runner. The harness
-# header of this record sits on commit cae31915178a247f87511972adc090ee49e6c6a9
-# plus the uncommitted script change of the review round. The script exited 0.
+# header of this record sits on commit 886f3a2f4b13b664c1fe18cf214ac8b82ef4cb5f,
+# the script as committed on this branch. The first attempt to create the
+# cluster failed on kubeadm's deadline, while the host was busy with other
+# labs, and the script's retry loop made it at the second attempt.
 # The cluster is the lab's own, not the shared one: kind v0.33.0 with the node
 # image kindest/node v1.37.0 (pinned by digest), one control plane and two
 # workers, dual-stack (ipFamily: dual), Kubernetes v1.37.0, kubectl v1.37.2.
@@ -367,18 +369,19 @@ $ for try in 1 2 3; do
   kind delete cluster --name p02-02-ds >/dev/null 2>&1
 done
 grep -E 'Creating cluster|Set kubectl context' kind.log
+attempt 1 failed: ERROR: failed to create cluster: failed to init node with kubeadm: command "docker exec --privileged p02-02-ds-control-plane kubeadm init --config=/kind/kubeadm.conf --skip-token-print --v=6" failed w
 Creating cluster "p02-02-ds" ...
 Set kubectl context to "kind-p02-02-ds"
 
 kubectl context: kind-p02-02-ds
 
-the cluster was ready after 161 seconds
+the cluster was ready after 280 seconds
 
 $ kubectl get nodes -L topology.kubernetes.io/zone
 NAME                      STATUS   ROLES           AGE   VERSION   ZONE
-p02-02-ds-control-plane   Ready    control-plane   47s   v1.37.0   
-p02-02-ds-worker          Ready    <none>          43s   v1.37.0   zone-a
-p02-02-ds-worker2         Ready    <none>          43s   v1.37.0   zone-b
+p02-02-ds-control-plane   Ready    control-plane   56s   v1.37.0   
+p02-02-ds-worker          Ready    <none>          41s   v1.37.0   zone-a
+p02-02-ds-worker2         Ready    <none>          41s   v1.37.0   zone-b
 
 $ kubectl version -o json | jq -r '.serverVersion.gitVersion'
 v1.37.0
@@ -386,9 +389,9 @@ v1.37.0
 ## step 6c: the address plan, read back from the cluster and checked with arithmetic
 $ kubectl get nodes -o custom-columns='NODE:.metadata.name,POD RANGES:.spec.podCIDRs[*],NODE IPS:.status.addresses[?(@.type=="InternalIP")].address,MAX PODS:.status.capacity.pods'
 NODE                      POD RANGES                         NODE IPS                           MAX PODS
-p02-02-ds-control-plane   10.244.0.0/24,fd00:10:244::/64     172.18.0.7,fc00:f853:ccd:e793::7   110
-p02-02-ds-worker          10.244.3.0/24,fd00:10:244:3::/64   172.18.0.3,fc00:f853:ccd:e793::3   110
-p02-02-ds-worker2         10.244.1.0/24,fd00:10:244:1::/64   172.18.0.8,fc00:f853:ccd:e793::8   110
+p02-02-ds-control-plane   10.244.0.0/24,fd00:10:244::/64     172.18.0.8,fc00:f853:ccd:e793::8   110
+p02-02-ds-worker          10.244.1.0/24,fd00:10:244:1::/64   172.18.0.3,fc00:f853:ccd:e793::3   110
+p02-02-ds-worker2         10.244.3.0/24,fd00:10:244:3::/64   172.18.0.7,fc00:f853:ccd:e793::7   110
 
 $ kubectl -n kube-system get pod -l component=kube-controller-manager -o json | jq -r '.items[0].spec.containers[0].command[]' | grep -E 'cidr|service-cluster'
 kubectl -n kube-system get pod -l component=kube-apiserver -o json | jq -r '.items[0].spec.containers[0].command[]' | grep -E 'service-cluster'
@@ -404,8 +407,12 @@ for label, pods, node_mask in (("IPv4", "10.244.0.0/16", 24), ("IPv6", "fd00:10:
     print(f"{label} pods {pods}: {2**(node_mask-p.prefixlen)} node ranges of /{node_mask}, {2**(p.max_prefixlen-node_mask)} addresses each")
 for svc in ("10.96.0.0/28", "fd00:10:96::/112"):
     print(f"services {svc}: {ip.ip_network(svc).num_addresses} addresses")
+# Each plan is (Pod range, Service range, node network). The node network is
+# the Docker network of kind here, a VPC or host subnet elsewhere.
+plan = {"a": ("10.244.0.0/16", "10.96.0.0/16", "172.18.0.0/16"), "b": ("10.244.0.0/16", "10.96.0.0/16", "172.18.0.0/16"), "c": ("10.245.0.0/16", "10.97.0.0/16", "172.19.0.0/16")}
+own = [ip.ip_network(r) for r in plan["a"]]
+print("cluster a, its own three ranges:", "overlap" if any(p.overlaps(q) for i, p in enumerate(own) for q in own[i+1:]) else "no overlap")
 # Two clusters that both keep the defaults cannot be joined; a plan with room can.
-plan = {"a": ("10.244.0.0/16", "10.96.0.0/16"), "b": ("10.244.0.0/16", "10.96.0.0/16"), "c": ("10.245.0.0/16", "10.97.0.0/16")}
 for x, y in (("a", "b"), ("a", "c")):
     clash = [ip.ip_network(p).overlaps(ip.ip_network(q)) for p in plan[x] for q in plan[y]]
     print(f"clusters {x} and {y}: {'overlap' if any(clash) else 'no overlap'}")
@@ -414,13 +421,14 @@ IPv4 pods 10.244.0.0/16: 256 node ranges of /24, 256 addresses each
 IPv6 pods fd00:10:244::/56: 256 node ranges of /64, 18446744073709551616 addresses each
 services 10.96.0.0/28: 16 addresses
 services fd00:10:96::/112: 65536 addresses
+cluster a, its own three ranges: no overlap
 clusters a and b: overlap
 clusters a and c: no overlap
 
 $ kubectl get servicecidr
 kubectl get ipaddress
 NAME         CIDRS                           AGE
-kubernetes   10.96.0.0/28,fd00:10:96::/112   54s
+kubernetes   10.96.0.0/28,fd00:10:96::/112   57s
 NAME         PARENTREF
 10.96.0.1    services/default/kubernetes
 10.96.0.10   services/kube-system/kube-dns
@@ -437,46 +445,46 @@ service/web-default created
 service/web-v6first created
 pod/client-a condition met
 pod/client-b condition met
-pod/web-a-64fb95d665-lvgng condition met
-pod/web-a-64fb95d665-zm5bc condition met
-pod/web-b-8dd7cfdcc-cgqxj condition met
+pod/web-a-64fb95d665-ksns2 condition met
+pod/web-a-64fb95d665-v5d8p condition met
+pod/web-b-8dd7cfdcc-l8krp condition met
 
 $ kubectl -n p02-02-ds get pods -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName,POD IPS:.status.podIPs[*].ip'
 POD                      NODE                POD IPS
-client-a                 p02-02-ds-worker    10.244.3.3,fd00:10:244:3::3
-client-b                 p02-02-ds-worker2   10.244.1.3,fd00:10:244:1::3
-web-a-64fb95d665-lvgng   p02-02-ds-worker    10.244.3.4,fd00:10:244:3::4
-web-a-64fb95d665-zm5bc   p02-02-ds-worker    10.244.3.2,fd00:10:244:3::2
-web-b-8dd7cfdcc-cgqxj    p02-02-ds-worker2   10.244.1.2,fd00:10:244:1::2
+client-a                 p02-02-ds-worker    10.244.1.4,fd00:10:244:1::4
+client-b                 p02-02-ds-worker2   10.244.3.3,fd00:10:244:3::3
+web-a-64fb95d665-ksns2   p02-02-ds-worker    10.244.1.2,fd00:10:244:1::2
+web-a-64fb95d665-v5d8p   p02-02-ds-worker    10.244.1.3,fd00:10:244:1::3
+web-b-8dd7cfdcc-l8krp    p02-02-ds-worker2   10.244.3.2,fd00:10:244:3::2
 
 $ kubectl -n p02-02-ds get svc -o custom-columns='SERVICE:.metadata.name,POLICY:.spec.ipFamilyPolicy,FAMILIES:.spec.ipFamilies[*],CLUSTER IPS:.spec.clusterIPs[*]'
 SERVICE       POLICY            FAMILIES    CLUSTER IPS
-web           PreferDualStack   IPv4,IPv6   10.96.0.5,fd00:10:96::f0fb
-web-default   SingleStack       IPv4        10.96.0.9
-web-v6first   PreferDualStack   IPv6,IPv4   fd00:10:96::588c,10.96.0.12
+web           PreferDualStack   IPv4,IPv6   10.96.0.12,fd00:10:96::668f
+web-default   SingleStack       IPv4        10.96.0.13
+web-v6first   PreferDualStack   IPv6,IPv4   fd00:10:96::b56,10.96.0.14
 
 $ kubectl -n p02-02-ds get endpointslice -l kubernetes.io/service-name=web -o custom-columns='SLICE TYPE:.addressType,ENDPOINTS:.endpoints[*].addresses[*]'
 SLICE TYPE   ENDPOINTS
-IPv6         fd00:10:244:1::2,fd00:10:244:3::2,fd00:10:244:3::4
-IPv4         10.244.1.2,10.244.3.2,10.244.3.4
+IPv6         fd00:10:244:3::2,fd00:10:244:1::2,fd00:10:244:1::3
+IPv4         10.244.3.2,10.244.1.2,10.244.1.3
 
 $ kubectl -n p02-02-ds exec client-a -- dig +short A web.p02-02-ds.svc.cluster.local
 kubectl -n p02-02-ds exec client-a -- dig +short AAAA web.p02-02-ds.svc.cluster.local
-10.96.0.5
-fd00:10:96::f0fb
+10.96.0.12
+fd00:10:96::668f
 
 $ kubectl -n p02-02-ds exec client-a -- curl -s -m 5 -g -6 "http://[$V6]:80/clientip"; echo
-[fd00:10:244:3::3]:45110
+[fd00:10:244:1::4]:51392
 
 ## step 6e: the primary family of a Service cannot change (deliberate), but a second family can be added
 $ kubectl -n p02-02-ds patch svc web-default --type merge -p '{"spec":{"ipFamilies":["IPv6"]}}'
-The Service "web-default" is invalid: spec.clusterIPs[0]: Invalid value: "10.96.0.9": expected an IPv6 value as indicated by `ipFamilies[0]`
+The Service "web-default" is invalid: spec.clusterIPs[0]: Invalid value: "10.96.0.13": expected an IPv6 value as indicated by `ipFamilies[0]`
 
 $ kubectl -n p02-02-ds patch svc web-default --type merge -p '{"spec":{"ipFamilyPolicy":"PreferDualStack"}}'
 kubectl -n p02-02-ds get svc web-default -o custom-columns='SERVICE:.metadata.name,POLICY:.spec.ipFamilyPolicy,FAMILIES:.spec.ipFamilies[*],CLUSTER IPS:.spec.clusterIPs[*]'
 service/web-default patched
 SERVICE       POLICY            FAMILIES    CLUSTER IPS
-web-default   PreferDualStack   IPv4,IPv6   10.96.0.9,fd00:10:96::5d90
+web-default   PreferDualStack   IPv4,IPv6   10.96.0.13,fd00:10:96::5b9d
 
 ## step 6f: the Service range runs full (deliberate)
 $ n=0
@@ -499,17 +507,17 @@ spec:
 servicecidr.networking.k8s.io/p02-02-extra created
 servicecidr.networking.k8s.io/p02-02-extra condition met
 NAME           CIDRS                           AGE
-kubernetes     10.96.0.0/28,fd00:10:96::/112   6m11s
-p02-02-extra   10.97.0.0/24                    0s
+kubernetes     10.96.0.0/28,fd00:10:96::/112   3m58s
+p02-02-extra   10.97.0.0/24                    1s
 
 $ kubectl -n p02-02-ds get svc web-ext -o custom-columns='SERVICE:.metadata.name,CLUSTER IP:.spec.clusterIP'
 kubectl get ipaddress "$EXT" -o custom-columns='IPADDRESS:.metadata.name,PARENT:.spec.parentRef.name'
 kubectl -n p02-02-ds exec client-b -- curl -s -m 5 "http://$EXT/hostname"; echo
 SERVICE   CLUSTER IP
-web-ext   10.97.0.233
-IPADDRESS     PARENT
-10.97.0.233   web-ext
-web-a-64fb95d665-lvgng
+web-ext   10.97.0.46
+IPADDRESS    PARENT
+10.97.0.46   web-ext
+web-b-8dd7cfdcc-l8krp
 
 ## step 6h: a ServiceCIDR that a Service still uses is kept (deliberate)
 $ kubectl delete servicecidr p02-02-extra --wait=false
@@ -518,7 +526,7 @@ kubectl -n p02-02-ds exec client-b -- curl -s -m 5 "http://$EXT/hostname"; echo
 servicecidr.networking.k8s.io "p02-02-extra" deleted
 networking.k8s.io/service-cidr-finalizer
 Ready=False Terminating: There are still IPAddresses referencing the ServiceCIDR, please remove them or create a new ServiceCIDR
-web-a-64fb95d665-zm5bc
+web-a-64fb95d665-ksns2
 
 $ kubectl -n p02-02-ds delete svc web-ext
 kubectl wait --for=delete servicecidr/p02-02-extra --timeout=60s
@@ -526,7 +534,7 @@ kubectl get servicecidr
 service "web-ext" deleted from p02-02-ds namespace
 servicecidr.networking.k8s.io/p02-02-extra condition met
 NAME         CIDRS                           AGE
-kubernetes   10.96.0.0/28,fd00:10:96::/112   6m23s
+kubernetes   10.96.0.0/28,fd00:10:96::/112   4m14s
 
 ## step 6i: trafficDistribution: the hints, and where 60 requests from each client land
 $ kubectl -n p02-02-ds get svc web -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
@@ -534,13 +542,13 @@ tally client-a web
 tally client-b web
 trafficDistribution=
 60 requests from client-a to web:
-     26 web-a-64fb95d665-lvgng on worker
-     12 web-a-64fb95d665-zm5bc on worker
-     22 web-b-8dd7cfdcc-cgqxj on worker2
+     23 web-a-64fb95d665-ksns2 on worker
+     19 web-a-64fb95d665-v5d8p on worker
+     18 web-b-8dd7cfdcc-l8krp on worker2
 60 requests from client-b to web:
-     22 web-a-64fb95d665-lvgng on worker
-     21 web-a-64fb95d665-zm5bc on worker
-     17 web-b-8dd7cfdcc-cgqxj on worker2
+     18 web-a-64fb95d665-ksns2 on worker
+     19 web-a-64fb95d665-v5d8p on worker
+     23 web-b-8dd7cfdcc-l8krp on worker2
 
 $ kubectl -n p02-02-ds get svc web -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
 hints web
@@ -551,10 +559,10 @@ worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
 worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 60 requests from client-a to web:
-     27 web-a-64fb95d665-lvgng on worker
-     33 web-a-64fb95d665-zm5bc on worker
+     35 web-a-64fb95d665-ksns2 on worker
+     25 web-a-64fb95d665-v5d8p on worker
 60 requests from client-b to web:
-     60 web-b-8dd7cfdcc-cgqxj on worker2
+     60 web-b-8dd7cfdcc-l8krp on worker2
 
 $ kubectl -n p02-02-ds get svc web -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
 hints web
@@ -565,23 +573,23 @@ worker2 zone=zone-b hints={"forNodes":[{"name":"p02-02-ds-worker2"}],"forZones":
 worker zone=zone-a hints={"forNodes":[{"name":"p02-02-ds-worker"}],"forZones":[{"name":"zone-a"}]}
 worker zone=zone-a hints={"forNodes":[{"name":"p02-02-ds-worker"}],"forZones":[{"name":"zone-a"}]}
 60 requests from client-a to web:
-     36 web-a-64fb95d665-lvgng on worker
-     24 web-a-64fb95d665-zm5bc on worker
+     38 web-a-64fb95d665-ksns2 on worker
+     22 web-a-64fb95d665-v5d8p on worker
 60 requests from client-b to web:
-     60 web-b-8dd7cfdcc-cgqxj on worker2
+     60 web-b-8dd7cfdcc-l8krp on worker2
 
 ## step 6j: a zone with no Pod falls back to every zone; PreferClose is the old name of PreferSameZone
 $ kubectl -n p02-02-ds get pods -l app=web -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName'
 hints web
 tally client-b web
 POD                      NODE
-web-a-64fb95d665-lvgng   p02-02-ds-worker
-web-a-64fb95d665-zm5bc   p02-02-ds-worker
+web-a-64fb95d665-ksns2   p02-02-ds-worker
+web-a-64fb95d665-v5d8p   p02-02-ds-worker
 worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 60 requests from client-b to web:
-     32 web-a-64fb95d665-lvgng on worker
-     28 web-a-64fb95d665-zm5bc on worker
+     25 web-a-64fb95d665-ksns2 on worker
+     35 web-a-64fb95d665-v5d8p on worker
 
 $ kubectl -n p02-02-ds patch svc web --type merge -p '{"spec":{"trafficDistribution":"PreferClose"}}'
 kubectl -n p02-02-ds get svc web -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
@@ -599,32 +607,32 @@ $ kubectl -n p02-02-ds get svc web-a-only -o jsonpath='internalTrafficPolicy={.s
 tally client-a web-a-only
 internalTrafficPolicy=Local
 60 requests from client-a to web-a-only:
-     28 web-a-64fb95d665-lvgng on worker
-     32 web-a-64fb95d665-zm5bc on worker
+     27 web-a-64fb95d665-ksns2 on worker
+     33 web-a-64fb95d665-v5d8p on worker
 
 $ kubectl -n p02-02-ds get svc web-a-only -o jsonpath='internalTrafficPolicy={.spec.internalTrafficPolicy} trafficDistribution={.spec.trafficDistribution}{"\n"}'
 tally client-a web-a-only
 tally client-b web-a-only
 internalTrafficPolicy=Cluster trafficDistribution=PreferSameNode
 60 requests from client-a to web-a-only:
-     27 web-a-64fb95d665-lvgng on worker
-     33 web-a-64fb95d665-zm5bc on worker
+     33 web-a-64fb95d665-ksns2 on worker
+     27 web-a-64fb95d665-v5d8p on worker
 60 requests from client-b to web-a-only:
-     30 web-a-64fb95d665-lvgng on worker
-     30 web-a-64fb95d665-zm5bc on worker
+     34 web-a-64fb95d665-ksns2 on worker
+     26 web-a-64fb95d665-v5d8p on worker
 
 ## step 6l: the footprint, then the cluster is deleted
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p02-02-ds-control-plane p02-02-ds-worker p02-02-ds-worker2
 cat /proc/pressure/memory
 NAME                      MEM USAGE / LIMIT     CPU %
-p02-02-ds-control-plane   577.8MiB / 7.134GiB   15.61%
-p02-02-ds-worker          201.7MiB / 7.134GiB   2.60%
-p02-02-ds-worker2         190.8MiB / 7.134GiB   2.10%
-some avg10=0.00 avg60=0.03 avg300=0.06 total=1575952704
-full avg10=0.00 avg60=0.02 avg300=0.05 total=1109865355
+p02-02-ds-control-plane   574.9MiB / 7.134GiB   12.30%
+p02-02-ds-worker          169.5MiB / 7.134GiB   2.81%
+p02-02-ds-worker2         151MiB / 7.134GiB     2.14%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1577529597
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1111178921
 
 $ kind delete cluster --name p02-02-ds
 Deleting cluster "p02-02-ds" ...
-Deleted nodes: ["p02-02-ds-worker2" "p02-02-ds-control-plane" "p02-02-ds-worker"]
+Deleted nodes: ["p02-02-ds-control-plane" "p02-02-ds-worker" "p02-02-ds-worker2"]
 
 ## done
