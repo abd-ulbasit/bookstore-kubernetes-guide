@@ -54,6 +54,12 @@ Official docs:
 - Kubernetes components & architecture: <https://kubernetes.io/docs/concepts/overview/components/>
 - Working with objects (spec/status, labels, selectors): <https://kubernetes.io/docs/concepts/overview/working-with-objects/>
 - Install tools; kind <https://kind.sigs.k8s.io/docs/user/quick-start/>, kubectl <https://kubernetes.io/docs/tasks/tools/>
+- kubectl ergonomics (appendix A, section 9):
+  - kuberc (beta since 1.34; stable targeted for 1.38): <https://kubernetes.io/docs/reference/kubectl/kuberc/>
+  - KYAML, KEP-5295: <https://github.com/kubernetes/enhancements/blob/master/keps/sig-cli/5295-kyaml/README.md> · Kubernetes 1.37 release post: <https://kubernetes.io/blog/2026/08/26/kubernetes-v1-37-release/>
+  - kubectl plugins: <https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/>
+  - krew: <https://github.com/kubernetes-sigs/krew> · <https://krew.sigs.k8s.io/docs/user-guide/installing-plugins/>
+  - Plugin repositories: <https://github.com/ahmetb/kubectl-tree> · <https://github.com/itaysk/kubectl-neat> · <https://github.com/stern/stern> · <https://github.com/ahmetb/kubectx> · <https://github.com/yashbhutwala/kubectl-df-pv> · <https://github.com/aquasecurity/kubectl-who-can> · <https://github.com/robscott/kube-capacity>
 - Container security: NIST SP 800-190 <https://csrc.nist.gov/pubs/sp/800/190/final> · Kubernetes security checklist <https://kubernetes.io/docs/concepts/security/security-checklist/>
 
 ---

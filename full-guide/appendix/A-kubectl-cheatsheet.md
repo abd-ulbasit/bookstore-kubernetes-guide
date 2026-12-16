@@ -2,13 +2,14 @@
 
 > A task-organized `kubectl` reference for this guide, current for Kubernetes
 > **1.37** (flags checked against `kubectl` v1.37.2 and the embedded Kustomize
-> v5.8.1). Every command here is one this guide actually uses; the conventions
-> (distroless `kubectl debug`, the PSA-`restricted` `bookstore` namespace,
-> Helm-pinned operator installs, the bootstrap order, server-side apply) are the
-> guide's hard-won ones; they are called out where they matter, not invented
-> here. Keep this open while you work; the **[Which chapter teaches
-> this](#which-chapter-teaches-this)** table at the end maps every area back to
-> the chapter that explains *why*.
+> v5.8.1). Every command in sections 1 to 8 is one this guide actually uses;
+> section 9 adds kuberc, plugins and krew, and says which parts were run. The
+> conventions (distroless `kubectl debug`, the PSA-`restricted` `bookstore`
+> namespace, Helm-pinned operator installs, the bootstrap order, server-side
+> apply) are the guide's hard-won ones; they are called out where they matter,
+> not invented here. Keep this open while you work; the **[Which chapter
+> teaches this](#which-chapter-teaches-this)** table at the end maps every area
+> back to the chapter that explains *why*.
 
 This is a reference, not a tutorial. It does **not** follow the nine-section
 chapter anatomy. `<NS>` = a namespace, `<POD>`/`<SVC>`/`<D>` = object names,
@@ -18,6 +19,20 @@ chapter anatomy. `<NS>` = a namespace, `<POD>`/`<SVC>`/`<D>` = object names,
 The output blocks came from a lab run on a kind cluster on Kubernetes 1.37.0,
 under a cluster name other than `bookstore`. Node names in them are the lab's
 and are kept verbatim, and a scratch namespace stood in for `bookstore`.
+
+Steps 11a to 11i of the transcript ran later, from `labs/a-kubectl.sh`. They
+ran on a new one-node kind cluster (Kubernetes 1.37.0, kubectl 1.37.2) on
+the lab host, a machine with 4 vCPU and about 7 GiB of memory, through a
+local harness. They were not recorded on the GitHub runner, because the
+runner workflow rejects appendix paths. They use the scratch namespace
+`pa-kubectl`, and nothing was downloaded: no krew and no plugin from an
+index. In step 11h the control-plane container used 589.9 MiB, and the
+host's memory pressure (PSI `some`, avg300) read 0.28. Three things did not
+turn out as expected. KYAML does not rescue ambiguous YAML values in 1.37,
+because the YAML printer already quotes them (step 11c). An alias named like
+a built-in command, such as `get`, is ignored without a warning (step 11e).
+And `kubectl plugin list` on a real `PATH` lists every plugin on it, so the
+script cuts `PATH` to its own directory (step 11g).
 
 > **The one rule that prevents the worst outage:** before *any* mutating
 > command, confirm `kubectl config current-context`. Acting on the wrong
@@ -49,7 +64,9 @@ kubectl --context <CTX> -n <NS> get pods          # fully explicit (scripts/CI)
 > "why is nothing there?" The Bookstore lives in `bookstore`, never `default`.
 > `kubens`/`kubectx` (<https://github.com/ahmetb/kubectx>) are widely-used
 > **third-party** helpers (not part of `kubectl`) for fast namespace/context
-> switching; a shell prompt that shows the context is the cheapest safeguard.
+> switching; both are also krew plugins (`ctx` and `ns`, see [section
+> 9](#9-your-own-kubectl-kuberc-plugins-krew)). A shell prompt that shows the
+> context is the cheapest safeguard.
 
 ---
 
@@ -148,11 +165,74 @@ Schema discovery (authoritative, version-correct; reach for it constantly):
 
 ```sh
 kubectl explain deploy.spec.template.spec.containers          # one level
-kubectl explain deploy.spec --recursive                       # the whole subtree
+kubectl explain deploy.spec --recursive                       # the whole subtree; cap it with --max-depth
 kubectl explain pod.spec.securityContext --recursive          # what 'restricted' fields exist
 kubectl api-resources                                         # every kind, its group, namespaced?
 kubectl api-resources --namespaced=true -o wide               # verbs too
 kubectl api-versions                                          # every served group/version
+```
+
+### explain --recursive, capped
+
+`--recursive` prints every field under the type you name, so a deep type
+gives a long answer. On kubectl 1.37.2 against Kubernetes 1.37.0, `kubectl
+explain deploy.spec --recursive` printed 1,287 lines. Kubernetes 1.37 added
+`--max-depth N` to cap the recursion (CHANGELOG-1.37, PR 138809), and `-R`
+is the short form of `--recursive`. `--max-depth` needs `--recursive`. The
+v1.36 reference described `--recursive` as one level deep, so a 1.36 client
+may print less.
+
+```sh
+for d in 1 2 3; do printf 'max-depth=%s: %s lines\n' "$d" "$(kubectl explain deploy.spec --recursive --max-depth=$d | wc -l)"; done
+printf 'no cap: %s lines\n' "$(kubectl explain deploy.spec --recursive | wc -l)"
+```
+
+<!-- gate: output -->
+```text
+max-depth=1: 22 lines
+max-depth=2: 29 lines
+max-depth=3: 95 lines
+no cap: 1287 lines
+```
+
+At depth 1 the output lists the direct fields of `securityContext` and
+stops there. The lab run, with the description above the list left out:
+
+```sh
+kubectl explain pod.spec.securityContext -R --max-depth=1
+```
+
+<!-- gate: output -->
+```text
+# ...
+FIELDS:
+  appArmorProfile   <AppArmorProfile>
+  fsGroup   <integer>
+  fsGroupChangePolicy   <string>
+  enum: Always, OnRootMismatch
+  runAsGroup    <integer>
+  runAsNonRoot  <boolean>
+  runAsUser <integer>
+  seLinuxChangePolicy   <string>
+  seLinuxOptions    <SELinuxOptions>
+  seccompProfile    <SeccompProfile>
+  supplementalGroups    <[]integer>
+  supplementalGroupsPolicy  <string>
+  enum: Merge, Strict
+  sysctls   <[]Sysctl>
+  windowsOptions    <WindowsSecurityContextOptions>
+```
+
+A deliberate failure: `--max-depth` without `--recursive` is refused.
+
+```sh
+kubectl explain deploy.spec --max-depth=2; echo "exit $?"
+```
+
+<!-- gate: output -->
+```text
+error: --max-depth requires --recursive
+exit 1
 ```
 
 ---
@@ -234,6 +314,278 @@ Type:  Opaque
 Data
 ====
 POSTGRES_PASSWORD:  11 bytes
+```
+
+### The objects the next examples use
+
+The next two subsections and section 9 run against a small Deployment `web`
+and a ConfigMap `demo`, in a scratch namespace at Pod Security `restricted`.
+In the commands, `$NS` is that namespace (`pa-kubectl` in the lab) and
+`$work` is a temporary directory that holds the lab's own files. The `web`
+Deployment carries the [baseline](../01-core-workloads/01-pods.md#baseline).
+The ConfigMap holds values that a reader of YAML might misread, as strings
+that look like a boolean, a number or an octal mode.
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels: {app: web}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      serviceAccountName: web-sa
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          # busybox:1.36, pinned by digest (01.01)
+          image: busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          command: ["/bin/sh", "-c", "sleep 3600"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+```
+
+Save it as `web.yaml`. The namespace, its ServiceAccount (which does not
+mount a token) and the ConfigMap come from these commands:
+
+```sh
+kubectl create namespace "$NS"
+kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl create serviceaccount web-sa -n "$NS"
+kubectl patch serviceaccount web-sa -n "$NS" -p '{"automountServiceAccountToken": false}'
+kubectl create -n "$NS" -f web.yaml
+kubectl create configmap demo -n "$NS" --from-literal=country=NO --from-literal=answer=yes --from-literal=version=1.10 --from-literal=mode=0755
+```
+
+### Custom columns and JSONPath, where they bite
+
+"Custom output" above shows the basics. These are the cases that catch
+people out. The commands run against the two Pods of `web`.
+
+`custom-columns-file` reads its columns from a file. The first line holds
+the headers and the second line holds one expression per column. The lab's
+`pods.cols`:
+
+```text
+NAME                 PHASE         QOS               RUNASUSER                        READONLY
+.metadata.name       .status.phase .status.qosClass  .spec.securityContext.runAsUser  .spec.containers[0].securityContext.readOnlyRootFilesystem
+```
+
+```sh
+kubectl get pods -n "$NS" -l app=web -o custom-columns-file="$work/pods.cols" | sed -E 's/web-[a-z0-9]+-[a-z0-9]+/web-<hash>-<id>/'
+```
+
+<!-- gate: output -->
+```text
+NAME                  PHASE     QOS         RUNASUSER   READONLY
+web-<hash>-<id>   Running   Burstable   65534       true
+web-<hash>-<id>   Running   Burstable   65534       true
+```
+
+A filter can sit inside a column. Here `READY` is the status of the `Ready`
+condition:
+
+```sh
+kubectl get pods -n "$NS" -l app=web -o custom-columns='QOS:.status.qosClass,READY:.status.conditions[?(@.type=="Ready")].status' --no-headers | sort | uniq -c
+```
+
+<!-- gate: output -->
+```text
+      2 Burstable   True
+```
+
+A label key with a dot needs a backslash before each dot, `\.`:
+
+```sh
+kubectl get nodes -o jsonpath='{.items[0].metadata.labels.kubernetes\.io/hostname}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+lab-a-kubectl-control-plane
+```
+
+`jsonpath-as-json` prints JSON, not the plain text that `jsonpath` prints:
+
+```sh
+kubectl get deploy web -n "$NS" -o jsonpath-as-json='{.spec.template.spec.containers[*].securityContext.capabilities}'
+```
+
+<!-- gate: output -->
+```text
+[
+    {
+        "drop": [
+            "ALL"
+        ]
+    }
+]
+```
+
+A key that is missing prints nothing, and the command still exits 0. A
+script that reads that empty string cannot tell a missing key from an empty
+one:
+
+```sh
+kubectl get deploy web -n "$NS" -o jsonpath='{.spec.template.spec.nodeSelector.disktype}'; echo "exit $?"
+```
+
+<!-- gate: output -->
+```text
+exit 0
+```
+
+With `--allow-missing-template-keys=false` the same missing key is an error.
+A deliberate failure, cut to its first line:
+
+```sh
+kubectl get deploy web -n "$NS" -o jsonpath='{.spec.template.spec.nodeSelector.disktype}' --allow-missing-template-keys=false 2>&1 | head -n 1
+```
+
+<!-- gate: output -->
+```text
+error: error executing jsonpath "{.spec.template.spec.nodeSelector.disktype}": Error executing template: nodeSelector is not found. Printing more information for debugging the template:
+```
+
+JSONPath has no regular expressions. A deliberate failure: the `=~` form
+does not parse. For a pattern, pipe JSON to jq. Here jq counts the two
+`web` Pods:
+
+```sh
+kubectl get pods -n "$NS" -o jsonpath='{.items[?(@.metadata.name=~/web/)].metadata.name}'; echo "exit $?"
+kubectl get pods -n "$NS" -o json | jq -r '.items[] | select(.metadata.name | test("^web-")) | .metadata.name' | wc -l
+```
+
+<!-- gate: output -->
+```text
+error: error parsing jsonpath {.items[?(@.metadata.name=~/web/)].metadata.name}, unrecognized character in action: U+007E '~'
+exit 1
+2
+```
+
+### KYAML, a stricter output format
+
+KYAML is an output format for kubectl. It was alpha in 1.34 and beta in
+1.35, behind the `KUBECTL_KYAML` variable, and it is stable in 1.37
+(KEP-5295). It is output only: `-o kyaml` builds the text in the client, and
+the API server is not changed. Every KYAML document is valid YAML, so
+kubectl reads it back.
+
+The rules: each document starts with `---`, every string value is
+double-quoted, maps are written as `{}` and lists as `[]`, and every entry
+ends with a comma. Because braces and brackets carry the structure,
+indentation does not change the meaning.
+
+The gain is uniformity, not a rescued value. The YAML printer of 1.37
+already quotes the ambiguous values of the lab ConfigMap, as the YAML half
+of the output below shows. KYAML quotes those and every other string too,
+such as `name: "demo"`:
+
+```sh
+kubectl get configmap demo -n "$NS" -o yaml | sed -n '/^data:/,/^kind:/p'
+kubectl get configmap demo -n "$NS" -o kyaml
+```
+
+<!-- gate: output -->
+```text
+data:
+  answer: "yes"
+  country: "NO"
+  mode: "0755"
+  version: "1.10"
+kind: ConfigMap
+---
+{
+  apiVersion: "v1",
+  data: {
+    answer: "yes",
+    country: "NO",
+    mode: "0755",
+    version: "1.10",
+  },
+  kind: "ConfigMap",
+  metadata: {
+# ...
+  },
+}
+```
+
+The same Deployment in three formats. For this object KYAML is longer than
+YAML and shorter than JSON. The second command shows the first 16 lines of
+the KYAML:
+
+```sh
+for o in yaml json kyaml; do printf '%-5s %s lines\n' "$o" "$(kubectl get deploy web -n "$NS" -o $o | wc -l)"; done
+kubectl get deploy web -n "$NS" -o kyaml | sed -n '1,16p'
+```
+
+<!-- gate: output -->
+```text
+yaml  91 lines
+json  129 lines
+kyaml 121 lines
+---
+{
+  apiVersion: "apps/v1",
+  kind: "Deployment",
+  metadata: {
+    annotations: {
+      deployment.kubernetes.io/revision: "1",
+    },
+    creationTimestamp: "2026-12-16T14:54:52Z",
+    generation: 1,
+    labels: {
+      app: "web",
+    },
+    name: "web",
+    namespace: "pa-kubectl",
+    resourceVersion: "588",
+```
+
+A KYAML file goes back to the API server. A server dry run accepts it and
+writes nothing:
+
+```sh
+kubectl get configmap demo -n "$NS" -o kyaml | kubectl replace --dry-run=server -f -
+```
+
+<!-- gate: output -->
+```text
+configmap/demo replaced (server dry run)
+```
+
+The `KUBECTL_KYAML` variable of 1.34 and 1.35 no longer does anything.
+Setting it to `false` leaves the output unchanged in 1.37:
+
+```sh
+KUBECTL_KYAML=false kubectl get configmap demo -n "$NS" -o kyaml | head -n 3
+```
+
+<!-- gate: output -->
+```text
+---
+{
+  apiVersion: "v1",
 ```
 
 ---
@@ -546,6 +898,284 @@ kubectl rollout status statefulset/postgres -n bookstore        # StatefulSet re
 
 ---
 
+## 9. Your own kubectl: kuberc, plugins, krew
+
+kubectl can be shaped in three ways. A kuberc file sets aliases and
+defaults. A credential-plugin policy limits which kubeconfig `exec` programs
+may run. An executable named `kubectl-<name>` on `PATH` adds a command. Krew
+is the plugin manager that lists third-party plugins. The lab for this
+section kept its kuberc files and plugins in a temporary directory, so no
+real `~/.kube/kuberc` was read or written, and it installed no krew plugin.
+It used the `web` Deployment and the `demo` ConfigMap of section 3.
+
+### kuberc: aliases and defaults
+
+kuberc is a preferences file. It has been Beta since 1.34. Its API is
+`kubectl.config.k8s.io/v1beta1`, and the stable version is targeted for
+1.38, so check your version before you rely on it. The default file is
+`~/.kube/kuberc`. `--kuberc` or the `KUBERC` variable picks another file,
+and `KUBERC=off` turns the file off. `kubectl kuberc set` writes the file
+and `kubectl kuberc view` prints it.
+
+The lab wrote the two header lines of a new file with `printf`, then set an
+alias and a default. The alias `podsx` runs `get pods` with wide output in
+the scratch namespace. The default makes every `kubectl delete` ask first:
+
+```sh
+printf 'apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n' > "$work/kuberc"
+export KUBERC="$work/kuberc"
+kubectl kuberc set --section aliases --name podsx --command get --prependarg pods --option output=wide --option namespace="$NS" | sed "s#$work#<tmp>#"
+kubectl kuberc set --section defaults --command delete --option interactive=true | sed "s#$work#<tmp>#"
+kubectl kuberc view
+```
+
+<!-- gate: output -->
+```text
+Updated <tmp>/kuberc
+Updated <tmp>/kuberc
+aliases:
+- command: get
+  name: podsx
+  options:
+  - default: wide
+    name: output
+  - default: pa-kubectl
+    name: namespace
+  prependArgs:
+  - pods
+apiVersion: kubectl.config.k8s.io/v1beta1
+defaults:
+- command: delete
+  options:
+  - default: "true"
+    name: interactive
+kind: Preference
+```
+
+`export` lasts for the shell, so run `unset KUBERC` when you finish. The
+alias runs `get pods` with the options stored in the file. A flag you type
+overrides a default: the second command below passes `-o name`, and the
+output changes from the table to names. The `awk` keeps four columns so the
+table fits the page.
+
+```sh
+export KUBERC="$work/kuberc"
+kubectl podsx | sed -E 's/web-[a-z0-9]+-[a-z0-9]+/web-<hash>-<id>/' | awk '{print $1, $2, $3, $7}'
+kubectl podsx -o name | sed -E 's/web-[a-z0-9]+-[a-z0-9]+/web-<hash>-<id>/'
+```
+
+<!-- gate: output -->
+```text
+NAME READY STATUS NODE
+web-<hash>-<id> 1/1 Running lab-a-kubectl-control-plane
+web-<hash>-<id> 1/1 Running lab-a-kubectl-control-plane
+pod/web-<hash>-<id>
+pod/web-<hash>-<id>
+```
+
+The `delete` default is a safety net. Answering `n` cancels the delete, and
+the ConfigMap is still there afterwards:
+
+```sh
+export KUBERC="$work/kuberc"
+echo n | kubectl delete configmap demo -n "$NS"
+kubectl get configmap demo -n "$NS" -o name
+```
+
+<!-- gate: output -->
+```text
+You are about to delete the following 1 resource(s):
+configmap/demo
+Do you want to continue? (y/N): deletion is cancelled
+configmap/demo
+```
+
+With `KUBERC=off` the alias is an unknown command, which is the way to rule
+out kuberc when a command behaves oddly. A deliberate failure:
+
+```sh
+KUBERC=off kubectl podsx; echo "exit $?"
+```
+
+<!-- gate: output -->
+```text
+error: unknown command "podsx" for "kubectl"
+exit 1
+```
+
+A built-in command beats an alias with the same name, and nothing warns
+you. The lab's second file holds an alias named `get` that runs `describe`.
+The command still ran `get`:
+
+```sh
+printf 'apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\naliases:\n- name: get\n  command: describe\n' > "$work/kuberc-shadow"
+KUBERC="$work/kuberc-shadow" kubectl get namespace "$NS" -o name; echo "exit $?"
+```
+
+<!-- gate: output -->
+```text
+namespace/pa-kubectl
+exit 0
+```
+
+### kuberc: which credential plugins may run
+
+A kubeconfig `exec` entry runs a program on your machine to get
+credentials, and the program runs as you. A kubeconfig you did not write can
+name any program there. The `credentialPluginPolicy` in kuberc decides which
+programs may run. The values are `AllowAll`, `DenyAll` and `Allowlist`, and
+an empty policy means `AllowAll`. An `Allowlist` takes entries by `command`.
+Symlinks and shell globs are not resolved, so list the exact command. The
+policy is Beta since 1.35. The oidc-login entry in
+[05.06](../05-security/06-control-plane-and-node-hardening.md) is an `exec`
+entry of this kind.
+
+The lab made three kuberc files with `kubectl kuberc set`: one with
+`DenyAll`, one with an `Allowlist` that names `cloud-credential-helper`, and
+one with an `Allowlist` that names `false`:
+
+```sh
+kubectl kuberc set --kuberc "$work/kuberc-deny" --section credentialplugin --policy DenyAll | sed "s#$work#<tmp>#"
+kubectl kuberc set --kuberc "$work/kuberc-allow" --section credentialplugin --policy Allowlist --allowlist-entry command=cloud-credential-helper | sed "s#$work#<tmp>#"
+kubectl kuberc set --kuberc "$work/kuberc-allow-false" --section credentialplugin --policy Allowlist --allowlist-entry command=false | sed "s#$work#<tmp>#"
+```
+
+<!-- gate: output -->
+```text
+Updated <tmp>/kuberc-deny
+Updated <tmp>/kuberc-allow
+Updated <tmp>/kuberc-allow-false
+```
+
+The lab kubeconfig names the program `false`, which exits 1, and a server
+address that does not resolve. Only the `users` entry matters here:
+
+```yaml
+users:
+  - name: helper
+    user:
+      exec:
+        apiVersion: client.authentication.k8s.io/v1
+        command: "false"
+        interactiveMode: Never
+```
+
+Each line below is the last line of `kubectl version` under one policy. The
+last line shows that the policy let `false` run. It failed because `false`
+fails, not because of the policy:
+
+```sh
+export KUBECONFIG="$work/exec-kubeconfig"
+echo "no kuberc:       $(kubectl version 2>&1 | tail -n 1)"
+echo "DenyAll:         $(KUBERC="$work/kuberc-deny" kubectl version 2>&1 | tail -n 1)"
+echo "Allowlist, no:   $(KUBERC="$work/kuberc-allow" kubectl version 2>&1 | tail -n 1)"
+echo "Allowlist, yes:  $(KUBERC="$work/kuberc-allow-false" kubectl version 2>&1 | tail -n 1)"
+```
+
+<!-- gate: output -->
+```text
+no kuberc:       Unable to connect to the server: getting credentials: exec: executable false failed with exit code 1
+DenyAll:         Unable to connect to the server: getting credentials: plugin "false" not allowed: policy set to "DenyAll"
+Allowlist, no:   Unable to connect to the server: getting credentials: plugin path "/usr/bin/false" is not permitted by the credential plugin allowlist
+Allowlist, yes:  Unable to connect to the server: getting credentials: exec: executable false failed with exit code 1
+```
+
+### Plugins are executables on PATH
+
+A plugin is an executable named `kubectl-<name>` anywhere on `PATH`. A dash
+in the command becomes an underscore in the file name, so `kubectl
+whoami-ns` runs `kubectl-whoami_ns`. `kubectl plugin list` shows what it
+found, in `PATH` order, and warns about problems. A plugin cannot replace a
+built-in command. A plugin runs as you, with your kubeconfig.
+
+The lab wrote three plugins into one directory. `kubectl-whoami_ns` reports
+what a plugin inherits from the kubectl that started it. `kubectl-version`
+only prints "never runs", and `kubectl-noexec` has no execute bit. The lab
+also linked the real `kubectl` into that directory so the plugin can call
+it. The plugin:
+
+```sh
+#!/bin/sh
+# prints what a plugin inherits from the kubectl that started it
+echo "context:    $(kubectl config current-context | sed 's/^kind-.*/kind-<lab cluster>/')"
+echo "KUBECONFIG: $([ -n "$KUBECONFIG" ] && echo inherited || echo unset)"
+echo "pods in $1: $(kubectl get pods -n "$1" --no-headers | wc -l)"
+```
+
+The lab cut `PATH` down to its own directory and the system directories.
+On a real `PATH` the list would also show every other `kubectl-` plugin you
+have. The list warns about both odd files and exits 1:
+
+```sh
+export PATH="$work/bin:/usr/bin:/bin"
+kubectl plugin list 2>&1 | sed "s#$work#<tmp>#"; echo "exit ${PIPESTATUS[0]}"
+```
+
+<!-- gate: output -->
+```text
+The following compatible plugins are available:
+
+<tmp>/bin/kubectl-noexec
+  - warning: <tmp>/bin/kubectl-noexec identified as a kubectl plugin, but it is not executable
+<tmp>/bin/kubectl-version
+  - warning: kubectl-version overwrites existing command: "kubectl version"
+<tmp>/bin/kubectl-whoami_ns
+error: 2 plugin warnings were found
+exit 1
+```
+
+Running the plugin shows that it inherited the kubeconfig. `kubectl version`
+still ran the built-in command, not the `kubectl-version` plugin:
+
+```sh
+export PATH="$work/bin:/usr/bin:/bin"
+kubectl whoami-ns "$NS"
+kubectl version --client | head -n 1
+```
+
+<!-- gate: output -->
+```text
+context:    kind-<lab cluster>
+KUBECONFIG: inherited
+pods in pa-kubectl: 2
+Client Version: v1.37.2
+```
+
+### krew plugins worth having
+
+Krew is the plugin manager that SIG CLI maintains. `kubectl krew install`
+downloads a plugin and checks the integrity of the download. The table
+lists plugins from the krew index as it stood on 2026-12-16, with the
+version in each manifest. The lab installed none of them, so every row is
+cited from the index manifest and the repository, not run.
+
+| Plugin | What it does | Repository | Last push |
+|---|---|---|---|
+| `tree` v0.6.0 | Shows object hierarchies through `ownerReferences` | `ahmetb/kubectl-tree` | 2026-12-14 |
+| `neat` v2.0.4 | Removes clutter from manifests | `itaysk/kubectl-neat` | 2025-12-05 |
+| `stern` v1.35.0 | Tails logs from many Pods and containers | `stern/stern` | 2026-12-14 |
+| `ctx`, `ns` v0.11.0 | Switches contexts and namespaces (kubectx) | `ahmetb/kubectx` | 2026-10-11 |
+| `df-pv` v0.5.0 | Shows disk usage, like `df`, for PersistentVolumes | `yashbhutwala/kubectl-df-pv` | 2026-08-13 |
+| `who-can` v0.4.0 | Shows which subjects have RBAC permissions for a verb on a resource | `aquasecurity/kubectl-who-can` | 2024-07-17 |
+| `resource-capacity` v0.8.0 | Gives an overview of resource requests, limits and utilization | `robscott/kube-capacity` | 2025-11-21 |
+
+The Kubernetes plugin page says plugins from the krew index "are not
+audited for security", and that you run them "at your own risk". Krew
+checks the download, not the code. Read the manifest in the index for the
+version you install and the source of that version before you run it.
+`who-can` has had no push since 2024-07-17. That does not mean it is
+broken, so test it before you rely on it.
+
+**Cited, not run.** Krew itself and every krew plugin install: the lab
+installed none, and the table comes from the index manifests and the
+repositories. k9s, writing a Go plugin with cli-runtime, and a private krew
+index are outside this section. A shell plugin is the only plugin the lab
+ran. kuberc at 1.38 is also cited: the KEP targets stable in 1.38, which had
+not shipped in any source found, so this section says Beta in 1.37 and
+stable targeted for 1.38.
+
+---
+
 ## Which chapter teaches this
 
 Every command area maps back to the chapter that explains *why* it works that
@@ -587,6 +1217,9 @@ way. Read the chapter; keep this page for the syntax.
 | CRDs/operators, `api-resources` for CRD discovery | [08-day-2-operations/05: Operators and CRDs](../08-day-2-operations/05-operators-and-crds.md) |
 | Work on the node itself: `crictl`, the kubelet's config and drop-ins, cgroup files, static Pods, the eviction API and etcd snapshots | [Part 19](../19-running-kubernetes-yourself/README.md), starting with [19.03](../19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md) |
 | The full bootstrap order & `kubectl wait` gating | [09-end-to-end-bookstore/01: Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) |
+| `-o kyaml`, `explain --recursive --max-depth` | This appendix, [section 2](#2-imperative-creation-manifest-workflow) and [section 3](#3-inspect-observe) |
+| `kuberc` (aliases, defaults, `KUBERC`), `kubectl plugin`, krew | This appendix, [section 9](#9-your-own-kubectl-kuberc-plugins-krew) |
+| Credential-plugin policy for `exec` entries, and krew plugins that are not audited | [05.06](../05-security/06-control-plane-and-node-hardening.md), and [section 9](#9-your-own-kubectl-kuberc-plugins-krew) |
 
 Node lifecycle (drain/cordon) and `crictl` (data-plane peek inside a kind node):
 
@@ -603,3 +1236,4 @@ See also: [Appendix B: Glossary](B-glossary.md) for any term above,
 [Appendix C: YAML & API conventions](C-yaml-and-api-conventions.md) for the
 `apply`/SSA/jsonpath/deprecation details, and [Appendix E: Learning
 paths](E-learning-paths.md) for where these commands appear in a study order.
+Section 9 covers kuberc, plugins and krew.
