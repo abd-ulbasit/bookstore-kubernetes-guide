@@ -852,7 +852,7 @@ production.
 
 **You'll be ready to:** explain how identity, pod isolation, supply chain, kernel confinement, admission policy and detection compose, and show each control working on a lab cluster.
 
-### Path 5: Machine learning on Kubernetes (~16 hours)
+### Path 5: Machine learning on Kubernetes (~45 hours)
 
 The full ML-on-K8s arc. Read in order; later chapters assume the earlier ones.
 
@@ -867,10 +867,26 @@ The full ML-on-K8s arc. Read in order; later chapters assume the earlier ones.
 | 7 | [12.06: Model serving and inference](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md) | KServe, auto-scaling for inference |
 | 8 | [12.07: ML pipelines and workflows](../12-kubernetes-for-machine-learning/07-ml-pipelines-and-workflows.md) | Argo Workflows, Kubeflow Pipelines |
 | 9 | [12.08: ML platform, cost, and MLOps](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md) | The full MLOps loop on K8s |
-| 10 | [14.09: ARM/Graviton on EKS](../14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md) | Cost lever specific to large inference fleets |
-| 11 | [13.08: Real ML loop on bookstore-v2](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) | The end-to-end capstone: train→registry→serve→drift→retrain |
+| 10 | [12.09: Securing LLM serving and the model supply chain](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md) | Scan, sign and verify a model; a gateway and egress control around vLLM |
+| 11 | [12.10: Securing agents and MCP servers](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md) | Sandbox, egress and audit records around an agent that acts on text |
+| 12 | [12.11: Dynamic Resource Allocation in depth and the device plugin API](../12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md) | Device plugin versus DRA, and what a node driver is trusted to do |
+| 13 | [12.12: GPU fleet operations: node health, multi-NIC Pods and all-reduce](../12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md) | Catch a GPU fault, take the node out of scheduling, add a second NIC |
+| 14 | [12.13: Operating an inference engine: vLLM, its metrics and load tests](../12-kubernetes-for-machine-learning/13-operating-an-inference-engine.md) | vLLM slots, cache and `/metrics`; load tests that do not lie |
+| 15 | [12.14: Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, not CPU; time each phase of a cold start |
+| 16 | [12.15: Inference routing under load and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Queue- and cache-aware picker; one model across several Pods |
+| 17 | [12.16: Sharing a GPU fleet: Kueue fair sharing, preemption and MultiKueue](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) | Lend and reclaim quota across teams; send a Job to a second cluster |
+| 18 | [12.17: Serving a model on several GPUs: memory, parallelism and OOM triage](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) | What fits, which split runs on your cards, which memory failed |
+| 19 | [12.18: Releasing and metering an LLM service: gated rollouts, adapters and token budgets](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | Gated rollouts, LoRA adapters and per-tenant token budgets at the gateway |
+| 20 | [12.19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From knee, SLO and forecast to replicas, GPUs, nodes and a bill |
+| 21 | [12.20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A gate a new or repaired GPU node must pass before it takes work |
+| 22 | [14.09: ARM/Graviton on EKS](../14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md) | Cost lever specific to large inference fleets |
+| 23 | [13.08: Real ML loop on bookstore-v2](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) | The end-to-end capstone: train→registry→serve→drift→retrain |
 
-**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train, serve, monitor drift, and re-train) and explain to a finance team where the money goes.
+**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train,
+serve, monitor drift, and re-train) and explain to a finance team where the
+money goes. You'll also be able to secure and run an LLM inference service
+(engine metrics, autoscaling, routing, gated rollouts, token budgets), plan
+its fleet and bring a GPU node into service.
 
 ### Path 6: Day-2 operations (~14 hours)
 
