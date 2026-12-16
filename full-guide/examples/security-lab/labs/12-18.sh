@@ -405,7 +405,7 @@ scrape() { kubectl get --raw "/api/v1/namespaces/$NS_POOL/pods/$1:8000/proxy/$2"
 post() { kubectl create --raw "/api/v1/namespaces/$NS_POOL/pods/$1:8000/proxy/$2" -f "$3"; }
 vm() { local p; for p in $(mpods "$1"); do scrape "$p" metrics; done | awk -v m="$2" '$1 == m || index($1, m "{") == 1 {s += $NF} END {print s + 0}'; }
 buckets() { local p; for p in $(mpods "$1"); do scrape "$p" metrics; done | awk '/^vllm:time_to_first_token_seconds_bucket/ {match($0, /le="[^"]*"/); k = substr($0, RSTART + 4, RLENGTH - 5); if (k == "+Inf") k = 99999; c[k] += $NF} END {for (k in c) print k, c[k]}' | sort -g; }
-p95() { awk 'NR == FNR {b[$1] = $2; next} {n++; le[n] = $1; cum[n] = $2 - b[$1]} END {t = 0.95 * cum[n]; if (t <= 0) {print "nan"; exit} prev = 0; pc = 0; for (i = 1; i <= n; i++) {if (cum[i] >= t) {if (le[i] == 99999) {print prev; exit} print prev + (le[i] - prev) * (t - pc) / (cum[i] - pc); exit} prev = le[i]; pc = cum[i]}}' "$1" "$2"; }
+p95() { awk 'FILENAME == ARGV[1] {b[$1] = $2; next} {n++; le[n] = $1; cum[n] = $2 - b[$1]} END {t = 0.95 * cum[n]; if (t <= 0) {print "nan"; exit} prev = 0; pc = 0; for (i = 1; i <= n; i++) {if (cum[i] >= t) {if (le[i] == 99999) {print prev; exit} print prev + (le[i] - prev) * (t - pc) / (cum[i] - pc); exit} prev = le[i]; pc = cum[i]}}' "$1" "$2"; }
 codes() { kubectl get --raw "/api/v1/namespaces/$NS_IGW/pods/$(gw_pod):15090/proxy/stats/prometheus" | awk -v w="model-$1" 'index($0, "istio_requests_total{") == 1 && index($0, "destination_workload=\"" w "\"") {match($0, /response_code="[0-9]+"/); c = substr($0, RSTART + 15, RLENGTH - 16); t += $NF; if (c ~ /^5/) b += $NF} END {print t + 0, b + 0}'; }
 series_ok() { local p s miss=0; p=$(mpods "$1" | cut -d' ' -f1); for s in "${@:2}"; do scrape "$p" metrics | grep -q "^$s" || { echo "series missing on $1: $s"; miss=1; }; done; [ "$miss" = 0 ]; }
 rep() { local i; for ((i = 0; i < $1; i++)); do printf '%s ' "$2"; done; }
@@ -417,7 +417,7 @@ gate() { # gate VERSION REQUESTS: judge a version that already has weight
   buckets "$v" > "$DIR/b0.txt"; read -r t0 b0 < <(codes "$v")
   echo "driving $n requests at the current weights: $(drive "$n")"
   buckets "$v" > "$DIR/b1.txt"; read -r t1 b1 < <(codes "$v")
-  samples=$(awk 'NR == FNR {b[$1] = $2; next} $1 == 99999 {print $2 - b[$1]}' "$DIR/b0.txt" "$DIR/b1.txt")
+  samples=$(awk 'FILENAME == ARGV[1] {b[$1] = $2; next} $1 == 99999 {print $2 - b[$1]}' "$DIR/b0.txt" "$DIR/b1.txt")
   ms=$(p95 "$DIR/b0.txt" "$DIR/b1.txt" | awk '$1 ~ /^[0-9.]+$/ {printf "%.0f", $1 * 1000}')
   echo "$v: $samples requests measured, TTFT p95 $ms ms (limit 500), 5xx $((b1 - b0)) of $((t1 - t0)) (limit 2%)"
   [ "${samples:-0}" -ge 15 ] && [ "${ms:-9999}" -le 500 ] && [ $(((b1 - b0) * 100)) -le $(((t1 - t0) * 2)) ] && series_ok "$v" $SERIES && ok=1
