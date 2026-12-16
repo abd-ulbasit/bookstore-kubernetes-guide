@@ -751,9 +751,18 @@ not run here. Each cluster needs its own name and id at install time
 # On each cluster: a LoadBalancer gives the clustermesh-apiserver an address.
 # On EKS the load balancer must be internal, because the clustermesh-apiserver
 # holds the mesh's state. Set the chart value
-# clustermesh.apiserver.service.annotations to
-# service.beta.kubernetes.io/aws-load-balancer-scheme: "internal"
-# (the Cilium 1.20.5 values.yaml names it) in your Helm values. Not run on EKS.
+# clustermesh.apiserver.service.annotations (the Cilium 1.20.5 values.yaml
+# names it) in your Helm values to one of these two, not the scheme alone:
+#   - with the AWS Load Balancer Controller installed, all of
+#       service.beta.kubernetes.io/aws-load-balancer-type: external
+#       service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+#       service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+#     because the scheme annotation is read by that controller, and the
+#     Service reaches it only through the type annotation (10.04 shows it);
+#   - or, for the in-tree cloud provider,
+#       service.beta.kubernetes.io/aws-load-balancer-internal: "true"
+# Before you connect the clusters, check the scheme in the console or with
+# `aws elbv2 describe-load-balancers`. Not run on EKS.
 cilium clustermesh enable --context $A --service-type LoadBalancer
 cilium clustermesh enable --context $B --service-type LoadBalancer
 
@@ -763,6 +772,11 @@ cilium clustermesh connect --context $A --destination-context $B
 # Verify:
 cilium clustermesh status --context $A --wait
 ```
+
+The annotations in the sketch follow
+[10.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md),
+which says why the type annotation is needed for the scheme annotation to be
+read.
 
 If the two clusters have different Cilium CAs, `connect` refuses until you
 add `--allow-mismatching-ca`, which trusts the other cluster's CA (11.06

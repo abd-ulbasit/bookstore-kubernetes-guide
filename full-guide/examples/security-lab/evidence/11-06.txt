@@ -272,7 +272,7 @@ argocd-application-controller [{'apiGroups': ['*'], 'resources': ['*'], 'verbs':
 # 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of memory, Docker
 # 29.4.2), not the lab host, through the workflow lab-on-runner.yml. The harness
 # header reads "Runner recording" and gives the run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49828041648 (attempt 1).
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49841194322 (attempt 1).
 # The script is examples/security-lab/labs/11-06-clustermesh.sh; the runner
 # committed the files on a temporary branch that is deleted after the run.
 # After this run the Memory comment in the script header was reworded (the
@@ -340,12 +340,12 @@ image: "quay.io/cilium/operator-generic:v1.20.5@sha256:c6e7de6665aa..."
 
 $ helm --kube-context kind-p11-06-a install cilium cilium.tgz --namespace kube-system --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost=p11-06-a-control-plane --set k8sServicePort=6443 --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 --set cluster.name=p11-06-a --set cluster.id=1 2>&1 | head -3
 NAME: cilium
-LAST DEPLOYED: Wed Dec 16 15:07:12 2026
+LAST DEPLOYED: Wed Dec 16 16:06:17 2026
 NAMESPACE: kube-system
 
 $ helm --kube-context kind-p11-06-b install cilium cilium.tgz --namespace kube-system --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes --set kubeProxyReplacement=true --set k8sServiceHost=p11-06-b-control-plane --set k8sServicePort=6443 --set hubble.enabled=false --set envoy.enabled=false --set operator.replicas=1 --set cluster.name=p11-06-b --set cluster.id=2 2>&1 | head -3
 NAME: cilium
-LAST DEPLOYED: Wed Dec 16 15:07:12 2026
+LAST DEPLOYED: Wed Dec 16 16:06:18 2026
 NAMESPACE: kube-system
 
 $ for c in $A $B; do
@@ -361,7 +361,6 @@ node/p11-06-a-control-plane condition met
 Waiting for deployment "coredns" rollout to finish: 0 of 2 updated replicas are available...
 Waiting for deployment "coredns" rollout to finish: 1 of 2 updated replicas are available...
 deployment "coredns" successfully rolled out
-Waiting for daemon set "cilium" rollout to finish: 0 of 1 updated pods are available...
 daemon set "cilium" successfully rolled out
 deployment "cilium-operator" successfully rolled out
 node/p11-06-b-control-plane condition met
@@ -396,7 +395,7 @@ deployment.apps/client created
 $ for c in $A $B; do kubectl --context $c -n $NS rollout status deployment --timeout=300s 2>&1 | tail -2; done
 deployment "client" successfully rolled out
 deployment "web-a" successfully rolled out
-deployment "client" successfully rolled out
+Waiting for deployment "web-b" rollout to finish: 0 of 1 updated replicas are available...
 deployment "web-b" successfully rolled out
 
 $ hits() { kubectl --context "$1" -n $NS exec deploy/client -- sh -c 'for i in $(seq 1 '"$2"'); do curl -s -m 2 http://web/hostname || echo fail; echo; done' | sed -E 's/-[a-z0-9]+-[a-z0-9]+$//' | grep . | sort | uniq -c; }
@@ -405,15 +404,14 @@ echo "20 requests from the client in B:"; hits $B 20
 20 requests from the client in A:
      20 web-a
 20 requests from the client in B:
-      9 fail
-     11 web-b
+     20 web-b
 
 ## step 7f (deliberate): with no backend in A, the cluster-local Service has nothing to answer
 $ kubectl --context $A -n $NS scale deployment web-a --replicas=0 && kubectl --context $A -n $NS wait --for=delete pod -l name=web-a --timeout=60s
 hits $A 5
 kubectl --context $A -n $NS scale deployment web-a --replicas=1 && kubectl --context $A -n $NS rollout status deployment/web-a --timeout=120s
 deployment.apps/web-a scaled
-pod/web-a-68f5c7fbcf-lrks5 condition met
+pod/web-a-f758f869b-7tvw9 condition met
       5 fail
 deployment.apps/web-a scaled
 Waiting for deployment "web-a" rollout to finish: 0 of 1 updated replicas are available...
@@ -431,7 +429,6 @@ Service "clustermesh-apiserver" of type "NodePort" found
 Cluster access information is available:
 172.18.0.2:32379
 Waiting (0s) for deployment clustermesh-apiserver to become ready: only 0 of 1 replicas are available
-Waiting (10s) for deployment clustermesh-apiserver to become ready: only 0 of 1 replicas are available
 Deployment clustermesh-apiserver is ready
 KVStoreMesh is enabled
 
@@ -442,7 +439,7 @@ No cluster connected
 $ kubectl --context $A -n kube-system get svc clustermesh-apiserver
 kubectl --context $A -n kube-system get pods -l k8s-app=clustermesh-apiserver -o jsonpath='{range .items[*].spec.containers[*]}{.name}{"\n"}{end}'
 NAME                    TYPE       CLUSTER-IP      EXTERNAL-IP   PORT(S)          AGE
-clustermesh-apiserver   NodePort   10.11.214.144   <none>        2379:32379/TCP   40s
+clustermesh-apiserver   NodePort   10.11.162.249   <none>        2379:32379/TCP   26s
 etcd
 apiserver
 kvstoremesh
@@ -472,9 +469,9 @@ Service type NodePort detected! Service may fail when nodes are removed from the
 Found ClusterMesh service IPs: [172.18.0.3]
 Cilium CA certificates do not match between clusters p11-06-a and p11-06-b. Remote cluster CA will be trusted in the CA bundle
 Configuring Cilium in cluster kind-p11-06-a to connect to cluster kind-p11-06-b
-2026/12/16 15:08:53 warning: destination for cilium.clustermesh.config.clusters is a table. Ignoring non-table value ([])
+2026/12/16 16:07:39 warning: destination for cilium.clustermesh.config.clusters is a table. Ignoring non-table value ([])
 Configuring Cilium in cluster kind-p11-06-b to connect to cluster kind-p11-06-a
-2026/12/16 15:08:54 warning: destination for cilium.clustermesh.config.clusters is a table. Ignoring non-table value ([])
+2026/12/16 16:07:40 warning: destination for cilium.clustermesh.config.clusters is a table. Ignoring non-table value ([])
 Connected cluster kind-p11-06-a <=> kind-p11-06-b!
 
 $ cilium clustermesh status --context $A --wait 2>&1 | sed 's/^[^A-Za-z0-9]* *//' | grep -v 'deprecated name'
@@ -493,8 +490,7 @@ Waiting (0s) for clusters to be connected: 2 KVStoreMesh replicas are not ready
 Waiting (10s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
 Waiting (21s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
 Waiting (32s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
-Waiting (43s) for clusters to be connected: 1 KVStoreMesh replicas are not ready
-Waiting (54s) for clusters to be connected: 1 nodes are not ready
+Waiting (42s) for clusters to be connected: 1 nodes are not ready
 
 All 1 nodes are connected to all clusters [min:1 / avg:1.0 / max:1]
 All 1 KVStoreMesh replicas are connected to all clusters [min:1 / avg:1.0 / max:1]
@@ -514,7 +510,23 @@ Configuration path: /var/lib/cilium/clustermesh/p11-06-b
 
 Endpoints:
    - https://clustermesh-apiserver.kube-system.svc:2379
-     Hostname resolved to: 10.11.214.144
+     Hostname resolved to: 10.11.162.249
+
+$ kubectl --context $A -n kube-system exec deploy/clustermesh-apiserver -c kvstoremesh -- clustermesh-apiserver kvstoremesh-dbg troubleshoot 2>&1 | sed -E 's/[^ -~]+ ?//g' | head -14
+Found 1 cluster configurations
+
+Cluster "p11-06-b":
+Configuration path: /var/lib/cilium/clustermesh/p11-06-b
+
+Endpoints:
+   - https://p11-06-b.mesh.cilium.io:32379
+     Hostname resolved to: 172.18.0.3
+     TCP connection successfully established to 172.18.0.3:32379
+     TLS connection successfully established to 172.18.0.3:32379
+      Negotiated TLS version: TLS 1.3, ciphersuite TLS_AES_128_GCM_SHA256
+      TLS certificates presented by the server:
+        - Serial number:       1a:83:d9:86:d6:cf:0e:ad:50:f2:70:7a:bf:e5:5f:88:4b:a7:90:a6
+          Subject:             CN=clustermesh-apiserver.kube-system.svc
 
 ## step 7j: a global Service, load-balanced across both clusters
 $ for c in $A $B; do kubectl --context $c -n $NS annotate service web service.cilium.io/global=true; done
@@ -524,16 +536,16 @@ echo "20 requests from the client in B:"; hits $B 20
 service/web annotated
 service/web annotated
 20 requests from the client in A:
-      7 web-a
-     13 web-b
+      8 web-a
+     12 web-b
 20 requests from the client in B:
-      9 web-a
-     11 web-b
+     10 web-a
+     10 web-b
 
 $ CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
 kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
-5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active)    
-                                             2 => 10.20.0.50:8080/TCP (active)    
+5    10.11.237.119:80/TCP     ClusterIP      1 => 10.10.0.181:8080/TCP (active)   
+                                             2 => 10.20.0.141:8080/TCP (active)   
 
 ## step 7k: affinity local keeps traffic in the cluster that has healthy backends
 $ for c in $A $B; do kubectl --context $c -n $NS annotate service web service.cilium.io/affinity=local; done
@@ -549,7 +561,7 @@ service/web annotated
 
 $ CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
 kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list --clustermesh-affinity | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
-5    10.11.171.43:80/TCP      ClusterIP      1 => 10.10.0.18:8080/TCP (active) (preferred)    
+5    10.11.237.119:80/TCP     ClusterIP      1 => 10.10.0.181:8080/TCP (active) (preferred)   
 
 ## step 7l: failover, measured: the backends in A are scaled to zero while the client in A keeps asking
 $ kubectl --context $A -n $NS exec deploy/client -- sh -c 'for i in $(seq 1 80); do echo "$(curl -s -m 1 http://web/hostname || echo fail)"; sleep 0.25; done' > loop.txt &
@@ -565,7 +577,7 @@ deployment.apps/web-a scaled
 $ CIP=$(kubectl --context $A -n $NS get svc web -o jsonpath='{.spec.clusterIP}')
 kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg service list --clustermesh-affinity | awk -v k=" $CIP:80/TCP" 'index($0,k){p=1; print; next} p && $2=="=>"{print; next} {p=0}'
 echo "20 requests from the client in A:"; hits $A 20
-5    10.11.171.43:80/TCP      ClusterIP      1 => 10.20.0.50:8080/TCP (active) (preferred)    
+5    10.11.237.119:80/TCP     ClusterIP      1 => 10.20.0.141:8080/TCP (active) (preferred)   
 20 requests from the client in A:
      20 web-b
 
@@ -627,12 +639,12 @@ deployment "web-a" successfully rolled out
 ## step 7p: the footprint of both clusters
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $(docker ps --format '{{.Names}}' | grep '^p11-06-')
 NAME                     MEM USAGE / LIMIT
-p11-06-b-control-plane   1.059GiB / 15.61GiB
-p11-06-a-control-plane   1.096GiB / 15.61GiB
+p11-06-b-control-plane   1.095GiB / 15.61GiB
+p11-06-a-control-plane   1.082GiB / 15.61GiB
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=24
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+some avg10=0.00 avg60=0.00 avg300=0.00 total=37
+full avg10=0.00 avg60=0.00 avg300=0.00 total=37
 
 $ echo "Cilium socket programs attached on the host, clusters up: $(if [ "$HAVE_BPF" = 1 ]; then sudo -n bpftool cgroup tree 2>/dev/null | grep -c 'cil_'; else echo 'not checked, no bpftool'; fi)"
 Cilium socket programs attached on the host, clusters up: 22
