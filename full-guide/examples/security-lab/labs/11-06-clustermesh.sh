@@ -233,7 +233,7 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
       volumes:
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
 YAML
 }
 
@@ -379,6 +379,9 @@ cilium clustermesh status --context $B --wait 2>&1 | sed 's/^[^A-Za-z0-9]* *//' 
 CMD
 run <<'CMD'
 kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg troubleshoot clustermesh 2>&1 | sed -E 's/[^ -~]+ ?//g' | head -8
+CMD
+run <<'CMD'
+kubectl --context $A -n kube-system exec deploy/clustermesh-apiserver -c kvstoremesh -- clustermesh-apiserver kvstoremesh-dbg troubleshoot 2>&1 | sed -E 's/[^ -~]+ ?//g' | head -14
 CMD
 
 echo '## step 7j: a global Service, load-balanced across both clusters'
