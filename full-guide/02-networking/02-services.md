@@ -14,11 +14,11 @@
 LoadBalancer, and ExternalName · • read EndpointSlices and explain how
 kube-proxy programs DNAT (iptables / nftables / eBPF) · • configure a headless
 Service for direct Pod IPs · • use `sessionAffinity` and
-`externalTrafficPolicy` correctly · • wire every Bookstore tier behind a stable
-ClusterIP · • size Pod and Service ranges and check two clusters for overlap ·
-• give a Service both IP families, and extend its range with a ServiceCIDR ·
-• choose between `internalTrafficPolicy` and `trafficDistribution`, and read
-the EndpointSlice hints
+`externalTrafficPolicy` correctly · • wire every Bookstore tier behind a
+stable ClusterIP · • size Pod and Service ranges and check two clusters for
+overlap · • give a Service both IP families, and extend its range with a
+ServiceCIDR · • choose between `internalTrafficPolicy` and
+`trafficDistribution`, and read the EndpointSlice hints
 
 <!-- tags: networking, services, clusterip, endpointslices, kube-proxy, dual-stack, servicecidr, trafficdistribution -->
 
@@ -600,19 +600,16 @@ touches no other one. Nothing from sections 1 to 5 is needed first.
 
 #### Lab header
 
-- **Tier A, a runner recording.** The script builds the kind cluster
+- **Tier A, a lab-host recording.** The script builds the kind cluster
   `p02-02-ds`: one control plane and two workers. The workers carry the zone
   labels `zone-a` and `zone-b`, set by hand because kind has no zones. The
   cluster is dual-stack (`ipFamily: dual`) and runs Kubernetes v1.37.0. The
-  recording is GitHub Actions run 49838015956 (attempt 1), on a runner with
-  4 vCPU, about 16 GiB of memory, Ubuntu 26.04.1 LTS and Docker 29.4.2. The
-  script exited 0. The same script ran earlier on the small lab host, and the
-  cluster was built there too, but kubeadm missed its deadline on several
-  attempts while the host's disk was busy. The recording is the runner run
-  that passed, and this section makes no claim about how the lab behaves on a
-  smaller machine. The recording's harness header reads "a kind cluster of 0
-  nodes", because the script builds its own cluster and the harness started
-  none. The cluster described here is the real one.
+  recording ran on the lab host, a 4-core, 7 GiB Linux laptop with Ubuntu
+  26.04.1 LTS and Docker 29.8.2, through the local lab harness. It did not
+  run on a GitHub Actions runner. The script exited 0, and the cluster came
+  up at the first try. The recording's harness header says that no cluster
+  was created for it, because the script builds its own cluster and the
+  harness started none. The cluster described here is the real one.
 - **Script and transcript.**
   [`labs/02-02-dualstack.sh`](../examples/security-lab/labs/02-02-dualstack.sh)
   runs every step below, from the repository root as
@@ -640,7 +637,7 @@ touches no other one. Nothing from sections 1 to 5 is needed first.
   Docker host needs IPv6 on: `sysctl net.ipv6.conf.all.disable_ipv6` must
   read 0. etcd runs without fsync (`unsafe-no-fsync`), which suits a
   disposable cluster and nothing else. The three node containers used about
-  0.9 GiB on the runner (step 6l). The kind setup itself is in
+  0.95 GiB on the lab host (step 6l). The kind setup itself is in
   [00.07](../00-foundations/07-local-cluster-setup.md) and is not repeated.
 
 #### Step 6a and 6b: the tools and the cluster
@@ -660,8 +657,9 @@ Client Version: v1.37.2
 
 The two address families and both ranges come from the `networking` stanza
 of the kind config. The Service range is a `/28` on purpose: it has 16
-addresses, so step 6f can fill it. The kubeadm default is a `/12`. This is
-the part of `kind.yaml` that matters here, not the whole file:
+addresses, 14 of them usable (step 6c), so step 6f can fill it. The kubeadm
+default is a `/12`. This is the part of `kind.yaml` that matters here, not
+the whole file:
 
 ```yaml
 networking:
@@ -676,7 +674,7 @@ nodes:
 ```
 
 The cluster is created in a retry loop, up to three tries, and the cluster is
-deleted between tries. No try failed on the runner:
+deleted between tries. No try failed:
 
 ```bash
 for try in 1 2 3; do
@@ -693,7 +691,7 @@ Creating cluster "p02-02-ds" ...
 Set kubectl context to "kind-p02-02-ds"
 ```
 
-The cluster was ready after 45 seconds. The workers carry the zone labels
+The cluster was ready after 161 seconds. The workers carry the zone labels
 that the EndpointSlice hints use in step 6i. The control plane has no zone
 label:
 
@@ -704,9 +702,9 @@ kubectl get nodes -L topology.kubernetes.io/zone
 <!-- gate: output -->
 ```text
 NAME                      STATUS   ROLES           AGE   VERSION   ZONE
-p02-02-ds-control-plane   Ready    control-plane   25s   v1.37.0
-p02-02-ds-worker          Ready    <none>          15s   v1.37.0   zone-a
-p02-02-ds-worker2         Ready    <none>          15s   v1.37.0   zone-b
+p02-02-ds-control-plane   Ready    control-plane   47s   v1.37.0
+p02-02-ds-worker          Ready    <none>          43s   v1.37.0   zone-a
+p02-02-ds-worker2         Ready    <none>          43s   v1.37.0   zone-b
 ```
 
 #### Step 6c: the address plan
@@ -715,7 +713,7 @@ The script reads the address plan back from the cluster before it creates any
 Service. Each node has one IPv4 `/24` and one IPv6 `/64`, cut from the
 cluster Pod ranges `10.244.0.0/16` and `fd00:10:244::/56`. Each node has room
 for 110 Pods, so a `/24` has addresses to spare. The node IPs are
-Docker bridge addresses inside the runner:
+Docker bridge addresses on the lab host:
 
 ```bash
 kubectl get nodes -o custom-columns='NODE:.metadata.name,POD RANGES:.spec.podCIDRs[*],NODE IPS:.status.addresses[?(@.type=="InternalIP")].address,MAX PODS:.status.capacity.pods'
@@ -724,10 +722,15 @@ kubectl get nodes -o custom-columns='NODE:.metadata.name,POD RANGES:.spec.podCID
 <!-- gate: output -->
 ```text
 NODE                      POD RANGES                         NODE IPS                           MAX PODS
-p02-02-ds-control-plane   10.244.0.0/24,fd00:10:244::/64     172.18.0.2,fc00:f853:ccd:e793::2   110
-p02-02-ds-worker          10.244.1.0/24,fd00:10:244:1::/64   172.18.0.4,fc00:f853:ccd:e793::4   110
-p02-02-ds-worker2         10.244.2.0/24,fd00:10:244:2::/64   172.18.0.3,fc00:f853:ccd:e793::3   110
+p02-02-ds-control-plane   10.244.0.0/24,fd00:10:244::/64     172.18.0.7,fc00:f853:ccd:e793::7   110
+p02-02-ds-worker          10.244.3.0/24,fd00:10:244:3::/64   172.18.0.3,fc00:f853:ccd:e793::3   110
+p02-02-ds-worker2         10.244.1.0/24,fd00:10:244:1::/64   172.18.0.8,fc00:f853:ccd:e793::8   110
 ```
+
+A node gets its ranges when it joins, so which worker gets which `/24`
+depends on the order the nodes join. Here the first worker has
+`10.244.3.0/24` and the second `10.244.1.0/24`. A rerun can give another
+order.
 
 The controller manager carries the cluster range and the Service range as
 flags, and the API server carries the Service range too:
@@ -755,6 +758,19 @@ The arithmetic is the check. A plan has to pass four tests:
   longer for IPv6. The API server refuses a bigger one.
 - The Pod ranges and the Service ranges must not overlap each other.
 - None of them may overlap the ranges of a cluster you will join to this one.
+
+A real cluster sets these numbers with flags, and kind sets them for you from
+its `networking` stanza. The node masks are flags of kube-controller-manager:
+`--node-cidr-mask-size-ipv4` (default 24) and `--node-cidr-mask-size-ipv6`
+(default 64). The default of 110 Pods per node fits a `/24`, which has 256
+addresses. A smaller node range caps the Pods before the kubelet limit does,
+so size it with headroom. Dual-stack needs the two-family form of each range
+flag: `--cluster-cidr=v4,v6` on kube-controller-manager and kube-proxy,
+`--service-cluster-ip-range=v4,v6` on kube-apiserver and
+kube-controller-manager, and `--node-ip=v4,v6` on the kubelet, which bare
+metal nodes must set. The CNI plugin has to support both families too.
+Sources: the [dual-stack page][dual-stack] and the
+[kube-controller-manager reference][kcm-flags].
 
 A short Python check prints the counts. It also compares three plans: two
 clusters that both keep the kind defaults, and one that moves both ranges up
@@ -793,28 +809,33 @@ clusters a and c: no overlap
 Clusters `a` and `b` both keep the kind defaults, so they overlap, and a mesh
 cannot join them. Cluster `c` has room.
 
+The 16 and the 65536 are the sizes of the Service ranges. The allocator does
+not hand out all of them. It skips the network address (`.0`), and for IPv4
+it also skips the broadcast address (`.15` here). The `/28` therefore has 14
+usable addresses, and the `/112` has 65535. Step 6f fills the `/28` at 14.
+
 The Service range is one object, `kubernetes`, and it holds both families. An
-`IPAddress` object exists for each address in use. Two exist at the start, and
-`10.96.0.1` belongs to the `kubernetes` Service in `default`:
+`IPAddress` object exists for each address in use. Two exist at the start:
+`10.96.0.1` belongs to the `kubernetes` Service in `default`, and
+`10.96.0.10` to the `kube-dns` Service in `kube-system`:
 
 ```bash
 kubectl get servicecidr
-kubectl get ipaddress -o name | wc -l
-kubectl get ipaddress 10.96.0.1
+kubectl get ipaddress
 ```
 
 <!-- gate: output -->
 ```text
 NAME         CIDRS                           AGE
-kubernetes   10.96.0.0/28,fd00:10:96::/112   25s
-2
-NAME        PARENTREF
-10.96.0.1   services/default/kubernetes
+kubernetes   10.96.0.0/28,fd00:10:96::/112   54s
+NAME         PARENTREF
+10.96.0.1    services/default/kubernetes
+10.96.0.10   services/kube-system/kube-dns
 ```
 
-The per-node ranges are drawn in [02.01](01-networking-model.md): the Pod at
-`10.244.2.9/24` there sits in the range the second worker has here. Cloud
-networks add their own limits on addresses per node and on subnet size, and
+The per-node ranges are drawn in [02.01](01-networking-model.md), with a Pod
+at `10.244.2.9/24`. Cloud networks add their own limits on addresses per
+node and on subnet size, and
 [10.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md)
 covers them. Two clusters joined by a mesh need ranges that do not overlap,
 as [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)
@@ -834,11 +855,11 @@ kubectl -n p02-02-ds get pods -o custom-columns='POD:.metadata.name,NODE:.spec.n
 <!-- gate: output -->
 ```text
 POD                      NODE                POD IPS
-client-a                 p02-02-ds-worker    10.244.1.3,fd00:10:244:1::3
-client-b                 p02-02-ds-worker2   10.244.2.3,fd00:10:244:2::3
-web-a-64fb95d665-lkmmc   p02-02-ds-worker    10.244.1.2,fd00:10:244:1::2
-web-a-64fb95d665-xt4x8   p02-02-ds-worker    10.244.1.4,fd00:10:244:1::4
-web-b-8dd7cfdcc-d6426    p02-02-ds-worker2   10.244.2.2,fd00:10:244:2::2
+client-a                 p02-02-ds-worker    10.244.3.3,fd00:10:244:3::3
+client-b                 p02-02-ds-worker2   10.244.1.3,fd00:10:244:1::3
+web-a-64fb95d665-lvgng   p02-02-ds-worker    10.244.3.4,fd00:10:244:3::4
+web-a-64fb95d665-zm5bc   p02-02-ds-worker    10.244.3.2,fd00:10:244:3::2
+web-b-8dd7cfdcc-cgqxj    p02-02-ds-worker2   10.244.1.2,fd00:10:244:1::2
 ```
 
 Three Services select the same Pods and differ in their family settings:
@@ -850,9 +871,9 @@ kubectl -n p02-02-ds get svc -o custom-columns='SERVICE:.metadata.name,POLICY:.s
 <!-- gate: output -->
 ```text
 SERVICE       POLICY            FAMILIES    CLUSTER IPS
-web           PreferDualStack   IPv4,IPv6   10.96.0.11,fd00:10:96::2492
-web-default   SingleStack       IPv4        10.96.0.2
-web-v6first   PreferDualStack   IPv6,IPv4   fd00:10:96::3a6f,10.96.0.9
+web           PreferDualStack   IPv4,IPv6   10.96.0.5,fd00:10:96::f0fb
+web-default   SingleStack       IPv4        10.96.0.9
+web-v6first   PreferDualStack   IPv6,IPv4   fd00:10:96::588c,10.96.0.12
 ```
 
 `web` sets `ipFamilyPolicy: PreferDualStack` and gets one address per family.
@@ -868,8 +889,8 @@ kubectl -n p02-02-ds get endpointslice -l kubernetes.io/service-name=web -o cust
 <!-- gate: output -->
 ```text
 SLICE TYPE   ENDPOINTS
-IPv6         fd00:10:244:1::2,fd00:10:244:1::4,fd00:10:244:2::2
-IPv4         10.244.1.2,10.244.1.4,10.244.2.2
+IPv6         fd00:10:244:1::2,fd00:10:244:3::2,fd00:10:244:3::4
+IPv4         10.244.1.2,10.244.3.2,10.244.3.4
 ```
 
 A lookup from a client Pod returns one A record and one AAAA record for the
@@ -883,8 +904,8 @@ kubectl -n p02-02-ds exec client-a -- dig +short AAAA web.p02-02-ds.svc.cluster.
 
 <!-- gate: output -->
 ```text
-10.96.0.11
-fd00:10:96::2492
+10.96.0.5
+fd00:10:96::f0fb
 ```
 
 A request to the IPv6 address reaches a web Pod. The script reads that
@@ -898,7 +919,7 @@ kubectl -n p02-02-ds exec client-a -- curl -s -m 5 -g -6 "http://[$V6]:80/client
 
 <!-- gate: output -->
 ```text
-[fd00:10:244:1::3]:60614
+[fd00:10:244:3::3]:45110
 ```
 
 #### Step 6e (deliberate): the primary family cannot change
@@ -913,7 +934,7 @@ kubectl -n p02-02-ds patch svc web-default --type merge -p '{"spec":{"ipFamilies
 
 <!-- gate: output -->
 ```text
-The Service "web-default" is invalid: spec.clusterIPs[0]: Invalid value: "10.96.0.2": expected an IPv6 value as indicated by `ipFamilies[0]`
+The Service "web-default" is invalid: spec.clusterIPs[0]: Invalid value: "10.96.0.9": expected an IPv6 value as indicated by `ipFamilies[0]`
 ```
 
 A second family can be added. The script sets `PreferDualStack` on
@@ -928,7 +949,7 @@ kubectl -n p02-02-ds get svc web-default -o custom-columns='SERVICE:.metadata.na
 ```text
 service/web-default patched
 SERVICE       POLICY            FAMILIES    CLUSTER IPS
-web-default   PreferDualStack   IPv4,IPv6   10.96.0.2,fd00:10:96::4c69
+web-default   PreferDualStack   IPv4,IPv6   10.96.0.9,fd00:10:96::5d90
 ```
 
 #### Step 6f (deliberate): the Service range runs full
@@ -948,10 +969,13 @@ done
 9 Services created, then: error: failed to create ClusterIP service: Internal error occurred: failed to allocate a serviceIP for Service "fill-10": range is full
 ```
 
-The IPv4 range `10.96.0.0/28` holds 16 addresses (step 6c). Two were in use
-at the start and the three `web` Services took three more. Nine more fit, so
-14 were in use when the tenth create failed with `range is full`. The script
-deletes the `fill` Services afterwards.
+The IPv4 range `10.96.0.0/28` holds 16 addresses, but an IPv4 range never
+hands out its network address (`.0`) or its broadcast address (`.15`), so a
+`/28` has 14 usable addresses. Two were in use at the start, the `kubernetes`
+and `kube-dns` Services (the two IPAddress objects of step 6c), and the three
+`web` Services took three more. Nine more fit, so 14 were in use when the
+tenth create failed with `range is full`. The script deletes the `fill`
+Services afterwards.
 
 #### Step 6g: a ServiceCIDR extends the range
 
@@ -980,7 +1004,7 @@ spec:
 servicecidr.networking.k8s.io/p02-02-extra created
 servicecidr.networking.k8s.io/p02-02-extra condition met
 NAME           CIDRS                           AGE
-kubernetes     10.96.0.0/28,fd00:10:96::/112   33s
+kubernetes     10.96.0.0/28,fd00:10:96::/112   6m11s
 p02-02-extra   10.97.0.0/24                    0s
 ```
 
@@ -1000,10 +1024,10 @@ kubectl -n p02-02-ds exec client-b -- curl -s -m 5 "http://$EXT/hostname"; echo
 <!-- gate: output -->
 ```text
 SERVICE   CLUSTER IP
-web-ext   10.97.0.178
+web-ext   10.97.0.233
 IPADDRESS     PARENT
-10.97.0.178   web-ext
-web-a-64fb95d665-lkmmc
+10.97.0.233   web-ext
+web-a-64fb95d665-lvgng
 ```
 
 #### Step 6h (deliberate): a ServiceCIDR that a Service uses is kept
@@ -1023,7 +1047,7 @@ kubectl -n p02-02-ds exec client-b -- curl -s -m 5 "http://$EXT/hostname"; echo
 servicecidr.networking.k8s.io "p02-02-extra" deleted
 networking.k8s.io/service-cidr-finalizer
 Ready=False Terminating: There are still IPAddresses referencing the ServiceCIDR, please remove them or create a new ServiceCIDR
-web-a-64fb95d665-lkmmc
+web-a-64fb95d665-zm5bc
 ```
 
 Deleting the Service lets the ServiceCIDR go:
@@ -1039,7 +1063,7 @@ kubectl get servicecidr
 service "web-ext" deleted from p02-02-ds namespace
 servicecidr.networking.k8s.io/p02-02-extra condition met
 NAME         CIDRS                           AGE
-kubernetes   10.96.0.0/28,fd00:10:96::/112   49s
+kubernetes   10.96.0.0/28,fd00:10:96::/112   6m23s
 ```
 
 Changing the default range itself, the `kubernetes` object, is a different
@@ -1073,13 +1097,13 @@ tally client-b web
 ```text
 trafficDistribution=
 60 requests from client-a to web:
-     19 web-a-64fb95d665-lkmmc on worker
-     17 web-a-64fb95d665-xt4x8 on worker
-     24 web-b-8dd7cfdcc-d6426 on worker2
+     26 web-a-64fb95d665-lvgng on worker
+     12 web-a-64fb95d665-zm5bc on worker
+     22 web-b-8dd7cfdcc-cgqxj on worker2
 60 requests from client-b to web:
-     22 web-a-64fb95d665-lkmmc on worker
-     19 web-a-64fb95d665-xt4x8 on worker
-     19 web-b-8dd7cfdcc-d6426 on worker2
+     22 web-a-64fb95d665-lvgng on worker
+     21 web-a-64fb95d665-zm5bc on worker
+     17 web-b-8dd7cfdcc-cgqxj on worker2
 ```
 
 The script then patches `web` with `{"spec":{"trafficDistribution":
@@ -1096,17 +1120,17 @@ tally client-b web
 <!-- gate: output -->
 ```text
 trafficDistribution=PreferSameZone
-worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
-worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
+worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 60 requests from client-a to web:
-     32 web-a-64fb95d665-lkmmc on worker
-     28 web-a-64fb95d665-xt4x8 on worker
+     27 web-a-64fb95d665-lvgng on worker
+     33 web-a-64fb95d665-zm5bc on worker
 60 requests from client-b to web:
-     60 web-b-8dd7cfdcc-d6426 on worker2
+     60 web-b-8dd7cfdcc-cgqxj on worker2
 ```
 
-`client-a` splits its 60 requests 32 and 28 over its two local Pods.
+`client-a` splits its 60 requests 27 and 33 over its two local Pods.
 `client-b` sends all 60 to the one Pod in its zone. That Pod serves 60, and
 each zone-a Pod serves about 30. This is the hot spot. The hint keeps traffic
 in its zone and does not count the Pods there. Upstream names two
@@ -1115,8 +1139,12 @@ mitigations: topology spread constraints
 every zone has enough Pods, or one Deployment per zone.
 
 `PreferSameNode` adds `forNodes` to the hints. Each zone here has one worker,
-so the result has the same shape as before: `client-a` splits 24 and 36 over
-its two local Pods, and `client-b` sends all 60 to the Pod on its own node:
+so this lab cannot separate the node from the zone, and the result has the
+same shape as before: `client-a` splits 36 and 24 over its two local Pods,
+and `client-b` sends all 60 to the Pod on its own node. The hints are the
+new part. How the proxy steps from the node to the zone when the node has no
+endpoint is upstream's description, cited and not run
+([Cited, not run](#cited-not-run-step-6)):
 
 ```bash
 kubectl -n p02-02-ds get svc web -o jsonpath='trafficDistribution={.spec.trafficDistribution}{"\n"}'
@@ -1128,14 +1156,14 @@ tally client-b web
 <!-- gate: output -->
 ```text
 trafficDistribution=PreferSameNode
-worker zone=zone-a hints={"forNodes":[{"name":"p02-02-ds-worker"}],"forZones":[{"name":"zone-a"}]}
-worker zone=zone-a hints={"forNodes":[{"name":"p02-02-ds-worker"}],"forZones":[{"name":"zone-a"}]}
 worker2 zone=zone-b hints={"forNodes":[{"name":"p02-02-ds-worker2"}],"forZones":[{"name":"zone-b"}]}
+worker zone=zone-a hints={"forNodes":[{"name":"p02-02-ds-worker"}],"forZones":[{"name":"zone-a"}]}
+worker zone=zone-a hints={"forNodes":[{"name":"p02-02-ds-worker"}],"forZones":[{"name":"zone-a"}]}
 60 requests from client-a to web:
-     24 web-a-64fb95d665-lkmmc on worker
-     36 web-a-64fb95d665-xt4x8 on worker
+     36 web-a-64fb95d665-lvgng on worker
+     24 web-a-64fb95d665-zm5bc on worker
 60 requests from client-b to web:
-     60 web-b-8dd7cfdcc-d6426 on worker2
+     60 web-b-8dd7cfdcc-cgqxj on worker2
 ```
 
 #### Step 6j: the fallback, and the deprecated alias
@@ -1153,8 +1181,8 @@ tally client-b web
 <!-- gate: output -->
 ```text
 POD                      NODE
-web-a-64fb95d665-lkmmc   p02-02-ds-worker
-web-a-64fb95d665-xt4x8   p02-02-ds-worker
+web-a-64fb95d665-lvgng   p02-02-ds-worker
+web-a-64fb95d665-zm5bc   p02-02-ds-worker
 ```
 
 <!-- gate: output -->
@@ -1162,11 +1190,11 @@ web-a-64fb95d665-xt4x8   p02-02-ds-worker
 worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 60 requests from client-b to web:
-     34 web-a-64fb95d665-lkmmc on worker
-     26 web-a-64fb95d665-xt4x8 on worker
+     32 web-a-64fb95d665-lvgng on worker
+     28 web-a-64fb95d665-zm5bc on worker
 ```
 
-`client-b` sends its 60 requests to the two zone-a Pods, 34 and 26. The hints
+`client-b` sends its 60 requests to the two zone-a Pods, 32 and 28. The hints
 name only zone-a, and the request is still served, because a zone with no
 endpoint falls back to every endpoint.
 
@@ -1193,15 +1221,15 @@ hints web
 
 <!-- gate: output -->
 ```text
-worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
-worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 worker2 zone=zone-b hints={"forZones":[{"name":"zone-b"}]}
+worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
+worker zone=zone-a hints={"forZones":[{"name":"zone-a"}]}
 ```
 
 `PreferClose` is the older name of `PreferSameZone`. New manifests should use
 `PreferSameZone`.
 
-#### Step 6k (deliberate): a rule against a preference
+#### Step 6k: a rule against a preference
 
 `internalTrafficPolicy: Local` is a rule, not a preference. The Service
 `web-a-only` selects the two Pods on the zone-a worker, and it has
@@ -1216,28 +1244,21 @@ tally client-a web-a-only
 ```text
 internalTrafficPolicy=Local
 60 requests from client-a to web-a-only:
-     32 web-a-64fb95d665-lkmmc on worker
-     28 web-a-64fb95d665-xt4x8 on worker
+     28 web-a-64fb95d665-lvgng on worker
+     32 web-a-64fb95d665-zm5bc on worker
 ```
 
-`client-a` gets 32 and 28 from its own node. `client-b` runs on a node with no
-endpoint, and its request times out. That is the intended result, the same as
-[02.07 step 7c](07-service-data-path.md#step-7c-deliberate-a-pod-on-a-node-with-no-endpoint):
-
-```bash
-kubectl -n p02-02-ds exec client-b -- sh -c 'curl -sS -m 5 http://web-a-only/hostname; echo " (curl exit $?)"'
-```
-
-<!-- gate: output -->
-```text
-curl: (28) Connection timed out after 5002 milliseconds
- (curl exit 28)
-```
+`client-a` gets 28 and 32 from its own node. `client-b` runs on a node with no
+endpoint of this Service, and under `Local` its request gets no answer. That
+timeout is the deliberate failure of
+[02.07 step 7c](07-service-data-path.md#step-7c-deliberate-a-pod-on-a-node-with-no-endpoint),
+which records it, so this lab does not repeat it.
 
 The script then sets `internalTrafficPolicy: Cluster` and
-`trafficDistribution: PreferSameNode` on the same Service. The preference
-falls back from the node to the zone and then to the cluster, so `client-b`
-is answered from the zone-a worker:
+`trafficDistribution: PreferSameNode` on the same Service. `client-b` has no
+endpoint on its node or in its zone, because both Pods are in zone-a. The
+recording shows only the last step of the fallback, to the whole cluster, so
+`client-b` is answered by both Pods:
 
 ```bash
 kubectl -n p02-02-ds get svc web-a-only -o jsonpath='internalTrafficPolicy={.spec.internalTrafficPolicy} trafficDistribution={.spec.trafficDistribution}{"\n"}'
@@ -1249,11 +1270,11 @@ tally client-b web-a-only
 ```text
 internalTrafficPolicy=Cluster trafficDistribution=PreferSameNode
 60 requests from client-a to web-a-only:
-     33 web-a-64fb95d665-lkmmc on worker
-     27 web-a-64fb95d665-xt4x8 on worker
+     27 web-a-64fb95d665-lvgng on worker
+     33 web-a-64fb95d665-zm5bc on worker
 60 requests from client-b to web-a-only:
-     33 web-a-64fb95d665-lkmmc on worker
-     27 web-a-64fb95d665-xt4x8 on worker
+     30 web-a-64fb95d665-lvgng on worker
+     30 web-a-64fb95d665-zm5bc on worker
 ```
 
 A rule gives no answer when the node has no endpoint. A preference falls
@@ -1262,9 +1283,11 @@ back. The data path of `Local` is in
 
 #### Step 6l: footprint and cleanup
 
-The three node containers used about 0.9 GiB together: the control plane 564
-MiB, and the workers 179.5 and 162.1 MiB. The memory pressure averages 0.00
-over the run:
+The three node containers used about 0.95 GiB together: the control plane
+577.8 MiB, and the workers 201.7 and 190.8 MiB. The pressure lines read
+`/proc/pressure/memory`, which is host-wide, and an average such as `avg300`
+covers only the five minutes before the read. The five-minute average read
+0.06 for `some` and 0.05 for `full` when the lab ended:
 
 ```bash
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p02-02-ds-control-plane p02-02-ds-worker p02-02-ds-worker2
@@ -1274,11 +1297,11 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```text
 NAME                      MEM USAGE / LIMIT     CPU %
-p02-02-ds-control-plane   564MiB / 15.61GiB     10.95%
-p02-02-ds-worker          179.5MiB / 15.61GiB   2.13%
-p02-02-ds-worker2         162.1MiB / 15.61GiB   1.91%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=75
-full avg10=0.00 avg60=0.00 avg300=0.00 total=64
+p02-02-ds-control-plane   577.8MiB / 7.134GiB   15.61%
+p02-02-ds-worker          201.7MiB / 7.134GiB   2.60%
+p02-02-ds-worker2         190.8MiB / 7.134GiB   2.10%
+some avg10=0.00 avg60=0.03 avg300=0.06 total=1575952704
+full avg10=0.00 avg60=0.02 avg300=0.05 total=1109865355
 ```
 
 The script then deletes the cluster:
@@ -1290,8 +1313,8 @@ kind delete cluster --name p02-02-ds
 #### Cited, not run (step 6)
 
 These points are in the upstream documentation. The lab does not run them,
-because each one needs a live change to a cluster you would keep, or a cloud
-resource:
+because each one needs a live change to a cluster you would keep, a cloud
+resource, or a layout the lab does not have:
 
 - **Changing the primary ServiceCIDR, or converting a single-stack cluster to
   dual-stack, on a live cluster.** The upstream task edits the kube-apiserver
@@ -1306,10 +1329,15 @@ resource:
   the [dual-stack page][dual-stack].
 - **Dual-stack LoadBalancer Services.** A bare kind cluster has no cloud load
   balancer.
-- **A recording on the small lab host.** The script ran there, but kubeadm
-  missed its deadline on several attempts while the disk was busy, and the one
-  run that finished is not committed, because its Pods did not start in time.
-  The recording is the runner run (Lab header above).
+- **The step from the node to the zone under `PreferSameNode`.** Each zone
+  here has one worker, so the lab cannot tell the node from the zone. Upstream
+  says the proxy falls back from the node to the zone and then to the whole
+  cluster. Step 6k shows only the last step. Source: the
+  [Virtual IPs page][virtual-ips-td].
+- **A kube-proxy replacement that has to read the hints.** The hints help only
+  if the data plane reads them. The lab ran kube-proxy, the kind default, and
+  it tested no other data plane. If your CNI replaces kube-proxy, check that
+  it supports `trafficDistribution`.
 - **Cloud IP limits and the cost per cross-zone byte.** The ENI limits are in
   [10.04](../10-cloud-and-managed-kubernetes/04-cloud-networking-and-load-balancing.md).
   The dollars are in
@@ -1432,8 +1460,7 @@ a packet capture on a node.
   enables real LB health-checking), but skews load if Pods aren't evenly
   spread. `internalTrafficPolicy` is the in-cluster analogue. With `Local`, a
   node that has no endpoint gets no answer and the call times out
-  ([step 6k](#step-6k-deliberate-a-rule-against-a-preference) and
-  [02.07 step 7c](07-service-data-path.md#step-7c-deliberate-a-pod-on-a-node-with-no-endpoint)).
+  ([02.07 step 7c](07-service-data-path.md#step-7c-deliberate-a-pod-on-a-node-with-no-endpoint)).
 
 ### Address families, ServiceCIDR and where traffic goes
 
@@ -1460,7 +1487,9 @@ ServiceCIDR contains them
 ([step 6h](#step-6h-deliberate-a-servicecidr-that-a-service-uses-is-kept)).
 
 `trafficDistribution` is a hint in the EndpointSlices, not a rule. kube-proxy
-reads the hints when it programs the node. Two settings override it. A
+reads the hints when it programs the node. The hints work only if the data
+plane reads them. The lab used kube-proxy, so check your CNI's support if it
+replaces kube-proxy. Two settings override it. A
 `Local` traffic policy on the same Service wins for that traffic type. The
 `service.kubernetes.io/topology-mode: Auto` annotation wins over
 `trafficDistribution` when both are set.
@@ -1520,8 +1549,11 @@ only here and in [Part 07 ch.05](../07-delivery/05-progressive-delivery.md)).
 > **In production:** for in-cluster traffic, **topology-aware routing**
 > (`spec.trafficDistribution` with `PreferSameZone` or `PreferSameNode`, both
 > GA in 1.35, or the older `service.kubernetes.io/topology-mode: Auto`
-> annotation) and `internalTrafficPolicy: Local` keep traffic **in-zone** to
-> cut cross-AZ latency and **cross-AZ data-transfer cost**. Treat
+> annotation) keeps traffic in-zone or on-node as a preference, to cut
+> cross-AZ latency and **cross-AZ data-transfer cost**.
+> `internalTrafficPolicy: Local` keeps it on the node as a rule, so a node
+> with no endpoint gets no answer
+> ([step 6k](#step-6k-a-rule-against-a-preference)). Treat
 > `trafficDistribution` as a preference, not a rule. It can overload a zone
 > with few Pods:
 > [step 6i](#step-6i-trafficdistribution-the-hints-and-where-requests-land)
@@ -1676,7 +1708,7 @@ Checklist:
    A `ServiceCIDR` adds a range to the cluster's Service ranges, with no
    restart of the API server and no change to its flags. Step 6g adds one for
    `10.97.0.0/24`, and the next Service, `web-ext`, takes its address from it
-   (`10.97.0.178`). Services that already exist keep their addresses. The
+   (`10.97.0.233`). Services that already exist keep their addresses. The
    new range carries a finalizer. While a Service still has an address from
    it, deleting it leaves the object in `Terminating` with `Ready=False`
    (step 6h), so the Service goes first.
@@ -1691,10 +1723,10 @@ Checklist:
    The hint keeps each client in its own zone, and the Pods in a zone share
    that zone's traffic however many there are. In step 6i, `client-b` sent
    all 60 requests to the one zone-b Pod, while `client-a` split its 60 over
-   the two zone-a Pods, 32 and 28. Two fixes: topology spread constraints, so
+   the two zone-a Pods, 27 and 33. Two fixes: topology spread constraints, so
    that every zone has enough Pods, or one Deployment per zone, sized for that
-   zone's traffic. Step 6k adds that `Local` does not fall back when a node
-   has no endpoint, and `PreferSameNode` does.
+   zone's traffic. Step 6k shows that `PreferSameNode` answers a client
+   whose node has no endpoint, which `Local` does not (02.07 step 7c).
 
    </details>
 
@@ -1736,9 +1768,14 @@ Checklist:
   <https://kind.sigs.k8s.io/docs/user/configuration/>.
 - **kube-apiserver flags** (`--service-cluster-ip-range`):
   <https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/>.
+- **kube-controller-manager flags** (`--cluster-cidr`,
+  `--node-cidr-mask-size-ipv4` and `-ipv6`):
+  <https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/>.
 
 [keps-5495]: https://github.com/kubernetes/enhancements/blob/master/keps/sig-network/5495-deprecate-ipvs-mode-in-kube-proxy/README.md
 [virtual-ips]: https://kubernetes.io/docs/reference/networking/virtual-ips/
+[virtual-ips-td]: https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-distribution
+[kcm-flags]: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/
 [ipvs-blog]: https://kubernetes.io/blog/2026/11/16/ipvs-removal/
 [reconfigure-cidr]: https://kubernetes.io/docs/tasks/network/reconfigure-default-service-ip-ranges/
 [topology-routing]: https://kubernetes.io/docs/concepts/services-networking/topology-aware-routing/
