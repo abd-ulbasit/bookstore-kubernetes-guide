@@ -570,17 +570,21 @@ refuses. Part 4 adds BGP, kube-vip and k3s.
 - **Versions, Part 4.** kind v0.33.0 with Kubernetes v1.37.0, kubectl
   v1.37.2 and Helm v3.22.1. MetalLB chart 0.16.2 in native mode. FRR 10.7.1
   and kube-vip v1.3.2, both pinned by digest. k3d v5.9.0, checked against
-  its checksums. k3s v1.37.3+k3s1, pinned by digest. k3d's own helper
-  image, `k3d-tools:5.9.0`, is pulled by tag and is not pinned.
+  its checksums. k3s v1.37.3+k3s1, pinned by digest. Two sets of images
+  are pulled by tag and are not pinned: k3d's helper image
+  `k3d-tools:5.9.0`, and the add-on images that the k3s node pulls at run
+  time, because the `rancher/k3s` image carries none (coredns, traefik,
+  metrics-server, local-path-provisioner, klipper-helm, klipper-lb, busybox
+  and pause; the release's `k3s-images.txt` lists them).
 - **Script and transcript, Part 4.**
   [`labs/10-08-bgp.sh`](../examples/security-lab/labs/10-08-bgp.sh) runs
   steps 27a to 27w, and its output is appended to
   [`evidence/10-08.txt`](../examples/security-lab/evidence/10-08.txt).
-- **Run, Part 4.** The sixth run of the script, which took about 8
+- **Run, Part 4.** The seventh run of the script, which took about 8
   minutes. It exited with code 0, and all 7 of the script's checks passed.
   The transcript ends with `## done: 0 check(s) failed`.
-- **Footprint, Part 4.** About 1 GiB for the kind cluster and the FRR
-  container together (1.02 GiB, step 27p), and 0.90 GiB for the k3d server
+- **Footprint, Part 4.** About 1.2 GiB for the kind cluster and the FRR
+  container together (1.18 GiB, step 27p), and 0.79 GiB for the k3d server
   (step 27w). PSI `some avg10` was 0.00 at both points.
 - **Privilege, Part 4.** The MetalLB namespace `p10-08-bgp-metallb` is
   `privileged` at enforce. The kube-vip Pod runs as root with `NET_ADMIN`
@@ -1776,18 +1780,22 @@ container `p10-08-bgp-frr`, `$CP` and `$WK` are the kind control plane and
 worker, `$NS_LB` is the namespace `p10-08-bgp-metallb`, `$NS_APP` is
 `p10-08-bgp-app`, `$A` and `$B` are the Service addresses `10.200.0.0` and
 `10.200.0.1`, and `$VIP` is `172.18.255.100`. Image references are pinned by
-digest in the script, with one exception. k3d starts a helper container
-of its own, `ghcr.io/k3d-io/k3d-tools:5.9.0`, and pulls it by version tag.
-The transcript does not show it, and the script does not pin it. Four
+digest in the script, except the ones that k3d and k3s pull themselves. k3d
+starts a helper container of its own, `ghcr.io/k3d-io/k3d-tools:5.9.0`, and
+pulls it by version tag. The k3s node pulls its add-on images by tag at run
+time, because the `rancher/k3s` image carries none: the transcript shows
+their Pods (coredns, traefik, metrics-server, local-path-provisioner and
+the Helm install jobs), and the release's `k3s-images.txt` lists the images.
+The script pins none of them. Four
 manifests are long and are not shown, because the script holds them: the
 kind config, the MetalLB values, the test app and the privileged Pod of
 step 27v. The router config, the three BGP objects and the kube-vip Pod
 are shown in full.
 
 Some output lines come from the script, not from the commands shown. They
-are its timers and checks, such as `two sessions Established after 0
-seconds`, `the route to ... was withdrawn 31 seconds after the stop` and the
-`check:` lines. If you run only the commands, you will not get them.
+are its timers, its checks and the lines that echo its variables, such as
+`two sessions Established after 1 seconds`, `docker stop took 4 seconds` and
+the `check:` lines. If you run only the commands, you will not get them.
 
 #### Steps 27a and 27b: tools and the cluster
 
@@ -1824,7 +1832,7 @@ kubectl context: kind-p10-08-bgp
 
 <!-- gate: output -->
 ```
-the cluster was ready after 71 seconds
+the cluster was ready after 76 seconds
 ```
 
 ```bash
@@ -1834,8 +1842,8 @@ kubectl get nodes -o wide
 <!-- gate: output -->
 ```
 NAME                       STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION             CONTAINER-RUNTIME
-p10-08-bgp-control-plane   Ready    control-plane   26s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
-p10-08-bgp-worker          Ready    <none>          14s   v1.37.0   172.18.0.7    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
+p10-08-bgp-control-plane   Ready    control-plane   32s   v1.37.0   172.18.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
+p10-08-bgp-worker          Ready    <none>          17s   v1.37.0   172.18.0.7    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-38-generic (amd64)   containerd://2.3.4
 ```
 
 #### Step 27c: the router is an FRR container
@@ -1949,13 +1957,13 @@ kubectl -n "$NS_LB" get deployment,daemonset
 <!-- gate: output -->
 ```
 NAME                                 READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/metallb-controller   1/1     1            1           25s
+deployment.apps/metallb-controller   1/1     1            1           27s
 ```
 
 <!-- gate: output -->
 ```
 NAME                             DESIRED   CURRENT   READY   UP-TO-DATE   AVAILABLE   NODE SELECTOR            AGE
-daemonset.apps/metallb-speaker   2         2         2       2            2           kubernetes.io/os=linux   25s
+daemonset.apps/metallb-speaker   2         2         2       2            2           kubernetes.io/os=linux   27s
 ```
 
 The values file sets `speaker.ignoreExcludeLB: true`. A kind control-plane
@@ -2024,7 +2032,7 @@ bgpadvertisement.metallb.io/p10-08-bgp-adv created
 
 <!-- gate: output -->
 ```
-two sessions Established after 0 seconds
+two sessions Established after 1 seconds
 ```
 
 <!-- gate: output -->
@@ -2037,8 +2045,8 @@ Peers 2, using 46 KiB of memory
 Peer groups 1, using 72 bytes of memory
 
 Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
-*172.18.0.3     4      64513         2         2        0    0    0 00:00:00            0        0 N/A
-*172.18.0.7     4      64513         2         2        0    0    0 00:00:00            0        0 N/A
+*172.18.0.3     4      64513         2         2        0    0    0 00:00:01            0        0 N/A
+*172.18.0.7     4      64513         2         2        0    0    0 00:00:01            0        0 N/A
 
 Total number of neighbors 2
 * - dynamic neighbor
@@ -2053,8 +2061,8 @@ kubectl -n "$NS_LB" logs -l app.kubernetes.io/component=speaker --tail=-1 --pref
 
 <!-- gate: output -->
 ```
-[pod/metallb-speaker-pf64q/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
-[pod/metallb-speaker-b8nzc/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
+[pod/metallb-speaker-52vh5/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
+[pod/metallb-speaker-6z9gm/speaker] {"caller":"native.go:123","event":"sessionUp","level":"info","localASN":64513,"msg":"BGP session established","peer":"172.18.0.8","peerASN":64512,}
 ```
 
 <!-- gate: output -->
@@ -2070,8 +2078,8 @@ The app has a default-deny NetworkPolicy and one allow rule, as in Part 1.
 
 ```bash
 kubectl apply -f app.yaml
-kubectl -n "$NS_APP" get svc
 kubectl -n "$NS_APP" get pods -o wide
+kubectl -n "$NS_APP" get svc
 ```
 
 <!-- gate: output -->
@@ -2088,17 +2096,17 @@ networkpolicy.networking.k8s.io/allow-http-from-the-kind-network created
 
 <!-- gate: output -->
 ```
-NAME             TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
-web-everywhere   LoadBalancer   10.96.212.242   10.200.0.0    80:30164/TCP   8s
-web-pinned       LoadBalancer   10.96.253.114   10.200.0.1    80:30215/TCP   8s
+NAME                              READY   STATUS    RESTARTS   AGE   IP           NODE                       NOMINATED NODE   READINESS GATES
+web-everywhere-6b8cb9b9c6-7dmvb   1/1     Running   0          6s    10.244.1.3   p10-08-bgp-worker          <none>           <none>
+web-everywhere-6b8cb9b9c6-rn25w   1/1     Running   0          6s    10.244.0.5   p10-08-bgp-control-plane   <none>           <none>
+web-pinned-65d9dd9f66-sdwvp       1/1     Running   0          6s    10.244.1.4   p10-08-bgp-worker          <none>           <none>
 ```
 
 <!-- gate: output -->
 ```
-NAME                              READY   STATUS    RESTARTS   AGE   IP           NODE                       NOMINATED NODE   READINESS GATES
-web-everywhere-6b8cb9b9c6-scp6b   1/1     Running   0          8s    10.244.0.5   p10-08-bgp-control-plane   <none>           <none>
-web-everywhere-6b8cb9b9c6-xlszb   1/1     Running   0          8s    10.244.1.4   p10-08-bgp-worker          <none>           <none>
-web-pinned-65d9dd9f66-ds7dt       1/1     Running   0          8s    10.244.1.3   p10-08-bgp-worker          <none>           <none>
+NAME             TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
+web-everywhere   LoadBalancer   10.96.164.237   10.200.0.0    80:30649/TCP   6s
+web-pinned       LoadBalancer   10.96.119.126   10.200.0.1    80:32728/TCP   6s
 ```
 
 Step 27h reads the router's table. The Cluster address has two next hops,
@@ -2114,9 +2122,9 @@ docker exec "$FRR" vtysh -c 'show bgp ipv4 unicast'
 web-everywhere 10.200.0.0 (externalTrafficPolicy Cluster); web-pinned 10.200.0.1 (Local); nodes 172.18.0.3 172.18.0.7
 # ...
 IPv4 unicast VRF default:
-B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:02
-  *                      via 172.18.0.7, eth0, weight 1, 00:00:02
-B>* 10.200.0.1/32 [20/0] via 172.18.0.7, eth0, weight 1, 00:00:02
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:01
+  *                      via 172.18.0.7, eth0, weight 1, 00:00:01
+B>* 10.200.0.1/32 [20/0] via 172.18.0.7, eth0, weight 1, 00:00:01
 ```
 
 <!-- gate: output -->
@@ -2153,8 +2161,8 @@ done | sort | uniq -c | awk '{print $1 " of 16 connections go via " $2}'
 
 <!-- gate: output -->
 ```
-5 of 16 connections go via 172.18.0.3
-11 of 16 connections go via 172.18.0.7
+11 of 16 connections go via 172.18.0.3
+5 of 16 connections go via 172.18.0.7
 ```
 
 Six requests then reach both Pods on the Cluster address, and the Local
@@ -2167,9 +2175,9 @@ docker exec "$FRR" wget -qO- -T 3 "http://$B/hostname"; echo
 
 <!-- gate: output -->
 ```
-      3 web-everywhere-6b8cb9b9c6-scp6b
-      3 web-everywhere-6b8cb9b9c6-xlszb
-web-pinned-65d9dd9f66-ds7dt
+      4 web-everywhere-6b8cb9b9c6-7dmvb
+      2 web-everywhere-6b8cb9b9c6-rn25w
+web-pinned-65d9dd9f66-sdwvp
 ```
 
 #### Step 27j: deliberate: a wrong AS number
@@ -2194,7 +2202,7 @@ bgppeer.metallb.io/p10-08-bgp-router patched
 
 <!-- gate: output -->
 ```
-no session Established 1 seconds after the change
+no session Established 0 seconds after the change
 ```
 
 <!-- gate: output -->
@@ -2204,15 +2212,15 @@ no session Established 1 seconds after the change
 
 <!-- gate: output -->
 ```
-2026/12/16 17:47:53 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.7(Incoming)
-2026/12/16 17:47:53 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.7(Incoming)
+2026/12/16 18:39:52 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.3(Incoming)
+2026/12/16 18:39:52 BGP: [XP8XW-X8QHC][EC 33554452] bgp_process_packet: BGP OPEN receipt failed for peer: 172.18.0.3(Incoming)
 ```
 
 <!-- gate: output -->
 ```
 NAME             TYPE           CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
-web-everywhere   LoadBalancer   10.96.212.242   10.200.0.0    80:30164/TCP   12s
-web-pinned       LoadBalancer   10.96.253.114   10.200.0.1    80:30215/TCP   12s
+web-everywhere   LoadBalancer   10.96.164.237   10.200.0.0    80:30649/TCP   10s
+web-pinned       LoadBalancer   10.96.119.126   10.200.0.1    80:32728/TCP   10s
 ```
 
 <!-- gate: output -->
@@ -2231,7 +2239,7 @@ kubectl -n "$NS_LB" patch bgppeer p10-08-bgp-router --type merge -p '{"spec":{"m
 ```
 bgppeer.metallb.io/p10-08-bgp-router patched
 
-sessions and routes are back after 1 seconds
+sessions and routes are back after 0 seconds
 
 check: after the fix the routes are back: ok
 ```
@@ -2240,10 +2248,12 @@ check: after the fix the routes are back: ok
 
 A pause and a stop both silence the worker, but the router sees them
 differently. A paused node keeps its TCP connection open and sends nothing,
-so the router waits for the hold timer. A stopped node closes its
-connection, so the router can drop its routes without waiting for it. The
-pause timing below is the hold timer. The stop timing is not a clean
-measure of the router, as step 27l explains.
+so the router waits for the hold timer. A stopped node should close its
+connection, and the router can then drop its routes without waiting for the
+timer. The pause timing below is the hold timer. The stop timing is
+shorter than the hold timer, which fits a closed connection. The recording
+does not show the connection closing, so that part is the expected
+mechanism and not something the transcript proves.
 
 Step 27k pauses the worker. Its route to `10.200.0.1` goes after the hold
 timer, and the route to `10.200.0.0` stays on the other node.
@@ -2266,7 +2276,7 @@ the route to 10.200.0.1 (only the worker announced it) was withdrawn 9 seconds a
 
 <!-- gate: output -->
 ```
-10.200.0.0 nhid 16 via 172.18.0.3 dev eth0 metric 20 
+10.200.0.0 nhid 14 via 172.18.0.3 dev eth0 metric 20
 ```
 
 <!-- gate: output -->
@@ -2276,17 +2286,20 @@ check: the pinned address lost its route and the other address kept one next hop
 
 <!-- gate: output -->
 ```
-both addresses have their routes back 1 seconds after the unpause
+both addresses have their routes back 0 seconds after the unpause
 ```
 
-Step 27l stops the worker instead. The route went 31 seconds after the
-`docker stop` command was issued. The script starts its timer before that
-command and does not time the command on its own, so the 31 seconds
-include the time `docker stop` took. Read it as an upper bound on the
-router's reaction, not as a measure of it. The router then sent everything
-to the control plane node, but that node's kube-proxy still lists the
-worker's Pod as a backend, so right after the stop only 3 of 6 requests
-were answered.
+Step 27l stops the worker instead. The script times `docker stop` on its
+own, and then times the wait for the route. `docker stop` took 4 seconds, and
+the route was already gone when it returned, so the wait was 0 seconds. The
+route therefore went within 4 seconds of the stop command, less than half of
+the 9-second hold timer that the pause waited for. That is one measurement
+from one run. It fits a connection that closed when the node stopped, but
+the transcript shows neither the closed connection nor a hold timer that
+did not expire, so treat the mechanism as the expected one, not as shown.
+The router then sent everything to the control plane node, but that node's
+kube-proxy still lists the worker's Pod as a backend, so right after the
+stop only 4 of 6 requests were answered.
 Kubernetes later marks the node NotReady, and the EndpointSlice shows the
 worker's Pod with `ready=false`.
 
@@ -2300,7 +2313,12 @@ kubectl -n "$NS_APP" get endpointslices -l kubernetes.io/service-name=web-everyw
 
 <!-- gate: output -->
 ```
-the route to 10.200.0.1 was withdrawn 31 seconds after the stop
+docker stop took 4 seconds
+```
+
+<!-- gate: output -->
+```
+the route to 10.200.0.1 was withdrawn 0 seconds after docker stop returned
 ```
 
 <!-- gate: output -->
@@ -2308,7 +2326,7 @@ the route to 10.200.0.1 was withdrawn 31 seconds after the stop
 Codes: K - kernel route, C - connected, L - local, S - static,
 # ...
 IPv4 unicast VRF default:
-B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:30
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:04
 ```
 
 <!-- gate: output -->
@@ -2321,7 +2339,7 @@ Peers 1, using 23 KiB of memory
 Peer groups 1, using 72 bytes of memory
 
 Neighbor        V         AS   MsgRcvd   MsgSent   TblVer  InQ OutQ  Up/Down State/PfxRcd   PfxSnt Desc
-*172.18.0.3     4      64513        16        16        9    0    0 00:00:42            1        0 N/A
+*172.18.0.3     4      64513         7         7        9    0    0 00:00:15            1        0 N/A
 
 Total number of neighbors 1
 * - dynamic neighbor
@@ -2330,29 +2348,28 @@ Total number of neighbors 1
 
 <!-- gate: output -->
 ```
-requests answered out of 6, right after the stop: 3
+requests answered out of 6, right after the stop: 4
 ```
 
 <!-- gate: output -->
 ```
-all 6 requests answered 15 seconds later
+all 6 requests answered 45 seconds later
 ```
 
 <!-- gate: output -->
 ```
 NAME                       STATUS     ROLES           AGE     VERSION
-p10-08-bgp-control-plane   Ready      control-plane   2m20s   v1.37.0
-p10-08-bgp-worker          NotReady   <none>          2m8s    v1.37.0
-p10-08-bgp-control-plane ready=true
+p10-08-bgp-control-plane   Ready      control-plane   2m27s   v1.37.0
+p10-08-bgp-worker          NotReady   <none>          2m12s   v1.37.0
 p10-08-bgp-worker ready=false
+p10-08-bgp-control-plane ready=true
 ```
 
-All 6 requests were answered 15 seconds after that first probe. The probe
-ran after the route had gone and the two router commands had finished, so
-all 6 were answered at least 46 seconds after the stop command was
-issued. That is one measurement from
-one run, not a rule, and the transcript does not time the NotReady change
-on its own. The NotReady runbook in [08.03][ch-08-03]
+All 6 requests were answered 45 seconds after that first probe. The probe
+ran after `docker stop` had returned and the route had gone, so all 6 were
+answered at least 49 seconds after the stop command was issued. That is one
+measurement from one run, not a rule, and the transcript does not time the
+NotReady change on its own. The NotReady runbook in [08.03][ch-08-03]
 covers what the cluster does while a node is down.
 
 Step 27m starts the worker again. Both routes come back, and the router
@@ -2371,18 +2388,18 @@ p10-08-bgp-worker
 
 <!-- gate: output -->
 ```
-both addresses have their routes back 39 seconds after the start
+both addresses have their routes back 49 seconds after the start
 ```
 
 <!-- gate: output -->
 ```
 NAME                       STATUS   ROLES           AGE     VERSION
-p10-08-bgp-control-plane   Ready    control-plane   2m59s   v1.37.0
-p10-08-bgp-worker          Ready    <none>          2m47s   v1.37.0
-10.200.0.0 nhid 15 metric 20 
-    nexthop via 172.18.0.7 dev eth0 weight 1 
+p10-08-bgp-control-plane   Ready    control-plane   3m17s   v1.37.0
+p10-08-bgp-worker          Ready    <none>          3m2s    v1.37.0
+10.200.0.0 nhid 13 metric 20 
     nexthop via 172.18.0.3 dev eth0 weight 1 
-10.200.0.1 nhid 11 via 172.18.0.7 dev eth0 metric 20 
+    nexthop via 172.18.0.7 dev eth0 weight 1 
+10.200.0.1 nhid 15 via 172.18.0.7 dev eth0 metric 20 
 ```
 
 <!-- gate: output -->
@@ -2506,7 +2523,11 @@ and switch the mount to `admin.conf` when the init is done. The
 [kube-vip static Pod page][kube-vip-static] gives the steps, and the
 [kubeadm HA considerations][kubeadm-ha-considerations] page says kube-vip
 needs API server access, especially at cluster initialisation. This is
-cited, not run.
+cited, not run. `super-admin.conf` is issued to `system:masters` and
+bypasses RBAC, so switch the mount to `admin.conf` as soon as the init is
+done and keep `super-admin.conf` off laptops, as
+[19.07](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md)
+says.
 
 ```bash
 docker cp kube-vip.yaml "$CP":/etc/kubernetes/manifests/kube-vip.yaml
@@ -2586,7 +2607,7 @@ Unable to connect to the server: tls: failed to verify certificate: x509: certif
 
 <!-- gate: output -->
 ```
-the address was off the interface 1 seconds after the manifest was removed
+the address was off the interface 0 seconds after the manifest was removed
 ```
 
 <!-- gate: output -->
@@ -2610,18 +2631,18 @@ docker ps -a --format '{{.Names}}' | grep -c "^$FRR$"
 <!-- gate: output -->
 ```
 NAME                       MEM USAGE / LIMIT     CPU %
-p10-08-bgp-control-plane   785.4MiB / 7.134GiB   16.06%
-p10-08-bgp-worker          228.4MiB / 7.134GiB   88.08%
-p10-08-bgp-frr             31.59MiB / 128MiB     0.01%
-some avg10=0.00 avg60=0.02 avg300=0.08 total=1578378004
-full avg10=0.00 avg60=0.02 avg300=0.07 total=1111958415
+p10-08-bgp-control-plane   946.4MiB / 7.134GiB   29.46%
+p10-08-bgp-worker          235.3MiB / 7.134GiB   2.66%
+p10-08-bgp-frr             24.27MiB / 128MiB     0.04%
+some avg10=0.00 avg60=0.05 avg300=0.08 total=1579526185
+full avg10=0.00 avg60=0.04 avg300=0.06 total=1112945704
 ```
 
 <!-- gate: output -->
 ```
 p10-08-bgp-frr
 Deleting cluster "p10-08-bgp" ...
-Deleted nodes: ["p10-08-bgp-worker" "p10-08-bgp-control-plane"]
+Deleted nodes: ["p10-08-bgp-control-plane" "p10-08-bgp-worker"]
 ```
 
 <!-- gate: output -->
@@ -2630,7 +2651,7 @@ Deleted nodes: ["p10-08-bgp-worker" "p10-08-bgp-control-plane"]
 0
 ```
 
-The three containers used about 1.02 GiB together. Pressure stayed at
+The three containers used about 1.18 GiB together. Pressure stayed at
 zero on the 10-second average.
 
 #### Steps 27q and 27r: k3d and the image digest
@@ -2674,7 +2695,7 @@ rancher/k3s@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b
 
 <!-- gate: output -->
 ```
-INFO[0019] Cluster 'p10-08-k3d' created successfully!   
+INFO[0016] Cluster 'p10-08-k3d' created successfully!
 ```
 
 <!-- gate: output -->
@@ -2685,7 +2706,7 @@ kubectl context: k3d-p10-08-k3d
 <!-- gate: output -->
 ```
 NAME                      STATUS   ROLES           AGE     VERSION        INTERNAL-IP   EXTERNAL-IP   OS-IMAGE           KERNEL-VERSION             CONTAINER-RUNTIME
-k3d-p10-08-k3d-server-0   Ready    control-plane   2m27s   v1.37.3+k3s1   172.20.0.2    <none>        K3s v1.37.3+k3s1   7.0.0-38-generic (amd64)   containerd://2.3.7-k3s1
+k3d-p10-08-k3d-server-0   Ready    control-plane   2m26s   v1.37.3+k3s1   172.20.0.2    <none>        K3s v1.37.3+k3s1   7.0.0-38-generic (amd64)   containerd://2.3.7-k3s1
 ```
 
 The server is one node with no load balancer. The guide's Pod Security
@@ -2709,10 +2730,10 @@ kubectl get --raw '/readyz?verbose' | grep etcd
 
 <!-- gate: output -->
 ```
-total 35876
--rw-r--r-- 1 root root 12824576 Dec 16 17:53 state.db
--rw-r--r-- 1 root root    32768 Dec 16 17:53 state.db-shm
--rw-r--r-- 1 root root 16059792 Dec 16 17:53 state.db-wal
+total 28816
+-rw-r--r-- 1 root root 12697600 Dec 16 18:44 state.db
+-rw-r--r-- 1 root root    32768 Dec 16 18:44 state.db-shm
+-rw-r--r-- 1 root root 12413592 Dec 16 18:45 state.db-wal
 ```
 
 <!-- gate: output -->
@@ -2722,9 +2743,9 @@ ls: cannot access '/var/lib/rancher/k3s/server/db/etcd': No such file or directo
 
 <!-- gate: output -->
 ```
-time="2026-12-16T17:50:26Z" level=info msg="Configuring sqlite3 database connection pooling: maxIdle=20, maxOpen=0, maxLifetime=0s, maxIdleTime=2m0s"
-time="2026-12-16T17:50:26Z" level=info msg="Kine built with sqlite from github.com/mattn/go-sqlite3 version 3.53.4"
-time="2026-12-16T17:50:26Z" level=info msg="Kine available at unix://kine.sock"
+time="2026-12-16T18:42:34Z" level=info msg="Configuring sqlite3 database connection pooling: maxIdle=20, maxOpen=0, maxLifetime=0s, maxIdleTime=2m0s"
+time="2026-12-16T18:42:34Z" level=info msg="Kine built with sqlite from github.com/mattn/go-sqlite3 version 3.53.4"
+time="2026-12-16T18:42:35Z" level=info msg="Kine available at unix://kine.sock"
 ```
 
 <!-- gate: output -->
@@ -2746,14 +2767,14 @@ docker exec "$K3S_NODE" ip -d link show flannel.1 | head -3
 <!-- gate: output -->
 ```
 NAME                                      READY   STATUS      RESTARTS      AGE
-coredns-b665f9f77-js2ff                   1/1     Running     0             2m21s
-helm-install-gateway-api-crd-26pm4        0/1     Completed   0             2m21s
-helm-install-traefik-6pd8p                0/1     Completed   1 (65s ago)   2m21s
-helm-install-traefik-crd-kh6zn            0/1     Completed   0             2m21s
-local-path-provisioner-56c6584955-4m4qn   1/1     Running     0             2m21s
-metrics-server-7ff696777f-j799f           1/1     Running     0             2m21s
-svclb-traefik-0f269185-qv9pl              2/2     Running     0             52s
-traefik-587fc9b5d6-5nsbc                  1/1     Running     0             52s
+coredns-b665f9f77-2z6x4                   1/1     Running     0             2m20s
+helm-install-gateway-api-crd-f46lf        0/1     Completed   0             2m20s
+helm-install-traefik-crd-lnh8n            0/1     Completed   0             2m20s
+helm-install-traefik-mts45                0/1     Completed   1 (58s ago)   2m20s
+local-path-provisioner-56c6584955-tfgh2   1/1     Running     0             2m20s
+metrics-server-7ff696777f-4xqfv           1/1     Running     0             2m20s
+svclb-traefik-ecf2dd9c-qb6sh              2/2     Running     0             49s
+traefik-587fc9b5d6-xgj87                  1/1     Running     0             49s
 ```
 
 <!-- gate: output -->
@@ -2771,7 +2792,7 @@ traefik-587fc9b5d6-5nsbc                  1/1     Running     0             52s
     }
 }
 3: flannel.1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1450 qdisc noqueue state UNKNOWN mode DEFAULT group default 
-    link/ether 6a:6a:28:45:21:1d brd ff:ff:ff:ff:ff:ff promiscuity 0 allmulti 0 minmtu 68 maxmtu 65535 
+    link/ether 7a:fa:e3:da:3c:45 brd ff:ff:ff:ff:ff:ff promiscuity 0 allmulti 0 minmtu 68 maxmtu 65535
     vxlan id 1 local 172.20.0.2 dev eth0 srcport 0 0 dstport 8472 ttl auto ageing 300 reserved_bits 0xf7ffffff000000ff nolearning addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 524280 tso_max_segs 65535 gro_max_size 65536 gso_ipv4_max_size 65536 gro_ipv4_max_size 65536 
 ```
 
@@ -2826,8 +2847,8 @@ PID   USER     COMMAND
     1 root     /sbin/docker-init -- /bin/k3d-entrypoint.sh server --kube-apiserver-arg=admission-control-confi
     7 root     {k3d-entrypoint.} /bin/sh /bin/k3d-entrypoint.sh server --kube-apiserver-arg=admission-control-
    87 root     /bin/k3s server
-  114 root     containerd 
-  798 root     /bin/containerd-shim-runc-v2 -namespace k8s.io -id 1c3a64e43f440bea2cf023137f865f38fe03452c205a
+  126 root     containerd
+  882 root     /bin/containerd-shim-runc-v2 -namespace k8s.io -id 7d262bdfb6f17ca67a3ad3a5abcaa959380fff17af65
 ```
 
 <!-- gate: output -->
@@ -2871,16 +2892,16 @@ k3d cluster list
 <!-- gate: output -->
 ```
 NAME                      MEM USAGE / LIMIT     CPU %
-k3d-p10-08-k3d-server-0   925.7MiB / 7.134GiB   6.11%
-some avg10=0.00 avg60=0.00 avg300=0.03 total=1578411586
-full avg10=0.00 avg60=0.00 avg300=0.02 total=1111991591
+k3d-p10-08-k3d-server-0   805.9MiB / 7.134GiB   6.80%
+some avg10=0.00 avg60=0.00 avg300=0.02 total=1579526262
+full avg10=0.00 avg60=0.00 avg300=0.01 total=1112945779
 ```
 
 <!-- gate: output -->
 ```
 INFO[0000] Deleting cluster 'p10-08-k3d'                
 INFO[0004] Deleting cluster network 'k3d-p10-08-k3d'    
-INFO[0004] Deleting 1 attached volumes...               
+INFO[0005] Deleting 1 attached volumes...
 INFO[0005] Removing cluster details from default kubeconfig... 
 INFO[0005] Removing standalone kubeconfig file (if there is one)... 
 INFO[0005] Successfully deleted cluster p10-08-k3d!     
@@ -2898,8 +2919,8 @@ NAME   SERVERS   AGENTS   LOADBALANCER
 
 #### What did not work the first time in Part 4
 
-The script ran six times in all, and the last four runs exited 0. The
-sixth run is the one quoted above.
+The script ran seven times in all, and the last five runs exited 0. The
+seventh run is the one quoted above.
 
 - **Run 1.** The BGPPeer webhook refused `keepaliveTime` in native mode, so
   the sessions never came up and the later checks failed.
@@ -2909,8 +2930,11 @@ sixth run is the one quoted above.
   refused for a missing `default` ServiceAccount, not for Pod Security, so
   the script now waits for the account.
 - **Runs 3 to 5.** All three exited 0.
-- **Run 6.** A new recording of the script as it stands after the review
-  edits. It exited 0, and all 7 checks passed.
+- **Run 6.** A recording of the script after the first review edits. It
+  exited 0, and all 7 checks passed. The step 27l timer in that run started
+  before `docker stop`, so its 31 seconds included the whole stop.
+- **Run 7.** A new recording of the script as it stands now, with step 27l
+  timing `docker stop` on its own. It exited 0, and all 7 checks passed.
 
 [talos-overview]: https://docs.siderolabs.com/talos/v1.14/overview/what-is-talos
 [talos-docker]: https://docs.siderolabs.com/talos/v1.14/platform-specific-installations/local-platforms/docker
@@ -2993,9 +3017,9 @@ run. Each bullet gives its source and the reason.
   server and did not install the system-upgrade-controller.
 - **RKE2 and k0s clusters, and their upgrades.** Sources: the [RKE2
   automated upgrades page][rke2-upgrades] and the [k0s Autopilot
-  page][k0s-autopilot]. Not run: RKE2 needs a systemd host, and the lab's
-  nodes are containers. No k0s cluster was built, and its upgrade is read
-  from its docs only.
+  page][k0s-autopilot]. Not run: no host or virtual machine was built for
+  RKE2, which is documented for Linux hosts with systemd. No k0s cluster was
+  built, and its upgrade is read from its docs only.
 - **BGP against a physical router, ECMP on switches, and BGP session
   passwords.** Source: the [MetalLB API reference][metallb-apis]
   (`passwordSecret`). Not run: these need hardware, or secrets handling,
@@ -3231,25 +3255,21 @@ them, and how it upgrades.
 
 | Distribution | Datastore | How it ships | Node OS | Upgrade path |
 |---|---|---|---|---|
-| kubeadm | etcd, stacked on the control plane machines or external ([kubeadm HA][link-1]) | The control plane is static Pod files on the node ([19.05](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md#static-pods-the-control-plane-is-files)) | Yours to patch, as the section above says | `kubeadm upgrade plan`, then `apply` on the first control plane node, then the others, then workers, one node at a time ([kubeadm][kubeadm-upgrade]) |
+| kubeadm | etcd, stacked on the control plane machines or external ([kubeadm HA][link-1]) | The control plane is static Pod files on the node ([19.05](../19-running-kubernetes-yourself/05-control-plane-failure-drills.md#static-pods-the-control-plane-is-files)) | Yours to patch, as the section above says | One node at a time, control plane first ([kubeadm][kubeadm-upgrade]); the sequence is in [08.01](../08-day-2-operations/01-cluster-lifecycle.md) and [19.07](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md) |
 | k3s | SQLite through kine by default; embedded etcd when the cluster starts with it; or external etcd, MySQL, MariaDB or PostgreSQL ([datastore][k3s-datastore], [kine][kine]) | One binary with containerd, Flannel on vxlan, CoreDNS, Traefik, local-path, metrics-server and ServiceLB, its own LoadBalancer implementation ([packaged][k3s-packaged], [network][k3s-network], [ServiceLB][k3s-svclb]) | Most modern Linux systems ([requirements][k3s-req]) | Manual, or automated with the system-upgrade-controller ([k3s upgrades][k3s-upgrades]) |
 | RKE2 | etcd on the server nodes; the control plane runs as static Pods ([architecture][rke2-arch]). Three servers are recommended for HA ([HA][rke2-ha]) | containerd, a CIS profile that enforces the restricted Pod Security level ([hardening][rke2-hardening]), and Canal as the default CNI ([network][rke2-net]) | Linux with systemd and iptables or nftables; Windows for agents ([requirements][rke2-req]) | system-upgrade-controller Plans, one for servers and one for agents, servers first ([upgrades][rke2-upgrades]) |
 | k0s | SQLite on one node by default, etcd on several; MySQL and PostgreSQL also work ([k0s][k0s]) | One binary. kube-router is the default CNI, and Konnectivity is included ([k0s][k0s]) | The kernel is the only host dependency ([k0s][k0s]) | An Autopilot Plan named `autopilot`, applied with kubectl. Controllers update first, one at a time, then workers ([autopilot][k0s-autopilot]) |
-| Talos | etcd, run by the control plane nodes ([overview][talos-overview]) | The OS is the distribution: an immutable file system and one declarative API, with no shell and no SSH ([Part 2](#part-2-talos-linux-as-docker-containers)) | Talos itself, with an A-B image scheme ([upgrade][talos-upgrade]) | `talosctl upgrade --image` on one control plane node at a time, with rollback to the previous image. `talosctl upgrade-k8s` upgrades Kubernetes ([CLI][talos-cli]) |
-
-On Talos the OS and Kubernetes upgrade separately: a Talos OS upgrade does
-not upgrade Kubernetes, and Talos checks etcd quorum before it upgrades a
-control plane node ([upgrade][talos-upgrade]).
+| Talos | etcd, run by the control plane nodes ([overview][talos-overview]) | The OS is the distribution: an immutable file system and one declarative API, with no shell and no SSH ([Part 2](#part-2-talos-linux-as-docker-containers)) | Talos itself, with an A-B image scheme ([upgrade][talos-upgrade]) | A Talos OS upgrade does not upgrade Kubernetes; `talosctl upgrade-k8s` does ([CLI][talos-cli]). The OS upgrade is in [Talos](#talos) |
 
 Advice, not a docs fact: pick kubeadm when you want the upstream
 components and will run the control plane yourself, as
 [19.01](../19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
 through
 [19.07](../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md)
-describe. Pick k3s for the single binary and the packaged add-ons. The lab
-shows no large saving: its one k3s server, with Traefik and metrics-server,
-used about 0.90 GiB, close to the 0.99 GiB of the kind control plane and
-worker together. Pick RKE2 when the CIS profile and the restricted default are
+describe. Pick k3s for the single binary and the packaged add-ons. In the
+lab, one k3s server with Traefik and metrics-server used about 0.79 GiB,
+against 1.15 GiB for the kind control plane and worker together. That is one
+measurement, and the kind cluster has two nodes. Pick RKE2 when the CIS profile and the restricted default are
 the starting point. Pick k0s when you want one binary with nothing on the host
 but the kernel. Pick Talos when you want no shell on the node at all.
 
@@ -4000,8 +4020,8 @@ hops for `10.200.0.0`, one per node (step 27h). The Local policy announces
 only from the node that runs a Pod of the Service, so `10.200.0.1` has one
 next hop, the worker.
 
-When the worker stops, the route through the worker goes, 31 seconds after the
-stop command in the recording (step 27l). The first address is left with one
+When the worker stops, the route through the worker goes, within 4 seconds of
+the stop command in the recording (step 27l). The first address is left with one
 route, through the control plane node, and the second address has none.
 
 ```bash
@@ -4012,7 +4032,7 @@ docker exec "$FRR" vtysh -c 'show ip route bgp'
 ```
 # ...
 IPv4 unicast VRF default:
-B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:30
+B>* 10.200.0.0/32 [20/0] via 172.18.0.3, eth0, weight 1, 00:00:04
 ```
 
 </details>
@@ -4024,13 +4044,15 @@ Why, and how long does each route stay?**
 
 A paused node sends nothing, but its TCP connection stays open. The router
 waits for the 9-second hold timer, and the route goes 9 seconds after the
-pause (step 27k). A stopped node closes its connection, so the router does not
-need the hold timer. In step 27l the route went 31 seconds after the stop
-command, a time that includes how long `docker stop` took. Kubernetes is
-slower than the router: the Pods on the stopped node stay in the endpoints
-until the node is NotReady, so right after the stop only 3 of 6 requests
-were answered. All 6 were answered at least 46 seconds after the stop
-command, one measurement from one run.
+pause (step 27k). A stopped node should close its connection, so the router
+does not need the hold timer. In step 27l `docker stop` took 4 seconds and
+the route was already gone when it returned, which is faster than the hold
+timer. The transcript does not show the connection closing, so that is the
+expected mechanism and not a recorded fact. Kubernetes is slower than the
+router: the Pods on the stopped node stay in the endpoints until the node is
+NotReady, so right after the stop only 4 of 6 requests were answered. All 6
+were answered at least 49 seconds after the stop command, one measurement
+from one run.
 
 </details>
 

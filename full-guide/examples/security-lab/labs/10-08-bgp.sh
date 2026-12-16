@@ -9,7 +9,8 @@
 # (ECMP) for externalTrafficPolicy Cluster, one for Local. A wrong local AS
 # number (deliberate) leaves the address assigned and not routed. A paused node
 # keeps its routes until the BGP hold timer expires, a stopped node loses them
-# at once, and Kubernetes drops its Pods from the endpoints later. kube-vip then
+# when its connection closes (the step times docker stop on its own, then the
+# wait for the route), and Kubernetes drops its Pods from the endpoints later. kube-vip then
 # runs as a static Pod on the control plane and gives the API server a virtual
 # IP (ARP mode); a client that checks the certificate is refused at that address
 # (deliberate). Part B deletes that cluster, creates a one-node k3d cluster
@@ -23,8 +24,11 @@
 # changed. In the kind cluster: namespaces p10-08-bgp-app (restricted) and
 # p10-08-bgp-metallb (below), one Helm release and the MetalLB resources. It
 # refuses to run if a cluster of either name or the container exists, and it
-# checks that each kubectl context starts with kind- or k3d-. It deletes
-# everything at the end. Nothing here reaches a cloud account.
+# checks that each kubectl context starts with kind- or k3d-. It deletes its
+# clusters, the container and its temporary files at the end; the images it
+# pulled stay in the local Docker image cache, and it tags the k3s image as
+# rancher/k3s:v1.37.3-k3s1 (a tag you may already own). Nothing here reaches a
+# cloud account.
 #
 # Privilege, and why. (1) The MetalLB speaker needs host networking and NET_RAW,
 # so namespace p10-08-bgp-metallb enforces privileged with audit and warn at
@@ -45,9 +49,12 @@
 # Tools. kind, kubectl and helm are used from the machine when their version is
 # the pinned one; kind and kubectl are downloaded and checked against the
 # published SHA-256 when not. k3d is always downloaded and checked. Third-party
-# images are pinned by digest, with one exception: k3d pulls its helper image
-# ghcr.io/k3d-io/k3d-tools:5.9.0 by version tag. Steps that induce a failure
-# say "deliberate".
+# images are pinned by digest, except the ones k3d and k3s pull themselves:
+# ghcr.io/k3d-io/k3d-tools:5.9.0 (by tag) and the add-on images that k3s
+# v1.37.3+k3s1 pulls by tag at run time (the rancher/k3s image carries none;
+# its k3s-images.txt release asset lists them: coredns, traefik, metrics-server,
+# local-path-provisioner, klipper-helm, klipper-lb, busybox and pause). Steps
+# that induce a failure say "deliberate".
 # Step numbers continue the chapter's lab, which ends at step 27.
 set +e
 
@@ -663,13 +670,16 @@ wait_until 120 routes_ready
 echo "both addresses have their routes back $((SECONDS-t0)) seconds after the unpause"
 echo
 
-echo '## step 27l: a stopped node: its routes go at once, its Pods stay in the endpoints for a while'
-t0=$SECONDS
+echo '## step 27l: a stopped node: its routes go when its connection closes, its Pods stay in the endpoints for a while'
+s=$SECONDS
 run <<'CMD'
 docker stop "$WK"
 CMD
+echo "docker stop took $((SECONDS-s)) seconds"
+echo
+t0=$SECONDS
 wait_until 60 b_gone
-echo "the route to $B was withdrawn $((SECONDS-t0)) seconds after the stop"
+echo "the route to $B was withdrawn $((SECONDS-t0)) seconds after docker stop returned"
 echo
 run <<'CMD'
 docker exec "$FRR" vtysh -c 'show ip route bgp'
