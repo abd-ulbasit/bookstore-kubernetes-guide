@@ -93,7 +93,7 @@ skip them if you're going to production).
 
 ---
 
-## Path 3 - Platform / SRE / Ops track (Parts 04–08, then 19 and 12.11 to 12.16)
+## Path 3 - Platform / SRE / Ops track (Parts 04–08, then 19 and 12.11 to 12.20)
 
 For engineers who already run apps and need the *operate-at-scale* skills:
 scheduling, security posture, observability, delivery automation, and day-2.
@@ -102,16 +102,17 @@ Assumes Parts 00–03 fluency (skim them; do not skip
 hangs off it). The three chapters from Parts 02 and 03 that the table lists,
 02.07, 02.08 and 03.06, are the operate-side ones: how a Service reaches a
 Pod, what a gateway does to streams and retries, and the storage failures.
-The last six chapters before the finish, 12.11 to 12.16, are for a platform
+The last ten chapters before the finish, 12.11 to 12.20, are for a platform
 team that runs GPU nodes and inference. They are operate-side too, and they
-assume five chapters of Part 12 that this track does not list:
+assume six chapters of Part 12 that this track does not list:
 [12.02](../12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md),
 [12.03](../12-kubernetes-for-machine-learning/03-batch-and-gang-scheduling.md),
 [12.04](../12-kubernetes-for-machine-learning/04-distributed-training.md),
-[12.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md)
+[12.06](../12-kubernetes-for-machine-learning/06-model-serving-and-inference.md),
+[12.08](../12-kubernetes-for-machine-learning/08-ml-platform-cost-and-mlops.md)
 and
 [12.09](../12-kubernetes-for-machine-learning/09-securing-llm-serving-and-model-supply-chain.md).
-Read those first, or skip the six.
+Read those first, or skip the ten.
 
 | # | Chapter | Why here |
 |---|---|---|
@@ -163,7 +164,11 @@ Read those first, or skip the six.
 | 46 | [12.14: Autoscaling and cold start for inference](../12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md) | Scale on the queue, scale to zero, and time a cold start by phase |
 | 47 | [12.15: Inference routing and multi-host serving](../12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md) | Routing by queue and cache, the picker's failure mode, and a model that spans Pods |
 | 48 | [12.16: Sharing a GPU fleet](../12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md) | Cohorts, fair sharing, admission checks and a second cluster |
-| 49 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
+| 49 | [12.17: Serving a model on several GPUs](../12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md) | What fits on each card, which splits a set of cards can run, and which memory failed when a replica dies |
+| 50 | [12.18: Releasing and metering an LLM service](../12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md) | A gated rollout, adapters pinned by digest, and a token budget per tenant |
+| 51 | [12.19: Planning an LLM serving fleet](../12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md) | From a knee, an SLO and a forecast to replicas, GPUs, regions and a bill |
+| 52 | [12.20: Bringing a GPU node into service](../12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md) | A node takes no work until a gate passes it, and shared GPUs are accounted |
+| 53 | [09-end-to-end-bookstore/01 - Bookstore end-to-end](../09-end-to-end-bookstore/01-bookstore-end-to-end.md) | The whole platform exercised: GitOps + observe + scale + harden + DR |
 
 **Why this order:** internals and the Service path → storage failures →
 placement → security floor → observability, SLOs and alerting →
@@ -173,8 +178,8 @@ under the API → GPU nodes and inference → compose it all.
 Jobs/CronJobs detail, app config ergonomics). That is Path 1; this track
 assumes you can already write a workload and focuses on running fleets of them.
 It also skips most of the model side of Part 12 (training, notebooks,
-pipelines and MLOps) apart from the five chapters named above, which the last
-six assume.
+pipelines and MLOps) apart from the six chapters named above, which the last
+ten assume.
 
 **Going down a layer.** Items 36 to 42 are [Part
 19](../19-running-kubernetes-yourself/README.md), which works on the kubelet,
@@ -184,11 +189,11 @@ yours on a managed service too, so 19.01 to 19.04 apply there. 19.05 to 19.07
 are for a control plane you run yourself. Read them after the day-2 chapters
 and before the end-to-end Bookstore.
 
-**GPU nodes and inference.** Items 43 to 48 are chapters 11 to 16 of Part 12.
+**GPU nodes and inference.** Items 43 to 52 are chapters 11 to 20 of Part 12.
 Read them after Part 19, the layer under the API, because 12.11 is about what
-the kubelet does with a device registration. Their labs use no
-GPU, and each chapter says what it only cites. Take them if your platform runs
-GPUs.
+the kubelet does with a device registration. Read 12.17 before 12.19, which
+uses its tensor-parallel rule and its calculator. Their labs use no GPU, and
+each chapter says what it only cites. Take them if your platform runs GPUs.
 
 ---
 
