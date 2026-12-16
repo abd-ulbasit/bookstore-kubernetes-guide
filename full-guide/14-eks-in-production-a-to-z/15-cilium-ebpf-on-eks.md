@@ -247,6 +247,8 @@ trade-off vs Istio multi-cluster: Cluster Mesh is lighter (no
 sidecar tax) but offers fewer features (no canary across clusters,
 Cilium mutual authentication does not run across a mesh). All clusters in a
 mesh form one trust domain, so connect only clusters with equivalent security.
+[11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)
+runs a Cluster Mesh on two kind clusters, in sections 6 to 8.
 
 The trap to keep in view: **`kubeProxyReplacement: true` removes
 kube-proxy entirely.** Cilium provides Service routing, and the
@@ -736,31 +738,36 @@ load-balancing mode. No iptables.
 
 ### 6. Cluster Mesh (cross-cluster: sketch only)
 
-Two Cilium clusters can share Services via Cluster Mesh. The full
-setup is out-of-scope for the hands-on (requires two clusters), but
-the sketch:
+Two Cilium clusters can share Services via Cluster Mesh. This chapter does
+not build two EKS clusters for it.
+[11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)
+runs the whole sequence on two kind clusters (sections 6 and 7), with the
+output recorded. On EKS the commands differ in the Service type, and that was
+not run here. Each cluster needs its own name and id at install time
+(`cluster.name`, `cluster.id`). In sketch form:
 
 ```bash
-# On cluster A (primary):
-cilium clustermesh enable
+# $A and $B are the kube contexts of the two clusters.
+# On each cluster: a LoadBalancer gives the clustermesh-apiserver an address.
+cilium clustermesh enable --context $A --service-type LoadBalancer
+cilium clustermesh enable --context $B --service-type LoadBalancer
 
-# Get cluster A's mesh credentials:
-cilium clustermesh status
-
-# On cluster B (peer):
-cilium clustermesh enable --service-type LoadBalancer
-
-# Connect:
-cilium clustermesh connect --destination-context cluster-a
+# Connect the two. One command configures both sides.
+cilium clustermesh connect --context $A --destination-context $B
 
 # Verify:
-cilium clustermesh status --wait
+cilium clustermesh status --context $A --wait
 ```
 
-Services marked with `io.cilium/global-service: "true"` become visible
-across both clusters. A Pod in cluster B can resolve `catalog.bookstore`
-to endpoints in cluster A and route there. The full pattern is in
-the Cilium docs; ch.14.17 covers the cross-region applicability.
+If the two clusters have different Cilium CAs, `connect` refuses until you
+add `--allow-mismatching-ca`, which trusts the other cluster's CA (11.06
+shows both outcomes). Services of the same name and namespace in both
+clusters, annotated with `service.cilium.io/global: "true"`, become one
+service across the two. A Pod in cluster B that calls `catalog` then reaches
+endpoints in cluster A as well as its own. 11.06 section 7 measures a
+failover of such a service. Cluster Mesh joins Services and does not replicate
+data. [14.17](17-cross-region-dr-account-baseline-90-day-runbook.md) is about
+DR and the account baseline, and has no Cluster Mesh content.
 
 ### 7. Roll back (the unhappy path)
 
@@ -943,8 +950,9 @@ its networking. The exception is registered in
 > **In production:** **Cluster Mesh joins trust domains.** Every cluster
 > in a mesh forms one trust domain, so a compromised cluster can affect
 > the others. Connect only clusters with equivalent security. Cilium
-> mutual authentication does not run across a mesh. The cross-region
-> applicability is in ch.14.17.
+> mutual authentication does not run across a mesh.
+> [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md)
+> section 8 shows a policy that names the cluster of the client it admits.
 
 > **In production:** **Cilium is outside the EKS support boundary.** EKS
 > manages the VPC CNI as an add-on; Cilium is a chart you install and
