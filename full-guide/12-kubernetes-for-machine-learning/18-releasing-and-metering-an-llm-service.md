@@ -10,7 +10,7 @@ recorded run took about 18 minutes)
 **Prerequisites:** [Part 12 ch.13](13-operating-an-inference-engine.md): the
 engine's metrics and the one name that changed ·
 [Part 12 ch.15](15-inference-routing-and-multi-host-serving.md): the picker,
-the InferencePool and the weighted route ·
+the InferencePool and the HTTPRoute that sends to it ·
 [Part 12 ch.09](09-securing-llm-serving-and-model-supply-chain.md): the gateway
 in front of a model, and digests ·
 [Part 02 ch.08](../02-networking/08-grpc-streaming-and-gateway-resilience.md):
