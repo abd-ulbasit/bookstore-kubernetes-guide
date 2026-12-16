@@ -340,7 +340,7 @@ error: timed out waiting for the condition on namespaces/p02-finish-svc
 # lab host (a 4-core, 7 GiB Linux laptop, Ubuntu 26.04.1 LTS, Docker 29.8.2)
 # through the local lab harness, not on a GitHub Actions runner. The harness
 # header of this record sits on commit 886f3a2f4b13b664c1fe18cf214ac8b82ef4cb5f,
-# the script as committed on this branch. The first attempt to create the
+# the script as committed on this branch before it was rebased onto main. The first attempt to create the
 # cluster failed on kubeadm's deadline, while the host was busy with other
 # labs, and the script's retry loop made it at the second attempt.
 # The cluster is the lab's own, not the shared one: kind v0.33.0 with the node
