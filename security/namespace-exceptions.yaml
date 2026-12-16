@@ -458,7 +458,7 @@ exceptions:
       sets enforce to privileged and leaves audit and warn at restricted, so
       the speaker's violations are still reported. The controller in the same
       namespace meets restricted. The chart's default-deny NetworkPolicy is
-      on, and the lab deletes the namespace at the end.
+      on, and the lab deletes the whole cluster at the end.
     upstream: https://metallb.universe.tf/installation/
     chapter: 10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
     expires: 2027-10-31

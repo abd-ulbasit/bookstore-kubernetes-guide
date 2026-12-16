@@ -32,7 +32,8 @@
 # kube-system, which the Pod Security default exempts. It needs host networking
 # and exactly NET_ADMIN (to add the address) and NET_RAW (to send ARP); it runs
 # as root because a non-root process has no effective capabilities in a
-# container. Its manifest keeps the rest of the section 1 baseline. (3) The FRR
+# container. Its manifest keeps the rest of the section 1 baseline (ALL is
+# dropped, then those two are added back). (3) The FRR
 # container stands in for network gear and is a Docker container, not a Pod:
 # NET_ADMIN (to install routes) and SYS_ADMIN (which FRR's zebra keeps), beyond
 # Docker's defaults.
@@ -44,7 +45,9 @@
 # Tools. kind, kubectl and helm are used from the machine when their version is
 # the pinned one; kind and kubectl are downloaded and checked against the
 # published SHA-256 when not. k3d is always downloaded and checked. Third-party
-# images are pinned by digest. Steps that induce a failure say "deliberate".
+# images are pinned by digest, with one exception: k3d pulls its helper image
+# ghcr.io/k3d-io/k3d-tools:5.9.0 by version tag. Steps that induce a failure
+# say "deliberate".
 # Step numbers continue the chapter's lab, which ends at step 27.
 set +e
 
@@ -227,10 +230,10 @@ CMD
 
 echo '## step 27c: the router: FRR in a container on the kind network, with BGP on and nothing else'
 # The image starts only zebra and staticd; the daemons file turns bgpd on.
-# NET_ADMIN lets zebra install routes in the container's kernel; SYS_ADMIN is
-# kept by zebra's own privilege setup. Layer 4 hashing is set for the
-# container's kernel, so that connections differ by port (the kernel default,
-# 0, hashes the addresses only).
+# NET_ADMIN lets zebra install routes in the container's network namespace;
+# SYS_ADMIN is kept by zebra's own privilege setup. Layer 4 hashing is set in
+# the container's network namespace, so that connections differ by port (the
+# kernel default, 0, hashes the addresses only).
 have_frr=1
 run <<'CMD'
 docker run -d --name "$FRR" --network kind --cap-add NET_ADMIN --cap-add SYS_ADMIN \

@@ -339,6 +339,9 @@ $ kubectl get crd -o name | grep -c metallb.io
 # step 27d now names p10-08-bgp-metallb, where the run printed "$NS_LB" (the
 # same value), in the script and here, so that the registry gate can read the
 # namespace. Its output is unchanged.
+# A second edit after the run changed comments in the script header only (the
+# k3d helper image is pulled by tag, and the kube-vip manifest adds two
+# capabilities back after dropping ALL). No command changed.
 ## part A: BGP, with an FRR router on the kind network, and kube-vip
 ## step 27a: the tools, each at a pinned release
 $ kind version; kubectl version --client | head -1; helm version --short
