@@ -1150,25 +1150,25 @@ ServiceAccount does not mount a token.
 ```yaml
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: "${NAME}", namespace: p12-19-fleet}
+metadata: {name: sim-short, namespace: p12-19-fleet}
 automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: "${NAME}", namespace: p12-19-fleet}
+metadata: {name: sim-short, namespace: p12-19-fleet}
 spec:
   replicas: 1
-  selector: {matchLabels: {app: sim, sim: "${NAME}"}}
+  selector: {matchLabels: {app: sim, sim: sim-short}}
   template:
-    metadata: {labels: {app: sim, sim: "${NAME}"}}
+    metadata: {labels: {app: sim, sim: sim-short}}
     spec:
-      serviceAccountName: ${NAME}
+      serviceAccountName: sim-short
       automountServiceAccountToken: false
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: engine
-          image: ${SIM_IMAGE}
-          args: [--model=chat-sim, --port=8000, --max-num-seqs=4, --max-model-len=4096, --latency-calculator=per-token, --prefill-overhead=30ms, "--prefill-time-per-token=${PREFILL}", --inter-token-latency=25ms, --time-factor-under-load=1.5, "--kv-cache-transfer-time-per-token=${XFER}", --enable-kvcache, --kv-cache-size=2048, --block-size=16]
+          image: ghcr.io/llm-d/llm-d-inference-sim:v1.1.0@sha256:d7d53cae99338eee030d79dd511ad1874916e0700d14b9860c39c7dfe7c7f617
+          args: [--model=chat-sim, --port=8000, --max-num-seqs=4, --max-model-len=4096, --latency-calculator=per-token, --prefill-overhead=30ms, --prefill-time-per-token=2ms, --inter-token-latency=25ms, --time-factor-under-load=1.5, --kv-cache-transfer-time-per-token=0s, --enable-kvcache, --kv-cache-size=2048, --block-size=16]
           env: [{name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}]
           ports: [{containerPort: 8000, name: http}]
           readinessProbe: {httpGet: {path: /health/ready, port: 8000}, periodSeconds: 2}
@@ -1179,9 +1179,13 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: "${NAME}", namespace: p12-19-fleet}
-spec: {selector: {app: sim, sim: "${NAME}"}, ports: [{port: 8000, name: http}]}
+metadata: {name: sim-short, namespace: p12-19-fleet}
+spec: {selector: {app: sim, sim: sim-short}, ports: [{port: 8000, name: http}]}
 ```
+
+The block is `sim.yaml` for `sim-short`, as `envsubst` fills it in. In the
+script the file holds `${NAME}`, `${PREFILL}`, `${XFER}` and `${SIM_IMAGE}` in
+those places, so one file serves every engine.
 
 Prometheus scrapes the engines every 1 s, so a 30 s window holds enough
 samples for a histogram quantile. Its config is a ConfigMap, and its
@@ -1218,7 +1222,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, fsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: prometheus
-          image: ${PROM_IMAGE}
+          image: quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
           args: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/data", "--storage.tsdb.retention.time=1h"]
           ports: [{containerPort: 9090}]
           readinessProbe: {httpGet: {path: /-/ready, port: 9090}, periodSeconds: 2}
@@ -1227,6 +1231,9 @@ spec:
           volumeMounts: [{name: config, mountPath: /etc/prometheus, readOnly: true}, {name: data, mountPath: /data}, {name: tmp, mountPath: /tmp}]
       volumes: [{name: config, configMap: {name: prom-config}}, {name: data, emptyDir: {}}, {name: tmp, emptyDir: {}}]
 ```
+
+The block is `prom.yaml` as `envsubst` fills it in. In the script the image is
+`${PROM_IMAGE}`, so the Prometheus and intruder Pods use the same pinned image.
 
 ```bash
 kubectl -n "$NS" create configmap prom-config --from-file=prometheus.yml
@@ -1276,7 +1283,8 @@ labelled `app=intruder`, which no allow rule names. It is restricted like the
 rest and uses the Prometheus image only for its `wget`. The Pod asks
 `sim-short` for `/health/ready` with a 5 s timeout. The same request from the
 Prometheus Pod, which the rules do name, goes right after it. The first
-request is the deliberate failure of this step, and it must get no answer.
+request is the deliberate failure of this step, and it must get no answer. The block is `intruder.yaml` as `envsubst` fills it in, with the same
+pinned image as `prom.yaml`.
 
 ```yaml
 apiVersion: v1
@@ -1288,7 +1296,7 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: intruder
-      image: ${PROM_IMAGE}
+      image: quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
       command: ["sh", "-c", "if wget -q -T 5 -O /dev/null http://sim-short:8000/health/ready; then echo 'reached sim-short:8000'; else echo 'no answer from sim-short:8000 in 5 s'; fi"]
       resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
@@ -1399,8 +1407,10 @@ output tokens/s:      increase(vllm:generation_tokens_total{q}[30s]) / 30
 Each k6 Job is a restricted Pod. It runs as UID 12345, with no ServiceAccount
 token, a read-only root filesystem, a `tmp` emptyDir and a memory limit of
 512Mi. The `clients-to-engines` NetworkPolicy from step 1 is what lets it
-reach the engines. This is `k6-job.yaml`, filled in by `envsubst` for each
-run:
+reach the engines. This is `k6-job.yaml`, as `envsubst` fills it in for the
+first run of the short-mix sweep, `s1`. In the script the file holds `${RUN}`,
+`${MODE}`, `${MIXNAME}`, `${VUS}`, `${DURATION}`, `${TARGET}`, `${TARGET_P}`,
+`${TARGET_D1}`, `${TARGET_D2}` and `${K6_IMAGE}` in those places:
 
 ```yaml
 apiVersion: v1
@@ -1410,7 +1420,7 @@ automountServiceAccountToken: false
 ---
 apiVersion: batch/v1
 kind: Job
-metadata: {name: "k6-${RUN}", namespace: p12-19-fleet}
+metadata: {name: k6-s1, namespace: p12-19-fleet}
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 400
@@ -1423,18 +1433,18 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 12345, runAsGroup: 12345, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: k6
-          image: ${K6_IMAGE}
+          image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
           args: ["run", "--quiet", "/scripts/load.js"]
           env:
-            - {name: MODE, value: "${MODE}"}
-            - {name: MIXNAME, value: "${MIXNAME}"}
-            - {name: VUS, value: "${VUS}"}
-            - {name: DURATION, value: "${DURATION}"}
-            - {name: TARGET, value: "${TARGET}"}
-            - {name: TARGET_P, value: "${TARGET_P}"}
-            - {name: TARGET_D1, value: "${TARGET_D1}"}
-            - {name: TARGET_D2, value: "${TARGET_D2}"}
-            - {name: RUN, value: "${RUN}"}
+            - {name: MODE, value: "closed"}
+            - {name: MIXNAME, value: "short"}
+            - {name: VUS, value: "1"}
+            - {name: DURATION, value: "50s"}
+            - {name: TARGET, value: "sim-short"}
+            - {name: TARGET_P, value: "x"}
+            - {name: TARGET_D1, value: "x"}
+            - {name: TARGET_D2, value: "x"}
+            - {name: RUN, value: "s1"}
             - {name: K6_NO_USAGE_REPORT, value: "true"}
             - {name: HOME, value: /tmp}
           resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
