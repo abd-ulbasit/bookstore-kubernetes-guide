@@ -2947,7 +2947,8 @@ chapter relies on.
   `ProxyTerminatingEndpoints` behaviour, stable since 1.28, was not run. The
   lab's rollout kept ready endpoints throughout. Source:
   [traffic to terminating endpoints][virtual-ips-terminating].
-- **`trafficDistribution` with `PreferSameNode` or `PreferSameZone`.** Run in
+- **`trafficDistribution` with `PreferSameNode` or `PreferSameZone`.**
+  Not run in this lab. Run in
   [02.02 step 6i](02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land).
   Source: the [Service page][traffic-distribution].
 - **Overlay MTU (VXLAN, Geneve, WireGuard) and the CNI MTU settings.** Not
