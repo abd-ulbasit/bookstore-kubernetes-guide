@@ -1,17 +1,19 @@
-# Runner recording for 12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md.
-# It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49854122627 (attempt 1)
-# Commit: 61554a21471ee6618f61c2013e05c5f849d8044d
-# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
-# node image pinned by digest in examples/security-lab/kind), kubectl
-# v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
-# memory, Docker 29.4.2. Recorded by running
-# examples/security-lab/labs/12-18.sh from the workflow lab-on-runner.yml.
-# Paths of the runner's checkout and temporary directory are written as
-# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
-# (tab stops every 4 columns, as the evidence gate reads a chapter's code
-# blocks). Nothing else is edited.
+# Local recording for 12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md.
+# It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
+# with a local harness that mirrors the generic job of lab-on-runner.yml.
+# Commit: d49093f6ead1d53e36530e2a4ca07a96905b4bc3
+# No cluster was created for this run.
+# Every kind cluster on the lab host (this one and any the script makes)
+# keeps node images on an SSD and pulls docker.io, registry.k8s.io, quay.io
+# and ghcr.io images through local pull-through caches; digests are
+# checked as usual.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, 4 vCPU, about
+# 7 GiB of memory, Docker 29.8.2.
+# Recorded by running examples/security-lab/labs/12-18.sh from the
+# repository root. Paths of the checkout and temporary directory are written
+# as <repo> and <tmp>. Terminal colour codes are removed, and tabs become
+# spaces (tab stops every 4 columns, as the evidence gate reads a chapter's
+# code blocks). Nothing else is edited.
 #
 ## step 1: the tools, each at a pinned release and checked against a published SHA-256
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
@@ -145,7 +147,7 @@ buckets ()
 }
 p95 () 
 { 
-    awk 'NR == FNR {b[$1] = $2; next} {n++; le[n] = $1; cum[n] = $2 - b[$1]} END {t = 0.95 * cum[n]; if (t <= 0) {print "nan"; exit} prev = 0; pc = 0; for (i = 1; i <= n; i++) {if (cum[i] >= t) {if (le[i] == 99999) {print prev; exit} print prev + (le[i] - prev) * (t - pc) / (cum[i] - pc); exit} prev = le[i]; pc = cum[i]}}' "$1" "$2"
+    awk 'FILENAME == ARGV[1] {b[$1] = $2; next} {n++; le[n] = $1; cum[n] = $2 - b[$1]} END {t = 0.95 * cum[n]; if (t <= 0) {print "nan"; exit} prev = 0; pc = 0; for (i = 1; i <= n; i++) {if (cum[i] >= t) {if (le[i] == 99999) {print prev; exit} print prev + (le[i] - prev) * (t - pc) / (cum[i] - pc); exit} prev = le[i]; pc = cum[i]}}' "$1" "$2"
 }
 gate () 
 { 
@@ -155,7 +157,7 @@ gate ()
     echo "driving $n requests at the current weights: $(drive "$n")";
     buckets "$v" > "$DIR/b1.txt";
     read -r t1 b1 < <(codes "$v");
-    samples=$(awk 'NR == FNR {b[$1] = $2; next} $1 == 99999 {print $2 - b[$1]}' "$DIR/b0.txt" "$DIR/b1.txt");
+    samples=$(awk 'FILENAME == ARGV[1] {b[$1] = $2; next} $1 == 99999 {print $2 - b[$1]}' "$DIR/b0.txt" "$DIR/b1.txt");
     ms=$(p95 "$DIR/b0.txt" "$DIR/b1.txt" | awk '$1 ~ /^[0-9.]+$/ {printf "%.0f", $1 * 1000}');
     echo "$v: $samples requests measured, TTFT p95 $ms ms (limit 500), 5xx $((b1 - b0)) of $((t1 - t0)) (limit 2%)";
     [ "${samples:-0}" -ge 15 ] && [ "${ms:-9999}" -le 500 ] && [ $(((b1 - b0) * 100)) -le $(((t1 - t0) * 2)) ] && series_ok "$v" $SERIES && ok=1;
@@ -187,7 +189,7 @@ $ echo "stable v1, 100 requests: $(drive 100)"
 stable v1, 100 requests: 100 x 200  mean 0.19 s, slowest 0.21 s
 $ buckets v1 > base1.txt
 $ echo "stable v1 TTFT p95: $(p95 base0.txt base1.txt | awk '{printf "%.0f ms", $1 * 1000}')"
-stable v1 TTFT p95: 0 ms
+stable v1 TTFT p95: 99 ms
 $ buckets v1 | head -n 12
 0.001 0
 0.005 0
@@ -218,14 +220,14 @@ pool-v1: Accepted=True ResolvedRefs=True
 pool-v2: Accepted=True ResolvedRefs=True 
 $ weights 90 10 >/dev/null
 $ echo "10 percent canary, 60 requests: $(drive 60)"
-10 percent canary, 60 requests: 60 x 200  mean 0.30 s, slowest 1.57 s
+10 percent canary, 60 requests: 60 x 200  mean 0.40 s, slowest 1.61 s
 
 ## step 7: the gate fails the canary at 10 percent and the release rolls back (deliberate)
 $ before=$(vm v2 vllm:request_success_total)
 $ release v2
 weights: stable 90, v2 10
-driving 300 requests at the current weights: 300 x 200  mean 0.33 s, slowest 1.59 s
-v2: 31 requests measured, TTFT p95 2425 ms (limit 500), 5xx 0 of 31 (limit 2%)
+driving 300 requests at the current weights: 300 x 200  mean 0.32 s, slowest 1.60 s
+v2: 29 requests measured, TTFT p95 2425 ms (limit 500), 5xx 0 of 29 (limit 2%)
 GATE FAIL: v2
 rolling back
 httproute.gateway.networking.k8s.io/inference patched
@@ -234,9 +236,9 @@ $ kubectl get httproute inference -n p12-18-pool -o jsonpath='{range .spec.rules
 pool-v1 weight=100
 pool-v2 weight=0
 $ echo "after the rollback, 60 requests: $(drive 60)"
-after the rollback, 60 requests: 60 x 200  mean 0.19 s, slowest 0.20 s
+after the rollback, 60 requests: 60 x 200  mean 0.20 s, slowest 0.22 s
 $ echo "v2 served $((during - before)) requests while the gate ran and $(( $(vm v2 vllm:request_success_total) - during )) after the rollback"
-v2 served 31 requests while the gate ran and 0 after the rollback
+v2 served 29 requests while the gate ran and 0 after the rollback
 
 ## step 8: mirrored traffic: v2 gets a copy of every request, the client sees only v1
 $ kubectl apply -f mirror-route.yaml
@@ -249,7 +251,7 @@ $ buckets v2 > m0.txt; before=$(vm v2 vllm:request_success_total)
 $ scored() { kubectl logs deployment/pool-v2-epp -n p12-18-pool | grep -c 'Calculated score'; }
 $ scored0=$(scored)
 $ echo "client view, 40 requests: $(drive 40)"
-client view, 40 requests: 40 x 200  mean 0.20 s, slowest 0.21 s
+client view, 40 requests: 40 x 200  mean 0.20 s, slowest 0.23 s
 $ wait_for 120 idle v2
 $ echo "v2 received $(( $(vm v2 vllm:request_success_total) - before )) mirrored requests"
 v2 received 40 mirrored requests
@@ -277,16 +279,16 @@ deliberate: v2 is still the slow, random canary
 $ golden_check v2
 MISMATCH Recommend a book about trains.
   want: Recommend a book about trains.
-  got:  Testing, testing 1,2,3. Today is a nice sunny day. Today is a nice sunny 
+  got:  Testing, testing 1,2,3. I am your AI assistant, how can I help you today? I am fine, how are you today? Today it is partially cloudy and raining. The temperature here is twenty-five degrees centigrade. I am fine, how 
 MISMATCH Summarise the return policy in one line.
   want: Summarise the return policy in one line.
-  got:  Today 
+  got:  Give a man a fish and you feed him for a day; teach a man to fish and you feed him for a lifetime Testing@, #testing 1$ ,2%,3^, [4&*5], 6~, 7-_ + (8 : 9) / \ 
 MISMATCH Which title is cheaper, A or B?
   want: Which title is cheaper, A or B?
-  got:  Testing, testing 1,2,3. I am your AI assistant, how can I help you today? I am fine, 
+  got:  The rest is silence. I am your AI assistant, how can I help you today? The rest is silence. Today it is partially cloudy and raining. I am your AI assistant, how can I help you today? Testing@, #testing 1$ ,2%,3^, 
 MISMATCH Reply with the word ready.
   want: Reply with the word ready.
-  got:  The rest is silence. Today is a nice sunny day. The temperature here 
+  got:  The rest is silence. To be or not to be that is the question. I am fine, how are you today? I am fine, how are you today? Today is a nice sunny day. I am your AI assistant, how can I 
 golden prompts on v2: 0 of 4 match
 
 ## step 10: a new engine image through the same gate, and a failing one (deliberate)
@@ -320,8 +322,8 @@ $ echo '{"failure-injection-rate":30,"failure-types":["server_error"]}' > fi.jso
 $ post "$(mpods v2)" admin/config fi.json >/dev/null
 $ weights 90 10 >/dev/null
 $ gate v2 300
-driving 300 requests at the current weights: 286 x 200  14 x 503  mean 0.18 s, slowest 0.21 s
-v2: 25 requests measured, TTFT p95 242 ms (limit 500), 5xx 14 of 39 (limit 2%)
+driving 300 requests at the current weights: 287 x 200  13 x 503  mean 0.18 s, slowest 0.21 s
+v2: 23 requests measured, TTFT p95 242 ms (limit 500), 5xx 13 of 36 (limit 2%)
 GATE FAIL: v2
 $ echo '{"failure-injection-rate":0}' > fi.json
 $ post "$(mpods v2)" admin/config fi.json >/dev/null
@@ -329,12 +331,12 @@ $ weights 100 0 >/dev/null
 
 $ release v2
 weights: stable 90, v2 10
-driving 300 requests at the current weights: 300 x 200  mean 0.19 s, slowest 0.22 s
-v2: 27 requests measured, TTFT p95 242 ms (limit 500), 5xx 0 of 27 (limit 2%)
+driving 300 requests at the current weights: 300 x 200  mean 0.19 s, slowest 0.24 s
+v2: 32 requests measured, TTFT p95 242 ms (limit 500), 5xx 0 of 32 (limit 2%)
 GATE PASS: v2
 weights: stable 50, v2 50
-driving 120 requests at the current weights: 120 x 200  mean 0.19 s, slowest 0.21 s
-v2: 53 requests measured, TTFT p95 242 ms (limit 500), 5xx 0 of 53 (limit 2%)
+driving 120 requests at the current weights: 120 x 200  mean 0.19 s, slowest 0.22 s
+v2: 52 requests measured, TTFT p95 242 ms (limit 500), 5xx 0 of 52 (limit 2%)
 GATE PASS: v2
 httproute.gateway.networking.k8s.io/inference patched
 promoted: v2 takes 100 percent
@@ -371,28 +373,28 @@ load_adapter ()
 $ A=$(mpods v2 | cut -d' ' -f1); B=$(mpods v2 | cut -d' ' -f2)
 $ load_adapter "$A" book-tone
 adapters/book-tone.bin: OK
-loaded book-tone on model-v2-64d6cbb668-77hsq
+loaded book-tone on model-v2-64d6cbb668-8wvwl
 $ adapter_counts
-model-v2-64d6cbb668-77hsq requests=0 adapters=bookstore-sim,book-tone,base-warm
-model-v2-64d6cbb668-dr64d requests=109 adapters=bookstore-sim,base-warm
+model-v2-64d6cbb668-8wvwl requests=0 adapters=bookstore-sim,book-tone,base-warm
+model-v2-64d6cbb668-zss7t requests=111 adapters=bookstore-sim,base-warm
 
 $ A=$(mpods v2 | cut -d' ' -f1); B=$(mpods v2 | cut -d' ' -f2)
 $ jq -n --arg p "$(rep 250 word)" '{model: "book-tone", max_tokens: 300, messages: [{role: "user", content: $p}]}' > lora-long.json
 $ post "$A" v1/chat/completions lora-long.json >/dev/null &
 $ sleep 2
 $ for p in $A $B; do echo "$p running adapters: $(scrape "$p" metrics | grep '^vllm:lora_requests_info' | grep -o 'running_lora_adapters="[^"]*"' | tr '\n' ' ')"; done
-model-v2-64d6cbb668-77hsq running adapters: running_lora_adapters="book-tone" 
-model-v2-64d6cbb668-dr64d running adapters: 
+model-v2-64d6cbb668-8wvwl running adapters: running_lora_adapters="book-tone" 
+model-v2-64d6cbb668-zss7t running adapters: 
 $ for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"book-tone","max_tokens":5,"messages":[{"role":"user","content":"Write a blurb."}]}'; done; echo
 200 200 200 200 200 200 
 $ wait
 $ adapter_counts
-model-v2-64d6cbb668-77hsq requests=7 adapters=bookstore-sim,book-tone,base-warm
-model-v2-64d6cbb668-dr64d requests=109 adapters=bookstore-sim,base-warm
+model-v2-64d6cbb668-8wvwl requests=7 adapters=bookstore-sim,book-tone,base-warm
+model-v2-64d6cbb668-zss7t requests=111 adapters=bookstore-sim,base-warm
 
 $ B=$(mpods v2 | cut -d' ' -f2)
 $ echo "deliberate: the adapter is not on $B, so a request that reaches it is refused"
-deliberate: the adapter is not on model-v2-64d6cbb668-dr64d, so a request that reaches it is refused
+deliberate: the adapter is not on model-v2-64d6cbb668-zss7t, so a request that reaches it is refused
 $ jq -n '{model: "book-tone", max_tokens: 5, messages: [{role: "user", content: "Write a blurb."}]}' > lora-b.json
 $ post "$B" v1/chat/completions lora-b.json 2>&1 | head -n 3
 Error from server (NotFound): the server could not find the requested resource
@@ -407,10 +409,10 @@ sha256sum: WARNING: 1 computed checksum did NOT match
 refusing to load sql-helper: the file does not match its pinned digest
 $ jq -n '{lora_name: "book-tone"}' > unload.json
 $ post "$A" v1/unload_lora_adapter unload.json && echo "unloaded book-tone from $A"
-unloaded book-tone from model-v2-64d6cbb668-77hsq
+unloaded book-tone from model-v2-64d6cbb668-8wvwl
 $ adapter_counts
-model-v2-64d6cbb668-77hsq requests=7 adapters=bookstore-sim,base-warm
-model-v2-64d6cbb668-dr64d requests=109 adapters=bookstore-sim,base-warm
+model-v2-64d6cbb668-8wvwl requests=7 adapters=bookstore-sim,base-warm
+model-v2-64d6cbb668-zss7t requests=111 adapters=bookstore-sim,base-warm
 
 ## step 12: streams: a client that leaves, and a Pod deleted under a long generation
 $ echo "running requests on v2 before: $(running)"
@@ -431,7 +433,7 @@ $ echo "deliberate: a grace period shorter than the generation"
 deliberate: a grace period shorter than the generation
 $ drain 2
 deleting the Pod that serves the stream, with a 2 s grace period
-client: curl exit 18, 205 chunks, [DONE] seen: 0
+client: curl exit 18, 210 chunks, [DONE] seen: 0
 $ echo "a grace period longer than the generation"
 a grace period longer than the generation
 $ drain 20
@@ -445,9 +447,9 @@ $ kubectl get pods -A -o json | jq -r '[.items[] | select(.metadata.namespace | 
 memory requested by the lab Pods: 928 Mi
 $ footprint "$CA-control-plane"
 NAME                           MEM USAGE / LIMIT     CPU %
-p12-18-release-control-plane   1.176GiB / 15.61GiB   29.02%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=7
-full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+p12-18-release-control-plane   1.212GiB / 7.134GiB   58.80%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1578498093
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1112068757
 
 $ kind get clusters | grep -c p12-18-release   # cluster A is gone
 0
@@ -494,11 +496,10 @@ aieg deployed ai-gateway-helm-v1.3.0
 $ kubectl rollout status deployment/redis -n redis-system --timeout=180s
 deployment "redis" successfully rolled out
 $ kubectl get pods -A --no-headers | grep -E 'envoy|redis' | awk '{print $1, $2, $3, $4}'
-envoy-ai-gateway-system ai-gateway-controller-5cfdcb6f55-7kn8z 1/1 Running
-envoy-gateway-system eg-gateway-helm-certgen-fdnmc 0/1 Completed
-envoy-gateway-system envoy-gateway-7c988d546c-9cmz9 1/1 Running
-envoy-gateway-system envoy-ratelimit-57f674bf45-b7pm5 1/1 Running
-redis-system redis-597685964-hmlwz 1/1 Running
+envoy-ai-gateway-system ai-gateway-controller-5cfdcb6f55-6zwp6 1/1 Running
+envoy-gateway-system envoy-gateway-7c988d546c-gkchr 1/1 Running
+envoy-gateway-system envoy-ratelimit-57f674bf45-r77ft 1/1 Running
+redis-system redis-597685964-h5kcv 1/1 Running
 
 ## step 16: two simulators (a primary and a fallback pool), a gateway, a route and the policies
 $ kubectl apply -f simulators.yaml
@@ -561,7 +562,6 @@ remaining ()
 $ echo "alpha asks once: $(chat alpha)"; usage; remaining
 alpha asks once: 200
 {"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}
-x-ratelimit-remaining: 200
 
 ## step 17: tokens, not requests: one tenant sends many small requests, another a few large ones
 $ LONGP=$(rep 20 'alpha beta gamma delta epsilon')
@@ -579,7 +579,7 @@ $ head -n 1 hdr.txt | tr -d '\r'; grep -i -E '^(x-ratelimit|content-length)' hdr
 HTTP/1.1 429 Too Many Requests
 x-ratelimit-limit: 200, 200;w=60
 x-ratelimit-remaining: 0
-x-ratelimit-reset: 10
+x-ratelimit-reset: 26
 content-length: 0
 
 $ echo "while writer is refused, reader is served: $(chat reader)"; remaining
@@ -664,9 +664,9 @@ $ kubectl get pods -A -o json | jq -r '[.items[] | select(.metadata.namespace | 
 memory requested by the Pods of the lab and its controllers: 1088 Mi
 $ footprint "$CB-control-plane"
 NAME                         MEM USAGE / LIMIT     CPU %
-p12-18-meter-control-plane   1.276GiB / 15.61GiB   16.44%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=97
-full avg10=0.00 avg60=0.00 avg300=0.00 total=86
+p12-18-meter-control-plane   2.021GiB / 7.134GiB   19.22%
+some avg10=0.00 avg60=0.01 avg300=0.00 total=1578979355
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1112465946
 
 $ kind get clusters | grep -c p12-18   # both clusters are gone
 0
