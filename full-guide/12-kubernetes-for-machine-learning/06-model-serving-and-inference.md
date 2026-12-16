@@ -858,7 +858,8 @@ documentation before relying on it.
 A canary needs a gate, or it is only a slow rollout. Gate on p95 latency, the
 error rate, and a domain signal such as recommendation acceptance. Tie the gate
 to the same metrics [Part 06 ch.01](../06-production-readiness/01-observability-metrics.md)
-collects.
+collects. [Chapter 12.18](18-releasing-and-metering-an-llm-service.md) builds
+such a gate for an LLM service, on the engine's own metrics.
 
 ### 6. The `catalog` / `storefront` integration
 
