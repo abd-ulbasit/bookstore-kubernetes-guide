@@ -2459,9 +2459,10 @@ for two tenants on one cluster. It does not give you per-user identity.
 Production puts an AI gateway or a mesh in front, with JWTs checked at the
 edge. The mesh chapter, [chapter
 11.04](../11-advanced-production-patterns/04-service-mesh.md), is the place to
-start. vLLM also does not isolate tenants inside one process, as its security
-guide says. The gateway decides who gets in, and it cannot make two tenants
-invisible to each other once they are inside.
+start. [Chapter 12.18](18-releasing-and-metering-an-llm-service.md) takes
+the tenant from a checked token. vLLM also does not isolate tenants inside
+one process, as its security guide says. The gateway decides who gets in, and
+it cannot make two tenants invisible to each other once they are inside.
 
 #### Keys, routes, tokens, size and rate
 
@@ -2573,7 +2574,9 @@ kubectl exec -i -n p12-09-client client -- python -I - http://gateway.p12-09-llm
 
 The token cap in this lab is the context length. Per-request output caps and
 spend budgets are the controls that stop a single caller from running up a
-bill, and they are the ones this lab does not run. The OWASP LLM10 entry,
+bill, and they are the ones this lab does not run.
+[Chapter 12.18](18-releasing-and-metering-an-llm-service.md) runs an output
+cap and a token limit at a gateway. The OWASP LLM10 entry,
 [Unbounded Consumption][owasp-llm10], lists rate limits with quotas, input
 size limits and resource limits with timeouts as its prevention steps. Its
 prevention list has no separate spend-budget item. The recommender's cost
@@ -3125,7 +3128,8 @@ page, and no output is shown for it.
   request rate and context length.
 - Per-request output caps and spend budgets in an AI gateway. The lab refused a
   `max_tokens` above `--max-model-len` inside vLLM. It set no gateway cap and
-  no spend budget.
+  no spend budget. [12.18](18-releasing-and-metering-an-llm-service.md)
+  sets a gateway cap and a token limit, and builds no spend budget.
 
 ## How it works under the hood
 
@@ -3516,11 +3520,12 @@ DNS-based FQDN policy in the CNI, such as Cilium's, which is cited and not run.
 The platform owns most of LLM03 Supply Chain: signing, verification at load,
 admission and scanning. It owns the gateway side of LLM10 Unbounded
 Consumption: rate limits and body caps, with the context length set in vLLM.
-Output-token caps and spend budgets were not run. It owns part of LLM02:
-request logging stays off, and step 19 found the canary in no log line. It
-does not own LLM01 Prompt Injection, LLM05 Improper Output Handling, LLM06
-Excessive Agency or LLM07 System Prompt Leakage. Those belong to the
-application and to [12.10](10-securing-agents-and-mcp-servers.md).
+Output-token caps and spend budgets were not run here.
+[12.18](18-releasing-and-metering-an-llm-service.md) runs the caps. It owns
+part of LLM02: request logging stays off, and step 19 found the canary in no
+log line. It does not own LLM01 Prompt Injection, LLM05 Improper Output
+Handling, LLM06 Excessive Agency or LLM07 System Prompt Leakage. Those belong
+to the application and to [12.10](10-securing-agents-and-mcp-servers.md).
 
 </details>
 
