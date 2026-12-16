@@ -565,14 +565,14 @@ kyaml 121 lines
     annotations: {
       deployment.kubernetes.io/revision: "1",
     },
-    creationTimestamp: "2026-12-16T15:29:08Z",
+    creationTimestamp: "2026-12-16T15:48:06Z",
     generation: 1,
     labels: {
       app: "web",
     },
     name: "web",
     namespace: "pa-kubectl",
-    resourceVersion: "611",
+    resourceVersion: "645",
 ```
 
 A KYAML file goes back to the API server. A server dry run accepts it and
