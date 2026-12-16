@@ -1,0 +1,674 @@
+# Runner recording for 12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49854122627 (attempt 1)
+# Commit: 61554a21471ee6618f61c2013e05c5f849d8044d
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/12-18.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
+
+$ kind version; kubectl version --client | head -1; helm version --short
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+
+## step 2: cluster A, one node, restricted by default
+$ kind create cluster --config p12-18-release.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p12-18-release" ...
+Set kubectl context to "kind-p12-18-release"
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion
+NAME                           VERSION   RUNTIME
+p12-18-release-control-plane   v1.37.0   containerd://2.3.4
+
+## step 3: the CRDs and Istio, each downloaded at a pinned release and checked against its SHA-256
+$ curl -fsSL --retry 5 --retry-all-errors -o gateway-api-v1.7.0-standard-install.yaml https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+$ curl -fsSL --retry 5 --retry-all-errors -o gie-v1.6.2-v1-manifests.yaml https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/v1-manifests.yaml
+$ curl -fsSL --retry 5 --retry-all-errors -o llm-d-router-v1.1.0-manifests.yaml https://github.com/llm-d/llm-d-router/releases/download/v1.1.0/manifests.yaml
+$ curl -fsSL --retry 5 --retry-all-errors -o base-1.32.1.tgz https://blob.istio.io/istio-release/charts/base-1.32.1.tgz
+$ curl -fsSL --retry 5 --retry-all-errors -o istiod-1.32.1.tgz https://blob.istio.io/istio-release/charts/istiod-1.32.1.tgz
+$ sha256sum -c - <<'SUMS' || { echo 'checksum mismatch, nothing was applied' >&2; exit 1; }
+4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1  gateway-api-v1.7.0-standard-install.yaml
+f410dfca474608c02903087b47f1ac081706dfb6dfe7f83d00a7cc7e00c4ad0d  gie-v1.6.2-v1-manifests.yaml
+e0959091420547a6cce7b883eff3480346ae58599c8f04eda48c1273c97e766e  llm-d-router-v1.1.0-manifests.yaml
+0e0086f92ce212d2ec0268eaefbc79ffab0b794efe2b52fb649f4ec915814ff7  base-1.32.1.tgz
+2ce2c49f69991fb6aa613fb3d1fafe573ef73ee48793d2cba1878c97c3c28ee9  istiod-1.32.1.tgz
+SUMS
+gateway-api-v1.7.0-standard-install.yaml: OK
+gie-v1.6.2-v1-manifests.yaml: OK
+llm-d-router-v1.1.0-manifests.yaml: OK
+base-1.32.1.tgz: OK
+istiod-1.32.1.tgz: OK
+
+$ kubectl apply --server-side -f gateway-api-v1.7.0-standard-install.yaml | wc -l
+12
+$ kubectl apply --server-side -f gie-v1.6.2-v1-manifests.yaml | wc -l
+1
+$ kubectl apply --server-side -f llm-d-router-v1.1.0-manifests.yaml | wc -l
+2
+$ kubectl get crd inferencepools.inference.networking.k8s.io inferenceobjectives.llm-d.ai -o jsonpath='{range .items[*]}{.metadata.name}{": "}{range .spec.versions[*]}{.name}{" served="}{.served}{" storage="}{.storage}{"; "}{end}{"\n"}{end}'
+inferencepools.inference.networking.k8s.io: v1 served=true storage=true; 
+inferenceobjectives.llm-d.ai: v1 served=true storage=false; v1alpha2 served=true storage=true; 
+
+namespace p12-18-istio: restricted
+$ helm install istio-base base-1.32.1.tgz -n p12-18-istio --set defaultRevision=default --set global.istioNamespace=p12-18-istio -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+istio-base deployed base-1.32.1
+$ helm install istiod istiod-1.32.1.tgz -n p12-18-istio --wait --timeout 5m \
+  --set global.istioNamespace=p12-18-istio \
+  --set global.proxy.image=docker.io/istio/proxyv2@sha256:1fff279f1949f8739496a194dd7ea73745303f6d20d0abff5d7fdb7ce5411384 \
+  --set image=docker.io/istio/pilot@sha256:7ab71cdb23ece0dfb2af6a517e370f1d78499c28325248131e72dbd009cc636f \
+  --set autoscaleEnabled=false \
+  --set seccompProfile.type=RuntimeDefault \
+  --set resources.requests.cpu=100m --set resources.requests.memory=256Mi \
+  --set global.proxy.resources.requests.cpu=50m --set global.proxy.resources.requests.memory=64Mi \
+  --set global.proxy.resources.limits.memory=256Mi \
+  --set gateways.seccompProfile.type=RuntimeDefault \
+  --set meshConfig.rootNamespace=p12-18-istio \
+  --set meshConfig.accessLogFile=/dev/stdout \
+  --set env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true \
+  --set env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+istiod deployed istiod-1.32.1
+$ kubectl wait --for=condition=Accepted gatewayclass/istio --timeout=120s
+gatewayclass.gateway.networking.k8s.io/istio condition met
+
+## step 4: two model versions, a picker for each, a gateway and a weighted route
+namespace p12-18-igw: restricted
+namespace p12-18-pool: restricted
+$ kubectl apply -f model-v1.yaml
+serviceaccount/model-v1 created
+deployment.apps/model-v1 created
+
+$ kubectl apply -f pool-network-policy.yaml
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-gateway-and-pickers-to-models created
+networkpolicy.networking.k8s.io/allow-gateway-to-pickers created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+
+$ kubectl rollout status deployment/model-v1 -n p12-18-pool --timeout=300s
+Waiting for deployment "model-v1" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "model-v1" rollout to finish: 1 of 2 updated replicas are available...
+deployment "model-v1" successfully rolled out
+$ helm pull oci://ghcr.io/llm-d/charts/llm-d-router-gateway --version v1.1.0 2>&1 | tee helm-pull.txt
+Pulled: ghcr.io/llm-d/charts/llm-d-router-gateway:v1.1.0
+Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6
+$ grep -q 'Digest: sha256:d9d95c9c41c8cc507dfd5f35d6cf969ea64f210f0e494503081de67f3a8e8ec6' helm-pull.txt || { echo 'chart digest mismatch, nothing was installed' >&2; exit 1; }
+$ echo "chart digest matches the pin"
+chart digest matches the pin
+
+$ epp_install v1   # helm upgrade --install pool-v1 ...: one picker and one InferencePool for version v1
+pool-v1 deployed llm-d-router-gateway-v1.1.0
+
+$ epp_install v2   # the same for version v2, which has no Pods yet
+pool-v2 deployed llm-d-router-gateway-v1.1.0
+
+$ kubectl apply -f gateway.yaml
+gateway.gateway.networking.k8s.io/gateway created
+
+$ kubectl apply -f route.yaml
+httproute.gateway.networking.k8s.io/inference created
+
+$ kubectl wait --for=create deployment/gateway-istio -n p12-18-igw --timeout=120s
+deployment.apps/gateway-istio condition met
+$ kubectl rollout status deployment/gateway-istio -n p12-18-igw --timeout=240s
+Waiting for deployment "gateway-istio" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway-istio" successfully rolled out
+$ kubectl get gateway gateway -n p12-18-igw -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Accepted=True Accepted
+Programmed=False AddressNotAssigned
+ResolvedRefs=True ResolvedRefs
+$ kubectl get inferencepool -n p12-18-pool -o jsonpath='{range .items[*]}{.metadata.name}{": "}{range .status.parents[0].conditions[*]}{.type}={.status} {end}{"\n"}{end}'
+pool-v1: Accepted=True ResolvedRefs=True 
+pool-v2: Accepted=True ResolvedRefs=True 
+$ kubectl get httproute inference -n p12-18-pool -o jsonpath='{range .spec.rules[0].backendRefs[*]}{.kind}/{.name} weight={.weight}{"\n"}{end}'
+InferencePool/pool-v1 weight=100
+InferencePool/pool-v2 weight=0
+
+## step 5: the release tooling: what the lab reads, and the baseline of the stable version
+$ declare -f buckets p95 gate weights release | grep -v '^\s*$' | head -n 70
+buckets () 
+{ 
+    local p;
+    for p in $(mpods "$1");
+    do
+        scrape "$p" metrics;
+    done | awk '/^vllm:time_to_first_token_seconds_bucket/ {match($0, /le="[^"]*"/); k = substr($0, RSTART + 4, RLENGTH - 5); if (k == "+Inf") k = 99999; c[k] += $NF} END {for (k in c) print k, c[k]}' | sort -g
+}
+p95 () 
+{ 
+    awk 'NR == FNR {b[$1] = $2; next} {n++; le[n] = $1; cum[n] = $2 - b[$1]} END {t = 0.95 * cum[n]; if (t <= 0) {print "nan"; exit} prev = 0; pc = 0; for (i = 1; i <= n; i++) {if (cum[i] >= t) {if (le[i] == 99999) {print prev; exit} print prev + (le[i] - prev) * (t - pc) / (cum[i] - pc); exit} prev = le[i]; pc = cum[i]}}' "$1" "$2"
+}
+gate () 
+{ 
+    local v=$1 n=$2 t0 b0 t1 b1 samples ms ok=0;
+    buckets "$v" > "$DIR/b0.txt";
+    read -r t0 b0 < <(codes "$v");
+    echo "driving $n requests at the current weights: $(drive "$n")";
+    buckets "$v" > "$DIR/b1.txt";
+    read -r t1 b1 < <(codes "$v");
+    samples=$(awk 'NR == FNR {b[$1] = $2; next} $1 == 99999 {print $2 - b[$1]}' "$DIR/b0.txt" "$DIR/b1.txt");
+    ms=$(p95 "$DIR/b0.txt" "$DIR/b1.txt" | awk '$1 ~ /^[0-9.]+$/ {printf "%.0f", $1 * 1000}');
+    echo "$v: $samples requests measured, TTFT p95 $ms ms (limit 500), 5xx $((b1 - b0)) of $((t1 - t0)) (limit 2%)";
+    [ "${samples:-0}" -ge 15 ] && [ "${ms:-9999}" -le 500 ] && [ $(((b1 - b0) * 100)) -le $(((t1 - t0) * 2)) ] && series_ok "$v" $SERIES && ok=1;
+    [ "$ok" = 1 ] && echo "GATE PASS: $v" || echo "GATE FAIL: $v";
+    [ "$ok" = 1 ]
+}
+weights () 
+{ 
+    kubectl patch httproute inference -n "$NS_POOL" --type=json -p "[{\"op\":\"replace\",\"path\":\"/spec/rules/0/backendRefs/0/weight\",\"value\":$1},{\"op\":\"replace\",\"path\":\"/spec/rules/0/backendRefs/1/weight\",\"value\":$2}]" && sleep 4
+}
+release () 
+{ 
+    local w;
+    for w in 10 50;
+    do
+        weights $((100 - w)) "$w" > /dev/null;
+        echo "weights: stable $((100 - w)), $1 $w";
+        gate "$1" $((w == 10 ? 300 : 120)) || { 
+            echo "rolling back";
+            weights 100 0;
+            return 1
+        };
+    done;
+    weights 0 100 && echo "promoted: $1 takes 100 percent"
+}
+
+$ buckets v1 > base0.txt
+$ echo "stable v1, 100 requests: $(drive 100)"
+stable v1, 100 requests: 100 x 200  mean 0.19 s, slowest 0.21 s
+$ buckets v1 > base1.txt
+$ echo "stable v1 TTFT p95: $(p95 base0.txt base1.txt | awk '{printf "%.0f ms", $1 * 1000}')"
+stable v1 TTFT p95: 0 ms
+$ buckets v1 | head -n 12
+0.001 0
+0.005 0
+0.01 0
+0.02 0
+0.04 0
+0.06 0
+0.08 0
+0.1 100
+0.25 100
+0.5 100
+0.75 100
+1 100
+
+## step 6: a slower, worse model version is Ready (deliberate: the canary is configured slow and random)
+$ kubectl apply -f model-v2.yaml
+serviceaccount/model-v2 created
+deployment.apps/model-v2 created
+
+$ kubectl rollout status deployment/model-v2 -n p12-18-pool --timeout=300s
+Waiting for deployment "model-v2" rollout to finish: 0 of 1 updated replicas are available...
+deployment "model-v2" successfully rolled out
+$ kubectl get deployment -n p12-18-pool -l app=model -o json | jq -r '.items[] | "\(.metadata.name) ready=\(.status.readyReplicas) mode=\(.spec.template.spec.containers[0].args[3]) first-token=\(.spec.template.spec.containers[0].args[9])"'
+model-v1 ready=2 mode=echo first-token=100ms
+model-v2 ready=1 mode=random first-token=1500ms
+$ kubectl get inferencepool -n p12-18-pool -o jsonpath='{range .items[*]}{.metadata.name}{": "}{range .status.parents[0].conditions[*]}{.type}={.status} {end}{"\n"}{end}'
+pool-v1: Accepted=True ResolvedRefs=True 
+pool-v2: Accepted=True ResolvedRefs=True 
+$ weights 90 10 >/dev/null
+$ echo "10 percent canary, 60 requests: $(drive 60)"
+10 percent canary, 60 requests: 60 x 200  mean 0.30 s, slowest 1.57 s
+
+## step 7: the gate fails the canary at 10 percent and the release rolls back (deliberate)
+$ before=$(vm v2 vllm:request_success_total)
+$ release v2
+weights: stable 90, v2 10
+driving 300 requests at the current weights: 300 x 200  mean 0.33 s, slowest 1.59 s
+v2: 31 requests measured, TTFT p95 2425 ms (limit 500), 5xx 0 of 31 (limit 2%)
+GATE FAIL: v2
+rolling back
+httproute.gateway.networking.k8s.io/inference patched
+$ during=$(vm v2 vllm:request_success_total)
+$ kubectl get httproute inference -n p12-18-pool -o jsonpath='{range .spec.rules[0].backendRefs[*]}{.name} weight={.weight}{"\n"}{end}'
+pool-v1 weight=100
+pool-v2 weight=0
+$ echo "after the rollback, 60 requests: $(drive 60)"
+after the rollback, 60 requests: 60 x 200  mean 0.19 s, slowest 0.20 s
+$ echo "v2 served $((during - before)) requests while the gate ran and $(( $(vm v2 vllm:request_success_total) - during )) after the rollback"
+v2 served 31 requests while the gate ran and 0 after the rollback
+
+## step 8: mirrored traffic: v2 gets a copy of every request, the client sees only v1
+$ kubectl apply -f mirror-route.yaml
+httproute.gateway.networking.k8s.io/inference configured
+
+$ kubectl get httproute inference -n p12-18-pool -o jsonpath='{range .status.parents[0].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Accepted=True Accepted
+ResolvedRefs=True ResolvedRefs
+$ buckets v2 > m0.txt; before=$(vm v2 vllm:request_success_total)
+$ scored() { kubectl logs deployment/pool-v2-epp -n p12-18-pool | grep -c 'Calculated score'; }
+$ scored0=$(scored)
+$ echo "client view, 40 requests: $(drive 40)"
+client view, 40 requests: 40 x 200  mean 0.20 s, slowest 0.21 s
+$ wait_for 120 idle v2
+$ echo "v2 received $(( $(vm v2 vllm:request_success_total) - before )) mirrored requests"
+v2 received 40 mirrored requests
+$ buckets v2 > m1.txt
+$ echo "TTFT p95 measured on v2 from the mirrored traffic: $(p95 m0.txt m1.txt | awk '{printf "%.0f ms", $1 * 1000}')"
+TTFT p95 measured on v2 from the mirrored traffic: 18333 ms
+$ echo "scoring lines the mirrored requests added to pool-v2's picker log: $(( $(scored) - scored0 ))"
+scoring lines the mirrored requests added to pool-v2's picker log: 0
+
+$ kubectl apply -f route-back-to-split.yaml
+httproute.gateway.networking.k8s.io/inference configured
+
+## step 9: a golden-prompt gate over canned outputs: it shows the method, not model quality
+$ printf '%s\n' 'Recommend a book about trains.' 'Summarise the return policy in one line.' 'Which title is cheaper, A or B?' 'Reply with the word ready.' > prompts.txt
+$ golden_record v1
+$ cat golden.tsv
+Recommend a book about trains.  Recommend a book about trains.
+Summarise the return policy in one line.    Summarise the return policy in one line.
+Which title is cheaper, A or B? Which title is cheaper, A or B?
+Reply with the word ready.  Reply with the word ready.
+$ golden_check v1
+golden prompts on v1: 4 of 4 match
+$ echo "deliberate: v2 is still the slow, random canary"
+deliberate: v2 is still the slow, random canary
+$ golden_check v2
+MISMATCH Recommend a book about trains.
+  want: Recommend a book about trains.
+  got:  Testing, testing 1,2,3. Today is a nice sunny day. Today is a nice sunny 
+MISMATCH Summarise the return policy in one line.
+  want: Summarise the return policy in one line.
+  got:  Today 
+MISMATCH Which title is cheaper, A or B?
+  want: Which title is cheaper, A or B?
+  got:  Testing, testing 1,2,3. I am your AI assistant, how can I help you today? I am fine, 
+MISMATCH Reply with the word ready.
+  want: Reply with the word ready.
+  got:  The rest is silence. Today is a nice sunny day. The temperature here 
+golden prompts on v2: 0 of 4 match
+
+## step 10: a new engine image through the same gate, and a failing one (deliberate)
+$ kubectl apply -f model-v2-new-engine.yaml
+serviceaccount/model-v2 unchanged
+deployment.apps/model-v2 configured
+
+$ kubectl rollout status deployment/model-v2 -n p12-18-pool --timeout=300s
+Waiting for deployment "model-v2" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "model-v2" rollout to finish: 1 old replicas are pending termination...
+deployment "model-v2" successfully rolled out
+$ kubectl get pods -n p12-18-pool -l app=model -L version -o json | jq -r '.items[] | "\(.metadata.labels.version) \(.spec.containers[0].image | sub("^.*@sha256:"; "sha256:") | .[0:19])"'
+v1 sha256:4b148788d156
+v1 sha256:4b148788d156
+v2 sha256:d7d53cae9933
+v2 sha256:d7d53cae9933
+$ golden_check v2
+golden prompts on v2: 4 of 4 match
+$ series_ok v2 $SERIES && echo "every series the SLIs read is present on v2"
+every series the SLIs read is present on v2
+
+$ echo "deliberate: the old name of the cache gauge, which a dashboard may still query:"
+deliberate: the old name of the cache gauge, which a dashboard may still query:
+$ series_ok v2 vllm:gpu_cache_usage_perc || echo "a query on this name returns no data and no error; the gate refuses to pass"
+series missing on v2: vllm:gpu_cache_usage_perc
+a query on this name returns no data and no error; the gate refuses to pass
+
+$ echo "deliberate: 30 percent of v2's answers are server errors"
+deliberate: 30 percent of v2's answers are server errors
+$ echo '{"failure-injection-rate":30,"failure-types":["server_error"]}' > fi.json
+$ post "$(mpods v2)" admin/config fi.json >/dev/null
+$ weights 90 10 >/dev/null
+$ gate v2 300
+driving 300 requests at the current weights: 286 x 200  14 x 503  mean 0.18 s, slowest 0.21 s
+v2: 25 requests measured, TTFT p95 242 ms (limit 500), 5xx 14 of 39 (limit 2%)
+GATE FAIL: v2
+$ echo '{"failure-injection-rate":0}' > fi.json
+$ post "$(mpods v2)" admin/config fi.json >/dev/null
+$ weights 100 0 >/dev/null
+
+$ release v2
+weights: stable 90, v2 10
+driving 300 requests at the current weights: 300 x 200  mean 0.19 s, slowest 0.22 s
+v2: 27 requests measured, TTFT p95 242 ms (limit 500), 5xx 0 of 27 (limit 2%)
+GATE PASS: v2
+weights: stable 50, v2 50
+driving 120 requests at the current weights: 120 x 200  mean 0.19 s, slowest 0.21 s
+v2: 53 requests measured, TTFT p95 242 ms (limit 500), 5xx 0 of 53 (limit 2%)
+GATE PASS: v2
+httproute.gateway.networking.k8s.io/inference patched
+promoted: v2 takes 100 percent
+$ kubectl get httproute inference -n p12-18-pool -o jsonpath='{range .spec.rules[0].backendRefs[*]}{.name} weight={.weight}{"\n"}{end}'
+pool-v1 weight=0
+pool-v2 weight=100
+
+$ kubectl scale deployment/model-v2 -n p12-18-pool --replicas=2
+deployment.apps/model-v2 scaled
+$ kubectl scale deployment/model-v1 -n p12-18-pool --replicas=0
+deployment.apps/model-v1 scaled
+$ kubectl rollout status deployment/model-v2 -n p12-18-pool --timeout=300s
+Waiting for deployment "model-v2" rollout to finish: 1 of 2 updated replicas are available...
+deployment "model-v2" successfully rolled out
+
+## step 11: LoRA adapters: pinned by digest, loaded at runtime, kept on one replica by the picker
+$ mkdir -p adapters
+$ printf 'adapter weights: book-tone, revision 1\n' > adapters/book-tone.bin
+$ printf 'adapter weights: sql-helper, revision 1\n' > adapters/sql-helper.bin
+$ sha256sum adapters/*.bin | tee adapters.lock
+e1a8d3c9d0fa45f580c2dbc0bfb16097d53b0714264be73fa58973f6a05288a1  adapters/book-tone.bin
+79e93790f8ba7d5b687ae5b7125444bf07a05d4e630c6b24a011f574931747f1  adapters/sql-helper.bin
+
+$ declare -f load_adapter
+load_adapter () 
+{ 
+    ( cd "$DIR" && grep " adapters/$2.bin\$" adapters.lock | sha256sum -c - ) || { 
+        echo "refusing to load $2: the file does not match its pinned digest";
+        return 1
+    };
+    jq -n --arg n "$2" --arg p "/adapters/$2.bin" '{lora_name: $n, lora_path: $p}' > "$DIR/lora.json";
+    post "$1" v1/load_lora_adapter "$DIR/lora.json" && echo "loaded $2 on $1"
+}
+$ A=$(mpods v2 | cut -d' ' -f1); B=$(mpods v2 | cut -d' ' -f2)
+$ load_adapter "$A" book-tone
+adapters/book-tone.bin: OK
+loaded book-tone on model-v2-64d6cbb668-77hsq
+$ adapter_counts
+model-v2-64d6cbb668-77hsq requests=0 adapters=bookstore-sim,book-tone,base-warm
+model-v2-64d6cbb668-dr64d requests=109 adapters=bookstore-sim,base-warm
+
+$ A=$(mpods v2 | cut -d' ' -f1); B=$(mpods v2 | cut -d' ' -f2)
+$ jq -n --arg p "$(rep 250 word)" '{model: "book-tone", max_tokens: 300, messages: [{role: "user", content: $p}]}' > lora-long.json
+$ post "$A" v1/chat/completions lora-long.json >/dev/null &
+$ sleep 2
+$ for p in $A $B; do echo "$p running adapters: $(scrape "$p" metrics | grep '^vllm:lora_requests_info' | grep -o 'running_lora_adapters="[^"]*"' | tr '\n' ' ')"; done
+model-v2-64d6cbb668-77hsq running adapters: running_lora_adapters="book-tone" 
+model-v2-64d6cbb668-dr64d running adapters: 
+$ for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"book-tone","max_tokens":5,"messages":[{"role":"user","content":"Write a blurb."}]}'; done; echo
+200 200 200 200 200 200 
+$ wait
+$ adapter_counts
+model-v2-64d6cbb668-77hsq requests=7 adapters=bookstore-sim,book-tone,base-warm
+model-v2-64d6cbb668-dr64d requests=109 adapters=bookstore-sim,base-warm
+
+$ B=$(mpods v2 | cut -d' ' -f2)
+$ echo "deliberate: the adapter is not on $B, so a request that reaches it is refused"
+deliberate: the adapter is not on model-v2-64d6cbb668-dr64d, so a request that reaches it is refused
+$ jq -n '{model: "book-tone", max_tokens: 5, messages: [{role: "user", content: "Write a blurb."}]}' > lora-b.json
+$ post "$B" v1/chat/completions lora-b.json 2>&1 | head -n 3
+Error from server (NotFound): the server could not find the requested resource
+
+$ A=$(mpods v2 | cut -d' ' -f1)
+$ echo "deliberate: sql-helper's file changes after its digest was pinned"
+deliberate: sql-helper's file changes after its digest was pinned
+$ printf 'one extra byte\n' >> adapters/sql-helper.bin
+$ load_adapter "$A" sql-helper
+adapters/sql-helper.bin: FAILED
+sha256sum: WARNING: 1 computed checksum did NOT match
+refusing to load sql-helper: the file does not match its pinned digest
+$ jq -n '{lora_name: "book-tone"}' > unload.json
+$ post "$A" v1/unload_lora_adapter unload.json && echo "unloaded book-tone from $A"
+unloaded book-tone from model-v2-64d6cbb668-77hsq
+$ adapter_counts
+model-v2-64d6cbb668-77hsq requests=7 adapters=bookstore-sim,base-warm
+model-v2-64d6cbb668-dr64d requests=109 adapters=bookstore-sim,base-warm
+
+## step 12: streams: a client that leaves, and a Pod deleted under a long generation
+$ echo "running requests on v2 before: $(running)"
+running requests on v2 before: 0
+$ curl -sN -m 1.5 localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d @stream-short.json -o /dev/null &
+$ curl -sN -m 30 localhost:18080/v1/chat/completions -H 'Content-Type: application/json' -d @stream-short.json -o /dev/null &
+$ sleep 1
+$ echo "both clients connected (0.8 s after the start): $(running)"
+both clients connected (0.8 s after the start): 2
+$ sleep 2.2
+$ echo "one client left at 1.5 s, measured at 3.2 s: $(running)"
+one client left at 1.5 s, measured at 3.2 s: 1
+$ wait
+$ echo "the other client finished: $(running)"
+the other client finished: 0
+
+$ echo "deliberate: a grace period shorter than the generation"
+deliberate: a grace period shorter than the generation
+$ drain 2
+deleting the Pod that serves the stream, with a 2 s grace period
+client: curl exit 18, 205 chunks, [DONE] seen: 0
+$ echo "a grace period longer than the generation"
+a grace period longer than the generation
+$ drain 20
+deleting the Pod that serves the stream, with a 20 s grace period
+client: curl exit 0, 452 chunks, [DONE] seen: 1
+
+## step 13: what cluster A held, measured, and cleanup
+$ kubectl get pods -A --no-headers | wc -l
+16
+$ kubectl get pods -A -o json | jq -r '[.items[] | select(.metadata.namespace | test("^p12-18")) | .spec.containers[].resources.requests.memory // "0Mi" | sub("Mi$"; "") | tonumber] | add | "memory requested by the lab Pods: \(.) Mi"'
+memory requested by the lab Pods: 928 Mi
+$ footprint "$CA-control-plane"
+NAME                           MEM USAGE / LIMIT     CPU %
+p12-18-release-control-plane   1.176GiB / 15.61GiB   29.02%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
+
+$ kind get clusters | grep -c p12-18-release   # cluster A is gone
+0
+
+## step 14: cluster B, one node, restricted by default (cluster A is gone: the two never run together)
+$ kind create cluster --config p12-18-meter.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p12-18-meter" ...
+Set kubectl context to "kind-p12-18-meter"
+$ kubectl get nodes -o custom-columns=NAME:.metadata.name,VERSION:.status.nodeInfo.kubeletVersion
+NAME                         VERSION
+p12-18-meter-control-plane   v1.37.0
+
+## step 15: Envoy Gateway v1.10.1, Envoy AI Gateway v1.3.0 and Redis, each in a restricted namespace
+namespace envoy-gateway-system: restricted
+namespace envoy-ai-gateway-system: restricted
+namespace redis-system: restricted
+namespace p12-18-meter: restricted
+$ kubectl apply -f redis.yaml
+serviceaccount/redis created
+deployment.apps/redis created
+service/redis created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-ratelimit-to-redis created
+
+$ pull_pinned oci://docker.io/envoyproxy/gateway-helm v1.10.1 sha256:5f9c690878489c3560d841a73a9d1228ed6616bbb4e40844aee9a853e0fdee9a || exit 1
+Pulled: docker.io/envoyproxy/gateway-helm:v1.10.1
+Digest: sha256:5f9c690878489c3560d841a73a9d1228ed6616bbb4e40844aee9a853e0fdee9a
+digest matches the pin
+$ pull_pinned oci://docker.io/envoyproxy/ai-gateway-crds-helm v1.3.0 sha256:03a81d91fc93a2b47b03779f71b7e2b2180dccfdf6561d2fbccafc598125aa80 || exit 1
+Pulled: docker.io/envoyproxy/ai-gateway-crds-helm:v1.3.0
+Digest: sha256:03a81d91fc93a2b47b03779f71b7e2b2180dccfdf6561d2fbccafc598125aa80
+digest matches the pin
+$ pull_pinned oci://docker.io/envoyproxy/ai-gateway-helm v1.3.0 sha256:a78d01521215b0a3fe9fe2ab3eaa35991e6b571fe00969765a0abce3ca3b9dde || exit 1
+Pulled: docker.io/envoyproxy/ai-gateway-helm:v1.3.0
+Digest: sha256:a78d01521215b0a3fe9fe2ab3eaa35991e6b571fe00969765a0abce3ca3b9dde
+digest matches the pin
+
+$ helm upgrade --install eg gateway-helm-v1.10.1.tgz -n envoy-gateway-system -f eg-values.yaml --wait --timeout 5m -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+eg deployed gateway-helm-v1.10.1
+$ helm upgrade --install aieg-crd ai-gateway-crds-helm-v1.3.0.tgz -n envoy-ai-gateway-system -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+aieg-crd deployed ai-gateway-crds-helm-v1.3.0
+$ helm upgrade --install aieg ai-gateway-helm-v1.3.0.tgz -n envoy-ai-gateway-system -f aigw-values.yaml --wait --timeout 5m -o json | jq -r '"\(.name) \(.info.status) \(.chart.metadata.name)-\(.chart.metadata.version)"'
+aieg deployed ai-gateway-helm-v1.3.0
+$ kubectl rollout status deployment/redis -n redis-system --timeout=180s
+deployment "redis" successfully rolled out
+$ kubectl get pods -A --no-headers | grep -E 'envoy|redis' | awk '{print $1, $2, $3, $4}'
+envoy-ai-gateway-system ai-gateway-controller-5cfdcb6f55-7kn8z 1/1 Running
+envoy-gateway-system eg-gateway-helm-certgen-fdnmc 0/1 Completed
+envoy-gateway-system envoy-gateway-7c988d546c-9cmz9 1/1 Running
+envoy-gateway-system envoy-ratelimit-57f674bf45-b7pm5 1/1 Running
+redis-system redis-597685964-hmlwz 1/1 Running
+
+## step 16: two simulators (a primary and a fallback pool), a gateway, a route and the policies
+$ kubectl apply -f simulators.yaml
+serviceaccount/primary created
+deployment.apps/primary created
+service/primary created
+serviceaccount/fallback created
+deployment.apps/fallback created
+service/fallback created
+
+$ kubectl apply -f meter-network-policy.yaml
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-proxy-to-simulators created
+
+$ kubectl apply -f ai-gateway.yaml
+envoyproxy.gateway.envoyproxy.io/p12-18-proxy created
+gatewayclass.gateway.networking.k8s.io/p12-18-aigw created
+gateway.gateway.networking.k8s.io/gw created
+backend.gateway.envoyproxy.io/primary created
+backend.gateway.envoyproxy.io/fallback created
+aiservicebackend.aigateway.envoyproxy.io/primary created
+aiservicebackend.aigateway.envoyproxy.io/fallback created
+aigatewayroute.aigateway.envoyproxy.io/chat created
+backendtrafficpolicy.gateway.envoyproxy.io/chat-policy created
+
+$ kubectl rollout status deployment/primary deployment/fallback -n p12-18-meter --timeout=300s
+Waiting for deployment "primary" rollout to finish: 0 of 1 updated replicas are available...
+deployment "primary" successfully rolled out
+Waiting for deployment "fallback" rollout to finish: 0 of 1 updated replicas are available...
+deployment "fallback" successfully rolled out
+$ kubectl wait --for=condition=Programmed gateway/gw -n p12-18-meter --timeout=180s
+gateway.gateway.networking.k8s.io/gw condition met
+$ kubectl get aigatewayroute,aiservicebackend -n p12-18-meter
+NAME                                          STATUS
+aigatewayroute.aigateway.envoyproxy.io/chat   Accepted
+
+NAME                                                STATUS
+aiservicebackend.aigateway.envoyproxy.io/fallback   Accepted
+aiservicebackend.aigateway.envoyproxy.io/primary    Accepted
+$ kubectl get backendtrafficpolicy chat-policy -n p12-18-meter -o jsonpath='{range .status.ancestors[0].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Accepted=True Accepted
+
+$ kubectl get pods -n envoy-gateway-system -l gateway.envoyproxy.io/owning-gateway-name=gw -o json | jq -r '[.items[] | select(.metadata.deletionTimestamp == null)][0].spec | ((.initContainers // []) + .containers)[] | "\(.name) \(.image | sub("^.*@sha256:"; "sha256:") | .[0:19])"'
+ai-gateway-extproc sha256:6df5c4eb99ed
+envoy sha256:09ca6f2140a6
+shutdown-manager sha256:2a44052a88f0
+$ declare -f chat usage remaining
+chat () 
+{ 
+    curl -s -D "$DIR/hdr.txt" -o "$DIR/body.txt" -w '%{http_code}' localhost:18081/v1/chat/completions -H 'Content-Type: application/json' -H "x-tenant-id: $1" ${CHAT_AUTH:+-H "Authorization: Bearer $CHAT_AUTH"} -d "$(jq -n --arg p "${3:-Recommend a book about trains}" --argjson m "${2:-50}" '{model: "bookstore-sim", max_tokens: $m, messages: [{role: "user", content: $p}]}')"
+}
+usage () 
+{ 
+    jq -c '.usage | {prompt_tokens, completion_tokens, total_tokens}' "$DIR/body.txt" 2> /dev/null
+}
+remaining () 
+{ 
+    grep -i '^x-ratelimit-remaining' "$DIR/hdr.txt" | tr -d '\r'
+}
+$ echo "alpha asks once: $(chat alpha)"; usage; remaining
+alpha asks once: 200
+{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}
+x-ratelimit-remaining: 200
+
+## step 17: tokens, not requests: one tenant sends many small requests, another a few large ones
+$ LONGP=$(rep 20 'alpha beta gamma delta epsilon')
+$ echo "reader, 12 small requests: $(for i in $(seq 12); do chat reader; echo -n ' '; done)"; usage; remaining
+reader, 12 small requests: 200 200 200 200 200 200 200 200 200 200 200 200 
+{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}
+x-ratelimit-remaining: 35
+$ echo "writer, 4 large requests: $(for i in 1 2 3 4; do chat writer 150 "$LONGP"; echo -n ' '; done)"
+writer, 4 large requests: 200 429 429 429 
+
+$ LONGP=$(rep 20 'alpha beta gamma delta epsilon')
+$ chat writer 150 "$LONGP"; echo
+429
+$ head -n 1 hdr.txt | tr -d '\r'; grep -i -E '^(x-ratelimit|content-length)' hdr.txt | tr -d '\r'; head -c 200 body.txt; echo
+HTTP/1.1 429 Too Many Requests
+x-ratelimit-limit: 200, 200;w=60
+x-ratelimit-remaining: 0
+x-ratelimit-reset: 10
+content-length: 0
+
+$ echo "while writer is refused, reader is served: $(chat reader)"; remaining
+while writer is refused, reader is served: 200
+x-ratelimit-remaining: 20
+
+## step 18: a max_tokens cap for one tenant
+$ P='one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree'
+$ echo "tenant pro asks for up to 200 tokens: $(chat pro 200 "$P")"; usage
+tenant pro asks for up to 200 tokens: 200
+{"prompt_tokens":28,"completion_tokens":23,"total_tokens":51}
+$ echo "tenant free asks for up to 200 tokens: $(chat free 200 "$P")"; usage; jq -c '.choices[0].finish_reason' body.txt
+tenant free asks for up to 200 tokens: 200
+{"prompt_tokens":28,"completion_tokens":20,"total_tokens":48}
+"length"
+$ echo "tenant free asks for 5 tokens: $(chat free 5 "$P")"; usage
+tenant free asks for 5 tokens: 200
+{"prompt_tokens":28,"completion_tokens":20,"total_tokens":48}
+
+## step 19: the tenant is whatever the client says, until the gateway checks a token (deliberate)
+$ LONGP=$(rep 20 'alpha beta gamma delta epsilon')
+$ echo "victim, before: $(chat victim)"; remaining
+victim, before: 200
+x-ratelimit-remaining: 200
+$ echo "attacker names victim in the header and sends one large request: $(chat victim 150 "$LONGP")"
+attacker names victim in the header and sends one large request: 200
+$ echo "victim, after: $(chat victim)"
+victim, after: 429
+
+$ kubectl apply -f tenant-jwt.yaml
+securitypolicy.gateway.envoyproxy.io/tenant-jwt created
+
+$ kubectl get securitypolicy tenant-jwt -n p12-18-meter -o jsonpath='{range .status.ancestors[0].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Accepted=True Accepted
+$ echo "no token: $(chat victim)"
+no token: 401
+$ echo "the header alone: $(chat free)"
+the header alone: 401
+$ LONGP=$(rep 20 'alpha beta gamma delta epsilon')
+$ echo "a token for mallory, with a header naming bystander, one large request: $(CHAT_AUTH=$(mkjwt mallory) chat bystander 150 "$LONGP")"; usage
+a token for mallory, with a header naming bystander, one large request: 200
+{"prompt_tokens":105,"completion_tokens":100,"total_tokens":205}
+$ echo "bystander's own token afterwards: $(CHAT_AUTH=$(mkjwt bystander) chat bystander 50)"; remaining
+bystander's own token afterwards: 200
+x-ratelimit-remaining: 200
+$ P='one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree'
+$ echo "a token for free, asking for 200 tokens: $(CHAT_AUTH=$(mkjwt free) chat anything 200 "$P")"; usage
+a token for free, asking for 200 tokens: 200
+{"prompt_tokens":28,"completion_tokens":20,"total_tokens":48}
+
+## step 20: fallback to a second pool when the primary fails (deliberate: the primary is made to fail)
+$ served
+primary served 24 requests
+fallback served 0 requests
+$ echo '{"failure-injection-rate":100,"failure-types":["server_error"]}' > fi.json
+$ bpost primary admin/config fi.json >/dev/null
+$ echo "primary failing, 6 requests: $(for i in $(seq 6); do CHAT_AUTH=$(mkjwt fb$i) chat x 20; echo -n ' '; done)"
+primary failing, 6 requests: 200 200 200 200 200 200 
+$ served
+primary served 24 requests
+fallback served 6 requests
+$ echo '{"failure-injection-rate":0}' > fi.json
+$ bpost primary admin/config fi.json >/dev/null
+$ echo "primary healthy again, 4 requests: $(for i in $(seq 4); do CHAT_AUTH=$(mkjwt ok$i) chat x 20; echo -n ' '; done)"
+primary healthy again, 4 requests: 200 200 200 200 
+$ served
+primary served 28 requests
+fallback served 6 requests
+
+## step 21: a streamed response is charged when the stream ends
+$ CHAT_AUTH=$(mkjwt streamer) chat x 20 >/dev/null; echo "before the stream: $(remaining)"
+before the stream: x-ratelimit-remaining: 200
+$ curl -sN localhost:18081/v1/chat/completions -H 'Content-Type: application/json' -H "Authorization: Bearer $(mkjwt streamer)" -d '{"model":"bookstore-sim","stream":true,"max_tokens":40,"messages":[{"role":"user","content":"one two three four five six seven eight nine ten"}]}' | grep -o '"usage":{[^}]*}' | tail -n 1
+"usage":{"prompt_tokens":15,"completion_tokens":10,"total_tokens":25,"prompt_tokens_details":{"cached_tokens":0}
+$ CHAT_AUTH=$(mkjwt streamer) chat x 20 >/dev/null; echo "after the stream and one more small request: $(remaining)"
+after the stream and one more small request: x-ratelimit-remaining: 160
+
+## step 22: what cluster B held, measured, and cleanup
+$ kubectl get pods -A --no-headers | wc -l
+16
+$ kubectl get pods -A -o json | jq -r '[.items[] | select(.metadata.namespace | test("^(p12-18|redis|envoy)")) | .spec.containers[].resources.requests.memory // "0Mi" | sub("Mi$"; "") | tonumber] | add | "memory requested by the Pods of the lab and its controllers: \(.) Mi"'
+memory requested by the Pods of the lab and its controllers: 1088 Mi
+$ footprint "$CB-control-plane"
+NAME                         MEM USAGE / LIMIT     CPU %
+p12-18-meter-control-plane   1.276GiB / 15.61GiB   16.44%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=97
+full avg10=0.00 avg60=0.00 avg300=0.00 total=86
+
+$ kind get clusters | grep -c p12-18   # both clusters are gone
+0
+
+done: the exit status says the script reached its end, read the transcript for each step
