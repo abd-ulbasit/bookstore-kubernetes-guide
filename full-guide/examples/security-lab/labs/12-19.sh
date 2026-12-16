@@ -32,7 +32,9 @@
 # cluster (docker run, no network, read-only, non-root). It deletes the
 # namespace at the end. Nothing here reaches a cloud.
 #
-# The capacity script and its tests are in examples/inference-fleet (standard library).
+# The capacity script and its tests are in examples/inference-fleet (standard
+# library); its tensor-parallel rule is examples/serving-calc/serving_calc.py
+# from 12.17, copied next to it.
 # Tools. kind and kubectl come from the harness or the reader. The engines,
 # k6, Prometheus and python are third-party images pinned by digest. Needs
 # docker, jq, awk and envsubst. The one deliberate failure is labelled.
@@ -111,15 +113,15 @@ spec:
   policyTypes: ["Ingress"]
   ingress: [{from: [{podSelector: {matchExpressions: [{key: app, operator: In, values: [k6, prom]}]}}], ports: [{protocol: TCP, port: 8000}]}]
 YAML
+have_ns=1
 run <<'CMD'
 kubectl apply -f namespace.yaml
 kubectl get ns "$NS" -L pod-security.kubernetes.io/enforce
 CMD
-have_ns=1
 
 # The capacity script and its tests are in examples/inference-fleet. The lab
 # copies them, so the container below mounts a directory it owns read-only.
-mkdir cap && cp "$REPO"/full-guide/examples/inference-fleet/*.py cap/ || { echo "not in the repository: $REPO" >&2; exit 2; }
+mkdir cap && cp "$REPO"/full-guide/examples/inference-fleet/*.py "$REPO"/full-guide/examples/serving-calc/serving_calc.py cap/ || { echo "not in the repository: $REPO" >&2; exit 2; }
 chmod -R a+rX cap
 
 # The k6 script. MODE closed: VUS virtual users, each waiting for its last answer,
@@ -427,7 +429,7 @@ sweep_point() {
 run <<'CMD'
 for c in 1 2 4 8; do sweep_point $c; done
 CMD
-for j in short mix; do sed -i '1i c thr ttft_p95_s tok_s running waiting kv' "sweep-$j.tsv"; done
+for j in short mix; do { echo 'c thr ttft_p95_s tok_s running waiting kv'; cat "sweep-$j.tsv"; } >t && mv t "sweep-$j.tsv"; done
 cp sweep-short.tsv sweep-mix.tsv cap/ && chmod a+r cap/*.tsv
 
 echo '## step 5: the sweeps side by side, and the knee of each'
@@ -439,25 +441,25 @@ check "no sweep row is empty" awk -F'\t' 'FNR>1 && ($2=="" || $3=="" || $4=="") 
 
 echo '## step 6: the capacity script, its tests, and GPUs per replica'
 # The script runs in a python container with no network, a read-only root, no
-# capabilities and the invoking user, with the two files mounted read-only.
+# capabilities and the invoking user, with the files mounted read-only.
 PYRUN="docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 128m --user $(id -u):$(id -g) -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/cap -v $work/cap:/cap:ro -w /cap $PY_IMAGE"
 export PYRUN
 run <<'CMD'
-wc -l cap/fleet.py cap/test_fleet.py
+wc -l cap/fleet.py cap/test_fleet.py cap/serving_calc.py
 $PYRUN python -m unittest -v test_fleet 2>&1 | tail -n 32
 CMD
 $PYRUN python -m unittest test_fleet >/dev/null 2>&1; TESTS=$?
 check "the capacity script's tests pass" test "$TESTS" = 0
-echo 'The rule, in one line: the smallest tensor-parallel degree that divides the KV heads and keeps weights plus KV cache per GPU within 90 percent of GPU memory. 12.17 derives it.'
+echo 'The rule, in one line: the smallest valid tensor-parallel degree, one that keeps weights plus KV cache per GPU within 90 percent of GPU memory. Valid means it divides the attention heads, and divides the KV heads or is a multiple of them. 12.17 derives it.'
 echo
 # Model facts, from the model cards' config.json: Qwen2.5-7B-Instruct has 28 layers and 4 KV
 # heads (12.13); Qwen2.5-32B-Instruct has 64 layers, 8 KV heads, hidden size 5120 over 40
 # heads (head size 128), 32,763,876,352 BF16 parameters. KV bytes per token = 2 x layers x
 # KV heads x 128 x 2 = 57,344 and 262,144.
 run <<'CMD'
-echo "7B, 64 sequences of 2,048 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 7615616512 --bytes-per-param 2 --kv-bytes-per-token 57344 --kv-heads 4 --tokens-in-flight 131072 --gpu-gib 80 --usable 0.9
-echo "32B, 64 sequences of 4,096 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
-echo "32B, 32 sequences of 32,768 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --kv-heads 8 --tokens-in-flight 1048576 --gpu-gib 80 --usable 0.9
+echo "7B, 64 sequences of 2,048 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 7615616512 --bytes-per-param 2 --kv-bytes-per-token 57344 --attention-heads 28 --kv-heads 4 --tokens-in-flight 131072 --gpu-gib 80 --usable 0.9
+echo "32B, 64 sequences of 4,096 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --attention-heads 40 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
+echo "32B, 32 sequences of 32,768 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --attention-heads 40 --kv-heads 8 --tokens-in-flight 1048576 --gpu-gib 80 --usable 0.9
 CMD
 
 echo '## step 7: a planning rate from each sweep, replicas for a forecast peak, N+1 and zone loss'

@@ -5,7 +5,7 @@
 > choices that move those numbers. The lab runs a simulated fleet on kind, a
 > capacity script with tests, and a prefill/decode latency model.
 
-**Estimated time:** ~70 min read · ~15 min hands-on (the script ran in 538 s
+**Estimated time:** ~70 min read · ~15 min hands-on (the script ran in 397 s
 on the lab host once the cluster was up; creating the cluster and pulling
 images are extra)
 
@@ -18,6 +18,8 @@ images are extra)
 - [12.15](15-inference-routing-and-multi-host-serving.md): the prefill and
   decode reading and LeaderWorkerSet
 - [12.16](16-sharing-a-gpu-fleet.md): the acquisition table and MultiKueue
+- [12.17](17-serving-a-model-on-several-gpus.md): the tensor-parallel rule
+  and `serving_calc.py`, which the lab's script imports
 - [12.08](08-ml-platform-cost-and-mlops.md): cost per million tokens
 - [06.06](../06-production-readiness/06-capacity-and-cost.md): N+1 and zone
   loss as arithmetic
@@ -122,10 +124,11 @@ checked.
 | Threat | Control | Source |
 |---|---|---|
 | KV cache sent from prefill to decode is unencrypted, over the connector's own ports | Default-deny NetworkPolicy between the pools. Allow only the pool pair, and only the ports the connector uses: for NIXL, `VLLM_NIXL_SIDE_CHANNEL_PORT` (default 5600, plus one port per data-parallel rank); for Mooncake, `VLLM_MOONCAKE_BOOTSTRAP_PORT` (default 8998). The transfer's data plane is separate and those pages do not list its ports. Do not publish any of them. | [vLLM security guide][e1], [NIXL connector][e20], [Mooncake connector][e21] |
-| A shared prefix cache or offload tier serves one tenant's prefix to another | A per-request `cache_salt`, so only requests with the same salt share a cached prefix. [12.09](09-securing-llm-serving-and-model-supply-chain.md) names the cross-tenant case under LLM02, cited and not run. | [vLLM prefix caching][e-pc] |
-| A streaming loader reads weights from object storage with a broad credential | A dedicated ServiceAccount, bound to a bucket-viewer role only (the GKE page cited here shows the Workload Identity binding, which this guide does not run). Weights come from a pinned digest or an `oci://` tag, never `latest`. | [Run:ai streamer on GKE][x10], [KServe modelcar][x16] |
-| `/metrics` and `/kv_event_sources` on an engine are open endpoints | A NetworkPolicy that lets only Prometheus reach them | [vLLM security guide][e1] |
-| A planning script guesses a price or a throughput | No defaults. Every number is an argument with a source. Run the script with no network, a read-only root filesystem and no capabilities. | [Baseline in 01.01](../01-core-workloads/01-pods.md#baseline) |
+| A shared prefix cache or offload tier serves one tenant's prefix to another | A per-request `cache_salt`, so only requests with the same salt share a cached prefix. The gateway derives the salt from the authenticated tenant and never from client input, and the salt must not be guessable: requests share a prefix only when they agree on a salt, so a salt the client chooses isolates nothing. [12.09](09-securing-llm-serving-and-model-supply-chain.md) names the cross-tenant case under LLM02, cited and not run. | [vLLM prefix caching][e-pc] |
+| A streaming loader reads weights from object storage with a broad credential | A dedicated ServiceAccount, bound to a bucket-viewer role only (the GKE page cited here shows the Workload Identity binding, which this guide does not run). Weights come from an `oci://` modelcar pinned by digest, never `latest`. For bucket weights a digest means nothing to a streaming load, so check a checksum or use object versioning before serving. | [Run:ai streamer on GKE][x10], [KServe modelcar][x16] |
+| `/metrics` and `/kv_event_sources` on an engine are open endpoints | Both share the API port, so a NetworkPolicy can only limit which Pods reach the engine at all (the router or gateway and Prometheus). To hide `/metrics` from API clients, put a proxy or router in front that exposes only the API paths, or bind metrics to a separate listener if the engine offers one. | [vLLM security guide][e1] |
+| A planning script guesses a price or a throughput | No defaults. Every number is an argument, and every argument has a dated source. | This chapter's script |
+| A planning tool runs with more access than it needs | The baseline applied to a tool: no network, a read-only root filesystem, no capabilities and a non-root user. It does not stop a wrong number. | [Baseline in 01.01](../01-core-workloads/01-pods.md#baseline) |
 
 The vLLM security guide lists KV cache transfer among the communications that
 are insecure by default, and its PyTorch Distributed note says messages are
@@ -143,11 +146,14 @@ What the lab shows of these controls is narrower than the table. It applies a
 default-deny policy with explicit allows for k6 and Prometheus (step 1). In
 step 2 it sends one request from a Pod that no allow rule names, and the
 request gets no answer, while the same request from the Prometheus Pod is
-answered. That is the fourth row's control, on port 8000. The lab also runs
-the capacity script with no network, a read-only root and no capabilities
-(step 6). Its simulators open no KV port, so the first row rests on the cited
-guide and connector pages. The second and third rows are not exercised: the
-lab has no shared cache and no loader.
+answered. That shows which Pods can reach port 8000, and nothing finer. The
+request asks for `/health/ready`, and `/metrics` sits on the same port as the
+API, so a NetworkPolicy cannot allow one path and deny the other. The lab also
+runs the capacity script with no network, a read-only root and no capabilities
+(step 6), which is the baseline row for a tool. Its simulators open no KV
+port, so the first row rests on the cited guide and connector pages. The
+second and third rows are not exercised: the lab has no shared cache and no
+loader.
 
 The controls are not new. The baseline in
 [01.01](../01-core-workloads/01-pods.md) and the NetworkPolicy in
@@ -272,12 +278,13 @@ engine's own time-to-first-token histogram over a 30 s window (steps 4
 and 5).
 
 Both knees sit at 4 users, so the knee rule alone does not separate the two
-classes. At the knee, short prompts reach 2.310 requests per second with a
-TTFT p95 of 0.47 s. The mix reaches 1.207 requests per second at the same user
-count, and its TTFT p95 there is 4.25 s, about 9 times as long. Past the knee,
-short prompts barely move (2.310 to 2.379 requests per second) while their
-TTFT p95 climbs to 2.49 s. The mix loses throughput past the knee: 1.207
-falls to 1.172 requests per second while its TTFT p95 climbs to 7.30 s.
+classes. At the knee, short prompts reach 2.276 requests per second with a
+TTFT p95 of 0.47 s. The mix reaches 1.241 requests per second at the same user
+count, and its TTFT p95 there is 4.19 s, roughly 9 times as long (a ratio of
+interpolated p95s). Past the knee, short prompts barely move (2.276 to 2.345
+requests per second) while their TTFT p95 climbs to 3.62 s. The mix loses
+throughput past the knee: 1.241 falls to 1.069 requests per second while its
+TTFT p95 climbs to 8.50 s.
 
 The knee says where throughput stops growing. The SLO says which point you can
 afford. The next subsection uses the SLO.
@@ -286,19 +293,22 @@ afford. The next subsection uses the SLO.
 
 The planning rate is the best throughput at or below the knee whose TTFT p95
 meets the SLO. The SLO here is 2.5 s. That is a histogram bucket edge, so the
-quantile does not depend on how the histogram is interpolated. The forecast
-peak is 12 requests per second. Step 7 of the lab runs the capacity script
-on each sweep:
+check `p95 <= 2.5 s` is exact: the bucket count at 2.5 s says whether 95
+percent of requests finished within it. The p95 values the lab prints are not
+exact. Prometheus interpolates linearly inside a bucket, so a printed 2.46 s
+says only that the p95 lies in the 1.0 to 2.5 s bucket. The forecast peak is
+12 requests per second. Step 7 of the lab runs the capacity script on each
+sweep:
 
-- For short prompts the planning point is 4 users, the knee itself: 2.310
+- For short prompts the planning point is 4 users, the knee itself: 2.276
   requests per second at a TTFT p95 of 0.47 s.
 - For the mix it is 2 users, below the knee. At 4 users the mix's TTFT p95
-  is 4.25 s, which breaks the SLO, so the best point that meets it is the one
-  before: 0.793 requests per second at 2.47 s.
+  is 4.19 s, which breaks the SLO, so the best point that meets it is the one
+  before: 0.793 requests per second at 2.46 s.
 
 The replica count is the peak divided by the planning rate, rounded up:
 
-- short prompts: ceil(12 / 2.310) = 6 replicas;
+- short prompts: ceil(12 / 2.276) = 6 replicas;
 - the mix: ceil(12 / 0.793) = 16 replicas.
 
 The absolute rates come from a simulator and will not hold on your hardware.
@@ -315,19 +325,21 @@ refusal is checked, not assumed.
 
 ### GPUs per replica
 
-The rule, in one line: the smallest tensor-parallel degree, up to the number
-of KV heads, that divides the KV heads and keeps weights plus KV cache per GPU
-within 90 percent of GPU memory. A degree above the KV heads can also be valid.
-It must divide the attention heads and be a multiple of the KV heads, and each
-KV head is then replicated, so the KV share per GPU stops shrinking. The script
-does not search those degrees and does not check the attention heads, so a case
-that needs one, such as a very large model across two nodes, gets "no degree
-fits". The derivation is in [12.17][c17].
+The rule, in one line: the smallest valid tensor-parallel degree that keeps
+weights plus KV cache per GPU within 90 percent of GPU memory. A degree is
+valid when it divides the attention heads and either divides the KV heads or
+is a multiple of them. Above the KV heads each KV head is replicated, so the
+KV share per GPU stops shrinking. The script does not restate that rule. It
+imports `tensor_parallel_choices` from `serving_calc.py`, the calculator
+[12.17][c17] ships in `examples/serving-calc`, and tries the valid degrees up
+to 64. Its `tp` command lists them for any model: `python3 -I serving_calc.py
+tp llama-3.1-70b`. The script therefore needs the model's attention heads as
+well as its KV heads. The derivation is in 12.17.
 
 The capacity script has a test for the cache arithmetic against 12.13's table
 row. A 24 GiB card at 0.90 leaves room for 138,839 tokens for
 Qwen2.5-7B-Instruct, and `test_cache_room_matches_12_13_table` checks it. The
-lab runs the whole suite of 22 tests (step 6).
+lab runs the whole suite of 24 tests (step 6).
 
 Three cases ran, with weights counted at two bytes per parameter. The first
 model is Qwen2.5-7B, with 7,615,616,512 parameters, 57,344 KV bytes per token
@@ -345,9 +357,9 @@ parameters, 64 layers, 8 KV heads and a head size of 128. Those values give
 The usable budget is 72.0 GiB per GPU, which is 90 percent of 80 GiB. The 7B
 model fits on one GPU. The 32B model at 64 sequences of 4,096
 tokens needs two. At 32 sequences of 32,768 tokens it needs eight, which is a
-whole 8-GPU node. Up to the 8 KV heads, the degrees that divide them are 1, 2,
-4 and 8. Each also divides the model's 40 attention heads. The script takes the
-smallest one that fits.
+whole 8-GPU node. For 40 attention heads and 8 KV heads, the valid degrees up
+to 64 are 1, 2, 4, 8 and 40. The script takes the smallest one that fits. A
+case that needs more than 8 GPUs therefore gets 40, not "no degree fits".
 
 The degree sets the replica's shape. A 7B replica takes one GPU, so a node of
 8 GPUs holds 8 replicas. A 32B replica at 32,768 tokens takes a whole node.
@@ -389,7 +401,7 @@ more than one region at once is a separate topic.
 With R regions, each region runs at most (R-1)/R of its capacity in normal
 load, so that the other regions can carry one region's share if it fails.
 Each region therefore holds ceil(peak / (R-1)) replicas. Step 8 runs three
-cases for a peak of 12 replicas, using the mix's planning TTFT p95 of 2.47 s
+cases for a peak of 12 replicas, using the mix's planning TTFT p95 of 2.46 s
 and the East US to West US 2 round trip of 71 ms:
 
 | Regions | Replicas each | In all | Normal load |
@@ -406,12 +418,15 @@ East US to East US 2, 71 ms from East US to West US 2 and 83 ms from East US
 to West Europe. The page was updated on 2026-08-20. Source: [Azure network
 latency][azure].
 
-The script adds the 71 ms round trip to the mix's TTFT p95 of 2.47 s. That
-gives 2.541 s, which breaks the 2.5 s SLO. A failover can spend the SLO on the
+The script adds the 71 ms round trip to the mix's TTFT p95 of 2.46 s and
+prints 2.531 s. Read that sum with care. The 2.46 s is an interpolated
+estimate inside the 1.0 to 2.5 s bucket, so the p95 is known only to be at
+most 2.5 s, and adding 71 ms to it can exceed the SLO. The 0.031 s overshoot
+is not a measurement. The sum shows that a failover can spend the SLO on the
 round trip alone, before any queueing. So a failover needs its own latency
-budget, with its own number. This section does not set that number. The
-lab has one cluster, so no real failover ran: the 71 ms is an input added by
-arithmetic.
+budget, with its own number, set with a finer bucket near the SLO. This
+section does not set that number. The lab has one cluster, so no real
+failover ran: the 71 ms is an input added by arithmetic.
 
 What moves across regions without a user waiting on the round trip is batch
 work. [12.16](16-sharing-a-gpu-fleet.md) covers MultiKueue for batch. The
@@ -448,7 +463,7 @@ SLO-met cost per million tokens
 ```
 
 The SLO factor is the throughput at the planning point over the sweep's
-maximum throughput. For the mix it is 0.66. For short prompts only it is
+maximum throughput. For the mix it is 0.64. For short prompts only it is
 0.97. Both come from the lab's simulated engine, so they carry only the shape
 of the queueing from the stand-in. The size of the factor is not a measurement
 of any real engine.
@@ -493,20 +508,20 @@ v0.21-era benchmarks. The ratios are H200 over H100 1.145 and GH200 over H100
 4,773.33, a ratio of 1.142. The page has no FP8 rows for B200 or GB200, which
 it lists only at FP4, so this section makes no B200 comparison.
 
-Step 8 ran the cost command for four rows at the mix's factor of 0.66, one GPU
+Step 8 ran the cost command for four rows at the mix's factor of 0.64, one GPU
 each:
 
 | Row | USD per GPU-hour | Tokens per second | USD per million SLO-met tokens |
 |---|---|---|---|
-| Azure H100 on demand | 15.977 | 14,991.62 | 0.4485 |
-| Azure H200 on demand | 13.78 | 17,162.49 | 0.3379 |
-| Lambda H100 SXM | 4.89 | 14,991.62 | 0.1373 |
-| Lambda GH200 | 2.59 | 16,352.99 | 0.0667 |
+| Azure H100 on demand | 15.977 | 14,991.62 | 0.4626 |
+| Azure H200 on demand | 13.78 | 17,162.49 | 0.3485 |
+| Lambda H100 SXM | 4.89 | 14,991.62 | 0.1416 |
+| Lambda GH200 | 2.59 | 16,352.99 | 0.0687 |
 
 Read the rows together. The provider moves the answer more than the GPU class
-does. The same H100 costs 0.4485 USD per million SLO-met tokens on Azure and
-0.1373 on Lambda, a factor of about 3.3 (derived). H200 on Azure comes out at
-0.3379 because its GPU-hour price is lower and its throughput is 14 percent
+does. The same H100 costs 0.4626 USD per million SLO-met tokens on Azure and
+0.1416 on Lambda, a factor of about 3.3 (derived). H200 on Azure comes out at
+0.3485 because its GPU-hour price is lower and its throughput is 14 percent
 higher (the ratio is 1.145). That is a factor of 1.3 between the two Azure
 classes, against 3.3 between the two providers for one class. Price the
 provider before you price the GPU.
@@ -702,7 +717,7 @@ read for this section, so the section makes no claim about it.
 | SGLang v1.0.0 | `/metrics` on the server port, only with `--enable-metrics` ([production metrics][e3]) | TTFT `sglang:time_to_first_token_seconds`; inter-token latency `sglang:inter_token_latency_seconds`; queue `sglang:num_queue_reqs` and `sglang:num_running_reqs`; KV usage `sglang:token_usage`; also `sglang:cache_hit_rate` | `/health`, `/health_generate` (one token) and `/ready`, which answers 200 only when the server accepts new requests and 503 while starting, paused, unhealthy or shutting down ([native API][e-sgl-api]); shutdown not checked | `docker/k8s-sglang-service.yaml` and `docker/k8s-sglang-distributed-sts.yaml` in the [repo][e4] |
 | TensorRT-LLM v1.3.0 with Triton v2.75.0 | `trtllm-serve` exposes `/health` and `/metrics`. Its `/metrics` is a beta JSON list of per-iteration stats, not Prometheus text ([trtllm-serve][e5]) | None in Prometheus form from `trtllm-serve`. Triton serves Prometheus on port 8002 at `/metrics`, with `nv_inference_queue_duration_us` for queue time and `nv_inference_first_response_histogram_ms` for first response ([Triton metrics][e6]). The TensorRT-LLM backend adds `nv_trt_llm_*` gauges there: `nv_trt_llm_request_metrics{request_type="waiting"}` for queue, `nv_trt_llm_kv_cache_block_metrics` (`fraction`, `used`, `free`, `max`) for KV, and `nv_trt_llm_disaggregated_serving_metrics` with `kv_cache_transfer_ms` ([backend README][e-tb]). The README was read on `main` of that repository and not matched to TensorRT-LLM v1.3.0. No inter-token series was found in either source | `/health` on `trtllm-serve`; `/v2/health/ready` on Triton, which with `--strict-readiness` (default true) is ready only when all selected models are loaded ([deploy guide][e-triton-deploy]); shutdown not checked | not checked |
 | NVIDIA Dynamo v1.7.1 | Frontend: `dynamo_frontend_time_to_first_token_seconds`, `dynamo_frontend_inter_token_latency_seconds`, `dynamo_frontend_queued_requests` ([metrics catalog][e7]). Engine: `trtllm_` names behind `--publish-metrics`, with TTFT and queue time but no inter-token series ([comparison][e8]) | Frontend names as listed. KV usage not checked | Workers drain on SIGTERM: endpoints unregister first, then in-flight requests get a grace period (default 5 s), and the whole drain is bounded by `DYN_RUNTIME_GRACEFUL_SHUTDOWN_TIMEOUT_SECS` (default 900 s) ([graceful shutdown][e9]) | CRDs in `nvidia.com`: `DynamoGraphDeployment` and `DynamoComponentDeployment` are v1beta1, served and storage, with v1alpha1 deprecated. The same directory also has, among others, `DynamoGraphDeploymentRequest`, `DynamoGraphDeploymentScalingAdapter`, `DynamoGraphDeploymentRun` and `DynamoGraphDeploymentCandidate` ([CRD bases][e10]) |
-| Ray Serve, Ray 2.61.0 | Ray Serve LLM exposes an OpenAI-compatible API over engine-agnostic backends such as vLLM and SGLang ([Serve LLM][e-ray-llm]) | Generic `ray_serve_num_ongoing_http_requests`, `ray_serve_deployment_processing_latency_ms`, `ray_serve_replica_utilization_percent` and, for queue, `ray_serve_deployment_queued_queries` (requests waiting to be assigned to a replica) ([monitoring][e11]). With Ray Serve LLM, engine metrics, including vLLM's TTFT, TPOT and KV cache utilisation, come out through Ray's metrics endpoint, with a Serve LLM Grafana dashboard ([observability][e-ray-obs]). The names under Ray's endpoint were not checked | The `/-/healthz` route is named in the [config page][e-ray-cfg]; shutdown not checked | KubeRay `RayService` ([production guide][e12]). |
+| Ray Serve, Ray 2.61.0 | Ray Serve LLM exposes an OpenAI-compatible API over engine-agnostic backends such as vLLM and SGLang ([Serve LLM][e-ray-llm]) | Generic `ray_serve_num_ongoing_http_requests`, `ray_serve_deployment_processing_latency_ms`, `ray_serve_replica_utilization_percent` and, for queue, `ray_serve_deployment_queued_queries` (requests waiting to be assigned to a replica) ([monitoring][e11]). With Ray Serve LLM, engine metrics, including vLLM's TTFT, TPOT and KV cache utilisation, come out through Ray's metrics endpoint, with a Serve LLM Grafana dashboard ([observability][e-ray-obs]). The names under Ray's endpoint were not checked | The `/-/healthz` route is named in the [config page][e-ray-cfg]; shutdown not checked | KubeRay `RayService` ([production guide][e12]). The guide installs KubeRay for training in [12.04](04-distributed-training.md) and has no Ray Serve chapter. |
 
 The metric names differ from one engine to the next. The SLI rules in 12.13
 name the vLLM series, so each other engine needs its own mapping before those
@@ -825,15 +840,15 @@ Each prompt length ran three times (step 9). The means, in milliseconds, were:
 
 | Prompt tokens | Prefill | Transfer at 25 Gbit/s | Transfer at 5 Gbit/s |
 |---|---|---|---|
-| 100 | 43 | 4 | 16 |
-| 1,000 | 133 | 25 | 118 |
-| 3,000 | 336 | 75 | 352 |
+| 100 | 42 | 4 | 14 |
+| 1,000 | 134 | 25 | 118 |
+| 3,000 | 336 | 80 | 350 |
 
-At 3,000 tokens the 25 Gbit/s transfer is 75 of 336 ms, about 22 percent of
-the prefill. The 5 Gbit/s transfer is 352 ms, which is 105 percent of the same
+At 3,000 tokens the 25 Gbit/s transfer is 80 of 336 ms, about 24 percent of
+the prefill. The 5 Gbit/s transfer is 350 ms, which is 104 percent of the same
 prefill. That is close to the 115 percent the arithmetic gave above. The share
-rises with prompt length. Derived from the table, the 5 Gbit/s share is 37
-percent at 100 tokens and 89 percent at 1,000 tokens.
+rises with prompt length. Derived from the table, the 5 Gbit/s share is 33
+percent at 100 tokens and 88 percent at 1,000 tokens.
 
 The model adds no queueing, no hand-off delay, and no interference between
 prefill and decode work. Each request is a fixed sum of prefill time and
@@ -966,10 +981,10 @@ throughput.
 It does not pay in three cases.
 
 - The link makes the transfer a large share of prefill. The 5 Gbit/s row is the
-  example. At 3,000 tokens the transfer was 105 percent of the prefill in the
+  example. At 3,000 tokens the transfer was 104 percent of the prefill in the
   table, and the arithmetic gave 115 percent.
-- The prompts are short. The 100-token row moved 4 ms at 25 Gbit/s and 16 ms at
-  5 Gbit/s, against a 43 ms prefill. Short prompts move few bytes, so the second
+- The prompts are short. The 100-token row moved 4 ms at 25 Gbit/s and 14 ms at
+  5 Gbit/s, against a 42 ms prefill. Short prompts move few bytes, so the second
   hop buys little.
 - A prefix cache already removes the prefill. Then there is little prefill left
   to move to another engine, and the hop has nothing to save.
@@ -1000,7 +1015,9 @@ context current, and run the script from the repository root:
 bash full-guide/examples/security-lab/labs/12-19.sh
 ```
 
-The script needs `docker`, `kubectl`, `jq`, `awk` and `envsubst`. It creates
+The script needs `docker`, `kubectl`, `jq`, `awk` and `envsubst`, and a
+`date` that prints nanoseconds for `%N`: GNU `date` on Linux, or a recent
+macOS (check with `date +%s%N`). It creates
 one namespace, `p12-19-fleet`, and deletes it at the end.
 
 ### Lab header
@@ -1008,25 +1025,26 @@ one namespace, `p12-19-fleet`, and deletes it at the end.
 - **Tier.** A. The cluster is kind on your own machine.
 - **Cluster.** kind, one node, Kubernetes v1.37.0, kind v0.33.0 and kubectl
   v1.37.2.
-- **Scripts and evidence.** `examples/security-lab/labs/12-19.sh` (583 lines,
+- **Scripts and evidence.** `examples/security-lab/labs/12-19.sh` (585 lines,
   12 numbered steps), `examples/inference-fleet/fleet.py` and
-  `test_fleet.py`, and the transcript at
+  `test_fleet.py`, `examples/serving-calc/serving_calc.py` (12.17's
+  calculator, copied next to them), and the transcript at
   `examples/security-lab/evidence/12-19.txt`. Paths are relative to
   `full-guide/`.
 - **Recording.** Local recording on the lab host, run with the local
-  harness, run 4 of 4. The host runs Ubuntu with 4 vCPU and about 7 GiB of
+  harness, run 5 of 5. The host runs Ubuntu with 4 vCPU and about 7 GiB of
   memory. The node runtime is containerd 2.3.4. etcd runs with
   `unsafe-no-fsync`, because the host disk is slow. Do not copy that etcd
   setting to a cluster you keep.
 - **Images.** Pinned by digest, with the tag in a comment. The digests come
   from `docker buildx imagetools inspect` on the lab host. The script sets
   them at the top, shown after this list.
-- **Memory.** The node container read 954, 965, 987 MiB and 1.085 GiB at 45 s
-  into the 1, 2, 4 and 8 user points. Both k6 Jobs and both engines were busy
-  at those points. At the end of the run, with five engines and Prometheus up,
-  it read 842 MiB. Step 11 shows the figures.
+- **Memory.** The node container read 988 MiB, 1.079, 1.098 and 1.108 GiB
+  at 45 s into the 1, 2, 4 and 8 user points. Both k6 Jobs and both engines
+  were busy at those points. At the end of the run, with five engines and Prometheus up,
+  it read 1.139 GiB. Step 11 shows the figures.
 - **Cleanup.** The lab deletes the namespace `p12-19-fleet` at the end.
-- **Run time.** The script ran in 538 s in run 4, with the kind cluster
+- **Run time.** The script ran in 397 s in run 5, with the kind cluster
   already up. The last line of the transcript prints it.
 - **What did not work the first time.**
   - Run 1 ran on a runner, because the host was full. It passed its checks,
@@ -1037,10 +1055,14 @@ one namespace, `p12-19-fleet`, and deletes it at the end.
     relative on a runner.
   - Run 3 ran on the lab host and failed no check. It was the recording
     until the review asked for a request that a policy denies.
-  - Run 4 is the recording in the evidence file. It adds that request to step
-    2, ran on the lab host and failed no check. Its sweep numbers differ a
-    little from run 3's, because the simulator's queueing is not repeatable
-    to the last digit, so every figure in this chapter is run 4's.
+  - Run 4 added that request to step 2, ran on the lab host and failed no
+    check. It was the recording until the second review.
+  - Run 5 is the recording in the evidence file. It ran on the lab host after
+    the second review, which made the sweep's header insert portable and put
+    `serving_calc.py` in the capacity script. It failed no check. Its sweep
+    numbers differ a little from run 4's, because the simulator's queueing is
+    not repeatable to the last digit, so every figure in this chapter is
+    run 5's.
 
 The images, as the script sets them:
 
@@ -1283,8 +1305,10 @@ labelled `app=intruder`, which no allow rule names. It is restricted like the
 rest and uses the Prometheus image only for its `wget`. The Pod asks
 `sim-short` for `/health/ready` with a 5 s timeout. The same request from the
 Prometheus Pod, which the rules do name, goes right after it. The first
-request is the deliberate failure of this step, and it must get no answer. The block is `intruder.yaml` as `envsubst` fills it in, with the same
-pinned image as `prom.yaml`.
+request is the deliberate failure of this step, and it must get no answer. The
+default-deny egress policy and the engine's ingress rule both stop it, so the
+result shows port-level reach only. The block is `intruder.yaml` as `envsubst`
+fills it in, with the same pinned image as `prom.yaml`.
 
 ```yaml
 apiVersion: v1
@@ -1376,17 +1400,17 @@ echo "configured: 30 ms + 2 ms per prompt token, and one output token adds no de
 
 <!-- gate: output -->
 ```
-10 words: 285 ms
-100 words: 511 ms
-1000 words: 2258 ms
-3000 words: 6226 ms
+10 words: 286 ms
+100 words: 436 ms
+1000 words: 2269 ms
+3000 words: 6266 ms
 configured: 30 ms + 2 ms per prompt token, and one output token adds no decode time
 ```
 
 The timings go through `kubectl exec`, so each one carries the exec overhead,
 a few hundred milliseconds that the engine does not spend. The slope is the
 number to read. From 1,000 to 3,000 words the time rises by
-3,968 ms, which is about 2 ms a word (1.98 derived). That is the value
+3,997 ms, which is about 2 ms a word (2.00 derived). That is the value
 configured with `--prefill-time-per-token=2ms`.
 
 ### Part 2: the sweeps side by side
@@ -1453,7 +1477,9 @@ spec:
       volumes: [{name: scripts, configMap: {name: k6-script}}, {name: tmp, emptyDir: {}}]
 ```
 
-The script's `sweep_point` helper starts the two Jobs, waits, queries
+The helpers `k6start`, `k6finish` and `sweep_point` are shell functions
+defined in the lab script, so the commands in this chapter that call them run
+only inside it. `sweep_point` starts the two Jobs, waits, queries
 Prometheus and prints the k6 line of each. The k6 line shows completed
 requests and the failure count:
 
@@ -1463,10 +1489,10 @@ for c in 1 2 4 8; do sweep_point $c; done
 
 <!-- gate: output -->
 ```
-c=1: LOAD mix=short vus=1 completed=46 failed=0 | LOAD mix=mix vus=1 completed=26 failed=0
+c=1: LOAD mix=short vus=1 completed=45 failed=0 | LOAD mix=mix vus=1 completed=27 failed=0
 c=2: LOAD mix=short vus=2 completed=77 failed=0 | LOAD mix=mix vus=2 completed=46 failed=0
 c=4: LOAD mix=short vus=4 completed=116 failed=0 | LOAD mix=mix vus=4 completed=65 failed=0
-c=8: LOAD mix=short vus=8 completed=117 failed=0 | LOAD mix=mix vus=8 completed=69 failed=0
+c=8: LOAD mix=short vus=8 completed=119 failed=0 | LOAD mix=mix vus=8 completed=70 failed=0
 ```
 
 Step 5 puts the two sweeps side by side. Each row is one user count. The
@@ -1481,86 +1507,90 @@ paste sweep-short.tsv sweep-mix.tsv | awk -F'\t' 'NR==1{printf "%4s | %9s %11s %
 <!-- gate: output -->
 ```
 users | short r/s short TTFT95 short tok/s |   mix r/s  mix TTFT95 mix tok/s
-   1 |     0.931      0.24 s      34.0 |     0.483      2.22 s      27.9
-   2 |     1.586      0.42 s      59.6 |     0.793      2.47 s      46.7
-   4 |     2.310      0.47 s      95.1 |     1.207      4.25 s      74.1
-   8 |     2.379      2.49 s      93.8 |     1.172      7.30 s      75.3
+   1 |     0.966      0.24 s      35.3 |     0.483      2.12 s      33.7
+   2 |     1.552      0.42 s      58.6 |     0.793      2.46 s      45.9
+   4 |     2.276      0.47 s      93.1 |     1.241      4.19 s      78.6
+   8 |     2.345      3.62 s      94.3 |     1.069      8.50 s      77.0
 
 check: no sweep row is empty: ok
 ```
 
-Read the `short` columns first. Requests per second rise from 2.310 at 4 users
-to 2.379 at 8 users, but the 95th percentile of time to first token jumps
-from 0.47 s to 2.49 s. More users add queue time, not throughput. The `mix`
-columns show the same effect harder: throughput falls from 1.207 to 1.172
-requests per second while the 95th percentile climbs to 7.30 s.
+Read the `short` columns first. Requests per second rise from 2.276 at 4 users
+to 2.345 at 8 users, but the 95th percentile of time to first token jumps
+from 0.47 s to 3.62 s. More users add queue time, not throughput. The `mix`
+columns show the same effect harder: throughput falls from 1.241 to 1.069
+requests per second while the 95th percentile climbs to 8.50 s.
 The knee is at 4 users for both, so the knee rule does not tell them apart.
-The TTFT at that load does: 0.47 s against 4.25 s. A capacity plan that uses
+The TTFT at that load does: 0.47 s against 4.19 s. A capacity plan that uses
 the short sweep for a mixed workload will be too optimistic.
 
 ### Part 3: the capacity script and its tests
 
-The planning script is [fleet.py][x-fleet], 170 lines, and its tests are
-[test_fleet.py][x-test], 92 lines. Both use the Python standard library only.
+The planning script is [fleet.py][x-fleet], 176 lines, and its tests are
+[test_fleet.py][x-test], 102 lines. Both use the Python standard library
+only, and the script imports [serving_calc.py][x-calc] from 12.17.
 The script has no defaults: every number a run uses is an argument, so each
 result shows its inputs.
 
-The lab copies both files into a directory named `cap` and runs them in the
-`python:3.12-slim` image, pinned by the index digest in the header above. The
-run uses this command, held in `$PYRUN`:
+The lab copies those two files and `serving_calc.py` into a directory named
+`cap` and runs them in the `python:3.12-slim` image, pinned by the index
+digest in the header above. The run uses this command, held in `$PYRUN`:
 
 ```bash
 PYRUN="docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 128m --user $(id -u):$(id -g) -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/cap -v $work/cap:/cap:ro -w /cap $PY_IMAGE"
 ```
 
 Under those flags the container has no network, no capabilities and no
-writable path except a 16 MiB `/tmp`, and the two files are mounted
-read-only. A planning script that guesses a price is a threat, and a script
-that cannot reach the network cannot fetch one. The container also runs as
-the invoking user, not root. `PYRUN` stands for that command below. Plain
-`python` in a directory with the two files runs the same commands.
+writable path except a 16 MiB `/tmp`, and the files are mounted read-only.
+That is the baseline applied to a tool, so a bug or a bad input cannot reach
+anything. It does not stop a wrong number: that control is the lack of
+defaults and the dated source behind each argument. The container also runs
+as the invoking user, not root. `PYRUN` stands for that command below. Plain
+`python` in a directory with the same files runs the same commands.
 
 The function that sets GPUs per replica is `gpus_per_replica`. It tries each
-tensor-parallel degree from 1 to the number of KV heads, skips the ones that
-do not divide the KV heads, and returns the first whose share of weights plus
-KV cache fits in the usable memory:
+valid tensor-parallel degree up to 64, in order, and returns the first whose
+share of weights plus KV cache fits in the usable memory:
 
 ```python
-def gpus_per_replica(params, bytes_per_param, kv_bytes_per_token, kv_heads,
-                     tokens_in_flight, gpu_gib, usable):
-    """The rule: the smallest tensor-parallel degree, up to the KV heads, that
-    divides the KV heads and keeps weights plus KV cache per GPU within usable
-    x GPU memory. It does not check the attention heads or try degrees above
-    the KV heads (12.17)."""
+def gpus_per_replica(params, bytes_per_param, kv_bytes_per_token, attention_heads,
+                     kv_heads, tokens_in_flight, gpu_gib, usable, limit=64):
+    """The rule: the smallest tensor-parallel degree that serving_calc accepts for
+    the model (it divides the attention heads, and it divides the KV heads or is
+    a multiple of them) and keeps weights plus KV cache per GPU within usable x
+    GPU memory. Degrees up to `limit` are tried. A degree above the KV heads
+    replicates each KV head, so the per-GPU figure here is then optimistic for
+    the cache (12.17)."""
     total = params * bytes_per_param + kv_bytes_per_token * tokens_in_flight
-    for tp in range(1, kv_heads + 1):
-        if kv_heads % tp == 0 and total / tp <= usable * gpu_gib * GIB:
+    for tp in serving_calc.tensor_parallel_choices(attention_heads, kv_heads, limit):
+        if total / tp <= usable * gpu_gib * GIB:
             return tp, total / tp / GIB
     return None, None
 ```
 
 The rule is the one stated under "GPUs per replica" above.
 
-The 22 tests cover cost, headroom, the rule and the sweep. Three of them tie
+The 24 tests cover cost, headroom, the rule and the sweep. Three of them tie
 the script to earlier chapters. `test_cache_room_matches_12_13_table` checks
 the 138,839 cache tokens from [12.13][c13]. `test_matches_06_06` checks the 5
 and 6 nodes from [06.06][c06-06]. `test_matches_12_08` checks the 0.0888 USD
 per million tokens from [12.08][c12-08].
 
 ```bash
-wc -l cap/fleet.py cap/test_fleet.py
+wc -l cap/fleet.py cap/test_fleet.py cap/serving_calc.py
 $PYRUN python -m unittest -v test_fleet 2>&1 | tail -n 32
 ```
 
 <!-- gate: output -->
 ```text
-  170 cap/fleet.py
-   92 cap/test_fleet.py
-  262 total
+  176 cap/fleet.py
+  102 cap/test_fleet.py
+  265 cap/serving_calc.py
+  543 total
 # ...
 
 ----------------------------------------------------------------------
-Ran 22 tests in 0.006s
+Ran 24 tests in 0.005s
 
 OK
 
@@ -1570,12 +1600,13 @@ check: the capacity script's tests pass: ok
 The three GPU runs use the 7B model from 12.13 (7,615,616,512 parameters at
 2 bytes, 57,344 KV bytes per token) and Qwen2.5-32B-Instruct (262,144 KV
 bytes per token, derived from 64 layers, 8 KV heads, head size 128 and BF16).
-The model facts come from the model cards' `config.json`.
+The models have 28 and 40 attention heads. The model facts come from the model
+cards' `config.json`.
 
 ```bash
-echo "7B, 64 sequences of 2,048 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 7615616512 --bytes-per-param 2 --kv-bytes-per-token 57344 --kv-heads 4 --tokens-in-flight 131072 --gpu-gib 80 --usable 0.9
-echo "32B, 64 sequences of 4,096 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
-echo "32B, 32 sequences of 32,768 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --kv-heads 8 --tokens-in-flight 1048576 --gpu-gib 80 --usable 0.9
+echo "7B, 64 sequences of 2,048 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 7615616512 --bytes-per-param 2 --kv-bytes-per-token 57344 --attention-heads 28 --kv-heads 4 --tokens-in-flight 131072 --gpu-gib 80 --usable 0.9
+echo "32B, 64 sequences of 4,096 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --attention-heads 40 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
+echo "32B, 32 sequences of 32,768 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --attention-heads 40 --kv-heads 8 --tokens-in-flight 1048576 --gpu-gib 80 --usable 0.9
 ```
 
 <!-- gate: output -->
@@ -1598,7 +1629,7 @@ tensor-parallel 2, with room for 339,855 tokens. At 1,048,576 tokens, degrees
 Step 7 turns each sweep into a planning point: the highest load at or below
 the knee where TTFT p95 meets the SLO. The lab sets `SLO=2.5`. It then reads
 three values from the mix's output line for later steps: `REPL` (16, the
-replica count), `PLAN_TTFT` (2.47) and `FACTOR` (0.66, the SLO factor).
+replica count), `PLAN_TTFT` (2.46) and `FACTOR` (0.64, the SLO factor).
 
 ```bash
 echo "SLO: TTFT p95 at most $SLO s. Forecast peak: 12 requests per second."
@@ -1611,9 +1642,9 @@ echo "an SLO nothing meets (deliberate: the script must refuse):"; $PYRUN python
 ```text
 SLO: TTFT p95 at most 2.5 s. Forecast peak: 12 requests per second.
 short prompts only:
-knee at 4 users; planning point 4 users, 2.310 requests/s, TTFT p95 0.47 s (SLO 2.5 s); SLO factor 0.97; replicas for 12.0 requests/s: 6
+knee at 4 users; planning point 4 users, 2.276 requests/s, TTFT p95 0.47 s (SLO 2.5 s); SLO factor 0.97; replicas for 12.0 requests/s: 6
 the mix:
-knee at 4 users; planning point 2 users, 0.793 requests/s, TTFT p95 2.47 s (SLO 2.5 s); SLO factor 0.66; replicas for 12.0 requests/s: 16
+knee at 4 users; planning point 2 users, 0.793 requests/s, TTFT p95 2.46 s (SLO 2.5 s); SLO factor 0.64; replicas for 12.0 requests/s: 16
 an SLO nothing meets (deliberate: the script must refuse):
 knee at 4 users; no point at or below it meets TTFT p95 <= 0.1 s: refuse to plan
 
@@ -1664,15 +1695,17 @@ for r in 2 3 4; do $PYRUN python fleet.py regions --peak-replicas 12 --regions $
 per GPU-hour, Azure westus, from the VM prices over 8 GPUs and the reservations over their term hours:
   H100 on demand 15.977  spot 2.953  1-year reserved 10.225  3-year reserved 7.014
   H200 on demand 13.780
-regions, a peak of 12 replicas, the mix's planning-point TTFT p95 of 2.47 s, East US to West US 2:
-2 regions: 12 replicas each, 24 in all for a peak of 12; normal load 50% of capacity; failed over, TTFT p95 2.47 s + 0.071 s round trip = 2.541 s
-3 regions: 6 replicas each, 18 in all for a peak of 12; normal load 67% of capacity; failed over, TTFT p95 2.47 s + 0.071 s round trip = 2.541 s
-4 regions: 4 replicas each, 16 in all for a peak of 12; normal load 75% of capacity; failed over, TTFT p95 2.47 s + 0.071 s round trip = 2.541 s
+regions, a peak of 12 replicas, the mix's planning-point TTFT p95 of 2.46 s, East US to West US 2:
+2 regions: 12 replicas each, 24 in all for a peak of 12; normal load 50% of capacity; failed over, TTFT p95 2.46 s + 0.071 s round trip = 2.531 s
+3 regions: 6 replicas each, 18 in all for a peak of 12; normal load 67% of capacity; failed over, TTFT p95 2.46 s + 0.071 s round trip = 2.531 s
+4 regions: 4 replicas each, 16 in all for a peak of 12; normal load 75% of capacity; failed over, TTFT p95 2.46 s + 0.071 s round trip = 2.531 s
 ```
 
-After a failover, TTFT is 2.47 s plus 0.071 s, or 2.541 s, which is 0.041 s
-over the 2.5 s SLO. The script reports the figure and does not change the
-plan.
+After a failover, the script adds 0.071 s to the interpolated 2.46 s and
+prints 2.531 s. The p95 is known only to be at most 2.5 s, so the 0.031 s
+overshoot is spurious precision: a failover can exceed the SLO, and a finer
+bucket near 2.5 s is needed to say by how much. The script reports the figure
+and does not change the plan.
 
 ### Part 5: cost, reserved, spot and API
 
@@ -1680,7 +1713,7 @@ Everything in this part is arithmetic over cited inputs. None of the prices,
 throughputs or latencies is measured here. The cited inputs are comments in
 the lab script, each with its source and date. The cost runs convert the
 prices into SLO-met tokens. Each uses the Llama 3.1 8B FP8 throughput from the
-cited NVIDIA page, the 0.66 SLO factor and one GPU:
+cited NVIDIA page, the 0.64 SLO factor and one GPU:
 
 ```bash
 echo "SLO factor from the mix sweep: $FACTOR"
@@ -1693,12 +1726,12 @@ echo -n "  Lambda GH200:         "; $PYRUN python fleet.py cost --usd-per-gpu-ho
 
 <!-- gate: output -->
 ```text
-SLO factor from the mix sweep: 0.66
+SLO factor from the mix sweep: 0.64
 SLO-met tokens per dollar across classes (Llama 3.1 8B FP8 throughput, the cited page):
-  Azure H100 on demand: 15.977 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.66: 0.4485 USD per million SLO-met tokens
-  Azure H200 on demand: 13.78 USD x 1 GPU, 17,162.49 tok/s x SLO factor 0.66: 0.3379 USD per million SLO-met tokens
-  Lambda H100 SXM:      4.89 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.66: 0.1373 USD per million SLO-met tokens
-  Lambda GH200:         2.59 USD x 1 GPU, 16,352.99 tok/s x SLO factor 0.66: 0.0667 USD per million SLO-met tokens
+  Azure H100 on demand: 15.977 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.64: 0.4626 USD per million SLO-met tokens
+  Azure H200 on demand: 13.78 USD x 1 GPU, 17,162.49 tok/s x SLO factor 0.64: 0.3485 USD per million SLO-met tokens
+  Lambda H100 SXM:      4.89 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.64: 0.1416 USD per million SLO-met tokens
+  Lambda GH200:         2.59 USD x 1 GPU, 16,352.99 tok/s x SLO factor 0.64: 0.0687 USD per million SLO-met tokens
 ```
 
 The reserve runs price a day as a reserved base plus on-demand burst. The
@@ -1795,6 +1828,7 @@ deployment.apps/sim-d25 created
 deployment.apps/sim-d5 created
 Waiting for deployment "sim-p" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-p" successfully rolled out
+Waiting for deployment "sim-d25" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-d25" successfully rolled out
 deployment "sim-d5" successfully rolled out
 ```
@@ -1812,15 +1846,15 @@ sed -n 's/.*msg="\(PD [^"]*\)".*/\1/p' pd.log
 
 <!-- gate: output -->
 ```text
-PD n=100 prefill_ms=45 fast_ms=5 slow_ms=19 codes=200/200/200
-PD n=100 prefill_ms=43 fast_ms=4 slow_ms=14 codes=200/200/200
+PD n=100 prefill_ms=43 fast_ms=5 slow_ms=14 codes=200/200/200
 PD n=100 prefill_ms=42 fast_ms=4 slow_ms=14 codes=200/200/200
-PD n=1000 prefill_ms=134 fast_ms=26 slow_ms=118 codes=200/200/200
-PD n=1000 prefill_ms=133 fast_ms=25 slow_ms=118 codes=200/200/200
-PD n=1000 prefill_ms=133 fast_ms=25 slow_ms=117 codes=200/200/200
-PD n=3000 prefill_ms=337 fast_ms=77 slow_ms=351 codes=200/200/200
-PD n=3000 prefill_ms=336 fast_ms=75 slow_ms=354 codes=200/200/200
-PD n=3000 prefill_ms=336 fast_ms=74 slow_ms=350 codes=200/200/200
+PD n=100 prefill_ms=42 fast_ms=4 slow_ms=14 codes=200/200/200
+PD n=1000 prefill_ms=135 fast_ms=25 slow_ms=119 codes=200/200/200
+PD n=1000 prefill_ms=135 fast_ms=25 slow_ms=117 codes=200/200/200
+PD n=1000 prefill_ms=133 fast_ms=26 slow_ms=117 codes=200/200/200
+PD n=3000 prefill_ms=336 fast_ms=93 slow_ms=352 codes=200/200/200
+PD n=3000 prefill_ms=336 fast_ms=75 slow_ms=349 codes=200/200/200
+PD n=3000 prefill_ms=337 fast_ms=73 slow_ms=350 codes=200/200/200
 ```
 
 The summary averages those lines by prompt length. The TTFT split is prefill,
@@ -1835,9 +1869,9 @@ awk '{n[$1]++; p[$1]+=$2; f[$1]+=$3; s[$1]+=$4}
 <!-- gate: output -->
 ```text
 tokens   prefill ms  transfer 25G ms   transfer 5G ms       TTFT split 25G        TTFT split 5G
-   100           43                4               16           43 +    4 ms           43 +   16 ms
-  1000          133               25              118          133 +   25 ms          133 +  118 ms
-  3000          336               75              352          336 +   75 ms          336 +  352 ms
+   100           42                4               14           42 +    4 ms           42 +   14 ms
+  1000          134               25              118          134 +   25 ms          134 +  118 ms
+  3000          336               80              350          336 +   80 ms          336 +  350 ms
 
 check: every P/D request returned 200 on all three hops: ok
 check: the 5 Gbit/s transfer takes more than 3 times as long as the 25 Gbit/s one at 3,000 tokens: ok
@@ -1896,12 +1930,12 @@ kubectl -n "$NS" get pods --field-selector=status.phase=Running -o custom-column
 <!-- gate: output -->
 ```text
 NAME                         CPU_REQ   MEM_REQ   MEM_LIMIT
-prom-575489447d-gjxsf        100m      128Mi     256Mi
-sim-d25-66b64779c6-7m2zf     100m      64Mi      128Mi
-sim-d5-6bd77b764d-p9m74      100m      64Mi      128Mi
-sim-mix-c5b47db44-m8mz2      100m      64Mi      128Mi
-sim-p-5498959555-gkncb       100m      64Mi      128Mi
-sim-short-56c66d88c6-tkmq7   100m      64Mi      128Mi
+prom-575489447d-p5fxj        100m      128Mi     256Mi
+sim-d25-66b64779c6-59l6q     100m      64Mi      128Mi
+sim-d5-6bd77b764d-f52ch      100m      64Mi      128Mi
+sim-mix-c5b47db44-lbqkr      100m      64Mi      128Mi
+sim-p-5498959555-8m5vn       100m      64Mi      128Mi
+sim-short-56c66d88c6-77wzd   100m      64Mi      128Mi
 ```
 
 Next, the node's container memory and the memory pressure file. The memory
@@ -1916,17 +1950,16 @@ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo 'no P
 
 <!-- gate: output -->
 ```text
-node container memory at 45 s into each sweep point (both k6 Jobs and both engines busy): c=1:953.7MiB  c=2:964.5MiB  c=4:987MiB  c=8:1.085GiB 
+node container memory at 45 s into each sweep point (both k6 Jobs and both engines busy): c=1:988.3MiB  c=2:1.079GiB  c=4:1.098GiB  c=8:1.108GiB 
 NAME                      CPU %     MEM USAGE / LIMIT
-lab-12-19-control-plane   16.27%    842.4MiB / 7.134GiB
-some avg10=0.09 avg60=0.09 avg300=0.02 total=1577192549
-full avg10=0.09 avg60=0.09 avg300=0.02 total=1110905384
+lab-12-19-control-plane   14.80%    1.139GiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1578979967
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1112466470
 ```
 
-At the end the node holds 842 MiB, with 16.27 percent CPU. The `some
-avg10=0.09` line means some task waited for memory during 0.09 percent of the
-last ten seconds, which is negligible. The host is shared, so the cumulative
-`total` figures are not this lab's.
+At the end the node holds 1.139 GiB, with 14.80 percent CPU. The `some
+avg10=0.00` line means no task waited for memory in the last ten seconds. The
+host is shared, so the cumulative `total` figures are not this lab's.
 
 Step 12 deletes the namespace and confirms it is gone:
 
@@ -1944,7 +1977,7 @@ Error from server (NotFound): namespaces "p12-19-fleet" not found
 <!-- gate: output -->
 ```text
 checks failed: 0
-script run time: 538 s
+script run time: 397 s
 ```
 
 The error on the second line is the expected answer to the check that the
@@ -2031,12 +2064,12 @@ knee is roughly `max-num-seqs` divided by the service time of an average
 request: its prefill plus its decode, each scaled by
 `time-factor-under-load`. For the mix that is 30 ms + 311 x 2 ms of prefill
 and 60 x 25 ms of decode, 2.152 s, times 1.5, or 3.23 s. Then 4 / 3.23 = 1.24
-requests per second, against the 1.207 recorded (derived from the average
+requests per second, against the 1.241 recorded (derived from the average
 lengths).
 
 Little's law ties the sweep together: L = lambda x W. In a closed loop with
 no think time, L is the user count, so W = users / requests per second. At 4
-users on the short mix that is 4 / 2.310 = 1.73 s for the whole request,
+users on the short mix that is 4 / 2.276 = 1.76 s for the whole request,
 decode included. The engine side of this is in
 [12.13](13-operating-an-inference-engine.md).
 
@@ -2047,11 +2080,11 @@ long requests in the tail and by the queue wait before prefill starts.
 
 The short mix is all requests with 20 to 100 prompt tokens. The mix adds 22
 percent with 400 to 1,200 and 3 percent with 2,500 to 3,500. Both knee at 4
-users, but the knee's height falls from 2.310 to 1.207 requests per second,
-and TTFT p95 at the knee rises from 0.47 s to 4.25 s, because the p95 sits in
-the long tail. The mix is already at 2.47 s at 2 users, against a 2.5 s SLO,
+users, but the knee's height falls from 2.276 to 1.241 requests per second,
+and TTFT p95 at the knee rises from 0.47 s to 4.19 s, because the p95 sits in
+the long tail. The mix is already at 2.46 s at 2 users, against a 2.5 s SLO,
 so its planning point is 2 users at 0.793 requests per second. Planning from
-the mix's knee would take a point whose TTFT p95 of 4.25 s misses the SLO.
+the mix's knee would take a point whose TTFT p95 of 4.19 s misses the SLO.
 
 ### Why a ratio over a stand-in transfers and a rate does not
 
@@ -2061,7 +2094,7 @@ figure from the sweep is a number about the simulator. A ratio of two points
 on the same sweep keeps the shape of the queue, and that shape transfers: how
 soon throughput flattens and where the knee sits against the SLO. The SLO
 factor is the planning rate over the best rate the sweep reached: 0.793 /
-1.207 = 0.66 for the mix, and 2.310 / 2.379 = 0.97 for short prompts.
+1.241 = 0.64 for the mix, and 2.276 / 2.345 = 0.97 for short prompts.
 
 The SLO factor is the only stand-in number in the cost step. The price is
 cited and dated, and the tokens per second is the cited TensorRT-LLM figure
@@ -2087,13 +2120,15 @@ engine needs depends on that engine's own prefill speed.
 > histograms. The lab's classes are an assumption until you do.
 
 > **In production:** re-run the sweep whenever the mix, the engine version or
-> the model changes. The knee's rate fell from 2.310 to 1.207 requests per
+> the model changes. The knee's rate fell from 2.276 to 1.241 requests per
 > second when only the mix changed.
 
 > **In production:** keep the failover latency budget separate from the SLO.
-> The lab adds the 0.071 s East US to West US 2 round trip to the 2.47 s
-> planning TTFT, which gives 2.541 s. That is a different budget from the
-> 2.5 s SLO. Name the one a failover is measured against. Multi-region design
+> The lab adds the 0.071 s East US to West US 2 round trip to the 2.46 s
+> planning TTFT, which prints 2.531 s. The 2.46 s is interpolated inside a
+> bucket, so treat the sum as a warning, not a measurement. A failover is a
+> different budget from the 2.5 s SLO. Name the one it is measured against, and
+> put a histogram bucket edge near it. Multi-region design
 > is in [13.03][mr13] and [14.11][mr14].
 
 > **In production:** whole-node replicas make spares and zone losses lumpy:
@@ -2113,21 +2148,28 @@ engine needs depends on that engine's own prefill speed.
 > no date. The script takes them as arguments for that reason. Re-read the
 > pages and cite the date.
 
-> **In production:** pin weight sources by digest, and give the loader its own
+> **In production:** pin weight sources (a digest for an `oci://` modelcar, a
+> checksum or object versioning for bucket weights, checked before serving),
+> and give the loader its own
 > least-privilege ServiceAccount. Nothing uses `default`. Its bucket credential
 > needs read on the one prefix that holds the weights and nothing else. The
 > GKE page cited above shows the Workload Identity binding for it ([GKE][x10]).
 
-> **In production:** keep the KV transfer and metrics ports reachable only by
-> the pools and Prometheus. vLLM lists KV cache transfer among the
-> communications that are insecure by default, and `/metrics` is an open
-> endpoint ([security guide][e1]). Write the NetworkPolicy around the ports of
-> the connector you run, such as `VLLM_NIXL_SIDE_CHANNEL_PORT` for NIXL
-> ([NIXL connector][e20]), and allow only the pools and Prometheus.
+> **In production:** keep the KV transfer ports reachable only by the pools.
+> vLLM lists KV cache transfer among the communications that are insecure by
+> default, and `/metrics` is an open endpoint ([security guide][e1]). Write
+> the NetworkPolicy around the ports of the connector you run, such as
+> `VLLM_NIXL_SIDE_CHANNEL_PORT` for NIXL ([NIXL connector][e20]). `/metrics`
+> shares the API port, so a NetworkPolicy can only limit which Pods reach the
+> engine at all (the router or gateway and Prometheus). To hide `/metrics`
+> from API clients, put a proxy or router in front that exposes only the API
+> paths, or bind metrics to a separate listener if the engine offers one.
 
 > **In production:** use `cache_salt` for tenants that share a prefix cache.
 > vLLM hashes the salt into the first block, so a request reuses a cached
-> prefix only when the salts match ([prefix caching][e-pc]).
+> prefix only when the salts match ([prefix caching][e-pc]). The gateway must
+> set the salt from the authenticated tenant, never from client input, and the
+> salt must not be guessable.
 
 ## Quick Reference
 
@@ -2151,7 +2193,7 @@ sets (see Part 3), and the script runs from the lab's `cap` directory.
 One example per subcommand:
 
 ```bash
-$PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
+$PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --attention-heads 40 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
 $PYRUN python fleet.py plan --sweep sweep-mix.tsv --slo-ttft-s $SLO --peak-rps 12
 $PYRUN python fleet.py zones --replicas 9 --gpus-per-replica 8 --gpus-per-node 8 --zones 3
 $PYRUN python fleet.py regions --peak-replicas 12 --regions 3 --ttft-s $PLAN_TTFT --rtt-ms 71
@@ -2162,8 +2204,9 @@ $PYRUN python fleet.py api --gpu-usd-per-hour 4.89 --tok-s 14991.62 --in-tokens 
 $PYRUN python fleet.py pd --kv-bytes-per-token 57344 --gbit 25 --efficiency 0.8 --prefill-tok-s 10000
 ```
 
-The `gpus` rule is the one under "GPUs per replica". The three recorded cases
-give tensor-parallel 1, 2 and 8.
+The `gpus` rule is the one under "GPUs per replica", and the degrees come from
+`examples/serving-calc` (`python3 -I serving_calc.py tp MODEL` lists them). The
+three recorded cases give tensor-parallel 1, 2 and 8.
 
 ### Load formats
 
@@ -2209,25 +2252,26 @@ Allow only the pools to reach them.
 
 **1. Why is the mix's planning point 2 users, not the knee at 4?**
 
-At 4 users the mix's TTFT p95 is 4.25 s, above the 2.5 s SLO, so that point
-cannot be planned even though it is the knee. At 2 users TTFT p95 is 2.47 s,
+At 4 users the mix's TTFT p95 is 4.19 s, above the 2.5 s SLO, so that point
+cannot be planned even though it is the knee. At 2 users TTFT p95 is 2.46 s,
 which meets the SLO. The plan takes 2 users at 0.793 requests per second.
 
 **2. How many replicas does a peak of 20 requests per second need, with the
 recorded rates?**
 
-On the mix, ceil(20 / 0.793) = 26. On short prompts, ceil(20 / 2.310) = 9.
+On the mix, ceil(20 / 0.793) = 26. On short prompts, ceil(20 / 2.276) = 9.
 
 **3. What is the GPUs-per-replica rule for Qwen2.5-32B-Instruct, and which
 degrees does the script try?**
 
-The smallest tensor-parallel degree, up to the KV heads, that divides the KV
-heads and fits. The model has 8 KV heads, so the script tries 1, 2, 4 and 8. A
-degree of 3 or 5 does not divide 8. A degree of 16 can be valid for the model,
-because it divides the attention heads and is a multiple of the KV heads, but
-it replicates KV heads and the script does not search it. The lab got 2 for 64
-sequences of 4,096 tokens and 8 for 32 sequences of 32,768 tokens, on 80 GiB
-GPUs.
+The smallest valid tensor-parallel degree that fits. The model has 40
+attention heads and 8 KV heads, so the valid degrees up to 64 are 1, 2, 4, 8
+and 40. A degree of 3 does not divide the 40 attention heads, and 5 divides
+them but not the 8 KV heads. A degree of 16 is not valid either: 16 does not
+divide 40. A degree of 40 is valid, because it divides the 40 attention heads
+and is a multiple of the 8 KV heads, so each KV head is replicated on 5 ranks.
+The lab got 2 for 64 sequences of 4,096 tokens and 8 for 32 sequences of
+32,768 tokens, on 80 GiB GPUs.
 
 **4. How many nodes does a 9-replica fleet need for N+1 and for a zone loss,
 with 8-GPU whole-node replicas in 3 zones?**
@@ -2247,7 +2291,7 @@ normal load per region.
 0.97?**
 
 15.977 / (14,991.62 x 0.97 x 3600) x 10^6 = 0.3052 USD per million SLO-met
-tokens, down from 0.4485 at 0.66. The formula is the cost formula in the
+tokens, down from 0.4626 at 0.64. The formula is the cost formula in the
 cost section, which the lab's unit test checks against 12.08.
 
 **7. Why is the gap between the 25 and 5 Gbit/s rows a network sizing fact,
@@ -2298,6 +2342,7 @@ example. The guide's 14579 is the `kv_port` field in the
 [mr14]: ../14-eks-in-production-a-to-z/11-multi-region-active-active-cloud.md
 [x-fleet]: ../examples/inference-fleet/fleet.py
 [x-test]: ../examples/inference-fleet/test_fleet.py
+[x-calc]: ../examples/serving-calc/serving_calc.py
 [x-lat]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/latency-simulation.md
 [x-tok]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/tokenization.md
 [x-cfg]: https://github.com/llm-d/llm-d-inference-sim/blob/v1.1.0/docs/configuration.md

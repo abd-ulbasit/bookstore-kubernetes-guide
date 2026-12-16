@@ -1,7 +1,7 @@
 # Local recording for 12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md.
 # It ran on the lab host, a 4-core laptop, not on a GitHub Actions runner,
 # with a local harness that mirrors the generic job of lab-on-runner.yml.
-# Commit: e052aa4dfe20a6f323e82fc3bbeea632227e91cc (the worktree had uncommitted changes)
+# Commit: 3daecce9331b53f573a5c991f9a987fd30775f7f (the worktree had uncommitted changes)
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind
 # v0.33.0, node image pinned by digest in
 # examples/security-lab/kind, etcd with --unsafe-no-fsync because the host
@@ -80,35 +80,36 @@ const CLASSES = {
 
 $ for n in 10 100 1000 3000; do ask sim-short $n; done
 echo "configured: 30 ms + 2 ms per prompt token, and one output token adds no decode time"
-10 words: 285 ms
-100 words: 511 ms
-1000 words: 2258 ms
-3000 words: 6226 ms
+10 words: 286 ms
+100 words: 436 ms
+1000 words: 2269 ms
+3000 words: 6266 ms
 configured: 30 ms + 2 ms per prompt token, and one output token adds no decode time
 
 ## step 4: a closed sweep, 1 to 8 users, on both engines at the same time
 $ for c in 1 2 4 8; do sweep_point $c; done
-c=1: LOAD mix=short vus=1 completed=46 failed=0 | LOAD mix=mix vus=1 completed=26 failed=0
+c=1: LOAD mix=short vus=1 completed=45 failed=0 | LOAD mix=mix vus=1 completed=27 failed=0
 c=2: LOAD mix=short vus=2 completed=77 failed=0 | LOAD mix=mix vus=2 completed=46 failed=0
 c=4: LOAD mix=short vus=4 completed=116 failed=0 | LOAD mix=mix vus=4 completed=65 failed=0
-c=8: LOAD mix=short vus=8 completed=117 failed=0 | LOAD mix=mix vus=8 completed=69 failed=0
+c=8: LOAD mix=short vus=8 completed=119 failed=0 | LOAD mix=mix vus=8 completed=70 failed=0
 
 ## step 5: the sweeps side by side, and the knee of each
 $ paste sweep-short.tsv sweep-mix.tsv | awk -F'\t' 'NR==1{printf "%4s | %9s %11s %9s | %9s %11s %9s\n","users","short r/s","short TTFT95","short tok/s","mix r/s","mix TTFT95","mix tok/s"; next}
   {printf "%4d | %9.3f %9.2f s %9.1f | %9.3f %9.2f s %9.1f\n",$1,$2,$3,$4,$9,$10,$11}'
 users | short r/s short TTFT95 short tok/s |   mix r/s  mix TTFT95 mix tok/s
-   1 |     0.931      0.24 s      34.0 |     0.483      2.22 s      27.9
-   2 |     1.586      0.42 s      59.6 |     0.793      2.47 s      46.7
-   4 |     2.310      0.47 s      95.1 |     1.207      4.25 s      74.1
-   8 |     2.379      2.49 s      93.8 |     1.172      7.30 s      75.3
+   1 |     0.966      0.24 s      35.3 |     0.483      2.12 s      33.7
+   2 |     1.552      0.42 s      58.6 |     0.793      2.46 s      45.9
+   4 |     2.276      0.47 s      93.1 |     1.241      4.19 s      78.6
+   8 |     2.345      3.62 s      94.3 |     1.069      8.50 s      77.0
 
 check: no sweep row is empty: ok
 ## step 6: the capacity script, its tests, and GPUs per replica
-$ wc -l cap/fleet.py cap/test_fleet.py
+$ wc -l cap/fleet.py cap/test_fleet.py cap/serving_calc.py
 $PYRUN python -m unittest -v test_fleet 2>&1 | tail -n 32
-  170 cap/fleet.py
-   92 cap/test_fleet.py
-  262 total
+  176 cap/fleet.py
+  102 cap/test_fleet.py
+  265 cap/serving_calc.py
+  543 total
 test_api_break_even (test_fleet.Cost.test_api_break_even) ... ok
 test_matches_12_08 (test_fleet.Cost.test_matches_12_08) ... ok
 test_nothing_reserved_below_break_even (test_fleet.Cost.test_nothing_reserved_below_break_even) ... ok
@@ -121,7 +122,9 @@ test_regions (test_fleet.Headroom.test_regions) ... ok
 test_two_regions_double (test_fleet.Headroom.test_two_regions_double) ... ok
 test_whole_node_replicas (test_fleet.Headroom.test_whole_node_replicas) ... ok
 test_cache_room_matches_12_13_table (test_fleet.Rule.test_cache_room_matches_12_13_table) ... ok
+test_degree_above_the_kv_heads_when_8_gpus_do_not_fit (test_fleet.Rule.test_degree_above_the_kv_heads_when_8_gpus_do_not_fit) ... ok
 test_degree_divides_the_kv_heads (test_fleet.Rule.test_degree_divides_the_kv_heads) ... ok
+test_every_degree_is_valid_for_the_model (test_fleet.Rule.test_every_degree_is_valid_for_the_model) ... ok
 test_none_when_nothing_fits (test_fleet.Rule.test_none_when_nothing_fits) ... ok
 test_one_gpu_when_it_fits (test_fleet.Rule.test_one_gpu_when_it_fits) ... ok
 test_smallest_dividing_degree_that_fits (test_fleet.Rule.test_smallest_dividing_degree_that_fits) ... ok
@@ -133,16 +136,16 @@ test_planning_point_meets_the_slo (test_fleet.Sweep.test_planning_point_meets_th
 test_reads_the_sweep_file (test_fleet.Sweep.test_reads_the_sweep_file) ... ok
 
 ----------------------------------------------------------------------
-Ran 22 tests in 0.006s
+Ran 24 tests in 0.005s
 
 OK
 
 check: the capacity script's tests pass: ok
-The rule, in one line: the smallest tensor-parallel degree that divides the KV heads and keeps weights plus KV cache per GPU within 90 percent of GPU memory. 12.17 derives it.
+The rule, in one line: the smallest valid tensor-parallel degree, one that keeps weights plus KV cache per GPU within 90 percent of GPU memory. Valid means it divides the attention heads, and divides the KV heads or is a multiple of them. 12.17 derives it.
 
-$ echo "7B, 64 sequences of 2,048 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 7615616512 --bytes-per-param 2 --kv-bytes-per-token 57344 --kv-heads 4 --tokens-in-flight 131072 --gpu-gib 80 --usable 0.9
-echo "32B, 64 sequences of 4,096 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
-echo "32B, 32 sequences of 32,768 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --kv-heads 8 --tokens-in-flight 1048576 --gpu-gib 80 --usable 0.9
+$ echo "7B, 64 sequences of 2,048 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 7615616512 --bytes-per-param 2 --kv-bytes-per-token 57344 --attention-heads 28 --kv-heads 4 --tokens-in-flight 131072 --gpu-gib 80 --usable 0.9
+echo "32B, 64 sequences of 4,096 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --attention-heads 40 --kv-heads 8 --tokens-in-flight 262144 --gpu-gib 80 --usable 0.9
+echo "32B, 32 sequences of 32,768 tokens, 80 GiB GPUs:"; $PYRUN python fleet.py gpus --params 32763876352 --bytes-per-param 2 --kv-bytes-per-token 262144 --attention-heads 40 --kv-heads 8 --tokens-in-flight 1048576 --gpu-gib 80 --usable 0.9
 7B, 64 sequences of 2,048 tokens, 80 GiB GPUs:
 tensor-parallel 1: 21.2 GiB per GPU of 72.0 usable; the cache has room for 1,082,558 tokens against 131,072 asked
 32B, 64 sequences of 4,096 tokens, 80 GiB GPUs:
@@ -157,9 +160,9 @@ echo "the mix:";            $PYRUN python fleet.py plan --sweep sweep-mix.tsv --
 echo "an SLO nothing meets (deliberate: the script must refuse):"; $PYRUN python fleet.py plan --sweep sweep-mix.tsv --slo-ttft-s 0.1 --peak-rps 12
 SLO: TTFT p95 at most 2.5 s. Forecast peak: 12 requests per second.
 short prompts only:
-knee at 4 users; planning point 4 users, 2.310 requests/s, TTFT p95 0.47 s (SLO 2.5 s); SLO factor 0.97; replicas for 12.0 requests/s: 6
+knee at 4 users; planning point 4 users, 2.276 requests/s, TTFT p95 0.47 s (SLO 2.5 s); SLO factor 0.97; replicas for 12.0 requests/s: 6
 the mix:
-knee at 4 users; planning point 2 users, 0.793 requests/s, TTFT p95 2.47 s (SLO 2.5 s); SLO factor 0.66; replicas for 12.0 requests/s: 16
+knee at 4 users; planning point 2 users, 0.793 requests/s, TTFT p95 2.46 s (SLO 2.5 s); SLO factor 0.64; replicas for 12.0 requests/s: 16
 an SLO nothing meets (deliberate: the script must refuse):
 knee at 4 users; no point at or below it meets TTFT p95 <= 0.1 s: refuse to plan
 
@@ -180,10 +183,10 @@ for r in 2 3 4; do $PYRUN python fleet.py regions --peak-replicas 12 --regions $
 per GPU-hour, Azure westus, from the VM prices over 8 GPUs and the reservations over their term hours:
   H100 on demand 15.977  spot 2.953  1-year reserved 10.225  3-year reserved 7.014
   H200 on demand 13.780
-regions, a peak of 12 replicas, the mix's planning-point TTFT p95 of 2.47 s, East US to West US 2:
-2 regions: 12 replicas each, 24 in all for a peak of 12; normal load 50% of capacity; failed over, TTFT p95 2.47 s + 0.071 s round trip = 2.541 s
-3 regions: 6 replicas each, 18 in all for a peak of 12; normal load 67% of capacity; failed over, TTFT p95 2.47 s + 0.071 s round trip = 2.541 s
-4 regions: 4 replicas each, 16 in all for a peak of 12; normal load 75% of capacity; failed over, TTFT p95 2.47 s + 0.071 s round trip = 2.541 s
+regions, a peak of 12 replicas, the mix's planning-point TTFT p95 of 2.46 s, East US to West US 2:
+2 regions: 12 replicas each, 24 in all for a peak of 12; normal load 50% of capacity; failed over, TTFT p95 2.46 s + 0.071 s round trip = 2.531 s
+3 regions: 6 replicas each, 18 in all for a peak of 12; normal load 67% of capacity; failed over, TTFT p95 2.46 s + 0.071 s round trip = 2.531 s
+4 regions: 4 replicas each, 16 in all for a peak of 12; normal load 75% of capacity; failed over, TTFT p95 2.46 s + 0.071 s round trip = 2.531 s
 
 $ echo "SLO factor from the mix sweep: $FACTOR"
 echo "SLO-met tokens per dollar across classes (Llama 3.1 8B FP8 throughput, the cited page):"
@@ -195,12 +198,12 @@ echo "a day of 20 h at 2 replicas and 4 h at 6, Azure H100, 1 GPU each:"
 $PYRUN python fleet.py reserve --profile 20:2,4:6 --gpus-per-replica 1 --on-demand $H100_OD --reserved $H100_1Y
 echo "a day of 2 h at 4 replicas (a short peak only):"
 $PYRUN python fleet.py reserve --profile 2:4,22:0 --gpus-per-replica 1 --on-demand $H100_OD --reserved $H100_1Y
-SLO factor from the mix sweep: 0.66
+SLO factor from the mix sweep: 0.64
 SLO-met tokens per dollar across classes (Llama 3.1 8B FP8 throughput, the cited page):
-  Azure H100 on demand: 15.977 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.66: 0.4485 USD per million SLO-met tokens
-  Azure H200 on demand: 13.78 USD x 1 GPU, 17,162.49 tok/s x SLO factor 0.66: 0.3379 USD per million SLO-met tokens
-  Lambda H100 SXM:      4.89 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.66: 0.1373 USD per million SLO-met tokens
-  Lambda GH200:         2.59 USD x 1 GPU, 16,352.99 tok/s x SLO factor 0.66: 0.0667 USD per million SLO-met tokens
+  Azure H100 on demand: 15.977 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.64: 0.4626 USD per million SLO-met tokens
+  Azure H200 on demand: 13.78 USD x 1 GPU, 17,162.49 tok/s x SLO factor 0.64: 0.3485 USD per million SLO-met tokens
+  Lambda H100 SXM:      4.89 USD x 1 GPU, 14,991.62 tok/s x SLO factor 0.64: 0.1416 USD per million SLO-met tokens
+  Lambda GH200:         2.59 USD x 1 GPU, 16,352.99 tok/s x SLO factor 0.64: 0.0687 USD per million SLO-met tokens
 a day of 20 h at 2 replicas and 4 h at 6, Azure H100, 1 GPU each:
 break-even 64.0% of the day; reserve 2 replicas; per day on-demand only 1,023, all reserved for the peak 1,472, reserved base + on-demand burst 746 USD
 a day of 2 h at 4 replicas (a short peak only):
@@ -234,29 +237,30 @@ deployment.apps/sim-d25 created
 deployment.apps/sim-d5 created
 Waiting for deployment "sim-p" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-p" successfully rolled out
+Waiting for deployment "sim-d25" rollout to finish: 0 of 1 updated replicas are available...
 deployment "sim-d25" successfully rolled out
 deployment "sim-d5" successfully rolled out
 
 $ k6start pd pd 1 280s x short sim-p sim-d25 sim-d5
 k6finish pd
 sed -n 's/.*msg="\(PD [^"]*\)".*/\1/p' pd.log
-PD n=100 prefill_ms=45 fast_ms=5 slow_ms=19 codes=200/200/200
-PD n=100 prefill_ms=43 fast_ms=4 slow_ms=14 codes=200/200/200
+PD n=100 prefill_ms=43 fast_ms=5 slow_ms=14 codes=200/200/200
 PD n=100 prefill_ms=42 fast_ms=4 slow_ms=14 codes=200/200/200
-PD n=1000 prefill_ms=134 fast_ms=26 slow_ms=118 codes=200/200/200
-PD n=1000 prefill_ms=133 fast_ms=25 slow_ms=118 codes=200/200/200
-PD n=1000 prefill_ms=133 fast_ms=25 slow_ms=117 codes=200/200/200
-PD n=3000 prefill_ms=337 fast_ms=77 slow_ms=351 codes=200/200/200
-PD n=3000 prefill_ms=336 fast_ms=75 slow_ms=354 codes=200/200/200
-PD n=3000 prefill_ms=336 fast_ms=74 slow_ms=350 codes=200/200/200
+PD n=100 prefill_ms=42 fast_ms=4 slow_ms=14 codes=200/200/200
+PD n=1000 prefill_ms=135 fast_ms=25 slow_ms=119 codes=200/200/200
+PD n=1000 prefill_ms=135 fast_ms=25 slow_ms=117 codes=200/200/200
+PD n=1000 prefill_ms=133 fast_ms=26 slow_ms=117 codes=200/200/200
+PD n=3000 prefill_ms=336 fast_ms=93 slow_ms=352 codes=200/200/200
+PD n=3000 prefill_ms=336 fast_ms=75 slow_ms=349 codes=200/200/200
+PD n=3000 prefill_ms=337 fast_ms=73 slow_ms=350 codes=200/200/200
 
 $ awk '{n[$1]++; p[$1]+=$2; f[$1]+=$3; s[$1]+=$4}
   END{printf "%6s %12s %16s %16s %20s %20s\n","tokens","prefill ms","transfer 25G ms","transfer 5G ms","TTFT split 25G","TTFT split 5G";
       for (k in n) printf "%6d %12.0f %16.0f %16.0f %12.0f + %4.0f ms %12.0f + %4.0f ms\n",k,p[k]/n[k],f[k]/n[k],s[k]/n[k],p[k]/n[k],f[k]/n[k],p[k]/n[k],s[k]/n[k]}' pd.txt | sort -n
 tokens   prefill ms  transfer 25G ms   transfer 5G ms       TTFT split 25G        TTFT split 5G
-   100           43                4               16           43 +    4 ms           43 +   16 ms
-  1000          133               25              118          133 +   25 ms          133 +  118 ms
-  3000          336               75              352          336 +   75 ms          336 +  352 ms
+   100           42                4               14           42 +    4 ms           42 +   14 ms
+  1000          134               25              118          134 +   25 ms          134 +  118 ms
+  3000          336               80              350          336 +   80 ms          336 +  350 ms
 
 check: every P/D request returned 200 on all three hops: ok
 check: the 5 Gbit/s transfer takes more than 3 times as long as the 25 Gbit/s one at 3,000 tokens: ok
@@ -281,17 +285,17 @@ echo "node container memory at 45 s into each sweep point (both k6 Jobs and both
 docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "$NODE"
 if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo 'no PSI on this host'; fi
 NAME                         CPU_REQ   MEM_REQ   MEM_LIMIT
-prom-575489447d-gjxsf        100m      128Mi     256Mi
-sim-d25-66b64779c6-7m2zf     100m      64Mi      128Mi
-sim-d5-6bd77b764d-p9m74      100m      64Mi      128Mi
-sim-mix-c5b47db44-m8mz2      100m      64Mi      128Mi
-sim-p-5498959555-gkncb       100m      64Mi      128Mi
-sim-short-56c66d88c6-tkmq7   100m      64Mi      128Mi
-node container memory at 45 s into each sweep point (both k6 Jobs and both engines busy): c=1:953.7MiB  c=2:964.5MiB  c=4:987MiB  c=8:1.085GiB 
+prom-575489447d-p5fxj        100m      128Mi     256Mi
+sim-d25-66b64779c6-59l6q     100m      64Mi      128Mi
+sim-d5-6bd77b764d-f52ch      100m      64Mi      128Mi
+sim-mix-c5b47db44-lbqkr      100m      64Mi      128Mi
+sim-p-5498959555-8m5vn       100m      64Mi      128Mi
+sim-short-56c66d88c6-77wzd   100m      64Mi      128Mi
+node container memory at 45 s into each sweep point (both k6 Jobs and both engines busy): c=1:988.3MiB  c=2:1.079GiB  c=4:1.098GiB  c=8:1.108GiB 
 NAME                      CPU %     MEM USAGE / LIMIT
-lab-12-19-control-plane   16.27%    842.4MiB / 7.134GiB
-some avg10=0.09 avg60=0.09 avg300=0.02 total=1577192549
-full avg10=0.09 avg60=0.09 avg300=0.02 total=1110905384
+lab-12-19-control-plane   14.80%    1.139GiB / 7.134GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1578979967
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1112466470
 
 ## step 12: tear down
 $ kubectl delete ns "$NS" --wait=true --timeout=180s
@@ -300,5 +304,5 @@ namespace "p12-19-fleet" deleted
 Error from server (NotFound): namespaces "p12-19-fleet" not found
 
 checks failed: 0
-script run time: 538 s
+script run time: 397 s
 ## done
