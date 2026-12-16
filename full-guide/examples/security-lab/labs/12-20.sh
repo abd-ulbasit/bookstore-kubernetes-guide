@@ -23,7 +23,8 @@
 # restricted; registry entry in security/namespace-exceptions.yaml), and p12-20-kueue, p12-20-val,
 # p12-20-team-a and p12-20-team-b (restricted; the last three each with a ServiceAccount, no token mounted, and a
 # default-deny NetworkPolicy; the Kueue namespace has none, as in lab 12-16, because the controller needs the API
-# server and the webhooks). Workloads carry the authoring spec's section 1 baseline. Everything is
+# server and the webhooks). Workloads carry the authoring spec's section 1 baseline. Every namespace is p12-20-*, except one Event the
+# stand-in controller writes into default, where a Node's Events live. Everything is
 # removed at the end and again on exit. It runs only against the kind cluster it creates (the kubectl
 # context must start with kind-), and nothing here reaches a cloud account.
 #
@@ -442,7 +443,7 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: $NSP
+  name: p12-20-plugin
   labels: {pod-security.kubernetes.io/enforce: privileged, pod-security.kubernetes.io/audit: restricted, pod-security.kubernetes.io/warn: restricted}
 ---
 YAML
@@ -452,7 +453,7 @@ run <<'CMD'
 kubectl apply -f namespaces.yaml
 CMD
 
-echo '## step 9: the fake plugin advertises three GPUs; the DaemonSet tolerates the unvalidated taint, nothing else does'
+echo '## step 9: the fake plugin advertises three GPUs; the DaemonSet tolerates the unvalidated taint (of the lab'"'"'s own workloads only the plugin and the Kueue-admitted validation Pods do)'
 plugin_yaml() { # COUNT
 cat <<YAML
 apiVersion: apps/v1
@@ -791,7 +792,7 @@ REPLICAS=$(sed -n 's/^ *replicas: *//p' cfg/time-slicing.yaml)
 run <<'CMD'
 cat cfg/time-slicing.yaml cfg/layout.txt
 CMD
-echo '## step 18: a layout change needs a free GPU: cordon and drain, change the advertisement, uncordon (the MIG manager does the same dance on a real node)'
+echo '## step 18: a layout change needs a free GPU: cordon and drain, change the advertisement, uncordon (on a real node the MIG manager stops the operator'"'"'s GPU operands but does not drain tenant Pods: cordon and drain first, as here)'
 WHOLE=1 # GPU 0 is the only card the replicas apply to
 plugin_yaml $((WHOLE * REPLICAS)) >plugin-sliced.yaml
 run <<'CMD'
@@ -925,7 +926,7 @@ run <<'CMD'
 kubectl get pods -A -l job-name -o json | python3 chargeback.py 1.00
 CMD
 
-echo '## step 22: the repaired node goes back to unvalidated, and a run that cannot meet its threshold cordons it with an Event'
+echo '## step 22 (deliberate): the repaired node goes back to unvalidated, and a run that cannot meet its threshold cordons it with an Event'
 run <<'CMD'
 kubectl taint node "$W" gpu.example.com/unvalidated=true:NoSchedule --overwrite
 kubectl label node "$W" gpu.example.com/validated-on-

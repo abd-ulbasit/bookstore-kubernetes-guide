@@ -1,11 +1,11 @@
 # Runner recording for 12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49835455938 (attempt 1)
-# Commit: 28bc3106ccd8ab8265f0c2c8a9beef365f18806f
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49849312801 (attempt 1)
+# Commit: 22df2de149a003cfa34138948fd883da25afe21e
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1018-aws, 4 vCPU, about 15 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/12-20.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -100,14 +100,14 @@ built p12-20/fakegpu:lab
 torch 2.15.0+cpu gloo True
 
 kubectl context: kind-p12-20-node
-the cluster was ready after 46 seconds
+the cluster was ready after 41 seconds
 
 $ kubectl get nodes
 kubectl get node "$W" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect}{"\n"}{end}'
 kubectl get node "$W" --show-labels | tr ',' '\n' | grep expected-gpus
 NAME                        STATUS   ROLES           AGE   VERSION
-p12-20-node-control-plane   Ready    control-plane   38s   v1.37.0
-p12-20-node-worker          Ready    <none>          23s   v1.37.0
+p12-20-node-control-plane   Ready    control-plane   32s   v1.37.0
+p12-20-node-worker          Ready    <none>          18s   v1.37.0
 gpu.example.com/unvalidated=true:NoSchedule
 gpu.example.com/expected-gpus=3
 
@@ -127,7 +127,7 @@ namespace/p12-20-plugin created
 serviceaccount/lab created
 networkpolicy.networking.k8s.io/default-deny created
 
-## step 9: the fake plugin advertises three GPUs; the DaemonSet tolerates the unvalidated taint, nothing else does
+## step 9: the fake plugin advertises three GPUs; the DaemonSet tolerates the unvalidated taint (of the lab's own workloads only the plugin and the Kueue-admitted validation Pods do)
 $ kubectl apply -f plugin.yaml
 Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 daemonset.apps/fake-gpu created
@@ -178,33 +178,33 @@ $ kubectl -n "$NSV" get workload -o custom-columns=NAME:.metadata.name,QUEUE:.sp
 kubectl -n "$NSV" get pods -l app=val -o jsonpath='{range .items[*]}{.spec.nodeName}{" tolerates "}{.spec.tolerations[?(@.key=="gpu.example.com/unvalidated")].key}{"\n"}{end}'
 kubectl -n "$NSV" logs -l job-name=val-baseline --tail=-1 --prefix=false | grep -E '^(size|gate)'
 NAME                     QUEUE        ADMITTED
-job-val-baseline-2f6f3   validation   p12-20-validation
+job-val-baseline-53ab3   validation   p12-20-validation
 p12-20-node-worker tolerates gpu.example.com/unvalidated
 p12-20-node-worker tolerates gpu.example.com/unvalidated
-size   1 MiB  time      2.8 ms  algbw  0.378 GB/s  busbw  0.566 GB/s
-size   4 MiB  time      5.3 ms  algbw  0.792 GB/s  busbw  1.188 GB/s
-size  16 MiB  time     16.6 ms  algbw  1.012 GB/s  busbw  1.518 GB/s
-size  64 MiB  time     63.0 ms  algbw  1.064 GB/s  busbw  1.597 GB/s
-gate: ranks=4 sum_ok=True busbw_64MiB=1.597 GB/s min=0.000 GB/s -> pass
+size   1 MiB  time      3.2 ms  algbw  0.329 GB/s  busbw  0.493 GB/s
+size   4 MiB  time      4.4 ms  algbw  0.953 GB/s  busbw  1.429 GB/s
+size  16 MiB  time     19.1 ms  algbw  0.877 GB/s  busbw  1.315 GB/s
+size  64 MiB  time     69.6 ms  algbw  0.964 GB/s  busbw  1.446 GB/s
+gate: ranks=4 sum_ok=True busbw_64MiB=1.446 GB/s min=0.000 GB/s -> pass
 
-baseline busbw 1.597 GB/s; the pass threshold is half of it (0.798) and the failing threshold is four times it (6.388)
+baseline busbw 1.446 GB/s; the pass threshold is half of it (0.723) and the failing threshold is four times it (5.784)
 
 ## step 15: the gated run passes, the controller untaints and labels the node
 $ kubectl -n "$NSV" logs -l job-name=val-gate --tail=-1 --prefix=false | grep -E '^(size|gate|rank)' | sort
 bash accept-node.sh "$W" val-gate
 kubectl get node "$W" -o jsonpath='taints: {.spec.taints}{"\n"}validated-on: {.metadata.labels.gpu\.example\.com/validated-on}{"\n"}'
-gate: ranks=4 sum_ok=True busbw_64MiB=1.607 GB/s min=0.798 GB/s -> pass
+gate: ranks=4 sum_ok=True busbw_64MiB=1.496 GB/s min=0.723 GB/s -> pass
 rank 0 peak RSS 303 MiB
 rank 1 peak RSS 303 MiB
 rank 2 peak RSS 303 MiB
 rank 3 peak RSS 303 MiB
-size   1 MiB  time      3.5 ms  algbw  0.302 GB/s  busbw  0.453 GB/s
-size   4 MiB  time      4.7 ms  algbw  0.884 GB/s  busbw  1.326 GB/s
-size  16 MiB  time     17.3 ms  algbw  0.971 GB/s  busbw  1.456 GB/s
-size  64 MiB  time     62.6 ms  algbw  1.071 GB/s  busbw  1.607 GB/s
+size   1 MiB  time      1.6 ms  algbw  0.660 GB/s  busbw  0.990 GB/s
+size   4 MiB  time      3.7 ms  algbw  1.135 GB/s  busbw  1.703 GB/s
+size  16 MiB  time     15.2 ms  algbw  1.101 GB/s  busbw  1.651 GB/s
+size  64 MiB  time     67.3 ms  algbw  0.997 GB/s  busbw  1.496 GB/s
 node/p12-20-node-worker untainted
 node/p12-20-node-worker labeled
-p12-20-node-worker: validated (gate: ranks=4 sum_ok=True busbw_64MiB=1.607 GB/s min=0.798 GB/s -> pass)
+p12-20-node-worker: validated (gate: ranks=4 sum_ok=True busbw_64MiB=1.496 GB/s min=0.723 GB/s -> pass)
 taints: 
 validated-on: 2026-12-16
 
@@ -218,7 +218,7 @@ NAME    NODE                 PHASE
 nogpu   p12-20-node-worker   Running
 plain   p12-20-node-worker   Running
 0
-FAKE_GPU_VISIBLE_DEVICES=gpu-2
+FAKE_GPU_VISIBLE_DEVICES=gpu-0
 0
 
 on this node the second count is 0 because there is no GPU at all; the check means something only on a real GPU node
@@ -237,12 +237,12 @@ the node is stood in for as three A100-40GB cards, migStrategy: mixed
   GPU 1   MIG, seven 1g.5gb instances (documented max) -> nvidia.com/mig-1g.5gb   7
   GPU 2   MIG, two 3g.20gb instances (documented max)  -> nvidia.com/mig-3g.20gb  2
 
-## step 18: a layout change needs a free GPU: cordon and drain, change the advertisement, uncordon (the MIG manager does the same dance on a real node)
+## step 18: a layout change needs a free GPU: cordon and drain, change the advertisement, uncordon (on a real node the MIG manager stops the operator's GPU operands but does not drain tenant Pods: cordon and drain first, as here)
 $ kubectl cordon "$W"
 kubectl drain "$W" --ignore-daemonsets --delete-emptydir-data --timeout=120s 2>&1 | tail -n 2
 kubectl apply -f plugin-sliced.yaml
 node/p12-20-node-worker cordoned
-pod/val-gate-1-75xsm evicted
+pod/val-gate-0-bqkh4 evicted
 node/p12-20-node-worker drained
 Warning: would violate PodSecurity "restricted:latest": restricted volume types (volume "device-plugins" uses restricted volume type "hostPath"), runAsNonRoot != true (pod or container "plugin" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0)
 daemonset.apps/fake-gpu configured
@@ -303,7 +303,7 @@ p12-20-team-b      1.536 USD/h
 platform           0.393 USD/h  (idle replicas and slices, and the 1/7 the two 3g.20gb instances leave unusable)
 node total         3.000 USD/h  (3 cards at 1.00)
 
-## step 22: the repaired node goes back to unvalidated, and a run that cannot meet its threshold cordons it with an Event
+## step 22 (deliberate): the repaired node goes back to unvalidated, and a run that cannot meet its threshold cordons it with an Event
 $ kubectl taint node "$W" gpu.example.com/unvalidated=true:NoSchedule --overwrite
 kubectl label node "$W" gpu.example.com/validated-on-
 node/p12-20-node-worker modified
@@ -314,30 +314,30 @@ kubectl -n "$NSV" get job val-fail -o jsonpath='{.status.conditions[?(@.status==
 bash accept-node.sh "$W" val-fail
 kubectl get node "$W" -o jsonpath='unschedulable={.spec.unschedulable}{"\n"}'
 kubectl get events --field-selector involvedObject.name="$W",reason=AcceptanceFailed -o custom-columns=TYPE:.type,REASON:.reason,MESSAGE:.message
-gate: ranks=4 sum_ok=True busbw_64MiB=1.565 GB/s min=6.388 GB/s -> FAIL
+gate: ranks=4 sum_ok=True busbw_64MiB=1.460 GB/s min=5.784 GB/s -> FAIL
 FailureTarget Failed
 node/p12-20-node-worker cordoned
-event/acceptance-nbg85 created
-p12-20-node-worker: cordoned (gate: ranks=4 sum_ok=True busbw_64MiB=1.565 GB/s min=6.388 GB/s -> FAIL)
+event/acceptance-xwwqv created
+p12-20-node-worker: cordoned (gate: ranks=4 sum_ok=True busbw_64MiB=1.460 GB/s min=5.784 GB/s -> FAIL)
 unschedulable=true
 TYPE      REASON             MESSAGE
-Warning   AcceptanceFailed   gate: ranks=4 sum_ok=True busbw_64MiB=1.565 GB/s min=6.388 GB/s -> FAIL
+Warning   AcceptanceFailed   gate: ranks=4 sum_ok=True busbw_64MiB=1.460 GB/s min=5.784 GB/s -> FAIL
 
 check: the failing run cordoned the node: ok
 check: an Event records the failure: ok
 check: the acceptance identity cannot delete the node: ok
 ## step 23: the footprint: the node containers at their peak during the validation Jobs, then now, and the host memory pressure
 $ python3 peak.py mem.samples
-peak p12-20-node-control-plane: 767.0 MiB
-peak p12-20-node-worker: 878.2 MiB
-peak of the two nodes added: 1645.2 MiB (maxima may fall at different moments)
+peak p12-20-node-control-plane: 774.5 MiB
+peak p12-20-node-worker: 799.7 MiB
+peak of the two nodes added: 1574.2 MiB (maxima may fall at different moments)
 
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$CP" "$W"
 cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
-p12-20-node-control-plane 787.2MiB / 15.61GiB
-p12-20-node-worker 221.8MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4474
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4054
+p12-20-node-control-plane 797.9MiB / 15.33GiB
+p12-20-node-worker 221MiB / 15.33GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=30
+full avg10=0.00 avg60=0.00 avg300=0.00 total=29
 
 ## step 24: clean up (the cluster, the images and the work directory go with the script)
 checks failed: 0
