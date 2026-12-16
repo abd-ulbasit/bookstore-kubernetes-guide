@@ -1415,9 +1415,11 @@ exit=28
 ```
 
 `spec.trafficDistribution` is a preference for where a Service's traffic goes,
-such as the same zone or the same node. This lab does not run it. Kubernetes
-1.37 accepts `PreferSameZone`, `PreferSameNode` and `PreferClose`, and
-`PreferClose` is a deprecated alias. The [Service page][traffic-distribution]
+such as the same zone or the same node. This lab does not run it.
+[02.02 step 6i](02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land)
+does: the EndpointSlice hints and where 60 requests from each client land.
+Kubernetes 1.37 accepts `PreferSameZone`, `PreferSameNode` and `PreferClose`,
+and `PreferClose` is a deprecated alias. The [Service page][traffic-distribution]
 describes the field.
 
 ### Step 8: conntrack for a TCP flow and a UDP flow
@@ -2945,8 +2947,9 @@ chapter relies on.
   `ProxyTerminatingEndpoints` behaviour, stable since 1.28, was not run. The
   lab's rollout kept ready endpoints throughout. Source:
   [traffic to terminating endpoints][virtual-ips-terminating].
-- **`trafficDistribution` with `PreferSameNode` or `PreferSameZone`.** Not
-  run. Source: the [Service page][traffic-distribution].
+- **`trafficDistribution` with `PreferSameNode` or `PreferSameZone`.** Run in
+  [02.02 step 6i](02-services.md#step-6i-trafficdistribution-the-hints-and-where-requests-land).
+  Source: the [Service page][traffic-distribution].
 - **Overlay MTU (VXLAN, Geneve, WireGuard) and the CNI MTU settings.** Not
   run, because kindnet is routed and the lab has no overlay. Sources:
   [Calico's networking guide][calico-modes] and the

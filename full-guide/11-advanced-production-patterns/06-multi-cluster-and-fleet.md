@@ -818,7 +818,9 @@ The Bookstore now runs on **two clusters**, but each cluster's `catalog`
 cluster-local; cross-cluster discovery needs a **multi-cluster mesh**
 ([ch.04](04-service-mesh.md), with a shared trust domain) or **Submariner** /
 the **MCS API** (`ServiceExport`/`ServiceImport`), all of which require
-**non-overlapping pod CIDRs + a tunnel** between clusters. The Cilium path is
+**non-overlapping pod CIDRs + a tunnel** between clusters (the overlap check
+is in [02.02 step 6c](../02-networking/02-services.md#step-6c-the-address-plan)).
+The Cilium path is
 reproduced in [section 6](#6-two-clusters-one-mesh-cilium-clustermesh-on-kind),
 and Submariner and the MCS API are not (the `00-` topology file documents the
 distinct-CIDR kind config you would need). For the Bookstore itself, nothing
@@ -1760,7 +1762,9 @@ run here.
   [section 9](#9-the-multi-cluster-services-api-as-concepts). The mesh's mTLS
   identity from [ch.04](04-service-mesh.md) is what makes cross-cluster calls
   *trustable*, not just *reachable*. Plan the CIDRs before the second
-  cluster, since retrofitting them is painful. Treat the link between
+  cluster, since retrofitting them is painful
+  ([02.02 step 6c](../02-networking/02-services.md#step-6c-the-address-plan)
+  checks two plans for overlap). Treat the link between
   clusters as a security boundary: encrypt it and police it with policy
   ([Part 02 ch.06](../02-networking/06-network-policies.md)).
 - **Data gravity is the hard limit.** Stateless tiers (catalog/orders/

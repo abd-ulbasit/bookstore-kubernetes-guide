@@ -39,7 +39,9 @@ exactly where cloud networking incidents come from:
 2. **Pod IPs come from the VPC now, and you can run out.** kind's Pod CIDR is
    imaginary. AWS's **VPC CNI** gives every Pod a **real routable VPC IP** out
    of your subnets, so subnet sizing, ENI limits, and **IP exhaustion** are
-   suddenly a hard scaling ceiling the Bookstore never hit on kind.
+   suddenly a hard scaling ceiling the Bookstore never hit on kind. The range
+   arithmetic is worked in
+   [02.02 step 6c](../02-networking/02-services.md#step-6c-the-address-plan).
 3. **NetworkPolicy can be a silent no-op, again, but for cloud reasons.**
    [Part 02 ch.06](../02-networking/06-network-policies.md) hammered "the CNI
    must enforce policy or it does nothing". On managed clusters the *default*
@@ -723,7 +725,9 @@ minute. A dry run of `51-gateway.yaml` then printed `created (dry run)` for the
 > delegation**, size subnets generously, and account for the Bookstore's
 > autoscaled/Karpenter-provisioned Pods
 > ([ch.06](06-node-autoscaling-cost-multicloud.md)) in the IP plan. GKE/AKS:
-> size alias-IP/CNI ranges the same way.
+> size alias-IP/CNI ranges the same way. The sizing arithmetic, and a check
+> that two ranges do not overlap, is in
+> [02.02 step 6c](../02-networking/02-services.md#step-6c-the-address-plan).
 
 > **In production: prove the enforcer in CI.** The enforcement settings for
 > each cloud are under How it works. Add a test that a forbidden connection is

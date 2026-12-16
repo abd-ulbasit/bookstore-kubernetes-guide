@@ -423,7 +423,10 @@ routes between nodes and wires each Pod with a `ptp` veth, so it has no tunnel
 and no bridge (hands-on step 3). The choice of CNI is a **cluster-build
 decision** ([Part 00 ch.05 production note](../00-foundations/05-node-components.md)).
 It determines performance, IPv6 and dual-stack support, and whether kube-proxy
-is even present.
+is even present. [02.02](02-services.md#step-6c-the-address-plan) reads the
+address plan and the dual-stack ranges of a cluster back, and
+[step 6d](02-services.md#step-6d-services-with-one-or-both-families) gives
+Services both families.
 
 ### Pod netns, veth and routes, concretely
 
