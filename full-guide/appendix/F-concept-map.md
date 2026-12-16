@@ -1,6 +1,6 @@
 # Appendix F: Concept map, tag index, and reading paths
 
-> 162 chapters is a lot. **This appendix is the index.** It exists so a reader
+> 166 chapters is a lot. **This appendix is the index.** It exists so a reader
 > standing in front of the table of contents doesn't drown.
 
 There are three different ways to navigate the guide and this appendix exposes

@@ -336,7 +336,7 @@ Markdown source is authoritative.
 - [05: Cloud storage and data](10-cloud-and-managed-kubernetes/05-cloud-storage-and-data.md): cloud CSI drivers (EBS / PD / Azure Disk; EFS / Filestore / Azure Files), snapshots, cloud-managed databases.
 - [06: Node autoscaling, cost & multi-cloud](10-cloud-and-managed-kubernetes/06-node-autoscaling-cost-multicloud.md): **Cluster Autoscaler vs Karpenter** (NodePool, EC2NodeClass, consolidation), spot/preemptible, multi-AZ/region, OpenCost.
 - [07: IaC scanning and cloud IAM guardrails](10-cloud-and-managed-kubernetes/07-iac-scanning-and-cloud-iam-guardrails.md): two free scanners read one weak Terraform fixture, a plan-time test and a guardrail over the plan JSON catch what they miss, and the order in which AWS evaluates IAM policy.
-- [08: Self-managed and bare metal](10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md): what a cloud does that a rack does not: a **MetalLB** address for a Service of type LoadBalancer, replicated storage, and a node OS that someone patches, with Talos Linux run as containers.
+- [08: Self-managed and bare metal](10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md): what a cloud does that a rack does not: a **MetalLB** address for a Service of type LoadBalancer, replicated storage, and a node OS that someone patches, with Talos Linux run as containers. Then BGP routes per Service from MetalLB to an FRR router (ECMP against one next hop, a wrong AS number, a node lost), a **kube-vip** address for the control plane, and k3s set against kubeadm.
 
 ### Part 11: Advanced Production Patterns
 
@@ -351,7 +351,7 @@ Markdown source is authoritative.
 - [03: API Priority and Fairness](11-advanced-production-patterns/03-api-priority-and-fairness.md): protecting the apiserver: **FlowSchema** + **PriorityLevelConfiguration**, distinguisher methods, the queue model.
 - [04: Service mesh](11-advanced-production-patterns/04-service-mesh.md): Istio (sidecar + **ambient/waypoint**), Linkerd, **SPIFFE/SPIRE**, mTLS-by-default, L7 traffic management on the Bookstore.
 - [05: Secrets at scale](11-advanced-production-patterns/05-secrets-at-scale.md): **External Secrets Operator** + **Vault** (and CSI Secrets Store driver), rotation, dynamic secrets.
-- [06: Multi-cluster and fleet](11-advanced-production-patterns/06-multi-cluster-and-fleet.md): when one cluster stops being enough; **Argo CD ApplicationSet**, Karmada, Cluster API.
+- [06: Multi-cluster and fleet](11-advanced-production-patterns/06-multi-cluster-and-fleet.md): when one cluster stops being enough; **Argo CD ApplicationSet**, Karmada, Cluster API, and a **Cilium ClusterMesh** run on two kind clusters with a global Service that fails over and a policy that names the cluster.
 - [07: Chaos engineering](11-advanced-production-patterns/07-chaos-engineering.md): the chaos loop (hypothesis → blast radius → inject → observe → learn), **Chaos Mesh** experiments against the Bookstore.
 - [08: HA control plane and etcd](11-advanced-production-patterns/08-ha-control-plane-and-etcd.md): stacked vs external etcd, raft quorum, defrag, backup/restore depth.
 - [09: Performance and scalability](11-advanced-production-patterns/09-performance-and-scalability.md): control-plane latency budgets, watch cache, kube-proxy modes, eBPF dataplane (Cilium), Pod-startup latency.
@@ -367,7 +367,9 @@ Markdown source is authoritative.
 > pipelines (Argo Workflows / Kubeflow Pipelines), and the cost/MLOps capstone,
 > then, in 12.11 to 12.16, DRA and the device plugin API, GPU fleet operations,
 > running an inference engine, inference autoscaling and routing, and sharing
-> a fleet with Kueue.
+> a fleet with Kueue, and in 12.17 to 12.20, serving across several GPUs,
+> releasing and metering an LLM service, planning a serving fleet, and bringing
+> a GPU node into service.
 > Every chapter runs CPU-only on kind. The GPU path is cited from upstream and
 > marked not run, and the GPU Operator's privileged namespace is a registered
 > exception ([12.02](12-kubernetes-for-machine-learning/02-gpus-and-accelerators.md)).
@@ -388,6 +390,10 @@ Markdown source is authoritative.
 - [14: Autoscaling and cold start for inference](12-kubernetes-for-machine-learning/14-inference-autoscaling-and-cold-start.md): a scale target sized from the knee, **KEDA** on a queue, scale to zero, and a cold start timed phase by phase, with image volumes for weights.
 - [15: Inference routing under load and multi-host serving](12-kubernetes-for-machine-learning/15-inference-routing-and-multi-host-serving.md): the Gateway API Inference Extension endpoint picker on an `InferencePool`, `FailOpen` and `FailClose`, and **LeaderWorkerSet** for a model that needs several Pods.
 - [16: Sharing a GPU fleet: Kueue fair sharing, preemption and MultiKueue](12-kubernetes-for-machine-learning/16-sharing-a-gpu-fleet.md): cohorts that lend idle quota, reclaim and preemption, fair sharing, a `ProvisioningRequest` admission check, and **MultiKueue** across two clusters.
+- [17: Serving a model on several GPUs: memory, parallelism and OOM triage](12-kubernetes-for-machine-learning/17-serving-a-model-on-several-gpus.md): what fits on one card, which **tensor-parallel** and **pipeline-parallel** splits a set of cards can run, what the interconnect costs, and how to tell an OOMKilled container, a CUDA out-of-memory error and a KV cache that cannot be allocated apart.
+- [18: Releasing and metering an LLM service: gated rollouts, adapters and token budgets](12-kubernetes-for-machine-learning/18-releasing-and-metering-an-llm-service.md): a weighted split between two `InferencePool`s with a gate on the engine's own metrics, a mirror, **LoRA** adapters pinned by digest, tokens-per-minute limits per tenant with **Envoy AI Gateway**, and what a leaving client does to a stream.
+- [19: Planning an LLM serving fleet: capacity, cost, start-up, engines and disaggregation](12-kubernetes-for-machine-learning/19-planning-an-llm-serving-fleet.md): a knee, an SLO and a forecast turned into replicas, GPUs, nodes, regions and a bill, with cost per million tokens against an API price, start-up time, an engine comparison, and when prefill/decode disaggregation pays.
+- [20: Bringing a GPU node into service: drivers, toolkit, acceptance and sharing](12-kubernetes-for-machine-learning/20-bringing-a-gpu-node-into-service.md): the **NVIDIA Container Toolkit** CVEs, a driver, toolkit and CUDA version matrix, an unvalidated taint with an all-reduce gate, and **time-slicing**, **MPS** and **MIG** under Kueue.
 
 ### Part 13: Grand Capstone: Bookstore Platform v2
 
