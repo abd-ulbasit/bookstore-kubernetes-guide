@@ -196,7 +196,7 @@ name: $CLUSTER
 networking:
   ipFamily: dual
   podSubnet: "10.244.0.0/16,fd00:10:244::/56"
-  # Small on purpose, so that step 6e can fill it. kubeadm's default is /12.
+  # Small on purpose, so that step 6f can fill it. kubeadm's default is /12.
   serviceSubnet: "10.96.0.0/28,fd00:10:96::/112"
 nodes:
   - role: control-plane
