@@ -366,6 +366,133 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   releases cached GPU memory, not the host memory the container's limit
   counts, so the answer now names the container limit, data loader workers and
   pinned memory.
+- Round 5: four chapters and four extensions (PRs 138 to 149), each written
+  after its lab ran. The guide now has 166 chapters in 18 Parts that hold
+  chapters, 147 of them in Parts 00 to 15.
+  - 12.17 Serving a model on several GPUs: memory, parallelism and
+    out-of-memory triage (PR 141): the weights and the KV cache each GPU holds
+    at a tensor-parallel degree, the rule that the degree must divide the
+    attention heads and then divide the KV heads or be a multiple of them,
+    what tensor and pipeline parallelism put on a link in one decode step (a
+    floor, payload over link speed), a decode ceiling from memory bandwidth,
+    and three failures that all say out of memory: an `OOMKilled` container,
+    a CUDA out-of-memory error (cited, not run) and a KV cache the engine
+    cannot allocate. It adds a stdlib serving calculator
+    (`examples/serving-calc`, 25 tests, each checked against a published
+    worked example) and two labs: the calculators and a loader killed by its
+    memory limit, and vLLM v0.35.0 on CPU refusing a `max-model-len` its KV
+    cache cannot hold, then starting with each fix.
+  - 12.18 Releasing and metering an LLM service: gated rollouts, adapters and
+    token budgets (PR 149): Part A releases a simulated model behind one
+    Gateway API route with a gate on TTFT p95, 5xx and the presence of the
+    series it reads: a canary that fails, a mirror, a golden-prompt gate, an
+    engine image with a renamed metric, LoRA adapters pinned by SHA-256, a
+    client that leaves and a Pod deleted under a stream. Part B meters tokens
+    per tenant on a second cluster with Envoy Gateway and Envoy AI Gateway:
+    usage-based limits, a `max_tokens` cap, a tenant taken from a checked
+    token and not a header, fallback to a second pool, and a stream charged
+    when it ends. It ends with a comparison of LiteLLM, Kong AI Gateway and
+    Envoy AI Gateway.
+  - 12.19 Planning an LLM serving fleet: capacity, cost, start-up, engines
+    and disaggregation (PR 140): a fleet planned from a measured knee, an
+    SLO and a forecast to replicas, GPUs per replica, nodes, regions and a
+    bill. It covers capacity from a token-length mix, cost per million tokens
+    against an API price, start-up time and the loaders and caches that
+    shorten it, a comparison of vLLM, SGLang, TensorRT-LLM with Triton,
+    Dynamo and Ray Serve, and when prefill/decode disaggregation pays. It
+    adds `examples/inference-fleet/fleet.py` with tests and a lab on a
+    simulated fleet on kind.
+  - 12.20 Bringing a GPU node into service: drivers, toolkit, acceptance and
+    sharing (PR 142): the NVIDIA Container Toolkit CVEs, a driver, toolkit
+    and CUDA version matrix, an unvalidated taint with an all-reduce rank gate
+    built on the 12.11 fake device plugin, and shared GPUs (time-slicing,
+    MPS, MIG) under Kueue with a cost per tenant. The lab runs on a CPU
+    stand-in; driver behaviour, exploits and real acceptance numbers are
+    cited, not run.
+  - Extension: Appendix A, kubectl 1.37 ergonomics (PR 138): `kubectl explain
+    --recursive` capped with `--max-depth` (and `-R`), custom columns and
+    JSONPath edge cases, KYAML (`-o kyaml`, stable in 1.37) with a round trip
+    through a server dry run, and a new section 9, "Your own kubectl": kuberc
+    aliases and defaults, the hazard of kuberc in scripts and CI, the
+    credential plugin policy, plugins on `PATH`, and a krew table that is
+    cited, not run. The lab ran kubectl v1.37.2 on kind.
+  - Extension: 11.06 Cilium ClusterMesh on two kind clusters (PR 139): two
+    clusters with non-overlapping CIDRs, the mesh enabled and connected (the
+    CA mismatch refusal shown first), a global Service, affinity `local`, a
+    measured failover with the backends scaled to zero, a policy that names
+    the cluster of the client, and the Multi-Cluster Services API as concepts
+    only. It also gives the tunnel-mode firewall ports and the link check for
+    a mesh with KVStoreMesh.
+  - Extension: 02.02 address planning, dual-stack Services, ServiceCIDR and
+    `trafficDistribution` (PR 144): a new step 6 (sub-steps 6a to 6l) with the
+    node-range arithmetic and an overlap check, `ipFamilyPolicy` and
+    `ipFamilies`, two deliberate failures (the primary family cannot change,
+    and a full range returns `range is full`), a ServiceCIDR that extends the
+    range and one kept by its finalizer, and `PreferSameZone`,
+    `PreferSameNode` and the deprecated `PreferClose` with the EndpointSlice
+    hints and where requests land.
+  - Extension: 10.08 BGP, kube-vip and k3s (PR 148): MetalLB in BGP mode
+    against an FRR router on kind (ECMP for `externalTrafficPolicy: Cluster`
+    against one next hop for `Local`, a wrong AS number that leaves the
+    address assigned and not routed, a paused node against a stopped one), a
+    kube-vip control-plane address in ARP mode as a static Pod, and k3s set
+    against kubeadm in a one-node k3d cluster, with a comparison of kubeadm,
+    k3s, RKE2, k0s and Talos. Cilium's BGP control plane and egress gateway
+    are cited, not run.
+  - Repairs after merge. 12.17, 12.19 and 12.20 merged within six minutes of
+    each other, so each one's checks ran before its siblings were on main (PR
+    143 turned the six link-later markers that pointed at them into five links
+    and dropped one sentence that named the wrong chapter). The second review
+    of 12.17, 12.19 and 12.20 was skipped before they merged, because an API
+    outage failed the reviewer and the landing step read that as no findings;
+    PRs 145, 146 and 147 are those reviews, run on main. PR 145 (12.17): the
+    calculator commands say to run from `full-guide/` with `CALCDIR` set, the
+    worked example is in GiB, the preemption entry says no lab shows one, and
+    the null-block subtraction is cited at its vLLM line. PR 146 (12.20): the
+    operator range for CVE-2025-23266 now follows NVIDIA's bulletin (operator
+    25.3.1 and earlier, fixed in 25.3.2, with the device plugin and MIG
+    Manager rows added), CVE-2025-23267 and CVE-2026-24260 are in the table,
+    the control is toolkit 1.19.1 or later, and the lab was run again on a
+    runner with two more matrix rules and a seventh unit test. PR 147 (12.19):
+    a tensor-parallel degree of 16 is not valid for Qwen2.5-32B (40 attention
+    heads), so the answer to question 3 names 40; `fleet.py gpus` now imports
+    the rule from 12.17's `serving_calc`; the lab was run again on the lab
+    host and every quoted figure updated.
+  - Corrections in other chapters. 02.01, 02.07 and 10.04 point to 02.02's
+    address plan and step 6i, which now runs the `trafficDistribution` that
+    02.07 only described. 05.06 says krew plugins are not audited and that
+    kuberc's policy limits which credential plugins run. 14.15's Cluster Mesh
+    sketch points to the 11.06 run, and its internal load balancer
+    annotations are given as a working pair. 12.13 and 12.15 link 12.17 and
+    12.19, and `labs/12-13-vllm.sh` stops when the model checksum check
+    fails. A comment in the multicluster example that said cross-cluster
+    discovery was not shown on kind now points to the 11.06 lab.
+  - Lab recordings. Appendix A (steps 11a to 11i), 11.06 (steps 7a to 7q),
+    12.17 (Parts A and B, re-recorded after a review, and Part C) and 12.20
+    were recorded on a GitHub runner. 02.02 (steps 6a to 6l), 10.08
+    (steps 27a to 27w), 12.18 and 12.19 were recorded on the lab host.
+  - Gates and exceptions. 12.20 registers the namespace `p12-20-plugin`
+    (expires 2027-11-30) and 10.08 registers `p10-08-bgp-metallb` (expires
+    2027-10-31), both as `privileged` for one DaemonSet that needs a host
+    directory or the host network. The static gate's list of blocks it cannot
+    evaluate gains the short kind configuration of 11.06.
+- Integration pass for round 5. The guide contents lists 12.17 to 12.20, and
+  its lines for 10.08 and 11.06 now say what their extensions added; Part 12
+  has no overview page, and the site navigation is generated. The counts in
+  the README, the about page, Appendix B, Appendix F and 15.12 are 166
+  chapters, 147 of them in Parts 00 to 15, and the Part 17 outline says Part
+  12 is 20 chapters and 304,048 words, counted with `cat` and `wc -w`.
+  Appendix B has 21 more terms (kuberc, KYAML, dual-stack, ServiceCIDR,
+  `trafficDistribution`, BGP, kube-vip, ClusterMesh, global Service, the
+  Container Toolkit, CDI, disaggregation, tensor and pipeline parallelism, KV
+  heads, NVLink, traffic mirroring, golden prompts, LoRA adapter, AI gateway
+  and token budget), and its MIG, MPS and time-slicing rows link 12.20.
+  Appendix F's tag index has 137 tags that span two or more chapters (128
+  before) and 350 single-chapter tags (336 before). Appendix D lists 12.17 to
+  12.20, using only the books and URLs each chapter cites, and adds the
+  official pages that the 02.02, 10.08 and 11.06 extensions cite to their
+  Parts. Appendix E places 12.17 to 12.20 after 12.16 in the Platform/SRE/ops
+  track and names 12.08 as a sixth chapter that the last ten assume.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
