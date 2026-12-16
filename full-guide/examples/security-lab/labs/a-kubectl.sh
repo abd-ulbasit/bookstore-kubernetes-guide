@@ -15,8 +15,7 @@
 # Nothing reaches a cloud account, and nothing is downloaded: krew is not
 # installed (the appendix cites it instead).
 #
-# Run it from the guide's full-guide/ directory. Its output is appended to the
-# chapter's transcript as steps 11a to 11i. The image is busybox, pinned by
+# Its output is appended to the chapter's transcript as steps 11a to 11i. The image is busybox, pinned by
 # digest. It needs kubectl 1.37 or newer, jq and a kind cluster on a local
 # Docker engine (the footprint step reads docker stats).
 set +e
@@ -40,6 +39,8 @@ case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null
 
 command -v jq >/dev/null 2>&1 || { echo "jq is not installed" >&2; exit 2; }
 command -v docker >/dev/null 2>&1 || { echo "docker is not installed" >&2; exit 2; }
+minor=$(kubectl version --client -o json 2>/dev/null | jq -r '.clientVersion.minor' | tr -dc 0-9)
+[ "${minor:-0}" -ge 37 ] || { echo "this lab needs kubectl 1.37 or newer" >&2; exit 2; }
 kubectl kuberc view --help >/dev/null 2>&1 || { echo "this lab needs kubectl 1.37 or newer (kubectl kuberc)" >&2; exit 2; }
 kubectl get namespace "$NS" >/dev/null 2>&1 && { echo "refusing to run: namespace $NS exists; delete the old lab first" >&2; exit 2; }
 
@@ -135,7 +136,7 @@ kubectl get configmap demo -n "$NS" -o kyaml | kubectl replace --dry-run=server 
 kubectl get configmap demo -n "$NS" -o kyaml | head -n 1
 CMD
 run <<'CMD'
-# the KUBECTL_KYAML gate of 1.34 and 1.35 is gone in 1.37
+# the KUBECTL_KYAML gate of 1.34 to 1.36 is gone in 1.37
 KUBECTL_KYAML=false kubectl get configmap demo -n "$NS" -o kyaml | head -n 3
 CMD
 
