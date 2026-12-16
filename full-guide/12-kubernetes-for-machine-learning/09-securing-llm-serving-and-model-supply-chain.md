@@ -3129,7 +3129,8 @@ page, and no output is shown for it.
 - Per-request output caps and spend budgets in an AI gateway. The lab refused a
   `max_tokens` above `--max-model-len` inside vLLM. It set no gateway cap and
   no spend budget. [12.18](18-releasing-and-metering-an-llm-service.md)
-  sets a gateway cap and a token limit, and builds no spend budget.
+  sets a gateway cap on `max_tokens` and a per-tenant token budget. It counts
+  tokens, not money.
 
 ## How it works under the hood
 

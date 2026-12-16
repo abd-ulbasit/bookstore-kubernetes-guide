@@ -882,11 +882,7 @@ The full ML-on-K8s arc. Read in order; later chapters assume the earlier ones.
 | 22 | [14.09: ARM/Graviton on EKS](../14-eks-in-production-a-to-z/09-arm-graviton-on-eks.md) | Cost lever specific to large inference fleets |
 | 23 | [13.08: Real ML loop on bookstore-v2](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md) | The end-to-end capstone: train→registry→serve→drift→retrain |
 
-**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train,
-serve, monitor drift, and re-train) and explain to a finance team where the
-money goes. You'll also be able to secure and run an LLM inference service
-(engine metrics, autoscaling, routing, gated rollouts, token budgets), plan
-its fleet and bring a GPU node into service.
+**You'll be ready to:** stand up a Kubeflow-style ML platform on K8s (train, serve, monitor drift, and re-train) and explain to a finance team where the money goes. You'll also be able to secure and run an LLM inference service (engine metrics, autoscaling, routing, gated rollouts, token budgets), plan its fleet and bring a GPU node into service.
 
 ### Path 6: Day-2 operations (~14 hours)
 
