@@ -749,6 +749,11 @@ not run here. Each cluster needs its own name and id at install time
 ```bash
 # $A and $B are the kube contexts of the two clusters.
 # On each cluster: a LoadBalancer gives the clustermesh-apiserver an address.
+# On EKS the load balancer must be internal, because the clustermesh-apiserver
+# holds the mesh's state. Set the chart value
+# clustermesh.apiserver.service.annotations to
+# service.beta.kubernetes.io/aws-load-balancer-scheme: "internal"
+# (the Cilium 1.20.5 values.yaml names it) in your Helm values. Not run on EKS.
 cilium clustermesh enable --context $A --service-type LoadBalancer
 cilium clustermesh enable --context $B --service-type LoadBalancer
 
@@ -766,8 +771,7 @@ clusters, annotated with `service.cilium.io/global: "true"`, become one
 service across the two. A Pod in cluster B that calls `catalog` then reaches
 endpoints in cluster A as well as its own. 11.06 section 7 measures a
 failover of such a service. Cluster Mesh joins Services and does not replicate
-data. [14.17](17-cross-region-dr-account-baseline-90-day-runbook.md) is about
-DR and the account baseline, and has no Cluster Mesh content.
+data.
 
 ### 7. Roll back (the unhappy path)
 

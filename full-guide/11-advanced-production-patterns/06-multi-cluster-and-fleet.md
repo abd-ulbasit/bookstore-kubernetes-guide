@@ -858,9 +858,10 @@ Section 5 said that a Service in one cluster is not reachable from another
 cluster on its own. Cilium's answer is ClusterMesh. Sections 6 to 8 run it on
 two kind clusters, and section 9 covers the MCS API as concepts only. The
 recording of these sections (steps 7a to 7q of the transcript) was made on a
-GitHub Actions runner, not on the lab host: the [transcript
-header](../examples/security-lab/evidence/11-06.txt) gives the runner (Ubuntu
-26.04.1 LTS, 4 vCPU, about 16 GiB) and its run number, 49828041648.
+GitHub Actions runner, not on the lab host: the
+[header of steps 7a to 7q](../examples/security-lab/evidence/11-06.txt) gives
+the runner (Ubuntu 26.04.1 LTS, 4 vCPU, about 16 GiB) and its run number,
+49828041648.
 
 Among other things, Cilium's setup page requires this of the clusters of a
 mesh:
@@ -869,7 +870,17 @@ mesh:
   dashes inside, 32 characters at most) and a unique numeric id from 1 to
   255;
 - the Pod CIDRs do not overlap across clusters or nodes;
-- the nodes of all clusters reach each other on their InternalIP.
+- the nodes of all clusters reach each other on their InternalIP;
+- the network between the clusters allows Pod-to-Pod traffic on any port the
+  Pods use, and with a native-routed datapath the native routing CIDR covers
+  the Pod CIDRs of every cluster.
+
+The last item is the one to check first on EKS, where
+[14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md) recommends
+native routing and security groups sit between the nodes. The lab set no
+routing mode and so ran the chart's default; the transcript does not record
+which datapath that was, and the lab did not test native routing or a
+firewall between the nodes.
 
 The Service CIDRs are not on that list. The lab keeps them apart as well, so a
 ClusterIP never names two things. That part is the lab's own choice. The two
@@ -1036,6 +1047,14 @@ to read, so treat it as a network endpoint that needs a boundary of its own:
 reachable from the other cluster's nodes only, and over TLS with the
 certificates that the connect step exchanges.
 
+The third container, `kvstoremesh`, reads the state of the remote clusters and
+caches it in the local cluster's own etcd, so the agents read a local copy
+instead of reaching into the other cluster (Cilium's Helm reference, value
+`clustermesh.apiserver.kvstoremesh.enabled`). That is why the status below
+counts KVStoreMesh replicas as well as nodes. The Cluster Mesh internals
+paragraph of [14.15](../14-eks-in-production-a-to-z/15-cilium-ebpf-on-eks.md)
+describes the same mesh from the EKS side.
+
 Connecting the clusters exchanges their CA certificates. Each cluster here
 has its own CA, so the first connect is refused (step 7h, a deliberate
 step):
@@ -1101,6 +1120,29 @@ Cluster Connections:
 p11-06-b: 1/1 configured, 1/1 connected - KVStoreMesh: 1/1 configured, 1/1 connected
 ```
 
+If a mesh stays at 0 of 1 connected, ask an agent to check the link. Cilium's
+troubleshooting page says the command checks DNS resolution, network
+connectivity and TLS authentication, among other things. The lab's mesh needed
+no repair, so this is the healthy output (step 7i), where `sed` strips the
+symbols that are not ASCII and `head` keeps eight lines:
+
+```bash
+kubectl --context $A -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg troubleshoot clustermesh 2>&1 | sed -E 's/[^ -~]+ ?//g' | head -8
+```
+
+<!-- gate: output -->
+```text
+Found 1 cluster configurations
+
+Cluster "p11-06-b":
+Configuration path: /var/lib/cilium/clustermesh/p11-06-b
+
+Endpoints:
+   - https://clustermesh-apiserver.kube-system.svc:2379
+     Hostname resolved to: 10.11.214.144
+# ...
+```
+
 The footprint was measured in the same run (step 7p). The two node containers
 used 1.059 GiB and 1.096 GiB, and the host's memory pressure stayed at zero
 (`some avg10=0.00`). The limit column is the runner's memory, not what the lab
@@ -1128,11 +1170,12 @@ The workloads follow the baseline of [01.01](../01-core-workloads/01-pods.md):
 a namespace at `restricted`, an agnhost 2.56 image pinned by digest, a
 ServiceAccount for each workload with no token mounted, a non-root user, a
 read-only root filesystem, no capabilities, a memory limit and an `emptyDir`
-at `/tmp`. The script writes one file for each cluster. This is cluster A's:
-the namespace, the two ServiceAccounts, the Service `web`, the backend
-`web-a` and a `client` that the section uses to send requests. agnhost's
-`netexec` answers `/hostname` with the Pod name, and the client image has
-`curl`.
+at `/tmp`, except that the lab's `emptyDir` has no `sizeLimit`, which 01.01
+asks for on every `emptyDir`. Add one in a manifest you keep. The script
+writes one file for each cluster. This is cluster A's: the namespace, the two
+ServiceAccounts, the Service `web`, the backend `web-a` and a `client` that
+the section uses to send requests. agnhost's `netexec` answers `/hostname`
+with the Pod name, and the client image has `curl`.
 
 ```yaml
 apiVersion: v1
@@ -1684,9 +1727,9 @@ run here.
   MCS API is covered as concepts in
   [section 9](#9-the-multi-cluster-services-api-as-concepts). The mesh's mTLS
   identity from [ch.04](04-service-mesh.md) is what makes cross-cluster calls
-  *trustable*, not just *reachable*. Plan the CIDRs before the second cluster, since
-  retrofitting them is painful. Treat the link between clusters as a security
-  boundary: encrypt it and police it with policy
+  *trustable*, not just *reachable*. Plan the CIDRs before the second
+  cluster, since retrofitting them is painful. Treat the link between
+  clusters as a security boundary: encrypt it and police it with policy
   ([Part 02 ch.06](../02-networking/06-network-policies.md)).
 - **Data gravity is the hard limit.** Stateless tiers (catalog/orders/
   storefront) are *portable*; Argo rebuilds them on any cluster from the
@@ -1793,8 +1836,12 @@ constantly. Four rules keep one leak from becoming a fleet-wide compromise.
 > from 65535 to 32767; it must match across the mesh and is set at install
 > time. Give the `clustermesh-apiserver` an internal load balancer, not a node
 > port, and apply the policy that names the cluster in every cluster
-> ([section 8](#8-policy-across-the-mesh)). These limits are from Cilium's
-> setup page, and the lab ran none of them.
+> ([section 8](#8-policy-across-the-mesh)). Open the firewall for Pod-to-Pod
+> traffic between the clusters, and with native routing give every cluster's
+> Pod CIDRs a route. Certificates that Helm generates are not renewed
+> automatically, so give them a renewal owner and a date before they expire.
+> These limits and duties are from Cilium's setup page, and the lab ran none of
+> them.
 
 ## Cited, not run
 
@@ -1899,7 +1946,8 @@ Checklist:
 - [ ] **Pull** where members can reconcile themselves; the hub holds no member
       credential it does not need
 - [ ] Cross-cluster traffic = **mesh (shared trust domain) / MCS / Submariner**
-      with non-overlapping CIDRs ([ch.04](04-service-mesh.md), [Part 02 ch.06](../02-networking/06-network-policies.md)).
+      with non-overlapping CIDRs ([ch.04](04-service-mesh.md),
+      [Part 02 ch.06](../02-networking/06-network-policies.md)).
       Sections 6 to 9 run the Cilium path on two kind clusters and cover the
       MCS API as concepts
 - [ ] A mesh has **a policy in every cluster that names the client's
@@ -1964,7 +2012,7 @@ Checklist:
 8. **Hands-on: with `service.cilium.io/affinity: local` on a global Service, scale the local backend to zero while a client keeps sending requests, and read the counts. What should you see, and what does the result not tell you?**
    <details><summary>What you should see</summary>
 
-   The requests move to the backend in the other cluster, with at most a few failed requests while the local endpoint leaves the table. The recorded run (step 7l) had 24 answers from `web-a`, one failure and 55 from `web-b` in 80 requests. The counts give no switch time, one run gives no failure rate, and scaling to zero is an orderly removal, not a lost cluster. Do not take a timing, a rate or a guarantee from it.
+   The requests move to the backend in the other cluster while the local endpoint leaves the table. The recorded run (step 7l) had 24 answers from `web-a`, one failure and 55 from `web-b` in 80 requests. The counts give no switch time, one run gives no failure rate, and scaling to zero is an orderly removal, not a lost cluster. Do not take a timing, a rate or a guarantee from it.
 
    </details>
 
