@@ -33,9 +33,10 @@
 # behind. Nothing here reaches a cloud: the only outbound calls are the
 # downloads of the pinned tools and images.
 #
-# Memory. About 3 to 4 GiB with both clusters up (the footprint step records
-# the measured figure). A runner (4 vCPU, 16 GiB) is comfortable; a laptop
-# needs about 4.4 GiB free and nothing else heavy running.
+# Memory. The footprint step records the two node containers (about 1.1 GiB
+# each on a runner). For a laptop the lab needs about 3 to 4 GiB, an estimate:
+# nobody has run it on a laptop. Run it alone. A runner (4 vCPU, 16 GiB) is
+# comfortable.
 #
 # Tools. Each is downloaded here at a pinned release and checked against the
 # SHA-256 published beside it (Cilium's chart is checked against the digest in
