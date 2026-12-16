@@ -273,18 +273,20 @@ argocd-application-controller [{'apiGroups': ['*'], 'resources': ['*'], 'verbs':
 # 29.4.2), not the lab host, through the workflow lab-on-runner.yml. The harness
 # header reads "Runner recording" and gives the run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49828041648 (attempt 1).
-# The script is the one committed as eed1fc08 on the branch
-# platform/ext-11-06-clustermesh; the runner committed the same files on a
-# temporary branch that is deleted after the run. Two kind clusters, p11-06-a
-# and p11-06-b, one control-plane node each, kind v0.33.0, node image
-# kindest/node:v1.37.0 pinned by digest (Kubernetes v1.37.0), kubectl v1.37.2,
-# Helm v3.22.1, cilium CLI v0.20.3, Cilium chart and images 1.20.5. The etcd of
-# each cluster ran with unsafe-no-fsync (the clusters are disposable). The runner
-# has no registry cache: images came from their registries. Both clusters hold
-# the PodSecurity admission config of the guide's restricted default. The
-# lab-on-runner.yml harness header says "a kind cluster of 0 nodes" because
-# this lab makes its own clusters. The script exited 0. Every address below is
-# private: the kind network, the Pod ranges and the Service ranges of the lab.
+# The script is examples/security-lab/labs/11-06-clustermesh.sh; the runner
+# committed the files on a temporary branch that is deleted after the run.
+# After this run the Memory comment in the script header was reworded (the
+# laptop estimate); no command changed.
+# Two kind clusters, p11-06-a and p11-06-b, one control-plane node each, kind
+# v0.33.0, node image kindest/node:v1.37.0 pinned by digest (Kubernetes
+# v1.37.0), kubectl v1.37.2, Helm v3.22.1, cilium CLI v0.20.3, Cilium chart
+# and images 1.20.5. The etcd of each cluster ran with unsafe-no-fsync (the
+# clusters are disposable). The runner has no registry cache: images came from
+# their registries. Both clusters hold the PodSecurity admission config of the
+# guide's restricted default. The lab-on-runner.yml harness header says "a
+# kind cluster of 0 nodes" because this lab makes its own clusters. The script
+# exited 0. Every address below is private: the kind network, the Pod ranges
+# and the Service ranges of the lab.
 ## step 7a: the tools, each at a pinned release and checked against a published SHA-256
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
 helm v3.22.1: sha256 896cf63684a42a72... matches the pin and the published file
