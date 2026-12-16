@@ -149,13 +149,14 @@ Error from server (NotFound): namespaces "lab-ns-a" not found
 # Runner recording: it ran on a GitHub Actions runner, not on the lab host,
 # because the lab host was full (the harness sends such a lab to a runner).
 # Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49832941449
-# (attempt 1). Commit: 2c8e91b439e1c732a59ebf00441e047dfded827f, a temporary
-# commit of the worktree built on 3e08e54b2344c90a87dd7bd07745d13ae81c8607
-# plus the script change below; the temporary branch is not kept.
-# This recording replaces an earlier one made on the lab host. The script now
-# sets KUBERC=off, so the reader's own ~/.kube/kuberc is not read; the earlier
-# one only unset KUBERC. The kuberc steps that need a file set KUBERC to a file
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/49837163625
+# (attempt 1). Commit: b145f7726aae1430d3d5be5eb3fc968119e4e357, a temporary
+# commit of the worktree built on 413d7a410b6e1736de8df132ef8d93201b0e8574;
+# the temporary branch is not kept. This recording replaces earlier ones, the
+# first on the lab host and a second on a runner before the version guard of
+# the script was changed to test the client minor version. The script sets
+# KUBERC=off, so the reader's own ~/.kube/kuberc is not read; the first
+# recording only unset KUBERC. The kuberc steps that need a file set KUBERC to a file
 # of their own, and "kubectl kuberc set" takes it from that variable, because
 # --kuberc and KUBERC=off cannot be used together.
 # Tier A: a kind cluster of 1 node, Kubernetes v1.37.0 (kind v0.33.0, node
@@ -261,11 +262,11 @@ kind: ConfigMap
   },
   kind: "ConfigMap",
   metadata: {
-    creationTimestamp: "2026-12-16T15:29:10Z",
+    creationTimestamp: "2026-12-16T15:48:08Z",
     name: "demo",
     namespace: "pa-kubectl",
-    resourceVersion: "612",
-    uid: "09fd60e4-9492-42c9-8d64-1f2532e52f15",
+    resourceVersion: "646",
+    uid: "43962df0-c743-40ce-9420-8aaf2ecfd625",
   },
 }
 
@@ -282,14 +283,14 @@ kyaml 121 lines
     annotations: {
       deployment.kubernetes.io/revision: "1",
     },
-    creationTimestamp: "2026-12-16T15:29:08Z",
+    creationTimestamp: "2026-12-16T15:48:06Z",
     generation: 1,
     labels: {
       app: "web",
     },
     name: "web",
     namespace: "pa-kubectl",
-    resourceVersion: "611",
+    resourceVersion: "645",
 
 $ # KYAML is valid YAML: the API server accepts it back unchanged
 kubectl get configmap demo -n "$NS" -o kyaml | kubectl replace --dry-run=server -f -
@@ -297,7 +298,7 @@ kubectl get configmap demo -n "$NS" -o kyaml | head -n 1
 configmap/demo replaced (server dry run)
 ---
 
-$ # the KUBECTL_KYAML gate of 1.34 and 1.35 is gone in 1.37
+$ # the KUBECTL_KYAML gate of 1.34 to 1.36 is gone in 1.37
 KUBECTL_KYAML=false kubectl get configmap demo -n "$NS" -o kyaml | head -n 3
 ---
 {
@@ -441,9 +442,9 @@ Client Version: v1.37.2
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "${ctx#kind-}-control-plane"
 cat /proc/pressure/memory
 NAME                      CPU %     MEM USAGE / LIMIT
-bookstore-control-plane   9.35%     548.2MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=2
-full avg10=0.00 avg60=0.00 avg300=0.00 total=2
+bookstore-control-plane   7.19%     543.9MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=7
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 
 ## step 11i: tear down what the lab created
 $ kubectl delete namespace "$NS" --wait=true --timeout=120s
