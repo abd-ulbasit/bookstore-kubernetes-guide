@@ -1,7 +1,7 @@
 # Runner recording for 15-day-to-day-production-ops/11-day-to-day-production-ops.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312222860 (attempt 1)
-# Commit: e8b8292117c7a70e33ee7919af0b33af6f9a4767
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50326370789 (attempt 1)
+# Commit: f8e8711770dbf1ff11eacc258e921ff0bf599179
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -14,17 +14,22 @@
 # blocks). Nothing else is edited.
 #
 # Steps 6a to 6o, recorded by running examples/security-lab/labs/15-11-remediation.sh
-# (git blob bc4fe4f) on the GitHub-hosted runner named above. This is run 5 of
-# 5 and passed all 14 checks with exit code 0. The chapter's own steps 0 to 6
-# are not in this file: they are illustrative. Earlier runs: run 1 failed four
-# checks, because kubectl rollout restart has no --dry-run flag (the dry-run Job
-# failed) and the busybox in the Alertmanager image answered "bad address" for a
-# name ending in .svc (the script now uses the full .svc.cluster.local name).
-# Run 2 failed two: kubectl patch prints "patched" with no "server dry run"
-# suffix (the script now reads the Job's arguments instead), and Alertmanager
-# counted 9 attempted notifications but made 6 requests (the script now compares
-# requests). Run 3 failed only the second. Run 4 passed, and run 5 changed only
-# comments in the script's header.
+# (git blob 1f53ccb) on the GitHub-hosted runner named above. This is run 6 and
+# passed all 17 checks with exit code 0. The chapter's own steps 0 to 6 are not
+# in this file: they are illustrative. Runs 1 to 5 recorded an earlier version
+# of the script. Run 1 failed four checks, because kubectl rollout restart has
+# no --dry-run flag (the dry-run Job failed) and the busybox in the Alertmanager
+# image answered "bad address" for a name ending in .svc (the script now uses
+# the full .svc.cluster.local name). Run 2 failed two: kubectl patch prints
+# "patched" with no "server dry run" suffix (the script now reads the Job's
+# arguments instead), and Alertmanager counted 9 attempted notifications but
+# made 6 requests (the script now compares requests). Run 3 failed only the
+# second. Run 4 passed, and run 5 changed only comments in the script's header.
+# Run 6 follows a review of the chapter: an approval is now good for one run
+# (the executed record carries the approval's uid, and a second page on the
+# same approval is refused), step 6c shows that a Job the receiver creates can
+# run as the cache runbook's ServiceAccount, and step 6l asks Prometheus for
+# firing episodes. The three steps add three checks.
 #
 # Cluster: the harness builds it from examples/security-lab/kind/cluster-restricted-default.yaml
 # (Pod Security restricted by default). That config has no etcd patch, so etcd
@@ -34,16 +39,16 @@
 # Tools: kubectl v1.37.2 and kind v0.33.0 (header above). Images, pinned by
 # digest in the script: Prometheus v3.17.0, Alertmanager v0.35.1 (its busybox is
 # 1.38.0), the kubectl image v1.37.2, busybox 1.36 and python 3.14-alpine.
-# Footprint: the node container held 521 MiB before the lab and 696 MiB with it
-# running, so the lab adds about 175 MiB; the four Pods hold 36, 14, 15 and 1
-# MiB (cgroup memory.current, step 6n). The run took about 5 minutes.
+# Footprint: the node container held 522 MiB before the lab and 707 MiB with it
+# running, so the lab adds about 184 MiB; the four Pods hold 32, 14, 15 and 2
+# MiB (cgroup memory.current, step 6n). The whole job took about 7.5 minutes.
 # Values that vary between runs: audit record names (they hold a timestamp),
-# Job name suffixes, the memory figures and the pressure totals.
+# approval uids, Job name suffixes, the memory figures and the pressure totals.
 #
 ## step 6a: three namespaces at restricted, and a ServiceAccount for every workload
 $ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container before the lab: {{.MemUsage}} memory' "$NODE"
-node container before the lab: 521MiB / 15.61GiB memory
+node container before the lab: 522.1MiB / 15.61GiB memory
 
 $ kubectl config current-context
 for ns in p15-11-ops p15-11-app p15-11-approvals; do
@@ -60,9 +65,9 @@ namespace/p15-11-app labeled
 namespace/p15-11-approvals created
 namespace/p15-11-approvals labeled
 NAME                 STATUS   AGE   ENFORCE
-p15-11-app           Active   0s    restricted
-p15-11-approvals     Active   0s    restricted
-p15-11-ops           Active   0s    restricted
+p15-11-app           Active   1s    restricted
+p15-11-approvals     Active   1s    restricted
+p15-11-ops           Active   1s    restricted
 
 $ for p in "p15-11-app worker" "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" \
          "p15-11-ops remediate-restart" "p15-11-ops remediate-reset-cache"; do
@@ -191,6 +196,7 @@ for q in "patch deployment/worker -n p15-11-app --as=$R:remediate-restart" \
          "delete configmap/worker-cache-index -n p15-11-app --as=$R:remediate-reset-cache" \
          "patch deployment/worker -n p15-11-app --as=$R:remediate-reset-cache" \
          "create jobs -n p15-11-ops --as=$R:receiver" \
+         "delete configmap/worker-cache-index -n p15-11-app --as=$R:receiver" \
          "update configmaps -n p15-11-ops --as=$R:receiver" \
          "delete configmaps -n p15-11-ops --as=$R:receiver" \
          "create configmaps -n p15-11-approvals --as=$R:receiver" \
@@ -204,6 +210,7 @@ get secrets -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restar
 delete configmap/worker-cache-index -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: yes
 patch deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: no
 create jobs -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: yes
+delete configmap/worker-cache-index -n p15-11-app --as=system:serviceaccount:p15-11-ops:receiver: no
 update configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
 delete configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
 create configmaps -n p15-11-approvals --as=system:serviceaccount:p15-11-ops:receiver: no
@@ -212,6 +219,36 @@ create jobs -n p15-11-ops --as=p15-11-approver: no
 
 check ok: the restart runbook can patch the worker and nothing else
 check ok: the receiver cannot update or delete a ConfigMap
+## the gap: the receiver cannot delete the cache, and can start a Pod that can
+$ kubectl create -f - --as=system:serviceaccount:p15-11-ops:receiver <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata: {name: escalation-probe, namespace: p15-11-ops}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 60
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: remediate-reset-cache
+      automountServiceAccountToken: true
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: kubectl
+          image: $KUBECTL_IMAGE
+          args: [auth, can-i, delete, configmap/worker-cache-index, -n, p15-11-app]
+          env: [{name: HOME, value: /tmp}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+YAML
+kubectl wait -n p15-11-ops --for=condition=complete job/escalation-probe --timeout=120s >/dev/null && echo "the probe Job completed"
+echo "the Pod that the receiver started, asked whether it may delete the cache: $(kubectl logs -n p15-11-ops job/escalation-probe)"
+job.batch/escalation-probe created
+the probe Job completed
+the Pod that the receiver started, asked whether it may delete the cache: yes
+
+check ok: the receiver cannot delete the cache itself, and a Job it creates runs as a ServiceAccount that can
 
 ## step 6d: Prometheus, Alertmanager and a small receiver
 $ kubectl create secret generic webhook-token -n p15-11-ops --from-literal=token="$TOKEN"
@@ -233,11 +270,13 @@ def decide(alert, cfg):
     elif last_executed(spec["id"], cfg["rateLimitSeconds"]):
         rec.update(outcome="refused-rate-limit", reason="one run per %ss for this runbook" % cfg["rateLimitSeconds"])
     else:
-        ok = True
+        state = "fresh"
         if spec["destructive"]:
-            rec["approval"], ok = approval(spec["id"], fp, cfg["approvalSeconds"])
-        if ok:
+            rec["approval"], rec["approvalUid"], state = approval(spec["id"], fp, cfg["approvalSeconds"])
+        if state == "fresh":
             rec.update(outcome="executed", reason="guards passed", job=start_job(spec["id"], spec, False))
+        elif state == "used":
+            rec.update(outcome="refused-approval-used", reason="that approval already ran once")
         else:
             rec.update(outcome="refused-no-approval", reason="destructive runbook, no fresh approval")
     if rec["outcome"] in ("dry-run", "executed") and not rec.get("job"):
@@ -464,7 +503,7 @@ $ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\n
 waitfor 180 '[ "$(count outcome=refused-no-approval)" -ge 1 ]' && echo "the receiver refused: no approval"
 the receiver refused: no approval
 
-$ kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+$ kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint, .approvalUid)'
 kubectl get configmap worker-cache-index -n p15-11-app -o name
 {
   "alertname": "WorkerCacheCorrupt",
@@ -496,6 +535,7 @@ kubectl get configmap worker-cache-index -n p15-11-app
 {
   "alertname": "WorkerCacheCorrupt",
   "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
   "mode": "enforce",
   "outcome": "executed",
   "reason": "guards passed",
@@ -504,6 +544,28 @@ kubectl get configmap worker-cache-index -n p15-11-app
 Error from server (NotFound): configmaps "worker-cache-index" not found
 
 check ok: the destructive run was refused first, ran after the approval, and the index is gone
+## deliberate: another page on the same approval (the rate limit is set to 5 seconds for this step, which stands in for the 10 minutes passing)
+$ kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"rateLimitSeconds":"5"}}'
+waitfor 180 '[ "$(count outcome=refused-approval-used)" -ge 1 ]' && echo "the receiver refused: the approval was already used"
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"rateLimitSeconds":"600"}}'
+configmap/remediation-config patched
+the receiver refused: the approval was already used
+configmap/remediation-config patched
+
+$ kubectl get cm -n p15-11-ops -l outcome=refused-approval-used -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+echo "real reset-cache Jobs: $(kubectl get jobs -n p15-11-ops -l runbook=reset-cache,dry-run=false --no-headers | wc -l | tr -d ' ')"
+{
+  "alertname": "WorkerCacheCorrupt",
+  "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
+  "mode": "enforce",
+  "outcome": "refused-approval-used",
+  "reason": "that approval already ran once",
+  "runbook": "reset-cache"
+}
+real reset-cache Jobs: 1
+
+check ok: an approval is good for one run: the second page was refused and no second reset-cache Job exists
 
 $ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 0\n' > /tmp/www/metrics"
 
@@ -535,11 +597,12 @@ WorkerQueueStuck  enforce  executed
 WorkerQueueStuck  enforce  refused-rate-limit
 WorkerCacheCorrupt  enforce  refused-no-approval
 WorkerCacheCorrupt  enforce  executed
+WorkerCacheCorrupt  enforce  refused-approval-used
 WorkerQueueStuck  off  refused-kill-switch
 
 ## deliberate: an edit of an audit record
 $ kubectl patch configmap "$A" -n p15-11-ops --type merge -p '{"data":{"record":"{}"}}'
-The ConfigMap "audit-20261218-141248-58ea" is invalid: data: Forbidden: field is immutable when `immutable` is set
+The ConfigMap "audit-20261218-152933-a2bd" is invalid: data: Forbidden: field is immutable when `immutable` is set
 
 check ok: an audit record cannot be edited
 
@@ -547,6 +610,7 @@ check ok: an audit record cannot be edited
 $ kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
   jq -r '[.items[].data.record | fromjson] | group_by(.alertname + " " + .outcome)[] | "\(.[0].alertname) \(.[0].outcome) \(length)"'
 WorkerCacheCorrupt executed 1
+WorkerCacheCorrupt refused-approval-used 1
 WorkerCacheCorrupt refused-no-approval 1
 WorkerQueueStuck dry-run 1
 WorkerQueueStuck executed 1
@@ -558,13 +622,20 @@ kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9
 echo "audit records: $(kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit --no-headers | wc -l | tr -d ' ')"
 E=$(kubectl get cm -n p15-11-ops -l outcome=executed --no-headers | wc -l | tr -d ' ')
 echo "runs by the automation: $E; minutes saved at 10 minutes a manual run (an assumption, not a measurement): $((E * 10))"
-      6 {"posted": {"status": "firing", "alerts": 1, "firing": 1}}
+      7 {"posted": {"status": "firing", "alerts": 1, "firing": 1}}
       1 {"posted": {"status": null, "alerts": 0, "firing": 0}}
-alertmanager_notification_requests_total{integration="webhook"} 6
-alertmanager_notifications_total{integration="webhook"} 9
-audit records: 6
+alertmanager_notification_requests_total{integration="webhook"} 7
+alertmanager_notifications_total{integration="webhook"} 10
+audit records: 7
 runs by the automation: 2; minutes saved at 10 minutes a manual run (an assumption, not a measurement): 20
 
+$ Q='sum by (alertname) (changes(ALERTS_FOR_STATE[1h]) + 1)'
+kubectl exec -n p15-11-ops deploy/prometheus -- wget -q -O- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$Q" '$q | @uri')" |
+  jq -r '.data.result[] | "\(.metric.alertname) episodes: \(.value[1])"'
+WorkerQueueStuck episodes: 3
+WorkerCacheCorrupt episodes: 1
+
+check ok: Prometheus counts firing episodes per alert from ALERTS_FOR_STATE
 check ok: every webhook request Alertmanager made reached the receiver, and none failed
 
 ## step 6m: the RBAC an AI triage agent would get
@@ -598,18 +669,18 @@ check ok: the triage identity reads Pods and logs, and reads no Secret, runs no 
 $ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
 cat /proc/pressure/memory 2>/dev/null || true
-node container: 695.7MiB / 15.61GiB memory, 12.09% cpu
-some avg10=0.00 avg60=0.00 avg300=0.00 total=8
+node container: 706.5MiB / 15.61GiB memory, 9.47% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=29
 full avg10=0.00 avg60=0.00 avg300=0.00 total=8
 
 $ for p in "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" "p15-11-app worker"; do
   set -- $p
   kubectl exec -n $1 deploy/$2 -- cat /sys/fs/cgroup/memory.current | awk -v n="$2" '{printf "%s: %.0f MiB\n", n, $1 / 1048576}'
 done
-prometheus: 36 MiB
+prometheus: 32 MiB
 alertmanager: 14 MiB
 receiver: 15 MiB
-worker: 1 MiB
+worker: 2 MiB
 
 ## step 6o: tear down what the lab created
 $ kubectl delete namespace p15-11-ops p15-11-app p15-11-approvals --wait=true
@@ -619,4 +690,4 @@ namespace "p15-11-app" deleted
 namespace "p15-11-approvals" deleted
 0
 
-## done: 14 checks passed, 0 failed
+## done: 17 checks passed, 0 failed

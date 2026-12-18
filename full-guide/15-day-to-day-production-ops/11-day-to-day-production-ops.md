@@ -15,7 +15,7 @@
 > self-report.
 
 **Estimated time:** ~30 min read · ~90 min hands-on (the scripted kind lab
-in 6a to 6o runs in about 5 minutes)
+in 6a to 6o runs in about 7.5 minutes)
 **Prerequisites:** [Part 15 ch.10](./10-incident-response-and-on-call.md): the reactive side this chapter complements with the proactive side · [Part 14 ch.06](../14-eks-in-production-a-to-z/06-cost-guardrails.md): cost-review inputs · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): proactive ops framing · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the remediation identities are made of · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
 **Lab tier:** steps 0 to 6 describe AWS, Slack, PagerDuty and a production
 cluster, and are illustrative: nothing in them ran. Steps 6a to 6o, in the
@@ -26,8 +26,8 @@ against a cluster you own. The script is
 and the recording is
 [`evidence/15-11.txt`](../examples/security-lab/evidence/15-11.txt). It ran
 on a GitHub Actions runner (4 vCPU, about 16 GiB) with kind v0.33.0 and
-kubectl v1.37.2, in about 5 minutes:
-[run 50312222860](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312222860).
+kubectl v1.37.2, in about 7.5 minutes, cluster setup included:
+[run 50326370789](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50326370789).
 It makes no cluster of its own, needs docker, kubectl and jq, and refuses
 to start if any of its three `p15-11-*` namespaces exists, because its
 cleanup deletes them. Run 1 failed four checks: `kubectl rollout restart`
@@ -38,7 +38,10 @@ failed two: `kubectl patch --dry-run=server` prints `patched` with no
 notifications for 6 requests. The script now uses the full
 `.svc.cluster.local` name, reads the Job's arguments for the dry-run
 proof and compares requests. Run 3 failed that count check again. Runs
-4 and 5 passed. The recording is run 5, with 14 checks passed and 0 failed.
+4 and 5 passed. After a review of the chapter, run 6 added three checks: an
+approval is good for one run, a Job the receiver creates can run as the
+cache runbook's ServiceAccount, and Prometheus counts firing episodes. The
+recording is run 6, with 17 checks passed and 0 failed.
 
 **You'll know after this:** • run the weekly/monthly/quarterly ops cadence (Monday cost review, biweekly capacity review, weekly on-call review, monthly postmortem review) · • make scaling decisions intentionally: when to add a NodePool, when to bump the system-node-group, when (mostly never) to add Cluster Autoscaler alongside Karpenter · • execute the 90-day check-in "do we still have the right cluster shape" · • avoid the three production traps (no one owns ops, "we'll automate that later", ops-time-vs-feature-time imbalance) · • measure team ops maturity via a small ratio dashboard (ops-time%, hotfix-PR-count, missed-postmortem-count) · • keep security controls from expiring quietly (exception renewals, access review, digest patch review) · • start a remediation Job from an Alertmanager webhook, with a dry-run, a rate limit, an approval, a kill switch and an audit record · • count toil from alert history instead of self-report
 
@@ -194,7 +197,7 @@ controls against them.
 | A security exception outlives its reason. A namespace stays at `baseline` or `privileged` after the workload that needed it is gone | Every exception carries a reason and an expiry no more than 12 months out. The monthly review renews or removes each one before it lapses | [05.02](../05-security/02-pod-security.md) for the Pod Security levels |
 | A grant made for one incident is still bound months later | A quarterly access review of cluster-admin and standing bindings, in the 90-day check-in | [05.01](../05-security/01-authn-authz-rbac.md) for RBAC, [15.09](09-hotfix-workflow-and-breakglass.md) for breakglass |
 | A pinned image falls behind its patch, and the pin never moves | A monthly patch review: compare each digest pin with its upstream image. A patched digest ships as a pull request through the pipeline | [15.04](04-multi-environment-promotion.md) for digest promotion, [15.02](02-application-cicd-pipelines.md) for the pipeline |
-| An alert webhook that starts Jobs is a remote control for the cluster | A bearer token on the webhook, a NetworkPolicy that admits only Alertmanager, one ServiceAccount per runbook, and an audit record that cannot be edited | [Alert-driven remediation](#alert-driven-remediation-with-guard-rails-kind) (6c, 6e, 6k), [05.01](../05-security/01-authn-authz-rbac.md) for RBAC |
+| An alert webhook that starts Jobs is a remote control for the cluster | A bearer token on the webhook, a NetworkPolicy that admits only Alertmanager, one ServiceAccount per runbook, and an audit record that cannot be edited. A Job-create right is an escalation path to every ServiceAccount in the namespace, so an admission policy limits which Jobs may start | [Alert-driven remediation](#alert-driven-remediation-with-guard-rails-kind) (6c, 6e, 6k), [05.01](../05-security/01-authn-authz-rbac.md) for RBAC, [05.07](../05-security/07-admission-control-and-policy-as-code.md) for the admission policy |
 
 ## Diagrams
 
@@ -624,7 +627,7 @@ sources more honestly.
 Steps 0 to 6 above are illustrative: nothing in them ran. This section
 ran, as the Lab tier paragraph at the top of the chapter says. The
 transcript's `kubectl config current-context` prints `kind-bookstore`. The
-lab adds 175 MiB to the kind node container (521 MiB before, 696 MiB with
+lab adds 184 MiB to the kind node container (522 MiB before, 707 MiB with
 the lab). Each block below that shows output quotes
 [`evidence/15-11.txt`](../examples/security-lab/evidence/15-11.txt), and
 lines the script echoes but the reader does not type are left out and
@@ -633,7 +636,8 @@ marked `# ...`.
 Two things are in the script and not on this page. The script sets the
 shell variables `$work` (a temporary directory that holds the files it
 generates), `$TOKEN` (the webhook token), `$APPROVAL` (the name of the
-approval the record asks for) and `$A` (the name of one audit record), and
+approval the record asks for), `$KUBECTL_IMAGE` (the pinned kubectl image
+that Jobs run) and `$A` (the name of one audit record), and
 it defines two helpers, `waitfor SECONDS COMMAND` (poll every 3 seconds
 until the command succeeds) and `count SELECTOR` (count the audit records
 that match a label selector). And the manifests of the
@@ -652,7 +656,10 @@ with one short function, and for a yes it starts a Kubernetes Job that
 runs under a ServiceAccount made for that runbook. Each decision goes to
 an audit record that the receiver cannot edit. The guard rails are a
 dry-run mode, a rate limit, a kill switch and a human approval for the
-one destructive runbook.
+one destructive runbook. The alert path itself, from the rule to the
+Alertmanager route to a webhook receiver, is built in
+[06.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md).
+Here only the receiver and the guard rails are new.
 
 #### Why a receiver and not Argo Events
 
@@ -662,12 +669,18 @@ the same guard rails could go into a Sensor. This section uses a
 receiver instead, because of the Pod count. An EventSource and a Sensor
 need an EventBus in the namespace first
 ([EventBus](https://argoproj.github.io/argo-events/eventbus/eventbus/)).
-The Argo Events native EventBus example says "If it is < 3, set it to 3,
-that is the minimal requirement"
-([native.yaml](https://github.com/argoproj/argo-events/blob/stable/examples/eventbus/native.yaml)).
-So the install is the controller, three bus Pods, the EventSource and the
-Sensor: at least six Pods before the first alert. The lab did not install
-it (see "Cited, not run" below). The receiver here is one Pod of 15 MiB.
+The bus can be NATS Streaming, JetStream or Kafka. NATS Streaming, which
+the `native` example uses, reached end of life in June 2023 and is
+deprecated in favour of JetStream. The JetStream example "brings up a
+Jetstream StatefulSet with 3 replicas in the namespace"
+([JetStream](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/jetstream.md)).
+So with a NATS or JetStream bus the install is the controller, three bus
+Pods, the EventSource and the Sensor: at least six Pods before the first
+alert. A Kafka bus has no bus Pods of its own, because it needs a Kafka
+cluster that you run separately
+([Kafka](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/kafka.md)),
+so the count does not apply to it. The lab did not install any of them
+(see "Cited, not run" below). The receiver here is one Pod of 15 MiB.
 The receiver does not fix anything. It decides, and it starts a Job that
 does the fix.
 
@@ -680,8 +693,8 @@ approvals, in its own namespace, so the receiver has no reason to write
 there. Each namespace carries the Pod Security labels at `restricted`,
 as in the baseline from [01.01](../01-core-workloads/01-pods.md).
 Every workload gets its own ServiceAccount, and the ServiceAccount turns
-token automount off. Only the receiver turns it back on in its own Pod,
-because it calls the API (6d). The field-by-field reasons are in 01.01 and
+token automount off. Only the receiver, and the Jobs it starts (6d), turn it
+back on, because they call the API. The field-by-field reasons are in 01.01 and
 are not repeated here.
 
 ```bash
@@ -698,7 +711,7 @@ kubectl get ns -L pod-security.kubernetes.io/enforce | grep 'NAME\|p15-11'
 
 <!-- gate: output -->
 ```text
-node container before the lab: 521MiB / 15.61GiB memory
+node container before the lab: 522.1MiB / 15.61GiB memory
 # ...
 kind-bookstore
 namespace/p15-11-ops created
@@ -708,9 +721,9 @@ namespace/p15-11-app labeled
 namespace/p15-11-approvals created
 namespace/p15-11-approvals labeled
 NAME                 STATUS   AGE   ENFORCE
-p15-11-app           Active   0s    restricted
-p15-11-approvals     Active   0s    restricted
-p15-11-ops           Active   0s    restricted
+p15-11-app           Active   1s    restricted
+p15-11-approvals     Active   1s    restricted
+p15-11-ops           Active   1s    restricted
 ```
 
 Each workload and each runbook gets its own ServiceAccount. The two
@@ -916,6 +929,7 @@ for q in "patch deployment/worker -n p15-11-app --as=$R:remediate-restart" \
          "delete configmap/worker-cache-index -n p15-11-app --as=$R:remediate-reset-cache" \
          "patch deployment/worker -n p15-11-app --as=$R:remediate-reset-cache" \
          "create jobs -n p15-11-ops --as=$R:receiver" \
+         "delete configmap/worker-cache-index -n p15-11-app --as=$R:receiver" \
          "update configmaps -n p15-11-ops --as=$R:receiver" \
          "delete configmaps -n p15-11-ops --as=$R:receiver" \
          "create configmaps -n p15-11-approvals --as=$R:receiver" \
@@ -933,6 +947,7 @@ get secrets -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restar
 delete configmap/worker-cache-index -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: yes
 patch deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: no
 create jobs -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: yes
+delete configmap/worker-cache-index -n p15-11-app --as=system:serviceaccount:p15-11-ops:receiver: no
 update configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
 delete configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
 create configmaps -n p15-11-approvals --as=system:serviceaccount:p15-11-ops:receiver: no
@@ -946,6 +961,60 @@ check ok: the receiver cannot update or delete a ConfigMap
 The receiver can create Jobs and cannot update or delete a ConfigMap, so
 it cannot rewrite its own history. The approver can create an approval
 and cannot start a Job.
+
+The matrix has a gap. The `create` right on Jobs lets the receiver start
+a Pod as any ServiceAccount in `p15-11-ops`, including
+`remediate-reset-cache`, and nothing in RBAC stops it. The next command
+shows it: the receiver starts a Job that only asks what the cache
+runbook's ServiceAccount may do.
+
+```bash
+kubectl create -f - --as=system:serviceaccount:p15-11-ops:receiver <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata: {name: escalation-probe, namespace: p15-11-ops}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 60
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: remediate-reset-cache
+      automountServiceAccountToken: true
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: kubectl
+          image: $KUBECTL_IMAGE
+          args: [auth, can-i, delete, configmap/worker-cache-index, -n, p15-11-app]
+          env: [{name: HOME, value: /tmp}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+YAML
+kubectl wait -n p15-11-ops --for=condition=complete job/escalation-probe --timeout=120s >/dev/null && echo "the probe Job completed"
+echo "the Pod that the receiver started, asked whether it may delete the cache: $(kubectl logs -n p15-11-ops job/escalation-probe)"
+```
+
+<!-- gate: output -->
+```text
+job.batch/escalation-probe created
+the probe Job completed
+the Pod that the receiver started, asked whether it may delete the cache: yes
+
+check ok: the receiver cannot delete the cache itself, and a Job it creates runs as a ServiceAccount that can
+```
+
+The receiver cannot delete the cache, and a Pod it started can. So the
+approval in 6i is a rule in the receiver's code, and RBAC does not
+enforce it. Anyone who can edit the `receiver-code` ConfigMap, or the
+`runbooks` setting in `remediation-config`, gets the destructive power
+with no approval. In production, limit Jobs in the ops namespace with a
+ValidatingAdmissionPolicy or a Kyverno rule that allows only the runbook
+ServiceAccounts, the pinned image digest and fixed arguments
+([05.07](../05-security/07-admission-control-and-policy-as-code.md)).
+Put the receiver code and the runbook table behind review, and keep
+`update` on ConfigMaps in that namespace away from everyone who does not
+need it. The lab applies no such policy.
 
 ### 6d. The stack, and the decision function
 
@@ -979,11 +1048,13 @@ def decide(alert, cfg):
     elif last_executed(spec["id"], cfg["rateLimitSeconds"]):
         rec.update(outcome="refused-rate-limit", reason="one run per %ss for this runbook" % cfg["rateLimitSeconds"])
     else:
-        ok = True
+        state = "fresh"
         if spec["destructive"]:
-            rec["approval"], ok = approval(spec["id"], fp, cfg["approvalSeconds"])
-        if ok:
+            rec["approval"], rec["approvalUid"], state = approval(spec["id"], fp, cfg["approvalSeconds"])
+        if state == "fresh":
             rec.update(outcome="executed", reason="guards passed", job=start_job(spec["id"], spec, False))
+        elif state == "used":
+            rec.update(outcome="refused-approval-used", reason="that approval already ran once")
         else:
             rec.update(outcome="refused-no-approval", reason="destructive runbook, no fresh approval")
     if rec["outcome"] in ("dry-run", "executed") and not rec.get("job"):
@@ -994,8 +1065,9 @@ def decide(alert, cfg):
 
 The function is short, and it is the whole policy. An unknown alert is
 ignored. The mode comes next. A rate limit refuses a second run inside
-its window. A destructive runbook needs a fresh approval. Every outcome
-is written to the audit record before the function returns.
+its window. A destructive runbook needs a fresh approval that no earlier
+run has used. Every outcome is written to the audit record before the
+function returns.
 
 The Job that `start_job` builds runs once (`backoffLimit: 0`), for at most
 120 seconds (`activeDeadlineSeconds`), and is deleted 900 seconds after it
@@ -1005,15 +1077,18 @@ and are explained in the
 The audit records outlive the Jobs, which is why the record, not the Job,
 is the history.
 
-The Prometheus rules and the Alertmanager route are two ConfigMaps. The
-intervals are short so that the lab takes minutes: a scrape and rule
-interval of 5 seconds, and `for: 5s`. Use 30 seconds to a minute in
-production. The route sends a firing alert again every 60 seconds, so a
-second page arrives without a new event. Alertmanager's default is 4 hours
-([configuration](https://prometheus.io/docs/alerting/latest/configuration/)).
-`send_resolved: false` keeps the receiver from being called when an alert
-clears, because a resolved alert is not a reason to run a runbook. The
-bearer token is read from a file mounted from the Secret
+The Prometheus rules and the Alertmanager route are two ConfigMaps.
+[06.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md)
+explains the route timing, so only what differs is said here. The
+intervals are short so that the lab takes minutes (5 seconds for scrape
+and rules, `for: 5s`; use 30 seconds to a minute in production). The
+`repeat_interval` is 60 seconds, so a page that is still firing arrives
+again without a new event. Alertmanager's default is 4 hours
+([configuration](https://prometheus.io/docs/alerting/latest/configuration/)),
+and 6h says what that does to the rate limit. `send_resolved: false`
+keeps the receiver from being called when an alert clears, because a
+resolved alert is not a reason to run a runbook. The bearer token is read
+from a file mounted from the Secret
 (`http_config.authorization.credentials_file`).
 
 ```bash
@@ -1308,7 +1383,10 @@ the same command.
 
 The lab sets the queue depth to 900 again, so the alert fires after the
 restart. The receiver refuses a second real run inside the 600-second
-window. The record says why, and only one real Job exists.
+window. The record says why, and only one real Job exists. The refusal
+shows up here because the lab's `repeat_interval` is 60 seconds, so the
+repeat page lands inside the window. The production notes say how to
+choose the window for a real route.
 
 ```bash
 kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 900\napp_cache_corrupt 0\n' > /tmp/www/metrics"
@@ -1341,12 +1419,14 @@ it was looking for. The lab then has the receiver try to approve its own
 run. That step is a deliberate refusal: RBAC denies it, and that is the
 control working. The approver, named with
 `--as`, creates the approval in the approvals namespace, and the next
-page runs the Job. The ConfigMap is gone afterwards.
+page runs the Job. The ConfigMap is gone afterwards. An approval is good
+for one run: the executed record carries the approval's uid, and a later
+page that finds the same approval is refused. The last step shows that.
 
 ```bash
 kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 1\n' > /tmp/www/metrics"
 waitfor 180 '[ "$(count outcome=refused-no-approval)" -ge 1 ]' && echo "the receiver refused: no approval"
-kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint, .approvalUid)'
 kubectl get configmap worker-cache-index -n p15-11-app -o name
 kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache --as=system:serviceaccount:p15-11-ops:receiver
 kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache \
@@ -1385,6 +1465,7 @@ configmap "worker-cache-index" deleted from p15-11-app namespace
 {
   "alertname": "WorkerCacheCorrupt",
   "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
   "mode": "enforce",
   "outcome": "executed",
   "reason": "guards passed",
@@ -1394,6 +1475,47 @@ Error from server (NotFound): configmaps "worker-cache-index" not found
 
 check ok: the destructive run was refused first, ran after the approval, and the index is gone
 ```
+
+The next block sends another page on the same approval. The approval is
+still inside its 900-second window, and the lab sets the rate limit to 5
+seconds for this step, which stands in for the 10 minutes passing. Without
+the one-run rule, that page would run the destructive Job again with no new
+human decision. The receiver refuses it, and the executed record and the
+refusal carry the same uid.
+
+```bash
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"rateLimitSeconds":"5"}}'
+waitfor 180 '[ "$(count outcome=refused-approval-used)" -ge 1 ]' && echo "the receiver refused: the approval was already used"
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"rateLimitSeconds":"600"}}'
+kubectl get cm -n p15-11-ops -l outcome=refused-approval-used -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+echo "real reset-cache Jobs: $(kubectl get jobs -n p15-11-ops -l runbook=reset-cache,dry-run=false --no-headers | wc -l | tr -d ' ')"
+```
+
+<!-- gate: output -->
+```text
+configmap/remediation-config patched
+the receiver refused: the approval was already used
+configmap/remediation-config patched
+# ...
+{
+  "alertname": "WorkerCacheCorrupt",
+  "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
+  "mode": "enforce",
+  "outcome": "refused-approval-used",
+  "reason": "that approval already ran once",
+  "runbook": "reset-cache"
+}
+real reset-cache Jobs: 1
+
+check ok: an approval is good for one run: the second page was refused and no second reset-cache Job exists
+```
+
+A used approval stays in the approvals namespace. The approver may create
+and get ConfigMaps but not delete them, so it cannot create the same name
+again. Before the next run of the same alert, someone who may delete there
+removes the used approval, or the approver Role gets `delete`. The next
+approval then has a new uid.
 
 The approval object holds the runbook and a reason. It does not hold
 who created it. The author is in the API server audit log, which
@@ -1452,9 +1574,10 @@ WorkerQueueStuck  enforce  executed
 WorkerQueueStuck  enforce  refused-rate-limit
 WorkerCacheCorrupt  enforce  refused-no-approval
 WorkerCacheCorrupt  enforce  executed
+WorkerCacheCorrupt  enforce  refused-approval-used
 WorkerQueueStuck  off  refused-kill-switch
 # ...
-The ConfigMap "audit-20261218-141248-58ea" is invalid: data: Forbidden: field is immutable when `immutable` is set
+The ConfigMap "audit-20261218-152933-a2bd" is invalid: data: Forbidden: field is immutable when `immutable` is set
 
 check ok: an audit record cannot be edited
 ```
@@ -1469,7 +1592,8 @@ it.
 
 The record answers the question that the "we'll automate that later"
 trap leaves open: which alert pages most, and how often the automation
-ran. The first command groups the records by alert and outcome.
+ran. The first command groups the records by alert and outcome. The last
+asks Prometheus how many times each alert went from not firing to firing.
 
 ```bash
 kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
@@ -1479,37 +1603,68 @@ kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9
 echo "audit records: $(kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit --no-headers | wc -l | tr -d ' ')"
 E=$(kubectl get cm -n p15-11-ops -l outcome=executed --no-headers | wc -l | tr -d ' ')
 echo "runs by the automation: $E; minutes saved at 10 minutes a manual run (an assumption, not a measurement): $((E * 10))"
+Q='sum by (alertname) (changes(ALERTS_FOR_STATE[1h]) + 1)'
+kubectl exec -n p15-11-ops deploy/prometheus -- wget -q -O- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$Q" '$q | @uri')" |
+  jq -r '.data.result[] | "\(.metric.alertname) episodes: \(.value[1])"'
 ```
 
 <!-- gate: output -->
 ```text
 WorkerCacheCorrupt executed 1
+WorkerCacheCorrupt refused-approval-used 1
 WorkerCacheCorrupt refused-no-approval 1
 WorkerQueueStuck dry-run 1
 WorkerQueueStuck executed 1
 WorkerQueueStuck refused-kill-switch 1
 WorkerQueueStuck refused-rate-limit 1
 # ...
-      6 {"posted": {"status": "firing", "alerts": 1, "firing": 1}}
+      7 {"posted": {"status": "firing", "alerts": 1, "firing": 1}}
       1 {"posted": {"status": null, "alerts": 0, "firing": 0}}
-alertmanager_notification_requests_total{integration="webhook"} 6
-alertmanager_notifications_total{integration="webhook"} 9
-audit records: 6
+alertmanager_notification_requests_total{integration="webhook"} 7
+alertmanager_notifications_total{integration="webhook"} 10
+audit records: 7
 runs by the automation: 2; minutes saved at 10 minutes a manual run (an assumption, not a measurement): 20
+# ...
+WorkerQueueStuck episodes: 3
+WorkerCacheCorrupt episodes: 1
 
+check ok: Prometheus counts firing episodes per alert from ALERTS_FOR_STATE
 check ok: every webhook request Alertmanager made reached the receiver, and none failed
 ```
 
-Three things in that output need care. Alertmanager counted six
-webhook requests, and the receiver logged six posts that carry the
-firing alert. The seventh post, with no alerts, is the lab's own check
-from 6e. The `alertmanager_notifications_total` counter reads 9 for the
-same run. Its help text counts attempted notifications, and the request
-counter is the one that matches the posts. This run did not establish
-why the two differ. The 20 minutes is arithmetic on an assumed 10
-minutes per manual run. The lab measured none of it. In production the
-same counts come from the `ALERTS` series in Prometheus, and the 10
-minutes should come from the team's own timing.
+Four things in that output need care. Alertmanager counted seven webhook
+requests, and the receiver logged seven posts that carry the firing
+alert. The eighth post, with no alerts, is the lab's own check from 6e.
+The `alertmanager_notifications_total` counter reads 10 for the same run.
+Its help text counts attempted notifications, and the request counter is
+the one that matches the posts. This run did not establish why the two
+differ. The 20 minutes is arithmetic on an assumed 10 minutes per manual
+run. The lab measured none of it. Fourth, pages are not episodes:
+`WorkerQueueStuck` has four records and three episodes, because the first
+episode was paged twice, once for the dry-run and once for the repeat
+that ran for real.
+
+In production the same counts come from Prometheus, and the 10 minutes
+should come from the team's own timing. The query above works on any
+window: `ALERTS_FOR_STATE` has one series per alert, and its value is the
+time the alert became active
+([source](https://github.com/prometheus/prometheus/blob/v3.17.0/rules/alerting.go)),
+so each new episode has a new value, and `changes(...) + 1` counts the
+episodes. Change `[1h]` to `[90d]` for a quarter. The lab ran only the
+one-hour form, and the 90-day form was not run. Pages sent come from
+`increase(alertmanager_notification_requests_total[90d])`, also untested
+here. That counter has an `integration` label and no alert name, so it
+counts a page total, not pages per alert. Two cautions apply. An alert
+count is not a page count: Alertmanager groups alerts into one
+notification, and inhibition, silences and `repeat_interval` change what
+reaches a person. Use episodes to rank alerts and the notification
+counter to size the page load, and do not mix them. And Prometheus keeps
+15 days of data by default
+([storage](https://prometheus.io/docs/prometheus/latest/storage/)), and
+the lab sets one hour. A quarter needs a longer
+`--storage.tsdb.retention.time` or long-term storage
+([06.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md)
+covers running more than one Prometheus).
 
 ### 6m. The RBAC an AI triage agent would get
 
@@ -1519,7 +1674,11 @@ their logs, events, Services, Deployments and ReplicaSets. The identity
 gets no Secret, no exec and no write verb. A triage agent is useful for
 summarising events and logs, and for noticing that a rollout started
 just before the alert. A human decides anything that the runbook table
-marks destructive, and any change at all. MCP server controls are in
+marks destructive, and any change at all. Pod logs and events are
+untrusted text that an agent reads, and the text may carry instructions
+or a secret that an app printed. Keep the agent's output advisory, such
+as a comment on the incident, and never an input to the receiver's
+`decide`. MCP server controls are in
 [12.10](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md).
 
 ```bash
@@ -1556,9 +1715,9 @@ check ok: the triage identity reads Pods and logs, and reads no Secret, runs no 
 
 ### 6n. The footprint
 
-The node container held 521 MiB before the lab and about 696 MiB with it,
-so the lab adds 175 MiB. The Pods use 36 MiB for Prometheus, 14 for
-Alertmanager, 15 for the receiver and 1 for the worker.
+The node container held 522 MiB before the lab and about 707 MiB with it,
+so the lab adds 184 MiB. The Pods use 32 MiB for Prometheus, 14 for
+Alertmanager, 15 for the receiver and 2 for the worker.
 
 ```bash
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
@@ -1572,14 +1731,14 @@ done
 
 <!-- gate: output -->
 ```text
-node container: 695.7MiB / 15.61GiB memory, 12.09% cpu
-some avg10=0.00 avg60=0.00 avg300=0.00 total=8
+node container: 706.5MiB / 15.61GiB memory, 9.47% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=29
 full avg10=0.00 avg60=0.00 avg300=0.00 total=8
 # ...
-prometheus: 36 MiB
+prometheus: 32 MiB
 alertmanager: 14 MiB
 receiver: 15 MiB
-worker: 1 MiB
+worker: 2 MiB
 ```
 
 ### 6o. Teardown
@@ -1599,7 +1758,7 @@ namespace "p15-11-app" deleted
 namespace "p15-11-approvals" deleted
 0
 # ...
-## done: 14 checks passed, 0 failed
+## done: 17 checks passed, 0 failed
 ```
 
 ### Cited, not run (steps 6a to 6o)
@@ -1607,26 +1766,29 @@ namespace "p15-11-approvals" deleted
 The lab did not run the items below. Each names the source the chapter
 relies on.
 
-- **Argo Events, the install and a Sensor.** Not run, because the EventBus
-  alone needs 3 replicas and the whole install is at least 6 Pods. The
-  sources are the [EventBus
+- **Argo Events, the install and a Sensor.** Not run, because with a NATS
+  or JetStream bus the EventBus alone is 3 replicas and the whole install
+  is at least 6 Pods. The sources are the [EventBus
   page](https://argoproj.github.io/argo-events/eventbus/eventbus/), the
-  [native EventBus
-  example](https://github.com/argoproj/argo-events/blob/stable/examples/eventbus/native.yaml)
-  and the [JetStream
-  page](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/jetstream.md).
+  [JetStream
+  page](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/jetstream.md)
+  (3 replicas; it says the NATS Streaming bus reached end of life in June
+  2023) and the [Kafka
+  page](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/kafka.md)
+  (the Kafka cluster is managed separately).
   The guard rails in this section go into a Sensor the same way, and
   [13.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md)
   shows the drift Sensor with its `rateLimit`.
 - **A model-driven triage agent.** The lab only scopes the RBAC (6m). No
-  model ran.
+  model ran. Log and event text is untrusted input to an agent, and the
+  agent's output stays advice.
   [12.10](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md)
   covers agent and MCP server controls.
 - **A multi-week toil burn-down from real alert history.** 6l counts one
-  run. In production the same counts come from the `ALERTS` series, which
-  [the alerting rules
+  run, and the lab's Prometheus holds one hour. The 90-day query in 6l and
+  the notification counter over 90 days were not run. The [alerting rules
   page](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
-  describes.
+  describes the `ALERTS` series.
 - **Who approved, from the API server audit log.** The lab approves through
   RBAC only (6i), and the approval object holds no author.
   [15.09](09-hotfix-workflow-and-breakglass.md) builds the audit log.
@@ -1709,7 +1871,7 @@ The toil-reduction sprint has a discipline of its own:
 - Ship in the sprint.
 - Measure the improvement in the next quarter's toil ratio.
 
-Count pages per alert from the record, as in
+Count episodes per alert from the record, as in
 [What to automate first, and what never to](#what-to-automate-first-and-what-never-to).
 
 Teams that don't budget toil-reduction sprints find their toil
@@ -1719,8 +1881,8 @@ the ratio steady or improving.
 ### What to automate first, and what never to
 
 Choose the first automation from the record, not from annoyance. Count
-pages per alert over a quarter, as 6l does, and start with the alert
-that pages most often and whose fix is the same every time. The count
+firing episodes per alert over a quarter, as 6l does, and start with the
+alert that pages most often and whose fix is the same every time. The count
 sets the order. How annoying an alert feels does not.
 
 An automation runs without a person only when it has five properties.
@@ -1728,13 +1890,19 @@ It has a dry-run mode, which runs for a full on-call rotation before
 enforce. It has a rate limit. It has an identity scoped to one runbook
 (6c). It writes an audit record that it cannot edit (6k). It has a kill
 switch (6j). A destructive action needs a sixth property: a human
-approval, given under an identity that the automation does not hold
-(6i).
+approval, given under an identity that the receiver's own ServiceAccount
+does not hold, and good for one run (6i). RBAC alone does not make that
+gate hold. The receiver can start a Pod as the runbook's ServiceAccount
+(6c), so the gate is also a rule in the receiver's code, and an admission
+policy has to keep the receiver to the Jobs the config names.
 
 Treat a repeat page as the signal. When the same alert fires again after
 a successful run, the rate limit refuses the next run (6h), and the
 record says so. A refusal is a cue to find the cause, and the repeats
-are toil that the quarterly sprint should remove. Never automate a fix
+are toil that the quarterly sprint should remove. The refusal appears
+only if the repeat arrives inside the rate-limit window, so set the
+window from the alert's `repeat_interval` (see the production notes).
+Never automate a fix
 whose cause nobody has found. The automation then hides the symptom, and
 the repeat page is the only evidence left.
 
@@ -1887,7 +2055,26 @@ running "just in case"; it isn't earning its operational cost.
 > human. Keep the mode ConfigMap behind the same review as the runbook
 > table, because a mode change changes what runs. The approval is only as
 > good as who can create it. If one person can create the approval and
-> also trigger the runbook, the approval is one person's click.
+> also trigger the runbook, the approval is one person's click. An
+> approval is good for one run, so a second run needs a new approval
+> object. The receiver may start a Pod as any ServiceAccount in its
+> namespace (6c), so limit Jobs there with an admission policy
+> ([05.07](../05-security/07-admission-control-and-policy-as-code.md)),
+> and keep the receiver code and the runbook table behind review.
+>
+> Choose the rate limit from the route, not from the lab. The lab has a
+> 600-second limit and a 60-second `repeat_interval`, so a repeat page
+> falls inside the window and is refused (6h). Alertmanager's default
+> `repeat_interval` is 4 hours. With that default and a 600-second limit,
+> the repeat page arrives after the window and runs the fix again. Set
+> `rateLimitSeconds` to cover several repeat intervals of the alert, or
+> count repeats from the audit record and page a human at the second one,
+> instead of relying on a refusal. The limit and the approval check also
+> assume one receiver replica that handles one request at a time
+> (`replicas: 1` and a plain `HTTPServer`), because each reads the audit
+> list and then acts, and two requests at once can both pass. More
+> replicas need a lock or a Lease, or a Job name built from the runbook
+> and the current window, so that a duplicate create fails.
 
 ## What's next
 
@@ -1994,7 +2181,7 @@ kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data
 ```
 
 **Approve a destructive run.** The approver creates the approval, and
-the receiver never does.
+the receiver never does. An approval is good for one run.
 
 ```bash
 kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache \
@@ -2075,8 +2262,9 @@ Day-to-day ops checklist (the cadence is healthy when all seven are yes):
 
    The rate limit refused a second real run inside its window. The alert
    fired again after a real run, so that run did not fix the cause, or the
-   cause came back (6h). Do not raise the limit to make the page stop. Read the Job's log
-   and find the cause in the worker, then fix that. The refusal is the
+   cause came back (6h). Do not raise the limit to make the page stop.
+   Read the Job's log and find the cause in the worker, then fix that.
+   The refusal is the
    signal for the sprint: a repeat page after a successful run is toil
    that the record now shows.
 
@@ -2088,7 +2276,8 @@ Day-to-day ops checklist (the cadence is healthy when all seven are yes):
 
    The receiver's ServiceAccount has no `create` on ConfigMaps in the
    approvals namespace, so the API server refuses its call (6i). Only the
-   approver identity can create an approval there. The approval object
+   approver identity can create an approval there, and one approval is
+   good for one run (6i). The approval object
    holds the runbook and a reason, not the author. The author is in the
    API server audit log, if one is enabled, which records the user behind
    each request. The lab did not enable one. See
@@ -2128,7 +2317,7 @@ Day-to-day ops checklist (the cadence is healthy when all seven are yes):
   receiver's bearer token and the route timing are set here.
 - **Prometheus alerting rules** (`for`, the `ALERTS` series):
   <https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/>;
-  the series that 6l reads in production.
+  the series that the 6l query reads.
 - **Kubernetes RBAC, referring to resources** (`resourceNames` cannot
   restrict `create`):
   <https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources>
