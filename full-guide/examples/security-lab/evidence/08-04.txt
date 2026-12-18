@@ -174,3 +174,785 @@ namespace "p08-04-acme" deleted
 namespace "p08-04-bookstore" deleted
 namespace "p08-04-probe" deleted
 lab 08.04 done
+
+# Step 6a to 6g, recorded later by running examples/security-
+# lab/labs/08-04-vcluster.sh on a GitHub-hosted runner (Ubuntu, 4 vCPU, about
+# 16 GiB, amd64, kernel 7.0.0-1024-azure), through the generic job of the
+# workflow lab-on-runner.yml, not on a lab host. Runner recording:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-
+# guide/actions/runs/50313753756 (attempt 1). The lab inputs were committed to
+# a temporary branch at c32c43f4222c41f5c94983c37c057063fe0edcf0, which the
+# harness deletes after the run; the script is the one committed with this
+# transcript.
+#
+# Tier A: one kind node, Kubernetes v1.37.0 (kind v0.33.0, node image pinned
+# by digest in examples/security-lab/kind), kubectl v1.37.2, Helm v3.22.1,
+# containerd 2.3.4. The cluster came from cluster-restricted-default.yaml, so
+# restricted is the default for every namespace nobody labelled. etcd kept its
+# fsync: the runner's cluster does not carry the unsafe-no-fsync patch. The
+# runner has no registry cache or mirror, so every image came from its
+# registry (ghcr.io, quay.io, docker.io and registry.k8s.io), and the charts
+# and the operator bundle from their projects' hosts.
+#
+# Pinned by version and checked: vCluster chart 0.38.0 (SHA-256 from
+# charts.loft.sh/index.yaml; control plane Kubernetes v1.36.6, image vcluster-
+# oss 0.38.0, both by digest), Capsule chart 0.15.2 (SHA-256 from the chart
+# index; manager and hook Job images by digest), Prometheus Operator v0.95.2
+# bundle.yaml (the release asset's published SHA-256), Prometheus v3.16.0 and
+# Alertmanager v0.35.1 by digest. The Pods the lab runs itself are the pause
+# image, by digest. Namespaces are p08-04-vc-a, p08-04-capsule-system,
+# p08-04-monitoring, p08-04-team-a, -b and -c, all restricted, and the
+# namespaces the two Capsule owners create. The chapter's own commands use the
+# same names.
+#
+# The deliberate failures, each labelled where it runs: the vCluster chart's
+# default values refused by restricted (a server dry run, nothing stored); the
+# virtual cluster's CoreDNS, which exits with 'operation not permitted' under
+# the restricted contexts and is then scaled to zero; a privileged Pod in the
+# virtual cluster; five replicas against a host quota of five Pods; a third
+# namespace for a Tenant limited to two, a user in no Tenant, and a user with
+# no group; a fourth Pod over a Tenant-wide quota; a relabelled namespace, a
+# deleted NetworkPolicy and a read of the other Tenant's namespace; and a
+# privileged Pod in a Tenant namespace.
+#
+# What did not work in the four runs before this one: the Capsule chart asks
+# for cert-manager unless certManager.generateCertificates is false and
+# tls.create and tls.enableController are true; the first Alertmanager routes
+# matched nothing, because an alert from a PrometheusRule carries no namespace
+# label until the Prometheus is told to add one; the alerts sent before the
+# label was enforced linger until Alertmanager expires them, which a
+# Prometheus resend delay of 15 s shortens to about a minute; a third
+# namespace was admitted in a run that created it straight after the first
+# two, so the script now waits until the Tenant status counts two; and the
+# CoreDNS Pod cannot start under restricted, nor does the virtual cluster's
+# own restricted standard admit a CoreDNS Pod that may escalate privileges
+# (seen in the fourth run, with the host namespace at baseline).
+#
+# The script exited 0 and its last line is 'lab 08.04 vcluster done, 0 failed
+# check(s)'. The footprint step reads the kubelet's working set for the Pods
+# and docker stats for the node container, with everything installed at once.
+## step 6a: vCluster in a restricted namespace: what the chart asks for, then an install that complies
+$ kubectl config current-context
+kubectl version --client | head -1
+kubectl version -o json | jq -r '"server " + .serverVersion.gitVersion'
+helm version --short
+kind-bookstore
+Client Version: v1.37.2
+server v1.37.0
+v3.22.1+gd6c1a0e
+
+$ helm repo add loft https://charts.loft.sh --force-update
+helm pull loft/vcluster --version "$VC_CHART" --destination .
+echo "$VC_CHART_SHA256  vcluster-$VC_CHART.tgz" | sha256sum -c -
+"loft" has been added to your repositories
+vcluster-0.38.0.tgz: OK
+
+$ kubectl create namespace p08-04-vc-a
+kubectl label namespace p08-04-vc-a pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+namespace/p08-04-vc-a created
+namespace/p08-04-vc-a labeled
+
+# deliberate: the chart with its default values, checked against the restricted namespace (server dry run, nothing is stored)
+$ helm template team-a vcluster-$VC_CHART.tgz --namespace p08-04-vc-a | kubectl apply --dry-run=server -n p08-04-vc-a -f - 2>&1 | grep -E 'Warning|Error' | fold -s -w 150
+Warning: would violate PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "kubernetes" must set 
+securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containers "kubernetes", "syncer" must set 
+securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or containers "kubernetes", "syncer" must set 
+securityContext.runAsNonRoot=true), runAsUser=0 (container "syncer" must not set runAsUser=0), seccompProfile (pod or containers "kubernetes", 
+"syncer" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+# the same chart with values that comply: the OSS image and the Kubernetes distribution pinned by digest, a non-root user, a read-only root file system, no telemetry, a host quota of 5 Pods
+$ cat > vc-values.yaml <<'YAML'
+controlPlane:
+  distro:
+    k8s:
+      enabled: true
+      image:
+        tag: "v1.36.6@sha256:967b956bd407adcacc5e6323bb20346c58e190d8a292cc63dea7cef60b5e9cbc"
+      securityContext: &container
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        capabilities: {drop: ["ALL"]}
+  statefulSet:
+    image:
+      repository: loft-sh/vcluster-oss
+      tag: "0.38.0@sha256:d8214360f7c1c62eabce0f15ca39d5a701b95bfb82b4a4bc0e9233f591e7f3d4"
+    resources:
+      requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 256Mi}
+      limits: {memory: 1Gi, ephemeral-storage: 2Gi}
+    security:
+      podSecurityContext: &pod
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        fsGroup: 12345
+        seccompProfile: {type: RuntimeDefault}
+      containerSecurityContext: *container
+    persistence:
+      volumeClaim: {enabled: false}
+  coredns:
+    deployment:
+      image: "registry.k8s.io/coredns/coredns:v1.14.2@sha256:e7e6440cfd1e919280958f5b5a6ab2b184d385bba774c12ad2a9e1e4183f90d9"
+    security:
+      podSecurityContext: *pod
+      containerSecurityContext: *container
+policies:
+  podSecurityStandard: restricted
+  resourceQuota:
+    enabled: true
+    quota: {count/pods: 5}
+  limitRange: {enabled: true}
+telemetry: {enabled: false}
+YAML
+helm install team-a vcluster-$VC_CHART.tgz --namespace p08-04-vc-a -f vc-values.yaml --wait --timeout 5m
+NAME: team-a
+LAST DEPLOYED: Fri Dec 18 14:19:42 2026
+NAMESPACE: p08-04-vc-a
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+
+# deliberate: the virtual cluster's CoreDNS Pod, started under the same restricted contexts
+$ kubectl -n p08-04-vc-a get pods
+kubectl -n p08-04-vc-a logs $(kubectl -n p08-04-vc-a get pods -o name | grep coredns) --tail=2
+NAME                                             READY   STATUS    RESTARTS     AGE
+coredns-65488f495-dc9z2-x-kube-system-x-team-a   0/1     Error     1 (2s ago)   4s
+team-a-6b7d79f6f7-cp72q                          1/1     Running   0            32s
+exec /coredns: operation not permitted
+
+# The lab goes on without DNS inside the virtual cluster: CoreDNS is scaled to zero from inside. Its Service stays, and the syncer needs only that Service to start a Pod.
+$ kubectl --kubeconfig "$VC" -n kube-system scale deployment/coredns --replicas=0
+kubectl --kubeconfig "$VC" -n kube-system get service kube-dns
+deployment.apps/coredns scaled
+NAME       TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)                  AGE
+kube-dns   ClusterIP   10.96.253.144   <none>        53/UDP,53/TCP,9153/TCP   6s
+
+$ kubectl -n p08-04-vc-a get deploy,pods
+kubectl -n p08-04-vc-a get resourcequota vc-team-a -o json | jq -r '"host ResourceQuota vc-team-a, Pods used/hard: \(.status.used["count/pods"])/\(.status.hard["count/pods"])"'
+kubectl -n p08-04-vc-a get limitrange -o name
+NAME                     READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/team-a   1/1     1            1           36s
+
+NAME                          READY   STATUS    RESTARTS   AGE
+pod/team-a-6b7d79f6f7-cp72q   1/1     Running   0          36s
+host ResourceQuota vc-team-a, Pods used/hard: 1/5
+limitrange/vc-team-a
+
+## step 6b: what is virtual and what is shared
+$ kubectl --kubeconfig "$VC" version -o json | jq -r '"virtual cluster server " + .serverVersion.gitVersion'
+kubectl --kubeconfig "$VC" auth can-i '*' '*'
+kubectl --kubeconfig "$VC" get namespaces
+virtual cluster server v1.36.6
+yes
+NAME              STATUS   AGE
+default           Active   21s
+kube-node-lease   Active   21s
+kube-public       Active   21s
+kube-system       Active   21s
+
+# a CRD and a namespace created inside the virtual cluster exist only there
+$ cat <<'YAML' | kubectl --kubeconfig "$VC" apply -f -
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.example.com
+spec:
+  group: example.com
+  scope: Namespaced
+  names: {plural: widgets, singular: widget, kind: Widget}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
+YAML
+kubectl --kubeconfig "$VC" create namespace team-a-prod
+kubectl --kubeconfig "$VC" get crd widgets.example.com -o name
+kubectl get crd widgets.example.com -o name
+kubectl get namespace team-a-prod -o name
+customresourcedefinition.apiextensions.k8s.io/widgets.example.com created
+namespace/team-a-prod created
+customresourcedefinition.apiextensions.k8s.io/widgets.example.com
+Error from server (NotFound): customresourcedefinitions.apiextensions.k8s.io "widgets.example.com" not found
+Error from server (NotFound): namespaces "team-a-prod" not found
+
+# a Deployment of two Pods in the virtual cluster: the host runs them
+$ kubectl --kubeconfig "$VC" create namespace demo
+cat <<YAML | kubectl --kubeconfig "$VC" apply -n demo -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        runAsGroup: 65535
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: $PAUSE
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}
+YAML
+kubectl --kubeconfig "$VC" -n demo rollout status deploy/web --timeout=180s
+namespace/demo created
+deployment.apps/web created
+Waiting for deployment "web" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 2 updated replicas are available...
+deployment "web" successfully rolled out
+
+$ echo "inside the virtual cluster:"
+kubectl --kubeconfig "$VC" -n demo get pods -o wide
+echo "on the host, the same Pods:"
+kubectl -n p08-04-vc-a get pods -o wide
+inside the virtual cluster:
+NAME                   READY   STATUS    RESTARTS   AGE   IP            NODE                      NOMINATED NODE   READINESS GATES
+web-85594f6cc6-r8pjz   1/1     Running   0          1s    10.244.0.11   bookstore-control-plane   <none>           <none>
+web-85594f6cc6-rfhp4   1/1     Running   0          1s    10.244.0.12   bookstore-control-plane   <none>           <none>
+on the host, the same Pods:
+NAME                                   READY   STATUS    RESTARTS   AGE   IP            NODE                      NOMINATED NODE   READINESS GATES
+team-a-6b7d79f6f7-cp72q                1/1     Running   0          38s   10.244.0.9    bookstore-control-plane   <none>           <none>
+web-85594f6cc6-r8pjz-x-demo-x-team-a   1/1     Running   0          1s    10.244.0.11   bookstore-control-plane   <none>           <none>
+web-85594f6cc6-rfhp4-x-demo-x-team-a   1/1     Running   0          1s    10.244.0.12   bookstore-control-plane   <none>           <none>
+
+$ echo "node of every Pod in the host namespace:"
+kubectl -n p08-04-vc-a get pods -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName
+echo "nodes of the host:"
+kubectl get nodes -o name
+echo "nodes the virtual cluster shows:"
+kubectl --kubeconfig "$VC" get nodes -o name
+node of every Pod in the host namespace:
+POD                                    NODE
+team-a-6b7d79f6f7-cp72q                bookstore-control-plane
+web-85594f6cc6-r8pjz-x-demo-x-team-a   bookstore-control-plane
+web-85594f6cc6-rfhp4-x-demo-x-team-a   bookstore-control-plane
+nodes of the host:
+node/bookstore-control-plane
+nodes the virtual cluster shows:
+node/bookstore-control-plane
+
+# deliberate: a privileged Pod inside the virtual cluster
+$ kubectl --kubeconfig "$VC" -n demo run escape-probe --image="$PAUSE" --privileged --restart=Never
+kubectl -n p08-04-vc-a get pods -o name | grep -c escape-probe
+Error from server (Forbidden): pods "escape-probe" is forbidden: violates PodSecurity "restricted:latest": privileged (container "escape-probe" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "escape-probe" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "escape-probe" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "escape-probe" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "escape-probe" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+0
+
+# deliberate: five replicas inside, a host quota of 5 Pods for the whole namespace (the control plane counts)
+$ kubectl --kubeconfig "$VC" -n demo scale deploy/web --replicas=5
+sleep 40
+kubectl --kubeconfig "$VC" -n demo get pods --no-headers | awk '{print $3}' | sort | uniq -c
+kubectl -n p08-04-vc-a get resourcequota vc-team-a -o json | jq -r '"host quota, Pods used/hard: \(.status.used["count/pods"])/\(.status.hard["count/pods"])"'
+deployment.apps/web scaled
+      1 Pending
+      4 Running
+host quota, Pods used/hard: 5/5
+
+check: the virtual cluster's Pods run as Pods of the host namespace: ok
+check: the CRD made inside is absent on the host: ok
+-- footprint, after the virtual cluster
+node container bookstore-control-plane: 970.9MiB / 15.61GiB (6.07%), 36.71% cpu
+all Pods, working set: 742 MiB in 12 Pods
+  kube-system: 394 MiB
+  p08-04-vc-a: 340 MiB
+
+## step 6c: Capsule, and two Tenants
+$ helm repo add projectcapsule https://projectcapsule.github.io/charts --force-update
+helm pull projectcapsule/capsule --version "$CAP_CHART" --destination .
+echo "$CAP_CHART_SHA256  capsule-$CAP_CHART.tgz" | sha256sum -c -
+"projectcapsule" has been added to your repositories
+capsule-0.15.2.tgz: OK
+
+$ kubectl create namespace p08-04-capsule-system
+kubectl label namespace p08-04-capsule-system pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+cat > cap-values.yaml <<'YAML'
+manager:
+  image:
+    tag: "v0.15.2@sha256:dea92877d23f56e48190f8cb078586cabdbdbe6c4886d14f1593d0035ef5ef44"
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    capabilities: {drop: ["ALL"]}
+certManager: {generateCertificates: false}
+tls: {create: true, enableController: true}
+global:
+  jobs:
+    kubectl:
+      image:
+        tag: "v1.35@sha256:eba976b9c2e9208c7e72a19e89fb8f84519e3b749235efbc0ea0fee6cdfc2ff2"
+YAML
+helm install capsule capsule-$CAP_CHART.tgz --namespace p08-04-capsule-system -f cap-values.yaml --wait --timeout 5m
+namespace/p08-04-capsule-system created
+namespace/p08-04-capsule-system labeled
+NAME: capsule
+LAST DEPLOYED: Fri Dec 18 14:21:05 2026
+NAMESPACE: p08-04-capsule-system
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+NOTES:
+✅ Capsule Operator Helm Chart deployed:
+
+   # Check the capsule logs
+   kubectl logs -f deployment/capsule-controller-manager -c manager -n p08-04-capsule-system
+
+   # Check the capsule logs
+   kubectl logs -f deployment/capsule-controller-manager -c manager -n p08-04-capsule-system
+
+👉 Consult resources on how to enhance the installation of Project Capsule based on your needs:
+
+   📄 Production Setup: https://projectcapsule.dev/docs/operating/setup/installation/#production
+
+   📄 Admission Policies: https://projectcapsule.dev/docs/operating/admission-policies/
+
+   📄 Capsule Proxy: https://projectcapsule.dev/docs/proxy/
+
+⏳ Manage this chart:
+
+   # Upgrade Capsule
+   helm upgrade capsule -f <values.yaml> capsule -n p08-04-capsule-system
+
+   # Show this status again
+   helm status capsule -n p08-04-capsule-system
+
+   # Uninstall Capsule
+   helm uninstall capsule -n p08-04-capsule-system
+
+$ kubectl -n p08-04-capsule-system get pods
+kubectl get capsuleconfiguration default -o jsonpath='{.spec.users}{"\n"}'
+kubectl get crd tenants.capsule.clastix.io -o jsonpath='{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
+NAME                                          READY   STATUS      RESTARTS      AGE
+capsule-controller-manager-59f55bb6db-gpktd   1/1     Running     1 (18s ago)   22s
+capsule-crds-xcwgk                            0/1     Completed   0             28s
+capsule-post-install-l9clr                    0/1     Completed   0             3s
+[{"kind":"Group","name":"projectcapsule.dev"}]
+v1beta1 served=true storage=false
+v1beta2 served=true storage=true
+
+# two Tenants: alice owns solar (two namespaces at most, one quota for the whole Tenant, Pod Security labels the owner cannot change), bob owns wind
+$ cat <<'YAML' | kubectl apply -f -
+apiVersion: capsule.clastix.io/v1beta2
+kind: Tenant
+metadata:
+  name: p08-04-solar
+  labels:
+    lab: p08-04
+spec:
+  owners:
+    - {kind: User, name: alice}
+  namespaceOptions:
+    quota: 2
+  rules:
+    - quota:
+        - name: compute
+          hard:
+            pods: "3"
+            requests.memory: 256Mi
+    - enforce:
+        action: allow
+        metadata:
+          - apiGroups: ["v1"]
+            kinds: [Namespace]
+            labels:
+              pod-security.kubernetes.io/enforce: {managed: restricted}
+              pod-security.kubernetes.io/audit: {managed: restricted}
+              pod-security.kubernetes.io/warn: {managed: restricted}
+---
+apiVersion: capsule.clastix.io/v1beta2
+kind: Tenant
+metadata:
+  name: p08-04-wind
+  labels:
+    lab: p08-04
+spec:
+  owners:
+    - {kind: User, name: bob}
+  rules:
+    - enforce:
+        action: allow
+        metadata:
+          - apiGroups: ["v1"]
+            kinds: [Namespace]
+            labels:
+              pod-security.kubernetes.io/enforce: {managed: restricted}
+              pod-security.kubernetes.io/audit: {managed: restricted}
+              pod-security.kubernetes.io/warn: {managed: restricted}
+---
+apiVersion: capsule.clastix.io/v1beta2
+kind: GlobalTenantResource
+metadata:
+  name: p08-04-default-deny
+spec:
+  tenantSelector:
+    matchLabels: {lab: p08-04}
+  resyncPeriod: 20s
+  resources:
+    - rawItems:
+        - apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata: {name: default-deny}
+          spec:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+YAML
+tenant.capsule.clastix.io/p08-04-solar created
+tenant.capsule.clastix.io/p08-04-wind created
+globaltenantresource.capsule.clastix.io/p08-04-default-deny created
+
+$ kubectl get tenants
+NAME           STATE    NAMESPACE QUOTA   NAMESPACE COUNT   NODE SELECTOR   READY   STATUS       AGE
+p08-04-solar   Active   2                 0                                 True    reconciled   5s
+p08-04-wind    Active                     0                                 True    reconciled   5s
+
+## step 6d: what Capsule enforces on a tenant, and what it refuses
+$ kubectl $ALICE create namespace p08-04-solar-dev
+kubectl $ALICE create namespace p08-04-solar-prod
+kubectl $BOB create namespace p08-04-wind-dev
+kubectl get namespaces -l capsule.clastix.io/tenant -L capsule.clastix.io/tenant -L pod-security.kubernetes.io/enforce
+namespace/p08-04-solar-dev created
+namespace/p08-04-solar-prod created
+namespace/p08-04-wind-dev created
+NAME                STATUS   AGE   TENANT         ENFORCE
+p08-04-solar-dev    Active   0s    p08-04-solar   restricted
+p08-04-solar-prod   Active   0s    p08-04-solar   restricted
+p08-04-wind-dev     Active   0s    p08-04-wind    restricted
+
+# deliberate: a third namespace for alice, and two users who are in no Tenant
+$ kubectl $ALICE create namespace p08-04-solar-extra
+kubectl --as=carol --as-group=projectcapsule.dev create namespace p08-04-carol-ns
+kubectl --as=dave create namespace p08-04-dave-ns
+Error from server (Forbidden): admission webhook "namespaces.validating.projectcapsule.dev" denied the request: Cannot exceed Namespace quota: please, reach out to the system administrators
+Error from server (Forbidden): admission webhook "namespaces.mutating.projectcapsule.dev" denied the request: You do not have any Tenant assigned: please, reach out to the system administrators
+Error from server (Forbidden): namespaces is forbidden: User "dave" cannot create resource "namespaces" in API group "" at the cluster scope
+
+$ kubectl -n p08-04-solar-dev get networkpolicy
+kubectl -n p08-04-solar-dev get rolebindings
+kubectl $ALICE auth can-i create pods -n p08-04-solar-dev
+kubectl $ALICE auth can-i create pods -n p08-04-wind-dev
+kubectl $ALICE auth can-i create pods -n kube-system
+kubectl $ALICE auth can-i list nodes
+NAME           POD-SELECTOR   AGE
+default-deny   <none>         3s
+NAME                               ROLE                                    AGE
+capsule:managed:286b623af2586c63   ClusterRole/capsule-namespace-deleter   3s
+capsule:managed:f93a4d3523f699fb   ClusterRole/admin                       3s
+yes
+no
+no
+Warning: resource 'nodes' is not namespace scoped
+
+no
+
+# the Tenant quota is one budget for both namespaces: three Pods fit, the fourth is refused
+$ for n in a1 a2; do sed "s/^  name: NAME$/  name: $n/" pod.tmpl | kubectl $ALICE apply -n p08-04-solar-dev -f -; done
+for n in a3 a4; do sed "s/^  name: NAME$/  name: $n/" pod.tmpl | kubectl $ALICE apply -n p08-04-solar-prod -f -; done
+kubectl get globalresourcequota
+kubectl get tenant p08-04-solar -o jsonpath='{.status.namespaces}{"\n"}'
+pod/a1 created
+pod/a2 created
+pod/a3 created
+Error from server (Forbidden): error when creating "STDIN": admission webhook "calculation.global-resource-quotas.validating.projectcapsule.dev" denied the request: resource exceeds GlobalResourceQuota "p08-04-solar-compute": pods (requested=1, current=3, projected=4, hard=3, exceededBy=1)
+NAME                   NAMESPACES   READY   STATUS       AGE
+p08-04-solar-compute   2            True    reconciled   13s
+["p08-04-solar-dev","p08-04-solar-prod"]
+
+# deliberate: the owner relabels her namespace (the label is put back), deletes the guard rail, and reaches into the other tenant
+$ kubectl $ALICE label namespace p08-04-solar-dev pod-security.kubernetes.io/enforce=privileged --overwrite
+sleep 10
+kubectl get namespace p08-04-solar-dev -L pod-security.kubernetes.io/enforce
+kubectl $ALICE -n p08-04-solar-dev delete networkpolicy default-deny
+kubectl $ALICE -n p08-04-wind-dev get pods
+kubectl $ALICE get namespace p08-04-wind-dev
+namespace/p08-04-solar-dev labeled
+NAME               STATUS   AGE   ENFORCE
+p08-04-solar-dev   Active   17s   restricted
+Error from server (Forbidden): admission webhook "replications.validating.projectcapsule.dev" denied the request: resource default-deny is managed by a global capsule replication p08-04-default-deny
+Error from server (Forbidden): pods is forbidden: User "alice" cannot list resource "pods" in API group "" in the namespace "p08-04-wind-dev"
+Error from server (Forbidden): namespaces "p08-04-wind-dev" is forbidden: User "alice" cannot get resource "namespaces" in API group "" in the namespace "p08-04-wind-dev"
+
+# deliberate: a privileged Pod in the tenant namespace, refused by the label Capsule set
+$ kubectl $ALICE -n p08-04-solar-dev run escape-probe --image="$PAUSE" --privileged --restart=Never --dry-run=server
+Error from server (Forbidden): pods "escape-probe" is forbidden: violates PodSecurity "restricted:latest": privileged (container "escape-probe" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "escape-probe" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "escape-probe" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "escape-probe" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "escape-probe" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+# what is still shared: both tenants run on the same node and kernel, and the API server is one
+$ kubectl -n p08-04-solar-dev get pod a1 -o jsonpath='alice a1 node: {.spec.nodeName}{"\n"}'
+sed "s/^  name: NAME$/  name: b1/" pod.tmpl | kubectl $BOB apply -n p08-04-wind-dev -f -
+kubectl -n p08-04-wind-dev get pod b1 -o jsonpath='bob b1 node:   {.spec.nodeName}{"\n"}'
+kubectl get node -o jsonpath='kernel of that node: {.items[0].status.nodeInfo.kernelVersion}{"\n"}'
+alice a1 node: bookstore-control-plane
+pod/b1 created
+bob b1 node:   bookstore-control-plane
+kernel of that node: 7.0.0-1024-azure
+
+check: Capsule put the owner's label back: ok
+check: the fourth Pod of the Tenant was refused: ok
+-- footprint, with the virtual cluster and Capsule
+node container bookstore-control-plane: 1.313GiB / 15.61GiB (8.41%), 21.52% cpu
+all Pods, working set: 1077 MiB in 17 Pods
+  kube-system: 684 MiB
+  p08-04-vc-a: 343 MiB
+  p08-04-capsule-system: 40 MiB
+  p08-04-solar-dev: 0 MiB
+  p08-04-solar-prod: 0 MiB
+  p08-04-wind-dev: 0 MiB
+
+## step 6e: Prometheus Operator, one Prometheus and one Alertmanager
+$ curl -fsSL -o bundle.yaml "https://github.com/prometheus-operator/prometheus-operator/releases/download/$PO_VER/bundle.yaml"
+echo "$PO_SHA256  bundle.yaml" | sha256sum -c -
+bundle.yaml: OK
+
+# the bundle installs into the default namespace; here the namespace is renamed, and the two images get their digests
+$ sed -e 's/^\( *\)namespace: default$/\1namespace: p08-04-monitoring/' \
+    -e "s|quay.io/prometheus-operator/prometheus-operator:$PO_VER|quay.io/prometheus-operator/prometheus-operator:$PO_VER@$PO_IMG|" \
+    -e "s|--prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader:$PO_VER|--prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader:$PO_VER@$PO_RELOAD_IMG|" \
+    bundle.yaml > po-bundle.yaml
+diff bundle.yaml po-bundle.yaml | grep -c '^>'
+kubectl create namespace p08-04-monitoring
+kubectl label namespace p08-04-monitoring pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl apply --server-side -f po-bundle.yaml | grep -v '^customresourcedefinition'
+kubectl -n p08-04-monitoring rollout status deploy/prometheus-operator --timeout=180s
+6
+namespace/p08-04-monitoring created
+namespace/p08-04-monitoring labeled
+clusterrolebinding.rbac.authorization.k8s.io/prometheus-operator serverside-applied
+clusterrole.rbac.authorization.k8s.io/prometheus-operator serverside-applied
+deployment.apps/prometheus-operator serverside-applied
+serviceaccount/prometheus-operator serverside-applied
+service/prometheus-operator serverside-applied
+Waiting for deployment "prometheus-operator" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prometheus-operator" successfully rolled out
+
+$ kubectl get crd alertmanagerconfigs.monitoring.coreos.com -o jsonpath='{range .spec.versions[*]}AlertmanagerConfig {.name} served={.served} storage={.storage}{"\n"}{end}'
+AlertmanagerConfig v1alpha1 served=true storage=true
+
+# a ServiceAccount for Prometheus that can read endpoints in this namespace only, then Alertmanager and Prometheus. AlertmanagerConfigs are read from namespaces labelled team, with the default OnNamespace matcher.
+$ cat <<YAML | kubectl apply -n p08-04-monitoring -f -
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: prometheus}
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: prometheus-discovery}
+rules:
+  - apiGroups: [""]
+    resources: [endpoints, services, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: prometheus-discovery}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-discovery}
+subjects:
+  - {kind: ServiceAccount, name: prometheus, namespace: p08-04-monitoring}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Alertmanager
+metadata: {name: alertmanager}
+spec:
+  image: $AM_IMG
+  replicas: 1
+  automountServiceAccountToken: false
+  alertmanagerConfigSelector: {}
+  alertmanagerConfigNamespaceSelector:
+    matchExpressions:
+      - {key: team, operator: Exists}
+  alertmanagerConfigMatcherStrategy: {type: OnNamespace}
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 128Mi}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 2000
+    fsGroup: 2000
+    seccompProfile: {type: RuntimeDefault}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata: {name: prometheus}
+spec:
+  image: $PROM_IMG
+  replicas: 1
+  serviceAccountName: prometheus
+  evaluationInterval: 15s
+  additionalArgs:
+    - {name: rules.alert.resend-delay, value: 15s}
+  retention: 1h
+  ruleSelector: {}
+  ruleNamespaceSelector:
+    matchExpressions:
+      - {key: team, operator: Exists}
+  alerting:
+    alertmanagers:
+      - {namespace: p08-04-monitoring, name: alertmanager-operated, port: web, apiVersion: v2}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 2000
+    fsGroup: 2000
+    seccompProfile: {type: RuntimeDefault}
+YAML
+serviceaccount/prometheus created
+role.rbac.authorization.k8s.io/prometheus-discovery created
+rolebinding.rbac.authorization.k8s.io/prometheus-discovery created
+alertmanager.monitoring.coreos.com/alertmanager created
+prometheus.monitoring.coreos.com/prometheus created
+
+$ kubectl -n p08-04-monitoring get pods
+NAME                                   READY   STATUS    RESTARTS   AGE
+alertmanager-alertmanager-0            2/2     Running   0          31s
+prometheus-operator-66cd77bc88-skzbp   1/1     Running   0          35s
+prometheus-prometheus-0                2/2     Running   0          31s
+
+## step 6f: one AlertmanagerConfig per team
+$ for t in a b c; do
+  kubectl create namespace p08-04-team-$t
+  kubectl label namespace p08-04-team-$t team=$t pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+done
+namespace/p08-04-team-a created
+namespace/p08-04-team-a labeled
+namespace/p08-04-team-b created
+namespace/p08-04-team-b labeled
+namespace/p08-04-team-c created
+namespace/p08-04-team-c labeled
+
+# teams a and b each own one route with no matcher and one receiver. Team c has an alert and no route. Team a also has a rule that writes team b's namespace into its alert.
+$ for t in a b; do
+cat <<YAML | kubectl apply -n p08-04-team-$t -f -
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata: {name: team-$t}
+spec:
+  route: {receiver: pager-$t, groupBy: [alertname], groupWait: 5s}
+  receivers:
+    - name: pager-$t
+      webhookConfigs:
+        - url: http://pager.p08-04-team-$t.svc.cluster.local:8080/alerts
+YAML
+done
+for t in a b c; do
+cat <<YAML | kubectl apply -n p08-04-team-$t -f -
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: team-$t}
+spec:
+  groups:
+    - name: team-$t
+      interval: 15s
+      rules:
+        - {alert: Team${t^^}Down, expr: vector(1), labels: {severity: page}}
+YAML
+done
+cat <<'YAML' | kubectl apply -n p08-04-team-a -f -
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: team-a-spoof}
+spec:
+  groups:
+    - name: spoof
+      interval: 15s
+      rules:
+        - {alert: SpoofFromA, expr: vector(1), labels: {severity: page, namespace: p08-04-team-b}}
+YAML
+alertmanagerconfig.monitoring.coreos.com/team-a created
+alertmanagerconfig.monitoring.coreos.com/team-b created
+prometheusrule.monitoring.coreos.com/team-a created
+prometheusrule.monitoring.coreos.com/team-b created
+prometheusrule.monitoring.coreos.com/team-c created
+prometheusrule.monitoring.coreos.com/team-a-spoof created
+
+# the routes Alertmanager runs: each team's route sits under a matcher the Operator adds
+$ kubectl get --raw "$AMSTATUS" | jq -r '.config.original' | sed -n '/^route:/,/^receivers:/p'
+route:
+  receiver: "null"
+  continue: false
+  routes:
+  - receiver: p08-04-team-a/team-a/pager-a
+    group_by:
+    - alertname
+    matchers:
+    - namespace="p08-04-team-a"
+    continue: true
+    group_wait: 5s
+  - receiver: p08-04-team-b/team-b/pager-b
+    group_by:
+    - alertname
+    matchers:
+    - namespace="p08-04-team-b"
+    continue: true
+    group_wait: 5s
+receivers:
+
+# alert, the namespace label it carries, and the receivers Alertmanager routed it to
+$ kubectl get --raw "$AMAPI" | jq -r "$ROUTES" | sort
+SpoofFromA  p08-04-team-b   p08-04-team-b/team-b/pager-b
+TeamADown   (no namespace label)    null
+TeamBDown   (no namespace label)    null
+TeamCDown   (no namespace label)    null
+
+# the Prometheus now enforces the namespace label on every alert from a PrometheusRule; the alerts it sent without the label expire within a minute
+$ kubectl -n p08-04-monitoring patch prometheus prometheus --type=merge -p '{"spec":{"enforcedNamespaceLabel":"namespace"}}'
+prometheus.monitoring.coreos.com/prometheus patched
+
+$ kubectl get --raw "$AMAPI" | jq -r "$ROUTES" | sort
+SpoofFromA  p08-04-team-a   p08-04-team-a/team-a/pager-a
+TeamADown   p08-04-team-a   p08-04-team-a/team-a/pager-a
+TeamBDown   p08-04-team-b   p08-04-team-b/team-b/pager-b
+TeamCDown   p08-04-team-c   null
+
+check: team a's alert reaches team a's receiver only: ok
+check: team b's alert reaches team b's receiver only: ok
+check: the spoofed alert is team a's own once the label is enforced: ok
+check: an alert with no AlertmanagerConfig falls to the default receiver: ok
+## step 6g: the footprint, then everything removed
+-- footprint, with the virtual cluster, Capsule, Prometheus Operator, Prometheus and Alertmanager
+node container bookstore-control-plane: 1.634GiB / 15.61GiB (10.47%), 15.22% cpu
+all Pods, working set: 1371 MiB in 20 Pods
+  kube-system: 900 MiB
+  p08-04-vc-a: 331 MiB
+  p08-04-monitoring: 81 MiB
+  p08-04-capsule-system: 47 MiB
+  p08-04-solar-dev: 0 MiB
+  p08-04-solar-prod: 0 MiB
+  p08-04-wind-dev: 0 MiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3979
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3386
+
+$ kubectl get ns -o name | grep -c 'p08-04-'
+kubectl get crd -o name | grep -cE 'capsule.clastix.io|monitoring.coreos.com'
+helm list -A --short | grep -c -E 'team-a|capsule'
+0
+0
+0
+
+lab 08.04 vcluster done, 0 failed check(s)
