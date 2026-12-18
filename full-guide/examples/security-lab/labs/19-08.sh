@@ -33,8 +33,12 @@
 # socket. It deletes everything on exit. Tools are downloaded at pinned releases
 # and checked against the SHA-256 that GitHub publishes for each release asset:
 # clusterctl and the provider manifests v1.15.1, cert-manager v1.21.3. Every
-# third-party image is pinned by digest. Needs docker (a local engine), kind,
-# kubectl, jq, curl and about 4.4 GiB of free memory.
+# third-party image is pinned by digest, or carried by a digest-pinned image:
+# the kindnet image is not pulled, the digest-pinned node image holds it. The
+# autoscaler reaches the workload cluster with a ServiceAccount token of its
+# own, never the admin kubeconfig. Needs docker (a local engine), kind,
+# kubectl, jq, curl and about 4.4 GiB of free memory (twice the measured peak,
+# as headroom for the host).
 set +e
 
 MGMT=p19-08-mgmt
@@ -238,8 +242,9 @@ YAML
 # the upstream quick-start class (cluster-api v1.15.1,
 # clusterclass-quick-start.yaml) cut down to what the lab needs: no MachinePool,
 # no docker.sock mount into the workload nodes, the load balancer image pinned
-# by digest, and a Pod Security default that is a required variable, so a
-# Cluster that forgets it is refused.
+# by digest, and a Pod Security default that is a required variable limited to
+# baseline and restricted, so a Cluster that forgets it, or asks for
+# privileged, is refused.
 cat >class.yaml <<YAML
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
 kind: DevClusterTemplate
@@ -325,9 +330,9 @@ spec:
         openAPIV3Schema:
           type: object
           properties:
-            enforce: {type: string, default: restricted}
-            audit: {type: string, default: restricted}
-            warn: {type: string, default: restricted}
+            enforce: {type: string, enum: [baseline, restricted], default: restricted}
+            audit: {type: string, enum: [baseline, restricted], default: restricted}
+            warn: {type: string, enum: [baseline, restricted], default: restricted}
   patches:
     - name: podSecurityStandard
       description: Pod Security admission defaults for the workload cluster's API server.
@@ -458,6 +463,7 @@ kubectl get ns -L pod-security.kubernetes.io/enforce | grep -E '^(NAME|cert-mana
 kubectl label ns capd-system pod-security.kubernetes.io/enforce=privileged pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite
 kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.spec.containers[*].image}{"\n"}{end}' | grep -E '^(cert-manager|capi|capd)' | sed -E 's#sha256:([0-9a-f]{12})[0-9a-f]*#sha256:\1...#'
 kubectl get crd -o name | grep -c 'cluster.x-k8s.io'
+kubectl get crd -o name | grep -cE '/[a-z]+\.cluster\.x-k8s\.io$'
 kubectl api-resources --api-group=cluster.x-k8s.io --no-headers | awk '{print $1}' | tr '\n' ' '; echo
 CMD
 
@@ -473,11 +479,13 @@ run <<'CMD'
 kubectl -n p19-08-clusters get clusterclass,kubeadmcontrolplanetemplate,devclustertemplate,devmachinetemplate,kubeadmconfigtemplate
 CMD
 
-echo '## step 6: a Cluster that forgets the required Pod Security variable is refused (deliberate), then the real one'
+echo '## step 6: a Cluster that forgets the variable, and one that asks for privileged, are refused (deliberate), then the real one'
 phase workload-up
 awk '/^    variables:/ {skip = 1; next} /^    controlPlane:/ {skip = 0} !skip' cluster.yaml >cluster-no-variable.yaml
+sed 's/value: {enforce: restricted/value: {enforce: privileged/' cluster.yaml >cluster-privileged.yaml
 run <<'CMD'
 kubectl apply --dry-run=server -f cluster-no-variable.yaml
+kubectl apply --dry-run=server -f cluster-privileged.yaml
 kubectl apply -f cluster.yaml
 CMD
 T0=$SECONDS
@@ -493,7 +501,7 @@ CMD
 echo '## step 7: the kubeconfig is a Secret; the nodes wait for a CNI'
 run <<'CMD'
 kubectl -n p19-08-clusters get secrets -o custom-columns=NAME:.metadata.name,TYPE:.type | grep -E '^(NAME|p19-08-wl-(kubeconfig|ca|etcd|sa|proxy) )'
-clusterctl get kubeconfig p19-08-wl -n p19-08-clusters > wl.kubeconfig
+(umask 077; clusterctl get kubeconfig p19-08-wl -n p19-08-clusters > wl.kubeconfig)
 kubectl --kubeconfig wl.kubeconfig config view --minify -o jsonpath='{.clusters[0].cluster.server}{"\n"}'
 CMD
 # From a machine that cannot route to the load balancer's Docker address (Docker
@@ -509,9 +517,9 @@ wk auth whoami
 CMD
 
 echo '## step 8: a CNI, taken from the node image that already carries it'
-CP=$(kubectl -n "$NS" get machines -l cluster.x-k8s.io/control-plane -o jsonpath='{.items[0].metadata.name}')
-docker exec "$CP" cat /kind/manifests/default-cni.yaml | sed 's#{{ .PodSubnet }}#192.168.0.0/16#' >kindnet.yaml
 run <<'CMD'
+CP=$(kubectl -n p19-08-clusters get machines -l cluster.x-k8s.io/control-plane -o jsonpath='{.items[0].metadata.name}')
+docker exec "$CP" cat /kind/manifests/default-cni.yaml | sed 's#{{ .PodSubnet }}#192.168.0.0/16#' >kindnet.yaml
 grep -nE 'image:|hostNetwork|privileged|add:' kindnet.yaml
 wk apply -f kindnet.yaml
 CMD
@@ -584,7 +592,7 @@ wk get nodes
 CMD
 
 echo '## part 5: cluster-autoscaler with the clusterapi provider'
-echo '## step 14: install it in its own namespace, with the workload kubeconfig as a Secret'
+echo '## step 14: its own identity in the workload cluster, then install it in its own namespace'
 phase autoscaler
 cat >autoscaler.yaml <<YAML
 apiVersion: v1
@@ -645,6 +653,7 @@ spec:
             - --clusterapi-cloud-config-authoritative
             - --node-group-auto-discovery=clusterapi:namespace=$NS,clusterName=$WL
             - --leader-elect=false
+            - --write-status-configmap=false
             - --scan-interval=10s
             - --scale-down-delay-after-add=1m
             - --scale-down-unneeded-time=1m
@@ -658,13 +667,79 @@ spec:
         - {name: workload-kubeconfig, secret: {secretName: workload-kubeconfig}}
         - {name: tmp, emptyDir: {}}
 YAML
-# The Secret's own kubeconfig, never the kind get kubeconfig one: the Pod
-# reaches the load balancer by its Docker address.
+# The autoscaler's own identity in the workload cluster: a ServiceAccount, the
+# reads and writes the autoscaler needs there (upstream's example ClusterRole,
+# without the leader election, status ConfigMap and endpoints rules, which the
+# flags below switch off), and a token. Never the admin kubeconfig.
+cat >autoscaler-workload.yaml <<YAML
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: cluster-autoscaler-lab, namespace: kube-system}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: p19-08-cluster-autoscaler-workload}
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [pods/status]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [watch, list, get, update]
+  - apiGroups: [""]
+    resources: [namespaces, pods, services, replicationcontrollers, persistentvolumeclaims, persistentvolumes]
+    verbs: [watch, list, get]
+  - apiGroups: [apps, extensions]
+    resources: [statefulsets, replicasets, daemonsets]
+    verbs: [watch, list, get]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [watch, list]
+  - apiGroups: [resource.k8s.io]
+    resources: [deviceclasses, resourceslices, resourceclaims]
+    verbs: [watch, list, get]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, csinodes, csidrivers, csistoragecapacities, volumeattachments]
+    verbs: [watch, list, get]
+  - apiGroups: [batch, extensions]
+    resources: [jobs]
+    verbs: [get, list, watch, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: p19-08-cluster-autoscaler-workload}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p19-08-cluster-autoscaler-workload}
+subjects: [{kind: ServiceAccount, name: cluster-autoscaler-lab, namespace: kube-system}]
+YAML
+# The Secret's own kubeconfig gives the server address and the CA, never the
+# kind get kubeconfig one: the Pod reaches the load balancer by its Docker
+# address. Its admin credential is not copied.
 clusterctl get kubeconfig "$WL" -n "$NS" >wl-secret.kubeconfig
+run <<'CMD'
+wk apply -f autoscaler-workload.yaml
+(umask 077; wk -n kube-system create token cluster-autoscaler-lab --duration=2h >as.token)
+SERVER=$(kubectl --kubeconfig wl-secret.kubeconfig config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+kubectl --kubeconfig wl-secret.kubeconfig config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d >ca.crt
+(umask 077; kubectl --kubeconfig as.kubeconfig config set-cluster workload --server "$SERVER" --certificate-authority ca.crt --embed-certs)
+kubectl --kubeconfig as.kubeconfig config set-credentials autoscaler --token "$(cat as.token)"
+kubectl --kubeconfig as.kubeconfig config set-context workload --cluster workload --user autoscaler
+kubectl --kubeconfig as.kubeconfig config use-context workload
+kubectl --kubeconfig as.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}{"\n"}'
+kubectl --kubeconfig as.kubeconfig auth can-i list nodes
+kubectl --kubeconfig as.kubeconfig auth can-i get secrets --all-namespaces
+kubectl --kubeconfig as.kubeconfig auth can-i create clusterrolebindings
+CMD
 run <<'CMD'
 kubectl create namespace p19-08-autoscaler
 kubectl label namespace p19-08-autoscaler pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
-kubectl -n p19-08-autoscaler create secret generic workload-kubeconfig --from-file=kubeconfig=wl-secret.kubeconfig
+kubectl -n p19-08-autoscaler create secret generic workload-kubeconfig --from-file=kubeconfig=as.kubeconfig
 kubectl apply -f autoscaler.yaml
 CMD
 
@@ -755,7 +830,8 @@ phase move
 run <<'CMD'
 clusterctl describe cluster p19-08-wl -n p19-08-clusters | cut -c1-140 | sed 's/ *$//'
 (umask 077; mkdir moved; clusterctl move --namespace p19-08-clusters --to-directory moved --config clusterctl.yaml)
-ls moved | cut -d_ -f1 | sort | uniq -c | sort -rn | head -12
+ls moved | wc -l
+ls moved | cut -d_ -f1 | sort | uniq -c | sort -rn
 ls -l moved/Secret_p19-08-clusters_p19-08-wl-ca.yaml | cut -c1-10
 grep -c 'tls.key' moved/Secret_p19-08-clusters_p19-08-wl-ca.yaml
 kubectl -n p19-08-clusters get cluster p19-08-wl -o jsonpath='spec.paused={.spec.paused}{"\n"}'

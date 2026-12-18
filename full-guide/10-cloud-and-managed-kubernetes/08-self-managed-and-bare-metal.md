@@ -3342,8 +3342,8 @@ designed for production use and is intended for development environments
 only." Use it to learn the objects. Do not use it to run a bare metal
 fleet. The quick start is at
 https://cluster-api.sigs.k8s.io/user/quick-start, and the current
-Cluster API release is v1.15.0, published 2026-12-08, at
-https://github.com/kubernetes-sigs/cluster-api/releases/tag/v1.15.0.
+Cluster API release is v1.15.1, published 2026-12-17, at
+https://github.com/kubernetes-sigs/cluster-api/releases/tag/v1.15.1.
 
 The Talos providers are the part that needs a status check first. The
 bootstrap provider, CABPT, and the control plane provider, CACPPT, are
