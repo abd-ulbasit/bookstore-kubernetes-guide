@@ -732,3 +732,18 @@ exceptions:
     upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/
     chapter: 08-day-2-operations/04-multi-tenancy-and-namespaces.md
     expires: 2027-11-30
+
+  - namespace: capd-system
+    level: privileged
+    reason: >-
+      The 19.08 lab installs the Cluster API Docker provider (CAPD) v1.15.1 with
+      clusterctl. Its manager container is privileged and mounts the host's
+      /var/run/docker.sock as a hostPath volume, because the controller creates
+      and deletes the workload cluster's Machines as containers through the
+      Docker API. Restricted and baseline both forbid each of these, and the
+      provider's manifest already labels its namespace privileged. The namespace
+      holds only that one Deployment and keeps audit and warn at restricted. The
+      lab runs on its own kind cluster and deletes the cluster at the end.
+    upstream: https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.15.1/infrastructure-components-development.yaml
+    chapter: 19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md
+    expires: 2027-11-30
