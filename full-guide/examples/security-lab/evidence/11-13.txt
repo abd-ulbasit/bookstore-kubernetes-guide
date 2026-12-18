@@ -1,0 +1,771 @@
+# Runner recording for 11-advanced-production-patterns/13-crd-api-design-and-versioning.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50315977965 (attempt 1)
+# Commit: 7b1f9ffd360a0e152970034960c75f27de6e5414
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-13.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: the cluster, and the StorageVersionMigration API
+$ kubectl version --client | head -1
+Client Version: v1.37.2
+
+$ kubectl version -o json | jq -r '"server " + .serverVersion.gitVersion'
+server v1.37.0
+
+$ jq --version
+jq-1.8.1
+
+$ kubectl api-resources --api-group=storagemigration.k8s.io
+NAME                       SHORTNAMES   APIVERSION                   NAMESPACED   KIND
+storageversionmigrations                storagemigration.k8s.io/v1   false        StorageVersionMigration
+
+$ kubectl get --raw /apis/storagemigration.k8s.io/v1 | jq -r '.groupVersion'
+storagemigration.k8s.io/v1
+
+## step 2: the CRD at v1alpha1, the objects it holds, and how they read back
+$ kubectl create namespace p11-13-api
+namespace/p11-13-api created
+
+$ kubectl label namespace p11-13-api pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+namespace/p11-13-api labeled
+
+$ cat crd-1.yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: bookstoretenants.lab.p11-13.example
+spec:
+  group: lab.p11-13.example
+  scope: Namespaced
+  names:
+    plural: bookstoretenants
+    singular: bookstoretenant
+    kind: BookstoreTenant
+    listKind: BookstoreTenantList
+  conversion:
+    strategy: None
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      selectableFields:
+        - jsonPath: .spec.tier
+      additionalPrinterColumns:
+        - { name: Tier, type: string, jsonPath: .spec.tier }
+        - { name: Replicas, type: integer, jsonPath: .spec.replicas }
+        - { name: Domain, type: string, jsonPath: .spec.domain }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [tenantName, tier]
+              x-kubernetes-validations:
+                - rule: "self.minReplicas <= self.replicas && self.replicas <= self.maxReplicas"
+                  messageExpression: "'tenant ' + self.tenantName + ' needs minReplicas <= replicas <= maxReplicas'"
+                  fieldPath: ".replicas"
+                - rule: "self.tier != 'small' || self.replicas <= 2"
+                  message: "a small tenant runs at most 2 replicas"
+                  reason: FieldValueForbidden
+                  fieldPath: ".replicas"
+              properties:
+                tenantName:
+                  type: string
+                  maxLength: 40
+                  pattern: '^[a-z][a-z0-9-]*$'
+                  x-kubernetes-validations:
+                    - rule: "self == oldSelf"
+                      message: "tenantName is immutable"
+                tier:
+                  type: string
+                  enum: [small, medium, large]
+                replicas:
+                  type: integer
+                  minimum: 0
+                  maximum: 5
+                  default: 1
+                minReplicas:
+                  type: integer
+                  minimum: 0
+                  default: 1
+                maxReplicas:
+                  type: integer
+                  maximum: 5
+                  default: 5
+                domain:
+                  type: string
+                  maxLength: 253
+                owner:
+                  type: string
+                  maxLength: 63
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  maxLength: 32
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  maxItems: 8
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason]
+                    properties:
+                      type: { type: string, maxLength: 63 }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      reason: { type: string, maxLength: 63 }
+                      message: { type: string, maxLength: 256 }
+                      lastTransitionTime: { type: string, format: date-time }
+
+$ kubectl apply -f crd-1.yaml
+customresourcedefinition.apiextensions.k8s.io/bookstoretenants.lab.p11-13.example created
+
+$ kubectl apply -f acme.yaml -f legacy.yaml -f third.yaml
+bookstoretenant.lab.p11-13.example/acme created
+bookstoretenant.lab.p11-13.example/legacy created
+bookstoretenant.lab.p11-13.example/third created
+
+$ kubectl -n p11-13-api get bookstoretenants
+NAME     TIER     REPLICAS   DOMAIN             AGE
+acme     medium   2          acme.example.com   0s
+legacy   small    1          Shop.Example.COM   0s
+third    large    3                             0s
+
+$ kubectl -n p11-13-api get bookstoretenants --field-selector spec.tier=small
+NAME     TIER    REPLICAS   DOMAIN             AGE
+legacy   small   1          Shop.Example.COM   0s
+
+$ kubectl -n p11-13-api get bookstoretenant third -o jsonpath='{.spec}{"\n"}'
+{"maxReplicas":5,"minReplicas":1,"replicas":3,"tenantName":"third","tier":"large"}
+
+## step 3: bad objects, refused with the rule message and the field path (deliberate)
+$ cat bad-range.yaml bad-small.yaml bad-schema.yaml
+apiVersion: lab.p11-13.example/v1alpha1
+kind: BookstoreTenant
+metadata:
+  name: bad-range
+  namespace: p11-13-api
+spec:
+  tenantName: bad-range
+  tier: medium
+  replicas: 4
+  maxReplicas: 3
+apiVersion: lab.p11-13.example/v1alpha1
+kind: BookstoreTenant
+metadata:
+  name: bad-small
+  namespace: p11-13-api
+spec:
+  tenantName: bad-small
+  tier: small
+  replicas: 3
+apiVersion: lab.p11-13.example/v1alpha1
+kind: BookstoreTenant
+metadata:
+  name: bad-schema
+  namespace: p11-13-api
+spec:
+  tenantName: Bad_Name
+  tier: huge
+
+$ kubectl apply --dry-run=server -f bad-range.yaml
+The BookstoreTenant "bad-range" is invalid: spec.replicas: Invalid value: tenant bad-range needs minReplicas <= replicas <= maxReplicas
+
+$ kubectl apply --dry-run=server -f bad-small.yaml
+The BookstoreTenant "bad-small" is invalid: spec.replicas: Forbidden: a small tenant runs at most 2 replicas
+
+$ kubectl apply --dry-run=server -f bad-schema.yaml
+The BookstoreTenant "bad-schema" is invalid: 
+* spec.tenantName: Invalid value: "Bad_Name": spec.tenantName in body should match '^[a-z][a-z0-9-]*$'
+* spec.tier: Unsupported value: "huge": supported values: "small", "medium", "large"
+* <nil>: Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation
+
+## step 3b: a rule that does not compile is refused when the CRD is applied (deliberate)
+$ kubectl apply --dry-run=server -f bad-rule.yaml
+The CustomResourceDefinition "broken.lab.p11-13.example" is invalid: spec.validation.openAPIV3Schema.properties[spec].x-kubernetes-validations[0].rule: Invalid value: {"Rule":"self.sizee \u003e 0","Message":"","MessageExpression":"","Reason":null,"FieldPath":"","OptionalOldSelf":null}: compilation failed: ERROR: <input>:1:5: undefined field 'sizee'
+ | self.sizee > 0
+ | ....^
+
+## step 4: a transition rule: tenantName cannot change, replicas can (deliberate refusal first)
+$ kubectl -n p11-13-api patch bookstoretenant acme --type=merge -p '{"spec":{"tenantName":"acme2"}}'
+The BookstoreTenant "acme" is invalid: spec.tenantName: Invalid value: "acme2": tenantName is immutable
+
+$ kubectl -n p11-13-api patch bookstoretenant acme --type=merge -p '{"spec":{"replicas":3}}'
+bookstoretenant.lab.p11-13.example/acme patched
+
+$ kubectl -n p11-13-api get bookstoretenant acme -o jsonpath='{.spec.tenantName} {.spec.replicas}{"\n"}'
+acme 3
+
+## step 5: the CEL cost budget, as a server dry run (nothing is created)
+$ diff -u cost-unbounded.yaml cost-bounded.yaml
+@@ -19,7 +19,9 @@
+               properties:
+                 hosts:
+                   type: array
++                  maxItems: 25
+                   items:
+                     type: string
++                    maxLength: 10
+                   x-kubernetes-validations:
+                     - rule: "self.all(h, h.contains('.example.com'))"
+
+$ kubectl apply --dry-run=server -f cost-unbounded.yaml
+The CustomResourceDefinition "costs.lab.p11-13.example" is invalid: 
+* spec.validation.openAPIV3Schema.properties[spec].properties[hosts].x-kubernetes-validations[0].rule: Forbidden: estimated rule cost exceeds budget by factor of more than 100x (try simplifying the rule, or adding maxItems, maxProperties, and maxLength where arrays, maps, and strings are declared)
+* spec.validation.openAPIV3Schema.properties[spec].properties[hosts].x-kubernetes-validations[0].rule: Forbidden: contributed to estimated rule cost total exceeding cost limit for entire OpenAPIv3 schema
+* spec.validation.openAPIV3Schema: Forbidden: x-kubernetes-validations estimated rule cost total for entire OpenAPIv3 schema exceeds budget by factor of more than 100x (try simplifying the rule, or adding maxItems, maxProperties, and maxLength where arrays, maps, and strings are declared)
+
+$ kubectl apply --dry-run=server -f cost-bounded.yaml
+customresourcedefinition.apiextensions.k8s.io/costs.lab.p11-13.example created (server dry run)
+
+## step 5, deliberate: a rule that is cheap, with a message that is not
+$ kubectl apply --dry-run=server -f cost-message.yaml
+The CustomResourceDefinition "messages.lab.p11-13.example" is invalid: 
+* spec.validation.openAPIV3Schema.properties[spec].x-kubernetes-validations[0].messageExpression: Forbidden: estimated messageExpression cost exceeds budget by factor of more than 100x (try simplifying the rule, or adding maxItems, maxProperties, and maxLength where arrays, maps, and strings are declared)
+* spec.validation.openAPIV3Schema.properties[spec].x-kubernetes-validations[0].messageExpression: Forbidden: contributed to estimated rule cost total exceeding cost limit for entire OpenAPIv3 schema
+* spec.validation.openAPIV3Schema: Forbidden: x-kubernetes-validations estimated rule cost total for entire OpenAPIv3 schema exceeds budget by factor of more than 100x (try simplifying the rule, or adding maxItems, maxProperties, and maxLength where arrays, maps, and strings are declared)
+
+## step 6: status is a subresource, conditions are a map list
+$ kubectl -n p11-13-api patch bookstoretenant acme --type=merge --subresource=status --patch-file conditions.json
+bookstoretenant.lab.p11-13.example/acme patched
+
+$ kubectl -n p11-13-api get bookstoretenant acme -o jsonpath='{.status.phase} {.status.conditions[*].type}{"\n"}'
+Ready Ready Degraded
+
+$ kubectl -n p11-13-api patch bookstoretenant acme --type=merge -p '{"status":{"phase":"Hacked"}}'
+bookstoretenant.lab.p11-13.example/acme patched (no change)
+
+$ kubectl -n p11-13-api get bookstoretenant acme -o jsonpath='{.status.phase}{"\n"}'
+Ready
+
+## step 6, deliberate: a condition status outside True, False and Unknown is refused
+$ kubectl -n p11-13-api patch bookstoretenant acme --type=merge --subresource=status -p '{"status":{"conditions":[{"type":"Ready","status":"Maybe","reason":"Reconciled"}]}}'
+The BookstoreTenant "acme" is invalid: 
+* status.conditions[0].status: Unsupported value: "Maybe": supported values: "True", "False", "Unknown"
+* <nil>: Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation
+
+## step 7: ratcheting. Tighten the schema under an object that already breaks it
+$ diff -u crd-1.yaml crd-2.yaml
+@@ -68,9 +68,13 @@
+                 domain:
+                   type: string
+                   maxLength: 253
++                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                 owner:
+                   type: string
+                   maxLength: 63
++                  x-kubernetes-validations:
++                    - rule: "self.matches('^[a-z][a-z0-9-]*$')"
++                      message: "owner must be a lowercase DNS label"
+             status:
+               type: object
+               properties:
+
+$ kubectl apply -f crd-2.yaml
+customresourcedefinition.apiextensions.k8s.io/bookstoretenants.lab.p11-13.example configured
+
+$ kubectl -n p11-13-api get bookstoretenant legacy -o jsonpath='{.spec.domain} {.spec.owner}{"\n"}'
+Shop.Example.COM Team_Books
+
+## step 7, deliberate: a new object with the same values is refused
+$ kubectl apply -f legacy-copy.yaml
+The BookstoreTenant "legacy-copy" is invalid: 
+* spec.domain: Invalid value: "Shop.Example.COM": spec.domain in body should match '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+* spec.owner: Invalid value: "Team_Books": owner must be a lowercase DNS label
+
+## step 7: an update that leaves the broken fields alone passes
+$ kubectl -n p11-13-api patch bookstoretenant legacy --type=merge -p '{"spec":{"replicas":2}}'
+Warning: spec.owner: Invalid value: "Team_Books": owner must be a lowercase DNS label
+bookstoretenant.lab.p11-13.example/legacy patched
+
+$ kubectl -n p11-13-api get bookstoretenant legacy -o jsonpath='{.spec.replicas} {.spec.domain} {.spec.owner}{"\n"}'
+2 Shop.Example.COM Team_Books
+
+## step 7, deliberate: an update that changes a broken field to another broken value is refused
+$ kubectl -n p11-13-api patch bookstoretenant legacy --type=merge -p '{"spec":{"domain":"Other.Example.COM"}}'
+Warning: spec.owner: Invalid value: "Team_Books": owner must be a lowercase DNS label
+The BookstoreTenant "legacy" is invalid: spec.domain: Invalid value: "Other.Example.COM": spec.domain in body should match '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+
+$ kubectl -n p11-13-api patch bookstoretenant legacy --type=merge -p '{"spec":{"owner":"Other_Team"}}'
+The BookstoreTenant "legacy" is invalid: spec.owner: Invalid value: "Other_Team": owner must be a lowercase DNS label
+
+## step 7: a fix passes
+$ kubectl -n p11-13-api patch bookstoretenant legacy --type=merge -p '{"spec":{"domain":"shop.example.com","owner":"team-books"}}'
+bookstoretenant.lab.p11-13.example/legacy patched
+
+## step 8: v1beta1 added and made the storage version (conversion None)
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1alpha1"]
+
+$ type stored | tail -n +2
+stored () 
+{ 
+    local k v;
+    for k in $(kubectl -n kube-system exec "$ETCD" -- etcdctl $ETCD_FLAGS get "/registry/$GROUP/${1:-bookstoretenants}/$NS/" --prefix --keys-only 2> /dev/null);
+    do
+        v=$(kubectl -n kube-system exec "$ETCD" -- etcdctl $ETCD_FLAGS get "$k" --print-value-only 2> /dev/null);
+        printf '%-7s %s %s\n' "${k##*/}" "$(printf '%s' "$v" | grep -ao '^{"apiVersion":"[^"]*"' | cut -d'"' -f4)" "$(printf '%s' "$v" | grep -ao '"costCenter":"[^"]*"')";
+    done
+}
+
+$ stored
+acme    lab.p11-13.example/v1alpha1 
+legacy  lab.p11-13.example/v1alpha1 
+third   lab.p11-13.example/v1alpha1 
+
+$ diff -u crd-2.yaml crd-3.yaml
+@@ -15,11 +15,99 @@
+   versions:
+     - name: v1alpha1
+       served: true
++      storage: false
++      deprecated: true
++      deprecationWarning: "lab.p11-13.example/v1alpha1 BookstoreTenant is deprecated; use lab.p11-13.example/v1beta1"
++      subresources:
++        status: {}
++      selectableFields:
++        - jsonPath: .spec.tier
++      additionalPrinterColumns:
++        - { name: Tier, type: string, jsonPath: .spec.tier }
++        - { name: Replicas, type: integer, jsonPath: .spec.replicas }
++        - { name: Domain, type: string, jsonPath: .spec.domain }
++        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
++      schema:
++        openAPIV3Schema:
++          type: object
++          required: [spec]
++          properties:
++            spec:
++              type: object
++              required: [tenantName, tier]
++              x-kubernetes-validations:
++                - rule: "self.minReplicas <= self.replicas && self.replicas <= self.maxReplicas"
++                  messageExpression: "'tenant ' + self.tenantName + ' needs minReplicas <= replicas <= maxReplicas'"
++                  fieldPath: ".replicas"
++                - rule: "self.tier != 'small' || self.replicas <= 2"
++                  message: "a small tenant runs at most 2 replicas"
++                  reason: FieldValueForbidden
++                  fieldPath: ".replicas"
++              properties:
++                tenantName:
++                  type: string
++                  maxLength: 40
++                  pattern: '^[a-z][a-z0-9-]*$'
++                  x-kubernetes-validations:
++                    - rule: "self == oldSelf"
++                      message: "tenantName is immutable"
++                tier:
++                  type: string
++                  enum: [small, medium, large]
++                replicas:
++                  type: integer
++                  minimum: 0
++                  maximum: 5
++                  default: 1
++                minReplicas:
++                  type: integer
++                  minimum: 0
++                  default: 1
++                maxReplicas:
++                  type: integer
++                  maximum: 5
++                  default: 5
++                domain:
++                  type: string
++                  maxLength: 253
++                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
++                owner:
++                  type: string
++                  maxLength: 63
++                  x-kubernetes-validations:
++                    - rule: "self.matches('^[a-z][a-z0-9-]*$')"
++                      message: "owner must be a lowercase DNS label"
++            status:
++              type: object
++              properties:
++                phase:
++                  type: string
++                  maxLength: 32
++                observedGeneration:
++                  type: integer
++                  format: int64
++                conditions:
++                  type: array
++                  maxItems: 8
++                  x-kubernetes-list-type: map
++                  x-kubernetes-list-map-keys: [type]
++                  items:
++                    type: object
++                    required: [type, status, reason]
++                    properties:
++                      type: { type: string, maxLength: 63 }
++                      status: { type: string, enum: ["True", "False", "Unknown"] }
++                      reason: { type: string, maxLength: 63 }
++                      message: { type: string, maxLength: 256 }
++                      lastTransitionTime: { type: string, format: date-time }
++    - name: v1beta1
++      served: true
+       storage: true
+       subresources:
+         status: {}
+       selectableFields:
+         - jsonPath: .spec.tier
++        - jsonPath: .spec.costCenter
+       additionalPrinterColumns:
+         - { name: Tier, type: string, jsonPath: .spec.tier }
+         - { name: Replicas, type: integer, jsonPath: .spec.replicas }
+@@ -75,6 +163,10 @@
+                   x-kubernetes-validations:
+                     - rule: "self.matches('^[a-z][a-z0-9-]*$')"
+                       message: "owner must be a lowercase DNS label"
++                costCenter:
++                  type: string
++                  maxLength: 32
++                  default: unassigned
+             status:
+               type: object
+               properties:
+
+$ kubectl apply -f crd-3.yaml
+customresourcedefinition.apiextensions.k8s.io/bookstoretenants.lab.p11-13.example configured
+
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1alpha1","v1beta1"]
+
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{range .spec.versions[*]}{.name} served={.served} storage={.storage} deprecated={.deprecated}{"\n"}{end}'
+v1alpha1 served=true storage=false deprecated=true
+v1beta1 served=true storage=true deprecated=
+
+$ kubectl -n p11-13-api get bookstoretenants.v1beta1.lab.p11-13.example
+NAME     TIER     REPLICAS   DOMAIN             AGE
+acme     medium   3          acme.example.com   12s
+legacy   small    2          shop.example.com   12s
+third    large    3                             12s
+
+$ kubectl -n p11-13-api get bookstoretenant.v1beta1.lab.p11-13.example third -o jsonpath='{.apiVersion} {.spec.costCenter}{"\n"}'
+lab.p11-13.example/v1beta1 
+
+$ kubectl -n p11-13-api get bookstoretenant.v1alpha1.lab.p11-13.example third -o jsonpath='{.apiVersion} [{.spec.costCenter}]{"\n"}'
+Warning: lab.p11-13.example/v1alpha1 BookstoreTenant is deprecated; use lab.p11-13.example/v1beta1
+lab.p11-13.example/v1alpha1 []
+
+$ stored
+acme    lab.p11-13.example/v1alpha1 
+legacy  lab.p11-13.example/v1alpha1 
+third   lab.p11-13.example/v1alpha1 
+
+$ kubectl apply -f fresh.yaml
+bookstoretenant.lab.p11-13.example/fresh created
+
+$ kubectl -n p11-13-api patch bookstoretenant.v1beta1.lab.p11-13.example acme --type=merge -p '{"spec":{"replicas":2}}'
+bookstoretenant.lab.p11-13.example/acme patched
+
+$ stored
+acme    lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+fresh   lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+legacy  lab.p11-13.example/v1alpha1 
+third   lab.p11-13.example/v1alpha1 
+
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1alpha1","v1beta1"]
+
+$ kubectl get storageversionmigrations.storagemigration.k8s.io
+No resources found
+
+## step 9: the CRD cannot drop v1alpha1 while objects may still be stored at it (deliberate)
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1alpha1","v1beta1"]
+
+$ kubectl apply -f crd-5.yaml
+The CustomResourceDefinition "bookstoretenants.lab.p11-13.example" is invalid: status.storedVersions[0]: Invalid value: "v1alpha1": missing from spec.versions; v1alpha1 was previously a storage version, and must remain in spec.versions until a storage migration ensures no data remains persisted in v1alpha1 and removes v1alpha1 from status.storedVersions
+
+$ stored
+acme    lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+fresh   lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+legacy  lab.p11-13.example/v1alpha1 
+third   lab.p11-13.example/v1alpha1 
+
+## step 10: a StorageVersionMigration rewrites the stored objects, while v1alpha1 is still served
+$ kubectl -n p11-13-api get bookstoretenants.v1beta1.lab.p11-13.example -o custom-columns=NAME:.metadata.name,RV:.metadata.resourceVersion
+NAME     RV
+acme     655
+fresh    654
+legacy   642
+third    627
+
+$ kubectl -n p11-13-api get bookstoretenant.v1beta1.lab.p11-13.example third -o jsonpath='{.spec.costCenter}{"\n"}'
+
+
+$ kubectl apply -f svm.yaml
+storageversionmigration.storagemigration.k8s.io/p11-13-bookstoretenants created
+
+$ kubectl wait --for=condition=Succeeded storageversionmigration.storagemigration.k8s.io/p11-13-bookstoretenants --timeout=300s
+storageversionmigration.storagemigration.k8s.io/p11-13-bookstoretenants condition met
+
+$ kubectl get storageversionmigration.storagemigration.k8s.io p11-13-bookstoretenants -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Running=False MigrationCompleted
+Succeeded=True StorageVersionMigrationSucceeded
+
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1beta1"]
+
+$ stored
+acme    lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+fresh   lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+legacy  lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+third   lab.p11-13.example/v1beta1 "costCenter":"unassigned"
+
+$ kubectl -n p11-13-api get bookstoretenants.v1beta1.lab.p11-13.example -o custom-columns=NAME:.metadata.name,RV:.metadata.resourceVersion
+NAME     RV
+acme     655
+fresh    654
+legacy   677
+third    678
+
+$ kubectl -n p11-13-api get bookstoretenant.v1beta1.lab.p11-13.example third -o jsonpath='{.spec.costCenter}{"\n"}'
+unassigned
+
+## step 10, deliberate: a migration for a resource that does not exist fails, and says so
+$ kubectl apply -f svm-missing.yaml
+storageversionmigration.storagemigration.k8s.io/p11-13-nosuchthings created
+
+$ kubectl wait --for=condition=Failed storageversionmigration.storagemigration.k8s.io/p11-13-nosuchthings --timeout=120s
+storageversionmigration.storagemigration.k8s.io/p11-13-nosuchthings condition met
+
+$ kubectl get storageversionmigration.storagemigration.k8s.io p11-13-nosuchthings -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Running=False MigrationCompleted
+Failed=True StorageVersionMigrationFailed
+
+$ kubectl delete storageversionmigration.storagemigration.k8s.io p11-13-nosuchthings
+storageversionmigration.storagemigration.k8s.io "p11-13-nosuchthings" deleted
+
+## step 11: v1alpha1 stops being served, then leaves the CRD
+$ diff -u crd-3.yaml crd-4.yaml
+@@ -14,7 +14,7 @@
+     strategy: None
+   versions:
+     - name: v1alpha1
+-      served: true
++      served: false
+       storage: false
+       deprecated: true
+       deprecationWarning: "lab.p11-13.example/v1alpha1 BookstoreTenant is deprecated; use lab.p11-13.example/v1beta1"
+
+$ kubectl apply -f crd-4.yaml
+customresourcedefinition.apiextensions.k8s.io/bookstoretenants.lab.p11-13.example configured
+
+$ kubectl get --raw /apis/lab.p11-13.example/v1alpha1/namespaces/p11-13-api/bookstoretenants
+Error from server (NotFound): the server could not find the requested resource
+
+$ kubectl -n p11-13-api get bookstoretenants.v1beta1.lab.p11-13.example -o name
+bookstoretenant.lab.p11-13.example/acme
+bookstoretenant.lab.p11-13.example/fresh
+bookstoretenant.lab.p11-13.example/legacy
+bookstoretenant.lab.p11-13.example/third
+
+$ diff -u crd-4.yaml crd-5.yaml
+@@ -13,93 +13,6 @@
+   conversion:
+     strategy: None
+   versions:
+-    - name: v1alpha1
+-      served: false
+-      storage: false
+-      deprecated: true
+-      deprecationWarning: "lab.p11-13.example/v1alpha1 BookstoreTenant is deprecated; use lab.p11-13.example/v1beta1"
+-      subresources:
+-        status: {}
+-      selectableFields:
+-        - jsonPath: .spec.tier
+-      additionalPrinterColumns:
+-        - { name: Tier, type: string, jsonPath: .spec.tier }
+-        - { name: Replicas, type: integer, jsonPath: .spec.replicas }
+-        - { name: Domain, type: string, jsonPath: .spec.domain }
+-        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+-      schema:
+-        openAPIV3Schema:
+-          type: object
+-          required: [spec]
+-          properties:
+-            spec:
+-              type: object
+-              required: [tenantName, tier]
+-              x-kubernetes-validations:
+-                - rule: "self.minReplicas <= self.replicas && self.replicas <= self.maxReplicas"
+-                  messageExpression: "'tenant ' + self.tenantName + ' needs minReplicas <= replicas <= maxReplicas'"
+-                  fieldPath: ".replicas"
+-                - rule: "self.tier != 'small' || self.replicas <= 2"
+-                  message: "a small tenant runs at most 2 replicas"
+-                  reason: FieldValueForbidden
+-                  fieldPath: ".replicas"
+-              properties:
+-                tenantName:
+-                  type: string
+-                  maxLength: 40
+-                  pattern: '^[a-z][a-z0-9-]*$'
+-                  x-kubernetes-validations:
+-                    - rule: "self == oldSelf"
+-                      message: "tenantName is immutable"
+-                tier:
+-                  type: string
+-                  enum: [small, medium, large]
+-                replicas:
+-                  type: integer
+-                  minimum: 0
+-                  maximum: 5
+-                  default: 1
+-                minReplicas:
+-                  type: integer
+-                  minimum: 0
+-                  default: 1
+-                maxReplicas:
+-                  type: integer
+-                  maximum: 5
+-                  default: 5
+-                domain:
+-                  type: string
+-                  maxLength: 253
+-                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+-                owner:
+-                  type: string
+-                  maxLength: 63
+-                  x-kubernetes-validations:
+-                    - rule: "self.matches('^[a-z][a-z0-9-]*$')"
+-                      message: "owner must be a lowercase DNS label"
+-            status:
+-              type: object
+-              properties:
+-                phase:
+-                  type: string
+-                  maxLength: 32
+-                observedGeneration:
+-                  type: integer
+-                  format: int64
+-                conditions:
+-                  type: array
+-                  maxItems: 8
+-                  x-kubernetes-list-type: map
+-                  x-kubernetes-list-map-keys: [type]
+-                  items:
+-                    type: object
+-                    required: [type, status, reason]
+-                    properties:
+-                      type: { type: string, maxLength: 63 }
+-                      status: { type: string, enum: ["True", "False", "Unknown"] }
+-                      reason: { type: string, maxLength: 63 }
+-                      message: { type: string, maxLength: 256 }
+-                      lastTransitionTime: { type: string, format: date-time }
+     - name: v1beta1
+       served: true
+       storage: true
+
+$ kubectl apply -f crd-5.yaml
+customresourcedefinition.apiextensions.k8s.io/bookstoretenants.lab.p11-13.example configured
+
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
+v1beta1 served=true storage=true
+
+$ kubectl get crd bookstoretenants.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1beta1"]
+
+$ kubectl -n p11-13-api get bookstoretenants
+NAME     TIER     REPLICAS   DOMAIN             AGE
+acme     medium   2          acme.example.com   119s
+fresh    medium   1                             106s
+legacy   small    2          shop.example.com   119s
+third    large    3                             119s
+
+## step 12: a second CRD, gadgets. Two objects stored at v1alpha1, then v1beta1 becomes the storage version
+$ kubectl apply -f gadget-1.yaml
+customresourcedefinition.apiextensions.k8s.io/gadgets.lab.p11-13.example created
+
+$ kubectl apply -f gadgets.yaml
+gadget.lab.p11-13.example/red created
+gadget.lab.p11-13.example/blue created
+
+$ kubectl apply -f gadget-2.yaml
+customresourcedefinition.apiextensions.k8s.io/gadgets.lab.p11-13.example configured
+
+$ kubectl get crd gadgets.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1alpha1","v1beta1"]
+
+$ stored gadgets
+blue    lab.p11-13.example/v1alpha1 
+red     lab.p11-13.example/v1alpha1 
+
+## step 12, deliberate: storedVersions trimmed by hand before the objects are rewritten, then v1alpha1 dropped
+$ kubectl patch crd gadgets.lab.p11-13.example --subresource=status --type=merge -p '{"status":{"storedVersions":["v1beta1"]}}'
+customresourcedefinition.apiextensions.k8s.io/gadgets.lab.p11-13.example patched
+
+$ kubectl apply -f gadget-5.yaml
+customresourcedefinition.apiextensions.k8s.io/gadgets.lab.p11-13.example configured
+
+$ kubectl -n p11-13-api get gadgets.v1beta1.lab.p11-13.example
+Error from server (StorageReadError): failed to read one or more gadgets.lab.p11-13.example from the storage: StorageError: corrupt object, Code: 7, Key: /registry/lab.p11-13.example/gadgets/p11-13-api/blue, ResourceVersion: 0, AdditionalErrorMsg: object not decodable revision=833: request to convert CR from an invalid group/version: lab.p11-13.example/v1alpha1 (and 1 more)
+
+## step 12: recovery. The version goes back into the CRD, storedVersions says what the objects need, then the migration runs
+$ kubectl apply -f gadget-2.yaml
+customresourcedefinition.apiextensions.k8s.io/gadgets.lab.p11-13.example configured
+
+$ kubectl patch crd gadgets.lab.p11-13.example --subresource=status --type=merge -p '{"status":{"storedVersions":["v1alpha1","v1beta1"]}}'
+customresourcedefinition.apiextensions.k8s.io/gadgets.lab.p11-13.example patched
+
+$ kubectl -n p11-13-api get gadgets.v1beta1.lab.p11-13.example
+NAME   AGE
+blue   6s
+red    6s
+
+$ kubectl apply -f svm-gadgets.yaml
+storageversionmigration.storagemigration.k8s.io/p11-13-gadgets created
+
+$ svm_wait p11-13-gadgets
+
+$ kubectl get storageversionmigration.storagemigration.k8s.io p11-13-gadgets -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+Running=False MigrationCompleted
+Succeeded=True StorageVersionMigrationSucceeded
+
+$ kubectl get crd gadgets.lab.p11-13.example -o jsonpath='{.status.storedVersions}{"\n"}'
+["v1beta1"]
+
+$ stored gadgets
+blue    lab.p11-13.example/v1beta1 
+red     lab.p11-13.example/v1beta1 
+
+## step 13: the footprint, then clean up
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' $(docker ps -q --filter label=io.x-k8s.kind.cluster)
+NAME                      CPU %     MEM USAGE / LIMIT
+bookstore-control-plane   11.73%    582.8MiB / 15.61GiB
+
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=6
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
+
+$ kubectl get ns p11-13-api 2>&1 | tail -1
+Error from server (NotFound): namespaces "p11-13-api" not found
+
+$ kubectl get crd bookstoretenants.lab.p11-13.example gadgets.lab.p11-13.example 2>&1 | tail -2
+Error from server (NotFound): customresourcedefinitions.apiextensions.k8s.io "bookstoretenants.lab.p11-13.example" not found
+Error from server (NotFound): customresourcedefinitions.apiextensions.k8s.io "gadgets.lab.p11-13.example" not found
+
+$ kubectl get storageversionmigration.storagemigration.k8s.io 2>&1 | tail -1
+No resources found
+
+## done
