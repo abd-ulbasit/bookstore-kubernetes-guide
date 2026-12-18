@@ -1,0 +1,7 @@
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: emma
+spec:
+  title: Emma
+  isbnSecret: emma-isbn

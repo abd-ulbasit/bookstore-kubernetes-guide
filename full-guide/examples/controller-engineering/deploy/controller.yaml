@@ -1,0 +1,174 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-14-ctl
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-14-apps
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: shelf-controller
+  namespace: p11-14-ctl
+automountServiceAccountToken: true # a dedicated ServiceAccount that calls the API
+---
+# The Lease lives in the controller's own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shelf-controller-lease
+  namespace: p11-14-ctl
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shelf-controller-lease
+  namespace: p11-14-ctl
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: shelf-controller-lease}
+subjects:
+  - {kind: ServiceAccount, name: shelf-controller, namespace: p11-14-ctl}
+---
+# The work lives in one namespace, so the rules are a Role, not a ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shelf-controller
+  namespace: p11-14-apps
+rules:
+  - apiGroups: ["lab.bookstore.example"]
+    resources: ["shelves"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["lab.bookstore.example"]
+    resources: ["shelves/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shelf-controller
+  namespace: p11-14-apps
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: shelf-controller}
+subjects:
+  - {kind: ServiceAccount, name: shelf-controller, namespace: p11-14-ctl}
+---
+# The secure metrics endpoint asks the API server who is calling.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: p11-14-shelf-controller-metrics-auth
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: p11-14-shelf-controller-metrics-auth
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p11-14-shelf-controller-metrics-auth}
+subjects:
+  - {kind: ServiceAccount, name: shelf-controller, namespace: p11-14-ctl}
+---
+# Who may read /metrics: this ServiceAccount, and nobody else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: metrics-reader
+  namespace: p11-14-ctl
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: p11-14-metrics-reader
+rules:
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: p11-14-metrics-reader
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: p11-14-metrics-reader}
+subjects:
+  - {kind: ServiceAccount, name: metrics-reader, namespace: p11-14-ctl}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: p11-14-ctl
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shelf-controller
+  namespace: p11-14-ctl
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: shelf-controller}
+  template:
+    metadata:
+      labels: {app: shelf-controller}
+    spec:
+      serviceAccountName: shelf-controller
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: manager
+          image: shelf-controller:v2 # built by the lab; the guide's own image tag
+          imagePullPolicy: IfNotPresent
+          args:
+            - --watch-namespace=p11-14-apps
+            - --leader-elect=true
+          ports:
+            - {name: metrics, containerPort: 8443}
+            - {name: probes, containerPort: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: probes}
+          readinessProbe:
+            httpGet: {path: /readyz, port: probes}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

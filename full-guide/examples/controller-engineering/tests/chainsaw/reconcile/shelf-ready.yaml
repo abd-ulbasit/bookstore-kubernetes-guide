@@ -1,0 +1,10 @@
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: dune
+(status.observedGeneration == metadata.generation): true
+status:
+  configMapName: dune-shelf
+  (conditions[?type == 'Ready']):
+    - status: "True"
+      reason: Reconciled

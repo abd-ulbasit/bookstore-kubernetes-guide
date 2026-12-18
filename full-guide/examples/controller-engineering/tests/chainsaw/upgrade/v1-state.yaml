@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: old-shelf
+data:
+  title: Old Stock
+  controller: v1

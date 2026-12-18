@@ -1,0 +1,29 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: reconcile
+spec:
+  namespace: p11-14-apps
+  steps:
+    - description: a Shelf whose Secret exists becomes Ready and owns one ConfigMap
+      try:
+        - apply:
+            file: isbn-secret.yaml
+        - apply:
+            file: shelf.yaml
+        - assert:
+            file: shelf-ready.yaml
+        - assert:
+            file: configmap.yaml
+    - description: the owned ConfigMap is repaired after a hand edit (level-triggered)
+      try:
+        - patch:
+            resource:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: dune-shelf
+              data:
+                title: vandalised
+        - assert:
+            file: configmap.yaml

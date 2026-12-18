@@ -1,0 +1,437 @@
+# Runner recording for 11-advanced-production-patterns/14-controller-engineering-and-testing.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312792896 (attempt 1)
+# Commit: 72617d14811431eaae85f228a82b5ae7c411ee52
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-14.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: tools, each at a pinned release and checked against its SHA-256
+go.tgz: sha256 625e6b3f71708766... matches the pin
+go1.26.12 unpacked
+chainsaw.tgz: sha256 295d226c89f126c0... matches the pin
+kubeconform.tgz: sha256 9bc2bffbf71f2611... matches the pin
+kind v0.33.0 is on the machine
+
+$ go version; kind version; chainsaw version; kubeconform -v; kubectl version --client | head -1
+go version go1.26.12 linux/amd64
+kind v0.33.0 go1.26.7 linux/amd64
+Version: 0.2.15
+Time: 2026-05-06T19:33:39Z
+Git commit ID: e166f7755b0d6098476c5c6677082203c877bfef
+v0.8.0
+Client Version: v1.37.2
+
+$ (cd src && go mod verify)
+all modules verified
+
+## part A: envtest, no cluster
+## step 2: setup-envtest lists Kubernetes 1.37 binaries for darwin-arm64 (a Mac) and fetches this host's
+$ go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
+setup-envtest version: v0.25.3
+
+$ setup-envtest list --os darwin --arch arm64 --bin-dir envtest | head -3
+(available)  v1.37.0  darwin/arm64
+(available)  v1.36.2  darwin/arm64
+(available)  v1.36.0  darwin/arm64
+
+envtest-releases.yaml: the SHA-512 of envtest-v1.37.0-linux-amd64.tar.gz is 1d1c453633b72c16..., the pin
+
+$ ls "$KUBEBUILDER_ASSETS" && "$KUBEBUILDER_ASSETS/kube-apiserver" --version
+etcd
+kube-apiserver
+kubectl
+Kubernetes v1.37.0
+
+## step 3: the unit tests against a real API server
+$ (cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|PASS|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^ok.*/ok (package)/; s/ConfigMap resourceVersion [0-9]+ -> [0-9]+, Shelf [0-9]+ -> [0-9]+/ConfigMap and Shelf resourceVersion unchanged/')
+=== RUN   TestReconcileOwnsAConfigMap
+    shelf_test.go:124: ConfigMap data map[controller:v2 isbn:9780000000002 title:Dune], owner Shelf/dune, observedGeneration 1 == generation 1
+--- PASS: TestReconcileOwnsAConfigMap (Ns)
+=== RUN   TestSecretArrivesLater
+    shelf_test.go:138: before the Secret: Ready=False reason=SecretMissing
+    shelf_test.go:142: after the Secret: Ready=True
+--- PASS: TestSecretArrivesLater (Ns)
+=== RUN   TestLevelTriggeredAndIdempotent
+    shelf_test.go:179: drift repaired; ConfigMap and Shelf resourceVersion unchanged over 2s
+--- PASS: TestLevelTriggeredAndIdempotent (Ns)
+=== RUN   TestFinalizerRunsBeforeDelete
+    shelf_test.go:192: finalizers while alive: [lab.bookstore.example/receipt]
+    shelf_test.go:207: Shelf is gone and the receipt says map[deleted:dune uid:4cf7c67d-c3e2-4c05-a4fe-c2eff506a7c2]
+--- PASS: TestFinalizerRunsBeforeDelete (Ns)
+=== RUN   TestStaleReadAfterWrite
+    shelf_test.go:231: cache, read-your-writes off : 16 of 300 reads right after a write saw NotFound
+    shelf_test.go:231: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
+    shelf_test.go:231: direct read                 : 0 of 300 reads right after a write saw NotFound
+--- PASS: TestStaleReadAfterWrite (Ns)
+PASS
+ok (package)
+
+## step 4 (deliberate): the same tests with the planted bug, build tag bug; the Secret that arrives later is never noticed
+$ (cd src && go test -tags bug ./internal/shelf/ -run 'TestSecretArrivesLater' -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|FAIL|ok)' | cut -c1-210)
+=== RUN   TestSecretArrivesLater
+    shelf_test.go:138: before the Secret: Ready=False reason=SecretMissing
+    shelf_test.go:141: Shelf t-tqdzg/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-18 14:15:29 +0000
+--- FAIL: TestSecretArrivesLater (22.30s)
+FAIL
+FAIL    bookstore.example/controller-engineering/internal/shelf 26.282s
+FAIL
+
+## step 5: kubeconform checks the manifests offline against the Kubernetes 1.37.2 schemas
+$ kubeconform -strict -summary -kubernetes-version 1.37.2 -schema-location default -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' src/deploy/controller.yaml shelf-ok.yaml
+Summary: 15 resources found in 2 files - Valid: 15, Invalid: 0, Errors: 0, Skipped: 0
+
+## step 5, deliberate: a Deployment with replicas "two", and a Shelf with a bad name and an unknown field
+$ kubeconform -strict -summary -kubernetes-version 1.37.2 -schema-location default -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' controller-bad.yaml shelf-bad.yaml 2>&1 | sed -E "s#file://[^']*/schemas/#schemas/#"; echo "exit=${PIPESTATUS[0]}"
+shelf-bad.yaml - Shelf dune is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with 'schemas/shelf_v1alpha1.json#' - at '/spec': missing property 'title' - at '/spec/isbnSecret': 'Not_A_Name' does not match pattern '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$' - at '/spec': additional properties 'titel' not allowed
+controller-bad.yaml - Deployment shelf-controller is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with 'https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v1.37.2-standalone-strict/deployment-apps-v1.json#' - at '/spec/replicas': got string, want null or integer
+Summary: 15 resources found in 2 files - Valid: 13, Invalid: 2, Errors: 0, Skipped: 0
+exit=1
+
+## step 6: the Python client from hash-pinned requirements
+$ python3 --version && python3 -m venv venv && ./venv/bin/pip install --quiet --disable-pip-version-check --require-hashes -r src/python/requirements.txt && ./venv/bin/pip list 2>/dev/null | grep -i '^kubernetes '
+Python 3.14.4
+kubernetes         37.0.3
+
+## part B: a one-node kind cluster of this lab's own
+## step 7: create the cluster and check the context
+$ kind create cluster --config kind.yaml
+Creating cluster "p11-14-ctl" ...
+Set kubectl context to "kind-p11-14-ctl"
+kubectl context: kind-p11-14-ctl
+  node/p11-14-ctl-control-plane condition met
+
+## step 8: build three images of the controller (v1, v2, v2 with the bug) and load them
+$ docker images shelf-controller --format '{{.Repository}}:{{.Tag}} {{.Size}}' | sort
+shelf-controller:v1 71.2MB
+shelf-controller:v2 71.2MB
+shelf-controller:v2-bug 71.2MB
+
+## step 9: install the CRD and the controller, starting with the OLD controller (v1)
+$ kubectl apply -f src/deploy/crd.yaml
+sed 's|shelf-controller:v2|shelf-controller:v1|' src/deploy/controller.yaml | kubectl apply -f -
+kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=120s
+customresourcedefinition.apiextensions.k8s.io/shelves.lab.bookstore.example created
+namespace/p11-14-ctl created
+namespace/p11-14-apps created
+serviceaccount/shelf-controller created
+role.rbac.authorization.k8s.io/shelf-controller-lease created
+rolebinding.rbac.authorization.k8s.io/shelf-controller-lease created
+role.rbac.authorization.k8s.io/shelf-controller created
+rolebinding.rbac.authorization.k8s.io/shelf-controller created
+clusterrole.rbac.authorization.k8s.io/p11-14-shelf-controller-metrics-auth created
+clusterrolebinding.rbac.authorization.k8s.io/p11-14-shelf-controller-metrics-auth created
+serviceaccount/metrics-reader created
+clusterrole.rbac.authorization.k8s.io/p11-14-metrics-reader created
+clusterrolebinding.rbac.authorization.k8s.io/p11-14-metrics-reader created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+deployment.apps/shelf-controller created
+Waiting for deployment "shelf-controller" rollout to finish: 0 of 1 updated replicas are available...
+deployment "shelf-controller" successfully rolled out
+
+## step 10: Chainsaw upgrade test: v1 builds the objects, v2 replaces v1, nothing is recreated
+$ cs --test-dir src/tests/chainsaw/upgrade
+Running tests...
+=== RUN   chainsaw
+=== RUN   chainsaw/upgrade
+    | upgrade | step #1   | CREATE                  | OK                  | v1/Secret @ p11-14-apps/old-isbn
+    | upgrade | step #1   | APPLY                   | DONE                | v1/Secret @ p11-14-apps/old-isbn
+    | upgrade | step #1   | CREATE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/old
+    | upgrade | step #1   | APPLY                   | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/old
+    | upgrade | step #1   | ASSERT                  | DONE                | v1/ConfigMap @ p11-14-apps/old-shelf
+    | upgrade | step #2   | CMD                     | RUN                 |
+        === COMMAND
+        /usr/bin/sh -c set -eu
+        uid_before=$(kubectl -n p11-14-apps get cm old-shelf -o jsonpath='{.metadata.uid}')
+        gen_before=$(kubectl -n p11-14-apps get shelf old -o jsonpath='{.status.observedGeneration}')
+        kubectl -n p11-14-ctl set image deploy/shelf-controller manager=shelf-controller:v2
+        kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=100s
+        kubectl -n p11-14-apps wait cm/old-shelf --for=jsonpath='{.data.controller}'=v2 --timeout=60s
+        uid_after=$(kubectl -n p11-14-apps get cm old-shelf -o jsonpath='{.metadata.uid}')
+        gen_after=$(kubectl -n p11-14-apps get shelf old -o jsonpath='{.status.observedGeneration}')
+        echo "ConfigMap uid before/after: ${uid_before} ${uid_after}"
+        echo "observedGeneration before/after: ${gen_before} ${gen_after}"
+        [ "${uid_before}" = "${uid_after}" ] && [ "${gen_before}" = "${gen_after}" ]
+    | upgrade | step #2   | SCRIPT                  | LOG                 |
+        === STDOUT
+        deployment.apps/shelf-controller image updated
+        (rollout progress)
+        deployment "shelf-controller" successfully rolled out
+        configmap/old-shelf condition met
+        ConfigMap uid before/after: f94f540e-2d70-4ef8-940a-307584699a76 f94f540e-2d70-4ef8-940a-307584699a76
+        observedGeneration before/after: 1 1
+    | upgrade | step #2   | SCRIPT                  | DONE                |
+    | upgrade | step #2   | ASSERT                  | DONE                | v1/ConfigMap @ p11-14-apps/old-shelf
+    | upgrade | step #1   | DELETE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/old
+    | upgrade | step #1   | DELETE                  | OK                  | v1/Secret @ p11-14-apps/old-isbn
+--- PASS: chainsaw (Ns)
+    --- PASS: chainsaw/upgrade (Ns)
+PASS
+Tests Summary...
+Done.
+
+## step 11: Chainsaw tests that pass, on v2
+$ cs --test-dir src/tests/chainsaw/reconcile --test-dir src/tests/chainsaw/secret-later --parallel 1
+Running tests...
+=== RUN   chainsaw
+=== RUN   chainsaw/reconcile
+=== RUN   chainsaw/secret-later
+    | reconcile | step #1   | CREATE                  | OK                  | v1/Secret @ p11-14-apps/isbn
+    | reconcile | step #1   | APPLY                   | DONE                | v1/Secret @ p11-14-apps/isbn
+    | reconcile | step #1   | CREATE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/dune
+    | reconcile | step #1   | APPLY                   | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/dune
+    | reconcile | step #1   | ASSERT                  | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/dune
+    | reconcile | step #1   | ASSERT                  | DONE                | v1/ConfigMap @ p11-14-apps/dune-shelf
+    | reconcile | step #2   | PATCH                   | OK                  | v1/ConfigMap @ p11-14-apps/dune-shelf
+    | reconcile | step #2   | PATCH                   | DONE                | v1/ConfigMap @ p11-14-apps/dune-shelf
+    | reconcile | step #2   | ASSERT                  | DONE                | v1/ConfigMap @ p11-14-apps/dune-shelf
+    | reconcile | step #1   | DELETE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/dune
+    | reconcile | step #1   | DELETE                  | OK                  | v1/Secret @ p11-14-apps/isbn
+    | secret-later | step #1   | CREATE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #1   | APPLY                   | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #1   | ASSERT                  | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #2   | CREATE                  | OK                  | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #2   | APPLY                   | DONE                | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #2   | ASSERT                  | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #2   | DELETE                  | OK                  | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #1   | DELETE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+--- PASS: chainsaw (Ns)
+    --- PASS: chainsaw/reconcile (Ns)
+    --- PASS: chainsaw/secret-later (Ns)
+PASS
+Tests Summary...
+Done.
+
+## step 12 (deliberate): swap in the controller with the planted bug; the secret-later test must fail
+$ kubectl -n p11-14-ctl set image deploy/shelf-controller manager=shelf-controller:v2-bug && kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=120s | tail -1
+cs --test-dir src/tests/chainsaw/secret-later --assert-timeout 20s --skip-delete
+deployment.apps/shelf-controller image updated
+deployment "shelf-controller" successfully rolled out
+Running tests...
+=== RUN   chainsaw
+=== RUN   chainsaw/secret-later
+    | secret-later | step #1   | CREATE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #1   | APPLY                   | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #1   | ASSERT                  | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #2   | CREATE                  | OK                  | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #2   | APPLY                   | DONE                | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #2   | ASSERT                  | ERROR               | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+        === ERROR
+        -----------------------------------------------------
+        lab.bookstore.example/v1alpha1/Shelf/p11-14-apps/emma
+        -----------------------------------------------------
+        * status.(conditions[?type == 'Ready'])[0].status: Invalid value: "False": Expected value: "True"
+        --- expected
+        +++ actual
+        @@ -3,7 +3,5 @@
+         metadata:
+           name: emma
+           namespace: p11-14-apps
+        -status:
+        -  (conditions[?type == 'Ready']):
+        -  - status: "True"
+        +status: {}
+    | secret-later | @chainsaw | CLEANUP                 | SKIP                |
+=== NAME  chainsaw
+    | chainsaw | @chainsaw | CLEANUP                 | SKIP                |
+--- FAIL: chainsaw (Ns)
+    --- FAIL: chainsaw/secret-later (Ns)
+FAIL
+Tests Summary...
+Done with failures.
+Error: some tests failed
+
+## step 12, what the Shelf says after the failure: not ready, and nothing will change that
+$ kubectl -n p11-14-apps get shelf emma
+kubectl -n p11-14-apps get shelf emma -o jsonpath='{.status.conditions[0].reason}{": "}{.status.conditions[0].message}{"\n"}'
+kubectl -n p11-14-apps delete shelf emma --wait=true && kubectl -n p11-14-apps delete secret emma-isbn
+NAME   READY   GEN   OBSERVED
+emma   False   1     1
+SecretMissing: Secret "emma-isbn" does not exist yet
+shelf.lab.bookstore.example "emma" deleted from p11-14-apps namespace
+secret "emma-isbn" deleted from p11-14-apps namespace
+
+## step 12, the fix: back to v2, the same test passes
+$ kubectl -n p11-14-ctl set image deploy/shelf-controller manager=shelf-controller:v2 && kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=120s | tail -1
+cs --test-dir src/tests/chainsaw/secret-later
+deployment.apps/shelf-controller image updated
+deployment "shelf-controller" successfully rolled out
+Running tests...
+=== RUN   chainsaw
+=== RUN   chainsaw/secret-later
+    | secret-later | step #1   | CREATE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #1   | APPLY                   | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #1   | ASSERT                  | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #2   | CREATE                  | OK                  | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #2   | APPLY                   | DONE                | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #2   | ASSERT                  | DONE                | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+    | secret-later | step #2   | DELETE                  | OK                  | v1/Secret @ p11-14-apps/emma-isbn
+    | secret-later | step #1   | DELETE                  | OK                  | lab.bookstore.example/v1alpha1/Shelf @ p11-14-apps/emma
+--- PASS: chainsaw (Ns)
+    --- PASS: chainsaw/secret-later (Ns)
+PASS
+Tests Summary...
+Done.
+
+## step 13: the metrics endpoint is TLS with authentication; scrape it through a port-forward
+$ curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:18443/metrics   # deliberate: no token (-k only because the certificate is self-signed on loopback)
+401
+
+$ curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:18443/metrics | grep -oE "^(controller_runtime|workqueue|rest_client|leader_election)[a-z_]*" | sort -u
+  controller_runtime_active_workers
+  controller_runtime_client_consistency_wait_duration_seconds_bucket
+  controller_runtime_client_consistency_wait_duration_seconds_count
+  controller_runtime_client_consistency_wait_duration_seconds_sum
+  controller_runtime_conversion_webhook_panics_total
+  controller_runtime_max_concurrent_reconciles
+  controller_runtime_reconcile_errors_total
+  controller_runtime_reconcile_panics_total
+  controller_runtime_reconcile_time_seconds_bucket
+  controller_runtime_reconcile_time_seconds_count
+  controller_runtime_reconcile_time_seconds_sum
+  controller_runtime_reconcile_timeouts_total
+  controller_runtime_reconcile_total
+  controller_runtime_terminal_reconcile_errors_total
+  controller_runtime_webhook_panics_total
+  leader_election_master_status
+  rest_client_requests_total
+  workqueue_adds_total
+  workqueue_depth
+  workqueue_longest_running_processor_seconds
+  workqueue_queue_duration_seconds_bucket
+  workqueue_queue_duration_seconds_count
+  workqueue_queue_duration_seconds_sum
+  workqueue_retries_total
+  workqueue_unfinished_work_seconds
+  workqueue_work_duration_seconds_bucket
+  workqueue_work_duration_seconds_count
+  workqueue_work_duration_seconds_sum
+
+$ curl ... | grep the counters and gauges for the shelf controller
+controller_runtime_active_workers{controller="shelf"} 0
+controller_runtime_client_consistency_wait_duration_seconds_count{operation="get",result="success"} 9
+controller_runtime_max_concurrent_reconciles{controller="shelf"} 1
+controller_runtime_reconcile_errors_total{controller="shelf"} 0
+controller_runtime_reconcile_total{controller="shelf",result="error"} 0
+controller_runtime_reconcile_total{controller="shelf",result="requeue"} 0
+controller_runtime_reconcile_total{controller="shelf",result="requeue_after"} 1
+controller_runtime_reconcile_total{controller="shelf",result="success"} 5
+leader_election_master_status{name="shelf-controller.lab.bookstore.example"} 1
+workqueue_adds_total{controller="shelf",name="shelf"} 6
+workqueue_depth{controller="shelf",name="shelf",priority="-100"} 0
+workqueue_depth{controller="shelf",name="shelf",priority="0"} 0
+workqueue_retries_total{controller="shelf",name="shelf"} 1
+
+$ the controller's process memory, and the errors it logged
+resident memory: 47 MiB
+error log lines: 0
+
+## step 13b: the 1.36 staleness mitigation, as kube-controller-manager reports it
+$ docker exec NODE curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:10257/metrics | grep ...   # the token of metrics-reader, authorised for /metrics by the ClusterRole above
+kubernetes_feature_enabled{name="AtomicFIFO",stage="BETA"} 1
+kubernetes_feature_enabled{name="StaleControllerConsistencyDaemonSet",stage="BETA"} 1
+kubernetes_feature_enabled{name="StaleControllerConsistencyHPA",stage="BETA"} 1
+kubernetes_feature_enabled{name="StaleControllerConsistencyJob",stage="BETA"} 1
+kubernetes_feature_enabled{name="StaleControllerConsistencyReplicaSet",stage="BETA"} 1
+kubernetes_feature_enabled{name="StaleControllerConsistencyStatefulSet",stage="BETA"} 1
+kubernetes_feature_enabled{name="UnlockWhileProcessingFIFO",stage="BETA"} 1
+daemonset_controller_stale_sync_skips_total{group="apps",resource="daemonsets"} 1
+informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 969
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 684
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 963
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 682
+informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 684
+replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 4
+
+## step 14: leader election, two replicas and one Lease
+$ kubectl -n p11-14-ctl scale deploy/shelf-controller --replicas=2 && kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=120s | tail -1
+kubectl -n p11-14-ctl get lease shelf-controller.lab.bookstore.example -o jsonpath='leaseDurationSeconds={.spec.leaseDurationSeconds}{"\n"}'
+deployment.apps/shelf-controller scaled
+deployment "shelf-controller" successfully rolled out
+leaseDurationSeconds=15
+
+$ delete the leader Pod; --release-on-cancel=true, so the manager gives the Lease up on SIGTERM
+leader shelf-controller-664d7bb58d-d99mm deleted; new leader shelf-controller-664d7bb58d-c9jhd after 1 s
+
+$ the same with --release-on-cancel=false (controller-runtime's default): the Lease must run out
+leader shelf-controller-6bcc58b66-t599f deleted; new leader shelf-controller-6bcc58b66-dqgv8 after 17 s
+
+## step 15: a stale write is refused with 409 Conflict (deliberate)
+$ kubectl -n p11-14-apps apply -f - <<'YAML' >/dev/null
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: conflict
+spec: {title: Ulysses, isbnSecret: none}
+YAML
+kubectl -n p11-14-apps get shelf conflict -o json > old.json
+kubectl -n p11-14-apps patch shelf conflict --type=merge -p '{"spec":{"title":"Ulysses (2nd ed.)"}}'
+kubectl replace -f old.json
+shelf.lab.bookstore.example/conflict patched
+Error from server (Conflict): error when replacing "old.json": Operation cannot be fulfilled on shelves.lab.bookstore.example "conflict": the object has been modified; please apply your changes to the latest version and try again
+
+## step 16: a client-go tool: apply with server-side apply, list, and watch
+$ kubectl -n p11-14-apps delete shelf conflict --wait=true >/dev/null
+kubectl -n p11-14-apps apply -f - <<'YAML' >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tool-isbn
+stringData:
+  isbn: "9780000000033"
+YAML
+shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
+applied shelf/tool generation=1 resourceVersion=1259
+
+$ shelfctl watch  (the events that arrived while the two commands above and a delete ran)
+ADDED     tool       rv=N ready=True
+BOOKMARK  initial-events-end=true rv=N
+MODIFIED  tool       rv=N ready=True
+MODIFIED  tool       rv=N ready=True
+MODIFIED  tool       rv=N ready=True
+DELETED   tool       rv=N ready=True
+
+$ shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
+sleep 3
+shelfctl list p11-14-apps
+kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}'
+applied shelf/tool generation=1 resourceVersion=1318
+shelf tool       generation=1 ready=True
+configmap tool-shelf      data=map[controller:v2 isbn:9780000000033 title:Go Programming]
+shelfctl Apply
+shelf-controller Update
+shelf-controller Update
+
+## step 17: the same tool in Python
+$ ./venv/bin/python src/python/shelfctl.py apply p11-14-apps tool "Python Programming" tool-isbn
+sleep 3
+./venv/bin/python src/python/shelfctl.py list p11-14-apps
+kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}'
+applied shelf/tool generation=2 resourceVersion=1329
+shelf tool       generation=2 ready=True
+configmap tool-shelf      data={'controller': 'v2', 'isbn': '9780000000033', 'title': 'Python Programming'}
+shelfctl Apply
+shelfctl-py Apply
+shelf-controller Update
+shelf-controller Update
+
+$ python shelfctl.py watch  (five seconds of events)
+ADDED     tool       rv=N ready=True
+
+## step 18: footprint
+$ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p11-14-ctl-control-plane
+docker exec p11-14-ctl-control-plane sh -c 'echo "node cgroup memory.peak: $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"' 2>/dev/null || echo "node cgroup memory.peak: not available on this host"
+cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
+p11-14-ctl-control-plane 630.3MiB / 15.61GiB
+node cgroup memory.peak: 1457 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=132
+full avg10=0.00 avg60=0.00 avg300=0.00 total=125
+
+## step 19: cleanup, the cluster is deleted when the script exits

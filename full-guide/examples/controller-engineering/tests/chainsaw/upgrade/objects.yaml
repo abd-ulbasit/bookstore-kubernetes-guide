@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: old-isbn
+stringData:
+  isbn: "9780000000026"
+---
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: old
+spec:
+  title: Old Stock
+  isbnSecret: old-isbn
