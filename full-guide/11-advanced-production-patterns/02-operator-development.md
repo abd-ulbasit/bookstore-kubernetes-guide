@@ -322,10 +322,11 @@ the module needs Go 1.26 or newer, and older toolchains refuse to use it
 names the toolchain the main module prefers, and it has an effect only for
 the module you build, not for its dependencies.
 
-`go.sum` holds cryptographic hashes of a module's dependencies. When the `go`
-command downloads a module, it computes the hash and compares it with the
-`go.sum` line, and a mismatch is an error ([go.dev/ref/mod][go-mod]). The lab
-prints a line that depends on that check in 0f. To read the versions the
+`go.sum` holds the expected hashes of the modules that go.mod requires, and a
+download that does not match one is a security error. The lab prints a line
+that depends on that check in 0f.
+[18.05](../18-devsecops-practice/05-dependency-attacks-and-update-automation.md)
+teaches `go.sum`, the checksum database and `GONOSUMDB`. To read the versions the
 operator uses, run `go list -m` in its module:
 
 ```sh
@@ -395,7 +396,9 @@ Four ideas are in that code.
   `ErrNotFound`. It matches by equality or by an `Is` method
   ([pkg.go.dev/errors][go-errors]).
 - **A type with `Unwrap`.** `*TenantError` adds the tenant's name and returns
-  its cause from `Unwrap`, so `errors.Is` sees through it. In the test,
+  its cause from `Unwrap`. The type is `*TenantError`, a pointer, because its
+  methods have pointer receivers (`func (e *TenantError)`), so only the
+  pointer has `Error` and `Unwrap`. So `errors.Is` sees through it. In the test,
   `errors.AsType[*TenantError]` asks for the type and returns the value with a
   `bool`. It is the generic form of `errors.As`, new in Go 1.26
   ([go.dev/doc/go1.26][go126]).
@@ -757,7 +760,7 @@ The detector reports two accesses to the same address from different
 goroutines, and the test fails with `race detected during execution of test`.
 The `[exit 1]` line marks the non-zero exit.
 
-The fix is an atomic counter. The lab rewrites the file with `sed -i`: `var n
+The fix is an atomic counter. The lab rewrites the file with `sed -i.bak` (portable to macOS): `var n
 int` becomes `var n atomic.Int64`, `n++` becomes `n.Add(1)`, and the
 `sync/atomic` import is added. Then it prints the two changed lines and runs
 the race test again:
@@ -779,13 +782,15 @@ macOS it also needs a C compiler, and the runner had one. The detector costs 5
 to 10 times the memory and 2 to 20 times the time of a plain run
 ([go.dev/doc/articles/race_detector][go-race]). Run it in CI on the unit
 tests, not in the controller image. [15.02][ch-cicd] has the pipeline that
-runs it. The goroutine leak profile is experimental in Go 1.26 behind
-`GOEXPERIMENT=goroutineleakprofile`. This section does not use it
-([go.dev/doc/go1.26][go126]).
+runs it. The goroutine leak profile was experimental in Go 1.26
+(`GOEXPERIMENT=goroutineleakprofile`) and is generally available in Go 1.27,
+where that GOEXPERIMENT is deleted. This section does not use it
+([go.dev/doc/go1.26][go126], [go.dev/doc/go1.27][go127]).
 
 #### 0f. Reading client-go and controller-runtime
 
-`go mod download` fetches the modules at the versions in `go.sum`. The
+`go mod download` fetches the modules at the versions go.mod requires, and
+checks each download against the hash in `go.sum`. The
 `echo` after it runs only when the download succeeded, so the line below means
 the `go` command accepted the hashes. After that, `go doc` reads their
 declarations and comments from the module cache, with no clone:
@@ -828,7 +833,12 @@ type TypedReconciler[request comparable] interface {
 The comment says that a non-nil error requeues the request with exponential
 backoff, and that `RequeueAfter` requeues it after the duration.
 `reconcile.Reconciler` is an alias for `TypedReconciler[Request]`
-([pkg.go.dev/reconcile][cr-reconciler]). When a controller behaves oddly,
+([pkg.go.dev/reconcile][cr-reconciler]). The square brackets in
+`TypedReconciler[request comparable]` are a type parameter with a constraint:
+`request` stands for any type whose values can be compared with `==`, and
+`TypedReconciler[Request]` fills it in with the concrete `Request` type. The
+alias gives that filled-in form a short name. The same reading applies to
+`TypedInterface[T comparable]` below. When a controller behaves oddly,
 read this comment before a blog post.
 
 The second lookup is the function from 0b, with `-src` to print its body:
@@ -925,9 +935,10 @@ instead.
   it. The operator's `cmd/main.go` sets none. The profiles in
   [11.09](09-performance-and-scalability.md) are of the API server, not of a
   controller.
-- **The goroutine leak profile.** It comes from the [Go 1.26 release
-  notes][go126], where it is experimental behind
-  `GOEXPERIMENT=goroutineleakprofile`.
+- **The goroutine leak profile.** The [Go 1.26 release notes][go126] list it
+  as experimental behind `GOEXPERIMENT=goroutineleakprofile`. The [Go 1.27
+  release notes][go127] say it is generally available and that the
+  GOEXPERIMENT is deleted. The lab did not use it.
 - **`replace` and `go work`.** The one-line descriptions in 0a come from the
   [module reference][go-mod]. The lab used neither.
 - **Cross-compiling and static builds.** The lab did not set `GOOS` or
@@ -950,6 +961,7 @@ instead.
 [go124]: https://go.dev/doc/go1.24
 [go125]: https://go.dev/doc/go1.25
 [go126]: https://go.dev/doc/go1.26
+[go127]: https://go.dev/doc/go1.27
 [cr-options]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/controller#Options
 [cg-queue-pkg]: https://pkg.go.dev/k8s.io/client-go@v0.37.2/util/workqueue
 [ch-cicd]: ../15-day-to-day-production-ops/02-application-cicd-pipelines.md
@@ -1447,7 +1459,7 @@ spec:
 > The Go steps 0a to 0f were recorded later by
 > [`labs/11-02-go.sh`](../examples/security-lab/labs/11-02-go.sh) on a
 > GitHub-hosted runner with no cluster, in [this
-> run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303216687).
+> run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50318637849).
 > They are the last section of the same transcript.
 
 > **Installed an earlier, namespaced revision of this CRD?** `spec.scope` is
@@ -1989,7 +2001,7 @@ Checklist:
 4. **Your operator's reconciler hot-loops: `apiserver_request_total{verb="UPDATE",resource="bookstoretenants"}` shows 200/sec. What three things do you check?**
    <details><summary>Show answer</summary>
 
-   (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile; you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you returning `RequeueAfter` with no condition, or an error that is not transient? `Result.Requeue` is deprecated in controller-runtime v0.25.2 ("Use `RequeueAfter` instead", [reconcile.Result](https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/reconcile#Result)), so do not reach for it. Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF: see [ch.03](03-api-priority-and-fairness.md).
+   (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile; you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you returning `RequeueAfter` with a tiny delay on every pass? `RequeueAfter` resets the backoff, and a returned error keeps it ([controller.go](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.2/pkg/internal/controller/controller.go)). `Result.Requeue` is deprecated in controller-runtime v0.25.2 ("Use `RequeueAfter` instead", [reconcile.Result](https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/reconcile#Result)), so do not reach for it. Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF: see [ch.03](03-api-priority-and-fairness.md).
 
    </details>
 
