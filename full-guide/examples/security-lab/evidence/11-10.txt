@@ -911,26 +911,29 @@ ClusterRoles left from the chart: 0
 # examples/security-lab/labs/11-10-adoption.sh from full-guide/ on a GitHub
 # Actions runner, through the generic job of lab-on-runner.yml (a GitHub-hosted
 # runner, not the lab host). Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50304219585
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50316510983
 # (attempt 1). The commit is the harness's temporary commit
-# 0c822499a81175344114b0a6e3e4906b25fd9cae, which holds the script as it is
-# committed in 59dfbec90f1698ed507144268e69d1c57c01c4f0. The tool versions are
-# those of that run: a kind cluster of one node with Kubernetes v1.37.0 (kind
-# v0.33.0, node image pinned by digest in examples/security-lab/kind,
-# containerd 2.3.4), kubectl v1.37.2 and Helm v3.22.1, with Kyverno chart
-# 3.9.2 (Kyverno v1.19.2), each image pinned by digest in the script. The
-# runner job sets neither the etcd unsafe-no-fsync option nor a registry cache
-# (the lab host used both for steps 7a to 7l above). Host: Ubuntu 26.04.1 LTS,
-# kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The
-# script exited 0 and every check in it passed. It ran four times on runners
-# and this is the fourth. The first run passed every check; the edits after
-# it fixed a jq error in step 7r (a container with no memory figure), removed
-# trailing spaces from the table, added the server dry run of step 7o and made
-# step 7r list each container; the last edit made the chart download remove
-# the tarball when a digest check fails, and changed nothing the steps print.
-# These steps are a separate run from steps 7a to 7l, on a cluster of their
-# own: the DORA numbers there and the adoption numbers here come from two
-# clusters, not one.
+# 1fbff0108b56f9e028c6710548e0e5a4d6180aa4, which holds the script on top of
+# bb52688772da23230787aacbac7c1c9482b687ad. The tool versions are those of
+# that run: a kind cluster of one node with Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind, containerd
+# 2.3.4), kubectl v1.37.2 and Helm v3.22.1, with Kyverno chart 3.9.2 (Kyverno
+# v1.19.2), each image pinned by digest in the script. The runner job sets
+# neither the etcd unsafe-no-fsync option nor a registry cache (the lab host
+# used both for steps 7a to 7l above). Host: Ubuntu 26.04.1 LTS, kernel
+# 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The script
+# exited 0 and every check in it passed. It ran five times on runners and
+# this is the fifth. The first run passed every check; the edits after it
+# fixed a jq error in step 7r (a container with no memory figure), removed
+# trailing spaces from the table, added the server dry run of step 7o, made
+# step 7r list each container and made the chart download remove the tarball
+# when a digest check fails. The last edit corrected the script's own count of
+# the Deployments that are off the road in the step 7n heading, from three to
+# four, and added Kyverno ClusterRoles to the checks that make the script
+# refuse to start; the figures of step 7r differ from the fourth run because
+# this is a new run. These steps are a separate run from steps 7a to 7l, on a
+# cluster of their own: the DORA numbers there and the adoption numbers here
+# come from two clusters, not one.
 ## step 7m: Kyverno at a pinned chart, in a restricted namespace, with the admission and reports controllers only
 $ kubectl apply -f kyverno-ns.yaml
 chart_fetch https://kyverno.github.io/kyverno/ kyverno 3.9.2 f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
@@ -944,8 +947,8 @@ NAMESPACE: p11-10-kyverno
 STATUS: deployed
 REVISION: 1
 NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
-kyverno-admission-controller   1/1     1            1           21s
-kyverno-reports-controller     1/1     1            1           21s
+kyverno-admission-controller   1/1     1            1           20s
+kyverno-reports-controller     1/1     1            1           20s
 
 check: the admission and reports controllers are available: ok
 $ kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io' | sed 's#customresourcedefinition.apiextensions.k8s.io/##' | sort
@@ -972,7 +975,7 @@ policyreports.wgpolicyk8s.io
 updaterequests.kyverno.io
 validatingpolicies.policies.kyverno.io
 
-## step 7n: three tenant namespaces, restricted, and nine Deployments in them; three are deliberate, off the road
+## step 7n: three tenant namespaces, restricted, and nine Deployments in them; four are deliberate, off the road
 $ kubectl apply -f tenants.yaml
 kubectl apply -f deployments.yaml
 for ns in p11-10-team-a p11-10-team-b p11-10-team-c; do kubectl -n "$ns" rollout status deploy --timeout=180s 2>&1 | tail -n 3; done
@@ -998,10 +1001,10 @@ deployment.apps/legacy-sync created
 deployment "orders" successfully rolled out
 Waiting for deployment "search" rollout to finish: 0 of 1 updated replicas are available...
 deployment "search" successfully rolled out
+deployment "payments" successfully rolled out
 deployment "recommend" successfully rolled out
-Waiting for deployment "reviews" rollout to finish: 0 of 1 updated replicas are available...
 deployment "reviews" successfully rolled out
-Waiting for deployment "legacy-sync" rollout to finish: 0 of 1 updated replicas are available...
+deployment "exports" successfully rolled out
 deployment "legacy-sync" successfully rolled out
 deployment "mailer" successfully rolled out
 NAMESPACE            NAME                           READY   LABEL
@@ -1036,11 +1039,11 @@ deployment.apps/scratch created (server dry run)
 $ kubectl get policyreports.wgpolicyk8s.io -A -o custom-columns='NAMESPACE:.metadata.namespace,SCOPE:.scope.name,PASS:.summary.pass,FAIL:.summary.fail,WARN:.summary.warn,ERROR:.summary.error' | grep -E 'NAMESPACE|p11-10-team'
 NAMESPACE       SCOPE         PASS   FAIL   WARN   ERROR
 p11-10-team-a   catalog       2      0      0      0
-p11-10-team-a   search        2      0      0      0
 p11-10-team-a   orders        2      0      0      0
-p11-10-team-b   recommend     1      1      0      0
-p11-10-team-b   payments      2      0      0      0
+p11-10-team-a   search        2      0      0      0
 p11-10-team-b   reviews       1      1      0      0
+p11-10-team-b   payments      2      0      0      0
+p11-10-team-b   recommend     1      1      0      0
 p11-10-team-c   legacy-sync   0      2      0      0
 p11-10-team-c   exports       1      1      0      0
 p11-10-team-c   mailer        0      2      0      0
@@ -1123,15 +1126,15 @@ docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUP
 docker exec "$NODE" crictl stats -o json | jq -r '[.stats[] | {ns: (.attributes.labels["io.kubernetes.pod.namespace"] // ""), c: .attributes.metadata.name, b: ((.memory.workingSetBytes.value // "0") | tonumber)}] | map(select(.ns | startswith("p11-10-"))) | group_by(.ns + "/" + .c) | .[] | "\(.[0].ns)/\(.[0].c): \(map(.b) | add | . / 1048576 | floor) MiB working set"'
 kubectl -n p11-10-kyverno get pods -o json | jq -r '.items[] | .metadata.name as $n | .spec.containers[] | "\($n) limit \(.resources.limits.memory // "none")"'
 cat /proc/pressure/memory
-node container: 1.065GiB / 15.61GiB memory, 10.37% cpu
-p11-10-kyverno/controller: 51 MiB working set
-p11-10-kyverno/kyverno: 50 MiB working set
+node container: 1.032GiB / 15.61GiB memory, 18.56% cpu
+p11-10-kyverno/controller: 50 MiB working set
+p11-10-kyverno/kyverno: 52 MiB working set
 p11-10-kyverno/kyverno-pre: 0 MiB working set
 p11-10-team-a/app: 0 MiB working set
 p11-10-team-b/app: 0 MiB working set
 p11-10-team-c/app: 0 MiB working set
-kyverno-admission-controller-577959dcb7-krg7j limit 384Mi
-kyverno-reports-controller-fc699687b-ppqjd limit 128Mi
+kyverno-admission-controller-577959dcb7-8txml limit 384Mi
+kyverno-reports-controller-fc699687b-pxnq2 limit 128Mi
 some avg10=0.00 avg60=0.00 avg300=0.00 total=3
 full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 

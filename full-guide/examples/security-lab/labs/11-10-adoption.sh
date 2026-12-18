@@ -27,12 +27,13 @@
 # pause image). It also creates Kyverno's cluster-wide parts: CRDs,
 # ClusterRoles, ClusterRoleBindings, webhook configurations and two
 # ValidatingPolicy objects, which cannot be namespaced. It refuses to start
-# when the cluster already has Kyverno CRDs, Kyverno webhooks or a namespace
-# that starts with p11-10, checks that the kubectl context starts with kind-,
-# and removes everything it made. Nothing reaches a cloud account. The only
-# outbound traffic is the pull of the pinned chart and images.
+# when the cluster already has Kyverno CRDs, Kyverno webhooks, Kyverno
+# ClusterRoles or a namespace that starts with p11-10, checks that the
+# kubectl context starts with kind-, and removes everything it made. Nothing
+# reaches a cloud account. The only outbound traffic is the pull of the
+# pinned chart and images.
 #
-# Three of the nine Deployments are deliberately off the baseline of
+# Four of the nine Deployments are deliberately off the baseline of
 # docs/security-first-authoring.md section 1: they keep the default
 # ServiceAccount, mount its token, have a writable root filesystem and no
 # memory limit, because a team that has not adopted the road looks like that.
@@ -71,6 +72,7 @@ case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 found=$( { kubectl get crd -o name 2>/dev/null | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io'
            kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null | grep -i kyverno
+           kubectl get clusterrole,clusterrolebinding -o name 2>/dev/null | grep -i kyverno
            kubectl get ns -o name 2>/dev/null | grep p11-10; } | head -5)
 if [ -n "$found" ]; then
   echo "refusing to run: this cluster already has Kyverno or p11-10 objects:" >&2
@@ -194,7 +196,7 @@ kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io' 
 CMD
 
 #############################################################################
-echo '## step 7n: three tenant namespaces, restricted, and nine Deployments in them; three are deliberate, off the road'
+echo '## step 7n: three tenant namespaces, restricted, and nine Deployments in them; four are deliberate, off the road'
 cat > tenants.yaml <<'YAML'
 apiVersion: v1
 kind: Namespace
