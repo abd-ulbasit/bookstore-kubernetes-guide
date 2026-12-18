@@ -211,11 +211,13 @@ Some things did not work at first, and the script now handles them:
 Subsections 7 to 7e are a third script, `labs/07-01-helm4.sh`, tier A, which
 you can run from any directory against a kind cluster you own. It is a
 separate recording from the one above: it ran on a GitHub-hosted runner, not
-the lab host, on 2026-12-18, and it exited 0. Its output is transcript steps
-13a to 13i. Its tools are Helm v3.22.1, Helm v4.3.3, helm-unittest 1.3.0 and
-`ct` v3.15.0, each checked against its published SHA-256. It needs a kind
+the lab host, on 2026-12-18, and the runner job succeeded. The script runs
+with `set +e`, so its exit status alone proves little: the transcript shows
+every step passing except the ones marked as deliberate failures. Its output is
+transcript steps 13a to 13i. Its tools are Helm v3.22.2, Helm v4.3.3,
+helm-unittest 1.3.0 and `ct` v3.15.0, each checked against its published SHA-256. It needs a kind
 cluster, `kubectl`, `jq`, `git`, `curl`, `tar` and Docker. It labels its two
-namespaces `restricted` and deletes them. The node used 625 MiB in that
+namespaces `restricted` and deletes them. The node used 609.5 MiB in that
 run. What failed first in that script is listed in 7.
 
 ### 0. Prerequisites: Helm, a fresh cluster, the images (self-bootstrapping)
@@ -224,25 +226,38 @@ run. What failed first in that script is listed in 7.
 ([helm.sh/docs/intro/install](https://helm.sh/docs/intro/install/)):
 
 ```sh
-# Linux, amd64. This guide pins Helm v3.22.1. On macOS use shasum -a 256 -c.
-curl -fsSLO https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz
-curl -fsSLO https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz.sha256sum
-sha256sum -c helm-v3.22.1-linux-amd64.tar.gz.sha256sum
-tar -xzf helm-v3.22.1-linux-amd64.tar.gz linux-amd64/helm
+# Linux, amd64. This guide installs Helm v3.22.2. On macOS use shasum -a 256 -c.
+curl -fsSLO https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz
+curl -fsSLO https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz.sha256sum
+sha256sum -c helm-v3.22.2-linux-amd64.tar.gz.sha256sum
+tar -xzf helm-v3.22.2-linux-amd64.tar.gz linux-amd64/helm
 sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
-#  or: go install helm.sh/helm/v3/cmd/helm@v3.22.1
+#  or: go install helm.sh/helm/v3/cmd/helm@v3.22.2
 helm version
 ```
 
-> **Which Helm?** This chapter pins **Helm v3.22.1**, the patch release of the
-> last Helm 3 minor line (v3.22.x). Helm 3 gets security fixes only until
-> **February 10, 2027**, and no Helm 3 release of any kind after that date
+> **Which Helm?** The block above installs **Helm v3.22.2**, the patch release
+> of the last Helm 3 minor line (v3.22.x). v3.22.2 and Helm v4.3.3 are
+> security releases, both published on 2026-12-06, with seven advisories
+> between them
+> ([security release post](https://helm.sh/blog/security-release-v4.3.3-v3.22.2)).
+> Six of them affect Helm 3.22.1 and Helm 4.3.2 and earlier: memory
+> exhaustion from large downloads, a `values.schema.json` `$ref` that fetches
+> URLs, `helm dependency build --verify` accepting a dependency with no
+> provenance file, and `--username` and `--password` sent to every registry a
+> chart's dependencies name. The seventh, a content-cache poisoning, affects
+> Helm 4.3.2 and earlier only. Install 3.22.2 or 4.3.3, not an older release.
+> The commands in 1 to 6 and the transcript steps for them were recorded on
+> Helm 3.22.1, before the advisories, and so was `labs/07-01-verify.sh`, which
+> still accepts only 3.22.1; to replay it, put a 3.22.1 binary in a scratch
+> directory first. Steps 13a to 13i ran Helm 3.22.2 and Helm 4.3.3. Helm 3 gets
+> security fixes only until **February 10, 2027**, and no Helm 3 release of any
+> kind after that date
 > ([Helm 3 end of life](https://helm.sh/blog/helm-v3-end-of-life), June 2,
 > 2026). Plan the move to Helm 4 before then. Subsection
 > [7e](#7e-what-breaks-and-what-does-not) lists what changes on Helm 4: a
 > shell post-renderer becomes a plugin, `--atomic` becomes
-> `--rollback-on-failure`, and an upgrade keeps its apply method. The commands
-> in 1 to 6 were recorded on Helm 3.22.1 only.
+> `--rollback-on-failure`, and an upgrade keeps its apply method.
 
 A clean local cluster + the four Bookstore images loaded (the same
 self-bootstrap as every prior chapter; the chart pulls `postgres:16`,
@@ -496,7 +511,7 @@ Argo CD is the chart this chapter installs, and its publisher signs the first
 way. The argo-helm README gives the fingerprint of its key. Fetch the key,
 dearmor it, and compare the key's fingerprint with the one the README prints.
 The key file is ASCII-armored. The Helm page says Helm reads armored keyrings
-from 4.3.0 on, and this guide pins Helm 3.22.1, so the key is dearmored
+from 4.3.0 on, and this guide uses Helm 3.22, so the key is dearmored
 first. The same fingerprint is also in each chart's `artifacthub.io/signKey`
 annotation, which is a second place to compare against.
 
@@ -1972,9 +1987,12 @@ kind delete cluster --name bookstore
 
 ### 7. Helm 4 beside Helm 3
 
-The latest Helm 4 release is v4.3.3, published 2026-12-06. Helm 3 gets
-security fixes only until February 10, 2027
-([Helm 3 end of life](https://helm.sh/blog/helm-v3-end-of-life)). Helm 4 is
+The latest Helm 4 release is v4.3.3, published 2026-12-06, together with
+Helm 3.22.2. Both are security releases for seven advisories, and the lab runs
+them, not the releases before them
+([security release post](https://helm.sh/blog/security-release-v4.3.3-v3.22.2);
+the box in 0 lists what they fix). Helm 3 gets security fixes only until
+February 10, 2027 ([Helm 3 end of life](https://helm.sh/blog/helm-v3-end-of-life)). Helm 4 is
 "expected to be compatible with the majority of existing Helm 3 charts,
 releases, and workflows", but it is "a major version with backward
 incompatible changes including to the flags and output of the Helm CLI and
@@ -1999,7 +2017,7 @@ anything, because it would delete a namespace that is not its own.
 
 It downloads four tools at pinned releases. Each download is accepted only
 when its SHA-256 matches both the pin and the release's published checksum:
-Helm v3.22.1, Helm v4.3.3, helm-unittest 1.3.0 and chart-testing (ct)
+Helm v3.22.2, Helm v4.3.3, helm-unittest 1.3.0 and chart-testing (ct)
 v3.15.0. Each Helm is called by its own path, `./bin/helm3` and
 `./bin/helm4`, so nothing depends on which `helm` is installed. ct is the
 exception. It runs the first `helm` on its `PATH`, and the script puts Helm 4
@@ -2018,9 +2036,11 @@ because it writes no file.
 The recorded run used a GitHub-hosted runner, not the lab host, because the
 lab host is retired. The runner had Ubuntu 26.04.1 LTS, kernel
 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory and Docker 29.4.2. The
-cluster was one kind v0.33.0 node on Kubernetes v1.37.0. The script exited 0.
-The run is
-[run 50322588570](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50322588570),
+cluster was one kind v0.33.0 node on Kubernetes v1.37.0. The runner job
+succeeded, and the transcript shows every step passing except the ones marked
+as deliberate failures. The script runs with `set +e`, so "exit 0" would prove
+nothing by itself. The run is
+[run 50330795213](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50330795213),
 and its output is transcript steps 13a to 13i. The harness ran the script
 from a temporary commit of the same branch.
 
@@ -2029,7 +2049,7 @@ Step 13a checks the tools and the namespaces. The script sets `$NS` to
 
 <!-- gate: output -->
 ```text
-sha256 ok: helm-v3.22.1-linux-amd64.tar.gz  896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+sha256 ok: helm-v3.22.2-linux-amd64.tar.gz  ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
 sha256 ok: helm-v4.3.3-linux-amd64.tar.gz  6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
 sha256 ok: unittest.tgz  086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
 sha256 ok: ct.tgz  467561730f25fe09d5e6cd09a3e1f6aa759871c657a57602947c716d9be2c583
@@ -2046,7 +2066,7 @@ kubectl config current-context | sed 's/^kind-.*/a kind- context/'
 
 <!-- gate: output -->
 ```text
-v3.22.1+gd6c1a0e
+v3.22.2+g408a021
 v4.3.3+gcd79a89
 Version:     v3.15.0
 v4.3.3+gcd79a89
@@ -2094,9 +2114,9 @@ handles each one.
   and `yamllint` (7d).
 
 Step 13h measures the footprint at the end of the run. The node container
-used 625 MiB, and the namespace held four Pods. The memory pressure
-averages read 0.00. Six earlier runs read between 600 and 626 MiB for the node.
-The lab was not run on a reader-sized host, so this is a runner recording
+used 609.5 MiB, and the namespace held four Pods. The memory pressure
+averages read 0.00. Seven earlier runs read between 600 and 626 MiB for the
+node. The lab was not run on a reader-sized host, so this is a runner recording
 and not a promise about your machine.
 
 ```sh
@@ -2108,9 +2128,9 @@ if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /
 <!-- gate: output -->
 ```text
 pods in the lab namespace: 4
-bookstore-control-plane: 625MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=5
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+bookstore-control-plane: 609.5MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=424
+full avg10=0.00 avg60=0.00 avg300=0.00 total=7
 ```
 
 ### 7a. A library chart consumed by an application chart
@@ -2200,7 +2220,7 @@ the same 5 objects, apart from empty lines
 
 The two renders differ in four lines, and the difference is empty lines.
 Helm 4.3.3 leaves an empty line between rendered documents (four empty
-lines for five documents), and Helm 3.22.1 does not. The lab observed this,
+lines for five documents), and Helm 3.22.2 does not. The lab observed this,
 and no Helm page documents it. It matters for a CI step that compares renders
 byte for byte and for snapshot files. Compare with `diff -B`, which ignores
 empty lines, and check the difference on your own charts before you rely on a
@@ -2270,7 +2290,7 @@ echo "helm test exit status: ${PIPESTATUS[0]}"
 STATUS: deployed
 REVISION: 2
 NAME                     READY   STATUS    RESTARTS   AGE
-hello-755f444757-kpprc   1/1     Running   0          9s
+hello-755f444757-p6pwf   1/1     Running   0          10s
 the Service now sends to port 9090
 STATUS: deployed
 TEST SUITE:     hello-test-connection
@@ -2352,13 +2372,19 @@ The last two tests are the by-hand schema refusals of
 
 The lab installs the plugin from the unpacked directory, as a Helm 4 plugin.
 Helm 4 records a local directory as a `local dev` install and skips the
-provenance check. The upstream README installs from the git repository with
-`--verify=false`, and says GPG verification of the install is not supported
-on Helm 4. The lab did not use that route. The archive's own `plugin.yaml`
-uses the older format and names an install hook that the archive does not
-contain, so the lab writes a Helm 4 `cli/v1` manifest that points at the
-archive's binary. The archive's checksum was checked first (13a), but the
-upstream install route itself was not run.
+provenance check. The upstream README documents three routes: the git
+repository, which on Helm 4 needs `--verify=false` because GPG verification
+through webhooks is not supported there; an OCI download; and an HTTP
+download of the release archive. For the last two the README says that on
+Helm 4 the archive download can be GPG-verified once `public-key.asc` is
+imported into the gpg keyring, and it gives the import commands
+([helm-unittest](https://github.com/helm-unittest/helm-unittest)). The lab ran
+none of the three. It used the platform archive, whose SHA-256 was checked
+first (13a), because that archive's own `plugin.yaml` uses the older format
+and names an install hook, `install-binary.sh`, that the archive does not
+contain. So the lab writes a Helm 4 `cli/v1` manifest that points at the
+archive's binary. A guide that teaches provenance should install the plugin by
+a verified route in CI: use the OCI or HTTP route with the key imported.
 
 Step 13f installs the plugin, then runs the suite.
 
@@ -2402,7 +2428,7 @@ Charts:      1 passed, 1 total
 Test Suites: 1 passed, 1 total
 Tests:       5 passed, 5 total
 Snapshot:    0 passed, 0 total
-Time:        5.609105ms
+Time:        5.996241ms
 ```
 
 The **deliberate failure** is a second suite that expects two replicas from
@@ -2453,7 +2479,9 @@ second branch, and gives it a remote that points at itself.
 
 The lab's `ct.yaml` is below. `ct` can also validate `Chart.yaml` against a
 schema and lint the YAML, but those checks need `yamale` and `yamllint`,
-which the lab does not install, so they are off.
+which the lab does not install, so they are off. All three are on by default
+([ct lint](https://github.com/helm/chart-testing/blob/main/doc/ct_lint.md)),
+so do not copy those lines into a CI configuration.
 
 ```yaml
 chart-dirs: [charts]
@@ -2516,9 +2544,9 @@ All charts linted successfully
 ```text
 Installing charts...
 Installing chart "hello => (version: \"0.1.1\", path: \"charts/hello\")"...
-TEST SUITE:     hello-i8l80yg5gd-test-connection
+TEST SUITE:     hello-23tqpo62yu-test-connection
 Phase:          Succeeded
-release "hello-i8l80yg5gd" uninstalled
+release "hello-23tqpo62yu" uninstalled
  ✔︎ hello => (version: "0.1.1", path: "charts/hello")
 All charts installed successfully
 ```
@@ -2628,7 +2656,7 @@ with `WORK`.
 <!-- gate: output -->
 ```text
 failed to load plugins: failed to load plugin at "WORK/h-data/plugins/annotate/plugin.yaml": error unmarshaling JSON: while decoding JSON: json: unknown field "apiVersion"
-v3.22.1+gd6c1a0e
+v3.22.2+g408a021
 ```
 
 If one CI image carries both versions, give each its own `HELM_DATA_HOME`.
@@ -2705,8 +2733,8 @@ new one, and lists the releases with Helm 3 first.
 <!-- gate: output -->
 ```text
 NAME    NAMESPACE       REVISION    UPDATED                                 STATUS      CHART       APP VERSION
-hello   p07-01-hello    3           2026-12-18 15:08:20.86394222 +0000 UTC  deployed    hello-0.1.0 2.68.0     
-legacy  p07-01-hello    3           2026-12-18 15:08:25.864342918 +0000 UTC deployed    hello-0.1.0 2.68.0     
+hello   p07-01-hello    3           2026-12-18 15:51:15.610481029 +0000 UTC deployed    hello-0.1.0 2.68.0     
+legacy  p07-01-hello    3           2026-12-18 15:51:20.666784813 +0000 UTC deployed    hello-0.1.0 2.68.0     
 Flag --atomic has been deprecated, use --rollback-on-failure instead
 STATUS: deployed
 STATUS: deployed
@@ -2791,12 +2819,14 @@ relies on instead.
 - **`--force-conflicts` and `--take-ownership` under server-side apply.** Only
   the apply method and the field manager were recorded. Source:
   [`helm install`](https://helm.sh/docs/helm/helm_install).
-- **helm-unittest installed by its documented route**
-  (`helm plugin install <git url> --verify=false`). The lab installs the
-  SHA-256-checked platform archive from a local directory instead. Source:
+- **helm-unittest installed by its documented routes.** The git route needs
+  `--verify=false` on Helm 4. The OCI and HTTP archive routes can be
+  GPG-verified on Helm 4 once `public-key.asc` is imported into the gpg
+  keyring. The lab ran none of them: it installs the SHA-256-checked platform
+  archive from a local directory instead. Source:
   [helm-unittest](https://github.com/helm-unittest/helm-unittest).
 - **A reader-sized host.** The lab ran on a runner only. The footprint was
-  measured there: 625 MiB for the node container in the recorded run, and
+  measured there: 609.5 MiB for the node container in the recorded run, and
   four small Pods.
 
 ## How it works under the hood
@@ -2953,14 +2983,23 @@ upgrade's three-way diff before applying; named here, not run).
 > ([7d](#7d-ct-the-version-check-lint-and-install)), run `helm unittest` over
 > the render ([7c](#7c-helm-unittest)), and run the chart tests against the
 > live release ([7b](#7b-chart-tests-a-pass-and-a-fail)). A passing
-> `helm install --wait` does not prove the release works.
+> `helm install --wait` does not prove the release works. In CI, install
+> `yamale` and `yamllint` (or use a chart-testing image or action that carries
+> them) and delete the three `validate-*: false` lines of the lab's `ct.yaml`,
+> or `ct lint` checks less than it does by default.
 
 > **Helm 3 to Helm 4 migration check list.** Work through these before you
 > move a pipeline. An item links to the subsection that shows it, or says that
 > the lab did not run it.
 >
 > 1. Pin both versions and call each by its path, `helm3` and `helm4`, in CI
->    ([7](#7-helm-4-beside-helm-3)).
+>    ([7](#7-helm-4-beside-helm-3)). Pin Helm 4.3.3 or Helm 3.22.2, or a later
+>    release: both fix seven advisories ([security release
+>    post](https://helm.sh/blog/security-release-v4.3.3-v3.22.2)). Rotate
+>    registry credentials that you passed with `--username` and `--password`
+>    to a registry you do not control, and clear the Helm 4 content cache with
+>    `rm -Ir "$(helm env HELM_CONTENT_CACHE)"`, because an upgrade does not
+>    check old cache entries (the post's instructions, not run).
 > 2. Replace shell post-renderers with post-renderer plugins, and pass their
 >    arguments with `--post-renderer-args`
 >    ([7e](#7e-what-breaks-and-what-does-not); the arguments flag is cited,
@@ -2991,7 +3030,13 @@ upgrade's three-way diff before applying; named here, not run).
 >     release that Helm 4 had installed, with a Service change
 >     ([7e](#7e-what-breaks-and-what-does-not)). The lab did not run a
 >     rollback after a Helm 4 Deployment upgrade. Try it on a copy.
-> 13. Set a date. Helm 3 security fixes end on February 10, 2027
+> 13. Check the cluster's Kubernetes version against the Helm 4 skew table.
+>     Helm 4.3.x covers Kubernetes 1.34 to 1.37
+>     ([version skew](https://helm.sh/docs/topics/version_skew/)). Find out
+>     which Helm your GitOps controller and infrastructure-as-code tooling
+>     embed, and read that version from its own release notes: this lab did
+>     not check any of them.
+> 14. Set a date. Helm 3 security fixes end on February 10, 2027
 >     ([Helm 3 end of life](https://helm.sh/blog/helm-v3-end-of-life)).
 
 > **In production: publish charts to an OCI registry, signed.** `helm package`
@@ -3293,7 +3338,7 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
   reference on the objects this chart renders:
   <https://kubernetes.io/docs/concepts/workloads/>.
 - Helm, Provenance and Integrity: <https://helm.sh/docs/topics/provenance/>
-  (the page is not yet updated for Helm 4; the guide pins Helm 3.22.1).
+  (the page is not yet updated for Helm 4; the guide uses Helm 3.22).
 - Helm, Registries (OCI, digests, and pushing the `.prov` layer):
   <https://helm.sh/docs/topics/registries/>.
 - cert-manager, Signature Verification:

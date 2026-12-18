@@ -1337,7 +1337,8 @@ cannot turn it off, and with it on the log repeated `namespaces "falco" not
 found` ([template][talon-template]). The lab's `bin/talon-pin` post-renderer
 adds the digest and rewrites that line. The lab pins Helm v3.22.1. Helm 4
 needs that post-renderer as a plugin, see
-[07.01, 7e](../07-delivery/01-packaging-helm.md#7e-what-breaks-and-what-does-not).
+[07.01,
+7e](../07-delivery/01-packaging-helm.md#7e-what-breaks-and-what-does-not).
 
 Step 18 installs Falco 0.45.2 into `p18-12-falco`. The values use the modern
 eBPF driver in its least-privileged mode, which asks for four capabilities
