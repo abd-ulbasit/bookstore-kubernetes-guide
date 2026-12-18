@@ -12,9 +12,11 @@
 # Part B makes its own one-node kind cluster, p11-14-ctl, builds three images of
 # the controller (v1, v2, and v2 with the bug), loads them, and runs Chainsaw:
 # an upgrade test (v1 objects adopted by v2), the pass tests, and the planted bug
-# caught. It then shows leader handover (a clean exit and a crash), the secure
-# metrics endpoint (refused without a token), a client-go tool and the same
-# tool in Python, and a stale write refused with 409.
+# caught. It then shows leader handover with and without release-on-cancel
+# (both are clean exits; no crash is simulated), the secure metrics endpoint
+# (refused without a token), a client-go tool and the same tool in Python, and
+# a stale write refused with 409. On exit it also removes the three
+# shelf-controller images from the local Docker image store.
 #
 # Run this ONLY on a machine you own. It never reaches a cloud account. The
 # kind cluster is made and deleted by the script, its etcd has unsafe-no-fsync
@@ -25,9 +27,10 @@
 # FROM scratch and runs as 65532 with the section 1 baseline.
 #
 # Tools are downloaded at pinned releases and checked against SHA-256 (Go,
-# kind, Chainsaw, kubeconform), against the envtest index's SHA-512
-# (setup-envtest checks the tarball against it), and against pip hashes
-# (--require-hashes). Hosts supported: linux-amd64 and darwin-arm64.
+# kind, Chainsaw, kubeconform) and against pip hashes (--require-hashes). For
+# envtest, the script compares the index's SHA-512 for this host's tarball with
+# a pin; setup-envtest then checks the tarball it downloads against the index.
+# Hosts supported: linux-amd64 and darwin-arm64.
 # Steps that fail on purpose are labelled "deliberate".
 set +e
 
@@ -72,6 +75,7 @@ cleanup() {
   [ -n "$PF_PID" ] && kill "$PF_PID" 2>/dev/null
   [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
   if [ "$made" = 1 ]; then kind delete cluster --name "$CLUSTER" >/dev/null 2>&1; fi
+  docker rmi shelf-controller:v1 shelf-controller:v2 shelf-controller:v2-bug >/dev/null 2>&1
   cd / && chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"
 }
 trap cleanup EXIT
@@ -110,7 +114,7 @@ run <<'CMD'
 setup-envtest list --os darwin --arch arm64 --bin-dir envtest | head -3
 CMD
 index=$(curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/controller-tools/master/envtest-releases.yaml | awk -v f="envtest-v$ENVTEST_K8S-$os-$arch.tar.gz:" '$1==f{getline; print $2}')
-if [ "$index" = "$ENVTEST_SHA512" ]; then echo "envtest-releases.yaml: the SHA-512 of envtest-v$ENVTEST_K8S-$os-$arch.tar.gz is ${index:0:16}..., the pin"
+if [ "$index" = "$ENVTEST_SHA512" ]; then echo "envtest-releases.yaml: the index lists SHA-512 ${index:0:16}... for envtest-v$ENVTEST_K8S-$os-$arch.tar.gz, the same as the pin"
 else echo "envtest-releases.yaml: HASH MISMATCH" >&2; exit 2; fi
 echo
 export KUBEBUILDER_ASSETS=$(setup-envtest use "$ENVTEST_K8S" --bin-dir "$work/envtest" -p path 2>/dev/null)
@@ -257,24 +261,25 @@ sole_leader() {
 
 echo '## step 13: the metrics endpoint is TLS with authentication; scrape it through a port-forward'
 pod=$(sole_leader)
+echo '$ kubectl -n p11-14-ctl port-forward "pod/$pod" 18443:8443 &   # $pod is the Pod that holds the Lease'
 kubectl -n $CTL port-forward "pod/$pod" 18443:8443 >/dev/null 2>&1 &
 PF_PID=$!; disown "$PF_PID" 2>/dev/null
 sleep 4
 echo '$ curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:18443/metrics   # deliberate: no token (-k only because the certificate is self-signed on loopback)'
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:18443/metrics; echo
+echo '$ TOKEN=$(kubectl -n p11-14-ctl create token metrics-reader --duration=10m)'
 TOKEN=$(kubectl -n $CTL create token metrics-reader --duration=10m)
+run <<'CMD'
 curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:18443/metrics > metrics.txt
-echo '$ curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:18443/metrics | grep -oE "^(controller_runtime|workqueue|rest_client|leader_election)[a-z_]*" | sort -u'
-grep -oE '^(controller_runtime|workqueue|rest_client|leader_election)[a-z_]*' metrics.txt | sort -u | sed 's/^/  /'
-echo
-echo '$ curl ... | grep the counters and gauges for the shelf controller'
+grep -oE '^(controller_runtime|workqueue|rest_client|leader_election)[a-z_]*' metrics.txt | sort -u
+CMD
+run <<'CMD'
 grep -E '^(controller_runtime_reconcile_total|controller_runtime_reconcile_errors_total|controller_runtime_max_concurrent_reconciles|controller_runtime_active_workers|workqueue_depth|workqueue_adds_total|workqueue_retries_total|leader_election_master_status|controller_runtime_client_consistency_wait_duration_seconds_count)[{ ]' metrics.txt | sort
-echo
-echo '$ the controller'"'"'s process memory, and the errors it logged'
+CMD
+run <<'CMD'
 awk '/^process_resident_memory_bytes /{printf "resident memory: %.0f MiB\n", $2/1048576}' metrics.txt
-kubectl -n $CTL logs "$pod" | grep -c '"level":"error"' | sed 's/^/error log lines: /'
-kubectl -n $CTL logs "$pod" | grep '"level":"error"' | head -2 | sed -E 's/"ts":"[^"]*",?//; s/"controllerGroup".*"reconcileID":"[^"]*"//' | cut -c1-230
-echo
+kubectl -n p11-14-ctl logs "$pod" | grep -c '"level":"error"' | sed 's/^/error log lines: /'
+CMD
 kill "$PF_PID" 2>/dev/null; PF_PID=""
 
 echo '## step 13b: the 1.36 staleness mitigation, as kube-controller-manager reports it'
