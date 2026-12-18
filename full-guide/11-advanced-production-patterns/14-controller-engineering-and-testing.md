@@ -6,7 +6,7 @@
 > verified, and an upgrade that has to work on objects that already exist.
 
 **Estimated time:** about 45 min read · about 40 min hands-on. The scripted
-run took about 8 minutes.
+run took about 7.5 minutes on the runner.
 
 **Prerequisites:** [Part 11
 ch.02](../11-advanced-production-patterns/02-operator-development.md): the
@@ -22,7 +22,8 @@ least-privilege RBAC · the previous chapter, Part 11 ch.13
 
 - write an idempotent reconcile that converges whether it runs once or many
   times
-- set `observedGeneration` and retry a 409 Conflict by reading the live object
+- set `observedGeneration` and retry a 409 Conflict on the latest version of
+  the object
 - explain why a cached read can be stale, and what the 1.36 change does about
   it
 - hand a leader lease over to a second replica and measure the handover
@@ -53,8 +54,9 @@ Cache lag is not a theory. One lab test creates an object and reads it back
 from the cache 300 times, straight after the write. In the recorded run, 19 of
 the 300 reads missed the object with read-your-writes off, and none missed
 with it on. The count changes with the host and the run: it was 7 to 29 across
-five runner runs (7, 14, 29, 16 and 19 in the recorded one), and 56 in one
-development run on an Apple Silicon Mac that is not committed.
+six runner runs (7, 14, 29, 16, 19 and 19 in the recorded one), and 56 in one
+development run of an earlier revision on an Apple Silicon Mac that is not
+committed.
 
 ## Mental model
 
@@ -87,7 +89,7 @@ experimental read-your-writes option for your own controllers.
 Leader election is the second half of the model. A Lease decides which replica
 runs Reconcile. How fast a standby takes over depends on whether the leader
 gives the Lease up when it exits. In the lab, with a 15 s lease, the handover
-took 1 s when the leader released it and 17 s when it did not.
+took 1 s when the leader released it and 16 s when it did not.
 
 ## Threats and controls
 
@@ -98,7 +100,7 @@ chapter covers and where the topic goes deeper.
 |---|---|---|
 | A stale cache drives a wrong or late action | Read-your-writes on the cache, the 1.36 skip rule, and a check of `observedGeneration` | [1.36 staleness post](https://kubernetes.io/blog/2026/04/28/kubernetes-v1-36-staleness-mitigation-for-controllers/) |
 | Two leaders, or none | One Lease per controller, release on cancel, and a measured handover | [Leases](https://kubernetes.io/docs/concepts/architecture/leases/) |
-| A controller reads every Secret in the cluster | A Role in place of a ClusterRole, a cache limited with `DefaultNamespaces`, and a dedicated ServiceAccount | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
+| A controller reads every Secret in the cluster | A Role in place of a ClusterRole, a cache limited with `DefaultNamespaces`, a dedicated ServiceAccount, and `auth can-i` to check it (step 13); an API reader for Secrets keeps them out of its memory | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | An open metrics port | TLS, then TokenReview and SubjectAccessReview, and a ClusterRole that grants `get` on `/metrics` | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | A hot loop or a retry storm | A predicate on the watch, the backoff and rate limiter, client QPS, and API priority and fairness | [Part 11 ch.03](../11-advanced-production-patterns/03-api-priority-and-fairness.md), [Part 11 ch.09](../11-advanced-production-patterns/09-performance-and-scalability.md) |
 | An unverified test tool runs in CI | SHA-256 and SHA-512 checks on each download, `pip --require-hashes`, and a `FROM scratch` image | [Part 05 ch.03](../05-security/03-supply-chain.md), [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md) |
@@ -180,11 +182,11 @@ API types such as `resource.Quantity` and `metav1.Time` correctly.
 
 `TestLevelTriggeredAndIdempotent` checks this. It edits the ConfigMap by hand,
 then checks that the controller restores the data and that neither
-resourceVersion moves over the next two seconds. Step 3 of the lab runs it
-against a real API server, and its log line reads `drift repaired; ConfigMap
-and Shelf resourceVersion unchanged over 2s`. That line is the evidence. A
-controller that wrote on every pass would move one of the two
-resourceVersions.
+resourceVersion moves over the next two seconds. The test fails if either one
+moves. Step 3 of the lab runs it against a real API server, and its log line
+prints both pairs of numbers, which are equal: `drift repaired; ConfigMap
+resourceVersion 238 -> 238, Shelf 236 -> 236 over 2s`. A controller that wrote
+on every pass would move one of the two resourceVersions.
 
 ### Owner references and finalizers
 
@@ -226,7 +228,8 @@ func (r *Reconciler) finalize(ctx context.Context, s *Shelf) error {
 Shelf while it is alive, and the receipt exists after the Shelf is gone. Step 3
 prints a line for each.
 
-envtest starts an API server and etcd and nothing else. It has no garbage
+envtest starts an API server and etcd and nothing else. As
+[11.02](02-operator-development.md) also notes, it has no garbage
 collector, so nothing removes the ConfigMap when the Shelf goes. The test
 checks the owner reference that the garbage collector would follow, not the
 removal. On a real cluster the garbage collector does the removal.
@@ -268,7 +271,7 @@ conditions:
 The rules for naming fields and conditions are API design, which chapter 11.13
 covers. <!-- link-later: 11.13 -->
 
-### Conflicts: read live, retry on 409
+### Conflicts: read the latest version, retry on 409
 
 An update or a replace carries the resourceVersion its writer read. The API
 server refuses it when that version is no longer the latest, with a 409
@@ -283,8 +286,13 @@ The controller hits the same refusal on its status writes. `setReady` reads the
 live object through `APIReader`, not the cache, and keeps the read, compare and
 write inside `retry.RetryOnConflict`.
 
-The uncached read matters. The cache can lag the last write, so a retry that
-read from the cache would see the same old object and conflict again. The lab's
+A cached re-read can return the same old version for a short time, so a retry
+may conflict again until the watch delivers the newer one. `setReady` reads
+through `APIReader` to avoid that, and pays one API call per attempt. With
+read-your-writes on, a cached re-read is enough for conflicts that this
+controller's own writes cause, and re-getting from the cache inside
+`RetryOnConflict` is a common pattern. The live read is a choice that costs an
+API call, not a requirement. The lab's
 `TestStaleReadAfterWrite` shows the lag: with read-your-writes off, a read
 right after a write can miss the object. The counts differ by host and by run,
 so the test logs them and asserts no number. If the retries run out, the error
@@ -318,23 +326,23 @@ yet. Two files define `secretMissing`, and a build tag picks one:
 
 ```go
 // secretMissing is what Reconcile returns when the Secret a Shelf names does
-// not exist yet. Nothing watches Secrets, so the controller asks to be called
-// again on its own.
+// not exist yet. No watch handler maps a Secret event to a Shelf, so the
+// controller asks to be called again on its own.
 func secretMissing() ctrl.Result { return ctrl.Result{RequeueAfter: 5 * time.Second} }
 ```
 
 ```go
 // PLANTED BUG for the lab (build tag "bug"): the Shelf is marked not ready and
-// Reconcile returns with no requeue. Nothing watches Secrets, so when the
-// Secret appears nobody calls Reconcile again.
+// Reconcile returns with no requeue. No watch handler maps a Secret event to
+// a Shelf, so when the Secret appears nobody calls Reconcile again.
 func secretMissing() ctrl.Result { return ctrl.Result{} }
 ```
 
 The shipped version asks for another pass in five seconds. The buggy version
 returns an empty Result, so Reconcile returns with nothing scheduled. The status
 says `SecretMissing`, and that is the last thing the controller does for the
-Shelf. Nothing watches Secrets, so when the Secret arrives no event reaches the
-controller, and nothing calls Reconcile again. Step 12 of the lab swaps in the
+Shelf. No watch handler maps a Secret event to a Shelf, so when the Secret
+arrives no event queues the Shelf, and nothing calls Reconcile again. Step 12 of the lab swaps in the
 buggy build, and its secret-later test is meant to fail. Step 3 shows the same
 test passing on the shipped build.
 
@@ -344,6 +352,19 @@ seconds while the Secret is missing. The other is a watch on Secrets with
 name it. Back the map with a field index on `spec.isbnSecret`, registered on the
 manager's cache, so the lookup does not list every Shelf. The watch wakes the
 controller when the Secret appears. The lab does not run this fix. It is cited.
+
+One more thing about Secrets. The controller reads a Secret with `r.Get`, which
+goes through the manager's cached client. The first `Get` or `List` of a type
+creates an informer for it, as the [cache post][cache-post] says, so the
+controller does hold a namespace-wide Secret informer in `p11-14-apps`. That is
+why its Role grants `list` and `watch` on Secrets, not only `get`. The informer
+only feeds the cache. No handler turns its events into queue items, which is
+why a new Secret queues no Shelf. It also means every Secret in the namespace
+sits in the controller's memory, which matters when the namespace holds more
+Secrets than the controller needs. To avoid that, read Secrets with
+`mgr.GetAPIReader()`, or set
+`client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}}`
+on the manager, and accept one API call per read.
 
 ### Writing with server-side apply
 
@@ -366,8 +387,9 @@ to this chapter.
 
 ### Not waking yourself up
 
-A controller that watches what it also writes can loop on its own updates. Three
-settings in `SetupWithManager` keep this one quiet.
+A controller that watches what it also writes can loop on its own updates. Two
+settings in `SetupWithManager` keep this one quiet, and a third sets its
+concurrency.
 
 - `builder.WithPredicates(predicate.GenerationChangedPredicate{})` on `For`. A
   status write does not change `metadata.generation`, so the controller's own
@@ -408,8 +430,8 @@ client, so it does not hide changes that another client makes. The first draft
 of the test wrote with one client and read with another, and it still missed
 reads with the option on.
 
-The count changes from run to run. Across five runner runs it was 7, 14, 29, 16
-and 19, and the last one is the recorded run. A development run on a Mac gave
+The count changes from run to run. Across six runner runs it was 7, 14, 29, 16,
+19 and 19, and the last one is the recorded run. A development run of an earlier revision on a Mac gave
 56. That run is not committed, so the recorded run is the one the chapter
 quotes.
 
@@ -459,8 +481,9 @@ container, with the token of the `metrics-reader` ServiceAccount that step 9
 authorised for `/metrics`. In the recorded output every gate reads `BETA` and
 `1`: `AtomicFIFO`, `UnlockWhileProcessingFIFO` and the five
 `StaleControllerConsistency` gates for DaemonSet, HPA, Job, ReplicaSet and
-StatefulSet. The DaemonSet controller had skipped 1 sync and the ReplicaSet
-controller 4.
+StatefulSet. The ReplicaSet controller had skipped 5 syncs and no other
+controller printed a skip counter. Which controllers show a counter, and how
+many skips, changes from run to run.
 
 Two metric names differ from the post. Step 13b says which.
 
@@ -504,10 +527,10 @@ once with each setting of `--release-on-cancel`:
 | `--release-on-cancel` | Time until the standby led | Why |
 |---|---|---|
 | `true` | 1 s | The leader gave the Lease up as it shut down |
-| `false` (the controller-runtime default) | 17 s | The Lease had to run out |
+| `false` (the controller-runtime default) | 16 s | The Lease had to run out |
 
 The Pod was deleted with a normal delete, so the leader got SIGTERM and exited
-cleanly. This was not a SIGKILL. The 17 s is the cost of a clean exit that does
+cleanly. This was not a SIGKILL. The 16 s is the cost of a clean exit that does
 not release the Lease. A process that dies without releasing it waits the same
 way, because only expiry frees the Lease. The lab did not run that case, so the
 chapter does not measure it. A first attempt used `--grace-period=0 --force`
@@ -529,7 +552,7 @@ An informer caches every object it watches, so the cheapest informer is the
 one with the smallest scope. Set `cache.Options` `DefaultNamespaces` to the
 namespaces the controller serves, and give its ServiceAccount a Role in those
 namespaces only. The controller then lists and watches only those namespaces.
-In the recorded run the controller used 48 MiB resident (step 13). The
+In the recorded run the controller used 47 MiB resident (step 13). The
 [API priority and fairness chapter](03-api-priority-and-fairness.md) covers
 how the API server limits what a client may send.
 
@@ -597,7 +620,7 @@ Read `workqueue_depth` by its `priority` label. In controller-runtime v0.25.3
 the work queue is a priority queue, and the lab shows priorities -100 and 0. In
 the recorded run the Shelf controller had 5 successful reconciles, 1
 `requeue_after` (the Secret that did not exist yet), no errors and 1 retry,
-which is that same requeue (step 13 says why). It had 48 MiB resident, and its
+which is that same requeue (step 13 says why). It had 47 MiB resident, and its
 log held no error lines.
 
 Two shapes help you tell a problem from normal load. The lab did not produce
@@ -672,10 +695,11 @@ the index. The script does not hash the tarball itself.
 
 On a Mac, set `KUBEBUILDER_ASSETS` with
 `export KUBEBUILDER_ASSETS=$(setup-envtest use 1.37.0 -p path)` before
-running the tests. The committed recording is the linux-amd64 run. The same
-script also ran once on an Apple Silicon Mac as a development run that is not
-committed, so the chapter has no Mac transcript. Its cache-miss count differs
-from the recording, and the last test below shows why.
+running the tests. The committed recording is the linux-amd64 run. An
+earlier revision of the script also ran the unit tests once on an Apple
+Silicon Mac as a development run that is not committed, so the chapter has no
+Mac transcript. Its cache-miss count differs from the recording, and the last
+test below shows why.
 
 Step 3 runs the unit tests against the API server that envtest starts. The
 package has five tests. Each one proves a different property of the
@@ -813,14 +837,16 @@ The lab's `cmd/shelfctl` is a client-go program built on client-go v0.37.2. It
 uses the same libraries as the controller, with a few differences that matter
 for a tool:
 
-- **Configuration.** Outside a cluster, `cmd/shelfctl` loads a kubeconfig
-  through clientcmd's default loading rules. Inside a Pod it uses
-  `rest.InClusterConfig`.
+- **Configuration.** `cmd/shelfctl` loads its configuration through
+  clientcmd's default loading rules: `$KUBECONFIG`, then `~/.kube/config`, and
+  with no kubeconfig at all the loader falls back to the in-cluster
+  configuration. A comment in the code names `rest.InClusterConfig` for a
+  tool that runs in a Pod; the program does not call it.
 - **Rate limits.** The tool sets `cfg.QPS` to 20 and `cfg.Burst` to 40. When
   a `rest.Config` leaves them at zero, client-go uses 5 and 10 (see the
   [client-go config source][cgo-config]).
 - **Clients.** A dynamic client reads and writes the Shelf CRD. A typed
-  clientset reads and writes ConfigMaps.
+  clientset lists ConfigMaps.
 - **Watch.** The watch is a streaming list: `SendInitialEvents`,
   `ResourceVersionMatch` set to `NotOlderThan`, and `AllowWatchBookmarks`.
   The server sends ADDED for each existing object, then one BOOKMARK
@@ -851,8 +877,9 @@ lines for 27 packages, because each package lists a hash for every wheel and
 source file it ships. Step 6 installs it with `pip install --require-hashes`,
 so pip refuses any download whose hash is not in the file.
 
-The Python tool loads a kubeconfig with `config.load_kube_config`, or
-`config.load_incluster_config` inside a Pod. It reads the CRD through
+The Python tool loads a kubeconfig with `config.load_kube_config`. Inside a Pod
+you would swap that call for `config.load_incluster_config`; the tool does not
+do it. It reads the CRD through
 `CustomObjectsApi`, and it watches with `watch.Watch().stream`. Its apply is
 `patch_namespaced_custom_object` with `field_manager="shelfctl-py"`,
 `force=True` and `_content_type="application/apply-patch+yaml"`, which sends
@@ -910,10 +937,14 @@ recording. Lines the script trimmed are marked `# ...`.
   The transcript header says "Runner recording". The recorded run is
   attempt 1.
 - **How to run it:** from a clone of the repository, on a machine you own,
-  with Docker, kubectl and curl installed, run
+  with Docker, kubectl, curl and python3 (with the `venv` module) installed,
+  run
   `bash full-guide/examples/security-lab/labs/11-14.sh`. The script refuses a
   remote Docker engine, and it refuses to run if a kind cluster named
-  `p11-14-ctl` already exists. It works in a temporary directory, copies the
+  `p11-14-ctl` already exists or if a local image is already tagged
+  `shelf-controller:v1`, `:v2` or `:v2-bug`, because it removes those on exit.
+  It writes its own kubeconfig in the temporary directory, so your `~/.kube/config`
+  is not touched. It works in a temporary directory, copies the
   example there as `src`, and defines two helpers that the commands below use:
   `cs` runs `chainsaw test` with `--no-color`, strips the backspace characters
   from Chainsaw's log and drops lines of noise, and `KC` holds the kubeconform
@@ -1016,10 +1047,11 @@ an API server, its etcd and kubectl.
 
 The unit tests start the API server, create objects through the real client
 and check what the controller wrote. The `sed` at the end only shortens the
-log: it turns the timings into `(Ns)` and folds two long lines.
+log: it turns the timings into `(Ns)` and shortens the final `ok` line. It
+leaves every number the tests log as it is.
 
 ```bash
-(cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|PASS|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^ok.*/ok (package)/; s/ConfigMap resourceVersion [0-9]+ -> [0-9]+, Shelf [0-9]+ -> [0-9]+/ConfigMap and Shelf resourceVersion unchanged/')
+(cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|PASS|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^ok.*/ok (package)/')
 ```
 
 <!-- gate: output -->
@@ -1032,16 +1064,16 @@ log: it turns the timings into `(Ns)` and folds two long lines.
     shelf_test.go:142: after the Secret: Ready=True
 --- PASS: TestSecretArrivesLater (Ns)
 === RUN   TestLevelTriggeredAndIdempotent
-    shelf_test.go:179: drift repaired; ConfigMap and Shelf resourceVersion unchanged over 2s
+    shelf_test.go:179: drift repaired; ConfigMap resourceVersion 238 -> 238, Shelf 236 -> 236 over 2s
 --- PASS: TestLevelTriggeredAndIdempotent (Ns)
 === RUN   TestFinalizerRunsBeforeDelete
-    shelf_test.go:192: finalizers while alive: [lab.bookstore.example/receipt]
-    shelf_test.go:207: Shelf is gone and the receipt says map[deleted:dune uid:cafa54a9-a015-444c-a348-d20d12ecd500]
+    shelf_test.go:195: finalizers while alive: [lab.bookstore.example/receipt]
+    shelf_test.go:210: Shelf is gone and the receipt says map[deleted:dune uid:450037ea-814d-4eee-a7e6-1e7508d602fd]
 --- PASS: TestFinalizerRunsBeforeDelete (Ns)
 === RUN   TestStaleReadAfterWrite
-    shelf_test.go:231: cache, read-your-writes off : 19 of 300 reads right after a write saw NotFound
-    shelf_test.go:231: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
-    shelf_test.go:231: direct read                 : 0 of 300 reads right after a write saw NotFound
+    shelf_test.go:234: cache, read-your-writes off : 19 of 300 reads right after a write saw NotFound
+    shelf_test.go:234: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
+    shelf_test.go:234: direct read                 : 0 of 300 reads right after a write saw NotFound
 --- PASS: TestStaleReadAfterWrite (Ns)
 PASS
 ok (package)
@@ -1065,10 +1097,10 @@ is run. It has to fail, and it does.
 ```
 === RUN   TestSecretArrivesLater
     shelf_test.go:138: before the Secret: Ready=False reason=SecretMissing
-    shelf_test.go:141: Shelf t-g8xxx/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-18 15:38:33 +0000
---- FAIL: TestSecretArrivesLater (22.25s)
+    shelf_test.go:141: Shelf t-nw5mz/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-18 16:45:12 +0000
+--- FAIL: TestSecretArrivesLater (22.32s)
 FAIL
-FAIL    bookstore.example/controller-engineering/internal/shelf 25.379s
+FAIL    bookstore.example/controller-engineering/internal/shelf 26.383s
 FAIL
 ```
 
@@ -1161,10 +1193,13 @@ The client itself is used in Part B, in step 17.
 ### Part B: a kind cluster of the lab's own
 
 Part B runs the controller on a cluster of its own. The lab creates one kind
-node, named `p11-14-ctl`, and deletes it when the script exits. Every command
-and output line below is copied from the lab transcript,
+node, named `p11-14-ctl`, and deletes it when the script exits. The commands
+below are copied from the lab script, and the output lines are copied from the
+lab transcript,
 [evidence/11-14.txt](../examples/security-lab/evidence/11-14.txt), steps 7 to
-18. Where a block is an excerpt, the gap is marked `# ...` and the full output
+18. The transcript prints a stand-in for a few commands, so the chapter shows
+the real command where the script has one, and the commands that the script
+runs inside shell functions are written out in full. Where a block is an excerpt, the gap is marked `# ...` and the full output
 is in that file. Steps that fail on purpose are marked deliberate in their
 headings.
 
@@ -1231,8 +1266,12 @@ kubectl context: kind-p11-14-ctl
   node/p11-14-ctl-control-plane condition met
 ```
 
-The context name starts with `kind-`. Check it before you run anything else,
-so that no command reaches a cluster you did not create.
+The context name starts with `kind-`. The script passes `--kubeconfig` with a
+private file, so your own kubeconfig keeps its current context, and it stops
+if the context it sees does not start with `kind-`. If you run the commands by
+hand, a bare `kind create cluster` changes your current context. Check it with
+`kubectl config current-context`, which must print `kind-p11-14-ctl`, before
+you run anything else, so that no command reaches a cluster you did not create.
 
 #### Step 8: build and load three images
 
@@ -1241,6 +1280,20 @@ binary. The tags are `v1` for the old controller, `v2` for the new one, and
 `v2-bug` for the new one with a planted bug. Step 12 uses the bug. Each image
 is about 71 MB. The lab loads all three into the kind node with `kind load`,
 so the cluster does not need a registry for them.
+
+For each of the three tags the script copies `src/Dockerfile` into `img/TAG`,
+builds the static binary into the same directory, builds the image and loads it
+into the node. `v1` builds with `-tags v1` and `v2-bug` with `-tags bug`; `v2`
+has no tag. Here it is for `v2`, run from the copy of the example in `src`:
+
+```bash
+mkdir -p img/v2 && cp src/Dockerfile img/v2/
+(cd src && CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go build -trimpath -ldflags='-s -w' -o ../img/v2/shelf-controller ./cmd/shelf-controller)
+docker build -q -t shelf-controller:v2 img/v2
+kind load docker-image shelf-controller:v2 --name p11-14-ctl
+```
+
+The step ends by listing the images:
 
 ```bash
 docker images shelf-controller --format '{{.Repository}}:{{.Tag}} {{.Size}}' | sort
@@ -1619,7 +1672,7 @@ Running tests...
         (rollout progress)
         deployment "shelf-controller" successfully rolled out
         configmap/old-shelf condition met
-        ConfigMap uid before/after: 97f667be-633c-4892-9fab-bca06e135510 97f667be-633c-4892-9fab-bca06e135510
+        ConfigMap uid before/after: 233a5bf4-d0ca-46df-98a0-1e92cddde99f 233a5bf4-d0ca-46df-98a0-1e92cddde99f
         observedGeneration before/after: 1 1
 # ...
 --- PASS: chainsaw (Ns)
@@ -1806,9 +1859,11 @@ passes. The test is the same as the one that failed; only the image changed.
 The controller serves its metrics over TLS and checks every request. A request
 without a token gets a 401. The lab reaches the endpoint through
 `kubectl port-forward` to local port 18443. Here `$pod` is the Pod that holds
-the Lease, and the port-forward runs in the background:
+the Lease, which the Lease names in `holderIdentity` (a Pod name, then `_` and
+a UID, which the `sed` cuts off). The port-forward runs in the background:
 
 ```bash
+pod=$(kubectl -n p11-14-ctl get lease shelf-controller.lab.bookstore.example -o jsonpath='{.spec.holderIdentity}' | sed 's/_.*//')
 kubectl -n p11-14-ctl port-forward "pod/$pod" 18443:8443 &
 ```
 
@@ -1823,6 +1878,19 @@ curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:18443/metrics
 <!-- gate: output -->
 ```text
 401
+```
+
+A token is not enough on its own. The controller's own ServiceAccount,
+`shelf-controller`, has a valid token and no grant on `/metrics`. The lab sends
+that token, and the secure filter refuses it. This half is deliberate too:
+
+```bash
+curl -sk -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $(kubectl -n p11-14-ctl create token shelf-controller --duration=10m)" https://127.0.0.1:18443/metrics
+```
+
+<!-- gate: output -->
+```text
+403
 ```
 
 Next the lab asks for a token for the `metrics-reader` ServiceAccount, and it
@@ -1918,11 +1986,35 @@ kubectl -n p11-14-ctl logs "$pod" | grep -c '"level":"error"' | sed 's/^/error l
 
 <!-- gate: output -->
 ```text
-resident memory: 48 MiB
+resident memory: 47 MiB
 error log lines: 0
 ```
 
-The controller's resident memory was 48 MiB, and its error log had no lines.
+The controller's resident memory was 47 MiB, and its error log had no lines.
+
+The last check of the step asks the API server what the controller's Role
+lets it do with Secrets. `kubectl auth can-i` impersonates the ServiceAccount
+(`--as`), so the answer comes from the API server's authorizer, not from
+reading the Role by eye:
+
+```bash
+kubectl auth can-i list secrets -n p11-14-apps --as=system:serviceaccount:p11-14-ctl:shelf-controller
+kubectl auth can-i list secrets -n kube-system --as=system:serviceaccount:p11-14-ctl:shelf-controller
+```
+
+<!-- gate: output -->
+```text
+yes
+# ...
+no
+```
+
+The Role grants `list` on Secrets in `p11-14-apps` and nowhere else, so the
+controller cannot read Secrets in `kube-system`. This is the control the
+threats table names for "a controller reads every Secret in the cluster". The
+Role and the cache's `DefaultNamespaces` have to name the same namespaces:
+the first is what the API server enforces, the second is what the controller
+asks for.
 
 #### Step 13b: the 1.36 mitigation in kube-controller-manager
 
@@ -1949,13 +2041,16 @@ kubernetes_feature_enabled{name="StaleControllerConsistencyJob",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyReplicaSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyStatefulSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="UnlockWhileProcessingFIFO",stage="BETA"} 1
-informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 923
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 863
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 918
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 858
-informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 861
-replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 4
+informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 929
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 643
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 922
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 647
+informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 683
+replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 5
 ```
+
+The `-k` flag is there again because the call is on loopback inside the node
+container. Do not copy it to a real endpoint.
 
 Two names differ from the post. The post calls the cache gauge
 `store_resource_version`, and the lab shows `informer_store_resource_version`.
@@ -1971,7 +2066,26 @@ waits. The Lease duration is 15 seconds. The lab times two handovers, and both
 delete the leader Pod. The controller's `--release-on-cancel` flag defaults to
 true, so the first handover uses it. For the second, the script patches the
 Deployment to add `--release-on-cancel=false`, which is also the
-controller-runtime default.
+controller-runtime default:
+
+```bash
+kubectl -n p11-14-ctl patch deploy/shelf-controller --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--release-on-cancel=false"}]'
+kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=120s
+```
+
+The handover is measured with a small function in the script. It reads the
+leader from the Lease, deletes that Pod, and polls the Lease until the holder
+is another Pod:
+
+```bash
+holder() { kubectl -n p11-14-ctl get lease shelf-controller.lab.bookstore.example -o jsonpath='{.spec.holderIdentity}' | sed 's/_.*//'; }
+old=$(holder); t0=$(date +%s.%N)
+kubectl -n p11-14-ctl delete pod "$old" --wait=false
+until [ "$(holder)" != "$old" ] && [ -n "$(holder)" ]; do sleep 0.25; done
+echo "new leader $(holder) after $(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN{printf "%.0f", b-a}') s"
+```
+
+First the lab scales to two replicas and reads the Lease duration:
 
 ```bash
 kubectl -n p11-14-ctl scale deploy/shelf-controller --replicas=2 && kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=120s | tail -1
@@ -1990,7 +2104,7 @@ gives the Lease up itself, so the other replica takes over at once:
 
 <!-- gate: output -->
 ```text
-leader shelf-controller-664d7bb58d-l7l62 deleted; new leader shelf-controller-664d7bb58d-vn4gv after 1 s
+leader shelf-controller-664d7bb58d-8cdsw deleted; new leader shelf-controller-664d7bb58d-26ksq after 1 s
 ```
 
 The second runs with `--release-on-cancel=false`, which is the
@@ -1999,10 +2113,10 @@ other replica has to wait for the Lease to run out:
 
 <!-- gate: output -->
 ```text
-leader shelf-controller-6bcc58b66-9pttv deleted; new leader shelf-controller-6bcc58b66-qddpb after 17 s
+leader shelf-controller-6bcc58b66-l97m6 deleted; new leader shelf-controller-6bcc58b66-9s7lm after 16 s
 ```
 
-That is 1 second against 17 seconds. The 17 seconds is the Lease expiring. The
+That is 1 second against 16 seconds. The 16 seconds is the Lease expiring. The
 lab only tests a clean delete, which sends SIGTERM. It does not test a real
 crash, so do not read these numbers as the time a crash would take.
 
@@ -2045,7 +2159,14 @@ Server-side apply sends only the fields the tool sets, with no prior read and
 no `resourceVersion`. The [server-side apply docs][l10] are quoted in
 [00.06][l11].
 
-First, clear the conflict object and create a Secret for the ISBN. Then apply
+First build the tool. `shelfctl` is a Go program in the example's module, and
+the script builds it into its `bin` directory, which is on the `PATH`:
+
+```bash
+(cd src && go build -o ../bin/shelfctl ./cmd/shelfctl)
+```
+
+Then clear the conflict object and create a Secret for the ISBN. Then apply
 the tool's Shelf, which takes the Secret's name as its last argument:
 
 ```bash
@@ -2063,7 +2184,7 @@ shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=1 resourceVersion=1213
+applied shelf/tool generation=1 resourceVersion=1218
 ```
 
 Next, start a watch. The tool uses a streaming list. The initial state comes
@@ -2104,7 +2225,7 @@ kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedField
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=1 resourceVersion=1271
+applied shelf/tool generation=1 resourceVersion=1277
 shelf tool       generation=1 ready=True
 configmap tool-shelf      data=map[controller:v2 isbn:9780000000033 title:Go Programming]
 shelfctl Apply
@@ -2132,7 +2253,7 @@ kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedField
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=2 resourceVersion=1283
+applied shelf/tool generation=2 resourceVersion=1288
 shelf tool       generation=2 ready=True
 configmap tool-shelf      data={'controller': 'v2', 'isbn': '9780000000033', 'title': 'Python Programming'}
 shelfctl Apply
@@ -2170,22 +2291,22 @@ cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this
 
 <!-- gate: output -->
 ```text
-p11-14-ctl-control-plane 627.8MiB / 15.61GiB
-node cgroup memory.peak: 1462 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=243
-full avg10=0.00 avg60=0.00 avg300=0.00 total=13
+p11-14-ctl-control-plane 615.6MiB / 15.61GiB
+node cgroup memory.peak: 1449 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=802
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 ```
 
-The node container used 628 MiB at the end. Its cgroup peak was 1462 MiB,
+The node container used 616 MiB at the end. Its cgroup peak was 1449 MiB,
 which includes the image loads. Memory pressure stayed near zero: the `total`
-stall time was 243 microseconds for `some` and 13 for `full`. These are one
+stall time was 802 microseconds for `some` and 3 for `full`. These are one
 recorded run, so treat them as the scale of the cost, not a budget. The
-controller itself used 48 MiB, as step 13 shows. Step 19 of the lab deletes
+controller itself used 47 MiB, as step 13 shows. Step 19 of the lab deletes
 the cluster when the script exits.
 
 #### What did not work the first time
 
-The recorded run is the fifth of the lab's runner runs. These are the
+The recorded run is the sixth of the lab's runner runs. These are the
 failures that sent the lab back to the script, and each one is fixed:
 
 - The harness leak check read `setup-envtest@v0.25.3` as an email address. The
@@ -2211,7 +2332,15 @@ failures that sent the lab back to the script, and each one is fixed:
   script printed a placeholder), and the step 2 line claimed the script
   checked the tarball. The script now prints the real
   commands, and the line says it compares the index entry with the pin. The
-  fifth run is the recording.
+  fifth run was the recording until the second review.
+- The second review found that the idempotence test compared only the Shelf's
+  resourceVersion and that the transcript's `sed` hid the ConfigMap's. The test
+  now fails on either, the `sed` is gone and the real numbers print. The
+  review also asked for two security checks that the lab only claimed: a
+  valid token without the `/metrics` grant, and `kubectl auth can-i` for
+  Secrets in two namespaces. The script now runs both, and refuses to start if
+  an image tagged `shelf-controller:v1`, `:v2` or `:v2-bug` already exists.
+  The sixth run is the recording.
 
 The envtest part, the API server and etcd from step 2, was not measured for
 memory. Only the Part B footprint above has numbers.
@@ -2243,11 +2372,15 @@ from.
 - **A Kubebuilder Ginkgo e2e suite and controller-runtime fake-client unit
   tests.** Source: the [Kubebuilder book][kb-book] and the
   [fake client package][cr-fake].
-- **The envtest and Chainsaw parts on an Apple Silicon Mac, in a committed
-  transcript.** Only the linux-amd64 runner recording is committed. The
-  recording lists darwin-arm64 envtest 1.37.0, and the same script fetched and
-  ran it on a Mac in two development runs that are not committed. The script
-  holds the darwin-arm64 pins for Go, kind, Chainsaw, kubeconform and envtest.
+- **The envtest part on an Apple Silicon Mac, in a committed transcript.**
+  Only the linux-amd64 runner recording is committed. The recording lists
+  darwin-arm64 envtest 1.37.0. An earlier revision of the script fetched
+  envtest 1.37.0 for darwin-arm64 and ran the unit tests on a Mac in one
+  development run that is not committed. That revision had different step
+  numbers, and its Chainsaw `reconcile` test failed on the Mac, so the chapter
+  makes no Mac claim for Chainsaw. The script holds the darwin-arm64 pins for
+  Go, kind, Chainsaw, kubeconform and envtest, and the current revision has
+  not been run on a Mac.
   Source: the [envtest-v1.37.0 release][envtest-rel].
 - **Packaging a kubectl plugin and shipping it through krew, and draining
   through the eviction API from client-go.** Not built and not run. Source: the
@@ -2261,40 +2394,28 @@ from.
 ## How it works under the hood
 
 A reconciler does not call the API server to read an object. `Get` and
-`List` read a local cache, and the cache is kept current by a stack of
-client-go parts. Writes still go to the API server. The cache post
-[cache-post] describes the same path from the controller side, and the
-client-go source is the reference for the details.
+`List` read a local cache, and writes still go to the API server. The
+reflector, the informer, the indexer and the work queue that keep that cache
+current are toured in [08.05](../08-day-2-operations/05-operators-and-crds.md);
+read that first. The cache post [cache-post] describes the same path from the
+controller side. This section adds only what is new in this chapter's
+versions:
 
-From the bottom of the stack up:
-
-- **Reflector.** It lists a type once, then watches from the
-  `resourceVersion` the list returned. Bookmarks tell it how far it has seen
-  without sending objects. When the server answers that the watch is too old,
-  the reflector relists. The reflector lives in client-go
-  (`tools/cache/reflector.go` at v0.37.2) [reflector].
 - **Streaming list.** A watch with `sendInitialEvents=true` can replace the
   separate list. The server sends ADDED events for the existing objects, then
   a BOOKMARK. The bookmark carries the synced `resourceVersion`
   [streaming]. The API doc says the feature is stable in 1.38. The server
   `WatchList` gate is Beta from 1.34 to 1.37. The lab's step 16 shows the
   same pattern from client-go: an ADDED for the existing object, then a
-  BOOKMARK annotated `k8s.io/initial-events-end=true`.
-- **DeltaFIFO.** It queues the add, update and delete events from the
-  reflector. The `AtomicFIFO` gate, Beta and on in 1.36, applies a batch
+  BOOKMARK annotated `k8s.io/initial-events-end=true`. The reflector that
+  consumes it is in client-go (`tools/cache/reflector.go` at v0.37.2)
+  [reflector].
+- **DeltaFIFO.** The `AtomicFIFO` gate, Beta and on in 1.36, applies a batch
   such as the initial list to the queue as one atomic step. The
   `UnlockWhileProcessingFIFO` gate is Beta and on in 1.36 as well [post-136].
-- **Indexer.** The store the informer fills. It keeps objects under their
-  keys and serves them through indexes. A field index lets a controller find
-  the objects that point at another object without listing every object of
-  the type [cache-post].
-- **Shared informer.** One informer per type in the process. Each handler
-  registered on it gets the same events, so two controllers that watch Pods
-  share one cache [cache-post].
-- **Work queue.** The queue holds object keys, not objects. A key added twice
-  while it waits is processed once. The default rate limiter takes the larger
-  of a per-item exponential backoff from 5 ms up to 1000 s and an overall
-  bucket of 10 per second with a burst of 100 [rate-limit].
+- **Work queue limiter.** The default rate limiter takes the larger of a
+  per-item exponential backoff from 5 ms up to 1000 s and an overall bucket of
+  10 per second with a burst of 100 [rate-limit].
 - **Priority queue.** controller-runtime v0.25.3 uses a priority queue for
   the controller. The `workqueue_depth` metric carries a `priority` label.
   The lab saw `-100` and `0` on it (step 13). `Result.Priority` is the field
@@ -2307,7 +2428,7 @@ data.
 
 The 1.36 skip rule and the experimental read-your-writes option are two
 answers to the same problem, and the stale-cache section above shows both
-with the lab's numbers: 4 skips counted by the ReplicaSet controller (step
+with the lab's numbers: 5 skips counted by the ReplicaSet controller (step
 13b), and 19 of 300 reads missing without the option against 0 with it (step
 3).
 
@@ -2361,8 +2482,9 @@ with the lab's numbers: 4 skips counted by the ReplicaSet controller (step
 > when a resource has more than one namespace configured [cr-client].
 
 The metrics endpoint is a security surface of its own. An unauthenticated
-request to the secure metrics port returns 401, and a token with `get` on the
-non-resource URL `/metrics` returns the data. The lab reads the controller's
+request to the secure metrics port returns 401, a valid token without the
+grant returns 403, and a token with `get` on the non-resource URL `/metrics`
+returns the data. The lab reads the controller's
 own metrics the same way (step 13). Keep the endpoint on secure serving with
 the authentication and authorization filter, and grant only that URL.
 
@@ -2374,7 +2496,7 @@ run the unit tests:
 ```bash
 go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$SETUP_ENVTEST_V 2>&1 | grep -v '^go: downloading'; setup-envtest version
 setup-envtest list --os darwin --arch arm64 --bin-dir envtest | head -3
-(cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|PASS|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^ok.*/ok (package)/; s/ConfigMap resourceVersion [0-9]+ -> [0-9]+, Shelf [0-9]+ -> [0-9]+/ConfigMap and Shelf resourceVersion unchanged/')
+(cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|PASS|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^ok.*/ok (package)/')
 ```
 
 Check the manifests offline against the 1.37.2 schemas, with a schema for
@@ -2409,7 +2531,8 @@ The secure forms, one per topic:
   `Requeue`.
 - **Permanent failure.** `reconcile.TerminalError`, so the controller stops
   requeuing.
-- **Stale write.** Retry a 409 from a live read, not from the cache.
+- **Stale write.** Retry a 409 on the latest version: from the API server
+  when freshness matters, from the cache when read-your-writes covers it.
 - **Schema check.** `kubeconform -strict` with the CRD-derived schema.
 
 A minimal reconcile skeleton, with no sync logic:
@@ -2435,7 +2558,8 @@ The checklist before you merge a controller:
 - `/metrics` needs a token, and the only grant is `get` on `/metrics`.
 - Every transient wait is a `RequeueAfter`, or a watch that wakes the
   controller. Nothing waits in a loop.
-- A 409 retry reads live before it writes.
+- A 409 retry reads the latest version before it writes, from the API server
+  when freshness matters.
 - Leader election uses two replicas, one Lease, and a PodDisruptionBudget.
 - envtest, kubeconform and Chainsaw run in CI on every change.
 - Checksum pins match the release files they were taken from.
@@ -2446,7 +2570,7 @@ The checklist before you merge a controller:
    checks the bearer token with TokenReview and checks the request with
    SubjectAccessReview. A ClusterRole grants `get` on the non-resource URL
    `/metrics` to the scraper's ServiceAccount. A request with no token gets
-   401 (step 13). A token without that grant is refused too.
+   401, and a valid token that lacks the grant gets 403 (step 13).
 
 2. Why a Role and a scoped cache? The controller needs list and watch only
    in the namespaces it serves. A cache that covers every namespace holds
@@ -2461,10 +2585,13 @@ The checklist before you merge a controller:
    token was sent to a server nobody verified. Trust the CA before you send
    a token.
 
-4. Why must a 409 retry read live? A 409 means the write carried an old
-   `resourceVersion`. The cache is the place that old version came from, so
-   a retry that reads the cache gets the same old object again. A live read
-   from the API server returns the current version.
+4. What must a 409 retry read, and from where? A 409 means the write carried
+   an old `resourceVersion`, so the retry must read the latest version. The
+   cache is where the old version came from, and it can return that same
+   version for a short time, so a cached retry may conflict again. A read
+   from the API server returns the current version at the price of one call
+   per attempt. With read-your-writes on, a cached re-read is enough for
+   conflicts that the controller's own writes cause.
 
 5. Why is `RequeueAfter` the fix, and what is the other fix? A Secret that
    arrives later causes no event for the controller unless something watches
@@ -2478,7 +2605,7 @@ The checklist before you merge a controller:
    not sync the object. It skips and tries again later. The skip is counted
    in `<controller>_stale_sync_skips_total`.
 
-7. Why did the release run take 1 s, and the run without release 17 s? With
+7. Why did the release run take 1 s, and the run without release 16 s? With
    `--release-on-cancel=true`, the leader gives up the Lease on SIGTERM, so
    the standby takes over at its next attempt. Without it, the Lease must run
    out. The lease is 15 s, and the standby waits for it to expire before it
@@ -2562,5 +2689,5 @@ The checklist before you merge a controller:
 [krew]: https://krew.sigs.k8s.io/
 [envtest-index]: https://raw.githubusercontent.com/kubernetes-sigs/controller-tools/master/envtest-releases.yaml
 [cs-test]: https://kyverno.github.io/chainsaw/latest/reference/commands/chainsaw_test/
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50328158382
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50340891071
 [cr-consistency]: https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/pkg/client/consistency.go

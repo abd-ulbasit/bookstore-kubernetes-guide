@@ -15,8 +15,9 @@
 # caught. It then shows leader handover with and without release-on-cancel
 # (both are clean exits; no crash is simulated), the secure metrics endpoint
 # (refused without a token), a client-go tool and the same tool in Python, and
-# a stale write refused with 409. On exit it also removes the three
-# shelf-controller images from the local Docker image store.
+# a stale write refused with 409. It refuses to start if an image tagged
+# shelf-controller:v1, :v2 or :v2-bug is already in the local Docker image store,
+# and on exit it removes those three images it built.
 #
 # Run this ONLY on a machine you own. It never reaches a cloud account. The
 # kind cluster is made and deleted by the script, its etcd has unsafe-no-fsync
@@ -53,6 +54,12 @@ command -v kubectl >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || { echo 
 if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q "^$CLUSTER-control-plane\$"; then
   echo "refusing to run: a kind cluster named $CLUSTER already exists; delete it first" >&2; exit 2
 fi
+
+for t in v1 v2 v2-bug; do
+  if docker image inspect "shelf-controller:$t" >/dev/null 2>&1; then
+    echo "refusing to run: the image shelf-controller:$t already exists here, and this script removes it on exit; remove or retag it first" >&2; exit 2
+  fi
+done
 
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -124,7 +131,7 @@ CMD
 
 echo '## step 3: the unit tests against a real API server'
 run <<'CMD'
-(cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|PASS|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^ok.*/ok (package)/; s/ConfigMap resourceVersion [0-9]+ -> [0-9]+, Shelf [0-9]+ -> [0-9]+/ConfigMap and Shelf resourceVersion unchanged/')
+(cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|PASS|FAIL|ok)' | sed -E 's/\(([0-9.]+)s\)/(Ns)/; s/^ok.*/ok (package)/')
 CMD
 
 echo '## step 4 (deliberate): the same tests with the planted bug, build tag bug; the Secret that arrives later is never noticed'
@@ -269,6 +276,8 @@ echo '$ curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:18443/metric
 curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:18443/metrics; echo
 echo '$ TOKEN=$(kubectl -n p11-14-ctl create token metrics-reader --duration=10m)'
 TOKEN=$(kubectl -n $CTL create token metrics-reader --duration=10m)
+echo '$ curl -sk -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $(kubectl -n p11-14-ctl create token shelf-controller --duration=10m)" https://127.0.0.1:18443/metrics   # deliberate: a valid token that lacks the /metrics grant'
+curl -sk -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $(kubectl -n $CTL create token shelf-controller --duration=10m)" https://127.0.0.1:18443/metrics; echo
 run <<'CMD'
 curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:18443/metrics > metrics.txt
 grep -oE '^(controller_runtime|workqueue|rest_client|leader_election)[a-z_]*' metrics.txt | sort -u
@@ -281,6 +290,12 @@ awk '/^process_resident_memory_bytes /{printf "resident memory: %.0f MiB\n", $2/
 kubectl -n p11-14-ctl logs "$pod" | grep -c '"level":"error"' | sed 's/^/error log lines: /'
 CMD
 kill "$PF_PID" 2>/dev/null; PF_PID=""
+echo '## step 13, what the controller'"'"'s Role allows: Secrets in its own namespace, nowhere else'
+for where in $APPS kube-system; do
+  echo "\$ kubectl auth can-i list secrets -n $where --as=system:serviceaccount:$CTL:shelf-controller"
+  kubectl auth can-i list secrets -n $where --as=system:serviceaccount:$CTL:shelf-controller
+done
+echo
 
 echo '## step 13b: the 1.36 staleness mitigation, as kube-controller-manager reports it'
 echo '$ docker exec NODE curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:10257/metrics | grep ...   # the token of metrics-reader, authorised for /metrics by the ClusterRole above'
