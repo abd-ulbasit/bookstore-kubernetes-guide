@@ -47,9 +47,11 @@
 #
 # Why a receiver and not Argo Events: an EventSource and a Sensor need an
 # EventBus, and with a NATS JetStream bus the Argo Events example brings up a
-# StatefulSet "with 3 replicas", so Argo Events is at least 6 Pods (controller,
-# 3 bus, EventSource, Sensor) before the first alert. The receiver is one Pod
-# and the guard rails are visible in one function.
+# StatefulSet "with 3 replicas" (the default; a JetStream bus accepts 1 replica
+# too, the native NATS Streaming bus no fewer than 3), so Argo Events is 6 Pods
+# with the default bus (controller, 3 bus, EventSource, Sensor) and 4 with a
+# one-replica bus, before the first alert. The receiver is one Pod and the
+# guard rails are visible in one function.
 #
 # Four steps are labelled deliberate: a webhook call with no token, a request
 # from a Pod the NetworkPolicy does not allow, the receiver trying to approve
@@ -77,12 +79,16 @@ waitfor() { # waitfor SECONDS CMD: poll every 3 seconds
 count() { # count LABELSELECTOR: audit records that match
   kubectl get cm -n "$OPS" -l "app.kubernetes.io/name=remediation-audit,$1" --no-headers 2>/dev/null | wc -l | tr -d ' '
 }
+failed_requests() { # Alertmanager's count of failed webhook requests; 0 when the series is absent
+  kubectl exec -n "$OPS" deploy/alertmanager -- wget -q -O- http://localhost:9093/metrics |
+    awk '$1 == "alertmanager_notification_requests_failed_total{integration=\"webhook\"}" {s += $2} END {print s + 0}'
+}
 requests() { # Alertmanager's own count of webhook requests
   kubectl exec -n "$OPS" deploy/alertmanager -- wget -q -O- http://localhost:9093/metrics |
     awk '$1 == "alertmanager_notification_requests_total{integration=\"webhook\"}" {print $2}'
 }
 
-episodes() { # episodes ALERTNAME: firing episodes in the last hour, from Prometheus
+episodes() { # episodes ALERTNAME: episodes in the last hour, from Prometheus (with a long "for", a pending run counts too)
   local q='sum by (alertname) (changes(ALERTS_FOR_STATE[1h]) + 1)'
   kubectl exec -n "$OPS" deploy/prometheus -- wget -q -O- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$q" '$q | @uri')" |
     jq -r --arg n "$1" '.data.result[] | select(.metric.alertname == $n) | .value[1]'
@@ -884,8 +890,8 @@ Q='sum by (alertname) (changes(ALERTS_FOR_STATE[1h]) + 1)'
 kubectl exec -n p15-11-ops deploy/prometheus -- wget -q -O- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$Q" '$q | @uri')" |
   jq -r '.data.result[] | "\(.metric.alertname) episodes: \(.value[1])"'
 CMD
-check 'Prometheus counts firing episodes per alert from ALERTS_FOR_STATE' '[ "$(episodes WorkerQueueStuck)" -ge 2 ] && [ "$(episodes WorkerCacheCorrupt)" -ge 1 ]'
-check 'every webhook request Alertmanager made reached the receiver, and none failed' '[ "$(kubectl logs -n $OPS deploy/receiver | grep "\"posted\"" | grep -vc "\"status\": null")" = "$(requests)" ]'
+check 'Prometheus counts episodes per alert from ALERTS_FOR_STATE' '[ "$(episodes WorkerQueueStuck)" -ge 2 ] && [ "$(episodes WorkerCacheCorrupt)" -ge 1 ]'
+check 'every webhook request Alertmanager made reached the receiver, and none failed' '[ "$(kubectl logs -n $OPS deploy/receiver | grep "\"posted\"" | grep -vc "\"status\": null")" = "$(requests)" ] && [ "$(failed_requests)" = 0 ]'
 echo
 
 # ---- 6m ---------------------------------------------------------------------
@@ -911,7 +917,7 @@ echo '## step 6n: the footprint'
 run <<'CMD'
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
-cat /proc/pressure/memory 2>/dev/null || true
+cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Linux only
 CMD
 run <<'CMD'
 for p in "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" "p15-11-app worker"; do
