@@ -100,6 +100,10 @@ echo "published: $(cut -d' ' -f1 "$work/dl/istioctl.tar.gz.sha256")"
 echo "pinned:    $ISTIOCTL_SHA256"
 echo "$ISTIOCTL_SHA256  $work/dl/istioctl.tar.gz" | sha256sum -c -
 CMD
+# The step above stops on a file that is not the pinned one. This silent gate
+# also stops when the pin is not what the release publishes.
+[ "$(cut -d' ' -f1 "$work/dl/istioctl.tar.gz.sha256")" = "$ISTIOCTL_SHA256" ] \
+  || { rm -f "$work/dl/istioctl.tar.gz"; echo "the pinned istioctl SHA-256 is not the published one; stopping" >&2; exit 1; }
 must <<'CMD'
 tar -xzf "$work/dl/istioctl.tar.gz" -C "$work/bin" istioctl
 istioctl version --remote=false

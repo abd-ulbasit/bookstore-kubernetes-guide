@@ -219,6 +219,9 @@ run <<'CMD'
 for f in $(awk '{print $2}' model.sha256); do curl -fsSL --retry 3 -o model/$f "https://huggingface.co/$REPO/resolve/$REV/$f" || echo "download failed: $f"; done; (cd model && sha256sum -c ../model.sha256)
 CMD
 expect 'model.safetensors: OK' 'every downloaded file matches the pinned SHA-256'
+# Silent gate: nothing below reads or builds from a file that is not the pinned one.
+(cd model && sha256sum -c ../model.sha256) >/dev/null 2>&1 \
+  || { rm -rf model; echo 'model checksum mismatch, stopping' >&2; exit 2; }
 run <<'CMD'
 curl -fsSL "https://huggingface.co/$REPO/raw/$REV/model.safetensors" | grep -E '^(oid|size)'; echo "local: sha256:$(sha256sum model/model.safetensors | cut -d' ' -f1)"
 CMD

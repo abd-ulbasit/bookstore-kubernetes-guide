@@ -134,14 +134,18 @@ esac
 pull_oci() { # ref version digest
   local out
   out=$(helm pull "$1" --version "$2" -d charts 2>&1); echo "$out" | grep -E '^(Pulled|Digest):'
-  if echo "$out" | grep -q "Digest: $3"; then echo "digest matches the pinned value"; else echo "DIGEST MISMATCH, expected $3"; return 1; fi
+  if echo "$out" | grep -q "Digest: $3"; then echo "digest matches the pinned value"; else echo "DIGEST MISMATCH, expected $3"; rm -f "charts/$(basename "$1")-$2.tgz"; return 1; fi
 }
 # Pull a chart from a classic repository and check its SHA-256 against the
 # digest in the repository's index.yaml, pinned here.
 pull_repo() { # chart version sha256
   helm pull "$1" --repo "$SPIRE_REPO" --version "$2" -d charts >/dev/null 2>&1
-  (cd charts && sha_check "$3" "$1-$2.tgz")
+  (cd charts && sha_check "$3" "$1-$2.tgz") || { rm -f "charts/$1-$2.tgz"; return 1; }
 }
+# Fail closed: pull_oci and pull_repo delete a chart that failed its check.
+# chart_gate, called after the block that printed the check, stops the lab if
+# the file is gone, so no install below runs from a chart that was not verified.
+chart_gate() { [ -s "$1" ] || { echo "$1 did not pass its digest check; stopping" >&2; exit 2; }; }
 
 CLEAN_DONE=0
 cleanup() {
@@ -209,6 +213,11 @@ CMD
 run <<'CMD'
 get_tool cmctl "https://github.com/cert-manager/cmctl/releases/download/$CMCTL_VERSION/cmctl_$CMCTL_ARCH.tar.gz" "$CMCTL_SHA" cmctl && cmctl version --client --short 2>&1 | head -1
 CMD
+# get_tool installs a tool only after its SHA-256 matched. Stop here if either
+# is missing, before any later step runs. Nothing is installed yet, so the exit
+# trap is dropped, as in the refusal below.
+[ -x "$work/bin/istioctl" ] && [ -x "$work/bin/cmctl" ] \
+  || { echo "a tool did not pass its SHA-256 check; stopping" >&2; trap - EXIT; rm -rf "$work"; exit 2; }
 echo '## step 0b: the cluster must not already hold cert-manager, SPIRE or Istio'
 leftover=$(kubectl get crd -o name 2>/dev/null | grep -E 'cert-manager\.io|spire\.spiffe\.io|istio\.io' | wc -l | tr -d ' ')
 leftover_ns=$(kubectl get ns --no-headers 2>/dev/null | awk '$1 ~ /^p11-12-/ || $1=="istio-system" {print $1}' | wc -l | tr -d ' ')
@@ -366,6 +375,7 @@ echo '## step 2: install cert-manager from the pinned chart, every image pinned 
 run <<'CMD'
 pull_oci oci://quay.io/jetstack/charts/cert-manager "$CM_CHART_VERSION" "$CM_CHART_DIGEST"
 CMD
+chart_gate "charts/cert-manager-$CM_CHART_VERSION.tgz"
 cat > cm-values.yaml <<'YAML'
 crds:
   enabled: true
@@ -574,6 +584,7 @@ echo '## step 1: install trust-manager from the pinned chart'
 run <<'CMD'
 pull_oci oci://quay.io/jetstack/charts/trust-manager "$TM_CHART_VERSION" "$TM_CHART_DIGEST"
 CMD
+chart_gate "charts/trust-manager-$TM_CHART_VERSION.tgz"
 cat > tm-values.yaml <<'YAML'
 image:
   digest: sha256:783afe31d39f122a811b96ac3aedab9f358488088df21622ae5b057b4a38b5c2  # trust-manager v0.26.0
@@ -1219,9 +1230,11 @@ echo '## step 1: the charts, checked against the digests in the repository index
 run <<'CMD'
 pull_repo spire-crds "$SPIRE_CRDS_VERSION" "$SPIRE_CRDS_SHA256"
 CMD
+chart_gate "charts/spire-crds-$SPIRE_CRDS_VERSION.tgz"
 run <<'CMD'
 pull_repo spire "$SPIRE_CHART_VERSION" "$SPIRE_CHART_SHA256"
 CMD
+chart_gate "charts/spire-$SPIRE_CHART_VERSION.tgz"
 cat > spire-values.yaml <<YAML
 global:
   spire:
@@ -1468,6 +1481,7 @@ CMD
 run <<'CMD'
 pull_oci oci://quay.io/jetstack/charts/cert-manager-istio-csr "$CSR_CHART_VERSION" "$CSR_CHART_DIGEST"
 CMD
+chart_gate "charts/cert-manager-istio-csr-$CSR_CHART_VERSION.tgz"
 cat > istio-csr-values.yaml <<'YAML'
 image:
   digest: sha256:633ed3cb53cb5ee9b82e0e19285921ee2c00fed9a8645a2605faf5aa25b844b3  # cert-manager-istio-csr v0.20.0

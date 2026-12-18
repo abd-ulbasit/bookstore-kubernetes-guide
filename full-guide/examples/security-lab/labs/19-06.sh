@@ -242,12 +242,16 @@ echo "$RCLONE_SHA  rclone.zip" | sha256sum -c -
 tar -xzf etcd.tgz --strip-components=1 -C "$BIN" etcd-$ETCD_VER-linux-amd64/etcdctl etcd-$ETCD_VER-linux-amd64/etcdutl
 tar -xzf age.tgz --strip-components=1 -C "$BIN" age/age age/age-keygen
 unzip -q -j rclone.zip '*/rclone' -d "$BIN"
+touch fetched.ok
 SH
 export ETCD_VER ETCD_SHA AGE_VER AGE_SHA RCLONE_VER RCLONE_SHA BIN
 run <<'CMD'
 bash fetch.sh
 "$BIN/etcdctl" version | head -1; "$BIN/etcdutl" version | head -1; "$BIN/age" --version; "$BIN/rclone" version | head -1
 CMD
+# fetch.sh stops at the first failed check, but this script (set +e) would go on
+# with whatever is in "$BIN": stop here unless every download passed.
+[ -f fetched.ok ] || { echo 'refusing to continue: a pinned download failed its checksum' >&2; exit 2; }
 
 echo '## step 2: a one-node kind cluster whose apiserver loads an encryption config'
 head -c 32 /dev/urandom | base64 | tr -d '\n' >key1
