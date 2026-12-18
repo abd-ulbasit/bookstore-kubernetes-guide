@@ -4,11 +4,12 @@
 > application with a UI, Flux is a set of small controllers, each with one
 > job, and every state it holds is a Kubernetes object you can read. This
 > chapter runs it the way a platform team would. The release and every
-> controller image are pinned by digest. Manifests travel as OCI artifacts
-> whose cosign signature is checked before anything is applied. Each tenant
-> reconciles under its own ServiceAccount, and the install refuses references
-> that cross a namespace. A Helm upgrade that fails rolls itself back, and a
-> Secret stays encrypted in Git until the cluster decrypts it.
+> controller image are pinned by digest. Manifests travel as OCI artifacts,
+> and the platform artifact's cosign signature is checked before anything is
+> applied. Each tenant reconciles under its own ServiceAccount, and the
+> install refuses references that cross a namespace. A Helm upgrade that fails
+> rolls itself back, and a Secret stays encrypted in Git until the cluster
+> decrypts it.
 
 **Estimated time:** ~35 min read · ~30 min hands-on (the lab is scripted)
 **Prerequisites:** [Part 07 ch.02](02-packaging-kustomize.md): Flux builds a
@@ -82,9 +83,9 @@ source-watcher v2.3.2, which the lab does not install.
 
 The objects use these API versions. Sources, Kustomization, and the image and
 notification kinds are `v1`. HelmRelease is the exception, at
-`helm.toolkit.fluxcd.io/v2`. A Kustomization may set an interval as short as
-60 seconds ([Kustomization docs][kust]), so a drift is corrected within about
-a minute at the fastest.
+`helm.toolkit.fluxcd.io/v2`. The [Kustomization docs][kust] advise an
+interval of at least 60 seconds, so with that setting a drift is corrected
+within about a minute at worst.
 
 A Flux install is a graph of objects. A source object names where the files
 live. The source-controller fetches them and stores the result as an artifact.
@@ -110,24 +111,19 @@ every lab step to see which hop acted.
 
 ## Threats and controls
 
-Each row below names the lab step that proves its control. Read that step's
-output before you trust the row.
+Each row names the lab step that runs its control, with one exception that
+the row marks as not run. Read that step's output before you trust the row.
 
-| Threat | Control | Lab step |
+| Threat | Control taught here | Goes deeper |
 |---|---|---|
-| Unsigned artifact | Cosign check at the source | 8 |
-| Tenant escapes or runs as admin | Impersonated ServiceAccount | 15, 16 |
-| Source in another namespace | No cross-namespace references | 16 |
-| Secrets in Git | SOPS with age, decrypted at apply | 12 |
-| Controller writes everything | Restricted; scoped Git credential | 3, 13 |
-| Bad Helm upgrade | Rollback when the upgrade fails | 10 |
-| Drift from the Git state | Reconcile reverts the change | 6, 9 |
-
-Where each control goes deeper:
-
-- Signing and provenance: [15.03][c1503].
-- Tenant limits as an AppProject: [07.04](04-gitops-argocd.md).
-- Secrets in Git and at rest: [05.04][c0504] and [11.11][c1111].
+| Unsigned artifact | Cosign check at the source (step 8) | [15.03][c1503] |
+| Tenant escapes or runs as admin | Impersonated ServiceAccount (steps 15, 16) | AppProject in [07.04](04-gitops-argocd.md) |
+| Source in another namespace | No cross-namespace references (step 16) | AppProject in [07.04](04-gitops-argocd.md) |
+| Secrets in Git | SOPS with age, decrypted at apply (step 12) | [05.04][c0504], [11.11][c1111] |
+| Compromised controller pod | `restricted` Pod Security on the Flux namespace (step 3) | [05.02](../05-security/02-pod-security.md) |
+| Git write credential held by image automation | Scope it to one repository. Not run: step 13 pushed with the Gitea admin password | [05.04][c0504] |
+| Bad Helm upgrade | Rollback when the upgrade fails (step 10) | [07.01](01-packaging-helm.md) |
+| Drift from the Git state | Reconcile reverts the change (steps 6, 9) | [07.04](04-gitops-argocd.md) |
 
 The table does not list every risk that comes with a GitOps engine. A
 signature proves that someone holding the signing key built the artifact. It
@@ -141,15 +137,24 @@ namespace. That is the namespace and nothing wider, but it is still every verb
 on every resource there, so a real tenant gets a narrower Role. The Quick
 Reference shows one. The Git write credential that image automation holds
 (step 13) can change what the cluster applies next, so scope it to the one
-repository it needs.
+repository it needs. The lab did not run that scoping: step 13 pushes with the
+Gitea admin password.
 
 The controllers' own security comes from the install. The upstream
-[install manifest][inst] labels its namespace `warn: restricted` only. Each
-controller container sets `allowPrivilegeEscalation: false`, drops `ALL`
-capabilities, uses a read-only root filesystem, runs as non-root and uses the
-`RuntimeDefault` seccomp profile. The lab raised the label to `enforce`
-(step 3), and all six controllers ran unchanged, so no registry entry is
-needed.
+[install manifest][inst] labels its namespace `warn: restricted` only, which
+warns and does not refuse. Each controller container sets
+`allowPrivilegeEscalation: false`, drops `ALL` capabilities, uses a read-only
+root filesystem, runs as non-root and uses the `RuntimeDefault` seccomp
+profile. Pod Security judges a Pod when it is created, so a label added after
+the Deployments exist would prove nothing about the Pods already running. The
+lab therefore puts `enforce` on the namespace in the same apply that creates
+it, and the namespace is applied before the Deployments (step 3). All six
+controllers started under `enforce`, so no registry entry is needed.
+
+That control limits the container on the node. It does not limit what a
+controller may write through the API, because the install binds the
+`kustomize-controller` and `helm-controller` accounts to `cluster-admin`. The
+ServiceAccount of each tenant is what limits a tenant's writes (step 15).
 
 ## Diagrams
 
@@ -229,15 +234,20 @@ the result.
 - **Tier:** A, kind on your machine. Run the script only against a kind
   cluster you own. It refuses a context that does not start with `kind-`,
   a cluster that already holds Flux definitions, and any cluster that has a
-  `p07-06-` namespace.
-- **Cluster:** kind, one node.
+  `p07-06-` namespace. It also refuses to start if one of the local ports
+  5055, 3055 or 9392 is already in use, so it never writes to a registry or
+  Git server of yours that listens there.
+- **Cluster:** kind, one node, made from the restricted-by-default config of
+  [00.07](../00-foundations/07-local-cluster-setup.md): a namespace with no
+  Pod Security label falls back to `restricted`. The lab labels every
+  namespace it uses anyway, so the result does not depend on that default.
 - **Versions:** Kubernetes v1.37.0, kind v0.33.0, kubectl v1.37.2, Helm
   v3.22.1, Flux v2.10.2, cosign v3.1.7, sops v3.13.3, age v1.4.0, Gitea
   28.5.0 (rootless image) and distribution 3.1.4 for the registry.
 - **Recording:** a runner recording from a GitHub-hosted runner, 4 vCPU and
-  about 16 GiB of memory. The [run][run2] is attempt 1 at commit d8a356d8,
-  and the job took about 15 minutes. There were two harness runs. This is run
-  2, and run 2 is the evidence.
+  about 16 GiB of memory. The [run][run2] is attempt 1 at commit 0750f13b,
+  and the job took about 15 minutes. There were three harness runs. This is
+  run 3, the rerun after review, and run 3 is the evidence.
 - **Script:** [labs/07-06.sh](../examples/security-lab/labs/07-06.sh)
 - **Transcript:** [evidence/07-06.txt][1]
 - **Footprint:** measured in step 17.
@@ -248,7 +258,10 @@ the result.
   engine.
 
 The script's own comments say what it does in order. It runs 18 steps, and
-the three parts of this section follow them.
+the three parts of this section follow them. The blocks below are copied from
+it. Names in capitals such as `$PF_REG`, `$D1`, `$GP` and `$AGE_PUB` are
+variables of the script, and `push`, `tarsha` and `teardown` are its
+functions. To run a block by hand, set what it uses first.
 
 What did not work the first time, so you know what the script already
 avoids:
@@ -265,7 +278,7 @@ avoids:
   addresses, and flagged five of them in run 1. The script's `run` helper now
   prints `chart 0.1.0`, and the Git identities end in `@localhost`.
 - Debugging on a shared Docker engine was abandoned, because other clusters on
-  it pushed the load too high. Only the two harness runs are evidence.
+  it pushed the load too high. Only the harness runs are evidence.
 
 ### Part A: install, then manifests as signed OCI artifacts
 
@@ -278,11 +291,10 @@ other manifest in the three parts is shown in full, or says why it is not.
 
 The lab downloads flux, cosign, sops and age, and its `get` function stops
 with exit 2 unless the file matches a SHA-256 written in the script. The lab
-pins Flux v2.10.2, cosign v3.1.7, sops v3.13.3 and age v1.4.0. For Flux the
-hash is in the release's [checksums file][2]. For cosign and sops the lab
-uses the asset digest that GitHub shows on the release. age publishes no
-checksums file, so the lab uses the asset digest GitHub shows for
-[age v1.4.0][3].
+pins Flux v2.10.2, cosign v3.1.7, sops v3.13.3 and age v1.4.0. For Flux,
+cosign and sops the hash is in the release's checksums file: [Flux][2],
+[cosign][2b] and [sops][2c]. age publishes none, so the lab uses the asset
+digest GitHub shows for [age v1.4.0][3].
 
 ```bash
 flux --version; cosign version 2>&1 | grep GitVersion; sops --version 2>&1 | head -1; age --version; helm version --short; kubectl version --client | head -1
@@ -355,7 +367,8 @@ flux install --namespace=p07-06-flux --components=source-controller,kustomize-co
 The export names each controller image by tag. A `sed` loop in the script
 adds the digest to each image line, using the six digests written in the
 script. A kustomization then adds the lockdown flags from the
-[multitenancy guide][5] with two JSON patches:
+[multitenancy guide][5] with two JSON patches, and a third patch that puts
+the `restricted` labels on the Flux namespace:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -377,6 +390,18 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --default-service-account=default
+  - target:
+      kind: Namespace
+      name: p07-06-flux
+    patch: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: p07-06-flux
+        labels:
+          pod-security.kubernetes.io/enforce: restricted
+          pod-security.kubernetes.io/audit: restricted
+          pod-security.kubernetes.io/warn: restricted
 ```
 
 `--no-cross-namespace-refs=true` goes on five controllers: kustomize,
@@ -388,26 +413,28 @@ helm-controller. It makes an object with no `serviceAccountName` run as the
 
 The upstream `install.yaml` labels its namespace with
 `pod-security.kubernetes.io/warn: restricted` only, so it warns and does not
-enforce. The lab raises the label to `enforce`, `audit` and `warn` at
-`restricted`, and the controllers run unchanged under it. The six controllers
-need no registry entry. Because the default account has no rights, every
-platform object in the Flux namespace names `serviceAccountName:
-kustomize-controller` or `helm-controller`. The install binds those two
-accounts to `cluster-admin`, and an object that names neither fails closed.
+enforce. Pod Security judges a Pod when it is created, so the label has to
+exist before the Deployments do. The third patch sets `enforce`, `audit` and
+`warn` at `restricted` on the Namespace object, and `kubectl apply -k` applies
+a Namespace before the Deployments. The six controllers are then created under
+`enforce` and run unchanged, so they need no registry entry. Because the
+default account has no rights, every platform object in the Flux namespace
+names `serviceAccountName: kustomize-controller` or `helm-controller`. The
+install binds those two accounts to `cluster-admin`, and an object that names
+neither fails closed.
 
-Apply the kustomization, label the namespace and wait for the rollout:
+Apply the kustomization and wait for the rollout:
 
 ```bash
-kubectl apply -k . | grep -c created; kubectl label ns p07-06-flux pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite; kubectl -n p07-06-flux rollout status deploy --timeout=300s 2>&1 | tail -6
+kubectl apply -k . | grep -c created; kubectl -n p07-06-flux rollout status deploy --timeout=300s 2>&1 | tail -6
 ```
 
 <!-- gate: output -->
 ```
 39
-namespace/p07-06-flux labeled
-deployment "image-automation-controller" successfully rolled out
-deployment "image-reflector-controller" successfully rolled out
+Waiting for deployment "kustomize-controller" rollout to finish: 0 of 1 updated replicas are available...
 deployment "kustomize-controller" successfully rolled out
+Waiting for deployment "notification-controller" rollout to finish: 0 of 1 updated replicas are available...
 deployment "notification-controller" successfully rolled out
 Waiting for deployment "source-controller" rollout to finish: 0 of 1 updated replicas are available...
 deployment "source-controller" successfully rolled out
@@ -545,7 +572,14 @@ json`, prints the digest of the result. The lab wraps it in a `push` function
 that takes a tag and a directory. `--revision` is a label the lab sets, in the
 form `tag@sha1:<hash of the directory>`. `--insecure-registry` allows plain
 HTTP, which is safe here only because the registry is in the cluster and
-reached over a port-forward:
+reached over a port-forward. The script opens that forward once, on the local
+port in `$PF_REG`, which is 5055:
+
+```bash
+kubectl -n p07-06-registry port-forward svc/registry 5055:5000 &
+```
+
+The function itself:
 
 ```bash
 push() { # push TAG DIR: push the directory as an artifact, print the digest
@@ -553,6 +587,10 @@ push() { # push TAG DIR: push the directory as an artifact, print the digest
     --source="lab-script" --revision="$1@sha1:$(tarsha $2)" -o json | jq -r .digest
 }
 ```
+
+`tarsha` is another script helper. It hashes the directory as a tar stream:
+`tar -cf - DIR | shasum | cut -d" " -f1`. The script uses `sha1sum` where it
+exists.
 
 Push version 1.0.0 and list what the registry holds:
 
@@ -562,9 +600,9 @@ D1=$(push 1.0.0 v1); echo "pushed 1.0.0 as $D1"; flux list artifacts oci://local
 
 <!-- gate: output -->
 ```
-pushed 1.0.0 as sha256:693561c211fd1e92017411f1c65ab307b09be45a1b6e6e8b3ffebebfa29d7fde
+pushed 1.0.0 as sha256:d3c0df711af71f59b826d14d9f06488c522cbeac03a510e0939b1497b0b3e6c1
 ARTIFACT                        DIGEST                                                                  SOURCE      REVISION                                            
-localhost:5055/app-config:1.0.0 sha256:693561c211fd1e92017411f1c65ab307b09be45a1b6e6e8b3ffebebfa29d7fde lab-script  1.0.0@sha1:34d623335e08f546416626bf48ec61df509ff140 
+localhost:5055/app-config:1.0.0 sha256:d3c0df711af71f59b826d14d9f06488c522cbeac03a510e0939b1497b0b3e6c1 lab-script  1.0.0@sha1:ce950c5f2526fa9ecb45ce91d4e00b759119c9f6
 ```
 
 A pushed artifact is not trusted yet. Sign the digest with cosign, using a
@@ -698,10 +736,10 @@ flux get sources oci -n p07-06-flux; flux get kustomizations -n p07-06-flux
 <!-- gate: output -->
 ```
 NAME        REVISION                SUSPENDED   READY   MESSAGE                                            
-app-config  1.0.0@sha256:693561c2   False       True    stored artifact for digest '1.0.0@sha256:693561c2'  
+app-config  1.0.0@sha256:d3c0df71   False       True    stored artifact for digest '1.0.0@sha256:d3c0df71'
 NAME        REVISION                SUSPENDED   READY   MESSAGE                                 
-app         1.0.0@sha256:693561c2   False       True    Applied revision: 1.0.0@sha256:693561c2 
-app-base    1.0.0@sha256:693561c2   False       True    Applied revision: 1.0.0@sha256:693561c2 
+app         1.0.0@sha256:d3c0df71   False       True    Applied revision: 1.0.0@sha256:d3c0df71
+app-base    1.0.0@sha256:d3c0df71   False       True    Applied revision: 1.0.0@sha256:d3c0df71
 ```
 
 The source records the verification in its `SourceVerified` condition:
@@ -712,7 +750,7 @@ kubectl -n p07-06-flux get ocirepository app-config -o jsonpath='{.status.condit
 
 <!-- gate: output -->
 ```
-verified signature of revision 1.0.0@sha256:693561c211fd1e92017411f1c65ab307b09be45a1b6e6e8b3ffebebfa29d7fde
+verified signature of revision 1.0.0@sha256:d3c0df711af71f59b826d14d9f06488c522cbeac03a510e0939b1497b0b3e6c1
 ```
 
 source-controller v1.10.3 verifies cosign v2 style signatures and cosign v3
@@ -741,7 +779,7 @@ replicas after the edit: 4
 
 On its next reconcile the Kustomization runs a server-side apply dry run,
 which finds that the field differs from the artifact, and it applies the
-artifact's value again. The lab waited about 65 seconds, a little over the
+artifact's value again. The lab waited about 64 seconds, a little over the
 1 minute interval:
 
 ```bash
@@ -762,10 +800,10 @@ artifact sets. A field that the artifact never sets is not one it corrects,
 and the lab did not test that case.
 
 The reconcile interval sets how quickly a drift is corrected, and the
-minimum for a Kustomization is 60 seconds ([Kustomization reference][9]). To
-stop Flux touching one object on purpose, for example while you debug it, the
-reference documents the annotation `kustomize.toolkit.fluxcd.io/reconcile:
-disabled`. The lab did not run it.
+reference advises a minimum of 60 seconds for a Kustomization
+([Kustomization reference][9]). To stop Flux touching one object on purpose,
+for example while you debug it, the reference documents the annotation
+`kustomize.toolkit.fluxcd.io/reconcile: disabled`. The lab did not run it.
 
 #### 7. prune: a new version removes an object
 
@@ -779,7 +817,7 @@ kubectl -n p07-06-app get cm
 <!-- gate: output -->
 ```
 NAME               DATA   AGE
-kube-root-ca.crt   1      2m16s
+kube-root-ca.crt   1      2m19s
 legacy             1      86s
 site               1      86s
 ```
@@ -796,13 +834,13 @@ flux reconcile source oci app-config -n p07-06-flux | tail -2; flux reconcile ku
 ► annotating OCIRepository app-config in p07-06-flux namespace
 ✔ OCIRepository annotated
 ◎ waiting for OCIRepository reconciliation
-✔ fetched revision 1.1.0@sha256:21dc7a1d604dd362562b757564a1599349093734b2dec4361eb1dd2dd95514a9
+✔ fetched revision 1.1.0@sha256:8fe25ed45799a02da48ad1f994903f5decdd1f612235b944e45c41844a5d5b46
 ► annotating Kustomization app-base in p07-06-flux namespace
 ✔ Kustomization annotated
 ◎ waiting for Kustomization reconciliation
-✔ applied revision 1.1.0@sha256:21dc7a1d604dd362562b757564a1599349093734b2dec4361eb1dd2dd95514a9
+✔ applied revision 1.1.0@sha256:8fe25ed45799a02da48ad1f994903f5decdd1f612235b944e45c41844a5d5b46
 NAME               DATA   AGE
-kube-root-ca.crt   1      2m20s
+kube-root-ca.crt   1      2m23s
 site               1      90s
 ```
 
@@ -830,8 +868,8 @@ flux reconcile source oci app-config -n p07-06-flux 2>&1 | tail -3; kubectl -n p
 ✔ OCIRepository annotated
 ◎ waiting for OCIRepository reconciliation
 ✗ context deadline exceeded
-ready=False serving=1.1.0@sha256:21dc7a1d604dd362562b757564a1599349093734b2dec4361eb1dd2dd95514a9
-failed to verify the signature using provider 'cosign': no matching signatures were found for 'registry.p07-06-registry.svc.cluster.local:5000/app-config@sha256:0466f3fffcc4aef71fee1bbde6d76eb4635c17cedfbdfa871bd02007a2d29680'
+ready=False serving=1.1.0@sha256:8fe25ed45799a02da48ad1f994903f5decdd1f612235b944e45c41844a5d5b46
+failed to verify the signature using provider 'cosign': no matching signatures were found for 'registry.p07-06-registry.svc.cluster.local:5000/app-config@sha256:856081345957b8fba9567d6c5c712baf35b4ab1190fed5deeacc37abcd2de37f'
 ```
 
 The OCIRepository is `Ready=False`. Its `SourceVerified` condition holds
@@ -949,7 +987,7 @@ helm push pkg/demo-0.1.0.tgz oci://localhost:$PF_REG/charts --plain-http 2>&1 | 
 <!-- gate: output -->
 ```text
 Pushed: localhost:5055/charts/demo:0.1.0
-Digest: sha256:b49c188c8d78605928aadac7f73d1fd0c59ea84fbaa16f0300ca02940edcc8f1
+Digest: sha256:0342356cb890c28144e185080db042b623531fe02b33761d15f561535b80ca07
 ```
 
 The cluster reads the chart through a `HelmRepository` of type `oci`.
@@ -1064,9 +1102,9 @@ kubectl -n p07-06-helm get deploy demo -o jsonpath='replicas after drift detecti
 <!-- gate: output -->
 ```text
 replicas after drift detection: 1
-64s   Normal    InstallSucceeded   helmrelease/demo   Helm install succeeded for release p07-06-helm/demo.v1 with chart demo 0.1.0
-1s    Warning   DriftDetected      helmrelease/demo   Cluster state of release p07-06-helm/demo.v1 has drifted from the desired state:...
-1s    Normal    DriftCorrected     helmrelease/demo   Cluster state of release p07-06-helm/demo.v1 has been corrected:...
+65s   Normal    InstallSucceeded   helmrelease/demo   Helm install succeeded for release p07-06-helm/demo.v1 with chart demo 0.1.0
+2s    Warning   DriftDetected      helmrelease/demo   Cluster state of release p07-06-helm/demo.v1 has drifted from the desired state:...
+2s    Normal    DriftCorrected     helmrelease/demo   Cluster state of release p07-06-helm/demo.v1 has been corrected:...
 ```
 
 The Deployment is back at 1 replica, the value in the chart. Flux recorded
@@ -1129,7 +1167,7 @@ sh.helm.release.v1.demo.v3 superseded
 sh.helm.release.v1.demo.v4 failed
 sh.helm.release.v1.demo.v5 deployed
 NAME   READY   UP-TO-DATE   AVAILABLE   AGE
-demo   1/1     1            1           4m20s
+demo   1/1     1            1           4m18s
 ```
 
 There are five release Secrets, one for each revision Helm wrote. A rollback
@@ -1164,9 +1202,9 @@ flux get helmreleases -n p07-06-flux; kubectl -n p07-06-helm get deploy demo
 <!-- gate: output -->
 ```text
 NAME    REVISION    SUSPENDED   READY   MESSAGE                                                                      
-demo    0.2.1       False       True    Helm upgrade succeeded for release p07-06-helm/demo.v6 with chart demo 0.2.1    
+demo    0.2.1       False       True    Helm upgrade succeeded for release p07-06-helm/demo.v6 with chart demo 0.2.1
 NAME   READY   UP-TO-DATE   AVAILABLE   AGE
-demo   1/1     1            1           5m6s
+demo   1/1     1            1           5m7s
 ```
 
 The release is `Ready` again on chart 0.2.1, and revision `v6` is the new
@@ -1209,17 +1247,17 @@ metadata:
     name: db-credentials
     namespace: p07-06-auto
 stringData:
-    password: ENC[AES256_GCM,data:KE4Hmoh4A1VH1KlHcTXgiQ==,iv:esY73HfOMY6O3eiPb/PL1V
+    password: ENC[AES256_GCM,data:OARFzvimZ2eK41NcowRgBA==,iv:mk+stvfuyqJ1QalrkYBC2j
 sops:
     age:
         - enc: |
             -----BEGIN AGE ENCRYPTED FILE-----
-            oobK8KTjctashxE=
+            /cd+Mpg5FSpTzUI=
             -----END AGE ENCRYPTED FILE-----
-          recipient: age1pq15xqumanvyk4tw3kkyj73hwmzkcd67cpsps7wkxyamgpfezr54rz43zl4
+          recipient: age1pq1z7fumyemrf7ntgmmesecxu4x3umk26syxg7qkp4dav5g2zc0tmyzyhvp
     encrypted_regex: ^(data|stringData)$
-    lastmodified: "2026-12-18T14:28:43Z"
-    mac: ENC[AES256_GCM,data:x1UnAicleMvMT0p1GtPLhXIO6NjT4bHp5GMLfr2AZxOF/5Cm8Sho8oE
+    lastmodified: "2026-12-18T15:49:01Z"
+    mac: ENC[AES256_GCM,data:x6VlqisLUZ84aCTQfz2fjbleCHbeA77DmwbmST3xFLtxyjuEKNgGZMl
     version: 3.13.3
 ```
 
@@ -1307,10 +1345,10 @@ flux get sources git -n p07-06-flux; flux get kustomizations secrets auto -n p07
 <!-- gate: output -->
 ```text
 NAME    REVISION            SUSPENDED   READY   MESSAGE                                           
-fleet   main@sha1:7c964c17  False       True    stored artifact for revision 'main@sha1:7c964c17'   
+fleet   main@sha1:4ad0e1c4  False       True    stored artifact for revision 'main@sha1:4ad0e1c4'
 NAME    REVISION            SUSPENDED   READY   MESSAGE                              
-secrets main@sha1:7c964c17  False       True    Applied revision: main@sha1:7c964c17    
-auto    main@sha1:7c964c17  False       True    Applied revision: main@sha1:7c964c17    
+secrets main@sha1:4ad0e1c4  False       True    Applied revision: main@sha1:4ad0e1c4
+auto    main@sha1:4ad0e1c4  False       True    Applied revision: main@sha1:4ad0e1c4
 ```
 
 Now check the two claims of this step: that Git holds only ciphertext, and
@@ -1500,8 +1538,11 @@ docker.io/library/busybox:1.36.0@sha256:9e2bbca079387d7965c3a9cee6d0c53f4f4e63ff
 
 The tag and the digest both moved in one line. The tag is what a reader
 sees, and the digest pins the exact image bytes. The author is `fluxbot`,
-and the commit message lists the change that the template built. Flux then
-applied the commit, and the Deployment rolled to the new image:
+and the commit message lists the change that the template built. The
+GitRepository interval is 10 minutes, so the script runs `flux reconcile
+source git fleet` here to fetch the commit at once. If you run the steps by
+hand, expect to wait up to 10 minutes for that fetch. Flux then applied the
+commit, and the Deployment rolled to the new image:
 
 ```bash
 kubectl -n p07-06-auto get deploy ticker -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
@@ -1515,7 +1556,9 @@ docker.io/library/busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2
 The write path needs care. The automation pushes with the credentials of the
 `fleet` GitRepository, so the Secret `gitea-auth` is a write credential. Scope
 it to the `fleet` repository only. A token that can push to every repository
-turns one compromised image update into a change to all of them.
+turns one compromised image update into a change to all of them. The lab did
+not do this: `gitea-auth` holds the Gitea admin password, which is acceptable
+only because Gitea is a throwaway server in the cluster.
 
 The lab pushed straight to `main`. A stricter setup pushes to a separate
 branch for review before it merges. The [ImageUpdateAutomation
@@ -1628,17 +1671,17 @@ flux get sources git -n p07-06-flux | tail -1 | awk '{print "before the webhook:
 <!-- gate: output -->
 
 ```text
-before the webhook: revision main@sha1:1964f168
+before the webhook: revision main@sha1:f068275a
 webhook answered HTTP 200
-after the webhook:  revision main@sha1:198f293a
+after the webhook:  revision main@sha1:c45127bb
 ```
 
-The revision moved from `main@sha1:1964f168` to `main@sha1:198f293a`
+The revision moved from `main@sha1:f068275a` to `main@sha1:c45127bb`
 within the 8 seconds. The interval is 10m, so the GitRepository did not
 poll on its own schedule. The Receiver's HTTP 200 caused the pull.
 
-The `auto` Kustomization applies the new file on its next reconcile. Check the
-ConfigMap, and the events that reached the sink:
+The new revision makes the `auto` Kustomization apply the file at once. Check
+the ConfigMap, and the events that reached the sink:
 
 ```bash
 kubectl -n p07-06-auto get cm note; kubectl -n p07-06-notify exec deploy/sink -- cat /tmp/events.log | jq -r 'select(.involvedObject.kind=="Kustomization") | [.involvedObject.name, .reason, (.message | .[0:70])] | @tsv' | sort | uniq | head -6
@@ -1650,11 +1693,11 @@ kubectl -n p07-06-auto get cm note; kubectl -n p07-06-notify exec deploy/sink --
 NAME   DATA   AGE
 note   1      8s
 auto    Progressing ConfigMap/p07-06-auto/note created
-auto    Progressing Health check passed in 34.725791ms
-auto    Progressing Health check passed in 5.058059465s
-auto    ReconciliationSucceeded Reconciliation finished in 239.232694ms, next run in 5m0s
-auto    ReconciliationSucceeded Reconciliation finished in 5.201641454s, next run in 5m0s
-secrets ReconciliationSucceeded Reconciliation finished in 258.386686ms, next run in 5m0s
+auto    Progressing Health check passed in 36.585279ms
+auto    Progressing Health check passed in 5.027439619s
+auto    ReconciliationSucceeded Reconciliation finished in 219.040021ms, next run in 5m0s
+auto    ReconciliationSucceeded Reconciliation finished in 5.188545004s, next run in 5m0s
+secrets ReconciliationSucceeded Reconciliation finished in 262.259374ms, next run in 5m0s
 ```
 
 The ConfigMap `note` exists. The sink received a `Progressing` event for
@@ -1722,10 +1765,14 @@ this relies on.
 The script pushes a directory `t` as the artifact `tenant-a:1.0.0`. It holds
 two subdirectories: `ok`, with one ConfigMap in the tenant's own namespace,
 and `escape`, which step 16 uses. The tenant's OCIRepository points at that
-artifact. Its `insecure: true` is there only because the lab registry serves
-plain HTTP, and the tenant's source has no `verify`. A real tenant source
-should verify, as step 4 does. The `ok` Kustomization reconciles under the
-tenant's account:
+artifact. Three things in this step are lab shortcuts, not a pattern to copy.
+The tenant artifact is not signed, and its source has no `verify`, where the
+platform artifact in step 4 is signed and verified. The source sets
+`insecure: true` because the lab registry serves plain HTTP. The tenant's
+account is bound to `cluster-admin` inside its namespace. A real tenant source
+verifies a signature with a `cosign-pub` Secret in the tenant's own namespace,
+reads from a registry over TLS, and has a narrower Role. The `ok`
+Kustomization reconciles under the tenant's account:
 
 ```yaml
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -1916,19 +1963,20 @@ docker stats --no-stream --format 'node container: {{.MemUsage}} ({{.MemPerc}} o
 <!-- gate: output -->
 
 ```text
-node container: 1.084GiB / 15.61GiB (6.94% of the engine memory)
+node container: 1.064GiB / 15.61GiB (6.82% of the engine memory)
 22
 ```
 
 <!-- gate: output -->
 
 ```text
-node memory before Flux and the lab: 519 MiB; peak sampled during the lab: 1104 MiB; difference: 585 MiB
+node memory before Flux and the lab: 528 MiB; peak sampled during the lab: 1105 MiB; difference: 577 MiB
 ```
 
-The node container used 519 MiB before Flux and the lab. The sampled peak was
-1104 MiB, which is 585 MiB above that base, and 22 pods were Running at the
-end. Run 1 measured 529 MiB, 1104 MiB and 575 MiB. These figures include the
+The node container used 528 MiB before Flux and the lab. The sampled peak was
+1105 MiB, which is 577 MiB above that base, and 22 pods were Running at the
+end. Run 1 measured 529 MiB, 1104 MiB and 575 MiB, and run 2 measured 519 MiB,
+1104 MiB and 585 MiB. These figures include the
 registry, Gitea and the sink. The pressure stall file below shows whether the
 kernel made any task wait for memory:
 
@@ -1939,15 +1987,15 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=9
-full avg10=0.00 avg60=0.00 avg300=0.00 total=9
+some avg10=0.00 avg60=0.00 avg300=0.00 total=43
+full avg10=0.00 avg60=0.00 avg300=0.00 total=20
 ```
 
 The file is read on the runner host, which also runs the kind node, so it
-covers the whole lab. `total` counts stall time in microseconds, and 9 is no
-memory stall to speak of. The lab measured one kind node, in two runs. It did
-not measure a production cluster or real workload load, so treat the numbers
-as this lab's footprint and not as sizing advice.
+covers the whole lab. `total` counts stall time in microseconds, and 43 and 20
+are no memory stall to speak of. The lab measured one kind node, in three
+runs. It did not measure a production cluster or real workload load, so treat
+the numbers as this lab's footprint and not as sizing advice.
 
 #### 18. Cleanup
 
@@ -2026,11 +2074,11 @@ cover that side. Check the upstream docs before you decide on that point.
 
 | Question | Flux | Argo CD |
 |---|---|---|
-| UI | Flux ships no UI. Its [FAQ][s2] lists third-party UIs. | The API server serves the Web UI ([architecture][s3]). |
+| UI | Flux ships no UI. Its [FAQ][s2] lists third-party UIs. | The API server exposes the API that the Web UI and the CLI use ([architecture][s3]); [07.04][s5] covers it. |
 | Multi-cluster | One Flux per cluster, or a Kustomization with `spec.kubeConfig.secretRef` that applies, health-checks, prunes and deletes in another cluster ([remote clusters][s4]). | Registered clusters and ApplicationSet, taught in [07.04][s5] and [11.06][s6]. |
 | Tenancy | Namespaces, a ServiceAccount that each reconcile impersonates, and two controller flags: `--no-cross-namespace-refs=true` and `--default-service-account=default` ([multitenancy][s7]). | AppProject, taught in [07.04][s8]. |
 | OCI-first sources | `OCIRepository` and `HelmRepository` with `type: oci` are v1 APIs. `OCIRepository` has `spec.verify`, which checks a cosign or notation signature ([OCIRepository][s9]). | Accepts OCI sources: a single layer of type `application/vnd.oci.image.layer.v1.tar+gzip`, or a Helm chart ([OCI support][s10]). |
-| Helm | helm-controller runs Helm install, upgrade and rollback, and keeps each release in Secrets. The lab output is under [One reconcile](#one-reconcile-step-by-step). | Not compared here. |
+| Helm | helm-controller runs Helm install, upgrade and rollback, and keeps each release in Secrets. The lab output is under [One reconcile](#one-reconcile-step-by-step). | Renders a chart with `helm template` and applies the output, so Argo CD owns the lifecycle and no Helm release Secrets exist. Helm hooks are mapped onto Argo CD hooks, which is annotation compatibility and not a guarantee of the same semantics ([Helm docs][s25]; hooks in [07.04][s5] section 8). |
 | Commit signature checks | `GitRepository` has `spec.verify` in the CRD schema ([CRD schemas][s11]). The lab did not run it. | GnuPG verification, covered in [07.04][s12] step 6a. |
 | Image automation | Built in, through image-reflector-controller and image-automation-controller. Neither is installed by default; add `--components-extra` ([image update guide][s13]). | Not compared here. |
 
@@ -2068,7 +2116,7 @@ shows each hop.
 1. **Fetch.** source-controller asks the registry for the newest version the
    OCIRepository's `ref` allows, every `interval`. It stores the result as a
    tarball artifact and names it by revision, `<tag>@sha256:<digest>` (the
-   `1.0.0@sha256:693561c2` in step 5, per the [OCIRepository reference][s17]).
+   `1.0.0@sha256:d3c0df71` in step 5, per the [OCIRepository reference][s17]).
    v2.10.2 also verifies the digest of every layer after it extracts the
    artifact ([release notes][s18]).
 2. **Verify.** With `spec.verify` set, the check happens before the artifact is
@@ -2099,20 +2147,23 @@ install, upgrade and rollback, and keeps Helm's own release Secrets in
 write to Git, so the loop applies their commit like any other (step 13, and
 the [image update guide][s21]).
 
-### Why an OCI artifact is a better unit than a Git checkout
+### OCI artifact or Git checkout as the unit
 
 A Git source names a commit. An OCI artifact is named by a tag and a digest,
 and the revision carries both. A tag can move to a different artifact, but a
-digest is a hash of the content, so it cannot. The signature check in step 5
-is made against the digest, and source-controller checks every layer again
-after extraction. The cosign code that reads v3 bundles is in the
+digest is a hash of the content, so it cannot. A Git commit is also an
+immutable, content-addressed revision. What differs is what the signature and
+the promotion attach to. The signature check in step 5 is made against the
+artifact's digest, and source-controller checks every layer again after
+extraction. The cosign code that reads v3 bundles is in the
 `internal/oci/cosign` package of [source-controller v1.10.3][s22].
 
-An artifact ties the deployed state to the bytes that were pushed, and you can
-sign it once, and promote it by digest. It also has a cost. It needs a registry
-and a push step, which a Git checkout does not. A team whose changes are
-already reviewed in Git may reasonably keep Git as its source, and use a
-signed artifact only where the supply chain needs one. Chapter
+An artifact is built once and promoted by digest, so the deployed state is
+tied to the bytes that were pushed. The signature attaches to that artifact,
+and the cluster needs no access to a repository. It also has a cost. It needs
+a registry and a push step, which a Git checkout does not. A team whose
+changes are already reviewed in Git may reasonably keep Git as its source, and
+use a signed artifact only where the supply chain needs one. Chapter
 [15.03][8] covers signing.
 
 ### Impersonation
@@ -2150,6 +2201,14 @@ documents it, so you can read what is claimed before you rely on it.
   on the GitRepository kind in the v2.10.2 CRD schemas.
   [07.04](04-gitops-argocd.md) step 6a covers the Argo CD side. Source:
   [GitRepository](https://fluxcd.io/flux/components/source/gitrepositories/).
+- **A Git write credential scoped to one repository.** Step 13 pushed with
+  the Gitea admin password. A real setup gives image automation a token or
+  deploy key that can write to the `fleet` repository only. Source: the
+  [ImageUpdateAutomation reference][iua-ref].
+- **A signed and verified tenant artifact.** The tenant artifact in step 15 is
+  not signed and its source has no `verify`. A tenant source takes the same
+  `spec.verify` as step 4, with its own public key Secret in the tenant's
+  namespace. Source: the [OCIRepository reference][s9].
 - **Image updates pushed to a separate branch for review.** The lab pushes to
   `main`. Source: the [image update guide][iu-guide].
 - **Providers that need an external service, and Receivers that are not
@@ -2198,15 +2257,14 @@ you still add.
 > covers both paths.
 
 > **In production:** set controller resources from your own measurements. The
-> lab measured one node over two runs, and the numbers in step 17 are not
+> lab measured one node over three runs, and the numbers in step 17 are not
 > sizing advice. Leader election is on in the args the chapter installs, which
 > matters as soon as a controller runs more than one replica.
 
 > **In production:** pin Flux by digest and follow the upgrade procedure. The
-> lab pins every controller image by digest and keeps the tag in a comment.
-> The v2.10.2 release notes tell you to follow the upgrade procedure for Flux
-> v2.7 and later before you move a cluster. Source: the
-> [upgrade procedure][upg].
+> lab pins every controller image as tag plus digest in the image reference.
+> The v2.10.2 release notes point to the v2.7+ upgrade procedure for clusters
+> coming from Flux v2.6. Source: the [upgrade procedure][upg].
 
 > **In production:** scope the image automation credential to one repository.
 > `ImageUpdateAutomation` pushes with the GitRepository's credential, so a
@@ -2249,8 +2307,12 @@ such as `p07-06-flux` and the registry port are the lab's.
 # Render the install, then check the images it names
 flux install --namespace=p07-06-flux --components=source-controller,kustomize-controller,helm-controller,notification-controller --components-extra=image-reflector-controller,image-automation-controller --export > flux.yaml
 grep 'image: ghcr.io' flux.yaml | sort
+# Apply it through the kustomization.yaml shown below, not flux.yaml alone
+kubectl apply -k .
 
-# Push a directory as an artifact, and sign its digest
+# Push a directory as an artifact, and sign its digest. --insecure-registry
+# allows plain HTTP and is for the lab registry only; use TLS in production.
+# <hash> is `tar -cf - v1 | shasum | cut -d" " -f1`, the lab's own label.
 flux push artifact oci://localhost:5055/app-config:1.0.0 --path=v1 --insecure-registry --source=lab-script --revision="1.0.0@sha1:<hash>" -o json
 cosign sign --key cosign.key --use-signing-config=false --tlog-upload=false --yes localhost:5055/app-config@<digest>
 
@@ -2269,6 +2331,44 @@ flux create tenant tenant-a --with-namespace=p07-06-tenant-a --skip-namespace --
 
 # Remove Flux, its CRDs and its cluster roles
 flux uninstall --namespace=p07-06-flux --silent
+```
+
+The `kustomization.yaml` that the install goes through carries the lockdown
+flags and the `restricted` labels, as in step 3. An install without it has no
+`--no-cross-namespace-refs` and no `--default-service-account`:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: "(kustomize-controller|helm-controller|notification-controller|image-reflector-controller|image-automation-controller)"
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --no-cross-namespace-refs=true
+  - target:
+      kind: Deployment
+      name: "(kustomize-controller|helm-controller)"
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --default-service-account=default
+  - target:
+      kind: Namespace
+      name: p07-06-flux
+    patch: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: p07-06-flux
+        labels:
+          pod-security.kubernetes.io/enforce: restricted
+          pod-security.kubernetes.io/audit: restricted
+          pod-security.kubernetes.io/warn: restricted
 ```
 
 The skeleton below applies one OCI artifact as one tenant, and shows the
@@ -2426,9 +2526,10 @@ Checklist for each tenant before it reconciles:
 
 6. What did the lab not measure?
 
-   **Answer.** One single-node kind cluster, in two runs. The node container's
-   memory went from 519 MiB before Flux to a sampled peak of 1104 MiB, a
-   difference of 585 MiB in the final run and 575 MiB in the first. The lab did
+   **Answer.** One single-node kind cluster, in three runs. The node container's
+   memory went from 528 MiB before Flux to a sampled peak of 1105 MiB, a
+   difference of 577 MiB in the final run and 575 MiB and 585 MiB in the
+   first two. The lab did
    not measure a production cluster, real workload load or several clusters,
    and it did not run the Gitea chart. Treat the numbers as the footprint of
    this lab.
@@ -2472,6 +2573,8 @@ Checklist for each tenant before it reconciles:
 [faq]: https://fluxcd.io/flux/faq/
 [1]: ../examples/security-lab/evidence/07-06.txt
 [2]: https://github.com/fluxcd/flux2/releases/download/v2.10.2/flux_2.10.2_checksums.txt
+[2b]: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign_checksums.txt
+[2c]: https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.checksums.txt
 [3]: https://github.com/FiloSottile/age/releases/tag/v1.4.0
 [4]: https://gitea.com/gitea/helm-gitea/src/branch/main/values.yaml
 [5]: https://fluxcd.io/flux/installation/configuration/multitenancy/
@@ -2488,7 +2591,7 @@ Checklist for each tenant before it reconciles:
 [s1]: 04-gitops-argocd.md
 [s2]: https://fluxcd.io/flux/faq/
 [s3]: https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/
-[s4]: https://fluxcd.io/flux/components/kustomize/kustomizations/#remote-clusters-multi-cluster
+[s4]: https://fluxcd.io/flux/components/kustomize/kustomizations/#kubeconfig-remote-clusters
 [s5]: 04-gitops-argocd.md
 [s6]: ../11-advanced-production-patterns/06-multi-cluster-and-fleet.md
 [s7]: https://fluxcd.io/flux/installation/configuration/multitenancy/
@@ -2509,7 +2612,8 @@ Checklist for each tenant before it reconciles:
 [s22]: https://github.com/fluxcd/source-controller/tree/v1.10.3
 [s23]: https://fluxcd.io/flux/components/helm/helmreleases/
 [s24]: https://fluxcd.io/flux/installation/configuration/multitenancy/
-[run2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50313116114
+[s25]: https://argo-cd.readthedocs.io/en/stable/user-guide/helm/
+[run2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50328114453
 [prov]: https://fluxcd.io/flux/components/notification/providers/
-[remote]: https://fluxcd.io/flux/components/kustomize/kustomizations/#remote-clusters-multi-cluster
+[remote]: https://fluxcd.io/flux/components/kustomize/kustomizations/#kubeconfig-remote-clusters
 [upg]: https://github.com/fluxcd/flux2/discussions/5572
