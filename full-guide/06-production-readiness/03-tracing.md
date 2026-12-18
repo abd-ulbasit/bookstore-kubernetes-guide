@@ -100,7 +100,7 @@ contents. These threats belong to tracing. Log lines belong to
 | Spans cross the pod network in cleartext, so anything that can observe that traffic reads them | [TLS on the OTLP receivers and on the Collector-to-Tempo hop](#tracing-namespace) | [11.04](../11-advanced-production-patterns/04-service-mesh.md) for workload mTLS |
 | A caller outside the cluster sends its own `traceparent` or `baggage`, and that context reaches every service the request touches | [Start a new trace at the public edge, and propagate only the trace context](#propagation) | This chapter. [13.07](../13-grand-capstone-bookstore-platform/07-edge-gateway-waf-rate-limiting.md) covers the edge itself |
 | A profile endpoint (`/debug/pprof`) is reachable from neighbours or published, and it shows code paths and allocation sites | [A NetworkPolicy that admits only the scraper](#profiling-exposure), and `kubectl port-forward` for people | This chapter. The Go docs carry no exposure warning, so the rule is the guide's own |
-| Tail sampling runs on more than one Collector replica, so a gateway decides on part of a trace and drops the span that explains an error | [Route by trace ID in an agent tier, and fence the tiers with NetworkPolicies](#collector-tiers) | This chapter. The loadbalancing exporter and tail sampling READMEs |
+| Tail sampling runs on more than one Collector replica, so a gateway decides on part of a trace and drops the span that explains an error | [Route by trace ID in an agent tier](#collector-tiers), and [fence the tiers with NetworkPolicies](#collector-manifests) | This chapter. The loadbalancing exporter and tail sampling READMEs |
 
 The Collector is a backstop, not the first line. A service should not write
 a value into an attribute at all. The Collector's rules catch only the keys
@@ -1997,7 +1997,8 @@ section describes.
 ### 9. The Collector in two tiers {#collector-steps}
 
 Steps 9a to 9h run the Collector in two tiers, in a kind cluster of their
-own. Steps 9c and 9g are deliberate failures. Step 9c routes by service name
+own. Steps 9c and 9g are deliberate failures, and step 9b ends with a
+deliberate refused connection. Step 9c routes by service name
 to show a split trace. Step 9g stops the gateways to show what a lost tier
 looks like. The steps use the script
 [`06-03-collector.sh`](../examples/security-lab/labs/06-03-collector.sh), and
@@ -2090,6 +2091,10 @@ plane and a worker. The harness used `cluster=none`, which is why the
 transcript header reads "a kind cluster of 0 nodes": the script made its own
 cluster. The lab has two nodes by design, a sender and an agent on each, and
 the two node containers used 0.9 GiB after the lab (step 9h).
+
+The lab's kind config gives etcd `unsafe-no-fsync`, which skips fsync and is
+for throwaway clusters only. Do not copy it into a cluster you keep. The
+script header and the transcript header say so too.
 
 The script checks each download against the SHA-256 published beside it, and
 it prints the result for both before it makes the cluster:
@@ -2497,8 +2502,8 @@ on all interfaces. From v0.123.0, the old `address` setting is ignored. The
 bookstore's own Collector config uses the same reader, in the `telemetry`
 block of
 [`otel-collector.yaml`](../examples/bookstore-platform/observability/otel-collector.yaml).
-The internal telemetry page says that these metrics "do not inherently imply
-data loss since there could be retries."
+For the exporter failure metrics, the internal telemetry page says they "do
+not inherently imply data loss since there could be retries."
 
 | Metric | What it answers |
 |---|---|
