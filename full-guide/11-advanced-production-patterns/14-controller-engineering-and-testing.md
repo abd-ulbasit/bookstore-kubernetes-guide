@@ -15,8 +15,8 @@ ch.05](../08-day-2-operations/05-operators-and-crds.md): CRDs and the
 controllers that act on them · [Part 00
 ch.06](../00-foundations/06-declarative-api-model.md): desired and observed
 state · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md):
-least-privilege RBAC · the previous chapter, Part 11 ch.13
-<!-- link-later: 11.13 -->
+least-privilege RBAC · the previous chapter, [Part 11
+ch.13](13-crd-validation-versions-and-storage-migration.md)
 
 **You'll know after this:**
 
@@ -268,8 +268,8 @@ conditions:
       lastTransitionTime: {type: string, format: date-time}
 ```
 
-The rules for naming fields and conditions are API design, which chapter 11.13
-covers. <!-- link-later: 11.13 -->
+The rules for naming fields and conditions are API design, which chapter
+[11.13](13-crd-validation-versions-and-storage-migration.md) covers.
 
 ### Conflicts: read the latest version, retry on 409
 
@@ -813,7 +813,7 @@ and `observedGeneration` is still 1 because the Shelf's spec did not change.
 
 The v2 controller adopted the objects the old one made. It did not recreate
 them. The test does not cover a CRD version change, which is the subject of
-chapter 11.13 <!-- link-later: 11.13 -->, and it does not cover a downgrade.
+chapter [11.13](13-crd-validation-versions-and-storage-migration.md), and it does not cover a downgrade.
 
 ### Which layer sees what
 
@@ -822,7 +822,7 @@ chapter 11.13 <!-- link-later: 11.13 -->, and it does not cover a downgrade.
 | envtest | Reconcile logic against a real API server: validation, defaults, finalizers, owner references, read-your-writes lag, and whether a converged controller writes again | Pods, the kubelet, the garbage collector and the network |
 | kubeconform | Field names and types in manifests and CRD schemas, offline, before anything is applied | What the controller does with a valid object |
 | Chainsaw | A running controller in a cluster: the status and the objects it writes, and failures such as a Secret that never arrives | Upgrades and downgrades, unless a test performs them |
-| Upgrade test | An object made by the old controller, kept through an image swap without a recreate | A CRD version change (chapter 11.13 <!-- link-later: 11.13 -->) and a downgrade |
+| Upgrade test | An object made by the old controller, kept through an image swap without a recreate | A CRD version change (chapter [11.13](13-crd-validation-versions-and-storage-migration.md)) and a downgrade |
 | None of them | Behaviour under sustained load, and a downgrade to an older image | Anything outside the cases the tests write down |
 
 ## Client tooling
@@ -2460,8 +2460,8 @@ with the lab's numbers: 5 skips counted by the ReplicaSet controller (step
 > **In production:** upgrade in this order: the CRD first, then the
 > controller. Keep a rollback path and test it. The step 10 test starts v1,
 > lets it build objects, and then replaces v1 with v2 without recreating
-> them. The full upgrade order and its rollback are in 11.13
-> <!-- link-later: 11.13 -->.
+> them. The order of a CRD version change, and which of its steps can be undone, are
+> in [11.13](13-crd-validation-versions-and-storage-migration.md).
 
 > **In production:** run envtest, kubeconform and Chainsaw in CI. The
 > pipeline steps are in [07.03][ch-07-03]. Run them on each pull request, not
