@@ -65,17 +65,20 @@ routed by tenant + region + severity.**
 
 - **Signal sources.** Every v2 service (catalog, orders, payments-gateway,
   search, events, recommendations) uses the OpenTelemetry SDK. The SDK
-  emits OTLP (`gRPC`) to a Collector running as a DaemonSet on the local
-  node. Istio also emits traces (sidecar `tracing` config); the storefront
-  edge emits access logs as OTLP. Kafka brokers expose JMX metrics scraped
-  by the Collector's `prometheus` receiver. **Three pipelines into one
-  Collector.**
-- **The Collector pipeline.** A standard config: receivers (`otlp`,
-  `prometheus`, `filelog`) → processors (`batch` + `memory_limiter` +
-  `resource` to add tenant / region attributes + `tail_sampling` for
-  trace volume) → exporters (`otlphttp/tempo`, `otlphttp/loki`,
-  `prometheusremotewrite`). One pipeline per signal type; one receiver
-  can feed multiple pipelines.
+  emits OTLP (`gRPC`) to a node-local Collector agent, which runs as a
+  DaemonSet. Istio also emits traces (sidecar `tracing` config); the
+  storefront edge emits access logs as OTLP. Kafka brokers expose JMX
+  metrics scraped by the Collector's `prometheus` receiver. **Three
+  pipelines into one agent tier.**
+- **The Collector tiers.** The agent runs receivers (`otlp`, `prometheus`,
+  `filelog`) into processors (`memory_limiter`, `resource` to add tenant
+  and region attributes, `attributes/redact`, `batch`). Logs and metrics
+  leave the agent for Loki and Prometheus. Traces go to a gateway tier
+  through the `loadbalancing` exporter (`routing_key: traceID`, `k8s`
+  resolver). Only the gateway runs `tail_sampling`, and it exports traces
+  to Tempo. One pipeline per signal type; one receiver can feed multiple
+  pipelines. The reason for the split is in
+  [the tracing chapter](../06-production-readiness/03-tracing.md).
 - **Backends.**
   - **Tempo** (traces). Stores spans by `traceId`. Query language is
     **TraceQL** ("show me traces where catalog took > 1s and downstream
@@ -140,7 +143,8 @@ flowchart LR
     end
 
     subgraph collector["opentelemetry-system"]
-      otel["OpenTelemetryCollector<br/>DaemonSet<br/>receivers: otlp + prometheus + filelog<br/>processors: batch + memory_limiter + resource + tail_sampling<br/>exporters: tempo + loki + prometheusremotewrite"]
+      agent["Collector agent<br/>DaemonSet<br/>receivers: otlp + prometheus + filelog<br/>processors: memory_limiter + resource + attributes/redact + batch<br/>exporters: loadbalancing (traces) + loki + prometheusremotewrite"]
+      gateway["Collector gateway<br/>Deployment<br/>processors: tail_sampling<br/>exporter: tempo"]
     end
 
     subgraph backends["Backends (one ns each)"]
@@ -154,17 +158,18 @@ flowchart LR
       am["Alertmanager<br/>routes by tenant + region + severity<br/>PagerDuty / Slack / digest"]
     end
 
-    cat -->|"OTLP gRPC"| otel
-    ord -->|"OTLP gRPC"| otel
-    pay -->|"OTLP gRPC"| otel
-    sea -->|"OTLP gRPC"| otel
-    ev  -->|"OTLP gRPC"| otel
-    rec -->|"OTLP gRPC"| otel
-    ist -->|"OTLP + filelog"| otel
+    cat -->|"OTLP gRPC"| agent
+    ord -->|"OTLP gRPC"| agent
+    pay -->|"OTLP gRPC"| agent
+    sea -->|"OTLP gRPC"| agent
+    ev  -->|"OTLP gRPC"| agent
+    rec -->|"OTLP gRPC"| agent
+    ist -->|"OTLP + filelog"| agent
 
-    otel -->|"traces"| tempo
-    otel -->|"logs"| loki
-    otel -->|"metrics"| prom
+    agent -->|"traces"| gateway
+    gateway -->|"traces"| tempo
+    agent -->|"logs"| loki
+    agent -->|"metrics"| prom
 
     tempo --> gr
     loki  --> gr
@@ -539,6 +544,12 @@ kubectl apply -f examples/bookstore-platform/observability/grafana-dashboards.ya
 kubectl apply -f examples/bookstore-platform/observability/prometheus-rules.yaml
 kubectl apply -f examples/bookstore-platform/observability/alertmanager-routes.yaml
 ```
+
+The manifest applied here runs one DaemonSet tier with `tail_sampling` in
+its traces pipeline, so it does not create the gateway that
+[How it works](#how-it-works-under-the-hood) describes. It keeps the lab
+small. For the two-tier shape, see
+[the tracing chapter](../06-production-readiness/03-tracing.md).
 
 The collector image is the contrib build 0.153.0, pinned by digest on
 GHCR. The tag sits in the file as a comment. Its `attributes/redact`
@@ -1867,7 +1878,7 @@ concepts:
   protects the Collector itself; `resource` adds/removes attributes;
   `attributes` mutates spans/logs; `tail_sampling` keeps a fraction of
   traces, biased toward the interesting ones (slow, error-status,
-  rare).
+  rare). It belongs on the gateway tier, not on the node agents.
 - **Exporters** send signals onward. `otlphttp/tempo`, `otlphttp/loki`,
   `prometheusremotewrite/prometheus`, `kafka`, `file`. One signal can
   fan out to multiple exporters (e.g. `prometheusremotewrite` to two
@@ -1883,8 +1894,14 @@ at trace end ("keep 100 % of error traces, 100 % of slow traces, 1 %
 of fast healthy traces"). Tail requires the Collector to buffer the
 trace until all spans arrive (~30s); the budget is RAM. Worth it: the
 production-shape sampling decision needs the trace's full picture
-("did this trace include a 500? then keep it"). v2 uses tail sampling
-with policies in the Collector config.
+("did this trace include a 500? then keep it"). Tail sampling needs every
+span of a trace on one Collector. On a DaemonSet, each node's Collector
+sees only its own spans, so it judges partial traces and can decide
+wrongly. The fix is two layers: a node agent that routes spans by trace ID
+with the `loadbalancing` exporter, and a gateway that runs `tail_sampling`
+with its policies. v2 runs tail sampling with policies on the gateway
+tier. [Part 06 ch.03](../06-production-readiness/03-tracing.md) covers the
+same split.
 
 **Tempo TraceQL.** Query language. Examples:
 
@@ -1995,9 +2012,13 @@ traceparent if Stripe echoes a correlation id).
 > keeps 100 % cost-per-stored-trace. Tail-based sampling drops
 > the 99 % of *uninteresting* traces and keeps the 1 % of
 > interesting ones: a 100x cardinality reduction with no
-> debugging loss. Worth the Collector RAM. v2 ships
-> `tail_sampling` with `errors_first` + `latency_first` + a 1 %
-> background sample.
+> debugging loss. Worth the Collector RAM. v2 ships `tail_sampling` on the
+> gateway tier, not the DaemonSet, with `errors_first` + `latency_first` +
+> a 1 % background sample. The gateway holds `num_traces` (default 50000)
+> traces for `decision_wait` (default 30s) in memory, so size its memory
+> for that. OpenTelemetry's own advice is one well-resourced gateway,
+> unless you have a robust sticky-routing strategy for several gateway
+> replicas.
 
 > **In production:** **The "trace propagation hole" footgun.**
 > One service that does not propagate `traceparent` becomes a
@@ -2130,6 +2151,11 @@ not on a run of this chapter:
   ([VictoriaMetrics single node][vm-single]). The lab set neither.
 - **A replicated receiver, and both Prometheus replicas down at once.** The
   lab had one receiver and deleted one replica at a time.
+- **The two-tier trace sampling shape.** No gateway tier ran. The manifest
+  applied in step 5 is a single DaemonSet tier, and no span passed through
+  `tail_sampling` or the `loadbalancing` exporter in this chapter. The
+  same-Collector rule, the defaults and the sticky-routing caution come
+  from the OpenTelemetry gateway page and the processor README.
 
 [t-design]: https://thanos.io/tip/thanos/design.md/
 [t-storage]: https://thanos.io/tip/thanos/storage.md/
@@ -2213,8 +2239,8 @@ Checklist (the observability story closed when all nine are yes):
 
 - [ ] All v2 services emit OTLP from the SDK; CI lints for `otelhttp` +
       `otelgrpc` middleware presence.
-- [ ] OpenTelemetryCollector DaemonSet is Running; the collector logs
-      show "pipelines started".
+- [ ] The agent DaemonSet is Running, and in production the gateway too;
+      the collector logs show "pipelines started" on each tier.
 - [ ] Tempo + Loki + Prometheus all have data for a known traceId;
       Grafana renders all three for the same request.
 - [ ] Per-tenant variable on the Bookstore Overview dashboard filters
@@ -2223,8 +2249,9 @@ Checklist (the observability story closed when all nine are yes):
       burst pages the receiver.
 - [ ] Alertmanager silences are scoped (tenant+region): not silenced
       everywhere by accident.
-- [ ] Tail sampling keeps 100 % of errors + 100 % of slow; the trace
-      volume is bounded.
+- [ ] Tail sampling runs on the gateway tier, not the DaemonSet (the lab's
+      single tier is the exception), and keeps 100 % of errors + 100 % of
+      slow; the trace volume is bounded.
 - [ ] Both replicas remote_write to a dedup-aware receiver; the replica
       label is dropped before it arrives.
 - [ ] An alert on remote write lag exists, not only on failed samples.
@@ -2250,7 +2277,7 @@ Checklist (the observability story closed when all nine are yes):
 3. **You enable tail sampling on the OTel collector at 1% rate. Then a customer reports "checkout was slow at 14:32", but no trace exists. What went wrong, and what's the right tail-sampling policy?**
    <details><summary>Show answer</summary>
 
-   1% probabilistic sampling means 99% of traces are dropped at the collector, including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want.
+   1% probabilistic sampling means 99% of traces are dropped at the collector, including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want. A per-node agent sees only that node's spans, so a trace that crosses nodes is judged in pieces.
 
    </details>
 
@@ -2313,6 +2340,21 @@ Checklist (the observability story closed when all nine are yes):
 
    </details>
 
+9. **Why does `tail_sampling` on a DaemonSet keep or drop traces wrongly?**
+   <details><summary>Show answer</summary>
+
+   `tail_sampling` decides when a trace ends, using the spans it has
+   received. It makes accurate decisions only if every span of a trace
+   reaches the same Collector instance. A DaemonSet runs one Collector per
+   node, so a trace that crosses nodes reaches each node's Collector in
+   pieces. Each piece is judged alone. The policy can keep the fragment
+   with the error and drop the rest, or drop a fragment that looked healthy
+   although the whole trace was slow. The fix is two layers. A node agent
+   uses the `loadbalancing` exporter with `routing_key: traceID`, so all
+   spans of a trace go to one gateway, and the gateway runs `tail_sampling`.
+
+   </details>
+
 ## Further reading
 
 - **OpenTelemetry Collector docs**
@@ -2371,3 +2413,12 @@ Checklist (the observability story closed when all nine are yes):
 - **Grafana Mimir architecture**
   <https://grafana.com/docs/mimir/latest/get-started/about-grafana-mimir-architecture/>;
   the components and the object storage requirement.
+- **OpenTelemetry Collector gateway deployment**
+  <https://opentelemetry.io/docs/collector/deploy/gateway/>; the two-tier
+  pattern: a load-balancing tier in front of a tail-sampling tier.
+- **Tail sampling processor README**
+  <https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/tailsamplingprocessor/README.md>;
+  the same-Collector rule, `decision_wait` and `num_traces`.
+- **Load-balancing exporter README**
+  <https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/loadbalancingexporter/README.md>;
+  the `routing_key` values and the resolvers.
