@@ -80,7 +80,11 @@ case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker 
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
 for t in git curl jq openssl base64; do command -v $t >/dev/null 2>&1 || { echo "$t is not installed" >&2; exit 2; }; done
 
-work=$(mktemp -d) && cd "$work" || exit 1
+# The work directory sits under $HOME by default: Colima and Docker Desktop
+# share only $HOME with the VM, and a kind bind mount from /tmp or /var/folders
+# shows up empty there. LAB_TMPDIR overrides it.
+base=${LAB_TMPDIR:-$HOME/.cache}
+mkdir -p "$base" && work=$(mktemp -d "$base/p07-07.XXXXXX") && cd "$work" || exit 1
 mkdir bin policies charts srv
 export KUBECONFIG="$work/kubeconfig"
 export PATH="$work/bin:$PATH"
@@ -232,8 +236,9 @@ EOF
 }
 footprint() {
   echo "## $1: the footprint, measured"
+  names=$(docker ps --format '{{.Names}}' | grep '^p07-07-' | tr '\n' ' ')
   run <<'CMD'
-docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --format '{{.Names}}' | grep '^p07-07-')
+[ -n "$names" ] && docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $names
 cat /proc/pressure/memory
 CMD
 }
@@ -254,6 +259,7 @@ cat > gitea-values.yaml <<EOF
 image: {tag: "1.27.0", digest: "$GITEA_DIGEST", rootless: true}
 podSecurityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
 containerSecurityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+serviceAccount: {create: true, automountServiceAccountToken: false}
 persistence: {enabled: false}
 valkey-cluster: {enabled: false}
 postgresql-ha: {enabled: false}
@@ -282,8 +288,10 @@ run <<'CMD'
 helm install gitea charts/gitea.tgz -n p07-07-gitea -f gitea-values.yaml --wait --timeout 8m | head -3
 kubectl -n p07-07-gitea get pods
 kubectl -n p07-07-gitea get pods -o jsonpath='{range .items[*]}{.spec.containers[*].image}{"\n"}{end}'
+kubectl -n p07-07-gitea get pods -o jsonpath='serviceAccountName={.items[0].spec.serviceAccountName}{"\n"}{range .items[0].spec.volumes[*]}volume={.name}{"\n"}{end}'
 CMD
 check 'Gitea is Ready and runs the pinned image' 'kubectl -n $NS_GIT get pods --no-headers | grep -q "gitea-.* 1/1 *Running" && kubectl -n $NS_GIT get pods -o jsonpath="{.items[*].spec.containers[*].image}" | grep -q "$GITEA_DIGEST"'
+check 'Gitea runs as its own ServiceAccount with no token volume' '[ "$(kubectl -n $NS_GIT get pods -o jsonpath="{.items[0].spec.serviceAccountName}")" = gitea ] && ! kubectl -n $NS_GIT get pods -o jsonpath="{.items[0].spec.volumes[*].name}" | grep -q kube-api-access'
 
 echo '## step 4: the repository, a token for Argo CD that can only read, a token for the reaper'
 kubectl -n $NS_GIT port-forward svc/gitea-http 3007:3000 >/dev/null 2>&1 &
@@ -356,7 +364,7 @@ stringData: {type: git, url: "$SHOP", username: preview-admin, password: "$ARGO_
 ---
 apiVersion: v1
 kind: Secret
-metadata: {name: gitea-pr-token, namespace: $NS_ARGO}
+metadata: {name: gitea-pr-token, namespace: $NS_ARGO, labels: {argocd.argoproj.io/secret-type: scm-creds}}
 stringData: {token: "$ARGO_TOKEN"}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -439,11 +447,12 @@ spec:
       ports: [{protocol: TCP, port: 3000}]
 YAML
 echo "$ helm install argocd (the chart digest is checked first), then kubectl apply the repository Secret, the AppProject and the Gitea NetworkPolicies"
-argo_install $NS_ARGO --set-string "configs.params.applicationsetcontroller\.allowed\.scm\.providers=$GITEA_URL/"
+argo_install $NS_ARGO --set-string "configs.params.applicationsetcontroller\.allowed\.scm\.providers=$GITEA_URL/" --set-string "configs.params.applicationsetcontroller\.enable\.tokenref\.strict\.mode=true"
 echo
 run <<'CMD'
 kubectl -n p07-07-argocd get pods
 echo "allowed SCM providers: $(kubectl -n p07-07-argocd get cm argocd-cmd-params-cm -o jsonpath='{.data.applicationsetcontroller\.allowed\.scm\.providers}')"
+echo "tokenRef strict mode: $(kubectl -n p07-07-argocd get cm argocd-cmd-params-cm -o jsonpath='{.data.applicationsetcontroller\.enable\.tokenref\.strict\.mode}')"
 kubectl apply -f netpol-a.yaml -f argo-a.yaml
 CMD
 check 'the application controller and the ApplicationSet controller are Ready' 'kubectl -n $NS_ARGO get pods --no-headers | grep -q "argocd-application-controller.*1/1 *Running" && kubectl -n $NS_ARGO get pods --no-headers | grep -q "applicationset-controller.*1/1 *Running"'
