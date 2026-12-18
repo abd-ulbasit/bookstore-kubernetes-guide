@@ -17,7 +17,9 @@
 #   6a  three namespaces labelled restricted, and the ServiceAccounts
 #   6b  a worker that exposes two metrics, with a default-deny NetworkPolicy
 #   6c  the guard-rail settings (mode, rate limit, approval window, runbooks)
-#       and one ServiceAccount per runbook, each with a Role for one object
+#       and one ServiceAccount per runbook, each with a Role for one object;
+#       the receiver, which may not delete the cache, starts a Job that can
+#       (the gap an admission policy has to close)
 #   6d  Prometheus, Alertmanager and a small receiver (about 150 lines of
 #       Python, standard library only) instead of Argo Events; the receiver's
 #       decision function
@@ -27,11 +29,13 @@
 #   6g  the mode flips to enforce and the next page runs the Job for real
 #   6h  the alert fires again and the rate limit refuses a second run
 #   6i  a destructive runbook is refused until a human approves it; the
-#       receiver cannot approve itself (deliberate)
+#       receiver cannot approve itself (deliberate); one approval is good for
+#       one run (the second page is refused)
 #   6j  the kill switch
 #   6k  the audit record: immutable, appended by the receiver, never edited
 #       (an edit is deliberate)
-#   6l  toil counted from the audit record and Alertmanager's own counter
+#   6l  toil counted from the audit record, Alertmanager's own counter and
+#       Prometheus's ALERTS_FOR_STATE series
 #   6m  the RBAC an AI triage agent would get: read only, no Secrets, no exec
 #   6n  the footprint
 #   6o  teardown
@@ -42,10 +46,10 @@
 # cleanup deletes the three namespaces. It refuses to start if one exists.
 #
 # Why a receiver and not Argo Events: an EventSource and a Sensor need an
-# EventBus, and the EventBus example runs 3 NATS replicas ("if it is < 3, set
-# it to 3, that is the minimal requirement"), so Argo Events is at least 6 Pods
-# (controller, 3 bus, EventSource, Sensor) before the first alert. The receiver
-# is one Pod and the guard rails are visible in one function.
+# EventBus, and with a NATS JetStream bus the Argo Events example brings up a
+# StatefulSet "with 3 replicas", so Argo Events is at least 6 Pods (controller,
+# 3 bus, EventSource, Sensor) before the first alert. The receiver is one Pod
+# and the guard rails are visible in one function.
 #
 # Four steps are labelled deliberate: a webhook call with no token, a request
 # from a Pod the NetworkPolicy does not allow, the receiver trying to approve
@@ -78,6 +82,12 @@ requests() { # Alertmanager's own count of webhook requests
     awk '$1 == "alertmanager_notification_requests_total{integration=\"webhook\"}" {print $2}'
 }
 
+episodes() { # episodes ALERTNAME: firing episodes in the last hour, from Prometheus
+  local q='sum by (alertname) (changes(ALERTS_FOR_STATE[1h]) + 1)'
+  kubectl exec -n "$OPS" deploy/prometheus -- wget -q -O- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$q" '$q | @uri')" |
+    jq -r --arg n "$1" '.data.result[] | select(.metric.alertname == $n) | .value[1]'
+}
+
 # ---- guards -----------------------------------------------------------------
 for t in kubectl jq docker; do command -v "$t" >/dev/null 2>&1 || { echo "needs $t" >&2; exit 2; }; done
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
@@ -95,6 +105,9 @@ export OPS APP APR work
 # ---- pins -------------------------------------------------------------------
 # busybox 1.36, python 3.14-alpine, kubectl v1.37.2, Prometheus v3.17.0 and
 # Alertmanager v0.35.1: the tag is in a comment where the digest is used.
+
+KUBECTL_IMAGE="registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc"
+export KUBECTL_IMAGE
 
 # ---- 6a ---------------------------------------------------------------------
 echo '## step 6a: three namespaces at restricted, and a ServiceAccount for every workload'
@@ -276,6 +289,7 @@ for q in "patch deployment/worker -n p15-11-app --as=$R:remediate-restart" \
          "delete configmap/worker-cache-index -n p15-11-app --as=$R:remediate-reset-cache" \
          "patch deployment/worker -n p15-11-app --as=$R:remediate-reset-cache" \
          "create jobs -n p15-11-ops --as=$R:receiver" \
+         "delete configmap/worker-cache-index -n p15-11-app --as=$R:receiver" \
          "update configmaps -n p15-11-ops --as=$R:receiver" \
          "delete configmaps -n p15-11-ops --as=$R:receiver" \
          "create configmaps -n p15-11-approvals --as=$R:receiver" \
@@ -286,6 +300,36 @@ done
 CMD
 check 'the restart runbook can patch the worker and nothing else' '[ "$(kubectl auth can-i patch deployment/worker -n $APP --as=system:serviceaccount:$OPS:remediate-restart)" = yes ] && [ "$(kubectl auth can-i delete deployment/worker -n $APP --as=system:serviceaccount:$OPS:remediate-restart)" = no ]'
 check 'the receiver cannot update or delete a ConfigMap' '[ "$(kubectl auth can-i update configmaps -n $OPS --as=system:serviceaccount:$OPS:receiver)" = no ] && [ "$(kubectl auth can-i delete configmaps -n $OPS --as=system:serviceaccount:$OPS:receiver)" = no ]'
+# The gap: create on Jobs lets the receiver run a Pod as any ServiceAccount in
+# its namespace. The probe only asks what that ServiceAccount may do.
+echo '## the gap: the receiver cannot delete the cache, and can start a Pod that can'
+run <<'CMD'
+kubectl create -f - --as=system:serviceaccount:p15-11-ops:receiver <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata: {name: escalation-probe, namespace: p15-11-ops}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 60
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: remediate-reset-cache
+      automountServiceAccountToken: true
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: kubectl
+          image: $KUBECTL_IMAGE
+          args: [auth, can-i, delete, configmap/worker-cache-index, -n, p15-11-app]
+          env: [{name: HOME, value: /tmp}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+YAML
+kubectl wait -n p15-11-ops --for=condition=complete job/escalation-probe --timeout=120s >/dev/null && echo "the probe Job completed"
+echo "the Pod that the receiver started, asked whether it may delete the cache: $(kubectl logs -n p15-11-ops job/escalation-probe)"
+CMD
+check 'the receiver cannot delete the cache itself, and a Job it creates runs as a ServiceAccount that can' '[ "$(kubectl auth can-i delete configmap/worker-cache-index -n $APP --as=system:serviceaccount:$OPS:receiver)" = no ] && [ "$(kubectl logs -n $OPS job/escalation-probe)" = yes ]'
 echo
 
 # ---- 6d ---------------------------------------------------------------------
@@ -362,11 +406,17 @@ def last_executed(runbook, window):
 
 
 def approval(runbook, fingerprint, ttl):
-    """A human approves by creating this ConfigMap, which this ServiceAccount cannot."""
+    """A human approves by creating this ConfigMap, which this ServiceAccount cannot.
+    An approval is good for one run: an executed record carries its uid."""
     name = "approve-%s-%s" % (runbook, fingerprint)
     st, cm = api("GET", "/api/v1/namespaces/%s/configmaps/%s" % (APPROVALS, name))
-    fresh = st == 200 and time.time() - epoch(cm["metadata"]["creationTimestamp"]) < ttl
-    return name, fresh and cm.get("data", {}).get("runbook") == runbook
+    uid = cm.get("metadata", {}).get("uid", "") if st == 200 else ""
+    if st != 200 or time.time() - epoch(cm["metadata"]["creationTimestamp"]) >= ttl or cm.get("data", {}).get("runbook") != runbook:
+        return name, uid, "missing"
+    sel = urllib.parse.quote("%s,runbook=%s,outcome=executed" % (AUDIT, runbook))
+    st, lst = api("GET", "/api/v1/namespaces/%s/configmaps?labelSelector=%s" % (NS, sel))
+    used = [i for i in lst.get("items", []) if json.loads(i["data"]["record"]).get("approvalUid") == uid]
+    return name, uid, "used" if used else "fresh"
 
 
 def start_job(runbook, spec, dry_run):
@@ -400,11 +450,13 @@ def decide(alert, cfg):
     elif last_executed(spec["id"], cfg["rateLimitSeconds"]):
         rec.update(outcome="refused-rate-limit", reason="one run per %ss for this runbook" % cfg["rateLimitSeconds"])
     else:
-        ok = True
+        state = "fresh"
         if spec["destructive"]:
-            rec["approval"], ok = approval(spec["id"], fp, cfg["approvalSeconds"])
-        if ok:
+            rec["approval"], rec["approvalUid"], state = approval(spec["id"], fp, cfg["approvalSeconds"])
+        if state == "fresh":
             rec.update(outcome="executed", reason="guards passed", job=start_job(spec["id"], spec, False))
+        elif state == "used":
+            rec.update(outcome="refused-approval-used", reason="that approval already ran once")
         else:
             rec.update(outcome="refused-no-approval", reason="destructive runbook, no fresh approval")
     if rec["outcome"] in ("dry-run", "executed") and not rec.get("job"):
@@ -744,7 +796,7 @@ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\nap
 waitfor 180 '[ "$(count outcome=refused-no-approval)" -ge 1 ]' && echo "the receiver refused: no approval"
 CMD
 run <<'CMD'
-kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint, .approvalUid)'
 kubectl get configmap worker-cache-index -n p15-11-app -o name
 CMD
 APPROVAL=$(kubectl get cm -n "$OPS" -l outcome=refused-no-approval -o json | jq -r '.items | sort_by(.metadata.creationTimestamp) | last | .data.record | fromjson | .approval')
@@ -767,6 +819,17 @@ kubectl get cm -n p15-11-ops -l outcome=executed,runbook=reset-cache -o json | j
 kubectl get configmap worker-cache-index -n p15-11-app
 CMD
 check 'the destructive run was refused first, ran after the approval, and the index is gone' '[ "$(count outcome=refused-no-approval)" -ge 1 ] && [ "$(count outcome=executed,runbook=reset-cache)" -ge 1 ] && ! kubectl get configmap worker-cache-index -n $APP'
+echo '## deliberate: another page on the same approval (the rate limit is set to 5 seconds for this step, which stands in for the 10 minutes passing)'
+run <<'CMD'
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"rateLimitSeconds":"5"}}'
+waitfor 180 '[ "$(count outcome=refused-approval-used)" -ge 1 ]' && echo "the receiver refused: the approval was already used"
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"rateLimitSeconds":"600"}}'
+CMD
+run <<'CMD'
+kubectl get cm -n p15-11-ops -l outcome=refused-approval-used -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+echo "real reset-cache Jobs: $(kubectl get jobs -n p15-11-ops -l runbook=reset-cache,dry-run=false --no-headers | wc -l | tr -d ' ')"
+CMD
+check 'an approval is good for one run: the second page was refused and no second reset-cache Job exists' '[ "$(count outcome=refused-approval-used)" -ge 1 ] && [ "$(kubectl get jobs -n $OPS -l runbook=reset-cache,dry-run=false --no-headers | wc -l | tr -d " ")" = 1 ] && [ "$(kubectl get cm -n $OPS -l outcome=executed,runbook=reset-cache -o json | jq -r ".items[0].data.record | fromjson | .approvalUid")" = "$(kubectl get cm -n $OPS -l outcome=refused-approval-used -o json | jq -r ".items[0].data.record | fromjson | .approvalUid")" ]'
 echo
 run <<'CMD'
 kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 0\n' > /tmp/www/metrics"
@@ -816,6 +879,12 @@ echo "audit records: $(kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=re
 E=$(kubectl get cm -n p15-11-ops -l outcome=executed --no-headers | wc -l | tr -d ' ')
 echo "runs by the automation: $E; minutes saved at 10 minutes a manual run (an assumption, not a measurement): $((E * 10))"
 CMD
+run <<'CMD'
+Q='sum by (alertname) (changes(ALERTS_FOR_STATE[1h]) + 1)'
+kubectl exec -n p15-11-ops deploy/prometheus -- wget -q -O- "http://localhost:9090/api/v1/query?query=$(jq -rn --arg q "$Q" '$q | @uri')" |
+  jq -r '.data.result[] | "\(.metric.alertname) episodes: \(.value[1])"'
+CMD
+check 'Prometheus counts firing episodes per alert from ALERTS_FOR_STATE' '[ "$(episodes WorkerQueueStuck)" -ge 2 ] && [ "$(episodes WorkerCacheCorrupt)" -ge 1 ]'
 check 'every webhook request Alertmanager made reached the receiver, and none failed' '[ "$(kubectl logs -n $OPS deploy/receiver | grep "\"posted\"" | grep -vc "\"status\": null")" = "$(requests)" ]'
 echo
 
