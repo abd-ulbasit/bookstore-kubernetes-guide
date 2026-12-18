@@ -15,7 +15,7 @@
 > self-report.
 
 **Estimated time:** ~30 min read · ~90 min hands-on (the scripted kind lab
-in 6a to 6o runs in about 7.5 minutes)
+in 6a to 6o runs in about 5.5 minutes)
 **Prerequisites:** [Part 15 ch.10](./10-incident-response-and-on-call.md): the reactive side this chapter complements with the proactive side · [Part 14 ch.06](../14-eks-in-production-a-to-z/06-cost-guardrails.md): cost-review inputs · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): proactive ops framing · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the remediation identities are made of · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
 **Lab tier:** steps 0 to 6 describe AWS, Slack, PagerDuty and a production
 cluster, and are illustrative: nothing in them ran. Steps 6a to 6o, in the
@@ -26,8 +26,8 @@ against a cluster you own. The script is
 and the recording is
 [`evidence/15-11.txt`](../examples/security-lab/evidence/15-11.txt). It ran
 on a GitHub Actions runner (4 vCPU, about 16 GiB) with kind v0.33.0 and
-kubectl v1.37.2, in about 7.5 minutes, cluster setup included:
-[run 50326370789](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50326370789).
+kubectl v1.37.2, in about 5.5 minutes for the lab and about 7 minutes for the whole job, cluster setup included:
+[run 50333285213](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50333285213).
 It makes no cluster of its own, needs docker, kubectl and jq, and refuses
 to start if any of its three `p15-11-*` namespaces exists, because its
 cleanup deletes them. Run 1 failed four checks: `kubectl rollout restart`
@@ -40,8 +40,10 @@ notifications for 6 requests. The script now uses the full
 proof and compares requests. Run 3 failed that count check again. Runs
 4 and 5 passed. After a review of the chapter, run 6 added three checks: an
 approval is good for one run, a Job the receiver creates can run as the
-cache runbook's ServiceAccount, and Prometheus counts firing episodes. The
-recording is run 6, with 17 checks passed and 0 failed.
+cache runbook's ServiceAccount, and Prometheus counts alert episodes. The
+recording is run 7, with 17 checks passed and 0 failed. After a second review,
+run 7 added one assertion: the webhook check also requires that Alertmanager's
+failed-request counter is 0.
 
 **You'll know after this:** • run the weekly/monthly/quarterly ops cadence (Monday cost review, biweekly capacity review, weekly on-call review, monthly postmortem review) · • make scaling decisions intentionally: when to add a NodePool, when to bump the system-node-group, when (mostly never) to add Cluster Autoscaler alongside Karpenter · • execute the 90-day check-in "do we still have the right cluster shape" · • avoid the three production traps (no one owns ops, "we'll automate that later", ops-time-vs-feature-time imbalance) · • measure team ops maturity via a small ratio dashboard (ops-time%, hotfix-PR-count, missed-postmortem-count) · • keep security controls from expiring quietly (exception renewals, access review, digest patch review) · • start a remediation Job from an Alertmanager webhook, with a dry-run, a rate limit, an approval, a kill switch and an audit record · • count toil from alert history instead of self-report
 
@@ -627,11 +629,12 @@ sources more honestly.
 Steps 0 to 6 above are illustrative: nothing in them ran. This section
 ran, as the Lab tier paragraph at the top of the chapter says. The
 transcript's `kubectl config current-context` prints `kind-bookstore`. The
-lab adds 184 MiB to the kind node container (522 MiB before, 707 MiB with
+lab adds 181 MiB to the kind node container (523 MiB before, 704 MiB with
 the lab). Each block below that shows output quotes
 [`evidence/15-11.txt`](../examples/security-lab/evidence/15-11.txt), and
 lines the script echoes but the reader does not type are left out and
-marked `# ...`.
+marked `# ...`. The `check ok:` lines come from the script, not from the
+commands.
 
 Two things are in the script and not on this page. The script sets the
 shell variables `$work` (a temporary directory that holds the files it
@@ -664,8 +667,10 @@ Here only the receiver and the guard rails are new.
 #### Why a receiver and not Argo Events
 
 [13.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md)
-uses an Argo Events Sensor with a `rateLimit` for drift retraining, and
-the same guard rails could go into a Sensor. This section uses a
+uses an Argo Events Sensor with a `rateLimit` for drift retraining. A
+Sensor trigger has a `rateLimit`; the dry-run mode, the kill switch, the
+approval and the audit record would have to be built into whatever the
+trigger starts, and this lab did not build them. This section uses a
 receiver instead, because of the Pod count. An EventSource and a Sensor
 need an EventBus in the namespace first
 ([EventBus](https://argoproj.github.io/argo-events/eventbus/eventbus/)).
@@ -674,9 +679,14 @@ the `native` example uses, reached end of life in June 2023 and is
 deprecated in favour of JetStream. The JetStream example "brings up a
 Jetstream StatefulSet with 3 replicas in the namespace"
 ([JetStream](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/jetstream.md)).
-So with a NATS or JetStream bus the install is the controller, three bus
-Pods, the EventSource and the Sensor: at least six Pods before the first
-alert. A Kafka bus has no bus Pods of its own, because it needs a Kafka
+So with the default three-replica bus the install is the controller,
+three bus Pods, the EventSource and the Sensor: six Pods before the first
+alert. The native NATS Streaming bus cannot go below 3 replicas. A
+JetStream bus can be set to one replica (the controller accepts 1, or 3
+and more,
+[validate.go](https://github.com/argoproj/argo-events/blob/master/pkg/reconciler/eventbus/validate.go)),
+which gives up high availability and still leaves four Pods against one.
+A Kafka bus has no bus Pods of its own, because it needs a Kafka
 cluster that you run separately
 ([Kafka](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/kafka.md)),
 so the count does not apply to it. The lab did not install any of them
@@ -711,7 +721,7 @@ kubectl get ns -L pod-security.kubernetes.io/enforce | grep 'NAME\|p15-11'
 
 <!-- gate: output -->
 ```text
-node container before the lab: 522.1MiB / 15.61GiB memory
+node container before the lab: 523MiB / 15.61GiB memory
 # ...
 kind-bookstore
 namespace/p15-11-ops created
@@ -721,9 +731,9 @@ namespace/p15-11-app labeled
 namespace/p15-11-approvals created
 namespace/p15-11-approvals labeled
 NAME                 STATUS   AGE   ENFORCE
-p15-11-app           Active   1s    restricted
-p15-11-approvals     Active   1s    restricted
-p15-11-ops           Active   1s    restricted
+p15-11-app           Active   0s    restricted
+p15-11-approvals     Active   0s    restricted
+p15-11-ops           Active   0s    restricted
 ```
 
 Each workload and each runbook gets its own ServiceAccount. The two
@@ -754,7 +764,8 @@ The worker serves two numbers for the rules to read:
 `app_queue_depth` and `app_cache_corrupt`. The lab sets them by hand
 with the `printf` commands in 6f to 6j, so the alerts are predictable.
 A default-deny ingress NetworkPolicy sits in front of the worker, and one
-sits in the ops namespace. The only ingress the policies allow is
+sits in the ops namespace
+([02.06](../02-networking/06-network-policies.md) teaches default-deny). The only ingress the policies allow is
 Prometheus to the worker, Alertmanager to the receiver and Prometheus to
 Alertmanager. 6e tests the receiver's door.
 
@@ -772,10 +783,9 @@ Waiting for deployment "worker" rollout to finish: 0 of 1 updated replicas are a
 deployment "worker" successfully rolled out
 ```
 
-The policies are plain NetworkPolicy objects. A policy with an empty
-`podSelector` and `policyTypes: [Ingress]` selects every Pod in its
-namespace and allows no ingress, and each `allow-` policy opens one path
-([NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/#default-deny-all-ingress-traffic)).
+The empty `podSelector` in the first policy selects every Pod in its
+namespace, so it allows no ingress, and each `allow-` policy opens one
+path ([02.06](../02-networking/06-network-policies.md)).
 
 ```bash
 kubectl apply -f - <<'YAML'
@@ -1071,10 +1081,8 @@ function returns.
 
 The Job that `start_job` builds runs once (`backoffLimit: 0`), for at most
 120 seconds (`activeDeadlineSeconds`), and is deleted 900 seconds after it
-finishes (`ttlSecondsAfterFinished`). Those three fields are in the script
-and are explained in the
-[Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
-The audit records outlive the Jobs, which is why the record, not the Job,
+finishes (`ttlSecondsAfterFinished`); the fields are taught in
+[01.07](../01-core-workloads/07-jobs-and-cronjobs.md). The audit records outlive the Jobs, which is why the record, not the Job,
 is the history.
 
 The Prometheus rules and the Alertmanager route are two ConfigMaps.
@@ -1085,7 +1093,7 @@ and rules, `for: 5s`; use 30 seconds to a minute in production). The
 `repeat_interval` is 60 seconds, so a page that is still firing arrives
 again without a new event. Alertmanager's default is 4 hours
 ([configuration](https://prometheus.io/docs/alerting/latest/configuration/)),
-and 6h says what that does to the rate limit. `send_resolved: false`
+and the production note at the end of the chapter says what that does to the rate limit. `send_resolved: false`
 keeps the receiver from being called when an alert clears, because a
 resolved alert is not a reason to run a runbook. The bearer token is read
 from a file mounted from the Secret
@@ -1255,8 +1263,9 @@ without a token. The next two are deliberate refusals: the alert endpoint
 returns 401 without a token, and the worker Pod, in another namespace,
 times out. The last call is Alertmanager with its token from the mounted
 Secret, and it gets through. The kind default CNI enforced the policy
-here. A cluster whose CNI does not enforce NetworkPolicy would let the
-worker through, so check that before you rely on this.
+here ([00.07](../00-foundations/07-local-cluster-setup.md) says why, and
+[02.06](../02-networking/06-network-policies.md) covers a CNI that does
+not enforce NetworkPolicy).
 
 ```bash
 kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://receiver.p15-11-ops.svc.cluster.local:8080/healthz
@@ -1419,7 +1428,11 @@ it was looking for. The lab then has the receiver try to approve its own
 run. That step is a deliberate refusal: RBAC denies it, and that is the
 control working. The approver, named with
 `--as`, creates the approval in the approvals namespace, and the next
-page runs the Job. The ConfigMap is gone afterwards. An approval is good
+page runs the Job. In the lab, `--as` stands in for a person who signs in
+as the approver: the lab user is cluster-admin and holds the `impersonate`
+verb ([05.01](../05-security/01-authn-authz-rbac.md) teaches `--as`). In
+production the approver holds their own credential, and the receiver must
+not hold `impersonate`. The ConfigMap is gone afterwards. An approval is good
 for one run: the executed record carries the approval's uid, and a later
 page that finds the same approval is refused. The last step shows that.
 
@@ -1465,7 +1478,7 @@ configmap "worker-cache-index" deleted from p15-11-app namespace
 {
   "alertname": "WorkerCacheCorrupt",
   "approval": "approve-reset-cache-252e7239ffd47cc4",
-  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
+  "approvalUid": "a58d7330-ec6d-49c9-826d-887dcc56dd24",
   "mode": "enforce",
   "outcome": "executed",
   "reason": "guards passed",
@@ -1500,7 +1513,7 @@ configmap/remediation-config patched
 {
   "alertname": "WorkerCacheCorrupt",
   "approval": "approve-reset-cache-252e7239ffd47cc4",
-  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
+  "approvalUid": "a58d7330-ec6d-49c9-826d-887dcc56dd24",
   "mode": "enforce",
   "outcome": "refused-approval-used",
   "reason": "that approval already ran once",
@@ -1555,9 +1568,8 @@ check ok: with the mode off the page was refused
 
 ### 6k. The audit record cannot be edited
 
-Every outcome is a ConfigMap with `immutable: true`. Kubernetes says an
-immutable ConfigMap cannot be reverted and its data cannot change
-([ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable)).
+Every outcome is a ConfigMap with `immutable: true`, which
+[03.01](../03-config-and-storage/01-configmaps.md) (step 6) teaches.
 The list below is every outcome the run produced, in time order. The edit
 that follows it is a deliberate attempt, and the API server refuses it.
 
@@ -1577,7 +1589,7 @@ WorkerCacheCorrupt  enforce  executed
 WorkerCacheCorrupt  enforce  refused-approval-used
 WorkerQueueStuck  off  refused-kill-switch
 # ...
-The ConfigMap "audit-20261218-152933-a2bd" is invalid: data: Forbidden: field is immutable when `immutable` is set
+The ConfigMap "audit-20261218-160643-07c9" is invalid: data: Forbidden: field is immutable when `immutable` is set
 
 check ok: an audit record cannot be edited
 ```
@@ -1593,7 +1605,8 @@ it.
 The record answers the question that the "we'll automate that later"
 trap leaves open: which alert pages most, and how often the automation
 ran. The first command groups the records by alert and outcome. The last
-asks Prometheus how many times each alert went from not firing to firing.
+asks Prometheus how many episodes each alert had in the last hour, where
+an episode is one run of the alert being active.
 
 ```bash
 kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
@@ -1628,7 +1641,7 @@ runs by the automation: 2; minutes saved at 10 minutes a manual run (an assumpti
 WorkerQueueStuck episodes: 3
 WorkerCacheCorrupt episodes: 1
 
-check ok: Prometheus counts firing episodes per alert from ALERTS_FOR_STATE
+check ok: Prometheus counts episodes per alert from ALERTS_FOR_STATE
 check ok: every webhook request Alertmanager made reached the receiver, and none failed
 ```
 
@@ -1650,7 +1663,17 @@ window: `ALERTS_FOR_STATE` has one series per alert, and its value is the
 time the alert became active
 ([source](https://github.com/prometheus/prometheus/blob/v3.17.0/rules/alerting.go)),
 so each new episode has a new value, and `changes(...) + 1` counts the
-episodes. Change `[1h]` to `[90d]` for a quarter. The lab ran only the
+episodes. Change `[1h]` to `[90d]` for a quarter. One limit applies: Prometheus
+writes `ALERTS_FOR_STATE` for an alert in the pending state too, not only
+once it fires (`rules/alerting.go` emits it for every active alert).
+The lab's `for: 5s` is one evaluation interval, so no pending run in the
+lab ends without a page. With a realistic `for: 5m`, every pending run
+that clears before 5 minutes adds an episode that never paged anyone, and
+a flapping alert that never pages would rank above a real one. To count
+only the episodes that fired, keep the series that have a matching
+`firing` sample:
+`sum by (alertname) (changes((ALERTS_FOR_STATE and ignoring(alertstate) ALERTS{alertstate="firing"})[90d:1m]) + 1)`.
+That form was not run here: test it before you rank anything with it. The lab ran only the
 one-hour form, and the 90-day form was not run. Pages sent come from
 `increase(alertmanager_notification_requests_total[90d])`, also untested
 here. That counter has an `integration` label and no alert name, so it
@@ -1715,14 +1738,17 @@ check ok: the triage identity reads Pods and logs, and reads no Secret, runs no 
 
 ### 6n. The footprint
 
-The node container held 522 MiB before the lab and about 707 MiB with it,
-so the lab adds 184 MiB. The Pods use 32 MiB for Prometheus, 14 for
-Alertmanager, 15 for the receiver and 2 for the worker.
+The node container held 523 MiB before the lab and about 704 MiB with it,
+so the lab adds 181 MiB. The two `some` and `full` lines are the
+runner host's memory pressure (`/proc/pressure/memory`), which exists
+only on Linux and is not part of the lab's footprint. The Pods use 33 MiB
+for Prometheus, 14 for Alertmanager, 15 for the receiver and 2 for the
+worker.
 
 ```bash
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
-cat /proc/pressure/memory 2>/dev/null || true
+cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Linux only
 for p in "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" "p15-11-app worker"; do
   set -- $p
   kubectl exec -n $1 deploy/$2 -- cat /sys/fs/cgroup/memory.current | awk -v n="$2" '{printf "%s: %.0f MiB\n", n, $1 / 1048576}'
@@ -1731,11 +1757,11 @@ done
 
 <!-- gate: output -->
 ```text
-node container: 706.5MiB / 15.61GiB memory, 9.47% cpu
-some avg10=0.00 avg60=0.00 avg300=0.00 total=29
-full avg10=0.00 avg60=0.00 avg300=0.00 total=8
+node container: 704.2MiB / 15.61GiB memory, 10.92% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=6
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
 # ...
-prometheus: 32 MiB
+prometheus: 33 MiB
 alertmanager: 14 MiB
 receiver: 15 MiB
 worker: 2 MiB
@@ -1767,18 +1793,22 @@ The lab did not run the items below. Each names the source the chapter
 relies on.
 
 - **Argo Events, the install and a Sensor.** Not run, because with a NATS
-  or JetStream bus the EventBus alone is 3 replicas and the whole install
-  is at least 6 Pods. The sources are the [EventBus
+  or JetStream bus the default EventBus is 3 replicas and the whole install
+  is 6 Pods (4 with a one-replica JetStream bus, which gives up high
+  availability; the native NATS Streaming bus cannot go below 3). The sources are the [EventBus
   page](https://argoproj.github.io/argo-events/eventbus/eventbus/), the
   [JetStream
   page](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/jetstream.md)
-  (3 replicas; it says the NATS Streaming bus reached end of life in June
+  (3 replicas in its example; it says the NATS Streaming bus reached end of life in June
   2023) and the [Kafka
   page](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/kafka.md)
   (the Kafka cluster is managed separately).
-  The guard rails in this section go into a Sensor the same way, and
+  A Sensor trigger has a `rateLimit`, and
   [13.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md)
-  shows the drift Sensor with its `rateLimit`.
+  shows the drift Sensor with it. The dry-run mode, the kill switch, the
+  approval and the audit record are not Sensor fields: they would have to
+  be built into whatever the trigger starts, and this lab did not build
+  them.
 - **A model-driven triage agent.** The lab only scopes the RBAC (6m). No
   model ran. Log and event text is untrusted input to an agent, and the
   agent's output stays advice.
@@ -1865,7 +1895,8 @@ time + page volume.
 
 The toil-reduction sprint has a discipline of its own:
 - Pick the 1-3 highest-volume toil sources from the last quarter
-  (counted from the alert history).
+  (for paged toil, episodes per alert from the alert history times the
+  minutes a manual run takes; for the rest, engineer-hours).
 - Estimate the automation cost (engineer-hours).
 - Pick the highest-ratio improvement (time-saved / time-to-build).
 - Ship in the sprint.
@@ -1881,7 +1912,8 @@ the ratio steady or improving.
 ### What to automate first, and what never to
 
 Choose the first automation from the record, not from annoyance. Count
-firing episodes per alert over a quarter, as 6l does, and start with the
+episodes per alert over a quarter, as 6l does (count only the episodes that
+fired if your `for` is more than a minute or two), and start with the
 alert that pages most often and whose fix is the same every time. The count
 sets the order. How annoying an alert feels does not.
 
