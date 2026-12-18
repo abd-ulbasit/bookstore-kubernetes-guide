@@ -1,0 +1,622 @@
+# Runner recording for 15-day-to-day-production-ops/11-day-to-day-production-ops.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312222860 (attempt 1)
+# Commit: e8b8292117c7a70e33ee7919af0b33af6f9a4767
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/15-11-remediation.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+# Steps 6a to 6o, recorded by running examples/security-lab/labs/15-11-remediation.sh
+# (git blob bc4fe4f) on the GitHub-hosted runner named above. This is run 5 of
+# 5 and passed all 14 checks with exit code 0. The chapter's own steps 0 to 6
+# are not in this file: they are illustrative. Earlier runs: run 1 failed four
+# checks, because kubectl rollout restart has no --dry-run flag (the dry-run Job
+# failed) and the busybox in the Alertmanager image answered "bad address" for a
+# name ending in .svc (the script now uses the full .svc.cluster.local name).
+# Run 2 failed two: kubectl patch prints "patched" with no "server dry run"
+# suffix (the script now reads the Job's arguments instead), and Alertmanager
+# counted 9 attempted notifications but made 6 requests (the script now compares
+# requests). Run 3 failed only the second. Run 4 passed, and run 5 changed only
+# comments in the script's header.
+#
+# Cluster: the harness builds it from examples/security-lab/kind/cluster-restricted-default.yaml
+# (Pod Security restricted by default). That config has no etcd patch, so etcd
+# ran with fsync on, as it does for a reader. A runner starts clean and has no
+# registry cache: every image was pulled from its registry (quay.io, docker.io,
+# registry.k8s.io) during the run. The lab makes no cluster of its own.
+# Tools: kubectl v1.37.2 and kind v0.33.0 (header above). Images, pinned by
+# digest in the script: Prometheus v3.17.0, Alertmanager v0.35.1 (its busybox is
+# 1.38.0), the kubectl image v1.37.2, busybox 1.36 and python 3.14-alpine.
+# Footprint: the node container held 521 MiB before the lab and 696 MiB with it
+# running, so the lab adds about 175 MiB; the four Pods hold 36, 14, 15 and 1
+# MiB (cgroup memory.current, step 6n). The run took about 5 minutes.
+# Values that vary between runs: audit record names (they hold a timestamp),
+# Job name suffixes, the memory figures and the pressure totals.
+#
+## step 6a: three namespaces at restricted, and a ServiceAccount for every workload
+$ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container before the lab: {{.MemUsage}} memory' "$NODE"
+node container before the lab: 521MiB / 15.61GiB memory
+
+$ kubectl config current-context
+for ns in p15-11-ops p15-11-app p15-11-approvals; do
+  kubectl create namespace "$ns"
+  kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted \
+    pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+done
+kubectl get ns -L pod-security.kubernetes.io/enforce | grep 'NAME\|p15-11'
+kind-bookstore
+namespace/p15-11-ops created
+namespace/p15-11-ops labeled
+namespace/p15-11-app created
+namespace/p15-11-app labeled
+namespace/p15-11-approvals created
+namespace/p15-11-approvals labeled
+NAME                 STATUS   AGE   ENFORCE
+p15-11-app           Active   0s    restricted
+p15-11-approvals     Active   0s    restricted
+p15-11-ops           Active   0s    restricted
+
+$ for p in "p15-11-app worker" "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" \
+         "p15-11-ops remediate-restart" "p15-11-ops remediate-reset-cache"; do
+  set -- $p
+  printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: %s, namespace: %s}\nautomountServiceAccountToken: false\n' "$2" "$1" | kubectl apply -f -
+done
+serviceaccount/worker created
+serviceaccount/prometheus created
+serviceaccount/alertmanager created
+serviceaccount/receiver created
+serviceaccount/remediate-restart created
+serviceaccount/remediate-reset-cache created
+
+## step 6b: a worker with two metrics, and a default-deny NetworkPolicy in front of it
+$ kubectl apply -f "$work/worker.yaml"
+kubectl rollout status deployment/worker -n p15-11-app --timeout=180s
+configmap/worker-cache-index created
+deployment.apps/worker created
+service/worker created
+Waiting for deployment "worker" rollout to finish: 0 of 1 updated replicas are available...
+deployment "worker" successfully rolled out
+
+$ kubectl apply -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p15-11-app}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-prometheus-to-worker, namespace: p15-11-app}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: worker}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: p15-11-ops}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+      ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p15-11-ops}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-alertmanager-to-receiver, namespace: p15-11-ops}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: receiver}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: alertmanager}}}]
+      ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-prometheus-to-alertmanager, namespace: p15-11-ops}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: alertmanager}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}}]
+      ports: [{port: 9093}]
+YAML
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-prometheus-to-worker created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-alertmanager-to-receiver created
+networkpolicy.networking.k8s.io/allow-prometheus-to-alertmanager created
+
+## step 6c: the guard-rail settings, one ServiceAccount per runbook, and what each may do
+$ kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: remediation-config, namespace: p15-11-ops}
+data:
+  mode: dry-run            # dry-run, enforce, or anything else: off
+  rateLimitSeconds: "600"  # one executed run per runbook in this window
+  approvalSeconds: "900"   # a human approval is good for this long
+  runbooks: |
+    {"WorkerQueueStuck": {"id": "restart-worker", "destructive": false,
+       "serviceAccount": "remediate-restart",
+       "args": ["patch", "deployment/worker", "-n", "p15-11-app", "--type", "merge", "-p",
+                "{\"spec\": {\"template\": {\"metadata\": {\"annotations\": {\"kubectl.kubernetes.io/restartedAt\": \"@NOW@\"}}}}}"]},
+     "WorkerCacheCorrupt": {"id": "reset-cache", "destructive": true,
+       "serviceAccount": "remediate-reset-cache",
+       "args": ["delete", "configmap/worker-cache-index", "-n", "p15-11-app", "--ignore-not-found"]}}
+YAML
+configmap/remediation-config created
+
+$ kubectl create role restart-worker -n p15-11-app --verb=get,patch --resource=deployments.apps --resource-name=worker
+kubectl create rolebinding restart-worker -n p15-11-app --role=restart-worker --serviceaccount=p15-11-ops:remediate-restart
+kubectl create role reset-cache -n p15-11-app --verb=get,delete --resource=configmaps --resource-name=worker-cache-index
+kubectl create rolebinding reset-cache -n p15-11-app --role=reset-cache --serviceaccount=p15-11-ops:remediate-reset-cache
+role.rbac.authorization.k8s.io/restart-worker created
+rolebinding.rbac.authorization.k8s.io/restart-worker created
+role.rbac.authorization.k8s.io/reset-cache created
+rolebinding.rbac.authorization.k8s.io/reset-cache created
+
+$ kubectl create role receiver-audit -n p15-11-ops --verb=create,list --resource=configmaps
+kubectl create role receiver-config -n p15-11-ops --verb=get --resource=configmaps --resource-name=remediation-config
+kubectl create role receiver-jobs -n p15-11-ops --verb=create --resource=jobs.batch
+for r in receiver-audit receiver-config receiver-jobs; do
+  kubectl create rolebinding $r -n p15-11-ops --role=$r --serviceaccount=p15-11-ops:receiver
+done
+kubectl create role approvals-read -n p15-11-approvals --verb=get --resource=configmaps
+kubectl create rolebinding approvals-read -n p15-11-approvals --role=approvals-read --serviceaccount=p15-11-ops:receiver
+kubectl create role approver -n p15-11-approvals --verb=create,get --resource=configmaps
+kubectl create rolebinding approver -n p15-11-approvals --role=approver --user=p15-11-approver
+role.rbac.authorization.k8s.io/receiver-audit created
+role.rbac.authorization.k8s.io/receiver-config created
+role.rbac.authorization.k8s.io/receiver-jobs created
+rolebinding.rbac.authorization.k8s.io/receiver-audit created
+rolebinding.rbac.authorization.k8s.io/receiver-config created
+rolebinding.rbac.authorization.k8s.io/receiver-jobs created
+role.rbac.authorization.k8s.io/approvals-read created
+rolebinding.rbac.authorization.k8s.io/approvals-read created
+role.rbac.authorization.k8s.io/approver created
+rolebinding.rbac.authorization.k8s.io/approver created
+
+$ R=system:serviceaccount:p15-11-ops
+for q in "patch deployment/worker -n p15-11-app --as=$R:remediate-restart" \
+         "delete deployment/worker -n p15-11-app --as=$R:remediate-restart" \
+         "get secrets -n p15-11-app --as=$R:remediate-restart" \
+         "delete configmap/worker-cache-index -n p15-11-app --as=$R:remediate-reset-cache" \
+         "patch deployment/worker -n p15-11-app --as=$R:remediate-reset-cache" \
+         "create jobs -n p15-11-ops --as=$R:receiver" \
+         "update configmaps -n p15-11-ops --as=$R:receiver" \
+         "delete configmaps -n p15-11-ops --as=$R:receiver" \
+         "create configmaps -n p15-11-approvals --as=$R:receiver" \
+         "create configmaps -n p15-11-approvals --as=p15-11-approver" \
+         "create jobs -n p15-11-ops --as=p15-11-approver"; do
+  printf '%s: ' "$q"; kubectl auth can-i $q
+done
+patch deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restart: yes
+delete deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restart: no
+get secrets -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restart: no
+delete configmap/worker-cache-index -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: yes
+patch deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: no
+create jobs -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: yes
+update configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
+delete configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
+create configmaps -n p15-11-approvals --as=system:serviceaccount:p15-11-ops:receiver: no
+create configmaps -n p15-11-approvals --as=p15-11-approver: yes
+create jobs -n p15-11-ops --as=p15-11-approver: no
+
+check ok: the restart runbook can patch the worker and nothing else
+check ok: the receiver cannot update or delete a ConfigMap
+
+## step 6d: Prometheus, Alertmanager and a small receiver
+$ kubectl create secret generic webhook-token -n p15-11-ops --from-literal=token="$TOKEN"
+kubectl create configmap receiver-code -n p15-11-ops --from-file=receiver.py="$work/receiver.py"
+secret/webhook-token created
+configmap/receiver-code created
+
+$ sed -n '/^def decide/,/^class Handler/p' "$work/receiver.py" | sed '$d'
+def decide(alert, cfg):
+    name, fp = alert["labels"].get("alertname", ""), alert.get("fingerprint", "")
+    spec = cfg["runbooks"].get(name)
+    rec = {"alertname": name, "fingerprint": fp, "mode": cfg["mode"], "runbook": spec["id"] if spec else "none"}
+    if spec is None:
+        rec.update(outcome="ignored", reason="no runbook for this alert")
+    elif cfg["mode"] == "dry-run":
+        rec.update(outcome="dry-run", reason="mode is dry-run", job=start_job(spec["id"], spec, True))
+    elif cfg["mode"] != "enforce":
+        rec.update(outcome="refused-kill-switch", reason="mode is %s" % cfg["mode"])
+    elif last_executed(spec["id"], cfg["rateLimitSeconds"]):
+        rec.update(outcome="refused-rate-limit", reason="one run per %ss for this runbook" % cfg["rateLimitSeconds"])
+    else:
+        ok = True
+        if spec["destructive"]:
+            rec["approval"], ok = approval(spec["id"], fp, cfg["approvalSeconds"])
+        if ok:
+            rec.update(outcome="executed", reason="guards passed", job=start_job(spec["id"], spec, False))
+        else:
+            rec.update(outcome="refused-no-approval", reason="destructive runbook, no fresh approval")
+    if rec["outcome"] in ("dry-run", "executed") and not rec.get("job"):
+        rec.update(outcome="error", reason="the Job was not created")
+    audit(rec)
+    return rec
+
+
+
+$ kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus-config, namespace: p15-11-ops}
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 5s, evaluation_interval: 5s}  # lab speed; use 30s to 1m in production
+    rule_files: [/etc/prometheus/rules.yml]
+    alerting:
+      alertmanagers:
+        - static_configs: [{targets: ["alertmanager.p15-11-ops.svc:9093"]}]
+    scrape_configs:
+      - job_name: worker
+        fallback_scrape_protocol: PrometheusText0.0.4   # busybox httpd sends no metrics Content-Type
+        static_configs: [{targets: ["worker.p15-11-app.svc:8080"]}]
+  rules.yml: |
+    groups:
+      - name: worker
+        rules:
+          - alert: WorkerQueueStuck
+            expr: app_queue_depth > 100
+            for: 5s
+            labels: {severity: page}
+          - alert: WorkerCacheCorrupt
+            expr: app_cache_corrupt == 1
+            for: 5s
+            labels: {severity: page}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: alertmanager-config, namespace: p15-11-ops}
+data:
+  alertmanager.yml: |
+    route:
+      receiver: remediation
+      group_by: [alertname]
+      group_wait: 2s         # lab speed
+      group_interval: 5s
+      repeat_interval: 60s   # a page that is still firing is sent again
+    receivers:
+      - name: remediation
+        webhook_configs:
+          - url: http://receiver.p15-11-ops.svc.cluster.local:8080/alert
+            send_resolved: false
+            http_config:
+              authorization: {type: Bearer, credentials_file: /etc/alertmanager-secret/token}
+YAML
+configmap/prometheus-config created
+configmap/alertmanager-config created
+
+$ kubectl apply -f "$work/stack.yaml"
+deployment.apps/prometheus created
+deployment.apps/alertmanager created
+service/alertmanager created
+
+$ kubectl apply -f - <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: receiver, namespace: p15-11-ops}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: receiver}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: receiver}}
+    spec:
+      serviceAccountName: receiver
+      automountServiceAccountToken: true   # it calls the API; this ServiceAccount is its own
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: receiver
+          image: docker.io/library/python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193
+          command: ["python", "-u", "/app/receiver.py"]
+          env:
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: OPS_NAMESPACE, value: p15-11-ops}
+            - {name: APPROVALS_NAMESPACE, value: p15-11-approvals}
+            - {name: KUBECTL_IMAGE, value: "registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc"}
+          ports: [{containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: token, mountPath: /etc/receiver, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: code, configMap: {name: receiver-code}}
+        - {name: token, secret: {secretName: webhook-token}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: receiver, namespace: p15-11-ops}
+spec:
+  selector: {app.kubernetes.io/name: receiver}
+  ports: [{port: 8080, targetPort: 8080}]
+YAML
+deployment.apps/receiver created
+service/receiver created
+
+$ for d in prometheus alertmanager receiver; do kubectl rollout status deployment/$d -n p15-11-ops --timeout=240s; done
+waitfor 90 'kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://receiver.p15-11-ops.svc.cluster.local:8080/healthz' && echo "the receiver answers"
+Waiting for deployment "prometheus" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prometheus" successfully rolled out
+Waiting for deployment "alertmanager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "alertmanager" successfully rolled out
+Waiting for deployment "receiver" rollout to finish: 0 of 1 updated replicas are available...
+deployment "receiver" successfully rolled out
+the receiver answers
+
+check ok: Prometheus, Alertmanager and the receiver are available
+## step 6e: the door to the receiver (the next two commands are deliberate refusals)
+$ kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://receiver.p15-11-ops.svc.cluster.local:8080/healthz
+{}
+## deliberate: a call with no token
+$ kubectl exec -n p15-11-ops deploy/alertmanager -- wget -S -q -O- --post-data='{"alerts":[]}' http://receiver.p15-11-ops.svc.cluster.local:8080/alert
+  HTTP/1.0 401 Unauthorized
+wget: server returned error: HTTP/1.0 401 Unauthorized
+command terminated with exit code 1
+
+## deliberate: a Pod that is not Alertmanager (the worker, in another namespace)
+$ kubectl exec -n p15-11-app deploy/worker -- wget -q -T 3 -O- http://receiver.p15-11-ops.svc.cluster.local:8080/healthz
+wget: download timed out
+command terminated with exit code 1
+
+$ kubectl exec -n p15-11-ops deploy/alertmanager -- sh -c 'wget -q -O- --header "Authorization: Bearer $(cat /etc/alertmanager-secret/token)" --post-data="{\"alerts\":[]}" http://receiver.p15-11-ops.svc.cluster.local:8080/alert'
+[]
+check ok: a call with no token is refused with 401
+check ok: the worker Pod cannot reach the receiver
+check ok: Alertmanager can reach the receiver
+
+## step 6f: an alert fires, and the Job runs in dry-run mode
+$ kubectl get configmap remediation-config -n p15-11-ops -o jsonpath='mode={.data.mode}{"\n"}'
+kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 900\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+mode=dry-run
+
+$ waitfor 150 '[ "$(count outcome=dry-run)" -ge 1 ]' && echo "the receiver wrote a dry-run record"
+the receiver wrote a dry-run record
+
+$ kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9093/api/v2/alerts | jq -r '.[] | .labels.alertname + " " + .status.state'
+WorkerQueueStuck active
+
+$ kubectl wait -n p15-11-ops --for=condition=complete job -l runbook=restart-worker,dry-run=true --timeout=90s >/dev/null && echo "the dry-run Job completed"
+kubectl logs -n p15-11-ops -l runbook=restart-worker,dry-run=true
+the dry-run Job completed
+deployment.apps/worker patched
+
+$ kubectl get cm -n p15-11-ops -l outcome=dry-run -o json | jq -r '.items[0].data.record | fromjson | del(.time, .job, .fingerprint)'
+kubectl get job -n p15-11-ops -l runbook=restart-worker,dry-run=true -o json | jq -c '.items[0].spec.template.spec | {sa: .serviceAccountName, dryRunArgs: [.containers[0].args[] | select(startswith("--dry-run"))]}'
+kubectl get deployment worker -n p15-11-app -o json | jq -c '.spec.template.metadata.annotations'
+{
+  "alertname": "WorkerQueueStuck",
+  "mode": "dry-run",
+  "outcome": "dry-run",
+  "reason": "mode is dry-run",
+  "runbook": "restart-worker"
+}
+{"sa":"remediate-restart","dryRunArgs":["--dry-run=server"]}
+null
+
+check ok: dry-run: the Job carries --dry-run=server, and the Deployment has no restart annotation
+## step 6g: the mode flips to enforce, and the next page runs the Job for real
+$ kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"mode":"enforce"}}'
+configmap/remediation-config patched
+
+$ waitfor 180 '[ "$(count outcome=executed,runbook=restart-worker)" -ge 1 ]' && echo "the receiver wrote an executed record"
+kubectl wait -n p15-11-ops --for=condition=complete job -l runbook=restart-worker,dry-run=false --timeout=90s >/dev/null && echo "the Job completed"
+kubectl logs -n p15-11-ops -l runbook=restart-worker,dry-run=false
+kubectl get job -n p15-11-ops -l runbook=restart-worker,dry-run=false -o json | jq -c '.items[0].spec.template.spec | {sa: .serviceAccountName, dryRunArgs: [.containers[0].args[] | select(startswith("--dry-run"))]}'
+the receiver wrote an executed record
+the Job completed
+deployment.apps/worker patched
+{"sa":"remediate-restart","dryRunArgs":[]}
+
+$ kubectl rollout status deployment/worker -n p15-11-app --timeout=120s
+kubectl get deployment worker -n p15-11-app -o json | jq -c '.spec.template.metadata.annotations | keys'
+deployment "worker" successfully rolled out
+["kubectl.kubernetes.io/restartedAt"]
+
+$ waitfor 90 '[ "$(kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9093/api/v2/alerts | jq length)" = 0 ]' && echo "the alert resolved: the new Pod reports a queue depth of 0"
+the alert resolved: the new Pod reports a queue depth of 0
+
+check ok: enforce: the Deployment carries a restart annotation and one real Job ran
+
+## step 6h: the alert fires again, and the rate limit refuses a second run
+$ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 900\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+waitfor 180 '[ "$(count outcome=refused-rate-limit)" -ge 1 ]' && echo "the receiver wrote a refused-rate-limit record"
+the receiver wrote a refused-rate-limit record
+
+$ kubectl get cm -n p15-11-ops -l outcome=refused-rate-limit -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+echo "real restart Jobs so far: $(kubectl get jobs -n p15-11-ops -l runbook=restart-worker,dry-run=false --no-headers | wc -l | tr -d ' ')"
+{
+  "alertname": "WorkerQueueStuck",
+  "mode": "enforce",
+  "outcome": "refused-rate-limit",
+  "reason": "one run per 600s for this runbook",
+  "runbook": "restart-worker"
+}
+real restart Jobs so far: 1
+
+check ok: the rate limit refused a second run and no second real Job exists
+
+$ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+
+## step 6i: a destructive runbook waits for a human
+$ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 1\n' > /tmp/www/metrics"
+waitfor 180 '[ "$(count outcome=refused-no-approval)" -ge 1 ]' && echo "the receiver refused: no approval"
+the receiver refused: no approval
+
+$ kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+kubectl get configmap worker-cache-index -n p15-11-app -o name
+{
+  "alertname": "WorkerCacheCorrupt",
+  "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "mode": "enforce",
+  "outcome": "refused-no-approval",
+  "reason": "destructive runbook, no fresh approval",
+  "runbook": "reset-cache"
+}
+configmap/worker-cache-index
+
+## deliberate: the receiver tries to approve its own run
+$ kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache --as=system:serviceaccount:p15-11-ops:receiver
+error: failed to create configmap: configmaps is forbidden: User "system:serviceaccount:p15-11-ops:receiver" cannot create resource "configmaps" in API group "" in the namespace "p15-11-approvals"
+
+$ kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache \
+  --from-literal=reason="index confirmed corrupt by the on-call, rebuild is acceptable" --as=p15-11-approver
+configmap/approve-reset-cache-252e7239ffd47cc4 created
+
+$ waitfor 180 '[ "$(count outcome=executed,runbook=reset-cache)" -ge 1 ]' && echo "the receiver wrote an executed record for reset-cache"
+kubectl wait -n p15-11-ops --for=condition=complete job -l runbook=reset-cache,dry-run=false --timeout=90s >/dev/null && echo "the Job completed"
+kubectl logs -n p15-11-ops -l runbook=reset-cache,dry-run=false
+the receiver wrote an executed record for reset-cache
+the Job completed
+configmap "worker-cache-index" deleted from p15-11-app namespace
+
+$ kubectl get cm -n p15-11-ops -l outcome=executed,runbook=reset-cache -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint, .job)'
+kubectl get configmap worker-cache-index -n p15-11-app
+{
+  "alertname": "WorkerCacheCorrupt",
+  "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "mode": "enforce",
+  "outcome": "executed",
+  "reason": "guards passed",
+  "runbook": "reset-cache"
+}
+Error from server (NotFound): configmaps "worker-cache-index" not found
+
+check ok: the destructive run was refused first, ran after the approval, and the index is gone
+
+$ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+
+## step 6j: the kill switch
+$ kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"mode":"off"}}'
+kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 900\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+waitfor 180 '[ "$(count outcome=refused-kill-switch)" -ge 1 ]' && echo "the receiver wrote a refused-kill-switch record"
+configmap/remediation-config patched
+the receiver wrote a refused-kill-switch record
+
+$ kubectl get cm -n p15-11-ops -l outcome=refused-kill-switch -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+{
+  "alertname": "WorkerQueueStuck",
+  "mode": "off",
+  "outcome": "refused-kill-switch",
+  "reason": "mode is off",
+  "runbook": "restart-worker"
+}
+
+check ok: with the mode off the page was refused
+
+$ kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+
+## step 6k: the audit record
+$ kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
+  jq -r '.items | sort_by(.data.record | fromjson | .time) | .[] | .data.record | fromjson | .alertname + "  " + .mode + "  " + .outcome'
+WorkerQueueStuck  dry-run  dry-run
+WorkerQueueStuck  enforce  executed
+WorkerQueueStuck  enforce  refused-rate-limit
+WorkerCacheCorrupt  enforce  refused-no-approval
+WorkerCacheCorrupt  enforce  executed
+WorkerQueueStuck  off  refused-kill-switch
+
+## deliberate: an edit of an audit record
+$ kubectl patch configmap "$A" -n p15-11-ops --type merge -p '{"data":{"record":"{}"}}'
+The ConfigMap "audit-20261218-141248-58ea" is invalid: data: Forbidden: field is immutable when `immutable` is set
+
+check ok: an audit record cannot be edited
+
+## step 6l: toil, counted from the record
+$ kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
+  jq -r '[.items[].data.record | fromjson] | group_by(.alertname + " " + .outcome)[] | "\(.[0].alertname) \(.[0].outcome) \(length)"'
+WorkerCacheCorrupt executed 1
+WorkerCacheCorrupt refused-no-approval 1
+WorkerQueueStuck dry-run 1
+WorkerQueueStuck executed 1
+WorkerQueueStuck refused-kill-switch 1
+WorkerQueueStuck refused-rate-limit 1
+
+$ kubectl logs -n p15-11-ops deploy/receiver | grep '"posted"' | sort | uniq -c
+kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9093/metrics | grep -E '^alertmanager_notification(s|_requests)(_failed)?_total\{integration="webhook"' | grep -v ' 0$'
+echo "audit records: $(kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit --no-headers | wc -l | tr -d ' ')"
+E=$(kubectl get cm -n p15-11-ops -l outcome=executed --no-headers | wc -l | tr -d ' ')
+echo "runs by the automation: $E; minutes saved at 10 minutes a manual run (an assumption, not a measurement): $((E * 10))"
+      6 {"posted": {"status": "firing", "alerts": 1, "firing": 1}}
+      1 {"posted": {"status": null, "alerts": 0, "firing": 0}}
+alertmanager_notification_requests_total{integration="webhook"} 6
+alertmanager_notifications_total{integration="webhook"} 9
+audit records: 6
+runs by the automation: 2; minutes saved at 10 minutes a manual run (an assumption, not a measurement): 20
+
+check ok: every webhook request Alertmanager made reached the receiver, and none failed
+
+## step 6m: the RBAC an AI triage agent would get
+$ kubectl create serviceaccount triage -n p15-11-app
+kubectl patch serviceaccount triage -n p15-11-app -p '{"automountServiceAccountToken": false}'
+kubectl create role triage-read-only -n p15-11-app --verb=get,list,watch \
+  --resource=pods,pods/log,events,services,deployments.apps,replicasets.apps
+kubectl create rolebinding triage-read-only -n p15-11-app --role=triage-read-only --serviceaccount=p15-11-app:triage
+serviceaccount/triage created
+serviceaccount/triage patched
+role.rbac.authorization.k8s.io/triage-read-only created
+rolebinding.rbac.authorization.k8s.io/triage-read-only created
+
+$ T=system:serviceaccount:p15-11-app:triage
+for q in "get pods" "get pods/log" "list events" "get deployments" "get secrets" "get configmaps" "create pods/exec" "delete pods" "patch deployments"; do
+  printf '%s: ' "$q"; kubectl auth can-i $q -n p15-11-app --as=$T
+done
+get pods: yes
+get pods/log: yes
+list events: yes
+get deployments: yes
+get secrets: no
+get configmaps: no
+create pods/exec: no
+delete pods: no
+patch deployments: no
+
+check ok: the triage identity reads Pods and logs, and reads no Secret, runs no exec, changes nothing
+
+## step 6n: the footprint
+$ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
+cat /proc/pressure/memory 2>/dev/null || true
+node container: 695.7MiB / 15.61GiB memory, 12.09% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=8
+full avg10=0.00 avg60=0.00 avg300=0.00 total=8
+
+$ for p in "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" "p15-11-app worker"; do
+  set -- $p
+  kubectl exec -n $1 deploy/$2 -- cat /sys/fs/cgroup/memory.current | awk -v n="$2" '{printf "%s: %.0f MiB\n", n, $1 / 1048576}'
+done
+prometheus: 36 MiB
+alertmanager: 14 MiB
+receiver: 15 MiB
+worker: 1 MiB
+
+## step 6o: tear down what the lab created
+$ kubectl delete namespace p15-11-ops p15-11-app p15-11-approvals --wait=true
+kubectl get ns --no-headers | grep -c '^p15-11-'
+namespace "p15-11-ops" deleted
+namespace "p15-11-app" deleted
+namespace "p15-11-approvals" deleted
+0
+
+## done: 14 checks passed, 0 failed
