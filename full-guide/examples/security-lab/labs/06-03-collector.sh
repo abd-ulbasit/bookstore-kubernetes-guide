@@ -343,7 +343,7 @@ spec:
           resources: {requests: {cpu: 50m, memory: 96Mi}, limits: {memory: 192Mi}}
           readinessProbe: {httpGet: {path: /, port: 13133}}
           volumeMounts: [{name: conf, mountPath: /conf, readOnly: true}, {name: tmp, mountPath: /tmp}]
-      volumes: [{name: conf, configMap: {name: agent-config}}, {name: tmp, emptyDir: {}}]
+      volumes: [{name: conf, configMap: {name: agent-config}}, {name: tmp, emptyDir: {sizeLimit: 64Mi}}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -365,7 +365,7 @@ spec:
           resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 256Mi}}
           readinessProbe: {httpGet: {path: /, port: 13133}}
           volumeMounts: [{name: conf, mountPath: /conf, readOnly: true}, {name: tmp, mountPath: /tmp}]
-      volumes: [{name: conf, configMap: {name: gateway-config}}, {name: tmp, emptyDir: {}}]
+      volumes: [{name: conf, configMap: {name: gateway-config}}, {name: tmp, emptyDir: {sizeLimit: 64Mi}}]
 EOF
 for n in a b; do
   node=$CLUSTER-control-plane; [ "$n" = b ] && node=$CLUSTER-worker
@@ -390,7 +390,7 @@ spec:
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
       resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
       volumeMounts: [{name: scripts, mountPath: /scripts, readOnly: true}, {name: tmp, mountPath: /tmp}]
-  volumes: [{name: scripts, configMap: {name: sender-script}}, {name: tmp, emptyDir: {}}]
+  volumes: [{name: scripts, configMap: {name: sender-script}}, {name: tmp, emptyDir: {sizeLimit: 64Mi}}]
 EOF
 done
 
@@ -547,6 +547,8 @@ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
 scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
+scrape agent 8888 | sumby otelcol_loadbalancer_num_resolutions resolver,success
+scrape agent 8888 | sumby otelcol_loadbalancer_num_backends none
 agent_log | grep -c 'Will retry the request after interval'
 agent_log | grep -m1 -o 'Exporting failed. Will retry the request after interval.'
 agent_log | grep -m1 'Will retry the request after interval' | grep -o '"error": ".*", "interval"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
@@ -561,11 +563,12 @@ agent_log | grep -m1 'Exporting failed. Dropping data' | grep -o 'interrupted du
 scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
 kept "$TAG3"
 CMD
+check "the gateways accepted none of the spans sent during the outage, and the agents counted no send failure" bash -c '[ "$(scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none)" = 0 ] && [ "$(scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter)" = "(no series)" ]'
 
 echo '## step 9h: the footprint, then cleanup'
 run <<'CMD'
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
-cat /proc/pressure/memory
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory
 CMD
 if [ "$FAILS" = 0 ]; then echo "all checks passed"; else echo "$FAILS check(s) FAILED"; fi
 echo
