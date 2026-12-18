@@ -181,6 +181,9 @@ func TestLevelTriggeredAndIdempotent(t *testing.T) {
 	if s1.ResourceVersion != s2.ResourceVersion {
 		t.Fatalf("the Shelf is still being written to: a hot loop")
 	}
+	if cm.ResourceVersion != cm2.ResourceVersion {
+		t.Fatalf("the ConfigMap is still being written to: a hot loop")
+	}
 }
 
 func TestFinalizerRunsBeforeDelete(t *testing.T) {
