@@ -154,7 +154,13 @@ chart_pull() {
   local out
   out=$(helm pull "$1" --version "$2" -d charts 2>&1) || { echo "$out"; return 1; }
   echo "$out"
-  echo "$out" | grep -q "Digest: $3" || { echo "digest differs from the pinned $3"; return 1; }
+  # Fail closed: a chart whose digest differs is deleted, so the helm install
+  # that follows in the same block finds nothing to install.
+  echo "$out" | grep -q "Digest: $3" || {
+    echo "digest differs from the pinned $3"
+    rm -f "charts/$(basename "$1")-$2.tgz"
+    return 1
+  }
   touch "$work/.ok-$(basename "$1")-$2"
 }
 
@@ -169,6 +175,9 @@ terraform version | head -1
 CMD
 echo "$TF_SHA  terraform_${TF_VER}_linux_amd64.zip" | sha256sum -c --quiet - && tf_ok=1 || tf_ok=0
 check 'terraform matches the checksum pinned in this script' '[ "$tf_ok" = 1 ]'
+# Silent gate: terraform must be the pinned build and the one HashiCorp lists.
+{ [ "$tf_ok" = 1 ] && grep " terraform_${TF_VER}_linux_amd64.zip\$" "terraform_${TF_VER}_SHA256SUMS" | sha256sum -c - >/dev/null 2>&1; } \
+  || { rm -f bin/terraform "terraform_${TF_VER}_linux_amd64.zip"; echo "terraform does not match its pinned and published SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 kubectl version --client | head -1
 helm version --short
@@ -258,6 +267,8 @@ chart_pull oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-sca
 chart_pull oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set "$ARC_VER" "$ARC_RS_CHART_DIGEST"
 CMD
 check 'both ARC charts match their pinned digests' '[ -e "$work/.ok-gha-runner-scale-set-controller-0.15.1" ] && [ -e "$work/.ok-gha-runner-scale-set-0.15.1" ]'
+[ -e "$work/.ok-gha-runner-scale-set-controller-0.15.1" ] && [ -e "$work/.ok-gha-runner-scale-set-0.15.1" ] \
+  || { echo "an ARC chart does not match its pinned digest; stopping" >&2; exit 1; }
 
 echo '## step 3: the chart sets no security context of its own, so the values carry the baseline'
 run <<'CMD'

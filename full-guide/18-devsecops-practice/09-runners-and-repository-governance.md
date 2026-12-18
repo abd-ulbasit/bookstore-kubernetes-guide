@@ -586,15 +586,20 @@ F=p18-09-runners-fork      # the fork runner namespace
 ```
 
 `chart_pull` pulls a chart by version and fails if the digest Helm reports is
-not the pinned one. The script's copy also writes a marker file that its own
-checks read.
+not the pinned one. When the digest differs it also deletes the pulled
+tarball, so the `helm install` that follows has nothing to install. The
+script's copy also writes a marker file that its own checks read.
 
 ```bash
 chart_pull() {
   local out
   out=$(helm pull "$1" --version "$2" -d charts 2>&1) || { echo "$out"; return 1; }
   echo "$out"
-  echo "$out" | grep -q "Digest: $3" || { echo "digest differs from the pinned $3"; return 1; }
+  echo "$out" | grep -q "Digest: $3" || {
+    echo "digest differs from the pinned $3"
+    rm -f "charts/$(basename "$1")-$2.tgz"
+    return 1
+  }
 }
 ```
 

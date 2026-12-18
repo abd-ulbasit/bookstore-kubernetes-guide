@@ -260,14 +260,24 @@ the transcript of one lab run.
 The lab downloads each release binary with `fetch`, a function the script
 defines. It downloads the file and the checksum list the release publishes,
 then checks the file twice: against that list, and against the SHA-256 pinned
-in the script. Each download therefore prints two `OK` lines.
+in the script. Each download therefore prints two `OK` lines. If either check
+fails, the helper deletes the file and the lab stops before it unpacks
+anything.
 
 ```bash
 fetch() {
   local f=${1##*/}
-  curl -fsSL -o "$f" "$1" && curl -fsSL -o "$f.sums" "$2" || return 1
-  grep " $f\$" "$f.sums" | sha256sum -c - || return 1
-  echo "$3  $f" | sha256sum -c - || return 1
+  rm -f "$f"
+  if curl -fsSL -o "$f" "$1" && curl -fsSL -o "$f.sums" "$2" &&
+    grep " $f\$" "$f.sums" | sha256sum -c - &&
+    echo "$3  $f" | sha256sum -c -; then
+    return 0
+  fi
+  # Fail closed: a download that did not pass both checks must not stay behind
+  # for the tar and install lines after the run block to pick up.
+  rm -f "$f"
+  echo "fetch: $f did not pass its checksum checks; removed" >&2
+  return 1
 }
 ```
 
@@ -1989,9 +1999,10 @@ checks the downloaded tarball against that digest and against one pinned in
 the script before it installs. `chart_fetch` is the script's helper for that.
 It takes the repository URL, chart name, version and pinned hash, and pulls
 with `helm pull CHART --repo URL`, so no repository is added to your Helm
-configuration. It prints `OK` once for each check. Like the other third-party installs in
-this chapter, Kyverno gets a namespace of its own, labelled `restricted`
-first.
+configuration. It prints `OK` once for each check. If either check fails, the
+helper deletes the tarball, so nothing unverified is installed. Like the other
+third-party installs in this chapter, Kyverno gets a namespace of its own,
+labelled `restricted` first.
 
 ```yaml
 # kyverno-ns.yaml

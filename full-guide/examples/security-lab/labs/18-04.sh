@@ -127,11 +127,13 @@ install_tools() {
       nd_sha=6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406; nd_name=darwin-arm64
       go_sha=0b5183492292ada170f9b561a834863808dd02edba599e4ad0e89899330020b3; go_name=darwin-arm64 ;;
   esac
-  fetch "https://github.com/anchore/syft/releases/download/v$SYFT_V/syft_${SYFT_V}_${plat}.tar.gz" "$s_sha" syft.tgz && tar -xzf syft.tgz -C bin syft
-  fetch "https://github.com/anchore/grype/releases/download/v$GRYPE_V/grype_${GRYPE_V}_${plat}.tar.gz" "$g_sha" grype.tgz && tar -xzf grype.tgz -C bin grype
-  fetch "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_V/trivy_${TRIVY_V}_${t_name}.tar.gz" "$t_sha" trivy.tgz && tar -xzf trivy.tgz -C bin trivy
-  fetch "https://nodejs.org/dist/v$NODE_V/node-v$NODE_V-$nd_name.tar.gz" "$nd_sha" node.tgz && { [ -x node/bin/node ] || { mkdir -p node && tar -xzf node.tgz -C node --strip-components=1; }; }
-  fetch "https://go.dev/dl/go$GO_V.$go_name.tar.gz" "$go_sha" go.tgz && { [ -x go/bin/go ] || tar -xzf go.tgz; }
+  # A download that fails its check stops the lab; the run block that calls this
+  # function is evaluated in this shell, so exit ends the script.
+  fetch "https://github.com/anchore/syft/releases/download/v$SYFT_V/syft_${SYFT_V}_${plat}.tar.gz" "$s_sha" syft.tgz && tar -xzf syft.tgz -C bin syft || exit 2
+  fetch "https://github.com/anchore/grype/releases/download/v$GRYPE_V/grype_${GRYPE_V}_${plat}.tar.gz" "$g_sha" grype.tgz && tar -xzf grype.tgz -C bin grype || exit 2
+  fetch "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_V/trivy_${TRIVY_V}_${t_name}.tar.gz" "$t_sha" trivy.tgz && tar -xzf trivy.tgz -C bin trivy || exit 2
+  fetch "https://nodejs.org/dist/v$NODE_V/node-v$NODE_V-$nd_name.tar.gz" "$nd_sha" node.tgz && { [ -x node/bin/node ] || { mkdir -p node && tar -xzf node.tgz -C node --strip-components=1; }; } || exit 2
+  fetch "https://go.dev/dl/go$GO_V.$go_name.tar.gz" "$go_sha" go.tgz && { [ -x go/bin/go ] || tar -xzf go.tgz; } || exit 2
 }
 
 # pip-audit and every package it needs, pinned with hashes. pip refuses any
