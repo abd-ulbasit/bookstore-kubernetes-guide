@@ -15,7 +15,7 @@
 # baseline of docs/security-first-authoring.md section 1 anyway.
 #
 # Run it from anywhere: it changes into the guide's full-guide/ directory.
-# Needs curl, tar, sha256sum, kubectl and a Linux amd64 machine.
+# Needs curl, tar, sha256sum, python3, kubectl and a Linux amd64 machine.
 set +e
 
 cd "$(dirname "$0")/../../.." || exit 2
@@ -52,6 +52,11 @@ echo "$CSHA  kubeconform-linux-amd64.tar.gz" | sha256sum -c - &&
 grep -c "$CSHA" CHECKSUMS &&
 tar -xzf kubeconform-linux-amd64.tar.gz -C "$work/bin" kubeconform && kubeconform -v
 CMD
+# Silent gate: the && chains above stop extraction when a checksum does not
+# match, but the script runs under set +e. Stop here rather than go on with
+# missing binaries. It prints nothing when both tools are in place.
+[ -x "$work/bin/kustomize" ] && [ -x "$work/bin/kubeconform" ] \
+  || { echo "kustomize or kubeconform missing after the checksum checks; stopping" >&2; exit 1; }
 
 echo '## step 9b: configMapGenerator, merge and replace, and the hash suffix'
 run <<'CMD'
@@ -403,7 +408,7 @@ CMD
 
 echo '## step 9i: footprint and cleanup'
 run <<'CMD'
-python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
+python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL, check=True); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
 grep -E 'MemTotal|MemAvailable' /proc/meminfo
 cat /proc/pressure/memory
 CMD
