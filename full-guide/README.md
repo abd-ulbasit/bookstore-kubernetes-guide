@@ -516,10 +516,10 @@ is written before its lab has run against a real cluster.
 > *The layer under the API.* The kubelet and its configuration, cgroups,
 > containerd, static Pods, etcd and kubeadm, each worked on a node of a kind
 > cluster the lab creates and deletes. Read it after Part 08: the number only
-> says it was added last. Seven of its eight chapters are written, and each runs
-> its lab before it is written.
+> says it was added last. All eight chapters are written, and each runs its lab
+> before it is written.
 
-- [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight chapters in reading order, one of them not yet written.
+- [Part 19 overview](19-running-kubernetes-yourself/README.md): what the Part is for, the rules its labs follow, and the eight chapters in reading order.
 - [19.01: Kubelet configuration, eviction and node resource managers](19-running-kubernetes-yourself/01-kubelet-configuration-and-eviction.md)
 - [19.02: cgroups v2, CPU throttling and pressure stall information](19-running-kubernetes-yourself/02-cgroups-throttling-and-pressure.md)
 - [19.03: The Pod start path, the container runtime and node debugging](19-running-kubernetes-yourself/03-pod-start-path-and-node-debugging.md)
@@ -527,7 +527,7 @@ is written before its lab has run against a real cluster.
 - [19.05: Control-plane failure drills](19-running-kubernetes-yourself/05-control-plane-failure-drills.md)
 - [19.06: etcd and control-plane state: keyspace, backup, restore and rebuild](19-running-kubernetes-yourself/06-etcd-backup-restore-and-rebuild.md)
 - [19.07: Upgrades you run: kubeadm, certificates, skew and removed APIs](19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md)
-- 19.08: Clusters as objects: Cluster API and ClusterClass <!-- link-later: 19.08 -->
+- [19.08: Clusters as objects: Cluster API and ClusterClass](19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md)
 
 ### Example app & manifests
 - [`examples/bookstore/app/`](examples/bookstore/app/README.md): service source + Dockerfiles
