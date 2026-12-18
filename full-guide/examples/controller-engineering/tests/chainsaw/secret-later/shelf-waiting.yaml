@@ -1,0 +1,8 @@
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: emma
+status:
+  (conditions[?type == 'Ready']):
+    - status: "False"
+      reason: SecretMissing
