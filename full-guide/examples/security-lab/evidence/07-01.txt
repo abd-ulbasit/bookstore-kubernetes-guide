@@ -766,11 +766,11 @@ scratch directory removed on exit
 # Step 13a to 13i, recorded later by running
 # examples/security-lab/labs/07-01-helm4.sh on a GitHub-hosted runner (not
 # the lab host, which is retired): run
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50310324974
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50322588570
 # (attempt 1), through the workflow lab-on-runner.yml. Ubuntu 26.04.1 LTS,
 # kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The
-# script is the one committed as 268bd157 on branch platform/ext-07-01-helm4;
-# the harness ran it from a temporary commit (39c84a98) of the same worktree.
+# script is the one committed as 99e9962e on branch platform/ext-07-01-helm4;
+# the harness ran it from a temporary commit (437d32c3) of the same worktree.
 # One kind v0.33.0 node, Kubernetes v1.37.0, containerd 2.3.4, kubectl
 # v1.37.2, built from examples/security-lab/kind/cluster-restricted-default.yaml
 # (Pod Security restricted by default). The runner's cluster keeps etcd's
@@ -862,7 +862,7 @@ echo "helm test exit status: ${PIPESTATUS[0]}"
 STATUS: deployed
 REVISION: 2
 NAME                     READY   STATUS    RESTARTS   AGE
-hello-755f444757-sl48w   1/1     Running   0          8s
+hello-755f444757-kpprc   1/1     Running   0          9s
 the Service now sends to port 9090
 STATUS: deployed
 TEST SUITE:     hello-test-connection
@@ -911,11 +911,26 @@ $ ./bin/helm3 list -n $NS
 ./bin/helm4 upgrade hello charts/hello -n $NS --atomic --timeout 3m 2>&1 | grep -E '^(Flag|STATUS)'
 ./bin/helm4 upgrade hello charts/hello -n $NS --rollback-on-failure --timeout 3m 2>&1 | grep -E '^(Flag|STATUS)'
 NAME    NAMESPACE       REVISION    UPDATED                                 STATUS      CHART       APP VERSION
-hello   p07-01-hello    3           2026-12-18 14:01:24.333845803 +0000 UTC deployed    hello-0.1.0 2.68.0     
-legacy  p07-01-hello    3           2026-12-18 14:01:31.409165424 +0000 UTC deployed    hello-0.1.0 2.68.0     
+hello   p07-01-hello    3           2026-12-18 15:08:20.86394222 +0000 UTC  deployed    hello-0.1.0 2.68.0     
+legacy  p07-01-hello    3           2026-12-18 15:08:25.864342918 +0000 UTC deployed    hello-0.1.0 2.68.0     
 Flag --atomic has been deprecated, use --rollback-on-failure instead
 STATUS: deployed
 STATUS: deployed
+
+# Helm 3 upgrades, then rolls back, the hello release that Helm 4 wrote (the Service port is the visible change)
+$ ./bin/helm3 upgrade hello charts/hello -n $NS --wait --timeout 3m --set service.port=8081 | grep -E '^(STATUS|REVISION)'
+kubectl get service hello -n $NS -o jsonpath='Service port after the Helm 3 upgrade: {.spec.ports[0].port}{"\n"}'
+./bin/helm3 rollback hello -n $NS --wait --timeout 3m
+kubectl get service hello -n $NS -o jsonpath='Service port after the Helm 3 rollback: {.spec.ports[0].port}{"\n"}'
+./bin/helm3 history hello -n $NS -o json | jq -r '.[-3:][] | "revision \(.revision): \(.status), \(.description)"'
+STATUS: deployed
+REVISION: 6
+Service port after the Helm 3 upgrade: 8081
+Rollback was a success! Happy Helming!
+Service port after the Helm 3 rollback: 8080
+revision 5: superseded, Upgrade complete
+revision 6: superseded, Upgrade complete
+revision 7: deployed, Rollback to 5
 
 ## step 13e: a shell-script post-renderer, on Helm 3 and on Helm 4
 $ ./bin/helm3 template hello charts/hello -n $NS --post-renderer ./postrender.sh | grep -B1 'post-rendered'
@@ -980,7 +995,7 @@ Charts:      1 passed, 1 total
 Test Suites: 1 passed, 1 total
 Tests:       5 passed, 5 total
 Snapshot:    0 passed, 0 total
-Time:        10.555563ms
+Time:        5.609105ms
 
 
 # deliberate: a suite that expects two replicas of a chart that renders one
@@ -1013,7 +1028,7 @@ Charts:      1 failed, 0 passed, 1 total
 Test Suites: 1 failed, 0 passed, 1 total
 Tests:       1 failed, 0 passed, 1 total
 Snapshot:    0 passed, 0 total
-Time:        4.093123ms
+Time:        2.527938ms
 
 Error: plugin "unittest" exited with error
 exit status: 1
@@ -1043,9 +1058,9 @@ All charts linted successfully
 $ (cd ctrepo && ../bin/ct install --config ct.yaml --charts charts/hello --namespace $CTNS --helm-extra-args '--timeout 3m' 2>&1 | grep -E '^(Installing|TEST SUITE|Phase|release |All charts)| ✔')
 Installing charts...
 Installing chart "hello => (version: \"0.1.1\", path: \"charts/hello\")"...
-TEST SUITE:     hello-edut93evt8-test-connection
+TEST SUITE:     hello-i8l80yg5gd-test-connection
 Phase:          Succeeded
-release "hello-edut93evt8" uninstalled
+release "hello-i8l80yg5gd" uninstalled
  ✔︎ hello => (version: "0.1.1", path: "charts/hello")
 All charts installed successfully
 
@@ -1054,8 +1069,8 @@ $ kubectl get pods -n $NS -o json | jq -r '.items | length | "pods in the lab na
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' $(docker ps --filter label=io.x-k8s.kind.role --format '{{.Names}}')
 if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
 pods in the lab namespace: 4
-bookstore-control-plane: 618.4MiB / 15.61GiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=94
+bookstore-control-plane: 625MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
 full avg10=0.00 avg60=0.00 avg300=0.00 total=5
 
 ## step 13i: clean up
