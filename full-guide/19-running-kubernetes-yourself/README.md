@@ -103,10 +103,10 @@ pull request that adds the chapter.
   APIs](07-upgrades-certificates-and-version-skew.md).** The version skew
   policy as an upgrade order, certificate renewal, a one-minor kubeadm
   upgrade, and finding removed APIs before they break you.
-- **19.08 Clusters as objects: Cluster API and ClusterClass**
+- **[19.08 Clusters as objects: Cluster API and ClusterClass][ch1908]**
   (`08-cluster-api-and-clusterclass.md`). A workload cluster created from a
-  ClusterClass, a worker upgrade and a failed machine replaced, all through
-  objects. <!-- link-later: 19.08 -->
+  ClusterClass, a Kubernetes version bump by one edit, a stopped worker
+  replaced, and the cluster autoscaler, all through objects.
 
 ## Prerequisites
 
@@ -123,6 +123,7 @@ on purpose, and every one of them does it to a throwaway kind cluster.
 
 [part08]: ../08-day-2-operations/01-cluster-lifecycle.md
 [ch1904]: 04-node-maintenance-and-failure.md
+[ch1908]: 08-cluster-api-and-clusterclass.md
 [ch1905]: 05-control-plane-failure-drills.md
 [ch0803]: ../08-day-2-operations/03-troubleshooting-playbook.md
 [ch1008]: ../10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
