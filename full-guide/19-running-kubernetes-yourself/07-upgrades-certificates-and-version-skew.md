@@ -72,7 +72,7 @@ kind nodes (steps 16 to 23).
 
 The lab takes a v1.36.4 cluster to v1.37.4, the newest 1.37 patch on
 2026-12-12. The same upgrade as an edit to objects, with Cluster API, is
-chapter 19.08 <!-- link-later: 19.08 -->.
+chapter [19.08][c1908].
 
 ## Mental model
 
@@ -2541,7 +2541,7 @@ it, and the compatibility page lists what it changes before you set it.
 > steps in this chapter are what you run on self-managed nodes.
 
 > **In production:** Cluster API turns this into an edit to a versioned
-> object. Chapter 19.08 covers that model <!-- link-later: 19.08 -->.
+> object. Chapter [19.08][c1908] covers that model.
 
 > **In production:** the `unsafe-no-fsync` etcd setting belongs to a lab
 > cluster. It turns off the fsync calls that make etcd's writes durable
@@ -2924,6 +2924,7 @@ above itself, and skipping a minor is unsupported.
 [c1904]: 04-node-maintenance-and-failure.md
 [c1905]: 05-control-plane-failure-drills.md
 [c1906]: 06-etcd-backup-restore-and-rebuild.md
+[c1908]: 08-cluster-api-and-clusterclass.md
 [cert-rotation]: https://kubernetes.io/docs/tasks/tls/certificate-rotation/
 [cl133]: https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.33.md
 [cl134]: https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.34.md
