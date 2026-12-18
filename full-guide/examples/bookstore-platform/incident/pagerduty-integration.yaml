@@ -15,10 +15,10 @@
 #     caused").
 #
 # !!! CRD-INTRINSIC DRY-RUN
-#   `AlertmanagerConfig` is `monitoring.coreos.com/v1beta1` (promoted
-#   from v1alpha1 in Prometheus Operator >= 0.65). WITHOUT
-#   kube-prometheus-stack installed you will see:
-#     no matches for kind "AlertmanagerConfig" in version "monitoring.coreos.com/v1beta1"
+#   `AlertmanagerConfig` is `monitoring.coreos.com/v1alpha1` (the only
+#   version kube-prometheus-stack 92.16.1 and Prometheus Operator v0.95.2
+#   serve). WITHOUT kube-prometheus-stack installed you will see:
+#     no matches for kind "AlertmanagerConfig" in version "monitoring.coreos.com/v1alpha1"
 #   EXPECTED — the CRD ships with kube-prometheus-stack, not with the
 #   cluster itself.
 #
@@ -36,7 +36,7 @@
 #   severity-channel. Rotate quarterly. Chapter 15.10 does the same in the
 #   monitoring namespace.
 # ---------------------------------------------------------------------------
-apiVersion: monitoring.coreos.com/v1beta1
+apiVersion: monitoring.coreos.com/v1alpha1
 kind: AlertmanagerConfig
 metadata:
   name: bookstore-pagerduty
