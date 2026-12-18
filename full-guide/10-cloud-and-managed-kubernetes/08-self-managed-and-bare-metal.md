@@ -3290,7 +3290,8 @@ that the NotReady runbook in [08.03][ch-08-03] shows.
 
 Cluster API creates workload clusters from a management cluster. The
 chapter's Cluster API section above covers the bare metal case, and the
-workload cluster lifecycle is in 19.08 <!-- link-later: 19.08 -->.
+workload cluster lifecycle is in
+[19.08](../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md).
 
 [kubeadm-upgrade]: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
 [kubeadm-init]: https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-init/

@@ -636,7 +636,7 @@ On a real machine the outline is the same. Install the kubelet, join with a
 fresh token, and then label and taint the Node again. How the machine is
 provisioned is a separate question. Chapter [10.08][c-10-08] covers
 self-managed and bare-metal nodes. Machines as objects, replaced through
-Cluster API, are in chapter 19.08 <!-- link-later: 19.08 -->. On a managed
+Cluster API, are in chapter [19.08][c-19-08]. On a managed
 platform the node pool can replace the machine for you. That is described
 under [Auto-repair on managed platforms][c-08-03-autorepair] in 08.03.
 
@@ -2310,8 +2310,9 @@ hardware you own before you rely on it.
    reference][nlc] and the [release blog][nlc-blog].
 6. **A real CSI driver that detaches through a cloud API, and node replacement
    through Cluster API, a managed node group or an image rotation.** No cloud
-   accounts were used. Sources: the driver's and the provider's docs, and
-   chapters 19.08 <!-- link-later: 19.08 --> and [10.08][c-10-08].
+   accounts were used. Sources: the driver's and the provider's docs and
+   [10.08][c-10-08]. Node replacement through Cluster API, on the Docker
+   provider, is run in [19.08][c-19-08] (steps 12 and 13).
 
 ## Quick Reference
 
@@ -2543,6 +2544,7 @@ Otherwise two nodes may write to one volume.
 [c-05-09]: ../05-security/09-running-security-on-a-platform-team.md
 [c-10-08]: ../10-cloud-and-managed-kubernetes/08-self-managed-and-bare-metal.md
 [c-19-01]: 01-kubelet-configuration-and-eviction.md
+[c-19-08]: 08-cluster-api-and-clusterclass.md
 [baseline]: ../01-core-workloads/01-pods.md#baseline
 [script]: ../examples/security-lab/labs/19-04.sh
 [transcript]: ../examples/security-lab/evidence/19-04.txt

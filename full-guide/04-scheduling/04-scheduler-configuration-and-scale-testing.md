@@ -2335,10 +2335,11 @@ node group that can be scaled up to make this pod schedulable"),
 and has moved to the `kwok` directory of `kubernetes-sigs/cluster-autoscaler`.
 You install it with the chart option `cloudProvider=kwok`, or with
 `--cloud-provider=kwok` ([provider source][ca-kwok-src], [new home][ca-kwok]).
-This guide cites it and did not run it. One real Cluster Autoscaler run
-belongs to 19.08 <!-- link-later: 19.08 -->. Fake nodes and a real
-autoscaler never share a cluster: the autoscaler cannot tell a fake node from
-a real one, and its scale-down rules apply to whatever it finds.
+This guide cites it and did not run it. One real Cluster Autoscaler run, with
+the `clusterapi` provider, is in [19.08][c-19-08] (steps 14 to 18). Fake
+nodes and a real autoscaler never share a cluster: the autoscaler cannot
+tell a fake node from a real one, and its scale-down rules apply to whatever
+it finds.
 
 ## How it works under the hood
 
@@ -2708,3 +2709,4 @@ profiles:
 [ca-faq-block]: https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/FAQ.md#what-types-of-pods-can-prevent-ca-from-removing-a-node
 [ca-kwok-src]: https://github.com/kubernetes/autoscaler/tree/cluster-autoscaler-release-1.36/cluster-autoscaler/cloudprovider/kwok
 [ca-kwok]: https://github.com/kubernetes-sigs/cluster-autoscaler/tree/main/kwok
+[c-19-08]: ../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md

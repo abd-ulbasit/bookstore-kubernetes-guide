@@ -700,8 +700,8 @@ namespace "p08-01-drain" deleted
   chapter, expressed declaratively
   ([Part 00 ch.06](../00-foundations/06-declarative-api-model.md)
   and the controller pattern in [ch.05](05-operators-and-crds.md)). Chapter
-  19.08 <!-- link-later: 19.08 --> creates a workload cluster this way and
-  replaces a failed machine through the objects.
+  [19.08][c1908] creates a workload cluster this way, runs the version bump
+  as one edit and replaces a failed machine through the objects.
 
 ## Production notes
 
@@ -913,3 +913,4 @@ Checklist:
   <https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0>.
 
 [c1907]: ../19-running-kubernetes-yourself/07-upgrades-certificates-and-version-skew.md
+[c1908]: ../19-running-kubernetes-yourself/08-cluster-api-and-clusterclass.md
