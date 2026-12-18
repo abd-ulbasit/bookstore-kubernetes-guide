@@ -19,7 +19,7 @@
 > ch.05](../08-day-2-operations/05-operators-and-crds.md) rather than repeating
 > it.
 
-**Estimated time:** ~60 min read · half-day hands-on
+**Estimated time:** ~90 min read · half-day hands-on
 **Lab tier:** A (kind). Run the lab only against a cluster you own. The Go
 steps before step 0 need no cluster (Go 1.26 or newer).
 **Prerequisites:** [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md): consumer-side operator pattern this chapter deepens to producer side · [Part 11 ch.01](01-admission-webhooks.md): webhook plumbing reused for the conversion webhook · Go 1.26 or newer, and [the Go section](#before-step-0-the-go-a-controller-is-written-in) if you do not read Go yet
@@ -223,14 +223,14 @@ It does **not** modify any canonical Bookstore manifest, Helm chart, Kustomize
 overlay, the `operators/cnpg-*` files, or any other `examples/bookstore/**`
 file: purely additive, the Gateway-vs-Ingress / CloudNativePG precedent.
 
-We will: (a) the Go a controller is written in, with no cluster; then (0) read
-the Kubebuilder layout and how it was scaffolded; (1) the API types and `make
-manifests generate`; (2) build, **vet** and **envtest** the
+We will: (0a to 0f) the Go a controller is written in, with no cluster; then
+(0) read the Kubebuilder layout and how it was scaffolded; (1) the API types
+and `make manifests generate`; (2) build, **vet** and **envtest** the
 controller (no cluster); (3) read the RBAC the markers generate, and what a
 wide marker would grant; (4) install it on a kind cluster and watch a
-`BookstoreTenant` reconcile, self-heal and finalize; (5) the
-v1alpha1→v1beta1 **conversion webhook** in action; (6) the CRD-intrinsic
-dry-run note; (7) packaging.
+`BookstoreTenant` reconcile, self-heal and finalize; (5) the v1alpha1→v1beta1
+**conversion webhook** in action; (6) the CRD-intrinsic dry-run note; (7)
+packaging.
 
 ### Before step 0: the Go a controller is written in
 
@@ -290,12 +290,12 @@ echo "Go module cache: $(du -sk "$GOPATH" | awk '{printf "%d MiB", $1/1024}'), b
 <!-- gate: output -->
 ```text
 Go module cache: 36 MiB, build cache: 120 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 ```
 
 The module cache held 36 MiB and the build cache 120 MiB. No Pod or container
-was started. The memory pressure file shows a total stall of 3 microseconds,
+was started. The memory pressure file shows a total stall of 4 microseconds,
 so the host was not under memory pressure.
 
 #### 0a. A module
@@ -353,9 +353,9 @@ out the package line and the imports.
 // ErrNotFound plays the part of a NotFound API error: a sentinel value.
 var ErrNotFound = errors.New("not found")
 
-// Getter is declared here, by the code that uses it. controller-runtime's
-// client.Reader is the same idea: the reconciler asks for a small interface and
-// a test hands it a fake.
+// Getter is declared here, by the code that uses it, and has one method. The
+// real reconciler embeds client.Client, which is an interface too, so a unit
+// test could pass it a client from controller-runtime's client/fake package.
 type Getter interface {
     Get(ctx context.Context, name string) (string, error)
 }
@@ -401,8 +401,11 @@ Four ideas are in that code.
   ([go.dev/doc/go1.26][go126]).
 - **An interface where it is used.** `Getter` is declared in the file that
   needs it, not in the package that implements it. The test hands `Reconcile`
-  a fake that has one method. controller-runtime's `client.Reader` does the
-  same job for the real reconciler.
+  a fake that has one method. The real reconciler embeds `client.Client`,
+  which is an interface too, so a unit test could pass it
+  `fake.NewClientBuilder()` from
+  [`sigs.k8s.io/controller-runtime/pkg/client/fake`][cr-fake]. This guide's
+  tests use envtest instead, in step 2.
 
 The test is `reconcile_test.go`, again without its package line and imports:
 
@@ -476,7 +479,7 @@ go test -v -run TestReconcile ./...
     --- PASS: TestReconcile/backend_down (0.00s)
     --- PASS: TestReconcile/cancelled (0.00s)
 PASS
-ok      example.invalid/p11-02-go   0.002s
+ok      example.invalid/p11-02-go   0.003s
 ```
 
 All four subtests pass. Their names print with underscores in place of
@@ -485,21 +488,27 @@ spaces.
 #### 0c. A failing row names itself
 
 This failure is a deliberate action. The lab's `bad_test.go` has two rows
-that matter here. The first row passes the same `ErrNotFound` value as the
-error and as the expectation. The second row makes two separate errors with
-the same text, `backend down`. The `sed` command prints the two rows:
+that matter here. The first row passes one value, `errBoom`, as the error and
+as the expectation. The second row makes two separate errors with the same
+text, `backend down`. The test uses `errBoom` and not `ErrNotFound` on
+purpose: `Reconcile` ignores `ErrNotFound` and returns nil, and the test only
+calls `errors.Is` when the error is not nil, so a row with `ErrNotFound` would
+pass without comparing anything. The `sed` command prints the declaration and
+the two rows:
 
 ```sh
-sed -n '/same value/,/new value/p' bad_test.go
+sed -n '/errBoom :=/p;/same value/,/new value/p' bad_test.go
 ```
 
 <!-- gate: output -->
 ```text
-        {"same value", ErrNotFound, ErrNotFound},
+    errBoom := errors.New("backend down")
+        {"same value", errBoom, errBoom},
         {"same text, new value", errors.New("backend down"), errors.New("backend down")},
 ```
 
-Then the lab runs the test. Only the second row fails:
+Then the lab runs the test. The first row passes, because `errors.Is` finds
+the same value. Only the second row fails:
 
 ```sh
 go test -run TestSameTextOtherValue ./...
@@ -509,9 +518,9 @@ go test -run TestSameTextOtherValue ./...
 ```text
 --- FAIL: TestSameTextOtherValue (0.00s)
     --- FAIL: TestSameTextOtherValue/same_text,_new_value (0.00s)
-        bad_test.go:21: Reconcile() = tenant acme: get: backend down, want it to wrap backend down
+        bad_test.go:22: Reconcile() = tenant acme: get: backend down, want it to wrap backend down
 FAIL
-FAIL    example.invalid/p11-02-go   0.002s
+FAIL    example.invalid/p11-02-go   0.003s
 FAIL
 [exit 1]
 ```
@@ -554,15 +563,16 @@ func Resync(ctx context.Context, period time.Duration, fn func(context.Context))
 }
 ```
 
-`Pool` is the work queue with a fixed number of workers. Its `n` goroutines
-take keys from a channel until the channel closes or the context is cancelled.
-This is the shape of `MaxConcurrentReconciles`, the number of reconciles that
-run at once. That field defaults to 1 in controller-runtime v0.25.2
+`Pool` is a fixed number of workers. Its `n` goroutines take keys from a
+channel until the channel closes or the context is cancelled. This is the
+shape of `MaxConcurrentReconciles`, the number of reconciles that run at once.
+That field defaults to 1 in controller-runtime v0.25.2
 ([controller.Options][cr-options]).
 
 ```go
 // Pool is MaxConcurrentReconciles in miniature: n goroutines take keys from a
-// channel (the work queue) until it closes or ctx is cancelled.
+// channel (standing in for the work queue) until it closes or ctx is
+// cancelled.
 func Pool(ctx context.Context, keys <-chan string, n int, handle func(context.Context, string) error) error {
     var (
         mu   sync.Mutex
@@ -593,6 +603,14 @@ func Pool(ctx context.Context, keys <-chan string, n int, handle func(context.Co
 }
 ```
 
+A channel is not the controller-runtime work queue, and `Pool` shows only the
+worker lifecycle: `n` goroutines, a context and `errors.Join`. The real queue
+keeps one entry for a key that is added several times before it is taken, and
+it does not hand a key to a second worker between `Get` and `Done`, so a
+reconciler needs no lock per object even when `MaxConcurrentReconciles` is
+above 1 ([workqueue][cg-queue-pkg]). `Pool` has neither guarantee. If the same
+key is sent twice, two workers can run it at the same time.
+
 `sync.WaitGroup.Go`, new in Go 1.25, starts a goroutine and counts it, so
 `wg.Wait` needs no separate `Add` and `Done` ([go.dev/doc/go1.25][go125]). The
 mutex guards `errs`, which the workers share. `errors.Join` returns one error
@@ -607,9 +625,9 @@ its parent is cancelled.
 The tests use `testing/synctest`, generally available since Go 1.25
 ([pkg.go.dev/testing/synctest][go-synctest]). `synctest.Test` runs its
 function in a bubble with a fake clock. The clock moves forward only when
-every goroutine in the bubble is blocked. So the 35 seconds in the resync
-test pass on the fake clock, and the test reports `0.00s`. The test expects 3
-ticks, at 10, 20 and 30 seconds:
+every goroutine in the bubble is durably blocked. So the 35 seconds in the
+resync test pass on the fake clock, and the test reports `0.00s`. The test
+expects 3 ticks, at 10, 20 and 30 seconds:
 
 ```go
 func TestResyncStopsOnCancel(t *testing.T) {
@@ -667,12 +685,13 @@ go vet ./... && go test -race -v -run 'Resync|Pool' ./...
 === RUN   TestPoolStopsOnCancel
 --- PASS: TestPoolStopsOnCancel (0.00s)
 PASS
-ok      example.invalid/p11-02-go   1.010s
+ok      example.invalid/p11-02-go   1.015s
 ```
 
 Two things are not shown here. Signal handling is in
-[01.02](../01-core-workloads/02-health-and-lifecycle.md), which shows the Go
-`signal.Notify` handler firing when the container's PID 1 receives `SIGTERM`.
+[01.02](../01-core-workloads/02-health-and-lifecycle.md), which shows the
+catalog app logging its `SIGTERM` handler firing. The handler itself is
+`signal.Notify` in [`catalog/main.go`][catalog-main] in the Bookstore app.
 `context.WithCancelCause` and `context.AfterFunc` are listed in
 [pkg.go.dev/context][go-context], and this lab does not use them.
 
@@ -705,7 +724,7 @@ go test -run TestRacyCount ./...
 
 <!-- gate: output -->
 ```text
-ok      example.invalid/p11-02-go   0.002s
+ok      example.invalid/p11-02-go   0.005s
 ```
 
 The same test under the race detector. The `grep` keeps the report's header
@@ -726,10 +745,10 @@ Previous write at 0xADDR by goroutine N:
 WARNING: DATA RACE
 Write at 0xADDR by goroutine N:
 Previous write at 0xADDR by goroutine N:
---- FAIL: TestRacyCount (0.00s)
+--- FAIL: TestRacyCount (0.01s)
     testing.go:1712: race detected during execution of test
 FAIL
-FAIL    example.invalid/p11-02-go   0.011s
+FAIL    example.invalid/p11-02-go   0.018s
 FAIL
 [exit 1]
 ```
@@ -752,16 +771,17 @@ go test -race -run TestRacyCount ./...
 ```text
     var n atomic.Int64
                 n.Add(1)
-ok      example.invalid/p11-02-go   1.109s
+ok      example.invalid/p11-02-go   1.097s
 ```
 
 The race run after the fix ends with `ok`. The race detector needs cgo. Off
-macOS it also needs a C compiler, and the runner had one. The detector costs
-5 to 10 times the memory and 2 to 20 times the time of a plain run
+macOS it also needs a C compiler, and the runner had one. The detector costs 5
+to 10 times the memory and 2 to 20 times the time of a plain run
 ([go.dev/doc/articles/race_detector][go-race]). Run it in CI on the unit
-tests, not in the controller image. The goroutine leak profile is experimental
-in Go 1.26 behind `GOEXPERIMENT=goroutineleakprofile`. This section does not
-use it ([go.dev/doc/go1.26][go126]).
+tests, not in the controller image. [15.02][ch-cicd] has the pipeline that
+runs it. The goroutine leak profile is experimental in Go 1.26 behind
+`GOEXPERIMENT=goroutineleakprofile`. This section does not use it
+([go.dev/doc/go1.26][go126]).
 
 #### 0f. Reading client-go and controller-runtime
 
@@ -856,8 +876,13 @@ type TypedInterface[T comparable] interface {
 ```
 
 `Add` puts an item in the queue, `Get` takes one out, and `Done` marks it
-finished. `ShutDown` stops the queue ([pkg.go.dev/workqueue][cg-queue]). This
-is the work queue in Diagram A.
+finished. `Done` is there for a reason. Between `Get` and `Done` the queue
+does not hand the same item to another worker, and an `Add` of that item in
+the meantime makes it run again after `Done`. An item added several times
+before a `Get` is processed once. That is the guarantee that lets a reconciler
+run with `MaxConcurrentReconciles` above 1. `ShutDown` stops the queue
+([pkg.go.dev/workqueue][cg-queue]; the guarantees are in the [package
+comment][cg-queue-pkg]). This is the work queue in Diagram A.
 
 The last lookup is the cache behind the watch:
 
@@ -926,6 +951,10 @@ instead.
 [go125]: https://go.dev/doc/go1.25
 [go126]: https://go.dev/doc/go1.26
 [cr-options]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/controller#Options
+[cg-queue-pkg]: https://pkg.go.dev/k8s.io/client-go@v0.37.2/util/workqueue
+[ch-cicd]: ../15-day-to-day-production-ops/02-application-cicd-pipelines.md
+[catalog-main]: ../examples/bookstore/app/catalog/main.go
+[cr-fake]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/client/fake
 [cr-pprof]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/manager#Options
 [cr-reconciler]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/reconcile#TypedReconciler
 [cr-ignore]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/client#IgnoreNotFound

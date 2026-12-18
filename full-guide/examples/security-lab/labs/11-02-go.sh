@@ -21,7 +21,8 @@ GO_PIN=1.26.12
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 OP="$REPO/full-guide/examples/bookstore/operator"
 [ -f "$OP/go.mod" ] || { echo "not in the guide repository: $REPO" >&2; exit 2; }
-work=$(mktemp -d) && trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+work=$(mktemp -d) || exit 2
+trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 FAILS=0
 export OP work FAILS GOTOOLCHAIN=local GOPATH="$work/gopath" GOCACHE="$work/gocache"
 
@@ -45,7 +46,8 @@ if [ "$(printf 'go1.26.0\n%s\n' "${have:-go0}" | sort -V | head -1)" != go1.26.0
   curl -fsSL -o "$work/go.tgz" "https://go.dev/dl/go$GO_PIN.$plat.tar.gz" || exit 2
   echo "$sum  $work/go.tgz" | { sha256sum -c - >/dev/null 2>&1 || shasum -a 256 -c - >/dev/null 2>&1; } \
     || { echo "SHA-256 of the Go archive does not match" >&2; exit 2; }
-  tar -xzf "$work/go.tgz" -C "$work" && export PATH="$work/go/bin:$PATH"
+  tar -xzf "$work/go.tgz" -C "$work" || exit 2
+  export PATH="$work/go/bin:$PATH"
   echo "# the go on PATH was ${have:-missing}; using the pinned go$GO_PIN, SHA-256 checked"
 fi
 mkdir -p "$work/lab" && cd "$work/lab" || exit 2
@@ -73,9 +75,9 @@ import (
 // ErrNotFound plays the part of a NotFound API error: a sentinel value.
 var ErrNotFound = errors.New("not found")
 
-// Getter is declared here, by the code that uses it. controller-runtime's
-// client.Reader is the same idea: the reconciler asks for a small interface and
-// a test hands it a fake.
+// Getter is declared here, by the code that uses it, and has one method. The
+// real reconciler embeds client.Client, which is an interface too, so a unit
+// test could pass it a client from controller-runtime's client/fake package.
 type Getter interface {
 	Get(ctx context.Context, name string) (string, error)
 }
@@ -171,12 +173,13 @@ import (
 )
 
 func TestSameTextOtherValue(t *testing.T) {
+	errBoom := errors.New("backend down")
 	tests := []struct {
 		name   string
 		getErr error
 		want   error
 	}{
-		{"same value", ErrNotFound, ErrNotFound},
+		{"same value", errBoom, errBoom},
 		{"same text, new value", errors.New("backend down"), errors.New("backend down")},
 	}
 	for _, tc := range tests {
@@ -191,7 +194,7 @@ func TestSameTextOtherValue(t *testing.T) {
 GO
 echo '## step 0c: a failing row names itself (deliberate: errors.Is compares values, not text)'
 run <<'CMD'
-sed -n '/same value/,/new value/p' bad_test.go
+sed -n '/errBoom :=/p;/same value/,/new value/p' bad_test.go
 CMD
 deliberate <<'CMD'
 go test -run TestSameTextOtherValue ./...
@@ -224,7 +227,8 @@ func Resync(ctx context.Context, period time.Duration, fn func(context.Context))
 }
 
 // Pool is MaxConcurrentReconciles in miniature: n goroutines take keys from a
-// channel (the work queue) until it closes or ctx is cancelled.
+// channel (standing in for the work queue) until it closes or ctx is
+// cancelled.
 func Pool(ctx context.Context, keys <-chan string, n int, handle func(context.Context, string) error) error {
 	var (
 		mu   sync.Mutex

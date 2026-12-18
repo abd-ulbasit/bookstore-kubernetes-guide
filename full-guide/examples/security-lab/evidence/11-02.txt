@@ -338,25 +338,29 @@ $ kubectl delete namespace p11-02-operator-system --wait=true
 namespace "p11-02-operator-system" deleted
 [exit 0]
 
-# Steps 0a to 0f, recorded later by running examples/security-lab/labs/11-02-go.sh
-# on a GitHub-hosted runner (4 vCPU, about 15 GiB, not the lab host), through the
-# generic job of lab-on-runner.yml with cluster=none:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303216687
+# Runner recording of steps 0a to 0f, made later by running
+# examples/security-lab/labs/11-02-go.sh on a GitHub-hosted runner (4 vCPU,
+# about 16 GiB, not the lab host), through the generic job of lab-on-runner.yml
+# with cluster=none:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50318637849
 # These steps come before the chapter's step 0. No cluster was created: the
 # workflow's header reads "a kind cluster of 0 nodes", and the script never ran
 # kubectl, kind or docker. The script ran as it stands in this commit. The
 # commit the workflow records is a temporary one it made on top of the branch's
-# HEAD (2d8f3496) to carry the script: d7bd63390ab4ee2f85fce888268905e0d4138e1c.
-# Kubernetes and kind versions: not used. kubectl v1.37.2 and kind v0.33.0 were
-# installed on the runner by the job and not called. The etcd unsafe-no-fsync
-# setting and the local registry caches belong to the lab host and a kind
-# cluster; with no cluster they do not apply, and the runner starts with no
-# image or module cache.
+# HEAD (944c5ed4) to carry the script: 391611bb6359ce2d6732d89f9f014f43dc962535.
+# Kubernetes and kind versions: not used. kubectl v1.37.2 and Helm v3.22.1
+# were installed on the runner by the job and not called. kind was not
+# installed: the job's kind steps are skipped when cluster=none, and the
+# "kind v0.33.0" in the workflow's own header line ("Tier A: a kind cluster of
+# 0 nodes") is the workflow template text. The etcd unsafe-no-fsync setting and
+# the local registry caches belong to the lab host and a kind cluster; with no
+# cluster they do not apply, and the runner starts with no image or module
+# cache.
 # Tool versions: go1.26.12 linux/amd64 (the pinned release of the script; this
 # runner already had it, so the script's own download-and-SHA-256 path did not
 # run here), the operator's go.mod pins client-go v0.37.2 and controller-runtime
 # v0.25.2, whose modules the script downloaded and checked against go.sum.
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws, 4 vCPU, about 15 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
 # memory. The race detector used the runner's C compiler. The two steps marked
 # deliberate end with a non-zero exit on purpose. The script exited 0.
 # Lines that begin with `[exit N]` are not command output. They mark a non-zero exit.
@@ -387,9 +391,9 @@ import (
 // ErrNotFound plays the part of a NotFound API error: a sentinel value.
 var ErrNotFound = errors.New("not found")
 
-// Getter is declared here, by the code that uses it. controller-runtime's
-// client.Reader is the same idea: the reconciler asks for a small interface and
-// a test hands it a fake.
+// Getter is declared here, by the code that uses it, and has one method. The
+// real reconciler embeds client.Client, which is an interface too, so a unit
+// test could pass it a client from controller-runtime's client/fake package.
 type Getter interface {
     Get(ctx context.Context, name string) (string, error)
 }
@@ -476,19 +480,20 @@ $ go test -v -run TestReconcile ./...
     --- PASS: TestReconcile/backend_down (0.00s)
     --- PASS: TestReconcile/cancelled (0.00s)
 PASS
-ok      example.invalid/p11-02-go   0.002s
+ok      example.invalid/p11-02-go   0.003s
 
 ## step 0c: a failing row names itself (deliberate: errors.Is compares values, not text)
-$ sed -n '/same value/,/new value/p' bad_test.go
-        {"same value", ErrNotFound, ErrNotFound},
+$ sed -n '/errBoom :=/p;/same value/,/new value/p' bad_test.go
+    errBoom := errors.New("backend down")
+        {"same value", errBoom, errBoom},
         {"same text, new value", errors.New("backend down"), errors.New("backend down")},
 
 $ go test -run TestSameTextOtherValue ./...
 --- FAIL: TestSameTextOtherValue (0.00s)
     --- FAIL: TestSameTextOtherValue/same_text,_new_value (0.00s)
-        bad_test.go:21: Reconcile() = tenant acme: get: backend down, want it to wrap backend down
+        bad_test.go:22: Reconcile() = tenant acme: get: backend down, want it to wrap backend down
 FAIL
-FAIL    example.invalid/p11-02-go   0.002s
+FAIL    example.invalid/p11-02-go   0.003s
 FAIL
 [exit 1]
 
@@ -519,7 +524,8 @@ func Resync(ctx context.Context, period time.Duration, fn func(context.Context))
 }
 
 // Pool is MaxConcurrentReconciles in miniature: n goroutines take keys from a
-// channel (the work queue) until it closes or ctx is cancelled.
+// channel (standing in for the work queue) until it closes or ctx is
+// cancelled.
 func Pool(ctx context.Context, keys <-chan string, n int, handle func(context.Context, string) error) error {
     var (
         mu   sync.Mutex
@@ -619,7 +625,7 @@ $ go vet ./... && go test -race -v -run 'Resync|Pool' ./...
 === RUN   TestPoolStopsOnCancel
 --- PASS: TestPoolStopsOnCancel (0.00s)
 PASS
-ok      example.invalid/p11-02-go   1.010s
+ok      example.invalid/p11-02-go   1.015s
 
 ## step 0e: a data race that go test hides and -race reports (deliberate)
 $ cat racy_test.go
@@ -644,7 +650,7 @@ func TestRacyCount(t *testing.T) {
 }
 
 $ go test -run TestRacyCount ./...
-ok      example.invalid/p11-02-go   0.002s
+ok      example.invalid/p11-02-go   0.005s
 
 $ (set -o pipefail; go test -race -run TestRacyCount ./... 2>&1 |
   grep -E 'WARNING: DATA RACE|^(Write|Read|Previous write) at|race detected|^--- FAIL|^FAIL' |
@@ -655,10 +661,10 @@ Previous write at 0xADDR by goroutine N:
 WARNING: DATA RACE
 Write at 0xADDR by goroutine N:
 Previous write at 0xADDR by goroutine N:
---- FAIL: TestRacyCount (0.00s)
+--- FAIL: TestRacyCount (0.01s)
     testing.go:1712: race detected during execution of test
 FAIL
-FAIL    example.invalid/p11-02-go   0.011s
+FAIL    example.invalid/p11-02-go   0.018s
 FAIL
 [exit 1]
 
@@ -666,7 +672,7 @@ $ sed -n '/var n/p;/n.Add/p' racy_test.go
 go test -race -run TestRacyCount ./...
     var n atomic.Int64
                 n.Add(1)
-ok      example.invalid/p11-02-go   1.109s
+ok      example.invalid/p11-02-go   1.097s
 
 ## step 0f: reading client-go and controller-runtime types with go doc
 $ (cd "$OP" && go mod download k8s.io/client-go sigs.k8s.io/controller-runtime && echo downloaded, checked against go.sum)
@@ -730,7 +736,7 @@ type SharedIndexInformer interface {
 $ echo "Go module cache: $(du -sk "$GOPATH" | awk '{printf "%d MiB", $1/1024}'), build cache: $(du -sk "$GOCACHE" | awk '{printf "%d MiB", $1/1024}')"
 [ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this host"
 Go module cache: 36 MiB, build cache: 120 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4
 
 ## done
