@@ -20,9 +20,10 @@
 > it.
 
 **Estimated time:** ~60 min read · half-day hands-on
-**Lab tier:** A (kind). Run the lab only against a cluster you own.
-**Prerequisites:** [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md): consumer-side operator pattern this chapter deepens to producer side · [Part 11 ch.01](01-admission-webhooks.md): webhook plumbing reused for the conversion webhook
-**You'll know after this:** • lay out a Kubebuilder project (PROJECT, api/, internal/controller/, config/) · • write a level-triggered, idempotent reconcile loop with owner references · • use finalizers + status conditions + observedGeneration + Events correctly · • build a v1alpha1→v1beta1 conversion webhook (hub/spoke) · • write envtest unit tests against an embedded apiserver
+**Lab tier:** A (kind). Run the lab only against a cluster you own. The Go
+steps before step 0 need no cluster (Go 1.26 or newer).
+**Prerequisites:** [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md): consumer-side operator pattern this chapter deepens to producer side · [Part 11 ch.01](01-admission-webhooks.md): webhook plumbing reused for the conversion webhook · Go 1.26 or newer, and [the Go section](#before-step-0-the-go-a-controller-is-written-in) if you do not read Go yet
+**You'll know after this:** • lay out a Kubebuilder project (PROJECT, api/, internal/controller/, config/) · • write a level-triggered, idempotent reconcile loop with owner references · • use finalizers + status conditions + observedGeneration + Events correctly · • build a v1alpha1→v1beta1 conversion webhook (hub/spoke) · • write envtest unit tests against an embedded apiserver · • read and write the Go a controller uses: errors, interfaces, contexts, goroutines, a table test and the race detector
 
 <!-- tags: platform-engineering, operators, crds, day-2 -->
 
@@ -222,13 +223,714 @@ It does **not** modify any canonical Bookstore manifest, Helm chart, Kustomize
 overlay, the `operators/cnpg-*` files, or any other `examples/bookstore/**`
 file: purely additive, the Gateway-vs-Ingress / CloudNativePG precedent.
 
-We will: (0) read the Kubebuilder layout and how it was scaffolded; (1) the API
-types and `make manifests generate`; (2) build, **vet** and **envtest** the
+We will: (a) the Go a controller is written in, with no cluster; then (0) read
+the Kubebuilder layout and how it was scaffolded; (1) the API types and `make
+manifests generate`; (2) build, **vet** and **envtest** the
 controller (no cluster); (3) read the RBAC the markers generate, and what a
 wide marker would grant; (4) install it on a kind cluster and watch a
 `BookstoreTenant` reconcile, self-heal and finalize; (5) the
 v1alpha1→v1beta1 **conversion webhook** in action; (6) the CRD-intrinsic
 dry-run note; (7) packaging.
+
+### Before step 0: the Go a controller is written in
+
+Before step 0 you read Go, not Kubernetes. This section covers the parts of Go
+that the operator is written in: errors, interfaces, contexts, goroutines,
+tests and the race detector. If you already read Go, skim it. Step 2 and the
+finalizer path use the same ideas, and the rest of the chapter assumes you can
+follow a `Reconcile` function.
+
+You need Go 1.26 or newer. The operator's `go.mod` declares `go 1.26.0`, and
+the repository's devcontainer pins `go 1.26.12`. The `go` line in a `go.mod`
+is a minimum. With the default `GOTOOLCHAIN=auto`, an older `go` command
+downloads the toolchain that line asks for ([toolchain docs][go-toolchain]).
+The lab script sets `GOTOOLCHAIN=local` instead, so the `go` on your PATH is
+the one that runs. If that `go` is missing or older than 1.26, the script
+downloads the pinned 1.26.12 release and checks its SHA-256 first. That path
+did not run on the recording, which is listed under "Cited, not run" below.
+
+The lab uses no cluster. Run it from `full-guide/`, or from anywhere in a
+checkout of the guide:
+
+```sh
+bash examples/security-lab/labs/11-02-go.sh
+```
+
+It never calls `kubectl`, `kind` or `docker`. The recorded run's header says
+"a kind cluster of 0 nodes". That is the job's own wording for a run that had
+no cluster, so no cluster was made. The first step prints the Go version:
+
+```sh
+go version
+```
+
+<!-- gate: output -->
+```text
+go version go1.26.12 linux/amd64
+```
+
+The script writes its Go files into a scratch directory with heredocs and
+deletes the directory on exit. This section quotes the parts that matter. To
+follow by hand, copy the files out of the script into an empty directory, and
+set `OP` first, from `full-guide/`. The commands below use it for the
+operator's module:
+
+```sh
+OP=$PWD/examples/bookstore/operator
+```
+
+The lab ends with its footprint. Both commands are in the script, and the
+output of the run is below.
+
+```sh
+echo "Go module cache: $(du -sk "$GOPATH" | awk '{printf "%d MiB", $1/1024}'), build cache: $(du -sk "$GOCACHE" | awk '{printf "%d MiB", $1/1024}')"
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this host"
+```
+
+<!-- gate: output -->
+```text
+Go module cache: 36 MiB, build cache: 120 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+```
+
+The module cache held 36 MiB and the build cache 120 MiB. No Pod or container
+was started. The memory pressure file shows a total stall of 3 microseconds,
+so the host was not under memory pressure.
+
+#### 0a. A module
+
+A Go program lives in a module, a directory with a `go.mod` file. The file
+names the module's path and the Go version it needs. The lab makes a new
+module and sets its `go` line:
+
+```sh
+go mod init example.invalid/p11-02-go && go mod edit -go=1.26 && cat go.mod
+```
+
+<!-- gate: output -->
+```text
+go: creating new go.mod: module example.invalid/p11-02-go
+module example.invalid/p11-02-go
+
+go 1.26
+```
+
+Since Go 1.21 the `go` line is a mandatory minimum. A `go 1.26` line means
+the module needs Go 1.26 or newer, and older toolchains refuse to use it
+([go.dev/ref/mod][go-mod]). The `toolchain` line is only a suggestion. It
+names the toolchain the main module prefers, and it has an effect only for
+the module you build, not for its dependencies.
+
+`go.sum` holds cryptographic hashes of a module's dependencies. When the `go`
+command downloads a module, it computes the hash and compares it with the
+`go.sum` line, and a mismatch is an error ([go.dev/ref/mod][go-mod]). The lab
+prints a line that depends on that check in 0f. To read the versions the
+operator uses, run `go list -m` in its module:
+
+```sh
+(cd "$OP" && go list -m -f '{{.Path}} {{.Version}}' k8s.io/client-go sigs.k8s.io/controller-runtime)
+```
+
+<!-- gate: output -->
+```text
+k8s.io/client-go v0.37.2
+sigs.k8s.io/controller-runtime v0.25.2
+```
+
+These are the versions the operator pins, and the rest of the chapter uses
+them. A `replace` directive points a module at other contents, and `go work`
+joins several modules in one build. The lab uses neither, and both are cited
+under "Cited, not run".
+
+#### 0b. Errors, an interface and a table test
+
+`reconcile.go` is a small copy of the first lines of the operator's
+`Reconcile`. The lab prints the whole file with `cat`. The code below leaves
+out the package line and the imports.
+
+```go
+// ErrNotFound plays the part of a NotFound API error: a sentinel value.
+var ErrNotFound = errors.New("not found")
+
+// Getter is declared here, by the code that uses it. controller-runtime's
+// client.Reader is the same idea: the reconciler asks for a small interface and
+// a test hands it a fake.
+type Getter interface {
+    Get(ctx context.Context, name string) (string, error)
+}
+
+// TenantError adds the tenant's name and still unwraps to its cause.
+type TenantError struct {
+    Tenant string
+    Err    error
+}
+
+func (e *TenantError) Error() string { return "tenant " + e.Tenant + ": " + e.Err.Error() }
+func (e *TenantError) Unwrap() error { return e.Err }
+
+// IgnoreNotFound is client.IgnoreNotFound: a deleted object is not an error.
+func IgnoreNotFound(err error) error {
+    if errors.Is(err, ErrNotFound) {
+        return nil
+    }
+    return err
+}
+
+// Reconcile is the first lines of the operator's Reconcile, in miniature.
+func Reconcile(ctx context.Context, g Getter, name string) error {
+    if _, err := g.Get(ctx, name); IgnoreNotFound(err) != nil {
+        return &TenantError{Tenant: name, Err: fmt.Errorf("get: %w", err)}
+    }
+    return nil
+}
+```
+
+Four ideas are in that code.
+
+- **A sentinel error.** `ErrNotFound` is one value, made once with
+  `errors.New`. Code compares against the value, never against the text.
+- **Wrapping.** `fmt.Errorf("get: %w", err)` keeps `err` inside the new error.
+  `errors.Is` looks through the chain, so the caller still finds
+  `ErrNotFound`. It matches by equality or by an `Is` method
+  ([pkg.go.dev/errors][go-errors]).
+- **A type with `Unwrap`.** `*TenantError` adds the tenant's name and returns
+  its cause from `Unwrap`, so `errors.Is` sees through it. In the test,
+  `errors.AsType[*TenantError]` asks for the type and returns the value with a
+  `bool`. It is the generic form of `errors.As`, new in Go 1.26
+  ([go.dev/doc/go1.26][go126]).
+- **An interface where it is used.** `Getter` is declared in the file that
+  needs it, not in the package that implements it. The test hands `Reconcile`
+  a fake that has one method. controller-runtime's `client.Reader` does the
+  same job for the real reconciler.
+
+The test is `reconcile_test.go`, again without its package line and imports:
+
+```go
+type fakeGetter struct{ err error }
+
+func (f fakeGetter) Get(context.Context, string) (string, error) { return "Ready", f.err }
+
+func TestReconcile(t *testing.T) {
+    errBoom := errors.New("backend down")
+    tests := []struct {
+        name   string
+        getErr error
+        want   error // nil means Reconcile returns nil; else it must wrap want
+    }{
+        {"found", nil, nil},
+        {"deleted is ignored", fmt.Errorf("fake: %w", ErrNotFound), nil},
+        {"backend down", errBoom, errBoom},
+        {"cancelled", context.Canceled, context.Canceled},
+    }
+    for _, tc := range tests {
+        t.Run(tc.name, func(t *testing.T) {
+            err := Reconcile(t.Context(), fakeGetter{tc.getErr}, "acme")
+            if tc.want == nil {
+                if err != nil {
+                    t.Fatalf("Reconcile() = %v, want nil", err)
+                }
+                return
+            }
+            if !errors.Is(err, tc.want) {
+                t.Fatalf("Reconcile() = %v, want it to wrap %v", err, tc.want)
+            }
+            if te, ok := errors.AsType[*TenantError](err); !ok || te.Tenant != "acme" {
+                t.Fatalf("no *TenantError for acme in %v", err)
+            }
+        })
+    }
+}
+```
+
+The table has one row per case, and each row has a name. `t.Run` makes every
+row a subtest, so a failure names its row. Since Go 1.22 each loop iteration
+has its own `tc`, so the closure captures the current row, and no copy of
+`tc` is needed ([go.dev/doc/go1.22][go122]). `t.Context()`, new in Go 1.24,
+returns a context that is cancelled when the test ends, before its cleanup
+functions run ([go.dev/doc/go1.24][go124]).
+
+The same shapes are in step 2. Its `Reconcile` returns
+`client.IgnoreNotFound(err)` after the `Get`, which turns a deleted object
+into no error. The real function is printed in 0f. In the operator's
+`bookstoretenant_controller.go`, the finalizer path wraps its error with
+`fmt.Errorf("finalize: %w", err)`, the same `%w` wrap as `get: %w` above. The
+skeleton in the Quick Reference shows it too.
+
+Run the test:
+
+```sh
+go test -v -run TestReconcile ./...
+```
+
+<!-- gate: output -->
+```text
+=== RUN   TestReconcile
+=== RUN   TestReconcile/found
+=== RUN   TestReconcile/deleted_is_ignored
+=== RUN   TestReconcile/backend_down
+=== RUN   TestReconcile/cancelled
+--- PASS: TestReconcile (0.00s)
+    --- PASS: TestReconcile/found (0.00s)
+    --- PASS: TestReconcile/deleted_is_ignored (0.00s)
+    --- PASS: TestReconcile/backend_down (0.00s)
+    --- PASS: TestReconcile/cancelled (0.00s)
+PASS
+ok      example.invalid/p11-02-go   0.002s
+```
+
+All four subtests pass. Their names print with underscores in place of
+spaces.
+
+#### 0c. A failing row names itself
+
+This failure is a deliberate action. The lab's `bad_test.go` has two rows
+that matter here. The first row passes the same `ErrNotFound` value as the
+error and as the expectation. The second row makes two separate errors with
+the same text, `backend down`. The `sed` command prints the two rows:
+
+```sh
+sed -n '/same value/,/new value/p' bad_test.go
+```
+
+<!-- gate: output -->
+```text
+        {"same value", ErrNotFound, ErrNotFound},
+        {"same text, new value", errors.New("backend down"), errors.New("backend down")},
+```
+
+Then the lab runs the test. Only the second row fails:
+
+```sh
+go test -run TestSameTextOtherValue ./...
+```
+
+<!-- gate: output -->
+```text
+--- FAIL: TestSameTextOtherValue (0.00s)
+    --- FAIL: TestSameTextOtherValue/same_text,_new_value (0.00s)
+        bad_test.go:21: Reconcile() = tenant acme: get: backend down, want it to wrap backend down
+FAIL
+FAIL    example.invalid/p11-02-go   0.002s
+FAIL
+[exit 1]
+```
+
+`errors.New` makes a new value on every call, and `errors.Is` compares values.
+The two `backend down` errors print the same text, but they are different
+values, so `errors.Is` is false. The failure line names the row,
+`same_text,_new_value`, where the spaces in the row name became underscores.
+It also prints both messages, and they read the same, so the text alone does
+not show why the check failed. The `[exit 1]` line marks the non-zero exit.
+The lab script still exits 0, because the failure is expected. The rule is to
+compare with a sentinel value or match a type with `errors.AsType`, and never
+to compare the text.
+
+#### 0d. Contexts, goroutines and channels
+
+A controller runs several goroutines: the workers that reconcile, a timer for
+resync, and the informers that feed the queue. Each one has to stop when the
+manager shuts down. The Go pattern for that is to pass a `context.Context` and
+select on `ctx.Done()`. The operator's `cmd/main.go` follows it: it starts the
+manager with `mgr.Start(ctrl.SetupSignalHandler())`, and the argument to
+`Start` is a context. The lab's `worker.go` has two functions in miniature.
+
+`Resync` is a periodic resync. A ticker fires every `period`, and the loop
+returns when the context is cancelled:
+
+```go
+// Resync calls fn every period until ctx is cancelled: a controller's resync.
+func Resync(ctx context.Context, period time.Duration, fn func(context.Context)) error {
+    t := time.NewTicker(period)
+    defer t.Stop()
+    for {
+        select {
+        case <-ctx.Done():
+            return ctx.Err()
+        case <-t.C:
+            fn(ctx)
+        }
+    }
+}
+```
+
+`Pool` is the work queue with a fixed number of workers. Its `n` goroutines
+take keys from a channel until the channel closes or the context is cancelled.
+This is the shape of `MaxConcurrentReconciles`, the number of reconciles that
+run at once. That field defaults to 1 in controller-runtime v0.25.2
+([controller.Options][cr-options]).
+
+```go
+// Pool is MaxConcurrentReconciles in miniature: n goroutines take keys from a
+// channel (the work queue) until it closes or ctx is cancelled.
+func Pool(ctx context.Context, keys <-chan string, n int, handle func(context.Context, string) error) error {
+    var (
+        mu   sync.Mutex
+        errs []error
+        wg   sync.WaitGroup
+    )
+    for range n {
+        wg.Go(func() {
+            for {
+                select {
+                case <-ctx.Done():
+                    return
+                case k, ok := <-keys:
+                    if !ok {
+                        return
+                    }
+                    if err := handle(ctx, k); err != nil {
+                        mu.Lock()
+                        errs = append(errs, fmt.Errorf("%s: %w", k, err))
+                        mu.Unlock()
+                    }
+                }
+            }
+        })
+    }
+    wg.Wait()
+    return errors.Join(append(errs, ctx.Err())...) // Join drops nil values
+}
+```
+
+`sync.WaitGroup.Go`, new in Go 1.25, starts a goroutine and counts it, so
+`wg.Wait` needs no separate `Add` and `Done` ([go.dev/doc/go1.25][go125]). The
+mutex guards `errs`, which the workers share. `errors.Join` returns one error
+that wraps the list and drops the nil values, so the last line returns nil
+when nothing failed and `ctx.Err()` is nil.
+
+Three rules for contexts apply here ([pkg.go.dev/context][go-context]). The
+context is the first parameter. It is never stored in a struct. A cancel
+function from `WithCancel` must be called, or the child context lives until
+its parent is cancelled.
+
+The tests use `testing/synctest`, generally available since Go 1.25
+([pkg.go.dev/testing/synctest][go-synctest]). `synctest.Test` runs its
+function in a bubble with a fake clock. The clock moves forward only when
+every goroutine in the bubble is blocked. So the 35 seconds in the resync
+test pass on the fake clock, and the test reports `0.00s`. The test expects 3
+ticks, at 10, 20 and 30 seconds:
+
+```go
+func TestResyncStopsOnCancel(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) { // time.Sleep below runs on a fake clock
+        ctx, cancel := context.WithCancel(context.Background())
+        ticks, done := 0, make(chan error)
+        go func() { done <- Resync(ctx, 10*time.Second, func(context.Context) { ticks++ }) }()
+        time.Sleep(35 * time.Second)
+        cancel()
+        if err := <-done; !errors.Is(err, context.Canceled) {
+            t.Fatalf("Resync() = %v, want context.Canceled", err)
+        }
+        if ticks != 3 {
+            t.Fatalf("ticks = %d, want 3 (at 10s, 20s, 30s)", ticks)
+        }
+    })
+}
+```
+
+`synctest.Wait` blocks until the other goroutines in the bubble are durably
+blocked. In the pool test it waits until the three workers wait on the empty
+channel, and then the test cancels:
+
+```go
+func TestPoolStopsOnCancel(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+        ctx, cancel := context.WithCancel(context.Background())
+        done := make(chan error)
+        go func() {
+            done <- Pool(ctx, make(chan string), 3, func(context.Context, string) error { return nil })
+        }()
+        synctest.Wait() // all three workers now wait on the empty queue
+        cancel()
+        if err := <-done; !errors.Is(err, context.Canceled) {
+            t.Fatalf("Pool() = %v, want context.Canceled", err)
+        }
+    })
+}
+```
+
+The file also has `TestPoolCollectsErrors`, which feeds six keys to three
+workers and expects the one error from key `c`. The run below also runs
+`go vet`, which since Go 1.25 checks for a misplaced `WaitGroup.Add` call.
+
+```sh
+go vet ./... && go test -race -v -run 'Resync|Pool' ./...
+```
+
+<!-- gate: output -->
+```text
+=== RUN   TestResyncStopsOnCancel
+--- PASS: TestResyncStopsOnCancel (0.00s)
+=== RUN   TestPoolCollectsErrors
+--- PASS: TestPoolCollectsErrors (0.00s)
+=== RUN   TestPoolStopsOnCancel
+--- PASS: TestPoolStopsOnCancel (0.00s)
+PASS
+ok      example.invalid/p11-02-go   1.010s
+```
+
+Two things are not shown here. Signal handling is in
+[01.02](../01-core-workloads/02-health-and-lifecycle.md), which shows the Go
+`signal.Notify` handler firing when the container's PID 1 receives `SIGTERM`.
+`context.WithCancelCause` and `context.AfterFunc` are listed in
+[pkg.go.dev/context][go-context], and this lab does not use them.
+
+#### 0e. The race detector
+
+This failure is a deliberate action too. `racy_test.go` starts four
+goroutines. Each adds one to a shared `int` 100000 times, with no lock:
+
+```go
+func TestRacyCount(t *testing.T) {
+    var n int
+    var wg sync.WaitGroup
+    for range 4 {
+        wg.Go(func() {
+            for range 100000 {
+                n++
+            }
+        })
+    }
+    wg.Wait()
+}
+```
+
+A plain run passes. The test has no assertion, so the wrong count is never
+checked:
+
+```sh
+go test -run TestRacyCount ./...
+```
+
+<!-- gate: output -->
+```text
+ok      example.invalid/p11-02-go   0.002s
+```
+
+The same test under the race detector. The `grep` keeps the report's header
+lines, and the `sed` replaces addresses and goroutine numbers, so the output
+reads the same on every run:
+
+```sh
+(set -o pipefail; go test -race -run TestRacyCount ./... 2>&1 |
+  grep -E 'WARNING: DATA RACE|^(Write|Read|Previous write) at|race detected|^--- FAIL|^FAIL' |
+  sed -E 's/0x[0-9a-f]+/0xADDR/g; s/goroutine [0-9]+/goroutine N/')
+```
+
+<!-- gate: output -->
+```text
+WARNING: DATA RACE
+Read at 0xADDR by goroutine N:
+Previous write at 0xADDR by goroutine N:
+WARNING: DATA RACE
+Write at 0xADDR by goroutine N:
+Previous write at 0xADDR by goroutine N:
+--- FAIL: TestRacyCount (0.00s)
+    testing.go:1712: race detected during execution of test
+FAIL
+FAIL    example.invalid/p11-02-go   0.011s
+FAIL
+[exit 1]
+```
+
+The detector reports two accesses to the same address from different
+goroutines, and the test fails with `race detected during execution of test`.
+The `[exit 1]` line marks the non-zero exit.
+
+The fix is an atomic counter. The lab rewrites the file with `sed -i`: `var n
+int` becomes `var n atomic.Int64`, `n++` becomes `n.Add(1)`, and the
+`sync/atomic` import is added. Then it prints the two changed lines and runs
+the race test again:
+
+```sh
+sed -n '/var n/p;/n.Add/p' racy_test.go
+go test -race -run TestRacyCount ./...
+```
+
+<!-- gate: output -->
+```text
+    var n atomic.Int64
+                n.Add(1)
+ok      example.invalid/p11-02-go   1.109s
+```
+
+The race run after the fix ends with `ok`. The race detector needs cgo. Off
+macOS it also needs a C compiler, and the runner had one. The detector costs
+5 to 10 times the memory and 2 to 20 times the time of a plain run
+([go.dev/doc/articles/race_detector][go-race]). Run it in CI on the unit
+tests, not in the controller image. The goroutine leak profile is experimental
+in Go 1.26 behind `GOEXPERIMENT=goroutineleakprofile`. This section does not
+use it ([go.dev/doc/go1.26][go126]).
+
+#### 0f. Reading client-go and controller-runtime
+
+`go mod download` fetches the modules at the versions in `go.sum`. The
+`echo` after it runs only when the download succeeded, so the line below means
+the `go` command accepted the hashes. After that, `go doc` reads their
+declarations and comments from the module cache, with no clone:
+
+```sh
+(cd "$OP" && go mod download k8s.io/client-go sigs.k8s.io/controller-runtime && echo downloaded, checked against go.sum)
+```
+
+<!-- gate: output -->
+```text
+downloaded, checked against go.sum
+```
+
+The first lookup is the reconciler's contract:
+
+```sh
+(cd "$OP" && go doc sigs.k8s.io/controller-runtime/pkg/reconcile TypedReconciler | grep -v '^    ')
+```
+
+<!-- gate: output -->
+```text
+package reconcile // import "sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+type TypedReconciler[request comparable] interface {
+    // Reconcile performs a full reconciliation for the object referred to by the Request.
+    //
+    // If the returned error is non-nil, the Result is ignored and the request will be
+    // requeued using exponential backoff. The only exception is if the error is a
+    // TerminalError in which case no requeuing happens.
+    //
+    // If the error is nil and the returned Result has a non-zero result.RequeueAfter, the request
+    // will be requeued after the specified duration.
+    //
+    // If the error is nil and result.RequeueAfter is zero and result.Requeue is true, the request
+    // will be requeued using exponential backoff.
+    Reconcile(context.Context, request) (Result, error)
+}
+```
+
+The comment says that a non-nil error requeues the request with exponential
+backoff, and that `RequeueAfter` requeues it after the duration.
+`reconcile.Reconciler` is an alias for `TypedReconciler[Request]`
+([pkg.go.dev/reconcile][cr-reconciler]). When a controller behaves oddly,
+read this comment before a blog post.
+
+The second lookup is the function from 0b, with `-src` to print its body:
+
+```sh
+(cd "$OP" && go doc -src sigs.k8s.io/controller-runtime/pkg/client IgnoreNotFound)
+```
+
+<!-- gate: output -->
+```text
+package client // import "sigs.k8s.io/controller-runtime/pkg/client"
+
+// IgnoreNotFound returns nil on NotFound errors.
+// All other values that are not NotFound errors or nil are returned unmodified.
+func IgnoreNotFound(err error) error {
+    if apierrors.IsNotFound(err) {
+        return nil
+    }
+    return err
+}
+```
+
+The body is short. It returns nil for a NotFound error and passes every other
+error through ([pkg.go.dev/client][cr-ignore]).
+
+The third lookup is the queue that the manager gives a controller:
+
+```sh
+(cd "$OP" && go doc k8s.io/client-go/util/workqueue TypedInterface)
+```
+
+<!-- gate: output -->
+```text
+package workqueue // import "k8s.io/client-go/util/workqueue"
+
+type TypedInterface[T comparable] interface {
+    Add(item T)
+    Len() int
+    Get() (item T, shutdown bool)
+    Done(item T)
+    ShutDown()
+    ShutDownWithDrain()
+    ShuttingDown() bool
+}
+```
+
+`Add` puts an item in the queue, `Get` takes one out, and `Done` marks it
+finished. `ShutDown` stops the queue ([pkg.go.dev/workqueue][cg-queue]). This
+is the work queue in Diagram A.
+
+The last lookup is the cache behind the watch:
+
+```sh
+(cd "$OP" && go doc k8s.io/client-go/tools/cache SharedIndexInformer | head -6)
+```
+
+<!-- gate: output -->
+```text
+package cache // import "k8s.io/client-go/tools/cache"
+
+type SharedIndexInformer interface {
+    SharedInformer
+    AddIndexers(indexers Indexers) error
+    GetIndexer() Indexer
+```
+
+The `head -6` cuts the output at the sixth line, so the interface is shown
+only in part ([pkg.go.dev/cache][cg-informer]). [Part 08
+ch.05](../08-day-2-operations/05-operators-and-crds.md) walks through the
+informer's parts in prose. This section only shows where to read them.
+
+The Go in this section is the Go the controller is written in. Step 2's
+`Reconcile` uses the error handling from 0b, and the finalizer path wraps its
+errors with `%w` the same way. The context and worker idioms in 0d are the
+same idea as the manager's shutdown, which cancels a context. Run the unit
+tests with `-race` in CI, as in 0e.
+
+#### Cited, not run
+
+The lab did not run the items below. Each one says what the chapter relies on
+instead.
+
+- **The script's pinned-Go download and SHA-256 check.** The runner already
+  had go1.26.12, so the recording does not show this path. The script ran
+  this path once, locally on a Mac, and that run was not recorded. The
+  checksums come from the JSON feed at [go.dev/dl][go-dl].
+- **pprof on your own controller.** `PprofBindAddress` in controller-runtime's
+  [manager.Options][cr-pprof] serves pprof, and an empty value or `0` disables
+  it. The operator's `cmd/main.go` sets none. The profiles in
+  [11.09](09-performance-and-scalability.md) are of the API server, not of a
+  controller.
+- **The goroutine leak profile.** It comes from the [Go 1.26 release
+  notes][go126], where it is experimental behind
+  `GOEXPERIMENT=goroutineleakprofile`.
+- **`replace` and `go work`.** The one-line descriptions in 0a come from the
+  [module reference][go-mod]. The lab used neither.
+- **Cross-compiling and static builds.** The lab did not set `GOOS` or
+  `GOARCH`. The operator's own Dockerfile builds with `CGO_ENABLED=0`, and
+  step 2 shows the image build.
+- **Structured logging with `slog` and `logr`, and hand-written client-go
+  clientsets or informers.** This section does not cover them, and makes no
+  claim about them.
+- **A cluster.** None was used, by design. The footprint is the cache sizes
+  and memory pressure above, with no Pod, registry cache or image pull.
+
+[go-toolchain]: https://go.dev/doc/toolchain
+[go-mod]: https://go.dev/ref/mod
+[go-dl]: https://go.dev/dl/?mode=json
+[go-errors]: https://pkg.go.dev/errors
+[go-context]: https://pkg.go.dev/context
+[go-synctest]: https://pkg.go.dev/testing/synctest
+[go-race]: https://go.dev/doc/articles/race_detector
+[go122]: https://go.dev/doc/go1.22
+[go124]: https://go.dev/doc/go1.24
+[go125]: https://go.dev/doc/go1.25
+[go126]: https://go.dev/doc/go1.26
+[cr-options]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/controller#Options
+[cr-pprof]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/manager#Options
+[cr-reconciler]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/reconcile#TypedReconciler
+[cr-ignore]: https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/client#IgnoreNotFound
+[cg-queue]: https://pkg.go.dev/k8s.io/client-go@v0.37.2/util/workqueue#TypedInterface
+[cg-informer]: https://pkg.go.dev/k8s.io/client-go@v0.37.2/tools/cache#SharedIndexInformer
 
 ### 0. The Kubebuilder project (how it is laid out and scaffolded)
 
@@ -712,6 +1414,12 @@ spec:
 > Service from `config/webhook/manifests.yaml` by itself. It did not apply the
 > webhook configurations, for the shared-cluster reason above. Its transcript
 > is `full-guide/examples/security-lab/evidence/11-02.txt`.
+>
+> The Go steps 0a to 0f were recorded later by
+> [`labs/11-02-go.sh`](../examples/security-lab/labs/11-02-go.sh) on a
+> GitHub-hosted runner with no cluster, in [this
+> run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303216687).
+> They are the last section of the same transcript.
 
 > **Installed an earlier, namespaced revision of this CRD?** `spec.scope` is
 > immutable, so `make install` over it fails. Delete the old CRD first
@@ -1161,6 +1869,12 @@ kubectl get bookstoretenant -o wide                      # PHASE / NAMESPACE (cl
 kubectl get bookstoretenant acme -o jsonpath='{.metadata.generation} {.status.observedGeneration}'
 kubectl describe bookstoretenant acme                    # conditions + Events (the "why")
 kubectl explain bookstoretenant.spec --api-version=bookstore.example.com/v1beta1   # your CRD's schema
+
+# Go, no cluster (in a Go module; the last line runs from full-guide/)
+go vet ./... && go test -race -v ./...
+go mod download sigs.k8s.io/controller-runtime
+go doc -src sigs.k8s.io/controller-runtime/pkg/client IgnoreNotFound
+bash examples/security-lab/labs/11-02-go.sh
 ```
 
 Minimal controller skeleton (the shape; full file in `internal/controller/`):
@@ -1246,7 +1960,7 @@ Checklist:
 4. **Your operator's reconciler hot-loops: `apiserver_request_total{verb="UPDATE",resource="bookstoretenants"}` shows 200/sec. What three things do you check?**
    <details><summary>Show answer</summary>
 
-   (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile; you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you calling `Requeue: true` unconditionally? Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF: see [ch.03](03-api-priority-and-fairness.md).
+   (1) Are you writing back to the same object you're watching? Every Update triggers a new event which retriggers Reconcile; you need to compare desired vs current and only write if different. (2) Is `observedGeneration` being set correctly so you can detect "I already reconciled generation N"? (3) Is the rate-limited workqueue actually rate-limiting, or are you returning `RequeueAfter` with no condition, or an error that is not transient? `Result.Requeue` is deprecated in controller-runtime v0.25.2 ("Use `RequeueAfter` instead", [reconcile.Result](https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.2/pkg/reconcile#Result)), so do not reach for it. Fix: idempotent CreateOrUpdate with diff-and-patch, `observedGeneration == generation` guard, and never requeue without backoff. Also worth ensuring this hot loop hasn't tripped APF: see [ch.03](03-api-priority-and-fairness.md).
 
    </details>
 
@@ -1275,6 +1989,31 @@ Checklist:
 
    </details>
 
+7. **Your table test fails on a row whose two errors print the same text. Why,
+   and what do you change?**
+   <details><summary>Show answer</summary>
+
+   `errors.New` makes a new value on every call, and `errors.Is` compares
+   values, so two errors with the same text are not `Is` each other. The test
+   output prints the same text twice and nothing shows the difference. Step 0c
+   shows the failure. Compare with a sentinel value, or match a type with
+   `errors.AsType`, and never compare the text.
+
+   </details>
+
+8. **A worker loop `for { select { case <-ticker.C: ... } }` never stops when
+   the manager shuts down. What is missing, and how would you test it without
+   waiting?**
+   <details><summary>Show answer</summary>
+
+   It has no `case <-ctx.Done():`, so nothing tells the loop to return. Add
+   that case and return `ctx.Err()`, and call `defer ticker.Stop()`. To test
+   it, run the loop inside `synctest.Test`. The fake clock covers the wait,
+   and `synctest.Wait` blocks until the goroutines are blocked, so the test
+   can cancel at the right moment. Step 0d shows the pattern.
+
+   </details>
+
 ## Further reading
 
 - **Ibryam & Huß, _Kubernetes Patterns_ 2e, *Controller* (ch.27) and
@@ -1293,3 +2032,9 @@ Checklist:
   admission controllers reference, which describes
   `OwnerReferencesPermissionEnforcement`
   <https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/>.
+- **Go references for the steps before step 0**: the [Go module
+  reference](https://go.dev/ref/mod) for the `go` and `toolchain` lines and
+  `go.sum`, the [errors](https://pkg.go.dev/errors) and
+  [context](https://pkg.go.dev/context) packages, the [race
+  detector](https://go.dev/doc/articles/race_detector) article, and the
+  [testing/synctest](https://pkg.go.dev/testing/synctest) package.
