@@ -72,6 +72,11 @@ BUSYBOX_OLD=docker.io/library/busybox:1.36.0@sha256:9e2bbca079387d7965c3a9cee6d0
 RIN=registry.p07-06-registry.svc.cluster.local:5000
 GIN=gitea.p07-06-git.svc.cluster.local:3000
 PF_REG=5055 PF_GIT=3055 PF_HOOK=9392
+# The lab port-forwards to fixed local ports. Stop if one is taken, so a registry
+# or Git server that is already listening there is never written to.
+for p in $PF_REG $PF_GIT $PF_HOOK; do
+  (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null && { echo "refusing to run: local port $p is in use" >&2; exit 2; }
+done
 
 OS=$(uname -s | tr A-Z a-z); ARCH=$(uname -m)
 case "$OS-$ARCH" in
@@ -108,7 +113,8 @@ TORN=0
 teardown() {
   [ "$TORN" = 1 ] && return; TORN=1
   kill $PIDS $SAMPLER 2>/dev/null
-  kubectl delete kustomization,helmrelease -A --all --timeout=150s
+  kubectl -n p07-06-tenant-a delete kustomization --all --timeout=150s
+  kubectl -n $FNS delete kustomization,helmrelease --all --timeout=150s
   kubectl -n $FNS delete helmrepository,ocirepository,gitrepository,imageupdateautomation,imagepolicy,imagerepository,alert,provider,receiver --all --timeout=60s
   flux uninstall --namespace=$FNS --silent
   kubectl delete ns $NAMESPACES --ignore-not-found --timeout=180s
@@ -284,7 +290,9 @@ run <<'CMD'
 flux install --namespace=p07-06-flux --components=source-controller,kustomize-controller,helm-controller,notification-controller --components-extra=image-reflector-controller,image-automation-controller --export > flux.yaml; grep -c '^kind: Deployment' flux.yaml; grep 'image: ghcr.io' flux.yaml | sort
 CMD
 echo "$DIGESTS" | while read -r c d; do [ -n "$c" ] && sed -i.bak -E "s#(image: ghcr.io/fluxcd/$c:v[0-9.]+)#\\1@$d#" flux.yaml; done
-# The lockdown, as flags on the controllers (the multi-tenancy guide's list).
+# The lockdown, as flags on the controllers (the multi-tenancy guide's list), and
+# the namespace label at enforce: kubectl applies a Namespace before the
+# Deployments, so admission enforces restricted when the controller Pods are made.
 cat >kustomization.yaml <<'YAML'
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -296,9 +304,19 @@ patches:
   - target: {kind: Deployment, name: "(kustomize-controller|helm-controller)"}
     patch: |
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --default-service-account=default}
+  - target: {kind: Namespace, name: p07-06-flux}
+    patch: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: p07-06-flux
+        labels:
+          pod-security.kubernetes.io/enforce: restricted
+          pod-security.kubernetes.io/audit: restricted
+          pod-security.kubernetes.io/warn: restricted
 YAML
 run <<'CMD'
-kubectl apply -k . | grep -c created; kubectl label ns p07-06-flux pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite; kubectl -n p07-06-flux rollout status deploy --timeout=300s 2>&1 | tail -6
+kubectl apply -k . | grep -c created; kubectl -n p07-06-flux rollout status deploy --timeout=300s 2>&1 | tail -6
 CMD
 run <<'CMD'
 kubectl -n p07-06-flux get deploy kustomize-controller -o jsonpath='{range .spec.template.spec.containers[0].args[*]}{@}{"\n"}{end}'
