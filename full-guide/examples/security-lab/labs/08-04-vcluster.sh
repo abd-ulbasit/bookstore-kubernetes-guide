@@ -6,14 +6,15 @@
 # lab-on-runner.yml does with cluster=kind (script=08-04-vcluster), or by hand
 # on a cluster built from examples/security-lab/kind/cluster-restricted-
 # default.yaml. It refuses a context that is not kind-*, and a cluster that
-# already has the Capsule or Prometheus Operator CRDs, so it never removes what
+# already has any Capsule or Prometheus Operator CRD, so it never removes what
 # it did not install. Nothing reaches a cloud account; the images, charts and
 # the operator bundle come from public registries and release hosts.
 #
 #   6a  vCluster 0.38.0, chart checked against its published SHA-256, in a
 #       restricted namespace: what the defaults ask for, then an install that
-#       complies
-#   6b  what a team gets inside it, and what stays shared with the host
+#       complies (CoreDNS needs NET_BIND_SERVICE added back, nothing more)
+#   6b  what a team gets inside it (a DNS lookup included), and what stays
+#       shared with the host
 #   6c  Capsule 0.15.2 and two Tenants
 #   6d  what Capsule enforces on a tenant's namespaces, and what it refuses
 #   6e  Prometheus Operator 0.95.2, one Prometheus, one Alertmanager
@@ -22,7 +23,7 @@
 #
 # It creates the namespaces p08-04-vc-a, -capsule-system, -monitoring and
 # -team-a, -b, -c, all labelled restricted: no step needs more, and step 6a
-# shows the one component that cannot run under it. It also creates the
+# shows what the chart's defaults ask for beyond it. It also creates the
 # namespaces the two Tenants' owners make (Capsule labels them restricted), the
 # Capsule and Prometheus Operator CRDs and RBAC, two Tenants and one
 # GlobalTenantResource. Every Pod carries the guide's baseline; the Pods the
@@ -31,6 +32,8 @@
 set +e
 
 PAUSE='registry.k8s.io/pause@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c'
+# busybox 1.37.0 (index digest): its nslookup is the DNS client of the check in step 6b.
+BUSYBOX='docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028'
 # vCluster chart 0.38.0 and the digest charts.loft.sh/index.yaml publishes for it.
 VC_CHART=0.38.0
 VC_CHART_SHA256=01bb304b1aa201971a53c117d78ba709811e7388d2dca2b87a2d24f131045bc7
@@ -52,9 +55,9 @@ case "$ctx" in
 esac
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
-for c in tenants.capsule.clastix.io prometheuses.monitoring.coreos.com; do
-  kubectl get crd "$c" >/dev/null 2>&1 && { echo "refusing to run: the CRD $c already exists" >&2; exit 2; }
-done
+if kubectl get crd -o name 2>/dev/null | grep -qE 'capsule\.clastix\.io|monitoring\.coreos\.com'; then
+  echo "refusing to run: the cluster already has a Capsule or Prometheus Operator CRD" >&2; exit 2
+fi
 
 work=$(mktemp -d) && cd "$work" || exit 1
 FAILS=0
@@ -69,7 +72,7 @@ ALICE='--as=alice --as-group=projectcapsule.dev'
 BOB='--as=bob --as-group=projectcapsule.dev'
 AMAPI='/api/v1/namespaces/p08-04-monitoring/services/alertmanager-operated:web/proxy/api/v2/alerts'
 AMSTATUS='/api/v1/namespaces/p08-04-monitoring/services/alertmanager-operated:web/proxy/api/v2/status'
-export work PAUSE ALICE BOB AMAPI AMSTATUS VC_CHART VC_CHART_SHA256 CAP_CHART CAP_CHART_SHA256 PO_VER PO_SHA256 PO_IMG PO_RELOAD_IMG PROM_IMG AM_IMG
+export work PAUSE BUSYBOX ALICE BOB AMAPI AMSTATUS VC_CHART VC_CHART_SHA256 CAP_CHART CAP_CHART_SHA256 PO_VER PO_SHA256 PO_IMG PO_RELOAD_IMG PROM_IMG AM_IMG
 
 cleanup() {
   [ -n "$PF_PID" ] && kill "$PF_PID" >/dev/null 2>&1
@@ -133,8 +136,7 @@ kubectl version -o json | jq -r '"server " + .serverVersion.gitVersion'
 helm version --short
 CMD
 run <<'CMD'
-helm repo add loft https://charts.loft.sh --force-update
-helm pull loft/vcluster --version "$VC_CHART" --destination .
+helm pull vcluster --repo https://charts.loft.sh --version "$VC_CHART" --destination .
 echo "$VC_CHART_SHA256  vcluster-$VC_CHART.tgz" | sha256sum -c -
 CMD
 [ -f "vcluster-$VC_CHART.tgz" ] || { echo "the vCluster chart did not download"; exit 1; }
@@ -185,7 +187,13 @@ controlPlane:
       image: "registry.k8s.io/coredns/coredns:v1.14.2@sha256:e7e6440cfd1e919280958f5b5a6ab2b184d385bba774c12ad2a9e1e4183f90d9"
     security:
       podSecurityContext: *pod
-      containerSecurityContext: *container
+      containerSecurityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        capabilities: {drop: ["ALL"], add: ["NET_BIND_SERVICE"]}
 policies:
   podSecurityStandard: restricted
   resourceQuota:
@@ -197,13 +205,7 @@ YAML
 helm install team-a vcluster-$VC_CHART.tgz --namespace p08-04-vc-a -f vc-values.yaml --wait --timeout 5m
 CMD
 until_ok 30 "kubectl -n p08-04-vc-a get secret vc-team-a" || diag p08-04-vc-a
-until_ok 120 "kubectl -n p08-04-vc-a get pods --no-headers | grep coredns | grep -q -E 'CrashLoopBackOff|Error'"
-echo '# deliberate: the virtual cluster'"'"'s CoreDNS Pod, started under the same restricted contexts'
-run <<'CMD'
-kubectl -n p08-04-vc-a get pods
-kubectl -n p08-04-vc-a logs $(kubectl -n p08-04-vc-a get pods -o name | grep coredns) --tail=2
-CMD
-echo '# The lab goes on without DNS inside the virtual cluster: CoreDNS is scaled to zero from inside. Its Service stays, and the syncer needs only that Service to start a Pod.'
+until_ok 180 "kubectl -n p08-04-vc-a get pods --no-headers | grep coredns | grep -q ' 1/1 .*Running'" || diag p08-04-vc-a
 kubectl -n p08-04-vc-a port-forward svc/team-a 18443:443 >/dev/null 2>&1 &
 PF_PID=$!
 vc_connect() {
@@ -212,13 +214,10 @@ vc_connect() {
 }
 export VC=vc-a.kubeconfig
 until_ok 120 "vc_connect && kubectl --kubeconfig $VC get namespace default" || diag p08-04-vc-a
+echo '# the virtual cluster'"'"'s CoreDNS Pod runs under the restricted contexts, with NET_BIND_SERVICE added back to the dropped capabilities'
 run <<'CMD'
-kubectl --kubeconfig "$VC" -n kube-system scale deployment/coredns --replicas=0
-kubectl --kubeconfig "$VC" -n kube-system get service kube-dns
-CMD
-until_ok 60 "[ \$(kubectl -n p08-04-vc-a get pods -o name | grep -c coredns) -eq 0 ]"
-run <<'CMD'
-kubectl -n p08-04-vc-a get deploy,pods
+kubectl -n p08-04-vc-a get pods
+kubectl --kubeconfig "$VC" -n kube-system get deployment,service
 kubectl -n p08-04-vc-a get resourcequota vc-team-a -o json | jq -r '"host ResourceQuota vc-team-a, Pods used/hard: \(.status.used["count/pods"])/\(.status.hard["count/pods"])"'
 kubectl -n p08-04-vc-a get limitrange -o name
 CMD
@@ -301,12 +300,46 @@ kubectl get nodes -o name
 echo "nodes the virtual cluster shows:"
 kubectl --kubeconfig "$VC" get nodes -o name
 CMD
+echo '# DNS inside the virtual cluster: a Service made there, looked up by a Pod made there (the Pod uses the virtual CoreDNS, which the host does not know about)'
+run <<'CMD'
+kubectl --kubeconfig "$VC" -n demo create service clusterip web --tcp=80:8080
+cat <<YAML | kubectl --kubeconfig "$VC" -n demo apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dns-probe
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65535
+    runAsGroup: 65535
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: probe
+      image: $BUSYBOX
+      command: ["sh", "-c", "nslookup web.demo.svc.cluster.local; nslookup kubernetes.default.svc.cluster.local"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+YAML
+kubectl --kubeconfig "$VC" -n demo wait --for=jsonpath='{.status.phase}'=Succeeded pod/dns-probe --timeout=180s
+kubectl --kubeconfig "$VC" -n demo logs dns-probe
+kubectl --kubeconfig "$VC" -n demo get service web -o jsonpath='virtual Service web, ClusterIP {.spec.clusterIP}{"\n"}'
+CMD
+check "a Pod in the virtual cluster resolves a Service made in the virtual cluster" "kubectl --kubeconfig $VC -n demo logs dns-probe | grep -q 'Name:.*web.demo.svc.cluster.local'"
+kubectl --kubeconfig "$VC" -n demo delete pod dns-probe --wait=false >/dev/null 2>&1
 echo '# deliberate: a privileged Pod inside the virtual cluster'
 run <<'CMD'
 kubectl --kubeconfig "$VC" -n demo run escape-probe --image="$PAUSE" --privileged --restart=Never
 kubectl -n p08-04-vc-a get pods -o name | grep -c escape-probe
 CMD
-echo '# deliberate: five replicas inside, a host quota of 5 Pods for the whole namespace (the control plane counts)'
+echo '# deliberate: five replicas inside, a host quota of 5 Pods for the whole namespace (the control plane and the virtual CoreDNS count)'
 run <<'CMD'
 kubectl --kubeconfig "$VC" -n demo scale deploy/web --replicas=5
 sleep 40
@@ -320,8 +353,7 @@ footprint "after the virtual cluster"
 
 echo '## step 6c: Capsule, and two Tenants'
 run <<'CMD'
-helm repo add projectcapsule https://projectcapsule.github.io/charts --force-update
-helm pull projectcapsule/capsule --version "$CAP_CHART" --destination .
+helm pull capsule --repo https://projectcapsule.github.io/charts --version "$CAP_CHART" --destination .
 echo "$CAP_CHART_SHA256  capsule-$CAP_CHART.tgz" | sha256sum -c -
 CMD
 [ -f "capsule-$CAP_CHART.tgz" ] || { echo "the Capsule chart did not download"; exit 1; }

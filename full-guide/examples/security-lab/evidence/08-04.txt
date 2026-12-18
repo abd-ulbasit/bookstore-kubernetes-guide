@@ -177,11 +177,11 @@ lab 08.04 done
 
 # Step 6a to 6g, recorded later by running examples/security-
 # lab/labs/08-04-vcluster.sh on a GitHub-hosted runner (Ubuntu, 4 vCPU, about
-# 16 GiB, amd64, kernel 7.0.0-1021-aws), through the generic job of the
+# 16 GiB, amd64, kernel 7.0.0-1024-azure), through the generic job of the
 # workflow lab-on-runner.yml, not on a lab host. Runner recording:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-
-# guide/actions/runs/50330614664 (attempt 1). The lab inputs were committed to
-# a temporary branch at ae855bb2dc541cbbd00d7152124b8fb2813c1823, which the
+# guide/actions/runs/50339313838 (attempt 1). The lab inputs were committed to
+# a temporary branch at 2b3f7a10a02640664418751792524f6b4babb351, which the
 # harness deletes after the run; the script is the one committed with this
 # transcript.
 #
@@ -200,35 +200,41 @@ lab 08.04 done
 # index; manager and hook Job images by digest), Prometheus Operator v0.95.2
 # bundle.yaml (the release asset's published SHA-256), Prometheus v3.16.0 and
 # Alertmanager v0.35.1 by digest. The Pods the lab runs itself are the pause
-# image, by digest. Namespaces are p08-04-vc-a, p08-04-capsule-system,
+# image and, for the DNS lookup of step 6b, busybox 1.37.0 (nslookup), both
+# by digest. Namespaces are p08-04-vc-a, p08-04-capsule-system,
 # p08-04-monitoring, p08-04-team-a, -b and -c, all restricted, and the
 # namespaces the two Capsule owners create. The chapter's own commands use the
 # same names.
 #
 # The deliberate failures, each labelled where it runs: the vCluster chart's
-# default values refused by restricted (a server dry run, nothing stored); the
-# virtual cluster's CoreDNS, which exits with 'operation not permitted' under
-# the restricted contexts and is then scaled to zero; a privileged Pod in the
-# virtual cluster; five replicas against a host quota of five Pods; a third
-# namespace for a Tenant limited to two, a user in no Tenant, and a user with
-# no group; a fourth Pod over a Tenant-wide quota; a relabelled namespace, a
+# default values refused by restricted (a server dry run, nothing stored); a
+# privileged Pod in the virtual cluster; five replicas against a host quota of
+# five Pods; a third namespace for a Tenant limited to two, a user in no
+# Tenant, and a user with no group; a fourth Pod over a Tenant-wide quota; a relabelled namespace, a
 # deleted NetworkPolicy and a read of the other Tenant's namespace; and a
 # privileged Pod in a Tenant namespace.
 #
-# What did not work in the first four runs (a fifth passed, and this sixth
-# repeats it after two small script edits, localhost for the loopback address
-# and tr for upper-casing a letter): the Capsule chart asks
-# for cert-manager unless certManager.generateCertificates is false and
-# tls.create and tls.enableController are true; the first Alertmanager routes
-# matched nothing, because an alert from a PrometheusRule carries no namespace
-# label until the Prometheus is told to add one; the alerts sent before the
-# label was enforced linger until Alertmanager expires them, which a
-# Prometheus resend delay of 15 s shortens to about a minute; a third
-# namespace was admitted in a run that created it straight after the first
-# two, so the script now waits until the Tenant status counts two; and the
-# CoreDNS Pod cannot start under restricted, nor does the virtual cluster's
-# own restricted standard admit a CoreDNS Pod that may escalate privileges
-# (seen in the fourth run, with the host namespace at baseline).
+# What did not work before this recording: three of the first six runs failed
+# their checks, for four reasons. The Capsule chart asks for cert-manager
+# unless certManager.generateCertificates is false and tls.create and
+# tls.enableController are true; the first Alertmanager routes matched
+# nothing, because an alert from a PrometheusRule carries no namespace label
+# until the Prometheus is told to add one; the alerts sent before the label
+# was enforced linger until Alertmanager expires them, which a Prometheus
+# resend delay of 15 s shortens to about a minute; and a third namespace was
+# admitted in a run that created it straight after the first two, so the
+# script now waits until the Tenant status counts two. The other three runs
+# passed. In runs 2 to 6 the virtual cluster's CoreDNS exited with 'exec
+# /coredns: operation not permitted', because its container context dropped
+# every capability and the binary carries a file capability for
+# NET_BIND_SERVICE. A docker run of the pinned image with --cap-drop ALL
+# and no-new-privileges printed that error, and the same flags plus --cap-add
+# NET_BIND_SERVICE printed CoreDNS-1.14.2. This recording adds the capability
+# back in the vCluster values (allowPrivilegeEscalation stays false, the
+# namespace stays restricted), keeps CoreDNS running, and adds a DNS lookup
+# from a Pod in the virtual cluster. The earlier recording of this script is
+# the run https://github.com/abd-ulbasit/bookstore-kubernetes-
+# guide/actions/runs/50330614664.
 #
 # The script exited 0 and its last line is 'lab 08.04 vcluster done, 0 failed
 # check(s)'. The footprint step reads the kubelet's working set for the Pods
@@ -243,10 +249,8 @@ Client Version: v1.37.2
 server v1.37.0
 v3.22.1+gd6c1a0e
 
-$ helm repo add loft https://charts.loft.sh --force-update
-helm pull loft/vcluster --version "$VC_CHART" --destination .
+$ helm pull vcluster --repo https://charts.loft.sh --version "$VC_CHART" --destination .
 echo "$VC_CHART_SHA256  vcluster-$VC_CHART.tgz" | sha256sum -c -
-"loft" has been added to your repositories
 vcluster-0.38.0.tgz: OK
 
 $ kubectl create namespace p08-04-vc-a
@@ -299,7 +303,13 @@ controlPlane:
       image: "registry.k8s.io/coredns/coredns:v1.14.2@sha256:e7e6440cfd1e919280958f5b5a6ab2b184d385bba774c12ad2a9e1e4183f90d9"
     security:
       podSecurityContext: *pod
-      containerSecurityContext: *container
+      containerSecurityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        capabilities: {drop: ["ALL"], add: ["NET_BIND_SERVICE"]}
 policies:
   podSecurityStandard: restricted
   resourceQuota:
@@ -310,36 +320,26 @@ telemetry: {enabled: false}
 YAML
 helm install team-a vcluster-$VC_CHART.tgz --namespace p08-04-vc-a -f vc-values.yaml --wait --timeout 5m
 NAME: team-a
-LAST DEPLOYED: Fri Dec 18 15:50:21 2026
+LAST DEPLOYED: Fri Dec 18 16:35:04 2026
 NAMESPACE: p08-04-vc-a
 STATUS: deployed
 REVISION: 1
 TEST SUITE: None
 
-# deliberate: the virtual cluster's CoreDNS Pod, started under the same restricted contexts
+# the virtual cluster's CoreDNS Pod runs under the restricted contexts, with NET_BIND_SERVICE added back to the dropped capabilities
 $ kubectl -n p08-04-vc-a get pods
-kubectl -n p08-04-vc-a logs $(kubectl -n p08-04-vc-a get pods -o name | grep coredns) --tail=2
-NAME                                             READY   STATUS             RESTARTS     AGE
-coredns-65488f495-n5bzj-x-kube-system-x-team-a   0/1     CrashLoopBackOff   1 (2s ago)   4s
-team-a-6b7d79f6f7-pvb6k                          1/1     Running            0            29s
-exec /coredns: operation not permitted
-
-# The lab goes on without DNS inside the virtual cluster: CoreDNS is scaled to zero from inside. Its Service stays, and the syncer needs only that Service to start a Pod.
-$ kubectl --kubeconfig "$VC" -n kube-system scale deployment/coredns --replicas=0
-kubectl --kubeconfig "$VC" -n kube-system get service kube-dns
-deployment.apps/coredns scaled
-NAME       TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)                  AGE
-kube-dns   ClusterIP   10.96.220.71   <none>        53/UDP,53/TCP,9153/TCP   5s
-
-$ kubectl -n p08-04-vc-a get deploy,pods
+kubectl --kubeconfig "$VC" -n kube-system get deployment,service
 kubectl -n p08-04-vc-a get resourcequota vc-team-a -o json | jq -r '"host ResourceQuota vc-team-a, Pods used/hard: \(.status.used["count/pods"])/\(.status.hard["count/pods"])"'
 kubectl -n p08-04-vc-a get limitrange -o name
-NAME                     READY   UP-TO-DATE   AVAILABLE   AGE
-deployment.apps/team-a   1/1     1            1           33s
+NAME                                              READY   STATUS    RESTARTS   AGE
+coredns-7686445d6f-b976z-x-kube-system-x-team-a   1/1     Running   0          5s
+team-a-5cc9c765ff-r5ff5                           1/1     Running   0          29s
+NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/coredns   1/1     1            1           8s
 
-NAME                          READY   STATUS    RESTARTS   AGE
-pod/team-a-6b7d79f6f7-pvb6k   1/1     Running   0          33s
-host ResourceQuota vc-team-a, Pods used/hard: 1/5
+NAME               TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)                  AGE
+service/kube-dns   ClusterIP   10.96.37.82   <none>        53/UDP,53/TCP,9153/TCP   5s
+host ResourceQuota vc-team-a, Pods used/hard: 2/5
 limitrange/vc-team-a
 
 ## step 6b: what is virtual and what is shared
@@ -349,10 +349,10 @@ kubectl --kubeconfig "$VC" get namespaces
 virtual cluster server v1.36.6
 yes
 NAME              STATUS   AGE
-default           Active   19s
-kube-node-lease   Active   19s
-kube-public       Active   19s
-kube-system       Active   19s
+default           Active   17s
+kube-node-lease   Active   17s
+kube-public       Active   17s
+kube-system       Active   17s
 
 # a CRD and a namespace created inside the virtual cluster exist only there
 $ cat <<'YAML' | kubectl --kubeconfig "$VC" apply -f -
@@ -427,13 +427,14 @@ echo "on the host, the same Pods:"
 kubectl -n p08-04-vc-a get pods -o wide
 inside the virtual cluster:
 NAME                   READY   STATUS    RESTARTS   AGE   IP            NODE                      NOMINATED NODE   READINESS GATES
-web-85594f6cc6-jqslj   1/1     Running   0          1s    10.244.0.12   bookstore-control-plane   <none>           <none>
-web-85594f6cc6-wmr2j   1/1     Running   0          1s    10.244.0.11   bookstore-control-plane   <none>           <none>
+web-85594f6cc6-b986c   1/1     Running   0          1s    10.244.0.11   bookstore-control-plane   <none>           <none>
+web-85594f6cc6-j6dtq   1/1     Running   0          1s    10.244.0.12   bookstore-control-plane   <none>           <none>
 on the host, the same Pods:
-NAME                                   READY   STATUS    RESTARTS   AGE   IP            NODE                      NOMINATED NODE   READINESS GATES
-team-a-6b7d79f6f7-pvb6k                1/1     Running   0          35s   10.244.0.9    bookstore-control-plane   <none>           <none>
-web-85594f6cc6-jqslj-x-demo-x-team-a   1/1     Running   0          1s    10.244.0.12   bookstore-control-plane   <none>           <none>
-web-85594f6cc6-wmr2j-x-demo-x-team-a   1/1     Running   0          1s    10.244.0.11   bookstore-control-plane   <none>           <none>
+NAME                                              READY   STATUS    RESTARTS   AGE   IP            NODE                      NOMINATED NODE   READINESS GATES
+coredns-7686445d6f-b976z-x-kube-system-x-team-a   1/1     Running   0          8s    10.244.0.10   bookstore-control-plane   <none>           <none>
+team-a-5cc9c765ff-r5ff5                           1/1     Running   0          32s   10.244.0.9    bookstore-control-plane   <none>           <none>
+web-85594f6cc6-b986c-x-demo-x-team-a              1/1     Running   0          1s    10.244.0.11   bookstore-control-plane   <none>           <none>
+web-85594f6cc6-j6dtq-x-demo-x-team-a              1/1     Running   0          1s    10.244.0.12   bookstore-control-plane   <none>           <none>
 
 $ echo "node of every Pod in the host namespace:"
 kubectl -n p08-04-vc-a get pods -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName
@@ -442,44 +443,93 @@ kubectl get nodes -o name
 echo "nodes the virtual cluster shows:"
 kubectl --kubeconfig "$VC" get nodes -o name
 node of every Pod in the host namespace:
-POD                                    NODE
-team-a-6b7d79f6f7-pvb6k                bookstore-control-plane
-web-85594f6cc6-jqslj-x-demo-x-team-a   bookstore-control-plane
-web-85594f6cc6-wmr2j-x-demo-x-team-a   bookstore-control-plane
+POD                                               NODE
+coredns-7686445d6f-b976z-x-kube-system-x-team-a   bookstore-control-plane
+team-a-5cc9c765ff-r5ff5                           bookstore-control-plane
+web-85594f6cc6-b986c-x-demo-x-team-a              bookstore-control-plane
+web-85594f6cc6-j6dtq-x-demo-x-team-a              bookstore-control-plane
 nodes of the host:
 node/bookstore-control-plane
 nodes the virtual cluster shows:
 node/bookstore-control-plane
 
+# DNS inside the virtual cluster: a Service made there, looked up by a Pod made there (the Pod uses the virtual CoreDNS, which the host does not know about)
+$ kubectl --kubeconfig "$VC" -n demo create service clusterip web --tcp=80:8080
+cat <<YAML | kubectl --kubeconfig "$VC" -n demo apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dns-probe
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65535
+    runAsGroup: 65535
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: probe
+      image: $BUSYBOX
+      command: ["sh", "-c", "nslookup web.demo.svc.cluster.local; nslookup kubernetes.default.svc.cluster.local"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+YAML
+kubectl --kubeconfig "$VC" -n demo wait --for=jsonpath='{.status.phase}'=Succeeded pod/dns-probe --timeout=180s
+kubectl --kubeconfig "$VC" -n demo logs dns-probe
+kubectl --kubeconfig "$VC" -n demo get service web -o jsonpath='virtual Service web, ClusterIP {.spec.clusterIP}{"\n"}'
+service/web created
+pod/dns-probe created
+pod/dns-probe condition met
+Server:     10.96.37.82
+Address:    10.96.37.82:53
+
+
+Name:   web.demo.svc.cluster.local
+Address: 10.96.242.144
+
+Server:     10.96.37.82
+Address:    10.96.37.82:53
+
+
+Name:   kubernetes.default.svc.cluster.local
+Address: 10.96.138.177
+
+virtual Service web, ClusterIP 10.96.242.144
+
+check: a Pod in the virtual cluster resolves a Service made in the virtual cluster: ok
 # deliberate: a privileged Pod inside the virtual cluster
 $ kubectl --kubeconfig "$VC" -n demo run escape-probe --image="$PAUSE" --privileged --restart=Never
 kubectl -n p08-04-vc-a get pods -o name | grep -c escape-probe
 Error from server (Forbidden): pods "escape-probe" is forbidden: violates PodSecurity "restricted:latest": privileged (container "escape-probe" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "escape-probe" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "escape-probe" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "escape-probe" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "escape-probe" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 0
 
-# deliberate: five replicas inside, a host quota of 5 Pods for the whole namespace (the control plane counts)
+# deliberate: five replicas inside, a host quota of 5 Pods for the whole namespace (the control plane and the virtual CoreDNS count)
 $ kubectl --kubeconfig "$VC" -n demo scale deploy/web --replicas=5
 sleep 40
 kubectl --kubeconfig "$VC" -n demo get pods --no-headers | awk '{print $3}' | sort | uniq -c
 kubectl -n p08-04-vc-a get resourcequota vc-team-a -o json | jq -r '"host quota, Pods used/hard: \(.status.used["count/pods"])/\(.status.hard["count/pods"])"'
 deployment.apps/web scaled
-      1 Pending
-      4 Running
+      2 Pending
+      3 Running
 host quota, Pods used/hard: 5/5
 
 check: the virtual cluster's Pods run as Pods of the host namespace: ok
 check: the CRD made inside is absent on the host: ok
 -- footprint, after the virtual cluster
-node container bookstore-control-plane: 972.4MiB / 15.33GiB (6.19%), 31.50% cpu
-all Pods, working set: 745 MiB in 12 Pods
-  kube-system: 407 MiB
-  p08-04-vc-a: 329 MiB
+node container bookstore-control-plane: 1013MiB / 15.61GiB (6.34%), 37.18% cpu
+all Pods, working set: 776 MiB in 13 Pods
+  kube-system: 413 MiB
+  p08-04-vc-a: 354 MiB
 
 ## step 6c: Capsule, and two Tenants
-$ helm repo add projectcapsule https://projectcapsule.github.io/charts --force-update
-helm pull projectcapsule/capsule --version "$CAP_CHART" --destination .
+$ helm pull capsule --repo https://projectcapsule.github.io/charts --version "$CAP_CHART" --destination .
 echo "$CAP_CHART_SHA256  capsule-$CAP_CHART.tgz" | sha256sum -c -
-"projectcapsule" has been added to your repositories
 capsule-0.15.2.tgz: OK
 
 $ kubectl create namespace p08-04-capsule-system
@@ -508,7 +558,7 @@ helm install capsule capsule-$CAP_CHART.tgz --namespace p08-04-capsule-system -f
 namespace/p08-04-capsule-system created
 namespace/p08-04-capsule-system labeled
 NAME: capsule
-LAST DEPLOYED: Fri Dec 18 15:51:41 2026
+LAST DEPLOYED: Fri Dec 18 16:36:27 2026
 NAMESPACE: p08-04-capsule-system
 STATUS: deployed
 REVISION: 1
@@ -545,9 +595,9 @@ $ kubectl -n p08-04-capsule-system get pods
 kubectl get capsuleconfiguration default -o jsonpath='{.spec.users}{"\n"}'
 kubectl get crd tenants.capsule.clastix.io -o jsonpath='{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
 NAME                                          READY   STATUS      RESTARTS      AGE
-capsule-controller-manager-59f55bb6db-8l74w   1/1     Running     1 (17s ago)   21s
-capsule-crds-656hj                            0/1     Completed   0             26s
-capsule-post-install-vdg5d                    0/1     Completed   0             4s
+capsule-controller-manager-59f55bb6db-f7kdx   1/1     Running     1 (18s ago)   24s
+capsule-crds-vn4wr                            0/1     Completed   0             28s
+capsule-post-install-wscdz                    0/1     Completed   0             4s
 [{"kind":"Group","name":"projectcapsule.dev"}]
 v1beta1 served=true storage=false
 v1beta2 served=true storage=true
@@ -636,7 +686,7 @@ namespace/p08-04-solar-dev created
 namespace/p08-04-solar-prod created
 namespace/p08-04-wind-dev created
 NAME                STATUS   AGE   TENANT         ENFORCE
-p08-04-solar-dev    Active   0s    p08-04-solar   restricted
+p08-04-solar-dev    Active   1s    p08-04-solar   restricted
 p08-04-solar-prod   Active   0s    p08-04-solar   restricted
 p08-04-wind-dev     Active   0s    p08-04-wind    restricted
 
@@ -655,10 +705,10 @@ kubectl $ALICE auth can-i create pods -n p08-04-wind-dev
 kubectl $ALICE auth can-i create pods -n kube-system
 kubectl $ALICE auth can-i list nodes
 NAME           POD-SELECTOR   AGE
-default-deny   <none>         7s
+default-deny   <none>         4s
 NAME                               ROLE                                    AGE
-capsule:managed:286b623af2586c63   ClusterRole/capsule-namespace-deleter   7s
-capsule:managed:f93a4d3523f699fb   ClusterRole/admin                       7s
+capsule:managed:286b623af2586c63   ClusterRole/capsule-namespace-deleter   4s
+capsule:managed:f93a4d3523f699fb   ClusterRole/admin                       4s
 yes
 no
 no
@@ -705,17 +755,17 @@ kubectl get node -o jsonpath='kernel of that node: {.items[0].status.nodeInfo.ke
 alice a1 node: bookstore-control-plane
 pod/b1 created
 bob b1 node:   bookstore-control-plane
-kernel of that node: 7.0.0-1021-aws
+kernel of that node: 7.0.0-1024-azure
 
 check: Capsule put the owner's label back: ok
 check: the fourth Pod of the Tenant was refused: ok
 -- footprint, with the virtual cluster and Capsule
-node container bookstore-control-plane: 1.281GiB / 15.33GiB (8.35%), 11.98% cpu
-all Pods, working set: 1060 MiB in 17 Pods
-  kube-system: 672 MiB
-  p08-04-vc-a: 332 MiB
-  p08-04-capsule-system: 43 MiB
-  p08-04-solar-dev: 4 MiB
+node container bookstore-control-plane: 1.319GiB / 15.61GiB (8.45%), 24.20% cpu
+all Pods, working set: 1095 MiB in 18 Pods
+  kube-system: 683 MiB
+  p08-04-vc-a: 357 MiB
+  p08-04-capsule-system: 45 MiB
+  p08-04-solar-dev: 0 MiB
   p08-04-solar-prod: 0 MiB
   p08-04-wind-dev: 0 MiB
 
@@ -831,9 +881,9 @@ prometheus.monitoring.coreos.com/prometheus created
 
 $ kubectl -n p08-04-monitoring get pods
 NAME                                   READY   STATUS    RESTARTS   AGE
-alertmanager-alertmanager-0            2/2     Running   0          16s
-prometheus-operator-66cd77bc88-8mp6z   1/1     Running   0          20s
-prometheus-prometheus-0                2/2     Running   0          16s
+alertmanager-alertmanager-0            2/2     Running   0          33s
+prometheus-operator-66cd77bc88-zhl4t   1/1     Running   0          37s
+prometheus-prometheus-0                2/2     Running   0          33s
 
 ## step 6f: one AlertmanagerConfig per team
 $ for t in a b c; do
@@ -937,19 +987,19 @@ check: the spoofed alert is team a's own once the label is enforced: ok
 check: an alert with no AlertmanagerConfig falls to the default receiver: ok
 ## step 6g: the footprint, then everything removed
 -- footprint, with the virtual cluster, Capsule, Prometheus Operator, Prometheus and Alertmanager
-node container bookstore-control-plane: 1.582GiB / 15.33GiB (10.32%), 12.74% cpu
-all Pods, working set: 1303 MiB in 20 Pods
+node container bookstore-control-plane: 1.602GiB / 15.61GiB (10.27%), 21.73% cpu
+all Pods, working set: 1312 MiB in 21 Pods
   kube-system: 836 MiB
-  p08-04-vc-a: 329 MiB
-  p08-04-monitoring: 80 MiB
-  p08-04-capsule-system: 46 MiB
+  p08-04-vc-a: 340 MiB
+  p08-04-monitoring: 78 MiB
+  p08-04-capsule-system: 47 MiB
   p08-04-solar-dev: 0 MiB
   p08-04-solar-prod: 0 MiB
   p08-04-wind-dev: 0 MiB
 
 $ cat /proc/pressure/memory
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4990
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4909
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5838
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5787
 
 $ kubectl get ns -o name | grep -c 'p08-04-'
 kubectl get crd -o name | grep -cE 'capsule.clastix.io|monitoring.coreos.com'

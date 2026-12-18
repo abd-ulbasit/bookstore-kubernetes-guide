@@ -24,13 +24,16 @@
 cluster built as in [00.07](../00-foundations/07-local-cluster-setup.md). Its
 transcript is the second part of
 `examples/security-lab/evidence/08-04.txt` (the steps there are 6a to 6g). It
-was recorded on a GitHub-hosted runner (4 vCPU, about 16 GiB) and took about 7
-minutes. Everything it installed came to a 1.58 GiB node container and a
-1.27 GiB Pod working set. Four earlier runs did not work: Capsule's chart
-asked for cert-manager, the first Alertmanager routes matched nothing, stale
-alerts lingered until a resend delay was set, and Capsule admitted a third
-namespace that was created straight after the first two. Steps 5 to 7 say
-where each showed up.
+was recorded on a GitHub-hosted runner (4 vCPU, about 16 GiB), and the whole
+workflow run, kind set-up included, took about 9 minutes. Everything it
+installed came to a 1.60 GiB node container and a 1312 MiB Pod working
+set. Three earlier runs failed their checks, for four reasons: Capsule's
+chart asked for cert-manager, the first Alertmanager routes matched nothing,
+stale alerts lingered until a resend delay was set, and Capsule admitted a
+third namespace that was created straight after the first two. Separately,
+the virtual cluster's CoreDNS did not start in any earlier run that got that
+far; step 5 gives the cause and the one-line fix. Steps 5 to 7 say where
+each showed up.
 **Prerequisites:** [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) (RBAC at the namespace boundary) · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md) (ResourceQuota and cost attribution per tenant) · [Part 02 ch.06](../02-networking/06-network-policies.md) (NetworkPolicy is the only network tenancy primitive) · [Part 15 ch.10](../15-day-to-day-production-ops/10-incident-response-and-on-call.md) (AlertmanagerConfig, for step 7)
 **You'll know after this:** • articulate exactly what a namespace does and does *not* isolate · • build a soft-multi-tenant stack with namespace + RBAC + Quota + LimitRange + NetworkPolicy + PSA · • choose between soft tenancy, hard tenancy and separate clusters by trust model · • distinguish namespace-as-env from namespace-as-tenant cleanly · • add a second tenant to the cluster with full guardrails alongside the Bookstore · • say what a vCluster and a Capsule Tenant each isolate, and what each leaks · • route a team's alerts to that team only
 
@@ -672,8 +675,7 @@ check the chart's default Pods. A server dry run stores nothing. This step is
 a deliberate failure:
 
 ```sh
-helm repo add loft https://charts.loft.sh --force-update
-helm pull loft/vcluster --version "$VC_CHART" --destination .
+helm pull vcluster --repo https://charts.loft.sh --version "$VC_CHART" --destination .
 echo "$VC_CHART_SHA256  vcluster-$VC_CHART.tgz" | sha256sum -c -
 kubectl create namespace p08-04-vc-a
 kubectl label namespace p08-04-vc-a pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
@@ -682,7 +684,6 @@ helm template team-a vcluster-$VC_CHART.tgz --namespace p08-04-vc-a | kubectl ap
 
 <!-- gate: output -->
 ```
-"loft" has been added to your repositories
 vcluster-0.38.0.tgz: OK
 # ...
 namespace/p08-04-vc-a created
@@ -741,7 +742,13 @@ controlPlane:
       image: "registry.k8s.io/coredns/coredns:v1.14.2@sha256:e7e6440cfd1e919280958f5b5a6ab2b184d385bba774c12ad2a9e1e4183f90d9"
     security:
       podSecurityContext: *pod
-      containerSecurityContext: *container
+      containerSecurityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        capabilities: {drop: ["ALL"], add: ["NET_BIND_SERVICE"]}
 policies:
   podSecurityStandard: restricted
   resourceQuota:
@@ -757,7 +764,8 @@ telemetry: {enabled: false}
 - **The security contexts.** UID 12345, a read-only root file system, no
   capabilities and the `RuntimeDefault` seccomp profile, the baseline of
   [01.01](../01-core-workloads/01-pods.md). The same two contexts go on
-  CoreDNS.
+  CoreDNS, with one difference: CoreDNS adds `NET_BIND_SERVICE` back, as
+  explained after the install.
 - **`podSecurityStandard: restricted`.** vCluster enforces no Pod Security
   Standard unless this is set. With it set, the virtual cluster's own API
   server refuses a privileged Pod, as the lab shows below.
@@ -768,12 +776,18 @@ telemetry: {enabled: false}
 - **No volume claim.** The lab turns persistence off, which makes the control
   plane a Deployment. It is a lab choice, and the lab did not test a restart.
 
-The install and the virtual cluster's CoreDNS Pod:
+The install, then the virtual cluster's kubeconfig. The lab reads it from the
+host Secret and points it at a port-forward. Then it lists the Pods of the
+host namespace and the Deployment and Service in the virtual `kube-system`:
 
 ```sh
 helm install team-a vcluster-$VC_CHART.tgz --namespace p08-04-vc-a -f vc-values.yaml --wait --timeout 5m
+kubectl -n p08-04-vc-a port-forward svc/team-a 18443:443 &
+kubectl -n p08-04-vc-a get secret vc-team-a -o jsonpath='{.data.config}' | base64 -d > vc-a.kubeconfig
+kubectl --kubeconfig vc-a.kubeconfig config set-cluster "$(kubectl --kubeconfig vc-a.kubeconfig config view -o jsonpath='{.clusters[0].name}')" --server=https://localhost:18443
+export VC=vc-a.kubeconfig
 kubectl -n p08-04-vc-a get pods
-kubectl -n p08-04-vc-a logs $(kubectl -n p08-04-vc-a get pods -o name | grep coredns) --tail=2
+kubectl --kubeconfig "$VC" -n kube-system get deployment,service
 ```
 
 <!-- gate: output -->
@@ -782,46 +796,35 @@ NAME: team-a
 # ...
 STATUS: deployed
 # ...
-NAME                                             READY   STATUS             RESTARTS     AGE
-coredns-65488f495-n5bzj-x-kube-system-x-team-a   0/1     CrashLoopBackOff   1 (2s ago)   4s
-team-a-6b7d79f6f7-pvb6k                          1/1     Running            0            29s
-exec /coredns: operation not permitted
+NAME                                              READY   STATUS    RESTARTS   AGE
+coredns-7686445d6f-b976z-x-kube-system-x-team-a   1/1     Running   0          5s
+team-a-5cc9c765ff-r5ff5                           1/1     Running   0          29s
+NAME                      READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/coredns   1/1     1            1           8s
+# ...
+service/kube-dns   ClusterIP   10.96.37.82   <none>        53/UDP,53/TCP,9153/TCP   5s
 ```
 
-The control plane runs. The second Pod is the virtual cluster's CoreDNS, as
-the host sees it: the name carries the virtual namespace and the virtual
-cluster (`-x-kube-system-x-team-a`). It exits with `exec /coredns: operation
-not permitted`. That is the whole finding. The lab did not look into the
-cause. A file capability on the binary, which the dropped capabilities would
-remove, is a suspect and not a result.
+The second Pod is the virtual cluster's CoreDNS, as the host sees it: the
+name carries the virtual namespace and the virtual cluster
+(`-x-kube-system-x-team-a`). It runs, and it did not at first. In the earlier
+runs it had the same container context as the control plane, with every
+capability dropped, and it exited with `exec /coredns: operation not
+permitted`. The cause is a file capability on the `/coredns` binary, which
+needs `NET_BIND_SERVICE` to listen on port 53. `drop: ["ALL"]` removes that
+capability from the process's bounding set, and the kernel refuses to
+execute the file. The restricted profile is not the cause.
 
-The lab goes on without DNS inside the virtual cluster. It reads the virtual
-cluster's kubeconfig from the host Secret, points it at a port-forward, and
-scales CoreDNS to zero. The `kube-dns` Service stays, because the syncer
-starts no Pod until that Service has a cluster IP on the host.
-
-```sh
-kubectl -n p08-04-vc-a port-forward svc/team-a 18443:443 &
-kubectl -n p08-04-vc-a get secret vc-team-a -o jsonpath='{.data.config}' | base64 -d > vc-a.kubeconfig
-kubectl --kubeconfig vc-a.kubeconfig config set-cluster "$(kubectl --kubeconfig vc-a.kubeconfig config view -o jsonpath='{.clusters[0].name}')" --server=https://localhost:18443
-export VC=vc-a.kubeconfig
-kubectl --kubeconfig "$VC" -n kube-system scale deployment/coredns --replicas=0
-```
-
-<!-- gate: output -->
-```
-deployment.apps/coredns scaled
-```
-
-A team that needs DNS inside has to loosen something, and no run showed a
-setup that works. A fourth run, which is not in the recording, suggests what
-CoreDNS needs: it set `allowPrivilegeEscalation` to true and added
-`NET_BIND_SERVICE` on the CoreDNS container, under a `baseline` host
-namespace. CoreDNS still did not come up, because the virtual cluster, at
-`restricted`, refused a CoreDNS Pod that may escalate privileges. The next
-thing to try is `policies.podSecurityStandard: baseline` together with the
-same container change. That has not been run, so treat it as a hypothesis. A
-`baseline` host namespace is a weaker boundary for everything in it.
+A `docker run` of the pinned image, outside the recording, shows the cause in
+one line. With `--cap-drop ALL --security-opt no-new-privileges --user
+12345:12345 --read-only` it printed `exec /coredns: operation not
+permitted`, the same text as the Pod. The same flags plus `--cap-add
+NET_BIND_SERVICE` printed `CoreDNS-1.14.2`. The `restricted` profile allows
+exactly this: containers must drop `ALL` and may add back only
+`NET_BIND_SERVICE` ([Pod Security Standards][pss]). So the CoreDNS container
+needs one capability added. It does not need `allowPrivilegeEscalation`, and
+the host namespace and the virtual cluster both stay at `restricted`. That is
+the `add` line in the values above.
 
 What is virtual comes first. Inside, the team holds cluster-admin, and it
 can add a CRD and a namespace that the host never sees. The lab creates both
@@ -912,21 +915,22 @@ kubectl --kubeconfig "$VC" get nodes -o name
 
 <!-- gate: output -->
 ```
-POD                                    NODE
-team-a-6b7d79f6f7-pvb6k                bookstore-control-plane
-web-85594f6cc6-jqslj-x-demo-x-team-a   bookstore-control-plane
-web-85594f6cc6-wmr2j-x-demo-x-team-a   bookstore-control-plane
+POD                                               NODE
+coredns-7686445d6f-b976z-x-kube-system-x-team-a   bookstore-control-plane
+team-a-5cc9c765ff-r5ff5                           bookstore-control-plane
+web-85594f6cc6-b986c-x-demo-x-team-a              bookstore-control-plane
+web-85594f6cc6-j6dtq-x-demo-x-team-a              bookstore-control-plane
 # ...
 node/bookstore-control-plane
 ```
 
 - The virtual Pods are Pods of the host namespace, under translated names
-  such as `web-85594f6cc6-jqslj-x-demo-x-team-a`.
+  such as `web-85594f6cc6-b986c-x-demo-x-team-a`.
 - They run on the host's node, and the virtual cluster reports that node
   under its host name.
-- The host's ResourceQuota counts them, and the control plane is one of the
-  Pods it counts. The lab scales `web` to five replicas against the quota of
-  five Pods, and one replica stays Pending:
+- The host's ResourceQuota counts them, and the control plane and the virtual
+  CoreDNS are two of the Pods it counts. The lab scales `web` to five
+  replicas against the quota of five Pods, and two replicas stay Pending:
 
 ```sh
 kubectl --kubeconfig "$VC" -n demo scale deploy/web --replicas=5
@@ -938,8 +942,8 @@ kubectl -n p08-04-vc-a get resourcequota vc-team-a -o json | jq -r '"host quota,
 <!-- gate: output -->
 ```
 deployment.apps/web scaled
-      1 Pending
-      4 Running
+      2 Pending
+      3 Running
 host quota, Pods used/hard: 5/5
 ```
 
@@ -955,9 +959,78 @@ kubectl --kubeconfig "$VC" -n demo run escape-probe --image="$PAUSE" --privilege
 Error from server (Forbidden): pods "escape-probe" is forbidden: violates PodSecurity "restricted:latest": privileged (container "escape-probe" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "escape-probe" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "escape-probe" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "escape-probe" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "escape-probe" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 ```
 
-The control plane cost 329 MiB of working set at this point, 332 MiB with
-Capsule installed, and 329 MiB at the end of the run (step 7). It is a Pod on
-the shared node like any other.
+DNS works inside the virtual cluster, from the virtual CoreDNS. The lab makes
+a Service in the virtual cluster and looks it up from a Pod made there. The
+Pod runs busybox 1.37.0 by digest, only for its `nslookup`, under the same
+restricted context as the others:
+
+```yaml
+# dns-probe.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dns-probe
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65535
+    runAsGroup: 65535
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: probe
+      image: docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 # busybox:1.37.0
+      command: ["sh", "-c", "nslookup web.demo.svc.cluster.local; nslookup kubernetes.default.svc.cluster.local"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+```
+
+```sh
+kubectl --kubeconfig "$VC" -n demo create service clusterip web --tcp=80:8080
+kubectl --kubeconfig "$VC" -n demo apply -f dns-probe.yaml
+kubectl --kubeconfig "$VC" -n demo wait --for=jsonpath='{.status.phase}'=Succeeded pod/dns-probe --timeout=180s
+kubectl --kubeconfig "$VC" -n demo logs dns-probe
+kubectl --kubeconfig "$VC" -n demo get service web -o jsonpath='virtual Service web, ClusterIP {.spec.clusterIP}{"\n"}'
+```
+
+<!-- gate: output -->
+```
+service/web created
+pod/dns-probe created
+pod/dns-probe condition met
+Server:     10.96.37.82
+Address:    10.96.37.82:53
+
+
+Name:   web.demo.svc.cluster.local
+Address: 10.96.242.144
+
+Server:     10.96.37.82
+Address:    10.96.37.82:53
+
+
+Name:   kubernetes.default.svc.cluster.local
+Address: 10.96.138.177
+
+virtual Service web, ClusterIP 10.96.242.144
+```
+
+The resolver the Pod used, `10.96.37.82`, is the ClusterIP of the virtual
+`kube-dns` Service shown above. It answered for `web.demo.svc.cluster.local`,
+a Service that exists only in the virtual cluster, with that Service's
+virtual ClusterIP, and for `kubernetes.default.svc.cluster.local`. The lab
+did not query the host's DNS for these names.
+
+The host namespace of the virtual cluster, the control plane and CoreDNS
+together, held 354 MiB of working set at this point, 357 MiB with Capsule
+installed, and 340 MiB at the end of the run (step 7). They are Pods on the
+shared node like any other.
 
 The Pod network is the host's too. In the 0.38.0 chart,
 `policies.networkPolicy.enabled` is `false` by default, so the Pods of two
@@ -985,19 +1058,17 @@ into namespaces, quota and policy for an owner. Install notes:
   `certManager.generateCertificates: false`, `tls.create: true` and
   `tls.enableController: true`, so Capsule makes its own certificates.
 - `manager.securityContext` is empty by default, so the lab sets the
-  container context to the baseline. The controller used 46 MiB at the end.
+  container context to the baseline. The controller used 47 MiB at the end.
 
 ```sh
 kubectl create namespace p08-04-capsule-system
 kubectl label namespace p08-04-capsule-system pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
-helm repo add projectcapsule https://projectcapsule.github.io/charts --force-update
-helm pull projectcapsule/capsule --version "$CAP_CHART" --destination .
+helm pull capsule --repo https://projectcapsule.github.io/charts --version "$CAP_CHART" --destination .
 echo "$CAP_CHART_SHA256  capsule-$CAP_CHART.tgz" | sha256sum -c -
 ```
 
 <!-- gate: output -->
 ```
-"projectcapsule" has been added to your repositories
 capsule-0.15.2.tgz: OK
 ```
 
@@ -1158,12 +1229,12 @@ namespace/p08-04-solar-dev created
 namespace/p08-04-solar-prod created
 namespace/p08-04-wind-dev created
 NAME                STATUS   AGE   TENANT         ENFORCE
-p08-04-solar-dev    Active   0s    p08-04-solar   restricted
+p08-04-solar-dev    Active   1s    p08-04-solar   restricted
 p08-04-solar-prod   Active   0s    p08-04-solar   restricted
 p08-04-wind-dev     Active   0s    p08-04-wind    restricted
 # ...
 NAME           POD-SELECTOR   AGE
-default-deny   <none>         7s
+default-deny   <none>         4s
 ```
 
 Every new namespace gets the Tenant label and the managed `restricted`
@@ -1258,6 +1329,15 @@ again: Capsule put back the managed value. The delete is refused, because a
 global replication owns that NetworkPolicy. Alice has no role in Bob's
 namespace, so plain RBAC refuses the read.
 
+Read the relabel result as "restored", not as "prevented". `kubectl` printed
+`labeled`, so the change was accepted, and the lab read the label back once,
+after ten seconds. It did not show whether Capsule overwrote the value at
+admission or put it back afterwards, so it does not rule out a short window
+in which the namespace carries a weaker label. For a hard guarantee, add a
+ValidatingAdmissionPolicy or a Kyverno rule that denies changes to the
+`pod-security.kubernetes.io` labels by anyone but the platform team
+([05.07](../05-security/07-admission-control-and-policy-as-code.md)).
+
 Three more refusals, all at namespace creation. A third namespace is over
 the quota of two. A user in the group with no Tenant is told so. A user
 outside the group gets plain RBAC:
@@ -1294,7 +1374,7 @@ kubectl get node -o jsonpath='kernel of that node: {.items[0].status.nodeInfo.ke
 alice a1 node: bookstore-control-plane
 pod/b1 created
 bob b1 node:   bookstore-control-plane
-kernel of that node: 7.0.0-1021-aws
+kernel of that node: 7.0.0-1024-azure
 ```
 
 The API server is covered in
@@ -1307,9 +1387,9 @@ one organisation, where the platform owns the policy and the owner is
 trusted with her namespaces. A virtual cluster suits a team that needs its
 own CRDs and cluster-admin, and the kernel and the nodes stay shared.
 Separate clusters or private nodes suit tenants you do not trust. The two
-costs differ. In this lab's recording a vCluster control plane took 329 to
-332 MiB, and the one Capsule controller that serves every Tenant took 43 to
-46 MiB.
+costs differ. In this lab's recording the host namespace of a virtual cluster (control
+plane and CoreDNS) took 340 to 357 MiB, and the one Capsule controller that
+serves every Tenant took 45 to 47 MiB.
 
 ### 7. Per-team alerts, and the label that makes them hold
 
@@ -1452,7 +1532,7 @@ spec:
 
 This is the one ServiceAccount the lab writes itself that mounts its token,
 because Prometheus calls the API to discover targets. The operators of the
-three projects mount theirs too. The three Pods came to 80 MiB
+three projects mount theirs too. The three Pods came to 78 MiB
 at the end.
 
 ```sh
@@ -1580,7 +1660,13 @@ every alert from a PrometheusRule, with the rule's own namespace as the
 value. [15.10][c1510] already says the label is required. This section
 shows who has to write it.
 The setting also adds the namespace to the vector selectors in a rule's
-expression. The lab's rules use `vector(1)`, so it did not exercise that.
+expression. The lab's rules use `vector(1)`, so it did not exercise that. The
+API reference says the label is also added to every metric scraped through a
+ServiceMonitor, PodMonitor or Probe and to recording-rule output, with the
+object's namespace as the value ([Prometheus Operator, API reference][po-api]).
+A team's dashboard that relies on a `namespace` label set by its own target
+can therefore change meaning. No scrape ran here, so check it before turning
+the setting on.
 
 ```sh
 kubectl -n p08-04-monitoring patch prometheus prometheus --type=merge -p '{"spec":{"enforcedNamespaceLabel":"namespace"}}'
@@ -1604,27 +1690,31 @@ receiver, so an alert with no team lands with the platform and not with a
 neighbour. For routing an alert to the service owner and not to the platform
 team, see [13.11][c1311].
 Routing is proven here by the receivers that Alertmanager's v2 API lists for
-each alert. No webhook receiver ran, so no notification was delivered.
+each alert. No webhook receiver ran, so no notification was delivered. The
+namespace matcher decides which team's route an alert takes. It does not
+constrain where a team's receiver sends it: a team can point a webhook URL
+anywhere, so the platform owns the allow-list of receiver destinations (an
+admission rule on `AlertmanagerConfig`, for one way).
 
 Footprint, with everything installed at once:
 
 <!-- gate: output -->
 ```
 -- footprint, with the virtual cluster, Capsule, Prometheus Operator, Prometheus and Alertmanager
-node container bookstore-control-plane: 1.582GiB / 15.33GiB (10.32%), 12.74% cpu
-all Pods, working set: 1303 MiB in 20 Pods
+node container bookstore-control-plane: 1.602GiB / 15.61GiB (10.27%), 21.73% cpu
+all Pods, working set: 1312 MiB in 21 Pods
   kube-system: 836 MiB
-  p08-04-vc-a: 329 MiB
-  p08-04-monitoring: 80 MiB
-  p08-04-capsule-system: 46 MiB
+  p08-04-vc-a: 340 MiB
+  p08-04-monitoring: 78 MiB
+  p08-04-capsule-system: 47 MiB
   p08-04-solar-dev: 0 MiB
   p08-04-solar-prod: 0 MiB
   p08-04-wind-dev: 0 MiB
 ```
 
-The node container came to 1.582 GiB and the Pods to 1303 MiB of working
+The node container came to 1.602 GiB and the Pods to 1312 MiB of working
 set, of which 836 MiB is `kube-system`. The three pieces the lab added are
-329 MiB for the virtual cluster, 80 MiB for the monitoring stack and 46 MiB
+340 MiB for the virtual cluster, 78 MiB for the monitoring stack and 47 MiB
 for Capsule. The figures come from `docker stats` for the node container and
 the kubelet's stats summary for the Pods. The runner's cluster has no etcd
 fsync patch. Memory pressure stayed at zero:
@@ -1635,8 +1725,8 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=4990
-full avg10=0.00 avg60=0.00 avg300=0.00 total=4909
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5838
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5787
 ```
 
 The script then removes everything it made, and counts what is left. All
@@ -1673,11 +1763,6 @@ not shown.
   The existing material is in [13.09][c1309] and [13.11][c1311]. The
   Operator's API reference says `enforcedNamespaceLabel` also applies to a
   ServiceMonitor ([Prometheus Operator, API reference][po-api]).
-- **CoreDNS in the virtual cluster, under a `baseline` host namespace,
-  `podSecurityStandard: baseline` and a CoreDNS container context that
-  allows privilege escalation and `NET_BIND_SERVICE`.** The restricted failure
-  is recorded, and its cause was not checked. The shared-nodes hardening
-  page does not cover CoreDNS, so no source backs this combination.
 - **The Pod network between virtual clusters.** The chart's
   `policies.networkPolicy` is off by default (`values.yaml` of chart 0.38.0,
   checked in the chart, not run). The shared-nodes page lists the host network
@@ -1698,6 +1783,8 @@ not shown.
 [vc-shared]:
     https://www.vcluster.com/docs/vcluster/security/shared-nodes-hardening
 [vc-rel]: https://github.com/loft-sh/vcluster/releases/tag/v0.38.0
+[pss]:
+    https://kubernetes.io/docs/concepts/security/pod-security-standards/
 [cap-auth]:
     https://projectcapsule.dev/docs/operating/setup/authentication/
 [cap-res]: https://projectcapsule.dev/docs/resource-management/
@@ -1934,14 +2021,27 @@ Checklist:
 6. **A team asks for its own CRDs and cluster-admin. Which tool gives them that, and which host resources still count against them?**
    <details><summary>Show answer</summary>
 
-   **vCluster.** Step 5 shows `auth can-i '*' '*'` answering `yes` inside the virtual cluster, and a CRD and a namespace that the host never sees. The Pods still run on the host. They appear there under translated names, on the host's node, and the host's ResourceQuota counts them, control plane included. In the lab the quota was five Pods: the control plane and four `web` Pods, with the fifth `web` Pod Pending. A Capsule Tenant gives no cluster-admin and no CRDs of its own, because it runs on the one shared control plane.
+   **vCluster.** Step 5 shows `auth can-i '*' '*'` answering `yes` inside the
+   virtual cluster, and a CRD and a namespace that the host never sees. The Pods
+   still run on the host. They appear there under translated names, on the
+   host's node, and the host's ResourceQuota counts them, control plane
+   included. In the lab the quota was five Pods: the control plane, CoreDNS and
+   three `web` Pods, with the other two `web` Pods Pending. A Capsule Tenant
+   gives no cluster-admin and no CRDs of its own, because it runs on the one
+   shared control plane.
 
    </details>
 
 7. **Team a's alert reached team b's receiver. Why, and what closes it?**
    <details><summary>Show answer</summary>
 
-   A rule can write any `namespace` label it likes. The `SpoofFromA` rule set `namespace: p08-04-team-b`, and the `OnNamespace` matcher trusted that label, so the alert went to team b's route. The fix is on the Prometheus, not with the teams: `enforcedNamespaceLabel: namespace` makes the Operator write the label from the rule's own namespace. After the patch, the same alert reached team a's receiver. Without the label, every alert fell to the default receiver `null`.
+   A rule can write any `namespace` label it likes. The `SpoofFromA` rule set
+   `namespace: p08-04-team-b`, and the `OnNamespace` matcher trusted that label,
+   so the alert went to team b's route. The fix is on the Prometheus, not with
+   the teams: `enforcedNamespaceLabel: namespace` makes the Operator write the
+   label from the rule's own namespace. After the patch, the same alert reached
+   team a's receiver. Without the label, every alert fell to the default
+   receiver `null`.
 
    </details>
 
