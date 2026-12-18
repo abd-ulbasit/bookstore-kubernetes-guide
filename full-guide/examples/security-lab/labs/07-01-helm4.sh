@@ -35,13 +35,13 @@ set +e
 # ---------------------------------------------------------------------------
 # Pins. Each SHA-256 was read from the release's own published checksum file
 # and is compared with that file again at run time.
-HELM3_V=v3.22.1
+HELM3_V=v3.22.2
 HELM4_V=v4.3.3
 UNITTEST_V=1.3.0
 CT_V=3.15.0
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
-    HELM3_SHA=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+    HELM3_SHA=ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
     HELM4_SHA=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
     HPLAT=linux-amd64
     UNITTEST_FILE=helm-unittest-linux-amd64-${UNITTEST_V}.tgz
@@ -50,7 +50,7 @@ case "$(uname -s)-$(uname -m)" in
     CT_FILE=chart-testing_${CT_V}_linux_amd64.tar.gz
     CT_SHA=467561730f25fe09d5e6cd09a3e1f6aa759871c657a57602947c716d9be2c583 ;;
   Darwin-arm64)
-    HELM3_SHA=e73da8a0b0d5193774fdff17ce6319c7436bb22ee229b45fd64f3c40368c753a
+    HELM3_SHA=b27f240a5dd58a5a13173b90427fcd6a231f99dc8f3a5ae0246bac3766d0f189
     HELM4_SHA=f9159afca8952e25e7fd4f9b74b07cb402b11a6c38c5366f930cfd2ef27f5462
     HPLAT=darwin-arm64
     UNITTEST_FILE=helm-unittest-macos-arm64-${UNITTEST_V}.tgz
@@ -81,6 +81,9 @@ case "$CTX" in
   *) echo "refusing to run: the current context is '$CTX', not a kind cluster" >&2; exit 2 ;;
 esac
 export CTX
+# Every kubectl call, and the clean-up trap, stays on the context checked above, even if
+# something else switches the current context while the lab runs.
+kubectl() { command kubectl --context "$CTX" "$@"; }
 # Both namespaces are removed at the end, so refuse to run if either one exists.
 for n in p07-01-hello p07-01-ct; do
   if kubectl get namespace "$n" >/dev/null 2>&1; then
