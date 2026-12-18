@@ -19,7 +19,8 @@
 #       under both Helm versions
 #   13c a chart test that passes, then one that fails on a Service mistake
 #       that the Pods hide
-#   13d server-side apply by default, and the renamed flags
+#   13d server-side apply by default, the renamed flags, and Helm 3 upgrading
+#       and rolling back a release that Helm 4 wrote
 #   13e a shell-script post-renderer on Helm 3, and on Helm 4
 #   13f helm-unittest, with negative cases and a deliberate failing suite
 #   13g ct: the version-increment check, then lint and install on kind
@@ -80,6 +81,13 @@ case "$CTX" in
   *) echo "refusing to run: the current context is '$CTX', not a kind cluster" >&2; exit 2 ;;
 esac
 export CTX
+# Both namespaces are removed at the end, so refuse to run if either one exists.
+for n in p07-01-hello p07-01-ct; do
+  if kubectl get namespace "$n" >/dev/null 2>&1; then
+    echo "refusing to run: namespace $n already exists, and this lab deletes it at the end" >&2
+    exit 2
+  fi
+done
 
 work=$(mktemp -d) && cd "$work" || exit 2
 mkdir bin charts ctbin
@@ -317,6 +325,7 @@ metadata:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation
 spec:
+  serviceAccountName: {{ .Release.Name }}
   automountServiceAccountToken: false
   restartPolicy: Never
   securityContext:
@@ -449,6 +458,14 @@ run <<'CMD'
 ./bin/helm3 list -n $NS
 ./bin/helm4 upgrade hello charts/hello -n $NS --atomic --timeout 3m 2>&1 | grep -E '^(Flag|STATUS)'
 ./bin/helm4 upgrade hello charts/hello -n $NS --rollback-on-failure --timeout 3m 2>&1 | grep -E '^(Flag|STATUS)'
+CMD
+echo '# Helm 3 upgrades, then rolls back, the hello release that Helm 4 wrote (the Service port is the visible change)'
+run <<'CMD'
+./bin/helm3 upgrade hello charts/hello -n $NS --wait --timeout 3m --set service.port=8081 | grep -E '^(STATUS|REVISION)'
+kubectl get service hello -n $NS -o jsonpath='Service port after the Helm 3 upgrade: {.spec.ports[0].port}{"\n"}'
+./bin/helm3 rollback hello -n $NS --wait --timeout 3m
+kubectl get service hello -n $NS -o jsonpath='Service port after the Helm 3 rollback: {.spec.ports[0].port}{"\n"}'
+./bin/helm3 history hello -n $NS -o json | jq -r '.[-3:][] | "revision \(.revision): \(.status), \(.description)"'
 CMD
 
 # ---------------------------------------------------------------------------
