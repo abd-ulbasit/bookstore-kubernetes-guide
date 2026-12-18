@@ -28,16 +28,22 @@
 > A closing section, [Measuring the road with the DORA
 > metrics](#measuring-the-road-with-the-dora-metrics), computes the four DORA
 > delivery metrics from Git history and from an Argo CD Application's revision
-> history and health.
+> history and health. A second closing section, [adoption, the maturity model
+> and the operating
+> model](#adoption-the-maturity-model-and-the-operating-model), reads the
+> adoption of the road from Kyverno policy reports, sets it beside the CNCF
+> platform maturity model, and covers the platform as a product.
 
 **Estimated time:** ~60 min read · half-day hands-on
 **Prerequisites:** [Part 11 ch.02](02-operator-development.md): operator pattern Crossplane composes with · [Part 11 ch.06](06-multi-cluster-and-fleet.md): ApplicationSet delivery for the paved road · [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md): Kyverno guardrails inside the paved road
-**You'll know after this:** • articulate the "platform as a product" thesis and the golden-path mental model · • author a Crossplane XRD + Composition + Claim that provisions a guarded namespace · • compare Crossplane / Backstage / Score and where each fits the IDP stack · • measure platform success via DORA / adoption / cognitive-load metrics · • decide build-vs-buy between Backstage and commercial IDPs · • compute the four DORA metrics from Git, and from an Argo CD Application's history and health
+**You'll know after this:** • articulate the "platform as a product" thesis and the golden-path mental model · • author a Crossplane XRD + Composition + Claim that provisions a guarded namespace · • compare Crossplane / Backstage / Score and where each fits the IDP stack · • measure platform success via DORA / adoption / cognitive-load metrics · • decide build-vs-buy between Backstage and commercial IDPs · • compute the four DORA metrics from Git, and from an Argo CD Application's history and health · • compute a golden-path adoption ratio from Kyverno policy reports, and say what a label count cannot show
 
 **Tier A (kind).** The hands-on runs on a disposable kind cluster that you
 own. Step 1 installs cluster-scoped controllers, so do not run it on a shared
 cluster. The closing DORA section installs Argo CD, with its own
-cluster-scoped CRDs and roles, so the same rule holds there.
+cluster-scoped CRDs and roles, so the same rule holds there. The adoption
+section after it installs Kyverno, with cluster-scoped CRDs, roles and
+webhooks, so the same rule holds there too.
 
 <!-- tags: platform-engineering, crossplane, backstage, gitops, multi-tenancy -->
 
@@ -151,7 +157,9 @@ gate they negotiate.**
   earlier Part, composed into one self-service request. Platform engineering
   is *integration and productisation discipline*, not new Kubernetes.
 - **A platform is a product: measure it, and don't build what nobody asked
-  for.** Success is **adoption** (are teams using the road?), **DORA**
+  for.** Success is **adoption** (are teams using the road? The
+  [adoption section](#adoption-the-maturity-model-and-the-operating-model)
+  reads it from policy reports), **DORA**
   (deployment frequency, change lead time, change fail rate, failed deployment
   recovery time: does the road make delivery better?), and **cognitive load**
   (Team Topologies: does it *reduce*
@@ -191,6 +199,7 @@ gap is named here, not hidden.
 | E10: the provider's ServiceAccount holds more rights than the recipe needs, so a compromised provider, or a bad change to the recipe, reaches objects in every namespace | RBAC named to the kinds the recipe writes, the `bind` verb on the built-in `view` ClusterRole and nothing else, no `cluster-admin` binding, and Crossplane's RBAC manager turned off. By default the manager binds the provider to whatever its package asks for, which for provider-kubernetes includes Secrets in every namespace. A requester Role limited to the request namespace | Step 4 checks the boundary; [05.01](../05-security/01-authn-authz-rbac.md) for RBAC; [05.07](../05-security/07-admission-control-and-policy-as-code.md) for the admission policy that pins names and label changes |
 | The Git server in the DORA lab has no authentication, so anyone who reaches its port reads the repository, and a writer could change what Argo CD deploys | `git daemon` serves reads only: its receive-pack service is off by default, so nothing pushes over the network. A default-deny NetworkPolicy and one allow from the repository server limit who connects, and an AppProject limits the Application to that source, one namespace and two kinds. The recording exercised the allow paths (Argo CD reached the Git Pod, DNS and the API server with default-deny in force) and not the deny paths. The server is a stand-in, and a real Git host authenticates | The DORA section; [07.04](../07-delivery/04-gitops-argocd.md) for the GitOps trust boundary |
 | A request names a tenant that is another tenant's namespace | The XRD's CEL rule requires `spec.tenant` to equal the request's name. All requests share one namespace, so names are unique there. Not exercised in this revision: the rule is in the schema the API server checks on create | Step 2 shows the rule; the residual is under the table |
+| A ratio read from labels overstates adoption, and a team can copy a label | The adoption section counts a Deployment as on the road only when a policy finds both the label and the contract. Step 7p shows 6 of 9 by label, 5 of 9 by contract and 4 of 9 on the road. The policies run in Audit mode, so they report and refuse nothing | [The adoption section](#adoption-the-maturity-model-and-the-operating-model), steps 7o and 7p |
 
 RBAC cannot restrict `create` or `update` to a name pattern, and namespaces are
 cluster-scoped. So the provider keeps cluster-wide `create`, `update`, `patch`
@@ -348,6 +357,28 @@ ClusterRole and a binding. Do not run them against a shared cluster.
 > an error when a failed deployment never recovered, so the script now prints
 > `not recovered` in that case, the median lead time prints with two decimals,
 > and the recording was made once more, on the lab host.
+
+> **About the adoption section.** The steps of "Adoption, the maturity model
+> and the operating model", 7m to 7s, are a third recording, separate from
+> steps 0 to 7 and from the DORA steps 7a to 7l. The script
+> `full-guide/examples/security-lab/labs/11-10-adoption.sh` ran on a
+> GitHub-hosted runner, through the generic job of `lab-on-runner.yml`
+> ([the run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50304219585)),
+> on a kind cluster of one node with Kubernetes v1.37.0, kubectl v1.37.2,
+> Helm v3.22.1 and Kyverno v1.19.2 from chart 3.9.2. The runner set neither
+> the etcd no-fsync option nor a registry cache, which the lab host used for
+> 7a to 7l. The script exited 0 and every check in it passed. Its transcript
+> follows the DORA steps in the same file,
+> `full-guide/examples/security-lab/evidence/11-10.txt`, and the adoption
+> numbers there come from a different cluster from the DORA numbers. The
+> section is tier A, so run it only against a cluster you own.
+>
+> The script ran four times on runners, and the recording is the fourth. The
+> first run passed every check. A later edit fixed a jq error in step 7r, which
+> met a container with no memory figure. Others removed trailing spaces from
+> the table, added the server dry run of step 7o, made step 7r list each
+> container, and made the chart download remove its tarball when a digest check
+> fails. The last of these changed nothing the steps print.
 
 ### 0. Prerequisites: a cluster (the golden path provisions INTO it)
 
@@ -2022,6 +2053,833 @@ metrics; a hotfix that does not degrade health; failed sync
 operations, which `status.history` does not record (see above) and which this
 lab does not provoke; and Argo CD v3.6.x, since the lab pins v3.5.6.
 
+## Adoption, the maturity model and the operating model
+
+The DORA section measures delivery: how often a change ships, how long it
+takes to reach users, and how often a release fails or needs a fix. This
+section measures the other half of the platform claim, which is whether
+teams are on the road at all. Fast delivery for one team does not show that
+the platform is a product that others use.
+
+The section has its own script,
+`examples/security-lab/labs/11-10-adoption.sh`, and its own recording, steps
+7m to 7s. From `full-guide/`:
+
+```sh
+bash examples/security-lab/labs/11-10-adoption.sh
+```
+
+It is tier A, like the rest of this chapter: run it only against a disposable
+kind cluster that you own. It needs `kubectl`, `helm`, `jq`, `awk` and
+`docker`, the last only to read the memory the kind node uses. It makes its
+own namespaces, `p11-10-kyverno` for Kyverno and `p11-10-team-a`,
+`p11-10-team-b` and `p11-10-team-c` for three tenants, all labelled
+`restricted` before anything runs in them. Kyverno installs cluster-scoped
+CRDs, roles and webhooks, so the script refuses to start when the cluster
+already has Kyverno CRDs or webhooks, or a namespace that starts with
+`p11-10`, and it removes everything it made. It does not share a cluster
+with the DORA lab: it refuses to start while that lab's `p11-10` namespaces
+exist, so use a cluster of its own.
+
+The recording is separate from steps 7a to 7l. It ran on a GitHub-hosted
+runner with kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1, and Kyverno chart
+3.9.2, which is Kyverno v1.19.2. The DORA section above explains the four
+delivery numbers and where they come from, so this section does not repeat
+them.
+
+### What the ratio counts
+
+The ratio has a denominator and a numerator, and both are choices.
+
+The denominator is every Deployment in a namespace labelled
+`platform.example/tenant`. That label is how the platform defines its
+estate. A Deployment outside a tenant namespace is not counted, so a team that
+runs its work elsewhere does not lower the ratio. That is a blind spot, and
+the last subsection comes back to it.
+
+The numerator is the Deployments that are on the road. A Deployment is on the
+road when it claims the road and meets the contract. The claim is the label
+`platform.example/golden-path: bookstore-service`. The contract is the part
+of the [baseline](../01-core-workloads/01-pods.md#baseline) that Pod Security
+at `restricted` does not enforce: its own ServiceAccount, no ServiceAccount
+token, a read-only root filesystem, and a memory limit.
+
+The two checks are separate on purpose. A label is a claim, and anyone who
+writes a manifest can add it. A policy result is evidence, because the
+cluster evaluated the manifest that was applied. The DORA metrics guide lists
+"setting metrics as a goal" as a pitfall and names Goodhart's law: a measure
+that becomes a target stops being a good measure. The CNCF platform maturity
+model has the same concern in its adoption levels, which run from extrinsic
+push (internal directives and mandates) to intrinsic pull (adoption that
+sustains itself). A count of labels cannot tell the two apart, and a count
+of policy results at least checks what was applied.
+
+The two policies are `ValidatingPolicy` objects in Audit mode, so they report
+and refuse nothing. They are the CEL-based type that Kyverno 1.19 offers
+instead of `ClusterPolicy`; the [same rule as a
+ValidatingPolicy](../05-security/07-admission-control-and-policy-as-code.md#the-same-rule-as-a-validatingpolicy)
+in 05.07 explains the type and the deprecation. Kyverno 1.19 deprecates
+`ClusterPolicy` and v1.20 removes it, and the lab pins chart 3.9.2 (v1.19.2),
+so the policies here are `ValidatingPolicy` throughout.
+
+### Lab steps 7m and 7n: Kyverno, then nine Deployments
+
+Step 7m labels a namespace for Kyverno at `restricted` before anything runs
+in it:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-10-kyverno
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+```
+
+It then installs the chart. The values file, `kyverno-values.yaml`, is long
+because it pins five images by digest, so it is in the script and not here. It
+does four things: it pins each Kyverno image of v1.19.2 by digest, it turns
+off the background and cleanup controllers, it turns off two features that
+this lab does not use (`generateValidatingAdmissionPolicy` and
+`validatingAdmissionPolicyReports`), and it keeps one replica of each of the
+admission and reports controllers. The chart's own security context is left as
+it is, and the release deployed in a namespace that enforces `restricted`, so
+the chart's defaults satisfy that level. `chart_fetch` is a function of the
+script. It runs `helm pull`, reads the digest that the chart repository
+publishes in its index, and stops unless the tarball matches both that digest
+and the one pinned in the script. On a mismatch it deletes the tarball, so
+nothing installs.
+
+```bash
+kubectl apply -f kyverno-ns.yaml
+chart_fetch https://kyverno.github.io/kyverno/ kyverno 3.9.2 f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+helm upgrade --install kyverno ./kyverno-3.9.2.tgz --namespace p11-10-kyverno -f kyverno-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
+kubectl -n p11-10-kyverno get deploy
+```
+
+The release is deployed, and both controllers are available:
+
+<!-- gate: output -->
+```text
+namespace/p11-10-kyverno created
+# ...
+kyverno-3.9.2.tgz: OK
+kyverno-3.9.2.tgz: OK
+NAME: kyverno
+NAMESPACE: p11-10-kyverno
+STATUS: deployed
+REVISION: 1
+NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
+kyverno-admission-controller   1/1     1            1           21s
+kyverno-reports-controller     1/1     1            1           21s
+
+check: the admission and reports controllers are available: ok
+```
+
+The script then lists the CRDs that Kyverno added. The list has 22 entries,
+and three of them matter here:
+
+```bash
+kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io' | sed 's#customresourcedefinition.apiextensions.k8s.io/##' | sort
+```
+
+<!-- gate: output -->
+```text
+clusterpolicies.kyverno.io
+# ...
+policyreports.wgpolicyk8s.io
+# ...
+validatingpolicies.policies.kyverno.io
+```
+
+`clusterpolicies.kyverno.io` is the deprecated type, still installed in
+1.19. `validatingpolicies.policies.kyverno.io` is the type the lab uses, and
+`policyreports.wgpolicyk8s.io` is where the results land.
+
+Step 7n makes the three tenants. Each one gets a labelled namespace, a
+ServiceAccount that mounts no token, and a default-deny NetworkPolicy. This is
+team c's set; teams a and b differ only in the name:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: p11-10-team-c
+  labels:
+    platform.example/tenant: "true"
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app
+  namespace: p11-10-team-c
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: p11-10-team-c
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+```
+
+The nine Deployments run the pause image, which does nothing, so only the
+fields differ. This is the on-road form, the `exports` Deployment of team c as
+it is after step 7q. It carries the whole baseline of the
+[Pod chapter](../01-core-workloads/01-pods.md#baseline), the label that claims
+the road, and the four contract fields: `serviceAccountName: app`, the token
+turned off, a read-only root filesystem and a memory limit.
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: exports
+  namespace: p11-10-team-c
+  labels:
+    platform.example/golden-path: bookstore-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: exports
+  template:
+    metadata:
+      labels:
+        app: exports
+    spec:
+      serviceAccountName: app
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        runAsGroup: 65535
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: registry.k8s.io/pause@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c # pause:3.10.1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 10m, memory: 8Mi }
+            limits: { memory: 16Mi }
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+```
+
+Four of the nine break the contract on purpose, and the script marks them as
+deliberate: `reviews` in team b, and `exports`, `legacy-sync` and `mailer` in
+team c, where `exports` is the one that step 7q repairs. They are not shown as
+manifests. The chapter's checks read every Deployment block as a workload that
+must carry the baseline, and the insecure-on-purpose marker is allowed only in
+Parts 05 and 18. Each differs from the manifest above in the four contract
+fields. It names no ServiceAccount, so it runs as `default`. It does not turn
+the token off. Its root filesystem is writable. It has no memory limit.
+`restricted` admits all of them, which is the point: the namespace label does
+not tell the platform who is on the road. Two of the four also lack the label.
+Separately, `recommend` in team b meets the contract and has no label.
+
+The commands, and the table that shows the claim:
+
+```bash
+kubectl apply -f tenants.yaml
+kubectl apply -f deployments.yaml
+kubectl get deploy -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.readyReplicas,LABEL:.metadata.labels.platform\.example/golden-path' | grep -E 'NAMESPACE|p11-10-team'
+```
+
+The script also waits for each rollout, and that output is left out. The
+LABEL column is the claim:
+
+<!-- gate: output -->
+```text
+NAMESPACE            NAME                           READY   LABEL
+p11-10-team-a        catalog                        1       bookstore-service
+p11-10-team-a        orders                         1       bookstore-service
+p11-10-team-a        search                         1       bookstore-service
+p11-10-team-b        payments                       1       bookstore-service
+p11-10-team-b        recommend                      1       <none>
+p11-10-team-b        reviews                        1       bookstore-service
+p11-10-team-c        exports                        1       bookstore-service
+p11-10-team-c        legacy-sync                    1       <none>
+p11-10-team-c        mailer                         1       <none>
+
+check: nine Deployments are ready: ok
+```
+
+### Lab steps 7o and 7p: two policies in Audit, and the ratio
+
+Step 7o applies two `ValidatingPolicy` objects. The first checks the claim,
+the label. Both use `validationActions: [Audit]`, so a Deployment that fails
+is admitted and reported. `evaluation.background.enabled` is set to `true`
+because the Kyverno 1.19 page for `ValidatingPolicy` states no default for it,
+and the policies must also judge the nine Deployments that already exist. The
+`namespaceSelector` limits both to the tenant namespaces.
+
+```yaml
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: p11-10-road-label
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        platform.example/tenant: "true"
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  validations:
+    - expression: "has(object.metadata.labels) && 'platform.example/golden-path' in object.metadata.labels && object.metadata.labels['platform.example/golden-path'] == 'bookstore-service'"
+      message: "the Deployment does not claim the golden path (label platform.example/golden-path)"
+```
+
+The second policy checks the contract, one validation for each of its four
+fields:
+
+```yaml
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: p11-10-road-contract
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        platform.example/tenant: "true"
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  validations:
+    - expression: "has(object.spec.template.spec.serviceAccountName) && object.spec.template.spec.serviceAccountName != 'default'"
+      message: "the Pod template must use its own ServiceAccount, not default"
+    - expression: "has(object.spec.template.spec.automountServiceAccountToken) && object.spec.template.spec.automountServiceAccountToken == false"
+      message: "the Pod template must set automountServiceAccountToken: false"
+    - expression: "object.spec.template.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true)"
+      message: "every container must set readOnlyRootFilesystem: true"
+    - expression: "object.spec.template.spec.containers.all(c, has(c.resources) && has(c.resources.limits) && 'memory' in c.resources.limits)"
+      message: "every container must set a memory limit"
+```
+
+Apply both and list them:
+
+```bash
+kubectl apply -f policies.yaml
+kubectl get validatingpolicy
+```
+
+<!-- gate: output -->
+```text
+validatingpolicy.policies.kyverno.io/p11-10-road-label created
+validatingpolicy.policies.kyverno.io/p11-10-road-contract created
+NAME                   AGE   READY
+p11-10-road-contract   0s    true
+p11-10-road-label      0s    true
+```
+
+The script then polls the policy reports, for up to five minutes, until the
+two policies have written a result for every Deployment. Two policies over
+nine Deployments is 18 results:
+
+<!-- gate: output -->
+```text
+results written by the two policies: 18 of 18
+```
+
+Audit refuses nothing, and the recording shows it. This is a deliberate step:
+the script builds an off-road Deployment named `scratch` in team c, with the
+same function that built the nine, and sends it as a server dry run, so
+nothing is kept. It has no label and none of the contract fields, so it is
+off the road, and the API server accepts it:
+
+<!-- gate: output -->
+```text
+deployment.apps/scratch created (server dry run)
+```
+
+Kyverno writes one `PolicyReport` for each Deployment, in the Deployment's
+namespace, with the results of every policy that matched it. The columns
+below are the report's summary counts:
+
+```bash
+kubectl get policyreports.wgpolicyk8s.io -A -o custom-columns='NAMESPACE:.metadata.namespace,SCOPE:.scope.name,PASS:.summary.pass,FAIL:.summary.fail,WARN:.summary.warn,ERROR:.summary.error' | grep -E 'NAMESPACE|p11-10-team'
+```
+
+<!-- gate: output -->
+```text
+NAMESPACE       SCOPE         PASS   FAIL   WARN   ERROR
+p11-10-team-a   catalog       2      0      0      0
+p11-10-team-a   search        2      0      0      0
+p11-10-team-a   orders        2      0      0      0
+p11-10-team-b   recommend     1      1      0      0
+p11-10-team-b   payments      2      0      0      0
+p11-10-team-b   reviews       1      1      0      0
+p11-10-team-c   legacy-sync   0      2      0      0
+p11-10-team-c   exports       1      1      0      0
+p11-10-team-c   mailer        0      2      0      0
+```
+
+A report holds one result for each policy, so two for each Deployment, and a
+result carries the message of the first validation that failed. The `reviews`
+Deployment shows what that costs. It fails all four contract checks, because
+it keeps the default ServiceAccount, mounts its token, has a writable root
+filesystem and sets no limit. Its report names one of them. The script keeps
+the reports in `reports.json`, the output of `kubectl get
+policyreports.wgpolicyk8s.io -A -o json`:
+
+```bash
+jq -r '.items[] | select(.scope.kind == "Deployment" and .metadata.namespace == "p11-10-team-b" and .scope.name == "reviews") | .results[] | "\(.policy) \(.result): \(.message)"' reports.json
+```
+
+<!-- gate: output -->
+```text
+p11-10-road-contract fail: the Pod template must use its own ServiceAccount, not default
+p11-10-road-label pass: success
+```
+
+The team that reads this message fixes the ServiceAccount and finds the next
+failure after the next run. The report does not list the other three.
+
+Step 7p joins the two results of each Deployment with a jq filter. It is the
+file `adoption.jq`:
+
+```bash
+cat adoption.jq
+```
+
+<!-- gate: output -->
+```text
+# One row per Deployment: its team, its name, and the result of each policy.
+[.items[]
+ | select(.scope.kind == "Deployment" and (.metadata.namespace | startswith("p11-10-team-")))
+ | {team: (.metadata.namespace | sub("p11-10-team-"; "")),
+    name: .scope.name,
+    label: ([.results[]? | select(.policy == "p11-10-road-label") | .result] | first // "none"),
+    contract: ([.results[]? | select(.policy == "p11-10-road-contract") | .result] | first // "none")}]
+| sort_by(.team, .name)
+```
+
+A Deployment with no result for a policy reads `none`, so it does not count as
+a pass. The script `ratio.sh` runs the filter on `reports.json`, prints one
+row for each Deployment, then counts each team's rows with `awk`:
+
+```bash
+# ratio.sh: the table and the ratios, from reports.json
+jq -f adoption.jq reports.json > rows.json
+printf '%-6s %-12s %-10s %s\n' team deployment label contract
+jq -r '.[] | [.team, .name, .label, .contract] | @tsv' rows.json |
+  awk -F'\t' '{printf "%-6s %-12s %-10s %s\n", $1, $2, $3, $4}'
+echo
+jq -r '.[] | [.team, (.label == "pass"), (.contract == "pass")] | @tsv' rows.json |
+  awk -F'\t' '
+    {n[$1]++; l[$1] += ($2 == "true"); c[$1] += ($3 == "true"); r[$1] += ($2 == "true" && $3 == "true")
+     N++; L += ($2 == "true"); C += ($3 == "true"); R += ($2 == "true" && $3 == "true")}
+    END {
+      printf "%-8s %-12s %-12s %-12s %s\n", "team", "deployments", "label", "contract", "on the road"
+      split("a b c", order, " ")
+      for (i = 1; i <= 3; i++) { t = order[i]; printf "%-8s %-12d %-12d %-12d %d (%.0f%%)\n", t, n[t], l[t], c[t], r[t], 100 * r[t] / n[t] }
+      printf "%-8s %-12d %-12d %-12d %d (%.1f%%)\n", "all", N, L, C, R, 100 * R / N
+      printf "\nadoption: %d of %d Deployments are on the road = %.1f%%\n", R, N, 100 * R / N
+      printf "by label alone it would read: %d of %d = %.1f%%\n", L, N, 100 * L / N
+    }'
+```
+
+```bash
+bash ratio.sh
+```
+
+<!-- gate: output -->
+```text
+team   deployment   label      contract
+a      catalog      pass       pass
+a      orders       pass       pass
+a      search       pass       pass
+b      payments     pass       pass
+b      recommend    fail       pass
+b      reviews      pass       fail
+c      exports      pass       fail
+c      legacy-sync  fail       fail
+c      mailer       fail       fail
+
+team     deployments  label        contract     on the road
+a        3            3            3            3 (100%)
+b        3            2            2            1 (33%)
+c        3            1            0            0 (0%)
+all      9            6            5            4 (44.4%)
+
+adoption: 4 of 9 Deployments are on the road = 44.4%
+by label alone it would read: 6 of 9 = 66.7%
+
+check: the ratio is 4 of 9 on the road, 6 of 9 by label alone: ok
+```
+
+The two columns disagree for three Deployments. Team b has one Deployment on
+the road, `payments`. Its `reviews` Deployment carries the label and fails the
+contract, which is a claim without a contract. Its `recommend` Deployment
+meets the contract and has no label, which is a contract without a claim.
+Team c has one label, on `exports`, and no Deployment that meets the
+contract. Six carry the label and five meet the contract, and the ratio is 4
+of 9, because the road needs both. The label count is the number a team could
+raise without changing anything the cluster runs.
+
+### Lab step 7q: a team adopts
+
+Step 7q changes one Deployment. Team c moves `exports` to the manifest shown
+above, with its own ServiceAccount, no token, a read-only root filesystem and
+a memory limit. The script reads the four fields back before and after. In
+the command list, `show_exports` is a function that prints them as one line of
+JSON:
+
+```bash
+show_exports() { kubectl -n p11-10-team-c get deploy exports -o json | jq -c '.spec.template.spec | {serviceAccountName, automountServiceAccountToken, readOnlyRootFilesystem: .containers[0].securityContext.readOnlyRootFilesystem, limits: .containers[0].resources.limits}'; }
+show_exports
+kubectl apply -f exports-on-road.yaml
+kubectl -n p11-10-team-c rollout status deploy/exports --timeout=180s
+show_exports
+```
+
+<!-- gate: output -->
+```text
+{"serviceAccountName":null,"automountServiceAccountToken":null,"readOnlyRootFilesystem":false,"limits":null}
+deployment.apps/exports configured
+# ...
+deployment "exports" successfully rolled out
+{"serviceAccountName":"app","automountServiceAccountToken":false,"readOnlyRootFilesystem":true,"limits":{"memory":"16Mi"}}
+```
+
+The script then polls the reports, for up to five minutes, until the contract
+result for `exports` is `pass`, and runs `bash ratio.sh` again. The team c row
+and the total move:
+
+<!-- gate: output -->
+```text
+team     deployments  label        contract     on the road
+# ...
+c        3            1            1            1 (33%)
+all      9            6            6            5 (55.6%)
+
+adoption: 5 of 9 Deployments are on the road = 55.6%
+by label alone it would read: 6 of 9 = 66.7%
+
+check: the ratio is now 5 of 9 on the road: ok
+(Kyverno keeps the latest result of each Deployment, not a series: a trend needs this table saved on a schedule)
+```
+
+The label count did not move, because the label was already there, and the
+contract count went from 5 to 6. The recording does not say how long the
+report took to change, and it does not show whether admission or a scan wrote
+the new result. The reports controller also runs a background scan on a
+timer, whose `backgroundScanInterval` defaults to one hour, and the lab did
+not wait for it.
+
+Kyverno keeps the latest result for each Deployment and no history. A trend
+needs this table saved on a schedule by a job outside the cluster, or taken
+from the monitoring system that scrapes it.
+
+### The ratio beside the DORA numbers
+
+The DORA steps and the adoption steps are two recordings. They ran on their
+own clusters with their own Deployments, so their numbers are not one
+measurement. They sit together here because a platform team reads them
+together. Each row is copied from the output blocks above, and the DORA rows
+come from step 7j:
+
+| Measure | From the run of steps 7a to 7l | From the run of steps 7m to 7s |
+|---|---|---|
+| Deployment frequency | 4 in 14 days from Git (2.0 a week); 4 in 32 s from Argo CD | not measured |
+| Change lead time (median) | 25.25 h from Git; 1 s from Argo CD | not measured |
+| Change fail rate | not in Git; 1 / 4 = 25% from Argo CD | not measured |
+| Failed deployment recovery time | not in Git; 26 s from Argo CD | not measured |
+| Adoption, on the road | not measured | 4 of 9 = 44.4% (step 7p) |
+| Adoption, by label alone | not measured | 6 of 9 = 66.7% (step 7p) |
+
+The DORA rows show how fast a change moves along the road. The adoption rows
+show how many Deployments are on it and meet its contract. A pair of
+numbers from two small runs cannot say that adoption causes faster delivery,
+and nine pause Deployments on a fixture are not teams. The DORA guide says
+its metrics are meant for an application or a service, and that the goal is
+to improve a team's own performance over time, "not to compete against other
+teams or organizations". So the table describes one platform's behaviour in
+a lab. It does not rank anyone.
+
+### What the ratio cannot see
+
+- **Label gaming.** A team can copy the label onto a Deployment that does not
+  meet the contract. Step 7p shows the cost of reading labels: 6 of 9 by
+  label, 4 of 9 on the road. The contract policy is the check that shows the
+  road is walked, and a policy that checked only labels would have missed the
+  gap.
+- **The denominator is a choice.** The ratio counts the namespaces that carry
+  `platform.example/tenant`. A namespace without that label is outside the
+  count, so the label on the namespace matters as much as the label on the
+  Deployment, and a team that never labels its namespace is never counted.
+- **A snapshot is not a series.** Kyverno keeps the latest result (step 7q),
+  so the ratio is a reading at one time. A trend needs a saved table.
+- **The first failing message only.** A report holds one message for each
+  policy, so a team that reads it fixes one failure and meets the next on the
+  next run. The report does not list every failing check.
+- **A Deployment can meet the contract with no label.** `recommend` meets the
+  contract and has no label, so it is on the contract and not on the road.
+  Whether it should count is a choice for the platform team, and the ratio
+  does not make it.
+- **A manifest check is not behaviour.** The policies read the manifest the
+  cluster admitted. They do not show whether the team uses the template to
+  upgrade, or whether the Deployment serves anything.
+- **What the reports controller can read.** Kyverno binds its reports
+  controller to the built-in `view` role, "This allows these Kyverno
+  controllers view access to most namespaced resources", and a label named
+  `rbac.kyverno.io/aggregate-to-reports-controller: "true"` on a ClusterRole
+  adds rules to it. Both are on the [Role Based Access Controls section of the
+  Kyverno 1.19 customization page](https://release-1-19-0.kyverno.io/docs/installation/customization/).
+  The `view` role does not include Secrets, and a platform that narrows it
+  changes what the reports can judge. The recording does not test this.
+
+### The CNCF platform maturity model, applied to the Bookstore platform
+
+The CNCF Platform Engineering Maturity Model, version 1, has five aspects.
+Each has a guiding question and four levels: Provisional, Operationalized
+(called "Operational" in the model's summary table), Scalable and Optimizing.
+The model says it is "not meant to classify an organization or platform team
+as wholly" one level, that each aspect "should be considered independently of
+the others", and that "reaching the highest level should not be a goal in
+itself".
+
+The table below is the author's reading of this guide's Bookstore platform
+against those questions. It is not a score, nobody assessed a platform team,
+and the guide runs no assessment. It lists what the guide shows for each
+aspect.
+
+| Aspect | Guiding question (the model's wording) | What this guide shows |
+|---|---|---|
+| Investment | How are staff and funds allocated to platform capabilities? | Nothing. The guide has no staffing or budget data, so this aspect is not read. |
+| Adoption | Why and how do users discover and use internal platforms and platform capabilities? | Level 2, extrinsic push: the tenants are given the road. Steps 7o to 7q count it. Level 3 would need the ratio to rise without a mandate. |
+| Interfaces | How do users interact with and consume platform capabilities? | A claim API and a template: the XRD, the Composition and the claim of step 2, and the Backstage template of step 5, which is illustrative. |
+| Operations | How are platforms and their capabilities planned, prioritized, developed and maintained? | The road is delivered through GitOps and its delivery is measured with DORA. Planning and prioritization are not shown. |
+| Measurement | What is the process for gathering and incorporating feedback and learning? | The first numbers exist: the DORA table of step 7j and the ratio of step 7p. The model's level 2 has structured feedback and standardized surveys, and no survey is run here. |
+
+The adoption levels are four: erratic (level 1), extrinsic push, which is
+internal directives and mandates such as requiring use for production
+releases (level 2), intrinsic pull, where users are drawn by the value of
+the offering (level 3), and participatory, where users contribute fixes,
+features and feedback (level 4). A platform whose tenants are handed the road
+sits at level 2. The ratio can suggest level 3 and cannot show it, because
+the count rises the same way whether a team chose the road or was told to.
+
+### Platform as a product: roadmap, adoption and deprecation
+
+The CNCF platforms white paper defines a platform as "an integrated collection
+of capabilities defined and presented according to the needs of the
+platform's users", and asks that it be treated as a customer-facing product.
+It says platform teams should research user requirements and plan a feature
+roadmap, and that they should include product managers from the start. It
+also warns that organizations that "rely on top-down mandates to achieve
+adoption are almost certain to find resistance and resentment".
+
+DORA's platform engineering capability page says it in its own words: "A
+platform is an internal product, and the developers are its customers." It
+recommends assigning a product manager to focus on the developer experience.
+The page for the 2024 DORA report says an internal developer platform
+"improves individual productivity, team performance, and overall
+organizational performance", and that it "can also lead to decreased change
+stability and throughput". A platform is not a free gain.
+
+Team Topologies describes a platform team as "a grouping of other team types
+that provide a compelling internal product to accelerate delivery by
+Stream-aligned teams", and names three interaction modes: collaboration,
+X-as-a-Service and facilitation. The mapping to the Bookstore is the
+author's, not the source's. While the template is young, the platform team
+and a tenant can work in collaboration and shape the first claim together.
+Once the template is stable, it can move to X-as-a-Service, so a tenant asks
+for the road and gets it without a meeting. The mapping of the three modes to
+security work is in
+[18.02](../18-devsecops-practice/02-devsecops-lifecycle-and-operating-model.md#team-topologies-interaction-modes-for-security),
+and this section does not repeat it.
+
+The white paper has no guidance on deprecation. The pattern offered here is
+the Kubernetes deprecation policy, which states its periods in numbers. A GA
+API version "must not be removed within a major version of Kubernetes". A
+beta version is deprecated "no more than 9 months or 3 minor releases after
+introduction (whichever is longer)", and is no longer served "9 months or 3
+minor releases after deprecation (whichever is longer)". An alpha version
+"may be removed in any release without prior deprecation notice". A platform
+can copy the shape: announce a removal, keep the old road working for a
+stated period, and move the tenants before the day. That is a pattern to
+copy, not something the platform must do, and the dates are the team's to
+choose.
+
+| Stage | What the platform team does | Source |
+|---|---|---|
+| Intake | Asks the tenants what they need, through interviews, issue trackers and surveys, and puts the answers on the roadmap | CNCF platforms white paper |
+| Mandate | Avoids relying on one. A mandate can raise the count without raising the level | CNCF platforms white paper; CNCF maturity model |
+| Deprecation | Announces a removal, keeps the old road for a stated period, and moves the tenants first | Kubernetes deprecation policy, used as a pattern |
+
+The Team Topologies key concepts page has a heading for the "thinnest viable
+platform" with no text under it when it was fetched, so this chapter does not
+define the term from a source. It keeps its own phrase, the narrowest path.
+
+### Survey signals
+
+These signals are text. Nothing in this chapter surveyed anyone.
+
+SPACE is a framework from Forsgren, Storey, Maddila, Zimmermann, Houck and
+Butler, published in ACM Queue in 2021. It has five dimensions: satisfaction
+and well-being, performance, activity, communication and collaboration, and
+efficiency and flow. DevEx, from Noda, Storey, Forsgren and Greiler in ACM
+Queue in 2023, names three: feedback loops, cognitive load and flow state.
+The CNCF platforms white paper lists, among its measures of a platform, the
+Net Promoter Score or other surveys, SPACE, the latency from request to
+fulfilment, and time to first change. DORA's platform engineering page calls
+for "a balanced scorecard" that includes "both software delivery metrics and
+developer satisfaction signals".
+
+Five questions a platform team could ask a tenant, each tied to one
+dimension. The wording is the author's:
+
+- How satisfied are you with the road, and would you recommend it to another
+  team? (satisfaction; Net Promoter Score)
+- How long did it take from asking for a new service to its first change in
+  production? (efficiency and flow; time to first change)
+- How often does waiting for the platform team block you? (flow state)
+- How much do you need to know about Kubernetes to use the road?
+  (cognitive load)
+- How quickly do you learn whether a change worked? (feedback loops)
+
+A survey of platform users has three limits. A team of four people gives at
+most four answers, so one reply can move a team's score. Users who are asked
+too often stop answering. And a survey used to rank teams turns the answers
+into a measure of the teams, not of the road. Ask about one dimension at a
+time, read the answers beside the ratio and the DORA numbers, and do not use
+them to rank tenants. The recording has no survey data, and the chapter
+makes no claim about what one would show.
+
+### Lab steps 7r and 7s: what it costs, and clean up
+
+Step 7r reads the memory that the kind node and the Kyverno and tenant
+containers use. It is one reading, on one runner, and not a benchmark. The
+first command reads the node container from Docker, the second the working
+set of each container from the node's `crictl`, the third the limits that
+Kyverno's Pods carry, and the fourth the memory pressure counters of the
+runner host:
+
+```bash
+NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
+docker exec "$NODE" crictl stats -o json | jq -r '[.stats[] | {ns: (.attributes.labels["io.kubernetes.pod.namespace"] // ""), c: .attributes.metadata.name, b: ((.memory.workingSetBytes.value // "0") | tonumber)}] | map(select(.ns | startswith("p11-10-"))) | group_by(.ns + "/" + .c) | .[] | "\(.[0].ns)/\(.[0].c): \(map(.b) | add | . / 1048576 | floor) MiB working set"'
+kubectl -n p11-10-kyverno get pods -o json | jq -r '.items[] | .metadata.name as $n | .spec.containers[] | "\($n) limit \(.resources.limits.memory // "none")"'
+cat /proc/pressure/memory
+```
+
+<!-- gate: output -->
+```text
+node container: 1.065GiB / 15.61GiB memory, 10.37% cpu
+p11-10-kyverno/controller: 51 MiB working set
+p11-10-kyverno/kyverno: 50 MiB working set
+p11-10-kyverno/kyverno-pre: 0 MiB working set
+p11-10-team-a/app: 0 MiB working set
+p11-10-team-b/app: 0 MiB working set
+p11-10-team-c/app: 0 MiB working set
+kyverno-admission-controller-577959dcb7-krg7j limit 384Mi
+kyverno-reports-controller-fc699687b-ppqjd limit 128Mi
+some avg10=0.00 avg60=0.00 avg300=0.00 total=3
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+```
+
+The node container is the whole kind node, control plane included, so its
+1.065 GiB is not Kyverno's share. The two Kyverno containers have working sets
+of 51 and 50 MiB, and the Pods' limits are 384Mi for the admission controller
+and 128Mi for the reports controller. The tenant containers show 0 MiB,
+because the pause image uses almost nothing and the figure is rounded down.
+The pressure averages are 0.00 over 10, 60 and 300 seconds. The totals are
+cumulative stall time in microseconds, so they say little about this run.
+
+Step 7s removes the policies, the chart, the four namespaces, and Kyverno's
+webhook configurations, CRDs and cluster roles, then counts what is left:
+
+```bash
+kubectl delete validatingpolicy p11-10-road-label p11-10-road-contract --wait=true --timeout=2m
+helm uninstall kyverno -n p11-10-kyverno --wait --timeout 3m
+kubectl delete ns p11-10-kyverno p11-10-team-a p11-10-team-b p11-10-team-c --wait=true --timeout=3m
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
+kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io' | xargs -r kubectl delete --wait=true --timeout=2m
+kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found > /dev/null
+echo "p11-10 namespaces left: $(kubectl get ns -o name | grep -c p11-10)"
+echo "Kyverno and policy-report CRDs left: $(kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io|openreports\.io')"
+echo "Kyverno webhook configurations left: $(kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -ci kyverno)"
+echo "Kyverno ClusterRoles left: $(kubectl get clusterrole -o name | grep -ci kyverno)"
+```
+
+<!-- gate: output -->
+```text
+p11-10 namespaces left: 0
+Kyverno and policy-report CRDs left: 0
+Kyverno webhook configurations left: 0
+Kyverno ClusterRoles left: 0
+```
+
+All four counts are zero. The script exits 0 only when every check in it
+passed, and the last line of the recording reads `## lab complete: every
+check passed`.
+
+### Cited, not run
+
+Each item below is cited or described in text, and was not run in the
+recording of steps 7m to 7s.
+
+- **Survey signals (SPACE, DevEx, NPS).** The questions above are text.
+  Sources: the [SPACE paper](https://www.microsoft.com/en-us/research/publication/the-space-of-developer-productivity-theres-more-to-it-than-you-think/),
+  the [five dimensions](https://cacm.acm.org/practice/the-space-of-developer-productivity),
+  [DevEx](https://queue.acm.org/detail.cfm?id=3595878) and the
+  [CNCF platforms white paper](https://tag-app-delivery.cncf.io/whitepapers/platforms/)
+  for the Net Promoter Score, time to first change and request to fulfilment.
+- **Time to first deploy and request to fulfilment.** The CNCF platforms
+  white paper names them. This chapter does not measure them.
+- **The maturity assessment.** The table above is a reading of this guide
+  against the [CNCF maturity model](https://tag-app-delivery.cncf.io/whitepapers/platform-eng-maturity-model/).
+  No assessment was run.
+- **The roadmap, the intake and the deprecation schedule.** They are text.
+  The deprecation pattern cites Rule 4a of the [Kubernetes deprecation
+  policy](https://kubernetes.io/docs/reference/using-api/deprecation-policy/).
+- **The periodic background scan.** The reports controller scans on a
+  timer, with a default `backgroundScanInterval` of 1h, which is in the
+  Container Flags section of the [Kyverno installation
+  customization page](https://kyverno.io/docs/installation/customization/).
+  The lab did not wait for it.
+- **Kyverno v1.20.** It removes `ClusterPolicy` and was not installed. The
+  lab pins chart 3.9.2 and v1.19.2. See the [Kyverno 1.19 ClusterPolicy
+  overview](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/overview/)
+  and [05.07](../05-security/07-admission-control-and-policy-as-code.md#the-same-rule-as-a-validatingpolicy).
+- **Deployment rework rate, one run with both kinds of number, and a trend.**
+  The DORA numbers (steps 7a to 7l) and the adoption numbers (steps 7m to
+  7s) come from two clusters, the fifth DORA metric is not measured, and
+  nothing here is a series over time. The metric definitions are in the
+  [DORA metrics guide](https://dora.dev/guides/dora-metrics/).
+
 ## How it works under the hood
 
 - **Crossplane is the operator pattern ([ch.02](02-operator-development.md))
@@ -2091,7 +2949,9 @@ lab does not provoke; and Argo CD v3.6.x, since the lab pins v3.5.6.
   Team Topologies frames the platform team as a **platform team** offering a
   product to **stream-aligned** (product) teams; the product's job is to
   **reduce their cognitive load**. The measurable signals are **adoption** (a
-  golden path nobody walks is dead weight), **DORA** (does the road improve
+  golden path nobody walks is dead weight; the [adoption
+  section](#adoption-the-maturity-model-and-the-operating-model) reads it from
+  policy reports), **DORA** (does the road improve
   deployment frequency, change lead time, change fail rate, or failed
   deployment recovery time? The last was called MTTR until 2023, and a fifth
   metric, deployment rework rate, was added in 2024; the [DORA
@@ -2173,6 +3033,19 @@ lab does not provoke; and Argo CD v3.6.x, since the lab pins v3.5.6.
 > The history is also what a rollback reads, so keep the limit above the
 > number of rollbacks you may need.
 
+> **In production: measure adoption from the cluster, not from a label.** A
+> label is written by the team that makes the manifest, so it measures what
+> the team says. Read the policy results of a check on the contract, as the
+> adoption section does, and keep the ratio as a table that a job saves on a
+> schedule, because Kyverno keeps only the latest result of each Deployment.
+
+> **In production: do not mandate, and deprecate on a schedule.** A mandate
+> can raise the count and leave the maturity level where it was, and the CNCF
+> platforms white paper expects resistance and resentment from it. Announce
+> a removal with a date, and keep the old road working for a stated period,
+> the pattern of the Kubernetes deprecation policy. Choose the dates before
+> the tenants need them.
+
 > **In production (managed, EKS/GKE/AKS):** providers ship platform building
 > blocks: **EKS Blueprints / GKE (Config Controller is hosted
 > Config Connector) / AKS + Azure Service Operator**, plus managed Argo/fleet
@@ -2241,7 +3114,19 @@ git revert --no-edit <bad-commit> && git push
 echo "$(date -u +%s) $(kubectl -n p11-10-argocd get application catalog -o jsonpath='{.status.health.status}')"   # repeat every few seconds
 # A sync that failed is not in status.history; its phase is in status.operationState
 kubectl -n p11-10-argocd get application catalog -o jsonpath='{.status.operationState.phase}'
+
+# Adoption from policy reports (the section "Adoption, the maturity model ...")
+# The ratio needs the reports to carry a result for the label and the contract
+kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io'
+kubectl get policyreports.wgpolicyk8s.io -A -o json > reports.json
+jq -f adoption.jq reports.json   # one row per Deployment, as in step 7p
+kubectl get policyreports.wgpolicyk8s.io -A -o custom-columns='NAMESPACE:.metadata.namespace,SCOPE:.scope.name,PASS:.summary.pass,FAIL:.summary.fail'
 ```
+
+The adoption ratio is the Deployments with a `pass` for both the label policy
+and the contract policy, over all Deployments in the tenant namespaces.
+`adoption.jq` and `ratio.sh` are shown in step 7p. Read the ratio beside the
+count by label alone, as the lab prints them.
 
 Minimal skeletons are not repeated here. The full manifests are in the steps
 above and in [`examples/bookstore/platform/`](../examples/bookstore/platform/).
@@ -2275,6 +3160,9 @@ Checklist:
 - [ ] The four DORA numbers come from Git dates, deployment records and a
       health log that you can reproduce, under the current names. The fifth
       metric, deployment rework rate, is named and not measured
+- [ ] Adoption is read from the cluster: a policy result for the label and
+      one for the contract, kept on a schedule, not a count of labels
+      ([the adoption section](#adoption-the-maturity-model-and-the-operating-model))
 - [ ] Every Crossplane CR carries the documented **CRD-intrinsic dry-run**
       note; the Backstage `Template` is a YAML-valid **non-k8s carrier**
 
@@ -2301,7 +3189,9 @@ Checklist:
 
    (1) **Adoption**: number of teams/services using the golden path vs going
    around it (e.g. `kubectl apply -f` vs Backstage scaffolder;
-   `BookstoreTenant` count). (2) **DORA**: deployment frequency, change lead
+   `BookstoreTenant` count). The [adoption
+   section](#adoption-the-maturity-model-and-the-operating-model) computes
+   it from policy reports, not from labels. (2) **DORA**: deployment frequency, change lead
    time, change fail rate, and failed deployment recovery time (formerly MTTR,
    renamed in 2023). Does the platform make these better than self-managed
    teams? (3) **Cognitive load**: developer survey + support-ticket volume per
@@ -2370,6 +3260,37 @@ Checklist:
 
    </details>
 
+9. **Six of nine Deployments carry the label, and four of nine are on the
+   road. A roadmap review asks for one adoption number. Which one goes to
+   the review, and why?**
+   <details><summary>Show answer</summary>
+
+   The four of nine on the road. Six carry the label, but two of them fail
+   the contract: `reviews` in team b and `exports` in team c, in step 7p.
+   Five of nine meet the contract alone, and the road needs both checks. A
+   label count can be raised without changing anything the cluster runs, so
+   it overstates adoption. The review should get the four, with the six and
+   the five beside it so the gap is visible. The ratio is a snapshot of one
+   fixture, so it says nothing about why the gap is there.
+
+   </details>
+
+10. **What does a top-down mandate do to the adoption number, and to the
+    adoption level in the CNCF maturity model?**
+    <details><summary>Show answer</summary>
+
+    A mandate can raise the label count at once, because the cheapest way to
+    comply is to copy the label. If the policies enforce the contract, the
+    on-the-road count rises as well. Either way the model's level is
+    extrinsic push, level 2, because teams use the road as required and not
+    because it draws them. Level 3, intrinsic pull, is where adoption sustains
+    itself, and a mandate does not reach it by itself. The CNCF platforms
+    white paper adds that organizations that rely on mandates are almost
+    certain to find resistance and resentment. So the ratio can rise while
+    the maturity level stays where it was.
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.11, "Building Platform Services"
@@ -2418,3 +3339,28 @@ Checklist:
   [18.03](../18-devsecops-practice/03-maturity-drivers-and-metrics.md#mttd-and-mttr-next-to-the-dora-metrics),
   and the GitOps model the lab uses is in
   [07.04](../07-delivery/04-gitops-argocd.md).
+- CNCF TAG App Delivery, the Platform Engineering Maturity Model, version 1:
+  <https://tag-app-delivery.cncf.io/whitepapers/platform-eng-maturity-model/>.
+  The five aspects, the four levels and the adoption levels that the adoption
+  section cites.
+- CNCF TAG App Delivery, the platforms white paper:
+  <https://tag-app-delivery.cncf.io/whitepapers/platforms/>. The definition of
+  a platform, its measures, and the warning about mandates.
+- dora.dev, the platform engineering capability:
+  <https://dora.dev/capabilities/platform-engineering/>. A platform as an
+  internal product, and the balanced scorecard.
+- Kyverno, policy reports: <https://kyverno.io/docs/policy-reports/>. The
+  `wgpolicyk8s.io` objects, the result values and the background scan.
+- Kyverno 1.19, `ValidatingPolicy`:
+  <https://release-1-19-0.kyverno.io/docs/policy-types/validating-policy/>.
+- Kyverno 1.19, installation customization, with the section Role Based
+  Access Controls:
+  <https://release-1-19-0.kyverno.io/docs/installation/customization/>.
+- Forsgren, Storey, Maddila, Zimmermann, Houck and Butler, "The SPACE of
+  Developer Productivity", ACM Queue, 2021:
+  <https://www.microsoft.com/en-us/research/publication/the-space-of-developer-productivity-theres-more-to-it-than-you-think/>.
+- Noda, Storey, Forsgren and Greiler, "DevEx: What Actually Drives
+  Productivity", ACM Queue, 2023: <https://queue.acm.org/detail.cfm?id=3595878>.
+- Team Topologies, key concepts: <https://teamtopologies.com/key-concepts>.
+- Kubernetes, the deprecation policy:
+  <https://kubernetes.io/docs/reference/using-api/deprecation-policy/>.
