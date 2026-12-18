@@ -2458,9 +2458,9 @@ The calls table counts every span, the client and the server of every call,
 from both batches (steps 9c and 9d). The service graph has seven named edges:
 catalog to inventory, catalog to reviews, orders to payments, orders to
 shipping, web to catalog, web to orders and web to search. Its `unknown`
-rows, for catalog and orders (read as step 9c says), stay at their step 9c values. Step 9d
-produced no split, so it added no `unknown` rows, while the named edges grew.
-The unpaired counter has no series.
+rows, for catalog and orders (read as step 9c says), stay at their step 9c
+values. Step 9d produced no split, so it added no `unknown` rows, while the
+named edges grew. The unpaired counter has no series.
 
 The Grafana Tempo data source in
 [`grafana-datasources.yaml`](../examples/bookstore-platform/observability/grafana-datasources.yaml)
@@ -2590,17 +2590,18 @@ reduce that, raise `num_traces` or lower `decision_wait`. The README names
 `otelcol_processor_tail_sampling_sampling_trace_dropped_too_early` as the
 alarm, and it suggests comparing the age of removed traces,
 `otelcol_processor_tail_sampling_sampling_trace_removal_age`, with
-`decision_wait`. Spans that arrive after `decision_wait` are late. They get a new
-decision unless the `decision_cache` remembers the old one, so size that cache
-much larger than `num_traces`, and watch
+`decision_wait`. Spans that arrive after `decision_wait` are late. They get a
+new decision unless the `decision_cache` remembers the old one, so size that
+cache much larger than `num_traces`, and watch
 `otelcol_processor_tail_sampling_sampling_late_span_age`. The README's
 "Late-Arriving Spans" section describes the cases, and it also documents
-`block_on_overflow`, which makes the processor wait for space when `num_traces`
-is reached instead of evicting the oldest trace. The lab's 5000 traces and 3
-seconds fit 14 traces and say nothing about a real load. The scaling page advises a minimum number of
-replicas, for example three, and the loadbalancing README says that a change of
-the backend list reroutes about R/N of the routes, so a rolling update of the
-gateways moves traces that are still in flight. The scaling page also names
+`block_on_overflow`, which makes the processor wait for space when
+`num_traces` is reached instead of evicting the oldest trace. The lab's 5000
+traces and 3 seconds fit 14 traces and say nothing about a real load. The
+scaling page advises a minimum number of replicas, for example three, and the
+loadbalancing README says that a change of the backend list reroutes about
+R/N of the routes, so a rolling update of the gateways moves traces that are
+still in flight. The scaling page also names
 `otelcol_loadbalancer_backend_latency`. None of this ran here.
 
 ### 9g. Deliberate: the gateway is gone {#collector-outage}
@@ -2718,9 +2719,9 @@ defined in the
 
 The lesson is that none of the agents' counters for the hand-off is a delivery
 check here. The sent counter counts a hand-off, the queue was empty and
-`send_failed` did not move. Compare the increase in the agents' accepted count with the
-increase in the gateways' accepted count over the same window, and run a
-check such as `kept` on a batch you know. Here the agents took in 28 new
+`send_failed` did not move. Compare the increase in the agents' accepted count
+with the increase in the gateways' accepted count over the same window, and
+run a check such as `kept` on a batch you know. Here the agents took in 28 new
 spans, and the gateways took in none. That comparison is the fourth alert
 rule of step 9f, and the first three would not have fired. The script has a
 check for this step: it passes only if the gateways accepted 0 spans and the
@@ -2971,6 +2972,7 @@ kubectl -n p06-03-collector exec sender-a -- curl -s --max-time 5 \
 #   any increase in agent otelcol_exporter_send_failed_spans (did not move in step 9g)
 #   sustained rise in gateway otelcol_receiver_refused_spans
 #   increase of agents' otelcol_receiver_accepted_spans not matched at the gateways
+#   any increase in agent otelcol_loadbalancer_num_resolutions{success="false"}
 ```
 
 W3C traceparent (the wire format that makes it all work):
