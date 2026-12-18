@@ -239,3 +239,11 @@ misconfigurations:
       - full-guide/12-kubernetes-for-machine-learning/11-dynamic-resource-allocation.md
     statement: "The fake device plugin sets runAsUser: 0 and no runAsNonRoot, because it creates its socket in the kubelet's device-plugins directory, mounted from a hostPath volume, and the lab runs it as root to write there. The device plugin page says that path is hardcoded. The pod-resources reader Job runs as root for the same reason, to read the kubelet's pod-resources directory, which is mounted from a hostPath volume. The chapter says in steps 4 and 5 that these are the two manifests in Part A that do not carry the baseline in full. Accepted for the DaemonSet and the Job in the registered namespace p12-11-plugin, which keeps audit and warn at restricted."
     expired_at: 2027-11-30
+  # The composing controllers of 11.15 write the Services that each
+  # InferenceEndpoint expands to: the Crossplane ClusterRole (step 3) and the
+  # kro ClusterRole (step 11).
+  - id: KSV-0056
+    paths:
+      - full-guide/11-advanced-production-patterns/15-platform-api-compositions-and-kro.md
+    statement: "Each InferenceEndpoint expands to a Service, so the Crossplane ClusterRole of step 3 and the kro ClusterRole of step 11 list services with the other five kinds. KSV-0056 flags the write verbs. Neither role grants Secrets or a wildcard, and each names only the kinds the expansion creates. The Crossplane chart's own ClusterRole already grants every verb on Services (helm template of chart 2.5.0, chapter 11.15), so the lab's role adds no reach there. The finding is the expansion's own scope, accepted by design."
+    expired_at: 2027-06-30
