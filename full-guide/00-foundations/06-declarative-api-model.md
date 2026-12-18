@@ -1221,8 +1221,8 @@ carry every field the controller cares about, and that no prior read or
 force conflicts on the objects it owns. The operator in
 [11.02](../11-advanced-production-patterns/02-operator-development.md)
 builds its objects with `CreateOrUpdate` instead. The `client.Apply` call and
-the apply configuration types are taught in 11.14.
-<!-- link-later: 11.14 -->
+the apply configuration types are taught in
+[11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md).
 
 ### Cited, not run
 
@@ -1231,8 +1231,9 @@ chapter relies on.
 
 - **Controller-side apply.** `client.Apply`, `client.FieldOwner`,
   `client.ForceOwnership` and the generated ApplyConfigurations are cited from
-  the [controller section][controller]. 11.14 owns them.
-  <!-- link-later: 11.14 -->
+  the [controller section][controller].
+  [11.14](../11-advanced-production-patterns/14-controller-engineering-and-testing.md)
+  owns them.
 - **The `handover-to-hpa` procedure.** It is not run as the docs write it. The
   lab ran both ends: dropping `replicas` before an HPA owns it resets it to 1,
   and a conflict follows once the HPA owns it. See [Transferring
