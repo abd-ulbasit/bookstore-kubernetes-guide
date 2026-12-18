@@ -1,11 +1,11 @@
 # Runner recording for 10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50307929123 (attempt 1)
-# Commit: 4862a3d747ebb7506419e7565d5905ebd13d77cb
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50325857102 (attempt 1)
+# Commit: 3a776a8108828252b24a6dd4c2a4df99435e28d6
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
-# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
 # memory, Docker 29.4.2. Recorded by running
 # examples/security-lab/labs/10-02-scale.sh from the workflow lab-on-runner.yml.
 # Paths of the runner's checkout and temporary directory are written as
@@ -49,9 +49,9 @@ $ cd mono
 echo "objects read per plan: $(refreshed)"
 bench terraform plan
 objects read per plan: 271
-real 5.252s
-real 5.258s
-real 5.226s
+real 5.167s
+real 5.205s
+real 5.190s
 
 $ cd mono
 echo "objects read with -refresh=false (managed resources are skipped, data sources are not): $(refreshed -refresh=false)"
@@ -59,36 +59,36 @@ bench terraform plan -refresh=false
 echo "with -parallelism=30 (default 10):"
 bench terraform plan -parallelism=30
 objects read with -refresh=false (managed resources are skipped, data sources are not): 90
-real 5.095s
-real 5.200s
-real 5.170s
+real 5.111s
+real 5.059s
+real 5.117s
 with -parallelism=30 (default 10):
-real 2.232s
+real 2.199s
+real 2.215s
 real 2.194s
-real 2.169s
 
 ## step 2e: the same estate split by blast radius: shared, dev, staging, prod, each with its own state
 $ for d in shared dev staging prod; do
   echo "== $d"; (cd split/$d && terraform init | grep -E 'Installing|has been' | sed 's/^- //' && terraform apply -auto-approve | grep '^Apply complete')
 done
 == shared
-Installing hashicorp/local v2.9.1...
 Installing hashicorp/external v2.4.2...
+Installing hashicorp/local v2.9.1...
 Terraform has been successfully initialized!
 Apply complete! Resources: 2 added, 0 changed, 0 destroyed.
 == dev
-Installing hashicorp/local v2.9.1...
 Installing hashicorp/external v2.4.2...
+Installing hashicorp/local v2.9.1...
 Terraform has been successfully initialized!
 Apply complete! Resources: 61 added, 0 changed, 0 destroyed.
 == staging
-Installing hashicorp/external v2.4.2...
 Installing hashicorp/local v2.9.1...
+Installing hashicorp/external v2.4.2...
 Terraform has been successfully initialized!
 Apply complete! Resources: 61 added, 0 changed, 0 destroyed.
 == prod
-Installing hashicorp/local v2.9.1...
 Installing hashicorp/external v2.4.2...
+Installing hashicorp/local v2.9.1...
 Terraform has been successfully initialized!
 Apply complete! Resources: 61 added, 0 changed, 0 destroyed.
 
@@ -97,9 +97,9 @@ echo "objects read per plan in dev: $(refreshed)"
 bench terraform plan
 terraform plan | grep -E '^(Plan:|No changes)'
 objects read per plan in dev: 92
-real 1.910s
-real 1.905s
-real 1.915s
+real 1.932s
+real 1.916s
+real 1.901s
 No changes. Your infrastructure matches the configuration.
 
 check: dev has nothing to change: ok
@@ -198,10 +198,10 @@ python3 -I -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:], st
 echo "disk: $(du -sk .. | cut -f1) KiB in all, of which $(du -sk ../cache | cut -f1) KiB is the provider cache"
 echo "containers: none (no Docker, no cluster)"
 if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "/proc/pressure/memory: not available on this system"; fi
-peak memory of the 90-service plan: 96 MiB
+peak memory of the 90-service plan: 97 MiB
 disk: 167724 KiB in all, of which 35604 KiB is the provider cache
 containers: none (no Docker, no cluster)
-some avg10=0.00 avg60=0.00 avg300=0.00 total=5
-full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+some avg10=0.00 avg60=0.00 avg300=0.00 total=13
+full avg10=0.00 avg60=0.00 avg300=0.00 total=13
 
 checks failed: 0

@@ -15,8 +15,9 @@
 # What it creates. One temporary directory: a git repository with the module,
 # its Terraform roots with local state, files written under each root and a
 # provider cache. No Kubernetes object, no Docker command, no cloud account. Only
-# step 2a uses the network: the Terraform release from releases.hashicorp.com and
-# two providers from registry.terraform.io. The directory is deleted at the end.
+# steps 2a and 2c use the network: the Terraform release and its checksum file
+# from releases.hashicorp.com (2a) and two providers from registry.terraform.io
+# (the first init, 2c). The directory is deleted at the end.
 #
 # The stand-ins. data.external runs "sleep" for 0.5 s in each service, a model of
 # one provider API read: read the timings as ratios, not as any cloud's latency.
