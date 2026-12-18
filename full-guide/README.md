@@ -308,6 +308,7 @@ Markdown source is authoritative.
 - [03: CI/CD pipeline](07-delivery/03-cicd-pipeline.md)
 - [04: GitOps with Argo CD](07-delivery/04-gitops-argocd.md)
 - [05: Progressive delivery](07-delivery/05-progressive-delivery.md)
+- [06: Flux in practice](07-delivery/06-flux-in-practice.md)
 
 ### Part 08: Day-2 Operations
 - [01: Cluster lifecycle](08-day-2-operations/01-cluster-lifecycle.md)
