@@ -803,7 +803,12 @@ deliberately deferred:
   tooling exists (PagerDuty AIOps, several open-source agents);
   the production-shape integration with privacy + accuracy
   guardrails is its own engineering program. The chapter does
-  not pretend this is solved.
+  not pretend this is solved. An agent that reads alerts needs read-only
+  RBAC, and the line between help and decision belongs in the runbook. The
+  lab in
+  [15.11](11-day-to-day-production-ops.md#alert-driven-remediation-with-guard-rails-kind)
+  shows a triage identity that reads Pods, logs and events and changes
+  nothing (6m).
 - **Behavioral-economics-of-on-call analyses**: which rotation
   patterns prevent burnout, how compensating-time-off policies
   change retention, the impact of follow-the-sun vs primary-
