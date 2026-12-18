@@ -718,3 +718,17 @@ exceptions:
     upstream: https://github.com/k8snetworkplumbingwg/multus-cni/blob/v4.3.2/deployments/multus-daemonset-thick.yml
     chapter: 12-kubernetes-for-machine-learning/12-gpu-fleet-operations.md
     expires: 2027-11-30
+
+  - namespace: p08-04-solar-dev
+    level: privileged
+    reason: >-
+      The 08.04 lab shows a Capsule Tenant owner relabelling her own namespace
+      to enforce=privileged. The namespace is restricted and stays restricted:
+      the Tenant's metadata rule manages the three Pod Security labels, Capsule
+      puts the managed value back within ten seconds, and the lab reads the
+      label back as restricted. No workload runs under the privileged level.
+      The label is set on purpose, as a deliberate test of the control, in the
+      chapter and in the lab script.
+    upstream: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+    chapter: 08-day-2-operations/04-multi-tenancy-and-namespaces.md
+    expires: 2027-11-30
