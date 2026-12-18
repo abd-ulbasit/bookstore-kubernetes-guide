@@ -195,20 +195,21 @@ resource mapping not found for name: "payments-worker" namespace: "bookstore" fr
 
 # Step 9a to 9i, recorded later by running examples/security-lab/labs/07-02-depth.sh
 # from full-guide/ on a GitHub-hosted runner (Ubuntu 26.04.1 LTS, kernel
-# 7.0.0-1020-azure, 4 vCPU, about 16 GiB), not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303556271
-# (attempt 1), recorded from commit 40fb11df, the commit that added the script
-# (the harness ran the identical file from a temporary branch). No cluster was
-# started: KUBECONFIG is /dev/null, so there is no kind version, no node
-# Kubernetes version, no etcd fsync setting and no image registry cache to
-# report, and no namespace was created. Tools: kubectl v1.37.2 with Kustomize
-# v5.8.1 embedded, standalone kustomize v5.8.1 and kubeconform v0.8.0, both
-# downloaded at the release pinned in the script and checked against its
-# published SHA-256. The scratch directory is deleted at the end (step 9i).
-# The script exited 0. The scratch directory name is written as <work>. A first
-# run (run 50303313178) gave the same output apart from the footprint lines
-# and the last step's cleanup command, which was then changed to show an empty
-# directory.
+# 7.0.0-1024-azure, 4 vCPU, about 16 GiB), not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50315778219
+# (attempt 1), recorded from commit d2102f7b, the commit that last changed the
+# script (the harness ran the identical file from a temporary branch). No
+# cluster was started: KUBECONFIG is /dev/null, so there is no kind version,
+# no node Kubernetes version, no etcd fsync setting and no image registry
+# cache to report, and no namespace was created. Tools: kubectl v1.37.2 with
+# Kustomize v5.8.1 embedded, standalone kustomize v5.8.1 and kubeconform
+# v0.8.0, both downloaded at the release pinned in the script and checked
+# against its published SHA-256. The script stops if either binary is missing
+# after those checks. The scratch directory is deleted at the end (step 9i).
+# The script exited 0. The scratch directory name is written as <work>. An
+# earlier recording (run 50303556271, before the stop-if-missing check and
+# before the 9i command checked kubectl's exit status) gave the same output
+# apart from that command line and the footprint lines.
 ## step 9a: pinned tools, and the Kustomize that kubectl embeds
 $ kubectl version --client | sed -n '1,2p'
 kubectl kustomize --help | grep -cE -e '--enable-exec' ; kubectl kustomize --help | grep -oE -e '--(enable-alpha-plugins|enable-helm|load-restrictor)' | sort -u
@@ -696,12 +697,12 @@ functionConfig:
 Error: couldn't execute function: exit status 1
 
 ## step 9i: footprint and cleanup
-$ python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
+$ python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL, check=True); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
 grep -E 'MemTotal|MemAvailable' /proc/meminfo
 cat /proc/pressure/memory
-peak resident memory of kubectl kustomize (prod overlay): 80172 KiB
-MemTotal:       16366628 kB
-MemAvailable:   15136292 kB
+peak resident memory of kubectl kustomize (prod overlay): 80896 KiB
+MemTotal:       16366600 kB
+MemAvailable:   14696720 kB
 some avg10=0.00 avg60=0.00 avg300=0.00 total=1
 full avg10=0.00 avg60=0.00 avg300=0.00 total=1
 
