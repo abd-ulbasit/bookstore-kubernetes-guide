@@ -1257,15 +1257,17 @@ no
 ```
 
 The quota is one budget for both of Alice's namespaces. The lab applies Pods
-from a template that the script writes, with `NAME` replaced by `sed`. It
-carries the baseline:
+from a template that the script writes, with `sed` replacing the word `NAME`
+on the `name:` line. The block below shows that line as `a1`, because the
+word `NAME` is not a valid Pod name and the chapter's manifest gates apply
+every block. The template carries the baseline:
 
 ```yaml
-# pod.tmpl
+# pod.tmpl (the lab writes NAME where this shows a1)
 apiVersion: v1
 kind: Pod
 metadata:
-  name: NAME
+  name: a1
 spec:
   automountServiceAccountToken: false
   securityContext:
