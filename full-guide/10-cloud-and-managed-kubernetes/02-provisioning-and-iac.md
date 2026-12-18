@@ -552,23 +552,27 @@ as Terraform roots and measures them.
   SHA-256 that HashiCorp publishes beside the release. Providers
   `hashicorp/external` 2.4.2 and `hashicorp/local` 2.9.1, both exact. The
   providers are pinned by version only. The lab does not commit a lock file.
+  The newest Terraform release on 2026-12-18 was 1.17.3. The lab keeps the
+  chapter's pin, and nothing it shows depends on the version.
 - **Where it ran:** a GitHub-hosted runner (Linux amd64, 4 vCPU, about 16 GiB),
-  on 2026-12-18, as [run 50307929123][run] (attempt 1). It was the second
-  harness run. The first passed and the script was improved before the
-  recording. The script took about 2 minutes 15 seconds, exited 0 and
-  reported 0 failed checks.
+  on 2026-12-18, as [run 50325857102][run] (attempt 1). It was the fourth
+  harness run. The first two passed and the script was improved between them.
+  The third passed, but its recording had one garbled timing line (`real
+  1.:00s`), so the lab ran again with no change. The script took about 2
+  minutes 15 seconds, exited 0 and reported 0 failed checks.
 - **Evidence:** [`evidence/10-02.txt`][evidence]. Its header says "a kind
   cluster of 0 nodes". That line is the generic header: this lab made no
   cluster. The transcript's steps are lettered 2a to 2h, and this chapter
   calls them lab steps, so "lab step 2d" is the transcript's `## step 2d`.
-- **Footprint:** a peak of 96 MiB of memory for a plan of all 90 services,
+- **Footprint:** a peak of 97 MiB of memory for a plan of all 90 services,
   about 164 MiB of disk in all (about 35 MiB of it the provider cache), and no
   containers. The memory pressure averages were 0.00.
 - **What is modelled:** each service is one `terraform_data`, one
   `local_file` and one `data.external`. The `data.external` runs `sleep 0.5`
   to stand in for one provider API read. Read every time in this step as a
-  ratio, not as cloud latency. State is local only because the lab has no
-  account. [14.01][ch-14-01] covers the remote backend.
+  ratio, not as cloud latency. State is local ([local backend][local-backend])
+  only because the lab has no account. [14.01][ch-14-01] covers the remote
+  backend.
 
 Lab step 2a downloads Terraform, compares the zip with the pin and with
 HashiCorp's published `SHA256SUMS`, and stops on a mismatch:
@@ -616,6 +620,7 @@ echo "state file: $(wc -c < terraform.tfstate | tr -d ' ') bytes"
 
 <!-- gate: output -->
 ```text
+# ...
 Apply complete! Resources: 181 added, 0 changed, 0 destroyed.
 271 objects in one state
 state file: 337239 bytes
@@ -657,9 +662,9 @@ terraform plan | grep -E '^(Plan:|No changes)'
 <!-- gate: output -->
 ```text
 objects read per plan in dev: 92
-real 1.910s
-real 1.905s
-real 1.915s
+real 1.932s
+real 1.916s
+real 1.901s
 No changes. Your infrastructure matches the configuration.
 ```
 
@@ -686,12 +691,19 @@ to the entire state snapshot", that only root-level outputs are exposed to
 the configuration, and that the data source is the wrong tool when resources
 work with data you consider sensitive. For HCP Terraform or Terraform
 Enterprise the page recommends the `tfe_outputs` data source
-([checked 2026-12-18][remote-state]). The consequence is a security
-decision, not a style one. A consumer root needs read access to the producer's
-state, so the state bucket is part of the trust boundary. Keep secrets out of
-the root whose state others read, and give each consumer read access to that
-one state only. The lab reads a local file, and `tfe_outputs` and a remote
-backend were not run.
+([checked 2026-12-18][remote-state]). Its first recommendation is wider: when
+possible, publish the data "explicitly" to "a separate location instead of
+accessing it via remote state", which lets you "apply different access
+controls for shared information and state snapshots". The page pairs a
+resource that publishes with a data source that reads, for example in Amazon
+S3 (`aws_s3_object`) or SSM Parameter Store (`aws_ssm_parameter`). A consumer
+that reads such a value needs no read access to the producer's state. The
+consequence is a security decision, not a style one. A consumer root needs
+read access to the producer's state, so the state bucket is part of the
+trust boundary. Keep secrets out of the root whose state others read, and give
+each consumer read access to that one state only, or publish the few values it
+needs to a separate store. The lab reads a local file, and `tfe_outputs`,
+published values and a remote backend were not run.
 
 The other cost of one shared state is its lock. In lab step 2f an apply holds
 the `mono` lock (the gate resource sleeps 8 seconds), and a second plan in the
@@ -723,8 +735,9 @@ plan in `prod` runs while `dev` holds its own lock.
 
 Real estates rarely start from nothing: the usual job is to split an existing
 monolith state without destroying and recreating anything. The lab builds the
-split from scratch and did not run a migration, so this paragraph is cited, not
-run. The Terraform docs describe these routes:
+split from scratch and did not run a migration across states, so the routes
+below are cited, not run, except `moved` and `import`, which 10.07 ran inside
+one state. The Terraform docs describe these routes:
 
 - `terraform state mv` renames or moves an address in state. The page warns
   that by default Terraform reads a renamed or moved resource configuration as
@@ -735,13 +748,14 @@ run. The Terraform docs describe these routes:
   and `-state-out` only as legacy options for local state
   ([state mv][state-mv]).
 - A `removed` block with `lifecycle { destroy = false }` drops an object from
-  one root's state without destroying it, and an `import` block, with a
-  matching `resource` block, brings the existing object into the new root's
-  state on `apply` ([removed][removed], [import][import]).
-- A `moved` block updates an address without destroying the object. Its page
-  covers refactors inside one configuration and says a module may only make
-  `moved` statements about its own objects and its child modules. It does not
-  address moving objects between separate states ([refactoring][refactoring]).
+  one root's state without destroying it ([removed][removed]).
+- An `import` block, with a matching `resource` block, brings an existing
+  object into a root's state on `apply`. [10.07][ch-10-07] ran it, steps 8 and
+  9 of its Part 5 ([import][import]).
+- A `moved` block updates an address inside one configuration without
+  destroying the object. [10.07][ch-10-07] ran it, step 7 of its Part 5. The
+  refactoring page does not address moving objects between separate states
+  ([refactoring][refactoring]).
 
 Whichever route you pick, finish with a plan in both the old and the new root
 and expect no changes before anyone applies. [14.01][ch-14-01] has the table
@@ -794,9 +808,9 @@ bench terraform plan
 <!-- gate: output -->
 ```text
 objects read per plan: 271
-real 5.252s
-real 5.258s
-real 5.226s
+real 5.167s
+real 5.205s
+real 5.190s
 ```
 
 The plan reads all 271 objects and takes about 5.2 seconds. Now the same plan
@@ -813,13 +827,13 @@ bench terraform plan -parallelism=30
 <!-- gate: output -->
 ```text
 objects read with -refresh=false (managed resources are skipped, data sources are not): 90
-real 5.095s
-real 5.200s
-real 5.170s
+real 5.111s
+real 5.059s
+real 5.117s
 with -parallelism=30 (default 10):
-real 2.232s
+real 2.199s
+real 2.215s
 real 2.194s
-real 2.169s
 ```
 
 `-refresh=false` cut the objects read from 271 to 90, and the time did not
@@ -847,9 +861,9 @@ and the lab does not measure it.
 
 The flag has a price. It makes Terraform ignore changes made outside it, so a
 plan with the flag can report no changes while the cloud has drifted. Run the
-scheduled drift check without it. The plan docs also say `-target` is "not
-recommended for routine operations" and is for exceptional cases such as
-recovering from mistakes. Audit the `data` blocks of a root before you reach
+scheduled drift check without it. The plan docs also advise against `-target`
+for routine operations and keep it for "exceptional circumstances only, such as
+recovering from mistakes". Audit the `data` blocks of a root before you reach
 for either flag.
 
 #### Version the modules
@@ -940,6 +954,14 @@ to the `v1.1.0` commit. Its own files did not change. A clean checkout on
 another day gives a different answer. Pin a tag, as in `ref=v1.0.0`, never
 `ref=main`.
 
+The provider lock file does not cover module sources, so the `ref` is the only
+pin on a module. A commit SHA is immutable. A tag is only as safe as the
+repository's tag protection, because a tag can be moved or force-pushed. A
+floating ref bites on the first clean `init`, which is what every CI run does:
+in a directory that is already initialised Terraform does not fetch a branch
+again until a fresh `init` or `init -upgrade`. That is why the lab removes
+`.terraform` before the step above.
+
 The module block's `version` argument is the registry form of the same pin.
 It works only for modules listed in a registry, and a module from a local path
 does not support it ([module block][module-block], checked 2026-12-18). The
@@ -962,8 +984,8 @@ and later are under the Business Source License, with IBM as licensor
 | Terragrunt v1.2.4 (2026-12-03) | units and stacks | OpenTofu or Terraform CLI | one generated backend block per unit | MIT | cited |
 | OpenTofu v1.13.12 (2026-12-17) | as Terraform | OpenTofu CLI | encrypted at rest on request | MPL-2.0 | cited |
 
-- **Terraform Stacks** are "a configuration layer in HCP Terraform", built
-  from components (`.tfcomponent.hcl`, each pointing at a module) and
+- **Terraform Stacks** are "a powerful configuration layer in HCP Terraform",
+  built from components (`.tfcomponent.hcl`, each pointing at a module) and
   deployments (`.tfdeploy.hcl`, each with isolated state). They were announced
   as generally available on 2025-09-25 for all new HCP Terraform plans. The
   Stacks page limits a Stack to 20 deployments, 100 components and 10,000
@@ -1001,13 +1023,19 @@ step ran them:
 - `terraform_remote_state` against a remote backend, and `tfe_outputs`. Both
   need an account. The lab reads a local file.
 - Atlantis and Spacelift. [14.07][ch-14-07] already covers them.
-- Splitting an existing state with `state mv`, `removed` and `import` blocks,
-  and `moved` blocks for module refactors. The lab never migrates a state.
+- Splitting an existing state: `state mv` across two states, a `removed`
+  block with `destroy = false`, and the cross-state move as a whole. The lab
+  never migrates a state. [10.07][ch-10-07] ran `moved` and `import` blocks
+  inside one state.
+- Publishing shared values to a separate store, in place of
+  `terraform_remote_state`.
 
 [script]: ../examples/security-lab/labs/10-02-scale.sh
 [evidence]: ../examples/security-lab/evidence/10-02.txt
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50307929123
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50325857102
 [ch-14-01]: ../14-eks-in-production-a-to-z/01-terraform-state-in-production.md
+[ch-10-07]: 07-iac-scanning-and-cloud-iam-guardrails.md
+[local-backend]: https://developer.hashicorp.com/terraform/language/backend/local
 [ch-14-07]: ../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md
 [ch-18-05]: ../18-devsecops-practice/05-dependency-attacks-and-update-automation.md
 [remote-state]: https://developer.hashicorp.com/terraform/language/state/remote-state-data
@@ -1414,14 +1442,31 @@ Checklist:
 6. **`terraform plan -refresh=false` did not get faster in the lab. Why, and what do you check first?**
    <details><summary>Show answer</summary>
 
-   The flag skips managed resources, not data sources. The 90 data sources are still read, and in the lab each one sleeps half a second, so the time stays with them. The lab's managed resources make no API call, so skipping them saves almost nothing there. Count the objects a plan reads and check which of them are `data` blocks before you reach for the flag. The flag also ignores changes made outside Terraform, so keep it out of the drift check.
+   The flag skips managed resources, not data sources. The 90 data sources
+   are still read, and in the lab each one sleeps half a second, so the time
+   stays with them. The lab's managed resources make no API call, so skipping
+   them saves almost nothing there. Count the objects a plan reads and check
+   which of them are `data` blocks before you reach for the flag. The flag
+   also ignores changes made outside Terraform, so keep it out of the drift
+   check.
 
    </details>
 
 7. **Security: a consumer root reads the shared root's output with `terraform_remote_state`. What access does it need, and what does that do to the state bucket?**
    <details><summary>Show answer</summary>
 
-   It needs read access to the entire state snapshot, not only to the one output, so the producer's state bucket becomes part of the trust boundary. Keep secrets out of any root whose state others read, give each consumer read access to that one state only, and do not use the data source at all when the producer's resources work with data you consider sensitive. For HCP Terraform or Terraform Enterprise the Terraform docs recommend the `tfe_outputs` data source instead; the lab did not run it. See the [`terraform_remote_state` page](https://developer.hashicorp.com/terraform/language/state/remote-state-data), checked 2026-12-18.
+   It needs read access to the entire state snapshot, not only to the one
+   output, so the producer's state bucket becomes part of the trust boundary.
+   Keep secrets out of any root whose state others read, give each consumer
+   read access to that one state only, and do not use the data source at all
+   when the producer's resources work with data you consider sensitive. The
+   docs' first recommendation is to publish the shared values to a separate
+   store, such as a parameter store or an object with its own resource and
+   data source, so that access to the values and access to the state differ.
+   For HCP Terraform or Terraform Enterprise they recommend the `tfe_outputs`
+   data source. The lab ran neither. See the
+   [`terraform_remote_state` page](https://developer.hashicorp.com/terraform/language/state/remote-state-data),
+   checked 2026-12-18.
 
    </details>
 
@@ -1455,6 +1500,9 @@ Cited upstream, checked 2026-12-18 (Terraform at scale):
 - Module block (`version`): <https://developer.hashicorp.com/terraform/language/block/module>
 - Module sources (git `?ref=`): <https://developer.hashicorp.com/terraform/language/modules/sources>
 - Local backend: <https://developer.hashicorp.com/terraform/language/backend/local>
+- Terraform CLI configuration file (provider plugin cache): <https://developer.hashicorp.com/terraform/cli/config/config-file>
+- Terraform CLI environment variables (`TF_PLUGIN_CACHE_DIR`,
+  `TF_IN_AUTOMATION`, `TF_CLI_ARGS`): <https://developer.hashicorp.com/terraform/cli/config/environment-variables>
 - Terraform license: <https://raw.githubusercontent.com/hashicorp/terraform/main/LICENSE>
 - Terraform Stacks overview: <https://developer.hashicorp.com/terraform/language/stacks>
 - Stacks GA migration note: <https://developer.hashicorp.com/terraform/language/stacks/update-GA>
