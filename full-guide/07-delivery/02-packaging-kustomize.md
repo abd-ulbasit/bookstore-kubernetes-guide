@@ -15,7 +15,7 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on
 **Prerequisites:** [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline every overlay must keep · [Part 07 ch.01](01-packaging-helm.md): same problem; different answer (templating vs patching) · [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): patches are still declarative manifests · [Part 03 ch.01](../03-config-and-storage/01-configmaps.md): configMapGenerator and the content-hash suffix
-**You'll know after this:** • build a base + overlays layout and explain when an overlay should patch vs replace · • use strategic-merge and JSON6902 patches without the `labels:` immutability footgun · • show that an overlay has stripped a hardening field, by rendering it and scanning the render · • keep a generated Secret's value out of the render and out of Git · • pin a remote base to a commit and keep a promotion a one-file diff · • render dev/staging/prod overlays of the Bookstore (45 / 49 / 48 objects) · • articulate when to pick Helm, Kustomize or both (Helm + post-render Kustomize) · • merge or replace a generated ConfigMap in an overlay and read the content hash that the rollout depends on · • read a failing build, including the patch whose `target:` matches nothing and so does not fail
+**You'll know after this:** • build a base + overlays layout and explain when an overlay should patch vs replace · • use strategic-merge and JSON6902 patches without the `labels:` immutability footgun · • show that an overlay has stripped a hardening field, by rendering it and scanning the render · • keep a generated Secret's value out of the render and out of Git · • pin a remote base to a commit and keep a promotion a one-file diff · • render dev/staging/prod overlays of the Bookstore (45 / 49 / 48 objects) · • articulate when to pick Helm, Kustomize or both (Helm + post-render Kustomize) · • merge or replace a generated ConfigMap in an overlay and read the content hash that the rollout depends on · • read a failing build, including the patch whose `target:` matches nothing and so does not fail · • copy one value between objects with replacements · • make `namePrefix` reach a custom resource with a nameReference file · • say why an exec KRM function needs two flags and is not in kubectl · • name what CUE, KCL, cdk8s, Timoni and Jsonnet change and cost
 
 <!-- tags: kustomize, platform-engineering, gitops, ci-cd -->
 
@@ -1088,7 +1088,14 @@ after one literal changed: catalog-config-629f6d257h
 Some generators must keep a fixed name, because another system reads
 them. `generatorOptions` turns the suffix off for every generator in its
 file. This example also makes the ConfigMap immutable and adds labels and
-an annotation.
+an annotation. Do not copy the combination blindly: with a fixed name and
+`immutable: true`, a later change to the data is rejected by the API server,
+so the ConfigMap has to be deleted and recreated before `kubectl apply`
+works. Use `immutable` with the hash suffix on, so that a change makes a new
+object. The Kubernetes documentation on
+[immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable)
+describes this behaviour; the Kustomize configMapGenerator page does not
+document `immutable`.
 
 ```sh
 mkdir -p "$work/app/opts" && cat > "$work/app/opts/kustomization.yaml" <<'EOF'
@@ -1223,8 +1230,14 @@ The entry above uses some of the options. The reference page lists more
 The transformer order has a consequence for names. Patches run before
 `namePrefix`, and replacements run last. In a scratch overlay with
 `namePrefix: v2-`, outside the recorded run, a patch with `target.name: app`
-matched the Deployment that the render calls `v2-app`, and a replacement
-needed the prefixed name `v2-app` for its source. Item 4 of
+matched the Deployment that the render calls `v2-app`. A patch with
+`target.name: v2-app` matched nothing, rendered the base replica count and
+exited 0, which is the silent case 3a below. Patches select by the original
+name. A replacement's `source.name` and `select.name` matched with either
+`app` or `v2-app`, and because replacements run last, the value copied from
+`metadata.name` was the prefixed `v2-app`. These four variants were checked
+with standalone Kustomize v5.8.1 and with kubectl 1.35.4 (Kustomize v5.7.1),
+and are not part of the recorded run. Item 4 of
 [How it works](#how-it-works-under-the-hood) gives the order.
 
 The next deliberate failure names an environment variable that the
@@ -1382,6 +1395,20 @@ kubectl kustomize "$work/kz/overlays/pfx" | awk 'BEGIN{RS="\n---\n"} /kind: Scal
   scaleTargetRef:
     name: v2-payments-worker
 ```
+
+The same ScaledObject has a second name field. `triggers[].authenticationRef.name`
+points at a TriggerAuthentication, and the prefix renames that object too
+(step 9g shows `v2-rabbitmq-trigger-auth`). The entry above does not cover
+it, so in the pfx tree `authenticationRef.name` still reads
+`rabbitmq-trigger-auth`, a dangling reference that kubeconform cannot catch.
+Every name field that points at a renamed object needs its own entry. Here a
+second one goes in the same file, with `kind: TriggerAuthentication`,
+`group: keda.sh` and `version: v1alpha1`, and a fieldSpec with
+`kind: ScaledObject`, `group: keda.sh`, `version: v1alpha1` and
+`path: spec/triggers/authenticationRef/name`. Rendered outside the recorded
+run with Kustomize v5.8.1, it turns `authenticationRef.name` into
+`v2-rabbitmq-trigger-auth`. The Secret `rabbitmq-conn` stays unprefixed,
+because the component renders no Secret.
 
 #### 9f. Failing builds, and one that does not fail (deliberate)
 
@@ -1588,8 +1615,8 @@ runs below show each combination.
 [11.11](../11-advanced-production-patterns/11-secret-delivery-patterns.md)
 runs KSOPS, an exec plugin of kustomize, with the standalone binary and the
 same two flags. This step adds what that chapter does not: how
-`kubectl kustomize` behaves without `--enable-exec`, including a silent
-empty output, and how to debug a function.
+a build with `--enable-alpha-plugins` but without `--enable-exec` behaves,
+including a silent empty output, and how to debug a function.
 
 ```sh
 mkdir -p "$work/fn" && cd "$work/fn" &&
@@ -1637,9 +1664,16 @@ exit 0
 
 The second run is the trap. With `--enable-alpha-plugins` alone, `kubectl
 kustomize` prints nothing and exits 0. The generator produces no output,
-and no error says so. A pipe such as `kubectl kustomize . | kubectl apply
--f -` would hand `kubectl apply` an empty stream. Only the standalone
-binary with both flags runs the function.
+and no error says so. The silence comes from the missing `--enable-exec`,
+not from kubectl: outside the recorded run, standalone Kustomize v5.8.1 with
+`kustomize build --enable-alpha-plugins .` and no `--enable-exec` also
+printed nothing and exited 0. That matters for an Argo CD `kustomize.buildOptions`
+that holds `--enable-alpha-plugins` alone. A pipe such as `kubectl kustomize .
+| kubectl apply -f -` would hand `kubectl apply` an empty stream, and
+`kubectl apply` stops with "no objects passed to apply". The dangerous case
+is a function that emits one object among many, for example a KSOPS Secret.
+The rest of the render is valid and applies without it, and nothing reports
+the missing object. Only a build with both flags runs the function.
 
 The function's input is also worth reading, because that is how you debug
 a function. This deliberate version of the script prints what it received
@@ -1754,6 +1788,10 @@ These parts of the section rest on upstream pages that were read on
   `postBuild.substitute` and `substituteFrom`.** Both need a cluster with
   the controller, and this recording used none.
 - **A `docker stats` footprint.** No container ran, so none exists.
+- **Upstream statements quoted inline.** The replacements options,
+  kubeconform `-schema-location`, Flux and Argo CD component support, Argo CD
+  `buildOptions` and the KEP-2953 status are each cited where they appear,
+  and each was read on 2026-12-18.
 
 ## How it works under the hood
 
@@ -1925,9 +1963,11 @@ plugin**; Kustomize also supports out-of-tree plugins, deliberately unused here
 (an external plugin reintroduces the "needs a tool/lang to understand the
 output" cost Kustomize exists to avoid). Plugins and KRM functions are
 **alpha**: they need `--enable-alpha-plugins`, and an exec function also
-needs `--enable-exec`, which `kubectl kustomize` does not have. With only
-`--enable-alpha-plugins`, `kubectl kustomize` skips an exec function
-silently and exits 0. Step 9h shows all four runs, and
+needs `--enable-exec`, which `kubectl kustomize` does not have. Any build
+with `--enable-alpha-plugins` but not `--enable-exec` skips an exec function
+silently and exits 0 (step 9h, which also notes the standalone binary
+behaves the same). The dangerous case is a missing object in an otherwise
+valid render, not an empty stream. Step 9h shows all four runs, and
 [11.11](../11-advanced-production-patterns/11-secret-delivery-patterns.md)
 runs KSOPS, an exec plugin, with both flags.
 
@@ -2122,13 +2162,15 @@ what each project's own page says, as read on 2026-12-18.
 | Timoni | A package manager for Kubernetes, "powered by CUE and inspired by Helm". Modules are signed OCI artifacts. | The page states no maturity level. It says Timoni pairs with Flux. | A module is installed from its OCI artifact. |
 | KCL | A "constraint-based record and functional language". The capstone names `function-kcl` as a richer Crossplane function in [13.02](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md). | CNCF sandbox, accepted 2023-09-20. | Not stated on the pages checked. |
 | cdk8s | A framework for defining Kubernetes applications in Python, TypeScript, Java or Go. | CNCF sandbox, accepted 2020-11-10. | `cdk8s synth` writes plain Kubernetes YAML into `dist/`. cdk8s does not apply it. |
-| Jsonnet | "A configuration language for app and tool developers" (jsonnet.org). Argo CD renders any `*.jsonnet` file in a directory application itself. | Supported natively by Argo CD. | Argo CD passes build-time values in through `extVars` and `tlas`. |
+| Jsonnet | "A configuration language for app and tool developers" (jsonnet.org). Argo CD renders any `*.jsonnet` file in a directory application itself. [06.08](../06-production-readiness/08-platform-alerting-and-prometheus-at-scale.md) renders the kubernetes-mixin with Jsonnet. | Supported natively by Argo CD. | Argo CD passes build-time values in through `extVars` and `tlas`. |
 
 Every row trades one thing for another. A typed language moves some errors
 from render time to authoring time, and it can supply a schema. It also adds
 a toolchain to every workstation and every pipeline. The chapter already
-names that cost for out-of-tree plugins. Helm templating and Kustomize
-patching avoid a language toolchain, because the YAML is the input.
+names that cost for out-of-tree plugins. Kustomize patching avoids a
+language toolchain because its input is plain YAML. Helm adds Go templates
+and Sprig, a smaller language than the ones above, but still one to learn
+and debug.
 
 The common seam is plain YAML. Whatever produces the manifests, the
 `kubeconform` check from step 9g and the `trivy config` scan from the
@@ -2363,9 +2405,12 @@ Checklist:
 
    `kubectl kustomize` has `--enable-alpha-plugins` but no `--enable-exec`
    (step 9a), so it does not run the exec function, and it does not report
-   that as an error. A pipe into `kubectl apply` would apply nothing. The
-   function runs only under the standalone `kustomize build` with both flags
-   (step 9h). Treat it as code that runs with your privileges: Kustomize has
+   that as an error. The silence comes from the missing `--enable-exec`, so
+   standalone `kustomize build --enable-alpha-plugins` without it is just as
+   quiet. A pipe of an empty stream into `kubectl apply` fails with "no
+   objects passed to apply", but a function that emits one object among many
+   leaves a valid render that applies without it. The function runs only
+   under the standalone `kustomize build` with both flags (step 9h). Treat it as code that runs with your privileges: Kustomize has
    no sandbox for plugins, so a shared pipeline does not enable them without
    a review.
 
@@ -2379,7 +2424,8 @@ Checklist:
    `scaleTargetRef` is a field inside a custom resource, and Kustomize does
    not know that it names a Deployment. A `nameReference` file, listed under
    `configurations:` in the kustomization, adds that field to the rename
-   (step 9e).
+   (step 9e). Each name field that points at a renamed object needs its own
+   entry: the ScaledObject's `authenticationRef.name` is a second one.
 
    </details>
 
