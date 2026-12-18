@@ -1,0 +1,446 @@
+# Runner recording for 11-advanced-production-patterns/15-the-platform-api.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331457562 (attempt 1)
+# Commit: 70c5f758c5f03aeac2a59fe15805ab028fc6bee2
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/11-15.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+kubectl context: kind-bookstore
+## step 1: the tools, each at a pinned release and checked against a SHA-256
+crossplane CLI v2.5.1: sha256 00e56a7a40750d8e... matches the pin and the published file
+score-k8s 0.25.0: sha256 d691abfee3916eef... matches the pin only
+$ kubectl version --client | head -1; helm version --short; crossplane version --client; score-k8s --version | head -1
+Client Version: v1.37.2
+v3.22.1+gd6c1a0e
+Client Version: v2.5.1
+score-k8s 0.25.0 (go1.27.5 - linux/amd64)
+
+## step 2: the kinds an endpoint expands to, the fake GPUs, and the namespaces
+Gateway API v1.7.0 standard install: sha256 4e2602c4cbe1afbc... matches the pin only
+ServiceMonitor CRD (prometheus-operator v0.96.0): sha256 df0799848d7fcb2b... matches the pin only
+Kueue chart 0.21.1: sha256 10041fa9d285d08f... matches the pin only
+namespace/p11-15-crossplane
+namespace/p11-15-kueue
+namespace/p11-15-kro
+namespace/p11-15-xp
+namespace/p11-15-kro-demo
+namespace/p11-15-score
+$ kubectl apply --server-side -f gw.yaml | wc -l; kubectl apply --server-side -f sm.yaml
+12
+customresourcedefinition.apiextensions.k8s.io/servicemonitors.monitoring.coreos.com serverside-applied
+$ helm upgrade --install kueue kueue.tgz -n p11-15-kueue --wait --timeout 8m -f kueue-values.yaml | grep -E '^(NAME|STATUS)'
+NAME: kueue
+NAMESPACE: p11-15-kueue
+STATUS: deployed
+
+the Kueue webhooks answer
+$ kubectl patch node "bookstore-control-plane" --subresource=status --type=json -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"2"}]' | cut -d' ' -f1
+node/bookstore-control-plane
+
+$ kubectl get node "bookstore-control-plane" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}{"\n"}'
+2
+
+$ kubectl apply -f platform.yaml
+resourceflavor.kueue.x-k8s.io/p11-15-gpu created
+clusterqueue.kueue.x-k8s.io/p11-15-gpus created
+resourcequota/gpus created
+networkpolicy.networking.k8s.io/default-deny created
+resourcequota/gpus created
+networkpolicy.networking.k8s.io/default-deny created
+
+## step 3: Crossplane v2.5.0 at the restricted level, and two functions
+$ helm repo add crossplane-stable https://charts.crossplane.io/stable >/dev/null && helm repo update crossplane-stable >/dev/null
+$ helm install crossplane crossplane-stable/crossplane --namespace p11-15-crossplane --version 2.5.0 --wait --timeout 8m   --set rbacManager.deploy=false --set image.tag="v2.5.0@sha256:c94d330a1a9db1d407ee3d8f163d8ac3bd9ae0872a3fa3e81381575fe6e05957"   --set-json 'podSecurityContextCrossplane={"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}'   --set-json 'securityContextCrossplane={"runAsUser":65532,"runAsGroup":65532,"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}' | grep -E '^(NAME|STATUS)'
+NAME: crossplane
+NAMESPACE: p11-15-crossplane
+STATUS: deployed
+
+$ kubectl apply -f functions.yaml -f xp-rbac.yaml
+deploymentruntimeconfig.pkg.crossplane.io/p11-15-restricted created
+function.pkg.crossplane.io/function-go-templating created
+function.pkg.crossplane.io/function-auto-ready created
+clusterrole.rbac.authorization.k8s.io/p11-15-crossplane-composes created
+clusterrolebinding.rbac.authorization.k8s.io/p11-15-crossplane-composes created
+$ kubectl wait --for=condition=Healthy function/function-go-templating function/function-auto-ready --timeout=300s
+function.pkg.crossplane.io/function-go-templating condition met
+function.pkg.crossplane.io/function-auto-ready condition met
+
+## step 4: the API, version v1alpha1: an XRD, a Composition and one request
+$ kubectl apply -f xrd-alpha.yaml
+compositeresourcedefinition.apiextensions.crossplane.io/inferenceendpoints.platform.bookstore.example.com created
+$ kubectl wait --for=condition=Established xrd/inferenceendpoints.platform.bookstore.example.com --timeout=120s
+compositeresourcedefinition.apiextensions.crossplane.io/inferenceendpoints.platform.bookstore.example.com condition met
+$ kubectl apply -f comp-alpha.yaml -f chat-alpha.yaml
+composition.apiextensions.crossplane.io/inferenceendpoint-alpha created
+inferenceendpoint.platform.bookstore.example.com/chat-alpha created
+
+$ kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com
+NAME         SYNCED   READY   RESPONSIVE   COMPOSITION               AGE
+chat-alpha   True     True    True         inferenceendpoint-alpha   3s
+$ kubectl -n p11-15-xp get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues -l crossplane.io/composite=chat-alpha
+NAME                         READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/chat-alpha   1/1     1            1           4s
+
+NAME                                    MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/chat-alpha   N/A             1                 1                     4s
+
+NAME                                              AGE
+servicemonitor.monitoring.coreos.com/chat-alpha   4s
+
+NAME                                             HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/chat-alpha               4s
+
+NAME                                   CLUSTERQUEUE   PENDING WORKLOADS   ADMITTED WORKLOADS
+localqueue.kueue.x-k8s.io/chat-alpha   p11-15-gpus    0                   0
+$ kubectl -n p11-15-xp get services -l crossplane.io/composite=chat-alpha -o custom-columns=NAME:.metadata.name,PORT:.spec.ports[0].port,TARGET:.spec.ports[0].targetPort
+NAME         PORT   TARGET
+chat-alpha   8000   http
+$ kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com chat-alpha -o jsonpath='{.status.url}{"\n"}'
+http://chat-alpha.p11-15-xp.svc:8000
+
+check: step 4: the request is Ready and has six children: ok
+## step 5: a second API version, with the old request kept
+$ kubectl apply -f xrd-beta.yaml
+compositeresourcedefinition.apiextensions.crossplane.io/inferenceendpoints.platform.bookstore.example.com configured
+$ kubectl wait --for=condition=Established xrd/inferenceendpoints.platform.bookstore.example.com --timeout=120s
+compositeresourcedefinition.apiextensions.crossplane.io/inferenceendpoints.platform.bookstore.example.com condition met
+$ kubectl get crd inferenceendpoints.platform.bookstore.example.com -o jsonpath='{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
+v1alpha1 served=true storage=false
+v1beta1 served=true storage=true
+
+# The XRD page says a schema change needs a restart of the Crossplane pod to take effect, so restart it.
+$ kubectl -n p11-15-crossplane rollout restart deploy/crossplane
+deployment.apps/crossplane restarted
+$ kubectl -n p11-15-crossplane rollout status deploy/crossplane --timeout=300s
+Waiting for deployment "crossplane" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "crossplane" rollout to finish: 1 old replicas are pending termination...
+deployment "crossplane" successfully rolled out
+
+## step 5, deliberate: edit compositeTypeRef of the existing Composition to the new version
+$ kubectl apply -f comp-alpha-edited.yaml
+The Composition "inferenceendpoint-alpha" is invalid: spec.compositeTypeRef: Invalid value: Value is immutable
+
+## step 5: the request written before the change can no longer use that Composition
+$ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com chat-alpha -o jsonpath='{range .status.conditions[?(@.type=="Synced")]}{.status} {.reason} {.message}{"\n"}{end}'
+False ReconcileError cannot configure composite resource: referenced composition is not compatible with this composite resource
+
+## step 5: a Composition for the new version, and the request pointed at it
+$ kubectl apply -f comp-beta.yaml
+composition.apiextensions.crossplane.io/inferenceendpoint-beta created
+$ kubectl -n p11-15-xp patch inferenceendpoint.v1beta1.platform.bookstore.example.com chat-alpha --type=merge -p '{"spec":{"crossplane":{"compositionRef":{"name":"inferenceendpoint-beta"}}}}'
+inferenceendpoint.platform.bookstore.example.com/chat-alpha patched
+
+$ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com
+NAME         SYNCED   READY   RESPONSIVE   COMPOSITION              AGE
+chat-alpha   True     True    True         inferenceendpoint-beta   15s
+$ kubectl delete composition inferenceendpoint-alpha
+composition.apiextensions.crossplane.io "inferenceendpoint-alpha" deleted
+
+## step 5: a new request at v1beta1, and the v1alpha1 manifest applied again with one change
+$ kubectl apply -f chat-beta.yaml -f chat-alpha.yaml
+inferenceendpoint.platform.bookstore.example.com/chat-beta created
+inferenceendpoint.platform.bookstore.example.com/chat-alpha configured
+
+$ kubectl -n p11-15-xp get deploy chat-alpha chat-beta -o custom-columns=NAME:.metadata.name,REPLICAS:.spec.replicas,GPU:.spec.template.spec.containers[0].resources.limits.nvidia\\.com/gpu
+NAME         REPLICAS   GPU
+chat-alpha   2          <none>
+chat-beta    1          1
+$ kubectl -n p11-15-xp get inferenceendpoints.v1alpha1.platform.bookstore.example.com -o custom-columns=NAME:.metadata.name,APIVERSION:.apiVersion,GPUS:.spec.gpus
+NAME         APIVERSION                                GPUS
+chat-alpha   platform.bookstore.example.com/v1alpha1   <none>
+chat-beta    platform.bookstore.example.com/v1alpha1   <none>
+$ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com -o custom-columns=NAME:.metadata.name,APIVERSION:.apiVersion,GPUS:.spec.gpus
+NAME         APIVERSION                               GPUS
+chat-alpha   platform.bookstore.example.com/v1beta1   <none>
+chat-beta    platform.bookstore.example.com/v1beta1   1
+
+check: step 5: both versions are served and both requests are Ready: ok
+## step 6: Composition revisions, one rollout, one request held back
+$ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendpoint-beta
+NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
+inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   4s
+$ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com -o custom-columns=NAME:.metadata.name,POLICY:.spec.crossplane.compositionUpdatePolicy,REVISION:.spec.crossplane.compositionRevisionRef.name
+NAME         POLICY      REVISION
+chat-alpha   Automatic   inferenceendpoint-beta-bd22c25
+chat-beta    Manual      inferenceendpoint-beta-bd22c25
+
+# Revision 2 of the Composition raises --max-num-seqs from 4 to 8.
+$ kubectl apply -f comp-beta-seqs8.yaml
+composition.apiextensions.crossplane.io/inferenceendpoint-beta configured
+
+$ kubectl get compositionrevisions -l crossplane.io/composition-name=inferenceendpoint-beta
+NAME                             REVISION   XR-KIND             XR-APIVERSION                            AGE
+inferenceendpoint-beta-bd22c25   1          InferenceEndpoint   platform.bookstore.example.com/v1beta1   7s
+inferenceendpoint-beta-ccb7937   2          InferenceEndpoint   platform.bookstore.example.com/v1beta1   3s
+$ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com -o custom-columns=NAME:.metadata.name,POLICY:.spec.crossplane.compositionUpdatePolicy,REVISION:.spec.crossplane.compositionRevisionRef.name
+NAME         POLICY      REVISION
+chat-alpha   Automatic   inferenceendpoint-beta-ccb7937
+chat-beta    Manual      inferenceendpoint-beta-bd22c25
+$ kubectl -n p11-15-xp get deploy chat-alpha chat-beta -o custom-columns=NAME:.metadata.name,ARGS:.spec.template.spec.containers[0].args[2]
+NAME         ARGS
+chat-alpha   --max-num-seqs=8
+chat-beta    --max-num-seqs=4
+
+# chat-beta follows the Manual policy, so it stays on revision 1. Pin it to revision 2, inferenceendpoint-beta-ccb7937.
+$ kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example.com chat-beta --type=merge -p '{"spec":{"crossplane":{"compositionRevisionRef":{"name":"inferenceendpoint-beta-ccb7937"}}}}'
+inferenceendpoint.platform.bookstore.example.com/chat-beta patched
+
+$ kubectl -n p11-15-xp get deploy chat-alpha chat-beta -o custom-columns=NAME:.metadata.name,ARGS:.spec.template.spec.containers[0].args[2]
+NAME         ARGS
+chat-alpha   --max-num-seqs=8
+chat-beta    --max-num-seqs=8
+
+check: step 6: the Manual request moved only after it was pinned: ok
+## step 7: crossplane composition render, offline, as a CI check
+$ crossplane composition render render-xr.yaml render-composition.yaml render-functions.yaml --timeout=5m > golden.yaml; echo "exit=$?"
+exit=0
+$ grep -E '^(kind|  name):' golden.yaml | paste -sd' ' | fold -w 150
+kind: InferenceEndpoint   name: chat-render kind: Deployment   name: chat-render kind: HTTPRoute   name: chat-render kind: LocalQueue   name: chat-ren
+der kind: PodDisruptionBudget   name: chat-render kind: Service   name: chat-render kind: ServiceMonitor   name: chat-render
+$ grep -c . golden.yaml
+232
+
+# The pull request changes the Composition: --max-num-seqs 8 becomes 16. CI renders again and diffs against the committed golden file.
+$ crossplane composition render render-xr.yaml render-composition.yaml render-functions.yaml --timeout=5m > candidate.yaml; echo "render exit=$?"
+render exit=0
+$ diff golden.yaml candidate.yaml; echo "diff exit=$? (1 means the check fails the pull request)"
+77c77
+<         - --max-num-seqs=8
+---
+>         - --max-num-seqs=16
+diff exit=1 (1 means the check fails the pull request)
+
+check: step 7: render is deterministic: ok
+## step 8: a Usage refuses a delete
+$ kubectl apply -f usage.yaml
+usage.protection.crossplane.io/chat-beta-deployment created
+$ kubectl -n p11-15-xp get usages.protection.crossplane.io
+NAME                   DETAILS                                               READY   AGE
+chat-beta-deployment   the billing team's traffic is routed to this engine   True    0s
+
+## step 8, deliberate: delete the protected Deployment
+$ kubectl -n p11-15-xp delete deployment chat-beta
+Error from server (This resource is in-use by 1 usage(s), including the *v1beta1.Usage "chat-beta-deployment" (in namespace "p11-15-xp") with reason: "the billing team's traffic is routed to this engine".): admission webhook "nousages.protection.crossplane.io" denied the request: This resource is in-use by 1 usage(s), including the *v1beta1.Usage "chat-beta-deployment" (in namespace "p11-15-xp") with reason: "the billing team's traffic is routed to this engine".
+$ kubectl -n p11-15-xp get deployment chat-beta -o jsonpath='{.metadata.labels.crossplane\.io/in-use}{"\n"}'
+true
+$ kubectl -n p11-15-xp delete usages.protection.crossplane.io chat-beta-deployment
+usage.protection.crossplane.io "chat-beta-deployment" deleted from p11-15-xp namespace
+
+check: step 8: the Deployment survived the refused delete: ok
+## step 9: a request the quota refuses, found with crossplane resource trace
+$ kubectl apply -f chat-big.yaml
+inferenceendpoint.platform.bookstore.example.com/chat-big created
+
+$ crossplane resource trace inferenceendpoint.v1beta1.platform.bookstore.example.com/chat-big -n p11-15-xp
+NAME                                          SYNCED   READY   STATUS
+InferenceEndpoint/chat-big (p11-15-xp)        True     False   Creating: Unready resources: deployment
+├─ Deployment/chat-big (p11-15-xp)            -        -       
+├─ HTTPRoute/chat-big (p11-15-xp)             -        -       
+├─ LocalQueue/chat-big (p11-15-xp)            -        -       
+├─ ServiceMonitor/chat-big (p11-15-xp)        -        -       
+├─ PodDisruptionBudget/chat-big (p11-15-xp)   -        -       
+└─ Service/chat-big (p11-15-xp)               -        -       
+$ kubectl -n p11-15-xp get deploy chat-big -o jsonpath='{.status.conditions[?(@.type=="ReplicaFailure")].message}{"\n"}'
+pods "chat-big-878c96d9f-xkqnn" is forbidden: exceeded quota: gpus, requested: requests.nvidia.com/gpu=2, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=2
+
+# The fix is in the request: two GPUs become one, which the quota (2, with chat-beta holding 1) allows.
+$ kubectl -n p11-15-xp patch inferenceendpoints.v1beta1.platform.bookstore.example.com chat-big --type=merge -p '{"spec":{"gpus":1}}'
+inferenceendpoint.platform.bookstore.example.com/chat-big patched
+
+$ kubectl -n p11-15-xp get inferenceendpoints.v1beta1.platform.bookstore.example.com
+NAME         SYNCED   READY   RESPONSIVE   COMPOSITION              AGE
+chat-alpha   True     True    True         inferenceendpoint-beta   35s
+chat-beta    True     True    True         inferenceendpoint-beta   20s
+chat-big     True     True    True         inferenceendpoint-beta   4s
+$ kubectl -n p11-15-xp describe resourcequota gpus | grep -E 'requests.nvidia.com/gpu'
+requests.nvidia.com/gpu  2     2
+
+# What the Crossplane controller itself may do, asked of the API server (the chart gives it the Secrets verbs cluster-wide).
+$ kubectl auth can-i get secrets -A --as=system:serviceaccount:p11-15-crossplane:crossplane
+yes
+$ kubectl auth can-i create deployments -n p11-15-xp --as=system:serviceaccount:p11-15-crossplane:crossplane
+yes
+$ kubectl auth can-i create nodes --as=system:serviceaccount:p11-15-crossplane:crossplane 2>/dev/null
+no
+
+## step 10: Crossplane out, so that kro is measured alone
+$ kubectl -n p11-15-xp delete inferenceendpoints.v1beta1.platform.bookstore.example.com --all --wait=true --timeout=300s
+inferenceendpoint.platform.bookstore.example.com "chat-alpha" deleted from p11-15-xp namespace
+inferenceendpoint.platform.bookstore.example.com "chat-beta" deleted from p11-15-xp namespace
+inferenceendpoint.platform.bookstore.example.com "chat-big" deleted from p11-15-xp namespace
+$ kubectl delete xrd inferenceendpoints.platform.bookstore.example.com --wait=false
+compositeresourcedefinition.apiextensions.crossplane.io "inferenceendpoints.platform.bookstore.example.com" deleted
+
+$ kubectl get xrd,crd inferenceendpoints.platform.bookstore.example.com 2>&1 | tail -2
+Error from server (NotFound): compositeresourcedefinitions.apiextensions.crossplane.io "inferenceendpoints.platform.bookstore.example.com" not found
+Error from server (NotFound): customresourcedefinitions.apiextensions.k8s.io "inferenceendpoints.platform.bookstore.example.com" not found
+$ kubectl delete composition inferenceendpoint-beta
+composition.apiextensions.crossplane.io "inferenceendpoint-beta" deleted
+$ kubectl delete -f functions.yaml -f xp-rbac.yaml
+deploymentruntimeconfig.pkg.crossplane.io "p11-15-restricted" deleted
+function.pkg.crossplane.io "function-go-templating" deleted
+function.pkg.crossplane.io "function-auto-ready" deleted
+clusterrole.rbac.authorization.k8s.io "p11-15-crossplane-composes" deleted
+clusterrolebinding.rbac.authorization.k8s.io "p11-15-crossplane-composes" deleted
+$ helm uninstall crossplane -n p11-15-crossplane
+release "crossplane" uninstalled
+
+$ kubectl -n p11-15-xp get deploy,svc,pdb,localqueue 2>&1 | head -3
+No resources found in p11-15-xp namespace.
+
+## step 11: kro v0.10.0 (alpha), the same API as a ResourceGraphDefinition
+$ helm pull oci://registry.k8s.io/kro/charts/kro --version 0.10.0 -d . 2>&1 | grep Digest
+Digest: sha256:56561368ed4c574520e8bd6a677a2e6c66333fb90e759ff4f2f068341fe9956c
+
+check: step 11: the pulled chart is the pinned digest: ok
+$ kubectl apply -f kro-rbac.yaml
+clusterrole.rbac.authorization.k8s.io/p11-15-kro-composes created
+$ helm install kro kro-0.10.0.tgz -n p11-15-kro --wait --timeout 8m -f kro-values.yaml | grep -E '^(NAME|STATUS)'
+NAME: kro
+NAMESPACE: p11-15-kro
+STATUS: deployed
+$ kubectl -n p11-15-kro get pods
+NAME                   READY   STATUS    RESTARTS   AGE
+kro-5549698f7d-dd68n   1/1     Running   0          14s
+$ kubectl get crd resourcegraphdefinitions.kro.run -o jsonpath='{range .spec.versions[*]}{.name} served={.served}{"\n"}{end}'
+v1alpha1 served=true
+
+# What the kro controller may do in aggregation mode, the same three questions.
+$ kubectl auth can-i get secrets -A --as=system:serviceaccount:p11-15-kro:kro
+no
+$ kubectl auth can-i create deployments -n p11-15-kro-demo --as=system:serviceaccount:p11-15-kro:kro
+yes
+$ kubectl auth can-i create nodes --as=system:serviceaccount:p11-15-kro:kro 2>/dev/null
+no
+
+$ kubectl apply -f rgd.yaml
+resourcegraphdefinition.kro.run/inferenceendpoints.kro.bookstore.example.com created
+
+$ kubectl get resourcegraphdefinitions
+NAME                                           APIVERSION   KIND                STATE    READY   AGE
+inferenceendpoints.kro.bookstore.example.com   v1alpha1     InferenceEndpoint   Active   True    2s
+$ kubectl get crd inferenceendpoints.kro.bookstore.example.com -o jsonpath='{range .spec.versions[*]}{.name} served={.served}{"\n"}{end}'
+v1alpha1 served=true
+
+## step 11, deliberate: an RGD that reads a status field Deployment does not have
+$ kubectl apply -f rgd-typo.yaml
+resourcegraphdefinition.kro.run/typo.kro.bookstore.example.com created
+$ kubectl get resourcegraphdefinition typo.kro.bookstore.example.com -o jsonpath='{.status.state}{"\n"}{.status.conditions[?(@.type=="Ready")].message}{"\n"}'
+Inactive
+failed to build instance status schema: failed to type-check status expression "deployment.status.avilableReplicas" at path "availableReplicas": ERROR: <input>:1:18: undefined field 'avilableReplicas'
+ | deployment.status.avilableReplicas
+ | .................^
+$ kubectl delete resourcegraphdefinition typo.kro.bookstore.example.com --ignore-not-found
+resourcegraphdefinition.kro.run "typo.kro.bookstore.example.com" deleted
+
+$ kubectl apply -f kro-instances.yaml
+inferenceendpoint.kro.bookstore.example.com/chat-kro created
+inferenceendpoint.kro.bookstore.example.com/chat-kro-cpu created
+
+$ kubectl -n p11-15-kro-demo get inferenceendpoints.kro.bookstore.example.com
+NAME           STATE    READY   AGE
+chat-kro       ACTIVE   True    3s
+chat-kro-cpu   ACTIVE   True    3s
+$ kubectl -n p11-15-kro-demo get deployments,poddisruptionbudgets,servicemonitors,httproutes,localqueues
+NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/chat-kro       1/1     1            1           3s
+deployment.apps/chat-kro-cpu   1/1     1            1           2s
+
+NAME                                      MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/chat-kro       N/A             1                 1                     2s
+poddisruptionbudget.policy/chat-kro-cpu   N/A             1                 1                     2s
+
+NAME                                                AGE
+servicemonitor.monitoring.coreos.com/chat-kro       2s
+servicemonitor.monitoring.coreos.com/chat-kro-cpu   2s
+
+NAME                                               HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/chat-kro                   2s
+httproute.gateway.networking.k8s.io/chat-kro-cpu               2s
+
+NAME                                 CLUSTERQUEUE   PENDING WORKLOADS   ADMITTED WORKLOADS
+localqueue.kueue.x-k8s.io/chat-kro   p11-15-gpus    0                   0
+$ kubectl -n p11-15-kro-demo get services -o custom-columns=NAME:.metadata.name,PORT:.spec.ports[0].port,TARGET:.spec.ports[0].targetPort
+NAME           PORT   TARGET
+chat-kro       8000   http
+chat-kro-cpu   8000   http
+$ kubectl -n p11-15-kro-demo get inferenceendpoints.kro.bookstore.example.com chat-kro -o jsonpath='{.status.url} {.status.availableReplicas}{"\n"}'
+http://chat-kro.p11-15-kro-demo.svc:8000 1
+
+check: step 11: includeWhen left the CPU endpoint without a LocalQueue: ok
+## step 12: Score, a workload spec, and what it leaves out
+$ score-k8s init --no-sample 2>&1 | tail -1
+INFO: Read more about the Score specification at https://docs.score.dev/docs/
+$ score-k8s generate score.yaml --namespace p11-15-score 2>&1 | tail -1
+INFO: Wrote manifests to 'manifests.yaml'
+$ grep -E '^kind:' manifests.yaml
+kind: Service
+kind: Deployment
+$ echo "securityContext lines: $(grep -c securityContext manifests.yaml)"
+securityContext lines: 0
+
+## step 12, deliberate: send the Score output to the restricted namespace as it is
+$ kubectl apply --dry-run=server -f manifests.yaml 2>&1 | cut -c1-230
+service/chat-score created (server dry run)
+Warning: would violate PodSecurity "restricted:latest": allowPrivilegeEscalation != false (container "engine" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "engine" must set securit
+deployment.apps/chat-score created (server dry run)
+
+# The platform team puts the baseline in a patch template, once, for every Score workload.
+$ score-k8s init --no-sample --patch-templates baseline.tpl 2>&1 | tail -1
+INFO: Read more about the Score specification at https://docs.score.dev/docs/
+$ score-k8s generate score.yaml --namespace p11-15-score 2>&1 | tail -1
+INFO: Wrote manifests to 'manifests.yaml'
+$ echo "securityContext lines: $(grep -c securityContext manifests.yaml)"
+securityContext lines: 2
+$ kubectl apply --dry-run=server -f manifests.yaml 2>&1 | cut -c1-230
+service/chat-score created (server dry run)
+deployment.apps/chat-score created (server dry run)
+
+## step 13: the footprint
+$ for f in mem-crossplane-installed mem-crossplane-loaded top-crossplane mem-kro-loaded top-kro; do printf '%s: ' "$f"; echo; cat $f.txt; done
+mem-crossplane-installed: 
+bookstore-control-plane memory 1.019GiB / 15.61GiB
+mem-crossplane-loaded: 
+bookstore-control-plane memory 1.254GiB / 15.61GiB
+top-crossplane: 
+619 MiB kube-system/kube-apiserver
+67 MiB kube-system/etcd
+67 MiB kube-system/kube-controller-manager
+63 MiB p11-15-crossplane/crossplane
+55 MiB p11-15-kueue/manager
+outside kube-system: 188 MiB
+mem-kro-loaded: 
+bookstore-control-plane memory 1.172GiB / 15.61GiB
+top-kro: 
+616 MiB kube-system/kube-apiserver
+80 MiB kube-system/kube-controller-manager
+71 MiB kube-system/etcd
+56 MiB p11-15-kueue/manager
+36 MiB p11-15-kro/kro
+outside kube-system: 119 MiB
+
+peak memory of the node container over the whole run: 1283 MiB
+$ [ -r /proc/pressure/memory ] && cat /proc/pressure/memory || echo "no /proc/pressure/memory on this host"
+some avg10=0.00 avg60=0.00 avg300=0.00 total=12
+full avg10=0.00 avg60=0.00 avg300=0.00 total=12
+
+## step 14: clean up
+$ kubectl -n p11-15-kro-demo delete inferenceendpoints.kro.bookstore.example.com --all --timeout=180s
+inferenceendpoint.kro.bookstore.example.com "chat-kro" deleted from p11-15-kro-demo namespace
+inferenceendpoint.kro.bookstore.example.com "chat-kro-cpu" deleted from p11-15-kro-demo namespace
+$ kubectl delete resourcegraphdefinition inferenceendpoints.kro.bookstore.example.com --timeout=120s
+resourcegraphdefinition.kro.run "inferenceendpoints.kro.bookstore.example.com" deleted
+$ kubectl delete ns p11-15-xp p11-15-kro-demo p11-15-score --wait=false
+namespace "p11-15-xp" deleted
+namespace "p11-15-kro-demo" deleted
+namespace "p11-15-score" deleted
+
+failed checks: 0
