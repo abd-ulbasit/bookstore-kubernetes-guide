@@ -67,7 +67,8 @@ Four facts carry the rest of the chapter.
   object with another one. CEL rules have been stable since Kubernetes v1.29.
   Source: the [CRD reference][crd].
 - **Storage holds one version per object.** etcd keeps each object at the
-  storage version. A request in another version is converted on the way in
+  version it was last written at, which is the storage version at that
+  moment. A request in another version is converted on the way in
   or out. With `conversion.strategy: None`, which is the default, only the
   `apiVersion` changes, so a change that needs logic needs a conversion
   webhook. Source: the [versioning guide][versioning].
@@ -76,8 +77,9 @@ Four facts carry the rest of the chapter.
   objects may still be stored at any version in that list. A version cannot
   leave the CRD while it is listed. Removing an entry is a separate step, done
   after the objects are rewritten. Do not read a trimmed list as proof that
-  they were: in the lab it was trimmed while a migration ended `Failed`.
-  Source: the [versioning guide][versioning].
+  they were: in the lab it was trimmed while a migration ended `Failed`, which
+  is a known 1.37.x bug, fixed in v1.38.0 ([#143102][svm-issue]). Source: the
+  [versioning guide][versioning].
 - **A migration rewrites.** An update rewrites an object at the current
   storage version, and that is the only way an object changes version. To
   rewrite every object at once, run a StorageVersionMigration. The API
@@ -100,7 +102,7 @@ break its own API, and each names the control this chapter teaches.
 
 ## Diagrams
 
-### Diagram A, one request through a CRD: decode, default, validate, store (Mermaid)
+### Diagram A, one request through a CRD (Mermaid)
 
 ```mermaid
 flowchart TD
@@ -110,8 +112,8 @@ flowchart TD
   D --> E["Defaults again, after the webhooks"]
   E --> F["Validate: schema, CEL rules, ratcheting"]
   F --> G["Convert to the storage version"]
-  G --> H[("etcd, at the storage version")]
-  H --> I["Read: defaults for the storage version"]
+  G --> H[("etcd, each object at the version it was written at")]
+  H --> I["Read: defaults of the version the object is stored at"]
   I --> J["Convert to the request version"]
   J --> K["Response"]
 ```
@@ -122,6 +124,10 @@ not written back to etcd. It is saved only when an update persists the
 object. Source: the [CRD reference][crd]. The docs state the places for
 defaults. The positions of the validate and convert boxes are drawn from how
 the API server handles a request, and the lab does not measure them.
+
+The upstream page says storage version defaults. In the lab, an object still
+stored at `v1alpha1` did not get `v1beta1`'s default when read through
+`v1beta1` (step 7), so read it as the version the object was written at.
 
 ### Diagram B, the life of a CRD version (ASCII)
 
@@ -310,7 +316,8 @@ that is added or removed: put a transition rule on the parent node. Check the
 upstream page for the exact CEL form before you use either.
 
 The second is ratcheting. A transition rule never ratchets, so it is
-enforced even on an object that already breaks it. Ratcheting is explained
+checked on every update that reaches its node, even for an object created
+before the rule existed. Ratcheting is explained
 in its own part below.
 
 ### The cost budget
@@ -716,8 +723,8 @@ place: the migration comes before `served: false`. Do it in this sequence.
 3. Set `served: false` on the old version.
 4. Remove the old version from `spec.versions`.
 
-This is an observation from the lab. It is not an upstream bug report. The
-v1.37 blog gives a reason for the same direction. It says you cannot safely
+The order is an observation from the lab, and the next subsection says what
+upstream knows about the failure. The v1.37 blog gives a reason for the same direction. It says you cannot safely
 drop the old version from `storedVersions` or drop serving support until
 every resource in storage has been rewritten.
 
@@ -748,11 +755,29 @@ reported them as corrupt, because the conversion request named a group and
 version it could not handle.
 
 The failure did not reproduce when the lab was run again on demand. The
-cause is not known. A search of issues in the kubernetes/kubernetes
-repository on 2026-12-18 found no upstream report of it. It may deserve one.
-Runs 6 and 7 passed in the recommended order, so the advice stands on that.
-Until the cause is known, treat the order above as the safe one, and do not
-rely on the migration finishing in the other order.
+trim on a failed migration is a known bug, not something this lab found: it is
+upstream issue [kubernetes/kubernetes#143102][svm-issue], "a failed migration
+removes old versions from the CRD's status.storedVersions". Pull request
+[#143103][svm-pr] fixed it, and the [v1.38.0 changelog][cl-138] lists the fix.
+The v1.37.0 to v1.37.4 changelogs do not, so a cluster on 1.37.x still has the
+bug. The issue describes the same sequence as the lab: a `Failed` migration,
+`storedVersions` trimmed to the storage version, the old version then accepted
+for removal from `spec.versions`, and objects that fail with "corrupt object
+... request to convert CR from an invalid group/version".
+
+The `Failed` migration itself matches a path in the migrator's source. In
+`pkg/controller/storageversionmigrator/resourceversion.go` at v1.37.0,
+`resourceFor` takes the first version of the resource from a cached REST
+mapper, and the file's comment says discovery is resynced every 30 seconds.
+`isResourceMigratable` then asks live discovery about that version. For a
+version that has just been set to `served: false` the answer is not found, and
+`failMigration` is called with "not retrying". That fits the message and the
+intermittency, because it depends on whether the cache has caught up. It was
+read in the v1.37.0 source and not reproduced, so treat it as the likely
+cause, not a measured one. It also supports the order above. Runs 6 and 7
+passed in the recommended order, so the advice stands on that and on the
+source. On any release before 1.38.0, check the objects, not only
+`storedVersions`.
 
 ### OLM in a paragraph
 
@@ -763,7 +788,12 @@ version or a version range, and an `upgradeConstraintPolicy` of
 `CatalogProvided` or `SelfCertified`. Before an upgrade, OLM v1 runs a [CRD
 upgrade safety preflight check][olm-safety]. The check blocks removing a
 stored version, a scope change, a removed field, a new required field and a
-type change. It allows adding a version that leaves the existing ones alone.
+type change. The preflight also blocks tightening an existing field: new enum
+restrictions, a raised minimum or lowered maximum, new min/max constraints, and
+added or changed defaults. Ratcheting lets the API server accept such a
+schema, but OLM v1 refuses the upgrade unless the check is off or the change
+goes into a new version. It allows adding a version that leaves the existing
+ones alone.
 The check can be turned off with
 `.spec.install.preflight.crdUpgradeSafety.enforcement` set to `None`. Turning
 it off skips the protection this section describes, so do it only with a
@@ -784,20 +814,26 @@ half. Steps 7 to 12 are the version and migration half.
 
 - **Tier:** A, a kind cluster you own. The script stops unless the current
   context starts with `kind-`, and it refuses a remote Docker engine.
+- **How to run it:** from the repository root, with a kind context current,
+  run `bash full-guide/examples/security-lab/labs/11-13.sh`. The script is
+  [labs/11-13.sh](../examples/security-lab/labs/11-13.sh).
 - **What ran:** `labs/11-13.sh` on one kind node. Kubernetes v1.37.0 (the node
   image is pinned by digest in
   `examples/security-lab/kind/cluster-restricted-default.yaml`), kind v0.33.0,
   containerd 2.3.4, kubectl v1.37.2, jq 1.8.1. No image beyond the node's own.
 - **Pods:** the lab runs no Pod, so the Pod baseline from
   [01.01](../01-core-workloads/01-pods.md) has no workload to attach to in
-  this chapter. Every manifest here is a CRD, a custom resource or a
+  this chapter. The namespace holds no Pod either, so it has no default-deny
+  NetworkPolicy. Every manifest here is a CRD, a custom resource or a
   StorageVersionMigration.
 - **Manifests not shown in full:** the three scratch CRDs of steps 2 and 4
   (`broken`, `costs` in two forms and `messages`) are applied only as server
   dry runs, and the server refuses most of them. The chapter shows the line or
   the diff that matters for each, and `labs/11-13.sh` holds the whole file.
   The first stage of the real CRD, the objects and the migrations are shown in
-  full. Its later stages are shown as diffs against the stage before.
+  full. Its later stages are shown as diffs against the stage before. The
+  script writes stages crd-3 to crd-5 and the `bad-*.yaml`, `cost-*.yaml` and
+  `svm-*.yaml` files itself, so those are in the script, not in this text.
 - **Namespace:** `p11-13-api`, labelled `restricted` for enforce, audit and
   warn.
 - **Recording:** `evidence/11-13.txt`. It ran on a GitHub Actions runner, not
@@ -1330,6 +1366,15 @@ and a patch to `/status` cannot change anything else. The script patches the
 conditions through `--subresource=status`. The conditions are a list keyed by
 `type`.
 
+The patch file `conditions.json` holds the phase, the observed generation and
+two conditions:
+
+```json
+{"status":{"phase":"Ready","observedGeneration":1,"conditions":[
+ {"type":"Ready","status":"True","reason":"Reconciled","lastTransitionTime":"2026-12-18T10:00:00Z"},
+ {"type":"Degraded","status":"False","reason":"NoProblem","lastTransitionTime":"2026-12-18T10:00:00Z"}]}}
+```
+
 ```bash
 kubectl -n p11-13-api patch bookstoretenant acme --type=merge --subresource=status --patch-file conditions.json
 ```
@@ -1443,6 +1488,17 @@ Both break the new rules. The server keeps the object as it is.
 
 **Deliberate:** a new object with the same values is refused. Ratcheting only
 forgives the values that were already stored. It does not let new objects in.
+
+The file `legacy-copy.yaml` has the same spec values as `legacy`, with a new
+name:
+
+```yaml
+spec:
+  tenantName: legacy-copy
+  tier: small
+  domain: Shop.Example.COM
+  owner: Team_Books
+```
 
 ```bash
 kubectl apply -f legacy-copy.yaml
@@ -2417,6 +2473,9 @@ NAME                      CPU %     MEM USAGE / LIMIT
 bookstore-control-plane   11.73%    582.8MiB / 15.61GiB
 ```
 
+Linux only: on macOS skip the pressure line, because `/proc/pressure` does
+not exist there.
+
 ```bash
 cat /proc/pressure/memory
 ```
@@ -2475,8 +2534,9 @@ the claim comes from.
   documented. The lab ratchets only rules and constraints that do not use
   `oldSelf`. Source: the [CRD page][crd], under validation ratcheting and
   `optionalOldSelf`.
-- **Re-encrypting Secrets through a migration after a key rotation.** It needs
-  control plane access that a kind cluster does not give a reader. Source:
+- **Re-encrypting Secrets through a migration after a key rotation.** Re-encrypting
+  Secrets needs an EncryptionConfiguration on the API server, which the
+  guide's shared kind config does not set, so the lab does not run it. Source:
   the [storage version migration task][svm], which lists encryption at rest
   and key rotation as uses.
 - **Pruning of a field through the version that lacks it, under
@@ -2489,6 +2549,12 @@ the claim comes from.
   merge patch of `color` through `v1alpha1` then left the stored object as
   `{"color":"blue"}`, and `costCenter` was gone. Source: the [field pruning
   section][crd-pruning] of the CRD page.
+- **Ratcheting of a rule on a parent node.** The claim that a rule on `spec`
+  is checked again when any sibling field changes was checked by hand on a
+  kind v1.37.0 node with a throwaway CRD, not in the committed transcript.
+  A rule on `spec` refused an update to a sibling field with `spec: Invalid
+  value: a must be lowercase`. A status patch and a label update passed, with a
+  warning. Source: the [CRD page][crd], under validation ratcheting.
 - **A migration during a change to the CRD.** The v1.37 blog says that if
   `storedVersions` was not updated after a successful migration, the CRD
   changed during the migration and the migration should be retried. The lab
@@ -2500,7 +2566,12 @@ the claim comes from.
   false`. The failure is intermittent and is not reproduced on demand, so it
   is not in the committed transcript. The recorded order, migrate first and
   stop serving after, passed in both later runs. Run logs:
-  [50309499582][run-5] and [50303929763][run-2].
+  [50309499582][run-5] and [50303929763][run-2]. The trim of
+  `storedVersions` on a failed migration is the known upstream bug
+  [kubernetes/kubernetes#143102][svm-issue], fixed by [#143103][svm-pr] in
+  [v1.38.0][cl-138] and absent from the v1.37.0 to v1.37.4 changelogs. The
+  explanation of the `Failed` state from `resourceversion.go` was read in the
+  v1.37.0 source, not reproduced.
 - **OLM v0 and OLM v1 installs, ClusterExtension upgrades and the CRD upgrade
   safety preflight.** The lab installs no operator. Source: the
   [operator-controller documentation][olm1], its [upgrade support
@@ -2516,7 +2587,7 @@ the claim comes from.
 
 ## How it works under the hood
 
-The API server does five things with a custom resource. Each one is a separate
+The API server does six things with a custom resource. Each one is a separate
 step, and each one can be checked.
 
 **CEL is compiled when the CRD is written.** A rule under
@@ -2559,7 +2630,8 @@ marked as the storage version. It does not remove a version by itself. After a
 StorageVersionMigration, the migrator rewrites every object and updates
 `storedVersions` so that only the preferred version remains. In the lab, the
 value after the migration was `["v1beta1"]` (step 9). Do not take the trim as
-a sign that the objects moved. In two of the four runner runs that applied
+a sign that the objects moved: on 1.37.x a failed migration can trim the list
+too, which is a known bug fixed in v1.38.0 ([#143102][svm-issue]). In two of the four runner runs that applied
 the migration right after `served: false`, the list went from
 `["v1alpha1","v1beta1"]` to `["v1beta1"]` while the migration ended
 `Failed`, and two objects were still stored at `v1alpha1`. Read the objects,
@@ -2590,11 +2662,13 @@ their resourceVersions did not change. `legacy` and `third` were stored at
 > **In production:** migrate before you stop serving. The order is migrate
 > first, check the objects, then set `served: false`, then remove the
 > version. The lab's recorded order passed in both of its later runs. The
-> other order failed 2 of 4 times with the same timing each time, so the
-> failure is intermittent. It is not reproduced on demand, so treat this
-> order as the safe one. Do not count on a fast or a slow start to avoid it.
-> This is an observation from the lab, not an upstream position: the
-> versioning page lists `served: false` earlier.
+> other order failed 2 of 4 times with the same timing each time. The
+> `storedVersions` trim that followed is a known 1.37.x bug
+> ([#143102][svm-issue], fixed in v1.38.0), and the `Failed` state matches a
+> stale REST mapper in the migrator's source, so treat this order as the safe
+> one. Do not count on a fast or a slow start to avoid it. On any release
+> before 1.38.0, check the objects, not only `storedVersions`. The versioning
+> page lists `served: false` earlier.
 
 > **In production:** never patch `storedVersions` by hand without a rewrite.
 > Trimming the field before the objects are rewritten leaves objects that the
@@ -2606,10 +2680,10 @@ their resourceVersions did not change. `legacy` and `third` were stored at
 
 > **In production:** tighten by adding constraints that do not use `oldSelf`.
 > A new rule with no `oldSelf` is ratcheted, so the objects already stored
-> keep working while new writes must pass. A new transition rule is never
-> ratcheted, so it blocks every update to an object that already breaks it.
-> Add transition rules for immutable fields only when the object can meet
-> them.
+> keep working while new writes must pass. A transition rule is never
+> ratcheted, so it is checked on every update that reaches its node, even for
+> objects created before the rule existed. Add one only when old objects can
+> satisfy it.
 
 > **In production:** bound every list and string that a rule iterates. Set
 > `maxItems` on each list and `maxLength` on each string that a rule reads.
@@ -2635,7 +2709,12 @@ their resourceVersions did not change. `legacy` and `third` were stored at
 
 > **In production:** OLM v1 has a CRD upgrade safety preflight. It blocks
 > removing a stored version, changing the scope, removing a field, adding a
-> required field and changing a field's type. Treat it as a second gate after
+> required field and changing a field's type. It also blocks tightening an
+> existing field: new enum restrictions, a raised minimum or lowered maximum,
+> new min/max constraints, and added or changed defaults. Ratcheting lets the
+> API server accept such a schema, but OLM v1 refuses the upgrade unless the
+> check is off or the change goes into a new version ([OLM safety
+> page][olm-safety]). Treat it as a second gate after
 > your own review, not a replacement for it. It can be switched off with
 > `.spec.install.preflight.crdUpgradeSafety.enforcement: None`, so check that
 > the setting is not off. The concepts are in
@@ -2812,8 +2891,10 @@ other order failed in two of four runner runs. In those two runs a migration
 applied after `served: false` ended `Failed`, with the message `does not
 support discovery operations: [update patch list]`, and two objects were still
 stored at `v1alpha1`. The other two runs, with the same timing, passed, so the
-failure is intermittent. The lab does not establish the cause of the failure,
-and it is an observation, not an upstream rule. The v1.37 blog also says you
+failure is intermittent. The trim of `storedVersions` on a failed migration is a known 1.37.x bug,
+[kubernetes/kubernetes#143102][svm-issue], fixed in v1.38.0 by
+[#143103][svm-pr]. The `Failed` state itself matches a stale REST mapper in
+the migrator's source (read in v1.37.0, not reproduced). The v1.37 blog also says you
 cannot safely drop serving support until every resource in storage has been
 rewritten. The order is the thing to rely on.
 
@@ -2863,6 +2944,9 @@ required, or use one of those two and test the path.
   Default"**, 2026-08-31 ([post][blog]): the GA announcement, the encryption
   and key rotation use, and the note about retrying a migration that
   overlapped a CRD change.
+- **kubernetes/kubernetes#143102 and #143103** ([issue][svm-issue], [fix][svm-pr]):
+  a failed StorageVersionMigration trimmed `status.storedVersions`. Fixed in
+  [v1.38.0][cl-138], not in the v1.37.0 to v1.37.4 changelogs.
 - **KEP-4008, CRD validation ratcheting** ([KEP][ratchet-kep]): the design of
   ratcheting and its exceptions.
 - **KEP-4192, Move Storage Version Migrator in-tree** ([KEP][kep4192]): the
@@ -2891,6 +2975,9 @@ required, or use one of those two and test the path.
 [olm-upgrade]: https://operator-framework.github.io/operator-controller/concepts/upgrade-support/
 [olm-safety]: https://operator-framework.github.io/operator-controller/concepts/crd-upgrade-safety/
 [run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50315977965
+[svm-issue]: https://github.com/kubernetes/kubernetes/issues/143102
+[svm-pr]: https://github.com/kubernetes/kubernetes/pull/143103
+[cl-138]: https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG/CHANGELOG-1.38.md
 [run-2]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303929763
 [run-5]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50309499582
 [evidence]: ../examples/security-lab/evidence/11-13.txt
