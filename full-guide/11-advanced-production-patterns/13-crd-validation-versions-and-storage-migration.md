@@ -2192,7 +2192,7 @@ still held `v1alpha1`, the apply in step 8 was refused.
 
 An upgrade test is the check that a controller and its clients survive this
 sequence against released versions of the API: the old controller, the new
-controller and the same objects. It belongs to 11.14. <!-- link-later: 11.14 -->
+controller and the same objects. It belongs to [11.14](14-controller-engineering-and-testing.md).
 
 ### 11. When storedVersions is trimmed too early
 
