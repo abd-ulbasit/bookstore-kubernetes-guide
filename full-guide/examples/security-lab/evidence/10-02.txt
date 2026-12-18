@@ -1,0 +1,207 @@
+# Runner recording for 10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50307929123 (attempt 1)
+# Commit: 4862a3d747ebb7506419e7565d5905ebd13d77cb
+# Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: .
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1020-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/10-02-scale.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 2a: Terraform at the pinned release, checked against the published SHA-256
+terraform 1.14.8: sha256 56a5d12f47cbc1c6... matches the pin and the published file
+
+$ terraform version; git --version | cut -d' ' -f1-3
+Terraform v1.14.8
+on linux_amd64
+git version 2.56.1
+
+## step 2b: the service module in its own git repository, tagged v1.0.0
+$ cd registry/service && git init -q -b main && git add . && git commit -q -m "service module 1.0.0" && git tag v1.0.0
+git tag -l; git log --format=%s
+v1.0.0
+service module 1.0.0
+
+## step 2c: one root for the whole estate: 90 services, one local state
+$ cd mono && terraform init | grep -E 'Initializing|Installing|Terraform has been'
+terraform apply -auto-approve | grep '^Apply complete'
+terraform state list | wc -l | sed 's/^ *//; s/$/ objects in one state/'
+echo "state file: $(wc -c < terraform.tfstate | tr -d ' ') bytes"
+Initializing the backend...
+Initializing modules...
+Initializing provider plugins...
+- Installing hashicorp/local v2.9.1...
+- Installing hashicorp/external v2.4.2...
+Terraform has been successfully initialized!
+Apply complete! Resources: 181 added, 0 changed, 0 destroyed.
+271 objects in one state
+state file: 337239 bytes
+
+check: the monolith applied: ok
+
+## step 2d: what a plan with nothing to change costs in that root
+$ cd mono
+echo "objects read per plan: $(refreshed)"
+bench terraform plan
+objects read per plan: 271
+real 5.252s
+real 5.258s
+real 5.226s
+
+$ cd mono
+echo "objects read with -refresh=false (managed resources are skipped, data sources are not): $(refreshed -refresh=false)"
+bench terraform plan -refresh=false
+echo "with -parallelism=30 (default 10):"
+bench terraform plan -parallelism=30
+objects read with -refresh=false (managed resources are skipped, data sources are not): 90
+real 5.095s
+real 5.200s
+real 5.170s
+with -parallelism=30 (default 10):
+real 2.232s
+real 2.194s
+real 2.169s
+
+## step 2e: the same estate split by blast radius: shared, dev, staging, prod, each with its own state
+$ for d in shared dev staging prod; do
+  echo "== $d"; (cd split/$d && terraform init | grep -E 'Installing|has been' | sed 's/^- //' && terraform apply -auto-approve | grep '^Apply complete')
+done
+== shared
+Installing hashicorp/local v2.9.1...
+Installing hashicorp/external v2.4.2...
+Terraform has been successfully initialized!
+Apply complete! Resources: 2 added, 0 changed, 0 destroyed.
+== dev
+Installing hashicorp/local v2.9.1...
+Installing hashicorp/external v2.4.2...
+Terraform has been successfully initialized!
+Apply complete! Resources: 61 added, 0 changed, 0 destroyed.
+== staging
+Installing hashicorp/external v2.4.2...
+Installing hashicorp/local v2.9.1...
+Terraform has been successfully initialized!
+Apply complete! Resources: 61 added, 0 changed, 0 destroyed.
+== prod
+Installing hashicorp/local v2.9.1...
+Installing hashicorp/external v2.4.2...
+Terraform has been successfully initialized!
+Apply complete! Resources: 61 added, 0 changed, 0 destroyed.
+
+$ cd split/dev
+echo "objects read per plan in dev: $(refreshed)"
+bench terraform plan
+terraform plan | grep -E '^(Plan:|No changes)'
+objects read per plan in dev: 92
+real 1.910s
+real 1.905s
+real 1.915s
+No changes. Your infrastructure matches the configuration.
+
+check: dev has nothing to change: ok
+
+$ cd split
+echo "the shared state exposes: $(jq -c '.outputs | keys' shared/terraform.tfstate); the file holds $(jq '.resources | length' shared/terraform.tfstate) resource(s) and every field of them"
+for d in dev staging prod; do echo "$d: $(jq '.resources | length' $d/terraform.tfstate) state entries"; done
+the shared state exposes: ["org"]; the file holds 2 resource(s) and every field of them
+dev: 92 state entries
+staging: 92 state entries
+prod: 92 state entries
+
+## step 2f: one state lock: an apply holds it, a plan in the same root fails (deliberate), a plan in another root does not
+$ cd mono && (terraform apply -auto-approve -var gate=1 >/dev/null 2>&1 &)
+sleep 4
+echo "--- plan in the same root while that apply runs (deliberate: expected to fail)"
+terraform plan -var gate=1 2>&1 | grep -E 'Error acquiring|Path:|Operation:|Version:'
+echo "--- wait for the lock, then plan"
+terraform plan -var gate=1 -lock-timeout=60s | grep -E '^(Plan:|No changes)'
+--- plan in the same root while that apply runs (deliberate: expected to fail)
+Error: Error acquiring the state lock
+  Path:      terraform.tfstate
+  Operation: OperationTypeApply
+  Version:   1.14.8
+--- wait for the lock, then plan
+No changes. Your infrastructure matches the configuration.
+
+check: the second plan was refused: ok
+
+$ (cd split/dev && terraform apply -auto-approve -var gate=1 >/dev/null 2>&1 &)
+sleep 4
+echo "--- apply running in dev; plan in prod:"
+cd split/prod && terraform plan | grep -E '^(Plan:|No changes)'
+echo "--- wait for dev, then put its gate back (one replaced object):"
+cd ../dev && terraform apply -auto-approve -lock-timeout=60s | grep '^Apply complete'
+--- apply running in dev; plan in prod:
+No changes. Your infrastructure matches the configuration.
+--- wait for dev, then put its gate back (one replaced object):
+Apply complete! Resources: 1 added, 0 changed, 1 destroyed.
+
+check: prod planned while dev held its lock: ok
+
+## step 2g: module versions: dev moves to v1.1.0, staging and prod stay on v1.0.0
+$ cd registry/service
+sed -i.bak 's/replicas = 2 })/replicas = 2, labels = { owner = "platform" } })/' main.tf && rm main.tf.bak
+git commit -q -am "service module 1.1.0: owner label" && git tag v1.1.0
+git tag -l
+v1.0.0
+v1.1.0
+
+--- in the one-root estate the same bump reaches every environment at once (a copy of that root)
+$ cp -R mono mono-bump && cd mono-bump && sed -i.bak 's/ref=v1.0.0/ref=v1.1.0/' main.tf && rm main.tf.bak
+terraform init | grep -E 'Downloading'
+terraform plan -var gate=1 | grep -E '^(Plan:|No changes)'
+cd .. && rm -rf mono-bump
+Downloading git::file://<work>/registry/service?ref=v1.1.0 for service...
+Plan: 90 to add, 0 to change, 90 to destroy.
+
+check: one root, one ref, three environments: ok
+
+--- in the split estate, dev moves first
+$ cd split
+sed -i.bak 's/ref=v1.0.0/ref=v1.1.0/' dev/main.tf && rm dev/main.tf.bak
+(cd dev && terraform init | grep -E 'Downloading|has been')
+for e in dev staging prod; do echo "$e: $(jq -r '.Modules[] | select(.Key != "") | .Source' $e/.terraform/modules/modules.json | sed 's#.*registry/service##' | sort -u | tr '\n' ' ')"; done
+Downloading git::file://<work>/registry/service?ref=v1.1.0 for service...
+Terraform has been successfully initialized!
+dev: ?ref=v1.1.0 
+staging: ?ref=v1.0.0 
+prod: ?ref=v1.0.0 
+
+$ cd split
+for e in dev staging prod; do echo "$e: $(cd $e && terraform plan | grep -E '^(Plan:|No changes)')"; done
+dev: Plan: 30 to add, 0 to change, 30 to destroy.
+staging: No changes. Your infrastructure matches the configuration.
+prod: No changes. Your infrastructure matches the configuration.
+
+check: only dev has changes: ok
+
+check: staging and prod are untouched: ok
+
+--- deliberate: a copy of prod whose ref floats on the branch (state and files copied, .terraform removed)
+$ cd split && mkdir floating && cp -R prod/. floating/ && rm -rf floating/.terraform
+sed -i.bak 's/ref=v1.0.0/ref=main/' floating/main.tf && rm floating/main.tf.bak
+cd floating && terraform init | grep -E 'Downloading|has been'
+terraform plan | grep -E '^(Plan:|No changes)'
+Downloading git::file://<work>/registry/service?ref=main for service...
+Terraform has been successfully initialized!
+Plan: 30 to add, 0 to change, 30 to destroy.
+
+check: a floating ref changed what prod would apply: ok
+
+## step 2h: footprint
+$ cd mono
+python3 -I -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); r = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss; print("peak memory of the %d-service plan: %d MiB" % (90, r / (1048576 if sys.platform == "darwin" else 1024)))' terraform plan
+echo "disk: $(du -sk .. | cut -f1) KiB in all, of which $(du -sk ../cache | cut -f1) KiB is the provider cache"
+echo "containers: none (no Docker, no cluster)"
+if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "/proc/pressure/memory: not available on this system"; fi
+peak memory of the 90-service plan: 96 MiB
+disk: 167724 KiB in all, of which 35604 KiB is the provider cache
+containers: none (no Docker, no cluster)
+some avg10=0.00 avg60=0.00 avg300=0.00 total=5
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+
+checks failed: 0
