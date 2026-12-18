@@ -45,7 +45,8 @@ routes by tenant + region + severity.
 The v1 vs v2 contrast: Part 06 ch.01 stood up `kube-prometheus-stack`
 against `catalog`'s existing `/metrics`. v2 keeps that stack (deepened,
 operator-managed via Argo CD) and **adds** the trace + log pillars,
-**all flowing through one Collector**, with the cardinality + retention
+**all flowing through one Collector pipeline** (an agent tier plus a
+gateway tier for traces), with the cardinality + retention
 + routing story production needs. The chapter does not re-teach
 Prometheus fundamentals; it deepens them.
 
@@ -58,9 +59,9 @@ Prometheus fundamentals; it deepens them.
 
 ## Mental model
 
-**Three pillars + one collector. Apps emit OTLP; the Collector receives,
-processes, and fans out to Tempo + Loki + Prometheus. Grafana queries
-all three; every dashboard has a `tenant` variable; every alert is
+**Three pillars + one collector pipeline. Apps emit OTLP; the Collector
+receives, processes, and fans out to Tempo + Loki + Prometheus. Grafana
+queries all three; every dashboard has a `tenant` variable; every alert is
 routed by tenant + region + severity.**
 
 - **Signal sources.** Every v2 service (catalog, orders, payments-gateway,
@@ -75,9 +76,11 @@ routed by tenant + region + severity.**
   and region attributes, `attributes/redact`, `batch`). Logs and metrics
   leave the agent for Loki and Prometheus. Traces go to a gateway tier
   through the `loadbalancing` exporter (`routing_key: traceID`, `k8s`
-  resolver). Only the gateway runs `tail_sampling`, and it exports traces
-  to Tempo. One pipeline per signal type; one receiver can feed multiple
-  pipelines. The reason for the split is in
+  resolver, which needs a service account that can get, list and watch
+  EndpointSlice objects in the gateway's namespace). Only the gateway runs
+  `tail_sampling`, and it exports traces to Tempo. One pipeline per signal
+  type; one receiver can feed multiple pipelines. The reason for the split
+  is in
   [the tracing chapter](../06-production-readiness/03-tracing.md).
 - **Backends.**
   - **Tempo** (traces). Stores spans by `traceId`. Query language is
@@ -144,7 +147,7 @@ flowchart LR
 
     subgraph collector["opentelemetry-system"]
       agent["Collector agent<br/>DaemonSet<br/>receivers: otlp + prometheus + filelog<br/>processors: memory_limiter + resource + attributes/redact + batch<br/>exporters: loadbalancing (traces) + loki + prometheusremotewrite"]
-      gateway["Collector gateway<br/>Deployment<br/>processors: tail_sampling<br/>exporter: tempo"]
+      gateway["Collector gateway<br/>Deployment, 3 replicas<br/>processors: tail_sampling<br/>exporter: tempo"]
     end
 
     subgraph backends["Backends (one ns each)"]
@@ -2018,7 +2021,18 @@ traceparent if Stripe echoes a correlation id).
 > traces for `decision_wait` (default 30s) in memory, so size its memory
 > for that. OpenTelemetry's own advice is one well-resourced gateway,
 > unless you have a robust sticky-routing strategy for several gateway
-> replicas.
+> replicas. v2 runs three gateway replicas, and the `loadbalancing`
+> exporter with `routing_key: traceID` is that sticky routing. With a single
+> gateway replica the agent would export OTLP straight to it and would not
+> need the exporter. The `k8s` resolver needs a service account that can
+> get, list and watch EndpointSlice objects in the gateway's namespace. When
+> replicas are added or removed, the exporter reroutes some traces
+> mid-flight, so those traces can be judged in pieces. Roll the gateway one
+> replica at a time, and read the exporter README on `groupbytrace` if the
+> endpoint list changes often. A restarted gateway also loses the traces it
+> was holding in memory.
+> The load-balancing exporter README, linked under Further reading, states
+> the rerouting and RBAC points.
 
 > **In production:** **The "trace propagation hole" footgun.**
 > One service that does not propagate `traceparent` becomes a
@@ -2277,7 +2291,9 @@ Checklist (the observability story closed when all nine are yes):
 3. **You enable tail sampling on the OTel collector at 1% rate. Then a customer reports "checkout was slow at 14:32", but no trace exists. What went wrong, and what's the right tail-sampling policy?**
    <details><summary>Show answer</summary>
 
-   1% probabilistic sampling means 99% of traces are dropped at the collector, including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want. A per-node agent sees only that node's spans, so a trace that crosses nodes is judged in pieces.
+   1% probabilistic sampling means 99% of traces are dropped at the collector, including the slow checkout. The right tail-sampling policy is *not* probabilistic: keep 100% of traces with errors (`status_code=Error`), 100% of slow traces (duration > 1s), and a small sample (~1%) of normal traces for baseline analysis. Configure this in the OTel collector's `tail_sampling` processor with multiple `policies`. The trace volume stays bounded because errors and slows are rare; the diagnostic value stays full because the *interesting* traces are kept. Probabilistic sampling discards exactly the traces you want.
+   A per-node agent sees only that node's spans, so a trace that crosses
+   nodes is judged in pieces.
 
    </details>
 
@@ -2343,8 +2359,9 @@ Checklist (the observability story closed when all nine are yes):
 9. **Why does `tail_sampling` on a DaemonSet keep or drop traces wrongly?**
    <details><summary>Show answer</summary>
 
-   `tail_sampling` decides when a trace ends, using the spans it has
-   received. It makes accurate decisions only if every span of a trace
+   `tail_sampling` buffers the spans of a trace and decides `decision_wait`
+   (default 30s) after the first span arrives, using the spans it has
+   received by then. It makes accurate decisions only if every span of a trace
    reaches the same Collector instance. A DaemonSet runs one Collector per
    node, so a trace that crosses nodes reaches each node's Collector in
    pieces. Each piece is judged alone. The policy can keep the fragment
