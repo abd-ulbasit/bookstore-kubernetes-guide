@@ -1,7 +1,7 @@
 # Runner recording for 15-day-to-day-production-ops/11-day-to-day-production-ops.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50326370789 (attempt 1)
-# Commit: f8e8711770dbf1ff11eacc258e921ff0bf599179
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50333285213 (attempt 1)
+# Commit: 53e65e63ca12c82a762d6e722fda2aa7a20873af
 # Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
@@ -14,9 +14,9 @@
 # blocks). Nothing else is edited.
 #
 # Steps 6a to 6o, recorded by running examples/security-lab/labs/15-11-remediation.sh
-# (git blob 1f53ccb) on the GitHub-hosted runner named above. This is run 6 and
+# (git blob c5f4415) on the GitHub-hosted runner named above. This is run 7 and
 # passed all 17 checks with exit code 0. The chapter's own steps 0 to 6 are not
-# in this file: they are illustrative. Runs 1 to 5 recorded an earlier version
+# in this file: they are illustrative. Runs 1 to 6 recorded an earlier version
 # of the script. Run 1 failed four checks, because kubectl rollout restart has
 # no --dry-run flag (the dry-run Job failed) and the busybox in the Alertmanager
 # image answered "bad address" for a name ending in .svc (the script now uses
@@ -30,6 +30,12 @@
 # same approval is refused), step 6c shows that a Job the receiver creates can
 # run as the cache runbook's ServiceAccount, and step 6l asks Prometheus for
 # firing episodes. The three steps add three checks.
+# Run 7 follows a second review: the check on the webhook requests also requires
+# that Alertmanager's failed-request counter is 0, the 6l query is labelled as
+# counting episodes (a pending run counts too, which the lab's 5-second "for"
+# cannot show), and the comments in the script changed. No other step changed.
+# After run 7 only the time in the script's header comment was edited (the blob
+# above is the final script).
 #
 # Cluster: the harness builds it from examples/security-lab/kind/cluster-restricted-default.yaml
 # (Pod Security restricted by default). That config has no etcd patch, so etcd
@@ -39,16 +45,16 @@
 # Tools: kubectl v1.37.2 and kind v0.33.0 (header above). Images, pinned by
 # digest in the script: Prometheus v3.17.0, Alertmanager v0.35.1 (its busybox is
 # 1.38.0), the kubectl image v1.37.2, busybox 1.36 and python 3.14-alpine.
-# Footprint: the node container held 522 MiB before the lab and 707 MiB with it
-# running, so the lab adds about 184 MiB; the four Pods hold 32, 14, 15 and 2
-# MiB (cgroup memory.current, step 6n). The whole job took about 7.5 minutes.
+# Footprint: the node container held 523 MiB before the lab and 704 MiB with it
+# running, so the lab adds about 181 MiB; the four Pods hold 33, 14, 15 and 2
+# MiB (cgroup memory.current, step 6n). The lab took about 5.5 minutes and the whole job about 7 minutes.
 # Values that vary between runs: audit record names (they hold a timestamp),
 # approval uids, Job name suffixes, the memory figures and the pressure totals.
 #
 ## step 6a: three namespaces at restricted, and a ServiceAccount for every workload
 $ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container before the lab: {{.MemUsage}} memory' "$NODE"
-node container before the lab: 522.1MiB / 15.61GiB memory
+node container before the lab: 523MiB / 15.61GiB memory
 
 $ kubectl config current-context
 for ns in p15-11-ops p15-11-app p15-11-approvals; do
@@ -65,9 +71,9 @@ namespace/p15-11-app labeled
 namespace/p15-11-approvals created
 namespace/p15-11-approvals labeled
 NAME                 STATUS   AGE   ENFORCE
-p15-11-app           Active   1s    restricted
-p15-11-approvals     Active   1s    restricted
-p15-11-ops           Active   1s    restricted
+p15-11-app           Active   0s    restricted
+p15-11-approvals     Active   0s    restricted
+p15-11-ops           Active   0s    restricted
 
 $ for p in "p15-11-app worker" "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" \
          "p15-11-ops remediate-restart" "p15-11-ops remediate-reset-cache"; do
@@ -535,7 +541,7 @@ kubectl get configmap worker-cache-index -n p15-11-app
 {
   "alertname": "WorkerCacheCorrupt",
   "approval": "approve-reset-cache-252e7239ffd47cc4",
-  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
+  "approvalUid": "a58d7330-ec6d-49c9-826d-887dcc56dd24",
   "mode": "enforce",
   "outcome": "executed",
   "reason": "guards passed",
@@ -557,7 +563,7 @@ echo "real reset-cache Jobs: $(kubectl get jobs -n p15-11-ops -l runbook=reset-c
 {
   "alertname": "WorkerCacheCorrupt",
   "approval": "approve-reset-cache-252e7239ffd47cc4",
-  "approvalUid": "7f7b802a-1595-4646-b62f-a135d2b3ab98",
+  "approvalUid": "a58d7330-ec6d-49c9-826d-887dcc56dd24",
   "mode": "enforce",
   "outcome": "refused-approval-used",
   "reason": "that approval already ran once",
@@ -602,7 +608,7 @@ WorkerQueueStuck  off  refused-kill-switch
 
 ## deliberate: an edit of an audit record
 $ kubectl patch configmap "$A" -n p15-11-ops --type merge -p '{"data":{"record":"{}"}}'
-The ConfigMap "audit-20261218-152933-a2bd" is invalid: data: Forbidden: field is immutable when `immutable` is set
+The ConfigMap "audit-20261218-160643-07c9" is invalid: data: Forbidden: field is immutable when `immutable` is set
 
 check ok: an audit record cannot be edited
 
@@ -635,7 +641,7 @@ kubectl exec -n p15-11-ops deploy/prometheus -- wget -q -O- "http://localhost:90
 WorkerQueueStuck episodes: 3
 WorkerCacheCorrupt episodes: 1
 
-check ok: Prometheus counts firing episodes per alert from ALERTS_FOR_STATE
+check ok: Prometheus counts episodes per alert from ALERTS_FOR_STATE
 check ok: every webhook request Alertmanager made reached the receiver, and none failed
 
 ## step 6m: the RBAC an AI triage agent would get
@@ -668,16 +674,16 @@ check ok: the triage identity reads Pods and logs, and reads no Secret, runs no 
 ## step 6n: the footprint
 $ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
-cat /proc/pressure/memory 2>/dev/null || true
-node container: 706.5MiB / 15.61GiB memory, 9.47% cpu
-some avg10=0.00 avg60=0.00 avg300=0.00 total=29
-full avg10=0.00 avg60=0.00 avg300=0.00 total=8
+cat /proc/pressure/memory 2>/dev/null || true  # the host's memory pressure; Linux only
+node container: 704.2MiB / 15.61GiB memory, 10.92% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=6
+full avg10=0.00 avg60=0.00 avg300=0.00 total=6
 
 $ for p in "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" "p15-11-app worker"; do
   set -- $p
   kubectl exec -n $1 deploy/$2 -- cat /sys/fs/cgroup/memory.current | awk -v n="$2" '{printf "%s: %.0f MiB\n", n, $1 / 1048576}'
 done
-prometheus: 32 MiB
+prometheus: 33 MiB
 alertmanager: 14 MiB
 receiver: 15 MiB
 worker: 2 MiB
