@@ -261,7 +261,9 @@ The script's own comments say what it does in order. It runs 18 steps, and
 the three parts of this section follow them. The blocks below are copied from
 it. Names in capitals such as `$PF_REG`, `$D1`, `$GP` and `$AGE_PUB` are
 variables of the script, and `push`, `tarsha` and `teardown` are its
-functions. To run a block by hand, set what it uses first.
+functions. To run a block by hand, set what it uses first. The cosign blocks in step 4
+also read `COSIGN_PASSWORD`, which the script exports as a lab-only throwaway
+value (see step 4).
 
 What did not work the first time, so you know what the script already
 avoids:
@@ -612,6 +614,16 @@ needed with cosign v3 when you pass `--tlog-upload=false`, and
 `--tlog-upload=false` keeps the signature out of the public transparency
 log, which a throwaway lab key does not need. A real key needs the thought
 that [chapter 15.03][8] gives it.
+
+The script exports a throwaway password for the lab key before it generates
+the pair. Without it, `cosign generate-key-pair` waits for a password at a
+prompt you cannot see, because the block discards its output, and
+`cosign sign` asks for the password as well. The value is for this lab only.
+Use a real secret for a real key:
+
+```bash
+export COSIGN_PASSWORD=lab-throwaway
+```
 
 ```bash
 cosign generate-key-pair >/dev/null 2>&1; ls cosign.key cosign.pub; cosign sign --key cosign.key --use-signing-config=false --tlog-upload=false --yes localhost:$PF_REG/app-config@$D1 2>&1 | grep -v deprecated | tail -3
@@ -1426,8 +1438,9 @@ spec:
 
 The policy takes the 1.36 line only. The `filterTags` pattern drops every
 other tag, and the semver range keeps the newest tag inside it.
-`digestReflectionPolicy: IfNotPresent` makes the policy report the digest of
-the chosen tag, which the `$imagepolicy` marker below needs.
+`digestReflectionPolicy: IfNotPresent` makes the policy report the digest, so
+the whole-image marker below writes the tag and the digest together. With the
+default `Never` it would write only the tag.
 
 The ImageUpdateAutomation writes to the `fleet` repository, on `main`, and
 only under `./auto`. The commit message holds the Go template
@@ -1710,8 +1723,11 @@ lab did not run one.
 #### 15. A tenant under its own ServiceAccount
 
 A tenant is a namespace, an account and a set of permissions that belong to
-one team. `flux create tenant` builds all three. The `--export` flag prints
-the objects without applying them, so you can read them first.
+one team. `flux create tenant` builds the account and the permissions, and
+with `--with-namespace` and without `--skip-namespace` it can create the
+namespace too. The lab creates its namespaces itself, so it passes
+`--skip-namespace`. The `--export` flag prints the objects without applying
+them, so you can read them first.
 
 ```bash
 flux create tenant tenant-a --with-namespace=p07-06-tenant-a --skip-namespace --export
@@ -1757,6 +1773,14 @@ subjects are the ServiceAccount `tenant-a` and a user named `gotk:...`.
 Flux impersonates the ServiceAccount when it applies the tenant's
 Kustomization, so the ServiceAccount is the identity that matters.
 
+`--export` only prints. The script applies that same output by piping it to
+`kubectl apply`, and the later steps need the ServiceAccount and the
+RoleBinding it creates:
+
+```bash
+flux create tenant tenant-a --with-namespace=p07-06-tenant-a --skip-namespace --export | kubectl apply -f -
+```
+
 The generated binding is broad. For a real tenant, replace the `cluster-admin`
 reference with a Role that names only the verbs and resources the tenant's
 workloads need. [05.01](../05-security/01-authn-authz-rbac.md) covers the RBAC
@@ -1764,8 +1788,20 @@ this relies on.
 
 The script pushes a directory `t` as the artifact `tenant-a:1.0.0`. It holds
 two subdirectories: `ok`, with one ConfigMap in the tenant's own namespace,
-and `escape`, which step 16 uses. The tenant's OCIRepository points at that
-artifact. Three things in this step are lab shortcuts, not a pattern to copy.
+and `escape`, with one ConfigMap in another tenant's namespace, which step 16
+uses. The layout and the push are:
+
+```bash
+mkdir -p t/ok t/escape
+# t/ok/cm.yaml:     ConfigMap tenant-a-config in p07-06-tenant-a
+# t/escape/cm.yaml: ConfigMap not-yours in p07-06-tenant-b
+flux push artifact oci://localhost:$PF_REG/tenant-a:1.0.0 --path=t --insecure-registry \
+  --source=lab-script --revision="1.0.0@sha1:$(tarsha t)"
+```
+
+The two ConfigMap files are written by `cat` heredocs in step 15 of
+the script, and `tarsha` is the script's function that hashes a directory.
+The tenant's OCIRepository points at that artifact. Three things in this step are lab shortcuts, not a pattern to copy.
 The tenant artifact is not signed, and its source has no `verify`, where the
 platform artifact in step 4 is signed and verified. The source sets
 `insecure: true` because the lab registry serves plain HTTP. The tenant's
@@ -2075,7 +2111,7 @@ cover that side. Check the upstream docs before you decide on that point.
 | Question | Flux | Argo CD |
 |---|---|---|
 | UI | Flux ships no UI. Its [FAQ][s2] lists third-party UIs. | The API server exposes the API that the Web UI and the CLI use ([architecture][s3]); [07.04][s5] covers it. |
-| Multi-cluster | One Flux per cluster, or a Kustomization with `spec.kubeConfig.secretRef` that applies, health-checks, prunes and deletes in another cluster ([remote clusters][s4]). | Registered clusters and ApplicationSet, taught in [07.04][s5] and [11.06][s6]. |
+| Multi-cluster | One Flux per cluster, or a Kustomization with `spec.kubeConfig.secretRef`, or `configMapRef`, the secret-less option the reference recommends, that applies, health-checks, prunes and deletes in another cluster ([remote clusters][s4]). | Registered clusters and ApplicationSet, taught in [07.04][s5] and [11.06][s6]. |
 | Tenancy | Namespaces, a ServiceAccount that each reconcile impersonates, and two controller flags: `--no-cross-namespace-refs=true` and `--default-service-account=default` ([multitenancy][s7]). | AppProject, taught in [07.04][s8]. |
 | OCI-first sources | `OCIRepository` and `HelmRepository` with `type: oci` are v1 APIs. `OCIRepository` has `spec.verify`, which checks a cosign or notation signature ([OCIRepository][s9]). | Accepts OCI sources: a single layer of type `application/vnd.oci.image.layer.v1.tar+gzip`, or a Helm chart ([OCI support][s10]). |
 | Helm | helm-controller runs Helm install, upgrade and rollback, and keeps each release in Secrets. The lab output is under [One reconcile](#one-reconcile-step-by-step). | Renders a chart with `helm template` and applies the output, so Argo CD owns the lifecycle and no Helm release Secrets exist. Helm hooks are mapped onto Argo CD hooks, which is annotation compatibility and not a guarantee of the same semantics ([Helm docs][s25]; hooks in [07.04][s5] section 8). |
@@ -2280,7 +2316,9 @@ you still add.
 > **In production:** one Flux per cluster, or a hub. A Flux in each cluster
 > keeps a compromise inside that cluster. A hub that reconciles other clusters
 > through `spec.kubeConfig.secretRef` holds the credentials for all of them,
-> so protect it as the most privileged component in the platform.
+> so protect it as the most privileged component in the platform. The
+> secret-less `configMapRef` option, which uses workload identity, avoids
+> storing those credentials in the hub.
 
 > **In production:** back up the age key. The age private key decrypts every
 > SOPS file in Git. Lose it and the Secrets cannot be recovered from Git.
@@ -2409,6 +2447,13 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  # read-only, for wait: true; see the note below the block
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -2455,6 +2500,15 @@ spec:
     kind: OCIRepository
     name: app-config
 ```
+
+The two read-only rules at the end of the Role are there for `wait: true`.
+From reading kustomize-controller v1.10.3 and the kstatus library it uses,
+the health check runs through the impersonated client and reads a
+Deployment's generated ReplicaSets and Pods. Without `get`, `list` and
+`watch` on them, the check is likely to fail with Forbidden or to report
+Unknown until the timeout. This comes from reading the code, not from a run.
+The same holds for `healthChecks`: the Role must allow reading what the check
+reads.
 
 Checklist for each tenant before it reconciles:
 
