@@ -75,8 +75,9 @@ Four facts carry the rest of the chapter.
   storage version, the API server adds it to `status.storedVersions`. Some
   objects may still be stored at any version in that list. A version cannot
   leave the CRD while it is listed. Removing an entry is a separate step, done
-  after the objects are rewritten. Source: the
-  [versioning guide][versioning].
+  after the objects are rewritten. Do not read a trimmed list as proof that
+  they were: in the lab it was trimmed while a migration ended `Failed`.
+  Source: the [versioning guide][versioning].
 - **A migration rewrites.** An update rewrites an object at the current
   storage version, and that is the only way an object changes version. To
   rewrite every object at once, run a StorageVersionMigration. The API
@@ -93,7 +94,7 @@ break its own API, and each names the control this chapter teaches.
 | An immutable field changes after the controller acted (step 3) | A transition rule with `oldSelf`, which runs only on updates where the old and the new value both exist | [Transition rules][crd] |
 | A rule so costly it slows every write (step 4) | The server prices each rule when the CRD is written and refuses one over budget. Bounded lengths keep the price down | [CEL cost estimation][crd] |
 | A tightened rule locks out old objects (step 6) | Ratcheting: an invalid part that the update leaves alone is accepted. A new object, or a broken field changed to another broken value, is refused | [Validation ratcheting][crd] and [KEP-4008][ratchet-kep] |
-| A user writes `status` (step 5) | The status subresource. Writes to `.status` through the main resource are ignored, and RBAC can limit `/status` to the controller | [Status subresource][crd] |
+| A user writes `status` (step 5) | The status subresource. Writes to `.status` through the main resource are ignored, and RBAC can limit `/status` to the controller, as [00.06][lk-status] explains | [Status subresource][crd] |
 | Objects become unreadable after a version is dropped (steps 8, 9 and 11) | Flip the storage version, migrate every object, check `storedVersions`, and only then remove the old version | [Versioning][versioning] and [storage version migration][svm] |
 | A webhook outage is a validation bypass or a single point of failure | CEL rules need no webhook, so they run in the API server with no extra service to fail. A webhook stays for logic CEL cannot express | [Admission webhooks](01-admission-webhooks.md) |
 
@@ -172,7 +173,10 @@ returns to it.
 
 The lab creates a CRD with the same kind of fields as the `BookstoreTenant`
 from [11.02](02-operator-development.md): a name pattern, a replica count and
-a tier. The operator is not part of it. The reader applies the CRD in lab
+a tier. It is a namespaced stand-in in another group, `lab.p11-13.example`.
+The 11.02 type is cluster-scoped, and its change from `size` to `tier` is
+the kind that needs a conversion webhook, which this lab does not run. The
+operator is not part of it. The reader applies the CRD in lab
 step 1. The rules in this section are the ones that CRD needs.
 
 Each part below names the rule it teaches and the lab step that shows it.
@@ -428,8 +432,8 @@ twice.
 
 Conditions are a list, and a list needs a merge key. Declare the list as
 `x-kubernetes-list-type: map` with `type` as the key, so a controller can
-update one condition without rewriting the others. The lab's step 5 shows
-the list at work. The reasoning is in [00.06][lk-declarative], under
+update one condition without rewriting the others. The lab's step 5 writes
+the list. The reasoning is in [00.06][lk-declarative], under
 "List types and merge keys".
 
 Make `status` a subresource. The upstream page says PUT and PATCH on the
@@ -578,6 +582,17 @@ only difference is the version name and the fields are unchanged. The
 upstream page says that when there are no schema changes, only `apiVersion`
 is modified.
 
+When the schemas differ, `None` has a cost. A field that one version's schema
+does not list is pruned when an object is read or written through that
+version, as the [field pruning rules][crd-pruning] say for any unknown field.
+Suppose `v1beta1` adds `costCenter` and `v1alpha1` does not. A read through
+`v1alpha1` returns the object without `costCenter`. A write through
+`v1alpha1`, even a patch of another field, stores the object without it. The
+value is erased with no error. So adding a field under `None` means that
+every client still on the old version loses the field on its next write,
+until it moves to the new version. A conversion webhook that keeps the field
+for the old version is the way to avoid that.
+
 A webhook is for changes that need logic. A field is renamed and reshaped, a
 value is derived from another field, or the two versions hold different data
 that must be mapped in both directions. The API server calls the webhook to
@@ -588,8 +603,9 @@ conversion webhook for the BookstoreTenant CRD is built in step 5 of the
 hands-on in [11.02](02-operator-development.md), which converts between
 `v1alpha1` and a `v1beta1` hub. This section does not rebuild it. Read that
 step if you need the Go code, and read this one for the rules that apply
-whatever language the webhook is written in. The lab here changes the schema
-in a way that needs no logic, so it keeps `None`.
+whatever language the webhook is written in. The lab here adds one optional
+field with a default and needs no mapping logic, so it keeps `None`. It
+accepts the pruning cost above, which step 7 comes back to.
 
 A webhook adds a moving part to every read of the CRD. The `None` strategy
 has no such part, so keep to it while the change is a version rename.
@@ -706,23 +722,35 @@ drop the old version from `storedVersions` or drop serving support until
 every resource in storage has been rewritten.
 
 The lab ran the sequence in this order in 2 of 2 runs, and it passed both
-times (runs 50312000564 and 50315977965). In the other order, a migration
-that started within seconds of `served: false` failed in 2 of 4 runner runs,
-50303929763 and 50309499582. The two runs that passed started their
-migrations later. Run 50305699605 started its migration 82 seconds after
-`served: false`, and run 50306798494 started it 15 seconds after.
+times (runs 50312000564 and 50315977965). In the other order, the lab set
+`served: false` on `v1alpha1` first and then ran the migration. In the four
+runner runs of that order with no pause, the migration was applied a few
+seconds after `served: false`. Two ended `Failed` (runs 50303929763 and
+50309499582). Two ended `Succeeded`, after a migration of 82 seconds (run
+50305699605) and 15 seconds (run 50306798494). The timing was the same in
+all four, so the same order failed 2 of 4 times and the failure is
+intermittent.
 
 In the failing runs, the migration ended `Failed` with the message
 `resource "lab.p11-13.example/v1alpha1, Resource=bookstoretenants"
 does not support discovery operations: [update patch list]`.
-By then `status.storedVersions` already held only `v1beta1`, and two objects
-were still stored at `v1alpha1`. Dropping `v1alpha1` from the CRD made those
-two objects unreadable. The API server reported them as corrupt, because the
-conversion request named a group and version it could not handle.
+The message names `v1alpha1`, the version that had just stopped being
+served. That is a hint, not a finding: it may be that the controller manager
+looked for a version the API server no longer served. The lab did not test
+that.
+
+`status.storedVersions` read `["v1alpha1","v1beta1"]` just before the
+migration was applied. When the migration ended `Failed`, it read
+`["v1beta1"]`, and two objects were still stored at `v1alpha1`. So the
+version was trimmed from the list although the migration failed. Dropping
+`v1alpha1` from the CRD made those two objects unreadable. The API server
+reported them as corrupt, because the conversion request named a group and
+version it could not handle.
 
 The failure did not reproduce when the lab was run again on demand. The
 cause is not known. A search of issues in the kubernetes/kubernetes
 repository on 2026-12-18 found no upstream report of it. It may deserve one.
+Runs 6 and 7 passed in the recommended order, so the advice stands on that.
 Until the cause is known, treat the order above as the safe one, and do not
 rely on the migration finishing in the other order.
 
@@ -794,10 +822,12 @@ Seven runner runs were needed before the script passed in its final form. Run
 `string()` on an integer overran the cost budget, and every later step failed
 with it. The fix turned that case into the deliberate half of chapter step 4.
 Runs 2 and 5 (50303929763, 50309499582) failed the migration after the old
-version stopped being served. `status.storedVersions` had already been
-trimmed, and two objects became unreadable when the old version was dropped.
-Runs 3 and 4 (50305699605, 50306798494) passed, after 82 s and 15 s. The
-script then migrates before it stops serving the old version. Runs 6 and 7
+version stopped being served. `status.storedVersions` was trimmed to
+`["v1beta1"]` although the migration ended `Failed`, and two objects became
+unreadable when the old version was dropped. Runs 3 and 4 (50305699605,
+50306798494) ran the same order with the same timing and passed, after 82 s
+and 15 s of migration. The script then migrates before it stops serving the
+old version. Runs 6 and 7
 passed that way. A wrong-order attempt after a 100 s pause also passed, so the
 lab shows the trimmed-by-hand case instead. That case does not depend on
 timing: the objects are stored at one version while the list says another.
@@ -1499,6 +1529,12 @@ an object. A schema change that needs custom logic needs a conversion webhook
 instead. Step 5 of the hands-on in [11.02](02-operator-development.md) builds
 one.
 
+The lab adds `costCenter` to `v1beta1` only, and `v1alpha1` stays served
+while the objects move. With `None`, a client that writes an object through
+`v1alpha1` in that window would drop its `costCenter`, because the old
+schema does not list the field. The lab has no such client and does not run
+that write. The [Cited, not run](#cited-not-run) section records the check.
+
 First the state before the change. `storedVersions` lists only `v1alpha1`:
 
 ```bash
@@ -1852,6 +1888,11 @@ kubectl wait --for=condition=Succeeded storageversionmigration.storagemigration.
 ```text
 storageversionmigration.storagemigration.k8s.io/p11-13-bookstoretenants condition met
 ```
+
+A migration that ends `Failed` never becomes `Succeeded`, so this
+`kubectl wait` would run to its timeout. In the two failed runner runs it
+did, and printed `timed out waiting for the condition`. Watch for `Failed=True`
+too, as the `svm_wait` helper in step 11 does.
 
 ```bash
 kubectl get storageversionmigration.storagemigration.k8s.io p11-13-bookstoretenants -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
@@ -2284,6 +2325,17 @@ blue   6s
 red    6s
 ```
 
+The script now waits 60 seconds. This is a precaution. The chapter's own
+finding is that a migration applied soon after a change to the CRD failed in
+2 of 4 runner runs, and the wait gives the controller manager time to settle
+after the CRD change before it is asked to migrate. An earlier
+recording of the recovery, run 6, had no wait and passed, so the wait is
+not shown to be needed.
+
+```bash
+sleep 60
+```
+
 ```bash
 kubectl apply -f svm-gadgets.yaml
 ```
@@ -2295,7 +2347,8 @@ storageversionmigration.storagemigration.k8s.io/p11-13-gadgets created
 
 The lab waits with a small helper, `svm_wait`, which polls the migration for
 up to three minutes until it has `Succeeded=True` or `Failed=True`. The
-`kubectl wait` line from step 9 does the same job:
+`kubectl wait` line from step 9 only stops on `Succeeded`, so a `Failed`
+migration would hold it to the timeout:
 
 ```bash
 svm_wait() { local i=0; while [ $i -lt 180 ]; do kubectl get storageversionmigration.storagemigration.k8s.io "$1" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {end}' 2>/dev/null | grep -q 'Succeeded=True\|Failed=True' && return 0; sleep 3; i=$((i+3)); done; return 1; }
@@ -2339,13 +2392,14 @@ old version is still in the CRD and still in `storedVersions`.
 
 **What the transcript does not show.** The failure of an immediate migration
 is not in the transcript. It is described from the run logs. In two of the
-four runner runs where the migration started right after `served: false`, the
-same end state appeared. The migration ended `Failed`, two objects were still
-stored at `v1alpha1`, and dropping that version made them unreadable. That
-output is not committed with the lab, and the failure was not reproduced on
-demand. The recorded order, which migrates while the old version is still
-served and only then stops serving, passed in runs 6 and 7. The
-[Cited, not run](#cited-not-run) section links the run logs.
+four runner runs where the migration was applied after `served: false`, the
+same end state appeared. The other two runs, with the same timing, passed. The
+migration ended `Failed`, two objects were still stored at `v1alpha1`, and
+dropping that version made them unreadable. That output is not committed with
+the lab, and the failure was not reproduced on demand. The recorded order,
+which migrates while the old version is still served and only then stops
+serving, passed in runs 6 and 7. The [Cited, not run](#cited-not-run) section
+links the run logs.
 
 ### 12. The footprint and the cleanup
 
@@ -2425,17 +2479,28 @@ the claim comes from.
   control plane access that a kind cluster does not give a reader. Source:
   the [storage version migration task][svm], which lists encryption at rest
   and key rotation as uses.
+- **Pruning of a field through the version that lacks it, under
+  `conversion: None`.** The lab adds `costCenter` to `v1beta1` only and does
+  not write through `v1alpha1`. It was checked by hand on a kind v1.37.0 node
+  with a throwaway CRD, not in the committed transcript. The CRD had a
+  `v1alpha1` without `costCenter`, a `v1beta1` with it, strategy `None` and
+  storage at `v1beta1`. An object created at `v1beta1` with
+  `costCenter: cc1` read back through `v1alpha1` as `{"color":"red"}`. A
+  merge patch of `color` through `v1alpha1` then left the stored object as
+  `{"color":"blue"}`, and `costCenter` was gone. Source: the [field pruning
+  section][crd-pruning] of the CRD page.
 - **A migration during a change to the CRD.** The v1.37 blog says that if
   `storedVersions` was not updated after a successful migration, the CRD
   changed during the migration and the migration should be retried. The lab
   did not provoke this. Source: the [v1.37 blog post][blog].
-- **A migration started within seconds of `served: false`.** Two of four
-  runner runs failed this way, with the migration in state `Failed` and the
-  message `does not support discovery operations: [update patch list]`. The
-  failure is not reproduced on demand, so it is not in the committed
-  transcript. The recorded order, migrate first and stop serving after,
-  passed in both later runs. Run logs: [50309499582][run-5] and
-  [50303929763][run-2].
+- **A migration applied after `served: false`.** Two of four runner runs
+  failed this way, with the migration in state `Failed` and the message `does
+  not support discovery operations: [update patch list]`. The other two
+  succeeded, and all four applied the migration a few seconds after `served:
+  false`. The failure is intermittent and is not reproduced on demand, so it
+  is not in the committed transcript. The recorded order, migrate first and
+  stop serving after, passed in both later runs. Run logs:
+  [50309499582][run-5] and [50303929763][run-2].
 - **OLM v0 and OLM v1 installs, ClusterExtension upgrades and the CRD upgrade
   safety preflight.** The lab installs no operator. Source: the
   [operator-controller documentation][olm1], its [upgrade support
@@ -2491,9 +2556,14 @@ reads the bytes from etcd.
 **`storedVersions` is kept by the API server, and the migrator trims it.** The
 API server adds a version to `status.storedVersions` each time that version is
 marked as the storage version. It does not remove a version by itself. After a
-successful StorageVersionMigration, the migrator rewrites every object and
-updates `storedVersions` so that only the preferred version remains. In the
-lab, the value after the migration was `["v1beta1"]` (step 9).
+StorageVersionMigration, the migrator rewrites every object and updates
+`storedVersions` so that only the preferred version remains. In the lab, the
+value after the migration was `["v1beta1"]` (step 9). Do not take the trim as
+a sign that the objects moved. In two of the four runner runs that applied
+the migration right after `served: false`, the list went from
+`["v1alpha1","v1beta1"]` to `["v1beta1"]` while the migration ended
+`Failed`, and two objects were still stored at `v1alpha1`. Read the objects,
+as the `stored` helper does.
 
 **The migrator rewrites each object through an update, so only objects stored
 at the old version get a new resourceVersion.** The rewrite is an update
@@ -2520,10 +2590,11 @@ their resourceVersions did not change. `legacy` and `third` were stored at
 > **In production:** migrate before you stop serving. The order is migrate
 > first, check the objects, then set `served: false`, then remove the
 > version. The lab's recorded order passed in both of its later runs. The
-> failed runs started the migration within seconds of `served: false`. The
-> failure is not reproduced on demand, so treat this order as the safe one and
-> do not rely on speed. This is an observation from the lab, not an upstream
-> position: the versioning page lists `served: false` earlier.
+> other order failed 2 of 4 times with the same timing each time, so the
+> failure is intermittent. It is not reproduced on demand, so treat this
+> order as the safe one. Do not count on a fast or a slow start to avoid it.
+> This is an observation from the lab, not an upstream position: the
+> versioning page lists `served: false` earlier.
 
 > **In production:** never patch `storedVersions` by hand without a rewrite.
 > Trimming the field before the objects are rewritten leaves objects that the
@@ -2661,6 +2732,9 @@ kubectl wait --for=condition=Succeeded storageversionmigration.storagemigration.
 storageversionmigration.storagemigration.k8s.io/p11-13-bookstoretenants condition met
 ```
 
+If the migration ends `Failed`, this command runs to its timeout. Also
+check for `Failed=True`.
+
 The removal checklist, in the order the lab recommends. Do not skip a step.
 
 1. Move every client and controller to the new version, and confirm it.
@@ -2733,14 +2807,15 @@ the old version. Why does the lab migrate first instead?**
 <details>
 <summary>Show the answer</summary>
 
-Because the migrate-first order passed in both runs where it was used, and
-the other order failed in two of four runner runs. In those two runs a
-migration started within seconds of `served: false` ended `Failed`, with the
-message `does not support discovery operations: [update patch list]`, and two
-objects were still stored at `v1alpha1`. The lab does not establish the cause
-of the failure, and it is an observation, not an upstream rule. The v1.37 blog
-also says you cannot safely drop serving support until every resource in
-storage has been rewritten. The order is the thing to rely on.
+Because the migrate-first order passed in both runs where it was used, and the
+other order failed in two of four runner runs. In those two runs a migration
+applied after `served: false` ended `Failed`, with the message `does not
+support discovery operations: [update patch list]`, and two objects were still
+stored at `v1alpha1`. The other two runs, with the same timing, passed, so the
+failure is intermittent. The lab does not establish the cause of the failure,
+and it is an observation, not an upstream rule. The v1.37 blog also says you
+cannot safely drop serving support until every resource in storage has been
+rewritten. The order is the thing to rely on.
 
 </details>
 
@@ -2820,4 +2895,6 @@ required, or use one of those two and test the path.
 [run-5]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50309499582
 [evidence]: ../examples/security-lab/evidence/11-13.txt
 [lk-declarative]: ../00-foundations/06-declarative-api-model.md#list-types-and-merge-keys
+[lk-status]: ../00-foundations/06-declarative-api-model.md
+[crd-pruning]: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#field-pruning
 [lk-security]: ../05-security/07-admission-control-and-policy-as-code.md
