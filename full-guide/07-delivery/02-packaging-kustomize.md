@@ -15,7 +15,7 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on
 **Prerequisites:** [Part 01 ch.01](../01-core-workloads/01-pods.md#baseline): the baseline every overlay must keep · [Part 07 ch.01](01-packaging-helm.md): same problem; different answer (templating vs patching) · [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): patches are still declarative manifests · [Part 03 ch.01](../03-config-and-storage/01-configmaps.md): configMapGenerator and the content-hash suffix
-**You'll know after this:** • build a base + overlays layout and explain when an overlay should patch vs replace · • use strategic-merge and JSON6902 patches without the `labels:` immutability footgun · • show that an overlay has stripped a hardening field, by rendering it and scanning the render · • keep a generated Secret's value out of the render and out of Git · • pin a remote base to a commit and keep a promotion a one-file diff · • render dev/staging/prod overlays of the Bookstore (45 / 49 / 48 objects) · • articulate when to pick Helm, Kustomize or both (Helm + post-render Kustomize)
+**You'll know after this:** • build a base + overlays layout and explain when an overlay should patch vs replace · • use strategic-merge and JSON6902 patches without the `labels:` immutability footgun · • show that an overlay has stripped a hardening field, by rendering it and scanning the render · • keep a generated Secret's value out of the render and out of Git · • pin a remote base to a commit and keep a promotion a one-file diff · • render dev/staging/prod overlays of the Bookstore (45 / 49 / 48 objects) · • articulate when to pick Helm, Kustomize or both (Helm + post-render Kustomize) · • merge or replace a generated ConfigMap in an overlay and read the content hash that the rollout depends on · • read a failing build, including the patch whose `target:` matches nothing and so does not fail
 
 <!-- tags: kustomize, platform-engineering, gitops, ci-cd -->
 
@@ -76,7 +76,8 @@ a stack of typed, declarative patches, rendered by a fixed pipeline.**
   result*. Kustomize is **built into `kubectl`** (here: `kubectl` v1.37.2,
   embedded Kustomize v5.8.1). `kubectl kustomize <DIR>` renders only;
   `kustomize build <DIR>` is the standalone binary's equivalent (mind version
-  skew: the embedded copy lags the standalone release).
+  skew: the embedded copy lags the standalone release. Today `kubectl` v1.37.2
+  embeds v5.8.1, while v5.8.3 was published on 2026-10-08).
 - **Transformers, not text.** Each knob is a *typed operation on parsed
   objects*: `namespace:` stamps `.metadata.namespace` (and is smart enough to
   skip cluster-scoped kinds), `images:` rewrites image refs, `replicas:` sets
@@ -132,8 +133,8 @@ flowchart TD
     base["base/ kustomization.yaml<br/>19 vendored manifests (the deployable app)<br/>namespace: bookstore · labels: managed-by<br/>images: 4x bookstore/*:dev"]
     ov["overlays/prod/ kustomization.yaml<br/>resources: ../../base<br/>+ replicas/patches/label<br/>components: images/ (the pins)"]
     acc["Accumulate resources<br/>base pulled in via resources:<br/>(load-restrictor: root-only)"]
-    gen["Generators<br/>configMapGenerator / secretGenerator<br/>(+ content-hash name suffix)<br/>— none here; static demo Secret"]
-    tr["Transformer pipeline (fixed order)<br/>namespace &rarr; labels/annotations &rarr;<br/>namePrefix/Suffix &rarr; images &rarr;<br/>replicas &rarr; patches (SM + JSON6902)<br/>&rarr; reference rewrites"]
+    gen["Generators<br/>configMapGenerator / secretGenerator<br/>(+ content-hash name suffix)<br/>the Bookstore uses none (static demo Secret)<br/>step 9b runs them in a scratch tree"]
+    tr["Transformer pipeline (fixed order)<br/>patches (SM, then patch) &rarr; namespace &rarr;<br/>namePrefix/Suffix &rarr; labels/annotations &rarr;<br/>JSON6902 &rarr; replicas &rarr; images &rarr;<br/>replacements"]
     val["Validate &amp; emit<br/>one deterministic multi-doc YAML stream<br/>(identical in &rarr; identical out)"]
     out["kubectl apply -f -<br/>API server: schema + admission<br/>incl. Pod Security Admission"]
 
@@ -180,7 +181,25 @@ flowchart TD
 relative to it. This chapter does **not** modify `raw-manifests/`. It operates
 the parallel [`examples/bookstore/kustomize/`](../examples/bookstore/kustomize/)
 tree. `kustomize` is **built into `kubectl`** here, so there is nothing extra
-to install.
+to install for steps 0 to 9. Steps 9a to 9i add two small pinned downloads
+and need no cluster at all.
+
+> **What the captured runs cover.** Steps 1 to 9 are recorded in
+> [`evidence/07-02.txt`](../examples/security-lab/evidence/07-02.txt), from a
+> Kubernetes v1.37.0 kind cluster on a lab host; the header of the transcript
+> says what ran and what went wrong along the way. Steps 9a to 9i are a second
+> recording, appended to the same transcript. The script
+> [`07-02-depth.sh`](../examples/security-lab/labs/07-02-depth.sh) ran from
+> `full-guide/` on a GitHub Actions runner
+> ([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303556271)),
+> and it exited 0. It started **no cluster**: `KUBECONFIG` was `/dev/null`,
+> so the transcript's first header, which reads like a kind recording, does
+> not describe 9a to 9i, and no namespace was created. The tools were
+> `kubectl` v1.37.2 with Kustomize v5.8.1 embedded, standalone `kustomize`
+> v5.8.1 and `kubeconform` v0.8.0. An earlier run gave the same output apart
+> from the footprint lines and the last command, which was then changed to
+> show an empty directory. What was only read, not run, is listed under
+> *Cited, not run* after step 9i.
 
 We will: (0) a clean kind cluster + the four images; (1) `kubectl kustomize`
 and count the render; (2) `kubectl apply -k overlays/dev`; (3) diff dev vs prod
@@ -188,7 +207,9 @@ and inspect the typed knobs; (4) prove restricted admission with a server
 dry-run; (5) strip a hardening field in a scratch copy and catch it; (6) see a
 generated Secret in the render; (7) pin a remote base to a commit; (8) promote
 one image pin and read the diff; (9) enable optional components and see the
-honest "needs the CRD" behaviour.
+honest "needs the CRD" behaviour; (9a to 9i) generators, replacements,
+components, transformer configs, failing builds, schema checks and a KRM
+function, with no cluster.
 
 ### 0. Prerequisites: a fresh cluster, the images (self-bootstrapping)
 
@@ -818,6 +839,884 @@ kubectl delete -k examples/bookstore/kustomize/overlays/dev
 kind delete cluster --name bookstore
 ```
 
+### Kustomize depth, with no cluster (steps 9a to 9i)
+
+Steps 9a to 9i need no cluster, and they are a second recording, described at
+the start of this section. Each step renders a scratch tree built from
+heredocs, with `kubectl kustomize` or with the standalone `kustomize` and
+`kubeconform` that step 9a downloads. The workload is the 01.01 baseline, and
+the image is the locally built `bookstore/catalog:dev`, which a render never
+pulls. Run the steps from `full-guide/`, in bash, because step 9f reads
+`PIPESTATUS`. Set `work` to a new empty directory that nothing else uses, for
+example `work=$(mktemp -d)`, because step 9i empties it, and put `$work/bin`
+on your `PATH` (`export PATH="$work/bin:$PATH"`). The transcript shows the
+directory as `<work>`. The two downloads are Linux amd64 builds and step 9i
+reads `/proc`, so run the steps on a Linux amd64 machine, or pick the matching
+release files for your platform and check them against the same published
+checksum files. A letter after a number, such as 9h, is always a step of this
+recording, and a plain number is a section.
+
+#### 9a. Pin the tools; what kubectl embeds
+
+`kubectl` v1.37.2 embeds Kustomize v5.8.1, the version its `go.mod` names.
+A render with `kubectl kustomize` therefore uses v5.8.1, and a render with
+a standalone `kustomize` can use another version. The embedded copy has no
+`--enable-exec` flag, and step 9h needs that flag, so that step uses the
+standalone binary. Both standalone downloads below are pinned to a release.
+Each one is checked against its published SHA-256 before it is extracted.
+
+```sh
+kubectl version --client | sed -n '1,2p'
+kubectl kustomize --help | grep -cE -e '--enable-exec' ; kubectl kustomize --help | grep -oE -e '--(enable-alpha-plugins|enable-helm|load-restrictor)' | sort -u
+```
+
+<!-- gate: output -->
+
+```text
+Client Version: v1.37.2
+Kustomize Version: v5.8.1
+0
+--enable-alpha-plugins
+--enable-helm
+--load-restrictor
+```
+
+```sh
+mkdir -p "$work/bin" "$work/dl" && cd "$work/dl" &&
+KSHA=029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d &&
+curl -fsSLO https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/kustomize_v5.8.1_linux_amd64.tar.gz &&
+curl -fsSLO https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/checksums.txt &&
+echo "$KSHA  kustomize_v5.8.1_linux_amd64.tar.gz" | sha256sum -c - &&
+grep -c "$KSHA" checksums.txt &&
+tar -xzf kustomize_v5.8.1_linux_amd64.tar.gz -C "$work/bin" kustomize && kustomize version
+```
+
+<!-- gate: output -->
+
+```text
+kustomize_v5.8.1_linux_amd64.tar.gz: OK
+1
+v5.8.1
+```
+
+```sh
+cd "$work/dl" &&
+CSHA=9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883 &&
+curl -fsSLO https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz &&
+curl -fsSLO https://github.com/yannh/kubeconform/releases/download/v0.8.0/CHECKSUMS &&
+echo "$CSHA  kubeconform-linux-amd64.tar.gz" | sha256sum -c - &&
+grep -c "$CSHA" CHECKSUMS &&
+tar -xzf kubeconform-linux-amd64.tar.gz -C "$work/bin" kubeconform && kubeconform -v
+```
+
+<!-- gate: output -->
+
+```text
+kubeconform-linux-amd64.tar.gz: OK
+1
+v0.8.0
+```
+
+The `OK` lines come from `sha256sum -c`, which compares the download with
+the hash typed in the command. The `1` is the count of lines in the
+published checksum file that hold the same hash, so the typed value matches
+what the project published. A mismatch in either check stops the `&&` chain
+before anything is extracted. Kustomize v5.8.3 was published on 2026-10-08,
+so the copy that kubectl embeds lags the newest standalone release. Pin the
+standalone binary and the kubectl version together, and check both in CI.
+
+#### 9b. Generators: merge, replace, and the hash
+
+A `configMapGenerator` in the base makes a ConfigMap whose name carries a
+content hash, and it rewrites each reference to that name. The dev overlay
+uses `behavior: merge`: keys already in the base stay, and the overlay's
+keys are added or updated. The prod overlay uses `behavior: replace`, which
+keeps only the keys the overlay lists. Merge and replace find the base's
+ConfigMap by name and namespace, so the overlay's generator must use the
+base's name, and its namespace must match the base's.
+
+The base's Deployment is shown in full, because the step applies the
+01.01 baseline to it.
+
+```sh
+mkdir -p "$work/app/base" "$work/app/overlays/dev" "$work/app/overlays/prod"
+cat > "$work/app/base/deployment.yaml" <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: catalog-demo}
+  template:
+    metadata:
+      labels: {app: catalog-demo}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: catalog
+          image: bookstore/catalog:dev
+          envFrom:
+            - configMapRef: {name: catalog-config}
+          env:
+            - name: PUBLIC_URL
+              value: https://placeholder/api
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /etc/catalog}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - name: config
+          configMap: {name: catalog-config}
+EOF
+cat > "$work/app/base/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+configMapGenerator:
+  - name: catalog-config
+    literals:
+      - LOG_LEVEL=info
+      - CACHE_TTL_SECONDS=60
+EOF
+cat > "$work/app/overlays/dev/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+configMapGenerator:
+  - name: catalog-config
+    behavior: merge
+    literals:
+      - LOG_LEVEL=debug
+      - FEATURE_X=on
+EOF
+cat > "$work/app/overlays/prod/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+configMapGenerator:
+  - name: catalog-config
+    behavior: replace
+    literals:
+      - LOG_LEVEL=warn
+EOF
+for o in base overlays/dev overlays/prod; do echo "== $o"; kubectl kustomize "$work/app/$o" | awk 'BEGIN{RS="\n---\n"} /kind: ConfigMap/' | sed -n '/^data:/,$p'; kubectl kustomize "$work/app/$o" | grep -E 'name: catalog-config' | sort | uniq -c; done
+```
+
+<!-- gate: output -->
+
+```text
+== base
+data:
+  CACHE_TTL_SECONDS: "60"
+  LOG_LEVEL: info
+kind: ConfigMap
+metadata:
+  name: catalog-config-dggmkfbmf4
+      1             name: catalog-config-dggmkfbmf4
+      1           name: catalog-config-dggmkfbmf4
+      1   name: catalog-config-dggmkfbmf4
+== overlays/dev
+data:
+  CACHE_TTL_SECONDS: "60"
+  FEATURE_X: "on"
+  LOG_LEVEL: debug
+kind: ConfigMap
+metadata:
+  name: catalog-config-b22t5c4995
+      1             name: catalog-config-b22t5c4995
+      1           name: catalog-config-b22t5c4995
+      1   name: catalog-config-b22t5c4995
+== overlays/prod
+data:
+  LOG_LEVEL: warn
+kind: ConfigMap
+metadata:
+  name: catalog-config-dfk4bdbtkk
+      1             name: catalog-config-dfk4bdbtkk
+      1           name: catalog-config-dfk4bdbtkk
+      1   name: catalog-config-dfk4bdbtkk
+```
+
+The ConfigMap's own name, the Deployment's `envFrom` and its volume all
+carry the one hashed name in each render. Dev keeps
+`CACHE_TTL_SECONDS` from the base and adds `FEATURE_X`. Prod keeps only
+`LOG_LEVEL`.
+
+Next, change one literal in the base and read the name again. The hash is
+the rollout: a new name changes the pod template, so the Deployment rolls.
+
+```sh
+names() { kubectl kustomize "$1" | grep -oE 'catalog-config-[a-z0-9]+' | sort -u; }
+echo "before: $(names "$work/app/base")"
+sed -i 's/CACHE_TTL_SECONDS=60/CACHE_TTL_SECONDS=61/' "$work/app/base/kustomization.yaml"
+echo "after one literal changed: $(names "$work/app/base")"
+sed -i 's/CACHE_TTL_SECONDS=61/CACHE_TTL_SECONDS=60/' "$work/app/base/kustomization.yaml"
+```
+
+<!-- gate: output -->
+
+```text
+before: catalog-config-dggmkfbmf4
+after one literal changed: catalog-config-629f6d257h
+```
+
+Some generators must keep a fixed name, because another system reads
+them. `generatorOptions` turns the suffix off for every generator in its
+file. This example also makes the ConfigMap immutable and adds labels and
+an annotation.
+
+```sh
+mkdir -p "$work/app/opts" && cat > "$work/app/opts/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+generatorOptions:
+  disableNameSuffixHash: true
+  immutable: true
+  labels: {app.kubernetes.io/part-of: bookstore}
+  annotations: {example.com/owner: platform}
+configMapGenerator:
+  - name: fixed-name
+    literals: [KEY=value]
+EOF
+kubectl kustomize "$work/app/opts"
+```
+
+<!-- gate: output -->
+
+```text
+apiVersion: v1
+data:
+  KEY: value
+immutable: true
+kind: ConfigMap
+metadata:
+  annotations:
+    example.com/owner: platform
+  labels:
+    app.kubernetes.io/part-of: bookstore
+  name: fixed-name
+```
+
+The upstream configMapGenerator page says that an overlay generator which
+overrides an existing ConfigMap does not itself cause suffixing, and it
+advises defining the generator in the base to get the suffix. This run
+follows that advice: the generator is in the base, and the dev and prod
+names both carry a hash (`b22t5c4995` and `dfk4bdbtkk`), each different
+from the base's. This run did not test an overlay that overrides a plain,
+not generated, ConfigMap, so check the name in your own render in that
+case. The hash rule is item 3 of
+[How it works under the hood](#how-it-works-under-the-hood). A generated
+Secret also shows its value in the render, as
+[step 6](#6-a-generated-secret-is-in-the-render-deliberate) shows.
+
+#### 9c. Replacements: one value, written where it is needed
+
+The Ingress host is the source. The `replacements:` entry copies it into
+the `PUBLIC_URL` environment variable and into a new annotation. For the
+variable, `options.index: 2` picks the host out of a `/`-split value. For
+the annotation, `create: true` adds the field when it is missing.
+
+The `patches:` entry in the same overlay changes the host first. The
+replacement then reads the patched value, because replacements run after
+patches. `replacements:` takes the place of `vars:`, which was deprecated
+in v5.0.0. Field paths can select a list item by name, as `[name=catalog]`
+does here.
+
+```sh
+cat > "$work/app/base/ingress.yaml" <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: catalog
+spec:
+  rules:
+    - host: catalog.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: catalog-demo, port: {number: 8080}}
+EOF
+(cd "$work/app/base" && kustomize edit add resource ingress.yaml)
+mkdir -p "$work/app/overlays/edge" && cat > "$work/app/overlays/edge/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target: {kind: Ingress, name: catalog}
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: books.example.com
+replacements:
+  - source:
+      kind: Ingress
+      name: catalog
+      fieldPath: spec.rules.0.host
+    targets:
+      - select: {kind: Deployment, name: catalog-demo}
+        fieldPaths:
+          - spec.template.spec.containers.[name=catalog].env.[name=PUBLIC_URL].value
+        options: {delimiter: "/", index: 2}
+      - select: {kind: Ingress, name: catalog}
+        fieldPaths:
+          - metadata.annotations.[example.com/public-host]
+        options: {create: true}
+EOF
+kubectl kustomize "$work/app/overlays/edge" | grep -nE 'host:|PUBLIC_URL|value: https|public-host'
+```
+
+<!-- gate: output -->
+
+```text
+26:        - name: PUBLIC_URL
+27:          value: https://books.example.com/api
+67:    example.com/public-host: books.example.com
+71:  - host: books.example.com
+```
+
+The four matching lines show the patched host in both targets. The
+`PUBLIC_URL` value keeps its path, `/api`, because only the host segment
+is copied.
+
+The next deliberate failure names an environment variable that the
+Deployment does not have.
+
+```sh
+# deliberate: a target path that names an env var the Deployment does not have
+mkdir -p "$work/app/overlays/edge-bad" &&
+sed 's/\[name=PUBLIC_URL\]/[name=NO_SUCH_VAR]/' "$work/app/overlays/edge/kustomization.yaml" > "$work/app/overlays/edge-bad/kustomization.yaml" &&
+kubectl kustomize "$work/app/overlays/edge-bad"
+```
+
+<!-- gate: output -->
+
+```text
+error: unable to find field "spec.template.spec.containers.[name=catalog].env.[name=NO_SUCH_VAR].value" in replacement target
+```
+
+#### 9d. A component with its own patch, generator and resource
+
+A component can carry its own resource, patch and generator. Here the
+component adds a PodDisruptionBudget, a JSON6902 annotation and a merged
+ConfigMap key. The overlay that opts in sets `namePrefix: ha-`.
+
+Kustomize builds in this order: resources, the config merge, generators,
+components, then the overlay's own transformers (from the v5.8.1 source).
+So the overlay's `namePrefix` reaches what the component adds, as the
+output shows. The component merges into a ConfigMap
+that the base generates, so it needs that base.
+
+```sh
+mkdir -p "$work/app/components/pdb" "$work/app/overlays/ha"
+cat > "$work/app/components/pdb/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - pdb.yaml
+patches:
+  - target: {kind: Deployment, name: catalog-demo}
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: {example.com/disruption-budget: "1"}
+configMapGenerator:
+  - name: catalog-config
+    behavior: merge
+    literals: [DRAIN_GRACE_SECONDS=30]
+EOF
+cat > "$work/app/components/pdb/pdb.yaml" <<'EOF'
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: catalog-demo
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app: catalog-demo}
+EOF
+cat > "$work/app/overlays/ha/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namePrefix: ha-
+resources:
+  - ../../base
+components:
+  - ../../components/pdb
+EOF
+kubectl kustomize "$work/app/overlays/ha" | grep -E '^kind:|^  name:|disruption-budget|DRAIN_GRACE|maxUnavailable|name: ha-catalog-config' | sort | uniq -c
+```
+
+<!-- gate: output -->
+
+```text
+      1             name: ha-catalog-config-2db7m92kk5
+      1           name: ha-catalog-config-2db7m92kk5
+      1     example.com/disruption-budget: "1"
+      1   DRAIN_GRACE_SECONDS: "30"
+      1   maxUnavailable: 1
+      1   name: ha-catalog
+      1   name: ha-catalog-config-2db7m92kk5
+      2   name: ha-catalog-demo
+      1 kind: ConfigMap
+      1 kind: Deployment
+      1 kind: Ingress
+      1 kind: PodDisruptionBudget
+```
+
+The `ha-catalog-demo` name appears twice: once on the Deployment and once
+on the PodDisruptionBudget that the component adds. `ha-catalog` is the
+Ingress that step 9c added to the base. The merged ConfigMap
+keeps its hash, and its new key `DRAIN_GRACE_SECONDS` sits beside the
+base keys. The overlay did not repeat any of this. For the table of
+components that the chapter uses, see
+[step 9](#9-enable-an-optional-component-and-be-honest-about-crds).
+
+Component support differs by tool. Flux labels components as an alpha
+feature of Kustomize and therefore experimental in Flux. Argo CD supports
+components since v2.10.
+
+#### 9e. Transformer configurations
+
+A `namePrefix` renames the ScaledObject, but it does not rename the
+`scaleTargetRef` inside it. Kustomize does not know that this field names
+a Deployment. A transformer configuration tells it. The `nameReference`
+entry goes in a separate file, and the kustomization lists that file under
+`configurations:`. It does not go inside the kustomization itself.
+
+This is a render demonstration. The Bookstore's overlays set no prefix,
+and this step does not change them. The copy below sits in a scratch tree.
+
+```sh
+cp -r examples/bookstore/kustomize "$work/kz" && mkdir -p "$work/kz/overlays/pfx" &&
+cat > "$work/kz/overlays/pfx/kustomization.yaml" <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namePrefix: v2-
+resources:
+  - ../dev
+components:
+  - ../../components/keda
+EOF
+kubectl kustomize "$work/kz/overlays/pfx" | awk 'BEGIN{RS="\n---\n"} /kind: ScaledObject/' | grep -E '^  name:|^  scaleTargetRef:|^    name:'
+```
+
+<!-- gate: output -->
+
+```text
+  name: v2-payments-worker
+  scaleTargetRef:
+    name: payments-worker
+```
+
+The next block adds the transformer configuration and renders again.
+
+```sh
+cat > "$work/kz/overlays/pfx/scaledobject-names.yaml" <<'EOF'
+nameReference:
+  - kind: Deployment
+    version: v1
+    group: apps
+    fieldSpecs:
+      - kind: ScaledObject
+        group: keda.sh
+        version: v1alpha1
+        path: spec/scaleTargetRef/name
+EOF
+printf 'configurations:\n  - scaledobject-names.yaml\n' >> "$work/kz/overlays/pfx/kustomization.yaml"
+kubectl kustomize "$work/kz/overlays/pfx" | awk 'BEGIN{RS="\n---\n"} /kind: ScaledObject/' | grep -E '^  name:|^  scaleTargetRef:|^    name:'
+```
+
+<!-- gate: output -->
+
+```text
+  name: v2-payments-worker
+  scaleTargetRef:
+    name: v2-payments-worker
+```
+
+#### 9f. Failing builds, and one that does not fail (deliberate)
+
+Each deliberate failure below is a short scratch tree in `$work`, and
+none of them touches the repository. Four of the five cases stop the build
+with an error, and each error names the path or the id that failed. Case 3a
+does not fail at all. Read it as a warning sign: a render that looks right
+can be the old one. In the errors, `<work>` stands for the scratch
+directory.
+
+```sh
+# 1: a path that does not exist
+mkdir -p "$work/bad1" && printf 'resources:\n  - missing.yaml\n' > "$work/bad1/kustomization.yaml"
+kubectl kustomize "$work/bad1"
+```
+
+<!-- gate: output -->
+
+```text
+error: accumulating resources: accumulation err='accumulating resources from 'missing.yaml': evalsymlink failure on '<work>/bad1/missing.yaml' : lstat <work>/bad1/missing.yaml: no such file or directory': must build at directory: not a valid directory: evalsymlink failure on '<work>/bad1/missing.yaml' : lstat <work>/bad1/missing.yaml: no such file or directory
+```
+
+```sh
+# 2: a file outside the kustomization root, then the same build with the flag
+mkdir -p "$work/bad2" && cp "$work/app/base/ingress.yaml" "$work/shared.yaml"
+printf 'resources:\n  - ../shared.yaml\n' > "$work/bad2/kustomization.yaml"
+kubectl kustomize "$work/bad2"
+kubectl kustomize --load-restrictor LoadRestrictionsNone "$work/bad2" | grep -E '^kind:|^  name:'
+```
+
+<!-- gate: output -->
+
+```text
+error: accumulating resources: accumulation err='accumulating resources from '../shared.yaml': security; file '<work>/shared.yaml' is not in or below '<work>/bad2'': must build at directory: '<work>/shared.yaml': file is not directory
+kind: Ingress
+  name: catalog
+```
+
+The root restriction is the default (item 2 of How it works under the
+hood explains why). `--load-restrictor LoadRestrictionsNone` lifts it
+for this one scratch build, and the second command shows the file rendered.
+Do not use that flag to commit a build. Keep the file inside the root.
+
+```sh
+# 3a: a patch with a target that matches nothing is not an error
+mkdir -p "$work/bad3" && cat > "$work/bad3/kustomization.yaml" <<'EOF'
+resources:
+  - ../app/base
+patches:
+  - target: {kind: Deployment, name: catalogue-demo}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+EOF
+kubectl kustomize "$work/bad3" | grep -n 'replicas'; echo "exit ${PIPESTATUS[0]}"
+```
+
+<!-- gate: output -->
+
+```text
+14:  replicas: 1
+exit 0
+```
+
+The `target:` names `catalogue-demo`, which is not in the build. The patch
+matches nothing, so Kustomize does not report it, and the render keeps
+`replicas: 1`. The exit code is 0. To catch this, diff the render against
+the render without the patch, or grep the field you meant to change and
+read the value. A render scan such as `trivy config` will not report it
+either, because the render is valid.
+
+```sh
+# 3b: a patch with no target, whose own metadata names nothing in the build
+mkdir -p "$work/bad3b" && cat > "$work/bad3b/kustomization.yaml" <<'EOF'
+resources:
+  - ../app/base
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: catalogue-demo
+      spec:
+        replicas: 3
+EOF
+kubectl kustomize "$work/bad3b"
+```
+
+<!-- gate: output -->
+
+```text
+error: no resource matches strategic merge patch "Deployment.v1.apps/catalogue-demo.[noNs]": no matches for Id Deployment.v1.apps/catalogue-demo.[noNs]; failed to find unique target for patch Deployment.v1.apps/catalogue-demo.[noNs]
+```
+
+```sh
+# 4: the same object twice
+mkdir -p "$work/bad4" && cp "$work/app/base/deployment.yaml" "$work/bad4/a.yaml" && cp "$work/app/base/deployment.yaml" "$work/bad4/b.yaml"
+printf 'resources:\n  - a.yaml\n  - b.yaml\n' > "$work/bad4/kustomization.yaml"
+kubectl kustomize "$work/bad4"
+```
+
+<!-- gate: output -->
+
+```text
+error: accumulating resources: accumulation err='merging resources from 'b.yaml': may not add resource with an already registered id: Deployment.v1.apps/catalog-demo.[noNs]': must build at directory: '<work>/bad4/b.yaml': file is not directory
+```
+
+Case 3b is a patch with no `target:`. Kustomize takes the object id from
+the patch's own metadata, here `catalogue-demo`, and finds no object with
+that id, so this form fails where case 3a stays silent. Case 4 lists one
+file twice in `resources:`. The build rejects the second copy while it
+accumulates resources, before any patch runs.
+
+#### 9g. Validate the render with no cluster
+
+Kustomize merges a patch whatever the field name, so a typo can reach the
+render. A schema check can catch it without a server. `kubeconform` reads
+the render from stdin, checks each object against the Kubernetes v1.37.0
+schemas (the default schema repository, with strict mode), and prints a
+summary. This is a client-side check. It is not the server dry run in step
+4, which asks the API server to admit the object.
+
+```sh
+kubectl kustomize examples/bookstore/kustomize/overlays/prod | kubeconform -strict -kubernetes-version 1.37.0 -summary -
+kubectl kustomize "$work/kz/overlays/pfx" | kubeconform -strict -kubernetes-version 1.37.0 -summary -
+kubectl kustomize "$work/kz/overlays/pfx" | kubeconform -strict -kubernetes-version 1.37.0 -ignore-missing-schemas -summary -
+```
+
+<!-- gate: output -->
+
+```text
+Summary: 48 resources found parsing stdin - Valid: 48, Invalid: 0, Errors: 0, Skipped: 0
+# ...
+stdin - ScaledObject v2-payments-worker failed validation: could not find schema for ScaledObject
+stdin - TriggerAuthentication v2-rabbitmq-trigger-auth failed validation: could not find schema for TriggerAuthentication
+Summary: 47 resources found parsing stdin - Valid: 45, Invalid: 0, Errors: 2, Skipped: 0
+Summary: 47 resources found parsing stdin - Valid: 45, Invalid: 0, Errors: 0, Skipped: 2
+```
+
+The transcript prints the second and third commands together, so the
+block marks the lines between with `# ...`. The prod overlay validates in
+full: 48 of 48. The `pfx` tree has two kinds
+that the default schema repository does not have, `ScaledObject` and
+`TriggerAuthentication`, which come from KEDA. Without
+`-ignore-missing-schemas` they count as errors. With it, they are skipped,
+and the summary says so.
+
+```sh
+# deliberate: kustomize merges a misspelt field without complaint
+mkdir -p "$work/typo" && cat > "$work/typo/kustomization.yaml" <<'EOF'
+resources:
+  - ../app/base
+patches:
+  - target: {kind: Deployment, name: catalog-demo}
+    patch: |-
+      - op: add
+        path: /spec/replicass
+        value: 3
+EOF
+kubectl kustomize "$work/typo" | grep -n 'replicass'
+kubectl kustomize "$work/typo" | kubeconform -strict -kubernetes-version 1.37.0 -summary -
+```
+
+<!-- gate: output -->
+
+```text
+15:  replicass: 3
+stdin - Deployment catalog-demo is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with 'https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v1.37.0-standalone-strict/deployment-apps-v1.json#' - at '/spec': additional properties 'replicass' not allowed
+Summary: 3 resources found parsing stdin - Valid: 2, Invalid: 1, Errors: 0, Skipped: 0
+```
+
+Kustomize wrote `replicass` into the render, and kubeconform rejected it.
+Neither tool stopped the other: the build exited 0, and the schema check
+was the step that failed.
+
+#### 9h. A KRM exec function: alpha, off by default, not in kubectl
+
+A KRM function is a program. Kustomize writes a `kind: ResourceList` to
+its stdin, and the function writes a ResourceList to stdout. An exec
+function names its program in the `config.kubernetes.io/function`
+annotation, with `exec: path:` relative to the kustomization. The script
+below reads a `greeting` field and prints a ConfigMap.
+
+The script `greeter.sh` is 15 lines, and it is **script-only** in this
+chapter. It holds the ResourceList that it prints as a heredoc, and the
+manifest gate cannot tell that text from a manifest to apply, so the chapter
+describes it and does not print it. It reads stdin into a variable, takes
+the text after `greeting:` with `sed`, and prints a ResourceList with one
+ConfigMap, `from-function`, whose `greeting` is that text. The full text is
+step 9h of
+[`07-02-depth.sh`](../examples/security-lab/labs/07-02-depth.sh) and of the
+[transcript](../examples/security-lab/evidence/07-02.txt). Copy it from
+there to run this step. The block below shows every other line as it ran.
+
+Exec functions are alpha and off by default. Standalone `kustomize build`
+needs `--enable-alpha-plugins` and `--enable-exec`. `kubectl kustomize`
+has `--enable-alpha-plugins` but no `--enable-exec` (step 9a). The four
+runs below show each combination.
+
+```sh
+mkdir -p "$work/fn" && cd "$work/fn" &&
+# greeter.sh is written here, from a heredoc: see the note above this block
+chmod +x greeter.sh &&
+cat > greeter.yaml <<'EOF'
+apiVersion: example.com/v1
+kind: Greeter
+metadata:
+  name: hello
+  annotations:
+    config.kubernetes.io/function: |
+      exec:
+        path: ./greeter.sh
+spec:
+  greeting: hello from a function
+EOF
+printf 'generators:\n  - greeter.yaml\n' > kustomization.yaml
+echo "-- kubectl kustomize, no flag"; kubectl kustomize .; echo "exit $?"
+echo "-- kubectl kustomize --enable-alpha-plugins"; kubectl kustomize --enable-alpha-plugins .; echo "exit $?"
+echo "-- kustomize build, no flag"; kustomize build .; echo "exit $?"
+echo "-- kustomize build --enable-alpha-plugins --enable-exec"; kustomize build --enable-alpha-plugins --enable-exec .; echo "exit $?"
+```
+
+<!-- gate: output -->
+
+```text
+-- kubectl kustomize, no flag
+error: loading generator plugins: failed to load generator: external plugins disabled; unable to load external plugin 'Greeter'
+exit 1
+-- kubectl kustomize --enable-alpha-plugins
+exit 0
+-- kustomize build, no flag
+Error: loading generator plugins: failed to load generator: external plugins disabled; unable to load external plugin 'Greeter'
+exit 1
+-- kustomize build --enable-alpha-plugins --enable-exec
+apiVersion: v1
+data:
+  greeting: hello from a function
+kind: ConfigMap
+metadata:
+  name: from-function
+exit 0
+```
+
+The second run is the trap. With `--enable-alpha-plugins` alone, `kubectl
+kustomize` prints nothing and exits 0. The generator produces no output,
+and no error says so. A pipe such as `kubectl kustomize . | kubectl apply
+-f -` would hand `kubectl apply` an empty stream. Only the standalone
+binary with both flags runs the function.
+
+The function's input is also worth reading, because that is how you debug
+a function. This deliberate version of the script prints what it received
+on stderr and exits 1. The output is the ResourceList that Kustomize sent,
+including `functionConfig`, which is the Greeter object itself.
+
+```sh
+# deliberate: a function that prints what kustomize sent it, then fails
+cd "$work/fn" && mkdir -p ../fn2 && cp greeter.yaml ../fn2/greeter.yaml &&
+printf '#!/bin/sh\ncat >&2\nexit 1\n' > ../fn2/greeter.sh && chmod +x ../fn2/greeter.sh &&
+printf 'generators:\n  - greeter.yaml\n' > ../fn2/kustomization.yaml &&
+kustomize build --enable-alpha-plugins --enable-exec ../fn2
+```
+
+<!-- gate: output -->
+
+```text
+apiVersion: config.kubernetes.io/v1
+kind: ResourceList
+items:
+- apiVersion: example.com/v1
+  kind: Greeter
+  metadata:
+    annotations:
+      config.kubernetes.io/function: |
+        exec:
+          path: ./greeter.sh
+      config.kubernetes.io/local-config: 'true'
+      config.kubernetes.io/index: '0'
+      internal.config.kubernetes.io/index: '0'
+      internal.config.kubernetes.io/annotations-migration-resource-id: '0'
+      internal.config.kubernetes.io/id: '1'
+      config.k8s.io/id: '1'
+    name: hello
+  spec:
+    greeting: hello from a function
+functionConfig:
+  apiVersion: example.com/v1
+  kind: Greeter
+  metadata:
+    annotations:
+      config.kubernetes.io/function: |
+        exec:
+          path: ./greeter.sh
+      config.kubernetes.io/local-config: 'true'
+    name: hello
+  spec:
+    greeting: hello from a function
+Error: couldn't execute function: exit status 1
+```
+
+Treat an exec function as code that runs with your privileges. The
+upstream guide says that Kustomize plugins do not run in any kind of
+sandbox, and that a user must never enable a plugin from an untrusted
+source. The exec style has no security model of its own. The upstream
+guide recommends containerized KRM functions for new work. This step does
+not run one, because a container function needs Docker and an image pull.
+KEP-2953, which would graduate the plugin system, is still provisional.
+
+Argo CD has two routes. `kustomize.buildOptions` in `argocd-cm` passes
+flags to `kustomize build`. Its page does not list `--enable-alpha-plugins`,
+so check that flag before you rely on it. A config management plugin
+sidecar is the other route, and the one that runs a renderer Argo CD does
+not support natively.
+
+#### 9i. Footprint and cleanup
+
+The footprint lines read `/proc`, so they run on Linux only. A Mac has no
+`/proc`. The last command deletes everything under `$work`, which is why
+that directory must be one you made for this, and counts what is left.
+
+```sh
+python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
+grep -E 'MemTotal|MemAvailable' /proc/meminfo
+cat /proc/pressure/memory
+find "$work" -mindepth 1 -delete && echo "files left in the scratch directory: $(find "$work" -mindepth 1 | wc -l)"
+```
+
+<!-- gate: output -->
+
+```text
+peak resident memory of kubectl kustomize (prod overlay): 80172 KiB
+MemTotal:       16366628 kB
+MemAvailable:   15136292 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=1
+full avg10=0.00 avg60=0.00 avg300=0.00 total=1
+# ...
+files left in the scratch directory: 0
+```
+
+The prod render peaked at 80172 KiB, about 78 MiB. The runner had about
+16 GiB of memory, and the memory pressure averages are 0.00, so the render
+did not compete with anything. The steps need a shell, curl, tar,
+`sha256sum`, python3, kubectl and the two downloaded binaries. They create
+no containers and no cluster, so there is no `docker stats` figure to give:
+the footprint is the peak memory of `kubectl kustomize` plus the memory
+pressure file.
+
+#### Cited, not run
+
+These parts of the section rest on upstream pages that were read on
+2026-12-18, not on a run. Each source is in *Further reading*.
+
+- **CUE, KCL, cdk8s, Timoni and Jsonnet.** None was installed or run. The
+  [typed configuration](#typed-configuration-cue-kcl-cdk8s-timoni-jsonnet-cited-not-run)
+  table states only what each project's own page says.
+- **Containerized KRM functions, and `kpt`.** A container function needs
+  Docker and an image pull, so only the exec form ran (step 9h). Upstream
+  recommends the container form for new work, in the extending-Kustomize
+  guide.
+- **The Argo CD config management plugin sidecar, and Flux
+  `postBuild.substitute` and `substituteFrom`.** Both need a cluster with
+  the controller, and this recording used none.
+- **A `docker stats` footprint.** No container ran, so none exists.
+
 ## How it works under the hood
 
 **The build pipeline.** `kubectl kustomize <DIR>` (equivalently `kustomize
@@ -835,7 +1734,8 @@ pipeline**. There is no templating step anywhere in it:
    path may **not** escape the kustomization root directory. This is *why this
    tree vendors byte-identical copies into `base/` instead of referencing
    `../../raw-manifests/<F>.yaml`*; `kubectl apply -k` does **not** expose
-   `--load-restrictor LoadRestrictionsNone`, so a `../../raw-manifests`
+   `--load-restrictor LoadRestrictionsNone` (`kubectl kustomize` does, and
+   step 9f uses it for a scratch build only), so a `../../raw-manifests`
    reference would make `kubectl apply -k` (and Argo CD / Flux, which also
    default to the restricted loader) fail. Vendoring keeps the tree
    self-contained and flag-free. The copies match their raw originals byte for
@@ -856,16 +1756,20 @@ pipeline**. There is no templating step anywhere in it:
    mechanics are taught here, used in [ch.04](04-gitops-argocd.md)'s GitOps
    flow where rollout-on-config-change matters. A generated Secret is also a
    leak in the render: step 6 shows the value.
-4. **Transformers** run in a **fixed order** (not file order): `namespace` →
-   `labels`/`annotations` → `namePrefix`/`nameSuffix` → `images` → `replicas`
-   → `patches` → reference rewrites. Each is a typed operation on the parsed
-   objects. `namespace:` sets `.metadata.namespace` **and is built-in-aware**:
-   it does **not** stamp a namespace onto cluster-scoped kinds; the
-   Bookstore's three `PriorityClass` objects (and, in components, `GatewayClass`
-   / `ClusterPolicy` / `VolumeSnapshotClass`) render **namespace-free**
-   (verified). `namePrefix`/`nameSuffix` rename objects *and* fix references to
-   them; `images:` rewrites `newName`/`newTag`/`newDigest`; `replicas:` sets
-   counts on workloads by name.
+4. **Transformers** run in a **fixed order** (not file order). In Kustomize
+   v5.8.1 the source lists them as strategic-merge patches, `patches`,
+   `namespace`, `namePrefix`, `nameSuffix`, `labels`, `annotations`, JSON6902
+   patches, `replicas`, `images` and `replacements`
+   (`configureBuiltinTransformers` in
+   `api/internal/target/kusttarget_configplugin.go`). Each is a typed
+   operation on the parsed objects. `namespace:` sets `.metadata.namespace`
+   **and is built-in-aware**: it does **not** stamp a namespace onto
+   cluster-scoped kinds; the Bookstore's three `PriorityClass` objects (and,
+   in components, `GatewayClass` / `ClusterPolicy` / `VolumeSnapshotClass`)
+   render **namespace-free** (verified). `namePrefix`/`nameSuffix` rename
+   objects *and* fix references to them; `images:` rewrites
+   `newName`/`newTag`/`newDigest`; `replicas:` sets counts on workloads by
+   name.
 5. **Validate & emit** one deterministic multi-document stream. `kubectl
    kustomize` stops here; `kubectl apply -k` pipes it to the API server, where
    **normal admission still runs**: schema validation and **Pod Security
@@ -947,27 +1851,32 @@ identical; only the *source* of the values moves out of Git).
 (`kind: Component`) is a *reusable, optional mix-in*; it is **not** built on
 its own; an overlay pulls it in via `components:`, and it can itself add
 `resources:` and `patches:`. Components are the exact Kustomize analog of
-ch.01's Helm value toggles: the base stays vanilla-cluster-clean (zero `no
-matches for kind`), and an environment opts into `servicemonitor` / `keda` /
-`gateway` / `kyverno` / `snapshot` / `canary`. Components run **after** the
-base's transformers in the overlay's pipeline, which is why a component can
-`$patch: delete` a base object (the `gateway` component deletes the base
-Ingress so only the Gateway-API stack remains: the structural form of the
-chart's `ingress`-XOR-`gateway` invariant; the `canary` component deletes the
-base `catalog` Deployment **and its HPA 82-**: both, in the one component, so
-the stable/canary pair replaces the Deployment and no autoscaler is left
-pointing at a resource that no longer exists; an overlay enabling `canary`
-must not *also* delete the HPA itself, as kustomize errors on two patches
-deleting the same resource id).
+ch.01's Helm value toggles: the base stays vanilla-cluster-clean (zero
+`no matches for kind`), and an environment opts into `servicemonitor` / `keda`
+/ `gateway` / `kyverno` / `snapshot` / `canary`. Components are accumulated
+**after** the generators and **before** the overlay's own transformers (the
+build order in `kusttarget.go`), so the overlay's `namePrefix` and labels
+reach what a component adds (step 9d). A component's own patches see the
+objects already accumulated, which is why a component can `$patch: delete` a
+base object (the `gateway` component deletes the base Ingress so only the
+Gateway-API stack remains: the structural form of the chart's
+`ingress`-XOR-`gateway` invariant; the `canary` component deletes the base
+`catalog` Deployment **and its HPA 82-**: both, in the one component, so the
+stable/canary pair replaces the Deployment and no autoscaler is left pointing
+at a resource that no longer exists; an overlay enabling `canary` must not
+*also* delete the HPA itself, as kustomize errors on two patches deleting the
+same resource id).
 
 **`vars` → `replacements`.** Old Kustomize used `vars:` to substitute a value
-from one object into another. It is **deprecated**; the modern, more
-predictable mechanism is **`replacements:`**: declare a `source`
+from one object into another. It was **deprecated in v5.0.0**; the modern,
+more predictable mechanism is **`replacements:`**: declare a `source`
 (object+fieldpath) and one or more `targets` (object+fieldpath, with
-list/wildcard support). The Bookstore needs none (the `DB_DSN` is intentionally
-a single literal in `catalog`/`orders`, kept byte-identical *without*
-indirection so it cannot skew), but reach for `replacements:`, not `vars:`,
-not a generator hack, when a value genuinely must flow between objects.
+list/wildcard support). Replacements run last, after patches and images, so
+they copy the final value. Step 9c runs one. The Bookstore needs none (the
+`DB_DSN` is intentionally a single literal in `catalog`/`orders`, kept
+byte-identical *without* indirection so it cannot skew), but reach for
+`replacements:`, not `vars:`, not a generator hack, when a value genuinely
+must flow between objects.
 
 **OpenAPI & built-in transformers.** Kustomize knows the OpenAPI schema of
 built-in kinds (so strategic-merge knows which lists are keyed). For a CRD's
@@ -976,7 +1885,11 @@ custom fields you can supply `openapi:` (a schema) or use a JSON6902 patch
 which is schema-free and exact. Every transformer above is a **built-in
 plugin**; Kustomize also supports out-of-tree plugins, deliberately unused here
 (an external plugin reintroduces the "needs a tool/lang to understand the
-output" cost Kustomize exists to avoid).
+output" cost Kustomize exists to avoid). Plugins and KRM functions are
+**alpha**: they need `--enable-alpha-plugins`, and an exec function also
+needs `--enable-exec`, which `kubectl kustomize` does not have. With only
+`--enable-alpha-plugins`, `kubectl kustomize` skips an exec function
+silently and exits 0. Step 9h shows all four runs.
 
 **Equivalence (why "the base equals the app" is true, not aspirational).** The
 base's 19 files are copies of the in-scope `raw-manifests/*.yaml`, and all 19
@@ -1156,6 +2069,38 @@ tool versions, keep the render deterministic, and never let the chaining
 mutate a selector (the `commonLabels` footgun) or weaken the restricted
 `securityContext`.
 
+### Typed configuration: CUE, KCL, cdk8s, Timoni, Jsonnet (cited, not run)
+
+The steps above stay in plain YAML. Several tools write or check YAML from
+a typed language instead. None of the tools below was installed or run for
+this chapter (see *Cited, not run* after step 9i). The table states only
+what each project's own page says, as read on 2026-12-18.
+
+| Tool | What it is | Status | How its output reaches the cluster |
+|---|---|---|---|
+| CUE | A data validation language "with its roots in logic programming". `cue vet` checks data against constraints, and `cue get go` generates CUE from Go types such as `k8s.io/api/apps/v1`. | Open source. The pages checked give no CNCF status. | Not stated on the pages checked. |
+| Timoni | A package manager for Kubernetes, "powered by CUE and inspired by Helm". Modules are signed OCI artifacts. | The page states no maturity level. It says Timoni pairs with Flux. | A module is installed from its OCI artifact. |
+| KCL | A "constraint-based record and functional language". The capstone names `function-kcl` as a richer Crossplane function in [13.02](../13-grand-capstone-bookstore-platform/02-tenancy-and-crossplane-onboarding.md). | CNCF sandbox, accepted 2023-09-20. | Not stated on the pages checked. |
+| cdk8s | A framework for defining Kubernetes applications in Python, TypeScript, Java or Go. | CNCF sandbox, accepted 2020-11-10. | `cdk8s synth` writes plain Kubernetes YAML into `dist/`. cdk8s does not apply it. |
+| Jsonnet | "A configuration language for app and tool developers" (jsonnet.org). Argo CD renders any `*.jsonnet` file in a directory application itself. | Supported natively by Argo CD. | Argo CD passes build-time values in through `extVars` and `tlas`. |
+
+Every row trades one thing for another. A typed language moves some errors
+from render time to authoring time, and it can supply a schema. It also adds
+a toolchain to every workstation and every pipeline. The chapter already
+names that cost for out-of-tree plugins. Helm templating and Kustomize
+patching avoid a language toolchain, because the YAML is the input.
+
+The common seam is plain YAML. Whatever produces the manifests, the
+`kubeconform` check from step 9g and the `trivy config` scan from the
+hands-on steps apply unchanged to the output.
+
+In GitOps there are three routes. First, render in CI and commit the YAML,
+which works with both Argo CD and Flux. Second, use a native or sidecar
+renderer: Argo CD runs Jsonnet itself, and a config management plugin
+sidecar runs anything else. Third, when you want no language at all, Flux
+can substitute variables after `kustomize build` with
+`postBuild.substitute` or `substituteFrom`.
+
 ## Quick Reference
 
 ```sh
@@ -1183,6 +2128,19 @@ kubectl kustomize .../overlays/prod | grep -A2 'kind: HorizontalPodAutoscaler'  
 grep -rnE '^[[:space:]]*commonLabels[[:space:]]*:' examples/bookstore/kustomize/  # must be empty
 ```
 
+Depth commands (steps 9a to 9i):
+
+```sh
+# Add a resource to a base, as step 9c does (run inside the base directory)
+kustomize edit add resource ingress.yaml
+
+# Schema check of a render with no cluster (step 9g)
+kubectl kustomize DIR | kubeconform -strict -kubernetes-version 1.37.0 -ignore-missing-schemas -summary -
+
+# Count the field a patch was meant to change: a target that matches nothing is silent (step 9f)
+kubectl kustomize DIR | grep -n 'replicas'
+```
+
 Minimal overlay `kustomization.yaml` skeleton (the shape; full set in the tree):
 
 ```yaml
@@ -1204,6 +2162,41 @@ patches:
 components:
   - images                            # prod: digest pins, written by promotion (step 8), kept in a Component
   - ../../components/servicemonitor   # opt-in CRD-backed extra (analog of a Helm toggle)
+```
+
+Generator merge skeleton, for an overlay that changes a ConfigMap whose
+generator is in the base (step 9b):
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+configMapGenerator:
+  - name: catalog-config             # the base's name (and namespace)
+    behavior: merge                  # or replace
+    literals:
+      - LOG_LEVEL=debug
+```
+
+Replacements skeleton, one source value copied into one target field (step
+9c):
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+replacements:
+  - source:
+      kind: Ingress
+      name: catalog
+      fieldPath: spec.rules.0.host
+    targets:
+      - select: {kind: Deployment, name: catalog-demo}
+        fieldPaths:
+          - spec.template.spec.containers.[name=catalog].env.[name=PUBLIC_URL].value
+        options: {delimiter: "/", index: 2}
 ```
 
 Checklist:
@@ -1229,6 +2222,15 @@ Checklist:
 - [ ] Remote bases pinned to a full commit SHA in `?ref=` (step 7)
 - [ ] A promotion changes one file, the images Component, and the render diff
       shows exactly the pins it moved (step 8)
+- [ ] Every patch is followed by a render diff or a count of the field it
+      changes, because a `target:` that matches nothing is silent (step 9f)
+- [ ] A generator that changes config lives in the base, and an overlay
+      merges or replaces it by name (step 9b)
+- [ ] Nothing that is committed needs `--load-restrictor
+      LoadRestrictionsNone`: the files stay inside the kustomization root
+      (step 9f)
+- [ ] `--enable-alpha-plugins` and `--enable-exec` are not set in a shared
+      pipeline without a review of the plugin that they enable (step 9h)
 
 ## Test your understanding
 
@@ -1285,6 +2287,60 @@ Checklist:
 
    </details>
 
+6. **A patch in an overlay has a `target:` with a typo, and
+   `kubectl kustomize` exits 0. Why, and what catches it?**
+   <details><summary>Show answer</summary>
+
+   A patch whose `target:` matches nothing is not an error. Kustomize applies
+   no change and exits 0, so the render still shows the old value (case 3a in
+   step 9f). Diff the render against the render without the patch, or grep
+   the field you meant to change and read the value. A scan of the render
+   will not report it, because the render is valid.
+
+   </details>
+
+7. **A teammate wants `behavior: merge` for a ConfigMap in an overlay, with
+   the generator only in the overlay. Why does the chapter put the generator
+   in the base?**
+   <details><summary>Show answer</summary>
+
+   The overlay's merge or replace finds the base's ConfigMap by name and
+   namespace, so the base must hold it. The upstream page says that an overlay
+   generator which overrides an existing ConfigMap does not itself cause
+   suffixing, and it advises a generator in the base to get the suffix. The
+   suffix is what turns a changed literal into a new name and so into a
+   rollout (step 9b: `dggmkfbmf4` became `629f6d257h` after one literal
+   changed).
+
+   </details>
+
+8. **`kubectl kustomize --enable-alpha-plugins` on a directory with an exec
+   function prints nothing and exits 0. What happened, and where does the
+   function run?**
+   <details><summary>Show answer</summary>
+
+   `kubectl kustomize` has `--enable-alpha-plugins` but no `--enable-exec`
+   (step 9a), so it does not run the exec function, and it does not report
+   that as an error. A pipe into `kubectl apply` would apply nothing. The
+   function runs only under the standalone `kustomize build` with both flags
+   (step 9h). Treat it as code that runs with your privileges: Kustomize has
+   no sandbox for plugins, so a shared pipeline does not enable them without
+   a review.
+
+   </details>
+
+9. **An overlay sets `namePrefix: v2-` and the build includes a ScaledObject.
+   Why does its `scaleTargetRef` keep the old name, and what fixes it?**
+   <details><summary>Show answer</summary>
+
+   Kustomize renames the object and the references that it knows about. A
+   `scaleTargetRef` is a field inside a custom resource, and Kustomize does
+   not know that it names a Deployment. A `nameReference` file, listed under
+   `configurations:` in the kustomization, adds that field to the rename
+   (step 9e).
+
+   </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.11: Building Platform
@@ -1304,3 +2360,26 @@ Checklist:
   and <https://kustomize.io>.
 - Kubernetes: Pod Security Standards, the restricted profile's fields
   <https://kubernetes.io/docs/concepts/security/pod-security-standards/>.
+- Kustomize references, replacements and configMapGenerator:
+  <https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/replacements/>
+  and
+  <https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/>
+- Kustomize guides, components, and extending Kustomize (plugins, KRM
+  functions and the exec form):
+  <https://kubectl.docs.kubernetes.io/guides/config_management/components/>,
+  <https://kubectl.docs.kubernetes.io/guides/extending_kustomize/> and
+  <https://kubectl.docs.kubernetes.io/guides/extending_kustomize/exec_krm_functions/>
+- Kustomize transformer configurations (`nameReference`):
+  <https://github.com/kubernetes-sigs/kustomize/tree/master/examples/transformerconfigs>
+- KEP-2953, Kustomize plugin graduation (provisional):
+  <https://github.com/kubernetes/enhancements/tree/master/keps/sig-cli/2953-kustomize-plugin-graduation>
+- kubeconform: <https://github.com/yannh/kubeconform>
+- Argo CD, Kustomize, config management plugins and Jsonnet:
+  <https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/>,
+  <https://argo-cd.readthedocs.io/en/stable/operator-manual/config-management-plugins/>
+  and <https://argo-cd.readthedocs.io/en/stable/user-guide/jsonnet/>
+- Flux, Kustomization (`postBuild`):
+  <https://fluxcd.io/flux/components/kustomize/kustomizations/>
+- Typed configuration, as read on 2026-12-18: CUE <https://cuelang.org/docs/>,
+  KCL <https://www.kcl-lang.io/>, cdk8s <https://cdk8s.io/docs/latest/>,
+  Timoni <https://timoni.sh/> and Jsonnet <https://jsonnet.org/>.
