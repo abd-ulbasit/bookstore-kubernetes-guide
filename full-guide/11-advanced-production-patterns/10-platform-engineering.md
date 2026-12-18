@@ -363,7 +363,7 @@ ClusterRole and a binding. Do not run them against a shared cluster.
 > steps 0 to 7 and from the DORA steps 7a to 7l. The script
 > `full-guide/examples/security-lab/labs/11-10-adoption.sh` ran on a
 > GitHub-hosted runner, through the generic job of `lab-on-runner.yml`
-> ([the run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50304219585)),
+> ([the run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50316510983)),
 > on a kind cluster of one node with Kubernetes v1.37.0, kubectl v1.37.2,
 > Helm v3.22.1 and Kyverno v1.19.2 from chart 3.9.2. The runner set neither
 > the etcd no-fsync option nor a registry cache, which the lab host used for
@@ -373,12 +373,16 @@ ClusterRole and a binding. Do not run them against a shared cluster.
 > numbers there come from a different cluster from the DORA numbers. The
 > section is tier A, so run it only against a cluster you own.
 >
-> The script ran four times on runners, and the recording is the fourth. The
+> The script ran five times on runners, and the recording is the fifth. The
 > first run passed every check. A later edit fixed a jq error in step 7r, which
 > met a container with no memory figure. Others removed trailing spaces from
 > the table, added the server dry run of step 7o, made step 7r list each
 > container, and made the chart download remove its tarball when a digest check
-> fails. The last of these changed nothing the steps print.
+> fails. The last edit corrected the script's own count of the Deployments that
+> are off the road in the step 7n heading, from three to four, and added
+> Kyverno ClusterRoles to the checks that make the script refuse to start. That
+> edit changed nothing that the steps print except that heading, and the step 7r
+> figures differ from the fourth run because the fifth is a new run.
 
 ### 0. Prerequisites: a cluster (the golden path provisions INTO it)
 
@@ -2109,10 +2113,11 @@ writes a manifest can add it. A policy result is evidence, because the
 cluster evaluated the manifest that was applied. The DORA metrics guide lists
 "setting metrics as a goal" as a pitfall and names Goodhart's law: a measure
 that becomes a target stops being a good measure. The CNCF platform maturity
-model has the same concern in its adoption levels, which run from extrinsic
+model draws a related distinction in its adoption levels, from extrinsic
 push (internal directives and mandates) to intrinsic pull (adoption that
-sustains itself). A count of labels cannot tell the two apart, and a count
-of policy results at least checks what was applied.
+sustains itself), and its Measurement level 4 names Goodhart's Law. A count
+of labels cannot tell the two apart, and a count of policy results at least
+checks what was applied.
 
 The two policies are `ValidatingPolicy` objects in Audit mode, so they report
 and refuse nothing. They are the CEL-based type that Kyverno 1.19 offers
@@ -2537,9 +2542,16 @@ the new result. The reports controller also runs a background scan on a
 timer, whose `backgroundScanInterval` defaults to one hour, and the lab did
 not wait for it.
 
-Kyverno keeps the latest result for each Deployment and no history. A trend
-needs this table saved on a schedule by a job outside the cluster, or taken
-from the monitoring system that scrapes it.
+The last line of that output is a statement the script prints, not something
+the recording observed. It is true of Kyverno. Its [policy reports
+page](https://kyverno.io/docs/policy-reports/) says that "Reports represent
+the current state of resources in the cluster, not a historical audit log",
+and that when a resource is deleted, its report is removed. Chapter 18.11 makes
+the same point in
+[Reports, read and joined](../18-devsecops-practice/11-posture-and-compliance-as-code.md#reports-read-and-joined).
+So the ratio is a reading at one time, and a trend needs this table saved on a
+schedule by a job outside the cluster, or taken from the monitoring system
+that scrapes it.
 
 ### The ratio beside the DORA numbers
 
@@ -2586,11 +2598,6 @@ a lab. It does not rank anyone.
   Deployments, and the reports controller's 128Mi limit in step 7r is one
   that the script does not set. For a large estate, watch that controller's
   memory and raise its limit before it is the thing that stops the numbers.
-- **A snapshot is not a series.** Kyverno keeps the latest result (step 7q),
-  so the ratio is a reading at one time. A trend needs a saved table.
-- **The first failing message only.** A report holds one message for each
-  policy, so a team that reads it fixes one failure and meets the next on the
-  next run. The report does not list every failing check.
 - **A Deployment can meet the contract with no label.** `recommend` meets the
   contract and has no label, so it is on the contract and not on the road.
   Whether it should count is a choice for the platform team, and the ratio
@@ -2806,7 +2813,7 @@ recording of steps 7m to 7s.
   [DevEx](https://queue.acm.org/detail.cfm?id=3595878) and the
   [CNCF platforms white paper](https://tag-app-delivery.cncf.io/whitepapers/platforms/)
   for the Net Promoter Score, time to first change and request to fulfilment.
-- **Time to first deploy and request to fulfilment.** The CNCF platforms
+- **Time to first change and request to fulfilment.** The CNCF platforms
   white paper names them. This chapter does not measure them.
 - **The maturity assessment.** The table above is a reading of this guide
   against the [CNCF maturity model](https://tag-app-delivery.cncf.io/whitepapers/platform-eng-maturity-model/).
@@ -2819,8 +2826,9 @@ recording of steps 7m to 7s.
   Container Flags section of the [Kyverno installation
   customization page](https://kyverno.io/docs/installation/customization/).
   The lab did not wait for it.
-- **Kyverno v1.20.** It removes `ClusterPolicy` and was not installed. The
-  lab pins chart 3.9.2 and v1.19.2. See the [Kyverno 1.19 ClusterPolicy
+- **Kyverno v1.20.** It removes `ClusterPolicy` and was not installed. v1.20.0
+  (chart 3.10.0) is released and was not tested here; the lab pins chart 3.9.2
+  and v1.19.2. See the [Kyverno 1.19 ClusterPolicy
   overview](https://release-1-19-0.kyverno.io/docs/policy-types/cluster-policy/overview/)
   and [05.07](../05-security/07-admission-control-and-policy-as-code.md#the-same-rule-as-a-validatingpolicy).
 - **Deployment rework rate, one run with both kinds of number, and a trend.**
@@ -3311,7 +3319,8 @@ Checklist:
   Developer Productivity", ACM Queue, 2021:
   <https://www.microsoft.com/en-us/research/publication/the-space-of-developer-productivity-theres-more-to-it-than-you-think/>.
 - Noda, Storey, Forsgren and Greiler, "DevEx: What Actually Drives
-  Productivity", ACM Queue, 2023: <https://queue.acm.org/detail.cfm?id=3595878>.
+  Productivity", ACM Queue, 2023:
+  <https://queue.acm.org/detail.cfm?id=3595878>.
 - Team Topologies, key concepts: <https://teamtopologies.com/key-concepts>.
 - Kubernetes, the deprecation policy:
   <https://kubernetes.io/docs/reference/using-api/deprecation-policy/>.
