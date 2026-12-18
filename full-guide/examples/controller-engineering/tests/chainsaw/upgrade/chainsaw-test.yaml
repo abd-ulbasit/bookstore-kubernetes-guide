@@ -1,0 +1,31 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: upgrade
+spec:
+  namespace: p11-14-apps
+  steps:
+    - description: the old controller (v1) reconciles a Shelf
+      try:
+        - apply:
+            file: objects.yaml
+        - assert:
+            file: v1-state.yaml
+    - description: replace the controller with v2; the same objects must be adopted, not recreated
+      try:
+        - script:
+            timeout: 120s
+            content: |
+              set -eu
+              uid_before=$(kubectl -n p11-14-apps get cm old-shelf -o jsonpath='{.metadata.uid}')
+              gen_before=$(kubectl -n p11-14-apps get shelf old -o jsonpath='{.status.observedGeneration}')
+              kubectl -n p11-14-ctl set image deploy/shelf-controller manager=shelf-controller:v2
+              kubectl -n p11-14-ctl rollout status deploy/shelf-controller --timeout=100s
+              kubectl -n p11-14-apps wait cm/old-shelf --for=jsonpath='{.data.controller}'=v2 --timeout=60s
+              uid_after=$(kubectl -n p11-14-apps get cm old-shelf -o jsonpath='{.metadata.uid}')
+              gen_after=$(kubectl -n p11-14-apps get shelf old -o jsonpath='{.status.observedGeneration}')
+              echo "ConfigMap uid before/after: ${uid_before} ${uid_after}"
+              echo "observedGeneration before/after: ${gen_before} ${gen_after}"
+              [ "${uid_before}" = "${uid_after}" ] && [ "${gen_before}" = "${gen_after}" ]
+        - assert:
+            file: v2-state.yaml

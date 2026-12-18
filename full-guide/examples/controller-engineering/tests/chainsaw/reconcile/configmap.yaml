@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dune-shelf
+  (ownerReferences[?controller == `true`].kind): ["Shelf"]
+data:
+  title: Dune
+  isbn: "9780000000002"

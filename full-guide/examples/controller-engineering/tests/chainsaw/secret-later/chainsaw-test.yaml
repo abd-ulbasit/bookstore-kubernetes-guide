@@ -1,0 +1,19 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: secret-later
+spec:
+  namespace: p11-14-apps
+  steps:
+    - description: the Shelf arrives before its Secret and says why it waits
+      try:
+        - apply:
+            file: shelf.yaml
+        - assert:
+            file: shelf-waiting.yaml
+    - description: the Secret arrives; the Shelf must become Ready with no other change
+      try:
+        - apply:
+            file: isbn-secret.yaml
+        - assert:
+            file: shelf-ready.yaml
