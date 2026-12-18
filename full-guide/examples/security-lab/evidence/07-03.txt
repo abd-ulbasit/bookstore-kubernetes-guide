@@ -669,3 +669,325 @@ security-gates 64708d1 by github-actions[bot]: action_required
 security-gates a7f1148 by abd-ulbasit: success
 security-scan 64708d1 by github-actions[bot]: action_required
 security-scan a7f1148 by abd-ulbasit: success
+
+# Step 0a to 0i, recorded later by running
+# examples/security-lab/labs/07-03-inner-loop.sh from the repository root on a
+# GitHub-hosted runner (4 vCPU, about 16 GiB of memory, Ubuntu 26.04.1 LTS,
+# Docker 29.4.2), through the generic job of lab-on-runner.yml. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50305274585
+# (attempt 1). The commit is the harness's temporary commit
+# 76958837a239c5a4d9d1cd8f12db1e2f15139b53, which holds the script on top of
+# 2d8f34969c566151f27fcca341ff01726c324585. The harness header of this run says
+# "a kind cluster of 0 nodes" because the script builds its own cluster
+# (cluster=none); the cluster below is the true one.
+# The cluster is the lab's own: kind v0.33.0, node image kindest/node v1.37.0
+# pinned by digest, one control plane, Kubernetes v1.37.0, kubectl v1.37.2. The
+# script downloads kind, kubectl and Skaffold v2.26.0 itself and checks each
+# against the SHA-256 published beside the release. etcd ran with
+# unsafe-no-fsync, set in the script's own kind config (a disposable lab
+# cluster). The runner has no registry cache, so every image came from its
+# public registry: node:26.15.1-alpine (the service's base image) and
+# registry:3.1.4 (the lab registry) are pinned by digest. The script exited 0;
+# it has no assertions, so read the output lines, not the exit status.
+# Four earlier runs of the script on the runner led to this one. The first
+# stopped at a port check whose test was inverted. The second ran to the end,
+# but its deliberate step waited two minutes for an answer that never came and
+# one excerpt was cut in the wrong place. The third and fourth only changed
+# what the last steps print. Timings drift: in the four runs that reached the
+# edits, a rebuild took 4.9 to 7.0 s and a synced edit 1.4 to 1.5 s.
+## step 0a: the tools, each at a pinned release and checked against a published SHA-256
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published value
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published value
+skaffold v2.26.0: sha256 29ddc9e660d7a244... matches the pin and the published value
+
+$ kind version; kubectl version --client | head -1; skaffold version
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+v2.26.0
+
+## step 0b: a kind cluster of its own with one node, and the local registry beside it
+$ for try in 1 2 3; do
+  kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s >kind.log 2>&1 && break
+  echo "attempt $try failed: $(grep -m1 -E '^(ERROR|error)' kind.log | cut -c1-200)"
+  kind delete cluster --name p07-03-inner >/dev/null 2>&1
+done
+grep -E 'Creating cluster|Set kubectl context' kind.log
+Creating cluster "p07-03-inner" ...
+Set kubectl context to "kind-p07-03-inner"
+
+kubectl context: kind-p07-03-inner
+
+the cluster was ready after 44 seconds
+
+$ kubectl get nodes
+NAME                         STATUS   ROLES           AGE   VERSION
+p07-03-inner-control-plane   Ready    control-plane   22s   v1.37.0
+
+$ kubectl version -o json | jq -r '.serverVersion.gitVersion'
+v1.37.0
+
+$ docker pull -q registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+docker.io/library/registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+
+$ docker run -d --restart=no --name p07-03-registry --network kind -p 127.0.0.1:5001:5000 registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a >/dev/null && echo "registry started"
+registry started
+
+$ for n in $(kind get nodes --name p07-03-inner); do
+  docker exec "$n" mkdir -p /etc/containerd/certs.d/localhost:5001
+  docker exec -i "$n" sh -c 'cat > /etc/containerd/certs.d/localhost:5001/hosts.toml' < hosts.toml
+  docker exec "$n" cat /etc/containerd/certs.d/localhost:5001/hosts.toml
+done
+[host."http://p07-03-registry:5000"]
+
+$ kubectl apply -f registry-cm.yaml
+curl -s http://127.0.0.1:5001/v2/_catalog
+configmap/local-registry-hosting created
+{"repositories":[]}
+
+## step 0c: a namespace that enforces restricted, with default-deny and one allow
+$ kubectl create ns p07-03-inner
+kubectl label ns p07-03-inner pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+kubectl apply -f netpol.yaml
+kubectl get ns p07-03-inner -L pod-security.kubernetes.io/enforce
+namespace/p07-03-inner created
+namespace/p07-03-inner labeled
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io/allow-greeter-8080 created
+NAME           STATUS   AGE   ENFORCE
+p07-03-inner   Active   0s    restricted
+
+## step 0d: the service, its Dockerfile, its manifest and the two Skaffold files
+$ cat app/server.js
+cat app/Dockerfile
+const http = require('node:http');
+const os = require('node:os');
+http.createServer((req, res) => {
+  res.end('hello v1 from ' + os.hostname() + '\n');
+}).listen(8080);
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+WORKDIR /app
+COPY --chown=1000:1000 server.js src/server.js
+USER 1000:1000
+CMD ["sh", "-c", "cp /app/src/server.js /app/live/server.js && exec node --watch /app/live/server.js"]
+
+$ cat app/k8s/greeter.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: greeter, namespace: p07-03-inner}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: greeter}}
+  template:
+    metadata: {labels: {app: greeter}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: greeter
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 1}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 192Mi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: live, mountPath: /app/live}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: live, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: greeter, namespace: p07-03-inner}
+spec:
+  type: NodePort
+  selector: {app: greeter}
+  ports: [{name: http, port: 80, targetPort: http, nodePort: 30080}]
+
+$ cat app/skaffold-rebuild.yaml
+diff app/skaffold-rebuild.yaml app/skaffold-sync.yaml
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata: {name: greeter}
+build:
+  tagPolicy: {inputDigest: {}}
+  local: {push: true}
+  artifacts:
+    - image: greeter
+      docker: {dockerfile: Dockerfile}
+manifests: {rawYaml: [k8s/greeter.yaml]}
+deploy:
+  kubeContext: kind-p07-03-inner
+  kubectl: {}
+9a10,12
+>       sync:
+>         manual:
+>           - {src: server.js, dest: /app/live}
+
+## step 0e: without sync: every edit builds, pushes and rolls out a new Pod
+$ skaffold dev -f skaffold-rebuild.yaml --default-repo localhost:5001 --kube-context kind-p07-03-inner --namespace p07-03-inner --port-forward=off   # in the background
+
+$ curl -s http://127.0.0.1:18080/
+hello v1 from greeter-649ddb9958-jbjt5
+
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-649ddb9958-jbjt5   1/1     Running   0          3s
+
+$ sed -i.bak 's/hello v[0-9]*/hello v2/' server.js   # save the file
+the answer says v2 after 6.1 s
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS        RESTARTS   AGE
+greeter-649ddb9958-jbjt5   1/1     Terminating   0          10s
+greeter-674bf988f-p9ppb    1/1     Running       0          2s
+
+$ sed -i.bak 's/hello v[0-9]*/hello v3/' server.js   # save the file
+the answer says v3 after 6.2 s
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-688dbfd947-mk55c   1/1     Running   0          3s
+
+$ sed -i.bak 's/hello v[0-9]*/hello v4/' server.js   # save the file
+the answer says v4 after 5.9 s
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-5df997f687-xm8lw   1/1     Running   0          2s
+
+$ curl -s http://127.0.0.1:5001/v2/greeter/tags/list | jq -c '{name, tags: (.tags | length)}'
+grep -m1 'Found \[' dev-rebuild.log
+grep -c 'Build \[greeter\] succeeded' dev-rebuild.log
+grep -c 'Syncing' dev-rebuild.log
+{"name":"greeter","tags":4}
+Found [kind-p07-03-inner] context, using local docker daemon.
+4
+0
+
+$ kubectl -n p07-03-inner wait --for=delete pod -l app=greeter --timeout=60s
+kubectl -n p07-03-inner get deploy,svc,pods
+pod/greeter-5df997f687-xm8lw condition met
+No resources found in p07-03-inner namespace.
+
+## step 0f: with sync: the same edit lands in the running container
+$ skaffold dev -f skaffold-sync.yaml --default-repo localhost:5001 --kube-context kind-p07-03-inner --namespace p07-03-inner --port-forward=off   # in the background
+
+$ curl -s http://127.0.0.1:18080/
+hello v4 from greeter-8445ddf5c7-zzt6j
+
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-8445ddf5c7-zzt6j   1/1     Running   0          2s
+
+$ sed -i.bak 's/hello v[0-9]*/hello v5/' server.js   # save the file
+the answer says v5 after 1.5 s
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-8445ddf5c7-zzt6j   1/1     Running   0          3s
+
+$ sed -i.bak 's/hello v[0-9]*/hello v6/' server.js   # save the file
+the answer says v6 after 1.4 s
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-8445ddf5c7-zzt6j   1/1     Running   0          5s
+
+$ sed -i.bak 's/hello v[0-9]*/hello v7/' server.js   # save the file
+the answer says v7 after 1.4 s
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-8445ddf5c7-zzt6j   1/1     Running   0          6s
+
+tags in the registry before the three edits: 4, after: 4
+
+$ grep -E '^Syncing|^\[app\]' dev-sync.log | cut -c1-72 | head -9
+grep -c 'Build \[greeter\] succeeded' dev-sync.log
+Syncing 1 files for localhost:5001/greeter:df26212278442bfbb0ed369c4a6e9
+[app]Change detected in '/app/live/server.js'
+[app]Restarting '/app/live/server.js'
+Syncing 1 files for localhost:5001/greeter:df26212278442bfbb0ed369c4a6e9
+[app]Change detected in '/app/live/server.js'
+[app]Restarting '/app/live/server.js'
+Syncing 1 files for localhost:5001/greeter:df26212278442bfbb0ed369c4a6e9
+[app]Change detected in '/app/live/server.js'
+[app]Restarting '/app/live/server.js'
+0
+
+## step 0g: deliberate: a sync rule aimed at a path the container cannot write
+$ diff app/skaffold-sync.yaml app/skaffold-readonly.yaml
+12c12
+<           - {src: server.js, dest: /app/live}
+---
+>           - {src: server.js, dest: /app/src}
+
+$ sed -i.bak 's/hello v[0-9]*/hello v8/' server.js   # save the file
+the answer still is not v8 after 15 s
+
+$ grep -c 'Skipping deploy due to sync error' dev-readonly.log
+grep -c 'Sync failed after retries' dev-readonly.log
+grep -m1 -o "tar: can't remove old file[^\\]*" dev-readonly.log
+grep -c 'Build \[greeter\] succeeded' dev-readonly.log
+curl -s http://127.0.0.1:18080/
+4
+1
+tar: can't remove old file app/src/server.js: Read-only file system
+1
+hello v7 from greeter-85b99fb669-fst8f
+
+$ kubectl -n p07-03-inner get pods -l app=greeter
+NAME                       READY   STATUS    RESTARTS   AGE
+greeter-85b99fb669-fst8f   1/1     Running   0          18s
+
+## step 0h: deploy.kubeContext pins the deploy while kubectl points somewhere else
+$ kubectl config set-context decoy --cluster=nowhere --user=nobody >/dev/null
+kubectl config use-context decoy
+kubectl config current-context
+Switched to context "decoy".
+decoy
+
+# deliberate: kubectl itself now points at a cluster that does not exist
+$ kubectl --request-timeout=5s -n p07-03-inner get pods -l app=greeter 2>&1 | tail -1
+The connection to the server localhost:8080 was refused - did you specify the right host or port?
+
+$ skaffold run -f skaffold-sync.yaml --default-repo localhost:5001 --namespace p07-03-inner   # no --kube-context
+warning msg="failed to detect active kubernetes cluster node platform. Specify the correct build platform in the `skaffold.yaml` file or using the `--platform` flag" subtask=-1 task=DevLoop
+ - deployment.apps/greeter created
+ - service/greeter created
+Waiting for deployments to stabilize...
+ - p07-03-inner:deployment/greeter is ready.
+Deployments stabilized in 1.055 second
+
+$ kubectl config current-context
+kubectl -n p07-03-inner get pods -l app=greeter
+kind-p07-03-inner
+NAME                     READY   STATUS    RESTARTS   AGE
+greeter-9b8b7f85-r5644   1/1     Running   0          1s
+
+## step 0i: the footprint of the whole loop, then the cluster and the registry are deleted
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p07-03-inner-control-plane p07-03-registry
+cat /proc/pressure/memory
+NAME                         MEM USAGE / LIMIT     CPU %
+p07-03-inner-control-plane   573.6MiB / 15.61GiB   24.18%
+p07-03-registry              19.36MiB / 15.61GiB   0.32%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=66
+full avg10=0.00 avg60=0.00 avg300=0.00 total=66
+
+$ docker image ls --format '{{.Repository}} {{.Size}}' | grep -E '^(kindest/node|node|registry|localhost:5001/greeter) ' | sort -u
+kindest/node 1.34GB
+localhost:5001/greeter 252MB
+node 253MB
+registry 71.2MB
+
+$ docker rm -f p07-03-registry
+kind delete cluster --name p07-03-inner
+p07-03-registry
+Deleting cluster "p07-03-inner" ...
+Deleted nodes: ["p07-03-inner-control-plane"]
+
+## done
