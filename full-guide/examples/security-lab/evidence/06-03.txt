@@ -700,9 +700,9 @@ namespaces left: 0
 # Step 9a to 9h, recorded later by running examples/security-lab/labs/06-03-collector.sh
 # on a GitHub-hosted runner, through the generic job of lab-on-runner.yml, with the
 # harness's "Runner recording" header. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50324536194 (attempt 1)
-# Commit: 26d3b63b862e6e4f1e25d6ae2856eb294a91b8d7, the harness's temporary commit of the
-# worktree on top of ee251c894779400941339ae8a4d8d438749d0c83, with the script
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331599261 (attempt 1)
+# Commit: 2f2c770e8c7fb3fcf2435d4e59d6f03995e2f4cc, the harness's temporary commit of the
+# worktree on top of 4dd7b1c3d675b5f7e6cab1383555c841fd3a1b31, with the script
 # (the temporary branch is deleted after the run). The lab used cluster=none: the harness
 # header reads "a kind cluster of 0 nodes" for that reason. The script made its own kind
 # cluster, p06-03-collector, of two nodes (control plane and worker), Kubernetes v1.37.0
@@ -711,14 +711,14 @@ namespaces left: 0
 # releases and matched the SHA-256 published beside each (step 9a). etcd ran with
 # unsafe-no-fsync: the lab cluster is disposable. The runner starts clean each time, with no
 # image cache and no registry mirror, so every image was pulled from its registry
-# (ghcr.io, docker.io) in that run. Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure,
-# 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The CNI is kind's default (kindnet),
+# (ghcr.io, docker.io) in that run. Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1021-aws,
+# 4 vCPU, about 15 GiB of memory, Docker 29.4.2. The CNI is kind's default (kindnet),
 # which enforced the NetworkPolicies: the OTLP port of the gateway timed out for a sender
 # in step 9b.
 # Images, each pinned by digest in the script: the OpenTelemetry Collector contrib image
 # 0.167.0 (agents and gateways) and curlimages/curl 8.10.1 (the senders). The namespace
-# ran as p06-03-collector. The script exited 0 and all three of its checks passed.
-# What did not work before this recording (four earlier runs, all on runners):
+# ran as p06-03-collector. The script exited 0 and all four of its checks passed.
+# What did not work before this recording (five earlier runs, all on runners):
 #  - The loadbalancing exporter's dns resolver takes `port` as a string. An integer failed
 #    `otelcol-contrib validate` on 0.167.0, before any run. It was found on a laptop and
 #    the script now quotes it.
@@ -743,9 +743,15 @@ namespaces left: 0
 #  - The agent logged a deprecation warning: the exporter type loadbalancing was renamed
 #    load_balancing, and the old name is a deprecated alias in 0.167.0. The script kept the
 #    old name, so the metrics carry exporter="loadbalancing". Step 9b prints the warning.
+#  - The recording before this one (run 50324536194) had no check on step 9g, read
+#    /proc/pressure/memory without testing that it exists (Linux only), gave its emptyDirs
+#    no sizeLimit, and did not scrape otelcol_loadbalancer_num_resolutions. The script now
+#    does all four: a check that the gateways accepted 0 spans and the agents have no
+#    send_failed series, a guarded read, sizeLimit: 64Mi, and the two loadbalancer
+#    scrapes of step 9g. The rest of the transcript is the same as that run's.
 #  - Step 9c is random in one respect: which services' spans meet on one gateway depends on
-#    the consistent-hash ring of the gateway Pod addresses. Of the 7 error traces, the four
-#    earlier runs left 3, 3, 4 and 5 kept as half a trace, and this recording left 4. A run
+#    the consistent-hash ring of the gateway Pod addresses. Of the 7 error traces, the five
+#    earlier runs left 3, 3, 4, 5 and 4 kept as half a trace, and this recording left 4. A run
 #    with no split would fail the check of step 9c; none did.
 ## step 9a: the tools, each at a pinned release and checked against a published SHA-256, and a kind cluster of two nodes
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
@@ -761,11 +767,11 @@ Set kubectl context to "kind-p06-03-collector"
 
 kubectl context: kind-p06-03-collector
 
-the cluster was ready after 46 seconds
+the cluster was ready after 45 seconds
 
 $ kubectl get nodes
 NAME                             STATUS   ROLES           AGE   VERSION
-p06-03-collector-control-plane   Ready    control-plane   27s   v1.37.0
+p06-03-collector-control-plane   Ready    control-plane   26s   v1.37.0
 p06-03-collector-worker          Ready    <none>          12s   v1.37.0
 
 ## step 9b: a restricted namespace, default-deny policies, two agents, two gateway replicas, two senders
@@ -811,10 +817,10 @@ pod/sender-b condition met
 
 $ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,READY:.status.containerStatuses[0].ready
 NAME                       NODE                             READY
-agent-l7j5q                p06-03-collector-control-plane   true
-agent-nq89h                p06-03-collector-worker          true
-gateway-75978676c9-2tzkg   p06-03-collector-worker          true
-gateway-75978676c9-t4j7q   p06-03-collector-worker          true
+agent-97brh                p06-03-collector-control-plane   true
+agent-fgmv8                p06-03-collector-worker          true
+gateway-689df86dff-cq7v5   p06-03-collector-worker          true
+gateway-689df86dff-rt2qq   p06-03-collector-worker          true
 sender-a                   p06-03-collector-control-plane   true
 sender-b                   p06-03-collector-worker          true
 
@@ -883,8 +889,8 @@ $ kept "$TAG2"
 7 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
 
 $ agents_accepted
-agent-dk5dx on p06-03-collector-worker: 14 spans accepted since it started
-agent-m6gbz on p06-03-collector-control-plane: 14 spans accepted since it started
+agent-d62dz on p06-03-collector-worker: 14 spans accepted since it started
+agent-rrvtg on p06-03-collector-control-plane: 14 spans accepted since it started
 
 check: every kept trace is whole and on one gateway Pod: ok
 
@@ -973,8 +979,8 @@ $ kubectl -n "$NS" scale deploy/gateway --replicas=0
 deployment.apps/gateway scaled
 
 $ kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/name=gateway --timeout=90s
-pod/gateway-75978676c9-2tzkg condition met
-pod/gateway-75978676c9-t4j7q condition met
+pod/gateway-689df86dff-cq7v5 condition met
+pod/gateway-689df86dff-rt2qq condition met
 
 $ sleep 8
 
@@ -998,6 +1004,13 @@ $ scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 
 $ scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
 loadbalancing 0
+
+$ scrape agent 8888 | sumby otelcol_loadbalancer_num_resolutions resolver,success
+dns false 6
+dns true 10
+
+$ scrape agent 8888 | sumby otelcol_loadbalancer_num_backends none
+4
 
 $ agent_log | grep -c 'Will retry the request after interval'
 12
@@ -1039,14 +1052,16 @@ $ scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
 $ kept "$TAG3"
 no trace kept
 
+check: the gateways accepted none of the spans sent during the outage, and the agents counted no send failure: ok
+
 ## step 9h: the footprint, then cleanup
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
-cat /proc/pressure/memory
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory
 NAME                             MEM USAGE / LIMIT     CPU %
-p06-03-collector-control-plane   648.2MiB / 15.61GiB   13.41%
-p06-03-collector-worker          286.5MiB / 15.61GiB   3.07%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=258
-full avg10=0.00 avg60=0.00 avg300=0.00 total=237
+p06-03-collector-control-plane   641.1MiB / 15.33GiB   5.72%
+p06-03-collector-worker          283.6MiB / 15.33GiB   1.21%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=49
+full avg10=0.00 avg60=0.00 avg300=0.00 total=46
 
 all checks passed
 

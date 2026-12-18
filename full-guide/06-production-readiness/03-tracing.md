@@ -13,7 +13,7 @@
 > own namespaces, separate from the Bookstore. The last steps run the
 > Collector in two tiers, so that tail sampling sees whole traces.
 
-**Estimated time:** ~15 min read · ~60 min hands-on
+**Estimated time:** ~25 min read · ~90 min hands-on
 **Prerequisites:** [Part 06 ch.01](01-observability-metrics.md), metrics give p95, traces say *where* time went · [Part 06 ch.02](02-logging.md), trace IDs are the join key to logs · [Part 02 ch.02](../02-networking/02-services.md), the cross-service calls being traced · [Part 02 ch.06](../02-networking/06-network-policies.md), the policies in step 3
 **You'll know after this:** • explain traces, spans and W3C `traceparent` context propagation · • choose head sampling vs tail sampling for a given traffic shape · • deploy the OpenTelemetry Collector with receivers, processors and exporters · • keep personal data and tokens out of span attributes, and name the control that drops them · • correlate trace → log → metric via exemplars in Grafana / Tempo · • follow one Bookstore checkout across four services in a flamegraph · • take a CPU and heap profile of a Go service, read it with `go tool pprof`, and say what pull-mode profiling adds · • run the Collector in two tiers, and say why tail sampling needs trace-ID routing (step 9a)
 
@@ -206,10 +206,10 @@ runner, through the generic job of `lab-on-runner.yml`, by running
 two-node kind cluster, so these steps need none of steps 1 to 8. They need
 `docker`, because kind runs its nodes as containers, and `curl` and
 `sha256sum` (or `shasum`). The run is
-[run 50324536194](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50324536194),
+[run 50331599261](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331599261),
 attempt 1, and it exited 0. The third header in the transcript lists the
-runner: Ubuntu 26.04.1 LTS, a machine with 4 vCPU and about 16 GiB of memory,
-and Docker 29.4.2. It also lists the problems that three earlier runs found.
+runner: Ubuntu 26.04.1 LTS, a machine with 4 vCPU and about 15 GiB of memory,
+and Docker 29.4.2. It also lists the problems that five earlier runs found.
 
 ### 0. Prerequisites (self-bootstrapping)
 
@@ -2084,7 +2084,7 @@ from Prometheus or Grafana. The Collector is the contrib image 0.167.0, pinned
 by digest. The chart in step 2 still runs Collector 0.163.2.
 
 Where it ran: a GitHub-hosted runner, in [run
-50324536194](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50324536194),
+50331599261](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331599261),
 attempt 1, in a cluster named `p06-03-collector` with two nodes, a control
 plane and a worker. The harness used `cluster=none`, which is why the
 transcript header reads "a kind cluster of 0 nodes": the script made its own
@@ -2109,7 +2109,7 @@ kubectl get nodes
 <!-- gate: output -->
 ```
 NAME                             STATUS   ROLES           AGE   VERSION
-p06-03-collector-control-plane   Ready    control-plane   27s   v1.37.0
+p06-03-collector-control-plane   Ready    control-plane   26s   v1.37.0
 p06-03-collector-worker          Ready    <none>          12s   v1.37.0
 ```
 
@@ -2196,14 +2196,13 @@ NetworkPolicies are the fence. Steps 1 to 5 show the TLS version, and a
 production gateway should use it, as the [pinned charts of step
 2](#pinned-charts) do. TLS between the tiers was not run here.
 
-Every workload carries the section 1 baseline. The namespace is labelled
-`restricted` for enforce and warn. Each workload has its own ServiceAccount
-with the token off. Containers run as UID 10001 (the senders as 100), with
-`runAsNonRoot`, a `RuntimeDefault` seccomp profile,
-`allowPrivilegeEscalation: false`, a read-only root filesystem, `drop: ["ALL"]`,
-requests and a memory limit, and a writable `/tmp` from an `emptyDir`. The
-agent DaemonSet tolerates the control-plane taint, so the control-plane node
-gets an agent too.
+Every workload carries the [baseline](../01-core-workloads/01-pods.md#baseline-read-only-root),
+and the `/tmp` `emptyDir` of each has a `sizeLimit` of 64Mi. The namespace is
+labelled `restricted` for enforce and warn. What differs from the Bookstore
+workloads: the Collectors run as UID 10001 and the senders as 100, each
+workload has its own ServiceAccount with the token off, and the agent
+DaemonSet tolerates the control-plane taint, so the control-plane node gets
+an agent too.
 
 The namespace starts with a default-deny policy, `default-deny-all`, that
 selects every Pod and denies ingress and egress. This is the pattern of
@@ -2230,10 +2229,10 @@ kubectl -n "$NS" get svc agent -o jsonpath='{.spec.internalTrafficPolicy}{"\n"}'
 <!-- gate: output -->
 ```
 NAME                       NODE                             READY
-agent-l7j5q                p06-03-collector-control-plane   true
-agent-nq89h                p06-03-collector-worker          true
-gateway-75978676c9-2tzkg   p06-03-collector-worker          true
-gateway-75978676c9-t4j7q   p06-03-collector-worker          true
+agent-97brh                p06-03-collector-control-plane   true
+agent-fgmv8                p06-03-collector-worker          true
+gateway-689df86dff-cq7v5   p06-03-collector-worker          true
+gateway-689df86dff-rt2qq   p06-03-collector-worker          true
 sender-a                   p06-03-collector-control-plane   true
 sender-b                   p06-03-collector-worker          true
 ```
@@ -2262,6 +2261,14 @@ kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | g
 Use `load_balancing` in a new config. The
 [README of 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/README.md)
 has the rename note.
+
+The `batch` processor in these configs, and in the config of step 2, is
+deprecated for traces, metrics and logs, with a deprecation date of 2026-11-24
+in its [README at 0.167.0](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.167.0/processor/batchprocessor/README.md).
+The lab keeps it so that the output matches the recording. In a new config,
+use `sending_queue.batch` on the exporter, or the `queue_batch` processor,
+as the README and its [migration post](https://opentelemetry.io/blog/2026/collector-batching-migration/)
+describe. The lab did not run either.
 
 Deliberate: the fence is tested from a sender. The sender reads the
 gateway's metrics port, which the policies allow, and then tries its OTLP
@@ -2332,15 +2339,21 @@ was dropped on the other gateway, so the kept trace has no root. The
 decision counters agree: 7 error decisions sampled and 15 not sampled. A
 decision is made per gateway, so one trace can get one on each gateway.
 
-The `unknown` rows are the service graph's view of the same split. An edge to
-`unknown` appears when the server span of a call reaches another instance.
-The servicegraph README does not describe this label. The rows are observed
-in this recording, and they are not documented. Runs 2 to 5 of the lab show
-the same thing.
+The `unknown` rows are the service graph's view of the same split. The
+servicegraph README documents virtual nodes: `virtual_node_peer_attributes`,
+which has a default list and is on by default. When a client span expires
+without its server span, the connector names the missing server from those
+peer attributes, or `unknown` if the span has none of them (`onExpire` and
+`getPeerHost` in `connector.go` at v0.167.0). Here the spans carry no peer
+attribute, so a split edge shows as the client to `unknown`. The same row
+appears for any dependency with no instrumented server side, or a server span
+that arrives later than the connector's `store.ttl` of 2 seconds, so
+`unknown` is not proof of a split. The server-only half of a split edge is not
+counted at all. Runs 2 to 6 of the lab show the same thing.
 
 The split is random. Which services share a gateway depends on the
 consistent-hash ring of the gateway Pod addresses. The number of error traces
-kept as half a trace was 3, 3, 4, 5 and 4 across the five recorded runs, so
+kept as half a trace was 3, 3, 4, 5, 4 and 4 across the six recorded runs, so
 do not expect 4. The transcript header records that a run with no split would
 fail this step's check, and none did.
 
@@ -2372,8 +2385,8 @@ daemon set "agent" successfully rolled out
 # ...
 7 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
 # ...
-agent-dk5dx on p06-03-collector-worker: 14 spans accepted since it started
-agent-m6gbz on p06-03-collector-control-plane: 14 spans accepted since it started
+agent-d62dz on p06-03-collector-worker: 14 spans accepted since it started
+agent-rrvtg on p06-03-collector-control-plane: 14 spans accepted since it started
 ```
 
 All seven error traces came back whole, and each was kept on one gateway
@@ -2445,7 +2458,7 @@ The calls table counts every span, the client and the server of every call,
 from both batches (steps 9c and 9d). The service graph has seven named edges:
 catalog to inventory, catalog to reviews, orders to payments, orders to
 shipping, web to catalog, web to orders and web to search. Its `unknown`
-rows, for catalog and orders, stay at their step 9c values. Step 9d
+rows, for catalog and orders (read as step 9c says), stay at their step 9c values. Step 9d
 produced no split, so it added no `unknown` rows, while the named edges grew.
 The unpaired counter has no series.
 
@@ -2545,7 +2558,7 @@ together, and refused none. The decisions add up the same way: 14 sampled, the
 The scaling page says that tail sampling "cannot be easily scaled," and it
 advises a load-balancing tier in front, scaling up at 60 to 70 percent of the
 queue, and watching `send_failed` and the refused counts. This guide turns
-that advice, and the lesson of step 9g, into four alert rules. None of them
+that advice, and the lesson of step 9g, into five alert rules. None of them
 was written into a Prometheus or evaluated here:
 
 - an agent's `otelcol_exporter_queue_size` above 60 percent of its
@@ -2555,7 +2568,14 @@ was written into a Prometheus or evaluated here:
 - a sustained rise in a gateway's `otelcol_receiver_refused_spans`;
 - the increase of the agents' `otelcol_receiver_accepted_spans` against the
   increase of the gateways' over the same window, which in step 9g was 28
-  against 0.
+  against 0;
+- an increase in an agent's `otelcol_loadbalancer_num_resolutions` with
+  `success="false"`, which counts the failed lookups of the resolver. Step 9g
+  scrapes it after the outage and finds 6 failed lookups across the two
+  agents. The lab did not scrape it before the outage, so it does not show
+  how much the counter moved. A lookup failure is the failure that step 9g
+  causes, so this rule is a cheaper detector than the cross-tier comparison,
+  and it works for each agent on its own. It is not evaluated here.
 
 The refused rule uses the receiver's metric, which the internal telemetry page
 defines and this lab scraped, at 0. The scaling page names the memory
@@ -2570,8 +2590,14 @@ reduce that, raise `num_traces` or lower `decision_wait`. The README names
 `otelcol_processor_tail_sampling_sampling_trace_dropped_too_early` as the
 alarm, and it suggests comparing the age of removed traces,
 `otelcol_processor_tail_sampling_sampling_trace_removal_age`, with
-`decision_wait`. The lab's 5000 traces and 3 seconds fit 14 traces and say
-nothing about a real load. The scaling page advises a minimum number of
+`decision_wait`. Spans that arrive after `decision_wait` are late. They get a new
+decision unless the `decision_cache` remembers the old one, so size that cache
+much larger than `num_traces`, and watch
+`otelcol_processor_tail_sampling_sampling_late_span_age`. The README's
+"Late-Arriving Spans" section describes the cases, and it also documents
+`block_on_overflow`, which makes the processor wait for space when `num_traces`
+is reached instead of evicting the oldest trace. The lab's 5000 traces and 3
+seconds fit 14 traces and say nothing about a real load. The scaling page advises a minimum number of
 replicas, for example three, and the loadbalancing README says that a change of
 the backend list reroutes about R/N of the routes, so a rolling update of the
 gateways moves traces that are still in flight. The scaling page also names
@@ -2593,6 +2619,8 @@ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
 scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
+scrape agent 8888 | sumby otelcol_loadbalancer_num_resolutions resolver,success
+scrape agent 8888 | sumby otelcol_loadbalancer_num_backends none
 agent_log | grep -c 'Will retry the request after interval'
 agent_log | grep -m1 -o 'Exporting failed. Will retry the request after interval.'
 agent_log | grep -m1 'Will retry the request after interval' | grep -o '"error": ".*", "interval"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
@@ -2619,6 +2647,11 @@ loadbalancing 56
 (no series)
 # ...
 loadbalancing 0
+# ...
+dns false 6
+dns true 10
+# ...
+4
 # ...
 12
 # ...
@@ -2673,42 +2706,61 @@ the gateways had accepted 0 spans. Zero means none of the 28 spans arrived,
 and `kept` found no trace of this batch. The gateway Pods are new processes,
 so their counters start at zero.
 
-The lesson is that none of the agents' own counters is a delivery check here.
-The sent counter counts a hand-off, the queue was empty and `send_failed`
-did not move. Compare the increase in the agents' accepted count with the
+The one agent-side series that did register the outage is the resolver's.
+`otelcol_loadbalancer_num_resolutions` shows 6 failed lookups next to 10
+successful ones, so the lookups were failing, which matches the `no such host`
+line of the log. The
+`otelcol_loadbalancer_num_backends` gauge reads 4, two for each agent, not 0:
+the resolver keeps its previous endpoints when a lookup fails, so the backend
+count does not fall, and it cannot be an alert for this failure. The metrics are
+defined in the
+[loadbalancing exporter README](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/README.md).
+
+The lesson is that none of the agents' counters for the hand-off is a delivery
+check here. The sent counter counts a hand-off, the queue was empty and
+`send_failed` did not move. Compare the increase in the agents' accepted count with the
 increase in the gateways' accepted count over the same window, and run a
 check such as `kept` on a batch you know. Here the agents took in 28 new
 spans, and the gateways took in none. That comparison is the fourth alert
-rule of step 9f, and the first three would not have fired.
+rule of step 9f, and the first three would not have fired. The script has a
+check for this step: it passes only if the gateways accepted 0 spans and the
+agents have no `send_failed` series, so a Collector that behaved differently
+would fail the script.
 
 The README names a fix, and this lab did not run it. The exporter's own
 `sending_queue`, `retry_on_failure` and `timeout` settings (its "Resiliency
-options 1") are off by default. They are the ones that, in the README's
-words, "re-route data into new set of healthy backends" when the resolved list
-changes for good. Whether they would have saved the 28 spans of this step is
-not known from this run. The README also says that a persistent queue is not
-supported for the sub-exporters.
+options 1") are the ones that, in the README's words, "re-route data into new
+set of healthy backends" when the resolved list changes for good. The README
+says they are off by default. In 0.167.0 the exporter's own `sending_queue` is
+on by default: `createDefaultConfig` in `factory.go` at that tag sets a default
+queue, and step 9f shows a capacity of 1000 for it. The `retry_on_failure` and
+`timeout` settings are off. The queue helps only if the exporter's own call
+fails, and without `retry_on_failure` at that level, a failed request is not
+retried. The lab did not enable `retry_on_failure`, so it is not known whether
+it would have saved the 28 spans of this step. The README also says that a
+persistent queue is not supported for the sub-exporters.
 
 ### 9h. Footprint and cleanup {#collector-cleanup}
 
 The script measures the two kind node containers with `docker stats` before
-it deletes them, and it reads the memory pressure file as well.
+it deletes them, and it reads the memory pressure file as well, if the host
+has one (Linux only).
 
 ```bash
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
-cat /proc/pressure/memory
+[ -r /proc/pressure/memory ] && cat /proc/pressure/memory
 ```
 
 <!-- gate: output -->
 ```
 NAME                             MEM USAGE / LIMIT     CPU %
-p06-03-collector-control-plane   648.2MiB / 15.61GiB   13.41%
-p06-03-collector-worker          286.5MiB / 15.61GiB   3.07%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=258
-full avg10=0.00 avg60=0.00 avg300=0.00 total=237
+p06-03-collector-control-plane   641.1MiB / 15.33GiB   5.72%
+p06-03-collector-worker          283.6MiB / 15.33GiB   1.21%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=49
+full avg10=0.00 avg60=0.00 avg300=0.00 total=46
 ```
 
-The two nodes used 648.2 MiB and 286.5 MiB after the lab, about 0.9 GiB
+The two nodes used 641.1 MiB and 283.6 MiB after the lab, about 0.9 GiB
 together. That is what this run measured, not a sizing rule. Cleanup deletes
 the kind cluster:
 
@@ -2731,11 +2783,15 @@ for them. Each item names its source, or says that the chapter has none.
   which needs no API access. The k8s resolver needs get, list and watch on
   EndpointSlices in the target namespace. See the
   [loadbalancing exporter README](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/loadbalancingexporter/README.md).
-- **Exporter-level queue and retry.** The `loadbalancing` exporter's own
+- **Exporter-level retry.** The `loadbalancing` exporter's own
   `sending_queue`, `retry_on_failure` and `timeout` (the README's "Resiliency
-  options 1") are off by default and are the settings that re-route data to a
-  healthy endpoint when the resolved list changes. The lab left them off, so it
-  did not show that they save the spans of step 9g. The sub-exporters' own
+  options 1") are the settings that re-route data to a healthy endpoint when
+  the resolved list changes. The README says they are off by default. In
+  0.167.0 the queue is on by default (`factory.go` at
+  [v0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/factory.go),
+  and a capacity of 1000 in step 9f), while `retry_on_failure` and `timeout`
+  are off. The lab did not enable `retry_on_failure`, so it did not show that
+  it saves the spans of step 9g. The sub-exporters' own
   queue and retry (its "Resiliency options 2") are on by default, and the lab
   saw their retries and their drop in the agent log. The same README says a
   persistent queue is not supported for the sub-exporters.
@@ -2763,7 +2819,8 @@ for them. Each item names its source, or says that the chapter has none.
 - **Tempo and Grafana.** Neither ran in this lab. A debug exporter stood in
   for Tempo, and the derived metrics were read from the gateways, not from
   Prometheus or Grafana.
-- **The alert rules of step 9f.** They follow the
+- **The alert rules of step 9f.** None was evaluated, and the failed-resolution
+  rule is read from one scrape after the outage. They follow the
   [scaling page](https://opentelemetry.io/docs/collector/scaling/) and the
   [internal telemetry page](https://opentelemetry.io/docs/collector/internal-telemetry/),
   and no Prometheus evaluated them.
@@ -2943,8 +3000,7 @@ Checklist:
 - [ ] Backend endpoint via `OTEL_EXPORTER_OTLP_ENDPOINT` only (no coupling), over `https://` with the CA mounted
 - [ ] Tail sampling in the Collector (keep errors/slow), not 1% head sampling
 - [ ] More than one Collector replica doing tail sampling: a trace-ID routing tier in front
-- [ ] Alert on queue over 60 percent, send_failed, gateway refused spans, and
-  gateway accepted not tracking agent accepted (send_failed alone missed 9g)
+- [ ] Alert on agent queue over 60 percent, send_failed, gateway refused, failed resolutions, and gateway accepted lagging agent accepted
 - [ ] `trace_id` on log lines + exemplars on latency histograms
 - [ ] `tracing` is `restricted`; NetworkPolicy admits only Pods labelled as the services that emit spans
 - [ ] No personal data or tokens in attributes; a new field gets a redaction rule before it ships
@@ -3038,7 +3094,7 @@ Checklist:
    tail sampler decides on the spans it holds. The gateway that holds only the
    OK client span sees no error and drops it. The gateway that holds the
    server span with the error keeps that one span, so the kept trace is half a
-   trace. Step 9c counted 2 traces kept whole and 5 kept with one span. Route
+   trace. Step 9c counted 3 traces kept whole and 4 kept with one span. Route
    by trace ID, so that each trace is decided in one place.
 
    </details>
@@ -3060,8 +3116,10 @@ Checklist:
     increase in the agents' `otelcol_receiver_accepted_spans` with the
     increase in the gateways' over the same window. Zero at the gateways means
     none of the 28 arrived. The README names the exporter-level `sending_queue`
-    and `retry_on_failure`, off by default, for re-routing to a healthy
-    endpoint, and this lab did not run them.
+    and `retry_on_failure` for re-routing to a healthy endpoint. In 0.167.0
+    the queue is on by default (capacity 1000 in step 9f) and
+    `retry_on_failure` is off. The lab did not enable `retry_on_failure`, so it
+    is not known whether it would have saved the spans.
 
     </details>
 
@@ -3106,6 +3164,13 @@ Checklist:
   [servicegraph](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/connector/servicegraphconnector/README.md)
   and [spanmetrics](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/connector/spanmetricsconnector/README.md)
   READMEs.
+- Source read for the claims of step 9: the loadbalancing exporter's
+  [`factory.go`](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/factory.go)
+  (the default queue), the servicegraph connector's
+  [`connector.go`](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/connector/servicegraphconnector/connector.go)
+  (`onExpire` and `getPeerHost`, for `unknown`) and the
+  [batch processor README](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.167.0/processor/batchprocessor/README.md)
+  (its deprecation).
 - Running and watching the tiers: the
   [Collector scaling page](https://opentelemetry.io/docs/collector/scaling/),
   the [internal telemetry page](https://opentelemetry.io/docs/collector/internal-telemetry/)
