@@ -1,7 +1,7 @@
 # Runner recording for 11-advanced-production-patterns/14-controller-engineering-and-testing.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312792896 (attempt 1)
-# Commit: 72617d14811431eaae85f228a82b5ae7c411ee52
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50328158382 (attempt 1)
+# Commit: b366d73fbc377270c0e420ad25da4858f38754a0
 # Tier A: a kind cluster of 0 nodes, Kubernetes  (kind v0.33.0,
 # node image pinned by digest in examples/security-lab/kind), kubectl
 # v1.37.2, Helm v3.22.1. Node runtime: .
@@ -42,7 +42,7 @@ $ setup-envtest list --os darwin --arch arm64 --bin-dir envtest | head -3
 (available)  v1.36.2  darwin/arm64
 (available)  v1.36.0  darwin/arm64
 
-envtest-releases.yaml: the SHA-512 of envtest-v1.37.0-linux-amd64.tar.gz is 1d1c453633b72c16..., the pin
+envtest-releases.yaml: the index lists SHA-512 1d1c453633b72c16... for envtest-v1.37.0-linux-amd64.tar.gz, the same as the pin
 
 $ ls "$KUBEBUILDER_ASSETS" && "$KUBEBUILDER_ASSETS/kube-apiserver" --version
 etcd
@@ -64,10 +64,10 @@ $ (cd src && go test ./internal/shelf/ -v -count=1 2>&1 | grep -E '^(=== RUN|---
 --- PASS: TestLevelTriggeredAndIdempotent (Ns)
 === RUN   TestFinalizerRunsBeforeDelete
     shelf_test.go:192: finalizers while alive: [lab.bookstore.example/receipt]
-    shelf_test.go:207: Shelf is gone and the receipt says map[deleted:dune uid:4cf7c67d-c3e2-4c05-a4fe-c2eff506a7c2]
+    shelf_test.go:207: Shelf is gone and the receipt says map[deleted:dune uid:cafa54a9-a015-444c-a348-d20d12ecd500]
 --- PASS: TestFinalizerRunsBeforeDelete (Ns)
 === RUN   TestStaleReadAfterWrite
-    shelf_test.go:231: cache, read-your-writes off : 16 of 300 reads right after a write saw NotFound
+    shelf_test.go:231: cache, read-your-writes off : 19 of 300 reads right after a write saw NotFound
     shelf_test.go:231: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
     shelf_test.go:231: direct read                 : 0 of 300 reads right after a write saw NotFound
 --- PASS: TestStaleReadAfterWrite (Ns)
@@ -78,10 +78,10 @@ ok (package)
 $ (cd src && go test -tags bug ./internal/shelf/ -run 'TestSecretArrivesLater' -v -count=1 2>&1 | grep -E '^(=== RUN|--- |    shelf_test|FAIL|ok)' | cut -c1-210)
 === RUN   TestSecretArrivesLater
     shelf_test.go:138: before the Secret: Ready=False reason=SecretMissing
-    shelf_test.go:141: Shelf t-tqdzg/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-18 14:15:29 +0000
---- FAIL: TestSecretArrivesLater (22.30s)
+    shelf_test.go:141: Shelf t-g8xxx/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-18 15:38:33 +0000
+--- FAIL: TestSecretArrivesLater (22.25s)
 FAIL
-FAIL    bookstore.example/controller-engineering/internal/shelf 26.282s
+FAIL    bookstore.example/controller-engineering/internal/shelf 25.379s
 FAIL
 
 ## step 5: kubeconform checks the manifests offline against the Kubernetes 1.37.2 schemas
@@ -165,7 +165,7 @@ Running tests...
         (rollout progress)
         deployment "shelf-controller" successfully rolled out
         configmap/old-shelf condition met
-        ConfigMap uid before/after: f94f540e-2d70-4ef8-940a-307584699a76 f94f540e-2d70-4ef8-940a-307584699a76
+        ConfigMap uid before/after: 97f667be-633c-4892-9fab-bca06e135510 97f667be-633c-4892-9fab-bca06e135510
         observedGeneration before/after: 1 1
     | upgrade | step #2   | SCRIPT                  | DONE                |
     | upgrade | step #2   | ASSERT                  | DONE                | v1/ConfigMap @ p11-14-apps/old-shelf
@@ -281,40 +281,43 @@ Tests Summary...
 Done.
 
 ## step 13: the metrics endpoint is TLS with authentication; scrape it through a port-forward
+$ kubectl -n p11-14-ctl port-forward "pod/$pod" 18443:8443 &   # $pod is the Pod that holds the Lease
 $ curl -sk -o /dev/null -w "%{http_code}\n" https://127.0.0.1:18443/metrics   # deliberate: no token (-k only because the certificate is self-signed on loopback)
 401
 
-$ curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:18443/metrics | grep -oE "^(controller_runtime|workqueue|rest_client|leader_election)[a-z_]*" | sort -u
-  controller_runtime_active_workers
-  controller_runtime_client_consistency_wait_duration_seconds_bucket
-  controller_runtime_client_consistency_wait_duration_seconds_count
-  controller_runtime_client_consistency_wait_duration_seconds_sum
-  controller_runtime_conversion_webhook_panics_total
-  controller_runtime_max_concurrent_reconciles
-  controller_runtime_reconcile_errors_total
-  controller_runtime_reconcile_panics_total
-  controller_runtime_reconcile_time_seconds_bucket
-  controller_runtime_reconcile_time_seconds_count
-  controller_runtime_reconcile_time_seconds_sum
-  controller_runtime_reconcile_timeouts_total
-  controller_runtime_reconcile_total
-  controller_runtime_terminal_reconcile_errors_total
-  controller_runtime_webhook_panics_total
-  leader_election_master_status
-  rest_client_requests_total
-  workqueue_adds_total
-  workqueue_depth
-  workqueue_longest_running_processor_seconds
-  workqueue_queue_duration_seconds_bucket
-  workqueue_queue_duration_seconds_count
-  workqueue_queue_duration_seconds_sum
-  workqueue_retries_total
-  workqueue_unfinished_work_seconds
-  workqueue_work_duration_seconds_bucket
-  workqueue_work_duration_seconds_count
-  workqueue_work_duration_seconds_sum
+$ TOKEN=$(kubectl -n p11-14-ctl create token metrics-reader --duration=10m)
+$ curl -sk -H "Authorization: Bearer $TOKEN" https://127.0.0.1:18443/metrics > metrics.txt
+grep -oE '^(controller_runtime|workqueue|rest_client|leader_election)[a-z_]*' metrics.txt | sort -u
+controller_runtime_active_workers
+controller_runtime_client_consistency_wait_duration_seconds_bucket
+controller_runtime_client_consistency_wait_duration_seconds_count
+controller_runtime_client_consistency_wait_duration_seconds_sum
+controller_runtime_conversion_webhook_panics_total
+controller_runtime_max_concurrent_reconciles
+controller_runtime_reconcile_errors_total
+controller_runtime_reconcile_panics_total
+controller_runtime_reconcile_time_seconds_bucket
+controller_runtime_reconcile_time_seconds_count
+controller_runtime_reconcile_time_seconds_sum
+controller_runtime_reconcile_timeouts_total
+controller_runtime_reconcile_total
+controller_runtime_terminal_reconcile_errors_total
+controller_runtime_webhook_panics_total
+leader_election_master_status
+rest_client_requests_total
+workqueue_adds_total
+workqueue_depth
+workqueue_longest_running_processor_seconds
+workqueue_queue_duration_seconds_bucket
+workqueue_queue_duration_seconds_count
+workqueue_queue_duration_seconds_sum
+workqueue_retries_total
+workqueue_unfinished_work_seconds
+workqueue_work_duration_seconds_bucket
+workqueue_work_duration_seconds_count
+workqueue_work_duration_seconds_sum
 
-$ curl ... | grep the counters and gauges for the shelf controller
+$ grep -E '^(controller_runtime_reconcile_total|controller_runtime_reconcile_errors_total|controller_runtime_max_concurrent_reconciles|controller_runtime_active_workers|workqueue_depth|workqueue_adds_total|workqueue_retries_total|leader_election_master_status|controller_runtime_client_consistency_wait_duration_seconds_count)[{ ]' metrics.txt | sort
 controller_runtime_active_workers{controller="shelf"} 0
 controller_runtime_client_consistency_wait_duration_seconds_count{operation="get",result="success"} 9
 controller_runtime_max_concurrent_reconciles{controller="shelf"} 1
@@ -329,8 +332,9 @@ workqueue_depth{controller="shelf",name="shelf",priority="-100"} 0
 workqueue_depth{controller="shelf",name="shelf",priority="0"} 0
 workqueue_retries_total{controller="shelf",name="shelf"} 1
 
-$ the controller's process memory, and the errors it logged
-resident memory: 47 MiB
+$ awk '/^process_resident_memory_bytes /{printf "resident memory: %.0f MiB\n", $2/1048576}' metrics.txt
+kubectl -n p11-14-ctl logs "$pod" | grep -c '"level":"error"' | sed 's/^/error log lines: /'
+resident memory: 48 MiB
 error log lines: 0
 
 ## step 13b: the 1.36 staleness mitigation, as kube-controller-manager reports it
@@ -342,12 +346,11 @@ kubernetes_feature_enabled{name="StaleControllerConsistencyJob",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyReplicaSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyStatefulSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="UnlockWhileProcessingFIFO",stage="BETA"} 1
-daemonset_controller_stale_sync_skips_total{group="apps",resource="daemonsets"} 1
-informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 969
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 684
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 963
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 682
-informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 684
+informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 923
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 863
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 918
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 858
+informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 861
 replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 4
 
 ## step 14: leader election, two replicas and one Lease
@@ -358,10 +361,10 @@ deployment "shelf-controller" successfully rolled out
 leaseDurationSeconds=15
 
 $ delete the leader Pod; --release-on-cancel=true, so the manager gives the Lease up on SIGTERM
-leader shelf-controller-664d7bb58d-d99mm deleted; new leader shelf-controller-664d7bb58d-c9jhd after 1 s
+leader shelf-controller-664d7bb58d-l7l62 deleted; new leader shelf-controller-664d7bb58d-vn4gv after 1 s
 
 $ the same with --release-on-cancel=false (controller-runtime's default): the Lease must run out
-leader shelf-controller-6bcc58b66-t599f deleted; new leader shelf-controller-6bcc58b66-dqgv8 after 17 s
+leader shelf-controller-6bcc58b66-9pttv deleted; new leader shelf-controller-6bcc58b66-qddpb after 17 s
 
 ## step 15: a stale write is refused with 409 Conflict (deliberate)
 $ kubectl -n p11-14-apps apply -f - <<'YAML' >/dev/null
@@ -388,7 +391,7 @@ stringData:
   isbn: "9780000000033"
 YAML
 shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
-applied shelf/tool generation=1 resourceVersion=1259
+applied shelf/tool generation=1 resourceVersion=1213
 
 $ shelfctl watch  (the events that arrived while the two commands above and a delete ran)
 ADDED     tool       rv=N ready=True
@@ -402,7 +405,7 @@ $ shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
 sleep 3
 shelfctl list p11-14-apps
 kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}'
-applied shelf/tool generation=1 resourceVersion=1318
+applied shelf/tool generation=1 resourceVersion=1271
 shelf tool       generation=1 ready=True
 configmap tool-shelf      data=map[controller:v2 isbn:9780000000033 title:Go Programming]
 shelfctl Apply
@@ -414,7 +417,7 @@ $ ./venv/bin/python src/python/shelfctl.py apply p11-14-apps tool "Python Progra
 sleep 3
 ./venv/bin/python src/python/shelfctl.py list p11-14-apps
 kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedFields[*]}{.manager}{" "}{.operation}{"\n"}{end}'
-applied shelf/tool generation=2 resourceVersion=1329
+applied shelf/tool generation=2 resourceVersion=1283
 shelf tool       generation=2 ready=True
 configmap tool-shelf      data={'controller': 'v2', 'isbn': '9780000000033', 'title': 'Python Programming'}
 shelfctl Apply
@@ -429,9 +432,9 @@ ADDED     tool       rv=N ready=True
 $ docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' p11-14-ctl-control-plane
 docker exec p11-14-ctl-control-plane sh -c 'echo "node cgroup memory.peak: $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"' 2>/dev/null || echo "node cgroup memory.peak: not available on this host"
 cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this host)"
-p11-14-ctl-control-plane 630.3MiB / 15.61GiB
-node cgroup memory.peak: 1457 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=132
-full avg10=0.00 avg60=0.00 avg300=0.00 total=125
+p11-14-ctl-control-plane 627.8MiB / 15.61GiB
+node cgroup memory.peak: 1462 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=243
+full avg10=0.00 avg60=0.00 avg300=0.00 total=13
 
 ## step 19: cleanup, the cluster is deleted when the script exits
