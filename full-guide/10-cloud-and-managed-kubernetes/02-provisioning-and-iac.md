@@ -9,11 +9,13 @@
 > infrastructure providers, `clusterctl`); managed **node groups/pools** and
 > their autoscaling-group wiring, **surge/rolling node upgrades**, reproducible
 > **cluster IaC + GitOps-for-clusters**, and **teardown / cost hygiene**; then
-> deploying the unchanged Bookstore onto the cluster you provisioned.
+> deploying the unchanged Bookstore onto the cluster you provisioned; and
+> Terraform at scale: splitting state by blast radius, pinning and promoting
+> module versions, and reading what a plan costs.
 
-**Estimated time:** ~45 min read · ~120 min hands-on
+**Estimated time:** ~45 min read · ~140 min hands-on
 **Prerequisites:** [Part 10 ch.01](01-managed-kubernetes-model.md): managed-cluster model this chapter provisions · [Part 07 ch.04](../07-delivery/04-gitops-argocd.md): GitOps pattern extended here to clusters themselves
-**You'll know after this:** • choose between provider CLIs, Terraform, and Cluster API for a given scenario · • author a Terraform module that creates an EKS/GKE/AKS cluster + node pool with remote state · • configure managed node-group rolling upgrades safely · • model "clusters as Kubernetes objects" via Cluster API + clusterctl · • tear down a cloud cluster cleanly and confirm nothing is left billing
+**You'll know after this:** • choose between provider CLIs, Terraform, and Cluster API for a given scenario · • author a Terraform module that creates an EKS/GKE/AKS cluster + node pool with remote state · • configure managed node-group rolling upgrades safely · • model "clusters as Kubernetes objects" via Cluster API + clusterctl · • tear down a cloud cluster cleanly and confirm nothing is left billing · • split Terraform state by blast radius, pin and promote module versions, and read what a plan costs
 
 <!-- tags: cloud, terraform, gitops, day-2, eks, aks -->
 
@@ -54,8 +56,10 @@ reference is *Production Kubernetes* (Deployment Models).
 > Google's docs or the repo's files, and none of them ran on a cluster. What
 > ran locally is named where it appears: the Terraform root module passes
 > `terraform fmt`, `terraform init -backend=false` and `terraform validate`,
-> and Trivy config scans it. Run the cloud commands only against clusters you
-> own. Placeholders only: `$CLUSTER_NAME`, `your-org`, `123456789012`,
+> and Trivy config scans it. The scale lab in step 2a also ran, on a
+> GitHub-hosted runner with no cluster and no cloud account (checked
+> 2026-12-18). Run the cloud commands only against clusters you own.
+> Placeholders only: `$CLUSTER_NAME`, `your-org`, `123456789012`,
 > `us-east-1`, `registry.example.com`.
 
 ## Mental model
@@ -103,6 +107,7 @@ is your job, not the provider's.
 | Secrets in state. State and plan files hold values in plain text, and `sensitive = true` only hides them from CLI output. | An encrypted, locked backend (`encrypt` and `use_lockfile`) in the root module. Who may read the state bucket is a bucket-policy decision, and a saved plan is handled as a secret. | [14.01](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md), [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
 | Unpinned providers and modules. A floating version can change the cluster's shape on the next `apply`. | Exact pins in the HCL and a committed `.terraform.lock.hcl` that records the provider hashes. | [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
 | Drift and unreviewed change. A console edit, or an apply nobody read. | `terraform plan -out` reviewed before `apply`, and a drift check that exits 2 when the plan has changes (step 2). | [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
+| One shared state for everything. One bad apply, one lock and one read grant cover every environment, and a root that reads another's output with `terraform_remote_state` needs read access to that whole state. | State split by blast radius, one role per root, module sources pinned to a tag, and the state bucket treated as a trust boundary (step 2a). | [14.01](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md), [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
 | An over-broad provisioning identity. A role that can create or change anything in the account. | No cluster-admin access for the identity that runs Terraform (`enable_cluster_creator_admin_permissions = false`), with named access entries instead (step 2). | [10.03](03-cloud-identity.md), [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) for the pipeline's scoped role |
 
 The public endpoint and the network path to it belong to
@@ -182,8 +187,8 @@ flowchart TB
 chapter adds **no workload manifests**. The Bookstore is *unchanged* on a
 managed cluster, which is the point of standardising on portable Kubernetes
 APIs. The cluster-creation steps are cited, not run, apart from the
-`--workload-pool` expression in step 1. The Terraform root module is the one
-part checked locally.
+`--workload-pool` expression in step 1. Two parts are checked locally: the
+Terraform root module and the scale lab in step 2a.
 
 > **Run on GKE 1.37.1-gke.1552000 (2026-11-04):** the `--workload-pool`
 > expression in the `gcloud` step below, which expands to
@@ -192,6 +197,12 @@ part checked locally.
 > 2026-11-04) also ran against that cluster: `get-credentials` for a zonal
 > cluster, the auth plugin entry in the generated kubeconfig, and the dev
 > overlay's Ingress (a server dry-run and `kubectl get ingressclass`).
+
+> **Run on a GitHub-hosted runner (2026-12-18):** step 2a, the section after
+> step 2, ran [`10-02-scale.sh`](../examples/security-lab/labs/10-02-scale.sh)
+> with Terraform 1.14.8. It needed no cluster and no cloud account. Its
+> transcript is [`10-02.txt`](../examples/security-lab/evidence/10-02.txt), and
+> the transcript header's kind line is generic: the lab made no cluster.
 
 > **Cited, not run.** The `eksctl`, `gcloud`, `az` and `clusterctl`
 > behaviour below comes from upstream documentation, checked 2026-10-31.
@@ -515,6 +526,478 @@ with Unauthorized. `admin_role_arn` names the role that gets access.
 above run in CI with `terraform init -backend=false`, so the HCL is verified
 before anyone can apply it.
 
+### 2a. Terraform at scale: split the state, version the modules, count the plan
+
+Step 2 builds one cluster from one root module. With several environments the
+questions change. How many states should there be? How does a module change
+reach each environment? What does a plan cost? This step answers them with a
+lab that needs no cluster and no cloud account. It builds 90 stand-in services
+as Terraform roots and measures them.
+
+#### Lab header
+
+- **Tier:** none. No cluster, no containers and no cloud account. The script
+  makes one temporary directory and deletes it. It uses the network only to
+  download Terraform and two providers. Run it only on a machine you own.
+- **Script:** [`10-02-scale.sh`][script]. It needs `curl`, `git`, `unzip`,
+  `jq` and `python3`. To run it on a GitHub-hosted runner:
+
+  ```sh
+  gh workflow run lab-on-runner.yml -f script=10-02-scale -f cluster=none \
+    -f chapter=10-cloud-and-managed-kubernetes/02-provisioning-and-iac.md
+  ```
+
+- **Versions:** Terraform 1.14.8, the pin of step 2, checked against the
+  SHA-256 that HashiCorp publishes beside the release. Providers
+  `hashicorp/external` 2.4.2 and `hashicorp/local` 2.9.1, both exact.
+- **Where it ran:** a GitHub-hosted runner (Linux amd64, 4 vCPU, about 16 GiB),
+  on 2026-12-18, as [run 50307929123][run] (attempt 1). It was the second
+  harness run. The first passed and the script was improved before the
+  recording. The script took about 2 minutes 15 seconds, exited 0 and
+  reported 0 failed checks.
+- **Evidence:** [`evidence/10-02.txt`][evidence]. Its header says "a kind
+  cluster of 0 nodes". That line is the generic header: this lab made no
+  cluster. The transcript's steps are lettered 2a to 2h, and this chapter
+  calls them lab steps, so "lab step 2d" is the transcript's `## step 2d`.
+- **Footprint:** a peak of 96 MiB of memory for a plan of all 90 services,
+  about 164 MiB of disk in all (about 35 MiB of it the provider cache), and no
+  containers. The memory pressure averages were 0.00.
+- **What is modelled:** each service is one `terraform_data`, one
+  `local_file` and one `data.external`. The `data.external` runs `sleep 0.5`
+  to stand in for one provider API read. Read every time in this step as a
+  ratio, not as cloud latency. State is local only because the lab has no
+  account. [14.01][ch-14-01] covers the remote backend.
+
+Lab step 2a downloads Terraform, compares the zip with the pin and with
+HashiCorp's published `SHA256SUMS`, and stops on a mismatch:
+
+<!-- gate: output -->
+```text
+terraform 1.14.8: sha256 56a5d12f47cbc1c6... matches the pin and the published file
+```
+
+```sh
+terraform version; git --version | cut -d' ' -f1-3
+```
+
+<!-- gate: output -->
+```text
+Terraform v1.14.8
+on linux_amd64
+git version 2.56.1
+```
+
+The script has two helpers, used in the blocks below. `bench` runs a command
+three times and prints each wall time. `refreshed` counts the objects a plan
+read:
+
+```sh
+bench() {
+  local i; TIMEFORMAT='real %3Rs'
+  for i in 1 2 3; do { time "$@" >/dev/null 2>&1; } 2>&1; done
+}
+refreshed() { terraform plan "$@" 2>&1 | grep -cE 'Refreshing state|Read complete'; }
+```
+
+#### Split the state by blast radius
+
+The first estate is one root, `mono`, that calls the service module 90 times
+(3 environments of 30). Lab step 2c applies it and counts what the one state
+holds:
+
+```sh
+cd mono && terraform init | grep -E 'Initializing|Installing|Terraform has been'
+terraform apply -auto-approve | grep '^Apply complete'
+terraform state list | wc -l | sed 's/^ *//; s/$/ objects in one state/'
+echo "state file: $(wc -c < terraform.tfstate | tr -d ' ') bytes"
+```
+
+<!-- gate: output -->
+```text
+Apply complete! Resources: 181 added, 0 changed, 0 destroyed.
+271 objects in one state
+state file: 337239 bytes
+```
+
+That is 181 managed resources and 90 data sources in one file. Every plan,
+apply and lock in `mono` touches it. Lab step 2e builds the same 90 services as
+four roots: `shared`, and `dev`, `staging` and `prod`, each with its own state.
+Each environment root reads the shared output with
+[`terraform_remote_state`][remote-state]. This is an excerpt of what the script
+writes for `dev`:
+
+```hcl
+data "terraform_remote_state" "shared" {
+  backend = "local"
+  config  = { path = "../shared/terraform.tfstate" }
+}
+
+module "service" {
+  source   = "git::file://<work>/registry/service?ref=v1.0.0"
+  for_each = toset([for i in range(1, 31) : format("svc%02d", i)])
+  name     = "${data.terraform_remote_state.shared.outputs.org}-${each.key}"
+  env      = "dev"
+  # latency and out_dir omitted
+}
+```
+
+A no-change plan in `dev` reads 92 objects: its 30 services, three objects per
+service, and the one `terraform_data` gate that every root carries, plus the
+shared state. Compare 271 in `mono`:
+
+```sh
+cd split/dev
+echo "objects read per plan in dev: $(refreshed)"
+bench terraform plan
+terraform plan | grep -E '^(Plan:|No changes)'
+```
+
+<!-- gate: output -->
+```text
+objects read per plan in dev: 92
+real 1.910s
+real 1.905s
+real 1.915s
+No changes. Your infrastructure matches the configuration.
+```
+
+Splitting also changes who can read what. The `shared` root exposes one
+output, `org`, and holds two resources. The consumer's `terraform_remote_state`
+reads the producer's state file, not only its output:
+
+```sh
+cd split
+echo "the shared state exposes: $(jq -c '.outputs | keys' shared/terraform.tfstate); the file holds $(jq '.resources | length' shared/terraform.tfstate) resource(s) and every field of them"
+for d in dev staging prod; do echo "$d: $(jq '.resources | length' $d/terraform.tfstate) state entries"; done
+```
+
+<!-- gate: output -->
+```text
+the shared state exposes: ["org"]; the file holds 2 resource(s) and every field of them
+dev: 92 state entries
+staging: 92 state entries
+prod: 92 state entries
+```
+
+The Terraform docs say the user of `terraform_remote_state` "must have access
+to the entire state snapshot", that only root-level outputs are exposed to
+the configuration, and that the data source is the wrong tool when resources
+work with data you consider sensitive. For HCP Terraform or Terraform
+Enterprise the page recommends the `tfe_outputs` data source
+([checked 2026-12-18][remote-state]). The consequence is a security
+decision, not a style one. A consumer root needs read access to the producer's
+state, so the state bucket is part of the trust boundary. Keep secrets out of
+the root whose state others read, and give each consumer read access to that
+one state only. The lab reads a local file, and `tfe_outputs` and a remote
+backend were not run.
+
+The other cost of one shared state is its lock. In lab step 2f an apply holds
+the `mono` lock (the gate resource sleeps 8 seconds), and a second plan in the
+same root is refused. This failure is deliberate:
+
+```sh
+cd mono && (terraform apply -auto-approve -var gate=1 >/dev/null 2>&1 &)
+sleep 4
+echo "--- plan in the same root while that apply runs (deliberate: expected to fail)"
+terraform plan -var gate=1 2>&1 | grep -E 'Error acquiring|Path:|Operation:|Version:'
+echo "--- wait for the lock, then plan"
+terraform plan -var gate=1 -lock-timeout=60s | grep -E '^(Plan:|No changes)'
+```
+
+<!-- gate: output -->
+```text
+--- plan in the same root while that apply runs (deliberate: expected to fail)
+Error: Error acquiring the state lock
+  Path:      terraform.tfstate
+  Operation: OperationTypeApply
+  Version:   1.14.8
+--- wait for the lock, then plan
+No changes. Your infrastructure matches the configuration.
+```
+
+With `-lock-timeout=60s` the second plan waits for the lock and then reports no
+changes. In the split estate the same situation does not arise across roots: a
+plan in `prod` runs while `dev` holds its own lock.
+
+```sh
+(cd split/dev && terraform apply -auto-approve -var gate=1 >/dev/null 2>&1 &)
+sleep 4
+echo "--- apply running in dev; plan in prod:"
+cd split/prod && terraform plan | grep -E '^(Plan:|No changes)'
+echo "--- wait for dev, then put its gate back (one replaced object):"
+cd ../dev && terraform apply -auto-approve -lock-timeout=60s | grep '^Apply complete'
+```
+
+<!-- gate: output -->
+```text
+--- apply running in dev; plan in prod:
+No changes. Your infrastructure matches the configuration.
+--- wait for dev, then put its gate back (one replaced object):
+Apply complete! Resources: 1 added, 0 changed, 1 destroyed.
+```
+
+Split on three things, and write the split down in the repository:
+
+- **Rate of change.** Keep what changes weekly apart from what changes twice a
+  year, so a plan of the fast root never waits on the slow root's lock.
+- **Credentials.** A root with production credentials gets its own state and
+  its own role, so a dev run cannot read or lock it.
+- **Blast radius.** One bad apply reaches only the objects in its state, so
+  keep each state small enough to review.
+
+A split has a cost: a change that crosses roots needs an output, and each
+output is a read across a trust boundary. CLI workspaces are not the tool for
+this split. The [Terraform docs][workspaces] say they are "not appropriate for
+system decomposition or deployments requiring separate credentials and access
+controls". Use them for copies of one configuration. [14.01][ch-14-01] compares
+workspaces, Terragrunt and separate root modules, and [14.07][ch-14-07] covers
+running each root in CI and on a schedule.
+
+#### What a plan costs
+
+Lab step 2d measures a plan in `mono` with nothing to change:
+
+```sh
+cd mono
+echo "objects read per plan: $(refreshed)"
+bench terraform plan
+```
+
+<!-- gate: output -->
+```text
+objects read per plan: 271
+real 5.252s
+real 5.258s
+real 5.226s
+```
+
+The plan reads all 271 objects and takes about 5.2 seconds. Now the same plan
+with `-refresh=false`, and with `-parallelism=30` (the default is 10):
+
+```sh
+cd mono
+echo "objects read with -refresh=false (managed resources are skipped, data sources are not): $(refreshed -refresh=false)"
+bench terraform plan -refresh=false
+echo "with -parallelism=30 (default 10):"
+bench terraform plan -parallelism=30
+```
+
+<!-- gate: output -->
+```text
+objects read with -refresh=false (managed resources are skipped, data sources are not): 90
+real 5.095s
+real 5.200s
+real 5.170s
+with -parallelism=30 (default 10):
+real 2.232s
+real 2.194s
+real 2.169s
+```
+
+`-refresh=false` cut the objects read from 271 to 90, and the time did not
+move. The flag skips the 181 managed resources. It does not skip the 90 data
+sources. The [plan docs][plan] describe the flag as disabling the
+synchronisation of state with remote objects, and the [data source
+docs][data-sources] say Terraform queries data sources while it plans. So the
+90 `data.external` reads still run. Ten at a time, 90 reads of half a second
+take 4.5 of the 5.2 seconds, which accounts for the flat time. The managed
+resources here are a `terraform_data` and a `local_file`, which make no API
+call, so skipping them saves almost nothing in the lab. With `-parallelism=30`
+the same reads run 30 at a time and the plan takes 2.2 seconds. Parallelism
+raises the number of concurrent API calls, so raise it with the provider's rate
+limit in view.
+
+The `dev` root reads 92 objects and takes 1.9 seconds (lab step 2e). A plan's
+time follows the size of its root, so a smaller root is the first lever,
+before any flag.
+
+Arithmetic, not run: the [state docs][purpose] say the round trip for each
+resource in a large estate is "hundreds of milliseconds". At 0.3 seconds per
+read, 181 managed reads at the default parallelism of 10 come to about 5.4
+seconds per plan. That is the part `-refresh=false` removes on a real estate,
+and the lab does not measure it.
+
+The flag has a price. It makes Terraform ignore changes made outside it, so a
+plan with the flag can report no changes while the cloud has drifted. Run the
+scheduled drift check without it. The plan docs also say `-target` is "not
+recommended for routine operations" and is for exceptional cases such as
+recovering from mistakes. Audit the `data` blocks of a root before you reach
+for either flag.
+
+#### Version the modules
+
+Lab step 2g tags the service module `v1.0.0`, then adds an `owner` label and
+tags `v1.1.0`. A git module source pins with `?ref=`, which takes "any value
+supported by the git checkout command, such as a branch, SHA-1 hash, or tag".
+Without it Terraform uses the default branch of the repository ([module
+sources][sources], checked 2026-12-18). The documented form is
+`git::https://example.com/vpc.git?ref=v1.2.0`. The lab uses the same form with
+a local `git::file://` path.
+
+In the one-root estate the bump is one change for everything. The lab bumps
+the ref in a copy of `mono`:
+
+```sh
+cp -R mono mono-bump && cd mono-bump && sed -i.bak 's/ref=v1.0.0/ref=v1.1.0/' main.tf && rm main.tf.bak
+terraform init | grep -E 'Downloading'
+terraform plan -var gate=1 | grep -E '^(Plan:|No changes)'
+cd .. && rm -rf mono-bump
+```
+
+<!-- gate: output -->
+```text
+Downloading git::file://<work>/registry/service?ref=v1.1.0 for service...
+Plan: 90 to add, 0 to change, 90 to destroy.
+```
+
+All 90 services share one state and one configuration, so the ref change
+reaches all three environments at once: 90 replacements in one plan. The
+split estate has one root per environment, each with its own ref. The lab
+moves `dev` first, then reads the source each root recorded in
+`.terraform/modules/modules.json`:
+
+```sh
+cd split
+sed -i.bak 's/ref=v1.0.0/ref=v1.1.0/' dev/main.tf && rm dev/main.tf.bak
+(cd dev && terraform init | grep -E 'Downloading|has been')
+for e in dev staging prod; do echo "$e: $(jq -r '.Modules[] | select(.Key != "") | .Source' $e/.terraform/modules/modules.json | sed 's#.*registry/service##' | sort -u | tr '\n' ' ')"; done
+```
+
+<!-- gate: output -->
+```text
+Downloading git::file://<work>/registry/service?ref=v1.1.0 for service...
+Terraform has been successfully initialized!
+dev: ?ref=v1.1.0 
+staging: ?ref=v1.0.0 
+prod: ?ref=v1.0.0 
+```
+
+The plans show the same split:
+
+```sh
+cd split
+for e in dev staging prod; do echo "$e: $(cd $e && terraform plan | grep -E '^(Plan:|No changes)')"; done
+```
+
+<!-- gate: output -->
+```text
+dev: Plan: 30 to add, 0 to change, 30 to destroy.
+staging: No changes. Your infrastructure matches the configuration.
+prod: No changes. Your infrastructure matches the configuration.
+```
+
+Promotion is then a one-line diff per environment, reviewed on its own:
+change `dev` first, apply, watch, then `staging`, then `prod`.
+
+A floating ref changes what a root applies with no change to the root. The
+lab copies `prod` with its state, removes `.terraform`, sets `ref=main` and
+runs a fresh `init`. This step is deliberate:
+
+```sh
+cd split && mkdir floating && cp -R prod/. floating/ && rm -rf floating/.terraform
+sed -i.bak 's/ref=v1.0.0/ref=main/' floating/main.tf && rm floating/main.tf.bak
+cd floating && terraform init | grep -E 'Downloading|has been'
+terraform plan | grep -E '^(Plan:|No changes)'
+```
+
+<!-- gate: output -->
+```text
+Downloading git::file://<work>/registry/service?ref=main for service...
+Terraform has been successfully initialized!
+Plan: 30 to add, 0 to change, 30 to destroy.
+```
+
+The copy of `prod` plans 30 adds and 30 destroys because `main` has moved on
+to the `v1.1.0` commit. Its own files did not change. A clean checkout on
+another day gives a different answer. Pin a tag, as in `ref=v1.0.0`, never
+`ref=main`.
+
+The module block's `version` argument is the registry form of the same pin.
+It works only for modules listed in a registry, and a module from a local path
+does not support it ([module block][module-block], checked 2026-12-18). The
+Quick Reference's `terraform-aws-modules/eks` pin uses it. The lab has no
+registry, so the constraint form was not run. The exact-pin rule in
+[Production notes](#production-notes) and the update tooling in
+[18.05][ch-18-05] apply to both forms.
+
+#### Stacks, Terragrunt and OpenTofu
+
+The lab ran plain roots. The other three options below are cited from
+upstream documentation, checked 2026-12-18, and were not run. Terraform 1.6.0
+and later are under the Business Source License, with IBM as licensor
+([LICENSE][license]).
+
+| Option | Unit of work | Runs on | State | Licence or cost | Here |
+|---|---|---|---|---|---|
+| Plain roots | a directory with a backend | Terraform 1.14.8 CLI | one per root | BUSL (1.6.0 and later) | run, lab steps 2c to 2g |
+| Terraform Stacks | components and deployments | HCP Terraform | isolated per deployment | counts toward resources under management | cited |
+| Terragrunt v1.2.4 (2026-12-03) | units and stacks | OpenTofu or Terraform CLI | one generated backend block per unit | MIT | cited |
+| OpenTofu v1.13.12 (2026-12-17) | as Terraform | OpenTofu CLI | encrypted at rest on request | MPL-2.0 | cited |
+
+- **Terraform Stacks** are "a configuration layer in HCP Terraform", built
+  from components (`.tfcomponent.hcl`, each pointing at a module) and
+  deployments (`.tfdeploy.hcl`, each with isolated state). They were announced
+  as generally available on 2025-09-25 for all new HCP Terraform plans. The
+  Stacks page limits a Stack to 20 deployments, 100 components and 10,000
+  resources, and Stacks are not available on legacy team plans
+  ([Stacks][stacks], [GA note][stacks-ga], [announcement][hashiconf]). The page
+  does not say whether Stacks run outside HCP Terraform, so this chapter does
+  not say they cannot.
+- **Terragrunt** wraps OpenTofu or Terraform. `run --all` walks a dependency
+  graph of units, and for `apply` and `destroy` it adds `-auto-approve` for
+  you. `run --all plan` can fail on a dependency that was never applied,
+  because its outputs cannot be resolved, unless mock outputs are set.
+  Explicit stacks are defined in `terragrunt.stack.hcl`. One `generate
+  "backend"` block with `path_relative_to_include()` gives each unit its own
+  state key ([run][tg-run], [stacks][tg-stacks], [state backend][tg-backend]).
+- **OpenTofu** encrypts state and plan files at rest, with key providers such
+  as AWS KMS or OpenBao. It does not protect values from the person who runs
+  `tofu`. Its documentation does not name the release that added encryption,
+  so this chapter does not either ([state encryption][tofu-enc]).
+
+Which one? With fewer than five near-identical trees, separate roots and a
+short script are enough. [14.01][ch-14-01] puts the line at five or more
+trees, where the repeated backend blocks become real pain and Terragrunt pays
+for itself. An HCP Terraform shop that wants one deployment per environment,
+each with its own state, gets that shape from Stacks.
+
+#### Cited, not run
+
+These claims come from upstream documentation, checked 2026-12-18. No lab
+step ran them:
+
+- Terraform Stacks. They need an HCP Terraform organisation, and the lab has
+  no account.
+- Terragrunt `run --all` and `terragrunt.stack.hcl`, and generated backends.
+- OpenTofu and its state encryption.
+- Registry module `version` constraints and a private registry. The lab has no
+  registry.
+- `terraform_remote_state` against a remote backend, and `tfe_outputs`. Both
+  need an account. The lab reads a local file.
+- Atlantis and Spacelift. [14.07][ch-14-07] already covers them.
+
+[script]: ../examples/security-lab/labs/10-02-scale.sh
+[evidence]: ../examples/security-lab/evidence/10-02.txt
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50307929123
+[ch-14-01]: ../14-eks-in-production-a-to-z/01-terraform-state-in-production.md
+[ch-14-07]: ../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md
+[ch-18-05]: ../18-devsecops-practice/05-dependency-attacks-and-update-automation.md
+[remote-state]: https://developer.hashicorp.com/terraform/language/state/remote-state-data
+[workspaces]: https://developer.hashicorp.com/terraform/language/state/workspaces
+[plan]: https://developer.hashicorp.com/terraform/cli/commands/plan
+[data-sources]: https://developer.hashicorp.com/terraform/language/data-sources
+[purpose]: https://developer.hashicorp.com/terraform/language/state/purpose
+[sources]: https://developer.hashicorp.com/terraform/language/modules/sources
+[module-block]: https://developer.hashicorp.com/terraform/language/block/module
+[license]: https://raw.githubusercontent.com/hashicorp/terraform/main/LICENSE
+[stacks]: https://developer.hashicorp.com/terraform/language/stacks
+[stacks-ga]: https://developer.hashicorp.com/terraform/language/stacks/update-GA
+[hashiconf]: https://www.hashicorp.com/blog/scale-infrastructure-with-new-terraform-and-packer-features-at-hashiconf-2025
+[tg-run]: https://docs.terragrunt.com/reference/cli/commands/run/
+[tg-stacks]: https://docs.terragrunt.com/features/stacks/
+[tg-backend]: https://docs.terragrunt.com/features/state-backend/
+[tofu-enc]: https://opentofu.org/docs/language/state/encryption/
+
 ### 3. The same cluster as a Cluster API object (clusters as Kubernetes)
 
 CAPI inverts it: a **management cluster** (often a small kind/managed cluster)
@@ -674,7 +1157,8 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
   *exact* teardown, unlike a manual click-sweep. **Modules** are
   parameterised cluster definitions (the IaC analogue of a Helm chart /
   Kustomize base) so dev/staging/prod/region clusters are one definition with
-  different variables.
+  different variables, and one state each (see [step
+  2a](#2a-terraform-at-scale-split-the-state-version-the-modules-count-the-plan)).
 - **Cluster API: the controller pattern applied to clusters.** CAPI is the
   [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) operator
   idea pointed at infrastructure. A **management cluster** runs the **core**
@@ -697,7 +1181,7 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 - **GitOps-for-clusters.** Because a CAPI cluster (or a Terraform plan, or an
   `eksctl` config) is *just versioned text*, the [Part 07
   ch.04](../07-delivery/04-gitops-argocd.md) reconcile loop applies one level
-  down: Argo CD/Flux (or Terraform Cloud / Atlantis for HCL) watches a repo of
+  down: Argo CD/Flux (or HCP Terraform / Atlantis for HCL) watches a repo of
   cluster definitions and reconciles the **fleet**: clusters created,
   upgraded, and torn down by Git history, exactly as the Bookstore is. This is
   the cluster-level form of the guide's recurring control-loop theme.
@@ -714,9 +1198,10 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 
 > **In production: Terraform state is production-critical infrastructure.**
 > Use a **remote, locked, versioned, encrypted** backend (S3 with
-> `use_lockfile`, GCS or Azure Blob); never local state for a team; restrict
-> who can `apply`; gate `apply` behind a reviewed `plan` (Atlantis / Terraform
-> Cloud / a CI plan comment). A corrupted or lost state file detaches
+> `use_lockfile`, GCS or Azure Blob); never local state for a team (the scale lab in step 2a uses it
+> only because it has no account); restrict
+> who can `apply`; gate `apply` behind a reviewed `plan` (Atlantis / HCP
+> Terraform / a CI plan comment). A corrupted or lost state file detaches
 > Terraform from reality. Treat it with the same care as etcd ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)).
 > The GKE example module at `examples/gke/terraform` keeps local state, so it
 > is fit for a single-operator lab only (checked 2026-11-04).
@@ -736,6 +1221,9 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 > `apply`), and the cluster's Kubernetes minor within the
 > [ch.01](01-managed-kubernetes-model.md) supported window. Unpinned IaC is the
 > infra-layer version of the `:latest` image anti-pattern (Part 05 ch.03).
+> A git module source pins with `?ref=` set to a tag, never a branch, and a
+> registry module pins with an exact `version`; see [step
+> 2a](#2a-terraform-at-scale-split-the-state-version-the-modules-count-the-plan).
 
 > **In production: teardown is part of the lifecycle; automate cost hygiene.**
 > Tear down by the same code path (`terraform destroy` / `eksctl delete` /
@@ -770,6 +1258,13 @@ az aks create -g $RG -n $CLUSTER_NAME --zones 1 2 3 --enable-cluster-autoscaler 
 terraform fmt -check && terraform init -backend=false && terraform validate
 terraform plan -out tf.plan && terraform apply tf.plan
 terraform destroy                                  # exact, state-driven teardown
+# Terraform at scale (step 2a)
+terraform plan -refresh=false     # skips managed resources; data sources still read
+terraform plan -parallelism=30    # default 10; more concurrent API calls
+terraform plan -lock-timeout=60s  # wait for another run's state lock
+# source = "git::https://example.com/vpc.git?ref=v1.2.0"   # a tag, not ref=main
+# data "terraform_remote_state": the reader needs the whole state; limit who
+# can read it. Resolved module refs: .terraform/modules/modules.json (Source)
 
 # Cluster API (clusters AS Kubernetes objects)
 clusterctl init --infrastructure aws
@@ -829,6 +1324,8 @@ Checklist:
 - [ ] Tool, provider/module, and **Kubernetes minor** all **pinned** (within
       the [ch.01](01-managed-kubernetes-model.md) supported window), with
       `.terraform.lock.hcl` committed
+- [ ] Terraform state **split by blast radius**, with one role per root, and
+      module sources **pinned to a tag** (`?ref=`), never a branch
 - [ ] API endpoint **private**, or a CIDR-limited public path you chose and
       recorded ([10.04](04-cloud-networking-and-load-balancing.md))
 - [ ] `trivy config` run on the root module; any module finding recorded with
@@ -882,6 +1379,20 @@ Checklist:
 
    </details>
 
+6. **`terraform plan -refresh=false` did not get faster in the lab. Why, and what do you check first?**
+   <details><summary>Show answer</summary>
+
+   The flag skips managed resources, not data sources. The 90 data sources are still read, and in the lab each one sleeps half a second, so the time stays with them. The lab's managed resources make no API call, so skipping them saves almost nothing there. Count the objects a plan reads and check which of them are `data` blocks before you reach for the flag. The flag also ignores changes made outside Terraform, so keep it out of the drift check.
+
+   </details>
+
+7. **Security: a consumer root reads the shared root's output with `terraform_remote_state`. What access does it need, and what does that do to the state bucket?**
+   <details><summary>Show answer</summary>
+
+   It needs read access to the entire state snapshot, not only to the one output, so the producer's state bucket becomes part of the trust boundary. Keep secrets out of any root whose state others read, give each consumer read access to that one state only, and do not use the data source at all when the producer's resources work with data you consider sensitive. For HCP Terraform or Terraform Enterprise the Terraform docs recommend the `tfe_outputs` data source instead; the lab did not run it. See the [`terraform_remote_state` page](https://developer.hashicorp.com/terraform/language/state/remote-state-data), checked 2026-12-18.
+
+   </details>
+
 ## Further reading
 
 Cited upstream, checked 2026-10-31:
@@ -900,6 +1411,29 @@ Cited upstream, checked 2026-10-31:
 - AKS Microsoft Entra Workload ID: <https://learn.microsoft.com/en-us/azure/aks/workload-identity-deploy-cluster>
 - Cluster API quick start: <https://cluster-api.sigs.k8s.io/user/quick-start>
 - Trivy check AWS-0104: <https://avd.aquasec.com/misconfig/aws-0104>
+
+Cited upstream, checked 2026-12-18 (Terraform at scale):
+
+- Terraform plan command (`-refresh=false`, `-parallelism`, `-target`,
+  `-lock-timeout`): <https://developer.hashicorp.com/terraform/cli/commands/plan>
+- Terraform state purpose: <https://developer.hashicorp.com/terraform/language/state/purpose>
+- Terraform data sources: <https://developer.hashicorp.com/terraform/language/data-sources>
+- Terraform workspaces: <https://developer.hashicorp.com/terraform/language/state/workspaces>
+- terraform_remote_state: <https://developer.hashicorp.com/terraform/language/state/remote-state-data>
+- Module block (`version`): <https://developer.hashicorp.com/terraform/language/block/module>
+- Module sources (git `?ref=`): <https://developer.hashicorp.com/terraform/language/modules/sources>
+- Local backend: <https://developer.hashicorp.com/terraform/language/backend/local>
+- Terraform license: <https://raw.githubusercontent.com/hashicorp/terraform/main/LICENSE>
+- Terraform Stacks overview: <https://developer.hashicorp.com/terraform/language/stacks>
+- Stacks GA migration note: <https://developer.hashicorp.com/terraform/language/stacks/update-GA>
+- HashiConf 2025 announcements (Stacks GA, 2025-09-25): <https://www.hashicorp.com/blog/scale-infrastructure-with-new-terraform-and-packer-features-at-hashiconf-2025>
+- Terragrunt docs: <https://docs.terragrunt.com/>
+- Terragrunt stacks: <https://docs.terragrunt.com/features/stacks/>
+- Terragrunt run command: <https://docs.terragrunt.com/reference/cli/commands/run/>
+- Terragrunt state backend: <https://docs.terragrunt.com/features/state-backend/>
+- OpenTofu state encryption: <https://opentofu.org/docs/language/state/encryption/>
+- HCP Terraform rename (Terraform Cloud, 2024-04-22): <https://developer.hashicorp.com/terraform/cloud-docs>
+- external data source (provider 2.4.2): <https://raw.githubusercontent.com/hashicorp/terraform-provider-external/v2.4.2/docs/data-sources/external.md>
 
 Background:
 
