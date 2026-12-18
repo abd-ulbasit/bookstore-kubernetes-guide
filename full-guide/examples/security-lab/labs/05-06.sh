@@ -480,5 +480,11 @@ curl -sSfL -o kubectl.sig "https://dl.k8s.io/release/$ver/bin/$os/$arch/kubectl.
 curl -sSfL -o kubectl.cert "https://dl.k8s.io/release/$ver/bin/$os/$arch/kubectl.cert"
 cosign verify-blob kubectl --signature kubectl.sig --certificate kubectl.cert --certificate-identity "$KREL_IDENTITY" --certificate-oidc-issuer https://accounts.google.com
 CMD
+# Silent gate: the run block prints both checks and goes on. The lab does not
+# end as a pass unless the copy of kubectl matches the published checksum and
+# carries a valid signature from the release identity.
+{ echo "$(cat kubectl.sha256)  kubectl" | shasum -a 256 -c - \
+  && cosign verify-blob kubectl --signature kubectl.sig --certificate kubectl.cert --certificate-identity "$KREL_IDENTITY" --certificate-oidc-issuer https://accounts.google.com; } >/dev/null 2>&1 \
+  || { rm -f kubectl; echo "kubectl does not match its published checksum or signature; stopping" >&2; exit 1; }
 
 echo '## lab complete'

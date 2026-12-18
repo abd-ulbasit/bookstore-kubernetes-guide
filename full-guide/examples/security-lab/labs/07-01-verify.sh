@@ -179,6 +179,10 @@ got=$(gpg --show-keys --with-colons argo.gpg | awk -F: '$1=="fpr" {print $10; ex
 echo "key fingerprint: $got"
 [ "$got" = "$ARGO_FPR" ] && echo "matches the fingerprint in the argo-helm README" || echo "DOES NOT MATCH the README"
 CMD
+# Silent gate: the run block prints the comparison but goes on. No chart is
+# verified against a keyring whose fingerprint is not the published one.
+[ "$(gpg --show-keys --with-colons argo.gpg 2>/dev/null | awk -F: '$1=="fpr" {print $10; exit}')" = "$ARGO_FPR" ] \
+  || { rm -f argo-pgp-keys.asc argo.gpg; echo "the Argo CD key is not the fingerprint the argo-helm README lists; stopping" >&2; exit 1; }
 run <<'CMD'
 mkdir argo && helm pull oci://$ARGO_REF --version $ARGO_VERSION --verify --keyring argo.gpg -d argo | sed 's/ <[^>]*>//'
 CMD
@@ -201,6 +205,12 @@ echo "$CM_COSIGN_KEY_SHA  cm.pem" | sha256sum -c -
 got=$(gpg --show-keys --with-colons cm.gpg | awk -F: '$1=="fpr" {print $10; exit}')
 [ "$got" = "$CM_KEYRING_FPR" ] && echo "keyring fingerprint $got matches the one in the file name on the code-signing page"
 CMD
+# Silent gate: both files must be the pinned ones, and the keyring must carry
+# the fingerprint the code-signing page names, before anything is verified with them.
+{ echo "$CM_KEYRING_SHA  cm.gpg" | sha256sum -c - \
+  && echo "$CM_COSIGN_KEY_SHA  cm.pem" | sha256sum -c - \
+  && [ "$(gpg --show-keys --with-colons cm.gpg | awk -F: '$1=="fpr" {print $10; exit}')" = "$CM_KEYRING_FPR" ]; } >/dev/null 2>&1 \
+  || { rm -f cm.gpg cm.pem; echo "the cert-manager keyring or cosign key is not the pinned one; stopping" >&2; exit 1; }
 run <<'CMD'
 mkdir cm && helm pull oci://$CM_REF --version $CM_VERSION --verify --keyring cm.gpg -d cm | sed 's/ <[^>]*>//'
 ls cm

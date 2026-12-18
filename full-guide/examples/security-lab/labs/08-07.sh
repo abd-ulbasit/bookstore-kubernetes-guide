@@ -212,11 +212,16 @@ get "$GH/cloudnative-pg/cloudnative-pg/releases/download/v$CNPG/cnpg-$CNPG.yaml"
 asset cloudnative-pg/cloudnative-pg "v$CNPG" cnpg-$CNPG.yaml "$CNPG_SHA"
 get "$GH/cloudnative-pg/plugin-barman-cloud/releases/download/$BARMAN/manifest.yaml" barman.yaml "$BARMAN_SHA"
 asset cloudnative-pg/plugin-barman-cloud "$BARMAN" manifest.yaml "$BARMAN_SHA"
+touch fetched.ok
 SH
 export CM CM_SHA CNPG CNPG_SHA CNPG_PLUGIN_SHA BARMAN BARMAN_SHA CMCTL CMCTL_SHA PROM PROM_SHA
 run <<'CMD'
 (cd "$DL" && bash "$work/fetch.sh") 2>&1 | grep -v '^$'
 CMD
+# fetch.sh stops at the first failed check, but the pipe above hides its status
+# and this script (set +e) would go on and unpack the file that failed: stop
+# here unless every download passed.
+[ -f "$DL/fetched.ok" ] || { echo 'refusing to continue: a pinned download failed its checksum' >&2; exit 2; }
 tar -xzf "$DL/kubectl-cnpg.tgz" -C "$BIN" kubectl-cnpg 2>/dev/null
 tar -xzf "$DL/cmctl.tgz" -C "$BIN" cmctl 2>/dev/null
 tar -xzf "$DL/prom.tgz" -C "$BIN" --strip-components=1 "prometheus-$PROM.linux-amd64/promtool" 2>/dev/null

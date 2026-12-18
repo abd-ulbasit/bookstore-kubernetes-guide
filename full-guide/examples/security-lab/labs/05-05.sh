@@ -461,6 +461,10 @@ sha512sum -c gvisor.tar.zstd.sha512
 echo "$GVISOR_SHA512  gvisor.tar.zstd" | sha512sum -c -
 tar --zstd -tf gvisor.tar.zstd
 CMD
+# Silent gate: the run block prints both checks and goes on. The tarball is
+# unpacked and copied onto a node only if it passed both.
+{ sha512sum -c gvisor.tar.zstd.sha512 && echo "$GVISOR_SHA512  gvisor.tar.zstd" | sha512sum -c -; } >/dev/null 2>&1 \
+  || { rm -f gvisor.tar.zstd gvisor.tar.zstd.sha512; echo "gvisor.tar.zstd does not match its published and pinned SHA-512; stopping" >&2; exit 1; }
 mkdir gvisor-dist && tar --zstd -xf gvisor.tar.zstd -C gvisor-dist
 docker exec "$WORKER" cp -p /etc/containerd/config.toml /etc/containerd/config.toml.lab-backup
 run <<'CMD'

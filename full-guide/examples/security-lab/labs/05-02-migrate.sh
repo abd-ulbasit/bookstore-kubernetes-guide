@@ -211,6 +211,10 @@ chmod +x bin/kind
 bin/kind version
 kubectl version --client
 CMD
+# Silent gate: the run block prints the check and goes on. Nothing below uses a
+# kind binary that is not the pinned one.
+echo "$KIND_SHA  bin/kind" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; } >/dev/null 2>&1 \
+  || { rm -f bin/kind; echo "kind does not match its pinned SHA-256; stopping" >&2; exit 1; }
 expect "kind matches its published SHA-256" 'bin/kind: OK'
 expect "kind is the pinned release" "kind $KIND_VERSION"
 if [ -x "$WORK/bin/kind" ] && "$WORK/bin/kind" get clusters 2>/dev/null | grep -qx "$PSA_CLUSTER"; then

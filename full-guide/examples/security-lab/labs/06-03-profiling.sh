@@ -540,6 +540,11 @@ grep " profilecli_2.5.1_linux_amd64.tar.gz\$" checksums.txt | cut -d' ' -f1 | gr
 tar -xzf profilecli.tar.gz profilecli
 ./profilecli --version | head -1
 CMD
+# Silent gate: the run block prints the checks and goes on. The queries below
+# run only if the archive is the pinned one and checksums.txt lists the same hash.
+{ echo "$PROFILECLI_SHA  profilecli.tar.gz" | sha256sum -c - \
+  && grep " profilecli_${PROFILECLI_VER}_linux_amd64.tar.gz\$" checksums.txt | cut -d' ' -f1 | grep -qx "$PROFILECLI_SHA"; } >/dev/null 2>&1 \
+  || { rm -f profilecli profilecli.tar.gz; echo "profilecli does not match its pinned and published SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 ./profilecli query series --url http://localhost:4040 --output=json > series.json 2> series.err
 jq -r '.series[].__profile_type__' series.json | sort -u

@@ -132,6 +132,10 @@ echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.
 kubectl apply -f "$work/cnp-crd.yaml"
 kubectl wait --for=condition=Established crd/clusternetworkpolicies.policy.networking.k8s.io --timeout=60s
 CMD
+# Silent gate: the run block prints the check and goes on. The lab stops, and the
+# exit trap removes what was applied, if the file is not the pinned one.
+echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -) >/dev/null 2>&1 \
+  || { rm -f "$work/cnp-crd.yaml"; echo "cnp-crd.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 kubectl get crd clusternetworkpolicies.policy.networking.k8s.io -o jsonpath='bundle {.metadata.annotations.policy\.networking\.k8s\.io/bundle-version}, channel {.metadata.annotations.policy\.networking\.k8s\.io/channel}{"\n"}{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
 CMD
@@ -143,6 +147,10 @@ grep 'image:' "$work/install-cnp.yaml"
 kubectl apply -f "$work/install-cnp.yaml"
 kubectl -n kube-system rollout status daemonset/kube-network-policies --timeout=180s
 CMD
+# Silent gate: the block above rewrote the image line after the check, so undo
+# that one substitution before hashing the file again.
+[ "$(sed 's#image: registry.k8s.io/networking/kube-network-policies@sha256:42bd8ca4525be013fcb75b6c0e4db57995ffa043595604d930dd5f4f1b44c604#image: registry.k8s.io/networking/kube-network-policies:v1.1.2-npa-v1alpha2#' "$work/install-cnp.yaml" | sha256sum | cut -d' ' -f1)" = 2ea55cc84fd7580d71431333056eb6e756ab82b4a69816b15570893cdc54f46e ] \
+  || { echo "install-cnp.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 kubectl -n kube-system get daemonset kindnet kube-network-policies
 kubectl get clusternetworkpolicy
