@@ -208,7 +208,7 @@ kubectl -n p08-04-vc-a port-forward svc/team-a 18443:443 >/dev/null 2>&1 &
 PF_PID=$!
 vc_connect() {
   kubectl -n p08-04-vc-a get secret vc-team-a -o jsonpath='{.data.config}' | base64 -d > vc-a.kubeconfig &&
-    kubectl --kubeconfig vc-a.kubeconfig config set-cluster "$(kubectl --kubeconfig vc-a.kubeconfig config view -o jsonpath='{.clusters[0].name}')" --server=https://127.0.0.1:18443 >/dev/null
+    kubectl --kubeconfig vc-a.kubeconfig config set-cluster "$(kubectl --kubeconfig vc-a.kubeconfig config view -o jsonpath='{.clusters[0].name}')" --server=https://localhost:18443 >/dev/null
 }
 export VC=vc-a.kubeconfig
 until_ok 120 "vc_connect && kubectl --kubeconfig $VC get namespace default" || diag p08-04-vc-a
@@ -619,7 +619,7 @@ spec:
     - name: team-$t
       interval: 15s
       rules:
-        - {alert: Team${t^^}Down, expr: vector(1), labels: {severity: page}}
+        - {alert: Team$(echo $t | tr a-z A-Z)Down, expr: vector(1), labels: {severity: page}}
 YAML
 done
 cat <<'YAML' | kubectl apply -n p08-04-team-a -f -

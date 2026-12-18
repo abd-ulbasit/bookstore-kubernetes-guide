@@ -17,16 +17,16 @@
 > HNC/vCluster/Capsule landscape at the right depth, applied with a worked
 > `tenant-acme` namespace carrying its own full guardrail stack.
 
-**Estimated time:** ~30 min read · ~60 min hands-on
+**Estimated time:** ~45 min read · ~90 min hands-on
 **Lab tier:** A (kind). Run the hands-on only against a kind cluster you own.
 **Extra recording:** steps 5 to 7 run
 `examples/security-lab/labs/08-04-vcluster.sh`, a second script on a kind
 cluster built as in [00.07](../00-foundations/07-local-cluster-setup.md). Its
 transcript is the second part of
 `examples/security-lab/evidence/08-04.txt` (the steps there are 6a to 6g). It
-was recorded on a GitHub-hosted runner (4 vCPU, about 16 GiB) and took about 6
-minutes. Everything it installed came to a 1.63 GiB node container and a
-1.37 GiB Pod working set. Four earlier runs did not work: Capsule's chart
+was recorded on a GitHub-hosted runner (4 vCPU, about 16 GiB) and took about 7
+minutes. Everything it installed came to a 1.58 GiB node container and a
+1.27 GiB Pod working set. Four earlier runs did not work: Capsule's chart
 asked for cert-manager, the first Alertmanager routes matched nothing, stale
 alerts lingered until a resend delay was set, and Capsule admitted a third
 namespace that was created straight after the first two. Steps 5 to 7 say
@@ -782,9 +782,9 @@ NAME: team-a
 # ...
 STATUS: deployed
 # ...
-NAME                                             READY   STATUS    RESTARTS     AGE
-coredns-65488f495-dc9z2-x-kube-system-x-team-a   0/1     Error     1 (2s ago)   4s
-team-a-6b7d79f6f7-cp72q                          1/1     Running   0            32s
+NAME                                             READY   STATUS             RESTARTS     AGE
+coredns-65488f495-n5bzj-x-kube-system-x-team-a   0/1     CrashLoopBackOff   1 (2s ago)   4s
+team-a-6b7d79f6f7-pvb6k                          1/1     Running            0            29s
 exec /coredns: operation not permitted
 ```
 
@@ -803,7 +803,7 @@ starts no Pod until that Service has a cluster IP on the host.
 ```sh
 kubectl -n p08-04-vc-a port-forward svc/team-a 18443:443 &
 kubectl -n p08-04-vc-a get secret vc-team-a -o jsonpath='{.data.config}' | base64 -d > vc-a.kubeconfig
-kubectl --kubeconfig vc-a.kubeconfig config set-cluster "$(kubectl --kubeconfig vc-a.kubeconfig config view -o jsonpath='{.clusters[0].name}')" --server=https://127.0.0.1:18443
+kubectl --kubeconfig vc-a.kubeconfig config set-cluster "$(kubectl --kubeconfig vc-a.kubeconfig config view -o jsonpath='{.clusters[0].name}')" --server=https://localhost:18443
 export VC=vc-a.kubeconfig
 kubectl --kubeconfig "$VC" -n kube-system scale deployment/coredns --replicas=0
 ```
@@ -813,13 +813,15 @@ kubectl --kubeconfig "$VC" -n kube-system scale deployment/coredns --replicas=0
 deployment.apps/coredns scaled
 ```
 
-A team that needs DNS inside has to change the policy, and the lab did not
-run that. The route is a host namespace at `baseline` and
-`policies.podSecurityStandard: baseline` in the values. A fourth run, which is
-not in the recording, showed why both are needed: with the virtual cluster at
-`restricted`, vCluster refused a CoreDNS Pod that may escalate privileges, in
-`kube-system` of the virtual cluster too. A `baseline` host namespace is a
-weaker boundary for everything in it.
+A team that needs DNS inside has to loosen something, and no run showed a
+setup that works. A fourth run, which is not in the recording, suggests what
+CoreDNS needs: it set `allowPrivilegeEscalation` to true and added
+`NET_BIND_SERVICE` on the CoreDNS container, under a `baseline` host
+namespace. CoreDNS still did not come up, because the virtual cluster, at
+`restricted`, refused a CoreDNS Pod that may escalate privileges. The next
+thing to try is `policies.podSecurityStandard: baseline` together with the
+same container change. That has not been run, so treat it as a hypothesis. A
+`baseline` host namespace is a weaker boundary for everything in it.
 
 What is virtual comes first. Inside, the team holds cluster-admin, and it
 can add a CRD and a namespace that the host never sees. The lab creates both
@@ -911,15 +913,15 @@ kubectl --kubeconfig "$VC" get nodes -o name
 <!-- gate: output -->
 ```
 POD                                    NODE
-team-a-6b7d79f6f7-cp72q                bookstore-control-plane
-web-85594f6cc6-r8pjz-x-demo-x-team-a   bookstore-control-plane
-web-85594f6cc6-rfhp4-x-demo-x-team-a   bookstore-control-plane
+team-a-6b7d79f6f7-pvb6k                bookstore-control-plane
+web-85594f6cc6-jqslj-x-demo-x-team-a   bookstore-control-plane
+web-85594f6cc6-wmr2j-x-demo-x-team-a   bookstore-control-plane
 # ...
 node/bookstore-control-plane
 ```
 
 - The virtual Pods are Pods of the host namespace, under translated names
-  such as `web-85594f6cc6-r8pjz-x-demo-x-team-a`.
+  such as `web-85594f6cc6-jqslj-x-demo-x-team-a`.
 - They run on the host's node, and the virtual cluster reports that node
   under its host name.
 - The host's ResourceQuota counts them, and the control plane is one of the
@@ -953,15 +955,21 @@ kubectl --kubeconfig "$VC" -n demo run escape-probe --image="$PAUSE" --privilege
 Error from server (Forbidden): pods "escape-probe" is forbidden: violates PodSecurity "restricted:latest": privileged (container "escape-probe" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container "escape-probe" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "escape-probe" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "escape-probe" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "escape-probe" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
 ```
 
-The control plane cost 340 MiB of working set at this point, and 331 MiB at
-the end of the run (step 7). It is a Pod on the shared node like any other.
+The control plane cost 329 MiB of working set at this point, 332 MiB with
+Capsule installed, and 329 MiB at the end of the run (step 7). It is a Pod on
+the shared node like any other.
+
+The Pod network is the host's too. In the 0.38.0 chart,
+`policies.networkPolicy.enabled` is `false` by default, so the Pods of two
+virtual clusters can reach each other unless a host NetworkPolicy or that
+option stops it. The lab did not test this.
 
 A virtual control plane separates the API and the CRDs. It does not separate
-the kernel or the node. The vCluster page on shared-nodes hardening says
-that tenants share the kernel, the kubelet, the node file system and the
-scheduler, and it recommends private nodes for untrusted tenants
-([shared-nodes hardening][vc-shared]).
-The lab used one kind node, so it could not show a private node.
+the kernel, the node or the Pod network. The vCluster page on shared-nodes
+hardening says that tenants share the kernel, the kubelet, the node file
+system and the scheduler, and it recommends private nodes for untrusted
+tenants ([shared-nodes hardening][vc-shared]). The lab used one kind node, so
+it could not show a private node.
 
 ### 6. Capsule, the namespace model run by an operator
 
@@ -977,7 +985,7 @@ into namespaces, quota and policy for an owner. Install notes:
   `certManager.generateCertificates: false`, `tls.create: true` and
   `tls.enableController: true`, so Capsule makes its own certificates.
 - `manager.securityContext` is empty by default, so the lab sets the
-  container context to the baseline. The controller used 47 MiB at the end.
+  container context to the baseline. The controller used 46 MiB at the end.
 
 ```sh
 kubectl create namespace p08-04-capsule-system
@@ -1155,11 +1163,13 @@ p08-04-solar-prod   Active   0s    p08-04-solar   restricted
 p08-04-wind-dev     Active   0s    p08-04-wind    restricted
 # ...
 NAME           POD-SELECTOR   AGE
-default-deny   <none>         3s
+default-deny   <none>         7s
 ```
 
 Every new namespace gets the Tenant label and the managed `restricted`
-label, and the default-deny policy arrives with it. Alice can create Pods in
+label, and the default-deny policy arrives with it. An owner gets the `admin`
+ClusterRole in each of her namespaces, plus `capsule-namespace-deleter` (the
+chart default; the recording lists both RoleBindings). Alice can create Pods in
 her own namespace and not in Bob's or in `kube-system`:
 
 ```sh
@@ -1238,7 +1248,7 @@ kubectl $ALICE -n p08-04-wind-dev get pods
 ```
 namespace/p08-04-solar-dev labeled
 NAME               STATUS   AGE   ENFORCE
-p08-04-solar-dev   Active   17s   restricted
+p08-04-solar-dev   Active   18s   restricted
 Error from server (Forbidden): admission webhook "replications.validating.projectcapsule.dev" denied the request: resource default-deny is managed by a global capsule replication p08-04-default-deny
 Error from server (Forbidden): pods is forbidden: User "alice" cannot list resource "pods" in API group "" in the namespace "p08-04-wind-dev"
 ```
@@ -1284,7 +1294,7 @@ kubectl get node -o jsonpath='kernel of that node: {.items[0].status.nodeInfo.ke
 alice a1 node: bookstore-control-plane
 pod/b1 created
 bob b1 node:   bookstore-control-plane
-kernel of that node: 7.0.0-1024-azure
+kernel of that node: 7.0.0-1021-aws
 ```
 
 The API server is covered in
@@ -1297,8 +1307,9 @@ one organisation, where the platform owns the policy and the owner is
 trusted with her namespaces. A virtual cluster suits a team that needs its
 own CRDs and cluster-admin, and the kernel and the nodes stay shared.
 Separate clusters or private nodes suit tenants you do not trust. The two
-measured costs differ: 331 MiB for each vCluster control plane, and 47 MiB
-for the one Capsule controller that serves every Tenant.
+costs differ. In this lab's recording a vCluster control plane took 329 to
+332 MiB, and the one Capsule controller that serves every Tenant took 43 to
+46 MiB.
 
 ### 7. Per-team alerts, and the label that makes them hold
 
@@ -1439,8 +1450,9 @@ spec:
     seccompProfile: {type: RuntimeDefault}
 ```
 
-This is the one ServiceAccount in these steps that mounts its token, because
-Prometheus calls the API to discover targets. The three Pods came to 81 MiB
+This is the one ServiceAccount the lab writes itself that mounts its token,
+because Prometheus calls the API to discover targets. The operators of the
+three projects mount theirs too. The three Pods came to 80 MiB
 at the end.
 
 ```sh
@@ -1599,20 +1611,20 @@ Footprint, with everything installed at once:
 <!-- gate: output -->
 ```
 -- footprint, with the virtual cluster, Capsule, Prometheus Operator, Prometheus and Alertmanager
-node container bookstore-control-plane: 1.634GiB / 15.61GiB (10.47%), 15.22% cpu
-all Pods, working set: 1371 MiB in 20 Pods
-  kube-system: 900 MiB
-  p08-04-vc-a: 331 MiB
-  p08-04-monitoring: 81 MiB
-  p08-04-capsule-system: 47 MiB
+node container bookstore-control-plane: 1.582GiB / 15.33GiB (10.32%), 12.74% cpu
+all Pods, working set: 1303 MiB in 20 Pods
+  kube-system: 836 MiB
+  p08-04-vc-a: 329 MiB
+  p08-04-monitoring: 80 MiB
+  p08-04-capsule-system: 46 MiB
   p08-04-solar-dev: 0 MiB
   p08-04-solar-prod: 0 MiB
   p08-04-wind-dev: 0 MiB
 ```
 
-The node container came to 1.634 GiB and the Pods to 1371 MiB of working
-set, of which 900 MiB is `kube-system`. The three pieces the lab added are
-331 MiB for the virtual cluster, 81 MiB for the monitoring stack and 47 MiB
+The node container came to 1.582 GiB and the Pods to 1303 MiB of working
+set, of which 836 MiB is `kube-system`. The three pieces the lab added are
+329 MiB for the virtual cluster, 80 MiB for the monitoring stack and 46 MiB
 for Capsule. The figures come from `docker stats` for the node container and
 the kubelet's stats summary for the Pods. The runner's cluster has no etcd
 fsync patch. Memory pressure stayed at zero:
@@ -1623,8 +1635,8 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```
-some avg10=0.00 avg60=0.00 avg300=0.00 total=3979
-full avg10=0.00 avg60=0.00 avg300=0.00 total=3386
+some avg10=0.00 avg60=0.00 avg300=0.00 total=4990
+full avg10=0.00 avg60=0.00 avg300=0.00 total=4909
 ```
 
 The script then removes everything it made, and counts what is left. All
@@ -1661,9 +1673,15 @@ not shown.
   The existing material is in [13.09][c1309] and [13.11][c1311]. The
   Operator's API reference says `enforcedNamespaceLabel` also applies to a
   ServiceMonitor ([Prometheus Operator, API reference][po-api]).
-- **CoreDNS in the virtual cluster, under a `baseline` host namespace and
-  `podSecurityStandard: baseline`.** The restricted failure is recorded, and
-  its cause was not checked. See the [shared-nodes hardening page][vc-shared].
+- **CoreDNS in the virtual cluster, under a `baseline` host namespace,
+  `podSecurityStandard: baseline` and a CoreDNS container context that
+  allows privilege escalation and `NET_BIND_SERVICE`.** The restricted failure
+  is recorded, and its cause was not checked. The shared-nodes hardening
+  page does not cover CoreDNS, so no source backs this combination.
+- **The Pod network between virtual clusters.** The chart's
+  `policies.networkPolicy` is off by default (`values.yaml` of chart 0.38.0,
+  checked in the chart, not run). The shared-nodes page lists the host network
+  and CNI as shared ([shared-nodes hardening][vc-shared]).
 - **vCluster private or dedicated nodes, and the kernel boundary.** kind has
   one kernel, so the lab could not show a node boundary. The same page
   describes the node options.
@@ -1768,8 +1786,8 @@ kind delete cluster --name bookstore
   automated and not a harder boundary. **HNC** (Hierarchical Namespace
   Controller) offered parent and child namespaces with policy inheritance,
   but its repository is archived and read-only upstream, so this guide does
-  not recommend it for new work. None of these give a kernel boundary. For that you still need node
-  isolation or separate clusters.
+  not recommend it for new work. None of these give a kernel boundary. For
+  that you still need node isolation or separate clusters.
 - **Env vs tenant is an ownership fact, not a size fact.** dev/staging/prod are
   the **same** owner's lifecycle stages. They are Kustomize overlays
   ([Part 07 ch.02](../07-delivery/02-packaging-kustomize.md)) into one ns,
