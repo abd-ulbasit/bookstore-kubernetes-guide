@@ -282,12 +282,15 @@ The pipeline this chapter builds is the outer loop. This section runs one
 inner loop on a kind cluster, times it with and without file sync, and shows
 where it stops working.
 [14.16](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#3-strategy-b-skaffold-file-watch-rebuild-deploy)
-teaches the same Skaffold sync for a Go service, which has to be rebuilt.
+teaches the Skaffold rebuild loop for a compiled Go service, where sync does
+not apply.
 
 It is a second recording, steps 0a to 0i of the transcript.
 [`07-03-inner-loop.sh`](../examples/security-lab/labs/07-03-inner-loop.sh)
-ran once on a GitHub-hosted runner ([run][inner-run]) and exited 0. It has no
-assertions, so read the output lines, not the exit status. It builds its own
+is the fifth run of the script on a GitHub-hosted runner
+([run][inner-run]), and it exited 0. The four earlier runs led to script
+fixes, and the timing note after the table links them to the numbers. It has
+no assertions, so read the output lines, not the exit status. It builds its own
 cluster, a registry container and a scratch directory, and deletes them at
 the end. It refuses to start if the cluster name, the registry name or host
 ports 5001 and 18080 are taken. The script holds the files not quoted here,
@@ -363,7 +366,14 @@ configmap/local-registry-hosting created
 The digest pins the registry image, so a tag that moves upstream cannot
 change the lab. The registry binds `127.0.0.1` only, because a registry with
 no authentication must not listen on the LAN. It is for development images
-only. kind's docs start it with `--restart=always`. The lab uses
+only. The push to `localhost:5001` went over plain http. Skaffold never
+downgrades a connection to a registry to plain http, so a registry under
+another hostname needs `--insecure-registry` or `build.insecureRegistries`
+([Skaffold image registries](https://skaffold.dev/docs/environment/image-registries/)).
+`localhost` needed no such flag because the local Docker daemon marks
+registries in the 127.0.0.0/8 range as insecure automatically, which its
+[`dockerd` reference](https://docs.docker.com/reference/cli/dockerd/) says
+should not be relied on, because it may change. kind's docs start it with `--restart=always`. The lab uses
 `--restart=no` because it removes the registry in its last step.
 [05.03](../05-security/03-supply-chain.md#set-up) runs the same idea for its
 own lab, with a network alias and its own registry name.
@@ -430,13 +440,20 @@ Security `restricted` does not forbid it. The image the pipeline builds, signs
 and promotes (steps 8 to 12) keeps its code in the image, read-only, and
 never takes this `CMD`.
 
-The Deployment is the
-[01.01 baseline](../01-core-workloads/01-pods.md#baseline), with
-`readOnlyRootFilesystem: true` kept. Only the volumes differ, because the
-changing code needs somewhere to live:
+The Deployment follows the
+[01.01 baseline](../01-core-workloads/01-pods.md#baseline): `restricted`
+fields, `readOnlyRootFilesystem: true` and no service account token. It
+differs in four ways. The changing code needs a writable `live` volume. Both
+`emptyDir` volumes have no `sizeLimit`, where the baseline caps `tmp` at
+64Mi, and that includes the volume that holds changing code. The Pod runs as
+user 1000 with `fsGroup: 1000`, because the Node image's user is 1000, not
+the baseline's 65532. It has no `serviceAccountName`, so it runs as `default`
+with the token not mounted, where 01.01 gives each workload its own account.
+The missing account and the missing size limits are dev-loop shortcuts, and a
+shared cluster should not copy them:
 
 ```yaml
-# greeter container: the lines that differ from the baseline
+# app container: the lines that differ from the baseline
 volumeMounts:
   - {name: tmp, mountPath: /tmp}
   - {name: live, mountPath: /app/live}   # the running copy of the code
@@ -455,8 +472,9 @@ shortcut, not a pattern for a shared cluster.
 
 Skaffold sync has three modes, `manual`, `infer` and `auto`, and they cannot
 be mixed in one artifact
-([file sync docs](https://skaffold.dev/docs/filesync/)). This section uses `manual`: each rule names a source glob and a destination
-in the container. `skaffold-rebuild.yaml` has no sync, and
+([file sync docs](https://skaffold.dev/docs/filesync/)). Skaffold marks sync
+beta. This section uses `manual`: each rule names a source glob and a
+destination in the container. `skaffold-rebuild.yaml` has no sync, and
 `skaffold-sync.yaml` adds the three-line rule below. The pinned `kubeContext`
 in the `deploy` block comes back in 0h:
 
@@ -568,13 +586,21 @@ On the sync path the Pod name never changed and `RESTARTS` stayed 0, because
 the container never restarted. Skaffold copied the file into `/app/live`, and
 `node --watch` restarted the Node process inside the same container. The
 registry had 4 tags before the three edits and 4 after, and the log shows
-no build.
+no build after the edit. It shows none at startup either. The sync run starts
+from the content the rebuild run ended on (v4), whose image 0e had already
+pushed, and the registry still held 4 tags once the sync run was up, so no
+new image was pushed at startup. The likely reason is that Skaffold found the
+image it had already built: the tag is an `inputDigest`, which the sync rule
+may not change. The recording kept no Skaffold log of that lookup, so this is
+inferred from the tag count. On a fresh cluster, expect one build at startup
+and none after the edits.
 
 The numbers need care. They come from one tiny image whose Docker layers were
 warm, with no dependency install, on one runner, with three edits per path.
 The timer includes the 0.1 s poll and Skaffold's own file watcher. Over the
-four runs that reached the edits, a rebuild took 4.9 to 7.0 s and a synced
-edit 1.4 to 1.5 s. They show the shape of the difference, not a general
+four runs of the script that reached the edits (the recorded run and three
+of its four predecessors), a rebuild took 4.9 to 7.0 s and a synced edit 1.4
+to 1.5 s. They show the shape of the difference, not a general
 speed. A real service whose rebuild installs dependencies or compiles code
 would make the rebuild column larger, and the sync column would not grow the
 same way. That is reasoning about the two paths, not something this section
@@ -701,7 +727,12 @@ together. Memory pressure read `some avg10=0.00`. The kind node image is
 1.34 GB, and `node` and `registry` add 253 MB and 71.2 MB, so plan on about
 1.7 GB of images on disk. The greeter image is built on `node` and shares
 its layers. The script ran for about two minutes on the runner, and its last
-step removes the registry container and the cluster.
+step removes the registry container, the cluster and the scratch directory.
+It does not remove the pulled and built images (the kind node image, `node`,
+`registry` and the `localhost:5001/greeter` tags) or the `kind` Docker
+network. They stay in the local Docker image store, which matters on a laptop
+with a nearly full disk. Remove them with `docker image rm` or
+`docker image prune`.
 
 #### When each tool fits
 
@@ -713,7 +744,7 @@ allow.
 |---|---|---|---|
 | Skaffold sync (run here) | Copies changed files into a writable path, then the process restarts | `tar` in the container and a path its user can write | [Skaffold file sync](https://skaffold.dev/docs/filesync/) |
 | Tilt `live_update` | Runs `sync` and `run` steps in the order `initial_sync`, `fall_back_on`, `sync`, `run`; a change that matches the build context but no `sync` step makes a full build | `restart_process` does not work with scratch or distroless images | [Tilt Live Update reference](https://docs.tilt.dev/live_update_reference.html) |
-| mirrord | Runs a local process in the cluster's context, with no rebuild or deploy. Incoming traffic is mirrored by default; `steal` redirects it, and stealing HTTPS is marked Teams | A `mirrord-agent` Pod with `CAP_NET_ADMIN`, `CAP_NET_RAW`, `CAP_SYS_PTRACE` and `CAP_SYS_ADMIN`, which `restricted` refuses | [mirrord architecture](https://metalbear.com/mirrord/docs/reference/architecture.md), [incoming traffic](https://metalbear.com/mirrord/docs/using-mirrord/incoming-traffic) |
+| mirrord | Runs a local process in the cluster's context, with no rebuild or deploy | An agent Pod with extra Linux capabilities, which `restricted` should refuse (inferred from the [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) capability rule; the mirrord pages do not mention Pod Security) | [mirrord architecture](https://metalbear.com/mirrord/docs/reference/architecture.md), [14.16](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#mental-model) |
 | Telepresence | Re-routes cluster traffic to a process on your machine | A traffic manager in the cluster, as [14.16](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#2-strategy-a-telepresence-traffic-re-routing) walks through | [14.16](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#2-strategy-a-telepresence-traffic-re-routing) |
 
 The [14.16 decision matrix](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#diagram-b-inner-loop-strategy-trade-off-matrix-ascii)
@@ -722,7 +753,7 @@ says which tool fits which job, and the same chapter covers
 This section does not repeat them. The point for this chapter is narrower.
 Sync and live-update tools need a container with `tar` or a shell and a
 writable path. Traffic tools need no rebuild at all, but they need
-capabilities that `restricted` refuses. Pick the tool by what the service
+capabilities that `restricted` should refuse. Pick the tool by what the service
 and the namespace allow.
 
 Not run, and not claimed: mirrord, Tilt and Telepresence (cited above);
@@ -730,7 +761,11 @@ macOS and Windows (the recording is Linux x86_64 on the runner only, and the
 script's checksum pins for darwin and arm64 were not exercised); and a
 compiled language, since no compiled service was synced. A Go binary has to
 be rebuilt, as 14.16's Go service must be, and that a real rebuild costs more
-than this one is reasoning, not a measurement.
+than this one is reasoning, not a measurement. A change that matches no sync
+rule, such as a dependency file or the Dockerfile, was not tested either.
+Skaffold's docs state the fall back to a rebuild only for `auto` sync, so
+`manual` mode is unverified here, and dependency changes are the usual trap of
+sync loops.
 
 ### 1. Pre-commit: the cheapest gate, on your machine
 
@@ -2791,7 +2826,7 @@ Checklist:
    count grows. On the sync path the Pod name stays the same, `RESTARTS`
    stays 0, the tag count is 4 before the three edits and 4 after, and the
    log has `Syncing` and `Restarting` lines and no `Build [greeter]
-   succeeded`.
+   succeeded` after the edit.
 
    </details>
 
