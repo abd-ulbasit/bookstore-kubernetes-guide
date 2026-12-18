@@ -141,6 +141,10 @@ echo "$GITLEAKS_SHA  $GITLEAKS_FILE" | sha256sum -c
 tar -xzf "$GITLEAKS_FILE" -C bin gitleaks
 gitleaks version
 CMD
+# The run block prints the check and goes on to unpack. This silent gate stops
+# the lab, and removes what was unpacked, if the archive is not the pinned one.
+echo "$GITLEAKS_SHA  $GITLEAKS_FILE" | sha256sum -c - >/dev/null 2>&1 \
+  || { rm -f "$GITLEAKS_FILE" bin/gitleaks; echo "$GITLEAKS_FILE does not match its pinned SHA-256; stopping" >&2; exit 1; }
 
 step 'download actionlint and check it the same way'
 run <<CMD
@@ -149,6 +153,8 @@ echo "$ACTIONLINT_SHA  $ACTIONLINT_FILE" | sha256sum -c
 tar -xzf "$ACTIONLINT_FILE" -C bin actionlint
 actionlint -version | head -1
 CMD
+echo "$ACTIONLINT_SHA  $ACTIONLINT_FILE" | sha256sum -c - >/dev/null 2>&1 \
+  || { rm -f "$ACTIONLINT_FILE" bin/actionlint; echo "$ACTIONLINT_FILE does not match its pinned SHA-256; stopping" >&2; exit 1; }
 
 # detect-secrets and git-filter-repo come from PyPI. pip in hash-checking mode
 # refuses any file whose SHA-256 is not listed, and the listed hashes are the
@@ -1004,6 +1010,11 @@ curl -sSfL -o reloader-$CHART_V.tgz https://stakater.github.io/stakater-charts/r
 echo "$CHART_SHA  reloader-$CHART_V.tgz" | sha256sum -c
 curl -sSfL https://stakater.github.io/stakater-charts/index.yaml | grep -c "digest: $CHART_SHA" | sed 's/^/index.yaml lists this digest times: /'
 CMD
+# Silent gate: the install below runs only on a chart that is the pinned digest
+# and is the digest the repository index lists.
+{ echo "$CHART_SHA  reloader-$CHART_V.tgz" | sha256sum -c - >/dev/null 2>&1 \
+  && curl -sSfL https://stakater.github.io/stakater-charts/index.yaml | grep -q "digest: $CHART_SHA"; } \
+  || { rm -f "reloader-$CHART_V.tgz"; echo "the Reloader chart does not match its pinned and published digest; stopping" >&2; exit 1; }
 
 step 'install Reloader in its own restricted namespace, scoped to one namespace, image pinned by digest'
 run <<CMD

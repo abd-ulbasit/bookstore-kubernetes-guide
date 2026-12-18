@@ -97,9 +97,17 @@ ORIG_MODE=''
 # and against the hash pinned in this script.  fetch URL SUMS_URL PINNED_SHA256
 fetch() {
   local f=${1##*/}
-  curl -fsSL -o "$f" "$1" && curl -fsSL -o "$f.sums" "$2" || return 1
-  grep " $f\$" "$f.sums" | sha256sum -c - || return 1
-  echo "$3  $f" | sha256sum -c - || return 1
+  rm -f "$f"
+  if curl -fsSL -o "$f" "$1" && curl -fsSL -o "$f.sums" "$2" &&
+    grep " $f\$" "$f.sums" | sha256sum -c - &&
+    echo "$3  $f" | sha256sum -c -; then
+    return 0
+  fi
+  # Fail closed: a download that did not pass both checks must not stay behind
+  # for the tar and install lines after the run block to pick up.
+  rm -f "$f"
+  echo "fetch: $f did not pass its checksum checks; removed" >&2
+  return 1
 }
 
 # Pull a chart from its repository and check the packaged chart against the
@@ -109,11 +117,19 @@ fetch() {
 #   chart_fetch REPO_URL CHART VERSION PINNED_SHA256
 chart_fetch() {
   local f="$2-$3.tgz" pub
-  helm pull "$2" --repo "$1" --version "$3" || return 1
-  curl -fsSL -o "$2-index.yaml" "${1%/}/index.yaml" || return 1
-  pub=$(awk -v n="$2" -v v="$3" '/^    digest:/{d=$2} /^    name:/{nm=$2} /^    version:/ && $2==v && nm==n {print d}' "$2-index.yaml")
-  echo "$pub  $f" | sha256sum -c - || return 1
-  echo "$4  $f" | sha256sum -c - || return 1
+  rm -f "$f"
+  if helm pull "$2" --repo "$1" --version "$3" &&
+    curl -fsSL -o "$2-index.yaml" "${1%/}/index.yaml" &&
+    pub=$(awk -v n="$2" -v v="$3" '/^    digest:/{d=$2} /^    name:/{nm=$2} /^    version:/ && $2==v && nm==n {print d}' "$2-index.yaml") &&
+    echo "$pub  $f" | sha256sum -c - &&
+    echo "$4  $f" | sha256sum -c -; then
+    return 0
+  fi
+  # Fail closed: a tarball that did not pass both checks must not stay behind
+  # for the helm install on the next line to pick up.
+  rm -f "$f"
+  echo "chart_fetch: $f did not pass its digest checks; removed, not installing" >&2
+  return 1
 }
 
 # The gate the CI job runs on kube-bench's JSON. It fails on a failing check
@@ -259,6 +275,12 @@ fetch https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VER/trivy_
 fetch https://github.com/sigstore/cosign/releases/download/v$COSIGN_VER/cosign-linux-amd64 https://github.com/sigstore/cosign/releases/download/v$COSIGN_VER/cosign_checksums.txt $COSIGN_SHA
 fetch https://github.com/oras-project/oras/releases/download/v$ORAS_VER/oras_${ORAS_VER}_linux_amd64.tar.gz https://github.com/oras-project/oras/releases/download/v$ORAS_VER/oras_${ORAS_VER}_checksums.txt $ORAS_SHA
 CMD
+# The run block prints the checks. This silent gate stops the lab if any of the
+# five downloads failed them (fetch removes a file that did).
+for f in "kube-bench_${KB_VER}_linux_amd64.tar.gz" "kubescape_${KS_VER}_linux_amd64" \
+  "trivy_${TRIVY_VER}_Linux-64bit.tar.gz" cosign-linux-amd64 "oras_${ORAS_VER}_linux_amd64.tar.gz"; do
+  [ -s "$f" ] || { echo "$f did not pass its checksum checks; stopping" >&2; exit 2; }
+done
 mkdir -p kb-node
 tar -xzf "kube-bench_${KB_VER}_linux_amd64.tar.gz" -C kb-node
 tar -xzf "trivy_${TRIVY_VER}_Linux-64bit.tar.gz" -C bin trivy
