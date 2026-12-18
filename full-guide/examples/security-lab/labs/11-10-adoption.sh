@@ -99,11 +99,19 @@ trap cleanup EXIT
 #   chart_fetch REPO_URL CHART VERSION PINNED_SHA256
 chart_fetch() {
   local f="$2-$3.tgz" pub
-  helm pull "$2" --repo "$1" --version "$3" || return 1
-  curl -fsSL -o "$2-index.yaml" "${1%/}/index.yaml" || return 1
-  pub=$(awk -v n="$2" -v v="$3" '/^    digest:/{d=$2} /^    name:/{nm=$2} /^    version:/ && $2==v && nm==n {print d}' "$2-index.yaml")
-  echo "$pub  $f" | sha256sum -c - || return 1
-  echo "$4  $f" | sha256sum -c - || return 1
+  rm -f "$f"
+  if helm pull "$2" --repo "$1" --version "$3" &&
+    curl -fsSL -o "$2-index.yaml" "${1%/}/index.yaml" &&
+    pub=$(awk -v n="$2" -v v="$3" '/^    digest:/{d=$2} /^    name:/{nm=$2} /^    version:/ && $2==v && nm==n {print d}' "$2-index.yaml") &&
+    echo "$pub  $f" | sha256sum -c - &&
+    echo "$4  $f" | sha256sum -c -; then
+    return 0
+  fi
+  # Fail closed: a tarball that did not pass both checks must not stay behind
+  # for the helm install on the next line to pick up.
+  rm -f "$f"
+  echo "chart_fetch: $f did not pass its digest checks; removed, not installing" >&2
+  return 1
 }
 
 # The reports of every Deployment in the tenant namespaces, as one JSON file.
