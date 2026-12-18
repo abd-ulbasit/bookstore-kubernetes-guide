@@ -700,9 +700,9 @@ namespaces left: 0
 # Step 9a to 9h, recorded later by running examples/security-lab/labs/06-03-collector.sh
 # on a GitHub-hosted runner, through the generic job of lab-on-runner.yml, with the
 # harness's "Runner recording" header. Run URL:
-# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312324000 (attempt 1)
-# Commit: 760fdfb07259402ae11a6d641fe48216588f2d85, the harness's temporary commit of the
-# worktree on top of origin/main 2d8f34969c566151f27fcca341ff01726c324585, with the script
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50324536194 (attempt 1)
+# Commit: 26d3b63b862e6e4f1e25d6ae2856eb294a91b8d7, the harness's temporary commit of the
+# worktree on top of ee251c894779400941339ae8a4d8d438749d0c83, with the script
 # (the temporary branch is deleted after the run). The lab used cluster=none: the harness
 # header reads "a kind cluster of 0 nodes" for that reason. The script made its own kind
 # cluster, p06-03-collector, of two nodes (control plane and worker), Kubernetes v1.37.0
@@ -718,7 +718,7 @@ namespaces left: 0
 # Images, each pinned by digest in the script: the OpenTelemetry Collector contrib image
 # 0.167.0 (agents and gateways) and curlimages/curl 8.10.1 (the senders). The namespace
 # ran as p06-03-collector. The script exited 0 and all three of its checks passed.
-# What did not work before this recording (three earlier runs, all on runners):
+# What did not work before this recording (four earlier runs, all on runners):
 #  - The loadbalancing exporter's dns resolver takes `port` as a string. An integer failed
 #    `otelcol-contrib validate` on 0.167.0, before any run. It was found on a laptop and
 #    the script now quotes it.
@@ -730,14 +730,23 @@ namespaces left: 0
 #    result, so a series with no samples printed an error instead of 0 or "(no series)".
 #  - kubectl apply warned that a ConfigMap lacked the last-applied annotation, because the
 #    agent config was first created imperatively. Later changes use kubectl replace.
-#  - The first versions of step 9g expected a queue and retries to hold spans for a
-#    gateway that was down. The loadbalancing exporter hands spans to its sub-exporters at
-#    once, so its own queue stayed at 0 and its sent counter rose. The step now shows that
-#    and measures delivery at the gateways.
+#  - The first versions of step 9g expected a queue and retries at the loadbalancing exporter
+#    level to hold spans for a gateway that was down, and then said that no retry happened,
+#    because the exporter's own queue stayed at 0. That was wrong. Each sub-exporter has its
+#    own queue, timeout and retry, on by default (the README's "Resiliency options 2"), and
+#    their items sit in retry, not in the exporter queue. The agent logged "Exporting failed.
+#    Will retry the request after interval." against the dead Pod address. The dns resolver
+#    kept its last addresses when its lookup failed. When the gateways returned at new
+#    addresses, the agents logged "Exporting failed. Dropping data." for the retried spans.
+#    This recording prints those lines. The exporter-level queue and retry ("Resiliency
+#    options 1", off by default) were not run.
+#  - The agent logged a deprecation warning: the exporter type loadbalancing was renamed
+#    load_balancing, and the old name is a deprecated alias in 0.167.0. The script kept the
+#    old name, so the metrics carry exporter="loadbalancing". Step 9b prints the warning.
 #  - Step 9c is random in one respect: which services' spans meet on one gateway depends on
 #    the consistent-hash ring of the gateway Pod addresses. Of the 7 error traces, the four
-#    runs (the three earlier ones and this recording) left 3, 3, 4 and 5 kept as half a
-#    trace. A run with no split would fail the check of step 9c; none did.
+#    earlier runs left 3, 3, 4 and 5 kept as half a trace, and this recording left 4. A run
+#    with no split would fail the check of step 9c; none did.
 ## step 9a: the tools, each at a pinned release and checked against a published SHA-256, and a kind cluster of two nodes
 kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
 kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
@@ -752,11 +761,11 @@ Set kubectl context to "kind-p06-03-collector"
 
 kubectl context: kind-p06-03-collector
 
-the cluster was ready after 41 seconds
+the cluster was ready after 46 seconds
 
 $ kubectl get nodes
 NAME                             STATUS   ROLES           AGE   VERSION
-p06-03-collector-control-plane   Ready    control-plane   22s   v1.37.0
+p06-03-collector-control-plane   Ready    control-plane   27s   v1.37.0
 p06-03-collector-worker          Ready    <none>          12s   v1.37.0
 
 ## step 9b: a restricted namespace, default-deny policies, two agents, two gateway replicas, two senders
@@ -802,15 +811,18 @@ pod/sender-b condition met
 
 $ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,READY:.status.containerStatuses[0].ready
 NAME                       NODE                             READY
-agent-2ss2x                p06-03-collector-control-plane   true
-agent-kl4jk                p06-03-collector-worker          true
-gateway-75978676c9-2467k   p06-03-collector-worker          true
-gateway-75978676c9-4vpv4   p06-03-collector-worker          true
+agent-l7j5q                p06-03-collector-control-plane   true
+agent-nq89h                p06-03-collector-worker          true
+gateway-75978676c9-2tzkg   p06-03-collector-worker          true
+gateway-75978676c9-t4j7q   p06-03-collector-worker          true
 sender-a                   p06-03-collector-control-plane   true
 sender-b                   p06-03-collector-worker          true
 
 $ kubectl -n "$NS" get svc agent -o jsonpath='{.spec.internalTrafficPolicy}{"\n"}'
 Local
+
+$ kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -o '"loadbalancing" alias is deprecated; use "load_balancing" instead' | sort | uniq -c
+      2 "loadbalancing" alias is deprecated; use "load_balancing" instead
 
 # Deliberate: a sender may read the gateway's metrics port, and the policies refuse its OTLP port (curl exits 28 after its 4-second limit).
 $ kubectl -n "$NS" exec sender-a -- curl -s -m 4 -o /dev/null -w 'metrics port 8888: HTTP %{http_code}\n' "http://$(gw_ip):8888/metrics"
@@ -832,19 +844,19 @@ server: 14 posts returned HTTP 200
 $ sleep 9
 
 $ kept "$TAG1"
-2 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
-5 trace(s) with 1 span(s) kept, on 1 gateway Pod(s)
+3 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
+4 trace(s) with 1 span(s) kept, on 1 gateway Pod(s)
 
 $ scrape gateway 8888 | sumby otelcol_processor_tail_sampling_count_traces_sampled decision,policy
-not_sampled errors 17
+not_sampled errors 15
 sampled errors 7
 
 $ scrape gateway 8889 | sumby traces_service_graph_request_total client,server
 catalog unknown 4
-orders shipping 2
-orders unknown 2
+orders unknown 4
+web catalog 2
+web orders 2
 web search 2
-web unknown 4
 
 check: some error traces were kept as half a trace: ok
 
@@ -871,8 +883,8 @@ $ kept "$TAG2"
 7 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
 
 $ agents_accepted
-agent-78vdx on p06-03-collector-worker: 14 spans accepted since it started
-agent-zt7wd on p06-03-collector-control-plane: 14 spans accepted since it started
+agent-dk5dx on p06-03-collector-worker: 14 spans accepted since it started
+agent-m6gbz on p06-03-collector-control-plane: 14 spans accepted since it started
 
 check: every kept trace is whole and on one gateway Pod: ok
 
@@ -897,26 +909,28 @@ shipping SPAN_KIND_SERVER STATUS_CODE_ERROR 2
 shipping SPAN_KIND_SERVER STATUS_CODE_OK 2
 web SPAN_KIND_CLIENT STATUS_CODE_OK 12
 
+$ scrape gateway 8889 | grep '^traces_span_metrics_calls_total' | grep -o 'collector_instance_id="[^"]*"' | sort -u | wc -l
+2
+
 # Service graph edges (client, server, count), from the traces of steps 9c and 9d together. The "unknown" rows are from 9c:
 $ scrape gateway 8889 | sumby traces_service_graph_request_total client,server
 catalog inventory 2
 catalog reviews 2
 catalog unknown 4
 orders payments 2
-orders shipping 4
-orders unknown 2
-web catalog 2
-web orders 2
+orders shipping 2
+orders unknown 4
+web catalog 4
+web orders 4
 web search 4
-web unknown 4
 
 $ scrape gateway 8889 | sumby traces_service_graph_request_failed_total client,server
 catalog inventory 1
 catalog reviews 1
 orders payments 1
-orders shipping 2
-web catalog 1
-web orders 1
+orders shipping 1
+web catalog 2
+web orders 2
 web search 2
 
 $ scrape gateway 8889 | sumby traces_service_graph_unpaired_spans_total client,server
@@ -937,6 +951,10 @@ loadbalancing 0
 $ scrape agent 8888 | sumby otelcol_exporter_queue_capacity exporter
 loadbalancing 2000
 
+$ scrape agent 8888 | grep '^otelcol_exporter_queue_capacity' | awk '{print $NF}'
+1000
+1000
+
 $ scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 (no series)
 
@@ -947,7 +965,7 @@ $ scrape gateway 8888 | sumby otelcol_receiver_refused_spans none
 0
 
 $ scrape gateway 8888 | sumby otelcol_processor_tail_sampling_count_traces_sampled decision,policy
-not_sampled errors 24
+not_sampled errors 22
 sampled errors 14
 
 ## step 9g: deliberate: the gateway is gone, and the agents still report spans as sent
@@ -955,8 +973,8 @@ $ kubectl -n "$NS" scale deploy/gateway --replicas=0
 deployment.apps/gateway scaled
 
 $ kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/name=gateway --timeout=90s
-pod/gateway-75978676c9-2467k condition met
-pod/gateway-75978676c9-4vpv4 condition met
+pod/gateway-75978676c9-2tzkg condition met
+pod/gateway-75978676c9-t4j7q condition met
 
 $ sleep 8
 
@@ -981,11 +999,20 @@ $ scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 $ scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
 loadbalancing 0
 
-$ kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -c 'Exporting failed'
+$ agent_log | grep -c 'Will retry the request after interval'
 12
 
-$ kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -m1 'no such host' | grep -o 'lookup [^"]*no such host' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
-lookup gateway-headless.p06-03-collector.svc.cluster.local on <ip>:53: no such host
+$ agent_log | grep -m1 -o 'Exporting failed. Will retry the request after interval.'
+Exporting failed. Will retry the request after interval.
+
+$ agent_log | grep -m1 'Will retry the request after interval' | grep -o '"error": ".*", "interval"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+"error": "rpc error: code = Unavailable desc = connection error: desc = \"transport: Error while dialing: dial tcp <ip>:4317: connect: connection refused\"", "interval"
+
+$ agent_log | grep -m1 'failed to resolve' | grep -o '"error": "[^"]*"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+"error": "lookup gateway-headless.p06-03-collector.svc.cluster.local on <ip>:53: no such host"
+
+$ agent_log | grep -c 'Exporting failed. Dropping data'
+0
 
 $ kubectl -n "$NS" scale deploy/gateway --replicas=2
 deployment.apps/gateway scaled
@@ -997,6 +1024,15 @@ deployment "gateway" successfully rolled out
 
 $ sleep 25
 
+$ agent_log | grep 'Exporting failed. Dropping data' | grep -o '"dropped_items": [0-9]*' | awk '{n += $2} END {print n + 0, "spans dropped"}'
+28 spans dropped
+
+$ agent_log | grep -m1 -o 'Exporting failed. Dropping data.'
+Exporting failed. Dropping data.
+
+$ agent_log | grep -m1 'Exporting failed. Dropping data' | grep -o 'interrupted due to shutdown'
+interrupted due to shutdown
+
 $ scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
 0
 
@@ -1007,14 +1043,14 @@ no trace kept
 $ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
 cat /proc/pressure/memory
 NAME                             MEM USAGE / LIMIT     CPU %
-p06-03-collector-worker          284.1MiB / 15.61GiB   5.78%
-p06-03-collector-control-plane   652.3MiB / 15.61GiB   16.22%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=136
-full avg10=0.00 avg60=0.00 avg300=0.00 total=49
+p06-03-collector-control-plane   648.2MiB / 15.61GiB   13.41%
+p06-03-collector-worker          286.5MiB / 15.61GiB   3.07%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=258
+full avg10=0.00 avg60=0.00 avg300=0.00 total=237
 
 all checks passed
 
 $ kind delete cluster --name "$CLUSTER"
 Deleting cluster "p06-03-collector" ...
-Deleted nodes: ["p06-03-collector-worker" "p06-03-collector-control-plane"]
+Deleted nodes: ["p06-03-collector-control-plane" "p06-03-collector-worker"]
 
