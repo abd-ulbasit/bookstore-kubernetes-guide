@@ -23,7 +23,8 @@
 #   9f  the Collector's own metrics: accepted, sent, queue, tail-sampling
 #       decisions
 #   9g  deliberate: the gateway is gone; the agents keep reporting spans as
-#       sent, and what the gateways accepted after they return is the check
+#       sent and retry against the old Pod addresses, then drop them when the
+#       endpoint list changes; what the gateways accepted is the check
 #   9h  the footprint, then cleanup
 #
 # The spans are OTLP/HTTP JSON posted by curl from two sender Pods, one per
@@ -35,7 +36,7 @@
 # The cluster. etcd runs with unsafe-no-fsync: the lab cluster is disposable,
 # so the fsync is skipped. Never set it on a cluster whose data you need. The
 # Pod Security default is the one of examples/security-lab/kind/. Needs
-# docker, curl, jq and sha256sum (or shasum). kind and kubectl are downloaded at
+# docker, curl and sha256sum (or shasum). kind and kubectl are downloaded at
 # a pinned release and checked against the SHA-256 published beside it.
 # Third-party images are pinned by digest. The steps that induce a failure are
 # labelled "deliberate".
@@ -62,7 +63,7 @@ PSA="$REPO/full-guide/examples/security-lab/kind/pod-security-admission.yaml"
 docker info >/dev/null 2>&1 || { echo "docker is not reachable" >&2; exit 2; }
 case "${DOCKER_HOST:-}" in ''|unix://*) ;; *) echo "refusing to run: the Docker engine is remote (DOCKER_HOST is set)" >&2; exit 2 ;; esac
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" in ''|unix://*|npipe://*) ;; *) echo "refusing to run: the Docker context points at a remote engine" >&2; exit 2 ;; esac
-for t in curl jq awk; do command -v "$t" >/dev/null 2>&1 || { echo "missing tool: $t" >&2; exit 2; }; done
+for t in curl awk; do command -v "$t" >/dev/null 2>&1 || { echo "missing tool: $t" >&2; exit 2; }; done
 
 work=$(mktemp -d) && cd "$work" || exit 1
 mkdir bin policies
@@ -130,7 +131,9 @@ agents_accepted() {
     echo "$p on $(kubectl -n "$NS" get pod "$p" -o jsonpath='{.spec.nodeName}'): $(kubectl -n "$NS" exec sender-a -- curl -s --max-time 5 "http://$(kubectl -n "$NS" get pod "$p" -o jsonpath='{.status.podIP}'):8888/metrics" | sumby otelcol_receiver_accepted_spans none) spans accepted since it started"
   done
 }
-export -f sumby scrape send kept agents_accepted gw_ip 2>/dev/null
+# agent_log: the log of both agents.
+agent_log() { kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1; }
+export -f sumby scrape send kept agents_accepted gw_ip agent_log 2>/dev/null
 
 echo '## step 9a: the tools, each at a pinned release and checked against a published SHA-256, and a kind cluster of two nodes'
 get "kind $KIND_V" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_V/kind-$os-$arch" "$KIND_SHA" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_V/kind-$os-$arch.sha256sum" bin/kind || exit 2
@@ -470,14 +473,17 @@ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeN
 kubectl -n "$NS" get svc agent -o jsonpath='{.spec.internalTrafficPolicy}{"\n"}'
 CMD
 sleep 8   # the first DNS lookups of the agents
+each <<'CMD'
+kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -o '"loadbalancing" alias is deprecated; use "load_balancing" instead' | sort | uniq -c
+CMD
 echo '# Deliberate: a sender may read the gateway'"'"'s metrics port, and the policies refuse its OTLP port (curl exits 28 after its 4-second limit).'
 each <<'CMD'
 kubectl -n "$NS" exec sender-a -- curl -s -m 4 -o /dev/null -w 'metrics port 8888: HTTP %{http_code}\n' "http://$(gw_ip):8888/metrics"
 kubectl -n "$NS" exec sender-a -- curl -sS -m 4 -o /dev/null "http://$(gw_ip):4317/"
 CMD
 
-TAG1=00000000000000a1 TAG2=00000000000000b2 TAG3=00000000000000c3 TAG4=00000000000000d4 TAG5=00000000000000e5
-export TAG1 TAG2 TAG3 TAG4 TAG5
+TAG1=00000000000000a1 TAG2=00000000000000b2 TAG3=00000000000000c3
+export TAG1 TAG2 TAG3
 echo '## step 9c: deliberate: the agents route by service name, so one trace reaches two gateway replicas'
 echo '# 14 traces, 7 of them with an error on the server span. Tail sampling keeps a trace that has an error.'
 each <<'CMD'
@@ -506,6 +512,7 @@ echo '## step 9e: RED metrics and a service graph from every span, read from the
 echo '# Calls by service, span kind and status, summed over the two gateways. The connectors see every span, before sampling:'
 each <<'CMD'
 scrape gateway 8889 | sumby traces_span_metrics_calls_total service_name,span_kind,status_code
+scrape gateway 8889 | grep '^traces_span_metrics_calls_total' | grep -o 'collector_instance_id="[^"]*"' | sort -u | wc -l
 CMD
 echo '# Service graph edges (client, server, count), from the traces of steps 9c and 9d together. The "unknown" rows are from 9c:'
 each <<'CMD'
@@ -521,6 +528,7 @@ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
 scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_capacity exporter
+scrape agent 8888 | grep '^otelcol_exporter_queue_capacity' | awk '{print $NF}'
 scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
 scrape gateway 8888 | sumby otelcol_receiver_refused_spans none
@@ -539,11 +547,17 @@ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
 scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
-kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -c 'Exporting failed'
-kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -m1 'no such host' | grep -o 'lookup [^"]*no such host' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+agent_log | grep -c 'Will retry the request after interval'
+agent_log | grep -m1 -o 'Exporting failed. Will retry the request after interval.'
+agent_log | grep -m1 'Will retry the request after interval' | grep -o '"error": ".*", "interval"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+agent_log | grep -m1 'failed to resolve' | grep -o '"error": "[^"]*"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+agent_log | grep -c 'Exporting failed. Dropping data'
 kubectl -n "$NS" scale deploy/gateway --replicas=2
 kubectl -n "$NS" rollout status deploy/gateway --timeout=240s
 sleep 25
+agent_log | grep 'Exporting failed. Dropping data' | grep -o '"dropped_items": [0-9]*' | awk '{n += $2} END {print n + 0, "spans dropped"}'
+agent_log | grep -m1 -o 'Exporting failed. Dropping data.'
+agent_log | grep -m1 'Exporting failed. Dropping data' | grep -o 'interrupted due to shutdown'
 scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
 kept "$TAG3"
 CMD

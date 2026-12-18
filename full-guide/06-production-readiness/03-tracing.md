@@ -68,9 +68,10 @@ them.
   domain-specific work.
 - The **OTel Collector** is a separate Deployment/DaemonSet that **receives**
   telemetry (OTLP), **processes** it (batch, tail-sampling, attribute
-  scrubbing; tail sampling needs one replica, see [the two
-  tiers](#collector-tiers)), and **exports** it to one or more backends. The
-  app talks OTLP to the Collector and stays ignorant of the backend.
+  scrubbing; tail sampling needs every span of a trace in one replica, see
+  [the two tiers](#collector-tiers)), and **exports** it to one or more
+  backends. The app talks OTLP to the Collector and stays ignorant of the
+  backend.
 - **Backends** store and visualise traces: **Jaeger**, **Grafana Tempo**
   (label-indexed, Loki-like, pairs with Grafana), or a cloud APM.
 
@@ -203,9 +204,9 @@ Steps 9a to 9h are the other kind. They were recorded on a GitHub-hosted
 runner, through the generic job of `lab-on-runner.yml`, by running
 `examples/security-lab/labs/06-03-collector.sh`. The script makes its own
 two-node kind cluster, so these steps need none of steps 1 to 8. They need
-`docker`, because kind runs its nodes as containers, and `curl`, `jq` and
+`docker`, because kind runs its nodes as containers, and `curl` and
 `sha256sum` (or `shasum`). The run is
-[run 50312324000](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312324000),
+[run 50324536194](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50324536194),
 attempt 1, and it exited 0. The third header in the transcript lists the
 runner: Ubuntu 26.04.1 LTS, a machine with 4 vCPU and about 16 GiB of memory,
 and Docker 29.4.2. It also lists the problems that three earlier runs found.
@@ -2012,8 +2013,9 @@ batch of traces. The helpers sit near the top of the script:
 - `scrape APP PORT` reads the metrics of every Pod of an app, through a
   sender Pod that the policies allow.
 - `sumby METRIC LABELS` sums a metric over those Pods, grouped by labels.
-- `gw_ip` prints the address of one gateway Pod, and `agents_accepted` prints
-  the spans each agent has accepted.
+- `gw_ip` prints the address of one gateway Pod, `agents_accepted` prints
+  the spans each agent has accepted, and `agent_log` prints the log of both
+  agents.
 
 The Deployments, the DaemonSet and the NetworkPolicies are long, so this part
 shows their output and does not repeat them. They are in the script, as the
@@ -2033,15 +2035,24 @@ are spread over several instances, "spans are not paired up reliably."
 
 One replica meets that rule. Two replicas behind a plain Service do not,
 because the Service picks a Pod for each connection, so the spans of one
-trace can land on both. Steps 9c and 9g show two ways this goes wrong: a
-split trace, and a gateway that is gone.
+trace can land on both. This lab did not run a plain Service. That claim
+follows from the tail sampling README and is in the list at the end of the
+section. Steps 9c and 9g show two related failures: a split trace, and a
+gateway that is gone.
 
 The fix is two tiers, drawn below. The agent tier is a DaemonSet with one
 Collector per node. Each sender posts to the agent on its own node through a
 Service with `internalTrafficPolicy: Local`, a setting that has been stable
-since Kubernetes 1.26. The agents do no sampling. They run the
-`loadbalancing` exporter, which is beta for traces, and it sends each trace
-to one gateway by a consistent hash of its routing key. The gateway tier is a
+since Kubernetes 1.26 and that [step 7b of chapter
+02.07](../02-networking/07-service-data-path.md#step-7b-internaltrafficpolicy-local)
+shows at work. A Pod on a node with no agent sees no endpoints, and its
+request fails, as [step
+7c](../02-networking/07-service-data-path.md#step-7c-deliberate-a-pod-on-a-node-with-no-endpoint)
+shows, so its spans never arrive. The DaemonSet must tolerate every taint of
+the nodes that run senders, and the lab's tolerates the control-plane taint.
+The agents do no sampling. They run the `loadbalancing` exporter (step 9b says
+why that name), which is beta for traces, and it sends each trace to one
+gateway by a consistent hash of its routing key. The gateway tier is a
 Deployment of two replicas behind a headless Service, so the agents can read
 the gateway Pod addresses. Each gateway runs tail sampling on the traces it
 receives.
@@ -2072,12 +2083,13 @@ Tempo, and the derived metrics are read from the gateways' port 8889, not
 from Prometheus or Grafana. The Collector is the contrib image 0.167.0, pinned
 by digest. The chart in step 2 still runs Collector 0.163.2.
 
-Where it ran: a GitHub-hosted runner, in
-[run 50312324000](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312324000),
+Where it ran: a GitHub-hosted runner, in [run
+50324536194](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50324536194),
 attempt 1, in a cluster named `p06-03-collector` with two nodes, a control
 plane and a worker. The harness used `cluster=none`, which is why the
 transcript header reads "a kind cluster of 0 nodes": the script made its own
-cluster. The two node containers used 0.9 GiB after the lab (step 9h).
+cluster. The lab has two nodes by design, a sender and an agent on each, and
+the two node containers used 0.9 GiB after the lab (step 9h).
 
 The script checks each download against the SHA-256 published beside it, and
 it prints the result for both before it makes the cluster:
@@ -2097,7 +2109,7 @@ kubectl get nodes
 <!-- gate: output -->
 ```
 NAME                             STATUS   ROLES           AGE   VERSION
-p06-03-collector-control-plane   Ready    control-plane   22s   v1.37.0
+p06-03-collector-control-plane   Ready    control-plane   27s   v1.37.0
 p06-03-collector-worker          Ready    <none>          12s   v1.37.0
 ```
 
@@ -2194,7 +2206,9 @@ agent DaemonSet tolerates the control-plane taint, so the control-plane node
 gets an agent too.
 
 The namespace starts with a default-deny policy, `default-deny-all`, that
-selects every Pod and denies ingress and egress. Four policies open the paths
+selects every Pod and denies ingress and egress. This is the pattern of
+[chapter 02.06](../02-networking/06-network-policies.md), default deny with
+DNS allowed, and the policies below add to it. Four policies open the paths
 the lab uses, so there are five policies in all:
 
 | Policy | Selects | Opens |
@@ -2216,10 +2230,10 @@ kubectl -n "$NS" get svc agent -o jsonpath='{.spec.internalTrafficPolicy}{"\n"}'
 <!-- gate: output -->
 ```
 NAME                       NODE                             READY
-agent-2ss2x                p06-03-collector-control-plane   true
-agent-kl4jk                p06-03-collector-worker          true
-gateway-75978676c9-2467k   p06-03-collector-worker          true
-gateway-75978676c9-4vpv4   p06-03-collector-worker          true
+agent-l7j5q                p06-03-collector-control-plane   true
+agent-nq89h                p06-03-collector-worker          true
+gateway-75978676c9-2tzkg   p06-03-collector-worker          true
+gateway-75978676c9-t4j7q   p06-03-collector-worker          true
 sender-a                   p06-03-collector-control-plane   true
 sender-b                   p06-03-collector-worker          true
 ```
@@ -2228,6 +2242,26 @@ sender-b                   p06-03-collector-worker          true
 ```
 Local
 ```
+
+The exporter was renamed `load_balancing`. The README of the pinned release
+says that the old name `loadbalancing` is kept as a deprecated alias, and
+0.167.0 logs a warning for it at start. The lab kept the old name, so the
+config above uses it and the metrics of step 9f carry
+`exporter="loadbalancing"`. The warning is in each agent's log, so it shows
+twice:
+
+```bash
+kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -o '"loadbalancing" alias is deprecated; use "load_balancing" instead' | sort | uniq -c
+```
+
+<!-- gate: output -->
+```
+      2 "loadbalancing" alias is deprecated; use "load_balancing" instead
+```
+
+Use `load_balancing` in a new config. The
+[README of 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/README.md)
+has the rename note.
 
 Deliberate: the fence is tested from a sender. The sender reads the
 gateway's metrics port, which the policies allow, and then tries its OTLP
@@ -2251,7 +2285,7 @@ code 28 is curl's timeout, and the 4-second limit (`-m 4`) ended the attempt.
 The kind cluster's default CNI enforced the policies here, which is why the
 refusal showed.
 
-### 9c. Deliberate: route by service name and watch a trace split {#collector-split}
+### 9c. Deliberate: route by service name, and a trace splits {#collector-split}
 
 `routing_key: service` sends every span of one service name to the same
 gateway. The loadbalancing README describes that mode for collecting metrics
@@ -2276,38 +2310,38 @@ scrape gateway 8889 | sumby traces_service_graph_request_total client,server
 client: 14 posts returned HTTP 200
 server: 14 posts returned HTTP 200
 # ...
-2 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
-5 trace(s) with 1 span(s) kept, on 1 gateway Pod(s)
+3 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
+4 trace(s) with 1 span(s) kept, on 1 gateway Pod(s)
 # ...
-not_sampled errors 17
+not_sampled errors 15
 sampled errors 7
 # ...
 catalog unknown 4
-orders shipping 2
-orders unknown 2
+orders unknown 4
+web catalog 2
+web orders 2
 web search 2
-web unknown 4
 ```
 
-Read the counts. Seven traces had an error, and seven were kept. Two were kept
-whole, with both spans on one gateway. Five were kept with one span. The
+Read the counts. Seven traces had an error, and seven were kept. Three were
+kept whole, with both spans on one gateway. Four were kept with one span. The
 client span of every trace is OK, so each one-span trace kept is a server
 span, the one with the error. Its client span reached the other gateway,
 which saw no error and dropped it. The kept server span names a parent that
 was dropped on the other gateway, so the kept trace has no root. The
-decision counters agree: 7 error decisions sampled and 17 not sampled. A
+decision counters agree: 7 error decisions sampled and 15 not sampled. A
 decision is made per gateway, so one trace can get one on each gateway.
 
 The `unknown` rows are the service graph's view of the same split. An edge to
 `unknown` appears when the server span of a call reaches another instance.
 The servicegraph README does not describe this label. The rows are observed
-in this recording, and they are not documented. Runs 2 to 4 of the lab show
+in this recording, and they are not documented. Runs 2 to 5 of the lab show
 the same thing.
 
 The split is random. Which services share a gateway depends on the
 consistent-hash ring of the gateway Pod addresses. The number of error traces
-kept as half a trace was 3, 3, 4 and 5 across the four recorded runs, so do
-not expect 5. The transcript header records that a run with no split would
+kept as half a trace was 3, 3, 4, 5 and 4 across the five recorded runs, so
+do not expect 4. The transcript header records that a run with no split would
 fail this step's check, and none did.
 
 ### 9d. Route by trace ID {#collector-traceid}
@@ -2338,8 +2372,8 @@ daemon set "agent" successfully rolled out
 # ...
 7 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
 # ...
-agent-78vdx on p06-03-collector-worker: 14 spans accepted since it started
-agent-zt7wd on p06-03-collector-control-plane: 14 spans accepted since it started
+agent-dk5dx on p06-03-collector-worker: 14 spans accepted since it started
+agent-m6gbz on p06-03-collector-control-plane: 14 spans accepted since it started
 ```
 
 All seven error traces came back whole, and each was kept on one gateway
@@ -2398,12 +2432,11 @@ catalog inventory 2
 catalog reviews 2
 catalog unknown 4
 orders payments 2
-orders shipping 4
-orders unknown 2
-web catalog 2
-web orders 2
+orders shipping 2
+orders unknown 4
+web catalog 4
+web orders 4
 web search 4
-web unknown 4
 # ...
 (no series)
 ```
@@ -2412,7 +2445,7 @@ The calls table counts every span, the client and the server of every call,
 from both batches (steps 9c and 9d). The service graph has seven named edges:
 catalog to inventory, catalog to reviews, orders to payments, orders to
 shipping, web to catalog, web to orders and web to search. Its `unknown`
-rows, for catalog, orders and web, stay at their step 9c values. Step 9d
+rows, for catalog and orders, stay at their step 9c values. Step 9d
 produced no split, so it added no `unknown` rows, while the named edges grew.
 The unpaired counter has no series.
 
@@ -2421,6 +2454,27 @@ The Grafana Tempo data source in
 has `tracesToMetrics` and `serviceMap` settings that point at Prometheus.
 These are the kind of series those settings read. This lab did not scrape
 them into Prometheus or open Grafana, so the link is not tested here.
+
+In production, watch for collisions between the gateways. With trace-ID
+routing, every gateway sees spans of every service, so each one writes
+spanmetrics series for the same service, span name and status. The
+loadbalancing README warns that this can collide on Prometheus. The
+spanmetrics README adds a `collector.instance.id` dimension, with a unique
+UUID, so that several gateways do not write the same series, and the lab left
+it on:
+
+```bash
+scrape gateway 8889 | grep '^traces_span_metrics_calls_total' | grep -o 'collector_instance_id="[^"]*"' | sort -u | wc -l
+```
+
+<!-- gate: output -->
+```
+2
+```
+
+The two gateways wrote two distinct values. Keep that dimension, or rely on
+the `instance` label that your Prometheus adds to each scrape, and sum over
+it only on purpose, as the lab's `sumby` does.
 
 ### 9f. The Collector monitors itself {#collector-self}
 
@@ -2439,8 +2493,8 @@ data loss since there could be retries."
 | `otelcol_receiver_refused_spans` | spans the receiver turned away |
 | `otelcol_exporter_sent_spans` | spans handed to the exporter (a hand-off for `loadbalancing`) |
 | `otelcol_exporter_send_failed_spans` | spans the exporter failed to send |
-| `otelcol_exporter_queue_size` | spans waiting in the exporter queue |
-| `otelcol_exporter_queue_capacity` | the limit of that queue |
+| `otelcol_exporter_queue_size` | batches waiting in the exporter queue |
+| `otelcol_exporter_queue_capacity` | the capacity of that queue, in batches |
 | `otelcol_processor_tail_sampling_count_traces_sampled` | tail sampling decisions, by `decision` and `policy` |
 
 ```bash
@@ -2448,6 +2502,7 @@ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
 scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_capacity exporter
+scrape agent 8888 | grep '^otelcol_exporter_queue_capacity' | awk '{print $NF}'
 scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
 scrape gateway 8888 | sumby otelcol_receiver_refused_spans none
@@ -2464,39 +2519,68 @@ loadbalancing 0
 # ...
 loadbalancing 2000
 # ...
+1000
+1000
+# ...
 (no series)
 # ...
 56
 # ...
 0
 # ...
-not_sampled errors 24
+not_sampled errors 22
 sampled errors 14
 ```
 
-Read the agents first: 28 spans accepted and 28 sent, a queue of 0 out of
-2000, and no `send_failed` series (the sub-exporters of `loadbalancing` have
-no series of their own). The agents count 28 because they
-were rolled in step 9d, and they have seen only that batch. The gateways
-accepted 56, the batches of steps 9c and 9d together, and refused none. The
-decisions add up the same way: 14 sampled, the 7 of step 9c and the 7 of 9d,
-and 24 not sampled.
+Read the agents first: 28 spans accepted and 28 sent, and no `send_failed`
+series. The sub-exporters of `loadbalancing` have no series of their own, so
+their queues and retries do not show in these metrics. The queue is counted in
+batches, not spans. It held 0 of a capacity of 1000 batches on each agent,
+which the per-Pod lines show, and the 2000 is the sum over the two agents. The
+agents count 28 because they were rolled in step 9d, and they have seen only
+that batch. The gateways accepted 56, the batches of steps 9c and 9d
+together, and refused none. The decisions add up the same way: 14 sampled, the
+7 of step 9c and the 7 of 9d, and 22 not sampled.
 
 The scaling page says that tail sampling "cannot be easily scaled," and it
 advises a load-balancing tier in front, scaling up at 60 to 70 percent of the
 queue, and watching `send_failed` and the refused counts. This guide turns
-that advice into three alert rules. None of them was written into a
-Prometheus or evaluated here:
+that advice, and the lesson of step 9g, into four alert rules. None of them
+was written into a Prometheus or evaluated here:
 
 - an agent's `otelcol_exporter_queue_size` above 60 percent of its
-  `otelcol_exporter_queue_capacity`;
-- any increase in an agent's `otelcol_exporter_send_failed_spans`;
-- a sustained rise in a gateway's `otelcol_receiver_refused_spans`.
+  `otelcol_exporter_queue_capacity`, for each agent, not for the sum;
+- any increase in an agent's `otelcol_exporter_send_failed_spans`, which did
+  not move in the outage of step 9g, so it is not a loss detector on its own;
+- a sustained rise in a gateway's `otelcol_receiver_refused_spans`;
+- the increase of the agents' `otelcol_receiver_accepted_spans` against the
+  increase of the gateways' over the same window, which in step 9g was 28
+  against 0.
+
+The refused rule uses the receiver's metric, which the internal telemetry page
+defines and this lab scraped, at 0. The scaling page names the memory
+limiter's `otelcol_processor_refused_spans` instead. The lab scraped neither
+under load, so check which series your Collector exposes before you write the
+rule.
+
+In production, size the sampler too. The tail sampling README says that
+`num_traces` is a circular buffer: when it is full, the oldest trace is
+removed, and a trace removed before `decision_wait` is dropped unsampled. To
+reduce that, raise `num_traces` or lower `decision_wait`. The README names
+`otelcol_processor_tail_sampling_sampling_trace_dropped_too_early` as the
+alarm, and it suggests comparing the age of removed traces,
+`otelcol_processor_tail_sampling_sampling_trace_removal_age`, with
+`decision_wait`. The lab's 5000 traces and 3 seconds fit 14 traces and say
+nothing about a real load. The scaling page advises a minimum number of
+replicas, for example three, and the loadbalancing README says that a change of
+the backend list reroutes about R/N of the routes, so a rolling update of the
+gateways moves traces that are still in flight. The scaling page also names
+`otelcol_loadbalancer_backend_latency`. None of this ran here.
 
 ### 9g. Deliberate: the gateway is gone {#collector-outage}
 
 The gateways are scaled to zero, 14 traces are sent, and the gateways come
-back. The agents are checked before and after.
+back. The agents and their logs are checked before and after.
 
 ```bash
 kubectl -n "$NS" scale deploy/gateway --replicas=0
@@ -2509,11 +2593,17 @@ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
 scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
 scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
-kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -c 'Exporting failed'
-kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -m1 'no such host' | grep -o 'lookup [^"]*no such host' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+agent_log | grep -c 'Will retry the request after interval'
+agent_log | grep -m1 -o 'Exporting failed. Will retry the request after interval.'
+agent_log | grep -m1 'Will retry the request after interval' | grep -o '"error": ".*", "interval"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+agent_log | grep -m1 'failed to resolve' | grep -o '"error": "[^"]*"' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+agent_log | grep -c 'Exporting failed. Dropping data'
 kubectl -n "$NS" scale deploy/gateway --replicas=2
 kubectl -n "$NS" rollout status deploy/gateway --timeout=240s
 sleep 25
+agent_log | grep 'Exporting failed. Dropping data' | grep -o '"dropped_items": [0-9]*' | awk '{n += $2} END {print n + 0, "spans dropped"}'
+agent_log | grep -m1 -o 'Exporting failed. Dropping data.'
+agent_log | grep -m1 'Exporting failed. Dropping data' | grep -o 'interrupted due to shutdown'
 scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
 kept "$TAG3"
 ```
@@ -2532,7 +2622,19 @@ loadbalancing 0
 # ...
 12
 # ...
-lookup gateway-headless.p06-03-collector.svc.cluster.local on <ip>:53: no such host
+Exporting failed. Will retry the request after interval.
+# ...
+"error": "rpc error: code = Unavailable desc = connection error: desc = \"transport: Error while dialing: dial tcp <ip>:4317: connect: connection refused\"", "interval"
+# ...
+"error": "lookup gateway-headless.p06-03-collector.svc.cluster.local on <ip>:53: no such host"
+# ...
+0
+# ...
+28 spans dropped
+# ...
+Exporting failed. Dropping data.
+# ...
+interrupted due to shutdown
 # ...
 0
 # ...
@@ -2543,24 +2645,49 @@ Before the new batch, the agents' sent counter stood at 28. After it, the
 agents had accepted 56 spans and sent 56, with no `send_failed` series and an
 empty queue. The new batch of 14 traces is the 28 spans between the two
 readings, and the other 28 are the batch of step 9d. The gateways were not
-up. The loadbalancing exporter hands spans to its sub-exporters at once, so
-its queue stayed at 0, and its sent counter counts that hand-off, not
-delivery. The 12 `Exporting failed` lines and the `no such host` lookup for
-the headless Service point to where the spans stopped. After the gateways
-returned and the step waited 25 seconds, they had accepted 0 spans, and
-`kept` found no trace of this batch. The gateway Pods are new processes after
-the scale, so their counters start at zero, and zero is what this batch
-should have added.
+up, so none of the 28 could have been delivered, and the counters did not
+say so.
 
-The lesson is that the agents' sent counter is not a delivery check. Compare
-the increase in the agents' accepted count with the increase in the gateways'
-accepted count over the same window, and run a check such as `kept` on a
-batch you know. Here the agents took in 28 new spans, and the gateways took
-in none. The step records no retry and no queued copy, so in this run those
-spans did not reach a gateway, and the chapter claims no more than the run
-recorded. A queue that holds spans for a gateway that is down is not
-something the `loadbalancing` exporter provided here. Its README says that a
-persistent queue is not supported for its sub-exporters.
+The logs say what happened. The sent counter counts the hand-off to the
+sub-exporters, one for each gateway address that the resolver returned. The
+README says that each sub-exporter has its own queue, timeout and retry, and
+that they are on by default (its "Resiliency options 2"). The items wait
+there, not in the exporter queue that the metrics show, so the queue stays at
+0 and nothing counts as failed. The 12 `Will retry the request after
+interval` lines are those retries. They are aimed at the last addresses the
+agent resolved, and the error is `connection refused` at a Pod address that no
+longer answers. The `no such host` line is another thing: it is the dns
+resolver's own refresh failing, because the headless Service has no Pod to
+return. The resolver keeps its previous endpoints when a lookup fails, so
+the retries go on against the old addresses.
+
+A replacement Pod has a new address, so when the gateways came back the list
+of endpoints changed, the sub-exporters of the old addresses shut down, and
+the data they still held was dropped: the log has `Exporting failed.
+Dropping data.` with `interrupted due to shutdown`, and the `dropped_items`
+fields add up to 28 spans, the whole batch. The script redacts addresses, so
+the transcript does not show that the new Pods had new addresses. A
+replacement Pod normally has one, and this is how the run is read from its log
+lines, not a measured address change. After the step waited 25 seconds,
+the gateways had accepted 0 spans. Zero means none of the 28 spans arrived,
+and `kept` found no trace of this batch. The gateway Pods are new processes,
+so their counters start at zero.
+
+The lesson is that none of the agents' own counters is a delivery check here.
+The sent counter counts a hand-off, the queue was empty and `send_failed`
+did not move. Compare the increase in the agents' accepted count with the
+increase in the gateways' accepted count over the same window, and run a
+check such as `kept` on a batch you know. Here the agents took in 28 new
+spans, and the gateways took in none. That comparison is the fourth alert
+rule of step 9f, and the first three would not have fired.
+
+The README names a fix, and this lab did not run it. The exporter's own
+`sending_queue`, `retry_on_failure` and `timeout` settings (its "Resiliency
+options 1") are off by default. They are the ones that, in the README's
+words, "re-route data into new set of healthy backends" when the resolved list
+changes for good. Whether they would have saved the 28 spans of this step is
+not known from this run. The README also says that a persistent queue is not
+supported for the sub-exporters.
 
 ### 9h. Footprint and cleanup {#collector-cleanup}
 
@@ -2575,13 +2702,13 @@ cat /proc/pressure/memory
 <!-- gate: output -->
 ```
 NAME                             MEM USAGE / LIMIT     CPU %
-p06-03-collector-worker          284.1MiB / 15.61GiB   5.78%
-p06-03-collector-control-plane   652.3MiB / 15.61GiB   16.22%
-some avg10=0.00 avg60=0.00 avg300=0.00 total=136
-full avg10=0.00 avg60=0.00 avg300=0.00 total=49
+p06-03-collector-control-plane   648.2MiB / 15.61GiB   13.41%
+p06-03-collector-worker          286.5MiB / 15.61GiB   3.07%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=258
+full avg10=0.00 avg60=0.00 avg300=0.00 total=237
 ```
 
-The two nodes used 652.3 MiB and 284.1 MiB after the lab, about 0.9 GiB
+The two nodes used 648.2 MiB and 286.5 MiB after the lab, about 0.9 GiB
 together. That is what this run measured, not a sizing rule. Cleanup deletes
 the kind cluster:
 
@@ -2592,7 +2719,7 @@ kind delete cluster --name "$CLUSTER"
 <!-- gate: output -->
 ```
 Deleting cluster "p06-03-collector" ...
-Deleted nodes: ["p06-03-collector-worker" "p06-03-collector-control-plane"]
+Deleted nodes: ["p06-03-collector-control-plane" "p06-03-collector-worker"]
 ```
 
 ### Cited, not run {#collector-not-run}
@@ -2604,10 +2731,18 @@ for them. Each item names its source, or says that the chapter has none.
   which needs no API access. The k8s resolver needs get, list and watch on
   EndpointSlices in the target namespace. See the
   [loadbalancing exporter README](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/loadbalancingexporter/README.md).
-- **A queue and retries for a gateway that is down.** The first versions
-  of step 9g expected them, and the lab dropped that claim, because the
-  exporter's own queue stayed at 0. The same README says a persistent queue is
-  not supported for its sub-exporters.
+- **Exporter-level queue and retry.** The `loadbalancing` exporter's own
+  `sending_queue`, `retry_on_failure` and `timeout` (the README's "Resiliency
+  options 1") are off by default and are the settings that re-route data to a
+  healthy endpoint when the resolved list changes. The lab left them off, so it
+  did not show that they save the spans of step 9g. The sub-exporters' own
+  queue and retry (its "Resiliency options 2") are on by default, and the lab
+  saw their retries and their drop in the agent log. The same README says a
+  persistent queue is not supported for the sub-exporters.
+- **Two replicas behind a plain Service.** Step 9a says that a Service picks
+  a Pod for each connection, so the spans of a trace can land on both
+  replicas. That follows from the tail sampling README's rule, and no step
+  here ran a plain Service.
 - **TLS between the agents and the gateways.** The lab used plain OTLP
   inside a policy-fenced namespace. Steps 1 to 5 show TLS on the OTLP
   receivers and the Tempo hop.
@@ -2616,8 +2751,11 @@ for them. Each item names its source, or says that the chapter has none.
   source setting, `exemplarTraceIdDestinations`, that points at Tempo. The
   existing
   [`grafana-datasources.yaml`](../examples/bookstore-platform/observability/grafana-datasources.yaml)
-  does not set it. Step 7 describes the idea. The Collector
-  side is in the [Collector documentation](https://opentelemetry.io/docs/collector/).
+  does not set it. Step 7 describes the idea. The
+  [Prometheus feature flags page](https://prometheus.io/docs/prometheus/latest/feature_flags/#exemplars-storage)
+  covers the storage and the OpenMetrics scrape, and the
+  [Grafana Prometheus data source page](https://grafana.com/docs/grafana/latest/datasources/prometheus/configure/)
+  shows `exemplarTraceIdDestinations` in its provisioning example.
 - **Other tail sampling policies.** Only `status_code` ran. The
   `probabilistic` policy takes `sampling_percentage`. The
   [tail sampling README](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/tailsamplingprocessor/README.md)
@@ -2629,11 +2767,14 @@ for them. Each item names its source, or says that the chapter has none.
   [scaling page](https://opentelemetry.io/docs/collector/scaling/) and the
   [internal telemetry page](https://opentelemetry.io/docs/collector/internal-telemetry/),
   and no Prometheus evaluated them.
-- **OBI.** The eBPF instrumentation project that Beyla became. Grafana Labs
-  donated Beyla to OpenTelemetry in 2025, and its first release was an alpha
-  ([the first release post](https://opentelemetry.io/blog/2025/obi-announcing-first-release/)).
-  It needs a privileged DaemonSet, which a `restricted` namespace refuses, so
-  nothing about it ran here.
+- **OBI.** Beyla is now OpenTelemetry eBPF Instrumentation (OBI), donated by
+  Grafana Labs in 2025. The first release was an alpha
+  ([release post](https://opentelemetry.io/blog/2025/obi-announcing-first-release/)),
+  and 1.0.0 shipped on 2026-10-30
+  ([releases](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/releases)).
+  A DaemonSet needs `hostPID` and either privileged mode or added
+  capabilities ([Kubernetes setup page](https://opentelemetry.io/docs/zero-code/obi/setup/kubernetes/)),
+  which `restricted` refuses, so it was not run.
 
 ## How it works under the hood
 
@@ -2770,8 +2911,9 @@ kubectl -n p06-03-collector exec sender-a -- curl -s --max-time 5 \
 # routing_key: traceID for tail sampling and servicegraph; service only for per-service metrics
 # Alerts (the scaling page's advice, not run here):
 #   agent otelcol_exporter_queue_size above 60% of otelcol_exporter_queue_capacity
-#   any increase in agent otelcol_exporter_send_failed_spans
+#   any increase in agent otelcol_exporter_send_failed_spans (did not move in step 9g)
 #   sustained rise in gateway otelcol_receiver_refused_spans
+#   increase of agents' otelcol_receiver_accepted_spans not matched at the gateways
 ```
 
 W3C traceparent (the wire format that makes it all work):
@@ -2801,7 +2943,8 @@ Checklist:
 - [ ] Backend endpoint via `OTEL_EXPORTER_OTLP_ENDPOINT` only (no coupling), over `https://` with the CA mounted
 - [ ] Tail sampling in the Collector (keep errors/slow), not 1% head sampling
 - [ ] More than one Collector replica doing tail sampling: a trace-ID routing tier in front
-- [ ] Alert on agent send_failed, queue over 60 percent, and gateway accepted not tracking agent accepted
+- [ ] Alert on queue over 60 percent, send_failed, gateway refused spans, and
+  gateway accepted not tracking agent accepted (send_failed alone missed 9g)
 - [ ] `trace_id` on log lines + exemplars on latency histograms
 - [ ] `tracing` is `restricted`; NetworkPolicy admits only Pods labelled as the services that emit spans
 - [ ] No personal data or tokens in attributes; a new field gets a redaction rule before it ships
@@ -2907,14 +3050,18 @@ Checklist:
     <details><summary>Show answer</summary>
 
     They did not reach a gateway. The loadbalancing exporter's sent counter
-    counts the hand-off to its sub-exporters, and its queue stayed at 0, so
-    neither says anything about delivery. The 12 `Exporting failed` lines and
-    the `no such host` lookup show where they stopped. Compare the increase
-    in the agents' `otelcol_receiver_accepted_spans` with the increase in the
-    gateways' `otelcol_receiver_accepted_spans` over the same window, and read
-    the kept traces of a batch you know. The gateway Pods were new, so their
-    counters started at zero, which is why the increase is what to
-    compare.
+    counts the hand-off to its sub-exporters, and its queue stayed at 0
+    because the sub-exporters hold the items in their own queue and retry, so
+    neither says anything about delivery. The `Exporting failed. Will retry
+    the request after interval.` lines are those retries, against the last
+    addresses the dns resolver returned, which it keeps when a lookup fails.
+    When the gateways came back and the list of endpoints changed, the log
+    shows `Exporting failed. Dropping data.`, 28 spans in all. Compare the
+    increase in the agents' `otelcol_receiver_accepted_spans` with the
+    increase in the gateways' over the same window. Zero at the gateways means
+    none of the 28 arrived. The README names the exporter-level `sending_queue`
+    and `retry_on_failure`, off by default, for re-routing to a healthy
+    endpoint, and this lab did not run them.
 
     </details>
 
@@ -2965,7 +3112,11 @@ Checklist:
   and the Kubernetes
   [Service traffic policy page](https://kubernetes.io/docs/concepts/services-networking/service-traffic-policy/),
   for `internalTrafficPolicy`.
-- Not run here: the [OBI first release
-  post](https://opentelemetry.io/blog/2025/obi-announcing-first-release/), and
-  the [Collector documentation](https://opentelemetry.io/docs/collector/) for
-  exemplars.
+- Not run here: OBI, in its [first release
+  post](https://opentelemetry.io/blog/2025/obi-announcing-first-release/),
+  [releases](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/releases)
+  and [Kubernetes setup page](https://opentelemetry.io/docs/zero-code/obi/setup/kubernetes/);
+  and exemplars, in the [Prometheus feature flags
+  page](https://prometheus.io/docs/prometheus/latest/feature_flags/#exemplars-storage)
+  and the [Grafana Prometheus data source
+  page](https://grafana.com/docs/grafana/latest/datasources/prometheus/configure/).
