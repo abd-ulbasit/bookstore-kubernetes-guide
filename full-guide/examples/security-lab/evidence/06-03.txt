@@ -696,3 +696,325 @@ namespace "p06-03-prof-probe" deleted
 namespaces left: 0
 
 ## done
+
+# Step 9a to 9h, recorded later by running examples/security-lab/labs/06-03-collector.sh
+# on a GitHub-hosted runner, through the generic job of lab-on-runner.yml, with the
+# harness's "Runner recording" header. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312324000 (attempt 1)
+# Commit: 760fdfb07259402ae11a6d641fe48216588f2d85, the harness's temporary commit of the
+# worktree on top of origin/main 2d8f34969c566151f27fcca341ff01726c324585, with the script
+# (the temporary branch is deleted after the run). The lab used cluster=none: the harness
+# header reads "a kind cluster of 0 nodes" for that reason. The script made its own kind
+# cluster, p06-03-collector, of two nodes (control plane and worker), Kubernetes v1.37.0
+# (kind v0.33.0, node image pinned by digest, the Pod Security default of
+# examples/security-lab/kind), kubectl v1.37.2. kind and kubectl were downloaded at those
+# releases and matched the SHA-256 published beside each (step 9a). etcd ran with
+# unsafe-no-fsync: the lab cluster is disposable. The runner starts clean each time, with no
+# image cache and no registry mirror, so every image was pulled from its registry
+# (ghcr.io, docker.io) in that run. Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure,
+# 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The CNI is kind's default (kindnet),
+# which enforced the NetworkPolicies: the OTLP port of the gateway timed out for a sender
+# in step 9b.
+# Images, each pinned by digest in the script: the OpenTelemetry Collector contrib image
+# 0.167.0 (agents and gateways) and curlimages/curl 8.10.1 (the senders). The namespace
+# ran as p06-03-collector. The script exited 0 and all three of its checks passed.
+# What did not work before this recording (three earlier runs, all on runners):
+#  - The loadbalancing exporter's dns resolver takes `port` as a string. An integer failed
+#    `otelcol-contrib validate` on 0.167.0, before any run. It was found on a laptop and
+#    the script now quotes it.
+#  - In the first run, the service graph metrics were missing when read. The service_graph
+#    connector got metrics_flush_interval: 5s and they appeared. The default was not read.
+#  - The first run's check counted the "unknown" edges of step 9c as service graph edges.
+#    The check now counts only the seven named edges.
+#  - An awk call that tested length() of an array it had not used failed on an empty
+#    result, so a series with no samples printed an error instead of 0 or "(no series)".
+#  - kubectl apply warned that a ConfigMap lacked the last-applied annotation, because the
+#    agent config was first created imperatively. Later changes use kubectl replace.
+#  - The first versions of step 9g expected a queue and retries to hold spans for a
+#    gateway that was down. The loadbalancing exporter hands spans to its sub-exporters at
+#    once, so its own queue stayed at 0 and its sent counter rose. The step now shows that
+#    and measures delivery at the gateways.
+#  - Step 9c is random in one respect: which services' spans meet on one gateway depends on
+#    the consistent-hash ring of the gateway Pod addresses. Of the 7 error traces, the four
+#    runs (the three earlier ones and this recording) left 3, 3, 4 and 5 kept as half a
+#    trace. A run with no split would fail the check of step 9c; none did.
+## step 9a: the tools, each at a pinned release and checked against a published SHA-256, and a kind cluster of two nodes
+kind v0.33.0: sha256 aee6151561422756... matches the pin and the published file
+kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published file
+
+$ kind version; kubectl version --client | head -1
+kind v0.33.0 go1.26.7 linux/amd64
+Client Version: v1.37.2
+
+$ kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s 2>&1 | grep -E 'Creating cluster|Set kubectl context'
+Creating cluster "p06-03-collector" ...
+Set kubectl context to "kind-p06-03-collector"
+
+kubectl context: kind-p06-03-collector
+
+the cluster was ready after 41 seconds
+
+$ kubectl get nodes
+NAME                             STATUS   ROLES           AGE   VERSION
+p06-03-collector-control-plane   Ready    control-plane   22s   v1.37.0
+p06-03-collector-worker          Ready    <none>          12s   v1.37.0
+
+## step 9b: a restricted namespace, default-deny policies, two agents, two gateway replicas, two senders
+$ kubectl apply -f workloads.yaml
+namespace/p06-03-collector created
+serviceaccount/agent created
+serviceaccount/gateway created
+serviceaccount/sender created
+service/agent created
+service/gateway-headless created
+daemonset.apps/agent created
+deployment.apps/gateway created
+pod/sender-a created
+pod/sender-b created
+
+$ kubectl -n "$NS" create configmap gateway-config --from-file=gateway.yaml
+configmap/gateway-config created
+
+$ kubectl -n "$NS" create configmap agent-config --from-file=config.yaml=agent.yaml
+configmap/agent-config created
+
+$ kubectl -n "$NS" create configmap sender-script --from-file=send.sh
+configmap/sender-script created
+
+$ kubectl apply -f policies.yaml
+networkpolicy.networking.k8s.io/default-deny-all created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/sender-egress created
+networkpolicy.networking.k8s.io/agent-in-out created
+networkpolicy.networking.k8s.io/gateway-in created
+
+$ kubectl -n "$NS" rollout status ds/agent --timeout=240s
+Waiting for daemon set "agent" rollout to finish: 0 of 2 updated pods are available...
+Waiting for daemon set "agent" rollout to finish: 1 of 2 updated pods are available...
+daemon set "agent" successfully rolled out
+
+$ kubectl -n "$NS" rollout status deploy/gateway --timeout=240s
+deployment "gateway" successfully rolled out
+
+$ kubectl -n "$NS" wait --for=condition=Ready pod/sender-a pod/sender-b --timeout=120s
+pod/sender-a condition met
+pod/sender-b condition met
+
+$ kubectl -n "$NS" get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,READY:.status.containerStatuses[0].ready
+NAME                       NODE                             READY
+agent-2ss2x                p06-03-collector-control-plane   true
+agent-kl4jk                p06-03-collector-worker          true
+gateway-75978676c9-2467k   p06-03-collector-worker          true
+gateway-75978676c9-4vpv4   p06-03-collector-worker          true
+sender-a                   p06-03-collector-control-plane   true
+sender-b                   p06-03-collector-worker          true
+
+$ kubectl -n "$NS" get svc agent -o jsonpath='{.spec.internalTrafficPolicy}{"\n"}'
+Local
+
+# Deliberate: a sender may read the gateway's metrics port, and the policies refuse its OTLP port (curl exits 28 after its 4-second limit).
+$ kubectl -n "$NS" exec sender-a -- curl -s -m 4 -o /dev/null -w 'metrics port 8888: HTTP %{http_code}\n' "http://$(gw_ip):8888/metrics"
+metrics port 8888: HTTP 200
+
+$ kubectl -n "$NS" exec sender-a -- curl -sS -m 4 -o /dev/null "http://$(gw_ip):4317/"
+curl: (28) Connection timed out after 4002 milliseconds
+command terminated with exit code 28
+
+## step 9c: deliberate: the agents route by service name, so one trace reaches two gateway replicas
+# 14 traces, 7 of them with an error on the server span. Tail sampling keeps a trace that has an error.
+$ kubectl -n "$NS" get cm agent-config -o jsonpath='{.data.config\.yaml}' | grep -n 'routing_key'
+12:    routing_key: service
+
+$ send "$TAG1" 14
+client: 14 posts returned HTTP 200
+server: 14 posts returned HTTP 200
+
+$ sleep 9
+
+$ kept "$TAG1"
+2 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
+5 trace(s) with 1 span(s) kept, on 1 gateway Pod(s)
+
+$ scrape gateway 8888 | sumby otelcol_processor_tail_sampling_count_traces_sampled decision,policy
+not_sampled errors 17
+sampled errors 7
+
+$ scrape gateway 8889 | sumby traces_service_graph_request_total client,server
+catalog unknown 4
+orders shipping 2
+orders unknown 2
+web search 2
+web unknown 4
+
+check: some error traces were kept as half a trace: ok
+
+## step 9d: the agents route by trace ID: the same traces arrive whole, on one gateway replica
+$ configure traceID
+Waiting for daemon set "agent" rollout to finish: 0 out of 2 new pods have been updated...
+Waiting for daemon set "agent" rollout to finish: 1 out of 2 new pods have been updated...
+Waiting for daemon set "agent" rollout to finish: 1 out of 2 new pods have been updated...
+Waiting for daemon set "agent" rollout to finish: 1 of 2 updated pods are available...
+daemon set "agent" successfully rolled out
+
+$ kubectl -n "$NS" get cm agent-config -o jsonpath='{.data.config\.yaml}' | grep -n 'routing_key'
+12:    routing_key: traceID
+
+$ sleep 8
+
+$ send "$TAG2" 14
+client: 14 posts returned HTTP 200
+server: 14 posts returned HTTP 200
+
+$ sleep 9
+
+$ kept "$TAG2"
+7 trace(s) with 2 span(s) kept, on 1 gateway Pod(s)
+
+$ agents_accepted
+agent-78vdx on p06-03-collector-worker: 14 spans accepted since it started
+agent-zt7wd on p06-03-collector-control-plane: 14 spans accepted since it started
+
+check: every kept trace is whole and on one gateway Pod: ok
+
+## step 9e: RED metrics and a service graph from every span, read from the gateways
+# Calls by service, span kind and status, summed over the two gateways. The connectors see every span, before sampling:
+$ scrape gateway 8889 | sumby traces_span_metrics_calls_total service_name,span_kind,status_code
+catalog SPAN_KIND_CLIENT STATUS_CODE_OK 8
+catalog SPAN_KIND_SERVER STATUS_CODE_ERROR 2
+catalog SPAN_KIND_SERVER STATUS_CODE_OK 2
+inventory SPAN_KIND_SERVER STATUS_CODE_ERROR 2
+inventory SPAN_KIND_SERVER STATUS_CODE_OK 2
+orders SPAN_KIND_CLIENT STATUS_CODE_OK 8
+orders SPAN_KIND_SERVER STATUS_CODE_ERROR 2
+orders SPAN_KIND_SERVER STATUS_CODE_OK 2
+payments SPAN_KIND_SERVER STATUS_CODE_ERROR 2
+payments SPAN_KIND_SERVER STATUS_CODE_OK 2
+reviews SPAN_KIND_SERVER STATUS_CODE_ERROR 2
+reviews SPAN_KIND_SERVER STATUS_CODE_OK 2
+search SPAN_KIND_SERVER STATUS_CODE_ERROR 2
+search SPAN_KIND_SERVER STATUS_CODE_OK 2
+shipping SPAN_KIND_SERVER STATUS_CODE_ERROR 2
+shipping SPAN_KIND_SERVER STATUS_CODE_OK 2
+web SPAN_KIND_CLIENT STATUS_CODE_OK 12
+
+# Service graph edges (client, server, count), from the traces of steps 9c and 9d together. The "unknown" rows are from 9c:
+$ scrape gateway 8889 | sumby traces_service_graph_request_total client,server
+catalog inventory 2
+catalog reviews 2
+catalog unknown 4
+orders payments 2
+orders shipping 4
+orders unknown 2
+web catalog 2
+web orders 2
+web search 4
+web unknown 4
+
+$ scrape gateway 8889 | sumby traces_service_graph_request_failed_total client,server
+catalog inventory 1
+catalog reviews 1
+orders payments 1
+orders shipping 2
+web catalog 1
+web orders 1
+web search 2
+
+$ scrape gateway 8889 | sumby traces_service_graph_unpaired_spans_total client,server
+(no series)
+
+check: all seven edges of the service graph exist: ok
+
+## step 9f: the Collector monitors itself: accepted, sent, queued, refused
+$ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
+28
+
+$ scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
+loadbalancing 28
+
+$ scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
+loadbalancing 0
+
+$ scrape agent 8888 | sumby otelcol_exporter_queue_capacity exporter
+loadbalancing 2000
+
+$ scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
+(no series)
+
+$ scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
+56
+
+$ scrape gateway 8888 | sumby otelcol_receiver_refused_spans none
+0
+
+$ scrape gateway 8888 | sumby otelcol_processor_tail_sampling_count_traces_sampled decision,policy
+not_sampled errors 24
+sampled errors 14
+
+## step 9g: deliberate: the gateway is gone, and the agents still report spans as sent
+$ kubectl -n "$NS" scale deploy/gateway --replicas=0
+deployment.apps/gateway scaled
+
+$ kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/name=gateway --timeout=90s
+pod/gateway-75978676c9-2467k condition met
+pod/gateway-75978676c9-4vpv4 condition met
+
+$ sleep 8
+
+$ scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
+loadbalancing 28
+
+$ send "$TAG3" 14
+client: 14 posts returned HTTP 200
+server: 14 posts returned HTTP 200
+
+$ sleep 6
+
+$ scrape agent 8888 | sumby otelcol_receiver_accepted_spans none
+56
+
+$ scrape agent 8888 | sumby otelcol_exporter_sent_spans exporter
+loadbalancing 56
+
+$ scrape agent 8888 | sumby otelcol_exporter_send_failed_spans exporter
+(no series)
+
+$ scrape agent 8888 | sumby otelcol_exporter_queue_size exporter
+loadbalancing 0
+
+$ kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -c 'Exporting failed'
+12
+
+$ kubectl -n "$NS" logs -l app.kubernetes.io/name=agent -c collector --tail=-1 | grep -m1 'no such host' | grep -o 'lookup [^"]*no such host' | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g'
+lookup gateway-headless.p06-03-collector.svc.cluster.local on <ip>:53: no such host
+
+$ kubectl -n "$NS" scale deploy/gateway --replicas=2
+deployment.apps/gateway scaled
+
+$ kubectl -n "$NS" rollout status deploy/gateway --timeout=240s
+Waiting for deployment "gateway" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "gateway" rollout to finish: 1 of 2 updated replicas are available...
+deployment "gateway" successfully rolled out
+
+$ sleep 25
+
+$ scrape gateway 8888 | sumby otelcol_receiver_accepted_spans none
+0
+
+$ kept "$TAG3"
+no trace kept
+
+## step 9h: the footprint, then cleanup
+$ docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --filter "name=$CLUSTER" --format '{{.Names}}')
+cat /proc/pressure/memory
+NAME                             MEM USAGE / LIMIT     CPU %
+p06-03-collector-worker          284.1MiB / 15.61GiB   5.78%
+p06-03-collector-control-plane   652.3MiB / 15.61GiB   16.22%
+some avg10=0.00 avg60=0.00 avg300=0.00 total=136
+full avg10=0.00 avg60=0.00 avg300=0.00 total=49
+
+all checks passed
+
+$ kind delete cluster --name "$CLUSTER"
+Deleting cluster "p06-03-collector" ...
+Deleted nodes: ["p06-03-collector-worker" "p06-03-collector-control-plane"]
+
