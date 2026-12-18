@@ -1,0 +1,351 @@
+# Runner recording for 07-delivery/06-flux-in-practice.md.
+# It ran on a GitHub Actions runner, not on the lab host. Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50313116114 (attempt 1)
+# Commit: d8a356d8549f660d390eb3a387601028a190ccce
+# Tier A: a kind cluster of 1 nodes, Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind), kubectl
+# v1.37.2, Helm v3.22.1. Node runtime: containerd://2.3.4.
+# Host: Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure, 4 vCPU, about 16 GiB of
+# memory, Docker 29.4.2. Recorded by running
+# examples/security-lab/labs/07-06.sh from the workflow lab-on-runner.yml.
+# Paths of the runner's checkout and temporary directory are written as
+# <repo> and <tmp>. Terminal colour codes are removed, and tabs become spaces
+# (tab stops every 4 columns, as the evidence gate reads a chapter's code
+# blocks). Nothing else is edited.
+#
+## step 1: pinned tools, checked against the SHA-256 each release publishes
+$ flux --version; cosign version 2>&1 | grep GitVersion; sops --version 2>&1 | head -1; age --version; helm version --short; kubectl version --client | head -1
+flux version 2.10.2
+GitVersion:    v3.1.7
+sops 3.13.3 (latest)
+v1.4.0
+v3.22.1+gd6c1a0e
+Client Version: v1.37.2
+
+kubectl context: kind-bookstore
+
+## step 2: eight namespaces at restricted (Flux makes the ninth), then a registry and Gitea (script-only manifests)
+$ kubectl -n p07-06-registry rollout status deploy/registry --timeout=240s; kubectl -n p07-06-git rollout status deploy/gitea --timeout=300s; kubectl -n p07-06-notify rollout status deploy/sink --timeout=120s
+Waiting for deployment "registry" rollout to finish: 0 of 1 updated replicas are available...
+deployment "registry" successfully rolled out
+Waiting for deployment "gitea" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gitea" successfully rolled out
+deployment "sink" successfully rolled out
+
+## step 3: install Flux 2.10.2 with the lockdown flags, every image pinned by digest
+$ flux install --namespace=p07-06-flux --components=source-controller,kustomize-controller,helm-controller,notification-controller --components-extra=image-reflector-controller,image-automation-controller --export > flux.yaml; grep -c '^kind: Deployment' flux.yaml; grep 'image: ghcr.io' flux.yaml | sort
+6
+        image: ghcr.io/fluxcd/helm-controller:v1.7.3
+        image: ghcr.io/fluxcd/image-automation-controller:v1.3.1
+        image: ghcr.io/fluxcd/image-reflector-controller:v1.3.1
+        image: ghcr.io/fluxcd/kustomize-controller:v1.10.3
+        image: ghcr.io/fluxcd/notification-controller:v1.10.2
+        image: ghcr.io/fluxcd/source-controller:v1.10.3
+
+$ kubectl apply -k . | grep -c created; kubectl label ns p07-06-flux pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted --overwrite; kubectl -n p07-06-flux rollout status deploy --timeout=300s 2>&1 | tail -6
+39
+namespace/p07-06-flux labeled
+deployment "image-automation-controller" successfully rolled out
+deployment "image-reflector-controller" successfully rolled out
+deployment "kustomize-controller" successfully rolled out
+deployment "notification-controller" successfully rolled out
+Waiting for deployment "source-controller" rollout to finish: 0 of 1 updated replicas are available...
+deployment "source-controller" successfully rolled out
+
+$ kubectl -n p07-06-flux get deploy kustomize-controller -o jsonpath='{range .spec.template.spec.containers[0].args[*]}{@}{"\n"}{end}'
+--events-addr=http://notification-controller.$(RUNTIME_NAMESPACE).svc.cluster.local./
+--watch-all-namespaces=true
+--log-level=info
+--log-encoding=json
+--enable-leader-election
+--no-cross-namespace-refs=true
+--default-service-account=default
+
+$ kubectl -n p07-06-flux get deploy kustomize-controller -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'; kubectl -n p07-06-flux get pods --no-headers | awk '{print $1, $2, $3}' | sed -E 's/-[0-9a-f]{8,10}-[a-z0-9]{5}//'; echo "namespace enforce level: $(kubectl get ns p07-06-flux -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')"
+ghcr.io/fluxcd/kustomize-controller:v1.10.3@sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d
+helm-controller 1/1 Running
+image-automation-controller 1/1 Running
+image-reflector-controller 1/1 Running
+kustomize-controller 1/1 Running
+notification-controller 1/1 Running
+source-controller 1/1 Running
+namespace enforce level: restricted
+
+## step 4: manifests as OCI artifacts: push, sign, verify, reconcile
+done after about 3 second(s)
+$ D1=$(push 1.0.0 v1); echo "pushed 1.0.0 as $D1"; flux list artifacts oci://localhost:$PF_REG/app-config --insecure-registry 2>&1 | head -5
+pushed 1.0.0 as sha256:693561c211fd1e92017411f1c65ab307b09be45a1b6e6e8b3ffebebfa29d7fde
+ARTIFACT                        DIGEST                                                                  SOURCE      REVISION                                            
+localhost:5055/app-config:1.0.0 sha256:693561c211fd1e92017411f1c65ab307b09be45a1b6e6e8b3ffebebfa29d7fde lab-script  1.0.0@sha1:34d623335e08f546416626bf48ec61df509ff140 
+
+$ cosign generate-key-pair >/dev/null 2>&1; ls cosign.key cosign.pub; cosign sign --key cosign.key --use-signing-config=false --tlog-upload=false --yes localhost:$PF_REG/app-config@$D1 2>&1 | grep -v deprecated | tail -3
+cosign.key
+cosign.pub
+Signing artifact...
+Pushing signature to: localhost:5055/app-config
+
+## step 5: dependsOn: the app Kustomization is applied before the one it needs (deliberate order)
+$ kubectl -n p07-06-flux get kustomization app -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}{"\n"}'
+dependency 'p07-06-flux/app-base' not found: kustomizations.kustomize.toolkit.fluxcd.io "app-base" not found
+
+done after about 22 second(s)
+$ flux get sources oci -n p07-06-flux; flux get kustomizations -n p07-06-flux
+NAME        REVISION                SUSPENDED   READY   MESSAGE                                            
+app-config  1.0.0@sha256:693561c2   False       True    stored artifact for digest '1.0.0@sha256:693561c2'  
+NAME        REVISION                SUSPENDED   READY   MESSAGE                                 
+app         1.0.0@sha256:693561c2   False       True    Applied revision: 1.0.0@sha256:693561c2 
+app-base    1.0.0@sha256:693561c2   False       True    Applied revision: 1.0.0@sha256:693561c2 
+
+$ kubectl -n p07-06-flux get ocirepository app-config -o jsonpath='{.status.conditions[?(@.type=="SourceVerified")].message}{"\n"}'
+verified signature of revision 1.0.0@sha256:693561c211fd1e92017411f1c65ab307b09be45a1b6e6e8b3ffebebfa29d7fde
+
+## step 6: drift correction: a manual edit is reverted on the next interval
+$ kubectl -n p07-06-app scale deploy/web --replicas=4; kubectl -n p07-06-app get deploy web -o jsonpath='replicas after the edit: {.spec.replicas}{"\n"}'
+deployment.apps/web scaled
+replicas after the edit: 4
+
+done after about 65 second(s)
+$ kubectl -n p07-06-app get deploy web -o jsonpath='replicas after drift correction: {.spec.replicas}{"\n"}'; kubectl -n p07-06-app get deploy web -o jsonpath='{.metadata.managedFields[*].manager}{"\n"}'
+replicas after drift correction: 2
+kustomize-controller kube-controller-manager
+
+## step 7: version 1.1.0 (signed) removes one object, and prune deletes it
+$ kubectl -n p07-06-app get cm
+NAME               DATA   AGE
+kube-root-ca.crt   1      2m16s
+legacy             1      86s
+site               1      86s
+
+$ flux reconcile source oci app-config -n p07-06-flux | tail -2; flux reconcile kustomization app-base -n p07-06-flux | tail -1; kubectl -n p07-06-app get cm
+► annotating OCIRepository app-config in p07-06-flux namespace
+✔ OCIRepository annotated
+◎ waiting for OCIRepository reconciliation
+✔ fetched revision 1.1.0@sha256:21dc7a1d604dd362562b757564a1599349093734b2dec4361eb1dd2dd95514a9
+► annotating Kustomization app-base in p07-06-flux namespace
+✔ Kustomization annotated
+◎ waiting for Kustomization reconciliation
+✔ applied revision 1.1.0@sha256:21dc7a1d604dd362562b757564a1599349093734b2dec4361eb1dd2dd95514a9
+NAME               DATA   AGE
+kube-root-ca.crt   1      2m20s
+site               1      90s
+
+## step 8: deliberate: version 1.2.0 is pushed unsigned, and verification refuses it
+$ flux reconcile source oci app-config -n p07-06-flux 2>&1 | tail -3; kubectl -n p07-06-flux get ocirepository app-config -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} serving={.status.artifact.revision}{"\n"}{.status.conditions[?(@.type=="SourceVerified")].message}{"\n"}'
+✔ OCIRepository annotated
+◎ waiting for OCIRepository reconciliation
+✗ context deadline exceeded
+ready=False serving=1.1.0@sha256:21dc7a1d604dd362562b757564a1599349093734b2dec4361eb1dd2dd95514a9
+failed to verify the signature using provider 'cosign': no matching signatures were found for 'registry.p07-06-registry.svc.cluster.local:5000/app-config@sha256:0466f3fffcc4aef71fee1bbde6d76eb4635c17cedfbdfa871bd02007a2d29680'
+
+$ kubectl -n p07-06-app get cm site -o jsonpath='{.data.index\.html}{"\n"}'
+bookstore config 1.1.0
+
+## step 9: a chart in the registry, installed by a HelmRelease with drift detection
+$ helm push pkg/demo-0.1.0.tgz oci://localhost:$PF_REG/charts --plain-http 2>&1 | grep -E 'Pushed|Digest'
+Pushed: localhost:5055/charts/demo:0.1.0
+Digest: sha256:b49c188c8d78605928aadac7f73d1fd0c59ea84fbaa16f0300ca02940edcc8f1
+
+done after about 9 second(s)
+$ flux get helmreleases -n p07-06-flux; kubectl -n p07-06-helm get deploy demo
+NAME    REVISION    SUSPENDED   READY   MESSAGE                                                                      
+demo    0.1.0       False       True    Helm install succeeded for release p07-06-helm/demo.v1 with chart demo 0.1.0    
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+demo   1/1     1            1           8s
+
+$ kubectl -n p07-06-helm scale deploy/demo --replicas=3; kubectl -n p07-06-helm get deploy demo -o jsonpath='replicas after the edit: {.spec.replicas}{"\n"}'
+deployment.apps/demo scaled
+replicas after the edit: 3
+
+done after about 61 second(s)
+$ kubectl -n p07-06-helm get deploy demo -o jsonpath='replicas after drift detection: {.spec.replicas}{"\n"}'; kubectl -n p07-06-flux get events --field-selector involvedObject.kind=HelmRelease --no-headers 2>&1 | tail -3 | cut -c1-200
+replicas after drift detection: 1
+64s   Normal    InstallSucceeded   helmrelease/demo   Helm install succeeded for release p07-06-helm/demo.v1 with chart demo 0.1.0
+1s    Warning   DriftDetected      helmrelease/demo   Cluster state of release p07-06-helm/demo.v1 has drifted from the desired state:...
+1s    Normal    DriftCorrected     helmrelease/demo   Cluster state of release p07-06-helm/demo.v1 has been corrected:...
+
+## step 10: deliberate: chart 0.2.0 never becomes ready, the upgrade fails and rolls back
+done after about 101 second(s)
+$ kubectl -n p07-06-flux get helmrelease demo -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' | cut -c1-230
+Stalled=True RetriesExceeded: Failed to upgrade after 2 attempt(s)
+Ready=False RollbackSucceeded: Helm rollback to previous release p07-06-helm/demo.v3 with chart demo 0.1.0 succeeded
+Drifted=False NoDriftDetected: No drift detected against the cluster state
+Released=False UpgradeFailed: Helm upgrade failed for release p07-06-helm/demo with chart demo 0.2.0: timeout waiting for: [Deployment/p07-06-helm/demo status: 'InProgress']
+Remediated=True RollbackSucceeded: Helm rollback to previous release p07-06-helm/demo.v3 with chart demo 0.1.0 succeeded
+
+$ kubectl -n p07-06-helm get secrets -l owner=helm,name=demo -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.labels.status}{"\n"}{end}'; kubectl -n p07-06-helm get deploy demo
+sh.helm.release.v1.demo.v1 superseded
+sh.helm.release.v1.demo.v2 failed
+sh.helm.release.v1.demo.v3 superseded
+sh.helm.release.v1.demo.v4 failed
+sh.helm.release.v1.demo.v5 deployed
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+demo   1/1     1            1           4m20s
+
+## step 11: chart 0.2.1 fixes the probe, and the release moves forward
+done after about 45 second(s)
+$ flux get helmreleases -n p07-06-flux; kubectl -n p07-06-helm get deploy demo
+NAME    REVISION    SUSPENDED   READY   MESSAGE                                                                      
+demo    0.2.1       False       True    Helm upgrade succeeded for release p07-06-helm/demo.v6 with chart demo 0.2.1    
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+demo   1/1     1            1           5m6s
+
+## step 12: Gitea as a Git source, and a SOPS (age) secret decrypted by kustomize-controller
+done after about 0 second(s)
+$ sops --encrypt --age "$AGE_PUB" --encrypted-regex '^(data|stringData)$' --in-place secrets/db.yaml; grep -vE '^ {12}[A-Za-z0-9+/=]{20,}$' secrets/db.yaml | cut -c1-84
+apiVersion: v1
+kind: Secret
+metadata:
+    name: db-credentials
+    namespace: p07-06-auto
+stringData:
+    password: ENC[AES256_GCM,data:KE4Hmoh4A1VH1KlHcTXgiQ==,iv:esY73HfOMY6O3eiPb/PL1V
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            oobK8KTjctashxE=
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1pq15xqumanvyk4tw3kkyj73hwmzkcd67cpsps7wkxyamgpfezr54rz43zl4
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-18T14:28:43Z"
+    mac: ENC[AES256_GCM,data:x1UnAicleMvMT0p1GtPLhXIO6NjT4bHp5GMLfr2AZxOF/5Cm8Sho8oE
+    version: 3.13.3
+
+$ flux get sources git -n p07-06-flux; flux get kustomizations secrets auto -n p07-06-flux
+NAME    REVISION            SUSPENDED   READY   MESSAGE                                           
+fleet   main@sha1:7c964c17  False       True    stored artifact for revision 'main@sha1:7c964c17'   
+NAME    REVISION            SUSPENDED   READY   MESSAGE                              
+secrets main@sha1:7c964c17  False       True    Applied revision: main@sha1:7c964c17    
+auto    main@sha1:7c964c17  False       True    Applied revision: main@sha1:7c964c17    
+
+$ echo "stored in Git, ciphertext:  $(grep -c 'ENC\[' fleet/secrets/db.yaml) encrypted line(s); plaintext found: $(grep -c "$(awk -F'"' '/password/ {print $2}' db.plain.yaml)" fleet/secrets/db.yaml)"; echo "in the cluster, same value: $([ "$(kubectl -n p07-06-auto get secret db-credentials -o jsonpath='{.data.password}' | base64 -d)" = "$(awk -F'"' '/password/ {print $2}' db.plain.yaml)" ] && echo yes || echo no)"
+stored in Git, ciphertext:  2 encrypted line(s); plaintext found: 0
+in the cluster, same value: yes
+
+## step 13: image automation commits a newer tag and digest to Git
+done after about 3 second(s)
+$ kubectl -n p07-06-flux get imagepolicy busybox -o jsonpath='{.status.latestRef.tag} {.status.latestRef.digest}{"\n"}'; kubectl -n p07-06-flux get imagerepository busybox -o jsonpath='{.status.lastScanResult.tagCount} tags scanned{"\n"}'
+1.36.1 sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+219 tags scanned
+
+$ git -C fleet pull -q --rebase origin main 2>&1 | tail -1; git -C fleet log -1 --format='author: %an%n%B'; git -C fleet diff HEAD~1 -- auto/deployment.yaml | grep '^[-+] .*image:'
+author: fluxbot
+fleet: image update
+
+docker.io/library/busybox:1.36.0@sha256:9e2bbca079387d7965c3a9cee6d0c53f4f4e63ff7637877a83c4c05f2a666112 -> docker.io/library/busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+-          image: docker.io/library/busybox:1.36.0@sha256:9e2bbca079387d7965c3a9cee6d0c53f4f4e63ff7637877a83c4c05f2a666112 # {"$imagepolicy": "p07-06-flux:busybox"}
++          image: docker.io/library/busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 # {"$imagepolicy": "p07-06-flux:busybox"}
+
+done after about 0 second(s)
+$ kubectl -n p07-06-auto get deploy ticker -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+docker.io/library/busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
+## step 14: notifications: a Provider and an Alert to a sink, and a Receiver that triggers a pull
+$ flux get sources git -n p07-06-flux | tail -1 | awk '{print "before the webhook: revision", $2}'; curl -s -o /dev/null -w 'webhook answered HTTP %{http_code}\n' -X POST http://localhost:$PF_HOOK$(kubectl -n p07-06-flux get receiver gitea -o jsonpath='{.status.webhookPath}'); sleep 8; flux get sources git -n p07-06-flux | tail -1 | awk '{print "after the webhook:  revision", $2}'
+before the webhook: revision main@sha1:1964f168
+webhook answered HTTP 200
+after the webhook:  revision main@sha1:198f293a
+
+done after about 0 second(s)
+$ kubectl -n p07-06-auto get cm note; kubectl -n p07-06-notify exec deploy/sink -- cat /tmp/events.log | jq -r 'select(.involvedObject.kind=="Kustomization") | [.involvedObject.name, .reason, (.message | .[0:70])] | @tsv' | sort | uniq | head -6
+NAME   DATA   AGE
+note   1      8s
+auto    Progressing ConfigMap/p07-06-auto/note created
+auto    Progressing Health check passed in 34.725791ms
+auto    Progressing Health check passed in 5.058059465s
+auto    ReconciliationSucceeded Reconciliation finished in 239.232694ms, next run in 5m0s
+auto    ReconciliationSucceeded Reconciliation finished in 5.201641454s, next run in 5m0s
+secrets ReconciliationSucceeded Reconciliation finished in 258.386686ms, next run in 5m0s
+
+## step 15: a tenant under its own ServiceAccount, and what the lockdown refuses
+$ flux create tenant tenant-a --with-namespace=p07-06-tenant-a --skip-namespace --export
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    toolkit.fluxcd.io/tenant: tenant-a
+  name: tenant-a
+  namespace: p07-06-tenant-a
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    toolkit.fluxcd.io/tenant: tenant-a
+  name: tenant-a-reconciler
+  namespace: p07-06-tenant-a
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: gotk:p07-06-tenant-a:reconciler
+- kind: ServiceAccount
+  name: tenant-a
+  namespace: p07-06-tenant-a
+
+done after about 3 second(s)
+$ kubectl -n p07-06-tenant-a get cm tenant-a-config
+NAME              DATA   AGE
+tenant-a-config   1      2s
+
+## step 16: deliberate: the tenant reaches into another namespace, a platform source, and runs with no account
+$ for k in escape platform-source no-account; do echo "-- $k"; kubectl -n p07-06-tenant-a get kustomization $k -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' | cut -c1-260; echo; done; kubectl -n p07-06-tenant-b get cm not-yours 2>&1
+-- escape
+ConfigMap/p07-06-tenant-b/not-yours dry-run failed (Forbidden): configmaps "not-yours" is forbidden: User "system:serviceaccount:p07-06-tenant-a:tenant-a" cannot patch resource "configmaps" in API group "" in the namespace "p07-06-tenant-b"
+
+-- platform-source
+can't access 'OCIRepository/p07-06-flux/app-config', cross-namespace references have been blocked
+
+-- no-account
+ConfigMap/p07-06-tenant-a/tenant-a-config dry-run failed (Forbidden): configmaps "tenant-a-config" is forbidden: User "system:serviceaccount:p07-06-tenant-a:default" cannot patch resource "configmaps" in API group "" in the namespace "p07-06-tenant-a"
+
+Error from server (NotFound): configmaps "not-yours" not found
+
+## step 17: the footprint
+$ docker stats --no-stream --format 'node container: {{.MemUsage}} ({{.MemPerc}} of the engine memory)' "$NODE"; kubectl get pods -A --no-headers | grep -c ' Running '
+node container: 1.084GiB / 15.61GiB (6.94% of the engine memory)
+22
+
+node memory before Flux and the lab: 519 MiB; peak sampled during the lab: 1104 MiB; difference: 585 MiB
+$ cat /proc/pressure/memory
+some avg10=0.00 avg60=0.00 avg300=0.00 total=9
+full avg10=0.00 avg60=0.00 avg300=0.00 total=9
+
+## step 18: cleanup: workloads pruned, Flux uninstalled, namespaces deleted
+$ teardown 2>&1 | tail -n 25
+✔ CustomResourceDefinition/alerts.notification.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/buckets.source.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/externalartifacts.source.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/gitrepositories.source.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/helmcharts.source.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/helmreleases.helm.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/helmrepositories.source.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/imagepolicies.image.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/imagerepositories.image.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/imageupdateautomations.image.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/kustomizations.kustomize.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/ocirepositories.source.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/providers.notification.toolkit.fluxcd.io deleted 
+✔ CustomResourceDefinition/receivers.notification.toolkit.fluxcd.io deleted 
+✔ Namespace/p07-06-flux deleted 
+✔ uninstall finished
+namespace "p07-06-flux" deleted
+namespace "p07-06-registry" deleted
+namespace "p07-06-git" deleted
+namespace "p07-06-notify" deleted
+namespace "p07-06-app" deleted
+namespace "p07-06-helm" deleted
+namespace "p07-06-auto" deleted
+namespace "p07-06-tenant-a" deleted
+namespace "p07-06-tenant-b" deleted
+
+$ kubectl get ns | grep -c p07-06; kubectl get crd | grep -c fluxcd; kubectl get clusterrole,clusterrolebinding | grep -c -E "flux|gotk"
+0
+No resources found
+0
+0
+
