@@ -2087,9 +2087,8 @@ by digest. The chart in step 2 still runs Collector 0.163.2.
 Where it ran: a GitHub-hosted runner, in [run
 50331599261](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331599261),
 attempt 1, in a cluster named `p06-03-collector` with two nodes, a control
-plane and a worker. The harness used `cluster=none`, which is why the
-transcript header reads "a kind cluster of 0 nodes": the script made its own
-cluster. The lab has two nodes by design, a sender and an agent on each, and
+plane and a worker. The harness used `cluster=none`, so its own header says
+"a kind cluster of 0 nodes"; the script made its own cluster. The lab has two nodes by design, a sender and an agent on each, and
 the two node containers used 0.9 GiB after the lab (step 9h).
 
 The lab's kind config gives etcd `unsafe-no-fsync`, which skips fsync and is
@@ -2267,6 +2266,16 @@ Use `load_balancing` in a new config. The
 [README of 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/README.md)
 has the rename note.
 
+The `spanmetrics` connector of the gateway config was renamed too. Its
+[README at 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/connector/spanmetricsconnector/README.md)
+renames `spanmetrics` to `span_metrics`, keeps the old name as a deprecated
+alias, and asks you to update your configuration. The lab kept the old name so
+that its output matches the recording, and a new config should use
+`span_metrics`. The same README announces a change of the default duration
+unit from `ms` to `s` behind the feature gate
+`connector.spanmetrics.useSecondAsDefaultMetricsUnit`, so pin the unit before
+you build dashboards on these histograms.
+
 The `batch` processor in these configs, and in the config of step 2, is
 deprecated for traces, metrics and logs, with a deprecation date of 2026-11-24
 in its [README at 0.167.0](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.167.0/processor/batchprocessor/README.md).
@@ -2411,6 +2420,14 @@ or its cache stays empty. The
 has the resolver options.
 
 ### 9e. RED metrics and a service graph from spans {#collector-derived}
+
+In 0.167.0 the spanmetrics and service_graph connectors are alpha (traces to
+metrics) and the `tail_sampling` processor is beta for traces, so expect
+config and metric changes between releases. See the READMEs of the
+[spanmetrics](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/connector/spanmetricsconnector/README.md)
+and [service graph](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/connector/servicegraphconnector/README.md)
+connectors and of the
+[tail sampling processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/processor/tailsamplingprocessor/README.md).
 
 The `traces/derive` pipeline has no sampler, so spanmetrics and service_graph
 read every span before sampling. Their output is Prometheus metrics on port
@@ -2607,7 +2624,20 @@ scaling page advises a minimum number of replicas, for example three, and the
 loadbalancing README says that a change of the backend list reroutes about
 R/N of the routes, so a rolling update of the gateways moves traces that are
 still in flight. The scaling page also names
-`otelcol_loadbalancer_backend_latency`. None of this ran here.
+`otelcol_loadbalancer_backend_latency`. The loadbalancing exporter's
+[metrics list](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/exporter/loadbalancingexporter/documentation.md)
+also has `otelcol_loadbalancer_backend_outcome` and
+`otelcol_loadbalancer_num_backend_updates`, and this lab did not scrape
+either. None of this ran here.
+
+The tail sampling README at
+[v0.167.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.167.0/processor/tailsamplingprocessor/README.md)
+documents four settings that the lab left at their defaults and that matter
+here: `sampling_strategy` (`trace-complete` by default, or `span-ingest`),
+`decision_wait_after_root_received`, `num_shards`, and
+`drop_pending_traces_on_shutdown`, which matters when the gateways roll. The
+[two-tier explanation in 13.09](../13-grand-capstone-bookstore-platform/09-observability-otel-tempo-loki-prometheus-grafana.md)
+cross-references this chapter for the same split.
 
 ### 9g. Deliberate: the gateway is gone {#collector-outage}
 
@@ -2712,7 +2742,8 @@ the gateways had accepted 0 spans. Zero means none of the 28 spans arrived,
 and `kept` found no trace of this batch. The gateway Pods are new processes,
 so their counters start at zero.
 
-The one agent-side series that did register the outage is the resolver's.
+Of the series this lab scraped, the one that registered the outage is the
+resolver's.
 `otelcol_loadbalancer_num_resolutions` shows 6 failed lookups next to 10
 successful ones, so the lookups were failing, which matches the `no such host`
 line of the log. The
@@ -2833,7 +2864,7 @@ for them. Each item names its source, or says that the chapter has none.
 - **OBI.** Beyla is now OpenTelemetry eBPF Instrumentation (OBI), donated by
   Grafana Labs in 2025. The first release was an alpha
   ([release post](https://opentelemetry.io/blog/2025/obi-announcing-first-release/)),
-  and 1.0.0 shipped on 2026-10-30
+  and 1.0.0 shipped on 2026-10-30 (1.0.1 followed on 2026-12-11)
   ([releases](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/releases)).
   A DaemonSet needs `hostPID` and either privileged mode or added
   capabilities ([Kubernetes setup page](https://opentelemetry.io/docs/zero-code/obi/setup/kubernetes/)),
