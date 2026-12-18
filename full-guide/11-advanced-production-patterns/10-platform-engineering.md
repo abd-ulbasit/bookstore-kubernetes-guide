@@ -34,7 +34,7 @@
 > adoption of the road from Kyverno policy reports, sets it beside the CNCF
 > platform maturity model, and covers the platform as a product.
 
-**Estimated time:** ~60 min read · half-day hands-on
+**Estimated time:** ~90 min read · half-day hands-on
 **Prerequisites:** [Part 11 ch.02](02-operator-development.md): operator pattern Crossplane composes with · [Part 11 ch.06](06-multi-cluster-and-fleet.md): ApplicationSet delivery for the paved road · [Part 05 ch.07](../05-security/07-admission-control-and-policy-as-code.md): Kyverno guardrails inside the paved road
 **You'll know after this:** • articulate the "platform as a product" thesis and the golden-path mental model · • author a Crossplane XRD + Composition + Claim that provisions a guarded namespace · • compare Crossplane / Backstage / Score and where each fits the IDP stack · • measure platform success via DORA / adoption / cognitive-load metrics · • decide build-vs-buy between Backstage and commercial IDPs · • compute the four DORA metrics from Git, and from an Argo CD Application's history and health · • compute a golden-path adoption ratio from Kyverno policy reports, and say what a label count cannot show
 
@@ -2070,16 +2070,16 @@ bash examples/security-lab/labs/11-10-adoption.sh
 ```
 
 It is tier A, like the rest of this chapter: run it only against a disposable
-kind cluster that you own. It needs `kubectl`, `helm`, `jq`, `awk` and
-`docker`, the last only to read the memory the kind node uses. It makes its
-own namespaces, `p11-10-kyverno` for Kyverno and `p11-10-team-a`,
-`p11-10-team-b` and `p11-10-team-c` for three tenants, all labelled
-`restricted` before anything runs in them. Kyverno installs cluster-scoped
-CRDs, roles and webhooks, so the script refuses to start when the cluster
-already has Kyverno CRDs or webhooks, or a namespace that starts with
-`p11-10`, and it removes everything it made. It does not share a cluster
-with the DORA lab: it refuses to start while that lab's `p11-10` namespaces
-exist, so use a cluster of its own.
+kind cluster that you own. It needs `kubectl`, `helm`, `jq`, `awk`, `curl`,
+`sha256sum` and `docker`, the last only to read the memory the kind node
+uses. It makes its own namespaces, `p11-10-kyverno` for Kyverno and
+`p11-10-team-a`, `p11-10-team-b` and `p11-10-team-c` for three tenants, all
+labelled `restricted` before anything runs in them. Kyverno installs
+cluster-scoped CRDs, roles and webhooks, so the script refuses to start when
+the cluster already has Kyverno CRDs, webhooks or roles, or a namespace that
+starts with `p11-10`, and it removes everything it made. It does not share a
+cluster with the DORA lab: it refuses to start while that lab's `p11-10`
+namespaces exist, so use a cluster of its own.
 
 The recording is separate from steps 7a to 7l. It ran on a GitHub-hosted
 runner with kind v0.33.0, kubectl v1.37.2 and Helm v3.22.1, and Kyverno chart
@@ -2172,8 +2172,8 @@ NAMESPACE: p11-10-kyverno
 STATUS: deployed
 REVISION: 1
 NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
-kyverno-admission-controller   1/1     1            1           21s
-kyverno-reports-controller     1/1     1            1           21s
+kyverno-admission-controller   1/1     1            1           20s
+kyverno-reports-controller     1/1     1            1           20s
 
 check: the admission and reports controllers are available: ok
 ```
@@ -2198,37 +2198,11 @@ validatingpolicies.policies.kyverno.io
 1.19. `validatingpolicies.policies.kyverno.io` is the type the lab uses, and
 `policyreports.wgpolicyk8s.io` is where the results land.
 
-Step 7n makes the three tenants. Each one gets a labelled namespace, a
-ServiceAccount that mounts no token, and a default-deny NetworkPolicy. This is
-team c's set; teams a and b differ only in the name:
-
-```yaml
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: p11-10-team-c
-  labels:
-    platform.example/tenant: "true"
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/warn: restricted
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: app
-  namespace: p11-10-team-c
-automountServiceAccountToken: false
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: default-deny
-  namespace: p11-10-team-c
-spec:
-  podSelector: {}
-  policyTypes: ["Ingress", "Egress"]
-```
+Step 7n makes the three tenants. Each one gets a namespace labelled
+`platform.example/tenant: "true"` and, at `restricted`, the three Pod
+Security labels, a ServiceAccount named `app` that mounts no token, and a
+default-deny NetworkPolicy. The script writes them to `tenants.yaml`, so the
+manifests are there and not repeated here.
 
 The nine Deployments run the pause image, which does nothing, so only the
 fields differ. This is the on-road form, the `exports` Deployment of team c as
@@ -2354,37 +2328,21 @@ spec:
       message: "the Deployment does not claim the golden path (label platform.example/golden-path)"
 ```
 
-The second policy checks the contract, one validation for each of its four
-fields:
+The second policy, `p11-10-road-contract`, has the same `validationActions`,
+`evaluation` and `matchConstraints`, and a different name. Its `validations`
+hold one expression for each contract field, with the message that a report
+carries when the expression is false. The script's `policies.yaml` holds both
+policies in full:
 
-```yaml
-apiVersion: policies.kyverno.io/v1
-kind: ValidatingPolicy
-metadata:
-  name: p11-10-road-contract
-spec:
-  validationActions: [Audit]
-  evaluation:
-    background:
-      enabled: true
-  matchConstraints:
-    namespaceSelector:
-      matchLabels:
-        platform.example/tenant: "true"
-    resourceRules:
-      - apiGroups: ["apps"]
-        apiVersions: ["v1"]
-        operations: ["CREATE", "UPDATE"]
-        resources: ["deployments"]
-  validations:
-    - expression: "has(object.spec.template.spec.serviceAccountName) && object.spec.template.spec.serviceAccountName != 'default'"
-      message: "the Pod template must use its own ServiceAccount, not default"
-    - expression: "has(object.spec.template.spec.automountServiceAccountToken) && object.spec.template.spec.automountServiceAccountToken == false"
-      message: "the Pod template must set automountServiceAccountToken: false"
-    - expression: "object.spec.template.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true)"
-      message: "every container must set readOnlyRootFilesystem: true"
-    - expression: "object.spec.template.spec.containers.all(c, has(c.resources) && has(c.resources.limits) && 'memory' in c.resources.limits)"
-      message: "every container must set a memory limit"
+```text
+has(object.spec.template.spec.serviceAccountName) && object.spec.template.spec.serviceAccountName != 'default'
+  the Pod template must use its own ServiceAccount, not default
+has(object.spec.template.spec.automountServiceAccountToken) && object.spec.template.spec.automountServiceAccountToken == false
+  the Pod template must set automountServiceAccountToken: false
+object.spec.template.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true)
+  every container must set readOnlyRootFilesystem: true
+object.spec.template.spec.containers.all(c, has(c.resources) && has(c.resources.limits) && 'memory' in c.resources.limits)
+  every container must set a memory limit
 ```
 
 Apply both and list them:
@@ -2435,11 +2393,11 @@ kubectl get policyreports.wgpolicyk8s.io -A -o custom-columns='NAMESPACE:.metada
 ```text
 NAMESPACE       SCOPE         PASS   FAIL   WARN   ERROR
 p11-10-team-a   catalog       2      0      0      0
-p11-10-team-a   search        2      0      0      0
 p11-10-team-a   orders        2      0      0      0
-p11-10-team-b   recommend     1      1      0      0
-p11-10-team-b   payments      2      0      0      0
+p11-10-team-a   search        2      0      0      0
 p11-10-team-b   reviews       1      1      0      0
+p11-10-team-b   payments      2      0      0      0
+p11-10-team-b   recommend     1      1      0      0
 p11-10-team-c   legacy-sync   0      2      0      0
 p11-10-team-c   exports       1      1      0      0
 p11-10-team-c   mailer        0      2      0      0
@@ -2487,28 +2445,9 @@ cat adoption.jq
 
 A Deployment with no result for a policy reads `none`, so it does not count as
 a pass. The script `ratio.sh` runs the filter on `reports.json`, prints one
-row for each Deployment, then counts each team's rows with `awk`:
-
-```bash
-# ratio.sh: the table and the ratios, from reports.json
-jq -f adoption.jq reports.json > rows.json
-printf '%-6s %-12s %-10s %s\n' team deployment label contract
-jq -r '.[] | [.team, .name, .label, .contract] | @tsv' rows.json |
-  awk -F'\t' '{printf "%-6s %-12s %-10s %s\n", $1, $2, $3, $4}'
-echo
-jq -r '.[] | [.team, (.label == "pass"), (.contract == "pass")] | @tsv' rows.json |
-  awk -F'\t' '
-    {n[$1]++; l[$1] += ($2 == "true"); c[$1] += ($3 == "true"); r[$1] += ($2 == "true" && $3 == "true")
-     N++; L += ($2 == "true"); C += ($3 == "true"); R += ($2 == "true" && $3 == "true")}
-    END {
-      printf "%-8s %-12s %-12s %-12s %s\n", "team", "deployments", "label", "contract", "on the road"
-      split("a b c", order, " ")
-      for (i = 1; i <= 3; i++) { t = order[i]; printf "%-8s %-12d %-12d %-12d %d (%.0f%%)\n", t, n[t], l[t], c[t], r[t], 100 * r[t] / n[t] }
-      printf "%-8s %-12d %-12d %-12d %d (%.1f%%)\n", "all", N, L, C, R, 100 * R / N
-      printf "\nadoption: %d of %d Deployments are on the road = %.1f%%\n", R, N, 100 * R / N
-      printf "by label alone it would read: %d of %d = %.1f%%\n", L, N, 100 * L / N
-    }'
-```
+row for each Deployment, then counts each team's rows and the total with
+`awk`: a Deployment is on the road when both results are `pass`. The script
+holds it, and the output below is all that the text needs:
 
 ```bash
 bash ratio.sh
@@ -2639,6 +2578,14 @@ a lab. It does not rank anyone.
   `platform.example/tenant`. A namespace without that label is outside the
   count, so the label on the namespace matters as much as the label on the
   Deployment, and a team that never labels its namespace is never counted.
+- **Deployments only.** The ratio and both policies match Deployments. A
+  StatefulSet, a DaemonSet, a CronJob, a Job or an Argo Rollouts `Rollout` is
+  not counted, so a platform with other workload kinds needs its own policy
+  match for each. Kyverno also writes one report for each resource it judges,
+  so the number of reports grows with the estate. The recording ran nine
+  Deployments, and the reports controller's 128Mi limit in step 7r is one
+  that the script does not set. For a large estate, watch that controller's
+  memory and raise its limit before it is the thing that stops the numbers.
 - **A snapshot is not a series.** Kyverno keeps the latest result (step 7q),
   so the ratio is a reading at one time. A trend needs a saved table.
 - **The first failing message only.** A report holds one message for each
@@ -2785,7 +2732,9 @@ containers use. It is one reading, on one runner, and not a benchmark. The
 first command reads the node container from Docker, the second the working
 set of each container from the node's `crictl`, the third the limits that
 Kyverno's Pods carry, and the fourth the memory pressure counters of the
-runner host:
+runner host. That last command reads `/proc/pressure/memory`, which exists
+only on a Linux host. Where the file is missing it prints an error, and the
+script goes on to the next step:
 
 ```bash
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
@@ -2797,22 +2746,22 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-node container: 1.065GiB / 15.61GiB memory, 10.37% cpu
-p11-10-kyverno/controller: 51 MiB working set
-p11-10-kyverno/kyverno: 50 MiB working set
+node container: 1.032GiB / 15.61GiB memory, 18.56% cpu
+p11-10-kyverno/controller: 50 MiB working set
+p11-10-kyverno/kyverno: 52 MiB working set
 p11-10-kyverno/kyverno-pre: 0 MiB working set
 p11-10-team-a/app: 0 MiB working set
 p11-10-team-b/app: 0 MiB working set
 p11-10-team-c/app: 0 MiB working set
-kyverno-admission-controller-577959dcb7-krg7j limit 384Mi
-kyverno-reports-controller-fc699687b-ppqjd limit 128Mi
+kyverno-admission-controller-577959dcb7-8txml limit 384Mi
+kyverno-reports-controller-fc699687b-pxnq2 limit 128Mi
 some avg10=0.00 avg60=0.00 avg300=0.00 total=3
 full avg10=0.00 avg60=0.00 avg300=0.00 total=3
 ```
 
 The node container is the whole kind node, control plane included, so its
-1.065 GiB is not Kyverno's share. The two Kyverno containers have working sets
-of 51 and 50 MiB, and the Pods' limits are 384Mi for the admission controller
+1.032 GiB is not Kyverno's share. The two Kyverno containers have working sets
+of 50 and 52 MiB, and the Pods' limits are 384Mi for the admission controller
 and 128Mi for the reports controller. The tenant containers show 0 MiB,
 because the pause image uses almost nothing and the figure is rounded down.
 The pressure averages are 0.00 over 10, 60 and 300 seconds. The totals are
@@ -3125,8 +3074,8 @@ kubectl get policyreports.wgpolicyk8s.io -A -o custom-columns='NAMESPACE:.metada
 
 The adoption ratio is the Deployments with a `pass` for both the label policy
 and the contract policy, over all Deployments in the tenant namespaces.
-`adoption.jq` and `ratio.sh` are shown in step 7p. Read the ratio beside the
-count by label alone, as the lab prints them.
+`adoption.jq` is shown in step 7p, and `ratio.sh` is in the script. Read the
+ratio beside the count by label alone, as the lab prints them.
 
 Minimal skeletons are not repeated here. The full manifests are in the steps
 above and in [`examples/bookstore/platform/`](../examples/bookstore/platform/).
@@ -3162,7 +3111,8 @@ Checklist:
       metric, deployment rework rate, is named and not measured
 - [ ] Adoption is read from the cluster: a policy result for the label and
       one for the contract, kept on a schedule, not a count of labels
-      ([the adoption section](#adoption-the-maturity-model-and-the-operating-model))
+      ([the adoption
+      section](#adoption-the-maturity-model-and-the-operating-model))
 - [ ] Every Crossplane CR carries the documented **CRD-intrinsic dry-run**
       note; the Backstage `Template` is a YAML-valid **non-k8s carrier**
 
@@ -3191,13 +3141,14 @@ Checklist:
    around it (e.g. `kubectl apply -f` vs Backstage scaffolder;
    `BookstoreTenant` count). The [adoption
    section](#adoption-the-maturity-model-and-the-operating-model) computes
-   it from policy reports, not from labels. (2) **DORA**: deployment frequency, change lead
-   time, change fail rate, and failed deployment recovery time (formerly MTTR,
-   renamed in 2023). Does the platform make these better than self-managed
-   teams? (3) **Cognitive load**: developer survey + support-ticket volume per
-   service-team: is the platform reducing the burden of running Kubernetes, or
-   has it just moved the burden? A platform that nobody adopts is failing
-   regardless of how clever the architecture is.
+   it from policy reports, not from labels. (2) **DORA**: deployment
+   frequency, change lead time, change fail rate, and failed deployment
+   recovery time (formerly MTTR, renamed in 2023). Does the platform make
+   these better than self-managed teams? (3) **Cognitive load**: developer
+   survey + support-ticket volume per service-team: is the platform reducing
+   the burden of running Kubernetes, or has it just moved the burden? A
+   platform that nobody adopts is failing regardless of how clever the
+   architecture is.
 
    </details>
 
