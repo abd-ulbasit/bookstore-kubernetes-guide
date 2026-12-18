@@ -737,7 +737,10 @@ the core operational story; deliberately deferred to follow-up work:
   automatically applies the mitigation; the human is informed."
   An aspirational end-state; v2 keeps the human in the loop for
   every page. Auto-remediation requires deep confidence in the
-  mitigation correctness; we are honest that we are not there.
+  mitigation correctness; we are honest that we are not there. A guarded
+  version, with a dry-run, a rate limit, a kill switch and a human
+  approval for destructive steps, runs on kind in
+  [15.11](../15-day-to-day-production-ops/11-day-to-day-production-ops.md#alert-driven-remediation-with-guard-rails-kind).
 - **Automatic break-glass expiry.** Kubernetes does not expire a binding,
   and this chapter builds no sweeper for expired ones. The shift check and
   the exit step carry the control until one exists.

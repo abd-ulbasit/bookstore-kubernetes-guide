@@ -8,12 +8,39 @@
 > addition to Karpenter (mostly never). The 90-day check-in: do we
 > still have the right cluster shape? The three production traps:
 > the "no one owns ops" gap, the "we'll automate that later" trap,
-> and the ops-time-vs-feature-time balance.
+> and the ops-time-vs-feature-time balance. It also builds one guarded
+> auto-remediation on kind (an alert, a receiver, a dry-run, a rate limit,
+> a human approval for a destructive step, a kill switch and an audit
+> record) and counts toil from the alert history instead of from
+> self-report.
 
-**Estimated time:** ~30 min read · ~60 min hands-on
-**Prerequisites:** [Part 15 ch.10](./10-incident-response-and-on-call.md): the reactive side this chapter complements with the proactive side · [Part 14 ch.06](../14-eks-in-production-a-to-z/06-cost-guardrails.md): cost-review inputs · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): proactive ops framing
+**Estimated time:** ~30 min read · ~90 min hands-on (the scripted kind lab
+in 6a to 6o runs in about 5 minutes)
+**Prerequisites:** [Part 15 ch.10](./10-incident-response-and-on-call.md): the reactive side this chapter complements with the proactive side · [Part 14 ch.06](../14-eks-in-production-a-to-z/06-cost-guardrails.md): cost-review inputs · [Part 06 ch.06](../06-production-readiness/06-capacity-and-cost.md): proactive ops framing · [Part 05 ch.01](../05-security/01-authn-authz-rbac.md): RBAC roles and bindings, which the remediation identities are made of · [Part 00 ch.07](../00-foundations/07-local-cluster-setup.md): a kind cluster
+**Lab tier:** steps 0 to 6 describe AWS, Slack, PagerDuty and a production
+cluster, and are illustrative: nothing in them ran. Steps 6a to 6o, in the
+section "Alert-driven remediation with guard rails", are tier A: they run on
+a kind cluster you already have (one node, Kubernetes v1.37.0) and only
+against a cluster you own. The script is
+[`labs/15-11-remediation.sh`](../examples/security-lab/labs/15-11-remediation.sh)
+and the recording is
+[`evidence/15-11.txt`](../examples/security-lab/evidence/15-11.txt). It ran
+on a GitHub Actions runner (4 vCPU, about 16 GiB) with kind v0.33.0 and
+kubectl v1.37.2, in about 5 minutes:
+[run 50312222860](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50312222860).
+It makes no cluster of its own, needs docker, kubectl and jq, and refuses
+to start if any of its three `p15-11-*` namespaces exists, because its
+cleanup deletes them. Run 1 failed four checks: `kubectl rollout restart`
+has no `--dry-run` flag, so the dry-run Job failed, and the busybox in the
+Alertmanager image could not resolve a name that ends in `.svc`. Run 2
+failed two: `kubectl patch --dry-run=server` prints `patched` with no
+"server dry run" suffix, and Alertmanager counted 9 attempted
+notifications for 6 requests. The script now uses the full
+`.svc.cluster.local` name, reads the Job's arguments for the dry-run
+proof and compares requests. Run 3 failed that count check again. Runs
+4 and 5 passed. The recording is run 5, with 14 checks passed and 0 failed.
 
-**You'll know after this:** • run the weekly/monthly/quarterly ops cadence (Monday cost review, biweekly capacity review, weekly on-call review, monthly postmortem review) · • make scaling decisions intentionally: when to add a NodePool, when to bump the system-node-group, when (mostly never) to add Cluster Autoscaler alongside Karpenter · • execute the 90-day check-in "do we still have the right cluster shape" · • avoid the three production traps (no one owns ops, "we'll automate that later", ops-time-vs-feature-time imbalance) · • measure team ops maturity via a small ratio dashboard (ops-time%, hotfix-PR-count, missed-postmortem-count) · • keep security controls from expiring quietly (exception renewals, access review, digest patch review)
+**You'll know after this:** • run the weekly/monthly/quarterly ops cadence (Monday cost review, biweekly capacity review, weekly on-call review, monthly postmortem review) · • make scaling decisions intentionally: when to add a NodePool, when to bump the system-node-group, when (mostly never) to add Cluster Autoscaler alongside Karpenter · • execute the 90-day check-in "do we still have the right cluster shape" · • avoid the three production traps (no one owns ops, "we'll automate that later", ops-time-vs-feature-time imbalance) · • measure team ops maturity via a small ratio dashboard (ops-time%, hotfix-PR-count, missed-postmortem-count) · • keep security controls from expiring quietly (exception renewals, access review, digest patch review) · • start a remediation Job from an Alertmanager webhook, with a dry-run, a rate limit, an approval, a kill switch and an audit record · • count toil from alert history instead of self-report
 
 <!-- tags: day-2, finops, on-call, autoscaling, platform-engineering -->
 
@@ -167,6 +194,7 @@ controls against them.
 | A security exception outlives its reason. A namespace stays at `baseline` or `privileged` after the workload that needed it is gone | Every exception carries a reason and an expiry no more than 12 months out. The monthly review renews or removes each one before it lapses | [05.02](../05-security/02-pod-security.md) for the Pod Security levels |
 | A grant made for one incident is still bound months later | A quarterly access review of cluster-admin and standing bindings, in the 90-day check-in | [05.01](../05-security/01-authn-authz-rbac.md) for RBAC, [15.09](09-hotfix-workflow-and-breakglass.md) for breakglass |
 | A pinned image falls behind its patch, and the pin never moves | A monthly patch review: compare each digest pin with its upstream image. A patched digest ships as a pull request through the pipeline | [15.04](04-multi-environment-promotion.md) for digest promotion, [15.02](02-application-cicd-pipelines.md) for the pipeline |
+| An alert webhook that starts Jobs is a remote control for the cluster | A bearer token on the webhook, a NetworkPolicy that admits only Alertmanager, one ServiceAccount per runbook, and an audit record that cannot be edited | [Alert-driven remediation](#alert-driven-remediation-with-guard-rails-kind) (6c, 6e, 6k), [05.01](../05-security/01-authn-authz-rbac.md) for RBAC |
 
 ## Diagrams
 
@@ -237,7 +265,10 @@ The next sprint's biggest feature: automate the highest-volume toil.
 
 > **Not run.** These steps reach your production cluster, your cloud
 > console, Slack and PagerDuty. This guide did not run them against any
-> cloud or chat service. The outputs shown are illustrative.
+> cloud or chat service. The outputs shown are illustrative. Steps 6a to
+> 6o, in the guarded remediation section after step 6, are the exception.
+> They ran on a kind cluster (tier A), and their outputs come from the lab
+> recording in [`evidence/15-11.txt`](../examples/security-lab/evidence/15-11.txt).
 
 ### 0. Prerequisites
 
@@ -579,13 +610,1028 @@ automating the highest-volume toil. The classic toil-reduction wins:
 
 - Automate the runbook (turn a 6-step manual runbook into a single
   command).
-- Auto-remediation for the most-common page (e.g. "if pod restart
-  loop > 5 in 10 min, trigger Argo Rollouts abort automatically").
+- Auto-remediation for the most common page, with a dry-run, a rate
+  limit, a kill switch and an audit record (see
+  [Alert-driven remediation with guard rails](#alert-driven-remediation-with-guard-rails-kind)).
 - Tune the noisy alerts that dominate page volume.
 
 Re-measure after the sprint; if the toil ratio drops below 50 %,
 the sprint paid off; if not, the team needs to surface the toil
 sources more honestly.
+
+### Alert-driven remediation with guard rails (kind)
+
+Steps 0 to 6 above are illustrative: nothing in them ran. This section
+ran, as the Lab tier paragraph at the top of the chapter says. The
+transcript's `kubectl config current-context` prints `kind-bookstore`. The
+lab adds 175 MiB to the kind node container (521 MiB before, 696 MiB with
+the lab). Each block below that shows output quotes
+[`evidence/15-11.txt`](../examples/security-lab/evidence/15-11.txt), and
+lines the script echoes but the reader does not type are left out and
+marked `# ...`.
+
+Two things are in the script and not on this page. The script sets the
+shell variables `$work` (a temporary directory that holds the files it
+generates), `$TOKEN` (the webhook token), `$APPROVAL` (the name of the
+approval the record asks for) and `$A` (the name of one audit record), and
+it defines two helpers, `waitfor SECONDS COMMAND` (poll every 3 seconds
+until the command succeeds) and `count SELECTOR` (count the audit records
+that match a label selector). And the manifests of the
+worker, Prometheus and Alertmanager Deployments and the worker's Service
+are in
+[`labs/15-11-remediation.sh`](../examples/security-lab/labs/15-11-remediation.sh),
+not here, because they are long and repeat the receiver's baseline field for
+field. The commands that apply them are shown, and every other manifest the
+lab applies is shown in full.
+
+Step 6 above lists auto-remediation as a toil win. This section builds
+one, and it starts a Job only under guard rails. The chain is: a rule
+fires in Prometheus,
+Alertmanager posts the alert to a small receiver, the receiver decides
+with one short function, and for a yes it starts a Kubernetes Job that
+runs under a ServiceAccount made for that runbook. Each decision goes to
+an audit record that the receiver cannot edit. The guard rails are a
+dry-run mode, a rate limit, a kill switch and a human approval for the
+one destructive runbook.
+
+#### Why a receiver and not Argo Events
+
+[13.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md)
+uses an Argo Events Sensor with a `rateLimit` for drift retraining, and
+the same guard rails could go into a Sensor. This section uses a
+receiver instead, because of the Pod count. An EventSource and a Sensor
+need an EventBus in the namespace first
+([EventBus](https://argoproj.github.io/argo-events/eventbus/eventbus/)).
+The Argo Events native EventBus example says "If it is < 3, set it to 3,
+that is the minimal requirement"
+([native.yaml](https://github.com/argoproj/argo-events/blob/stable/examples/eventbus/native.yaml)).
+So the install is the controller, three bus Pods, the EventSource and the
+Sensor: at least six Pods before the first alert. The lab did not install
+it (see "Cited, not run" below). The receiver here is one Pod of 15 MiB.
+The receiver does not fix anything. It decides, and it starts a Job that
+does the fix.
+
+### 6a. Three namespaces at restricted
+
+Three namespaces hold the lab. `p15-11-app` holds the worker.
+`p15-11-ops` holds Prometheus, Alertmanager, the receiver, the
+remediation config and the audit records. `p15-11-approvals` holds the
+approvals, in its own namespace, so the receiver has no reason to write
+there. Each namespace carries the Pod Security labels at `restricted`,
+as in the baseline from [01.01](../01-core-workloads/01-pods.md).
+Every workload gets its own ServiceAccount, and the ServiceAccount turns
+token automount off. Only the receiver turns it back on in its own Pod,
+because it calls the API (6d). The field-by-field reasons are in 01.01 and
+are not repeated here.
+
+```bash
+NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container before the lab: {{.MemUsage}} memory' "$NODE"
+kubectl config current-context
+for ns in p15-11-ops p15-11-app p15-11-approvals; do
+  kubectl create namespace "$ns"
+  kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted \
+    pod-security.kubernetes.io/audit=restricted pod-security.kubernetes.io/warn=restricted
+done
+kubectl get ns -L pod-security.kubernetes.io/enforce | grep 'NAME\|p15-11'
+```
+
+<!-- gate: output -->
+```text
+node container before the lab: 521MiB / 15.61GiB memory
+# ...
+kind-bookstore
+namespace/p15-11-ops created
+namespace/p15-11-ops labeled
+namespace/p15-11-app created
+namespace/p15-11-app labeled
+namespace/p15-11-approvals created
+namespace/p15-11-approvals labeled
+NAME                 STATUS   AGE   ENFORCE
+p15-11-app           Active   0s    restricted
+p15-11-approvals     Active   0s    restricted
+p15-11-ops           Active   0s    restricted
+```
+
+Each workload and each runbook gets its own ServiceAccount. The two
+`remediate-*` accounts belong to the runbooks, and the `receiver`
+account is the one that starts Jobs.
+
+```bash
+for p in "p15-11-app worker" "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" \
+         "p15-11-ops remediate-restart" "p15-11-ops remediate-reset-cache"; do
+  set -- $p
+  printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: %s, namespace: %s}\nautomountServiceAccountToken: false\n' "$2" "$1" | kubectl apply -f -
+done
+```
+
+<!-- gate: output -->
+```text
+serviceaccount/worker created
+serviceaccount/prometheus created
+serviceaccount/alertmanager created
+serviceaccount/receiver created
+serviceaccount/remediate-restart created
+serviceaccount/remediate-reset-cache created
+```
+
+### 6b. A worker with two metrics, behind a default-deny door
+
+The worker serves two numbers for the rules to read:
+`app_queue_depth` and `app_cache_corrupt`. The lab sets them by hand
+with the `printf` commands in 6f to 6j, so the alerts are predictable.
+A default-deny ingress NetworkPolicy sits in front of the worker, and one
+sits in the ops namespace. The only ingress the policies allow is
+Prometheus to the worker, Alertmanager to the receiver and Prometheus to
+Alertmanager. 6e tests the receiver's door.
+
+```bash
+kubectl apply -f "$work/worker.yaml"
+kubectl rollout status deployment/worker -n p15-11-app --timeout=180s
+```
+
+<!-- gate: output -->
+```text
+configmap/worker-cache-index created
+deployment.apps/worker created
+service/worker created
+Waiting for deployment "worker" rollout to finish: 0 of 1 updated replicas are available...
+deployment "worker" successfully rolled out
+```
+
+The policies are plain NetworkPolicy objects. A policy with an empty
+`podSelector` and `policyTypes: [Ingress]` selects every Pod in its
+namespace and allows no ingress, and each `allow-` policy opens one path
+([NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/#default-deny-all-ingress-traffic)).
+
+```bash
+kubectl apply -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p15-11-app}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-prometheus-to-worker, namespace: p15-11-app}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: worker}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: p15-11-ops}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+      ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: p15-11-ops}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-alertmanager-to-receiver, namespace: p15-11-ops}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: receiver}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: alertmanager}}}]
+      ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-prometheus-to-alertmanager, namespace: p15-11-ops}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: alertmanager}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}}]
+      ports: [{port: 9093}]
+YAML
+```
+
+<!-- gate: output -->
+```text
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-prometheus-to-worker created
+networkpolicy.networking.k8s.io/default-deny-ingress created
+networkpolicy.networking.k8s.io/allow-alertmanager-to-receiver created
+networkpolicy.networking.k8s.io/allow-prometheus-to-alertmanager created
+```
+
+### 6c. The guard rails as data, and who may do what
+
+The guard rails live in one ConfigMap, `remediation-config`. Its `mode`
+is `dry-run`, `enforce`, or anything else, which means off. The lab
+sets a rate limit of 600 seconds for one run of a runbook, and an
+approval window of 900 seconds. Two runbooks map an alert to a Job:
+`restart-worker` for `WorkerQueueStuck` patches the restart annotation
+on the worker Deployment, and `reset-cache` for `WorkerCacheCorrupt`
+deletes the `worker-cache-index` ConfigMap. The second one is
+destructive.
+
+Each runbook gets a ServiceAccount and a Role for one object. A Role
+can name one object for `get`, `patch` and `delete`. Kubernetes does not
+let `resourceNames` restrict `create`
+([RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)),
+so an approver who may create approvals can create any of them, and only
+in the approvals namespace. The `can-i` checks below test the matrix.
+
+The settings come first. The receiver replaces `@NOW@` in the restart
+runbook with the current time when it builds the Job, and `args` is what
+the Job's `kubectl` runs.
+
+```bash
+kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: remediation-config, namespace: p15-11-ops}
+data:
+  mode: dry-run            # dry-run, enforce, or anything else: off
+  rateLimitSeconds: "600"  # one executed run per runbook in this window
+  approvalSeconds: "900"   # a human approval is good for this long
+  runbooks: |
+    {"WorkerQueueStuck": {"id": "restart-worker", "destructive": false,
+       "serviceAccount": "remediate-restart",
+       "args": ["patch", "deployment/worker", "-n", "p15-11-app", "--type", "merge", "-p",
+                "{\"spec\": {\"template\": {\"metadata\": {\"annotations\": {\"kubectl.kubernetes.io/restartedAt\": \"@NOW@\"}}}}}"]},
+     "WorkerCacheCorrupt": {"id": "reset-cache", "destructive": true,
+       "serviceAccount": "remediate-reset-cache",
+       "args": ["delete", "configmap/worker-cache-index", "-n", "p15-11-app", "--ignore-not-found"]}}
+YAML
+```
+
+<!-- gate: output -->
+```text
+configmap/remediation-config created
+```
+
+The Roles come next. Each runbook's Role names one object. The receiver
+gets four small ones: create and list ConfigMaps for the audit records,
+get its own config, create Jobs, and get ConfigMaps in the approvals
+namespace to look for an approval. The approver is a user name, bound only
+in the approvals namespace, with `create` and `get` on ConfigMaps.
+
+```bash
+kubectl create role restart-worker -n p15-11-app --verb=get,patch --resource=deployments.apps --resource-name=worker
+kubectl create rolebinding restart-worker -n p15-11-app --role=restart-worker --serviceaccount=p15-11-ops:remediate-restart
+kubectl create role reset-cache -n p15-11-app --verb=get,delete --resource=configmaps --resource-name=worker-cache-index
+kubectl create rolebinding reset-cache -n p15-11-app --role=reset-cache --serviceaccount=p15-11-ops:remediate-reset-cache
+kubectl create role receiver-audit -n p15-11-ops --verb=create,list --resource=configmaps
+kubectl create role receiver-config -n p15-11-ops --verb=get --resource=configmaps --resource-name=remediation-config
+kubectl create role receiver-jobs -n p15-11-ops --verb=create --resource=jobs.batch
+for r in receiver-audit receiver-config receiver-jobs; do
+  kubectl create rolebinding $r -n p15-11-ops --role=$r --serviceaccount=p15-11-ops:receiver
+done
+kubectl create role approvals-read -n p15-11-approvals --verb=get --resource=configmaps
+kubectl create rolebinding approvals-read -n p15-11-approvals --role=approvals-read --serviceaccount=p15-11-ops:receiver
+kubectl create role approver -n p15-11-approvals --verb=create,get --resource=configmaps
+kubectl create rolebinding approver -n p15-11-approvals --role=approver --user=p15-11-approver
+```
+
+<!-- gate: output -->
+```text
+role.rbac.authorization.k8s.io/restart-worker created
+rolebinding.rbac.authorization.k8s.io/restart-worker created
+role.rbac.authorization.k8s.io/reset-cache created
+rolebinding.rbac.authorization.k8s.io/reset-cache created
+# ...
+role.rbac.authorization.k8s.io/receiver-audit created
+role.rbac.authorization.k8s.io/receiver-config created
+role.rbac.authorization.k8s.io/receiver-jobs created
+rolebinding.rbac.authorization.k8s.io/receiver-audit created
+rolebinding.rbac.authorization.k8s.io/receiver-config created
+rolebinding.rbac.authorization.k8s.io/receiver-jobs created
+role.rbac.authorization.k8s.io/approvals-read created
+rolebinding.rbac.authorization.k8s.io/approvals-read created
+role.rbac.authorization.k8s.io/approver created
+rolebinding.rbac.authorization.k8s.io/approver created
+```
+
+```bash
+R=system:serviceaccount:p15-11-ops
+for q in "patch deployment/worker -n p15-11-app --as=$R:remediate-restart" \
+         "delete deployment/worker -n p15-11-app --as=$R:remediate-restart" \
+         "get secrets -n p15-11-app --as=$R:remediate-restart" \
+         "delete configmap/worker-cache-index -n p15-11-app --as=$R:remediate-reset-cache" \
+         "patch deployment/worker -n p15-11-app --as=$R:remediate-reset-cache" \
+         "create jobs -n p15-11-ops --as=$R:receiver" \
+         "update configmaps -n p15-11-ops --as=$R:receiver" \
+         "delete configmaps -n p15-11-ops --as=$R:receiver" \
+         "create configmaps -n p15-11-approvals --as=$R:receiver" \
+         "create configmaps -n p15-11-approvals --as=p15-11-approver" \
+         "create jobs -n p15-11-ops --as=p15-11-approver"; do
+  printf '%s: ' "$q"; kubectl auth can-i $q
+done
+```
+
+<!-- gate: output -->
+```text
+patch deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restart: yes
+delete deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restart: no
+get secrets -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-restart: no
+delete configmap/worker-cache-index -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: yes
+patch deployment/worker -n p15-11-app --as=system:serviceaccount:p15-11-ops:remediate-reset-cache: no
+create jobs -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: yes
+update configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
+delete configmaps -n p15-11-ops --as=system:serviceaccount:p15-11-ops:receiver: no
+create configmaps -n p15-11-approvals --as=system:serviceaccount:p15-11-ops:receiver: no
+create configmaps -n p15-11-approvals --as=p15-11-approver: yes
+create jobs -n p15-11-ops --as=p15-11-approver: no
+
+check ok: the restart runbook can patch the worker and nothing else
+check ok: the receiver cannot update or delete a ConfigMap
+```
+
+The receiver can create Jobs and cannot update or delete a ConfigMap, so
+it cannot rewrite its own history. The approver can create an approval
+and cannot start a Job.
+
+### 6d. The stack, and the decision function
+
+In the lab, a queue depth of 900 fires `WorkerQueueStuck`, and 0
+resolves it. Alertmanager posts the alert to the receiver with a bearer
+token read from a mounted Secret file. The route repeats a firing alert
+about every 60 seconds, so a page that is still firing is sent again.
+The receiver runs as a Deployment, and its code comes from a ConfigMap.
+
+```bash
+kubectl create secret generic webhook-token -n p15-11-ops --from-literal=token="$TOKEN"
+kubectl create configmap receiver-code -n p15-11-ops --from-file=receiver.py="$work/receiver.py"
+sed -n '/^def decide/,/^class Handler/p' "$work/receiver.py" | sed '$d'
+```
+
+<!-- gate: output -->
+```text
+secret/webhook-token created
+configmap/receiver-code created
+# ...
+def decide(alert, cfg):
+    name, fp = alert["labels"].get("alertname", ""), alert.get("fingerprint", "")
+    spec = cfg["runbooks"].get(name)
+    rec = {"alertname": name, "fingerprint": fp, "mode": cfg["mode"], "runbook": spec["id"] if spec else "none"}
+    if spec is None:
+        rec.update(outcome="ignored", reason="no runbook for this alert")
+    elif cfg["mode"] == "dry-run":
+        rec.update(outcome="dry-run", reason="mode is dry-run", job=start_job(spec["id"], spec, True))
+    elif cfg["mode"] != "enforce":
+        rec.update(outcome="refused-kill-switch", reason="mode is %s" % cfg["mode"])
+    elif last_executed(spec["id"], cfg["rateLimitSeconds"]):
+        rec.update(outcome="refused-rate-limit", reason="one run per %ss for this runbook" % cfg["rateLimitSeconds"])
+    else:
+        ok = True
+        if spec["destructive"]:
+            rec["approval"], ok = approval(spec["id"], fp, cfg["approvalSeconds"])
+        if ok:
+            rec.update(outcome="executed", reason="guards passed", job=start_job(spec["id"], spec, False))
+        else:
+            rec.update(outcome="refused-no-approval", reason="destructive runbook, no fresh approval")
+    if rec["outcome"] in ("dry-run", "executed") and not rec.get("job"):
+        rec.update(outcome="error", reason="the Job was not created")
+    audit(rec)
+    return rec
+```
+
+The function is short, and it is the whole policy. An unknown alert is
+ignored. The mode comes next. A rate limit refuses a second run inside
+its window. A destructive runbook needs a fresh approval. Every outcome
+is written to the audit record before the function returns.
+
+The Job that `start_job` builds runs once (`backoffLimit: 0`), for at most
+120 seconds (`activeDeadlineSeconds`), and is deleted 900 seconds after it
+finishes (`ttlSecondsAfterFinished`). Those three fields are in the script
+and are explained in the
+[Job docs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+The audit records outlive the Jobs, which is why the record, not the Job,
+is the history.
+
+The Prometheus rules and the Alertmanager route are two ConfigMaps. The
+intervals are short so that the lab takes minutes: a scrape and rule
+interval of 5 seconds, and `for: 5s`. Use 30 seconds to a minute in
+production. The route sends a firing alert again every 60 seconds, so a
+second page arrives without a new event. Alertmanager's default is 4 hours
+([configuration](https://prometheus.io/docs/alerting/latest/configuration/)).
+`send_resolved: false` keeps the receiver from being called when an alert
+clears, because a resolved alert is not a reason to run a runbook. The
+bearer token is read from a file mounted from the Secret
+(`http_config.authorization.credentials_file`).
+
+```bash
+kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus-config, namespace: p15-11-ops}
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 5s, evaluation_interval: 5s}  # lab speed; use 30s to 1m in production
+    rule_files: [/etc/prometheus/rules.yml]
+    alerting:
+      alertmanagers:
+        - static_configs: [{targets: ["alertmanager.p15-11-ops.svc:9093"]}]
+    scrape_configs:
+      - job_name: worker
+        fallback_scrape_protocol: PrometheusText0.0.4   # busybox httpd sends no metrics Content-Type
+        static_configs: [{targets: ["worker.p15-11-app.svc:8080"]}]
+  rules.yml: |
+    groups:
+      - name: worker
+        rules:
+          - alert: WorkerQueueStuck
+            expr: app_queue_depth > 100
+            for: 5s
+            labels: {severity: page}
+          - alert: WorkerCacheCorrupt
+            expr: app_cache_corrupt == 1
+            for: 5s
+            labels: {severity: page}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: alertmanager-config, namespace: p15-11-ops}
+data:
+  alertmanager.yml: |
+    route:
+      receiver: remediation
+      group_by: [alertname]
+      group_wait: 2s         # lab speed
+      group_interval: 5s
+      repeat_interval: 60s   # a page that is still firing is sent again
+    receivers:
+      - name: remediation
+        webhook_configs:
+          - url: http://receiver.p15-11-ops.svc.cluster.local:8080/alert
+            send_resolved: false
+            http_config:
+              authorization: {type: Bearer, credentials_file: /etc/alertmanager-secret/token}
+YAML
+```
+
+<!-- gate: output -->
+```text
+configmap/prometheus-config created
+configmap/alertmanager-config created
+```
+
+The Prometheus, Alertmanager and worker Deployments are in the script. They
+carry the same baseline as the receiver below, with the images pinned by
+digest, and each has its own ServiceAccount.
+
+```bash
+kubectl apply -f "$work/stack.yaml"
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/prometheus created
+deployment.apps/alertmanager created
+service/alertmanager created
+```
+
+The receiver is the one workload that calls the API, so it turns token
+automount on in its own Pod, and its ServiceAccount is its own. Everything
+else in the baseline is as in 01.01: a numeric non-root user, the default
+seccomp profile, no privilege escalation, a read-only root filesystem, every
+capability dropped, requests with a memory limit, and `/tmp` from an
+`emptyDir`. The code and the token are mounted read-only.
+
+```bash
+kubectl apply -f - <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: receiver, namespace: p15-11-ops}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: receiver}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: receiver}}
+    spec:
+      serviceAccountName: receiver
+      automountServiceAccountToken: true   # it calls the API; this ServiceAccount is its own
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: receiver
+          image: docker.io/library/python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193
+          command: ["python", "-u", "/app/receiver.py"]
+          env:
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: OPS_NAMESPACE, value: p15-11-ops}
+            - {name: APPROVALS_NAMESPACE, value: p15-11-approvals}
+            - {name: KUBECTL_IMAGE, value: "registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc"}
+          ports: [{containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: token, mountPath: /etc/receiver, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: code, configMap: {name: receiver-code}}
+        - {name: token, secret: {secretName: webhook-token}}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: receiver, namespace: p15-11-ops}
+spec:
+  selector: {app.kubernetes.io/name: receiver}
+  ports: [{port: 8080, targetPort: 8080}]
+YAML
+```
+
+<!-- gate: output -->
+```text
+deployment.apps/receiver created
+service/receiver created
+```
+
+```bash
+for d in prometheus alertmanager receiver; do kubectl rollout status deployment/$d -n p15-11-ops --timeout=240s; done
+waitfor 90 'kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://receiver.p15-11-ops.svc.cluster.local:8080/healthz' && echo "the receiver answers"
+```
+
+<!-- gate: output -->
+```text
+Waiting for deployment "prometheus" rollout to finish: 0 of 1 updated replicas are available...
+deployment "prometheus" successfully rolled out
+Waiting for deployment "alertmanager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "alertmanager" successfully rolled out
+Waiting for deployment "receiver" rollout to finish: 0 of 1 updated replicas are available...
+deployment "receiver" successfully rolled out
+the receiver answers
+
+check ok: Prometheus, Alertmanager and the receiver are available
+```
+
+### 6e. The door
+
+The receiver starts Jobs, so its endpoint is a door. It takes a bearer
+token, and it refuses a call without one. A NetworkPolicy lets only
+Alertmanager reach it. The lab makes four calls. The health check answers
+without a token. The next two are deliberate refusals: the alert endpoint
+returns 401 without a token, and the worker Pod, in another namespace,
+times out. The last call is Alertmanager with its token from the mounted
+Secret, and it gets through. The kind default CNI enforced the policy
+here. A cluster whose CNI does not enforce NetworkPolicy would let the
+worker through, so check that before you rely on this.
+
+```bash
+kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://receiver.p15-11-ops.svc.cluster.local:8080/healthz
+kubectl exec -n p15-11-ops deploy/alertmanager -- wget -S -q -O- --post-data='{"alerts":[]}' http://receiver.p15-11-ops.svc.cluster.local:8080/alert
+kubectl exec -n p15-11-app deploy/worker -- wget -q -T 3 -O- http://receiver.p15-11-ops.svc.cluster.local:8080/healthz
+kubectl exec -n p15-11-ops deploy/alertmanager -- sh -c 'wget -q -O- --header "Authorization: Bearer $(cat /etc/alertmanager-secret/token)" --post-data="{\"alerts\":[]}" http://receiver.p15-11-ops.svc.cluster.local:8080/alert'
+```
+
+<!-- gate: output -->
+```text
+{}
+# ...
+  HTTP/1.0 401 Unauthorized
+wget: server returned error: HTTP/1.0 401 Unauthorized
+command terminated with exit code 1
+# ...
+wget: download timed out
+command terminated with exit code 1
+# ...
+[]
+check ok: a call with no token is refused with 401
+check ok: the worker Pod cannot reach the receiver
+check ok: Alertmanager can reach the receiver
+```
+
+### 6f. An alert fires, and the Job runs in dry-run mode
+
+The `printf` command sets the queue depth to 900, and the alert fires.
+The mode is `dry-run`, so the receiver writes a record and starts the
+restart Job with `--dry-run=server`. The Deployment must not change.
+
+```bash
+kubectl get configmap remediation-config -n p15-11-ops -o jsonpath='mode={.data.mode}{"\n"}'
+kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 900\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+waitfor 150 '[ "$(count outcome=dry-run)" -ge 1 ]' && echo "the receiver wrote a dry-run record"
+kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9093/api/v2/alerts | jq -r '.[] | .labels.alertname + " " + .status.state'
+kubectl wait -n p15-11-ops --for=condition=complete job -l runbook=restart-worker,dry-run=true --timeout=90s >/dev/null && echo "the dry-run Job completed"
+kubectl logs -n p15-11-ops -l runbook=restart-worker,dry-run=true
+```
+
+<!-- gate: output -->
+```text
+mode=dry-run
+# ...
+the receiver wrote a dry-run record
+# ...
+WorkerQueueStuck active
+# ...
+the dry-run Job completed
+deployment.apps/worker patched
+```
+
+The line `deployment.apps/worker patched` is the Job's log. Here kubectl
+v1.37.2 prints `patched` for a server dry-run, with no "(server dry run)"
+suffix, and nothing is persisted. The output alone does not show that
+nothing changed. The proof is the Job's arguments and the annotation that
+stays `null`.
+
+```bash
+kubectl get cm -n p15-11-ops -l outcome=dry-run -o json | jq -r '.items[0].data.record | fromjson | del(.time, .job, .fingerprint)'
+kubectl get job -n p15-11-ops -l runbook=restart-worker,dry-run=true -o json | jq -c '.items[0].spec.template.spec | {sa: .serviceAccountName, dryRunArgs: [.containers[0].args[] | select(startswith("--dry-run"))]}'
+kubectl get deployment worker -n p15-11-app -o json | jq -c '.spec.template.metadata.annotations'
+```
+
+<!-- gate: output -->
+```text
+{
+  "alertname": "WorkerQueueStuck",
+  "mode": "dry-run",
+  "outcome": "dry-run",
+  "reason": "mode is dry-run",
+  "runbook": "restart-worker"
+}
+{"sa":"remediate-restart","dryRunArgs":["--dry-run=server"]}
+null
+
+check ok: dry-run: the Job carries --dry-run=server, and the Deployment has no restart annotation
+```
+
+`kubectl rollout restart` has no `--dry-run` flag in this kubectl
+version, so a runbook cannot dry-run it. That is why the runbook patches
+the `kubectl.kubernetes.io/restartedAt` annotation itself, which is the
+annotation `rollout restart` sets.
+
+### 6g. The mode flips to enforce, and the next page runs for real
+
+The mode becomes `enforce`. The alert is still firing, so the next
+repeat page (about 60 seconds later) runs the Job for real. The
+Deployment gets its restart annotation, a new Pod comes up, and the
+queue depth reads 0. The alert resolves.
+
+```bash
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"mode":"enforce"}}'
+waitfor 180 '[ "$(count outcome=executed,runbook=restart-worker)" -ge 1 ]' && echo "the receiver wrote an executed record"
+kubectl wait -n p15-11-ops --for=condition=complete job -l runbook=restart-worker,dry-run=false --timeout=90s >/dev/null && echo "the Job completed"
+kubectl logs -n p15-11-ops -l runbook=restart-worker,dry-run=false
+kubectl get job -n p15-11-ops -l runbook=restart-worker,dry-run=false -o json | jq -c '.items[0].spec.template.spec | {sa: .serviceAccountName, dryRunArgs: [.containers[0].args[] | select(startswith("--dry-run"))]}'
+kubectl rollout status deployment/worker -n p15-11-app --timeout=120s
+kubectl get deployment worker -n p15-11-app -o json | jq -c '.spec.template.metadata.annotations | keys'
+waitfor 90 '[ "$(kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9093/api/v2/alerts | jq length)" = 0 ]' && echo "the alert resolved: the new Pod reports a queue depth of 0"
+```
+
+<!-- gate: output -->
+```text
+configmap/remediation-config patched
+# ...
+the receiver wrote an executed record
+the Job completed
+deployment.apps/worker patched
+{"sa":"remediate-restart","dryRunArgs":[]}
+# ...
+deployment "worker" successfully rolled out
+["kubectl.kubernetes.io/restartedAt"]
+# ...
+the alert resolved: the new Pod reports a queue depth of 0
+
+check ok: enforce: the Deployment carries a restart annotation and one real Job ran
+```
+
+The first command sets the mode to `enforce`. 6j sets it to `off` with
+the same command.
+
+### 6h. The alert fires again, and the rate limit refuses a second run
+
+The lab sets the queue depth to 900 again, so the alert fires after the
+restart. The receiver refuses a second real run inside the 600-second
+window. The record says why, and only one real Job exists.
+
+```bash
+kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 900\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+waitfor 180 '[ "$(count outcome=refused-rate-limit)" -ge 1 ]' && echo "the receiver wrote a refused-rate-limit record"
+kubectl get cm -n p15-11-ops -l outcome=refused-rate-limit -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+echo "real restart Jobs so far: $(kubectl get jobs -n p15-11-ops -l runbook=restart-worker,dry-run=false --no-headers | wc -l | tr -d ' ')"
+```
+
+<!-- gate: output -->
+```text
+the receiver wrote a refused-rate-limit record
+# ...
+{
+  "alertname": "WorkerQueueStuck",
+  "mode": "enforce",
+  "outcome": "refused-rate-limit",
+  "reason": "one run per 600s for this runbook",
+  "runbook": "restart-worker"
+}
+real restart Jobs so far: 1
+
+check ok: the rate limit refused a second run and no second real Job exists
+```
+
+### 6i. A destructive runbook waits for a human
+
+`reset-cache` deletes a ConfigMap, so it is destructive. The receiver
+refuses it without a fresh approval, and the record names the approval
+it was looking for. The lab then has the receiver try to approve its own
+run. That step is a deliberate refusal: RBAC denies it, and that is the
+control working. The approver, named with
+`--as`, creates the approval in the approvals namespace, and the next
+page runs the Job. The ConfigMap is gone afterwards.
+
+```bash
+kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 0\napp_cache_corrupt 1\n' > /tmp/www/metrics"
+waitfor 180 '[ "$(count outcome=refused-no-approval)" -ge 1 ]' && echo "the receiver refused: no approval"
+kubectl get cm -n p15-11-ops -l outcome=refused-no-approval -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+kubectl get configmap worker-cache-index -n p15-11-app -o name
+kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache --as=system:serviceaccount:p15-11-ops:receiver
+kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache \
+  --from-literal=reason="index confirmed corrupt by the on-call, rebuild is acceptable" --as=p15-11-approver
+waitfor 180 '[ "$(count outcome=executed,runbook=reset-cache)" -ge 1 ]' && echo "the receiver wrote an executed record for reset-cache"
+kubectl wait -n p15-11-ops --for=condition=complete job -l runbook=reset-cache,dry-run=false --timeout=90s >/dev/null && echo "the Job completed"
+kubectl logs -n p15-11-ops -l runbook=reset-cache,dry-run=false
+kubectl get cm -n p15-11-ops -l outcome=executed,runbook=reset-cache -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint, .job)'
+kubectl get configmap worker-cache-index -n p15-11-app
+```
+
+<!-- gate: output -->
+```text
+the receiver refused: no approval
+# ...
+{
+  "alertname": "WorkerCacheCorrupt",
+  "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "mode": "enforce",
+  "outcome": "refused-no-approval",
+  "reason": "destructive runbook, no fresh approval",
+  "runbook": "reset-cache"
+}
+configmap/worker-cache-index
+# ...
+error: failed to create configmap: configmaps is forbidden: User "system:serviceaccount:p15-11-ops:receiver" cannot create resource "configmaps" in API group "" in the namespace "p15-11-approvals"
+# ...
+configmap/approve-reset-cache-252e7239ffd47cc4 created
+# ...
+the receiver wrote an executed record for reset-cache
+# ...
+the Job completed
+# ...
+configmap "worker-cache-index" deleted from p15-11-app namespace
+# ...
+{
+  "alertname": "WorkerCacheCorrupt",
+  "approval": "approve-reset-cache-252e7239ffd47cc4",
+  "mode": "enforce",
+  "outcome": "executed",
+  "reason": "guards passed",
+  "runbook": "reset-cache"
+}
+Error from server (NotFound): configmaps "worker-cache-index" not found
+
+check ok: the destructive run was refused first, ran after the approval, and the index is gone
+```
+
+The approval object holds the runbook and a reason. It does not hold
+who created it. The author is in the API server audit log, which
+[15.09](09-hotfix-workflow-and-breakglass.md) shows how to build. This
+section does not run that step.
+
+`$APPROVAL` holds the approval's name, the one the record shows in its
+`approval` field. `--as` makes each call as the named identity: first
+the receiver, then the approver.
+
+### 6j. The kill switch
+
+Setting the mode to `off` refuses the next page, and it runs no Job.
+
+```bash
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"mode":"off"}}'
+kubectl exec -n p15-11-app deploy/worker -- sh -c "printf 'app_queue_depth 900\napp_cache_corrupt 0\n' > /tmp/www/metrics"
+waitfor 180 '[ "$(count outcome=refused-kill-switch)" -ge 1 ]' && echo "the receiver wrote a refused-kill-switch record"
+kubectl get cm -n p15-11-ops -l outcome=refused-kill-switch -o json | jq -r '.items[0].data.record | fromjson | del(.time, .fingerprint)'
+```
+
+<!-- gate: output -->
+```text
+configmap/remediation-config patched
+the receiver wrote a refused-kill-switch record
+# ...
+{
+  "alertname": "WorkerQueueStuck",
+  "mode": "off",
+  "outcome": "refused-kill-switch",
+  "reason": "mode is off",
+  "runbook": "restart-worker"
+}
+
+check ok: with the mode off the page was refused
+```
+
+### 6k. The audit record cannot be edited
+
+Every outcome is a ConfigMap with `immutable: true`. Kubernetes says an
+immutable ConfigMap cannot be reverted and its data cannot change
+([ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable)).
+The list below is every outcome the run produced, in time order. The edit
+that follows it is a deliberate attempt, and the API server refuses it.
+
+```bash
+kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
+  jq -r '.items | sort_by(.data.record | fromjson | .time) | .[] | .data.record | fromjson | .alertname + "  " + .mode + "  " + .outcome'
+kubectl patch configmap "$A" -n p15-11-ops --type merge -p '{"data":{"record":"{}"}}'
+```
+
+<!-- gate: output -->
+```text
+WorkerQueueStuck  dry-run  dry-run
+WorkerQueueStuck  enforce  executed
+WorkerQueueStuck  enforce  refused-rate-limit
+WorkerCacheCorrupt  enforce  refused-no-approval
+WorkerCacheCorrupt  enforce  executed
+WorkerQueueStuck  off  refused-kill-switch
+# ...
+The ConfigMap "audit-20261218-141248-58ea" is invalid: data: Forbidden: field is immutable when `immutable` is set
+
+check ok: an audit record cannot be edited
+```
+
+Immutable stops an edit. It does not stop a delete: anyone who holds
+`delete` on ConfigMaps in the ops namespace can remove a record and
+create another. The receiver has no `delete` (6c), and the same rule
+applies to people, so keep that verb away from everyone who does not need
+it.
+
+### 6l. Toil, counted from the record
+
+The record answers the question that the "we'll automate that later"
+trap leaves open: which alert pages most, and how often the automation
+ran. The first command groups the records by alert and outcome.
+
+```bash
+kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
+  jq -r '[.items[].data.record | fromjson] | group_by(.alertname + " " + .outcome)[] | "\(.[0].alertname) \(.[0].outcome) \(length)"'
+kubectl logs -n p15-11-ops deploy/receiver | grep '"posted"' | sort | uniq -c
+kubectl exec -n p15-11-ops deploy/alertmanager -- wget -q -O- http://localhost:9093/metrics | grep -E '^alertmanager_notification(s|_requests)(_failed)?_total\{integration="webhook"' | grep -v ' 0$'
+echo "audit records: $(kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit --no-headers | wc -l | tr -d ' ')"
+E=$(kubectl get cm -n p15-11-ops -l outcome=executed --no-headers | wc -l | tr -d ' ')
+echo "runs by the automation: $E; minutes saved at 10 minutes a manual run (an assumption, not a measurement): $((E * 10))"
+```
+
+<!-- gate: output -->
+```text
+WorkerCacheCorrupt executed 1
+WorkerCacheCorrupt refused-no-approval 1
+WorkerQueueStuck dry-run 1
+WorkerQueueStuck executed 1
+WorkerQueueStuck refused-kill-switch 1
+WorkerQueueStuck refused-rate-limit 1
+# ...
+      6 {"posted": {"status": "firing", "alerts": 1, "firing": 1}}
+      1 {"posted": {"status": null, "alerts": 0, "firing": 0}}
+alertmanager_notification_requests_total{integration="webhook"} 6
+alertmanager_notifications_total{integration="webhook"} 9
+audit records: 6
+runs by the automation: 2; minutes saved at 10 minutes a manual run (an assumption, not a measurement): 20
+
+check ok: every webhook request Alertmanager made reached the receiver, and none failed
+```
+
+Three things in that output need care. Alertmanager counted six
+webhook requests, and the receiver logged six posts that carry the
+firing alert. The seventh post, with no alerts, is the lab's own check
+from 6e. The `alertmanager_notifications_total` counter reads 9 for the
+same run. Its help text counts attempted notifications, and the request
+counter is the one that matches the posts. This run did not establish
+why the two differ. The 20 minutes is arithmetic on an assumed 10
+minutes per manual run. The lab measured none of it. In production the
+same counts come from the `ALERTS` series in Prometheus, and the 10
+minutes should come from the team's own timing.
+
+### 6m. The RBAC an AI triage agent would get
+
+The lab runs no model. This step gives a triage identity the access an
+agent would need to read a broken rollout. The Role lets it read Pods,
+their logs, events, Services, Deployments and ReplicaSets. The identity
+gets no Secret, no exec and no write verb. A triage agent is useful for
+summarising events and logs, and for noticing that a rollout started
+just before the alert. A human decides anything that the runbook table
+marks destructive, and any change at all. MCP server controls are in
+[12.10](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md).
+
+```bash
+kubectl create serviceaccount triage -n p15-11-app
+kubectl patch serviceaccount triage -n p15-11-app -p '{"automountServiceAccountToken": false}'
+kubectl create role triage-read-only -n p15-11-app --verb=get,list,watch \
+  --resource=pods,pods/log,events,services,deployments.apps,replicasets.apps
+kubectl create rolebinding triage-read-only -n p15-11-app --role=triage-read-only --serviceaccount=p15-11-app:triage
+T=system:serviceaccount:p15-11-app:triage
+for q in "get pods" "get pods/log" "list events" "get deployments" "get secrets" "get configmaps" "create pods/exec" "delete pods" "patch deployments"; do
+  printf '%s: ' "$q"; kubectl auth can-i $q -n p15-11-app --as=$T
+done
+```
+
+<!-- gate: output -->
+```text
+serviceaccount/triage created
+serviceaccount/triage patched
+role.rbac.authorization.k8s.io/triage-read-only created
+rolebinding.rbac.authorization.k8s.io/triage-read-only created
+# ...
+get pods: yes
+get pods/log: yes
+list events: yes
+get deployments: yes
+get secrets: no
+get configmaps: no
+create pods/exec: no
+delete pods: no
+patch deployments: no
+
+check ok: the triage identity reads Pods and logs, and reads no Secret, runs no exec, changes nothing
+```
+
+### 6n. The footprint
+
+The node container held 521 MiB before the lab and about 696 MiB with it,
+so the lab adds 175 MiB. The Pods use 36 MiB for Prometheus, 14 for
+Alertmanager, 15 for the receiver and 1 for the worker.
+
+```bash
+NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
+cat /proc/pressure/memory 2>/dev/null || true
+for p in "p15-11-ops prometheus" "p15-11-ops alertmanager" "p15-11-ops receiver" "p15-11-app worker"; do
+  set -- $p
+  kubectl exec -n $1 deploy/$2 -- cat /sys/fs/cgroup/memory.current | awk -v n="$2" '{printf "%s: %.0f MiB\n", n, $1 / 1048576}'
+done
+```
+
+<!-- gate: output -->
+```text
+node container: 695.7MiB / 15.61GiB memory, 12.09% cpu
+some avg10=0.00 avg60=0.00 avg300=0.00 total=8
+full avg10=0.00 avg60=0.00 avg300=0.00 total=8
+# ...
+prometheus: 36 MiB
+alertmanager: 14 MiB
+receiver: 15 MiB
+worker: 1 MiB
+```
+
+### 6o. Teardown
+
+Deleting the three namespaces removes everything the lab created. The
+kind node itself stays.
+
+```bash
+kubectl delete namespace p15-11-ops p15-11-app p15-11-approvals --wait=true
+kubectl get ns --no-headers | grep -c '^p15-11-'
+```
+
+<!-- gate: output -->
+```text
+namespace "p15-11-ops" deleted
+namespace "p15-11-app" deleted
+namespace "p15-11-approvals" deleted
+0
+# ...
+## done: 14 checks passed, 0 failed
+```
+
+### Cited, not run (steps 6a to 6o)
+
+The lab did not run the items below. Each names the source the chapter
+relies on.
+
+- **Argo Events, the install and a Sensor.** Not run, because the EventBus
+  alone needs 3 replicas and the whole install is at least 6 Pods. The
+  sources are the [EventBus
+  page](https://argoproj.github.io/argo-events/eventbus/eventbus/), the
+  [native EventBus
+  example](https://github.com/argoproj/argo-events/blob/stable/examples/eventbus/native.yaml)
+  and the [JetStream
+  page](https://github.com/argoproj/argo-events/blob/master/docs/eventbus/jetstream.md).
+  The guard rails in this section go into a Sensor the same way, and
+  [13.08](../13-grand-capstone-bookstore-platform/08-real-ml-loop-training-registry-serving-drift.md)
+  shows the drift Sensor with its `rateLimit`.
+- **A model-driven triage agent.** The lab only scopes the RBAC (6m). No
+  model ran.
+  [12.10](../12-kubernetes-for-machine-learning/10-securing-agents-and-mcp-servers.md)
+  covers agent and MCP server controls.
+- **A multi-week toil burn-down from real alert history.** 6l counts one
+  run. In production the same counts come from the `ALERTS` series, which
+  [the alerting rules
+  page](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
+  describes.
+- **Who approved, from the API server audit log.** The lab approves through
+  RBAC only (6i), and the approval object holds no author.
+  [15.09](09-hotfix-workflow-and-breakglass.md) builds the audit log.
+- **Alertmanager high availability.** The lab ran one replica with
+  clustering off. How an HA cluster handles duplicate alerts was not tried.
 
 ## How it works under the hood
 
@@ -657,15 +1703,44 @@ time + page volume.
 
 The toil-reduction sprint has a discipline of its own:
 - Pick the 1-3 highest-volume toil sources from the last quarter
-  (measured in engineer-hours).
+  (counted from the alert history).
 - Estimate the automation cost (engineer-hours).
 - Pick the highest-ratio improvement (time-saved / time-to-build).
 - Ship in the sprint.
 - Measure the improvement in the next quarter's toil ratio.
 
+Count pages per alert from the record, as in
+[What to automate first, and what never to](#what-to-automate-first-and-what-never-to).
+
 Teams that don't budget toil-reduction sprints find their toil
 ratio trends in the wrong direction over time. Teams that do find
 the ratio steady or improving.
+
+### What to automate first, and what never to
+
+Choose the first automation from the record, not from annoyance. Count
+pages per alert over a quarter, as 6l does, and start with the alert
+that pages most often and whose fix is the same every time. The count
+sets the order. How annoying an alert feels does not.
+
+An automation runs without a person only when it has five properties.
+It has a dry-run mode, which runs for a full on-call rotation before
+enforce. It has a rate limit. It has an identity scoped to one runbook
+(6c). It writes an audit record that it cannot edit (6k). It has a kill
+switch (6j). A destructive action needs a sixth property: a human
+approval, given under an identity that the automation does not hold
+(6i).
+
+Treat a repeat page as the signal. When the same alert fires again after
+a successful run, the rate limit refuses the next run (6h), and the
+record says so. A refusal is a cue to find the cause, and the repeats
+are toil that the quarterly sprint should remove. Never automate a fix
+whose cause nobody has found. The automation then hides the symptom, and
+the repeat page is the only evidence left.
+
+The SRE book's definition of toil, in Further reading, decides what
+counts. Toil is repetitive work, so a page that happens once is not
+toil.
 
 ### Why we don't run Cluster Autoscaler alongside Karpenter
 
@@ -800,6 +1875,20 @@ running "just in case"; it isn't earning its operational cost.
 > but no one writes the doc; the discipline silently dies; six
 > months later the team realizes "we used to do that."
 
+> **In production:** The receiver in the
+> [guarded remediation section](#alert-driven-remediation-with-guard-rails-kind)
+> is a pattern, not a product. If the team runs Argo Events or another
+> event-driven tool, use it, and keep the six properties from
+> [What to automate first](#what-to-automate-first-and-what-never-to):
+> dry-run first, a rate limit, one identity per runbook, an audit record
+> nobody can edit, a kill switch, and a human approval for destructive
+> steps. Run dry-run for a full on-call rotation before enforce. Alert on
+> the automation itself: a refused or errored record is a page for a
+> human. Keep the mode ConfigMap behind the same review as the runbook
+> table, because a mode change changes what runs. The approval is only as
+> good as who can create it. If one person can create the approval and
+> also trigger the runbook, the approval is one person's click.
+
 ## What's next
 
 Chapter 15.12 (capstone: first 90 days) is the Part 15 capstone:
@@ -886,7 +1975,41 @@ Minimal cadence-doc skeletons:
 - Roadmap items for next quarter
 ```
 
-Day-to-day ops checklist (the cadence is healthy when all six are yes):
+**Can the identity do its one job, and nothing more?** Run the `can-i`
+check from 6m, and read the `no` lines as the verbs the identity must
+not have.
+
+```bash
+T=system:serviceaccount:p15-11-app:triage
+for q in "get pods" "get pods/log" "list events" "get deployments" "get secrets" "get configmaps" "create pods/exec" "delete pods" "patch deployments"; do
+  printf '%s: ' "$q"; kubectl auth can-i $q -n p15-11-app --as=$T
+done
+```
+
+**Mode.** Set `enforce` to run the next page for real. The same command
+sets `dry-run` or `off`, the kill switch.
+
+```bash
+kubectl patch configmap remediation-config -n p15-11-ops --type merge -p '{"data":{"mode":"enforce"}}'
+```
+
+**Approve a destructive run.** The approver creates the approval, and
+the receiver never does.
+
+```bash
+kubectl create configmap "$APPROVAL" -n p15-11-approvals --from-literal=runbook=reset-cache \
+  --from-literal=reason="index confirmed corrupt by the on-call, rebuild is acceptable" --as=p15-11-approver
+```
+
+**Audit, by alert and outcome.** The records are immutable, so this
+query is the one to trust.
+
+```bash
+kubectl get cm -n p15-11-ops -l app.kubernetes.io/name=remediation-audit -o json |
+  jq -r '[.items[].data.record | fromjson] | group_by(.alertname + " " + .outcome)[] | "\(.[0].alertname) \(.[0].outcome) \(length)"'
+```
+
+Day-to-day ops checklist (the cadence is healthy when all seven are yes):
 
 - [ ] Monday cost review runs every week + posts to Slack.
 - [ ] Biweekly capacity review produces a doc + Terraform PRs.
@@ -897,6 +2020,8 @@ Day-to-day ops checklist (the cadence is healthy when all six are yes):
 - [ ] Toil-vs-feature ratio measured and at 40/60 (mature) or
       60/40 (greenfield); deviations addressed via toil-reduction
       sprints.
+- [ ] Every remediation runs dry-run for a rotation, has a rate limit,
+      an audit record and a kill switch.
 
 ## Test your understanding
 
@@ -944,6 +2069,33 @@ Day-to-day ops checklist (the cadence is healthy when all six are yes):
 
    </details>
 
+6. **An alert is firing, the mode is `enforce`, and the receiver records
+   `refused-rate-limit`. What does that tell you, and what do you do?**
+   <details><summary>Show answer</summary>
+
+   The rate limit refused a second real run inside its window. The alert
+   fired again after a real run, so that run did not fix the cause, or the
+   cause came back (6h). Do not raise the limit to make the page stop. Read the Job's log
+   and find the cause in the worker, then fix that. The refusal is the
+   signal for the sprint: a repeat page after a successful run is toil
+   that the record now shows.
+
+   </details>
+
+7. **Why can the receiver not approve its own destructive run, and where
+   does the approval's author appear?**
+   <details><summary>Show answer</summary>
+
+   The receiver's ServiceAccount has no `create` on ConfigMaps in the
+   approvals namespace, so the API server refuses its call (6i). Only the
+   approver identity can create an approval there. The approval object
+   holds the runbook and a reason, not the author. The author is in the
+   API server audit log, if one is enabled, which records the user behind
+   each request. The lab did not enable one. See
+   [15.09](09-hotfix-workflow-and-breakglass.md) for building one.
+
+   </details>
+
 ## Further reading
 
 - **Google SRE Book ch.5: Eliminating Toil**
@@ -970,3 +2122,21 @@ Day-to-day ops checklist (the cadence is healthy when all six are yes):
 - **Karpenter metrics reference**
   <https://karpenter.sh/docs/reference/metrics/>; the `karpenter_nodepools_*`
   gauges the capacity review reads.
+- **Prometheus Alertmanager configuration** (`webhook_config`,
+  `http_config.authorization`):
+  <https://prometheus.io/docs/alerting/latest/configuration/>; the
+  receiver's bearer token and the route timing are set here.
+- **Prometheus alerting rules** (`for`, the `ALERTS` series):
+  <https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/>;
+  the series that 6l reads in production.
+- **Kubernetes RBAC, referring to resources** (`resourceNames` cannot
+  restrict `create`):
+  <https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources>
+- **Immutable ConfigMaps**:
+  <https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-immutable>
+- **Jobs** (`ttlSecondsAfterFinished`, `activeDeadlineSeconds`):
+  <https://kubernetes.io/docs/concepts/workloads/controllers/job/>
+- **Argo Events EventBus**:
+  <https://argoproj.github.io/argo-events/eventbus/eventbus/>; why the
+  lab uses a small receiver, and what a Sensor needs before the first
+  alert. 13.08 has the drift Sensor with its `rateLimit`.
