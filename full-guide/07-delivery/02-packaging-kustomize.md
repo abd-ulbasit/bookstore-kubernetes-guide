@@ -75,9 +75,10 @@ a stack of typed, declarative patches, rendered by a fixed pipeline.**
 - **`kubectl apply -k overlays/dev`** = *render that overlay, then apply the
   result*. Kustomize is **built into `kubectl`** (here: `kubectl` v1.37.2,
   embedded Kustomize v5.8.1). `kubectl kustomize <DIR>` renders only;
-  `kustomize build <DIR>` is the standalone binary's equivalent (mind version
-  skew: the embedded copy lags the standalone release. Today `kubectl` v1.37.2
-  embeds v5.8.1, while v5.8.3 was published on 2026-10-08).
+  `kustomize build <DIR>` is the standalone binary's equivalent. Mind version
+  skew: `kubectl` v1.37.x embeds v5.8.1, and v5.8.3 (2026-10-08) is the newest
+  standalone release. `kubectl` v1.38.0 (2026-12-16) embeds v5.8.3, so compare
+  `kubectl version` with `kustomize version` on your own machine.
 - **Transformers, not text.** Each knob is a *typed operation on parsed
   objects*: `namespace:` stamps `.metadata.namespace` (and is smart enough to
   skip cluster-scoped kinds), `images:` rewrites image refs, `replicas:` sets
@@ -191,14 +192,16 @@ and need no cluster at all.
 > recording, appended to the same transcript. The script
 > [`07-02-depth.sh`](../examples/security-lab/labs/07-02-depth.sh) ran from
 > `full-guide/` on a GitHub Actions runner
-> ([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303556271)),
+> ([run](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50315778219)),
 > and it exited 0. It started **no cluster**: `KUBECONFIG` was `/dev/null`,
 > so the transcript's first header, which reads like a kind recording, does
 > not describe 9a to 9i, and no namespace was created. The tools were
 > `kubectl` v1.37.2 with Kustomize v5.8.1 embedded, standalone `kustomize`
-> v5.8.1 and `kubeconform` v0.8.0. An earlier run gave the same output apart
-> from the footprint lines and the last command, which was then changed to
-> show an empty directory. What was only read, not run, is listed under
+> v5.8.1 and `kubeconform` v0.8.0. The script stops if either binary is
+> missing after the checksum checks. Earlier runs gave the same output apart
+> from the footprint lines and two commands: the last one, which was changed
+> to show an empty directory, and the memory command in 9i, which now fails
+> if `kubectl` fails. What was only read, not run, is listed under
 > *Cited, not run* after step 9i.
 
 We will: (0) a clean kind cluster + the four images; (1) `kubectl kustomize`
@@ -847,14 +850,18 @@ heredocs, with `kubectl kustomize` or with the standalone `kustomize` and
 `kubeconform` that step 9a downloads. The workload is the 01.01 baseline, and
 the image is the locally built `bookstore/catalog:dev`, which a render never
 pulls. Run the steps from `full-guide/`, in bash, because step 9f reads
-`PIPESTATUS`. Set `work` to a new empty directory that nothing else uses, for
-example `work=$(mktemp -d)`, because step 9i empties it, and put `$work/bin`
-on your `PATH` (`export PATH="$work/bin:$PATH"`). The transcript shows the
-directory as `<work>`. The two downloads are Linux amd64 builds and step 9i
-reads `/proc`, so run the steps on a Linux amd64 machine, or pick the matching
-release files for your platform and check them against the same published
-checksum files. A letter after a number, such as 9h, is always a step of this
-recording, and a plain number is a section.
+`PIPESTATUS`. The lab script runs each block in its own subshell, so a `cd`
+inside a block does not carry over to the next block. In one interactive
+shell, run each block as `( ... )`, or `cd` back to `full-guide/` after step
+9a and after step 9h. The commands stay the same. Set `work` to a new empty
+directory that nothing else uses, for example `work=$(mktemp -d)`, because
+step 9i empties it, and put `$work/bin` on your `PATH`
+(`export PATH="$work/bin:$PATH"`). The transcript shows the directory as
+`<work>`. The two downloads are Linux amd64 builds and step 9i reads `/proc`,
+so run the steps on a Linux amd64 machine, or pick the matching release files
+for your platform and check them against the same published checksum files. A
+letter after a number, such as 9h, is always a step of this recording, and a
+plain number is a section.
 
 #### 9a. Pin the tools; what kubectl embeds
 
@@ -917,13 +924,16 @@ kubeconform-linux-amd64.tar.gz: OK
 v0.8.0
 ```
 
-The `OK` lines come from `sha256sum -c`, which compares the download with
-the hash typed in the command. The `1` is the count of lines in the
-published checksum file that hold the same hash, so the typed value matches
-what the project published. A mismatch in either check stops the `&&` chain
-before anything is extracted. Kustomize v5.8.3 was published on 2026-10-08,
-so the copy that kubectl embeds lags the newest standalone release. Pin the
-standalone binary and the kubectl version together, and check both in CI.
+The `OK` lines come from `sha256sum -c`, which compares the download with the
+hash typed in the command. The `1` is the count of lines in the published
+checksum file that hold the same hash, so the typed value matches what the
+project published. A mismatch in either check stops the `&&` chain before
+anything is extracted. Kustomize v5.8.3 was published on 2026-10-08. The
+`go.mod` files of `kubectl` v1.37.2 and v1.37.4 (2026-12-09) name v5.8.1, so
+on the 1.37 line the embedded copy lags the newest standalone release. The
+`go.mod` of `kubectl` v1.38.0 (2026-12-16) names v5.8.3, so the lag ends
+there. Pin the standalone binary and the kubectl version together, and check
+both in CI.
 
 #### 9b. Generators: merge, replace, and the hash
 
@@ -1055,12 +1065,10 @@ metadata:
 ```
 
 The ConfigMap's own name, the Deployment's `envFrom` and its volume all
-carry the one hashed name in each render. Dev keeps
-`CACHE_TTL_SECONDS` from the base and adds `FEATURE_X`. Prod keeps only
-`LOG_LEVEL`.
+carry the one hashed name in each render.
 
-Next, change one literal in the base and read the name again. The hash is
-the rollout: a new name changes the pod template, so the Deployment rolls.
+Next, change one literal in the base and read the name again. A new name
+changes the pod template, so the Deployment rolls.
 
 ```sh
 names() { kubectl kustomize "$1" | grep -oE 'catalog-config-[a-z0-9]+' | sort -u; }
@@ -1117,21 +1125,21 @@ metadata:
 The upstream configMapGenerator page says that an overlay generator which
 overrides an existing ConfigMap does not itself cause suffixing, and it
 advises defining the generator in the base to get the suffix. This run
-follows that advice: the generator is in the base, and the dev and prod
-names both carry a hash (`b22t5c4995` and `dfk4bdbtkk`), each different
-from the base's. This run did not test an overlay that overrides a plain,
-not generated, ConfigMap, so check the name in your own render in that
-case. The hash rule is item 3 of
-[How it works under the hood](#how-it-works-under-the-hood). A generated
-Secret also shows its value in the render, as
-[step 6](#6-a-generated-secret-is-in-the-render-deliberate) shows.
+follows that advice, and the dev and prod names both carry a hash, each
+different from the base's. It did not test an overlay that overrides a
+plain, not generated, ConfigMap, so check the name in your own render in
+that case. Item 3 of [How it works](#how-it-works-under-the-hood) has the
+hash rule, and [step 6](#6-a-generated-secret-is-in-the-render-deliberate)
+shows that a generated Secret's value is in the render.
 
 #### 9c. Replacements: one value, written where it is needed
 
 The Ingress host is the source. The `replacements:` entry copies it into
 the `PUBLIC_URL` environment variable and into a new annotation. For the
-variable, `options.index: 2` picks the host out of a `/`-split value. For
-the annotation, `create: true` adds the field when it is missing.
+variable, the target's existing value, `https://placeholder/api`, is split
+on `/`, and segment 2 (`placeholder`) is replaced by the source host. That
+is what `delimiter: "/"` and `index: 2` say. For the annotation,
+`create: true` adds the field when it is missing.
 
 The `patches:` entry in the same overlay changes the host first. The
 replacement then reads the patched value, because replacements run after
@@ -1195,8 +1203,29 @@ kubectl kustomize "$work/app/overlays/edge" | grep -nE 'host:|PUBLIC_URL|value: 
 ```
 
 The four matching lines show the patched host in both targets. The
-`PUBLIC_URL` value keeps its path, `/api`, because only the host segment
-is copied.
+`PUBLIC_URL` value keeps its path, `/api`, because only segment 2 changes.
+
+The entry above uses some of the options. The reference page lists more
+(cited, not run here):
+
+- `source` takes `group`, `version`, `kind`, `name` and `namespace`, and
+  the selection must resolve to a single resource. `fieldPath` defaults to
+  `metadata.name`.
+- `sourceValue` gives a scalar instead of a field. It and `source` are
+  mutually exclusive.
+- A target's `select` is required, and `reject` excludes objects that
+  `select` matched.
+- A path in `fieldPaths` can use `*` to target every item of a sequence,
+  as well as `[name=catalog]`.
+- Argo CD's Kustomize page, read on 2026-12-18, does not mention
+  replacements, so confirm one with a render from your own version.
+
+The transformer order has a consequence for names. Patches run before
+`namePrefix`, and replacements run last. In a scratch overlay with
+`namePrefix: v2-`, outside the recorded run, a patch with `target.name: app`
+matched the Deployment that the render calls `v2-app`, and a replacement
+needed the prefixed name `v2-app` for its source. Item 4 of
+[How it works](#how-it-works-under-the-hood) gives the order.
 
 The next deliberate failure names an environment variable that the
 Deployment does not have.
@@ -1422,8 +1451,8 @@ The `target:` names `catalogue-demo`, which is not in the build. The patch
 matches nothing, so Kustomize does not report it, and the render keeps
 `replicas: 1`. The exit code is 0. To catch this, diff the render against
 the render without the patch, or grep the field you meant to change and
-read the value. A render scan such as `trivy config` will not report it
-either, because the render is valid.
+read the value. A scan that reads only the render sees a valid Deployment,
+and it cannot tell that a patch was meant to change it.
 
 ```sh
 # 3b: a patch with no target, whose own metadata names nothing in the build
@@ -1499,7 +1528,10 @@ full: 48 of 48. The `pfx` tree has two kinds
 that the default schema repository does not have, `ScaledObject` and
 `TriggerAuthentication`, which come from KEDA. Without
 `-ignore-missing-schemas` they count as errors. With it, they are skipped,
-and the summary says so.
+and the summary says so. To check such kinds, kubeconform's
+`-schema-location` flag adds a directory or URL template to the schema
+search, and it can be given more than once (its README; cited, not run
+here).
 
 ```sh
 # deliberate: kustomize merges a misspelt field without complaint
@@ -1552,6 +1584,12 @@ Exec functions are alpha and off by default. Standalone `kustomize build`
 needs `--enable-alpha-plugins` and `--enable-exec`. `kubectl kustomize`
 has `--enable-alpha-plugins` but no `--enable-exec` (step 9a). The four
 runs below show each combination.
+
+[11.11](../11-advanced-production-patterns/11-secret-delivery-patterns.md)
+runs KSOPS, an exec plugin of kustomize, with the standalone binary and the
+same two flags. This step adds what that chapter does not: how
+`kubectl kustomize` behaves without `--enable-exec`, including a silent
+empty output, and how to debug a function.
 
 ```sh
 mkdir -p "$work/fn" && cd "$work/fn" &&
@@ -1672,9 +1710,12 @@ not support natively.
 The footprint lines read `/proc`, so they run on Linux only. A Mac has no
 `/proc`. The last command deletes everything under `$work`, which is why
 that directory must be one you made for this, and counts what is left.
+The memory command passes `check=True`, so a failed `kubectl` stops it
+instead of printing a number. The transcript runs the footprint lines and
+the cleanup command as two runs, and the block marks the join with `# ...`.
 
 ```sh
-python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
+python3 -I -c 'import resource, subprocess; subprocess.run(["kubectl", "kustomize", "examples/bookstore/kustomize/overlays/prod"], stdout=subprocess.DEVNULL, check=True); print("peak resident memory of kubectl kustomize (prod overlay):", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")'
 grep -E 'MemTotal|MemAvailable' /proc/meminfo
 cat /proc/pressure/memory
 find "$work" -mindepth 1 -delete && echo "files left in the scratch directory: $(find "$work" -mindepth 1 | wc -l)"
@@ -1683,22 +1724,19 @@ find "$work" -mindepth 1 -delete && echo "files left in the scratch directory: $
 <!-- gate: output -->
 
 ```text
-peak resident memory of kubectl kustomize (prod overlay): 80172 KiB
-MemTotal:       16366628 kB
-MemAvailable:   15136292 kB
+peak resident memory of kubectl kustomize (prod overlay): 80896 KiB
+MemTotal:       16366600 kB
+MemAvailable:   14696720 kB
 some avg10=0.00 avg60=0.00 avg300=0.00 total=1
 full avg10=0.00 avg60=0.00 avg300=0.00 total=1
 # ...
 files left in the scratch directory: 0
 ```
 
-The prod render peaked at 80172 KiB, about 78 MiB. The runner had about
-16 GiB of memory, and the memory pressure averages are 0.00, so the render
-did not compete with anything. The steps need a shell, curl, tar,
-`sha256sum`, python3, kubectl and the two downloaded binaries. They create
-no containers and no cluster, so there is no `docker stats` figure to give:
-the footprint is the peak memory of `kubectl kustomize` plus the memory
-pressure file.
+The prod render peaked at 80896 KiB, about 79 MiB, and the memory pressure
+averages are 0.00. The steps need a shell, curl, tar, `sha256sum`, python3,
+kubectl and the two downloaded binaries. They create no containers and no
+cluster, so there is no `docker stats` figure to give.
 
 #### Cited, not run
 
@@ -1708,7 +1746,7 @@ These parts of the section rest on upstream pages that were read on
 - **CUE, KCL, cdk8s, Timoni and Jsonnet.** None was installed or run. The
   [typed configuration](#typed-configuration-cue-kcl-cdk8s-timoni-jsonnet-cited-not-run)
   table states only what each project's own page says.
-- **Containerized KRM functions, and `kpt`.** A container function needs
+- **Containerized KRM functions.** A container function needs
   Docker and an image pull, so only the exec form ran (step 9h). Upstream
   recommends the container form for new work, in the extending-Kustomize
   guide.
@@ -1889,7 +1927,9 @@ output" cost Kustomize exists to avoid). Plugins and KRM functions are
 **alpha**: they need `--enable-alpha-plugins`, and an exec function also
 needs `--enable-exec`, which `kubectl kustomize` does not have. With only
 `--enable-alpha-plugins`, `kubectl kustomize` skips an exec function
-silently and exits 0. Step 9h shows all four runs.
+silently and exits 0. Step 9h shows all four runs, and
+[11.11](../11-advanced-production-patterns/11-secret-delivery-patterns.md)
+runs KSOPS, an exec plugin, with both flags.
 
 **Equivalence (why "the base equals the app" is true, not aspirational).** The
 base's 19 files are copies of the in-scope `raw-manifests/*.yaml`, and all 19
@@ -2092,7 +2132,8 @@ patching avoid a language toolchain, because the YAML is the input.
 
 The common seam is plain YAML. Whatever produces the manifests, the
 `kubeconform` check from step 9g and the `trivy config` scan from the
-hands-on steps apply unchanged to the output.
+hands-on steps read the output as plain YAML, so they do not depend on the
+tool that wrote it.
 
 In GitOps there are three routes. First, render in CI and commit the YAML,
 which works with both Argo CD and Flux. Second, use a native or sidecar
@@ -2131,7 +2172,8 @@ grep -rnE '^[[:space:]]*commonLabels[[:space:]]*:' examples/bookstore/kustomize/
 Depth commands (steps 9a to 9i):
 
 ```sh
-# Add a resource to a base, as step 9c does (run inside the base directory)
+# Add a resource to a base, as step 9c does (standalone kustomize, not kubectl;
+# run inside the base directory)
 kustomize edit add resource ingress.yaml
 
 # Schema check of a render with no cluster (step 9g)
@@ -2383,3 +2425,15 @@ Checklist:
 - Typed configuration, as read on 2026-12-18: CUE <https://cuelang.org/docs/>,
   KCL <https://www.kcl-lang.io/>, cdk8s <https://cdk8s.io/docs/latest/>,
   Timoni <https://timoni.sh/> and Jsonnet <https://jsonnet.org/>.
+- Typed configuration, status and commands: the CNCF project pages
+  <https://www.cncf.io/projects/kcl/> and
+  <https://www.cncf.io/projects/cdk-for-kubernetes-cdk8s/>, and the CUE pages
+  <https://cuelang.org/docs/reference/command/cue-help-vet/> (`cue vet`) and
+  <https://cuelang.org/docs/howto/generate-cue-from-go-dependency/>
+  (`cue get go`).
+- Kustomize releases (dates of v5.8.1 and v5.8.3):
+  <https://github.com/kubernetes-sigs/kustomize/releases>. The Kustomize that
+  each kubectl embeds is named in its `go.mod`:
+  <https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.2/go.mod>,
+  <https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.4/go.mod>
+  and <https://raw.githubusercontent.com/kubernetes/kubernetes/v1.38.0/go.mod>.
