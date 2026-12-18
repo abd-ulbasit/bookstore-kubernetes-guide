@@ -278,9 +278,11 @@ a service that is broken on purpose. Those steps are labelled **deliberate**.
 The stages below run on the pipeline's schedule: a commit, a runner and one
 job per stage. The inner loop is what a developer runs before any of that. It
 is the time from saving a file to seeing the new answer from a running Pod.
-This chapter's ten stages are the outer loop. This section runs one inner
-loop on a kind cluster, times it with and without file sync, and shows where
-it stops working.
+The pipeline this chapter builds is the outer loop. This section runs one
+inner loop on a kind cluster, times it with and without file sync, and shows
+where it stops working.
+[14.16](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#3-strategy-b-skaffold-file-watch-rebuild-deploy)
+teaches the same Skaffold sync for a Go service, which has to be rebuilt.
 
 It is a second recording, steps 0a to 0i of the transcript.
 [`07-03-inner-loop.sh`](../examples/security-lab/labs/07-03-inner-loop.sh)
@@ -288,13 +290,12 @@ ran once on a GitHub-hosted runner ([run][inner-run]) and exited 0. It has no
 assertions, so read the output lines, not the exit status. It builds its own
 cluster, a registry container and a scratch directory, and deletes them at
 the end. It refuses to start if the cluster name, the registry name or host
-ports 5001 and 18080 are taken, so a rerun cannot reuse a half-built loop.
-The files below are quoted where they matter. The script holds the rest,
-mainly `kind.yaml`, which maps host port 18080, mounts the Pod Security
-admission file and runs etcd with `unsafe-no-fsync`. That last setting suits a
-disposable lab cluster only. Never set it on a cluster whose data you need.
+ports 5001 and 18080 are taken. The script holds the files not quoted here,
+mainly `kind.yaml`, which runs etcd with `unsafe-no-fsync`. That setting
+suits a disposable lab cluster only. Never set it on a cluster whose data you
+need.
 
-#### 0a. The loop before the loop
+#### 0a. The tools
 
 Step 0a downloads three tools, each at a pinned release, and compares each
 file with the SHA-256 published beside the release. A mismatch stops the
@@ -307,87 +308,31 @@ kubectl v1.37.2: sha256 c04487523e7aa7d1... matches the pin and the published va
 skaffold v2.26.0: sha256 29ddc9e660d7a244... matches the pin and the published value
 ```
 
-```sh
-kind version; kubectl version --client | head -1; skaffold version
-```
-
-<!-- gate: output -->
-```
-kind v0.33.0 go1.26.7 linux/amd64
-Client Version: v1.37.2
-v2.26.0
-```
-
-The cluster is one node, Kubernetes v1.37.0, named `p07-03-inner`. The
-service runs under the baseline from
-[Part 01 ch.01](../01-core-workloads/01-pods.md#baseline). The record is
-tier A: a runner, not a laptop. Skaffold is the only tool that runs here. It
-is one binary with one published checksum, and its sync rule is three lines.
-Tilt does the same job from a Tiltfile. It is covered in
-[When each tool fits](#when-each-tool-fits), and not run.
+The cluster is one node, Kubernetes v1.37.0, named `p07-03-inner`. The record
+is tier A: a runner, not a laptop. Skaffold is the only tool that runs here.
+Tilt, mirrord and Telepresence are covered in
+[When each tool fits](#when-each-tool-fits) and not run.
 
 #### 0b. A registry the nodes can pull from
 
 [00.07](../00-foundations/07-local-cluster-setup.md) gets an image into the
-cluster with `kind load`, which copies it into each node's container runtime.
-Every rebuild needs the copy again. A registry removes the copy, and the loop
-becomes build, push, pull, which is the flow a real cluster uses.
+cluster with `kind load`, which copies it into each node's container runtime
+again after every rebuild. A registry removes the copy, and the loop becomes
+build, push, pull, which is the flow a real cluster uses.
 
 kind documents the pattern this section follows. The registry is a container
 on the `kind` Docker network. Each node gets a `hosts.toml` that maps
 `localhost:5001` to that container, and the cluster gets a
-`local-registry-hosting` ConfigMap in `kube-public` that tools read to find
-the registry. The `hosts.toml` names the container, not `localhost`, because
-inside a node `localhost` is the node itself. kind's docs say node images
-from kind v0.27.0 on need no containerd patch for this, and the lab sets
-none.
-
-The cluster comes first:
+`local-registry-hosting` ConfigMap in `kube-public` (`registry-cm.yaml` in
+the script) that tools read to find the registry. The `hosts.toml` names the
+container, not `localhost`, because inside a node `localhost` is the node
+itself. kind's docs say node images from kind v0.27.0 on need no containerd
+patch for this, and the lab sets none.
 
 ```sh
-for try in 1 2 3; do
-  kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s >kind.log 2>&1 && break
-  echo "attempt $try failed: $(grep -m1 -E '^(ERROR|error)' kind.log | cut -c1-200)"
-  kind delete cluster --name p07-03-inner >/dev/null 2>&1
-done
-grep -E 'Creating cluster|Set kubectl context' kind.log
-kubectl get nodes
-kubectl version -o json | jq -r '.serverVersion.gitVersion'
-```
-
-<!-- gate: output -->
-```
-Creating cluster "p07-03-inner" ...
-Set kubectl context to "kind-p07-03-inner"
-# ...
-NAME                         STATUS   ROLES           AGE   VERSION
-p07-03-inner-control-plane   Ready    control-plane   22s   v1.37.0
-# ...
-v1.37.0
-```
-
-The cluster was ready after 44 seconds. The registry's ConfigMap is the one
-kind documents:
-
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: local-registry-hosting
-  namespace: kube-public
-data:
-  localRegistryHosting.v1: |
-    host: "localhost:5001"
-    help: "https://kind.sigs.k8s.io/docs/user/local-registry/"
-```
-
-Then the registry starts on the same network, bound to the host's loopback
-address only, and each node is told where it is. `hosts.toml` holds the one
-line that the last `cat` prints:
-
-```sh
+kind create cluster --config kind.yaml --kubeconfig "$KUBECONFIG" --wait 240s   # the script retries up to 3 times
 docker pull -q registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
-docker run -d --restart=no --name p07-03-registry --network kind -p 127.0.0.1:5001:5000 registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a >/dev/null && echo "registry started"
+docker run -d --restart=no --name p07-03-registry --network kind -p 127.0.0.1:5001:5000 registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
 for n in $(kind get nodes --name p07-03-inner); do
   docker exec "$n" mkdir -p /etc/containerd/certs.d/localhost:5001
   docker exec -i "$n" sh -c 'cat > /etc/containerd/certs.d/localhost:5001/hosts.toml' < hosts.toml
@@ -399,6 +344,12 @@ curl -s http://127.0.0.1:5001/v2/_catalog
 
 <!-- gate: output -->
 ```
+Creating cluster "p07-03-inner" ...
+Set kubectl context to "kind-p07-03-inner"
+# ...
+NAME                         STATUS   ROLES           AGE   VERSION
+p07-03-inner-control-plane   Ready    control-plane   22s   v1.37.0
+# ...
 docker.io/library/registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
 # ...
 registry started
@@ -412,43 +363,25 @@ configmap/local-registry-hosting created
 The digest pins the registry image, so a tag that moves upstream cannot
 change the lab. The registry binds `127.0.0.1` only, because a registry with
 no authentication must not listen on the LAN. It is for development images
-only. The empty `_catalog` shows it is up and holds nothing yet. The kind
-docs start it with `--restart=always`. The lab uses `--restart=no` because it
-removes the registry in its last step. [05.03](../05-security/03-supply-chain.md#set-up)
-runs the same idea for its own lab, with a network alias and its own registry
-name.
+only. kind's docs start it with `--restart=always`. The lab uses
+`--restart=no` because it removes the registry in its last step.
+[05.03](../05-security/03-supply-chain.md#set-up) runs the same idea for its
+own lab, with a network alias and its own registry name.
 
 Skaffold needs two settings to use it. `--default-repo localhost:5001` makes
 the image `greeter` become `localhost:5001/greeter`. Skaffold treats a
 `kind-*` context as a local cluster and loads images straight into the node
-(Skaffold docs), so `build.local.push: true` asks it to push to the registry
-instead. The dev log line `Found [kind-p07-03-inner] context, using local
-docker daemon.` shows the local-cluster path was taken, and the registry
-listing in 0e shows the push happened. Pods name the image
-`localhost:5001/greeter`. Code that runs inside a Pod and talks to the
-registry would use the container name, here `p07-03-registry:5000`. Nothing
-in this section does that, and it was not run.
+(Skaffold docs), so `build.local.push: true` asks it to push instead. The dev
+log line `Found [kind-p07-03-inner] context, using local docker daemon.`
+shows the local-cluster path was taken, and the registry listing in 0e shows
+the push happened. Code that runs inside a Pod and talks to the registry
+would use the container name, `p07-03-registry:5000`. Nothing in this section
+does that, and it was not run.
 
 #### 0c and 0d. A service that takes a file under restricted
 
 The namespace enforces `restricted`, with a default-deny network policy and
-one allow on port 8080. `netpol.yaml` holds both policies:
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: default-deny, namespace: p07-03-inner}
-spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-greeter-8080, namespace: p07-03-inner}
-spec:
-  podSelector: {matchLabels: {app: greeter}}
-  policyTypes: [Ingress]
-  ingress:
-    - ports: [{protocol: TCP, port: 8080}]
-```
+one allow on port 8080 (`netpol.yaml` in the script):
 
 ```sh
 kubectl create ns p07-03-inner
@@ -490,70 +423,42 @@ USER 1000:1000
 CMD ["sh", "-c", "cp /app/src/server.js /app/live/server.js && exec node --watch /app/live/server.js"]
 ```
 
-The baseline sets `readOnlyRootFilesystem: true`, so nothing can write new
-code into the image while it runs. The code that changes has to live on a
-volume. The image keeps a first copy and an emptyDir holds the running copy.
-That is the price of keeping the baseline in the dev loop, and the
-Dockerfile pays it once. The Deployment mounts `/app/live` from that emptyDir
-and carries every other baseline line:
+This image and its Deployment are a dev-loop artifact and must stay one. The
+code that runs sits on a writable volume, so it can change while the Pod
+runs, which is the thing `readOnlyRootFilesystem` exists to prevent. Pod
+Security `restricted` does not forbid it. The image the pipeline builds, signs
+and promotes (steps 8 to 12) keeps its code in the image, read-only, and
+never takes this `CMD`.
+
+The Deployment is the
+[01.01 baseline](../01-core-workloads/01-pods.md#baseline), with
+`readOnlyRootFilesystem: true` kept. Only the volumes differ, because the
+changing code needs somewhere to live:
 
 ```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: greeter, namespace: p07-03-inner}
-spec:
-  replicas: 1
-  selector: {matchLabels: {app: greeter}}
-  template:
-    metadata: {labels: {app: greeter}}
-    spec:
-      automountServiceAccountToken: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        seccompProfile: {type: RuntimeDefault}
-      containers:
-        - name: app
-          image: greeter
-          ports: [{name: http, containerPort: 8080}]
-          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 1}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: [ALL]}
-          resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 192Mi}}
-          volumeMounts:
-            - {name: tmp, mountPath: /tmp}
-            - {name: live, mountPath: /app/live}
-      volumes:
-        - {name: tmp, emptyDir: {}}
-        - {name: live, emptyDir: {}}
----
-apiVersion: v1
-kind: Service
-metadata: {name: greeter, namespace: p07-03-inner}
-spec:
-  type: NodePort
-  selector: {app: greeter}
-  ports: [{name: http, port: 80, targetPort: http, nodePort: 30080}]
+# greeter container: the lines that differ from the baseline
+volumeMounts:
+  - {name: tmp, mountPath: /tmp}
+  - {name: live, mountPath: /app/live}   # the running copy of the code
+volumes:
+  - {name: tmp, emptyDir: {}}
+  - {name: live, emptyDir: {}}
 ```
 
 `node --watch` restarts the process when a watched file changes. By default
 it watches the entry point and the modules it imports, and watch mode has
-been stable since Node 22.0.0 (Node docs). Node 26 is the LTS line from
-2026-10-28. Skaffold's file sync needs `tar` in the container and a path the
-container's user can write (Skaffold docs). Step 0f shows this image has
-both, because the sync lands there.
+been stable since Node 22.0.0 (Node docs). Skaffold's file sync needs `tar`
+in the container and a path the container's user can write (Skaffold docs).
+The Service is a `NodePort` that the lab's `kind.yaml` maps to
+`127.0.0.1:18080`, a stable address across Pod replacements. That is a lab
+shortcut, not a pattern for a shared cluster.
 
-The Service is a `NodePort`, and the lab's `kind.yaml` maps node port 30080
-to `127.0.0.1:18080`. That gives a stable address across Pod replacements. It
-is a lab shortcut, not a pattern for a shared cluster.
-
-Skaffold reads one of two files. `skaffold-rebuild.yaml` has no sync, and
-`skaffold-sync.yaml` adds one stanza to the artifact. The pinned
-`kubeContext` in the `deploy` block comes back in 0h:
+Skaffold sync has three modes, `manual`, `infer` and `auto`, and they cannot
+be mixed in one artifact
+([file sync docs](https://skaffold.dev/docs/filesync/)). This section uses `manual`: each rule names a source glob and a destination
+in the container. `skaffold-rebuild.yaml` has no sync, and
+`skaffold-sync.yaml` adds the three-line rule below. The pinned `kubeContext`
+in the `deploy` block comes back in 0h:
 
 ```sh
 cat app/skaffold-rebuild.yaml
@@ -585,30 +490,22 @@ deploy:
 
 Each edit changes the greeting in `server.js` and waits for the new answer.
 The script starts the timer at the `sed` and polls the URL every 0.1 s until
-the answer carries the new version. The rebuild run comes first. Both runs use
-the same cluster and namespace, one after the other. The v3 and v4 edits
-repeat the v2 pair, and only v2's Pod listing is quoted in full:
+the answer carries the new version. The rebuild run comes first, then the
+sync run, on the same cluster and namespace. Each run makes three edits. Only
+the first edit of each run is quoted in full:
 
 ```sh
 skaffold dev -f skaffold-rebuild.yaml --default-repo localhost:5001 --kube-context kind-p07-03-inner --namespace p07-03-inner --port-forward=off   # in the background
-curl -s http://127.0.0.1:18080/
-kubectl -n p07-03-inner get pods -l app=greeter
 sed -i.bak 's/hello v[0-9]*/hello v2/' server.js   # save the file
 kubectl -n p07-03-inner get pods -l app=greeter
 curl -s http://127.0.0.1:5001/v2/greeter/tags/list | jq -c '{name, tags: (.tags | length)}'
-grep -m1 'Found \[' dev-rebuild.log
 grep -c 'Build \[greeter\] succeeded' dev-rebuild.log
 grep -c 'Syncing' dev-rebuild.log
-kubectl -n p07-03-inner wait --for=delete pod -l app=greeter --timeout=60s
-kubectl -n p07-03-inner get deploy,svc,pods
 ```
 
 <!-- gate: output -->
 ```
 hello v1 from greeter-649ddb9958-jbjt5
-# ...
-NAME                       READY   STATUS    RESTARTS   AGE
-greeter-649ddb9958-jbjt5   1/1     Running   0          3s
 # ...
 the answer says v2 after 6.1 s
 # ...
@@ -624,20 +521,15 @@ the answer says v4 after 5.9 s
 Found [kind-p07-03-inner] context, using local docker daemon.
 4
 0
-# ...
-pod/greeter-5df997f687-xm8lw condition met
-No resources found in p07-03-inner namespace.
 ```
 
 Each edit built an image, pushed a new tag and replaced the Pod: the old Pod
 went to `Terminating` and a new name appeared. The registry holds 4 tags, the
 first build plus three edits, and the log has 4 builds and no `Syncing`. The
-sync run is next, on the same service. The v6 and v7 edits repeat v5:
+sync run is next:
 
 ```sh
 skaffold dev -f skaffold-sync.yaml --default-repo localhost:5001 --kube-context kind-p07-03-inner --namespace p07-03-inner --port-forward=off   # in the background
-curl -s http://127.0.0.1:18080/
-kubectl -n p07-03-inner get pods -l app=greeter
 sed -i.bak 's/hello v[0-9]*/hello v5/' server.js   # save the file
 kubectl -n p07-03-inner get pods -l app=greeter
 grep -E '^Syncing|^\[app\]' dev-sync.log | cut -c1-72 | head -9
@@ -648,13 +540,7 @@ grep -c 'Build \[greeter\] succeeded' dev-sync.log
 ```
 hello v4 from greeter-8445ddf5c7-zzt6j
 # ...
-NAME                       READY   STATUS    RESTARTS   AGE
-greeter-8445ddf5c7-zzt6j   1/1     Running   0          2s
-# ...
 the answer says v5 after 1.5 s
-# ...
-NAME                       READY   STATUS    RESTARTS   AGE
-greeter-8445ddf5c7-zzt6j   1/1     Running   0          3s
 # ...
 the answer says v6 after 1.4 s
 # ...
@@ -702,6 +588,11 @@ inside the read-only root filesystem:
 ```sh
 diff app/skaffold-sync.yaml app/skaffold-readonly.yaml
 sed -i.bak 's/hello v[0-9]*/hello v8/' server.js   # save the file
+grep -c 'Skipping deploy due to sync error' dev-readonly.log
+grep -c 'Sync failed after retries' dev-readonly.log
+grep -m1 -o "tar: can't remove old file[^\\]*" dev-readonly.log
+grep -c 'Build \[greeter\] succeeded' dev-readonly.log
+curl -s http://127.0.0.1:18080/
 ```
 
 <!-- gate: output -->
@@ -712,18 +603,7 @@ sed -i.bak 's/hello v[0-9]*/hello v8/' server.js   # save the file
 >           - {src: server.js, dest: /app/src}
 # ...
 the answer still is not v8 after 15 s
-```
-
-```sh
-grep -c 'Skipping deploy due to sync error' dev-readonly.log
-grep -c 'Sync failed after retries' dev-readonly.log
-grep -m1 -o "tar: can't remove old file[^\\]*" dev-readonly.log
-grep -c 'Build \[greeter\] succeeded' dev-readonly.log
-curl -s http://127.0.0.1:18080/
-```
-
-<!-- gate: output -->
-```
+# ...
 4
 1
 tar: can't remove old file app/src/server.js: Read-only file system
@@ -733,39 +613,36 @@ hello v7 from greeter-85b99fb669-fst8f
 
 The answer stayed at v7. The log has four `Skipping deploy due to sync error`
 lines and one `Sync failed after retries`. Skaffold did not fall back to a
-rebuild, so there is still one build, the first. The failure shows only in the
-dev log: `skaffold dev` kept running, and the `curl` returned the old answer
-with no error. The edit was lost, and nothing in the request path said so.
+rebuild, so there is still one build, the first. The failure shows only in
+the dev log: `skaffold dev` kept running, and the `curl` returned the old
+answer with no error. The edit was lost, and nothing in the request path said
+so.
 
-The fix is the path, not the security setting. Sync to `/app/live`, which is
-an emptyDir the container can write. Turning off `readOnlyRootFilesystem`
-would likely let the write land, but it gives up the protection the baseline
-sets for the whole container to fix one path. That change was not run.
+The fix is the path, not the security setting. Sync to `/app/live`, an
+emptyDir the container can write. Turning off `readOnlyRootFilesystem` would
+likely let the write land, but it gives up the protection the baseline sets
+for the whole container to fix one path. That change was not run.
 
 #### 0h. Pin the context
 
 This step has a **deliberate** failure. kubectl's current context is set to a
-cluster that does not exist. The lab then runs `skaffold run`
-without `--kube-context` and watches where it deploys:
+cluster that does not exist. The lab then runs `skaffold run` without
+`--kube-context` and watches where it deploys. The `skaffold run` output is
+filtered to warnings and the deploy lines, and the script switches kubectl
+back to the kind context before the last two commands:
 
 ```sh
 kubectl config set-context decoy --cluster=nowhere --user=nobody >/dev/null
 kubectl config use-context decoy
-kubectl config current-context
 kubectl --request-timeout=5s -n p07-03-inner get pods -l app=greeter 2>&1 | tail -1
 skaffold run -f skaffold-sync.yaml --default-repo localhost:5001 --namespace p07-03-inner   # no --kube-context
 kubectl config current-context
 kubectl -n p07-03-inner get pods -l app=greeter
 ```
 
-The `skaffold run` output below is filtered to warnings and the deploy lines.
-The script switches kubectl back to the kind context before the last two
-commands.
-
 <!-- gate: output -->
 ```
 Switched to context "decoy".
-decoy
 # ...
 The connection to the server localhost:8080 was refused - did you specify the right host or port?
 # ...
@@ -774,7 +651,6 @@ warning msg="failed to detect active kubernetes cluster node platform. Specify t
  - service/greeter created
 Waiting for deployments to stabilize...
  - p07-03-inner:deployment/greeter is ready.
-Deployments stabilized in 1.055 second
 # ...
 kind-p07-03-inner
 NAME                     READY   STATUS    RESTARTS   AGE
@@ -785,12 +661,10 @@ kubectl failed, as it should, and `skaffold run` still deployed to
 `kind-p07-03-inner`. The config pins that context with
 `deploy.kubeContext`, which overrides the current context, and a
 `--kube-context` flag would override the file (Skaffold docs). The lab passes
-no flag, so the file decided.
-
-The pin did not cover everything. The warning says Skaffold could not detect
-the node platform of the active cluster, so part of the run still asked the
-decoy. The filter in this step hides the other lines, so this record does not
-show how far that reached.
+no flag, so the file decided. The pin did not cover everything: the warning
+says Skaffold could not detect the node platform of the active cluster, so
+part of the run still asked the decoy. The filter hides the other lines, so
+this record does not show how far that reached.
 
 Skaffold also decides between local and remote from the context name. A
 `kind-*` name is local. Any other name is treated as remote, and images are
@@ -811,7 +685,6 @@ deleted:
 ```sh
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' p07-03-inner-control-plane p07-03-registry
 cat /proc/pressure/memory
-docker image ls --format '{{.Repository}} {{.Size}}' | grep -E '^(kindest/node|node|registry|localhost:5001/greeter) ' | sort -u
 ```
 
 <!-- gate: output -->
@@ -821,71 +694,43 @@ p07-03-inner-control-plane   573.6MiB / 15.61GiB   24.18%
 p07-03-registry              19.36MiB / 15.61GiB   0.32%
 some avg10=0.00 avg60=0.00 avg300=0.00 total=66
 full avg10=0.00 avg60=0.00 avg300=0.00 total=66
-# ...
-kindest/node 1.34GB
-localhost:5001/greeter 252MB
-node 253MB
-registry 71.2MB
 ```
 
 The node container used 573.6 MiB and the registry 19.36 MiB, about 0.58 GiB
-together. Memory pressure read `some avg10=0.00`. The three base images add up
-to about 1.7 GB. The greeter image is built on `node` and shares its layers,
-so it adds less than its listed size. The script itself ran for about two
-minutes on the runner. Then it removes both containers:
-
-```sh
-docker rm -f p07-03-registry
-kind delete cluster --name p07-03-inner
-```
-
-<!-- gate: output -->
-```
-p07-03-registry
-Deleting cluster "p07-03-inner" ...
-Deleted nodes: ["p07-03-inner-control-plane"]
-```
+together. Memory pressure read `some avg10=0.00`. The kind node image is
+1.34 GB, and `node` and `registry` add 253 MB and 71.2 MB, so plan on about
+1.7 GB of images on disk. The greeter image is built on `node` and shares
+its layers. The script ran for about two minutes on the runner, and its last
+step removes the registry container and the cluster.
 
 #### When each tool fits
 
-Only Skaffold ran in this section. The others are cited, and the table is
-short because the choice is not about speed alone. It is about what the
-container and the namespace allow.
+Only Skaffold ran in this section. The others are cited, and the choice is
+not about speed alone. It is about what the container and the namespace
+allow.
 
 | Tool | How it gets your change into the cluster | What it needs | Source |
 |---|---|---|---|
 | Skaffold sync (run here) | Copies changed files into a writable path, then the process restarts | `tar` in the container and a path its user can write | [Skaffold file sync](https://skaffold.dev/docs/filesync/) |
-| Tilt `live_update` | Runs `sync` and `run` steps; a change that matches the build context but no `sync` step makes a full build | `restart_process` does not work with scratch or distroless images | [Tilt Live Update reference](https://docs.tilt.dev/live_update_reference.html) |
-| mirrord | Runs a local process in the cluster's context, with no rebuild or deploy | A `mirrord-agent` Pod with `CAP_NET_ADMIN`, `CAP_NET_RAW`, `CAP_SYS_PTRACE` and `CAP_SYS_ADMIN`, which `restricted` refuses | [mirrord architecture](https://metalbear.com/mirrord/docs/reference/architecture.md) |
+| Tilt `live_update` | Runs `sync` and `run` steps in the order `initial_sync`, `fall_back_on`, `sync`, `run`; a change that matches the build context but no `sync` step makes a full build | `restart_process` does not work with scratch or distroless images | [Tilt Live Update reference](https://docs.tilt.dev/live_update_reference.html) |
+| mirrord | Runs a local process in the cluster's context, with no rebuild or deploy. Incoming traffic is mirrored by default; `steal` redirects it, and stealing HTTPS is marked Teams | A `mirrord-agent` Pod with `CAP_NET_ADMIN`, `CAP_NET_RAW`, `CAP_SYS_PTRACE` and `CAP_SYS_ADMIN`, which `restricted` refuses | [mirrord architecture](https://metalbear.com/mirrord/docs/reference/architecture.md), [incoming traffic](https://metalbear.com/mirrord/docs/using-mirrord/incoming-traffic) |
 | Telepresence | Re-routes cluster traffic to a process on your machine | A traffic manager in the cluster, as [14.16](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#2-strategy-a-telepresence-traffic-re-routing) walks through | [14.16](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#2-strategy-a-telepresence-traffic-re-routing) |
 
-The [14.16 decision matrix](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#mental-model)
-says which tool fits which job, and the same chapter covers mirrord's agent
-and the Pod Security problem. This section does not repeat them. The point
-for this chapter is narrower. Sync and live-update tools need a container
-with `tar` or a shell and a writable path. Traffic tools need no rebuild at
-all, but they need capabilities that `restricted` refuses. Pick the tool by
-what the service and the namespace allow.
+The [14.16 decision matrix](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#diagram-b-inner-loop-strategy-trade-off-matrix-ascii)
+says which tool fits which job, and the same chapter covers
+[mirrord's agent and the Pod Security problem](../14-eks-in-production-a-to-z/16-developer-experience-for-k8s-teams.md#mental-model).
+This section does not repeat them. The point for this chapter is narrower.
+Sync and live-update tools need a container with `tar` or a shell and a
+writable path. Traffic tools need no rebuild at all, but they need
+capabilities that `restricted` refuses. Pick the tool by what the service
+and the namespace allow.
 
-#### Cited, not run
-
-- **mirrord.** Cited only. It was not run. Sources: the
-  [incoming traffic page](https://metalbear.com/mirrord/docs/using-mirrord/incoming-traffic)
-  (mirror is the default and sends a copy, steal redirects the traffic, and
-  stealing HTTPS is marked Teams) and the
-  [architecture page](https://metalbear.com/mirrord/docs/reference/architecture.md)
-  (the agent and its four capabilities).
-- **Tilt `live_update`.** Cited as the alternative to Skaffold sync, not run.
-  Source: the
-  [Tilt Live Update reference](https://docs.tilt.dev/live_update_reference.html)
-  (the steps run in the order `initial_sync`, `fall_back_on`, `sync`, `run`).
-- **Telepresence.** Covered by 14.16, linked above and not repeated here.
-- **macOS and Windows.** The recording is Linux x86_64 on the runner only.
-  The script has checksum pins for darwin and for arm64 and is written to run
-  on a Mac, but it was not run there.
-- **A compiled language.** No compiled service was synced. A Go binary has to
-  be rebuilt, as 14.16's Go service must be. That a real rebuild costs more
-  than this one is stated as reasoning in 0f, not as a measurement.
+Not run, and not claimed: mirrord, Tilt and Telepresence (cited above);
+macOS and Windows (the recording is Linux x86_64 on the runner only, and the
+script's checksum pins for darwin and arm64 were not exercised); and a
+compiled language, since no compiled service was synced. A Go binary has to
+be rebuilt, as 14.16's Go service must be, and that a real rebuild costs more
+than this one is reasoning, not a measurement.
 
 ### 1. Pre-commit: the cheapest gate, on your machine
 
@@ -2801,26 +2646,6 @@ jobs:
     # download digest-* -> pinned, checksum-verified kustomize -> edit set image -> PR
 ```
 
-The inner loop on kind (steps 0a to 0i), as the lab ran it:
-
-```sh
-docker run -d --restart=no --name p07-03-registry --network kind -p 127.0.0.1:5001:5000 registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
-skaffold dev -f skaffold-sync.yaml --default-repo localhost:5001 --kube-context kind-p07-03-inner --namespace p07-03-inner --port-forward=off
-skaffold run -f skaffold-sync.yaml --default-repo localhost:5001 --namespace p07-03-inner   # the context comes from deploy.kubeContext
-```
-
-```toml
-# /etc/containerd/certs.d/localhost:5001/hosts.toml, on each node
-[host."http://p07-03-registry:5000"]
-```
-
-```yaml
-# the sync stanza, under the artifact in skaffold-sync.yaml
-sync:
-  manual:
-    - {src: server.js, dest: /app/live}
-```
-
 Checklist:
 
 - [ ] Every gating stage fails the build, and each scanner has a **control**
@@ -2844,8 +2669,9 @@ Checklist:
       (Trivy's `expired_at`, or the `expiry` check)
 - [ ] `cosign verify` names the **exact identity, branch included**
 - [ ] A dev loop syncs into a **writable volume path** and keeps
-      `readOnlyRootFilesystem: true`; the context is **pinned in the file**
-      to a `kind-*` name and the registry binds `127.0.0.1` only
+      `readOnlyRootFilesystem: true`, and that **dev-only image never enters
+      the promotion path**; the context is **pinned in the file** to a
+      `kind-*` name and the registry binds `127.0.0.1` only
 - [ ] CI holds **no cluster credential**; its last step is a **pull request**
       that bumps the kustomize `images:` digest
 - [ ] Promotion = the **same digest** moved overlay to overlay by reviewed

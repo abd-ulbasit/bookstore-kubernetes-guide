@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lab 07.03, extension: the inner loop on kind, steps 0a to 0h. Tier A (kind).
+# Lab 07.03, extension: the inner loop on kind, steps 0a to 0i. Tier A (kind).
 #
 # What it shows. (1) A local registry wired into a kind node the way kind
 # documents it: a registry container on the kind network, a containerd
