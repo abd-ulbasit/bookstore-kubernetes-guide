@@ -698,8 +698,8 @@ namespaces left: 0
 ## done
 
 # Step 9a to 9h, recorded later by running examples/security-lab/labs/06-03-collector.sh
-# on a GitHub-hosted runner, through the generic job of lab-on-runner.yml, with the
-# harness's "Runner recording" header. Run URL:
+# on a GitHub-hosted runner, through the generic job of lab-on-runner.yml (the harness's
+# "Runner recording" header is not kept in this file). Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50331599261 (attempt 1)
 # Commit: 2f2c770e8c7fb3fcf2435d4e59d6f03995e2f4cc, the harness's temporary commit of the
 # worktree on top of 4dd7b1c3d675b5f7e6cab1383555c841fd3a1b31, with the script
