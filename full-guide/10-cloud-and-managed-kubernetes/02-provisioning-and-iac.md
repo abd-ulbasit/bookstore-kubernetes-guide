@@ -56,7 +56,7 @@ reference is *Production Kubernetes* (Deployment Models).
 > Google's docs or the repo's files, and none of them ran on a cluster. What
 > ran locally is named where it appears: the Terraform root module passes
 > `terraform fmt`, `terraform init -backend=false` and `terraform validate`,
-> and Trivy config scans it. The scale lab in step 2a also ran, on a
+> and Trivy config scans it. The scale lab in section 2a also ran, on a
 > GitHub-hosted runner with no cluster and no cloud account (checked
 > 2026-12-18). Run the cloud commands only against clusters you own.
 > Placeholders only: `$CLUSTER_NAME`, `your-org`, `123456789012`,
@@ -107,7 +107,7 @@ is your job, not the provider's.
 | Secrets in state. State and plan files hold values in plain text, and `sensitive = true` only hides them from CLI output. | An encrypted, locked backend (`encrypt` and `use_lockfile`) in the root module. Who may read the state bucket is a bucket-policy decision, and a saved plan is handled as a secret. | [14.01](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md), [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
 | Unpinned providers and modules. A floating version can change the cluster's shape on the next `apply`. | Exact pins in the HCL and a committed `.terraform.lock.hcl` that records the provider hashes. | [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
 | Drift and unreviewed change. A console edit, or an apply nobody read. | `terraform plan -out` reviewed before `apply`, and a drift check that exits 2 when the plan has changes (step 2). | [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
-| One shared state for everything. One bad apply, one lock and one read grant cover every environment, and a root that reads another's output with `terraform_remote_state` needs read access to that whole state. | State split by blast radius, one role per root, module sources pinned to a tag, and the state bucket treated as a trust boundary (step 2a). | [14.01](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md), [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
+| One shared state for everything. One bad apply, one lock and one read grant cover every environment, and a root that reads another's output with `terraform_remote_state` needs read access to that whole state. | State split by blast radius, one role per root, module sources pinned to a tag, and the state bucket treated as a trust boundary (section 2a). | [14.01](../14-eks-in-production-a-to-z/01-terraform-state-in-production.md), [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) |
 | An over-broad provisioning identity. A role that can create or change anything in the account. | No cluster-admin access for the identity that runs Terraform (`enable_cluster_creator_admin_permissions = false`), with named access entries instead (step 2). | [10.03](03-cloud-identity.md), [14.07](../14-eks-in-production-a-to-z/07-infrastructure-cicd-and-drift.md) for the pipeline's scoped role |
 
 The public endpoint and the network path to it belong to
@@ -188,7 +188,7 @@ chapter adds **no workload manifests**. The Bookstore is *unchanged* on a
 managed cluster, which is the point of standardising on portable Kubernetes
 APIs. The cluster-creation steps are cited, not run, apart from the
 `--workload-pool` expression in step 1. Two parts are checked locally: the
-Terraform root module and the scale lab in step 2a.
+Terraform root module and the scale lab in section 2a.
 
 > **Run on GKE 1.37.1-gke.1552000 (2026-11-04):** the `--workload-pool`
 > expression in the `gcloud` step below, which expands to
@@ -198,7 +198,7 @@ Terraform root module and the scale lab in step 2a.
 > cluster, the auth plugin entry in the generated kubeconfig, and the dev
 > overlay's Ingress (a server dry-run and `kubectl get ingressclass`).
 
-> **Run on a GitHub-hosted runner (2026-12-18):** step 2a, the section after
+> **Run on a GitHub-hosted runner (2026-12-18):** section 2a, the section after
 > step 2, ran [`10-02-scale.sh`](../examples/security-lab/labs/10-02-scale.sh)
 > with Terraform 1.14.8. It needed no cluster and no cloud account. Its
 > transcript is [`10-02.txt`](../examples/security-lab/evidence/10-02.txt), and
@@ -536,9 +536,10 @@ as Terraform roots and measures them.
 
 #### Lab header
 
-- **Tier:** none. No cluster, no containers and no cloud account. The script
-  makes one temporary directory and deletes it. It uses the network only to
-  download Terraform and two providers. Run it only on a machine you own.
+- **Tier:** A, with cluster=none. The lab builds no cluster, no container and
+  no cloud account. The script makes one temporary directory and deletes it.
+  It uses the network only to download Terraform and two providers. Run it
+  only on a machine you own.
 - **Script:** [`10-02-scale.sh`][script]. It needs `curl`, `git`, `unzip`,
   `jq` and `python3`. To run it on a GitHub-hosted runner:
 
@@ -549,7 +550,8 @@ as Terraform roots and measures them.
 
 - **Versions:** Terraform 1.14.8, the pin of step 2, checked against the
   SHA-256 that HashiCorp publishes beside the release. Providers
-  `hashicorp/external` 2.4.2 and `hashicorp/local` 2.9.1, both exact.
+  `hashicorp/external` 2.4.2 and `hashicorp/local` 2.9.1, both exact. The
+  providers are pinned by version only. The lab does not commit a lock file.
 - **Where it ran:** a GitHub-hosted runner (Linux amd64, 4 vCPU, about 16 GiB),
   on 2026-12-18, as [run 50307929123][run] (attempt 1). It was the second
   harness run. The first passed and the script was improved before the
@@ -718,6 +720,32 @@ No changes. Your infrastructure matches the configuration.
 With `-lock-timeout=60s` the second plan waits for the lock and then reports no
 changes. In the split estate the same situation does not arise across roots: a
 plan in `prod` runs while `dev` holds its own lock.
+
+Real estates rarely start from nothing: the usual job is to split an existing
+monolith state without destroying and recreating anything. The lab builds the
+split from scratch and did not run a migration, so this paragraph is cited, not
+run. The Terraform docs describe these routes:
+
+- `terraform state mv` renames or moves an address in state. The page warns
+  that by default Terraform reads a renamed or moved resource configuration as
+  "a request to delete the old object and create a new object at the new
+  address", and that
+  in a team nobody should change anything between your configuration edit and
+  the `state mv`, or someone can plan a destroy and create. It lists `-state`
+  and `-state-out` only as legacy options for local state
+  ([state mv][state-mv]).
+- A `removed` block with `lifecycle { destroy = false }` drops an object from
+  one root's state without destroying it, and an `import` block, with a
+  matching `resource` block, brings the existing object into the new root's
+  state on `apply` ([removed][removed], [import][import]).
+- A `moved` block updates an address without destroying the object. Its page
+  covers refactors inside one configuration and says a module may only make
+  `moved` statements about its own objects and its child modules. It does not
+  address moving objects between separate states ([refactoring][refactoring]).
+
+Whichever route you pick, finish with a plan in both the old and the new root
+and expect no changes before anyone applies. [14.01][ch-14-01] has the table
+of state commands.
 
 ```sh
 (cd split/dev && terraform apply -auto-approve -var gate=1 >/dev/null 2>&1 &)
@@ -930,7 +958,7 @@ and later are under the Business Source License, with IBM as licensor
 | Option | Unit of work | Runs on | State | Licence or cost | Here |
 |---|---|---|---|---|---|
 | Plain roots | a directory with a backend | Terraform 1.14.8 CLI | one per root | BUSL (1.6.0 and later) | run, lab steps 2c to 2g |
-| Terraform Stacks | components and deployments | HCP Terraform | isolated per deployment | counts toward resources under management | cited |
+| Terraform Stacks | components and deployments | HCP Terraform (per the Stacks page) | isolated per deployment | counts toward resources under management | cited |
 | Terragrunt v1.2.4 (2026-12-03) | units and stacks | OpenTofu or Terraform CLI | one generated backend block per unit | MIT | cited |
 | OpenTofu v1.13.12 (2026-12-17) | as Terraform | OpenTofu CLI | encrypted at rest on request | MPL-2.0 | cited |
 
@@ -955,11 +983,9 @@ and later are under the Business Source License, with IBM as licensor
   `tofu`. Its documentation does not name the release that added encryption,
   so this chapter does not either ([state encryption][tofu-enc]).
 
-Which one? With fewer than five near-identical trees, separate roots and a
-short script are enough. [14.01][ch-14-01] puts the line at five or more
-trees, where the repeated backend blocks become real pain and Terragrunt pays
-for itself. An HCP Terraform shop that wants one deployment per environment,
-each with its own state, gets that shape from Stacks.
+Which one? [14.01][ch-14-01] gives the rule for Terragrunt. An HCP Terraform
+shop that wants one deployment per environment, each with its own state, gets
+that shape from Stacks.
 
 #### Cited, not run
 
@@ -975,6 +1001,8 @@ step ran them:
 - `terraform_remote_state` against a remote backend, and `tfe_outputs`. Both
   need an account. The lab reads a local file.
 - Atlantis and Spacelift. [14.07][ch-14-07] already covers them.
+- Splitting an existing state with `state mv`, `removed` and `import` blocks,
+  and `moved` blocks for module refactors. The lab never migrates a state.
 
 [script]: ../examples/security-lab/labs/10-02-scale.sh
 [evidence]: ../examples/security-lab/evidence/10-02.txt
@@ -997,6 +1025,10 @@ step ran them:
 [tg-stacks]: https://docs.terragrunt.com/features/stacks/
 [tg-backend]: https://docs.terragrunt.com/features/state-backend/
 [tofu-enc]: https://opentofu.org/docs/language/state/encryption/
+[state-mv]: https://developer.hashicorp.com/terraform/cli/commands/state/mv
+[removed]: https://developer.hashicorp.com/terraform/language/block/removed
+[import]: https://developer.hashicorp.com/terraform/language/import
+[refactoring]: https://developer.hashicorp.com/terraform/language/modules/develop/refactoring
 
 ### 3. The same cluster as a Cluster API object (clusters as Kubernetes)
 
@@ -1157,7 +1189,7 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
   *exact* teardown, unlike a manual click-sweep. **Modules** are
   parameterised cluster definitions (the IaC analogue of a Helm chart /
   Kustomize base) so dev/staging/prod/region clusters are one definition with
-  different variables, and one state each (see [step
+  different variables, and one state each (see [section
   2a](#2a-terraform-at-scale-split-the-state-version-the-modules-count-the-plan)).
 - **Cluster API: the controller pattern applied to clusters.** CAPI is the
   [Part 08 ch.05](../08-day-2-operations/05-operators-and-crds.md) operator
@@ -1198,10 +1230,10 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 
 > **In production: Terraform state is production-critical infrastructure.**
 > Use a **remote, locked, versioned, encrypted** backend (S3 with
-> `use_lockfile`, GCS or Azure Blob); never local state for a team (the scale lab in step 2a uses it
-> only because it has no account); restrict
-> who can `apply`; gate `apply` behind a reviewed `plan` (Atlantis / HCP
-> Terraform / a CI plan comment). A corrupted or lost state file detaches
+> `use_lockfile`, GCS or Azure Blob); never local state for a team (the scale
+> lab in section 2a uses it only because it has no account); restrict who can
+> `apply`; gate `apply` behind a reviewed `plan` (Atlantis / HCP Terraform /
+> a CI plan comment). A corrupted or lost state file detaches
 > Terraform from reality. Treat it with the same care as etcd ([Part 08 ch.02](../08-day-2-operations/02-backup-and-dr.md)).
 > The GKE example module at `examples/gke/terraform` keeps local state, so it
 > is fit for a single-operator lab only (checked 2026-11-04).
@@ -1222,7 +1254,7 @@ kubectl delete cluster bookstore        # CAPI controllers tear down the cloud i
 > [ch.01](01-managed-kubernetes-model.md) supported window. Unpinned IaC is the
 > infra-layer version of the `:latest` image anti-pattern (Part 05 ch.03).
 > A git module source pins with `?ref=` set to a tag, never a branch, and a
-> registry module pins with an exact `version`; see [step
+> registry module pins with an exact `version`; see [section
 > 2a](#2a-terraform-at-scale-split-the-state-version-the-modules-count-the-plan).
 
 > **In production: teardown is part of the lifecycle; automate cost hygiene.**
@@ -1258,7 +1290,7 @@ az aks create -g $RG -n $CLUSTER_NAME --zones 1 2 3 --enable-cluster-autoscaler 
 terraform fmt -check && terraform init -backend=false && terraform validate
 terraform plan -out tf.plan && terraform apply tf.plan
 terraform destroy                                  # exact, state-driven teardown
-# Terraform at scale (step 2a)
+# Terraform at scale (section 2a)
 terraform plan -refresh=false     # skips managed resources; data sources still read
 terraform plan -parallelism=30    # default 10; more concurrent API calls
 terraform plan -lock-timeout=60s  # wait for another run's state lock
