@@ -1,4 +1,4 @@
-# Runner recording for 11-advanced-production-patterns/13-crd-api-design-and-versioning.md.
+# Runner recording for 11-advanced-production-patterns/13-crd-validation-versions-and-storage-migration.md.
 # It ran on a GitHub Actions runner, not on the lab host. Run URL:
 # https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50315977965 (attempt 1)
 # Commit: 7b1f9ffd360a0e152970034960c75f27de6e5414
