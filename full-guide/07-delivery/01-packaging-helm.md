@@ -13,7 +13,7 @@
 
 **Estimated time:** ~30 min read · ~90 min hands-on
 **Prerequisites:** [Part 00 ch.06](../00-foundations/06-declarative-api-model.md): the declarative manifests Helm renders · [Part 03 ch.01](../03-config-and-storage/01-configmaps.md): values as the input layer over manifests · [Part 05 ch.02](../05-security/02-pod-security.md): `restricted` PSA invariants Helm must preserve
-**You'll know after this:** • explain Helm 3 (no Tiller; releases stored as in-cluster Secrets) and revision/rollback semantics · • lay out a chart with `Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl` and `NOTES.txt` · • write Go templating with Sprig, `include`, `tpl`, `required`, `default` and `toYaml` · • use Helm hooks for the migration-Job pattern and decide library vs application charts · • render the 49-object Bookstore as a Helm chart, and keep its values from weakening the baseline
+**You'll know after this:** • explain Helm 3 (no Tiller; releases stored as in-cluster Secrets) and revision/rollback semantics · • lay out a chart with `Chart.yaml`, `values.yaml`, `templates/`, `_helpers.tpl` and `NOTES.txt` · • write Go templating with Sprig, `include`, `tpl`, `required`, `default` and `toYaml` · • use Helm hooks for the migration-Job pattern and decide library vs application charts · • render the 49-object Bookstore as a Helm chart, and keep its values from weakening the baseline · • run a chart test, a helm-unittest suite and `ct`, and name what breaks moving to Helm 4
 
 <!-- tags: helm, platform-engineering, gitops, ci-cd -->
 
@@ -176,7 +176,8 @@ lint`/`template` and read the render; (2) create a PSA-labelled namespace and
 (`list`/`status`/`get manifest`/`history`); (4) a values override + `helm
 upgrade` + `helm rollback`; (5) prove restricted admission with a server
 dry-run; (6) toggle a CRD-backed extra and see the honest "needs an operator"
-behaviour.
+behaviour; (7) a library chart, chart tests, helm-unittest, `ct` and Helm 4
+beside Helm 3.
 
 Subsections 1c to 1f are a second script, `labs/07-01-verify.sh`, which you
 can run from any directory. It needs no cluster and never calls `kubectl`.
@@ -207,6 +208,16 @@ Some things did not work at first, and the script now handles them:
 - A first reading of cosign alone made Argo CD look unsigned. The provenance
   route shows it is signed (1b and 1c).
 
+Subsections 7 to 7e are a third script, `labs/07-01-helm4.sh`, tier A, which
+you can run from any directory against a kind cluster you own. It is a
+separate recording from the one above: it ran on a GitHub-hosted runner, not
+the lab host, on 2026-12-18, and it exited 0. Its output is transcript steps
+13a to 13i. Its tools are Helm v3.22.1, Helm v4.3.3, helm-unittest 1.3.0 and
+`ct` v3.15.0, each checked against its published SHA-256. It needs a kind
+cluster, `kubectl`, `jq`, `git`, `curl`, `tar` and Docker. It labels its two
+namespaces `restricted` and deletes them. The node used 618.4 MiB in that
+run. What failed first in that script is listed in 7.
+
 ### 0. Prerequisites: Helm, a fresh cluster, the images (self-bootstrapping)
 
 `helm` is a single static binary; install it once
@@ -227,8 +238,11 @@ helm version
 > last Helm 3 minor line (v3.22.x). Helm 3 gets security fixes only until
 > **February 10, 2027**, and no Helm 3 release of any kind after that date
 > ([Helm 3 end of life](https://helm.sh/blog/helm-v3-end-of-life), June 2,
-> 2026). Plan the move to Helm 4 before then, and test these commands on
-> Helm 4 before you rely on them.
+> 2026). Plan the move to Helm 4 before then. Subsection
+> [7e](#7e-what-breaks-and-what-does-not) lists what changes on Helm 4: a
+> shell post-renderer becomes a plugin, `--atomic` becomes
+> `--rollback-on-failure`, and an upgrade keeps its apply method. The commands
+> in 1 to 6 were recorded on Helm 3.22.1 only.
 
 A clean local cluster + the four Bookstore images loaded (the same
 self-bootstrap as every prior chapter; the chart pulls `postgres:16`,
@@ -1712,8 +1726,10 @@ LAST SEEN   TYPE     REASON             OBJECT           MESSAGE
 An earlier attempt of this same upgrade, on a heavily loaded lab host, failed:
 the hook Job passed its 120 second `activeDeadlineSeconds`, and Helm recorded
 the revision as `failed`. Running the command again succeeded. The transcript
-header records it. That is the case `--atomic` covers: it rolls a failed
-upgrade back for you ([Helm docs](https://helm.sh/docs/helm/helm_upgrade/)).
+header records it. That is the case `--atomic` covers
+(`--rollback-on-failure` on Helm 4, see
+[7e](#7e-what-breaks-and-what-does-not)): it rolls a failed upgrade back for
+you ([Helm docs](https://helm.sh/docs/helm/helm_upgrade/)).
 
 Roll the **whole app** back to revision 1 (the original full-scale install),
 the atomic unit raw `kubectl` could not give us:
@@ -1953,6 +1969,782 @@ helm uninstall bookstore -n bookstore
 kind delete cluster --name bookstore
 ```
 
+### 7. Helm 4 beside Helm 3
+
+The latest Helm 4 release is v4.3.3, published 2026-12-06. Helm 3 gets
+security fixes only until February 10, 2027
+([Helm 3 end of life](https://helm.sh/blog/helm-v3-end-of-life)). Helm 4 is
+"expected to be compatible with the majority of existing Helm 3 charts,
+releases, and workflows", but it is "a major version with backward
+incompatible changes including to the flags and output of the Helm CLI and
+to the SDK" ([Helm 4.0.0](https://github.com/helm/helm/releases/tag/v4.0.0)).
+Subsections 7 to 7e run both versions on one kind cluster, with one small
+chart, and show which parts change. They also add a library chart, chart
+tests, helm-unittest and `ct`, the tools that keep a chart honest in CI.
+
+The third script is
+[`labs/07-01-helm4.sh`](../examples/security-lab/labs/07-01-helm4.sh). Run
+it from any directory. It is tier A: it needs a kind cluster that you own,
+with that cluster as the current `kubectl` context, and it refuses any other
+context or a remote Docker engine. The clean-up above deleted the Bookstore
+cluster, so create a new one from the config that
+[00.07](../00-foundations/07-local-cluster-setup.md) uses,
+`examples/security-lab/kind/cluster-restricted-default.yaml`, which makes
+`restricted` the default for Pod Security. The script creates two
+namespaces, `p07-01-hello` and `p07-01-ct`, labels both `restricted`, puts a
+default-deny ingress NetworkPolicy in each, and removes them at the end.
+
+It downloads four tools at pinned releases. Each download is accepted only
+when its SHA-256 matches both the pin and the release's published checksum:
+Helm v3.22.1, Helm v4.3.3, helm-unittest 1.3.0 and chart-testing (ct)
+v3.15.0. Each Helm is called by its own path, `./bin/helm3` and
+`./bin/helm4`, so nothing depends on which `helm` is installed. ct is the
+exception. It runs the first `helm` on its `PATH`, and the script puts Helm 4
+there.
+
+The charts are written by the script, and the one image is agnhost 2.68.0,
+pinned by digest. The manifests are long, so this part shows output and
+fragments, and the script holds every manifest. All of them carry the
+baseline: the Pod and container `securityContext` come from the `baseline`
+library chart of 7a, the token is not mounted, `/tmp` is an `emptyDir`, the
+resources are set, and the image is a digest.
+
+The recorded run used a GitHub-hosted runner, not the lab host, because the
+lab host is retired. The runner had Ubuntu 26.04.1 LTS, kernel
+7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory and Docker 29.4.2. The
+cluster was one kind v0.33.0 node on Kubernetes v1.37.0. The script exited 0.
+The run is
+[run 50310324974](https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50310324974),
+and its output is transcript steps 13a to 13i. The harness ran the script
+from a temporary commit of the same branch.
+
+Step 13a checks the tools and the namespaces. The script sets `$NS` to
+`p07-01-hello` and `$CTNS` to `p07-01-ct`.
+
+<!-- gate: output -->
+```text
+sha256 ok: helm-v3.22.1-linux-amd64.tar.gz  896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+sha256 ok: helm-v4.3.3-linux-amd64.tar.gz  6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+sha256 ok: unittest.tgz  086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
+sha256 ok: ct.tgz  467561730f25fe09d5e6cd09a3e1f6aa759871c657a57602947c716d9be2c583
+```
+
+```sh
+./bin/helm3 version --short
+./bin/helm4 version --short
+./bin/ct version 2>&1 | head -n 1
+helm version --short   # the helm that ct finds on its PATH
+kubectl version -o json | jq -r '"kubectl " + .clientVersion.gitVersion + ", Kubernetes " + .serverVersion.gitVersion'
+kubectl config current-context | sed 's/^kind-.*/a kind- context/'
+```
+
+<!-- gate: output -->
+```text
+v3.22.1+gd6c1a0e
+v4.3.3+gcd79a89
+Version:     v3.15.0
+v4.3.3+gcd79a89
+kubectl v1.37.2, Kubernetes v1.37.0
+a kind- context
+```
+
+The helm that ct finds is the fourth line of that output, Helm 4.3.3.
+
+```sh
+kubectl get namespace $NS $CTNS -L pod-security.kubernetes.io/enforce
+kubectl get networkpolicy -n $NS
+```
+
+<!-- gate: output -->
+```text
+NAME           STATUS   AGE   ENFORCE
+p07-01-hello   Active   0s    restricted
+p07-01-ct      Active   0s    restricted
+NAME                   POD-SELECTOR   AGE
+default-deny-ingress   <none>         0s
+```
+
+#### What failed first
+
+Earlier runs of the script, all on runners, found these. The script now
+handles each one.
+
+- The chart's `.helmignore` first listed `tests/`, which also hid
+  `templates/tests/`. `helm install` then printed `TEST SUITE: None`. The
+  entry is now `/tests/`, so it matches only the unit tests at the chart root.
+- The first chart test failed because the Pod ran before the
+  NetworkPolicy allow for it was programmed. 02.06 waits for the same thing.
+  The Helm docs also warn that a test straight after an install can fail
+  falsely while Pods become active. The test now tries six times.
+- An upgrade with no flags kept the old `--set`, so a repair needs
+  `--reset-values` (7b, 7e).
+- The helm-unittest platform archive names an install hook it does not
+  contain (7c).
+- `ct` needs a git repository with a remote, and it needs its YAML and
+  `Chart.yaml` schema checks switched off here, because they need `yamale`
+  and `yamllint` (7d).
+
+Step 13h measures the footprint at the end of the run. The node container
+used 618.4 MiB, and the namespace held four Pods. The memory pressure
+averages read 0.00. Earlier runs read between 600 and 622 MiB for the node.
+The lab was not run on a reader-sized host, so this is a runner recording
+and not a promise about your machine.
+
+```sh
+kubectl get pods -n $NS -o json | jq -r '.items | length | "pods in the lab namespace: \(.)"'
+docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' $(docker ps --filter label=io.x-k8s.kind.role --format '{{.Names}}')
+if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; else echo "no /proc/pressure/memory on this host"; fi
+```
+
+<!-- gate: output -->
+```text
+pods in the lab namespace: 4
+bookstore-control-plane: 618.4MiB / 15.61GiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=94
+full avg10=0.00 avg60=0.00 avg300=0.00 total=5
+```
+
+### 7a. A library chart consumed by an application chart
+
+A `type: library` chart ships named templates and no objects, so Helm
+refuses to install it. The lab's `baseline` chart is one. It holds the labels,
+the restricted `securityContext` and a readiness probe, written once. An
+application chart takes it through `dependencies:` with a `file://`
+repository. `helm dependency update` copies the library into `charts/` and
+writes a `Chart.lock` that records its version and digest. The concept is in
+[Application vs library charts](#how-it-works-under-the-hood). This
+subsection shows it run and does not repeat it.
+
+This is the shape of the two `securityContext` templates in the library,
+and the line in the Deployment that uses one:
+
+```text
+{{- define "baseline.podSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+{{- define "baseline.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: ["ALL"]
+{{- end }}
+```
+
+```text
+      securityContext:
+        {{- include "baseline.podSecurityContext" . | nindent 8 }}
+```
+
+Step 13b runs the refusal and the vendoring, then compares the two renders.
+
+```sh
+grep -E '^(name|type):' charts/baseline/Chart.yaml
+./bin/helm4 install nope charts/baseline -n $NS
+```
+
+<!-- gate: output -->
+```text
+name: baseline
+type: library
+Error: INSTALLATION FAILED: library charts are not installable
+```
+
+```sh
+./bin/helm4 dependency update charts/hello
+grep -v '^generated:' charts/hello/Chart.lock
+```
+
+<!-- gate: output -->
+```text
+Saving 1 charts
+Deleting outdated charts
+dependencies:
+- name: baseline
+  repository: file://../baseline
+  version: 0.1.0
+digest: sha256:0955ee52efeb9ed089f1e80a11e9893495fc240b6e4068cafbfc538c82c721c4
+```
+
+```sh
+./bin/helm4 lint charts/hello
+./bin/helm3 template hello charts/hello -n $NS > render3.yaml
+./bin/helm4 template hello charts/hello -n $NS > render4.yaml
+cmp render3.yaml render4.yaml
+diff render3.yaml render4.yaml | grep -c '^>'
+diff -B render3.yaml render4.yaml && echo "the same $(grep -c '^kind:' render4.yaml) objects, apart from empty lines"
+```
+
+<!-- gate: output -->
+```text
+==> Linting charts/hello
+[INFO] Chart.yaml: icon is recommended
+
+1 chart(s) linted, 0 chart(s) failed
+render3.yaml render4.yaml differ: byte 489, line 20
+4
+the same 5 objects, apart from empty lines
+```
+
+The two renders differ in four lines, and the difference is empty lines.
+Helm 4.3.3 leaves an empty line after each rendered document, and Helm
+3.22.1 does not. The lab observed this, and no Helm page documents it. It
+matters for a CI step that compares renders byte for byte and for snapshot
+files. Compare with `diff -B`, which ignores empty lines, and check the
+difference on your own charts before you rely on a byte comparison.
+
+Aliases, `global` values and an umbrella chart stay conceptual here. This
+subsection does not run them.
+
+### 7b. Chart tests: a pass and a fail
+
+A chart test is a Pod under `templates/tests/` with the annotation
+`helm.sh/hook: test`. `helm test RELEASE` runs it, and the container's exit
+code decides the result
+([Helm chart tests](https://helm.sh/docs/topics/chart_tests/)). The test in
+this chart is a Pod with the same baseline as the app. It connects to the
+Service by name and tries six times. Each failed attempt prints a
+`TIMEOUT` line, from agnhost's `connect` command.
+
+```text
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation
+```
+
+```text
+      args:
+        - |
+          for i in 1 2 3 4 5 6; do
+            /agnhost connect {{ .Release.Name }}:{{ .Values.service.port }} --timeout=3s && exit 0
+            sleep 2
+          done
+          exit 1
+```
+
+`helm install --wait` waits for the Pods to become Ready. It does not run
+the test, so a release can pass `--wait` and still fail its test. The
+sequence below runs the passing test, then a deliberate failure, then the
+repair.
+
+```sh
+./bin/helm4 install hello charts/hello -n $NS --wait --timeout 3m | grep -E '^(STATUS|TEST SUITE)'
+./bin/helm4 test hello -n $NS | grep -E '^(STATUS|TEST SUITE|Phase)'
+```
+
+<!-- gate: output -->
+```text
+STATUS: deployed
+STATUS: deployed
+TEST SUITE:     hello-test-connection
+Phase:          Succeeded
+```
+
+The next upgrade is the **deliberate action**. It sends the Service's
+traffic to port 9090, where nothing listens. The Pod stays Running and Ready,
+so `--wait` still passes.
+
+```sh
+./bin/helm4 upgrade hello charts/hello -n $NS --wait --timeout 3m --set service.targetPort=9090 | grep -E '^(STATUS|REVISION)'
+kubectl get pods -n $NS -l app.kubernetes.io/name=hello
+kubectl get endpointslices -n $NS -l kubernetes.io/service-name=hello -o jsonpath='the Service now sends to port {.items[0].ports[0].port}{"\n"}'
+./bin/helm4 test hello -n $NS --logs 2>&1 | grep -v -E '^(NAME|LAST DEPLOYED|NAMESPACE|REVISION|DESCRIPTION|Last Started|Last Completed)'
+echo "helm test exit status: ${PIPESTATUS[0]}"
+```
+
+<!-- gate: output -->
+```text
+STATUS: deployed
+REVISION: 2
+NAME                     READY   STATUS    RESTARTS   AGE
+hello-755f444757-sl48w   1/1     Running   0          8s
+the Service now sends to port 9090
+STATUS: deployed
+TEST SUITE:     hello-test-connection
+Phase:          Failed
+
+POD LOGS: hello-test-connection (connect)
+TIMEOUT
+TIMEOUT
+TIMEOUT
+TIMEOUT
+TIMEOUT
+TIMEOUT
+
+Error: resource Pod/p07-01-hello/hello-test-connection not ready. status: Failed, message: pod hello-test-connection failed
+helm test exit status: 1
+```
+
+The repair uses `--reset-values`. An upgrade without `--set` keeps the last
+`--set` (7e), so the bad port would stay. `--reset-values` returns the
+release to the chart's values.
+
+```sh
+./bin/helm4 upgrade hello charts/hello -n $NS --wait --timeout 3m --reset-values | grep -E '^(STATUS|REVISION)'
+./bin/helm4 test hello -n $NS | grep -E '^(STATUS|TEST SUITE|Phase)'
+```
+
+<!-- gate: output -->
+```text
+STATUS: deployed
+REVISION: 3
+STATUS: deployed
+TEST SUITE:     hello-test-connection
+Phase:          Succeeded
+```
+
+Read the failure by its word. `TIMEOUT` means the client waited and nothing
+answered. `REFUSED` is what the command prints when something answers and
+says no, and this lab did not produce it. Here the namespace has a
+default-deny ingress policy, and the chart's own policy allows only port
+8080. A packet to port 9090 is dropped, so the client times out instead of
+getting a reset. The recording shows the `TIMEOUT` lines. It did not capture
+the drop itself, so the policy is a reading of the chart and not a
+measurement. A pass from `helm install --wait` says nothing about the
+Service's port. Only the test found it.
+
+### 7c. helm-unittest
+
+helm-unittest runs YAML suites against the chart's render, with no cluster. A
+suite lives in the chart's `tests/` directory as a `*_test.yaml` file, and
+`helm unittest <chart-dir>` runs it
+([helm-unittest](https://github.com/helm-unittest/helm-unittest)). A test
+sets values, renders a template and asserts on a path, with assertions such
+as `equal`, `isKind`, `matchRegex`, `failedTemplate` and `not`. The
+[assertion docs](https://github.com/helm-unittest/helm-unittest/blob/main/DOCUMENT.md)
+list them. The chart's suite has five tests: the restricted fields of the
+Deployment, the digest pin, the labels from the library, and two negative
+cases. A suite that only passes shows little, so the negative cases prove the
+chart refuses what it should. This is a fragment of the suite:
+
+```yaml
+tests:
+  - it: pins the image by digest
+    asserts:
+      - matchRegex:
+          path: "spec.template.spec.containers[0].image"
+          pattern: '@sha256:[a-f0-9]{64}$'
+  - it: refuses a tag where a digest belongs
+    set: {image.digest: latest}
+    asserts:
+      - failedTemplate: {errorPattern: digest}
+  - it: refuses zero replicas
+    set: {replicaCount: 0}
+    asserts:
+      - failedTemplate: {errorPattern: replicaCount}
+```
+
+The last two tests are the by-hand schema refusals of
+[1a](#1a-values-the-schema-refuses), written as assertions that run in CI.
+
+The lab installs the plugin from the unpacked directory, as a Helm 4 plugin.
+Helm 4 records a local directory as a `local dev` install and skips the
+provenance check. The upstream README installs from the git repository with
+`--verify=false`, and says GPG verification of the install is not supported
+on Helm 4. The lab did not use that route. The archive's own `plugin.yaml`
+uses the older format and names an install hook that the archive does not
+contain, so the lab writes a Helm 4 `cli/v1` manifest that points at the
+archive's binary. The archive's checksum was checked first (13a), but the
+upstream install route itself was not run.
+
+Step 13f installs the plugin, then runs the suite.
+
+```sh
+cat unittest/plugin.yaml
+./bin/helm4 plugin install unittest
+./bin/helm4 plugin list
+```
+
+<!-- gate: output -->
+```text
+apiVersion: v1
+type: cli/v1
+name: unittest
+version: 1.3.0
+runtime: subprocess
+runtimeConfig:
+  platformCommand:
+    - command: ${HELM_PLUGIN_DIR}/untt-linux-amd64
+Installing plugin from local directory (development mode)
+Installed plugin: unittest
+NAME        VERSION TYPE            APIVERSION  PROVENANCE  SOURCE 
+annotate    0.1.0   postrenderer/v1 v1          local dev   unknown
+unittest    1.3.0   cli/v1          v1          local dev   unknown
+```
+
+The `annotate` row comes from the plugin that 7e installs. In the script it
+is installed before this step.
+
+```sh
+./bin/helm4 unittest charts/hello
+```
+
+<!-- gate: output -->
+```text
+### Chart [ hello ] charts/hello
+
+ PASS  the Deployment keeps the baseline    charts/hello/tests/deployment_test.yaml
+
+Charts:      1 passed, 1 total
+Test Suites: 1 passed, 1 total
+Tests:       5 passed, 5 total
+Snapshot:    0 passed, 0 total
+Time:        10.555563ms
+```
+
+The **deliberate failure** is a second suite that expects two replicas from
+a chart that renders one. The suite fails and the command exits 1, so a CI
+job that runs it stops.
+
+```sh
+./bin/helm4 unittest -f 'tests/zz_deliberate_test.yaml' charts/hello
+echo "exit status: $?"
+```
+
+<!-- gate: output -->
+```text
+### Chart [ hello ] charts/hello
+
+ FAIL  deliberate failure   charts/hello/tests/zz_deliberate_test.yaml
+    - expects two replicas
+
+        - asserts[0] `equal` fail
+            Template:   hello/templates/deployment.yaml
+            DocumentIndex:  0
+            ValuesIndex:    0
+            Path:   spec.replicas
+            Expected to equal:
+                2
+            Actual:
+                1
+# ...
+Charts:      1 failed, 0 passed, 1 total
+Test Suites: 1 failed, 0 passed, 1 total
+Tests:       1 failed, 0 passed, 1 total
+Snapshot:    0 passed, 0 total
+# ...
+Error: plugin "unittest" exited with error
+exit status: 1
+```
+
+### 7d. ct: the version check, lint and install
+
+chart-testing (`ct`) runs two checks on the charts that changed. `ct lint`
+checks that the chart version went up against the target branch, which
+defaults to `main`, and runs `helm lint`. `ct install` installs each chart
+into a namespace you name, runs its chart tests and uninstalls it
+([ct lint](https://github.com/helm/chart-testing/blob/main/doc/ct_lint.md)).
+Because it compares with a branch, `ct` needs a git repository. The script
+makes a scratch one, with the chart committed on `main` and a change on a
+second branch, and gives it a remote that points at itself.
+
+The lab's `ct.yaml` is below. `ct` can also validate `Chart.yaml` against a
+schema and lint the YAML, but those checks need `yamale` and `yamllint`,
+which the lab does not install, so they are off.
+
+```yaml
+chart-dirs: [charts]
+target-branch: main
+validate-chart-schema: false
+validate-yaml: false
+validate-maintainers: false
+check-version-increment: true
+```
+
+`ct` calls the first `helm` on its `PATH`. The script puts Helm 4.3.3 first,
+so `ct` ran on Helm 4 in this run. The ct v3.15.0 release notes do not claim
+Helm 4 support. They list a bump of the Helm 3 library and a fix for
+`--release-name`
+([ct notes](https://github.com/helm/chart-testing/releases/tag/v3.15.0)).
+The run worked, but the notes do not back it, so pin `ct` and check it
+against Helm 4 each time you upgrade either tool.
+
+Step 13g runs the version check first with the chart changed and its version
+not, which is the **deliberate failure**. Then it bumps the version to 0.1.1,
+and runs lint and the install.
+
+```sh
+(cd ctrepo && ../bin/ct lint --config ct.yaml 2>&1 | grep -v '^$' | tail -n 8)
+```
+
+<!-- gate: output -->
+```text
+Checking chart "hello => (version: \"0.1.0\", path: \"charts/hello\")" for a version bump...
+Old chart version: 0.1.0
+New chart version: 0.1.0
+------------------------------------------------------------------------------------------------------------------------
+ ✖︎ hello => (version: "0.1.0", path: "charts/hello") > chart version not ok. Needs a version bump! 
+------------------------------------------------------------------------------------------------------------------------
+Error: failed linting charts: failed processing charts
+failed linting charts: failed processing charts
+```
+
+After the bump, the same command passes.
+
+<!-- gate: output -->
+```text
+Chart version ok.
+==> Linting charts/hello
+[INFO] Chart.yaml: icon is recommended
+1 chart(s) linted, 0 chart(s) failed
+------------------------------------------------------------------------------------------------------------------------
+ ✔︎ hello => (version: "0.1.1", path: "charts/hello")
+------------------------------------------------------------------------------------------------------------------------
+All charts linted successfully
+```
+
+```sh
+(cd ctrepo && ../bin/ct install --config ct.yaml --charts charts/hello --namespace $CTNS --helm-extra-args '--timeout 3m' 2>&1 | grep -E '^(Installing|TEST SUITE|Phase|release |All charts)| ✔')
+```
+
+<!-- gate: output -->
+```text
+Installing charts...
+Installing chart "hello => (version: \"0.1.1\", path: \"charts/hello\")"...
+TEST SUITE:     hello-edut93evt8-test-connection
+Phase:          Succeeded
+release "hello-edut93evt8" uninstalled
+ ✔︎ hello => (version: "0.1.1", path: "charts/hello")
+All charts installed successfully
+```
+
+The release name ends in a suffix that changes on every run. The install
+runs the chart test from 7b, so a broken Service fails the job.
+
+In CI, a job runs the same two commands against the pull request. The
+workflow around them is not run in the lab. It needs a runner with `ct` and
+Helm on the `PATH`, a kind cluster for the second command, and a checkout
+with enough history for `ct` to compare with the target branch. Treat it as
+cited, not run (see the end of 7e).
+
+```sh
+ct lint --config ct.yaml
+ct install --config ct.yaml --charts charts/hello --namespace $CTNS
+```
+
+### 7e. What breaks and what does not
+
+Most items below are changes that the lab ran, and each one is labelled with
+its step. The flag renames other than `--atomic` are cited.
+
+**Post-renderers are plugins on Helm 4.** Helm 3 runs a post-renderer script
+directly. Helm 4 takes the name of a post-renderer plugin
+([Helm overview](https://helm.sh/docs/overview/)). Step 13e runs the same
+script on both versions. The script adds one annotation to the Deployment:
+
+```sh
+#!/bin/sh
+# Reads the rendered manifests on stdin, adds one annotation to the Deployment, writes them to stdout.
+awk '/^kind: Deployment$/ {d=1} d && /^metadata:$/ {print; print "  annotations:"; print "    p07-01/post-rendered: \"shell script\""; d=0; next} {print}'
+```
+
+```sh
+./bin/helm3 template hello charts/hello -n $NS --post-renderer ./postrender.sh | grep -B1 'post-rendered'
+```
+
+<!-- gate: output -->
+```text
+  annotations:
+    p07-01/post-rendered: "shell script"
+```
+
+The next command is the **deliberate failure**: the same flag and the same
+script on Helm 4.
+
+```sh
+./bin/helm4 template hello charts/hello -n $NS --post-renderer ./postrender.sh
+echo "exit status: $?"
+```
+
+<!-- gate: output -->
+```text
+Error: invalid argument "./postrender.sh" for "--post-renderer" flag: plugin: {Name:./postrender.sh Type:postrenderer/v1} not found
+exit status: 1
+```
+
+The fix is a plugin: a directory with a Helm 4 `plugin.yaml` and the script.
+The lab's `annotate` plugin declares `apiVersion: v1` and
+`type: postrenderer/v1`, and its script is the one above with the word
+"plugin" in the annotation. From Helm 4 every plugin carries an
+`apiVersion`, and legacy Helm 3 plugins still work until Helm 5
+([plugin overview](https://helm.sh/docs/plugins/overview)). A plugin
+installed from a local directory is a `local dev` install, which skips the
+provenance check
+([post-renderer plugin tutorial](https://helm.sh/docs/plugins/developer/tutorial-postrenderer-plugin)).
+A plugin installed from a tarball is verified by default, so a local
+directory is the weaker check
+([`helm plugin install`](https://helm.sh/docs/helm/helm_plugin_install)).
+
+```sh
+cat plugin-src/annotate/plugin.yaml
+./bin/helm4 plugin install plugin-src/annotate
+./bin/helm4 plugin list
+./bin/helm4 template hello charts/hello -n $NS --post-renderer annotate | grep -B1 'post-rendered'
+```
+
+<!-- gate: output -->
+```text
+apiVersion: v1
+type: postrenderer/v1
+name: annotate
+version: 0.1.0
+runtime: subprocess
+runtimeConfig:
+  platformCommand:
+    - command: ${HELM_PLUGIN_DIR}/annotate.sh
+Installing plugin from local directory (development mode)
+Installed plugin: annotate
+NAME        VERSION TYPE            APIVERSION  PROVENANCE  SOURCE 
+annotate    0.1.0   postrenderer/v1 v1          local dev   unknown
+  annotations:
+    p07-01/post-rendered: "plugin"
+```
+
+**A Helm 4 plugin breaks Helm 3's start-up.** The plugin now sits in the
+plugin directory under `HELM_DATA_HOME`, which the script sets for both
+Helm versions. Helm 3 still ran, but it printed an error before its version
+line. The `sed` replaces the script's scratch directory, held in `$work`,
+with `WORK`.
+
+```sh
+./bin/helm3 version --short 2>&1 | sed "s|$work|WORK|g"
+```
+
+<!-- gate: output -->
+```text
+failed to load plugins: failed to load plugin at "WORK/h-data/plugins/annotate/plugin.yaml": error unmarshaling JSON: while decoding JSON: json: unknown field "apiVersion"
+v3.22.1+gd6c1a0e
+```
+
+If one CI image carries both versions, give each its own `HELM_DATA_HOME`.
+The lab did not test a split. That advice follows from the error above.
+
+**New installs use server-side apply, and upgrades keep their method.** Step
+13d installs `legacy` with Helm 3 and upgrades it with Helm 4. The `hello`
+release was installed by Helm 4. Then it compares the field managers
+([Helm overview](https://helm.sh/docs/overview/)).
+
+```sh
+./bin/helm3 install legacy charts/hello -n $NS --wait --timeout 3m | grep -E '^(STATUS|REVISION)'
+./bin/helm4 upgrade legacy charts/hello -n $NS --wait --timeout 3m --set replicaCount=2 | grep -E '^(STATUS|REVISION)'
+```
+
+<!-- gate: output -->
+```text
+STATUS: deployed
+REVISION: 1
+STATUS: deployed
+REVISION: 2
+```
+
+The loop reads the field managers on both releases.
+
+```sh
+for r in hello legacy; do
+  kubectl get deployment $r -n $NS --show-managed-fields -o json | jq -r --arg r "$r" '.metadata.managedFields[] | select(.manager | test("helm|kubectl")) | $r + ": manager=" + .manager + " operation=" + .operation'
+done
+```
+
+<!-- gate: output -->
+```text
+hello: manager=helm operation=Apply
+legacy: manager=helm operation=Update
+```
+
+The Helm 4 upgrade kept client-side apply, so `legacy` still reads `Update`.
+An upgrade with `--server-side=true` switches it to `Apply`.
+
+```sh
+./bin/helm4 upgrade legacy charts/hello -n $NS --wait --timeout 3m --server-side=true 2>&1 | grep -E '^(STATUS|REVISION|Error)'
+kubectl get deployment legacy -n $NS --show-managed-fields -o json | jq -r '.metadata.managedFields[] | select(.manager | test("helm|kubectl")) | "legacy: manager=" + .manager + " operation=" + .operation'
+```
+
+<!-- gate: output -->
+```text
+STATUS: deployed
+REVISION: 3
+legacy: manager=helm operation=Apply
+```
+
+With server-side apply the API server records a field manager for each
+field, and a second manager that sets the same field is a conflict.
+`--force-conflicts` makes Helm force changes against a conflict
+([helm install reference](https://helm.sh/docs/helm/helm_install)). The lab
+did not create a conflict, so it recorded only the apply method and the
+manager. A plain `kubectl get` hides these fields, and the loop above adds
+`--show-managed-fields` to show them. Helm 3 can list the releases that
+Helm 4 wrote, and Helm 4 upgraded a release that Helm 3 installed. That
+is the rollback path in the migration check list below.
+
+**Two flag names change.** Step 13d runs the old `--atomic` name, then the
+new one, and lists the releases with Helm 3 first.
+
+```sh
+./bin/helm3 list -n $NS
+./bin/helm4 upgrade hello charts/hello -n $NS --atomic --timeout 3m 2>&1 | grep -E '^(Flag|STATUS)'
+./bin/helm4 upgrade hello charts/hello -n $NS --rollback-on-failure --timeout 3m 2>&1 | grep -E '^(Flag|STATUS)'
+```
+
+<!-- gate: output -->
+```text
+NAME    NAMESPACE       REVISION    UPDATED                                 STATUS      CHART       APP VERSION
+hello   p07-01-hello    3           2026-12-18 14:01:24.333845803 +0000 UTC deployed    hello-0.1.0 2.68.0     
+legacy  p07-01-hello    3           2026-12-18 14:01:31.409165424 +0000 UTC deployed    hello-0.1.0 2.68.0     
+Flag --atomic has been deprecated, use --rollback-on-failure instead
+STATUS: deployed
+STATUS: deployed
+```
+
+`--atomic` still runs, with a warning, and `--rollback-on-failure` is the
+Helm 4 name. The overview says `--force` is now `--force-replace`. The
+`helm install` reference says `--wait` takes `watcher`, `hookOnly` or
+`legacy`, with `hookOnly` as the default when the flag is omitted, and that
+`--dry-run` takes `client` or `server`
+([helm install reference](https://helm.sh/docs/helm/helm_install)). The lab
+ran only the `--atomic` rename.
+
+**An upgrade with no values keeps the old values.** This is not new in
+Helm 4. An upgrade with no `--set` or `-f` keeps the last release's values,
+on both versions. An earlier check with `helm get values` on each version
+showed it, but that check is not in the recorded transcript. The transcript
+shows the repair from 7b: `--reset-values` returns the release to the
+chart's own values.
+
+#### Cited, not run
+
+The lab did not run the items below. Each one names the source the chapter
+relies on instead.
+
+- **An umbrella chart, `alias`, `global` values and a working
+  `condition` or `tags` in `Chart.yaml`.** Only a library chart and one
+  consumer, with its `Chart.lock`, are shown. The concept stays in the
+  paragraph under "How it works". Source:
+  [Helm, Charts](https://helm.sh/docs/topics/charts/).
+- **helm-diff.** Named only, not run. Source:
+  [helm-diff](https://github.com/databus23/helm-diff).
+- **A `ct` workflow in CI, `ct lint --all` and several charts at once.** `ct`
+  ran on one chart in a scratch git repository, with its YAML and
+  `Chart.yaml` schema checks off. Source:
+  [ct lint](https://github.com/helm/chart-testing/blob/main/doc/ct_lint.md).
+- **Helm 4 status waiting, Wasm plugins, charts v3, install by OCI digest and
+  multi-document values.** The timing of `--wait=watcher` against `legacy` was
+  not compared. `HELM_EXPERIMENTAL_CHART_V3` was not set. Sources:
+  [Helm overview](https://helm.sh/docs/overview/) and
+  [`helm install`](https://helm.sh/docs/helm/helm_install).
+- **`--force-conflicts` and `--take-ownership` under server-side apply.** Only
+  the apply method and the field manager were recorded. Source:
+  [`helm install`](https://helm.sh/docs/helm/helm_install).
+- **helm-unittest installed by its documented route**
+  (`helm plugin install <git url> --verify=false`). The lab installs the
+  SHA-256-checked platform archive from a local directory instead. Source:
+  [helm-unittest](https://github.com/helm-unittest/helm-unittest).
+- **A reader-sized host.** The lab ran on a runner only. The footprint was
+  measured there: 618.4 MiB for the node container in the recorded run, and
+  four small Pods.
+
 ## How it works under the hood
 
 **The render pipeline.** `helm install/upgrade/template` (1) loads the chart
@@ -2073,9 +2865,11 @@ point of Parts 04–05 (you would no longer see *why* postgres runs as UID 999
 with `fsGroup`, a read-only root filesystem and emptyDir mounts for the paths it
 writes). So the chart ships **in-house
 templates** for those three; subchart dependency mechanics are taught here
-conceptually. Helm also has a special **`crds/`** directory (plain YAML,
-installed once before templates, never upgraded/deleted by Helm). This chart
-intentionally uses **value toggles** for CRD-backed *instances* instead,
+conceptually, apart from a library chart and its lockfile, which
+[7a](#7a-a-library-chart-consumed-by-an-application-chart) runs. Alias,
+`global` values and umbrella charts stay conceptual. Helm also has a special
+**`crds/`** directory (plain YAML, installed once before templates, never
+upgraded/deleted by Helm). This chart intentionally uses **value toggles** for CRD-backed *instances* instead,
 because the CRDs belong to external operators (Prometheus Operator, KEDA,
 Gateway API, Kyverno, external-snapshotter) installed via *their* charts: a
 chart should not ship someone else's CRDs, and the toggles make a vanilla
@@ -2084,9 +2878,11 @@ install succeed while keeping each object schema-correct when enabled.
 **Chart testing.** `helm lint` (structure, template parse, schema), `helm
 template` (render + read), `kubectl apply --dry-run=client/server` (built-in
 schema / full admission incl. PSA), and `helm test` (run `helm.sh/hook: test`
-objects against a live release). For CI at scale: `ct` (chart-testing:
-lint-and-install on a kind cluster), `helm-unittest` (assert rendered values),
-and `helm-diff` (preview an upgrade's three-way diff before applying).
+objects against a live release; [7b](#7b-chart-tests-a-pass-and-a-fail) runs
+one). For CI at scale: `ct` (chart-testing: lint-and-install on a kind
+cluster, [7d](#7d-ct-the-version-check-lint-and-install)), `helm-unittest`
+(assert rendered values, [7c](#7c-helm-unittest)), and `helm-diff` (preview an
+upgrade's three-way diff before applying; named here, not run).
 
 ## Production notes
 
@@ -2096,6 +2892,37 @@ and `helm-diff` (preview an upgrade's three-way diff before applying).
 > should enforce `version` increments (chart-testing's
 > `check-version-increment`). Consumers pin a chart version exactly as they
 > pin an image tag.
+
+> **In production: test the chart in CI, not by hand.** Run `ct lint` and
+> `ct install` on a kind cluster for each changed chart
+> ([7d](#7d-ct-the-version-check-lint-and-install)), run `helm unittest` over
+> the render ([7c](#7c-helm-unittest)), and run the chart tests against the
+> live release ([7b](#7b-chart-tests-a-pass-and-a-fail)). A passing
+> `helm install --wait` does not prove the release works.
+
+> **Helm 3 to Helm 4 migration check list.** Work through these before you
+> move a pipeline. Each item links to the subsection that shows it.
+>
+> 1. Pin both versions and call each by its path, `helm3` and `helm4`, in CI
+>    ([7](#7-helm-4-beside-helm-3)).
+> 2. Replace shell post-renderers with post-renderer plugins
+>    ([7e](#7e-what-breaks-and-what-does-not)).
+> 3. Rename `--atomic` to `--rollback-on-failure` and `--force` to
+>    `--force-replace` in every pipeline.
+> 4. Decide the apply method per release. New installs use server-side apply.
+>    Upgrades keep the release's method unless you pass `--server-side`
+>    ([7e](#7e-what-breaks-and-what-does-not)).
+> 5. Check field managers, and decide on `--force-conflicts`, before a
+>    server-side upgrade.
+> 6. Give each Helm its own `HELM_DATA_HOME` when both share an image.
+> 7. Compare renders with `diff -B`, which ignores empty lines
+>    ([7a](#7a-a-library-chart-consumed-by-an-application-chart)).
+> 8. Check that your `ct` and helm-unittest versions work with Helm 4
+>    ([7c](#7c-helm-unittest), [7d](#7d-ct-the-version-check-lint-and-install)).
+> 9. Keep a rollback path. Helm 3 can still list the releases Helm 4 wrote
+>    ([7e](#7e-what-breaks-and-what-does-not)).
+> 10. Set a date. Helm 3 security fixes end on February 10, 2027
+>     ([Helm 3 end of life](https://helm.sh/blog/helm-v3-end-of-life)).
 
 > **In production: publish charts to an OCI registry, signed.** `helm package`
 > then `helm push bookstore-0.1.1.tgz oci://<REGISTRY>/charts` (Helm 3 OCI
@@ -2127,13 +2954,18 @@ and `helm-diff` (preview an upgrade's three-way diff before applying).
 > Git, `helm rollback` becomes a Git revert, and drift is auto-corrected.
 > That is [ch.04](04-gitops-argocd.md); the chart here is built to be rendered
 > by a controller (no `--set` of secrets, deterministic output; verified: two
-> renders are byte-identical, no `randAlphaNum`/`now` in templates, which is
-> mandatory or every reconcile shows false drift).
+> renders by the same Helm are byte-identical, no `randAlphaNum`/`now` in
+> templates, which is mandatory or every reconcile shows false drift; Helm 3
+> and Helm 4 differ by empty lines, see
+> [7a](#7a-a-library-chart-consumed-by-an-application-chart)).
 
 > **In production: prefer `helm upgrade --install --atomic --wait --timeout`.**
+> On Helm 4 the flag is `--rollback-on-failure`; `--atomic` still runs there
+> with a deprecation warning ([7e](#7e-what-breaks-and-what-does-not)).
 > `--install` makes it idempotent (first run installs);
-> `--atomic` auto-rolls-back on failure so a bad deploy never leaves a
-> half-applied release; `--wait`/`--timeout` gate on readiness. Add
+> `--atomic` (`--rollback-on-failure` on Helm 4) auto-rolls-back on failure so
+> a bad deploy never leaves a half-applied release; `--wait`/`--timeout` gate
+> on readiness. Add
 > `--cleanup-on-fail` to remove objects a failed install created. Preview with
 > `helm diff upgrade` first.
 
@@ -2168,7 +3000,7 @@ helm list -n bookstore ; helm status bookstore -n bookstore
 helm get manifest bookstore -n bookstore ; helm history bookstore -n bookstore
 helm upgrade  bookstore examples/bookstore/helm/bookstore -n bookstore \
   --set namespace.create=false -f examples/bookstore/helm/bookstore/values-prod.yaml \
-  --atomic --wait
+  --atomic --wait          # --rollback-on-failure on Helm 4
 helm rollback bookstore 1 -n bookstore --wait
 helm uninstall bookstore -n bookstore
 
@@ -2185,6 +3017,18 @@ trivy config --quiet --severity HIGH,CRITICAL review
 oras cp <REGISTRY>/<CHART>@sha256:<DIGEST> <MIRROR>/<CHART>:<V>
 helm template <NAME> oci://<MIRROR>/<CHART>@sha256:<DIGEST> \
   -f values-pinned.yaml
+
+# Test and lint in CI (7b to 7d)
+helm test RELEASE -n NAMESPACE --logs
+helm unittest CHART
+ct lint --config ct.yaml
+ct install --config ct.yaml --charts CHART --namespace NAMESPACE
+# Helm 4 (7e): a plugin name, not a path
+helm plugin install DIR
+helm template RELEASE CHART --post-renderer NAME
+helm upgrade RELEASE CHART --rollback-on-failure --wait
+helm upgrade RELEASE CHART --server-side=auto
+helm upgrade RELEASE CHART --reset-values
 ```
 
 Minimal `values.yaml` skeleton (the shape; full documented set in the chart):
@@ -2222,7 +3066,8 @@ Checklist:
       in `keda.connectionSecretName`, never rendered by the chart
 - [ ] `Chart.yaml` SemVer bumped on chart changes; chart signed & pushed to
       OCI; consumers pin the version
-- [ ] `helm upgrade --install --atomic --wait`; rollback path tested
+- [ ] `helm upgrade --install --atomic --wait`
+      (`--rollback-on-failure` on Helm 4); rollback path tested
 - [ ] `values.schema.json` fixes the baseline fields of every `securityProfiles`
       entry; `--set` of a weaker value fails the render
 - [ ] Third-party charts are pinned by digest, checked for a signature by the
@@ -2231,6 +3076,12 @@ Checklist:
       signature on either route is recorded as unsigned
 - [ ] Secrets stay out of values and out of the release record in prod, and
       `helm get values --all` is treated as secret-bearing output
+- [ ] Chart tests (`helm test`), a helm-unittest suite and `ct` run in CI on
+      every chart change ([7b](#7b-chart-tests-a-pass-and-a-fail) to
+      [7d](#7d-ct-the-version-check-lint-and-install))
+- [ ] A Helm 4 plan: post-renderers are plugins, `--atomic` and `--force` are
+      renamed, each Helm has its own `HELM_DATA_HOME`, and the apply method is
+      decided per release ([7e](#7e-what-breaks-and-what-does-not))
 
 ## Test your understanding
 
@@ -2327,6 +3178,34 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
 
     </details>
 
+11. **A shell post-renderer works on Helm 3 and fails on Helm 4. What is the
+    error, and what is the fix?**
+    <details><summary>Show answer</summary>
+
+    Helm 4 reports `invalid argument "./postrender.sh" for "--post-renderer"
+    flag: plugin: ... not found` and exits 1. The flag takes a plugin name
+    now, not a path. The fix is a plugin directory with a Helm 4 `plugin.yaml`
+    (`apiVersion: v1`, `type: postrenderer/v1`), installed with
+    `helm plugin install` and named in `--post-renderer` (7e). A plugin
+    installed from a local directory skips the provenance check, so for a
+    plugin that you share, install a tarball and let Helm verify it.
+
+    </details>
+
+12. **A chart test fails, but `helm install --wait` passed on the same
+    release. What does that tell you? What would `TIMEOUT` say, compared
+    with `REFUSED`, about a NetworkPolicy?**
+    <details><summary>Show answer</summary>
+
+    `--wait` checks only that the Pods are Ready. The test reaches the Service,
+    so a wrong port can pass one check and fail the other. `TIMEOUT` means
+    nothing answered, which fits a packet that a policy dropped. `REFUSED`
+    means something answered and said no, which fits a port with no policy in
+    the way and nothing listening. In step 13c the namespace allowed only port
+    8080, the Service sent to 9090, and the client timed out (7b).
+
+    </details>
+
 ## Further reading
 
 - **Rosso et al., _Production Kubernetes_, ch.11: Building Platform
@@ -2357,3 +3236,13 @@ and name it in `keda.connectionSecretName`. The chart then only references it.
   <https://github.com/oras-project/oras>.
 - Trivy, misconfiguration scanning:
   <https://trivy.dev/latest/docs/scanner/misconfiguration/>.
+- Helm, chart tests: <https://helm.sh/docs/topics/chart_tests/>.
+- Helm, library charts: <https://helm.sh/docs/topics/library_charts/>.
+- Helm, plugins overview: <https://helm.sh/docs/plugins/overview>, and the
+  post-renderer plugin tutorial:
+  <https://helm.sh/docs/plugins/developer/tutorial-postrenderer-plugin>.
+- Helm, `helm install` reference (v4.3.3):
+  <https://helm.sh/docs/helm/helm_install>.
+- Helm 4 overview: <https://helm.sh/docs/overview/>.
+- helm-unittest: <https://github.com/helm-unittest/helm-unittest>.
+- chart-testing: <https://github.com/helm/chart-testing>.
