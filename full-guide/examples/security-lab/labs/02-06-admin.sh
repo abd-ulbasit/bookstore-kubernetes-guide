@@ -132,10 +132,11 @@ echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.
 kubectl apply -f "$work/cnp-crd.yaml"
 kubectl wait --for=condition=Established crd/clusternetworkpolicies.policy.networking.k8s.io --timeout=60s
 CMD
-# Silent gate: the run block prints the check and goes on. The lab stops, and the
-# exit trap removes what was applied, if the file is not the pinned one.
+# Silent gate: the run block prints the check and goes on. The lab stops if the
+# file is not the pinned one. The file is kept, because the exit trap deletes
+# what was applied by running kubectl delete -f on it.
 echo "9bd0852003f65a74bfee3df20b0f102de6a4a57dc4c86c39d1e89588ae214b18  cnp-crd.yaml" | (cd "$work" && sha256sum -c -) >/dev/null 2>&1 \
-  || { rm -f "$work/cnp-crd.yaml"; echo "cnp-crd.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
+  || { echo "cnp-crd.yaml does not match its pinned SHA-256; stopping" >&2; exit 1; }
 run <<'CMD'
 kubectl get crd clusternetworkpolicies.policy.networking.k8s.io -o jsonpath='bundle {.metadata.annotations.policy\.networking\.k8s\.io/bundle-version}, channel {.metadata.annotations.policy\.networking\.k8s\.io/channel}{"\n"}{range .spec.versions[*]}{.name} served={.served} storage={.storage}{"\n"}{end}'
 CMD

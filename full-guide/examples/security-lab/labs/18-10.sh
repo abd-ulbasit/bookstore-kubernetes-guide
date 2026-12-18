@@ -1012,8 +1012,8 @@ curl -sSfL https://stakater.github.io/stakater-charts/index.yaml | grep -c "dige
 CMD
 # Silent gate: the install below runs only on a chart that is the pinned digest
 # and is the digest the repository index lists.
-{ echo "$CHART_SHA  reloader-$CHART_V.tgz" | sha256sum -c - >/dev/null 2>&1 \
-  && curl -sSfL https://stakater.github.io/stakater-charts/index.yaml | grep -q "digest: $CHART_SHA"; } \
+{ echo "$CHART_SHA  reloader-$CHART_V.tgz" | sha256sum -c - \
+  && curl -sSfL https://stakater.github.io/stakater-charts/index.yaml | grep -q "digest: $CHART_SHA"; } >/dev/null 2>&1 \
   || { rm -f "reloader-$CHART_V.tgz"; echo "the Reloader chart does not match its pinned and published digest; stopping" >&2; exit 1; }
 
 step 'install Reloader in its own restricted namespace, scoped to one namespace, image pinned by digest'

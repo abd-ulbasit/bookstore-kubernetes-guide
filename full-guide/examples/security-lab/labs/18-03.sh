@@ -726,6 +726,11 @@ fetch_chart https://prometheus-community.github.io/helm-charts/index.yaml kube-p
 CMD
 check "kyverno chart matches the published digest" test -s kyverno.tgz.digest -a "$(sha256_of kyverno.tgz)" = "$(cat kyverno.tgz.digest)"
 check "kube-prometheus-stack chart matches the published digest" test -s kps.tgz.digest -a "$(sha256_of kps.tgz)" = "$(cat kps.tgz.digest)"
+# Silent gate: the check lines above only set the exit status, so stop here
+# before either chart is installed if one does not match the digest its index publishes.
+{ [ -s kyverno.tgz.digest ] && [ "$(sha256_of kyverno.tgz)" = "$(cat kyverno.tgz.digest)" ] \
+  && [ -s kps.tgz.digest ] && [ "$(sha256_of kps.tgz)" = "$(cat kps.tgz.digest)" ]; } \
+  || { rm -f kyverno.tgz kps.tgz; echo "a chart does not match the digest its index publishes; stopping" >&2; exit 3; }
 run <<'CMD'
 helm show chart kyverno.tgz | grep -E '^(name|version|appVersion):'
 helm show chart kps.tgz | grep -E '^(name|version|appVersion):'
