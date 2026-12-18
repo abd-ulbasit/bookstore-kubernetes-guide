@@ -379,7 +379,7 @@ once before applying anything.
 
 ### 2. Apply the Alertmanager configuration
 
-The `AlertmanagerConfig` CR (`monitoring.coreos.com/v1beta1`) plugs
+The `AlertmanagerConfig` CR (`monitoring.coreos.com/v1alpha1`) plugs
 into the kube-prometheus-stack-installed Alertmanager:
 
 ```bash
@@ -997,7 +997,7 @@ over a production EKS platform.
 
 ```bash
 # Pinned install — assumes kube-prometheus-stack already installed
-# (the AlertmanagerConfig CRD lives in monitoring.coreos.com/v1beta1)
+# (the AlertmanagerConfig CRD lives in monitoring.coreos.com/v1alpha1)
 
 # 1. Apply the routing tree + sample rule
 kubectl apply -f examples/bookstore-platform/incident/pagerduty-integration.yaml

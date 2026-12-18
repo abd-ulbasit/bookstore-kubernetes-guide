@@ -8,9 +8,10 @@
 # tree that groups alerts the on-call's brain can handle.
 #
 # !!! CRD-INTRINSIC DRY-RUN
-#   `AlertmanagerConfig` is `monitoring.coreos.com/v1beta1` (or v1alpha1
-#   in older Prometheus Operators). WITHOUT kube-prometheus-stack:
-#     no matches for kind "AlertmanagerConfig" in version "monitoring.coreos.com/v1beta1"
+#   `AlertmanagerConfig` is `monitoring.coreos.com/v1alpha1` (the only
+#   version kube-prometheus-stack 92.16.1 and Prometheus Operator v0.95.2
+#   serve). WITHOUT kube-prometheus-stack:
+#     no matches for kind "AlertmanagerConfig" in version "monitoring.coreos.com/v1alpha1"
 #   EXPECTED.
 #
 # Secret payloads (PagerDuty service key, Slack webhook URL) ARE NOT
@@ -20,7 +21,7 @@
 # Apply:
 #   kubectl apply -f examples/bookstore-platform/observability/alertmanager-routes.yaml
 ---
-apiVersion: monitoring.coreos.com/v1beta1
+apiVersion: monitoring.coreos.com/v1alpha1
 kind: AlertmanagerConfig
 metadata:
   name: bookstore-platform-routes
