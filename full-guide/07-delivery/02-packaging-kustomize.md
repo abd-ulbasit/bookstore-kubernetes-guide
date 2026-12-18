@@ -1149,6 +1149,11 @@ them, and they differ in *who is the outer tool*:
   helm install bookstore ./chart --post-renderer ./post-renderer.sh
   ```
 
+  > **Helm 4:** `--post-renderer` takes the name of a post-renderer plugin,
+  > not a script path. On Helm 4 the command above fails, and a script that
+  > Helm runs directly is Helm 3 behaviour. See
+  > [07.01, 7e](01-packaging-helm.md#7e-what-breaks-and-what-does-not).
+
 Rule of thumb: **`helmCharts:` when Kustomize/GitOps owns delivery and you
 just consume a chart; `--post-renderer` when Helm owns the release lifecycle
 and you need a final patch.** Either way the same disciplines hold: pin both
