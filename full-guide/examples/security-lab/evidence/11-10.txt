@@ -905,3 +905,267 @@ argoproj.io CRDs left: 0
 ClusterRoles left from the chart: 0
 
 ## lab complete: every check passed
+
+
+# Steps 7m to 7s, recorded later by running
+# examples/security-lab/labs/11-10-adoption.sh from full-guide/ on a GitHub
+# Actions runner, through the generic job of lab-on-runner.yml (a GitHub-hosted
+# runner, not the lab host). Run URL:
+# https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50303295564
+# (attempt 1). The commit is the harness's temporary commit
+# 6c47040314bcadf0777bc65d15df32cdbb7bec74, which holds the script on top of
+# 2d8f34969c566151f27fcca341ff01726c324585. The tool versions are those of
+# that run: a kind cluster of one node with Kubernetes v1.37.0 (kind v0.33.0,
+# node image pinned by digest in examples/security-lab/kind, containerd
+# 2.3.4), kubectl v1.37.2 and Helm v3.22.1, with Kyverno chart 3.9.2 (Kyverno
+# v1.19.2), each image pinned by digest in the script. The runner job sets
+# neither the etcd unsafe-no-fsync option nor a registry cache (the lab host
+# used both for steps 7a to 7l above). Host: Ubuntu 26.04.1 LTS, kernel
+# 7.0.0-1024-azure, 4 vCPU, about 16 GiB of memory, Docker 29.4.2. The script
+# exited 0 and every check in it passed. It ran three times on runners and
+# this is the third. The first run passed every check; the edits after it
+# fixed a jq error in step 7r (a container with no memory figure), removed
+# trailing spaces from the table, added the server dry run of step 7o and
+# made step 7r list each container. These steps are a separate run from
+# steps 7a to 7l, on a cluster of their own: the DORA numbers there and the
+# adoption numbers here come from two clusters, not one.
+## step 7m: Kyverno at a pinned chart, in a restricted namespace, with the admission and reports controllers only
+$ kubectl apply -f kyverno-ns.yaml
+chart_fetch https://kyverno.github.io/kyverno/ kyverno 3.9.2 f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+helm upgrade --install kyverno ./kyverno-3.9.2.tgz --namespace p11-10-kyverno -f kyverno-values.yaml --wait --timeout 8m 2>&1 | grep -E '^(NAME|STATUS|REVISION)'
+kubectl -n p11-10-kyverno get deploy
+namespace/p11-10-kyverno created
+kyverno-3.9.2.tgz: OK
+kyverno-3.9.2.tgz: OK
+NAME: kyverno
+NAMESPACE: p11-10-kyverno
+STATUS: deployed
+REVISION: 1
+NAME                           READY   UP-TO-DATE   AVAILABLE   AGE
+kyverno-admission-controller   1/1     1            1           21s
+kyverno-reports-controller     1/1     1            1           21s
+
+check: the admission and reports controllers are available: ok
+$ kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io' | sed 's#customresourcedefinition.apiextensions.k8s.io/##' | sort
+cleanuppolicies.kyverno.io
+clustercleanuppolicies.kyverno.io
+clusterephemeralreports.reports.kyverno.io
+clusterpolicies.kyverno.io
+clusterpolicyreports.wgpolicyk8s.io
+deletingpolicies.policies.kyverno.io
+ephemeralreports.reports.kyverno.io
+generatingpolicies.policies.kyverno.io
+globalcontextentries.kyverno.io
+imagevalidatingpolicies.policies.kyverno.io
+mutatingpolicies.policies.kyverno.io
+namespaceddeletingpolicies.policies.kyverno.io
+namespacedgeneratingpolicies.policies.kyverno.io
+namespacedimagevalidatingpolicies.policies.kyverno.io
+namespacedmutatingpolicies.policies.kyverno.io
+namespacedvalidatingpolicies.policies.kyverno.io
+policies.kyverno.io
+policyexceptions.kyverno.io
+policyexceptions.policies.kyverno.io
+policyreports.wgpolicyk8s.io
+updaterequests.kyverno.io
+validatingpolicies.policies.kyverno.io
+
+## step 7n: three tenant namespaces, restricted, and nine Deployments in them; three are deliberate, off the road
+$ kubectl apply -f tenants.yaml
+kubectl apply -f deployments.yaml
+for ns in p11-10-team-a p11-10-team-b p11-10-team-c; do kubectl -n "$ns" rollout status deploy --timeout=180s 2>&1 | tail -n 3; done
+kubectl get deploy -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.readyReplicas,LABEL:.metadata.labels.platform\.example/golden-path' | grep -E 'NAMESPACE|p11-10-team'
+namespace/p11-10-team-a created
+namespace/p11-10-team-b created
+namespace/p11-10-team-c created
+serviceaccount/app created
+networkpolicy.networking.k8s.io/default-deny created
+serviceaccount/app created
+networkpolicy.networking.k8s.io/default-deny created
+serviceaccount/app created
+networkpolicy.networking.k8s.io/default-deny created
+deployment.apps/catalog created
+deployment.apps/orders created
+deployment.apps/search created
+deployment.apps/payments created
+deployment.apps/reviews created
+deployment.apps/recommend created
+deployment.apps/mailer created
+deployment.apps/exports created
+deployment.apps/legacy-sync created
+deployment "orders" successfully rolled out
+Waiting for deployment "search" rollout to finish: 0 of 1 updated replicas are available...
+deployment "search" successfully rolled out
+deployment "recommend" successfully rolled out
+Waiting for deployment "reviews" rollout to finish: 0 of 1 updated replicas are available...
+deployment "reviews" successfully rolled out
+Waiting for deployment "legacy-sync" rollout to finish: 0 of 1 updated replicas are available...
+deployment "legacy-sync" successfully rolled out
+deployment "mailer" successfully rolled out
+NAMESPACE            NAME                           READY   LABEL
+p11-10-team-a        catalog                        1       bookstore-service
+p11-10-team-a        orders                         1       bookstore-service
+p11-10-team-a        search                         1       bookstore-service
+p11-10-team-b        payments                       1       bookstore-service
+p11-10-team-b        recommend                      1       <none>
+p11-10-team-b        reviews                        1       bookstore-service
+p11-10-team-c        exports                        1       bookstore-service
+p11-10-team-c        legacy-sync                    1       <none>
+p11-10-team-c        mailer                         1       <none>
+
+check: nine Deployments are ready: ok
+(the pause image runs no code; only the fields on the Deployments differ)
+## step 7o: the road as two ValidatingPolicy objects in Audit mode; nobody is refused
+$ kubectl apply -f policies.yaml
+kubectl get validatingpolicy
+validatingpolicy.policies.kyverno.io/p11-10-road-label created
+validatingpolicy.policies.kyverno.io/p11-10-road-contract created
+NAME                   AGE   READY
+p11-10-road-contract   0s    true
+p11-10-road-label      0s    true
+
+$ wait_results 18
+results written by the two policies: 18 of 18
+
+(deliberate: this Deployment is off the road, and Audit admits it; a server dry run, so nothing is kept)
+$ dep p11-10-team-c scratch no no | kubectl apply --dry-run=server -f -
+deployment.apps/scratch created (server dry run)
+
+$ kubectl get policyreports.wgpolicyk8s.io -A -o custom-columns='NAMESPACE:.metadata.namespace,SCOPE:.scope.name,PASS:.summary.pass,FAIL:.summary.fail,WARN:.summary.warn,ERROR:.summary.error' | grep -E 'NAMESPACE|p11-10-team'
+NAMESPACE       SCOPE         PASS   FAIL   WARN   ERROR
+p11-10-team-a   search        2      0      0      0
+p11-10-team-a   catalog       2      0      0      0
+p11-10-team-a   orders        2      0      0      0
+p11-10-team-b   recommend     1      1      0      0
+p11-10-team-b   reviews       1      1      0      0
+p11-10-team-b   payments      2      0      0      0
+p11-10-team-c   legacy-sync   0      2      0      0
+p11-10-team-c   exports       1      1      0      0
+p11-10-team-c   mailer        0      2      0      0
+
+$ jq -r '.items[] | select(.scope.kind == "Deployment" and .metadata.namespace == "p11-10-team-b" and .scope.name == "reviews") | .results[] | "\(.policy) \(.result): \(.message)"' reports.json
+p11-10-road-contract fail: the Pod template must use its own ServiceAccount, not default
+p11-10-road-label pass: success
+
+## step 7p: the adoption ratio, joined from the reports
+$ cat adoption.jq
+# One row per Deployment: its team, its name, and the result of each policy.
+[.items[]
+ | select(.scope.kind == "Deployment" and (.metadata.namespace | startswith("p11-10-team-")))
+ | {team: (.metadata.namespace | sub("p11-10-team-"; "")),
+    name: .scope.name,
+    label: ([.results[]? | select(.policy == "p11-10-road-label") | .result] | first // "none"),
+    contract: ([.results[]? | select(.policy == "p11-10-road-contract") | .result] | first // "none")}]
+| sort_by(.team, .name)
+
+$ bash ratio.sh
+team   deployment   label      contract
+a      catalog      pass       pass
+a      orders       pass       pass
+a      search       pass       pass
+b      payments     pass       pass
+b      recommend    fail       pass
+b      reviews      pass       fail
+c      exports      pass       fail
+c      legacy-sync  fail       fail
+c      mailer       fail       fail
+
+team     deployments  label        contract     on the road
+a        3            3            3            3 (100%)
+b        3            2            2            1 (33%)
+c        3            1            0            0 (0%)
+all      9            6            5            4 (44.4%)
+
+adoption: 4 of 9 Deployments are on the road = 44.4%
+by label alone it would read: 6 of 9 = 66.7%
+
+check: the ratio is 4 of 9 on the road, 6 of 9 by label alone: ok
+## step 7q: a team adopts, and the ratio moves
+$ show_exports
+kubectl apply -f exports-on-road.yaml
+kubectl -n p11-10-team-c rollout status deploy/exports --timeout=180s
+show_exports
+{"serviceAccountName":null,"automountServiceAccountToken":null,"readOnlyRootFilesystem":false,"limits":null}
+deployment.apps/exports configured
+Waiting for deployment "exports" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "exports" rollout to finish: 1 old replicas are pending termination...
+deployment "exports" successfully rolled out
+{"serviceAccountName":"app","automountServiceAccountToken":false,"readOnlyRootFilesystem":true,"limits":{"memory":"16Mi"}}
+
+$ bash ratio.sh
+team   deployment   label      contract
+a      catalog      pass       pass
+a      orders       pass       pass
+a      search       pass       pass
+b      payments     pass       pass
+b      recommend    fail       pass
+b      reviews      pass       fail
+c      exports      pass       pass
+c      legacy-sync  fail       fail
+c      mailer       fail       fail
+
+team     deployments  label        contract     on the road
+a        3            3            3            3 (100%)
+b        3            2            2            1 (33%)
+c        3            1            1            1 (33%)
+all      9            6            6            5 (55.6%)
+
+adoption: 5 of 9 Deployments are on the road = 55.6%
+by label alone it would read: 6 of 9 = 66.7%
+
+check: the ratio is now 5 of 9 on the road: ok
+(Kyverno keeps the latest result of each Deployment, not a series: a trend needs this table saved on a schedule)
+## step 7r: what Kyverno and the tenants cost in memory
+$ NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+docker stats --no-stream --format 'node container: {{.MemUsage}} memory, {{.CPUPerc}} cpu' "$NODE"
+docker exec "$NODE" crictl stats -o json | jq -r '[.stats[] | {ns: (.attributes.labels["io.kubernetes.pod.namespace"] // ""), c: .attributes.metadata.name, b: ((.memory.workingSetBytes.value // "0") | tonumber)}] | map(select(.ns | startswith("p11-10-"))) | group_by(.ns + "/" + .c) | .[] | "\(.[0].ns)/\(.[0].c): \(map(.b) | add | . / 1048576 | floor) MiB working set"'
+kubectl -n p11-10-kyverno get pods -o json | jq -r '.items[] | .metadata.name as $n | .spec.containers[] | "\($n) limit \(.resources.limits.memory // "none")"'
+cat /proc/pressure/memory
+node container: 1.072GiB / 15.61GiB memory, 10.71% cpu
+p11-10-kyverno/controller: 50 MiB working set
+p11-10-kyverno/kyverno: 52 MiB working set
+p11-10-kyverno/kyverno-pre: 0 MiB working set
+p11-10-team-a/app: 0 MiB working set
+p11-10-team-b/app: 0 MiB working set
+p11-10-team-c/app: 0 MiB working set
+kyverno-admission-controller-577959dcb7-l4vpg limit 384Mi
+kyverno-reports-controller-fc699687b-zcwpv limit 128Mi
+some avg10=0.00 avg60=0.00 avg300=0.00 total=108
+full avg10=0.00 avg60=0.00 avg300=0.00 total=3
+
+## step 7s: clean up what the lab created
+$ kubectl delete validatingpolicy p11-10-road-label p11-10-road-contract --wait=true --timeout=2m
+helm uninstall kyverno -n p11-10-kyverno --wait --timeout 3m
+kubectl delete ns p11-10-kyverno p11-10-team-a p11-10-team-b p11-10-team-c --wait=true --timeout=3m
+kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found
+kubectl get crd -o name | grep -E 'kyverno\.io|wgpolicyk8s\.io|openreports\.io' | xargs -r kubectl delete --wait=true --timeout=2m
+kubectl get clusterrole,clusterrolebinding -o name | grep -i kyverno | xargs -r kubectl delete --ignore-not-found > /dev/null
+validatingpolicy.policies.kyverno.io "p11-10-road-label" deleted
+validatingpolicy.policies.kyverno.io "p11-10-road-contract" deleted
+These resources were kept due to the resource policy:
+[ConfigMap] kyverno
+
+release "kyverno" uninstalled
+namespace "p11-10-kyverno" deleted
+namespace "p11-10-team-a" deleted
+namespace "p11-10-team-b" deleted
+namespace "p11-10-team-c" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-cel-exception-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-exception-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-global-context-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-policy-validating-webhook-cfg" deleted
+validatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-resource-validating-webhook-cfg" deleted
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-policy-mutating-webhook-cfg" deleted
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-resource-mutating-webhook-cfg" deleted
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kyverno-verify-mutating-webhook-cfg" deleted
+
+$ echo "p11-10 namespaces left: $(kubectl get ns -o name | grep -c p11-10)"
+echo "Kyverno and policy-report CRDs left: $(kubectl get crd -o name | grep -cE 'kyverno\.io|wgpolicyk8s\.io|openreports\.io')"
+echo "Kyverno webhook configurations left: $(kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name | grep -ci kyverno)"
+echo "Kyverno ClusterRoles left: $(kubectl get clusterrole -o name | grep -ci kyverno)"
+p11-10 namespaces left: 0
+Kyverno and policy-report CRDs left: 0
+Kyverno webhook configurations left: 0
+Kyverno ClusterRoles left: 0
+
+## lab complete: every check passed
