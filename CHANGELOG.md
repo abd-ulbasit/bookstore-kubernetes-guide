@@ -493,6 +493,152 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   official pages that the 02.02, 10.08 and 11.06 extensions cite to their
   Parts. Appendix E places 12.17 to 12.20 after 12.16 in the Platform/SRE/ops
   track and names 12.08 as a sixth chapter that the last ten assume.
+- Round 6: six chapters and ten extensions, each written after its lab ran
+  (PRs 152 to 167), and a first pass that made lab downloads fail closed (PR
+  151). The guide now has 172 chapters in 18 Parts that hold chapters, 152 of
+  them in Parts 00 to 15.
+  - 11.13 A CRD API that lasts (PR 159): CEL rules and their cost budget,
+    ratcheting a tighter schema under a live object, a second version with
+    conversion `None`, `status.storedVersions`, and a StorageVersionMigration
+    (stable in 1.37) before the old version is removed. It records that a
+    failed migration trimmed `status.storedVersions` on 1.37.x
+    (kubernetes/kubernetes#143102, fixed in v1.38.0). A conversion webhook,
+    OLM and `optionalOldSelf` are cited, not run.
+  - 11.14 Controller engineering and testing (PR 164): the reconcile
+    contract, stale caches and the 1.36 staleness mitigation, leader handover
+    with Leases (1 s with release-on-cancel, 16 s without), informer and
+    client limits, four test layers (envtest, kubeconform, Chainsaw and an
+    upgrade test), and a client-go and a Python tool that use server-side
+    apply. It adds `examples/controller-engineering`, and 00.06's two
+    link-later markers for it became links.
+  - 11.15 The platform API: compositions, kro and self-service inference (PR
+    167): one `InferenceEndpoint` expands to seven objects (Deployment,
+    ServiceAccount, Service, PodDisruptionBudget, ServiceMonitor, HTTPRoute
+    and LocalQueue). The chapter builds it as a Crossplane v2 composition (two
+    XRD versions, composition revisions, an offline render check, a Usage and
+    a trace) and as a kro ResourceGraphDefinition, then shows what Score
+    leaves out and a patch template that fixes it. Every endpoint gets its
+    own ServiceAccount with the token off.
+  - 19.08 Clusters as objects: Cluster API and ClusterClass (PR 166), the last
+    chapter of Part 19: a management cluster on kind, a workload cluster built
+    from a ClusterClass with the Docker provider, a version bump by one edit,
+    a stopped worker replaced by a MachineHealthCheck, the clusterapi cluster
+    autoscaler under a ServiceAccount token of its own, and `clusterctl move`
+    to a directory. Metal3, Tinkerbell and Sidero are cited, not run. The
+    19.08 link-later markers in 04.04, 08.01, 10.08, 19.04, 19.07 and the
+    Part 19 README became links, and 10.08 names Cluster API v1.15.1.
+  - 07.06 Flux in practice (PR 162): Flux 2.10.2 on kind, manifests pushed as
+    OCI artifacts and signed with cosign (an unsigned version refused), a
+    HelmRelease that fails an upgrade and rolls back, SOPS with age, image
+    automation that writes a tag and digest to Gitea, notifications, and a
+    tenant lockdown (`--no-cross-namespace-refs`, a default ServiceAccount, a
+    tenant Kustomization refused outside its namespace), with a comparison
+    with Argo CD.
+  - 07.07 Preview environments and fleet upgrade waves (PR 165): one Argo CD
+    ApplicationSet used two ways. Each open pull request gets a fenced
+    preview (quota, LimitRange, NetworkPolicy, an SCM allow-list and a reaper
+    CronJob), and a second kind cluster takes a change through two
+    RollingSync waves, with a canary that holds wave 2 and a failure inside
+    wave 2. The link-later markers between 07.06 and 07.07 became links.
+  - Extension: 07.01 Helm 4 beside Helm 3 (PR 158, steps 7 to 7e): a library
+    chart, chart tests, helm-unittest, `ct`, and what changes on Helm 4 (a
+    shell post-renderer fails, `--atomic` and `--force` are renamed, server-side
+    apply is the default, Helm 3 can still upgrade and roll back a release
+    Helm 4 wrote). The lab pins Helm v3.22.2 and v4.3.3, the security releases
+    of 2026-12-06.
+  - Extension: 07.02 Kustomize depth (PR 153, steps 9a to 9i): generators,
+    replacements, components, transformer configurations, failing builds, a
+    schema check with kubeconform and an exec KRM function (alpha, off by
+    default, and `kubectl kustomize` has no `--enable-exec`). CUE, KCL, cdk8s,
+    Timoni and Jsonnet are cited, not run.
+  - Extension: 07.03 the inner loop (PR 155, steps 0a to 0i): a kind cluster
+    with a local registry and Skaffold, timed with and without file sync (a
+    rebuild took 5.9 to 6.2 s and a sync 1.4 to 1.5 s), a sync rule that
+    cannot land on a read-only root filesystem, and a pinned `kubeContext`
+    against a decoy context.
+  - Extension: 11.02 the Go a controller is written in (PR 156, steps 0a to
+    0f), with no cluster: modules, errors, interfaces, contexts and
+    goroutines, table tests and the race detector, and reading client-go and
+    controller-runtime with `go doc`.
+  - Extension: 10.02 Terraform at scale (PR 157, lab steps 2a to 2h), with no
+    cloud: 90 services as one root and as four roots with their own state (a
+    no-change plan reads 271 objects in one and 92 in an environment root),
+    module `?ref=` pins and promotion, a floating ref, and
+    `terraform_remote_state` as a trust boundary. Terraform Stacks,
+    Terragrunt and OpenTofu are compared from their docs and not run.
+  - Extension: 11.10 adoption (PR 154, steps 7m to 7s): an adoption ratio
+    read from two Kyverno policy reports in Audit mode over nine Deployments,
+    set beside a label count and the DORA numbers, the CNCF platform maturity
+    model applied to the Bookstore platform, and platform as a product.
+  - Extension: 06.03 the Collector in two tiers (PR 160, steps 9a to 9h):
+    routing by service name splits a trace (3 kept whole, 4 kept with one
+    span), routing by trace ID does not, `tail_sampling` runs on the gateways,
+    spanmetrics and servicegraph derive RED metrics, and a gateway outage
+    makes the agents retry and then drop 28 spans, which only the resolver
+    counter showed.
+  - Extension: 13.09 (PR 152) moves `tail_sampling` from the per-node
+    DaemonSet to a gateway tier behind the `load_balancing` exporter, with
+    gateway sizing, the exporter's no-retry default, and a new question. It
+    ran no lab; the manifest in its step 5 still has one tier and the chapter
+    says so. 06.03 runs the two tiers.
+  - Extension: 15.11 alert-driven remediation (PR 161, steps 6a to 6o): an
+    Alertmanager webhook starts a Job through a receiver with a dry-run mode,
+    a rate limit, a kill switch, an approval that is good for one run and an
+    audit record, and toil is counted from the alert history. 13.12 and 15.12
+    link it.
+  - Extension: 08.04 a vCluster per team (PR 163, steps 5 to 7): vCluster
+    0.38.0 and what `restricted` refuses in its defaults, Capsule 0.15.2
+    tenants, and per-team alert routing with the Prometheus Operator, where a
+    spoofed `namespace` label is stopped by `enforcedNamespaceLabel`.
+  - Labs fail closed (PR 151): 13 of the 114 lab scripts (02-06, 05-02,
+    05-05, 05-06, 06-03, 07-01, 08-07, 11-12, 12-09, 18-03, 18-09, 18-10 and
+    18-11) went on to use a download after its checksum or digest check had
+    failed. Each now stops and removes the file. Four more (11-04, the 11-12
+    tools, 18-04 and 19-06) already failed closed and were hardened so that
+    the lab stops too. 18.09 and 18.11 say so. Where the first use of a file
+    sits in the same echoed block as its check, that use still runs before the
+    guard stops the lab; closing that needs a re-recorded transcript.
+  - Corrections in other chapters. The `AlertmanagerConfig` CRD of
+    kube-prometheus-stack 92.16.1 serves `v1alpha1` only, so 15.10 and two
+    bookstore-platform examples (`alertmanager-routes.yaml` and
+    `pagerduty-integration.yaml`) now say `v1alpha1` (PR 163). 13.11's
+    adoption answer says a count of scaffolded services is a claim and points
+    to 11.10 (PR 154). 04.04 points to 06.06's fake-node autoscaler run and to
+    19.08's run with the `clusterapi` provider (PR 166). 18.12 says Helm 4
+    needs a post-renderer as a plugin and links 07.01 (PR 158).
+  - Gates and exceptions. 19.08 registers `capd-system` (expires 2027-11-30)
+    as `privileged`, because the Docker provider's manager is privileged and
+    mounts the Docker socket. 08.04 registers `p08-04-solar-dev` (expires
+    2027-11-30), whose owner relabels it to `privileged` on purpose and has
+    the label put back. 11.15 adds a KSV-0056 exception (expires 2027-06-30)
+    for the ClusterRoles that write Services, and a gitleaks allowance for
+    one commit-id line of its transcript. The static gate's list of blocks it
+    cannot evaluate gains the Flux image kinds of 07.06, the Prometheus
+    Operator objects of 08.04, the kind configuration of 11.14, and three
+    Crossplane and kro kinds of 11.15.
+- Integration pass for round 6. The guide contents lists 07.07 (07.06, 11.13
+  to 11.15 and 19.08 were listed with their chapters), its lines for 10.02,
+  11.02, 11.10, 13.09 and 15.11 say what their extensions added, and a note
+  under Parts 00 and 08 points to Part 19; those Parts have no README of
+  their own, and the site navigation is generated. The counts in the README,
+  the about page, Appendix B, Appendix F and 15.12 are 172 chapters, 152 of
+  them in Parts 00 to 15. Appendix B has 40 more rows (head and tail
+  sampling, the collector tiers, Helm chart tests, helm-unittest, `ct`,
+  post-renderers, Kustomize `replacements` and KRM functions, kubeconform,
+  Flux, `Kustomization`, `HelmRelease`, `OCIRepository`, previews and
+  upgrade waves, the inner loop, vCluster, Capsule, per-team alert routes,
+  CEL rules, ratcheting, `storedVersions`, StorageVersionMigration, the
+  Terraform state split, module pins and Stacks, Chainsaw, the adoption
+  ratio, the CNCF maturity model, composition revisions, Usage, kro,
+  guarded auto-remediation, toil, and the Cluster API objects), and the
+  leader election row links 11.14. Appendix F's tag index has 145 tags that
+  span two or more chapters (137 before) and 374 single-chapter tags (350
+  before), with a new U group, and its GitOps path gains 07.06 and 07.07 and
+  its platform engineering path 11.13 to 11.15. Appendix D lists the six new
+  chapters, using only the sources each cites. Appendix E places 07.06 and
+  07.07 after 07.05 and 19.08 after 19.07 in the Platform/SRE/ops track, and
+  says 07.07 assumes 11.06. 14.01 points to 10.02, 14.16 to the 07.03 inner
+  loop, and 00.07 to Part 19.
 
 ### Changed
 - Seven claims the role-fit review found unsupported are corrected (PR 98): a
