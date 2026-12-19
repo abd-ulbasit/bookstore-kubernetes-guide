@@ -6,7 +6,7 @@
 > copy, and it moves a fleet change through the clusters one wave at a time.
 
 **Estimated time:** about 40 min read · about 15 min hands-on (the
-recorded run took about 11 minutes)
+recorded run took about 10 minutes)
 
 **Tier:** A, kind on your machine. Run the lab only against clusters you own.
 
@@ -129,11 +129,11 @@ ones that show the control, as output or as configuration.
 
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
-| A pull request author raises their own quota, or names another namespace | The preview's quota and LimitRange come from the platform path, which is read at `main`, not from the pull request. The AppProject `previews` allows only namespaces named `p07-07-pr-*`. (lab steps 5, 6, 7) | [01.03](../01-core-workloads/03-resources-and-qos.md) for quota; [07.04](04-gitops-argocd.md) for AppProjects |
-| The generator calls a Git server an attacker named | `applicationsetcontroller.allowed.scm.providers` in `argocd-cmd-params-cm` names the one Git API the generator may call. Any other `api` URL puts an error condition on the ApplicationSet and creates no Application. (lab step 12) | [Argo CD, allowed SCM providers][scmallow] |
+| A pull request author raises their own quota, or names another namespace | The preview's quota, LimitRange and NetworkPolicy come from the platform path, which is read at `main`. The AppProject `previews` allows namespaced objects only in namespaces named `p07-07-pr-*`. It does not tell the platform path from the pull request path, so it does not stop a pull request from adding its own NetworkPolicy, quota or Namespace under `deploy/`. The lab did not try that. (lab steps 5, 6, 7, 8) | [01.03](../01-core-workloads/03-resources-and-qos.md) for quota; [07.04](04-gitops-argocd.md) for AppProjects |
+| The generator calls a Git server an attacker named | `applicationsetcontroller.allowed.scm.providers` in `argocd-cmd-params-cm` names the one Git API the generator may call. Any other `api` URL puts an error condition on the ApplicationSet and creates no Application. An unset or empty list allows every `api` URL, so the control exists only once you set it. `applicationsetcontroller.enable.tokenref.strict.mode: "true"` limits `tokenRef` to Secrets labelled `argocd.argoproj.io/secret-type: scm-creds`, so an ApplicationSet author cannot send another Secret's token to a server they chose. (lab steps 6, 12) | [Argo CD, allowed SCM providers][scmallow] |
 | The reaper holds a key that can change more than it should | Each job gets its own token with only the scopes it needs. Argo CD reads with `read:repository`. The reaper writes with `write:repository` and `write:issue`, and nothing else. (lab steps 4, 11) | [07.04](04-gitops-argocd.md) for read-only repository credentials |
 | An Argo CD token for cluster b reaches beyond one namespace | The token for cluster b works in one namespace only, through a one-namespace Role. The cluster Secret sets `namespaces` to that namespace and `clusterResources` to `"false"`, and `resource.inclusions` limits the kinds Argo CD tracks. (lab step 17) | [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) for the cluster Secret |
-| A bad change reaches every cluster at once | The hub is the canary wave. Wave 2 starts only when the canary is Healthy, and a Degraded canary holds it. Cluster b stays on the last good release. (lab steps 21, 22, 24) | [07.05](05-progressive-delivery.md) for the health gate; [15.04](../15-day-to-day-production-ops/04-multi-environment-promotion.md) for promotion |
+| A bad change reaches every cluster at once | The hub is the canary wave. Wave 2 starts only when the canary is Healthy, and a Degraded canary holds it. A held canary leaves cluster b on the last good release. (lab steps 21, 22) Step 24 shows the other failure, where wave 2 starts and stalls Degraded. | [07.05](05-progressive-delivery.md) for the health gate; [15.04](../15-day-to-day-production-ops/04-multi-environment-promotion.md) for promotion |
 | Preview data or secrets come from production | The lab's previews hold no data and no secrets: each one is built from the pull request and the platform path only. Seeding data and issuing secrets are not run here, so the chapter makes no claim about them. | [07.04](04-gitops-argocd.md) for the repository credentials Argo CD holds |
 | A preview runs forever | A reaper CronJob closes pull requests that have not been updated for a TTL. Closing a pull request removes its Application and namespace. (lab steps 10, 11) | This chapter, the reaper section below |
 
@@ -142,9 +142,11 @@ quota refuses a Pod, the allow-list refuses a server, a strategy the
 controller does not read orders nothing, the canary holds wave 2, and a quota
 that lives only in cluster b stops wave 2. The other rows show
 configuration and its recorded effect. The lab did not try a pull request that
-edits the quota or names another namespace, so those two claims rest on how
-the sources and the project are written, and not on a refusal in the
-transcript.
+edits the quota, names another namespace, or adds a NetworkPolicy, a quota or
+a Namespace under `deploy/`, so those claims rest on how the sources and the
+project are written, and not on a refusal in the transcript. It also did not
+run the allow-list empty, or a `tokenRef` that strict mode refuses. Those two
+rest on Argo CD's source, which step 6 cites.
 
 What the docs do not promise matters as much. The progressive syncs page
 says a wave must become Healthy before the next one starts, but it does not say
@@ -207,9 +209,26 @@ Healthy. Both clusters sit on the same Docker network.
 
 Part A builds preview environments on one kind cluster. Part B builds two
 clusters and rolls a change across them in waves. The two parts are one
-script, [labs/07-07.sh](../examples/security-lab/labs/07-07.sh), and
-`PARTS=A` or `PARTS=B` runs one of them. The script prints every command and
-its output, so you can compare your run with the recorded
+script, [labs/07-07.sh](../examples/security-lab/labs/07-07.sh). Run it from
+the root of the repository. `PARTS=A` or `PARTS=B` runs one part, and the
+default runs both.
+
+```bash
+bash full-guide/examples/security-lab/labs/07-07.sh
+PARTS=A bash full-guide/examples/security-lab/labs/07-07.sh
+PARTS=B bash full-guide/examples/security-lab/labs/07-07.sh
+```
+
+The script needs a Docker engine on the same machine, and `git`, `curl`,
+`jq`, `openssl` and `base64`. It downloads kind, kubectl and Helm itself, at
+pinned releases, so you do not install them. It keeps its work directory under
+`~/.cache`, and `LAB_TMPDIR` moves it. Colima and Docker Desktop share only
+your home directory with their VM, and a kind mount from `/tmp` or
+`/var/folders` arrives empty there. The recording was made on Linux, and the
+lab was not run on macOS.
+
+The script prints every command and its output, so you can compare your run
+with the recorded
 [transcript](../examples/security-lab/evidence/07-07.txt) line by line.
 Steps carry the transcript's numbers. A step marked deliberate shows a
 control refusing work, and the refusal is the point of the step.
@@ -235,7 +254,7 @@ the transcript shows.
 - Gitea 1.27.0 (chart 12.7.0, rootless image digest
   sha256:414ba5b2...), agnhost 2.56.
 - Recorded on a GitHub-hosted runner with 4 vCPU, about 16 GiB of memory and
-  amd64, in [run 50323882600][run], attempt 1. The lab step took about 11
+  amd64, in [run 50342725242][run], attempt 1. The lab step took about 10
   minutes.
 
 The transcript header says the kind cluster has 0 nodes. The script deletes
@@ -244,9 +263,9 @@ the host after the run, not during it.
 
 Measured footprint, from the same run (steps 9, 13 and 25):
 
-- Part A: one node container at 1.27 GiB. Each preview Pod's working set was
-  5 to 6 MiB.
-- Part B: the hub at 1.208 GiB and cluster b at 609.2 MiB, about 1.8 GiB
+- Part A: one node container at 1.296 GiB. Each preview Pod's working set was
+  6 MiB.
+- Part B: the hub at 1.24 GiB and cluster b at 600.6 MiB, about 1.8 GiB
   together.
 - Memory pressure (`some avg10`) read 0.00 both times.
 
@@ -260,6 +279,11 @@ Part B builds two, so the two parts never share the machine.
 The recording is the final run of the lab. These things did not work in
 earlier runs, and each one is fixed in the script:
 
+- The reaper's schedule fired during the lab. Pull requests 2 and 3 were
+  already closed when the manual run started, and the schedule is the only
+  other thing in the lab that closes a pull request, so a scheduled run got
+  there first. The manual run closed none, and its log said so. The CronJob
+  is now suspended.
 - The runner had no Git identity, so `git commit` failed and no pull
   request was opened. The script now passes `user.name` and `user.email` on
   each Git call.
@@ -423,6 +447,16 @@ the chart runs it rootless as user 1000. The chart's `podSecurityContext` and
 `containerSecurityContext` are empty by default, so this file sets them to the
 baseline. The subcharts and the test Pod are switched off.
 
+The file also sets `serviceAccount`. In chart 12.7.0, `serviceAccount.create`
+defaults to `false`, and the Deployment then sets no `serviceAccountName`, so
+the Pod would run as the namespace's `default` ServiceAccount with a token
+mounted. The
+[baseline](../01-core-workloads/01-pods.md#baseline-service-account) gives
+each workload a ServiceAccount of its own and mounts no token, and Gitea never
+calls the Kubernetes API. So the file creates a ServiceAccount named `gitea`
+and sets `automountServiceAccountToken: false` on it. The chart takes both
+keys.
+
 ```yaml
 image:
   tag: "1.27.0"
@@ -440,6 +474,9 @@ containerSecurityContext:
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false
 persistence:
   enabled: false
 valkey-cluster:
@@ -496,7 +533,7 @@ helm install gitea charts/gitea.tgz -n p07-07-gitea -f gitea-values.yaml --wait 
 <!-- gate: output -->
 ```text
 NAME: gitea
-LAST DEPLOYED: Fri Dec 18 15:14:42 2026
+LAST DEPLOYED: Fri Dec 18 16:53:13 2026
 NAMESPACE: p07-07-gitea
 ```
 
@@ -507,7 +544,7 @@ kubectl -n p07-07-gitea get pods
 <!-- gate: output -->
 ```text
 NAME                     READY   STATUS    RESTARTS   AGE
-gitea-6d5dff6bc5-cr5r6   1/1     Running   0          34s
+gitea-68494545d9-m62js   1/1     Running   0          30s
 ```
 
 ```bash
@@ -517,8 +554,28 @@ kubectl -n p07-07-gitea get pods -o jsonpath='{range .items[*]}{.spec.containers
 <!-- gate: output -->
 ```text
 docker.gitea.com/gitea:1.27.0-rootless@sha256:414ba5b2b1163480e9ed4213a989cd798579cfa88582a2359303273009b2b852
+```
+
+The Pod's ServiceAccount and volumes show that no token is mounted. A mounted
+token appears as a projected volume named `kube-api-access-` and a suffix, and
+the list has none:
+
+```bash
+kubectl -n p07-07-gitea get pods -o jsonpath='serviceAccountName={.items[0].spec.serviceAccountName}{"\n"}{range .items[0].spec.volumes[*]}volume={.name}{"\n"}{end}'
+```
+
+<!-- gate: output -->
+```text
+serviceAccountName=gitea
+volume=init
+volume=config
+volume=inline-config-sources
+volume=temp
+volume=data
 
 check: PASS Gitea is Ready and runs the pinned image
+
+check: PASS Gitea runs as its own ServiceAccount with no token volume
 ```
 
 **Step 4: the repository and two tokens.** The repository is private and is
@@ -567,7 +624,10 @@ requests, so it can write, and it holds no more than that.
 two paths. The platform path, `platform/preview-base`, is read from `main`. The
 pull request path, `deploy`, is read from the head commit of each pull
 request. The namespace, the quota and the network policy belong to the
-platform, so a pull request does not supply them. The platform files:
+platform, and the ApplicationSet reads them from `main`, so a pull request
+has no need to supply them. Nothing stops it from adding such objects under
+`deploy/`, though, because the project of step 6 cannot tell the two paths
+apart (step 8 comes back to this). The platform files:
 
 ```yaml
 # platform/preview-base/kustomization.yaml
@@ -832,9 +892,26 @@ The allow-list is not in the file. It goes in on the install command, and it
 names the one Gitea service the ApplicationSet controller may call. The
 [Argo CD page][scmallow] describes the setting.
 
+An empty or unset allow-list allows every `api` URL. In Argo CD v3.5.6,
+`ScmProviderAllowed` returns no error when the list is empty or the generator
+names no `api` ([source][scmsrc]), and the controller's flag help says
+"Default: Empty = all". The lab always sets the list, and it did not run a
+case without one, so that claim rests on the source. Without the list, anyone
+who can create an ApplicationSet can name a server of their own in `api`.
+
+The install command sets a second value for the same reason. A pull request
+generator names a Secret in its `tokenRef`, and the Secret is read from the
+Argo CD namespace. An ApplicationSet author could name any Secret there and
+send its token to the server in `api`. The Argo CD page calls it highly
+recommended to switch on `applicationsetcontroller.enable.tokenref.strict.mode`.
+With it on, the controller reads only a Secret that carries the label
+`argocd.argoproj.io/secret-type: scm-creds` ([source][tokenrefsrc]), and the
+`gitea-pr-token` Secret below has it. The lab turned strict mode on and did not
+try a `tokenRef` that it refuses.
+
 ```bash
 helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.11.6 -d charts
-helm install argocd charts/argo-cd-10.11.6.tgz -n p07-07-argocd -f argo-values.yaml --set-string 'configs.params.applicationsetcontroller\.allowed\.scm\.providers=http://gitea-http.p07-07-gitea.svc.cluster.local:3000/' --wait --timeout 8m | head -3
+helm install argocd charts/argo-cd-10.11.6.tgz -n p07-07-argocd -f argo-values.yaml --set-string 'configs.params.applicationsetcontroller\.allowed\.scm\.providers=http://gitea-http.p07-07-gitea.svc.cluster.local:3000/' --set-string 'configs.params.applicationsetcontroller\.enable\.tokenref\.strict\.mode=true' --wait --timeout 8m | head -3
 ```
 
 The pull prints its digest, which the script compares with the pin, and the
@@ -845,7 +922,7 @@ install prints the head of its report.
 Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
 Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 NAME: argocd
-LAST DEPLOYED: Fri Dec 18 15:15:25 2026
+LAST DEPLOYED: Fri Dec 18 16:53:51 2026
 NAMESPACE: p07-07-argocd
 ```
 
@@ -855,23 +932,29 @@ kubectl -n p07-07-argocd get pods
 
 <!-- gate: output -->
 ```text
-NAME                                                READY   STATUS      RESTARTS   AGE
-argocd-application-controller-0                     1/1     Running     0          16s
-argocd-applicationset-controller-6865d77665-l7tkg   1/1     Running     0          16s
-argocd-redis-564c45459f-z2qz6                       1/1     Running     0          16s
-argocd-redis-secret-init-whv2q                      0/1     Completed   0          29s
-argocd-repo-server-66d9d89c-sz82v                   1/1     Running     0          16s
+NAME                                               READY   STATUS      RESTARTS   AGE
+argocd-application-controller-0                    1/1     Running     0          14s
+argocd-applicationset-controller-55c5c9fb4-t2j7v   1/1     Running     0          14s
+argocd-redis-564c45459f-b6zbq                      1/1     Running     0          14s
+argocd-redis-secret-init-wj24m                     0/1     Completed   0          26s
+argocd-repo-server-dbcbc8696-d9mt5                 1/1     Running     0          14s
 ```
 
-The allow-list must name only the Gitea service:
+The allow-list must name only the Gitea service, and strict mode must be on:
 
 ```bash
 echo "allowed SCM providers: $(kubectl -n p07-07-argocd get cm argocd-cmd-params-cm -o jsonpath='{.data.applicationsetcontroller\.allowed\.scm\.providers}')"
+echo "tokenRef strict mode: $(kubectl -n p07-07-argocd get cm argocd-cmd-params-cm -o jsonpath='{.data.applicationsetcontroller\.enable\.tokenref\.strict\.mode}')"
 ```
 
 <!-- gate: output -->
 ```text
 allowed SCM providers: http://gitea-http.p07-07-gitea.svc.cluster.local:3000/
+```
+
+<!-- gate: output -->
+```text
+tokenRef strict mode: true
 ```
 
 The fence has two more parts. The first is three NetworkPolicies on the Gitea
@@ -950,11 +1033,11 @@ spec:
 ```
 
 The second part is Argo CD's own objects, saved as `argo-a.yaml`. The
-repository Secret holds the read-only token from step 4, and the pull request
-generator reads the same token from its own Secret. The AppProject `previews`
-is the fence around what a preview may do. It accepts one repository, only
-namespaces named `p07-07-pr-*` on this cluster, one cluster-scoped kind (a
-Namespace) and five namespaced kinds.
+repository Secret holds the read-only token from step 4. The pull request
+generator reads the same token from its own Secret, labelled for strict mode.
+The AppProject `previews` is the fence around what a preview may do. It
+accepts one repository, only namespaces named `p07-07-pr-*` on this cluster,
+one cluster-scoped kind (a Namespace) and five namespaced kinds.
 
 ```yaml
 apiVersion: v1
@@ -975,6 +1058,8 @@ kind: Secret
 metadata:
   name: gitea-pr-token
   namespace: p07-07-argocd
+  labels:
+    argocd.argoproj.io/secret-type: scm-creds
 stringData:
   token: <the argocd-read token from step 4>
 ---
@@ -1099,10 +1184,10 @@ Four parts of it matter for security and for clean-up.
 
 - **The generator.** `pullRequest.gitea` names the owner, `preview-admin`,
   and the repository, `shop`. It sets the Gitea API URL and reads its token
-  from a Secret through `tokenRef`. The `api` URL must match an entry in the
-  SCM provider allow-list, or the ApplicationSet controller rejects the
-  generator ([the allow-list][scmallow]). The lab sets `requeueAfterSeconds`
-  to 20, and the generator's default is 30 minutes
+  from a Secret through `tokenRef`. With the SCM provider allow-list set, the
+  `api` URL must match an entry in it, or the ApplicationSet controller
+  rejects the generator ([the allow-list][scmallow]). The lab sets
+  `requeueAfterSeconds` to 20, and the generator's default is 30 minutes
   ([pull request generator][prgen]).
 - **The name.** The template names each Application `preview-{{.number}}`,
   so pull request 1 becomes `preview-1`.
@@ -1201,7 +1286,7 @@ kubectl get ns -l preview.guide/managed=true -L pod-security.kubernetes.io/enfor
 NAME          STATUS   AGE   ENFORCE
 p07-07-pr-1   Active   6s    restricted
 p07-07-pr-2   Active   6s    restricted
-p07-07-pr-3   Active   5s    restricted
+p07-07-pr-3   Active   6s    restricted
 ```
 
 Look inside the first namespace. It holds the Deployment, the quota, the
@@ -1217,13 +1302,13 @@ NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
 deployment.apps/web   1/1     1            1           5s
 
 NAME                    REQUEST                                                          LIMIT                       AGE
-resourcequota/preview   pods: 1/4, requests.cpu: 10m/200m, requests.memory: 64Mi/256Mi   limits.memory: 64Mi/512Mi   5s
+resourcequota/preview   pods: 1/4, requests.cpu: 10m/200m, requests.memory: 64Mi/256Mi   limits.memory: 64Mi/512Mi   6s
 
 NAME                 CREATED AT
-limitrange/preview   2026-12-18T15:16:19Z
+limitrange/preview   2026-12-18T16:54:43Z
 
 NAME                                           POD-SELECTOR   AGE
-networkpolicy.networking.k8s.io/default-deny   <none>         5s
+networkpolicy.networking.k8s.io/default-deny   <none>         6s
 ```
 
 The quota is the reason the next step fails, so read its row closely. Preview
@@ -1243,7 +1328,7 @@ kubectl -n p07-07-pr-2 get deploy web -o jsonpath='{.metadata.annotations.previe
 
 <!-- gate: output -->
 ```text
-feature/footer b6e0f455
+feature/footer d1228394
 ```
 
 <!-- gate: output -->
@@ -1296,7 +1381,7 @@ kubectl -n p07-07-pr-3 get rs -o jsonpath='{range .items[*]}{.status.conditions[
 
 <!-- gate: output -->
 ```text
-pods "web-6446d995c5-cxtx7" is forbidden: exceeded quota: preview, requested: pods=1,requests.memory=64Mi, used: pods=4,requests.memory=256Mi, limited: pods=4,requests.memory=256Mi
+pods "web-78f6ddbc-6qwh8" is forbidden: exceeded quota: preview, requested: pods=1,requests.memory=64Mi, used: pods=4,requests.memory=256Mi, limited: pods=4,requests.memory=256Mi
 ```
 
 Now the Application:
@@ -1329,14 +1414,24 @@ nothing until the change is merged. The lab did not try that edit. The claim
 rests on the `targetRevision: main` of the first source in the ApplicationSet.
 
 The project is the weaker half. Its whitelist covers the whole Application, so
-it allows a ResourceQuota and a LimitRange for the pull request path as well
-as the platform path, because it cannot tell the two sources apart. A pull
-request that adds its own quota object to `deploy/` was not tried either, and
-the lab makes no claim about what Argo CD would do with it. Put review on both
-paths: require the platform team's approval for changes under `platform/`
-with your Git server's review rules, protect `main`, and look at the kinds a
-pull request adds under `deploy/`. The lab ran none of these. They are the
-controls you still have to build.
+it allows a ResourceQuota, a LimitRange and a NetworkPolicy for the pull
+request path as well as the platform path, because it cannot tell the two
+sources apart, and its cluster-scoped whitelist names the Namespace kind for
+the whole Application. NetworkPolicies add up, so a pull request that put an
+allow-all policy under `deploy/` would sit beside the platform's default-deny
+and open the namespace. A pull request that adds its own quota, LimitRange or
+Namespace to `deploy/` was not tried either, and the lab makes no claim about
+what Argo CD would do with any of them.
+
+The fix that keeps the fence in the project is to split the preview in two.
+One Application, from one ApplicationSet or project, reads `main` and may
+create the Namespace, quota, LimitRange and NetworkPolicy. A second reads the
+pull request's `head_sha` and whitelists only ServiceAccount, Deployment and
+Service. The lab did not build or test that split. Until you do, put review
+on both paths: require the platform team's approval for changes under
+`platform/` with your Git server's review rules, protect `main`, and look at
+the kinds a pull request adds under `deploy/`. The lab ran none of these.
+They are the controls you still have to build.
 
 ### Part A, step 9: what a preview costs
 
@@ -1369,7 +1464,7 @@ docker exec p07-07-a-control-plane crictl stats --output json | jq -r '.stats[] 
 
 <!-- gate: output -->
 ```
-p07-07-pr-1 5 MiB
+p07-07-pr-1 6 MiB
 p07-07-pr-2 6 MiB
 p07-07-pr-2 6 MiB
 p07-07-pr-3 6 MiB
@@ -1378,7 +1473,7 @@ p07-07-pr-3 6 MiB
 p07-07-pr-3 6 MiB
 ```
 
-Each Pod uses 5 to 6 MiB of working set. Each Pod reserves 64Mi of requests.
+Each Pod uses 6 MiB of working set. Each Pod reserves 64Mi of requests.
 That gap is the point of the quota. The scheduler plans around the reserved
 64Mi, not around the 6 MiB a Pod uses today.
 
@@ -1487,6 +1582,7 @@ metadata:
   namespace: p07-07-gitea
 spec:
   schedule: "*/5 * * * *"
+  suspend: true
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
@@ -1551,6 +1647,9 @@ spec:
 Each part of the CronJob does a specific job.
 
 - `schedule: "*/5 * * * *"` runs the reaper every five minutes.
+- `suspend: true` stops the schedule from firing, so the lab can run the job
+  by hand and read its log. Remove it for a reaper that runs on its own. The
+  lab did not watch a scheduled run.
 - `concurrencyPolicy: Forbid` skips a new run while the last one is still
   going, so two runs do not work on the same pull requests at once.
 - `activeDeadlineSeconds: 120` ends a run that hangs. `backoffLimit: 0` stops
@@ -1638,7 +1737,7 @@ job.batch/reaper-now condition met
 
 <!-- gate: output -->
 ```text
-closing open pull requests not updated since 2026-12-18T15:17:26Z
+closing open pull requests not updated since 2026-12-18T16:55:49Z
 closed #3
 closed #2
 done: 2 closed
@@ -1650,7 +1749,8 @@ was closed before pull request 2.
 
 Now check the state of every pull request and the namespaces that are left.
 The script first waits, up to four minutes, for the namespaces of pull
-requests 2 and 3 to go.
+requests 2 and 3 to go, and then up to three minutes for the namespace of
+pull request 4 to appear.
 
 ```bash
 gt GET '/repos/preview-admin/shop/pulls?state=all' | jq -r '.[] | "#" + (.number|tostring) + " " + .state' | sort
@@ -1691,7 +1791,9 @@ The allow-list is `applicationsetcontroller.allowed.scm.providers` in
 `argocd-cmd-params-cm`, and [the Argo CD page][scmallow] documents it. The
 `api` URL of a generator must match an entry in the list, protocol included.
 A provider with no custom `api` is implicitly allowed, so the list matters
-where a generator names its own server. A Gitea generator always does.
+where a generator names its own server. A Gitea generator always does. If the
+list is empty or unset, the controller allows every `api` URL, and this step
+would show no refusal. The lab did not run that case (step 6 gives the source).
 
 The script saves the manifest below as `appset-evil.yaml`, an
 `argoproj.io/v1alpha1` ApplicationSet named `not-on-the-list` in
@@ -1765,23 +1867,24 @@ reads the memory the kind node uses, from Docker. The second reads the kernel's
 memory pressure.
 
 ```bash
-docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --format '{{.Names}}' | grep '^p07-07-')
+names=$(docker ps --format '{{.Names}}' | grep '^p07-07-' | tr '\n' ' ')
+[ -n "$names" ] && docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $names
 cat /proc/pressure/memory
 ```
 
 <!-- gate: output -->
 ```text
-NAME                     MEM USAGE / LIMIT    CPU %
-p07-07-a-control-plane   1.27GiB / 15.61GiB   13.84%
+NAME                     MEM USAGE / LIMIT     CPU %
+p07-07-a-control-plane   1.296GiB / 15.61GiB   13.54%
 ```
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=12725
-full avg10=0.00 avg60=0.00 avg300=0.00 total=12196
+some avg10=0.00 avg60=0.00 avg300=0.00 total=12153
+full avg10=0.00 avg60=0.00 avg300=0.00 total=9910
 ```
 
-The single node used 1.27 GiB. The `LIMIT` column is the limit that
+The single node used 1.296 GiB. The `LIMIT` column is the limit that
 `docker stats` reports for the container, not a figure this chapter asks you
 to meet. The pressure file exists on Linux only, so read it on the machine
 that runs Docker, a Linux host or VM. Every average reads `0.00`, which means
@@ -1924,7 +2027,7 @@ helm install argocd charts/argo-cd-10.11.6.tgz -n p07-07-argocd -f argo-values.y
 Pulled: ghcr.io/argoproj/argo-helm/argo-cd:10.11.6
 Digest: sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
 NAME: argocd
-LAST DEPLOYED: Fri Dec 18 15:20:43 2026
+LAST DEPLOYED: Fri Dec 18 16:59:04 2026
 NAMESPACE: p07-07-argocd
 ```
 
@@ -2178,7 +2281,7 @@ release v1 8080 'release v1'
 
 <!-- gate: output -->
 ```text
-fec569a release v1
+0645d2d release v1
 ```
 
 **Step 17: register cluster b, with a token that works in one namespace.**
@@ -2534,12 +2637,12 @@ Application is Healthy. The script runs `track` until both are `Synced` and
 
 <!-- gate: output -->
 ```text
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
+t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
 ```
 
 The order is in the `ops` output. The hub's operation started at
-`2026-12-18T15:22:14Z` and finished at `15:22:15Z`. Cluster b's started at
-`15:22:18Z`, three seconds after the hub's finished.
+`2026-12-18T17:00:33Z` and finished at `17:00:33Z`. Cluster b's started at
+`17:00:36Z`, three seconds after the hub's finished.
 
 ```bash
 ops
@@ -2548,8 +2651,8 @@ ops
 <!-- gate: output -->
 ```text
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T15:22:18Z   2026-12-18T15:22:18Z
-web-hub   canary   2026-12-18T15:22:14Z   2026-12-18T15:22:15Z
+web-b     rest     2026-12-18T17:00:36Z   2026-12-18T17:00:37Z
+web-hub   canary   2026-12-18T17:00:33Z   2026-12-18T17:00:33Z
 ```
 
 <!-- gate: output -->
@@ -2582,17 +2685,17 @@ release v2 8080 'release v2'
 
 <!-- gate: output -->
 ```text
-23835b8 release v2
+a6c6e2a release v2
 
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v1 b=v1
-t=  4s hub=Synced/Healthy b=Synced/Progressing set: web-b=Progressing web-hub=Healthy  live: hub=v2 b=v2
-t=  7s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v1 b=v1
+t=  3s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
 ```
 
-At t=4s the hub is Synced and Healthy on v2, and cluster b's Deployment has
-also been updated to v2 and is still rolling out, so b is Progressing. At
-t=7s both are Healthy on v2. The `ops` helper prints when each Application
-started its sync:
+At t=0s both clusters still run v1, and the set shows both Applications as
+Waiting for their turn. At t=3s both are Healthy on v2. The `track` helper
+prints a line only when the state changes, so the moment between the two
+lines is not in the transcript. The `ops` helper prints when each Application
+started its sync, and that is where the order shows:
 
 ```bash
 ops
@@ -2601,12 +2704,12 @@ ops
 <!-- gate: output -->
 ```text
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T15:22:31Z   2026-12-18T15:22:31Z
-web-hub   canary   2026-12-18T15:22:30Z   2026-12-18T15:22:30Z
+web-b     rest     2026-12-18T17:00:49Z   2026-12-18T17:00:49Z
+web-hub   canary   2026-12-18T17:00:47Z   2026-12-18T17:00:47Z
 ```
 
-The canary's sync started at 15:22:30 and cluster b's at 15:22:31. This step
-shows the order and does not show a soak. The two starts are one second apart,
+The canary's sync started at 17:00:47 and cluster b's at 17:00:49. This step
+shows the order and does not show a soak. The two starts are two seconds apart,
 so the run is not a test of how long a canary should wait.
 
 <!-- gate: output -->
@@ -2628,25 +2731,25 @@ release v3 8081 'release v3: a readiness probe on a port nothing listens on'
 
 <!-- gate: output -->
 ```text
-d048706 release v3: a readiness probe on a port nothing listens on
+478d783 release v3: a readiness probe on a port nothing listens on
 
-t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
-t=  3s hub=Synced/Progressing b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
-t= 33s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
+t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v2 b=v2
+t=  4s hub=Synced/Progressing b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
+t= 34s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Waiting web-hub=Progressing  live: hub=v3 b=v2
 ```
 
-At t=3s the hub is Synced and Progressing on v3, and cluster b is OutOfSync
+At t=4s the hub is Synced and Progressing on v3, and cluster b is OutOfSync
 and still on v2. RollingSync turns autosync off for every Application it
 generates, so b does not follow the new commit on its own. The strategy moves
 b only after wave 1 is Healthy, and wave 1 is not.
 
-At t=33s, about the 30 seconds of `progressDeadlineSeconds` later, the hub
+At t=34s, about the 30 seconds of `progressDeadlineSeconds` later, the hub
 reads Synced/Degraded. Argo CD reports a Deployment as Degraded once its
 Progressing condition has the reason `ProgressDeadlineExceeded`, which
 Kubernetes sets when the Deployment does not finish its rollout within the
 deadline. The rule is in the gitops-engine [health source][healthsrc], lines
-39 to 41, and the [Deployment page][k8sdeploy] describes the condition and the
-field.
+39 to 43 of the file at the v3.5.6 tag, which is the code the lab ran. The
+[Deployment page][k8sdeploy] describes the condition and the field.
 
 The `apps` helper shows the two Applications side by side:
 
@@ -2667,7 +2770,7 @@ update the next group." The canary is Degraded, so b stays on v2 and stays
 OutOfSync. Nothing in this run changed b.
 
 The `waves` helper prints the set's own view of each Application, and `ops`
-prints the start times. The hub's operation started at 15:22:38 for v3, and
+prints the start times. The hub's operation started at 17:00:51 for v3, and
 b's last operation is still the one for v2:
 
 ```bash
@@ -2686,8 +2789,8 @@ ops
 <!-- gate: output -->
 ```text
 NAME      WAVE     STARTED                FINISHED
-web-b     rest     2026-12-18T15:22:31Z   2026-12-18T15:22:31Z
-web-hub   canary   2026-12-18T15:22:38Z   2026-12-18T15:22:38Z
+web-b     rest     2026-12-18T17:00:49Z   2026-12-18T17:00:49Z
+web-hub   canary   2026-12-18T17:00:51Z   2026-12-18T17:00:51Z
 ```
 
 The live release on each cluster shows the same split:
@@ -2712,8 +2815,8 @@ kubectl -n p07-07-app get pods --no-headers
 
 <!-- gate: output -->
 ```text
-web-688958dcb7-shlrh   1/1   Running   0     87s
-web-6cc8b744c9-4qlbs   0/1   Running   0     79s
+web-688958dcb7-xqmth   1/1   Running   0     84s
+web-6cc8b744c9-rffl7   0/1   Running   0     79s
 ```
 
 ```bash
@@ -2722,7 +2825,7 @@ kubectl --context kind-p07-07-b -n p07-07-app get deploy web --no-headers
 
 <!-- gate: output -->
 ```text
-web   1/1   1     1     99s
+web   1/1   1     1     94s
 ```
 
 <!-- gate: output -->
@@ -2753,9 +2856,9 @@ release v2 8080 'revert release v3'
 
 <!-- gate: output -->
 ```text
-3448622 revert release v3
+baa6c91 revert release v3
 
-t=  0s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Healthy web-hub=Waiting  live: hub=v3 b=v2
+t=  1s hub=Synced/Degraded b=OutOfSync/Healthy set: web-b=Healthy web-hub=Pending  live: hub=v3 b=v2
 t=  4s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
 ```
 
@@ -2802,9 +2905,9 @@ release v4 8080 'release v4: good everywhere in Git'
 
 <!-- gate: output -->
 ```text
-a07661e release v4: good everywhere in Git
+2115c53 release v4: good everywhere in Git
 
-t=  1s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v2 b=v2
+t=  0s hub=Synced/Healthy b=Synced/Healthy set: web-b=Waiting web-hub=Waiting  live: hub=v2 b=v2
 t=  4s hub=Synced/Healthy b=Synced/Progressing set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
 t= 35s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
 ```
@@ -2873,8 +2976,8 @@ kubectl --context kind-p07-07-b -n p07-07-app delete quota only-one-pod
 ```text
 resourcequota "only-one-pod" deleted from p07-07-app namespace
 
-t=  0s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
-t= 10s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v4 b=v4
+t=  1s hub=Synced/Healthy b=Synced/Degraded set: web-b=Progressing web-hub=Healthy  live: hub=v4 b=v4
+t= 11s hub=Synced/Healthy b=Synced/Healthy set: web-b=Healthy web-hub=Healthy  live: hub=v4 b=v4
 ```
 
 <!-- gate: output -->
@@ -2894,17 +2997,18 @@ Step 25 measures what the two clusters cost to run. The `docker stats`
 line reads the memory and CPU of the two kind node containers:
 
 ```bash
-docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $(docker ps --format '{{.Names}}' | grep '^p07-07-')
+names=$(docker ps --format '{{.Names}}' | grep '^p07-07-' | tr '\n' ' ')
+[ -n "$names" ] && docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' $names
 ```
 
 <!-- gate: output -->
 ```text
 NAME                       MEM USAGE / LIMIT     CPU %
-p07-07-b-control-plane     609.2MiB / 15.61GiB   11.47%
-p07-07-hub-control-plane   1.208GiB / 15.61GiB   15.31%
+p07-07-b-control-plane     600.6MiB / 15.61GiB   29.96%
+p07-07-hub-control-plane   1.24GiB / 15.61GiB    14.95%
 ```
 
-The hub uses 1.208 GiB and cluster b uses 609.2 MiB. The hub holds more
+The hub uses 1.24 GiB and cluster b uses 600.6 MiB. The hub holds more
 because it also runs the Git server and Argo CD. The figures are one sample
 from this run, and they are not a per-cluster budget.
 
@@ -2918,8 +3022,8 @@ cat /proc/pressure/memory
 
 <!-- gate: output -->
 ```text
-some avg10=0.00 avg60=0.00 avg300=0.00 total=29046
-full avg10=0.00 avg60=0.00 avg300=0.00 total=26364
+some avg10=0.00 avg60=0.00 avg300=0.00 total=41471
+full avg10=0.00 avg60=0.00 avg300=0.00 total=34131
 ```
 
 Step 26 deletes both clusters and checks that no containers are left:
@@ -3149,17 +3253,20 @@ the item.
 The fragments below are secure forms. A fragment with no `kind:` shows the
 field you set and no more, and the complete manifests are in the chapter body.
 
-The allow-list entry, in `argocd-cmd-params-cm`. The value is the exact `api`
-URL of the generator, protocol included. The lab's value is
-`http://gitea-http.p07-07-gitea.svc.cluster.local:3000/`:
+The allow-list entry and strict mode, in `argocd-cmd-params-cm`. The value
+is the exact `api` URL of the generator, protocol included. The lab's value
+is `http://gitea-http.p07-07-gitea.svc.cluster.local:3000/`. With no value,
+every `api` URL is allowed:
 
 ```yaml
 data:
   applicationsetcontroller.allowed.scm.providers: "https://git.example.com"
+  applicationsetcontroller.enable.tokenref.strict.mode: "true"
 ```
 
 The Gitea block of a pull request generator. The token is read-only and sits in
-a Secret in the Argo CD namespace:
+a Secret in the Argo CD namespace. With strict mode on, that Secret needs the
+label `argocd.argoproj.io/secret-type: scm-creds`:
 
 ```yaml
 generators:
@@ -3239,9 +3346,15 @@ kubectl annotate applications --all argocd.argoproj.io/refresh=hard -n argocd
 
 Checklist before you turn a preview or a rollout on:
 
-- The allow-list holds the exact `api` URL of the forge, and no other.
+- The allow-list holds the exact `api` URL of the forge, and no other. An
+  empty list allows every `api` URL.
+- `applicationsetcontroller.enable.tokenref.strict.mode` is `"true"`, and the
+  token Secret carries the label `argocd.argoproj.io/secret-type: scm-creds`.
 - The Argo CD token can read, and the reaper holds its own token.
-- Progressive syncs is on, and the ApplicationSet controller was restarted.
+- Progressive syncs is on. The lab restarted the ApplicationSet controller
+  after it changed the key, and did not test whether that is needed.
+- The preview's platform objects and the pull request's workload are fenced
+  apart, or you have review on both paths (step 8).
 - The template copies the wave into the Application labels.
 - Every preview namespace carries a ResourceQuota, and you have decided how
   many previews you will pay for.
@@ -3265,8 +3378,9 @@ Checklist before you turn a preview or a rollout on:
    Forbidden, as step 8 shows. The quota changes only by a merge to `main`,
    which the platform owners review. The lab did not try this edit, so the
    answer rests on how the sources are written. It also did not try a pull
-   request that adds a quota object under `deploy/`, which the project's
-   whitelist would not tell apart from the platform path.
+   request that adds a quota object, a NetworkPolicy or a Namespace under
+   `deploy/`, which the project's whitelist would not tell apart from the
+   platform path.
 
    </details>
 
@@ -3368,7 +3482,7 @@ Checklist before you turn a preview or a rollout on:
 - The [Gitea Helm chart index][giteachart].
 - The [git-daemon manual][gitdaemon].
 
-[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50323882600
+[run]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50342725242
 [prgen]: https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/
 [scmallow]: https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/
 [progsync]: https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/
@@ -3376,7 +3490,9 @@ Checklist before you turn a preview or a rollout on:
 [appdel]: https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/
 [decl]: https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/
 [statuses]: https://github.com/argoproj/argo-cd/blob/v3.5.6/pkg/apis/application/v1alpha1/applicationset_types.go#L888
-[healthsrc]: https://raw.githubusercontent.com/argoproj/gitops-engine/master/pkg/health/health_deployment.go
+[healthsrc]: https://github.com/argoproj/argo-cd/blob/v3.5.6/gitops-engine/pkg/health/health_deployment.go#L39-L43
+[scmsrc]: https://github.com/argoproj/argo-cd/blob/v3.5.6/applicationset/generators/scm_provider.go#L125-L130
+[tokenrefsrc]: https://github.com/argoproj/argo-cd/blob/v3.5.6/applicationset/utils/kubernetes.go#L35-L37
 [k8sdeploy]: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 [quota]: https://kubernetes.io/docs/concepts/policy/resource-quotas/
 [limitrange]: https://kubernetes.io/docs/concepts/policy/limit-range/
