@@ -598,6 +598,21 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     the lab stops too. 18.09 and 18.11 say so. Where the first use of a file
     sits in the same echoed block as its check, that use still runs before the
     guard stops the lab; closing that needs a re-recorded transcript.
+  - Labs fail closed, P3 scripts (PR 168): `19-08.sh` fetched clusterctl, the
+    provider files and cert-manager.yaml under `set +e` and went on to use a
+    file whose checksum had failed. `fetch` now deletes such a file and a
+    silent gate after step 1 stops the lab. `11-10-adoption.sh` stops if the
+    Kyverno chart tarball is gone. 19.08 and 11.10 each say so, and no
+    recorded transcript changed.
+  - 11.14 confused-deputy fix (PR 169): the example Shelf controller copied
+    a Secret named in a Shelf without checking the author's right to read
+    it, and applied a ConfigMap with force, which could take over one that
+    another owner held. It now reads only a Secret labelled
+    `lab.bookstore.example/shelf-input="true"`, writes a ConfigMap through a
+    read, then `Create` or a server-side apply with the resourceVersion, and
+    leaves any other ConfigMap alone (`SecretNotAllowed` and
+    `ConfigMapConflict`). New tests cover each refusal, and the lab was
+    recorded again.
   - Corrections in other chapters. The `AlertmanagerConfig` CRD of
     kube-prometheus-stack 92.16.1 serves `v1alpha1` only, so 15.10 and two
     bookstore-platform examples (`alertmanager-routes.yaml` and
