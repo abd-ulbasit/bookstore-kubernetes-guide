@@ -5,8 +5,9 @@
 > Argo CD ApplicationSet for both: it gives each open pull request a running
 > copy, and it moves a fleet change through the clusters one wave at a time.
 
-**Estimated time:** about 40 min read · about 15 min hands-on (the
-recorded run took about 10 minutes)
+**Estimated time:** about 75 min read (an estimate from the length) · about 15
+min hands-on with the script (the recorded run took about 10 minutes). Typing
+every step by hand takes several hours.
 
 **Tier:** A, kind on your machine. Run the lab only against clusters you own.
 
@@ -129,11 +130,11 @@ ones that show the control, as output or as configuration.
 
 | Threat | Control this chapter teaches | Where it goes deeper |
 |---|---|---|
-| A pull request author raises their own quota, or names another namespace | The preview's quota, LimitRange and NetworkPolicy come from the platform path, which is read at `main`. The AppProject `previews` allows namespaced objects only in namespaces named `p07-07-pr-*`. It does not tell the platform path from the pull request path, so it does not stop a pull request from adding its own NetworkPolicy, quota or Namespace under `deploy/`. The lab did not try that. (lab steps 5, 6, 7, 8) | [01.03](../01-core-workloads/03-resources-and-qos.md) for quota; [07.04](04-gitops-argocd.md) for AppProjects |
+| A pull request author raises their own quota, or names another namespace (partly controlled) | The quota, LimitRange and NetworkPolicy are read from `main`, and the AppProject `previews` allows namespaced objects only in namespaces named `p07-07-pr-*`. The project does not stop a pull request from adding its own quota, LimitRange, NetworkPolicy or Namespace under `deploy/`, and the lab did not try that, so the fence is open on that path. The fix is two sources under two projects (see step 8). (lab steps 5, 6, 7, 8) | [01.03](../01-core-workloads/03-resources-and-qos.md) for quota; [07.04](04-gitops-argocd.md) for AppProjects |
 | The generator calls a Git server an attacker named | `applicationsetcontroller.allowed.scm.providers` in `argocd-cmd-params-cm` names the one Git API the generator may call. Any other `api` URL puts an error condition on the ApplicationSet and creates no Application. An unset or empty list allows every `api` URL, so the control exists only once you set it. `applicationsetcontroller.enable.tokenref.strict.mode: "true"` limits `tokenRef` to Secrets labelled `argocd.argoproj.io/secret-type: scm-creds`, so an ApplicationSet author cannot send another Secret's token to a server they chose. (lab steps 6, 12) | [Argo CD, allowed SCM providers][scmallow] |
 | The reaper holds a key that can change more than it should | Each job gets its own token with only the scopes it needs. Argo CD reads with `read:repository`. The reaper writes with `write:repository` and `write:issue`, and nothing else. (lab steps 4, 11) | [07.04](04-gitops-argocd.md) for read-only repository credentials |
-| An Argo CD token for cluster b reaches beyond one namespace | The token for cluster b works in one namespace only, through a one-namespace Role. The cluster Secret sets `namespaces` to that namespace and `clusterResources` to `"false"`, and `resource.inclusions` limits the kinds Argo CD tracks. (lab step 17) | [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) for the cluster Secret |
-| A bad change reaches every cluster at once | The hub is the canary wave. Wave 2 starts only when the canary is Healthy, and a Degraded canary holds it. A held canary leaves cluster b on the last good release. (lab steps 21, 22) Step 24 shows the other failure, where wave 2 starts and stalls Degraded. | [07.05](05-progressive-delivery.md) for the health gate; [15.04](../15-day-to-day-production-ops/04-multi-environment-promotion.md) for promotion |
+| An Argo CD token for cluster b reaches beyond one namespace | The token is bound by a Role, and a Role is namespaced, so it grants nothing outside the namespace it lives in ([Kubernetes RBAC][rbac]). The cluster Secret sets `namespaces` to that namespace and `clusterResources` to `"false"`, and `resource.inclusions` limits the kinds Argo CD tracks. The lab did not try the token outside `p07-07-app`, so this rests on the RBAC page and not on a refusal in the transcript. (lab step 17) | [11.06](../11-advanced-production-patterns/06-multi-cluster-and-fleet.md) for the cluster Secret |
+| A bad change reaches every cluster at once | The first wave is the canary (the hub in the lab only; see the production notes). Wave 2 starts only when the canary is Healthy, and a Degraded canary holds it. A held canary leaves cluster b on the last good release. (lab steps 21, 22) Step 24 shows the other failure, where wave 2 starts and stalls Degraded. | [07.05](05-progressive-delivery.md) for the health gate; [15.04](../15-day-to-day-production-ops/04-multi-environment-promotion.md) for promotion |
 | Preview data or secrets come from production | The lab's previews hold no data and no secrets: each one is built from the pull request and the platform path only. Seeding data and issuing secrets are not run here, so the chapter makes no claim about them. | [07.04](04-gitops-argocd.md) for the repository credentials Argo CD holds |
 | A preview runs forever | A reaper CronJob closes pull requests that have not been updated for a TTL. Closing a pull request removes its Application and namespace. (lab steps 10, 11) | This chapter, the reaper section below |
 
@@ -146,7 +147,9 @@ edits the quota, names another namespace, or adds a NetworkPolicy, a quota or
 a Namespace under `deploy/`, so those claims rest on how the sources and the
 project are written, and not on a refusal in the transcript. It also did not
 run the allow-list empty, or a `tokenRef` that strict mode refuses. Those two
-rest on Argo CD's source, which step 6 cites.
+rest on Argo CD's source, which step 6 cites. It did not use the cluster b
+token against another namespace either: that limit comes from a Role being
+namespaced, as the [RBAC page][rbac] describes.
 
 What the docs do not promise matters as much. The progressive syncs page
 says a wave must become Healthy before the next one starts, but it does not say
@@ -225,7 +228,9 @@ pinned releases, so you do not install them. It keeps its work directory under
 `~/.cache`, and `LAB_TMPDIR` moves it. Colima and Docker Desktop share only
 your home directory with their VM, and a kind mount from `/tmp` or
 `/var/folders` arrives empty there. The recording was made on Linux, and the
-lab was not run on macOS.
+lab was not run on macOS. The script supports Linux on amd64 or arm64 and
+macOS on Apple silicon, and it exits on any other platform, so Intel Macs are
+not supported.
 
 The script prints every command and its output, so you can compare your run
 with the recorded
@@ -434,7 +439,9 @@ repository's own index. The `sha256_of` function is `sha256sum` or
 `shasum -a 256`, whichever the host has.
 
 ```bash
+GITEA_CHART_SHA=5881ef9c59400bee2d5547e77c4cd0efb925143c2f5d93fb4f38446db76b0167
 curl -fsSL -o charts/gitea.tgz https://dl.gitea.com/charts/gitea-12.7.0.tgz && echo "chart sha256 $(sha256_of charts/gitea.tgz), pinned $GITEA_CHART_SHA"
+[ "$(sha256_of charts/gitea.tgz)" = "$GITEA_CHART_SHA" ] || { echo "MISMATCH, do not install"; exit 1; }
 ```
 
 <!-- gate: output -->
@@ -588,6 +595,7 @@ none.
 
 ```bash
 kubectl -n p07-07-gitea port-forward svc/gitea-http 3007:3000 >/dev/null 2>&1 &
+until curl -fsS http://127.0.0.1:3007/api/healthz >/dev/null 2>&1; do sleep 2; done
 AUTH="Authorization: Basic $(printf 'preview-admin:%s' "$ADMIN_PW" | base64 | tr -d '\n')"
 gt() { curl -fsS -X "$1" -H "$AUTH" -H 'Content-Type: application/json' ${3:+-d "$3"} "http://127.0.0.1:3007/api/v1$2"; }
 gitp() { git -c credential.helper= -c "http.extraHeader=$AUTH" -c user.name=lab -c user.email=lab@example.invalid "$@"; }
@@ -910,7 +918,9 @@ With it on, the controller reads only a Secret that carries the label
 try a `tokenRef` that it refuses.
 
 ```bash
-helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.11.6 -d charts
+ARGO_CHART_DIGEST=sha256:90f462a0695121f65a71cd053619f80023b4efef6bc211f750ffcaaa1628b5b6
+helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.11.6 -d charts 2>&1 | tee pull.out | tail -2
+grep -q "Digest: $ARGO_CHART_DIGEST" pull.out || { echo "MISMATCH, do not install"; exit 1; }
 helm install argocd charts/argo-cd-10.11.6.tgz -n p07-07-argocd -f argo-values.yaml --set-string 'configs.params.applicationsetcontroller\.allowed\.scm\.providers=http://gitea-http.p07-07-gitea.svc.cluster.local:3000/' --set-string 'configs.params.applicationsetcontroller\.enable\.tokenref\.strict\.mode=true' --wait --timeout 8m | head -3
 ```
 
@@ -1965,6 +1975,15 @@ Those node names are the addresses Argo CD uses. The hub reaches cluster b at
 `https://p07-07-b-control-plane:6443`, and that works only because both
 containers share the `kind` network.
 
+kind makes the last cluster it created the current context, so the context is
+now `kind-p07-07-b`. Switch back to the hub. The script does this without
+printing, and every `kubectl` without `--context` in the rest of Part B reads
+the hub.
+
+```bash
+kubectl config use-context kind-p07-07-hub
+```
+
 **Step 16: the hub.** The hub runs Argo CD 3.5.6 from the same chart and the
 same values as Part A, with two differences. There is no allow-list, because
 this part has no pull request generator. And one extra values file narrows the
@@ -1984,8 +2003,9 @@ configs:
 
 The chart is pulled and checked against its digest exactly as in step 6. The
 hub's namespaces come first, and the script applies them without printing.
-They are the same three labelled namespaces as step 3, named `p07-07-argocd`,
-`p07-07-git` and `p07-07-app`, saved as `namespaces-b.yaml`:
+They carry the same labels as the two namespaces of step 3, and there are
+three of them: `p07-07-argocd`, `p07-07-git` and `p07-07-app`, saved as
+`namespaces-b.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -2018,7 +2038,8 @@ metadata:
 
 ```bash
 kubectl apply -f namespaces-b.yaml
-helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.11.6 -d charts
+helm pull oci://ghcr.io/argoproj/argo-helm/argo-cd --version 10.11.6 -d charts 2>&1 | tee pull.out | tail -2
+grep -q "Digest: $ARGO_CHART_DIGEST" pull.out || { echo "MISMATCH, do not install"; exit 1; }
 helm install argocd charts/argo-cd-10.11.6.tgz -n p07-07-argocd -f argo-values.yaml -f inclusions.yaml --kube-context kind-p07-07-hub --wait --timeout 8m | head -3
 ```
 
@@ -2298,6 +2319,9 @@ is `argocd-deployer`. It can write ServiceAccounts and Deployments in one
 namespace and read Pods and ReplicaSets there. The Role covers exactly the
 four kinds of `inclusions.yaml`, and the namespace carries the `restricted`
 labels. The script applies this file to cluster b, silently, as `b-rbac.yaml`.
+The Role is a namespaced object, so it grants nothing outside `p07-07-app`
+([Kubernetes RBAC][rbac]). The lab did not try the token against another
+namespace, so that limit is cited and not shown.
 
 ```yaml
 apiVersion: v1
@@ -2807,7 +2831,7 @@ live release: hub=v3 b=v2
 The old Pod keeps serving. The canary's Deployment has two Pods: the old one,
 still 1/1 Running, and the new one, Running but 0/1 because its readiness
 probe fails. Cluster b's Deployment is untouched. The first command reads the
-hub, the current context, and the second reads b.
+hub, the current context since step 15, and the second reads b.
 
 ```bash
 kubectl -n p07-07-app get pods --no-headers
@@ -3086,6 +3110,17 @@ The Flux version of this pattern is chapter 07.06 <!-- link-later: 07.06 -->.
 The manifests in this chapter are Argo CD's, and the chapter makes no claim
 about Flux.
 
+Three interactions matter once a real upgrade is in the picture. None was
+run. First, roll the Kubernetes minor on the canary cluster, then sync the
+workload wave onto it: APIs the new minor removed show up there before they
+reach the rest of the fleet ([19.07][c1907] has the upgrade itself). Second,
+keep syncs off a cluster that is mid-upgrade. The progressive syncs page says a
+RollingSync respects sync windows ([page][progsync]), so a window on the
+member's Applications can hold a wave while its nodes drain. Third, check the
+hub's Argo CD version against the member's Kubernetes minor before you upgrade
+the member: Argo CD publishes the Kubernetes versions each release is tested
+against ([tested versions][argok8s]).
+
 No cluster upgrade was run in this lab. The releases of steps 21 to 24 changed
 the web app and not the Kubernetes version of either cluster. The order and the
 abort rule above are carried over from the progressive sync run, and they were
@@ -3184,6 +3219,15 @@ until a commit replaced it. The way back is a commit.
 > way they review production. Seed the data, and do not copy it from
 > production. DNS, TLS and secrets for previews are not run in this chapter.
 > Each needs its own design, and a preview should not get them by default.
+
+> **In production: give previews to trusted authors only.** A preview runs
+> whatever image and manifests its pull request carries, so a pull request from
+> a fork or an outside contributor should not get one. The pull request
+> generator documents a `labels` filter for GitHub and GitLab and none for
+> Gitea ([generator page][prgen]), so limit who can open a pull request
+> against the repository, narrow it with `branchMatch`, or put a platform check
+> in front. Image provenance is in [05.03](../05-security/03-supply-chain.md) and [07.03](03-cicd-pipeline.md).
+> The lab did not run any of these.
 
 > **In production: decide how many previews you will pay for.** Each open
 > pull request gets a preview, so the number of open pull requests sets the
@@ -3494,6 +3538,8 @@ Checklist before you turn a preview or a rollout on:
 [scmsrc]: https://github.com/argoproj/argo-cd/blob/v3.5.6/applicationset/generators/scm_provider.go#L125-L130
 [tokenrefsrc]: https://github.com/argoproj/argo-cd/blob/v3.5.6/applicationset/utils/kubernetes.go#L35-L37
 [k8sdeploy]: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+[rbac]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+[argok8s]: https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/
 [quota]: https://kubernetes.io/docs/concepts/policy/resource-quotas/
 [limitrange]: https://kubernetes.io/docs/concepts/policy/limit-range/
 [giteachart]: https://dl.gitea.com/charts/index.yaml
