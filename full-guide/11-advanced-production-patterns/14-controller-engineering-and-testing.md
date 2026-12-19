@@ -6,7 +6,7 @@
 > verified, and an upgrade that has to work on objects that already exist.
 
 **Estimated time:** about 45 min read · about 40 min hands-on. The scripted
-run took about 12 minutes on the runner.
+run took about 10 minutes on the runner.
 
 **Prerequisites:** [Part 11
 ch.02](../11-advanced-production-patterns/02-operator-development.md): the
@@ -32,6 +32,8 @@ ch.13](13-crd-validation-versions-and-storage-migration.md)
 - upgrade a controller while objects written by the old version still exist
 - write a client-go tool and a Python tool that use server-side apply and a
   watch
+- stop a controller from using its own permissions on behalf of whoever writes
+  its objects (a confused deputy), and test that it refuses
 
 <!-- tags: controllers, controller-runtime, envtest, chainsaw, kubeconform, client-go, leader-election, informers, testing, server-side-apply -->
 
@@ -51,12 +53,12 @@ Its tests pass against a fake that never fails the way a real cluster does. A
 unit test of the reconcile function alone catches none of the three.
 
 Cache lag is not a theory. One lab test creates an object and reads it back
-from the cache 300 times, straight after the write. In the recorded run, 26 of
+from the cache 300 times, straight after the write. In the recorded run, 18 of
 the 300 reads missed the object with read-your-writes off, and none missed
 with it on. The count changes with the host and the run: it was 7 to 29 across
-seven runner runs (7, 14, 29, 16, 19, 19 and 26 in the recorded one), and 56 in one
-development run of an earlier revision on an Apple Silicon Mac that is not
-committed.
+nine runner runs (7, 14, 29, 16, 19, 19, 26, 20 and 18 in the recorded one),
+and 56 in one development run of an earlier revision on an Apple Silicon Mac
+that is not committed.
 
 ## Mental model
 
@@ -89,7 +91,7 @@ experimental read-your-writes option for your own controllers.
 Leader election is the second half of the model. A Lease decides which replica
 runs Reconcile. How fast a standby takes over depends on whether the leader
 gives the Lease up when it exits. In the lab, with a 15 s lease, the handover
-took 1 s when the leader released it and 16 s when it did not.
+took 1 s when the leader released it and 15 s when it did not.
 
 ## Threats and controls
 
@@ -101,6 +103,8 @@ chapter covers and where the topic goes deeper.
 | A stale cache drives a wrong or late action | Read-your-writes on the cache, the 1.36 skip rule, and a check of `observedGeneration` | [1.36 staleness post](https://kubernetes.io/blog/2026/04/28/kubernetes-v1-36-staleness-mitigation-for-controllers/) |
 | Two leaders, or none | One Lease per controller, release on cancel, and a measured handover | [Leases](https://kubernetes.io/docs/concepts/architecture/leases/) |
 | A controller reads every Secret in the cluster | A Role in place of a ClusterRole, a cache limited with `DefaultNamespaces`, a dedicated ServiceAccount, and `auth can-i` to check it (step 13); an API reader for Secrets keeps them out of its memory | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
+| A Shelf author reads a Secret through the controller (a confused deputy) | The controller reads only Secrets that opt in with the label `lab.bookstore.example/shelf-input: "true"`, and refuses any other with `Ready=False`, reason `SecretNotAllowed`, and no data written (step 12b) | [The controller as a confused deputy](#the-controller-as-a-confused-deputy), [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
+| A Shelf takes over, or gets deleted along with, a ConfigMap it did not make | Read first, then write only an object that does not exist or that the Shelf controls (`metav1.IsControlledBy`), create the receipt under a generated name, and report `ConfigMapConflict` (step 12c) | [The controller as a confused deputy](#the-controller-as-a-confused-deputy), [Part 00 ch.06](../00-foundations/06-declarative-api-model.md#two-managers-one-field) |
 | An open metrics port | TLS, then TokenReview and SubjectAccessReview, and a ClusterRole that grants `get` on `/metrics` | [Part 05 ch.01](../05-security/01-authn-authz-rbac.md) |
 | A hot loop or a retry storm | A predicate on the watch, the backoff and rate limiter, client QPS, and API priority and fairness | [Part 11 ch.03](../11-advanced-production-patterns/03-api-priority-and-fairness.md), [Part 11 ch.09](../11-advanced-production-patterns/09-performance-and-scalability.md) |
 | An unverified test tool runs in CI | SHA-256 and SHA-512 checks on each download, `pip --require-hashes`, and a `FROM scratch` image | [Part 05 ch.03](../05-security/03-supply-chain.md), [Part 07 ch.03](../07-delivery/03-cicd-pipeline.md) |
@@ -143,6 +147,7 @@ the Shelf controller follows. Each has a test or a recorded run behind it.
 
 This section shows excerpts. The full files are
 [reconciler.go][l1],
+[render.go][l12],
 [types.go][l2],
 [requeue.go][l3],
 [requeue_bug.go][l4]
@@ -154,26 +159,28 @@ Reconcile is level-triggered. It does not ask what changed. Each run reads the
 whole desired state from the Shelf and writes what differs, so a missed or
 repeated event costs a delay or one extra pass, not a different result.
 
-The ConfigMap goes out as one server-side apply of the whole object:
+The ConfigMap goes out as one server-side apply of the whole object, once the
+controller has checked that the ConfigMap is its to write. This excerpt is
+the apply half of `writeConfigMap`; the next sections cover the checks:
 
 ```go
 	// Server-side apply: the controller sends the whole object it owns, under
 	// one field manager, and forces ownership of those fields.
-	name := s.Name + "-shelf"
 	cm := corev1ac.ConfigMap(name, s.Namespace).
-		WithLabels(map[string]string{"app.kubernetes.io/managed-by": fieldOwner}).
+		WithResourceVersion(existing.ResourceVersion).
+		WithLabels(labels).
 		WithOwnerReferences(metav1ac.OwnerReference().
-			WithAPIVersion(GroupVersion.String()).WithKind("Shelf").
-			WithName(s.Name).WithUID(s.UID).
+			WithAPIVersion(owner.APIVersion).WithKind(owner.Kind).
+			WithName(owner.Name).WithUID(owner.UID).
 			WithController(true).WithBlockOwnerDeletion(true)).
-		WithData(render(&s, isbn))
-	if err := r.Apply(ctx, cm, client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
-		return ctrl.Result{}, err
-	}
+		WithData(data)
+	return false, r.Apply(ctx, cm, client.FieldOwner(fieldOwner), client.ForceOwnership)
 ```
 
-The controller sends every field it cares about and does not read the ConfigMap
-first. The API server does the diff.
+The controller sends every field it cares about, and the API server does the
+diff. It reads the ConfigMap first, but not to diff: the read answers who
+owns the object (see
+[the confused-deputy section](#the-controller-as-a-confused-deputy)).
 
 The status write follows the same rule. `setReady` compares the status it would
 write with the one it read, and makes no write when they are equal. The
@@ -205,18 +212,24 @@ the first pass. When the Shelf is deleted, `finalize` runs while the object is
 held, writes a receipt ConfigMap, and removes the finalizer:
 
 ```go
-// finalize runs once before the Shelf disappears. The ConfigMap needs no
-// cleanup (its owner reference lets the garbage collector remove it); the
-// receipt stands for work that no owner reference can do, such as deleting
-// something outside the cluster.
 func (r *Reconciler) finalize(ctx context.Context, s *Shelf) error {
 	if !controllerutil.ContainsFinalizer(s, finalizer) {
 		return nil
 	}
-	receipt := corev1ac.ConfigMap(s.Name+"-receipt", s.Namespace).
-		WithData(map[string]string{"deleted": s.Name, "uid": string(s.UID)})
-	if err := r.Apply(ctx, receipt, client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
+	var done corev1.ConfigMapList
+	if err := r.APIReader.List(ctx, &done, client.InNamespace(s.Namespace),
+		client.MatchingLabels{receiptLabel: string(s.UID)}); err != nil {
 		return err
+	}
+	if len(done.Items) == 0 {
+		receipt := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: s.Namespace, GenerateName: s.Name + "-receipt-",
+				Labels: map[string]string{"app.kubernetes.io/managed-by": fieldOwner, receiptLabel: string(s.UID)}},
+			Data: map[string]string{"deleted": s.Name, "uid": string(s.UID)},
+		}
+		if err := r.Create(ctx, receipt, client.FieldOwner(fieldOwner)); err != nil {
+			return err
+		}
 	}
 	base := s.DeepCopy()
 	controllerutil.RemoveFinalizer(s, finalizer)
@@ -224,9 +237,20 @@ func (r *Reconciler) finalize(ctx context.Context, s *Shelf) error {
 }
 ```
 
+The receipt has a generated name and a label that holds the Shelf's UID. An
+earlier version wrote `<shelf>-receipt` with `ForceOwnership`, which let a
+Shelf overwrite a ConfigMap of that name, and which would have kept failing, and
+so kept the Shelf in `Terminating`, if the write had ever been refused. A
+generated name cannot collide with a name a person picks, so nothing can block
+the finalizer. The label makes the step safe to repeat: if a pass wrote the
+receipt and then failed before it removed the finalizer, the next pass finds the
+receipt by its label and writes no second one. The list goes to the API server
+and not to the cache, because a cache that is behind would not show the receipt
+and the controller would write another.
+
 `TestFinalizerRunsBeforeDelete` checks both halves. The finalizer is on the
-Shelf while it is alive, and the receipt exists after the Shelf is gone. Step 3
-prints a line for each.
+Shelf while it is alive, and one receipt for its UID exists after the Shelf is
+gone. Step 3 prints a line for each.
 
 envtest starts an API server and etcd and nothing else. As
 [11.02](02-operator-development.md) also notes, it has no garbage
@@ -364,7 +388,9 @@ sits in the controller's memory, which matters when the namespace holds more
 Secrets than the controller needs. To avoid that, read Secrets with
 `mgr.GetAPIReader()`, or set
 `client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}}`
-on the manager, and accept one API call per read.
+on the manager, and accept one API call per read. A Secret in that cache is
+still read only if it carries the opt-in label, as
+[the confused-deputy section](#the-controller-as-a-confused-deputy) explains.
 
 ### Writing with server-side apply
 
@@ -384,6 +410,98 @@ the fields the controller owns. The rule is in
 [Chapter 00.06][l11] quotes this rule.
 This section does not repeat its lab. 00.06 handed the controller side over
 to this chapter.
+
+The rule says no prior read is needed to send the fields. It does not say
+whose object you are writing to, and `ForceOwnership` settles every conflict in
+the controller's favour. The next section is about that gap.
+
+### The controller as a confused deputy
+
+A confused deputy is a program that holds more authority than the person who
+asks it for something, and uses its own authority for them. The Shelf
+controller is one. Its Role reads Secrets and writes ConfigMaps in
+`p11-14-apps`, and a person who may create Shelves has neither right. An
+automated review found two flaws in the first version of this example. Both
+were real, and the code, the tests and the lab now close them.
+
+**The Secret.** `spec.isbnSecret` named any Secret in the namespace, and the
+controller copied its `isbn` key into the Shelf's ConfigMap. Someone who could
+create Shelves and read ConfigMaps, but not read Secrets, could name a Secret
+and read that key from the ConfigMap. The controller's RBAC applied, and the
+Secret's own did not.
+
+**The ConfigMap.** The controller applied `<shelf>-shelf` with
+`ForceOwnership` and no check. A Shelf named after an existing ConfigMap took
+over the fields it set and added a controller owner reference to itself.
+Deleting the Shelf then made the garbage collector delete a ConfigMap that
+somebody else made. The receipt, `<shelf>-receipt`, was written the same way.
+
+The fix for the Secret is an opt-in. The controller reads a Secret only if it
+carries the label `lab.bookstore.example/shelf-input` with the value `true`,
+and it checks the label before it looks at the data:
+
+```go
+	if sec.Labels[InputLabel] != "true" {
+		return "", inputsRefused, nil
+	}
+	return string(sec.Data["isbn"]), inputsOK, nil
+```
+
+Any other Secret gives `Ready=False`, the reason `SecretNotAllowed`, a message
+that names the Secret and the label, and no write. The Shelf is checked again
+after `RetryAfter` (30 s by default), so it recovers when the Secret's owner
+adds the label. The reasons `SecretMissing` and `SecretNotAllowed` tell a
+Shelf's author whether a Secret of that name exists. A name is not a value,
+and the lab accepts that; a stricter controller would give one reason for
+both. A refusal writes nothing, and it does not remove a ConfigMap that an
+earlier pass made.
+
+Copying Secret data into a ConfigMap is acceptable here only because the lab
+value is a public ISBN. Anyone who may read ConfigMaps can read the copy, so
+do not copy a credential this way.
+
+The fix for the ConfigMap is to read before writing. `writeConfigMap` reads the
+object from the API server, not the cache, because a cache that is behind
+shows "not found" for a ConfigMap that is already there. An object that does
+not exist is created. One with a controller owner reference to this Shelf
+(`metav1.IsControlledBy`) is applied with `ForceOwnership`, as before. Any
+other is left alone, and the Shelf reports `Ready=False` with the reason
+`ConfigMapConflict` and a message that names the ConfigMap.
+
+Between the read and the write, someone else could act. For a ConfigMap that
+does not exist, `Create` is refused with AlreadyExists if the name was taken
+since the read, and the next pass reports the conflict. For one the Shelf
+controls, the apply carries the `resourceVersion` that was read. If the object
+changed, or was deleted and replaced by another of the same name, the API
+server answers 409 and the controller reads again. The server-side apply page
+does not describe a `resourceVersion` in an applied object, so
+`TestApplyWithAStaleResourceVersionIsRefused` shows what this API server does
+with one. The receipt follows the rule in the finalizer section: a generated
+name and a UID label, so no other ConfigMap can block it or be touched by it.
+
+A Role cannot do this work. Its rules match API group, resource, verb and name,
+and not labels. `resourceNames` limits `get` to the names it lists, and it
+limits `list` and `watch` only when the client sends a matching
+`metadata.name` field selector, as the [RBAC reference][rbac-ref] says. The
+controller's cache lists every Secret in the namespace, so a `resourceNames`
+rule would refuse it, and the author of a Shelf chooses the name, not the Role.
+
+Two stronger designs are cited, not run. A Shelf could reference only Secrets
+that the controller itself creates, so it never reads anyone else's. Or a
+[ValidatingAdmissionPolicy][vap] could refuse a Shelf whose author may not
+`get` the named Secret: its CEL expressions have an `authorizer` variable for
+the user who makes the request. That check runs when the Shelf is admitted, and
+not again when permissions change.
+
+The lab shows both refusals on a kind cluster, where the garbage collector
+runs. Step 12b names an unlabelled Secret. Step 12c names a Shelf after a
+ConfigMap that someone else made, and makes a second one with the receipt's
+old name, deletes the Shelf, and checks that both are still there. The envtest
+tests in step 3 cover the same cases without a cluster. For the background, see
+[Part 05 ch.01](../05-security/01-authn-authz-rbac.md) on what a Role can grant
+and limit, and [Part 00
+ch.06](../00-foundations/06-declarative-api-model.md#two-managers-one-field) on
+field managers and forced conflicts.
 
 ### Not waking yourself up
 
@@ -424,16 +542,16 @@ Step 3 of the lab measures this. The unit tests run against a real API server,
 and one test creates an object and then reads it 300 times, three ways: from
 the cache with read-your-writes off, from the cache with it on, and straight
 from the API server. In the recorded run the cache with the option off missed
-the object in 26 of the 300 reads. With the option on it missed 0 times, and a
+the object in 18 of the 300 reads. With the option on it missed 0 times, and a
 direct read never missed. The option only covers writes made by the same
 client, so it does not hide changes that another client makes. The first draft
 of the test wrote with one client and read with another, and it still missed
 reads with the option on.
 
-The count changes from run to run. Across seven runner runs it was 7, 14, 29, 16,
-19, 19 and 26, and the last one is the recorded run. A development run of an earlier revision on a Mac gave
-56. That run is not committed, so the recorded run is the one the chapter
-quotes.
+The count changes from run to run. Across nine runner runs it was 7, 14, 29,
+16, 19, 19, 26, 20 and 18, and the last one is the recorded run. A development
+run of an earlier revision on a Mac gave 56. That run is not committed, so the
+recorded run is the one the chapter quotes.
 
 ### What 1.36 changed
 
@@ -504,7 +622,7 @@ Three limits matter when you turn it on:
 - The time spent waiting shows up in the histogram
   `controller_runtime_client_consistency_wait_duration_seconds`. The lab
   controller turns the option on (its `--read-your-writes` flag defaults to
-  true), and step 13 shows 9 successful waits on `get` in that histogram.
+  true), and step 13 shows 26 successful waits on `get` in that histogram.
 
 A waiting read costs latency, so the option suits reads right after a write
 of the same object. It does not suit every read in a reconciler. Measure the
@@ -527,10 +645,10 @@ once with each setting of `--release-on-cancel`:
 | `--release-on-cancel` | Time until the standby led | Why |
 |---|---|---|
 | `true` | 1 s | The leader gave the Lease up as it shut down |
-| `false` (the controller-runtime default) | 16 s | The Lease had to run out |
+| `false` (the controller-runtime default) | 15 s | The Lease had to run out |
 
 The Pod was deleted with a normal delete, so the leader got SIGTERM and exited
-cleanly. This was not a SIGKILL. The 16 s is the cost of a clean exit that does
+cleanly. This was not a SIGKILL. The 15 s is the cost of a clean exit that does
 not release the Lease. A process that dies without releasing it waits the same
 way, because only expiry frees the Lease. The lab did not run that case, so the
 chapter does not measure it. A first attempt used `--grace-period=0 --force`
@@ -552,7 +670,7 @@ An informer caches every object it watches, so the cheapest informer is the
 one with the smallest scope. Set `cache.Options` `DefaultNamespaces` to the
 namespaces the controller serves, and give its ServiceAccount a Role in those
 namespaces only. The controller then lists and watches only those namespaces.
-In the recorded run the controller used 48 MiB resident (step 13). The
+In the recorded run the controller used 49 MiB resident (step 13). The
 [API priority and fairness chapter](03-api-priority-and-fairness.md) covers
 how the API server limits what a client may send.
 
@@ -618,10 +736,11 @@ shows:
 
 Read `workqueue_depth` by its `priority` label. In controller-runtime v0.25.3
 the work queue is a priority queue, and the lab shows priorities -100 and 0. In
-the recorded run the Shelf controller had 5 successful reconciles, 1
-`requeue_after` (the Secret that did not exist yet), no errors and 1 retry,
-which is that same requeue (step 13 says why). It had 48 MiB resident, and its
-log held no error lines.
+the recorded run the Shelf controller had 14 successful reconciles, 3
+`requeue_after` (the Secret that did not exist yet, the Secret that had not
+opted in, and the ConfigMap conflict), no errors and 3 retries, which are
+those same requeues (step 13 says why). It had 49 MiB resident, and its log
+held no error lines.
 
 Two shapes help you tell a problem from normal load. The lab did not produce
 either failure on purpose, so treat these as the shapes to look for, not as
@@ -702,7 +821,7 @@ Mac transcript. Its cache-miss count differs from the recording, and the last
 test below shows why.
 
 Step 3 runs the unit tests against the API server that envtest starts. The
-package has five tests. Each one proves a different property of the
+package has eleven tests. Each one proves a different property of the
 controller:
 
 - `TestReconcileOwnsAConfigMap` creates a Shelf and checks that the ConfigMap
@@ -718,8 +837,26 @@ controller:
 - `TestFinalizerRunsBeforeDelete` checks that the finalizer is present while
   the Shelf lives, and that after the delete the Shelf is gone and the receipt
   the finalizer wrote is there.
+- `TestUnlabelledSecretIsRefused` names a Secret without the opt-in label. The
+  Shelf must report `Ready=False` with the reason `SecretNotAllowed`, no
+  ConfigMap in the namespace may hold the Secret's value, and adding the label
+  must make the Shelf ready.
+- `TestForeignConfigMapIsNotTakenOver` makes a ConfigMap named
+  `dune-shelf` first. The Shelf must report `ConfigMapConflict`, the
+  ConfigMap must keep its resourceVersion and data and have no owner
+  reference, and deleting the Shelf must complete and leave it in place.
+  `TestConflictClearsWhenTheOtherConfigMapGoes` checks that the Shelf then
+  becomes ready on its own.
+- `TestReceiptNameCollisionDoesNotBlockDeletion` makes an immutable
+  ConfigMap named `dune-receipt`. The Shelf's deletion must complete, that
+  ConfigMap must be untouched, and one generated receipt must carry the
+  Shelf's UID. `TestFinalizeIsIdempotent` starts with a receipt that an
+  earlier pass wrote, and checks that no second one is made.
+- `TestApplyWithAStaleResourceVersionIsRefused` deletes a ConfigMap and makes
+  another with the same name, then applies with the old resourceVersion. The
+  API server must answer 409 and leave the new one alone.
 - `TestStaleReadAfterWrite` counts reads made straight after a write that
-  returned NotFound. In the recorded run, 26 of 300 reads missed with
+  returned NotFound. In the recorded run, 18 of 300 reads missed with
   `EnableReadYourWritesConsistency` off, and none missed with it on or with a
   direct read. The option is experimental and off by default in
   [controller-runtime v0.25.3][cr-client].
@@ -949,6 +1086,11 @@ recording. Lines the script trimmed are marked `# ...`.
   `cs` runs `chainsaw test` with `--no-color`, strips the backspace characters
   from Chainsaw's log and drops lines of noise, and `KC` holds the kubeconform
   flags that step 5 spells out. The output blocks show what they print.
+- **Checks that stop the script:** each download is checked against its
+  SHA-256 before it is used, and a mismatch ends the script. The checks the
+  transcript only displays, `go mod verify`, the `setup-envtest` binaries and
+  the hash-pinned Python install, each have a second, silent check after them
+  that ends the script with a one-line reason.
 - **Cleanup:** the script deletes its cluster when it exits, and it removes
   the three `shelf-controller` images it built from your Docker image store
   (about 71 MB each). The namespaces `p11-14-ctl` and `p11-14-apps` carry
@@ -1057,30 +1199,49 @@ leaves every number the tests log as it is.
 <!-- gate: output -->
 ```
 === RUN   TestReconcileOwnsAConfigMap
-    shelf_test.go:124: ConfigMap data map[controller:v2 isbn:9780000000002 title:Dune], owner Shelf/dune, observedGeneration 1 == generation 1
+    shelf_test.go:184: ConfigMap data map[controller:v2 isbn:9780000000002 title:Dune], owner Shelf/dune, observedGeneration 1 == generation 1
 --- PASS: TestReconcileOwnsAConfigMap (Ns)
 === RUN   TestSecretArrivesLater
-    shelf_test.go:138: before the Secret: Ready=False reason=SecretMissing
-    shelf_test.go:142: after the Secret: Ready=True
+    shelf_test.go:198: before the Secret: Ready=False reason=SecretMissing
+    shelf_test.go:202: after the Secret: Ready=True
 --- PASS: TestSecretArrivesLater (Ns)
 === RUN   TestLevelTriggeredAndIdempotent
-    shelf_test.go:179: drift repaired; ConfigMap resourceVersion 238 -> 238, Shelf 236 -> 236 over 2s
+    shelf_test.go:239: drift repaired; ConfigMap resourceVersion 241 -> 241, Shelf 238 -> 238 over 2s
 --- PASS: TestLevelTriggeredAndIdempotent (Ns)
 === RUN   TestFinalizerRunsBeforeDelete
-    shelf_test.go:195: finalizers while alive: [lab.bookstore.example/receipt]
-    shelf_test.go:210: Shelf is gone and the receipt says map[deleted:dune uid:5c5b20ae-1c12-4788-bfa8-3b9de36102cf]
+    shelf_test.go:255: finalizers while alive: [lab.bookstore.example/receipt]
+    shelf_test.go:270: Shelf is gone and the receipt dune-receipt-hhqbh says map[deleted:dune uid:ff8e7d5d-d5af-4487-83dd-499fe775c683]
 --- PASS: TestFinalizerRunsBeforeDelete (Ns)
+=== RUN   TestUnlabelledSecretIsRefused
+    shelf_test.go:283: Ready=False reason=SecretNotAllowed: Secret "isbn" does not carry the label lab.bookstore.example/shelf-input="true", so the controller does not read it
+    shelf_test.go:302: 0 ConfigMaps in the namespace, none with the ISBN
+    shelf_test.go:312: after the label: Ready=True
+--- PASS: TestUnlabelledSecretIsRefused (Ns)
+=== RUN   TestForeignConfigMapIsNotTakenOver
+    shelf_test.go:324: Ready=False reason=ConfigMapConflict: ConfigMap "dune-shelf" already exists and this Shelf does not control it, so the controller leaves it alone
+    shelf_test.go:337: the Shelf is gone and the foreign ConfigMap is as it was made
+--- PASS: TestForeignConfigMapIsNotTakenOver (Ns)
+=== RUN   TestConflictClearsWhenTheOtherConfigMapGoes
+--- PASS: TestConflictClearsWhenTheOtherConfigMapGoes (Ns)
+=== RUN   TestReceiptNameCollisionDoesNotBlockDeletion
+    shelf_test.go:380: the Shelf is gone; receipt dune-receipt-rklcp written; ConfigMap dune-receipt untouched
+--- PASS: TestReceiptNameCollisionDoesNotBlockDeletion (Ns)
+=== RUN   TestFinalizeIsIdempotent
+--- PASS: TestFinalizeIsIdempotent (Ns)
+=== RUN   TestApplyWithAStaleResourceVersionIsRefused
+    shelf_test.go:423: apply with the old resourceVersion: Operation cannot be fulfilled on configmaps "dune-shelf": the object has been modified; please apply your changes to the latest version and try again
+--- PASS: TestApplyWithAStaleResourceVersionIsRefused (Ns)
 === RUN   TestStaleReadAfterWrite
-    shelf_test.go:234: cache, read-your-writes off : 26 of 300 reads right after a write saw NotFound
-    shelf_test.go:234: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
-    shelf_test.go:234: direct read                 : 0 of 300 reads right after a write saw NotFound
+    shelf_test.go:447: cache, read-your-writes off : 18 of 300 reads right after a write saw NotFound
+    shelf_test.go:447: cache, read-your-writes on  : 0 of 300 reads right after a write saw NotFound
+    shelf_test.go:447: direct read                 : 0 of 300 reads right after a write saw NotFound
 --- PASS: TestStaleReadAfterWrite (Ns)
 PASS
 ok (package)
 ```
 
 The tests are described in the envtest section above. In the recorded run the
-last one saw 26 of 300 reads miss with the option off. The stale-cache section
+last one saw 18 of 300 reads miss with the option off. The stale-cache section
 explains why that count changes from host to host.
 
 #### Step 4 (deliberate): the planted bug
@@ -1096,11 +1257,11 @@ is run. It has to fail, and it does.
 <!-- gate: output -->
 ```
 === RUN   TestSecretArrivesLater
-    shelf_test.go:138: before the Secret: Ready=False reason=SecretMissing
-    shelf_test.go:141: Shelf t-knbkr/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-19 05:59:17 +0000
---- FAIL: TestSecretArrivesLater (22.32s)
+    shelf_test.go:198: before the Secret: Ready=False reason=SecretMissing
+    shelf_test.go:201: Shelf t-t8f4m/dune is not Ready=True after 20s: {ObservedGeneration:1 ConfigMapName: Conditions:[{Type:Ready Status:False ObservedGeneration:1 LastTransitionTime:2026-12-19 07:30:12 +0000
+--- FAIL: TestSecretArrivesLater (22.27s)
 FAIL
-FAIL    bookstore.example/controller-engineering/internal/shelf 25.911s
+FAIL    bookstore.example/controller-engineering/internal/shelf 25.607s
 FAIL
 ```
 
@@ -1676,7 +1837,7 @@ Running tests...
         (rollout progress)
         deployment "shelf-controller" successfully rolled out
         configmap/old-shelf condition met
-        ConfigMap uid before/after: 5caab55d-f34b-40c9-acae-4fc1cadc5c5a 5caab55d-f34b-40c9-acae-4fc1cadc5c5a
+        ConfigMap uid before/after: dd08e22e-92db-4ad3-a54e-5e124d2bb65f dd08e22e-92db-4ad3-a54e-5e124d2bb65f
         observedGeneration before/after: 1 1
 # ...
 --- PASS: chainsaw (Ns)
@@ -1858,6 +2019,137 @@ Done.
 With v2 back in place, the Secret that arrives later is noticed, and the test
 passes. The test is the same as the one that failed; only the image changed.
 
+#### Step 12b (deliberate): a Secret that has not opted in
+
+The controller is back on v2. Its Role can read every Secret in
+`p11-14-apps`, and a Shelf can name any of them. This step makes a Secret
+without the opt-in label and a Shelf that names it. The Shelf must not get
+the value:
+
+```bash
+kubectl -n p11-14-apps apply -f - <<'YAML' >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: private-isbn
+stringData:
+  isbn: "9780000000099"
+---
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: peek
+spec: {title: Peek, isbnSecret: private-isbn}
+YAML
+kubectl -n p11-14-apps wait shelf/peek --for=jsonpath='{.status.conditions[0].reason}'=SecretNotAllowed --timeout=60s
+kubectl -n p11-14-apps get shelf peek -o jsonpath='{.status.conditions[0].status}{" "}{.status.conditions[0].reason}{": "}{.status.conditions[0].message}{"\n"}'
+kubectl -n p11-14-apps get configmap peek-shelf
+echo "ConfigMaps in the namespace that hold the Secret's ISBN: $(kubectl -n p11-14-apps get configmap -o json | grep -c 9780000000099)"
+```
+
+<!-- gate: output -->
+```text
+shelf.lab.bookstore.example/peek condition met
+False SecretNotAllowed: Secret "private-isbn" does not carry the label lab.bookstore.example/shelf-input="true", so the controller does not read it
+Error from server (NotFound): configmaps "peek-shelf" not found
+ConfigMaps in the namespace that hold the Secret's ISBN: 0
+```
+
+The Shelf is `Ready=False` with the reason `SecretNotAllowed`. The ConfigMap
+`peek-shelf` was never made, and no ConfigMap in the namespace holds the
+Secret's value. The error line is the expected answer: `NotFound` is the
+success here.
+
+The Secret's owner then opts it in, and the same Shelf recovers on its own at
+its next scheduled pass. The commands also delete the Shelf and the Secret:
+
+```bash
+kubectl -n p11-14-apps label secret private-isbn lab.bookstore.example/shelf-input=true
+kubectl -n p11-14-apps wait shelf/peek --for=jsonpath='{.status.conditions[0].reason}'=Reconciled --timeout=90s
+kubectl -n p11-14-apps get configmap peek-shelf -o jsonpath='{.data.isbn}{"\n"}'
+kubectl -n p11-14-apps delete shelf peek --wait=true && kubectl -n p11-14-apps delete secret private-isbn
+```
+
+<!-- gate: output -->
+```text
+secret/private-isbn labeled
+shelf.lab.bookstore.example/peek condition met
+9780000000099
+shelf.lab.bookstore.example "peek" deleted from p11-14-apps namespace
+secret "private-isbn" deleted from p11-14-apps namespace
+```
+
+#### Step 12c (deliberate): a ConfigMap the Shelf does not control
+
+Two ConfigMaps that belong to "another team" are made first: one named after
+the Shelf's ConfigMap, `clash-shelf`, and one with the old receipt name,
+`clash-receipt`. Then comes a Shelf named `clash`, with a Secret that has
+opted in. Before the fix, this Shelf took over `clash-shelf`:
+
+```bash
+kubectl -n p11-14-apps create configmap clash-shelf --from-literal=owner="another team" >/dev/null
+kubectl -n p11-14-apps create configmap clash-receipt --from-literal=owner="another team" >/dev/null
+kubectl -n p11-14-apps apply -f - <<'YAML' >/dev/null
+apiVersion: v1
+kind: Secret
+metadata:
+  name: clash-isbn
+  labels: {lab.bookstore.example/shelf-input: "true"}
+stringData:
+  isbn: "9780000000101"
+---
+apiVersion: lab.bookstore.example/v1alpha1
+kind: Shelf
+metadata:
+  name: clash
+spec: {title: Clash, isbnSecret: clash-isbn}
+YAML
+kubectl -n p11-14-apps wait shelf/clash --for=jsonpath='{.status.conditions[0].reason}'=ConfigMapConflict --timeout=60s
+kubectl -n p11-14-apps get shelf clash -o jsonpath='{.status.conditions[0].status}{" "}{.status.conditions[0].reason}{": "}{.status.conditions[0].message}{"\n"}'
+kubectl -n p11-14-apps get configmap clash-shelf -o jsonpath='{.data}{" ownerReferences="}{.metadata.ownerReferences}{"\n"}'
+```
+
+<!-- gate: output -->
+```text
+shelf.lab.bookstore.example/clash condition met
+False ConfigMapConflict: ConfigMap "clash-shelf" already exists and this Shelf does not control it, so the controller leaves it alone
+{"owner":"another team"} ownerReferences=
+```
+
+The Shelf reports `ConfigMapConflict` and names the ConfigMap. The ConfigMap
+still holds only the other team's data, and it has no owner reference. The
+owner reference is what the garbage collector follows, so without one a
+deletion of the Shelf cannot remove the ConfigMap. The next step shows it on
+a cluster where the garbage collector runs.
+
+Now delete the Shelf. Its finalizer writes a receipt, and the old receipt
+name is taken, so the receipt gets a generated name. After 15 seconds, long
+enough for the garbage collector to act, the commands list the ConfigMaps.
+The generated suffix is random, and the `sed` replaces it with `xxxxx` so the
+transcript is stable:
+
+```bash
+kubectl -n p11-14-apps delete shelf clash --wait=true --timeout=60s
+sleep 15
+kubectl -n p11-14-apps get configmap clash-shelf clash-receipt -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.data}{"\n"}{end}'
+kubectl -n p11-14-apps get configmap -o name | grep clash | sed -E 's/receipt-[a-z0-9]{5}$/receipt-xxxxx/'
+```
+
+<!-- gate: output -->
+```text
+shelf.lab.bookstore.example "clash" deleted from p11-14-apps namespace
+clash-shelf {"owner":"another team"}
+clash-receipt {"owner":"another team"}
+configmap/clash-receipt
+configmap/clash-receipt-xxxxx
+configmap/clash-shelf
+```
+
+The deletion completed, so the finalizer did not wait on the name collision.
+Both ConfigMaps of the other team are still there with their own data, and
+there is a third, the generated receipt. The script then deletes what it made
+in this step.
+
 #### Step 13: the metrics endpoint
 
 The controller serves its metrics over TLS and checks every request. A request
@@ -1959,26 +2251,30 @@ grep -E '^(controller_runtime_reconcile_total|controller_runtime_reconcile_error
 <!-- gate: output -->
 ```text
 controller_runtime_active_workers{controller="shelf"} 0
-controller_runtime_client_consistency_wait_duration_seconds_count{operation="get",result="success"} 9
+controller_runtime_client_consistency_wait_duration_seconds_count{operation="get",result="success"} 26
 controller_runtime_max_concurrent_reconciles{controller="shelf"} 1
 controller_runtime_reconcile_errors_total{controller="shelf"} 0
 controller_runtime_reconcile_total{controller="shelf",result="error"} 0
 controller_runtime_reconcile_total{controller="shelf",result="requeue"} 0
-controller_runtime_reconcile_total{controller="shelf",result="requeue_after"} 1
-controller_runtime_reconcile_total{controller="shelf",result="success"} 5
+controller_runtime_reconcile_total{controller="shelf",result="requeue_after"} 3
+controller_runtime_reconcile_total{controller="shelf",result="success"} 14
 leader_election_master_status{name="shelf-controller.lab.bookstore.example"} 1
-workqueue_adds_total{controller="shelf",name="shelf"} 6
+workqueue_adds_total{controller="shelf",name="shelf"} 17
 workqueue_depth{controller="shelf",name="shelf",priority="-100"} 0
 workqueue_depth{controller="shelf",name="shelf",priority="0"} 0
-workqueue_retries_total{controller="shelf",name="shelf"} 1
+workqueue_retries_total{controller="shelf",name="shelf"} 3
 ```
 
-The run shows one reconcile that asked to be requeued after a delay
-(`requeue_after` 1), five successful reconciles (`success` 5), and no errors
-(`error` 0 and `reconcile_errors_total` 0). The one retry in
-`workqueue_retries_total` is that same `requeue_after`. In controller-runtime
-v0.25.3 the priority queue counts every add that carries a delay as a retry,
-and `RequeueAfter` adds the item with a delay.
+The counters start when the Pod does, so they cover steps 11 to 13 on the
+restored v2 controller. The run shows three reconciles that asked to be
+requeued after a delay (`requeue_after` 3): one for the Secret that did not
+exist yet (step 12), one for the Secret that had not opted in (step 12b) and
+one for the ConfigMap conflict (step 12c). It also shows 14 successful
+reconciles (`success` 14) and no errors (`error` 0 and `reconcile_errors_total`
+0). The three retries in `workqueue_retries_total` are those same
+`requeue_after` results. In controller-runtime v0.25.3 the priority queue
+counts every add that carries a delay as a retry, and `RequeueAfter` adds the
+item with a delay.
 
 The last two commands read the controller's resident memory from the same
 file and count the error lines in its log:
@@ -1990,11 +2286,11 @@ kubectl -n p11-14-ctl logs "$pod" | grep -c '"level":"error"' | sed 's/^/error l
 
 <!-- gate: output -->
 ```text
-resident memory: 48 MiB
+resident memory: 49 MiB
 error log lines: 0
 ```
 
-The controller's resident memory was 48 MiB, and its error log had no lines.
+The controller's resident memory was 49 MiB, and its error log had no lines.
 
 The last check of the step asks the API server what the controller's Role
 lets it do with Secrets. `kubectl auth can-i` impersonates the ServiceAccount
@@ -2045,12 +2341,12 @@ kubernetes_feature_enabled{name="StaleControllerConsistencyJob",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyReplicaSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="StaleControllerConsistencyStatefulSet",stage="BETA"} 1
 kubernetes_feature_enabled{name="UnlockWhileProcessingFIFO",stage="BETA"} 1
-informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 1282
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 1191
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 1271
-informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 971
-informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 1286
-replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 4
+informer_store_resource_version{group="",name="kube-controller-manager",resource="pods",version="v1"} 1152
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="daemonsets",version="v1"} 1149
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="replicasets",version="v1"} 1142
+informer_store_resource_version{group="apps",name="kube-controller-manager",resource="statefulsets",version="v1"} 1144
+informer_store_resource_version{group="batch",name="kube-controller-manager",resource="jobs",version="v1"} 1152
+replicaset_controller_stale_sync_skips_total{group="apps",resource="replicasets"} 1
 ```
 
 The `-k` flag is there again because the call is on loopback inside the node
@@ -2108,7 +2404,7 @@ gives the Lease up itself, so the other replica takes over at once:
 
 <!-- gate: output -->
 ```text
-leader shelf-controller-664d7bb58d-g84pt deleted; new leader shelf-controller-664d7bb58d-vqvcm after 1 s
+leader shelf-controller-664d7bb58d-2l7bm deleted; new leader shelf-controller-664d7bb58d-wwkt8 after 1 s
 ```
 
 The second runs with `--release-on-cancel=false`, which is the
@@ -2117,10 +2413,10 @@ other replica has to wait for the Lease to run out:
 
 <!-- gate: output -->
 ```text
-leader shelf-controller-6bcc58b66-g4dbh deleted; new leader shelf-controller-6bcc58b66-tcqjs after 16 s
+leader shelf-controller-6bcc58b66-8rtdw deleted; new leader shelf-controller-6bcc58b66-fktt9 after 15 s
 ```
 
-That is 1 second against 16 seconds. The 16 seconds is the Lease expiring. The
+That is 1 second against 15 seconds. The 15 seconds is the Lease expiring. The
 lab only tests a clean delete, which sends SIGTERM. It does not test a real
 crash, so do not read these numbers as the time a crash would take.
 
@@ -2180,6 +2476,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: tool-isbn
+  labels: {lab.bookstore.example/shelf-input: "true"}
 stringData:
   isbn: "9780000000033"
 YAML
@@ -2188,7 +2485,7 @@ shelfctl apply p11-14-apps tool "Go Programming" tool-isbn
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=1 resourceVersion=1569
+applied shelf/tool generation=1 resourceVersion=1509
 ```
 
 Next, start a watch. The tool uses a streaming list. The initial state comes
@@ -2229,7 +2526,7 @@ kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedField
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=1 resourceVersion=1625
+applied shelf/tool generation=1 resourceVersion=1568
 shelf tool       generation=1 ready=True
 configmap tool-shelf      data=map[controller:v2 isbn:9780000000033 title:Go Programming]
 shelfctl Apply
@@ -2257,7 +2554,7 @@ kubectl -n p11-14-apps get shelf tool -o jsonpath='{range .metadata.managedField
 
 <!-- gate: output -->
 ```text
-applied shelf/tool generation=2 resourceVersion=1636
+applied shelf/tool generation=2 resourceVersion=1582
 shelf tool       generation=2 ready=True
 configmap tool-shelf      data={'controller': 'v2', 'isbn': '9780000000033', 'title': 'Python Programming'}
 shelfctl Apply
@@ -2295,22 +2592,22 @@ cat /proc/pressure/memory 2>/dev/null || echo "(no /proc/pressure/memory on this
 
 <!-- gate: output -->
 ```text
-p11-14-ctl-control-plane 634.5MiB / 15.61GiB
-node cgroup memory.peak: 1467 MiB
-some avg10=0.00 avg60=0.00 avg300=0.00 total=11
-full avg10=0.00 avg60=0.00 avg300=0.00 total=11
+p11-14-ctl-control-plane 631.2MiB / 15.61GiB
+node cgroup memory.peak: 1464 MiB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=42
+full avg10=0.00 avg60=0.00 avg300=0.00 total=21
 ```
 
-The node container used 635 MiB at the end. Its cgroup peak was 1467 MiB,
+The node container used 631 MiB at the end. Its cgroup peak was 1464 MiB,
 which includes the image loads. Memory pressure stayed near zero: the `total`
-stall time was 11 microseconds for `some` and 11 for `full`. These are one
+stall time was 42 microseconds for `some` and 21 for `full`. These are one
 recorded run, so treat them as the scale of the cost, not a budget. The
-controller itself used 48 MiB, as step 13 shows. Step 19 of the lab deletes
+controller itself used 49 MiB, as step 13 shows. Step 19 of the lab deletes
 the cluster when the script exits.
 
 #### What did not work the first time
 
-The recorded run is the seventh of the lab's runner runs. These are the
+The recorded run is the ninth of the lab's runner runs. These are the
 failures that sent the lab back to the script, and each one is fixed:
 
 - The harness leak check read `setup-envtest@v0.25.3` as an email address. The
@@ -2352,7 +2649,20 @@ failures that sent the lab back to the script, and each one is fixed:
   `x/net`, `x/text` and the OpenTelemetry modules), so `go.mod` moves them to
   the fixed releases and `govulncheck` reports none for the module. The lab was
   run again with both changes.
-  The seventh run is the recording.
+  The seventh run was the recording until the security review.
+- An automated security review found the two confused-deputy flaws that the
+  section on [the confused deputy](#the-controller-as-a-confused-deputy)
+  describes: a Shelf could copy the `isbn` key of any Secret in its namespace,
+  and a Shelf could take over a ConfigMap named after it. The fix is in the
+  controller, in six new tests and in steps 12b and 12c, and the lab's
+  Secrets now carry the opt-in label. The eighth run recorded it. The receipt
+  carried a `managed-by` label that put every receipt into `shelfctl list`, so
+  the label was dropped and the lab ran again. The ninth run is the
+  recording.
+- The lab now stops where a silent check does not hold. `go mod verify`, the
+  checked `kube-apiserver` from `setup-envtest` and the hash-pinned Python
+  install each print their result in the transcript, and each has a second,
+  silent check after it that ends the script with a one-line reason.
 
 The envtest part, the API server and etcd from step 2, was not measured for
 memory. Only the Part B footprint above has numbers.
@@ -2369,6 +2679,13 @@ from.
   runs one worker and fixes the planted bug with `RequeueAfter`. Source: the
   [Kubebuilder book][kb-book] and controller-runtime's
   [`pkg/controller/controller.go`][cr-controller] at v0.25.3.
+- **Stronger designs for the Secret flaw.** A Shelf that references only
+  Secrets the controller itself creates, and a ValidatingAdmissionPolicy that
+  refuses a Shelf whose author may not `get` the named Secret, using the
+  `authorizer` variable in its CEL expressions. Neither was built or run.
+  Source: the [ValidatingAdmissionPolicy page][vap]. A Role `resourceNames`
+  rule with `get` and an uncached read was not run either. Source: the
+  [RBAC reference][rbac-ref].
 - **The client-go `ConsistencyStore` API** (`WroteAt`, `EnsureReady`,
   `Clear`), for informer authors. The lab shows the mitigation only through
   kube-controller-manager's gates and metrics, and through controller-runtime's
@@ -2440,8 +2757,8 @@ data.
 
 The 1.36 skip rule and the experimental read-your-writes option are two
 answers to the same problem, and the stale-cache section above shows both
-with the lab's numbers: 4 skips counted by the ReplicaSet controller (step
-13b), and 26 of 300 reads missing without the option against 0 with it (step
+with the lab's numbers: 1 skip counted by the ReplicaSet controller (step
+13b), and 18 of 300 reads missing without the option against 0 with it (step
 3).
 
 ## Production notes
@@ -2478,6 +2795,13 @@ with the lab's numbers: 4 skips counted by the ReplicaSet controller (step
 > **In production:** run envtest, kubeconform and Chainsaw in CI. The
 > pipeline steps are in [07.03][ch-07-03]. Run them on each pull request, not
 > only before a release.
+
+> **In production:** a controller is a deputy for everyone who can write its
+> objects. Do not let a field of a custom resource pick a Secret or a name to
+> write to without a check that the author is allowed it. The Shelf controller
+> reads only Secrets that opted in, and it writes only ConfigMaps it made or
+> already controls. Treat any field that names another object as untrusted
+> input.
 
 > **In production:** keep the checksum pins current. This chapter pins
 > setup-envtest, Go, kind, Chainsaw and kubeconform by SHA-256. A new release
@@ -2541,6 +2865,13 @@ The secure forms, one per topic:
   binary exits after the manager stops.
 - **Retry later.** `ctrl.Result{RequeueAfter: d}`, not the deprecated
   `Requeue`.
+- **Secrets a Shelf names.** Read only a Secret that carries the opt-in label
+  `lab.bookstore.example/shelf-input: "true"`; refuse the rest with
+  `SecretNotAllowed`.
+- **Objects a Shelf writes.** Read first. Create what is absent, apply with
+  `ForceOwnership` and the `resourceVersion` only what `IsControlledBy` the
+  Shelf, and report `ConfigMapConflict` for the rest. Give the receipt a
+  generated name and a UID label.
 - **Permanent failure.** `reconcile.TerminalError`, so the controller stops
   requeuing.
 - **Stale write.** Retry a 409 on the latest version: from the API server
@@ -2617,7 +2948,7 @@ The checklist before you merge a controller:
    not sync the object. It skips and tries again later. The skip is counted
    in `<controller>_stale_sync_skips_total`.
 
-7. Why did the release run take 1 s, and the run without release 16 s? With
+7. Why did the release run take 1 s, and the run without release 15 s? With
    `--release-on-cancel=true`, the leader gives up the Lease on SIGTERM, so
    the standby takes over at its next attempt. Without it, the Lease must run
    out. The lease is 15 s, and the standby waits for it to expire before it
@@ -2634,6 +2965,23 @@ The checklist before you merge a controller:
    and `-strict` then rejects a field the schema does not name. The template
    `schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json` finds the schema
    for each kind (step 5).
+
+10. A person who may create Shelves and read ConfigMaps, but not Secrets,
+    names someone else's Secret in a Shelf. What stops the copy, and what does
+    not? The controller reads only Secrets that carry the opt-in label, so any
+    other gets `SecretNotAllowed` and nothing is written (step 12b). A Role
+    cannot do it: it does not match labels, and `resourceNames` limits `list`
+    and `watch` only for a client that sends a `metadata.name` field selector.
+    The copy into a ConfigMap is safe here only because the value is a public
+    ISBN.
+
+11. A Shelf is named after an existing ConfigMap. Why is the apply with
+    `ForceOwnership` the danger, and what does the controller do now? Force
+    settles every conflict in the controller's favour, so the Shelf takes the
+    fields and adds an owner reference, and deleting the Shelf then deletes
+    the ConfigMap. The controller reads the object first and writes only one
+    that does not exist or that it controls, and otherwise reports
+    `ConfigMapConflict` (step 12c).
 
 ## Further reading
 
@@ -2660,6 +3008,9 @@ The checklist before you merge a controller:
 [l9]: https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/pkg/client/interfaces.go
 [l10]: https://kubernetes.io/docs/reference/using-api/server-side-apply/#using-server-side-apply-in-a-controller
 [l11]: ../00-foundations/06-declarative-api-model.md
+[l12]: ../examples/controller-engineering/internal/shelf/render.go
+[rbac-ref]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+[vap]: https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/
 [blog136]: https://kubernetes.io/blog/2026/04/28/kubernetes-v1-36-staleness-mitigation-for-controllers/
 [gates]: https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/
 [kep]: https://www.kubernetes.dev/resources/keps/5647/
@@ -2701,5 +3052,5 @@ The checklist before you merge a controller:
 [krew]: https://krew.sigs.k8s.io/
 [envtest-index]: https://raw.githubusercontent.com/kubernetes-sigs/controller-tools/master/envtest-releases.yaml
 [cs-test]: https://kyverno.github.io/chainsaw/latest/reference/commands/chainsaw_test/
-[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50451524665
+[run-url]: https://github.com/abd-ulbasit/bookstore-kubernetes-guide/actions/runs/50459917340
 [cr-consistency]: https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/pkg/client/consistency.go
